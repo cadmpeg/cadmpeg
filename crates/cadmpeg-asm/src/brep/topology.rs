@@ -101,29 +101,6 @@ pub(super) struct TopologyContext<'a, 'ctx, 'record> {
     pub(super) format: IdFormat,
 }
 
-/// The positions of the spline surfaces that more than one face references.
-fn surfaces_of_several_faces(
-    records: &[impl AsRef<Record>],
-    view: &RecordTableView,
-) -> super::FastSet<usize> {
-    let mut seen = super::FastSet::default();
-    let mut repeated = super::FastSet::default();
-    for &pos in &view.faces {
-        let Some(surface) = view
-            .ref_at(pos, records[pos].as_ref(), 7)
-            .and_then(|surface| view.pos_of(surface))
-        else {
-            continue;
-        };
-        if (view.flags[surface] & (FLAG_HAS_SUBTYPE_OPEN | FLAG_HAS_BSPLINE_MARKER)) != 0
-            && !seen.insert(surface)
-        {
-            repeated.insert(surface);
-        }
-    }
-    repeated
-}
-
 /// Pass 2 (faces): keep every face whose surface reference resolves, decoding
 /// or classifying its carrier and recording surface reachability.
 pub(super) fn keep_faces_and_carriers_dense(
@@ -157,12 +134,7 @@ pub(super) fn keep_faces_and_carriers_dense(
         procedural_surface_defs,
         ..
     } = &mut *carriers;
-    let repeated = if shared.is_none() {
-        surfaces_of_several_faces(records, view)
-    } else {
-        super::FastSet::default()
-    };
-    let kept = super::carriers::StreamCarriers::new(token_table);
+    let mut decoded = super::FastSet::default();
     for &pos in &view.faces {
         let r = records[pos].as_ref();
         out.mark(super::units::Pass::Faces, r.index);
@@ -183,19 +155,17 @@ pub(super) fn keep_faces_and_carriers_dense(
         let surf_rec = records[surf_pos].as_ref();
         let surf_kind = view.kinds[surf_pos];
         let surf_flags = view.flags[surf_pos];
-        let decodes = super::carriers::CarrierDecodes {
-            shared: shared.or_else(|| repeated.contains(&surf_pos).then_some(&kept)),
-            ..decodes
-        };
+        let first_use = decoded.insert(surf_ref);
         reach.mark_face(view.canon_pos(pos));
         if purpose == DecodePurpose::History {
             let native_kind = (surf_kind == RecordKind::Spline
                 && (surf_flags & FLAG_HAS_SUBTYPE_OPEN) != 0)
                 .then(|| nurbs::toks::owned_construction_subtype(&surf_rec.tokens))
                 .flatten();
-            if native_kind
-                .as_deref()
-                .is_some_and(|kind| kind.contains("blend"))
+            if first_use
+                && native_kind
+                    .as_deref()
+                    .is_some_and(|kind| kind.contains("blend"))
             {
                 if let Some(procedural) = decodes.procedural_surface(ctx, &surf_rec.tokens) {
                     let procedural = procedural?;
@@ -218,93 +188,98 @@ pub(super) fn keep_faces_and_carriers_dense(
             reach.mark_surface(surf_pos);
             continue;
         }
-        if (surf_flags & FLAG_HAS_SUBTYPE_OPEN) == 0 {
-            {
-                let _depth = ctx.enter_nested("resolve ASM procedural surface reference")?;
-            }
-        } else if let Some(procedural) = decodes.procedural_surface(ctx, &surf_rec.tokens) {
-            let procedural = procedural?;
-            if procedural.has_unprojected_native_fields()
-                && !procedural_surface_defs.contains_key(&surf_ref)
-            {
-                count_kind(
-                    &mut out.stats.other_record_kinds,
-                    "procedural-surface-fields-unprojected",
-                );
-            }
-            procedural_surface_defs.insert(surf_ref, procedural);
-        }
-        if let Some(procedural) = procedural_surface_defs.get(&surf_ref) {
-            if let Some(geometry) = analytic_procedural_surface(procedural.definition()) {
-                surface_geo.insert(surf_ref, geometry);
-            }
-        }
-        let exact_cacheless_construction =
-            procedural_surface_defs
-                .get(&surf_ref)
-                .is_some_and(|procedural| {
-                    procedural.cache_fit_tolerance().is_none()
-                        && procedural_surface_definition_is_exact_carrier(procedural.definition())
-                });
-        if !exact_cacheless_construction
-            && !surface_geo.contains_key(&surf_ref)
-            && (surf_flags & (FLAG_HAS_SUBTYPE_OPEN | FLAG_HAS_BSPLINE_MARKER)) != 0
-        {
-            let untyped =
-                surf_kind == RecordKind::Spline && !procedural_surface_defs.contains_key(&surf_ref);
-            let cache = if untyped {
-                decodes.untyped_surface_cache(ctx, &surf_rec.tokens)
-            } else {
-                decodes.surface_cache(ctx, &surf_rec.tokens)
-            };
-            if let Some(ns) = cache {
-                surface_geo.insert(
-                    surf_ref,
-                    SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(ns?)),
-                );
-                if untyped {
-                    reach.cached_unknown_procedural_surfaces.insert(
-                        surf_ref,
-                        nurbs::core::surface_cache_fit_tolerance_resolving_refs(
-                            &surf_rec.tokens,
-                            token_table,
-                        ),
-                    );
+        if first_use {
+            if (surf_flags & FLAG_HAS_SUBTYPE_OPEN) == 0 {
+                {
+                    let _depth = ctx.enter_nested("resolve ASM procedural surface reference")?;
+                }
+            } else if let Some(procedural) = decodes.procedural_surface(ctx, &surf_rec.tokens) {
+                let procedural = procedural?;
+                if procedural.has_unprojected_native_fields()
+                    && !procedural_surface_defs.contains_key(&surf_ref)
+                {
                     count_kind(
                         &mut out.stats.other_record_kinds,
-                        "cached-procedural-surface-untyped",
+                        "procedural-surface-fields-unprojected",
                     );
                 }
-                out.stats.nurbs_surfaces += 1;
+                procedural_surface_defs.insert(surf_ref, procedural);
             }
-        }
-        if !surface_geo.contains_key(&surf_ref) && procedural_surface_defs.contains_key(&surf_ref) {
-            let construction_is_exact_carrier =
+            if let Some(procedural) = procedural_surface_defs.get(&surf_ref) {
+                if let Some(geometry) = analytic_procedural_surface(procedural.definition()) {
+                    surface_geo.insert(surf_ref, geometry);
+                }
+            }
+            let exact_cacheless_construction =
                 procedural_surface_defs
+                    .get(&surf_ref)
+                    .is_some_and(|procedural| {
+                        procedural.cache_fit_tolerance().is_none()
+                            && procedural_surface_definition_is_exact_carrier(
+                                procedural.definition(),
+                            )
+                    });
+            if !exact_cacheless_construction
+                && !surface_geo.contains_key(&surf_ref)
+                && (surf_flags & (FLAG_HAS_SUBTYPE_OPEN | FLAG_HAS_BSPLINE_MARKER)) != 0
+            {
+                let untyped = surf_kind == RecordKind::Spline
+                    && !procedural_surface_defs.contains_key(&surf_ref);
+                let cache = if untyped {
+                    decodes.untyped_surface_cache(ctx, &surf_rec.tokens)
+                } else {
+                    decodes.surface_cache(ctx, &surf_rec.tokens)
+                };
+                if let Some(ns) = cache {
+                    surface_geo.insert(
+                        surf_ref,
+                        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(ns?)),
+                    );
+                    if untyped {
+                        reach.cached_unknown_procedural_surfaces.insert(
+                            surf_ref,
+                            nurbs::core::surface_cache_fit_tolerance_resolving_refs(
+                                &surf_rec.tokens,
+                                token_table,
+                            ),
+                        );
+                        count_kind(
+                            &mut out.stats.other_record_kinds,
+                            "cached-procedural-surface-untyped",
+                        );
+                    }
+                    out.stats.nurbs_surfaces += 1;
+                }
+            }
+            if !surface_geo.contains_key(&surf_ref)
+                && procedural_surface_defs.contains_key(&surf_ref)
+            {
+                let construction_is_exact_carrier = procedural_surface_defs
                     .get(&surf_ref)
                     .is_some_and(|procedural| {
                         procedural_surface_definition_is_exact_carrier(procedural.definition())
                     });
-            surface_geo.insert(
-                surf_ref,
-                if construction_is_exact_carrier {
-                    SurfaceGeometry::Procedural {
-                        construction: brep_id!(
-                            format,
-                            ProceduralSurfaceId,
-                            "procedural_surface",
-                            surf_ref
-                        ),
-                        cache: None,
-                    }
-                } else {
-                    SurfaceGeometry::Solved(SolvedSurfaceGeometry::Unknown {
-                        record: Some(unknown_record_id(surf_rec, format)?),
-                    })
-                },
-            );
-            if !construction_is_exact_carrier {
-                reach.insert(surf_pos, R_UNDECODED_CARRIER);
+                surface_geo.insert(
+                    surf_ref,
+                    if construction_is_exact_carrier {
+                        SurfaceGeometry::Procedural {
+                            construction: brep_id!(
+                                format,
+                                ProceduralSurfaceId,
+                                "procedural_surface",
+                                surf_ref
+                            ),
+                            cache: None,
+                        }
+                    } else {
+                        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Unknown {
+                            record: Some(unknown_record_id(surf_rec, format)?),
+                        })
+                    },
+                );
+                if !construction_is_exact_carrier {
+                    reach.insert(surf_pos, R_UNDECODED_CARRIER);
+                }
             }
         }
         if surface_geo.contains_key(&surf_ref) {

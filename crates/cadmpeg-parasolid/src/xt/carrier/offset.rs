@@ -298,21 +298,12 @@ struct SupportSample {
 }
 
 /// The samples that [`offset_candidate_sample_error`] reads, kept for one
-/// offset roster. A support sample charges no work. A candidate point keeps
-/// the work its evaluation charged; reusing it charges that work again, so
-/// the budget is that of evaluating every pair.
+/// offset roster. A support sample charges no work.
 #[derive(Default)]
 pub(super) struct OffsetSamples<'a> {
     supports: BTreeMap<&'a SurfaceId, Option<SupportSample>>,
-    candidates: BTreeMap<(&'a SurfaceId, [u64; 2]), CandidatePoint>,
-}
-
-/// A candidate's point at a support's midpoint parameters, with the work its
-/// evaluation charged.
-#[derive(Clone, Copy)]
-struct CandidatePoint {
-    point: Option<cadmpeg_ir::units::FinitePoint3>,
-    work: usize,
+    /// Each candidate's point at a support's midpoint parameters.
+    candidates: BTreeMap<(&'a SurfaceId, [u64; 2]), Option<cadmpeg_ir::units::FinitePoint3>>,
 }
 
 impl<'a> OffsetSamples<'a> {
@@ -336,15 +327,9 @@ impl<'a> OffsetSamples<'a> {
         geometry_budget: &GeometryWorkBudget<'_>,
     ) -> Result<Option<cadmpeg_ir::units::FinitePoint3>, cadmpeg_core::decode::ResourceLimit> {
         let key = (id, [u.to_bits(), v.to_bits()]);
-        if let Some(&CandidatePoint { point, work }) = self.candidates.get(&key) {
-            if !geometry_budget.exhausted()
-                && geometry_budget.remaining() >= work
-                && geometry_budget.charge_by(work)
-            {
-                return Ok(point);
-            }
+        if let Some(point) = self.candidates.get(&key) {
+            return Ok(*point);
         }
-        let before = geometry_budget.consumed();
         let point = finite_or_refusal(
             cadmpeg_ir::eval::admission::EvaluationAdmission::Decode(geometry_budget.ctx)
                 .within_work_slice(geometry_budget, |admission| {
@@ -352,13 +337,7 @@ impl<'a> OffsetSamples<'a> {
                 }),
         )?;
         if !geometry_budget.exhausted() {
-            self.candidates.insert(
-                key,
-                CandidatePoint {
-                    point,
-                    work: geometry_budget.consumed() - before,
-                },
-            );
+            self.candidates.insert(key, point);
         }
         Ok(point)
     }
@@ -1784,11 +1763,9 @@ fn model_surface_point_and_derivatives(
     domain: Option<[[f64; 2]; 2]>,
     geometry_budget: &GeometryWorkBudget<'_>,
 ) -> Result<Option<(Point3, Vector3, Vector3)>, cadmpeg_core::decode::ResourceLimit> {
-    let before = geometry_budget.consumed();
     if let Some(partials) = model_surface_partials(index, surface, parameters, geometry_budget)? {
         return Ok(Some(partials));
     }
-    let partials_work = geometry_budget.consumed() - before;
     let Some(position) = finite_or_refusal(
         cadmpeg_ir::eval::admission::EvaluationAdmission::Decode(geometry_budget.ctx)
             .within_work_slice(geometry_budget, |admission| {
@@ -1798,10 +1775,6 @@ fn model_surface_point_and_derivatives(
     else {
         return Ok(None);
     };
-    // Each differenced direction charges the partials read it depends on.
-    if !(geometry_budget.charge_by(partials_work) && geometry_budget.charge_by(partials_work)) {
-        return Ok(None);
-    }
     let u_step = parameter_derivative_step(parameters.u, domain.map(|domain| domain[0]));
     let v_step = parameter_derivative_step(parameters.v, domain.map(|domain| domain[1]));
     let Some(du) = model_surface_difference(
@@ -2002,7 +1975,6 @@ pub(super) fn continue_surface_intersection_parameters_with_index_and_seeds_and_
     lanes[1].push(Point2::new(current[2], current[3]));
 
     for chart_pair in chart.windows(2) {
-        let before = geometry_budget.consumed();
         let Some(jacobian) =
             intersection_parameter_jacobian(index, surfaces, current, space, geometry_budget)?
         else {
@@ -2013,11 +1985,6 @@ pub(super) fn continue_surface_intersection_parameters_with_index_and_seeds_and_
             chart_pair[1].y - chart_pair[0].y,
             chart_pair[1].z - chart_pair[0].z,
         );
-        // The spatial tangent and the parameter tangent each charge the
-        // Jacobian that they share.
-        if !geometry_budget.charge_by(geometry_budget.consumed() - before) {
-            return Ok(None);
-        }
         let Some(tangent) = intersection_parameter_tangent(jacobian, chord) else {
             return Ok(None);
         };
@@ -2382,13 +2349,9 @@ fn intersection_parameter_jacobian(
     ];
     let mut derivatives = [[Vector3::new(0.0, 0.0, 0.0); 2]; 2];
     for side in 0..2 {
-        let before = geometry_budget.consumed();
-        let partials = model_surface_partials(index, surfaces[side], pairs[side], geometry_budget)?;
-        // Each of the two directions charges the partials read they share.
-        if !geometry_budget.charge_by(geometry_budget.consumed() - before) {
-            return Ok(None);
-        }
-        if let Some((_, du, dv)) = partials {
+        if let Some((_, du, dv)) =
+            model_surface_partials(index, surfaces[side], pairs[side], geometry_budget)?
+        {
             derivatives[side] = [du, dv];
             continue;
         }

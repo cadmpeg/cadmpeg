@@ -99,87 +99,40 @@ pub fn apply_seam_rewrites(
     brep: &mut ProjectedBrep,
     rewrites: SeamRewrites,
 ) -> Result<(), CodecError> {
-    if !rewrites.points.is_empty() {
-        let positions: HashMap<_, _> = brep
-            .points
-            .iter()
-            .enumerate()
-            .rev()
-            .map(|(i, r)| (r.id.clone(), i))
-            .collect();
-        for (id, position) in rewrites.points {
-            if let Some(point) = positions.get(&id).map(|&i| &mut brep.points[i]) {
-                point.set_position(position);
-            }
+    let mut points: HashMap<_, _> = rewrites.points.into_iter().collect();
+    for record in &mut brep.points {
+        if let Some(position) = points.remove(&record.id) {
+            record.set_position(position);
         }
     }
-
-    if !rewrites.edge_curves.is_empty() {
-        let positions: HashMap<_, _> = brep
-            .edges
-            .iter()
-            .enumerate()
-            .rev()
-            .map(|(i, r)| (r.id.clone(), i))
-            .collect();
-        for (edge, curve) in rewrites.edge_curves {
-            if let Some(record) = positions.get(&edge).map(|&i| &mut brep.edges[i]) {
-                record
-                    .set_curve(Some(curve))
-                    .map_err(CodecError::malformed)?;
-            }
+    let mut edge_curves: HashMap<_, _> = rewrites.edge_curves.into_iter().collect();
+    for record in &mut brep.edges {
+        if let Some(curve) = edge_curves.remove(&record.id) {
+            record
+                .set_curve(Some(curve))
+                .map_err(CodecError::malformed)?;
         }
     }
-
-    if !rewrites.coedge_owners.is_empty() {
-        let positions: HashMap<_, _> = brep
-            .coedges
-            .iter()
-            .enumerate()
-            .rev()
-            .map(|(i, r)| (r.id.clone(), i))
-            .collect();
-        for (coedge, loop_id) in rewrites.coedge_owners {
-            if let Some(record) = positions.get(&coedge).map(|&i| &mut brep.coedges[i]) {
-                record.owner_loop = loop_id;
-            }
+    let mut coedge_owners: HashMap<_, _> = rewrites.coedge_owners.into_iter().collect();
+    for record in &mut brep.coedges {
+        if let Some(owner) = coedge_owners.remove(&record.id) {
+            record.owner_loop = owner;
         }
     }
-
-    if !rewrites.loop_boundaries.is_empty() {
-        let positions: HashMap<_, _> = brep
-            .loops
-            .iter()
-            .enumerate()
-            .rev()
-            .map(|(i, r)| (r.id.clone(), i))
-            .collect();
-        for (loop_id, boundary) in rewrites.loop_boundaries {
-            if let Some(record) = positions.get(&loop_id).map(|&i| &mut brep.loops[i]) {
-                record.boundary = boundary;
-            }
+    let mut loop_boundaries: HashMap<_, _> = rewrites.loop_boundaries.into_iter().collect();
+    for record in &mut brep.loops {
+        if let Some(boundary) = loop_boundaries.remove(&record.id) {
+            record.boundary = boundary;
         }
     }
-
-    if !rewrites.face_loops.is_empty() {
-        let positions: HashMap<_, _> = brep
-            .faces
-            .iter()
-            .enumerate()
-            .rev()
-            .map(|(i, r)| (r.id.clone(), i))
-            .collect();
-        for (face, loops) in rewrites.face_loops {
-            if let Some(record) = positions.get(&face).map(|&i| &mut brep.faces[i]) {
-                record.loops = FaceLoops::unspecified(loops);
-            }
+    let mut face_loops: HashMap<_, _> = rewrites.face_loops.into_iter().collect();
+    for record in &mut brep.faces {
+        if let Some(loops) = face_loops.remove(&record.id) {
+            record.loops = FaceLoops::unspecified(loops);
         }
     }
-
-    if !rewrites.removed_loops.is_empty() {
-        let removed: std::collections::HashSet<_> = rewrites.removed_loops.into_iter().collect();
-        brep.loops.retain(|lp| !removed.contains(&lp.id));
-    }
+    let removed: std::collections::HashSet<_> = rewrites.removed_loops.into_iter().collect();
+    brep.loops.retain(|lp| !removed.contains(&lp.id));
     Ok(())
 }
 

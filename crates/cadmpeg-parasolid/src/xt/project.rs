@@ -987,16 +987,11 @@ pub(crate) fn emit_topology(
         let curve = curve_xmt.and_then(|xmt| curves.get(&xmt)).cloned();
         let param_range = curve_xmt.and_then(|xmt| trim_ranges.get(&xmt)).copied();
         let closed_edge = graph.closed_null_fin_edge(fin.xmt());
-        // A closed edge whose vertex is unresolved takes a synthesized one,
-        // unless the edge is refused as a ring.
+        // A closed edge takes a synthesized vertex, unless the edge is refused
+        // as a ring.
         let synthesizes_start = closed_edge
-            && match fin_fields.vertex {
-                Some(target) => !vertices.contains_key(&u32::from(target)),
-                None => {
-                    host.ring_partners == RingPartners::Optional
-                        || ring_partner_refusal(graph, fin.xmt(), &fin_fields).is_none()
-                }
-            };
+            && (host.ring_partners == RingPartners::Optional
+                || ring_partner_refusal(graph, fin.xmt(), &fin_fields).is_none());
         let mut procedural_start = None;
         let trim_unbound = curve.is_some()
             && param_range.is_none()
@@ -1058,27 +1053,18 @@ pub(crate) fn emit_topology(
                     None => Some(pole),
                 }
             });
-            if pole.and_then(FinitePoint3::new).is_none() && closed_edge {
+            if synthesizes_start && pole.and_then(FinitePoint3::new).is_none() {
                 if let Some((surface, pcurve, range, _)) = &lifted {
-                    procedural_start = surface_curve_point(
+                    procedural_start = lifted_curve_start(
                         &source_index,
                         surface,
                         pcurve,
                         range[0],
-                        adaptive_geometry_budget,
+                        &GeometryWorkBudget::from_context(
+                            adaptive_geometry_budget.ctx,
+                            MAX_CLOSED_EDGE_VERTEX_WORK,
+                        ),
                     )?;
-                    if procedural_start.is_none() && synthesizes_start {
-                        procedural_start = lifted_curve_start(
-                            &source_index,
-                            surface,
-                            pcurve,
-                            range[0],
-                            &GeometryWorkBudget::from_context(
-                                adaptive_geometry_budget.ctx,
-                                MAX_CLOSED_EDGE_VERTEX_WORK,
-                            ),
-                        )?;
-                    }
                 }
             }
             (pole, lifted)
@@ -3255,38 +3241,6 @@ fn closed_edge_curve_point(
     let vertex_budget =
         GeometryWorkBudget::from_context(geometry_budget.ctx, MAX_CLOSED_EDGE_VERTEX_WORK);
     curve_point_cache.point_with_budget(curve, geometry, parameter, &vertex_budget)
-}
-
-/// The point of a surface-parameter curve: its pcurve at `parameter` mapped
-/// through the support surface.
-fn surface_curve_point(
-    index: &cadmpeg_ir::index::ModelIndex<'_>,
-    surface: &SurfaceId,
-    pcurve: &cadmpeg_ir::geometry::pcurve::PcurveGeometry,
-    parameter: f64,
-    geometry_budget: &GeometryWorkBudget<'_>,
-) -> Result<Option<FinitePoint3>, CodecError> {
-    let Some(surface) = index.surfaces(surface.as_str(), cadmpeg_ir::index::StandardIndex) else {
-        return Ok(None);
-    };
-    let admission = cadmpeg_ir::eval::admission::EvaluationAdmission::Decode(geometry_budget.ctx);
-    let Some(uv) = finite_or_refusal(admission.within_work_slice(geometry_budget, |admission| {
-        cadmpeg_ir::eval::decode::pcurve_uv(admission, pcurve, parameter)
-    }))?
-    else {
-        return Ok(None);
-    };
-    let uv = uv.get();
-    if surface.geometry.procedural_construction().is_none() {
-        return finite_or_refusal(admission.within_work_slice(geometry_budget, |admission| {
-            cadmpeg_ir::eval::decode::surface_point(admission, &surface.geometry, uv.u, uv.v)
-        }))
-        .map_err(CodecError::from);
-    }
-    finite_or_refusal(admission.within_work_slice(geometry_budget, |admission| {
-        cadmpeg_ir::eval::model_surface_point_by_id(admission, index, &surface.id, uv.u, uv.v)
-    }))
-    .map_err(CodecError::from)
 }
 
 fn synthesize_closed_edge_vertex(
