@@ -3,7 +3,7 @@
 use super::*;
 use crate::history_records::{
     AsmDeltaState, AsmHistoricalCarrierBinding, AsmHistoricalEdge, AsmHistoricalFaceSample,
-    AsmHistoricalPoint,
+    AsmHistoricalPoint, AsmHistoricalTopology,
 };
 use crate::records::topology::construction::{
     DesignConstructionOperandGroupDraft, DesignConstructionOperandGroupFrame,

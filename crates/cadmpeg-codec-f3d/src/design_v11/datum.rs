@@ -25,6 +25,7 @@ use super::{read, selections};
 use crate::design::datum::{axis, position, Frame};
 use crate::loss::F3dLossCode;
 use crate::records::feature::scope::{DesignJointOriginTransform, DesignParameterScope};
+use crate::records::feature::work_geometry::joint_origin::DirectJointOriginCarrier;
 use crate::records::feature::work_geometry::{
     DesignWorkPointConstruction, DesignWorkPointInput, DesignWorkPointInputCarrier,
 };
@@ -84,11 +85,28 @@ pub(super) fn joint_origin(
     losses.push(F3dLossCode::CoordinateSystemConstructionNative.note(format!(
         "feature {feature} transfers its solved coordinate frame; construction references and parameter expressions retain their source meanings"
     )));
+    if let Some(inputs) = assumed_coordinate_system_inputs(stored, scope) {
+        losses.push(F3dLossCode::CoordinateSystemInputCountAssumed.note(format!(
+            "feature {feature} reads the frame of a carrier with {inputs} inputs by the layout of the carriers with one and two inputs"
+        )));
+    }
     let input = body::input(reference.unwrap_or_else(selections::unread), None);
     Some(datum(
         DatumElement::Frame(built(vec![input], Some(resolved))),
         native_options,
     ))
+}
+
+/// The input count of the carrier of a `CoordinateSystem` scope, where its
+/// layout is taken from the forms with one and two inputs.
+fn assumed_coordinate_system_inputs(
+    stored: &DesignJointOriginTransform,
+    scope: &DesignParameterScope,
+) -> Option<u32> {
+    let length = usize::try_from(stored.carrier.as_ref()?.frame_length).ok()?;
+    DirectJointOriginCarrier::for_scope(scope, length)
+        .into_iter()
+        .find_map(|carrier| carrier.assumed_inputs())
 }
 
 /// Placement `refType` of a plane offset from its parent plane.
@@ -150,6 +168,79 @@ fn offset_parent_witness(
     })
 }
 
+/// The `5662F619` recipe-selection record that an offset work plane's
+/// reference table names as its parent, when the plane holds a unique
+/// `refType` 2 placement in its checked solved form with a single
+/// `AlongDistance` value and a reference table of `[owner, path, lead]` (or
+/// `[owner, lead, path]`) without `ExtraOffset`, or `[owner, path, lead, extra]`
+/// with an `ExtraOffset` owner.
+fn offset_recipe_parent_record(source: &Source<'_>) -> Option<u32> {
+    let placement = crate::design::decode::placement_construction::work_planes::unique_placement(
+        source.scope,
+        source.read.index.placements,
+    )?;
+    if placement.fields.ref_type.value != OFFSET_REF_TYPE
+        || crate::design::decode::placement_construction::checked_solved_frame(placement).is_none()
+    {
+        return None;
+    }
+    let [along] = placement.fields.values.members.as_slice() else {
+        return None;
+    };
+    let members = source
+        .scope
+        .reference_members()
+        .values()
+        .copied()
+        .collect::<Vec<u32>>();
+    let stream = design_stream(source).ok()?;
+    let is_recipe = |record: u32| {
+        sole_type(source, &stream, record)
+            .is_some_and(crate::records::feature::path_features::pipe::is_recipe)
+    };
+    let (owner, path, lead) = match members.as_slice() {
+        [owner, path, lead, extra] => {
+            if !source
+                .held("ExtraOffset")
+                .iter()
+                .any(|parameter| source.is_owned_by(parameter, *extra))
+                || placement
+                    .fields
+                    .extra_offset
+                    .as_ref()
+                    .filter(|named| !named.is_null())
+                    .is_some_and(|named| named.local_target() != Some(u64::from(*extra)))
+            {
+                return None;
+            }
+            (*owner, *path, *lead)
+        }
+        [owner, second, third] => {
+            if !source.held("ExtraOffset").is_empty()
+                || placement
+                    .fields
+                    .extra_offset
+                    .as_ref()
+                    .is_some_and(|named| !named.is_null())
+            {
+                return None;
+            }
+            if is_recipe(*second) && u64::from(*third) == placement.record_index {
+                (*owner, *second, *third)
+            } else if is_recipe(*third) && u64::from(*second) == placement.record_index {
+                (*owner, *third, *second)
+            } else {
+                return None;
+            }
+        }
+        _ => return None,
+    };
+    (along.local_target() == Some(u64::from(owner))
+        && u64::from(lead) == placement.record_index
+        && is_recipe(path))
+    .then_some(path)
+}
+
 fn offset_parent(source: &mut Source<'_>, distance: &ScalarDimension) -> Option<OrderedSelection> {
     use cadmpeg_ir::design::selection::PickTarget;
     let ScalarDimension::Length(Dimension::Parameter(id)) = distance else {
@@ -161,7 +252,10 @@ fn offset_parent(source: &mut Source<'_>, distance: &ScalarDimension) -> Option<
         .find(|parameter| parameter.id == *id)
         .and_then(evaluated)?;
     let witness = offset_parent_witness(&work_plane(source.scope)?, value)?;
-    let mut pick = selections::picked(PickTarget::Native { within: None });
+    let mut pick = match offset_recipe_parent_record(source) {
+        Some(record) => read::named(PickTarget::Native { within: None }, record),
+        None => selections::picked(PickTarget::Native { within: None }),
+    };
     pick.witness = Some(witness);
     source.mark(
         "value.element.value.inputs.0.reference.value.picks.value.0.witness",
@@ -182,24 +276,28 @@ fn offset_value(source: &Source<'_>, distance: &ScalarDimension) -> Option<f64> 
         .and_then(evaluated)
 }
 
-/// The origin plane or earlier work plane that the placement path of an offset
-/// work plane names: the plane's ordered reference table is its
-/// `AlongDistance` owner, the placement path, and the placement (or, without an
-/// `ExtraOffset` owner, the owner, the placement, and the path), optionally
-/// followed by an `ExtraOffset` owner that a non-null placement `extraOffset`
-/// names (when absent, the plane holds no `ExtraOffset` parameter and its
-/// placement `extraOffset` is absent or null); its one bound input selection is
-/// that path, a persistent entity selection whose primary identity names an
-/// origin plane or an earlier work plane; and the solved frame of the work
-/// plane has that parent plane's normal, in direction within the angular
-/// tolerance, and its origin at `distance` along that normal from the parent's
-/// origin within the linear tolerance. `None` otherwise.
+/// The origin plane, earlier work plane, or planar sketch frame that the
+/// placement path of an offset work plane names: the plane's ordered reference
+/// table is its `AlongDistance` owner, the placement path, and the placement
+/// (or, without an `ExtraOffset` owner, the owner, the placement, and the
+/// path), optionally followed by an `ExtraOffset` owner that a non-null
+/// placement `extraOffset` names (when absent, the plane holds no `ExtraOffset`
+/// parameter and its placement `extraOffset` is absent or null); its one bound
+/// input selection is that path, either a persistent entity selection whose
+/// primary identity names an origin plane or an earlier work plane, or a
+/// `4BD53E5A` v0 sketch-profile selection whose owning planar sketch precedes
+/// the plane; and the solved frame of the work plane has that parent plane's
+/// normal, in direction within the angular tolerance, and its origin at
+/// `distance` along that normal from the parent's origin within the linear
+/// tolerance (for a sketch-profile parent, within linear tolerance along the
+/// normal). `None` otherwise.
 fn offset_known_parent(
     source: &Source<'_>,
     distance: f64,
 ) -> Option<cadmpeg_ir::design::selection::Picked> {
     use crate::design::decode::meta::OriginEntity;
     use crate::records::feature::scope::DesignWorkPlaneInput;
+    use cadmpeg_ir::design::selection::{PickTarget, PrincipalEntity};
     use cadmpeg_ir::math::portable::Portable;
     use cadmpeg_ir::math::{Point3, Vector3};
 
@@ -209,12 +307,10 @@ fn offset_known_parent(
         .input_selections
         .as_deref()?
         .iter();
-    let (Some(DesignWorkPlaneInput::Entity(selection)), None) =
-        (selections.next(), selections.next())
-    else {
+    let (Some(input_selection), None) = (selections.next(), selections.next()) else {
         return None;
     };
-    let record = selection.record_index;
+    let record = input_selection.record_index();
     let placement = crate::design::decode::placement_construction::work_planes::unique_placement(
         source.scope,
         source.read.index.placements,
@@ -269,51 +365,113 @@ fn offset_known_parent(
     if path != record
         || along.local_target() != Some(u64::from(owner))
         || u64::from(lead) != placement.record_index
-        || !sole_type(source, &stream, record)
-            .is_some_and(crate::records::feature::path_features::pipe::is_persistent)
     {
         return None;
     }
-    let (parent_origin, parent_normal, pick) = if let Some(entity @ OriginEntity::Plane(plane)) =
-        source
-            .read
-            .origin_entity(source.scope, selection.primary_identity)
-    {
-        // The XY, XZ, and YZ planes have the Z, Y, and X axes as normals.
-        let mut normal = [0.0; 3];
-        *normal.get_mut(2_usize.checked_sub(plane)?)? = 1.0;
-        (
-            Point3::new(0.0, 0.0, 0.0),
-            Vector3::new(normal[0], normal[1], normal[2]),
-            source.read.origin_pick(source.scope, record, entity),
-        )
-    } else {
-        let parent_scope = source
-            .read
-            .work_plane_for_identity(source.scope, selection.primary_identity)
-            .filter(|parent| parent.record_index != source.scope.record_index)?;
-        let parent_frame = work_plane(parent_scope)?;
-        let pick = source.read.datum(parent_scope)?;
-        (
-            parent_frame.origin.get(),
-            Vector3::from(parent_frame.normal),
-            pick,
-        )
-    };
     let frame = work_plane(source.scope)?;
     let origin = frame.origin.get();
     let tolerances = source.read.tolerances;
     let (linear, angular) = (tolerances.linear.get(), tolerances.angular.get());
     let frame_normal = Vector3::from(frame.normal);
-    let delta = Vector3::new(
-        origin.x - parent_origin.x,
-        origin.y - parent_origin.y,
-        origin.z - parent_origin.z,
-    ) - parent_normal.scale(distance);
-    (frame_normal.dot(parent_normal) > 0.0
-        && frame_normal.cross(parent_normal).norm() <= angular.portable_sin()
-        && delta.norm() <= linear)
-        .then_some(pick)
+    match input_selection {
+        DesignWorkPlaneInput::Entity(selection) => {
+            if !sole_type(source, &stream, record)
+                .is_some_and(crate::records::feature::path_features::pipe::is_persistent)
+            {
+                return None;
+            }
+            let (parent_origin, parent_normal, pick) =
+                if let Some(entity @ OriginEntity::Plane(plane)) = source
+                    .read
+                    .origin_entity(source.scope, selection.primary_identity)
+                    .or_else(|| {
+                        source
+                            .read
+                            .root_origin_entity(source.scope, selection.primary_identity)
+                    })
+                {
+                    // The XY, XZ, and YZ planes have the Z, Y, and X axes as normals.
+                    let mut normal = [0.0; 3];
+                    *normal.get_mut(2_usize.checked_sub(plane)?)? = 1.0;
+                    (
+                        Point3::new(0.0, 0.0, 0.0),
+                        Vector3::new(normal[0], normal[1], normal[2]),
+                        source.read.origin_pick(source.scope, record, entity),
+                    )
+                } else {
+                    let parent_scope = source
+                        .read
+                        .work_plane_for_identity(source.scope, selection.primary_identity)
+                        .filter(|parent| parent.record_index != source.scope.record_index)?;
+                    let parent_id = crate::record_ids::neutral_feature_id(parent_scope);
+                    if source
+                        .read
+                        .order
+                        .as_ref()
+                        .is_some_and(|order| !order.precedes(&parent_id, source.feature))
+                    {
+                        return None;
+                    }
+                    let parent_frame = work_plane(parent_scope)?;
+                    let pick = source.read.datum(parent_scope)?;
+                    (
+                        parent_frame.origin.get(),
+                        Vector3::from(parent_frame.normal),
+                        pick,
+                    )
+                };
+            let delta = Vector3::new(
+                origin.x - parent_origin.x,
+                origin.y - parent_origin.y,
+                origin.z - parent_origin.z,
+            ) - parent_normal.scale(distance);
+            (frame_normal.dot(parent_normal) > 0.0
+                && frame_normal.cross(parent_normal).norm() <= angular.portable_sin()
+                && delta.norm() <= linear)
+                .then_some(pick)
+        }
+        DesignWorkPlaneInput::SketchProfile(profile) => {
+            if !sole_type(source, &stream, record).is_some_and(|design_type| {
+                design_type.version == 0
+                    && design_type.type_guid.as_str().eq_ignore_ascii_case(
+                        crate::design::decode::operands::work_constructions::SKETCH_PROFILE_TYPE_GUID,
+                    )
+            }) {
+                return None;
+            }
+            let (sketch, sketch_feature, sketch_frame) = source
+                .read
+                .sketch_for_scope(source.scope, profile.sketch_record_index)?;
+            if source
+                .read
+                .order
+                .as_ref()
+                .is_some_and(|order| !order.precedes(&sketch_feature, source.feature))
+            {
+                return None;
+            }
+            let parent_origin = sketch_frame.origin.get();
+            let parent_normal = Vector3::from(sketch_frame.z_axis);
+            let delta = Vector3::new(
+                origin.x - parent_origin.x,
+                origin.y - parent_origin.y,
+                origin.z - parent_origin.z,
+            ) - parent_normal.scale(distance);
+            (frame_normal.dot(parent_normal) > 0.0
+                && frame_normal.cross(parent_normal).norm() <= angular.portable_sin()
+                && delta.dot(parent_normal).abs() <= linear)
+                .then(|| {
+                    read::named(
+                        PickTarget::SketchFrame {
+                            sketch,
+                            entity: PrincipalEntity::XyPlane,
+                        },
+                        record,
+                    )
+                })
+        }
+        DesignWorkPlaneInput::Recipe(_) | DesignWorkPlaneInput::SketchCurve(_) => None,
+    }
 }
 
 /// The evaluated number of `parameter`.
@@ -929,21 +1087,34 @@ fn angle_rule(source: &mut Source<'_>) -> Option<Result<RuleReading, &'static st
 /// length.
 const PATH_REF_TYPE: u32 = 13;
 
-/// The path input and the `PathDistance` parameter of a work plane whose
+/// One resolved path input of a `refType` 13 plane.
+enum PathInput {
+    Recipe(u32),
+    SketchCurve {
+        record: u32,
+        target: cadmpeg_ir::design::selection::PickTarget,
+    },
+}
+
+/// The path inputs and the `PathDistance` parameter of a work plane whose
 /// placement has `refType` 13: the placement in its checked solved form with
 /// null origin, X-axis, and Z-axis references, plane-reference and
 /// edge-reference count zero, and one value that names the `PathDistance`
-/// owner, a scope frame with no reference record, a reference table of that
-/// owner, the placement, one input, and one `ExtraOffset` owner, a
-/// dimensionless `PathDistance` parameter with an evaluated value from 0 to
-/// 1, the input with one registered type, the recipe-selection type, every
-/// `ExtraOffset` parameter an evaluated zero, and a placement `extraOffset`
-/// that is absent, null, or names that owner as the owner of an
-/// `ExtraOffset` length parameter. `None` for another `refType` or no unique placement;
-/// otherwise why the input is not read.
+/// owner, a scope frame with no reference record, a reference table of either:
+/// - `[owner, lead, path, extra]` where `extra` owns an evaluated-zero
+///   `ExtraOffset` parameter, or
+/// - `[owner, lead, path]` with no `ExtraOffset` parameter and absent/null
+///   placement `extraOffset`,
+///
+/// a dimensionless `PathDistance` parameter with an evaluated value from 0 to
+/// 1, and its input either a recipe selection with one registered type or a
+/// persistent sketch-curve selection resolving uniquely to an earlier sketch
+/// curve. `None` for another `refType` or no unique placement; otherwise why
+/// the input is not read.
 fn path_rule_inputs(
     source: &Source<'_>,
-) -> Option<Result<(u32, cadmpeg_ir::design::ids::ParameterId), &'static str>> {
+) -> Option<Result<(Vec<PathInput>, cadmpeg_ir::design::ids::ParameterId), &'static str>> {
+    use crate::records::feature::scope::DesignWorkPlaneInput;
     let placement = crate::design::decode::placement_construction::work_planes::unique_placement(
         source.scope,
         source.read.index.placements,
@@ -982,28 +1153,41 @@ fn path_rule_inputs(
             .values()
             .copied()
             .collect::<Vec<u32>>();
-        let [owner, lead, path, extra] = members.as_slice() else {
-            return Err(TABLE);
+        let (owner, path_records, has_extra) = match members.as_slice() {
+            [owner, lead, path, extra]
+                if u64::from(*lead) == placement.record_index
+                    && distance.local_target() == Some(u64::from(*owner))
+                    && source
+                        .held("ExtraOffset")
+                        .iter()
+                        .any(|parameter| source.is_owned_by(parameter, *extra)) =>
+            {
+                if fields
+                    .extra_offset
+                    .as_ref()
+                    .filter(|named| !named.is_null())
+                    .is_some_and(|named| named.local_target() != Some(u64::from(*extra)))
+                {
+                    return Err(
+                        "its extraOffset names no ExtraOffset owner of its reference table",
+                    );
+                }
+                (*owner, std::slice::from_ref(path), true)
+            }
+            [owner, lead, path]
+                if u64::from(*lead) == placement.record_index
+                    && distance.local_target() == Some(u64::from(*owner))
+                    && source.held("ExtraOffset").is_empty()
+                    && fields.extra_offset.as_ref().is_none_or(
+                        crate::records::placement_construction::PlacementReference::is_null,
+                    ) =>
+            {
+                (*owner, std::slice::from_ref(path), false)
+            }
+            _ => return Err(TABLE),
         };
-        if u64::from(*lead) != placement.record_index
-            || distance.local_target() != Some(u64::from(*owner))
-            || !source
-                .held("ExtraOffset")
-                .iter()
-                .any(|parameter| source.is_owned_by(parameter, *extra))
-        {
-            return Err(TABLE);
-        }
-        if fields
-            .extra_offset
-            .as_ref()
-            .filter(|named| !named.is_null())
-            .is_some_and(|named| named.local_target() != Some(u64::from(*extra)))
-        {
-            return Err("its extraOffset names no ExtraOffset owner of its reference table");
-        }
         let distance = source
-            .owner(*owner, &ValueKind::Quantity(Quantity::REAL))
+            .owner(owner, &ValueKind::Quantity(Quantity::REAL))
             .filter(|parameter| {
                 super::pattern::has_role(parameter, "PathDistance")
                     && evaluated(parameter).is_some_and(|value| (0.0..=1.0).contains(&value))
@@ -1011,12 +1195,54 @@ fn path_rule_inputs(
             .map(|parameter| parameter.id.clone())
             .ok_or("its placement value names no dimensionless PathDistance parameter of the plane with an evaluated value from 0 to 1")?;
         let stream = design_stream(source)?;
-        if !sole_type(source, &stream, *path)
-            .is_some_and(crate::records::feature::path_features::pipe::is_recipe)
-        {
+        let recorded = source
+            .scope
+            .work_plane_frame()
+            .and_then(|frame| frame.input_selections.as_deref())
+            .unwrap_or_default();
+        let mut seen = std::collections::BTreeSet::new();
+        let mut resolved_paths = Vec::with_capacity(path_records.len());
+        for &path in path_records {
+            if !seen.insert(path) {
+                return Err(TABLE);
+            }
+            let Some(design_type) = sole_type(source, &stream, path) else {
+                return Err("its input is not a recipe selection with one registered type");
+            };
+            if crate::records::feature::path_features::pipe::is_recipe(design_type) {
+                if !has_extra && path_records.len() != 1 {
+                    return Err(TABLE);
+                }
+                resolved_paths.push(PathInput::Recipe(path));
+                continue;
+            }
+            if !has_extra
+                && crate::records::feature::path_features::pipe::is_persistent(design_type)
+            {
+                let mut named = recorded.iter().filter(|entry| entry.record_index() == path);
+                let Some(DesignWorkPlaneInput::SketchCurve(curve)) = named.next() else {
+                    return Err("its input is not a recipe selection with one registered type");
+                };
+                if named.next().is_some() {
+                    return Err("its input is not a recipe selection with one registered type");
+                }
+                let Some(target) = source.read.sketch_curve_target(
+                    source.scope,
+                    curve.sketch_placement_record,
+                    curve.curve_identity,
+                    source.feature,
+                ) else {
+                    return Err("its input is not a recipe selection with one registered type");
+                };
+                resolved_paths.push(PathInput::SketchCurve {
+                    record: path,
+                    target,
+                });
+                continue;
+            }
             return Err("its input is not a recipe selection with one registered type");
         }
-        Ok((*path, distance))
+        Ok((resolved_paths, distance))
     })())
 }
 
@@ -1025,20 +1251,33 @@ fn path_rule_inputs(
 /// `PathDistance` ratio and `Perpendicular` to the path. `None` for another
 /// `refType` or no unique placement; otherwise why the roles are not stated.
 fn path_rule(source: &mut Source<'_>) -> Option<Result<RuleReading, &'static str>> {
-    let (path, distance) = match path_rule_inputs(source)? {
+    let (paths, distance) = match path_rule_inputs(source)? {
         Ok(inputs) => inputs,
         Err(reason) => return Some(Err(reason)),
+    };
+    let path_selection = |source: &mut Source<'_>| {
+        let picks: Vec<_> = paths
+            .iter()
+            .map(|input| match input {
+                PathInput::Recipe(record) => read::named(
+                    cadmpeg_ir::design::selection::PickTarget::Native { within: None },
+                    *record,
+                ),
+                PathInput::SketchCurve { record, target } => read::named(target.clone(), *record),
+            })
+            .collect();
+        source.selection(picks, "the path of the plane")
     };
     let inputs = vec![
         ConstructionInput {
             value: Some(ScalarDimension::Ratio(Dimension::Parameter(distance))),
             ..body::input(
-                source.records([path], "the path of the plane"),
+                path_selection(source),
                 Some((Subject::Whole, Relation::AtParameter)),
             )
         },
         body::input(
-            source.records([path], "the path of the plane"),
+            path_selection(source),
             Some((Subject::Whole, Relation::Perpendicular)),
         ),
     ];
