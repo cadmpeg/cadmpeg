@@ -608,15 +608,21 @@ fn a_body_recipe_whose_face_clauses_name_no_face_of_a_body_selects_its_design_li
 }
 
 #[test]
-fn design_link_does_not_override_unanimous_preceding_body_clauses() {
+fn a_design_link_selects_the_body_when_every_face_clause_reaches_another_body() {
+    // Body 7 holds face 70. A later join gives that face the tags of body 8.
+    let links = [(7, 5), (8, 7)];
+    let clauses: &[&[&str]] = &[&["f3d:brep:entity#70"]];
     assert_eq!(
-        design_linked_topology_case(
-            "312",
-            7,
-            &[(7, 5), (8, 7)],
-            &[&["f3d:brep:entity#70"]],
-            |_| {}
-        ),
+        design_linked_topology_case("308", 7, &links, clauses, |_| {}),
+        Some(8)
+    );
+    assert_eq!(
+        design_linked_topology_case("308", 5, &links, clauses, |_| {}),
+        Some(7)
+    );
+    // No body stores the recipe's pair, so the clauses select the body.
+    assert_eq!(
+        design_linked_topology_case("312", 7, &links, clauses, |_| {}),
         Some(7)
     );
 }
