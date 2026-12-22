@@ -2194,15 +2194,15 @@ Bounded-face Chamfer members are tracked in DR-481.
 
 **Note.** The decoder admits a set list only when each set names an edge group and has one of the forms of `f3d.md`. Another list stays native with `feature.fillet-set-list-native`, and the design layer pairs the parameters with the groups by order.
 
-### DR-4212A. Flags of chordal, two-offset, and variable Fillet sets
+### DR-4212A. Curvature-continuity flag of a two-offset Fillet set
 
-**Question.** Does a chordal or variable set of the current form store curvature continuity at offset 25, does a two-offset set without curvature continuity store `0` there, and does a two-offset or variable set without tangent chain store `0` at offset 26?
+**Question.** Which value of the curvature-continuity byte of a two-offset set states curvature continuity, and which section does each value give?
 
-**Known.** `f3d.md` §3.1 "The current set form stores ten zero bytes" gives the two bytes. A constant set stores both flags at these offsets, and a chordal set stores tangent chain at offset 26. A two-offset set with curvature continuity and tangent chain stores `1` at both offsets. A variable set with tangent chain stores `1` at offset 26.
+**Known.** `f3d.md` §3.1 "The current set form stores ten zero bytes" gives the byte at offset 25. Two-offset sets store `0` or `1` there. Sets that differ only in this byte give the same solid. The Fusion API returns curvature continuity for `1` and tangent continuity for `0`. A set created through the API with curvature continuity stores `0`, and one created with tangent continuity stores `1`.
 
-**Need.** A chordal and a variable Fillet with curvature continuity, a two-offset Fillet without curvature continuity, and a two-offset and a variable Fillet without tangent chain.
+**Need.** The continuity that the Fillet dialog shows for a two-offset set with each value, and a two-offset set whose section is curvature continuous.
 
-**Note.** The decoder reads the bytes of every law at these offsets. It charges `feature.fillet-set-flag-assumed` for curvature continuity on a chordal or variable set, for a two-offset set without curvature continuity, and for a two-offset or variable set without tangent chain.
+**Note.** The decoder states no section profile for a two-offset set and charges `feature.fillet-set-flag-assumed` for each value. The native record keeps the byte.
 
 ### DR-4212B. Padding bytes of the current Fillet set form
 

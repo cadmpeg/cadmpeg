@@ -52,7 +52,7 @@ fn decoded(sets: &[Set]) -> (Value, Vec<Value>, usize) {
 }
 
 /// The size of `set`, in millimetres, and its profile.
-fn assert_set(ir: &Value, set: &Value, kind: &str, sizes: &[f64], profile: &str) {
+fn assert_set(ir: &Value, set: &Value, kind: &str, sizes: &[f64], profile: Option<&str>) {
     let section = &set["section"];
     let size = &section["size"];
     assert_eq!(size["kind"], kind, "{set}");
@@ -70,7 +70,12 @@ fn assert_set(ir: &Value, set: &Value, kind: &str, sizes: &[f64], profile: &str)
     for (stated, expected) in stated.iter().zip(sizes) {
         assert!((stated - expected).abs() < 1e-9, "{stated}: {set}");
     }
-    assert_eq!(section["profile"]["kind"], profile, "{set}");
+    assert_eq!(section["profile"]["kind"].as_str(), profile, "{set}");
+}
+
+/// How `set` extends its picked edges.
+fn propagation(set: &Value) -> &Value {
+    &set["edges"]["picks"]["value"]["terms"][0]["propagation"]["kind"]
 }
 
 fn offsets(reversed: bool) -> Set {
@@ -82,29 +87,17 @@ fn offsets(reversed: bool) -> Set {
 }
 
 #[test]
-fn a_two_offset_set_keeps_its_offsets_and_its_continuity() {
-    let (ir, sets) = fillet(&[offsets(false)]);
+fn a_two_offset_set_keeps_its_offsets() {
+    let (ir, sets, _) = decoded(&[offsets(false)]);
     assert_eq!(sets.len(), 1);
-    assert_set(
-        &ir,
-        &sets[0],
-        "offsets",
-        &[2.0, 4.0],
-        "curvature_continuous",
-    );
+    assert_set(&ir, &sets[0], "offsets", &[2.0, 4.0], None);
 }
 
 #[test]
 fn a_reversed_two_offset_set_exchanges_its_support_faces() {
-    let (ir, sets) = fillet(&[offsets(true)]);
+    let (ir, sets, _) = decoded(&[offsets(true)]);
     assert_eq!(sets.len(), 1);
-    assert_set(
-        &ir,
-        &sets[0],
-        "offsets",
-        &[4.0, 2.0],
-        "curvature_continuous",
-    );
+    assert_set(&ir, &sets[0], "offsets", &[4.0, 2.0], None);
 }
 
 #[test]
@@ -114,70 +107,50 @@ fn a_variable_set_with_one_midpoint_states_its_radii_and_its_continuity() {
         middle: vec![[0.5, 0.4]],
     })]);
     assert_eq!(sets.len(), 1);
-    assert_set(&ir, &sets[0], "variable", &[1.0, 4.0, 3.0], "circular");
+    assert_set(
+        &ir,
+        &sets[0],
+        "variable",
+        &[1.0, 4.0, 3.0],
+        Some("circular"),
+    );
 }
 
 #[test]
-fn an_inferred_flag_of_a_set_is_charged() {
+fn the_flags_of_every_law_but_two_offsets_are_stated_without_a_loss() {
     let variable = || Law::Variable {
         ends: [0.1, 0.2],
         middle: Vec::new(),
     };
-    let continuous = |law| Set {
-        curvature_continuity: true,
-        ..Set::new(law)
-    };
-    for (set, kind, sizes, profile) in [
-        (
-            continuous(Law::Chord(0.2)),
-            "chord",
-            &[2.0][..],
-            "curvature_continuous",
-        ),
-        (
-            continuous(variable()),
-            "variable",
-            &[1.0, 2.0],
-            "curvature_continuous",
-        ),
-        (
-            Set {
-                tangent_chain: false,
-                ..Set::new(variable())
-            },
-            "variable",
-            &[1.0, 2.0],
-            "circular",
-        ),
-        (
-            Set {
-                curvature_continuity: false,
-                ..offsets(false)
-            },
-            "offsets",
-            &[2.0, 4.0],
-            "circular",
-        ),
-        (
-            Set {
-                tangent_chain: false,
-                ..offsets(false)
-            },
-            "offsets",
-            &[2.0, 4.0],
-            "curvature_continuous",
-        ),
+    for (law, kind, sizes) in [
+        (Law::Radius(0.1), "radius", &[1.0][..]),
+        (Law::Chord(0.2), "chord", &[2.0]),
+        (variable(), "variable", &[1.0, 2.0]),
     ] {
-        let (ir, sets, assumed) = decoded(&[set]);
-        assert_set(&ir, &sets[0], kind, sizes, profile);
-        assert_eq!(assumed, 1, "{kind}, {profile}");
+        let (ir, sets) = fillet(&[Set {
+            curvature_continuity: true,
+            tangent_chain: false,
+            ..Set::new(law)
+        }]);
+        assert_set(&ir, &sets[0], kind, sizes, Some("curvature_continuous"));
+        assert_eq!(propagation(&sets[0]), "off", "{kind}");
     }
-    let unchained = |law| Set {
-        tangent_chain: false,
-        ..Set::new(law)
-    };
-    fillet(&[unchained(Law::Radius(0.1))]);
-    fillet(&[unchained(Law::Chord(0.2))]);
+}
+
+#[test]
+fn a_two_offset_set_charges_either_continuity_and_states_its_tangent_chain() {
+    for curvature_continuity in [false, true] {
+        for (tangent_chain, stated) in [(false, "off"), (true, "connected")] {
+            let (ir, sets, assumed) = decoded(&[Set {
+                curvature_continuity,
+                tangent_chain,
+                ..offsets(false)
+            }]);
+            assert_set(&ir, &sets[0], "offsets", &[2.0, 4.0], None);
+            assert_eq!(propagation(&sets[0]), stated);
+            assert_eq!(assumed, 1);
+        }
+    }
 }
 
 #[test]
@@ -188,12 +161,18 @@ fn a_set_keeps_its_continuity_where_its_padding_holds_bytes() {
         ..Set::new(Law::Radius(0.25))
     }]);
     assert_eq!(sets.len(), 1);
-    assert_set(&ir, &sets[0], "radius", &[2.5], "curvature_continuous");
+    assert_set(
+        &ir,
+        &sets[0],
+        "radius",
+        &[2.5],
+        Some("curvature_continuous"),
+    );
 }
 
 #[test]
 fn one_fillet_states_the_law_of_each_of_its_sets() {
-    let (ir, sets) = fillet(&[
+    let (ir, sets, assumed) = decoded(&[
         Set::new(Law::Radius(0.1)),
         Set::new(Law::Chord(0.2)),
         Set::new(Law::Variable {
@@ -202,17 +181,12 @@ fn one_fillet_states_the_law_of_each_of_its_sets() {
         }),
         offsets(true),
     ]);
+    assert_eq!(assumed, 1);
     let [radius, chord, variable, reversed] = sets.as_slice() else {
         panic!("four sets: {sets:?}")
     };
-    assert_set(&ir, radius, "radius", &[1.0], "circular");
-    assert_set(&ir, chord, "chord", &[2.0], "circular");
-    assert_set(&ir, variable, "variable", &[1.0, 2.0], "circular");
-    assert_set(
-        &ir,
-        reversed,
-        "offsets",
-        &[4.0, 2.0],
-        "curvature_continuous",
-    );
+    assert_set(&ir, radius, "radius", &[1.0], Some("circular"));
+    assert_set(&ir, chord, "chord", &[2.0], Some("circular"));
+    assert_set(&ir, variable, "variable", &[1.0, 2.0], Some("circular"));
+    assert_set(&ir, reversed, "offsets", &[4.0, 2.0], None);
 }
