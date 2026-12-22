@@ -14908,14 +14908,14 @@ Parsed by:
 
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
-| 0 | 1 | `marker` | `u8` | little | spec | byte `1`, eight lock bytes · value `1` |
+| 0 | 1 | `marker` | `u8` | little | spec | Each slot is a u32 count, `0` or `1` · value `1` |
 | 4 | 1 | `locked` | `u8` | little | spec | stores the lock byte at entry offset 4 |
 | 21 | 4 | `code` | `u32` | little | spec | Entry offset 21 stores the u32 freedom code |
 
 Unstated regions:
 
-- `1..4` (3 B): Lock bytes before the lock byte at offset 4; zero.
-- `5..21` (16 B): Zero lock bytes after offset 4, the f64 π, and the u32 word. A word-`1` entry stores an f64 after the code.
+- `1..4` (3 B): High bytes of the u32 slot count; zero.
+- `5..21` (16 B): The empty expression, the first f64, and the u32 word. An f64 value follows the code.
 
 ## `assembly_motion_suffix`
 
@@ -15656,6 +15656,38 @@ Offsets are relative to the paired indexed header. The offsets hold when both re
 | 42 | 4 | `scale` | `f32` | little | spec | twelve zero bytes, the f32 `1.0`, two zero bytes · value `1.0` |
 | 46 | 2 | `zero_run_3` | `bytes[2]` | little | spec | twelve zero bytes, the f32 `1.0`, two zero bytes · value `[0, 0]` |
 | 48 | 11 | `container_closing` | `bytes[11]` | little | spec | two zero bytes, and the sketch container reference |
+
+## `sketch_item_dimension_frame_head_typed`
+
+Spec §Records of a Sketch item · layout: byte offsets · size: 79 B
+
+Offsets are relative to the frame's indexed header in the container generation that writes typed references. Derived: each measured member, the typed reference and its u32 relation ordinal, is 55 bytes and the first starts at 79.
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 11 | `indexed_header` | `bytes[11]` | little | spec | a dimension frame stores, in order: the indexed header, eight zero bytes, `u8 1`, the u32 operand count `n` |
+| 11 | 8 | `zero_run` | `bytes[8]` | little | spec | a dimension frame stores, in order: the indexed header, eight zero bytes, `u8 1`, the u32 operand count `n` · value `[0, 0, 0, 0, 0, 0, 0, 0]` |
+| 19 | 1 | `marker` | `u8` | little | spec | a dimension frame stores, in order: the indexed header, eight zero bytes, `u8 1`, the u32 operand count `n` · value `1` |
+| 20 | 4 | `operand_count` | `u32` | little | spec | a dimension frame stores, in order: the indexed header, eight zero bytes, `u8 1`, the u32 operand count `n` |
+| 24 | 51 | `null_locus` | `bytes[51]` | little | spec | Its null locus is the typed reference to record index `0` |
+| 75 | 4 | `null_locus_ordinal` | `u32` | little | spec | the u32 relation ordinal follows each operand |
+
+## `sketch_item_dimension_frame_paired_typed`
+
+Spec §Records of a Sketch item · layout: byte offsets · size: 139 B
+
+Offsets are relative to the paired indexed header in the container generation that writes typed references.
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 11 | `paired_header` | `bytes[11]` | little | spec | the paired indexed header, eight zero bytes, the typed sketch container reference, twelve zero bytes, the f32 `1.0` |
+| 11 | 8 | `zero_run` | `bytes[8]` | little | spec | the paired indexed header, eight zero bytes, the typed sketch container reference, twelve zero bytes, the f32 `1.0` · value `[0, 0, 0, 0, 0, 0, 0, 0]` |
+| 19 | 51 | `container` | `bytes[51]` | little | spec | the paired indexed header, eight zero bytes, the typed sketch container reference, twelve zero bytes, the f32 `1.0` |
+| 70 | 12 | `zero_run_2` | `bytes[12]` | little | spec | the paired indexed header, eight zero bytes, the typed sketch container reference, twelve zero bytes, the f32 `1.0` · value `[0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]` |
+| 82 | 4 | `scale` | `f32` | little | spec | the paired indexed header, eight zero bytes, the typed sketch container reference, twelve zero bytes, the f32 `1.0` · value `1.0` |
+| 86 | 1 | `flag` | `u8` | little | spec | the paired flag byte `0` or `1` |
+| 87 | 1 | `zero` | `u8` | little | spec | the paired flag byte `0` or `1`, a zero byte · value `0` |
+| 88 | 51 | `container_closing` | `bytes[51]` | little | spec | a zero byte, and the typed sketch container reference |
 
 ## `sketch_item_dimension_owner`
 
@@ -17710,7 +17742,9 @@ The one-input form. Each further input reference adds 11 bytes after the first o
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
 | 48 | 1 | `prefix_marker` | `u8` | little | spec | The version-16 placement carrier stores 37 zero bytes |
 | 49 | 11 | `construction_reference` | `bytes[11]` | little | spec | The version-16 placement carrier stores 37 zero bytes |
-| 60 | 9 | `reference_suffix` | `bytes[9]` | little | spec | The version-16 placement carrier stores 37 zero bytes · value `[0, 0, 0, 0, 0, 0, 0, 0, 0]` |
+| 60 | 7 | `reference_suffix` | `bytes[7]` | little | spec | The version-16 placement carrier stores 37 zero bytes · value `[0, 0, 0, 0, 0, 0, 0]` |
+| 67 | 1 | `z_flip` | `u8` | little | spec | The version-16 placement carrier stores 37 zero bytes |
+| 68 | 1 | `identity_marker` | `u8` | little | spec | The version-16 placement carrier stores 37 zero bytes · value `0` |
 | 69 | 128 | `matrix` | `f64[16]` | little | spec | The version-16 placement carrier stores 37 zero bytes |
 | 285 | 4 | `input_count` | `u32` | little | spec | It stores a u32 input count `C` at offset 285 |
 | 289 | 11 | `first_input_reference` | `bytes[11]` | little | spec | It stores a u32 input count `C` at offset 285 |
@@ -17721,6 +17755,28 @@ Unstated regions:
 - `0..48` (48 B): Carrier fields outside the solved-frame prefix, the input run and the backlink.
 - `197..285` (88 B): Carrier fields outside the solved-frame prefix, the input run and the backlink.
 - `300..377` (77 B): Carrier fields outside the solved-frame prefix, the input run and the backlink.
+
+## `coordinate_system_direct_carrier_v16`
+
+Spec §3.1 · layout: byte offsets · size: 410 B
+
+The one-input form. Each further input reference adds 11 bytes after the first one, and the scope backlink is the final 11 bytes.
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 48 | 1 | `prefix_marker` | `u8` | little | spec | A `CoordinateSystem` scope stores its solved frame in a version-16 placement carrier |
+| 49 | 11 | `construction_reference` | `bytes[11]` | little | spec | A `CoordinateSystem` scope stores its solved frame in a version-16 placement carrier |
+| 60 | 9 | `reference_suffix` | `bytes[9]` | little | spec | A `CoordinateSystem` scope stores its solved frame in a version-16 placement carrier · value `[0, 0, 0, 0, 0, 0, 0, 0, 0]` |
+| 69 | 128 | `matrix` | `f64[16]` | little | spec | A `CoordinateSystem` scope stores its solved frame in a version-16 placement carrier |
+| 307 | 4 | `input_count` | `u32` | little | spec | A `CoordinateSystem` scope stores its solved frame in a version-16 placement carrier |
+| 311 | 11 | `first_input_reference` | `bytes[11]` | little | spec | A `CoordinateSystem` scope stores its solved frame in a version-16 placement carrier |
+| 399 | 11 | `scope_backlink` | `bytes[11]` | little | derived | The one-input carrier length 399 + 11 minus 11. |
+
+Unstated regions:
+
+- `0..48` (48 B): Carrier fields outside the solved-frame prefix, the input run and the backlink.
+- `197..307` (110 B): Carrier fields outside the solved-frame prefix, the input run and the backlink.
+- `322..399` (77 B): Carrier fields outside the solved-frame prefix, the input run and the backlink.
 
 ## `assembly_ownerless_as_built_scope_378`
 

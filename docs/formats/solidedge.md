@@ -403,8 +403,10 @@ offsets 10 and 18 are the centre x and y in the profile frame, and the
 A member of class `CLSID_JArc2d` is a circular arc. The `f64` at object
 offsets 10, 18 and 26 are the centre x, y and the radius. The `f64` at
 offsets 35 and 43 are the start and end angles, measured from the local x
-axis towards the local y axis. The arc runs from the start angle to the end
-angle in that sense.
+axis towards the local y axis. The byte at offset 34 is the direction in
+which the arc runs from the start angle to the end angle: `1` from the local
+x axis towards the local y axis, `0` in the opposite sense. Any other value is
+read as `1` with `sketch.arc-direction-assumed`.
 
 A member of class `CLSID_JBspCurve2d` is a spline curve.
 The `u32` at object offset 18 is the pole count `n`.
@@ -562,8 +564,24 @@ profile plane.
 
 The profile side is a `Double Value Object` of an extruded feature. Value `1`
 is the left side of the profile and value `2` is the right side. The slot
-names no object in the first feature of a document. The profile side does
-not change the extent, the side or the geometry of the feature.
+names no object in the first feature of a document. For a closed profile, the
+profile side does not change the extent, the side or the geometry of the
+feature.
+
+A profile is open when a curve end does not meet another curve end. Points,
+full circles and closed loops that touch do not make a profile open. For an
+open profile, the direction that left and right refer to is not settled
+(DR-4247). For open chains of line members, the decoder assumes the stored
+direction of the members, with the profile normal towards the viewer. It
+states `solidedge:open-profile-side` as native text `left` or `right` on the
+typed extrusion and charges `feature.open-profile-side-assumed`. The
+assumption requires that each member starts where the member before it in the
+chain ends, and that the member list stores the members in that order.
+
+Any other open profile, an unread slot or a value other than `1` or `2` keeps
+its extent and gets `feature.open-profile-side-unread`, with the reason. A
+closed profile states no open-profile side and gets no loss for that side.
+
 For a feature with several profiles, a null profile-side reference is read
 as no profile-side selection with `feature.profile-side-assumed`. A nonzero
 reference must name a readable `Double Value Object`. If it does not read,
@@ -585,6 +603,10 @@ Extent kind `72` ends at a key point. Its slot at name-end + 184 names a
 | 228 | `u32` identifier of a `ReferencePlaneObject` |
 | 280 | `f64` finite depth in metres |
 | 288 | three `f64` direction components |
+
+The limiting object can also have class `CLSID_JExtRefObject` with the
+vertex geometry class of §7.6. The same point record applies. A link without
+that geometry record does not state a point.
 
 The topology proxy has the vertex geometry class of §7.6. Its geometry
 record stores the model point in metres. The key-point object does not
@@ -750,7 +772,7 @@ A `CLSID_JMPartReference` names a `CLSID_JSite` with the `u32` at object offset 
 
 Read the double objects as in §6.1. Read the first three as x, y and z scale factors under `feature.part-copy-assumed`. Keep each readable factor as a native option. Equal positive factors also state `Link.scale`; unequal factors have no uniform scale. Keep the fourth double as `copy_double_4`, with no semantic assumption.
 
-If the first slot names a `CLSID_JMPartReference`, state `FeatureOperation::Stored` with `StoredOrigin::Linked`. Otherwise keep the native operation. The linked source picks, placement, associativity, mirror controls and separate result body are unread. Set `bodies` to `None` and mark the feature `unstated`. Never assign the final part body to this feature. Charge `feature.part-copy-unread` for the absent operands, including an unread document path or numeric slot. Omit a value that does not read. DR-1017 lists the saves needed to resolve these operands.
+If the first slot names a `CLSID_JMPartReference`, state `FeatureOperation::Stored` with `StoredOrigin::Linked`. Otherwise keep the native operation. The linked source picks, placement, associativity and mirror controls are unread. Mark the feature `unstated`. The document stores each body in its final state only. State the body in `bodies` when all of these conditions hold: the part copy is not suppressed, it is the only unsuppressed feature that can change body state, no feature is rolled back, and the root product definition has one body with the design role (§12.1). Otherwise the result body is unresolved. Charge `feature.part-copy-unread` for an unresolved result body and for the absent operands, including an unread document path or numeric slot. Omit a value that does not read. DR-1017 lists the saves needed to resolve these operands.
 
 ## 7. Holes, rounds, chamfers and thin walls
 
@@ -907,6 +929,10 @@ bytes of the identifier give the geometry class:
 | `92 DA 66 66 16 3A` | circular edge | `u8` `15`, `f64` center (3), `f64` unit axis (3), `f64` start vector (3), `f64` `1`, `f64` `0` |
 | `BE DA BE 91 16 3A` | cylindrical face | `u8` `23`, `f64` point on the axis (3), `f64` unit axis (3), `f64` radius vector (3) |
 | `16 66 43 6B 16 3A` | circular arc | `u8` `16`, `f64` center (3), `f64` unit axis (3), `f64` start vector (3), `f64` `1`, `f64` `0`, `f64` end angle |
+
+The fields at record offsets 1, 25 and 49 have the same positions as
+the center, normal and radius vector of the arc record in §15.6. The arc
+end angle is at record offset 89. These offsets are relative to the kind byte.
 
 The start vector of a circle or an arc is perpendicular to the axis, and its
 length is the radius. The point of the arc at angle `t` is the center plus the
@@ -1853,7 +1879,7 @@ are little-endian.
 | 28 | `u32` feature name count `n` |
 | 32 | feature name: `n` UTF-16LE code units, ending with one NUL code unit |
 
-The feature name is the name of the feature that created the body. The
+The feature name is an internal name of the feature that created the body. The
 entry continues after the feature name. Offsets below count from the end of
 the feature name, `32 + 2n`.
 
@@ -1876,6 +1902,27 @@ while it is hidden. Bit `0x00100000` is clear in the entry of a body whose
 features are all suppressed; that entry has no ordinal field, its name count
 is at offset 24, and it is not read as a body entry. No other bit of the flag word changes with the display
 state. The state is the same for a construction body and for a design body.
+
+A Boolean feature and a hole store no target body that the decoder reads. The
+target is all bodies in the input state when that state has one design body.
+The decoder states this target when no feature is rolled back and one of these
+conditions holds:
+
+- The stream has one body entry and its kind is 1.
+- The stream has no body entry, and the document stores one body, in one
+  region, without the construction role.
+
+The creator is the first active listed feature that can change a body. It is a
+protrusion, base tab or base contour flange. The feature name of a body entry
+is not the item name of a listed feature (§4.3) and does not find the creator.
+A design body can have disconnected regions and has one body entry, so a cut
+that divides a body does not add a design body. A cut, hole, thin wall, round
+or chamfer thus keeps the number of design bodies. The effect of a later
+protrusion or pattern on that number is not proved: the step after it has one
+input body only when each following feature keeps the number, up to the final
+state. A feature with an unread effect on bodies has the same result. A suppressed feature does not
+change the count, and its target is the design body at its position. In all other cases the
+target stays unread.
 
 ### 12.3 Body records of CLSID_JMPartOwner
 
@@ -2605,11 +2652,12 @@ and the projection side are independent: each of the four combinations of
 thickness side `1` or `2` with projection side `1` or `2` is stored, and
 projection side `3` is stored with either thickness side.
 
-The decoder states a readable profile, inside bend radius and finite extent as
-a typed contour flange. The extent amount is always positive.
-Projection side `1` puts it at the start of the span, against the profile
-normal, side `2` at the end, along the normal, and side `3` gives a symmetric
-total amount.
+The decoder resolves the stored profile identifier to a sketch owned by the
+feature or to a listed standalone sketch. It states a readable profile, inside
+bend radius and finite extent as a typed contour flange. The extent amount is
+always positive. Projection side `1` puts it at the start of the span, against
+the profile normal, side `2` at the end, along the normal, and side `3` gives a
+symmetric total amount.
 The stored scalar fields also remain native options. Thickness side, neutral
 factor, relief and width semantics remain incomplete and retain
 `sheet-metal.contour-flange-unread`. A field that does not read adds the same

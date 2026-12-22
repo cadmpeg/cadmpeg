@@ -13022,6 +13022,62 @@ pub(crate) mod sketch_item_dimension_frame_text {
     pub(crate) const ZERO_BYTE: usize = 18;
 }
 
+/// Byte offsets for the `sketch_item_dimension_frame_head_typed` record.
+///
+/// Spec §Records of a Sketch item. Record length 79 B.
+///
+/// ```text
+/// Offsets are relative to the frame's indexed header in the container generation that writes typed references. Derived: each measured member, the typed reference and its u32 relation ordinal, is 55 bytes and the first starts at 79.
+/// ```
+pub(crate) mod sketch_item_dimension_frame_head_typed {
+    /// Offset of `zero_run` (`bytes[8]`). Spec §Records of a Sketch item.
+    pub(crate) const ZERO_RUN: usize = 11;
+    /// Stated value of `zero_run` (`bytes[8]`). Spec §Records of a Sketch item.
+    pub(crate) const ZERO_RUN_VALUE: [u8; 8] = [0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00];
+    /// Offset of `marker` (`u8`). Spec §Records of a Sketch item.
+    pub(crate) const MARKER: usize = 19;
+    /// Stated value of `marker` (`u8`). Spec §Records of a Sketch item.
+    pub(crate) const MARKER_VALUE: u8 = 1;
+    /// Offset of `operand_count` (`u32`, little-endian). Spec §Records of a Sketch item.
+    pub(crate) const OPERAND_COUNT: usize = 20;
+    /// Offset of `null_locus` (`bytes[51]`). Spec §Records of a Sketch item.
+    pub(crate) const NULL_LOCUS: usize = 24;
+}
+
+/// Byte offsets for the `sketch_item_dimension_frame_paired_typed` record.
+///
+/// Spec §Records of a Sketch item. Record length 139 B.
+///
+/// ```text
+/// Offsets are relative to the paired indexed header in the container generation that writes typed references.
+/// ```
+pub(crate) mod sketch_item_dimension_frame_paired_typed {
+    /// Offset of `zero_run` (`bytes[8]`). Spec §Records of a Sketch item.
+    pub(crate) const ZERO_RUN: usize = 11;
+    /// Stated value of `zero_run` (`bytes[8]`). Spec §Records of a Sketch item.
+    pub(crate) const ZERO_RUN_VALUE: [u8; 8] = [0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00];
+    /// Offset of `container` (`bytes[51]`). Spec §Records of a Sketch item.
+    pub(crate) const CONTAINER: usize = 19;
+    /// Offset of `zero_run_2` (`bytes[12]`). Spec §Records of a Sketch item.
+    pub(crate) const ZERO_RUN_2: usize = 70;
+    /// Stated value of `zero_run_2` (`bytes[12]`). Spec §Records of a Sketch item.
+    pub(crate) const ZERO_RUN_2_VALUE: [u8; 12] = [
+        0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+    ];
+    /// Offset of `scale` (`f32`, little-endian). Spec §Records of a Sketch item.
+    pub(crate) const SCALE: usize = 82;
+    /// Stated value of `scale` (`f32`). Spec §Records of a Sketch item.
+    pub(crate) const SCALE_VALUE: f32 = 1.0;
+    /// Offset of `flag` (`u8`). Spec §Records of a Sketch item.
+    pub(crate) const FLAG: usize = 86;
+    /// Offset of `zero` (`u8`). Spec §Records of a Sketch item.
+    pub(crate) const ZERO: usize = 87;
+    /// Stated value of `zero` (`u8`). Spec §Records of a Sketch item.
+    pub(crate) const ZERO_VALUE: u8 = 0;
+    /// Offset of `container_closing` (`bytes[51]`). Spec §Records of a Sketch item.
+    pub(crate) const CONTAINER_CLOSING: usize = 88;
+}
+
 /// Byte offsets for the `base_feature_zero_record` record.
 ///
 /// Spec §Records of a Base Feature design. Record length 22 B.
@@ -14933,17 +14989,29 @@ pub(crate) mod joint_origin_direct_carrier_v16 {
     pub(crate) const PREFIX_MARKER: usize = 48;
     /// Offset of `construction_reference` (`bytes[11]`). Spec §3.1.
     pub(crate) const CONSTRUCTION_REFERENCE: usize = 49;
-    /// Stated value of `reference_suffix` (`bytes[9]`). Spec §3.1.
-    pub(crate) const REFERENCE_SUFFIX_VALUE: [u8; 9] =
-        [0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00];
+    /// Stated value of `reference_suffix` (`bytes[7]`). Spec §3.1.
+    pub(crate) const REFERENCE_SUFFIX_VALUE: [u8; 7] = [0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00];
     /// Offset of `matrix` (`f64[16]`, little-endian). Spec §3.1.
     pub(crate) const MATRIX: usize = 69;
     /// Offset of `input_count` (`u32`, little-endian). Spec §3.1.
     pub(crate) const INPUT_COUNT: usize = 285;
-    /// Offset of `first_input_reference` (`bytes[11]`). Spec §3.1.
-    pub(crate) const FIRST_INPUT_REFERENCE: usize = 289;
     /// Offset of `scope_backlink` (`bytes[11]`). Spec §3.1.
     pub(crate) const SCOPE_BACKLINK: usize = 377;
+}
+
+/// Byte offsets for the `coordinate_system_direct_carrier_v16` record.
+///
+/// Spec §3.1. Record length 410 B.
+///
+/// ```text
+/// The one-input form. Each further input reference adds 11 bytes after the first one, and the scope backlink is the final 11 bytes.
+/// ```
+pub(crate) mod coordinate_system_direct_carrier_v16 {
+    /// Stated value of `reference_suffix` (`bytes[9]`). Spec §3.1.
+    pub(crate) const REFERENCE_SUFFIX_VALUE: [u8; 9] =
+        [0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00];
+    /// Offset of `input_count` (`u32`, little-endian). Spec §3.1.
+    pub(crate) const INPUT_COUNT: usize = 307;
 }
 
 /// Byte offsets for the `assembly_version_four_guid_scope` record.

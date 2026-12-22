@@ -72,15 +72,12 @@ fn template_defaults_reference_the_projected_parameters_and_apply_the_rule() {
         cadmpeg_ir::design::ops::sheet_metal::SheetMetalKind::ApplyRule { rule: id, bodies: None }
         if id == &rule.id
     ));
-    for name in ["D1", "Thickness"] {
-        assert!(
-            sheet
-                .native_options
-                .keys()
-                .any(|key| key.as_str().ends_with(name)),
-            "template value {name} is stated"
-        );
-    }
+    // The rule states both values, so the operation does not repeat them.
+    assert!(
+        sheet.native_options.is_empty(),
+        "{:?}",
+        sheet.native_options
+    );
     // `D2` has no unit without a readable allowance form.
     assert!(decoded.report().losses.iter().any(|loss| {
         loss.code == crate::loss::SldprtLossCode::DesignNativeValueOmitted.kind()
@@ -630,6 +627,35 @@ fn competing_template_thickness_names_bind_thickness_and_charge_the_conflict() {
     assert!(decoded.report().losses.iter().any(|loss| {
         loss.code == crate::loss::SldprtLossCode::DesignSheetThicknessNameConflict.kind()
     }));
+}
+
+#[test]
+fn a_template_value_the_rule_does_not_state_stays_an_option() {
+    use cadmpeg_ir::design::ops::sheet_metal::SheetMetalKind;
+
+    let decoded = super::decode(sldprt_with_keyword_classes(
+        br#"<Keywords><Feature Name="Rule" Type="Sheet-Metal" id="31"><Dimension Name="D1">R3.7mm</Dimension><Dimension Name="Thickness">1.3mm</Dimension><Dimension Name="D9">2.5mm</Dimension></Feature></Keywords>"#,
+        &[("moTemplateSheetMetal_c", "Rule", 31)],
+    ));
+    let ir = decoded.ir();
+    let feature = ir
+        .design
+        .features
+        .iter()
+        .find(|feature| feature.name.as_deref() == Some("Rule"))
+        .unwrap();
+    let FeatureOperation::SheetMetal(sheet) = &feature.definition.operation else {
+        panic!("typed template");
+    };
+    assert!(matches!(&sheet.kind, SheetMetalKind::ApplyRule { .. }));
+    let options = sheet
+        .native_options
+        .keys()
+        .map(cadmpeg_ir::design::names::CodecName::as_str)
+        .collect::<Vec<_>>();
+    assert_eq!(options, ["sldprt:D9"]);
+    // Every dimension is still a parameter of the design.
+    assert_eq!(ir.design.parameters.len(), 3);
 }
 
 #[test]

@@ -177,7 +177,7 @@ pub(super) fn bind<'e, 'o>(
             continue;
         };
         let declared = declarations(entity);
-        for pair in object.payload.fields.windows(2) {
+        for pair in object.payload.tokens().windows(2) {
             let [PayloadField::Reference {
                 value: selector,
                 offset: selector_offset,

@@ -284,6 +284,24 @@ digits. The record also has `partQuery` (a query list), `partIdentity`,
 null, of `namespace` and `standardContentParametersId` the empty string, and of
 `configuration` and of the queries of `partQuery` the empty array.
 
+A nonempty reference namespace of the form `e<element>::m<microversion>`
+pins two 24-digit hexadecimal identifiers. It does not state a document ID
+or a document version. The decoder does not use it as a document/version
+identity. A unique captured manifest can supply the document and version
+identity when its element and microversion match the namespace. Its pinned
+version folder and manifest must agree. Ambiguous matches are refused.
+When explicit document/version/element fields select a captured
+studio, its element and microversion must also match the namespace.
+
+When the linked studio is absent, a valid pinned namespace permits
+an imported rollback boundary. The decoder keeps only solid bodies added
+by this step and requires all prior bodies to remain unchanged. The stored
+operation carries their bodydetails under `onshape:bodydetails`. The
+`onshape/history.derived-link-severed` loss names the namespace and the
+reason. Configuration and placement are frozen in host coordinates; they
+are not editable source links. Later features retain the inserted body
+producer identities. This path does not reconstruct missing source history.
+
 The other parameters of the feature are `newUI` (Boolean, default true),
 `preserveActiveSheetMetal` (Boolean, default false), `location` (query list),
 `placement` (enumeration `AT_ORIGIN` or `AT_MATE_CONNECTOR`, default
@@ -753,6 +771,12 @@ A removed face leaves an opening in either direction. The decoder does not map
 the hollow form, a `true` `oppositeDirection`, or another shell form that it
 refuses; a valid record in such a form charges `shell.not-supported`.
 
+Removed-face picks use the `Input` anchor and retain their deterministic IDs
+and stored surface witnesses. When the input rollback evaluation is decoded,
+each pick whose native name identifies one face in that state carries that
+face in `resolved`. A missing or unreadable rollback evaluation supplies no
+resolved face. The decoder does not use final topology to fill this cache.
+
 An unresolved feature retains its operation family and its stored parameters
 as native options. Parameter `items` retain their stored order. Each item's
 `parameters` retain value order within that item. Query lists retain their
@@ -1213,7 +1237,14 @@ copy. A `transformType` other than `TRANSLATION_3D` or `ROTATION` charges
 
 `mirror` stores `patternType` as `PART`, `FACE`, or `FEATURE`. The seed query is
 `entities` for parts and `faces` for faces. `mirrorPlane` selects the
-reflection plane. A part mirror with `operationType=NEW` creates separate
+reflection plane. The reader resolves default planes, earlier active mapped
+`cPlane` frames, and planar faces in rollback body details. Face origins use
+model millimetres. An in-plane axis is selected perpendicular to the surface
+normal; rotation about this normal does not change the reflection. Queries
+with readable picks and no resolved frame retain the typed mirror
+and charge `mirror.plane-unresolved` with the query kind. A query with no
+source reference charges `mirror.form-unsupported`.
+A part mirror with `operationType=NEW` creates separate
 bodies. FEATURE mirrors select preceding typed, unsuppressed features through
 `instanceFunction` and create one reflected instance about `mirrorPlane`.
 The feature seeds use the identical pattern method. `reapplyFeatures=true`
@@ -1505,6 +1536,14 @@ does not list, or that two features assign, has no `position`. Without a
 captured table, `position` of an assigned variable is the position of its
 feature in the history.
 
+A quantity row with an `expression` stores `value` `0.0` as a placeholder. The
+decoder does not read that zero as the evaluated value. A variable that one
+unsuppressed feature assigns takes its evaluated value from its row in the Part
+Studio table. The table states the last value only, so a name that two
+unsuppressed features assign takes no value from it. An assignment whose `mode`
+is not `ASSIGNED` counts, because the table then can hold its result. A
+suppressed assignment does not count and takes no value from the table.
+
 ### Malformed history records
 
 A `booleanScope` whose `queries` value is not a list stays native and charges
@@ -1525,7 +1564,7 @@ persistent id, and a record keeps that id in every state. A record whose id and
 content the base holds is shared and not stored again. The delta stores each
 new or changed record, lists each record of the base that the state does not
 hold in `removed`, and sets the owner of each new body. Each body, face, and edge
-of a state, and each vertex that the response states, has a name entry whose
+of a state, and each retained vertex, has a name entry whose
 native name is its Onshape id, so a consumer that looks up an Onshape id finds
 the record in the state. A vertex taken from an edge's stated end points has no
 name entry. The delta stores each new or changed entry, and removes the entry
@@ -1534,6 +1573,11 @@ a stored state that holds no bodies. Evaluation ids use the Part Studio path and
 rollback index.
 
 Body records use a general region and shell to retain face and edge ownership.
+A vertex with no retained edge is a free vertex of its body shell. In a body
+that is not a `POINT` body, it also charges
+`onshape/history.evaluation-vertex-unowned`, with its native id as the subject.
+Each retained edge is a wire member of its body shell. Each retained face
+names that shell. These ownership rules also apply to stored rollback states.
 Each stored vertex keeps its point in millimetres, and an edge keeps the end
 vertices that its record lists. An edge that lists no end vertices takes the
 `startPoint` and `endPoint` of its `geometry` as two vertices whose ids are the

@@ -7,6 +7,8 @@
 //! does not state, stays unresolved and adds `feature.extent-unread`. Stored
 //! lengths are metres; the design states millimetres.
 
+mod open_side;
+
 use std::collections::BTreeMap;
 
 use cadmpeg_core::decode::View;
@@ -315,7 +317,7 @@ fn key_point_limit(
     }
     let proxy_id = slot(&extent, 0, key_point_extent::VERTEX)?;
     let (proxy, class) = named(cluster, types, proxy_id, "limiting vertex")?;
-    if class != "CLSID_JMTopologyProxy" {
+    if !matches!(class, "CLSID_JMTopologyProxy" | "CLSID_JExtRefObject") {
         return Err(format!("the limiting vertex object is of class {class}"));
     }
     let point = crate::proxy::key_point(proxy.bytes)
@@ -450,7 +452,7 @@ fn between_planes(
         }
         (Limit::ToPlane(plane), high < 0.0)
     } else {
-        let (_, class) = named(cluster, types, face_id, "end face")?;
+        let (face, class) = named(cluster, types, face_id, "end face")?;
         if class != "CLSID_JMTopologyProxy" {
             return Err(format!("the end face object is of class {class}"));
         }
@@ -464,7 +466,7 @@ fn between_planes(
                 )]),
             }),
             domain: None,
-            witness: None,
+            witness: crate::proxy::face_witness(face.bytes),
             resolved: None,
             resolution: None,
         };
@@ -1004,8 +1006,27 @@ pub(crate) fn project(
                     geometry: &geometry,
                     stored: profiles.len(),
                 };
-                let (operation, profile_side_unread) =
+                let (mut operation, profile_side_unread) =
                     extrude(cluster, types, &object, end, cut, &run)?;
+                match open_side::read(cluster, types, &object, end, &profiles, &run) {
+                    Ok(options) => {
+                        if let FeatureOperation::Extrude(extrude) = &mut operation {
+                            if !options.is_empty() {
+                                losses.push(SolidEdgeLossCode::FeatureOpenProfileSideAssumed.note(
+                                    format!(
+                                        "feature object {:#x}: the side of the open profile is assumed to follow the stored direction of its lines, with the profile normal towards the viewer",
+                                        object.id
+                                    ),
+                                ));
+                            }
+                            extrude.native_options.extend(options);
+                        }
+                    }
+                    Err(reason) => losses.push(
+                        SolidEdgeLossCode::FeatureOpenProfileSideUnread
+                            .note(format!("feature object {:#x}: {reason}", object.id)),
+                    ),
+                }
                 if profile_side_unread {
                     losses.push(SolidEdgeLossCode::FeatureExtentUnread.note(format!(
                         "feature object {:#x}: the profile side does not read; the feature keeps its profiles and extent and leaves its members unstated",

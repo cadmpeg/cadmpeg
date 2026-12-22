@@ -106,11 +106,11 @@ This document uses ASD-STE100 Simplified Technical English. Record names, field 
 
 ### DR-1006. Coordinate System construction inputs and frame ownership
 
-**Question.** Which type registration identifies a timeline Coordinate System, and how do its construction references select the origin, axes, and containing frame?
+**Question.** How do the construction references of a `JointOrigin` or `CoordinateSystem` frame select its origin and axes, and which space contains a `JointOrigin` frame?
 
-**Known.** `f3d.md` §3.1 "A `JointOrigin` scope owns one coordinate frame" defines admitted scope matrices and assembly operand frames. The separate placement-carrier grammar follows §3.1 "A version-2 `JointOrigin` scope can store its solved frame". A JointOrigin can have a 333-byte version-2 scope with nine ordered references. Its first reference names a 389-byte version-8 placement carrier with reference type 20 and four value references. The carrier stores a rigid matrix and a scope backlink. The carrier translation can lie outside the model-space z extent of the body: translation (172.435358383, 15.303201895, 38.907575495) millimetres occurs with body end planes at z = 0 and 14 millimetres. The decoder keeps this scope native with `feature.coordinate-system-frame-unresolved`. Admitted solved frames transfer to v11 datum frames. The construction record that a frame stores is the pick of its one projected input, which has no role; a frame that stores none has an unread input. The input references of a version-16 carrier after its count stay in the source. The scope references are the native options `f3d:reference:N`, and the parameters are the parameters that the feature owns. Each admitted frame charges `feature.coordinate-system-construction-native`.
+**Known.** `f3d.md` §3.1 "A `JointOrigin` scope owns one coordinate frame" defines admitted scope matrices and assembly operand frames. The separate placement-carrier grammar follows §3.1 "A version-2 `JointOrigin` scope can store its solved frame". A JointOrigin can have a 333-byte version-2 scope with nine ordered references. Its first reference names a 389-byte version-8 placement carrier with reference type 20 and four value references. The carrier stores a rigid matrix and a scope backlink. The carrier translation can lie outside the model-space z extent of the body: translation (172.435358383, 15.303201895, 38.907575495) millimetres occurs with body end planes at z = 0 and 14 millimetres. The decoder keeps this scope native with `feature.coordinate-system-frame-unresolved`. `f3d.md` §3.1 "A `CoordinateSystem` scope stores its solved frame" gives the frame of a scope whose input is a vertex or a planar face with base axes along the component axes. The decoder reads a `CoordinateSystem` carrier with three or four inputs by the layout of the carriers with one and two inputs, and charges `feature.coordinate-system-input-count-assumed`. Admitted solved frames transfer to v11 datum frames. The construction record that a frame stores is the pick of its one projected input, which has no role; a frame that stores none has an unread input. The input references of a version-16 carrier after its count stay in the source. The scope references are the native options `f3d:reference:N`, and the parameters are the parameters that the feature owns. Each admitted frame charges `feature.coordinate-system-construction-native`.
 
-**Need.** Bind the type registration, carrier frame, occurrence space, input roles, offset signs, and axis flags to final geometry in independent designs. Establish the relation between the timeline label Coordinate System and the registered JointOrigin type.
+**Need.** Saves of a Coordinate System on an inclined face, on an edge, with picked axes, and with three and four inputs, with the API origin and axes of each. Bind the carrier frame, occurrence space, input roles, offset signs, and axis flags of a `JointOrigin` to final geometry.
 
 ### DR-817. Silhouette Split direction selection
 
@@ -565,7 +565,7 @@ option `2`, and side extents `[1, 0]`.
 
 **Question.** What are the dimension-locus, construction-recipe, feature-prologue, and other fixed scope-tail grammars in the container generation that writes typed references?
 
-**Known.** `f3d.md` §3.1 "The typed compact parameter form is the compact parameter form" gives the parameter form, and `f3d.md` §3.1 "In the container generation that writes typed references" gives the parameter-owner frames. In that generation every local reference carries its LP-ASCII 36 target type GUID, so each reference is 51 bytes instead of eleven. Sketch and feature records also store typed references. `f3d.md` §3.1 "A typed-reference parameter scope" gives the 196-byte scope tail and the typed reference table, and `f3d.md` §3.1 "A typed-reference sketch member-run record" gives the sketch container member run and the explicit head record. `f3d.md` §3.1 "A typed-reference companion prefix" gives the companion prefix, `f3d.md` §3.1 "A typed-reference Extrude scope" gives the typed and shifted typed Extrude prologues, `f3d.md` §3.1 "A typed-reference Extrude selection group" gives the selection group, and `f3d.md` §3.1 "The class-409 zero-body form has" gives the zero-body Base Feature. Typed dimension locus frames, construction recipes, and the other feature-specific fixed scope tails of this generation have no specified grammar.
+**Known.** `f3d.md` §3.1 "The typed compact parameter form is the compact parameter form" gives the parameter form, and `f3d.md` §3.1 "In the container generation that writes typed references" gives the parameter-owner frames. In that generation every local reference carries its LP-ASCII 36 target type GUID, so each reference is 51 bytes instead of eleven. Sketch and feature records also store typed references. `f3d.md` §3.1 "A typed-reference parameter scope" gives the 196-byte scope tail and the typed reference table, and `f3d.md` §3.1 "A typed-reference sketch member-run record" gives the sketch container member run and the explicit head record. `f3d.md` §3.1 "A typed-reference companion prefix" gives the companion prefix, `f3d.md` §3.1 "A typed-reference Extrude scope" gives the typed and shifted typed Extrude prologues, `f3d.md` §3.1 "A typed-reference Extrude selection group" gives the selection group, and `f3d.md` §3.1 "The class-409 zero-body form has" gives the zero-body Base Feature. `f3d.md` §3.1 "A dimension frame of the container generation that writes typed references" gives the sketch dimension frame in the owned payload of a parameter companion. Typed dimension locus frames, construction recipes, and the other feature-specific fixed scope tails of this generation have no specified grammar.
 
 **Need.** Sketch constraints and complete feature definitions in documents of this generation stay native until each fixed-offset grammar reads references by their encoded width.
 
@@ -681,15 +681,13 @@ option `2`, and side extents `[1, 0]`.
 
 **Note.** The decoder retains the rule controls in the source record and reports `feature.sheet-metal-rule-controls-native`.
 
-### DR-94. Freedom entry word and trailing value
+### DR-94. Freedom entry word `1`
 
-**Question.** What does the u32 word before a freedom code state, and what does the f64 after the code of a word-`1` entry state?
+**Question.** What does the u32 word `1` before a freedom code state, in place of `2` or `3`?
 
-**Known.** Word-`3` entries occur in current-document joints. Word-`1` entries occur in the motion records of `As-built` joints in inserted designs. The trailing f64 of those entries is `0` or 2π. Their freedom codes select the same motion as word-`3` codes: each word-`1` code-`2` joint's two connector frames share an origin and a z axis.
+**Known.** `f3d.md` "**Joint freedoms.**" gives the entry and the words `2` and `3`. An entry with word `1` stores an empty expression and a value. The value of a translation lies in its enabled range. The value of a rotation can be `2π` in an entry whose enabled range does not hold that angle. The word occurs in motion records of versions `2` and `3`.
 
-**Need.** Joints that differ only in their motion settings, saved once with each word, would fix what the word selects. Varying such a joint's angle would show whether the trailing value tracks it.
-
-**Conflict.** Treating the trailing value as an angle, a period, or a limit states a meaning that the stored values do not fix.
+**Need.** Saves of one joint that is moved by a drag, by a drive command, and by a contact, compared at the word.
 
 ### DR-95. Rectangular-pattern direction selection kind `16` and the reference at offset 138
 
@@ -710,16 +708,6 @@ option `2`, and side extents `[1, 0]`.
 **Need.** Controlled Extrudes of one region with a line that ends inside it, at several positions and across several regions, with the stored loops and the resulting end caps, to state which piece a loop lists for such a line and when a region lists it.
 
 **Conflict.** None.
-
-### DR-97. Freedom entry second value `0`
-
-**Question.** What does a freedom entry state when its second f64 is `0` rather than π?
-
-**Known.** `f3d.md` "Assembly operands" gives the freedom entry and its second f64. A zero second value occurs in a word-`1` rotation entry whose joint record enables both limit flags, with a −58° minimum and a 0° maximum. Word-`1` rotation entries of unlimited joints and word-`1` translation entries of limited joints store π.
-
-**Need.** A reader must know whether the value bounds the freedom, so that it can tell whether a limited rotation's range is complete without it. Rotations saved with and without limits, and with ranges of different widths, would fix what it states.
-
-**Conflict.** Treating the value as a period or as a range bound states a meaning that one stored entry does not fix.
 
 ### DR-98. Persistent selection long-tail fields
 
@@ -1613,13 +1601,13 @@ The first closing reference run identifies a direct contained child by its local
 
 **Note.** The complete locator frame and ordered path remain native. A positive-count null-construction member path projects only with a concrete local occurrence carrier or placement carrier join. A member without that join contributes to `AssemblyJointUnprojected`.
 
-### DR-82. Other joint freedom codes and the limit flags
+### DR-82. Separate limit flags and the `SlideRest` owner
 
-**Question.** Which degree of freedom does freedom code `0` name, what do the two joint-record limit flag bytes select, and does the 444-byte `As-built` form's `SlideRest` owner hold the joint-record rest value?
+**Question.** Which of the two joint-record limit flag bytes enables the minimum and which the maximum, and does the 444-byte `As-built` form's `SlideRest` owner hold the joint-record rest value?
 
-**Known.** `f3d.md` "Assembly operands" gives the joint and motion records, the freedom entry, codes `1`, `2`, and `8`, and the limit lanes. The decoder reads code `6` as a slide along the joint's local x axis and charges `assembly.joint-slide-axis-assumed`. Freedom codes `0`, `6`, and `7` also occur, alone and in pairs such as `2` with `7`, `0` with `8`, and `2` with `6` and `7`. Both flags are `1` on a joint with a minimum and a maximum. A slide whose joint record stores −0.5 and 1.6 has `SlideMinimum` and `SlideMaximum` owners of −5 mm and 16 mm, so translation limits are in centimetres. The 444-byte `As-built` form adds `SlideMinimum`, `SlideMaximum`, and `SlideRest` owners at local ordinals four, five, and six. Where both a `SlideRest` owner and a joint-record rest value are stored, both are `0.0`, so the stored values do not show whether the owner holds the rest value. In a 444-byte scope, the `SlideRest` owner stores f64 `0.0` cm, and the linked joint rest lane stores the equal value f64 `0.0` cm (`0.0` mm). The joint rest flag is `1`. Joint-record lanes give limits only for a single-lane joint: no save shows a limited lane on a joint with more than one lane, so a cylindrical or ball joint with a limited lane keeps its codes as `JointMotion::Native`, and below the design depth its scope joint is projected fixed with `AssemblyJointMotionUndecoded`. In the lane sample `corpus/f3d/joint_record_freedom_lanes.f3d`, whose joints are named by their Fusion joint types, the pin-slot joint stores lane codes `2, 6`, the planar joint `2, 6, 7`, and the ball joint `3, 4, 5`. From those names, code `6` is a translation along the joint's local x axis and code `7` a translation along its local y axis; no test asserts an axis. The decoder projects codes `3, 4, 5` on lanes none of which is limited as a ball joint, projects one lane of code `6` as a slider along the joint's local x axis, and keeps a lane of code `7` undecoded.
+**Known.** `f3d.md` "**Joint freedoms.**" gives the slots, the codes, and the lanes. Both flags are `1` on a joint with a minimum and a maximum, and both are `0` on a joint without limits. A joint that is given only a minimum, or only a maximum, also stores both flags as `1` and the value `0` for the other limit, and both of its limits are enabled. A lane can store the flags `1 0`. The decoder states no range for a lane whose flags differ and keeps its flags and values as native options. The 444-byte `As-built` form adds `SlideMinimum`, `SlideMaximum`, and `SlideRest` owners at local ordinals four, five, and six. Where both a `SlideRest` owner and a joint-record rest value are stored, both are `0.0`, so the stored values do not show whether the owner holds the rest value.
 
-**Need.** Cylindrical, pin-slot, planar, and ball joints combine freedoms. A joint with only one limit needs the flag that enables it.
+**Need.** A save of a joint whose lane stores flags that differ, with the state of its minimum and of its maximum. An `As-built` slider with a nonzero rest value.
 
 ### DR-83. Attributed occurrence members
 
@@ -4860,6 +4848,26 @@ In the leading-flag form, a placement set when the occurrence is created is its 
 **Conflict.** None.
 
 **Note.** The decoder binds a `Loft` section face when its recipe binds one complete boundary under the ordinary reading. Other section faces stay native.
+
+### DR-1284. Paired flag byte of a typed-reference dimension frame
+
+**Question.** What does the byte after the f32 `1.0` of the paired part of a typed-reference dimension frame record?
+
+**Known.** `f3d.md` §3.1 "A dimension frame of the container generation that writes typed references" gives the frame. Segments whose `MetaStream` serializer magic is from `134220853` to `134223247` store such frames, and the B-rep blobs of their documents carry ASM builds 222 to 224. The paired part stores the paired indexed header, eight zero bytes, a typed sketch container reference, twelve zero bytes, the f32 `1.0`, the flag byte, a zero byte, and the same typed sketch container reference. The flag byte is `0` or `1`. The eleven-byte form stores two zero bytes at that position. The owner reference of each such frame names the next parameter owner after its paired part, and the frame occurs in the owned payload of the companion of the previous dimension; the decoder keeps that companion a dimension payload. Frames of both values store linear, angular, diameter, and radial measurements, and their operands, owners, and paired references have the same form. The decoder reads frames of both values and keeps the byte in the frame record. It reads a frame whose flag byte is `1` as a frame whose flag byte is `0`, and charges one `f3d/dimension.paired-flag-assumed` loss for each such frame, with the frame identity, for at most 16 frames, and one loss that counts the remaining frames. A frame with another value keeps the native dimension. The decoder reads such frames only in the owned payloads of the companions of dimension parameters, and admits a frame by its references, its two or three operands, its return members, its frame type, and its fixed values. The paired part ends in the owned payload of the companion that holds the frame. The source kind of the governed parameter is the kind of the frame type, a hyphen, and decimal digits. As in the eleven-byte form, a frame whose property block has the count `0` is read only with three operands; a frame of two operands with that block keeps the native dimension. It does not check the serializer magic, the ascending record-index order of the measured operands, the measurement, the text frame, the kind block, the member count and member geometry of each frame type, that the owner is the next parameter owner, or that the companion that holds the frame is the companion of the previous dimension. The sketch relation code states a relation only where the stored members measure the parameter value. DR-1285 gives how the dimension projection uses the frame.
+
+**Need.** A document saved by a Fusion build that writes typed references, with one sketch dimension: save it, change the display of that dimension (driven, text position, then visibility), and save after each change. Compare the paired flag byte of the dimension frame in each save.
+
+**Conflict.** None.
+
+### DR-1285. Members of a typed-reference dimension frame against the companion reading
+
+**Question.** Where a typed-reference dimension frame states a relation other than the relation that the companion reading gives its parameter, which members does the dimension measure?
+
+**Known.** The typed frame stores its measured members and its return members by typed reference (DR-1284). The companion reading resolves the parameter from the owned payload of its companion and from the solved geometry. Both readings check that the members measure the parameter value. The dimension projection first runs as in a document whose typed frames are not read. A typed frame then adds its relation only for a parameter that has no relation there other than native constraints, and its relation replaces those native constraints. A typed frame adds no relation when its members give no relation, when its sketch, parameter, or definition does not resolve, when its parameter already has a relation, or when another typed frame gives a different relation of the same parameter. Such a frame leaves the companion and recipe resolution of its dimension as in a document whose typed frames are not read. In the projection that reads every frame and in the `f3d/dimension.unprojected` count, a typed frame counts as the governor of the companion that it names and not as containment of the companion that holds it. In the `f3d/dimension.companion-untyped` count, a typed frame counts as governor only when the decoder states its relation. Where typed frames count as containment, a holder whose governing frame the reader does not admit becomes a container and loses the companion relation of its own parameter, which the decoder states when it reads no typed frame. It still gives its parameter the stored driven style and measured value, and a kept relation of that parameter with no driving state takes that driven style. A typed frame binds no member to a sketch container. Where the relation of a typed frame differs from the kept relation of its parameter, the decoder keeps the relation of the companion reading and charges one `f3d/dimension.companion-relation-assumed` loss for each such frame, with the frame identity, for at most 16 frames, and one loss that counts the remaining frames. In such documents the companion reading can give two diameter parameters the same circle, and it can give an equal relation of one parameter over several curves with no stored equal relation; the typed frames of the same parameters name a different circle for each parameter. No document with known design intent shows which reading is correct, so the decoder keeps the reading that it applies to documents whose typed frames it does not read.
+
+**Need.** A document of the serializer generation that writes typed references (DR-1284), with known design intent: three circles of one diameter, each with its own diameter dimension; one circle with a diameter dimension and two circles Equal to it; and horizontal, vertical, and aligned dimensions between corner pairs of equal length. A reader that admits every typed-reference frame of a chain, or such a document, also settles whether a holder with no read governing frame is only a container.
+
+**Conflict.** None.
 
 ### DR-4065Q. Untyped T-spline record kinds and unresolved radial symmetry pairs
 

@@ -695,6 +695,9 @@ pub(super) fn project<'a>(
         let projected = typed.is_ok();
         let operation = match typed {
             Ok((operation, assumed)) => {
+                if let Some(reason) = operation::mirror_plane_unresolved(source, &operation) {
+                    note(notes, OnshapeLossCode::MirrorPlaneUnresolved, name, &reason);
+                }
                 if matches!(operation, FeatureOperation::Split(_)) {
                     if let Some(assumed) = operation::split_side_assumed(source) {
                         note(notes, OnshapeLossCode::SplitSideAssumed, name, assumed);
@@ -813,7 +816,15 @@ pub(super) fn project<'a>(
     for source in sources.features.iter().filter(|source| {
         super::derived::is_derived(source.record) && !features::is_custom(source.record)
     }) {
-        let Ok((document, version, element)) = super::derived::reference(source.record) else {
+        let identity = match &source.derived {
+            Some(captured) => Ok((
+                captured.document_id.as_str(),
+                captured.version_id.as_str(),
+                captured.element_id.as_str(),
+            )),
+            None => super::derived::reference(source.record),
+        };
+        let Ok((document, version, element)) = identity else {
             continue;
         };
         let id = external_definition_id(document, version, element).map_err(malformed)?;

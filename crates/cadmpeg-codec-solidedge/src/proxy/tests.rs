@@ -125,3 +125,94 @@ fn key_point_requires_the_vertex_geometry_class() {
     bytes[0] = 0x74;
     assert!(super::key_point(&bytes).is_none());
 }
+
+fn analytic(kind: u8) -> Vec<u8> {
+    let mut bytes = vec![0; 113];
+    bytes[6..16].copy_from_slice(&super::GEOMETRY_TAIL);
+    bytes[..6].copy_from_slice(&match kind {
+        15 => [0x92, 0xda, 0x66, 0x66, 0x16, 0x3a],
+        16 => [0x16, 0x66, 0x43, 0x6b, 0x16, 0x3a],
+        14 => [0x76, 0xe3, 0xfe, 0x7c, 0x16, 0x3a],
+        _ => [0xbe, 0xda, 0xbe, 0x91, 0x16, 0x3a],
+    });
+    bytes[16] = kind;
+    for (offset, values) in [
+        (17, [0.01_f64, 0.02, 0.03]),
+        (41, [0.0, 0.0, 1.0]),
+        (65, [0.005, 0.0, 0.0]),
+    ] {
+        for (index, value) in values.into_iter().enumerate() {
+            let at = offset + index * 8;
+            bytes[at..at + 8].copy_from_slice(&value.to_le_bytes());
+        }
+    }
+    bytes[89..97].copy_from_slice(&1.0_f64.to_le_bytes());
+    bytes[105..113].copy_from_slice(&std::f64::consts::FRAC_PI_2.to_le_bytes());
+    bytes
+}
+
+#[test]
+fn circular_edge_states_a_circle_without_endpoints() {
+    let witness = super::edge_witness(&analytic(15)).unwrap();
+    assert!(
+        matches!(&witness.curves[..], [cadmpeg_ir::geometry::InlineCurve::Circle(circle)] if (circle.radius().get() - 5.0).abs() < EPS_MM)
+    );
+    assert!(witness.endpoints.is_none());
+}
+
+#[test]
+fn arc_states_a_circle_and_both_endpoints() {
+    let witness = super::edge_witness(&analytic(16)).unwrap();
+    assert_eq!(witness.curves.len(), 1);
+    let endpoints = witness.endpoints.unwrap();
+    assert!((endpoints[0].get().x - 15.0).abs() < EPS_MM);
+    assert!((endpoints[1].get().y - 25.0).abs() < EPS_MM);
+}
+
+#[test]
+fn planar_face_states_a_plane() {
+    let mut bytes = analytic(14);
+    bytes[65..73].copy_from_slice(&1.0_f64.to_le_bytes());
+    assert!(matches!(
+        super::face_witness(&bytes).unwrap().surface,
+        Some(cadmpeg_ir::geometry::InlineSurface::Plane(_))
+    ));
+}
+
+#[test]
+fn cylindrical_face_states_a_cylinder() {
+    assert!(matches!(
+        super::face_witness(&analytic(23)).unwrap().surface,
+        Some(cadmpeg_ir::geometry::InlineSurface::Cylinder(_))
+    ));
+}
+
+#[test]
+fn absent_geometry_keeps_the_pick_unread() {
+    let object = crate::psm::Object {
+        id: 1,
+        form: 0,
+        flags: 0,
+        bytes: &[0; 20],
+    };
+    let (selection, read) =
+        super::edge_selection::<cadmpeg_ir::design::selection::Ordered>(&object);
+    assert!(!read);
+    assert!(matches!(
+        selection.picks,
+        cadmpeg_ir::design::selection::Picks::Unread
+    ));
+    assert!(super::face_witness(object.bytes).is_none());
+}
+
+#[test]
+fn unknown_edge_geometry_stays_unread() {
+    assert!(super::edge_witness(&analytic(17)).is_none());
+}
+
+#[test]
+fn invalid_circle_frame_stays_unread() {
+    let mut bytes = analytic(15);
+    bytes[57..65].copy_from_slice(&0.0_f64.to_le_bytes());
+    assert!(super::edge_witness(&bytes).is_none());
+}

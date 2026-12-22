@@ -641,34 +641,11 @@ pub(crate) fn project(
     losses.extend(typed.dimension_circles);
     let sketch_notes = typed.sketch_notes;
     losses.extend(typed.operations);
-    for feature in &read.nodes {
-        if typed.sketches.block_instances.contains_key(&feature.id) {
-            continue;
-        }
-        if let crate::design_read::nodes::Role::Instance {
-            block, placement, ..
-        } = &feature.role
-        {
-            let reason = if block.is_none() {
-                "the definition is unresolved"
-            } else if placement.is_none() {
-                "the placement is unresolved"
-            } else if placement.is_some_and(|placement| {
-                let rows = placement.affine_rows();
-                rows[0][0] * rows[1][1] - rows[0][1] * rows[1][0] < 0.0
-            }) {
-                "the mirrored placement has no block-instance representation"
-            } else {
-                "the host sketch entity binding is unresolved"
-            };
-            losses.push(
-                SldprtLossCode::DesignSketchBlockInstanceNative.note(format!(
-                    "{}: the block instance remains native: {reason}.",
-                    feature.id
-                )),
-            );
-        }
-    }
+    losses.extend(
+        read.nodes
+            .iter()
+            .filter_map(|node| typed.sketches.instance_loss(node)),
+    );
     let mut sketches = typed.sketches;
     let names = typed.names;
     let inferred = typed.inferred;
@@ -1038,9 +1015,10 @@ pub(crate) fn project(
         histories,
         parameter_histories,
         &entries,
-        &native_values::BlockInstances {
-            stated: stated_instances,
-            complete: complete_instances,
+        &native_values::Stated {
+            instances: stated_instances,
+            complete_instances,
+            rules: &sheet_metal_rules,
         },
         losses,
     );
