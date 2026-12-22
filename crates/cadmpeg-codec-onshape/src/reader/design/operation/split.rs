@@ -191,7 +191,12 @@ pub(super) fn project(source: &Source<'_>, context: &Context<'_, '_>) -> Reading
                 source.usage.ignore_false(&["keepFront"]);
                 Kept::All { form: None }
             };
-            let method = if face && plane.is_some() && source.tag("projectionType").is_none() {
+            let method = if face && plane.is_some() {
+                source.usage.account(&[
+                    "projectionType",
+                    "directionQuery",
+                    "useSketchPlaneDirection",
+                ]);
                 SplitMethod::Intersect
             } else if face {
                 use cadmpeg_ir::design::options::ProjectionDirection;

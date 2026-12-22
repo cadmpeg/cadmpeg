@@ -1172,6 +1172,58 @@ fn split_plane_part_keeps_both_or_one_side() {
 }
 
 #[test]
+fn split_plane_face_intersects_with_stored_projection_controls() {
+    for projection in ["NORMAL_TO_TARGET", "DIRECTION"] {
+        for sketch_direction in [false, true] {
+            let parameters = json!([
+                query("faceTargets", "target"),
+                {"parameterId":"faceTools","queries":[{
+                    "btType":"BTMIndividualQuery-138",
+                    "queryString":"query=dummyQuery(id+\"Top.planeOp\",EntityType.FACE);",
+                    "deterministicIds":["construction-face"]
+                }]},
+                {"parameterId":"splitType","value":"FACE"},
+                {"parameterId":"projectionType","value":projection},
+                {"parameterId":"useSketchPlaneDirection","value":sketch_direction},
+                {"parameterId":"directionQuery","queries":[]}
+            ]);
+            let result = review::decode(&bundle("splitPart", &parameters));
+            let op = review::design_operation(result.ir(), "Corner round");
+            assert_eq!(op["kind"], "split");
+            assert_eq!(op["value"]["mode"]["method"]["kind"], "intersect");
+            assert_eq!(op["value"]["mode"]["tools"]["kind"], "plane");
+            review::validate(result);
+        }
+    }
+}
+
+#[test]
+fn split_front_plane_keeps_the_side_of_the_stored_front_normal() {
+    for (plane, reversed) in [("Top", false), ("Front", true), ("Right", false)] {
+        for front in [false, true] {
+            let tool = json!({"parameterId":"tool","queries":[{
+                "btType":"BTMIndividualQuery-138",
+                "queryString":format!("query=dummyQuery(id+\"{plane}.planeOp\",EntityType.FACE);"),
+                "deterministicIds":["construction-face"]
+            }]});
+            let bytes = review::edit(&input_face_split("body", &tool), |path, value| {
+                if path.ends_with("/features.json") {
+                    let parameters = value["features"][2]["parameters"].as_array_mut().unwrap();
+                    parameters.push(json!({"parameterId":"keepBothSides","value":false}));
+                    parameters.push(json!({"parameterId":"keepFront","value":front}));
+                }
+            });
+            let result = review::decode(&bytes);
+            let mode = &review::design_operation(result.ir(), "Corner round")["value"]["mode"];
+            let input = &mode["tools"]["inputs"][0];
+            assert_eq!(input["reversed"].as_bool().unwrap_or(false), reversed);
+            assert_eq!(mode["kept"]["side"]["value"], json!(!front));
+            review::validate(result);
+        }
+    }
+}
+
+#[test]
 fn split_face_tracks_an_earlier_offset_plane_and_refuses_inactive_planes() {
     for (mode, offset) in [
         ("earlier", "2 mm"),

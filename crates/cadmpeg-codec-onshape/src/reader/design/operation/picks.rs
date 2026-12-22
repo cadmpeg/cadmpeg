@@ -186,6 +186,15 @@ fn plane_target(source: &Source<'_>, key: &str) -> Reading<Option<PickTarget>> {
 
 /// The plane coincident with `target`.
 fn coincident_plane(target: PickTarget) -> Reading<Construction<kinds::Plane>> {
+    // The Onshape Front plane has the normal -Y, and `XzPlane` has +Y.
+    let reversed = matches!(
+        target,
+        PickTarget::Principal {
+            entity: PrincipalEntity::XzPlane,
+            ..
+        }
+    )
+    .then_some(true);
     Ok(Construction {
         inputs: vec![ConstructionInput {
             role: Some(InputRole {
@@ -194,7 +203,7 @@ fn coincident_plane(target: PickTarget) -> Reading<Construction<kinds::Plane>> {
             }),
             reference: Some(InputReference::Picks(selection(vec![pick(target)])?)),
             value: None,
-            reversed: None,
+            reversed,
         }],
         after: Vec::new(),
         solution: None,
