@@ -291,11 +291,8 @@ fn references(source: &mut Source<'_>) -> Vec<ConstructionInput> {
         .collect()
 }
 
-/// The face that the hole starts on: the first direct face operand of the
-/// scope, else the origin plane or work plane that the selection of a
-/// plane-point carrier names, else the plane of the Sketch that the face
-/// selection of its carrier names, else the face selection of its carrier. A hole that sketch points
-/// place can start on no face.
+/// The start selection keeps a proven direct face. An unproven direct face
+/// permits the carrier's planar Sketch selection to supply the start.
 fn start(point: Option<&DesignHoleConstruction>, source: &mut Source<'_>) -> Option<SetSelection> {
     let face = source
         .read
@@ -310,8 +307,19 @@ fn start(point: Option<&DesignHoleConstruction>, source: &mut Source<'_>) -> Opt
     if let Some(plane) = plane {
         return Some(source.selection(vec![plane], "the start face"));
     }
-    let sketch_plane = face
-        .is_none()
+    let unproven_face = face.is_none_or(|record| {
+        let pick = source.read.pick(source.scope, record);
+        pick.witness.is_none()
+            && pick.resolved.is_none()
+            && source.read.hole_start_face(source.scope, record).is_none()
+            && source
+                .read
+                .face(source.scope, record)
+                .is_some_and(|operand| {
+                    operand.resolved_face_slots.is_empty() && operand.resolved_active_face.is_none()
+                })
+    });
+    let sketch_plane = unproven_face
         .then(|| point?.face_selection.as_ref())
         .flatten()
         .and_then(|selection| source.read.selected_sketch_plane(source.scope, selection));

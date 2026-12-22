@@ -30,8 +30,8 @@ use super::super::sweep::surfaces::{sampled_sweep_circle_range, SampledCircleRan
 use super::super::uniqueness::{exactly_one, ExactIdPositions, NumberedIdentityPositions};
 use crate::decode::analytic::carriers::{
     geometry_section_record, native_face_orientations, ordered_face_loops,
-    ordered_parameter_face_loops, placed_carriers, polygon_strictly_contains_polygon,
-    valid_parameter_polygon,
+    ordered_parameter_face_loops, periodic_twin_partners, placed_carriers,
+    polygon_strictly_contains_polygon, valid_parameter_polygon,
 };
 use crate::decode::analytic::edges::{
     exact_line_edge_parameter_range, full_periodic_conic_edge_parameter_range,
@@ -813,15 +813,23 @@ fn explicit_unowned_faces(scan: &ContainerScan, face_ids: &BTreeSet<u32>) -> BTr
             .or_default()
             .push(row.owner);
     }
+    let twin_partners = periodic_twin_partners(scan);
     face_ids
         .iter()
         .copied()
         .filter(|face_id| {
-            let Some([offset]) = surface_rows.get(face_id).map(Vec::as_slice) else {
+            let row_face = if surface_rows.contains_key(face_id) {
+                *face_id
+            } else if let Some(partner) = twin_partners.get(face_id) {
+                *partner
+            } else {
+                return false;
+            };
+            let Some([offset]) = surface_rows.get(&row_face).map(Vec::as_slice) else {
                 return false;
             };
             owners
-                .get(&(*face_id, *offset))
+                .get(&(row_face, *offset))
                 .is_some_and(|found| found.as_slice() == [SurfaceOwner::Unowned])
         })
         .collect()
@@ -967,6 +975,7 @@ fn surface_owned_body_components(
     let mut groups = BTreeMap::<u32, NeutralShellSpec>::new();
     let mut unowned_faces = Vec::new();
     let mut owned_curves = BTreeSet::new();
+    let twin_partners = periodic_twin_partners(scan);
     for (component, spec) in admitted_components.iter().zip(body_components) {
         if spec.faces.is_empty() && spec.wire_curves.is_empty() {
             continue;
@@ -989,15 +998,21 @@ fn surface_owned_body_components(
             admitted_sources.into_iter().collect()
         };
         for face in &faces_to_own {
-            let active_datum_without_visible_row = !visible_row_counts.contains_key(face)
+            let row_face = if visible_row_counts.contains_key(face) {
+                Some(*face)
+            } else {
+                twin_partners.get(face).copied()
+            };
+            let active_datum_without_visible_row = row_face.is_none()
                 && (namespaces.active_plane(*face).is_some()
                     || unique_datum_cylinders.get(*face).is_some());
             if unowned_face_ids.contains(face) || active_datum_without_visible_row {
                 continue;
             }
+            let row_face = row_face?;
             let (Some(1), Some(owner)) = (
-                visible_row_counts.get(face).copied(),
-                owners.get(face).copied(),
+                visible_row_counts.get(&row_face).copied(),
+                owners.get(&row_face).copied(),
             ) else {
                 return None;
             };

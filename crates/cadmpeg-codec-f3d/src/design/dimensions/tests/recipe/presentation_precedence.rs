@@ -196,6 +196,7 @@ fn measuring_presentation_frame_precedes_recipe_candidates() {
             &[],
             1.0e-6,
         )
+        .0
     };
     let definition = |frames: &[DesignDimensionPresentationFrame]| {
         let constraints = project(frames);

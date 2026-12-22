@@ -17,6 +17,10 @@ use crate::records::feature::assembly::{
     DesignAssemblyOperandQualifier, DesignAssemblyOwnerRun, DesignJointFrameSense,
 };
 use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
+use crate::records::feature::scope_layout::{
+    assemble_short_closing_previous_history_offset, assemble_short_closing_slot,
+    OptionalTailReference,
+};
 use crate::records::identity::Located;
 use crate::records::parameters::DesignParameterOwner;
 use cadmpeg_core::decode::{u64_from_index, DecodeContext, View};
@@ -34,6 +38,38 @@ pub(crate) fn registered(scope: &DesignParameterScope, types: &StreamTypes<'_>) 
             .is_some_and(|(guid, version)| {
                 matches!(version, 3..=5) && guid.eq_ignore_ascii_case(TYPE_GUID)
             })
+}
+
+/// The reference slot form of the unlabeled short closing tail of `scope`:
+/// the tail length gives the form, and the previous-history offset confirms it.
+pub(crate) fn short_closing_slot(scope: &DesignParameterScope) -> Option<OptionalTailReference> {
+    let start = scope.feature_ordinal_offset();
+    let tail = usize::try_from(scope.paired_byte_offset().checked_sub(start)?).ok()?;
+    let relative = assemble_short_closing_previous_history_offset(tail)?;
+    (scope.previous_history_state_id_offset() == start.checked_add(u64_from_index(relative)))
+        .then(|| assemble_short_closing_slot(tail))
+        .flatten()
+}
+
+/// The loss for a scope of the registered `Assemble` type whose short closing
+/// tail stores a reference in its slot, when the version-three grammar, which
+/// checks the type of that reference, does not read the scope.
+pub(crate) fn unverified_slot_reference(
+    bytes: &[u8],
+    scope: &DesignParameterScope,
+    type_guid: Option<&str>,
+    types: &StreamTypes<'_>,
+) -> Option<cadmpeg_ir::report::loss::LossNote> {
+    (type_guid.is_some_and(|guid| guid.eq_ignore_ascii_case(TYPE_GUID))
+        && short_closing_slot(scope) == Some(OptionalTailReference::Present)
+        && !(registered(scope, types) && parse(bytes, scope, types).is_some()))
+    .then(|| {
+        crate::loss::F3dLossCode::AssemblyTailSlotUnverified.note(format!(
+            "Design Assemble scope {} at {} stores a reference in its tail slot, and the version-three grammar does not read the scope; the decoder keeps the scope without the reference.",
+            scope.record_index,
+            scope.byte_offset()
+        ))
+    })
 }
 
 pub(crate) fn relation_only(
@@ -792,9 +828,14 @@ fn alignment_layout_with_layout(
             .checked_sub(scope.feature_ordinal_offset())?,
     )
     .ok()?;
-    let closing = match crate::records::feature::scope_layout::assemble_extended_tail(tail_length) {
-        Some((_, true)) => stride - 1,
-        _ => 0,
+    let closing = if short_closing_slot(scope).is_some()
+        || matches!(
+            crate::records::feature::scope_layout::assemble_extended_tail(tail_length),
+            Some((_, true))
+        ) {
+        stride - 1
+    } else {
+        0
     };
     let tail_links = match &alignment.tail_links {
         None => 0,

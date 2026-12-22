@@ -1411,3 +1411,27 @@ fn a_saved_depth_control_one_hole_keeps_its_end_face() {
     assert_eq!(names(&target), [29]);
     assert!(!body_assumed && !assumed);
 }
+
+#[test]
+fn an_unproven_direct_face_keeps_the_carriers_sketch_plane() {
+    let mut document = sketch_selecting_document(18044);
+    document.records.design_face_operands.push(face());
+    let stated = document.stated();
+    let start = hole(&stated).start.as_ref().unwrap();
+    assert!(format!("{:?}", start.picks).contains("SketchFrame"));
+    assert_eq!(names(start), [100]);
+    assert!(!stated.noted(F3dLossCode::HoleStartFaceAssumed));
+    assert!(!stated.lost("the start face"));
+}
+
+#[test]
+fn a_proven_direct_face_keeps_precedence_over_the_carriers_sketch_plane() {
+    let mut document = sketch_selecting_document(18044);
+    let mut direct = face();
+    direct.resolved_face_slots = vec![3];
+    document.records.design_face_operands.push(direct);
+    let stated = document.stated();
+    let start = hole(&stated).start.as_ref().unwrap();
+    assert_eq!(names(start), [70]);
+    assert!(!format!("{:?}", start.picks).contains("SketchFrame"));
+}
