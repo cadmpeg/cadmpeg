@@ -282,14 +282,7 @@ pub(super) fn curve_carrier_sequence(
         // curve geometry is the model-space C pointer; the UV B pointer is
         // not a three-dimensional composite segment. This is the same
         // choice made by OCCT's Curve3D transfer path.
-        let carrier_sequence = records
-            .get(&sequence)
-            .and_then(|record| record.integer(4))
-            .and_then(|value| {
-                let sequence = u32::try_from(value).ok()?;
-                (sequence % 2 == 1).then_some(sequence)
-            })?;
-        carrier_sequence
+        super::pointer(records.get(&sequence)?, 4)?
     } else {
         sequence
     };

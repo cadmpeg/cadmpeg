@@ -759,33 +759,10 @@ fn split_edges_at_shared_vertices(
                         surface_id: &surface_id,
                         carrier_index,
                     };
-                    let inv_phi = 0.5 * (5.0_f64.sqrt() - 1.0);
-                    let mut left = ta;
-                    let mut right = tb;
-                    let mut left_mid = right - inv_phi * (right - left);
-                    let mut right_mid = left + inv_phi * (right - left);
-                    let eval_frac = |frac: f64| -> Result<f64, CodecError> {
+                    let t_best = golden_section_min(ta, tb, |frac| {
                         Ok(eval_edge_point(eval_target, frac, ctx)?
                             .map_or(f64::INFINITY, |pt| pt.distance(target)))
-                    };
-                    let mut f_left = eval_frac(left_mid)?;
-                    let mut f_right = eval_frac(right_mid)?;
-                    for _ in 0..GOLDEN_REFINE_ITERS {
-                        if f_left < f_right {
-                            right = right_mid;
-                            right_mid = left_mid;
-                            f_right = f_left;
-                            left_mid = right - inv_phi * (right - left);
-                            f_left = eval_frac(left_mid)?;
-                        } else {
-                            left = left_mid;
-                            left_mid = right_mid;
-                            f_left = f_right;
-                            right_mid = left + inv_phi * (right - left);
-                            f_right = eval_frac(right_mid)?;
-                        }
-                    }
-                    let t_best = 0.5 * (left + right);
+                    })?;
                     let pos = eval_edge_point(eval_target, t_best, ctx)?;
                     (t_best, pos)
                 };
@@ -962,40 +939,49 @@ fn split_edges_at_shared_vertices(
     Ok(())
 }
 
-fn refine_curve_closest_t(
-    ctx: &DecodeContext<'_>,
-    geometry: &cadmpeg_ir::geometry::CurveGeometry,
+/// The argument that golden-section search finds to minimize `distance` over
+/// `a..b`.
+fn golden_section_min(
     mut a: f64,
     mut b: f64,
-    target: Point3,
+    distance: impl Fn(f64) -> Result<f64, CodecError>,
 ) -> Result<f64, CodecError> {
     let inv_phi = 0.5 * (5.0_f64.sqrt() - 1.0);
     let mut c = b - inv_phi * (b - a);
     let mut d = a + inv_phi * (b - a);
-    let eval_d = |t: f64| -> Result<f64, CodecError> {
-        let pt = finite_or_refusal(cadmpeg_ir::eval::decode::outer_refusal(
-            cadmpeg_ir::eval::decode::curve_point(ctx, geometry, t),
-        )?)?;
-        Ok(pt.map_or(f64::INFINITY, |p| p.get().distance(target)))
-    };
-    let mut fc = eval_d(c)?;
-    let mut fd = eval_d(d)?;
+    let mut fc = distance(c)?;
+    let mut fd = distance(d)?;
     for _ in 0..GOLDEN_REFINE_ITERS {
         if fc < fd {
             b = d;
             d = c;
             fd = fc;
             c = b - inv_phi * (b - a);
-            fc = eval_d(c)?;
+            fc = distance(c)?;
         } else {
             a = c;
             c = d;
             fc = fd;
             d = a + inv_phi * (b - a);
-            fd = eval_d(d)?;
+            fd = distance(d)?;
         }
     }
     Ok(0.5 * (a + b))
+}
+
+fn refine_curve_closest_t(
+    ctx: &DecodeContext<'_>,
+    geometry: &cadmpeg_ir::geometry::CurveGeometry,
+    a: f64,
+    b: f64,
+    target: Point3,
+) -> Result<f64, CodecError> {
+    golden_section_min(a, b, |t| {
+        let pt = finite_or_refusal(cadmpeg_ir::eval::decode::outer_refusal(
+            cadmpeg_ir::eval::decode::curve_point(ctx, geometry, t),
+        )?)?;
+        Ok(pt.map_or(f64::INFINITY, |p| p.get().distance(target)))
+    })
 }
 
 #[derive(Clone, Copy)]
@@ -1150,34 +1136,13 @@ fn eval_pcurve_pos(
 fn refine_pcurve_closest_u(
     target_ctx: PcurveSplitTarget<'_, '_, '_, '_, '_, '_>,
     pcurve: &Pcurve,
-    mut a: f64,
-    mut b: f64,
+    a: f64,
+    b: f64,
     target: Point3,
 ) -> Result<f64, CodecError> {
-    let inv_phi = 0.5 * (5.0_f64.sqrt() - 1.0);
-    let mut c = b - inv_phi * (b - a);
-    let mut d = a + inv_phi * (b - a);
-    let eval_d = |u: f64| -> Result<f64, CodecError> {
+    golden_section_min(a, b, |u| {
         Ok(eval_pcurve_pos(target_ctx, pcurve, u)?.map_or(f64::INFINITY, |p| p.distance(target)))
-    };
-    let mut fc = eval_d(c)?;
-    let mut fd = eval_d(d)?;
-    for _ in 0..GOLDEN_REFINE_ITERS {
-        if fc < fd {
-            b = d;
-            d = c;
-            fd = fc;
-            c = b - inv_phi * (b - a);
-            fc = eval_d(c)?;
-        } else {
-            a = c;
-            c = d;
-            fc = fd;
-            d = a + inv_phi * (b - a);
-            fd = eval_d(d)?;
-        }
-    }
-    Ok(0.5 * (a + b))
+    })
 }
 
 struct EdgeDescriptor {

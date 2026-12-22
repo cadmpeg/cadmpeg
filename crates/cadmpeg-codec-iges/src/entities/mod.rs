@@ -6,8 +6,10 @@ use cadmpeg_core::CodecError;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::fmt;
 
-use cadmpeg_ir::ids::Identity;
+use cadmpeg_ir::ids::{Identity, VertexId};
+use cadmpeg_ir::index::ModelIndex;
 use cadmpeg_ir::report::loss::LossNote;
+use cadmpeg_ir::units::FinitePoint3;
 use cadmpeg_ir::unknown::part::{
     dropped_with, gives_up, needs, Cause, DecodeParts, GivenUpPart, GivenUpRecord, Part,
 };
@@ -839,6 +841,22 @@ fn pointer(record: &ParameterRecord, index: usize) -> Option<u32> {
         let sequence = u32::try_from(value).ok()?;
         (sequence % 2 == 1).then_some(sequence)
     })
+}
+
+/// [`pointer`] when `entries` holds the Directory sequence it names.
+fn existing_pointer(
+    record: &ParameterRecord,
+    index: usize,
+    entries: &BTreeMap<u32, &DirectoryEntry>,
+) -> Option<u32> {
+    pointer(record, index).filter(|sequence| entries.contains_key(sequence))
+}
+
+fn point_position(index: &ModelIndex<'_>, id: &VertexId) -> Option<FinitePoint3> {
+    let vertex = index.vertices(id.as_str(), cadmpeg_ir::index::StandardIndex)?;
+    index
+        .points(vertex.point.as_str(), cadmpeg_ir::index::StandardIndex)
+        .map(cadmpeg_ir::topology::Point::position)
 }
 
 fn mirror_flag_valid(value: i64) -> bool {

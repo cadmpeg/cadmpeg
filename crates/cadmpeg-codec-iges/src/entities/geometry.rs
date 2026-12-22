@@ -191,6 +191,44 @@ pub(super) fn plane_coordinates(
         .then_some(coordinates)
 }
 
+/// The points of a degree-one curve at the parameters that fix its polyline over
+/// `range`. A pole weight that `rejects_weight` accepts gives `None`.
+pub(super) fn linear_nurbs_points(
+    nurbs: &NurbsCurve,
+    range: [f64; 2],
+    rejects_weight: impl Fn(f64) -> bool,
+    ctx: &DecodeContext<'_>,
+) -> Result<Option<Vec<Point3>>, CodecError> {
+    if (0..nurbs.pole_count()).any(|index| {
+        nurbs
+            .pole_rows()
+            .weight_at(index)
+            .is_some_and(&rejects_weight)
+    }) {
+        return Ok(None);
+    }
+    let Some(parameters) = linear_nurbs_parameters(
+        nurbs.degree(),
+        nurbs.knots(),
+        nurbs.pole_count(),
+        nurbs.periodic(),
+        range,
+    ) else {
+        return Ok(None);
+    };
+    let mut points = Vec::new();
+    for parameter in parameters {
+        let Some(point) = finite_or_refusal(cadmpeg_ir::eval::decode::outer_refusal(
+            cadmpeg_ir::eval::decode::nurbs_curve_point_at(ctx, nurbs, parameter),
+        )?)?
+        else {
+            return Ok(None);
+        };
+        points.push(point.get());
+    }
+    Ok(Some(points))
+}
+
 pub(super) fn linear_nurbs_parameters(
     degree: u32,
     knots: &[f64],
@@ -1108,6 +1146,26 @@ impl TransformResolutionError {
             Self::Resource(error) => Err(error),
         }
     }
+}
+
+/// [`resolve_transform`] of the matrix that `entry` names, on a fresh path.
+pub(crate) fn entry_transform(
+    entry: &DirectoryEntry,
+    entries: &BTreeMap<u32, &DirectoryEntry>,
+    records: &BTreeMap<u32, &ParameterRecord>,
+    length_factor: f64,
+    precision: RealPrecision,
+    ctx: &DecodeContext<'_>,
+) -> Result<Transform, TransformResolutionError> {
+    resolve_transform(
+        entry.transform,
+        entries,
+        records,
+        length_factor,
+        precision,
+        &mut BTreeSet::new(),
+        ctx,
+    )
 }
 
 pub(crate) fn resolve_transform(

@@ -9,7 +9,7 @@ use crate::card::{CardScan, ScannedLine, Section};
 use crate::directory::{DirectoryEntry, SourceStatus, UseFlag};
 use crate::entities::drawing::drawing_property_value;
 use crate::entities::geometry::{
-    resolve_transform, BoundaryEndpoint, BoundaryVertexDerivation, TransformResolutionError,
+    entry_transform, resolve_transform, BoundaryEndpoint, BoundaryVertexDerivation,
 };
 use crate::entities::structure::{
     array_base_type, flow_join_target_valid, placement_affine, signal_string_geometry_target,
@@ -1486,12 +1486,9 @@ impl OverdeclaredCounts {
         index: usize,
         stride: usize,
     ) -> usize {
-        self.admit(
-            sequence,
-            record.map_or(DefaultTailCount::Unreadable, |record| {
-                record.count_with_stride_before_default_tail(index, stride, end)
-            }),
-        )
+        self.admit(sequence, record, |record| {
+            record.count_with_stride_before_default_tail(index, stride, end)
+        })
     }
 
     fn counted_tail_at(
@@ -1503,12 +1500,9 @@ impl OverdeclaredCounts {
         item_start: usize,
         stride: usize,
     ) -> usize {
-        self.admit(
-            sequence,
-            record.map_or(DefaultTailCount::Unreadable, |record| {
-                record.count_with_stride_before_default_tail_at(index, item_start, stride, end)
-            }),
-        )
+        self.admit(sequence, record, |record| {
+            record.count_with_stride_before_default_tail_at(index, item_start, stride, end)
+        })
     }
 
     fn counted_complete(
@@ -1520,16 +1514,18 @@ impl OverdeclaredCounts {
         item_start: usize,
         stride: usize,
     ) -> usize {
-        self.admit(
-            sequence,
-            record.map_or(DefaultTailCount::Unreadable, |record| {
-                record.count_with_stride_at_complete(index, item_start, stride, end)
-            }),
-        )
+        self.admit(sequence, record, |record| {
+            record.count_with_stride_at_complete(index, item_start, stride, end)
+        })
     }
 
-    fn admit(&mut self, sequence: u32, verdict: DefaultTailCount) -> usize {
-        match verdict {
+    fn admit(
+        &mut self,
+        sequence: u32,
+        record: Option<&ParameterRecord>,
+        verdict: impl FnOnce(&ParameterRecord) -> DefaultTailCount,
+    ) -> usize {
+        match record.map_or(DefaultTailCount::Unreadable, verdict) {
             DefaultTailCount::Held(count) => count,
             DefaultTailCount::Overdeclared(count) => {
                 self.0.entry(sequence).or_insert(count);
@@ -1963,28 +1959,6 @@ fn binary_integer(value: Option<i64>) -> Option<bool> {
     }
 }
 
-fn member_affine(
-    entry: &DirectoryEntry,
-    entries: &BTreeMap<u32, &DirectoryEntry>,
-    records: &BTreeMap<u32, &ParameterRecord>,
-    length_factor: f64,
-    precision: RealPrecision,
-    ctx: &DecodeContext<'_>,
-) -> Result<Transform, TransformResolutionError> {
-    if entry.transform == 0 {
-        return Ok(Transform::identity());
-    }
-    resolve_transform(
-        entry.transform,
-        entries,
-        records,
-        length_factor,
-        precision,
-        &mut std::collections::BTreeSet::new(),
-        ctx,
-    )
-}
-
 struct OccurrenceExpansion<'a, 'ctx> {
     entries: &'a BTreeMap<u32, &'a DirectoryEntry>,
     records: &'a BTreeMap<u32, &'a ParameterRecord>,
@@ -2092,7 +2066,7 @@ impl OccurrenceExpansion<'_, '_> {
                 malformed_placement_sequences.insert(instance_sequence);
                 continue;
             };
-            let member_local = match member_affine(
+            let member_local = match entry_transform(
                 member_entry,
                 self.entries,
                 self.records,

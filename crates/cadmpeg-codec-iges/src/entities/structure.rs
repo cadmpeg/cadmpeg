@@ -3,10 +3,11 @@
 
 use super::curve_conversion::angularly_equal;
 use super::geometry::{
-    curve_geometry_coplanar, linear_nurbs_parameters, planar_polyline_has_self_intersection,
-    plane_coordinates, resolve_transform, PlanarPairBudget, ProjectionOutcome, TransformFailure,
-    TransformResolutionError,
+    curve_geometry_coplanar, entry_transform, linear_nurbs_points,
+    planar_polyline_has_self_intersection, plane_coordinates, resolve_transform, PlanarPairBudget,
+    ProjectionOutcome, TransformFailure, TransformResolutionError,
 };
+use super::{existing_pointer, point_position};
 use crate::directory::{DirectoryEntry, Hierarchy, Subordinate, UseFlag};
 use crate::global::{GlobalTable, ProjectedGlobal, RealPrecision};
 use crate::parameter::{
@@ -16,14 +17,14 @@ use crate::parameter::{
 use cadmpeg_core::decode::{u64_from_index, DecodeContext};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::draft::{CommitSession, ModelDraft};
-use cadmpeg_ir::eval::finite_or_refusal;
 use cadmpeg_ir::geometry::{nurbs::NurbsCurve, SolvedCurveGeometry, SolvedSurfaceGeometry};
-use cadmpeg_ir::ids::{CurveId, FaceId, VertexId};
+use cadmpeg_ir::ids::{CurveId, FaceId};
 use cadmpeg_ir::index::ModelIndex;
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::scalar::{FiniteReal, PositiveReal};
 use cadmpeg_ir::topology::{Body, BodyKind, Coedge, Edge, Face, Loop, Region, Sense, Shell};
 use cadmpeg_ir::transform::Transform;
+use cadmpeg_ir::units::FinitePoint3;
 use cadmpeg_ir::unknown::part::Cause;
 use cadmpeg_ir::CadIr;
 use std::collections::{BTreeMap, BTreeSet};
@@ -239,13 +240,12 @@ fn subfigure_definition_transform_valid(
     global: &ProjectedGlobal,
     ctx: &DecodeContext<'_>,
 ) -> Result<bool, CodecError> {
-    match resolve_transform(
-        entry.transform,
+    match entry_transform(
+        entry,
         entries,
         records,
         global.length_factor_mm(),
         global.real_precision(),
-        &mut BTreeSet::new(),
         ctx,
     ) {
         Ok(_) => Ok(true),
@@ -1197,17 +1197,6 @@ fn property_fields_valid(
     }
 }
 
-fn existing_pointer(
-    record: &ParameterRecord,
-    index: usize,
-    entries: &BTreeMap<u32, &DirectoryEntry>,
-) -> Option<u32> {
-    record
-        .integer(index)
-        .and_then(|value| u32::try_from(value).ok())
-        .filter(|sequence| sequence % 2 == 1 && entries.contains_key(sequence))
-}
-
 fn type402_structure_valid(entry: &DirectoryEntry, global_table: GlobalTable) -> bool {
     matches!(global_table, GlobalTable::V4_0) || entry.structure == 0
 }
@@ -1428,13 +1417,6 @@ fn predefined_associativity_valid(
     }
 }
 
-fn vertex_position(index: &ModelIndex<'_>, vertex: &VertexId) -> Option<Point3> {
-    let vertex = index.vertices(vertex.as_str(), cadmpeg_ir::index::StandardIndex)?;
-    index
-        .points(vertex.point.as_str(), cadmpeg_ir::index::StandardIndex)
-        .map(|point| point.position().get())
-}
-
 fn plane_carrier(index: &ModelIndex<'_>, sequence: u32) -> Option<(Point3, Vector3)> {
     let mut key_storage = [0_u8; 64];
     let key = crate::ids::directory_lookup_key("iges:model:surface#D", sequence, &mut key_storage)?;
@@ -1469,47 +1451,14 @@ fn points_coincident(left: Point3, right: Point3, resolution: f64) -> bool {
     distance == 0.0 || (resolution > 0.0 && distance < resolution)
 }
 
-fn linear_nurbs_boundary_points(
-    nurbs: &NurbsCurve,
-    parameter_range: [f64; 2],
-    ctx: &DecodeContext<'_>,
-) -> Result<Option<Vec<Point3>>, CodecError> {
-    if (0..nurbs.pole_count()).any(|index| {
-        nurbs
-            .pole_rows()
-            .weight_at(index)
-            .is_some_and(|weight| weight <= 0.0)
-    }) {
-        return Ok(None);
-    }
-    let Some(parameters) = linear_nurbs_parameters(
-        nurbs.degree(),
-        nurbs.knots(),
-        nurbs.pole_count(),
-        nurbs.periodic(),
-        parameter_range,
-    ) else {
-        return Ok(None);
-    };
-    let mut points = Vec::new();
-    for parameter in parameters {
-        let Some(point) = finite_or_refusal(cadmpeg_ir::eval::decode::outer_refusal(
-            cadmpeg_ir::eval::decode::nurbs_curve_point_at(ctx, nurbs, parameter),
-        )?)?
-        else {
-            return Ok(None);
-        };
-        points.push(point.get());
-    }
-    Ok(Some(points))
-}
-
 fn linear_nurbs_is_simple_closed(
     nurbs: &NurbsCurve,
     parameter_range: [f64; 2],
     context: PlaneBoundarySimplicity<'_, '_, '_>,
 ) -> Result<bool, PlaneBoundaryError> {
-    let Some(points) = linear_nurbs_boundary_points(nurbs, parameter_range, context.ctx)? else {
+    let Some(points) =
+        linear_nurbs_points(nurbs, parameter_range, |weight| weight <= 0.0, context.ctx)?
+    else {
         return Ok(false);
     };
     let Some(points) = points
@@ -1810,11 +1759,11 @@ fn plane_boundary_edge(
     }
     let start = source_edge
         .start()
-        .and_then(|vertex| vertex_position(index, vertex))
+        .and_then(|vertex| point_position(index, vertex).map(FinitePoint3::get))
         .ok_or(PlaneBoundaryError::MissingStart)?;
     let end = source_edge
         .end()
-        .and_then(|vertex| vertex_position(index, vertex))
+        .and_then(|vertex| point_position(index, vertex).map(FinitePoint3::get))
         .ok_or(PlaneBoundaryError::MissingEnd)?;
     if start.distance(end) > resolution {
         return Err(PlaneBoundaryError::NotClosed);
@@ -2181,16 +2130,14 @@ fn read_flow_required_pointers(
     cursor: &mut usize,
     count: usize,
 ) -> Option<Vec<u32>> {
-    let mut pointers = Vec::new();
-    for _ in 0..count {
-        let Some(FlowPointer::Sequence(sequence)) =
-            read_flow_pointer(record, entries, cursor, false)
-        else {
-            return None;
-        };
-        pointers.push(sequence);
-    }
-    Some(pointers)
+    (0..count)
+        .map(
+            |_| match read_flow_pointer(record, entries, cursor, false)? {
+                FlowPointer::Null => None,
+                FlowPointer::Sequence(sequence) => Some(sequence),
+            },
+        )
+        .collect()
 }
 
 fn read_flow_optional_pointers(
@@ -2199,15 +2146,14 @@ fn read_flow_optional_pointers(
     cursor: &mut usize,
     count: usize,
 ) -> Option<Vec<Option<u32>>> {
-    let mut pointers = Vec::new();
-    for _ in 0..count {
-        let pointer = read_flow_pointer(record, entries, cursor, true)?;
-        pointers.push(match pointer {
-            FlowPointer::Null => None,
-            FlowPointer::Sequence(sequence) => Some(sequence),
-        });
-    }
-    Some(pointers)
+    (0..count)
+        .map(|_| {
+            Some(match read_flow_pointer(record, entries, cursor, true)? {
+                FlowPointer::Null => None,
+                FlowPointer::Sequence(sequence) => Some(sequence),
+            })
+        })
+        .collect()
 }
 
 /// The `count` member pointers of a Type 308 or Type 320 definition, each a

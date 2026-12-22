@@ -1,9 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Pointer-defined analytic surface projection.
 
-use super::geometry::{
-    resolve_transform, source_object, ProjectionOutcome, TransformResolutionError,
-};
+use super::geometry::{entry_transform, source_object, ProjectionOutcome};
 use super::pointer;
 use super::{push_entity_loss, push_entity_loss_needing};
 use cadmpeg_ir::unknown::part::Cause;
@@ -265,24 +263,6 @@ fn reference_frame(
     OrthonormalFrame3::from_units(axis, reference).ok_or(frame_message)
 }
 
-fn surface_transform(
-    entry: &DirectoryEntry,
-    entries: &BTreeMap<u32, &DirectoryEntry>,
-    records: &BTreeMap<u32, &ParameterRecord>,
-    global: &ProjectedGlobal,
-    ctx: &DecodeContext<'_>,
-) -> Result<Transform, TransformResolutionError> {
-    resolve_transform(
-        entry.transform,
-        entries,
-        records,
-        global.length_factor_mm(),
-        global.real_precision(),
-        &mut BTreeSet::new(),
-        ctx,
-    )
-}
-
 pub(super) fn project(
     ir: &mut CadIr,
     directory: &[DirectoryEntry],
@@ -310,7 +290,14 @@ pub(super) fn project(
             );
             continue;
         };
-        let transform = match surface_transform(entry, &entries, &records, global, ctx) {
+        let transform = match entry_transform(
+            entry,
+            &entries,
+            &records,
+            global.length_factor_mm(),
+            global.real_precision(),
+            ctx,
+        ) {
             Ok(transform) => transform,
             Err(error) => {
                 let message = error.non_resource()?;

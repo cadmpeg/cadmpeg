@@ -294,17 +294,28 @@ impl Subject<'_> {
             .map(annotation_link_id)
     }
 
-    fn leader_link(&self, index: usize) -> Option<String> {
+    /// The pointer at `index`, resolved against the named expectation.
+    fn named_target(
+        &self,
+        index: usize,
+        expected: ExpectationLabel,
+        accepts: impl FnOnce(&DirectoryEntry) -> bool,
+    ) -> Option<u32> {
         let sequence = self.record.and_then(|record| record.integer(index))?;
-        self.parameter_resolver
-            .resolve(
-                self.sequence,
-                index,
-                sequence,
-                ReferenceExpectation::Named(ExpectationLabel::Type214Form1Through12),
-                |target| target.entity_type == 214 && matches!(target.form, 1..=12),
-            )
-            .map(annotation_link_id)
+        self.parameter_resolver.resolve(
+            self.sequence,
+            index,
+            sequence,
+            ReferenceExpectation::Named(expected),
+            accepts,
+        )
+    }
+
+    fn leader_link(&self, index: usize) -> Option<String> {
+        self.named_target(index, ExpectationLabel::Type214Form1Through12, |target| {
+            target.entity_type == 214 && matches!(target.form, 1..=12)
+        })
+        .map(annotation_link_id)
     }
 
     fn leader_list(
@@ -327,92 +338,60 @@ impl Subject<'_> {
     }
 
     fn curve_link(&self, index: usize, global_table: GlobalTable) -> Option<String> {
-        let sequence = self.record.and_then(|record| record.integer(index))?;
-        self.parameter_resolver
-            .resolve(
-                self.sequence,
-                index,
-                sequence,
-                ReferenceExpectation::Named(ExpectationLabel::ParameterizedCurve),
-                |target| {
-                    parameterized_curve_type(target)
-                        && target.status.is_physically_dependent()
-                        && target.status.use_flag(global_table) == Some(UseFlag::Annotation)
-                },
-            )
-            .map(entity_link_id)
+        self.named_target(index, ExpectationLabel::ParameterizedCurve, |target| {
+            parameterized_curve_type(target)
+                && target.status.is_physically_dependent()
+                && target.status.use_flag(global_table) == Some(UseFlag::Annotation)
+        })
+        .map(entity_link_id)
     }
 
     fn ordinate_link(&self, index: usize) -> Option<String> {
-        let sequence = self.record.and_then(|record| record.integer(index))?;
-        self.parameter_resolver
-            .resolve(
-                self.sequence,
-                index,
-                sequence,
-                ReferenceExpectation::Named(ExpectationLabel::Type106Form40OrLeader),
-                |target| {
-                    (target.entity_type == 106 && target.form == 40)
-                        || (target.entity_type == 214 && matches!(target.form, 1..=12))
-                },
-            )
-            .map(|sequence| {
-                self.entries
-                    .get(&sequence)
-                    .filter(|target| target.entity_type == 214)
-                    .map_or_else(
-                        || entity_link_id(sequence),
-                        |_| annotation_link_id(sequence),
-                    )
-            })
+        self.named_target(index, ExpectationLabel::Type106Form40OrLeader, |target| {
+            (target.entity_type == 106 && target.form == 40)
+                || (target.entity_type == 214 && matches!(target.form, 1..=12))
+        })
+        .map(|sequence| {
+            self.entries
+                .get(&sequence)
+                .filter(|target| target.entity_type == 214)
+                .map_or_else(
+                    || entity_link_id(sequence),
+                    |_| annotation_link_id(sequence),
+                )
+        })
     }
 
     fn enclosure_link(&self, index: usize, global_table: GlobalTable) -> Option<String> {
-        let sequence = self.record.and_then(|record| record.integer(index))?;
-        self.parameter_resolver
-            .resolve(
-                self.sequence,
-                index,
-                sequence,
-                ReferenceExpectation::Named(ExpectationLabel::PointDimensionEnclosure),
-                |target| {
-                    matches!(
-                        (target.entity_type, target.form),
-                        (100 | 102, 0) | (106, 63)
-                    ) && target.status.is_physically_dependent()
-                        && target.status.use_flag(global_table) == Some(UseFlag::Annotation)
-                },
-            )
-            .map(entity_link_id)
+        self.named_target(index, ExpectationLabel::PointDimensionEnclosure, |target| {
+            matches!(
+                (target.entity_type, target.form),
+                (100 | 102, 0) | (106, 63)
+            ) && target.status.is_physically_dependent()
+                && target.status.use_flag(global_table) == Some(UseFlag::Annotation)
+        })
+        .map(entity_link_id)
     }
 
     fn geometry_link(&self, index: usize, global_table: GlobalTable) -> Option<String> {
-        let sequence = self.record.and_then(|record| record.integer(index))?;
-        self.parameter_resolver
-            .resolve(
-                self.sequence,
-                index,
-                sequence,
-                ReferenceExpectation::Named(ExpectationLabel::SubordinateAnnotationGeometry),
-                |target| {
-                    target.status.is_physically_dependent()
-                        && target.status.use_flag(global_table) == Some(UseFlag::Annotation)
-                },
-            )
-            .map(entity_link_id)
+        self.named_target(
+            index,
+            ExpectationLabel::SubordinateAnnotationGeometry,
+            |target| {
+                target.status.is_physically_dependent()
+                    && target.status.use_flag(global_table) == Some(UseFlag::Annotation)
+            },
+        )
+        .map(entity_link_id)
     }
 
     fn section_boundary_link(&self, index: usize) -> Option<String> {
-        let sequence = self.record.and_then(|record| record.integer(index))?;
-        self.parameter_resolver
-            .resolve(
-                self.sequence,
-                index,
-                sequence,
-                ReferenceExpectation::Named(ExpectationLabel::SectionBoundaryEntity),
-                section_boundary_type,
-            )
-            .map(entity_link_id)
+        self.named_target(
+            index,
+            ExpectationLabel::SectionBoundaryEntity,
+            section_boundary_type,
+        )
+        .map(entity_link_id)
     }
 }
 
