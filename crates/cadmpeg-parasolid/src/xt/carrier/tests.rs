@@ -99,7 +99,7 @@ fn encoded_xmt(value: u32) -> Vec<u8> {
 /// One fixed-length analytic record: a `00 <tag>` header then zeroed payload the
 /// caller fills at the documented offsets.
 fn record(tag: u8, len: usize) -> Vec<u8> {
-    let mut r = vec![0u8; len];
+    let mut r = [0u8].repeat(len);
     r[0] = 0x00;
     r[1] = tag;
     r
@@ -216,7 +216,7 @@ fn analytic_frame_gate_rejects_nonorthogonal_reference_direction() {
 
 #[test]
 fn analytic_scanner_does_not_rescan_a_complete_invalid_frame() {
-    let mut stream = vec![0; 91];
+    let mut stream = [0; 91].to_vec();
     stream[1] = 0x32;
     put_ref(&mut stream, 2, 2);
     stream[18] = b'+';
@@ -256,7 +256,7 @@ fn cone_gate_rejects_nonfinite_or_degenerate_half_angle() {
 
 #[test]
 fn analytic_scanners_include_extended_reference_shifts_in_record_ownership() {
-    let mut surfaces = vec![0; 184];
+    let mut surfaces = [0; 184].to_vec();
     surfaces[1] = 0x32;
     surfaces[2..6].copy_from_slice(&encoded_xmt(32_768));
     surfaces[20] = b'+';
@@ -272,7 +272,7 @@ fn analytic_scanners_include_extended_reference_shifts_in_record_ownership() {
     put_vec3(&mut surfaces, 160, [1.0, 0.0, 0.0]);
     assert_eq!(analytic_surfaces(&surfaces).len(), 2);
 
-    let mut curves = vec![0; 136];
+    let mut curves = [0; 136].to_vec();
     curves[1] = 0x1e;
     curves[2..6].copy_from_slice(&encoded_xmt(32_768));
     curves[20] = b'+';
@@ -289,7 +289,7 @@ fn analytic_scanners_include_extended_reference_shifts_in_record_ownership() {
 
 #[test]
 fn analytic_scanner_resolves_envelope_escape_framing() {
-    let mut plane = vec![0; 92];
+    let mut plane = [0; 92].to_vec();
     plane[1] = 0x32;
     plane[2] = 0xff;
     put_ref(&mut plane, 3, 2);
@@ -303,7 +303,7 @@ fn analytic_scanner_resolves_envelope_escape_framing() {
 
 #[test]
 fn analytic_record_ownership_is_shared_across_carrier_families() {
-    let mut stream = vec![0; 158];
+    let mut stream = [0; 158].to_vec();
     stream[1] = 0x1e;
     put_ref(&mut stream, 2, 2);
     stream[18] = b'+';
