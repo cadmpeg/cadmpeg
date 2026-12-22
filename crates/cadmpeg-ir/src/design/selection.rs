@@ -177,7 +177,13 @@ impl<T: JsonSchema, O: MemberOrder> JsonSchema for Members<T, O> {
     }
 
     fn json_schema(generator: &mut schemars::SchemaGenerator) -> schemars::Schema {
+        let description = if O::SORTED {
+            "Members that are distinct by identity, sorted by identity key."
+        } else {
+            "Members that are distinct by identity, in source order."
+        };
         schemars::json_schema!({
+            "description": description,
             "type": "array",
             "items": generator.subschema_for::<T>(),
             "uniqueItems": true

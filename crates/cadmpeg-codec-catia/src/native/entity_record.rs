@@ -852,13 +852,13 @@ mod tests {
     use crate::native::{CatiaEntityReference, CatiaNative};
     use crate::test_support::test_formula::standard_catpart_with_formula_relation;
     use crate::test_support::test_object_graph::{
-        object_graph_record, sequential_entity_backed_object_graph,
+        sequential_entity_backed_object_graph, SeparatorField,
     };
     use cadmpeg_core::serde_erase::json;
 
     #[test]
     fn wire_rejects_noncanonical_entity_frame_lengths() {
-        let records = [object_graph_record(&[0x04, 0x01, 0x81, 0x81], &[0xfe])];
+        let records = [SeparatorField::new(0x04, 0xa1, 1, 1, None).with_payload(&[0xfe])];
         let native = CatiaNative::decode(&sequential_entity_backed_object_graph(&records));
         let entity = &native.entity_records[0];
         let wire = json::to_value(entity).expect("entity record serializes");

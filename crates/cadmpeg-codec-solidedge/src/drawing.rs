@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Working sheets from the drawing sheet group.
+use crate::extents::DIMENSION_CLASS;
 use crate::layout::{
     sheet_dimension_pair as dim, sheet_long_dimension_prefix as long_dim,
     sheet_long_name_prefix as long_name, sheet_name_header as name, sheet_name_locator as locator,
@@ -960,6 +961,9 @@ fn dimensions(
     ir: &mut CadIr,
     losses: &mut Vec<LossNote>,
 ) {
+    if crate::features::holds_assumed_class(cluster, types, |class| class == DIMENSION_CLASS) {
+        crate::features::charge_legacy_operands(losses);
+    }
     let links = Attachments::new(cluster, types, losses);
     let is_member = |object: u32| {
         cluster
@@ -969,7 +973,7 @@ fn dimensions(
     };
     for object in cluster
         .objects()
-        .filter(|o| types.class_name(o.form, o.flags) == Some("CLSID_JDim"))
+        .filter(|o| types.class_name(o.form, o.flags) == Some(DIMENSION_CLASS))
     {
         let Some(body) = object.bytes.get(crate::layout::object_frame::LEN..) else {
             losses.push(Loss::DrawingDimensionUnread.note("dimension body is truncated"));

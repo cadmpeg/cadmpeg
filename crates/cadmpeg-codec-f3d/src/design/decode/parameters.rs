@@ -1405,7 +1405,7 @@ fn parse_legacy_design_parameter(
 /// Whether a class tag admits the legacy owner grammar without scope or scalar
 /// lanes.
 /// Design type of every parameter-owner record.
-const PARAMETER_OWNER_TYPE_GUID: &str = "D91D429C-1BB5-4640-B49F-69AF14F463E9";
+pub(crate) const PARAMETER_OWNER_TYPE_GUID: &str = "D91D429C-1BB5-4640-B49F-69AF14F463E9";
 
 pub(crate) fn is_legacy_parameter_owner_68_class(class_tag: &str) -> bool {
     matches!(

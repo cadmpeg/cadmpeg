@@ -5,6 +5,7 @@ use cadmpeg_ir::native::bytes::NativeBytes;
 
 use cadmpeg_core::decode::View;
 use serde::{Deserialize, Serialize};
+use std::borrow::Cow;
 use std::collections::HashMap;
 
 use crate::layout::outer_alias_row as alias_row;
@@ -39,6 +40,8 @@ pub(crate) struct ObjectRecord {
     body: ObjectRecordBody,
 }
 
+cadmpeg_core::named_optional_field!(deserialize_kind_code, u32, "kind_code");
+
 // Serialized role fields are retained for wire compatibility and checked once on input.
 #[derive(Serialize, Deserialize)]
 struct ObjectRecordWire {
@@ -48,6 +51,12 @@ struct ObjectRecordWire {
     body: ObjectRecordBody,
     owner_ref: Option<u32>,
     owner_literal: Option<u8>,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_kind_code"
+    )]
+    kind_code: Option<u32>,
     class_ref: Option<u32>,
     storage_ref: Option<u32>,
 }
@@ -60,6 +69,7 @@ impl From<ObjectRecord> for ObjectRecordWire {
             Some(HeadOwner::UnassignedLiteral(value)) => (None, Some(value)),
             None => (None, None),
         };
+        let kind_code = record.kind_code();
         Self {
             pos: record.pos,
             total_len: record.total_len,
@@ -67,6 +77,7 @@ impl From<ObjectRecord> for ObjectRecordWire {
             body: record.body,
             owner_ref,
             owner_literal,
+            kind_code,
             class_ref: roles.class_ref,
             storage_ref: roles.storage_ref,
         }
@@ -94,7 +105,7 @@ impl TryFrom<ObjectRecordWire> for ObjectRecord {
             lead: wire.lead,
             body: wire.body,
         };
-        if supplied != record.roles() {
+        if wire.kind_code != record.kind_code() || supplied != record.roles() {
             return Err("object record roles disagree with head tokens");
         }
         Ok(record)
@@ -171,6 +182,10 @@ impl TryFrom<ObjectRecordBodyWire> for ObjectRecordBody {
 }
 
 impl ObjectRecord {
+    pub(crate) fn kind_code(&self) -> Option<u32> {
+        separator_kind_code(self.head())
+    }
+
     pub(crate) fn roles(&self) -> HeadRoles {
         head_roles(self.lead, self.head())
     }
@@ -232,6 +247,71 @@ pub(crate) struct ObjectPayload {
     pub(crate) fields: Vec<PayloadField>,
 }
 
+impl ObjectPayload {
+    /// The fields as positional tokens, for productions that state an exact
+    /// token sequence: a catalog key is `ref(key)`, and an untagged token after
+    /// it is `atom(value)`.
+    pub(crate) fn tokens(&self) -> Cow<'_, [PayloadField]> {
+        let is_key = |field: &PayloadField| matches!(field, PayloadField::Scalar { tag: 0x32, .. });
+        if !self.fields.iter().any(is_key) {
+            return Cow::Borrowed(&self.fields);
+        }
+        let terminators = self
+            .fields
+            .iter()
+            .rev()
+            .take_while(|field| matches!(field, PayloadField::Terminator))
+            .count();
+        let end = self.size.checked_sub(terminators);
+        let mut after_key = false;
+        let tokens = self
+            .fields
+            .iter()
+            .enumerate()
+            .map(|(index, field)| {
+                let follows_key = std::mem::replace(&mut after_key, is_key(field));
+                match field {
+                    PayloadField::Scalar {
+                        tag: 0x32,
+                        value,
+                        offset,
+                    } => PayloadField::Reference {
+                        value: *value,
+                        offset: *offset,
+                    },
+                    PayloadField::Reference { value, offset } if follows_key => {
+                        let next = self.fields.get(index + 1).and_then(PayloadField::offset);
+                        next.or(end)
+                            .and_then(|next| next.checked_sub(*offset))
+                            .and_then(|width| untagged_atom(*value, width))
+                            .map_or_else(
+                                || field.clone(),
+                                |value| PayloadField::Atom {
+                                    value,
+                                    offset: *offset,
+                                },
+                            )
+                    }
+                    _ => field.clone(),
+                }
+            })
+            .collect();
+        Cow::Owned(tokens)
+    }
+}
+
+/// The atom value of an untagged reference token of `width` bytes, or `None`
+/// for a tagged reference. A two-byte token is paged from atom value 81; a
+/// smaller value is a tagged compact token.
+fn untagged_atom(reference: u32, width: usize) -> Option<u32> {
+    match width {
+        1 => reference.checked_add(1),
+        2 if reference >= 80 => reference.checked_add(1),
+        5 => Some(reference),
+        _ => None,
+    }
+}
+
 /// One counted reference suffix whose reference prefix is serialized twice.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct RepeatedReferenceSuffix {
@@ -269,16 +349,17 @@ pub(crate) enum ReferenceSchemaPreamble {
 /// Item within a count-prefixed `0x3b` list.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) enum ListItem {
-    /// Referenced object ordinal.
+    /// Member entity.
     Reference {
-        /// Referenced ordinal.
+        /// Entity identity.
         value: u32,
-        /// Byte offset of the item within the payload.
+        /// Byte offset of the `0x81` tag, or of the entity token after a
+        /// nonzero persistent identity, within the payload.
         offset: usize,
     },
-    /// Untagged atom value.
+    /// Nonzero persistent identity of the member before it.
     Atom {
-        /// Decoded atom value.
+        /// Persistent identity.
         value: u32,
         /// Byte offset of the item within the payload.
         offset: usize,
@@ -341,10 +422,12 @@ pub(crate) enum PayloadField {
     },
     /// Count-prefixed `0x3b` list.
     List {
-        /// Count declared by the list header.
+        /// Count declared by the list header: the number of members plus one.
         declared_count: u32,
         /// Available decoded list items.
         items: Vec<ListItem>,
+        /// The final member has no persistent-identity token.
+        unclosed: bool,
         /// Byte offset within the payload.
         offset: usize,
     },
@@ -355,6 +438,22 @@ pub(crate) enum PayloadField {
     },
     /// `0xfe` payload terminator.
     Terminator,
+}
+
+impl PayloadField {
+    /// Byte offset within the payload; a terminator stores none.
+    fn offset(&self) -> Option<usize> {
+        match self {
+            Self::Atom { offset, .. }
+            | Self::Reference { offset, .. }
+            | Self::Scalar { offset, .. }
+            | Self::Blob { offset, .. }
+            | Self::BulkTable { offset, .. }
+            | Self::List { offset, .. }
+            | Self::Sentinel { offset } => Some(*offset),
+            Self::Terminator => None,
+        }
+    }
 }
 
 #[derive(Serialize, Deserialize)]
@@ -386,6 +485,8 @@ enum PayloadFieldWire {
     List {
         declared_count: u32,
         items: Vec<ListItem>,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        unclosed: bool,
         offset: usize,
     },
     Sentinel {
@@ -423,6 +524,8 @@ enum PayloadFieldWireRef<'a> {
     List {
         declared_count: u32,
         items: &'a [ListItem],
+        #[serde(skip_serializing_if = "std::ops::Not::not")]
+        unclosed: bool,
         offset: usize,
     },
     Sentinel {
@@ -468,10 +571,12 @@ impl Serialize for PayloadField {
             Self::List {
                 declared_count,
                 items,
+                unclosed,
                 offset,
             } => PayloadFieldWireRef::List {
                 declared_count: *declared_count,
                 items,
+                unclosed: *unclosed,
                 offset: *offset,
             },
             Self::Sentinel { offset } => PayloadFieldWireRef::Sentinel { offset: *offset },
@@ -506,10 +611,12 @@ impl From<PayloadField> for PayloadFieldWire {
             PayloadField::List {
                 declared_count,
                 items,
+                unclosed,
                 offset,
             } => Self::List {
                 declared_count,
                 items,
+                unclosed,
                 offset,
             },
             PayloadField::Sentinel { offset } => Self::Sentinel { offset },
@@ -554,10 +661,12 @@ impl TryFrom<PayloadFieldWire> for PayloadField {
             PayloadFieldWire::List {
                 declared_count,
                 items,
+                unclosed,
                 offset,
             } => Ok(Self::List {
                 declared_count,
                 items,
+                unclosed,
                 offset,
             }),
             PayloadFieldWire::Sentinel { offset } => Ok(Self::Sentinel { offset }),
@@ -1052,6 +1161,17 @@ pub(crate) struct HeadRoles {
     pub(crate) storage_ref: Option<u32>,
 }
 
+pub(crate) fn separator_kind_code(head: &[HeadToken]) -> Option<u32> {
+    if !matches!(head.get(1), Some(HeadToken::Separator)) {
+        return None;
+    }
+    match head.get(2) {
+        Some(HeadToken::Reference(value)) => value.checked_add(0x80),
+        Some(HeadToken::Literal(value)) => Some(u32::from(*value)),
+        _ => None,
+    }
+}
+
 pub(crate) fn head_roles(lead: u8, head: &[HeadToken]) -> HeadRoles {
     let separator_roles = matches!(head.get(1), Some(HeadToken::Separator));
     let extended_role_count = extended_compact_role_count(head);
@@ -1119,7 +1239,7 @@ pub(crate) fn head_roles(lead: u8, head: &[HeadToken]) -> HeadRoles {
     };
     let fixed_roles = fixed_role_count != 0 && head.len() == fixed_role_count + 1;
     let (owner_index, class_index, storage_index, class_first) = if separator_roles {
-        (Some(2), Some(3), Some(4), false)
+        (Some(3), None, Some(4), false)
     } else if null_lane_roles || terminal_null_lane_roles {
         (Some(4), Some(1), Some(2), true)
     } else if terminal_lane_roles {
@@ -1161,7 +1281,11 @@ pub(crate) fn head_roles(lead: u8, head: &[HeadToken]) -> HeadRoles {
     } else {
         let owner_ref = role_reference(owner_index);
         let class_ref = owner_ref.and_then(|_| role_reference(class_index));
-        let storage_ref = class_ref.and_then(|_| role_reference(storage_index));
+        let storage_ref = if separator_roles {
+            owner_ref.and_then(|_| role_reference(storage_index))
+        } else {
+            class_ref.and_then(|_| role_reference(storage_index))
+        };
         HeadRoles {
             owner: owner_ref.map(HeadOwner::Entity),
             class_ref,
@@ -1355,9 +1479,8 @@ struct RepeatedReferenceSuffixView<'a> {
 }
 
 fn repeated_reference_suffix_view(
-    payload: &ObjectPayload,
+    fields: &[PayloadField],
 ) -> Option<RepeatedReferenceSuffixView<'_>> {
-    let fields = &payload.fields;
     let mut matches = fields
         .iter()
         .enumerate()
@@ -1437,19 +1560,22 @@ fn repeated_reference_suffix_view(
 }
 
 pub(crate) fn has_repeated_reference_suffix(payload: &ObjectPayload) -> bool {
-    repeated_reference_suffix_view(payload).is_some()
+    repeated_reference_suffix_view(&payload.tokens()).is_some()
 }
 
 pub(crate) fn repeated_reference_schema_preamble(
     payload: &ObjectPayload,
 ) -> Option<ReferenceSchemaPreamble> {
-    repeated_reference_suffix_view(payload)?.schema_preamble
+    let tokens = payload.tokens();
+    let view = repeated_reference_suffix_view(&tokens)?;
+    view.schema_preamble
 }
 
 pub(crate) fn repeated_reference_suffix(
     payload: &ObjectPayload,
 ) -> Option<RepeatedReferenceSuffix> {
-    let view = repeated_reference_suffix_view(payload)?;
+    let tokens = payload.tokens();
+    let view = repeated_reference_suffix_view(&tokens)?;
     Some(RepeatedReferenceSuffix {
         schema_preamble: view.schema_preamble,
         repeated_references: view
@@ -1507,19 +1633,35 @@ fn decode_head(bytes: &[u8]) -> Vec<HeadToken> {
     let mut at = 1;
     while at < bytes.len() {
         let byte = bytes[at];
+        let names_entity =
+            matches!(tokens.len(), 3 | 4) && matches!(tokens.get(1), Some(HeadToken::Separator));
+        let wide_reference = (byte == 0x80 && names_entity)
+            .then(|| View::u32_le_at(bytes, at + 1))
+            .flatten();
         if byte == 0x01 {
             tokens.push(HeadToken::Separator);
             at += 1;
         } else if bytes.get(at..at + 4) == Some(&[0xff; 4]) {
             tokens.push(HeadToken::NullHandle);
             at += 4;
+        } else if let Some(reference) = wide_reference {
+            tokens.push(if reference == u32::MAX {
+                HeadToken::NullHandle
+            } else {
+                HeadToken::Reference(reference)
+            });
+            at += 5;
         } else if (0xd1..=0xe4).contains(&byte) && at + 1 < bytes.len() {
             tokens.push(HeadToken::Reference(
-                u32::from(byte - 0xd1) * 256 + u32::from(bytes[at + 1]) + 1,
+                u32::from(byte - 0xd1) * 256 + u32::from(bytes[at + 1]) + u32::from(!names_entity),
             ));
             at += 2;
         } else if (0x80..=0xd0).contains(&byte) {
-            tokens.push(HeadToken::Reference(u32::from(byte - 0x80)));
+            tokens.push(
+                u32::from(byte - 0x80)
+                    .checked_sub(u32::from(names_entity))
+                    .map_or(HeadToken::Literal(byte), HeadToken::Reference),
+            );
             at += 1;
         } else {
             tokens.push(HeadToken::Literal(byte));
@@ -1551,8 +1693,156 @@ fn tagged_value(bytes: &[u8], at: usize) -> Option<(u32, usize)> {
     atom(bytes, at)
 }
 
+/// The complete reference at `at`: a compact, paged, or escaped token that
+/// leaves the framing terminator after it.
+fn complete_reference(bytes: &[u8], at: usize) -> Option<(u32, usize)> {
+    matches!(bytes.get(at), Some(0x80 | 0x82..=0xe4)).then_some(())?;
+    reference_value(bytes, at).filter(|(_, width)| at + width < bytes.len())
+}
+
+/// Whether a complete reference list `<81 + n> 81 (<entity> <persistent-id>){n}`
+/// starts at `at`. The final member can omit its persistent identity.
+fn is_reference_list(bytes: &[u8], at: usize) -> bool {
+    let Some(&count @ 0x82..=0xd0) = bytes.get(at) else {
+        return false;
+    };
+    if bytes.get(at + 1) != Some(&0x81) {
+        return false;
+    }
+    let members = count - 0x81;
+    let mut at = at + 2;
+    for member in 1..=members {
+        let Some((_, width)) = complete_reference(bytes, at) else {
+            return false;
+        };
+        at += width;
+        // The byte `81` is the persistent identity zero.
+        if bytes.get(at) == Some(&0x81) {
+            at += 1;
+        } else if let Some((_, width)) = complete_reference(bytes, at) {
+            at += width;
+        } else {
+            return member == members;
+        }
+    }
+    at < bytes.len()
+}
+
+/// Whether a `32 <key:u32le>` field before `at` is a catalog key: a complete
+/// reference, a tagged reference, or a complete reference list follows it.
+fn is_field_key_value(bytes: &[u8], at: usize) -> bool {
+    is_reference_list(bytes, at)
+        || complete_reference(bytes, at).is_some()
+        || is_tagged_reference(bytes, at)
+}
+
+/// Whether a complete reference tagged `81` starts at `at`: the tag and a
+/// complete untagged reference, or the tag and `32 <u32le>`.
+fn is_tagged_reference(bytes: &[u8], at: usize) -> bool {
+    bytes.get(at) == Some(&0x81)
+        && (complete_reference(bytes, at + 1).is_some()
+            || (bytes.get(at + 1) == Some(&0x32) && at + 6 < bytes.len()))
+}
+
+fn reference_value(bytes: &[u8], at: usize) -> Option<(u32, usize)> {
+    let (value, width) = tagged_value(bytes, at)?;
+    if matches!(bytes.get(at), Some(0x80 | 0x32)) && width == 5 {
+        Some((value, width))
+    } else {
+        Some((value.checked_sub(1)?, width))
+    }
+}
+
 fn is_final_terminator_run(bytes: &[u8], at: usize) -> bool {
     bytes.get(at) == Some(&0xfe) && bytes[at..].iter().all(|byte| *byte == 0xfe)
+}
+
+/// The list at `at` and the offset after it:
+/// `3B <members + 1> [81 (<entity> <persistent-id>){members}]`.
+///
+/// The persistent identity zero is the byte `81`, so the byte before the next
+/// entity is also the reference tag of that entity. A list of no members is
+/// its header.
+fn decode_list(bytes: &[u8], at: usize) -> Option<(PayloadField, usize)> {
+    let token = |at| int_token(bytes, at).filter(|(_, end)| *end < bytes.len());
+    let (members, header_end) = token(at + 1)?;
+    let declared_count = members.checked_add(1)?;
+    let mut items = Vec::new();
+    let mut unclosed = false;
+    let mut end = header_end;
+    if members != 0 {
+        if bytes.get(header_end) != Some(&0x81) {
+            return None;
+        }
+        end += 1;
+        let mut member_offset = header_end;
+        for member in 0..members {
+            let Some((value, after)) = token(end) else {
+                break;
+            };
+            items.push(ListItem::Reference {
+                value,
+                offset: member_offset,
+            });
+            end = after;
+            let Some((persistent_id, next)) = token(after) else {
+                unclosed = member + 1 == members;
+                break;
+            };
+            member_offset = if bytes[after] == 0x81 {
+                after
+            } else {
+                items.push(ListItem::Atom {
+                    value: persistent_id,
+                    offset: after,
+                });
+                next
+            };
+            end = next;
+        }
+    }
+    Some((
+        PayloadField::List {
+            declared_count,
+            items,
+            unclosed,
+            offset: at,
+        },
+        end,
+    ))
+}
+
+/// Entity identity and payload offset of each member of a list, or `None` for
+/// a list that ends before its declared member count.
+pub(crate) fn complete_list_members(
+    declared_count: u32,
+    items: &[ListItem],
+) -> Option<impl Iterator<Item = (u32, usize)> + Clone + '_> {
+    let members = items.iter().filter_map(|item| match item {
+        ListItem::Reference { value, offset } => Some((*value, *offset)),
+        ListItem::Atom { .. } => None,
+    });
+    let count = usize::try_from(declared_count.checked_sub(1)?).ok()?;
+    (members.clone().count() == count).then_some(members)
+}
+
+/// Integer token of a compact payload: `80 <u32le>` is the value itself, and
+/// the compact `81..D0` and paged `D1..E4 <low>` atoms store the value plus one.
+/// The escaped form must leave the payload's final byte.
+pub(crate) fn int_token(payload: &[u8], at: usize) -> Option<(u32, usize)> {
+    match *payload.get(at)? {
+        0x80 => {
+            let end = at.checked_add(5)?;
+            (end < payload.len()).then_some(())?;
+            Some((View::u32_le_at(payload, at + 1)?, end))
+        }
+        byte @ 0x81..=0xd0 => Some((u32::from(byte - 0x81), at + 1)),
+        byte @ 0xd1..=0xe4 => {
+            let low = *payload.get(at + 1)?;
+            Some((u32::from(byte - 0xd1) * 256 + u32::from(low), at + 2))
+        }
+        _ => None,
+    }
 }
 
 fn decode_payload(bytes: &[u8]) -> Option<ObjectPayload> {
@@ -1578,12 +1868,26 @@ fn decode_payload(bytes: &[u8]) -> Option<ObjectPayload> {
                 .get(at + 5)
                 .and_then(|_| View::u32_le_at(bytes, at + 1))
             {
-                fields.push(if bytes[at] == 0x80 {
+                fields.push(if bytes[at] == 0x32 && is_field_key_value(bytes, at + 5) {
+                    PayloadField::Scalar {
+                        tag: 0x32,
+                        value,
+                        offset,
+                    }
+                } else if bytes[at] == 0x80 {
                     PayloadField::Atom { value, offset }
                 } else {
                     PayloadField::Reference { value, offset }
                 });
                 at += 5;
+                if matches!(fields.last(), Some(PayloadField::Scalar { tag: 0x32, .. }))
+                    && !is_reference_list(bytes, at)
+                {
+                    if let Some((value, width)) = complete_reference(bytes, at) {
+                        fields.push(PayloadField::Reference { value, offset: at });
+                        at += width;
+                    }
+                }
                 continue;
             }
         }
@@ -1634,15 +1938,7 @@ fn decode_payload(bytes: &[u8]) -> Option<ObjectPayload> {
                 at += 1;
             }
             0x3b => {
-                if is_final_terminator_run(bytes, at + 1) {
-                    fields.push(PayloadField::Atom {
-                        value: 0x3b,
-                        offset,
-                    });
-                    at += 1;
-                    continue;
-                }
-                let Some((declared_count, advance)) = atom(bytes, at + 1) else {
+                let Some((list, end)) = decode_list(bytes, at) else {
                     fields.push(PayloadField::Atom {
                         value: 0x3b,
                         offset,
@@ -1650,49 +1946,8 @@ fn decode_payload(bytes: &[u8]) -> Option<ObjectPayload> {
                     at += 1;
                     continue;
                 };
-                at += 1 + advance;
-                let mut items = Vec::new();
-                for _ in 0..declared_count {
-                    if at >= bytes.len() || is_final_terminator_run(bytes, at) {
-                        break;
-                    }
-                    let item_offset = at;
-                    let tagged_reference = bytes[at] == 0x81;
-                    let tagged_atom = bytes[at] == 0x80;
-                    let fixed_reference = bytes[at] == 0x32;
-                    let fixed_atom = tagged_atom
-                        && at
-                            .checked_add(5)
-                            .is_some_and(|fixed_end| fixed_end < bytes.len());
-                    let value_at =
-                        at + usize::from(tagged_reference || (tagged_atom && !fixed_atom));
-                    if (tagged_reference || tagged_atom)
-                        && (value_at >= bytes.len() || is_final_terminator_run(bytes, value_at))
-                    {
-                        at = value_at;
-                        break;
-                    }
-                    let Some((value, consumed)) = tagged_value(bytes, value_at) else {
-                        break;
-                    };
-                    items.push(if tagged_reference || fixed_reference {
-                        ListItem::Reference {
-                            value,
-                            offset: item_offset,
-                        }
-                    } else {
-                        ListItem::Atom {
-                            value,
-                            offset: item_offset,
-                        }
-                    });
-                    at = value_at + consumed;
-                }
-                fields.push(PayloadField::List {
-                    declared_count,
-                    items,
-                    offset,
-                });
+                fields.push(list);
+                at = end;
             }
             0x81 | 0x3a | 0x39 | 0x7a => {
                 let tag = bytes[at];
@@ -1704,7 +1959,11 @@ fn decode_payload(bytes: &[u8]) -> Option<ObjectPayload> {
                     at += 1;
                     continue;
                 }
-                let Some((value, consumed)) = tagged_value(bytes, at + 1) else {
+                let Some((value, consumed)) = (if tag == 0x81 {
+                    reference_value(bytes, at + 1)
+                } else {
+                    tagged_value(bytes, at + 1)
+                }) else {
                     fields.push(PayloadField::Atom {
                         value: u32::from(tag),
                         offset,
@@ -1818,7 +2077,7 @@ pub(crate) fn classify(fields: &[PayloadField]) -> PayloadSubtype {
         return PayloadSubtype::TripletChain;
     }
     if fields.iter().any(
-        |field| matches!(field, PayloadField::List { declared_count, .. } if *declared_count >= 3),
+        |field| matches!(field, PayloadField::List { declared_count, .. } if *declared_count > 3),
     ) {
         return PayloadSubtype::ListAggregator;
     }
