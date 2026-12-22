@@ -607,7 +607,7 @@ fn a_record_of_freedom_entries_that_binds_no_joint_or_scope_is_unbound() {
             scopes,
             &AsBuiltJoints::default(),
         )
-        .1
+        .unbound
     };
     assert_eq!(unbound(&HashMap::new()), [21]);
     assert!(unbound(&HashMap::from([(11, true)])).is_empty());

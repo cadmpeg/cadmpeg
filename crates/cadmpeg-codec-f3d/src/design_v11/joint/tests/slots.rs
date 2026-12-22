@@ -349,6 +349,19 @@ fn a_range_with_two_maxima_charges_that_the_joint_record_gives_it() {
         crate::test_support::loss_codes(&losses),
         [F3dLossCode::AssemblyJointLimitsAssumed.kind()]
     );
+
+    // The motion record of another occurrence stores the other maximum.
+    let entry_words = motion.entry_words.clone();
+    motion.entry_words[0].maximum = Some(1.25);
+    motion.instances = vec![crate::records::feature::joint_motion::DesignJointInstance {
+        motion_record_index: MOTION + 1,
+        motion_byte_offset: 0,
+        entry_words,
+    }];
+    assert_eq!(
+        crate::test_support::loss_codes(&projected_from(motion).2),
+        [F3dLossCode::AssemblyJointLimitsAssumed.kind()]
+    );
 }
 
 #[test]

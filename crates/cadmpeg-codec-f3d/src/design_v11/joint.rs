@@ -502,7 +502,7 @@ pub(super) fn project(
     }
     if !assumed_ranges.is_empty() {
         losses.push(F3dLossCode::AssemblyJointLimitsAssumed.note(format!(
-            "{} Fusion joint feature(s) state the range of a rotation from the joint record, where the motion record stores another maximum: {}",
+            "{} Fusion joint feature(s) state the range of a rotation from the joint record, where a motion record stores another maximum: {}",
             assumed_ranges.len(),
             assumed_ranges.join(", ")
         )));
@@ -1233,17 +1233,26 @@ fn leaves_a_range_unread(motion: &DesignJointMotion, operation: &FeatureOperatio
 }
 
 /// Whether one of the several freedoms of `motion` is a rotation with
-/// different maxima in the joint record and the motion record. The range of
-/// one freedom alone then stays native.
+/// different maxima in the joint record and the motion record of one of its
+/// occurrences. The range of one freedom alone then stays native.
 fn has_two_maxima(motion: &DesignJointMotion) -> bool {
     motion.freedoms.len() > 1
-        && motion
-            .freedoms
-            .iter()
-            .zip(&motion.entry_words)
-            .zip(&motion.lanes)
-            .any(|((code, entry), lanes)| {
-                conflicting_rotation_lane(code.value, Some(entry), lanes.as_ref())
+        && std::iter::once(&motion.entry_words)
+            .chain(
+                motion
+                    .instances
+                    .iter()
+                    .map(|instance| &instance.entry_words),
+            )
+            .any(|entry_words| {
+                motion
+                    .freedoms
+                    .iter()
+                    .zip(entry_words)
+                    .zip(&motion.lanes)
+                    .any(|((code, entry), lanes)| {
+                        conflicting_rotation_lane(code.value, Some(entry), lanes.as_ref())
+                    })
             })
 }
 
