@@ -869,6 +869,7 @@ mod tests {
             Operation::Hole(Hole {
                 entry: None,
                 placements: vec![placement],
+                direction_from_axis: false,
                 form,
                 diameter: Some(length(unit)),
                 depth: Some(depth(unit)),
