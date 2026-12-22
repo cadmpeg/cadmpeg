@@ -359,13 +359,9 @@ fn finalize_result(
         Some(namespace) => namespace.arena_as_for_decode(ctx, "design_parameter_scopes")?,
         None => Vec::new(),
     };
-    body.losses.extend(crate::tree::own_once(
-        ctx,
-        &mut ir,
-        &mut joints,
-        &mut scopes,
-        &instance_scopes,
-    )?);
+    let crate::tree::Owned { losses, folded } =
+        crate::tree::own_once(ctx, &mut ir, &mut joints, &mut scopes, &instance_scopes)?;
+    body.losses.extend(losses);
     body.losses
         .extend(merge::charge_placement_bound_joints(&ir.model, &joints));
     body.losses
@@ -535,8 +531,13 @@ fn finalize_result(
                     owner.definition = owner
                         .definition
                         .map(|id| {
-                            cadmpeg_ir::ids::ProductDefinitionId::mint(map(id.as_str()))
-                                .map_err(CodecError::malformed)
+                            let id = merge::rescope(id.as_str(), key)
+                                .unwrap_or_else(|| id.as_str().to_owned());
+                            let id = folded.get(&id).unwrap_or(&id);
+                            cadmpeg_ir::ids::ProductDefinitionId::mint(
+                                members.map(id).unwrap_or_else(|| id.clone()),
+                            )
+                            .map_err(CodecError::malformed)
                         })
                         .transpose()?;
                     Ok((map(id), owner))
