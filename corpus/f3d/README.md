@@ -169,6 +169,15 @@ Built through the Fusion API in Fusion `2706.1.17` for the removed faces of a `S
 | `shell_two_faces.f3d` | top and bottom | `5280` | 10 | 1 |
 | `shell_two_faces_tangent_chain_off.f3d` | top and bottom, `isTangentChaining = False` | `5280` | 10 | 1 |
 
+### Fillet and Chamfer edges
+
+Built through the Fusion API in Fusion `2706.1.17` for the edge recipes of `Fillet` and `Chamfer` members (DR-164). Each fixture treats edges of a `40 × 30 × 10 mm` box (`12000 mm³`, 6 faces) with one corner at the origin.
+
+| File | Edges, by midpoint | Volume (mm³) | Faces |
+| --- | --- | ---: | ---: |
+| `fillet_three_edges_at_corner.f3d` | one `2 mm` set: `(20, 0, 10)`, `(40, 15, 10)`, `(40, 0, 5)` | `11932.6666` | 10 |
+| `chamfer_three_sets.f3d` | `(0, 0, 5)` equal `1 mm`; `(40, 0, 5)` `1 mm` and `2 mm`; `(40, 30, 5)` `2 mm` at `30°` | `11973.453` | 9 |
+
 ### Coils
 
 Placed through the Fusion UI in Fusion `2706.1.17`, type `Revolution and Height`, angle `0°`, circular `2 mm` section on center.
