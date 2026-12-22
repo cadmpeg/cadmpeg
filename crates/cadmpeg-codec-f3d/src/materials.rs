@@ -1146,7 +1146,7 @@ pub(crate) fn bind_with_body_bindings<'a>(
         occurrence_appearances.extend(stream.occurrence_appearances.clone());
         for (entity_suffix, origin) in &stream.body_appearances.own {
             if let Some(body) = appearance_body(stream, body_map, &body_index, *entity_suffix)? {
-                occurrence_appearances.own.insert(body, *origin);
+                occurrence_appearances.insert_own(body, *origin);
             }
         }
         for entity_suffix in &stream.body_appearances.stored {
@@ -1209,7 +1209,7 @@ pub(crate) fn bind_with_body_bindings<'a>(
     }
     if !stored_appearances.is_empty() {
         losses.push(F3dLossCode::BodyAppearanceUnread.note(format!(
-            "{} body or bodies state no appearance although their records store a visual token; the token names no decoded appearance, or the record does not name its body.",
+            "{} body or bodies state no appearance although their records store a visual token; the token names no decoded appearance, the library after it is not read, or the record does not name its body.",
             stored_appearances.len()
         )));
     }
@@ -1989,17 +1989,16 @@ fn collect_body_appearances(
         if bodies.contains(&frame.entity_id) {
             let record = lp_utf16_strings(&bytes[frame.start..frame.end]);
             out.set.extend(body_record_appearances(&record, &nodes));
+            out.own
+                .extend(own_appearances(&record, &nodes, frame.entity_id));
             let Some((visual, library)) = stored_appearance(&record) else {
+                if stores_unread_token(&record) {
+                    out.stored.push(frame.entity_id);
+                }
                 continue;
             };
             out.stored.push(frame.entity_id);
             if library != crate::records::presentation::PHYSICAL_MATERIAL_LIBRARY_ID {
-                let origin = if library == APPEARANCE_LIBRARY_ID {
-                    occurrences::OwnAppearance::Set
-                } else {
-                    occurrences::OwnAppearance::Assumed
-                };
-                out.own.push((frame.entity_id, origin));
                 continue;
             }
             if body_node_candidate(&record, visual, &nodes) != Some(frame.entity_id) {
@@ -2011,6 +2010,48 @@ fn collect_body_appearances(
         }
     }
     Ok(out)
+}
+
+/// The bodies to which the body-presentation record of `entity` gives an
+/// appearance of their own.
+fn own_appearances(
+    strings: &[(usize, String)],
+    nodes: &std::collections::HashMap<String, u64>,
+    entity: u64,
+) -> Vec<(u64, occurrences::OwnAppearance)> {
+    use occurrences::OwnAppearance;
+
+    let stored = match stored_appearance(strings) {
+        Some((_, crate::records::presentation::PHYSICAL_MATERIAL_LIBRARY_ID)) => None,
+        Some((visual, APPEARANCE_LIBRARY_ID))
+            if body_node_candidate(strings, visual, nodes).is_none_or(|named| named == entity) =>
+        {
+            Some(OwnAppearance::Set)
+        }
+        Some(_) => Some(OwnAppearance::Assumed),
+        None => stores_unread_token(strings).then_some(OwnAppearance::Assumed),
+    };
+    let named = body_record_appearances(strings, nodes)
+        .into_iter()
+        .filter(|(named, _)| *named != entity)
+        .map(|(named, _)| (named, OwnAppearance::Assumed));
+    stored
+        .map(|origin| (entity, origin))
+        .into_iter()
+        .chain(named)
+        .collect()
+}
+
+/// Whether a visual token follows the physical material of a record in which
+/// [`stored_appearance`] finds no library that the decoder reads.
+fn stores_unread_token(strings: &[(usize, String)]) -> bool {
+    strings
+        .iter()
+        .skip_while(|(_, value)| {
+            value != crate::records::presentation::PHYSICAL_MATERIAL_LIBRARY_ID
+        })
+        .skip(1)
+        .any(|(_, value)| DesignVisualToken::try_from(value.clone()).is_ok())
 }
 
 /// The appearances that the strings of one body-presentation record state for its body

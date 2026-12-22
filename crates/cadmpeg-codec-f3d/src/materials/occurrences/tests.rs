@@ -3,11 +3,14 @@
 use std::collections::{BTreeMap, HashMap};
 
 use cadmpeg_ir::appearance::{Appearance, AppearanceBinding, AppearanceTarget};
+use cadmpeg_ir::design::selection::StepRef;
 use cadmpeg_ir::ids::{AppearanceId, OccurrenceId, ProductDefinitionId};
 use cadmpeg_ir::products::{Occurrence, ProductDefinition, Storage};
 use cadmpeg_ir::topology::Color;
 
-use super::{bind, NamedOccurrences, OccurrenceAppearance, OccurrenceAppearances, Unstated};
+use super::{
+    bind, NamedOccurrences, OccurrenceAppearance, OccurrenceAppearances, OwnAppearance, Unstated,
+};
 
 const STREAM: &str = "f3d:Design/BulkStream.dat";
 const CARRIER: &str = "f3d:Design/BulkStream.dat:design-component-occurrence#1";
@@ -76,6 +79,7 @@ fn a_binding_for_every_instance_keeps_the_source_entity_and_channels() {
             stream: STREAM.to_owned(),
             entity: 600,
             occurrences: NamedOccurrences::Path(vec![1]),
+            path_assumed: false,
             visual: RED.to_owned().try_into().expect("visual token"),
         }],
         ..OccurrenceAppearances::default()
@@ -100,4 +104,89 @@ fn a_binding_for_every_instance_keeps_the_source_entity_and_channels() {
     assert_eq!(binding.source_entity_id.as_deref(), Some("0_985"));
     assert_eq!(binding.channels, channels);
     assert_eq!(ir.geometry.bodies[0].color, red.base_color);
+}
+
+/// A nearer record can name an occurrence without a native record, so the
+/// bodies below it keep the appearance of their material and the record above
+/// is counted.
+#[test]
+fn an_instance_below_an_occurrence_without_a_native_record_is_counted() {
+    let mut ir = cadmpeg_ir::examples::unit_cube().expect("synthetic cube");
+    let body = ir.geometry.bodies[0].id.clone();
+    ir.model.appearances = vec![appearance(RED, 1.0)];
+    let definition = |key: &str| {
+        let id = ProductDefinitionId::mint(format!("test:model:product-definition#{key}"));
+        ProductDefinition::new(id.expect("identity"), Storage::Embedded)
+    };
+    let (mut outer, mut inner) = (definition("outer"), definition("inner"));
+    outer.bodies.push(body.clone());
+    inner.bodies.push(body.clone());
+    let occurrence = |key: &str, of: &ProductDefinition| {
+        let id = OccurrenceId::mint(format!("test:model:occurrence#{key}")).expect("identity");
+        Occurrence::new(id, of.id.clone(), None)
+    };
+    let (mut above, below) = (occurrence("1", &outer), occurrence("2", &inner));
+    above.native_ref = Some(cadmpeg_ir::ids::Identity::new(CARRIER.to_owned()).expect("identity"));
+    let parents = BTreeMap::from([(below.id.clone(), above.id.clone())]);
+    ir.model.product_definitions = vec![outer, inner];
+    ir.model.occurrences = vec![above.clone(), below];
+
+    let appearances = OccurrenceAppearances {
+        set: vec![OccurrenceAppearance {
+            stream: STREAM.to_owned(),
+            entity: 600,
+            occurrences: NamedOccurrences::Path(vec![1]),
+            path_assumed: false,
+            visual: RED.to_owned().try_into().expect("visual token"),
+        }],
+        ..OccurrenceAppearances::default()
+    };
+    let unstated = crate::test_support::with_decode_context(|ctx| {
+        bind(
+            ctx,
+            &mut ir,
+            &parents,
+            &HashMap::from([(CARRIER, (STREAM, 1))]),
+            &appearances,
+        )
+    })
+    .expect("bind the occurrence appearance");
+
+    let expected = Unstated {
+        native: 1,
+        ..Unstated::default()
+    };
+    assert_eq!(unstated, expected);
+    let [binding] = ir.model.appearance_bindings.as_slice() else {
+        panic!("one binding")
+    };
+    assert_eq!(binding.target.entity, AppearanceTarget::Body(body));
+    let path = binding.target.path.as_ref().expect("an instance path");
+    let [step] = path.0.as_slice() else {
+        panic!("one occurrence")
+    };
+    assert_eq!(step.occurrence, StepRef::Occurrence(above.id));
+}
+
+/// A stated origin holds over an assumed one in either order.
+#[test]
+fn a_stated_origin_replaces_an_assumed_one() {
+    let body = cadmpeg_ir::examples::unit_cube()
+        .expect("synthetic cube")
+        .geometry
+        .bodies[0]
+        .id
+        .clone();
+    let (set, assumed) = (OwnAppearance::Set, OwnAppearance::Assumed);
+    for (origins, expected) in [
+        ([set, assumed], set),
+        ([assumed, set], set),
+        ([assumed, assumed], assumed),
+    ] {
+        let mut appearances = OccurrenceAppearances::default();
+        for origin in origins {
+            appearances.insert_own(body.clone(), origin);
+        }
+        assert_eq!(appearances.own.get(&body), Some(&expected));
+    }
 }

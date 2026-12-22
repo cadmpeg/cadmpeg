@@ -28,6 +28,8 @@ pub(crate) struct Record {
     /// The occurrence records of the path, outermost first. The map of the
     /// record lists them innermost first.
     pub(crate) path: Vec<u64>,
+    /// An occurrence record in the map that is not in the path.
+    pub(crate) beside: Option<u64>,
     pub(crate) stored: StoredPath,
     pub(crate) visual: &'static str,
     pub(crate) library: &'static str,
@@ -38,6 +40,7 @@ impl Record {
     pub(crate) fn set(path: &[u64], visual: &'static str) -> Self {
         Self {
             path: path.to_vec(),
+            beside: None,
             stored: StoredPath::References,
             visual,
             library: APPEARANCE_LIBRARY_ID,
@@ -55,9 +58,13 @@ impl Record {
         // The indexed header ends with eight zero bytes.
         let mut out = vec![0; 8];
         out.push(1);
-        let members = std::iter::once(component).chain(self.path.iter().rev().copied());
-        let count = u32::try_from(self.path.len() + 1).expect("member count");
-        out.extend_from_slice(&count.to_le_bytes());
+        let members = std::iter::once(component)
+            .chain(self.path.iter().rev().copied())
+            .chain(self.beside)
+            .collect::<Vec<_>>();
+        let listed = u32::try_from(members.len()).expect("member count");
+        let count = u32::try_from(self.path.len() + 1).expect("path length");
+        out.extend_from_slice(&listed.to_le_bytes());
         for (position, member) in (0_u32..).zip(members) {
             push_reference_u64(&mut out, member);
             out.extend_from_slice(&position.to_le_bytes());

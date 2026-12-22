@@ -2567,18 +2567,7 @@ impl<'a> F3dDecodeSession<'a> {
             ),
             &occurrence_appearances,
         )?;
-        if unstated.assumed != 0 {
-            self.report.losses.push(F3dLossCode::BodyAppearanceOriginAssumed.note(format!(
-                "{} body or bodies inside an occurrence with an appearance keep their own; their records end with the 08861000 library pair, which is assumed to mark an appearance set on the body.",
-                unstated.assumed
-            )));
-        }
-        if unstated.native != 0 {
-            self.report.losses.push(F3dLossCode::OccurrenceAppearanceNative.note(format!(
-                "{} appearance(s) set on a component or an occurrence are retained natively, in whole or for some of the bodies inside.",
-                unstated.native
-            )));
-        }
+        self.report.losses.extend(unstated.losses());
         self.report.losses.extend(local.losses);
         let mut component_inserts = crate::design::components::ComponentInserts::decide(
             &prereqs.design_parameter_scopes,

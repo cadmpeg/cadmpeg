@@ -414,8 +414,8 @@ pub(crate) enum F3dLossCode {
     BodyOverridePrecedenceAssumed,
     /// Appearances set on components or occurrences without a neutral binding.
     OccurrenceAppearanceNative,
-    /// Bodies keep an appearance that is assumed to be set on them over that of an occurrence.
-    BodyAppearanceOriginAssumed,
+    /// Occurrence appearances reach body instances under an assumed reading.
+    OccurrenceAppearanceAssumed,
     /// A later body-override appearance naming a different appearance than the body's first override is not bound; the first override is assumed to bind.
     BodyOverrideSuperseded,
     /// Source parametric edge references marked lost have no independent proof.
@@ -1708,7 +1708,7 @@ impl F3dLossCode {
             Self::DecalDefinitionUnresolved => "appearance.decal-definition-unresolved",
             Self::BodyOverridePrecedenceAssumed => "appearance.body-override-precedence-assumed",
             Self::OccurrenceAppearanceNative => "appearance.occurrence-appearance-native",
-            Self::BodyAppearanceOriginAssumed => "appearance.body-appearance-origin-assumed",
+            Self::OccurrenceAppearanceAssumed => "appearance.occurrence-appearance-assumed",
             Self::BodyOverrideSuperseded => "appearance.body-override-superseded",
             Self::EdgeReferenceLostUnrepaired => "feature.edge-reference-lost",
             Self::FeatureEdgeGroupMembersLost => "feature.edge-group-members-lost",
@@ -2794,7 +2794,7 @@ impl F3dLossCode {
             | Self::BodyAppearanceUnread
             | Self::BodyOverridePrecedenceAssumed
             | Self::OccurrenceAppearanceNative
-            | Self::BodyAppearanceOriginAssumed
+            | Self::OccurrenceAppearanceAssumed
             | Self::BodyOverrideSuperseded
             | Self::ParameterExpressionUnbound
             | Self::ParameterReferencedDesignUnscoped
@@ -3735,7 +3735,7 @@ impl F3dLossCode {
             | Self::BodyAppearanceUnread
             | Self::BodyOverridePrecedenceAssumed
             | Self::OccurrenceAppearanceNative
-            | Self::BodyAppearanceOriginAssumed
+            | Self::OccurrenceAppearanceAssumed
             | Self::BodyOverrideSuperseded => LossTaxonomy::AppearanceReduced,
             Self::XrefOwnerUnresolved
             | Self::ComponentBodyOwnerUnresolved
@@ -4133,7 +4133,7 @@ mod tests {
                 "appearance.decal-definition-unresolved",
                 "appearance.body-override-precedence-assumed",
                 "appearance.occurrence-appearance-native",
-                "appearance.body-appearance-origin-assumed",
+                "appearance.occurrence-appearance-assumed",
                 "appearance.body-override-superseded",
                 "feature.edge-reference-lost",
                 "feature.edge-group-members-lost",

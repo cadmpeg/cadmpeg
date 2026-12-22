@@ -10,10 +10,12 @@ use cadmpeg_ir::design::selection::{OccurrencePath, PathStep, StepRef};
 use cadmpeg_ir::ids::{AppearanceId, BodyId, OccurrenceId, ProductDefinitionId};
 use cadmpeg_ir::products::{Occurrence, ProductDefinition, Storage};
 use cadmpeg_ir::references::InstanceTarget;
+use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::CadIr;
 
 use super::AppearanceIndex;
 use crate::bytes::{lp_utf16_bounded, take_reference, Reference};
+use crate::loss::F3dLossCode;
 use crate::records::feature::assembly_features::OCCURRENCE_PLACEMENT_TYPE_GUID;
 use crate::records::presentation::{APPEARANCE_LIBRARY_ID, PHYSICAL_MATERIAL_LIBRARY_ID};
 use crate::records::references::DesignVisualToken;
@@ -43,6 +45,9 @@ struct OccurrenceAppearance {
     stream: String,
     entity: u64,
     occurrences: NamedOccurrences,
+    /// The members of the record are other occurrences than those of its
+    /// path. That the path alone counts is assumed.
+    path_assumed: bool,
     visual: DesignVisualToken,
 }
 
@@ -51,12 +56,13 @@ struct OccurrenceAppearance {
 pub(crate) enum OwnAppearance {
     /// The appearance library id follows the visual token of the body.
     Set,
-    /// The library pair `08861000-…`, `005E1000-…` follows it. That the
-    /// appearance is set on the body is assumed.
+    /// Another library id follows it, or the record names another body. That
+    /// the appearance is set on the body is assumed.
     Assumed,
 }
 
-/// The appearances that [`bind`] did not state.
+/// The appearances that [`bind`] did not state, and those that it stated
+/// under an assumed reading.
 #[derive(Debug, Default, PartialEq, Eq)]
 pub(crate) struct Unstated {
     /// Records whose appearance some instance does not take for a cause other
@@ -64,7 +70,42 @@ pub(crate) struct Unstated {
     pub(crate) native: usize,
     /// Bodies inside an occurrence with an appearance that keep their own
     /// [`OwnAppearance::Assumed`] one.
-    pub(crate) assumed: usize,
+    pub(crate) bodies: usize,
+    /// Bound records whose members are other occurrences than their path.
+    pub(crate) paths: usize,
+    /// Records that name the physical-material library.
+    pub(crate) materials: usize,
+}
+
+impl Unstated {
+    pub(crate) fn losses(&self) -> Vec<LossNote> {
+        let mut losses = Vec::new();
+        if self.bodies != 0 {
+            losses.push(F3dLossCode::OccurrenceAppearanceAssumed.note(format!(
+                "{} body or bodies inside an occurrence with an appearance keep their own; that their records state an appearance set on the body is assumed (DR-4246).",
+                self.bodies
+            )));
+        }
+        if self.paths != 0 {
+            losses.push(F3dLossCode::OccurrenceAppearanceAssumed.note(format!(
+                "{} appearance(s) are bound to the occurrence path of a record that also lists other occurrences; that the path alone counts is assumed (DR-4246).",
+                self.paths
+            )));
+        }
+        if self.materials != 0 {
+            losses.push(F3dLossCode::OccurrenceAppearanceAssumed.note(format!(
+                "{} record(s) of a component or an occurrence name the appearance of a material; that they set no appearance is assumed (DR-4246).",
+                self.materials
+            )));
+        }
+        if self.native != 0 {
+            losses.push(F3dLossCode::OccurrenceAppearanceNative.note(format!(
+                "{} appearance(s) set on a component or an occurrence are not stated, in whole or for some of the bodies inside; the records remain in the source image.",
+                self.native
+            )));
+        }
+        losses
+    }
 }
 
 /// The occurrence appearances of a document.
@@ -73,22 +114,40 @@ pub(crate) struct OccurrenceAppearances {
     set: Vec<OccurrenceAppearance>,
     /// Records that set an appearance the decoder does not read.
     unread: usize,
+    /// Records that name the physical-material library.
+    materials: usize,
     /// Bodies with an appearance of their own.
-    pub(super) own: BTreeMap<BodyId, OwnAppearance>,
+    own: BTreeMap<BodyId, OwnAppearance>,
 }
 
 impl OccurrenceAppearances {
     pub(super) fn extend(&mut self, other: Self) {
         self.set.extend(other.set);
         self.unread += other.unread;
-        self.own.extend(other.own);
+        self.materials += other.materials;
+        for (body, origin) in other.own {
+            self.insert_own(body, origin);
+        }
+    }
+
+    /// Record that `body` has an appearance of its own. A stated origin
+    /// replaces an assumed one.
+    pub(super) fn insert_own(&mut self, body: BodyId, origin: OwnAppearance) {
+        let held = self.own.entry(body).or_insert(origin);
+        if origin == OwnAppearance::Set {
+            *held = origin;
+        }
     }
 }
 
 /// What one record states.
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum Statement {
-    Set(NamedOccurrences, DesignVisualToken),
+    Set {
+        occurrences: NamedOccurrences,
+        path_assumed: bool,
+        visual: DesignVisualToken,
+    },
     /// The occurrence shows the appearance of the material.
     Material,
 }
@@ -133,13 +192,18 @@ pub(super) fn read_stream(
             .then(|| read_record(&bytes[frame.start..frame.end], &placements))
             .flatten();
         match statement {
-            Some(Statement::Set(occurrences, visual)) => out.set.push(OccurrenceAppearance {
+            Some(Statement::Set {
+                occurrences,
+                path_assumed,
+                visual,
+            }) => out.set.push(OccurrenceAppearance {
                 stream: stream.clone(),
                 entity: frame.entity_id,
                 occurrences,
+                path_assumed,
                 visual,
             }),
-            Some(Statement::Material) => {}
+            Some(Statement::Material) => out.materials += 1,
             None => out.unread += 1,
         }
     }
@@ -211,6 +275,7 @@ fn read_record(record: &[u8], placements: &HashSet<u64>) -> Option<Statement> {
     for _ in 0..u32_at(record, &mut at)? {
         path.push(u32::try_from(local_target(record, &mut at)?).ok()?);
     }
+    let path_assumed = !path.is_empty() && ascending(&path) != ascending(&members);
     let occurrences = match (path.is_empty(), record.get(at)?) {
         (false, 1 | 2) => NamedOccurrences::Path(path),
         // Occurrence numbers stand for the references of the path.
@@ -224,7 +289,11 @@ fn read_record(record: &[u8], placements: &HashSet<u64>) -> Option<Statement> {
         }
         _ => return None,
     };
-    Some(Statement::Set(occurrences, visual))
+    Some(Statement::Set {
+        occurrences,
+        path_assumed,
+        visual,
+    })
 }
 
 /// The occurrence appearances by the path they name.
@@ -313,7 +382,8 @@ pub(crate) fn bind(
     if appearances.set.is_empty() {
         return Ok(Unstated {
             native: appearances.unread,
-            assumed: 0,
+            materials: appearances.materials,
+            ..Unstated::default()
         });
     }
     let (named, repeats) = Named::new(&appearances.set);
@@ -339,11 +409,13 @@ pub(crate) fn bind(
         .map(|definition| (&definition.id, definition))
         .collect::<HashMap<&ProductDefinitionId, &ProductDefinition>>();
 
-    // The records whose occurrence holds a body, and those whose occurrence
-    // holds a component of another document.
+    // The records whose occurrence holds a body, and those that some instance
+    // inside does not take: a component of another document, or one below an
+    // occurrence without a native record.
     let mut populated = BTreeSet::new();
-    let mut external = BTreeSet::new();
+    let mut partial = BTreeSet::new();
     let mut assumed = BTreeSet::new();
+    let mut paths = BTreeSet::new();
     let mut instances = HashMap::<&BodyId, usize>::new();
     let mut by_body = BTreeMap::<&BodyId, Vec<(Vec<&OccurrenceId>, usize, AppearanceId)>>::new();
     for occurrence in &ir.model.occurrences {
@@ -356,14 +428,11 @@ pub(crate) fn bind(
         let path = instance(occurrence, &by_id, parents);
         let keys = path
             .iter()
-            .map(|occurrence| {
+            .map_while(|occurrence| {
                 let native = occurrence.native_ref.as_ref()?;
                 carriers.get(native.as_str()).copied()
             })
-            .collect::<Option<Vec<_>>>();
-        let Some(keys) = keys else {
-            continue;
-        };
+            .collect::<Vec<_>>();
         let Some(&(stream, _)) = keys.first() else {
             continue;
         };
@@ -380,7 +449,14 @@ pub(crate) fn bind(
             continue;
         };
         if matches!(definition.storage, Storage::External(_)) {
-            external.insert(nearest);
+            partial.insert(nearest);
+        }
+        if keys.len() != path.len() {
+            // A nearer record can name the occurrence without a native record.
+            if !definition.bodies.is_empty() {
+                partial.insert(nearest);
+            }
+            continue;
         }
         let Some(appearance) = &assets[nearest] else {
             continue;
@@ -393,6 +469,9 @@ pub(crate) fn bind(
                 continue;
             }
             ctx.charge_entities(1, "bind F3D occurrence appearances")?;
+            if appearances.set[nearest].path_assumed {
+                paths.insert(nearest);
+            }
             by_body.entry(body).or_default().push((
                 path.iter().map(|occurrence| &occurrence.id).collect(),
                 nearest,
@@ -403,11 +482,11 @@ pub(crate) fn bind(
     let unbound = (0..appearances.set.len())
         .filter(|record| !repeats.contains(record))
         .filter(|record| {
-            assets[*record].is_none() || !populated.contains(record) || external.contains(record)
+            assets[*record].is_none() || !populated.contains(record) || partial.contains(record)
         })
         .count();
 
-    let assumed = assumed.len();
+    let bodies = assumed.len();
 
     let base_colors = ir
         .model
@@ -489,7 +568,9 @@ pub(crate) fn bind(
     ir.model.appearance_bindings.extend(bindings);
     Ok(Unstated {
         native: appearances.unread + unbound,
-        assumed,
+        bodies,
+        paths: paths.len(),
+        materials: appearances.materials,
     })
 }
 

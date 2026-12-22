@@ -294,3 +294,47 @@ fn modern_body_appearance_is_not_a_face_assignment() {
     );
     assert!(crate::materials::face_appearance_assignments(&bytes).is_empty());
 }
+
+/// A body-presentation record gives its body an appearance of its own unless
+/// the token of the body names the appearance of the material. That it does is
+/// stated by the appearance library id alone.
+#[test]
+fn a_body_record_states_or_assumes_an_appearance_of_the_body() {
+    use super::super::occurrences::OwnAppearance::{Assumed, Set};
+    use crate::records::presentation::{
+        APPEARANCE_LIBRARY_ID, MODERN_APPEARANCE_LIBRARY_IDS, PHYSICAL_MATERIAL_LIBRARY_ID,
+    };
+
+    const NODE: &str = "1b5e92d0-eade-40d5-ab4d-35af2eb411b4";
+    const USER_LIBRARY: &str = "9A127FB1-0000-4000-8000-000000000000";
+    let nodes = std::collections::HashMap::from([(NODE.to_owned(), 985)]);
+    for (library, entity, expected) in [
+        (APPEARANCE_LIBRARY_ID, 985, vec![(985, Set)]),
+        // The browser node names another body than the record.
+        (
+            APPEARANCE_LIBRARY_ID,
+            986,
+            vec![(986, Assumed), (985, Assumed)],
+        ),
+        (MODERN_APPEARANCE_LIBRARY_IDS[0], 985, vec![(985, Assumed)]),
+        (USER_LIBRARY, 985, vec![(985, Assumed)]),
+        (PHYSICAL_MATERIAL_LIBRARY_ID, 985, Vec::new()),
+    ] {
+        let strings = [
+            PHYSICAL_MATERIAL_LIBRARY_ID,
+            "PrismMaterial-018",
+            NODE,
+            "674E6024-4294-4322-B572-A88F64F0DA77",
+            library,
+            "Prism-090",
+        ]
+        .into_iter()
+        .map(|value| (0, value.to_owned()))
+        .collect::<Vec<_>>();
+        assert_eq!(
+            super::super::own_appearances(&strings, &nodes, entity),
+            expected,
+            "{library} {entity}"
+        );
+    }
+}

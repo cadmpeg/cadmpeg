@@ -19,7 +19,7 @@ const BLUE: &str = "00000000-2222-3333-4444-555555555555";
 /// The library of an appearance that a user stores.
 const USER_LIBRARY: &str = "9A127FB1-0000-4000-8000-000000000000";
 const NATIVE: &str = "appearance.occurrence-appearance-native";
-const ASSUMED: &str = "appearance.body-appearance-origin-assumed";
+const ASSUMED: &str = "appearance.occurrence-appearance-assumed";
 
 fn design(own: Option<(&str, &str)>, appearances: &[Record]) -> EditableDecodeResult {
     let result = decode(f3d_with_occurrence_appearances(own, appearances));
@@ -101,6 +101,23 @@ fn an_occurrence_appearance_applies_to_its_instance() {
         let losses = &result.report().losses;
         assert!(losses.iter().all(|loss| loss.code != shared));
         assert_eq!(native_losses(&result), 0);
+        assert_eq!(count_losses(&result, ASSUMED), 0);
+    }
+}
+
+/// The path of a record binds its appearance. That an occurrence beside the
+/// path has no effect is assumed.
+#[test]
+fn an_occurrence_beside_the_path_charges_the_assumption() {
+    for stored in [StoredPath::References, StoredPath::ReferencesAndNumbers] {
+        let record = Record {
+            beside: Some(403),
+            ..Record::set(&[401, 402], RED).stored(stored)
+        };
+        let result = design(None, &[record]);
+        assert_eq!(bound(&result), [at(&["401", "402"], RED)]);
+        assert_eq!(native_losses(&result), 0);
+        assert_eq!(count_losses(&result, ASSUMED), 1);
     }
 }
 
@@ -139,15 +156,17 @@ fn a_body_with_one_appearance_in_every_instance_states_it_without_a_path() {
 
 #[test]
 fn the_appearance_of_a_body_holds_in_every_instance() {
-    // That the library pair marks an appearance of the body is assumed.
+    // That another library id marks an appearance of the body is assumed.
     for (library, assumed) in [
         (APPEARANCE_LIBRARY_ID, 0),
         (MODERN_APPEARANCE_LIBRARY_IDS[0], 1),
+        (USER_LIBRARY, 1),
     ] {
         let result = design(Some((BLUE, library)), &[Record::set(&[401], RED)]);
         assert!(bound(&result).iter().all(|(_, visual)| visual != RED));
         assert_eq!(native_losses(&result), 0);
         assert_eq!(count_losses(&result, ASSUMED), assumed);
+        assert_eq!(count_losses(&result, "material.body-appearance-unread"), 1);
     }
 }
 
@@ -179,7 +198,7 @@ fn an_unread_occurrence_appearance_charges_a_loss() {
 }
 
 #[test]
-fn an_occurrence_that_shows_the_material_charges_no_loss() {
+fn an_occurrence_that_shows_the_material_charges_the_assumption() {
     let record = Record {
         library: crate::records::presentation::PHYSICAL_MATERIAL_LIBRARY_ID,
         ..Record::set(&[401], RED)
@@ -187,4 +206,5 @@ fn an_occurrence_that_shows_the_material_charges_no_loss() {
     let result = design(None, &[record]);
     assert!(bound(&result).is_empty());
     assert_eq!(native_losses(&result), 0);
+    assert_eq!(count_losses(&result, ASSUMED), 1);
 }
