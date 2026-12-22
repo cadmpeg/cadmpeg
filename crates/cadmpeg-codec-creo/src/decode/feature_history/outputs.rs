@@ -14,8 +14,8 @@ use crate::feature::schema::SchemaClass;
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::document::CadIr;
-use cadmpeg_ir::ids::{BodyId, EdgeId};
-use cadmpeg_ir::topology::BodyKind;
+use cadmpeg_ir::ids::{BodyId, EdgeId, ShellId};
+use cadmpeg_ir::topology::{Body, BodyKind, Coedge, Face, Loop, Region, Shell};
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
@@ -39,6 +39,7 @@ pub(in super::super) struct FeatureOutputIndex<'a, 's> {
     /// The body of each face whose shell and region are unique, by the face's
     /// surface and in face order.
     surface_bodies: BTreeMap<&'a str, Vec<&'a BodyId>>,
+    owners: TopologyOwners<'a>,
     own: RefCell<BTreeMap<u32, Rc<OwnOutputs>>>,
 }
 
@@ -78,14 +79,10 @@ impl<'a, 's> FeatureOutputIndex<'a, 's> {
                 .or_default()
                 .push(table);
         }
-        let shells = unique_by_identity(&ir.geometry.shells, |shell| shell.id.as_str());
-        let regions = unique_by_identity(&ir.geometry.regions, |region| region.id.as_str());
+        let owners = TopologyOwners::new(ir);
         let mut surface_bodies = BTreeMap::<&str, Vec<&BodyId>>::new();
         for face in &ir.geometry.faces {
-            let Some(shell) = shells.get(face.shell.as_str()).copied().flatten() else {
-                continue;
-            };
-            let Some(region) = regions.get(shell.region.as_str()).copied().flatten() else {
+            let Some(region) = owners.region_of_shell(&face.shell) else {
                 continue;
             };
             surface_bodies
@@ -99,6 +96,7 @@ impl<'a, 's> FeatureOutputIndex<'a, 's> {
             surface_rows,
             entity_tables,
             surface_bodies,
+            owners,
             own: RefCell::new(BTreeMap::new()),
         }
     }
@@ -117,7 +115,7 @@ impl<'a, 's> FeatureOutputIndex<'a, 's> {
             features,
             positions: &positions,
         };
-        feature_output_bodies_with_history(ctx, self, &admitted, feature_id, &mut BTreeSet::new())
+        HistoryOutputs::new(self, admitted).output_bodies(ctx, feature_id)
     }
 
     /// Extend the identity index after an append. Duplicates invalidate earlier lookups.
@@ -147,23 +145,18 @@ impl<'a, 's> FeatureOutputIndex<'a, 's> {
         positions: &BTreeMap<String, Option<usize>>,
         start: usize,
     ) -> Result<Vec<Option<Vec<BodyId>>>, CodecError> {
-        let admitted = AdmittedFeatures {
-            features,
-            positions,
-        };
+        let mut history = HistoryOutputs::new(
+            self,
+            AdmittedFeatures {
+                features,
+                positions,
+            },
+        );
         features[start..]
             .iter()
             .map(|feature| {
                 crate::identity::numbered_identity(feature.id.as_str(), "creo:model:feature#")
-                    .map(|feature_id| {
-                        feature_output_bodies_with_history(
-                            ctx,
-                            self,
-                            &admitted,
-                            feature_id,
-                            &mut BTreeSet::new(),
-                        )
-                    })
+                    .map(|feature_id| history.output_bodies(ctx, feature_id))
                     .transpose()
             })
             .collect()
@@ -177,7 +170,7 @@ impl<'a, 's> FeatureOutputIndex<'a, 's> {
         let mut bodies = evaluated_sweep_output_bodies(ir, feature_id)?;
         let edges = match feature_edge_selection(scan, ir, feature_id)? {
             Some(Edges::Current { entities, .. }) => {
-                EdgeOutputs::Current(bodies_containing_edges(ir, &entities)?)
+                EdgeOutputs::Current(self.owners.bodies_containing_edges(&entities)?)
             }
             Some(Edges::Generated { entities, .. }) => EdgeOutputs::Generated(
                 entities
@@ -250,52 +243,13 @@ fn unique_by_identity<'a, T>(
     indexed
 }
 
-fn feature_output_bodies_with_history(
-    ctx: &DecodeContext<'_>,
-    index: &FeatureOutputIndex<'_, '_>,
-    admitted: &AdmittedFeatures<'_>,
-    feature_id: u32,
-    visiting: &mut BTreeSet<u32>,
-) -> Result<Vec<BodyId>, CodecError> {
-    let _depth = ctx.enter_nested("creo feature output history")?;
-    if visiting.contains(&feature_id) {
-        return Ok(Vec::new());
-    }
-    visiting.insert(feature_id);
-    let own = index.own_outputs(feature_id)?;
-    let edge_outputs = match &own.edges {
-        EdgeOutputs::Current(bodies) => bodies.clone(),
-        EdgeOutputs::Generated(producers) => {
-            producer_output_bodies(ctx, index, admitted, producers.iter().copied(), visiting)?
-        }
-        EdgeOutputs::None => Vec::new(),
-    };
-    let generated_input_outputs =
-        generated_input_output_bodies(ctx, index, admitted, feature_id, visiting)?;
-    let mut outputs = own.bodies.clone();
-    for body in edge_outputs.into_iter().chain(generated_input_outputs) {
-        if !outputs.contains(&body) {
-            outputs.push(body);
-        }
-    }
-    visiting.remove(&feature_id);
-    Ok(outputs)
-}
-
-fn generated_input_output_bodies(
-    ctx: &DecodeContext<'_>,
-    index: &FeatureOutputIndex<'_, '_>,
-    admitted: &AdmittedFeatures<'_>,
-    feature_id: u32,
-    visiting: &mut BTreeSet<u32>,
-) -> Result<Vec<BodyId>, CodecError> {
+/// The features that `feature_id` consumes through its operands.
+fn consumed_features(admitted: &AdmittedFeatures<'_>, feature_id: u32) -> Vec<u32> {
     let feature_id_text = format!("creo:model:feature#{feature_id}");
     let Some(&Some(at)) = admitted.positions.get(feature_id_text.as_str()) else {
-        return Ok(Vec::new());
+        return Vec::new();
     };
-    let feature = &admitted.features[at];
-    drop(feature_id_text);
-    let producers = feature
+    admitted.features[at]
         .operation
         .producers()
         .into_iter()
@@ -304,96 +258,191 @@ fn generated_input_output_bodies(
                 .as_str()
                 .strip_prefix("creo:model:feature#")
                 .and_then(|value| value.parse::<u32>().ok())
-        });
-    producer_output_bodies(ctx, index, admitted, producers, visiting)
+        })
+        .collect()
 }
 
-/// The output bodies of each producer, in producer order and without repeats.
-fn producer_output_bodies(
-    ctx: &DecodeContext<'_>,
-    index: &FeatureOutputIndex<'_, '_>,
-    admitted: &AdmittedFeatures<'_>,
-    producers: impl Iterator<Item = u32>,
-    visiting: &mut BTreeSet<u32>,
-) -> Result<Vec<BodyId>, CodecError> {
-    let mut outputs = Vec::new();
-    for producer_id in producers {
-        for body in feature_output_bodies_with_history(ctx, index, admitted, producer_id, visiting)?
-        {
-            if !outputs.contains(&body) {
-                outputs.push(body);
+/// Output bodies over one set of admitted features. A feature states its own
+/// bodies, then the bodies of its producers in producer order, without repeats.
+struct HistoryOutputs<'q, 'a, 's> {
+    index: &'q FeatureOutputIndex<'a, 's>,
+    admitted: AdmittedFeatures<'q>,
+    /// Outputs of the queried features that do not reach themselves.
+    acyclic: BTreeMap<u32, Vec<BodyId>>,
+}
+
+/// The walk from one queried feature. Each feature contributes once: a repeat
+/// visit can only repeat bodies that the walk already holds, or closes a cycle.
+struct OutputWalk {
+    root: u32,
+    root_is_cyclic: bool,
+    visited: BTreeSet<u32>,
+    emitted: BTreeSet<BodyId>,
+    outputs: Vec<BodyId>,
+}
+
+impl OutputWalk {
+    fn emit(&mut self, bodies: &[BodyId]) {
+        for body in bodies {
+            if self.emitted.insert(body.clone()) {
+                self.outputs.push(body.clone());
             }
         }
     }
-    Ok(outputs)
 }
 
-fn bodies_containing_edges(ir: &CadIr, edges: &[EdgeId]) -> Result<Vec<BodyId>, CodecError> {
-    let mut selected = BTreeSet::new();
-    for edge in edges {
-        selected.insert(edge);
-    }
-    let mut shell_ids = BTreeSet::new();
-    for coedge in ir
-        .geometry
-        .coedges
-        .iter()
-        .filter(|coedge| selected.contains(&coedge.edge))
-    {
-        let lp = exactly_one(
-            ir.geometry
-                .loops
-                .iter()
-                .filter(|lp| lp.id == coedge.owner_loop),
-        );
-        let Some(face) = lp
-            .and_then(|lp| exactly_one(ir.geometry.faces.iter().filter(|face| face.id == lp.face)))
-        else {
-            continue;
-        };
-        shell_ids.insert(&face.shell);
-    }
-    for shell in ir
-        .geometry
-        .shells
-        .iter()
-        .filter(|shell| shell.wire_edges().any(|edge| selected.contains(edge)))
-    {
-        shell_ids.insert(&shell.id);
-    }
-    let mut bodies = Vec::new();
-    for shell_id in shell_ids {
-        let Some(shell) = exactly_one(
-            ir.geometry
-                .shells
-                .iter()
-                .filter(|shell| shell.id == *shell_id),
-        ) else {
-            continue;
-        };
-        let region = exactly_one(
-            ir.geometry
-                .regions
-                .iter()
-                .filter(|region| region.id == shell.region),
-        );
-        let Some(region) = region.filter(|region| {
-            exactly_one(
-                ir.geometry
-                    .bodies
-                    .iter()
-                    .filter(|body| body.id == region.body),
-            )
-            .is_some()
-        }) else {
-            continue;
-        };
-        let body = copy_body_id(&region.body)?;
-        if !bodies.contains(&body) {
-            bodies.push(body);
+impl<'q, 'a, 's> HistoryOutputs<'q, 'a, 's> {
+    fn new(index: &'q FeatureOutputIndex<'a, 's>, admitted: AdmittedFeatures<'q>) -> Self {
+        Self {
+            index,
+            admitted,
+            acyclic: BTreeMap::new(),
         }
     }
-    Ok(bodies)
+
+    fn output_bodies(
+        &mut self,
+        ctx: &DecodeContext<'_>,
+        feature_id: u32,
+    ) -> Result<Vec<BodyId>, CodecError> {
+        let mut walk = OutputWalk {
+            root: feature_id,
+            root_is_cyclic: false,
+            visited: BTreeSet::new(),
+            emitted: BTreeSet::new(),
+            outputs: Vec::new(),
+        };
+        self.visit(ctx, feature_id, &mut walk)?;
+        if !walk.root_is_cyclic {
+            self.acyclic.insert(feature_id, walk.outputs.clone());
+        }
+        Ok(walk.outputs)
+    }
+
+    fn visit(
+        &self,
+        ctx: &DecodeContext<'_>,
+        feature_id: u32,
+        walk: &mut OutputWalk,
+    ) -> Result<(), CodecError> {
+        let _depth = ctx.enter_nested("creo feature output history")?;
+        if !walk.visited.insert(feature_id) {
+            walk.root_is_cyclic |= feature_id == walk.root;
+            return Ok(());
+        }
+        if let Some(outputs) = self.acyclic.get(&feature_id) {
+            walk.emit(outputs);
+            return Ok(());
+        }
+        let own = self.index.own_outputs(feature_id)?;
+        walk.emit(&own.bodies);
+        match &own.edges {
+            EdgeOutputs::Current(bodies) => walk.emit(bodies),
+            EdgeOutputs::Generated(producers) => {
+                for &producer in producers {
+                    self.visit(ctx, producer, walk)?;
+                }
+            }
+            EdgeOutputs::None => {}
+        }
+        for producer in consumed_features(&self.admitted, feature_id) {
+            self.visit(ctx, producer, walk)?;
+        }
+        Ok(())
+    }
+}
+
+/// The topology owners that joins from edges to bodies look up. `None` marks an
+/// identity that two or more entities carry.
+struct TopologyOwners<'a> {
+    coedges_by_edge: BTreeMap<&'a str, Vec<&'a Coedge>>,
+    wire_shells_by_edge: BTreeMap<&'a str, Vec<&'a ShellId>>,
+    loops: BTreeMap<&'a str, Option<&'a Loop>>,
+    faces: BTreeMap<&'a str, Option<&'a Face>>,
+    shells: BTreeMap<&'a str, Option<&'a Shell>>,
+    regions: BTreeMap<&'a str, Option<&'a Region>>,
+    bodies: BTreeMap<&'a str, Option<&'a Body>>,
+}
+
+impl<'a> TopologyOwners<'a> {
+    fn new(ir: &'a CadIr) -> Self {
+        let geometry = &ir.geometry;
+        let mut coedges_by_edge = BTreeMap::<_, Vec<_>>::new();
+        for coedge in &geometry.coedges {
+            coedges_by_edge
+                .entry(coedge.edge.as_str())
+                .or_default()
+                .push(coedge);
+        }
+        let mut wire_shells_by_edge = BTreeMap::<_, Vec<_>>::new();
+        for shell in &geometry.shells {
+            for edge in shell.wire_edges() {
+                wire_shells_by_edge
+                    .entry(edge.as_str())
+                    .or_default()
+                    .push(&shell.id);
+            }
+        }
+        Self {
+            coedges_by_edge,
+            wire_shells_by_edge,
+            loops: unique_by_identity(&geometry.loops, |lp| lp.id.as_str()),
+            faces: unique_by_identity(&geometry.faces, |face| face.id.as_str()),
+            shells: unique_by_identity(&geometry.shells, |shell| shell.id.as_str()),
+            regions: unique_by_identity(&geometry.regions, |region| region.id.as_str()),
+            bodies: unique_by_identity(&geometry.bodies, |body| body.id.as_str()),
+        }
+    }
+
+    /// The region of `shell` when both identities are unique.
+    fn region_of_shell(&self, shell: &ShellId) -> Option<&'a Region> {
+        let shell = self.shells.get(shell.as_str()).copied().flatten()?;
+        self.regions.get(shell.region.as_str()).copied().flatten()
+    }
+
+    fn bodies_containing_edges(&self, edges: &[EdgeId]) -> Result<Vec<BodyId>, CodecError> {
+        let mut shell_ids = BTreeSet::new();
+        for edge in edges {
+            for coedge in self
+                .coedges_by_edge
+                .get(edge.as_str())
+                .into_iter()
+                .flatten()
+            {
+                let face = self
+                    .loops
+                    .get(coedge.owner_loop.as_str())
+                    .copied()
+                    .flatten()
+                    .and_then(|lp| self.faces.get(lp.face.as_str()).copied().flatten());
+                if let Some(face) = face {
+                    shell_ids.insert(&face.shell);
+                }
+            }
+            shell_ids.extend(
+                self.wire_shells_by_edge
+                    .get(edge.as_str())
+                    .into_iter()
+                    .flatten()
+                    .copied(),
+            );
+        }
+        let mut emitted = BTreeSet::new();
+        let mut bodies = Vec::new();
+        for shell_id in shell_ids {
+            let Some(region) = self.region_of_shell(shell_id).filter(|region| {
+                self.bodies
+                    .get(region.body.as_str())
+                    .is_some_and(Option::is_some)
+            }) else {
+                continue;
+            };
+            if emitted.insert(&region.body) {
+                bodies.push(copy_body_id(&region.body)?);
+            }
+        }
+        Ok(bodies)
+    }
 }
 
 pub(in super::super) fn evaluated_sweep_output_bodies(

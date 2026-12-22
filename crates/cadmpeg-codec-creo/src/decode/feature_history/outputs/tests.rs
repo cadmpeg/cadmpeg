@@ -1,8 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::{
-    bodies_containing_edges, evaluated_sweep_body_kind, evaluated_sweep_output_bodies,
-    FeatureOutputIndex,
+    evaluated_sweep_body_kind, evaluated_sweep_output_bodies, FeatureOutputIndex, TopologyOwners,
 };
 
 use cadmpeg_ir::document::CadIr;
@@ -342,6 +341,109 @@ fn generated_result_faces_are_outputs_alongside_generated_input_bodies() {
     );
 }
 
+/// Thicken features that each consume the results of the features they name.
+fn consuming_features(consumers: &[(u32, &[u32])]) -> Vec<FeatureRecord> {
+    let id = |id: u32| {
+        cadmpeg_ir::design::ids::FeatureId::mint(format!("creo:model:feature#{id}"))
+            .expect("identity grammar")
+    };
+    consumers
+        .iter()
+        .map(|(consumer, producers)| {
+            FeatureRecord::new(
+                id(*consumer),
+                Operation::Thicken(Thicken {
+                    faces: Operand::generated(
+                        producers
+                            .iter()
+                            .map(|&producer| (id(producer), 7))
+                            .collect(),
+                        format!("creo:generated-face#{consumer}"),
+                    ),
+                    offset: None,
+                }),
+            )
+        })
+        .collect()
+}
+
+fn extrusion_body(feature_id: u32) -> Body {
+    Body {
+        id: BodyId::mint(format!("creo:feature:extrusion#{feature_id}:body"))
+            .expect("identity grammar"),
+        kind: BodyKind::Solid,
+        transform: None,
+        name: None,
+        color: None,
+        visible: None,
+        unstated: None,
+    }
+}
+
+#[test]
+fn shared_producers_are_walked_once_per_query() {
+    const LAYERS: u32 = 60;
+    let producers = (0..LAYERS)
+        .map(|layer| [2 * layer + 3, 2 * layer + 4])
+        .collect::<Vec<_>>();
+    let mut consumers = Vec::new();
+    for (layer, next) in (0..LAYERS).zip(&producers) {
+        let next = next.as_slice();
+        consumers.push((2 * layer + 1, next));
+        consumers.push((2 * layer + 2, next));
+    }
+    let features = consuming_features(&consumers);
+    let scan = crate::test_support::empty_container_scan();
+    let mut ir = CadIr::empty();
+    ir.geometry.bodies.extend([
+        extrusion_body(2 * LAYERS + 2),
+        extrusion_body(2 * LAYERS + 1),
+    ]);
+    let expected = vec![
+        ir.geometry.bodies[1].id.clone(),
+        ir.geometry.bodies[0].id.clone(),
+    ];
+    assert_eq!(
+        crate::decode::with_service_context(
+            |ctx| FeatureOutputIndex::new(&scan, &ir).output_bodies(ctx, &features, 1)
+        )
+        .expect("compute the feature output bodies"),
+        expected
+    );
+}
+
+#[test]
+fn outputs_of_a_producer_cycle_do_not_depend_on_query_order() {
+    // 1 and 2 consume each other; 3 consumes both, and 2 also consumes 4.
+    let features = consuming_features(&[(1, &[2]), (2, &[1, 4]), (3, &[1, 2]), (4, &[])]);
+    let scan = crate::test_support::empty_container_scan();
+    let mut ir = CadIr::empty();
+    ir.geometry.bodies.extend((1..=4).map(extrusion_body));
+    let index = FeatureOutputIndex::new(&scan, &ir);
+    let mut positions = BTreeMap::new();
+    FeatureOutputIndex::index_features(&mut positions, &features, 0);
+    let outputs = crate::decode::with_service_context(|ctx| {
+        index.outputs_of_each_from(ctx, &features, &positions, 0)
+    })
+    .expect("compute the feature output bodies");
+    let bodies = |ids: &[u32]| {
+        Some(
+            ids.iter()
+                .map(|&id| extrusion_body(id).id)
+                .collect::<Vec<_>>(),
+        )
+    };
+    assert_eq!(
+        outputs,
+        vec![
+            bodies(&[1, 2, 4]),
+            bodies(&[2, 1, 4]),
+            bodies(&[3, 1, 2, 4]),
+            bodies(&[4]),
+        ]
+    );
+}
+
 #[test]
 fn edge_output_joins_reject_duplicate_topology_owners() {
     let body_id =
@@ -405,7 +507,8 @@ fn edge_output_joins_reject_duplicate_topology_owners() {
         use_curve: None,
     });
     assert_eq!(
-        bodies_containing_edges(&ir, std::slice::from_ref(&edge_id))
+        TopologyOwners::new(&ir)
+            .bodies_containing_edges(std::slice::from_ref(&edge_id))
             .expect("find the bodies containing the edges"),
         vec![body_id.clone()]
     );
@@ -420,11 +523,10 @@ fn edge_output_joins_reject_duplicate_topology_owners() {
                 .expect("valid loop ring"),
         ),
     });
-    assert!(
-        bodies_containing_edges(&duplicate_loop, std::slice::from_ref(&edge_id))
-            .expect("find the bodies containing the edges")
-            .is_empty()
-    );
+    assert!(TopologyOwners::new(&duplicate_loop)
+        .bodies_containing_edges(std::slice::from_ref(&edge_id))
+        .expect("find the bodies containing the edges")
+        .is_empty());
 
     let mut duplicate_face = ir.clone();
     duplicate_face.geometry.faces.push(Face {
@@ -439,11 +541,10 @@ fn edge_output_joins_reject_duplicate_topology_owners() {
         color: None,
         tolerance: None,
     });
-    assert!(
-        bodies_containing_edges(&duplicate_face, std::slice::from_ref(&edge_id))
-            .expect("find the bodies containing the edges")
-            .is_empty()
-    );
+    assert!(TopologyOwners::new(&duplicate_face)
+        .bodies_containing_edges(std::slice::from_ref(&edge_id))
+        .expect("find the bodies containing the edges")
+        .is_empty());
 
     let mut duplicate_shell = ir.clone();
     duplicate_shell.geometry.shells.push(Shell::new(
@@ -451,11 +552,10 @@ fn edge_output_joins_reject_duplicate_topology_owners() {
         RegionId::mint("test:model:entity#creo:ambiguous:region".to_string())
             .expect("identity grammar"),
     ));
-    assert!(
-        bodies_containing_edges(&duplicate_shell, std::slice::from_ref(&edge_id))
-            .expect("find the bodies containing the edges")
-            .is_empty()
-    );
+    assert!(TopologyOwners::new(&duplicate_shell)
+        .bodies_containing_edges(std::slice::from_ref(&edge_id))
+        .expect("find the bodies containing the edges")
+        .is_empty());
 
     let mut duplicate_region = ir.clone();
     duplicate_region.geometry.regions.push(Region::new(
@@ -464,11 +564,10 @@ fn edge_output_joins_reject_duplicate_topology_owners() {
             .expect("identity grammar"),
         Vec::new(),
     ));
-    assert!(
-        bodies_containing_edges(&duplicate_region, std::slice::from_ref(&edge_id))
-            .expect("find the bodies containing the edges")
-            .is_empty()
-    );
+    assert!(TopologyOwners::new(&duplicate_region)
+        .bodies_containing_edges(std::slice::from_ref(&edge_id))
+        .expect("find the bodies containing the edges")
+        .is_empty());
 
     let mut duplicate_body = ir;
     duplicate_body.geometry.bodies.push(Body {
@@ -480,11 +579,10 @@ fn edge_output_joins_reject_duplicate_topology_owners() {
         visible: None,
         unstated: None,
     });
-    assert!(
-        bodies_containing_edges(&duplicate_body, std::slice::from_ref(&edge_id))
-            .expect("find the bodies containing the edges")
-            .is_empty()
-    );
+    assert!(TopologyOwners::new(&duplicate_body)
+        .bodies_containing_edges(std::slice::from_ref(&edge_id))
+        .expect("find the bodies containing the edges")
+        .is_empty());
 }
 
 #[test]

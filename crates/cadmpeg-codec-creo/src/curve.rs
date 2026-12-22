@@ -6768,12 +6768,20 @@ fn topology_rows(payload: &[u8]) -> Vec<CurveTopologyRow> {
 
 /// Decode standard topology rows using the enclosing `srf_array` identifier
 /// set to resolve variable-width reference boundaries.
-pub(crate) fn topology_rows_with_face_ids(
+#[cfg(test)]
+fn topology_rows_with_face_ids(
     payload: &[u8],
     face_ids: Option<&BTreeSet<u32>>,
 ) -> Vec<CurveTopologyRow> {
+    let scalars = scalar::ScalarCache::from_section_checked(payload);
+    topology_rows_from_section(&CurveSection::new(payload, &scalars, face_ids))
+}
+
+/// Decode the standard topology rows of one framed section.
+pub(crate) fn topology_rows_from_section(section: &CurveSection<'_>) -> Vec<CurveTopologyRow> {
+    let payload = section.payload;
     let mut rows = Vec::new();
-    for row in framed_rows_with_face_ids(payload, face_ids) {
+    for row in &section.framed {
         if let Some(parsed) = parse_topology_row(
             &payload[row.start..row.end],
             row.start,
@@ -7774,14 +7782,24 @@ fn parameter_records(payload: &[u8]) -> Vec<CurveParameterRecord> {
 
 /// Decode analytic bodies using the enclosing `srf_array` identifier set to
 /// resolve variable-width reference boundaries.
-pub(crate) fn parameter_records_with_face_ids(
+#[cfg(test)]
+fn parameter_records_with_face_ids(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     payload: &[u8],
     face_ids: Option<&BTreeSet<u32>>,
 ) -> Result<Vec<CurveParameterRecord>, cadmpeg_core::CodecError> {
-    let cache = scalar::ScalarCache::from_section_checked(payload);
+    let scalars = scalar::ScalarCache::from_section_checked(payload);
+    parameter_records_from_section(ctx, &CurveSection::new(payload, &scalars, face_ids))
+}
+
+/// Decode the analytic bodies of one framed section.
+pub(crate) fn parameter_records_from_section(
+    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
+    section: &CurveSection<'_>,
+) -> Result<Vec<CurveParameterRecord>, cadmpeg_core::CodecError> {
+    let (payload, cache) = (section.payload, section.scalars);
     let mut records = Vec::new();
-    for framed in framed_rows_with_face_ids(payload, face_ids) {
+    for framed in &section.framed {
         let row = &payload[framed.start..framed.end];
         let (curve_id, after_id) = compact_int(row, 0);
         let Some(&type_byte) = row.get(after_id) else {
@@ -7814,7 +7832,7 @@ pub(crate) fn parameter_records_with_face_ids(
                 }],
             }
         } else {
-            curve_scalar_lane(ctx, &body, type_byte, &cache)?
+            curve_scalar_lane(ctx, &body, type_byte, cache)?
         };
         records.push(CurveParameterRecord {
             curve_id,
@@ -7830,12 +7848,14 @@ pub(crate) fn parameter_records_with_face_ids(
             count_framed: framed.counted_body,
         });
     }
-    for frame in two_chart_scalar_frames(payload, face_ids, &cache, &mut Vec::new()) {
-        if let Some(record) = records
-            .iter_mut()
-            .find(|record| record.offset == frame.offset)
-        {
-            if let Some(lane) = two_chart_scalar_lane(ctx, &frame, &cache)? {
+    let mut record_by_offset = BTreeMap::new();
+    for (index, record) in records.iter().enumerate() {
+        record_by_offset.entry(record.offset).or_insert(index);
+    }
+    for frame in &section.two_chart_frames {
+        if let Some(&index) = record_by_offset.get(&frame.offset) {
+            let record = &mut records[index];
+            if let Some(lane) = two_chart_scalar_lane(ctx, frame, cache)? {
                 record.scalar_tokens = lane.scalar_tokens;
                 record.references = lane.references;
                 record.opaque_spans = lane.opaque_spans;
@@ -8091,6 +8111,37 @@ fn two_chart_frame_body(body: &[u8]) -> Option<&[u8]> {
     (suffix[0] == 0xc0 && suffix[3] == 0xc0 && suffix[6] == 0xc0).then_some(&body[..body.len() - 7])
 }
 
+/// The positional curve rows of one section, framed once for the topology,
+/// parameter and sampled-pcurve decoders.
+pub(crate) struct CurveSection<'a> {
+    payload: &'a [u8],
+    scalars: &'a scalar::ScalarCache,
+    framed: Vec<FramedRow>,
+    two_chart_frames: Vec<TwoChartScalarFrame<'a>>,
+    /// Losses of the sampled frames, charged by the sampled-pcurve decoder.
+    two_chart_losses: Vec<cadmpeg_ir::report::loss::LossNote>,
+}
+
+impl<'a> CurveSection<'a> {
+    pub(crate) fn new(
+        payload: &'a [u8],
+        scalars: &'a scalar::ScalarCache,
+        face_ids: Option<&BTreeSet<u32>>,
+    ) -> Self {
+        let framed = framed_rows_with_face_ids(payload, face_ids);
+        let mut two_chart_losses = Vec::new();
+        let two_chart_frames =
+            two_chart_scalar_frames(payload, &framed, scalars, &mut two_chart_losses);
+        Self {
+            payload,
+            scalars,
+            framed,
+            two_chart_frames,
+            two_chart_losses,
+        }
+    }
+}
+
 struct TwoChartScalarFrame<'a> {
     curve_id: u32,
     faces: [u32; 2],
@@ -8105,57 +8156,48 @@ struct TwoChartScalarFrame<'a> {
 
 fn two_chart_scalar_frames<'a>(
     payload: &'a [u8],
-    face_ids: Option<&BTreeSet<u32>>,
+    framed: &[FramedRow],
     cache: &scalar::ScalarCache,
     losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
 ) -> Vec<TwoChartScalarFrame<'a>> {
-    let framed = framed_rows_with_face_ids(payload, face_ids);
     let mut canonical_counts = BTreeMap::<(usize, u32, u8), BTreeSet<u32>>::new();
-    for row in &framed {
-        let bytes = &payload[row.start..row.end];
-        let Some(prefix) = topology_prefix(bytes, 0, row.suffix_start) else {
-            continue;
-        };
-        let body = &bytes[prefix.end..row.suffix_start];
-        if body.first() != Some(&0xfc) || body.get(1) == Some(&0x05) {
-            continue;
-        }
-        let (count, start) = compact_int(body, 1);
-        if prefix.feature_id != 0
-            && start > 1
-            && (two_chart_sample_count(body, start, count, cache).is_some()
-                || two_chart_frame_body(body).is_some_and(|trimmed| {
-                    two_chart_sample_count(trimmed, start, count, cache).is_some()
-                }))
-        {
-            canonical_counts
-                .entry((row.namespace_start, prefix.feature_id, prefix.type_byte))
-                .or_default()
-                .insert(count);
-        }
-    }
-    let mut result = Vec::new();
+    let mut rows = Vec::new();
     for row in framed {
-        if row.bare_matrix_body {
-            continue;
-        }
         let bytes = &payload[row.start..row.end];
         let Some(prefix) = topology_prefix(bytes, 0, row.suffix_start) else {
             continue;
         };
         let body = &bytes[prefix.end..row.suffix_start];
-        let decoded = if body.first() == Some(&0xfc) {
+        let counted = if body.first() == Some(&0xfc) {
             if body.get(1) == Some(&0x05) {
                 continue;
             }
+            let (count, start) = compact_int(body, 1);
             let parse = |candidate: &'_ [u8]| {
-                let (count, start) = compact_int(candidate, 1);
                 (start > 1).then_some(()).and_then(|()| {
                     two_chart_sample_count(candidate, start, count, cache)
                         .map(|count| (start, count, candidate.len()))
                 })
             };
-            parse(body).or_else(|| two_chart_frame_body(body).and_then(parse))
+            let decoded = parse(body).or_else(|| two_chart_frame_body(body).and_then(parse));
+            if prefix.feature_id != 0 && decoded.is_some() {
+                canonical_counts
+                    .entry((row.namespace_start, prefix.feature_id, prefix.type_byte))
+                    .or_default()
+                    .insert(count);
+            }
+            Some(decoded)
+        } else {
+            None
+        };
+        if !row.bare_matrix_body {
+            rows.push((row, prefix, body, counted));
+        }
+    }
+    let mut result = Vec::new();
+    for (row, prefix, body, counted) in rows {
+        let decoded = if let Some(decoded) = counted {
+            decoded
         } else {
             let Some(counts) =
                 canonical_counts.get(&(row.namespace_start, prefix.feature_id, prefix.type_byte))
@@ -8336,17 +8378,29 @@ pub(crate) fn two_chart_pcurve_samples_with_modes(
         .map(|(samples, angular, _)| (samples, angular))
 }
 
-pub(crate) fn two_chart_pcurve_samples_with_modes_and_legacy(
+#[cfg(test)]
+fn two_chart_pcurve_samples_with_modes_and_legacy(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     payload: &[u8],
     face_ids: Option<&BTreeSet<u32>>,
     losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
 ) -> Result<TwoChartSampleModes, cadmpeg_core::CodecError> {
-    let cache = scalar::ScalarCache::from_section_checked(payload);
+    let scalars = scalar::ScalarCache::from_section_checked(payload);
+    let section = CurveSection::new(payload, &scalars, face_ids);
+    two_chart_pcurve_samples_from_section(ctx, &section, losses)
+}
+
+pub(crate) fn two_chart_pcurve_samples_from_section(
+    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
+    section: &CurveSection<'_>,
+    losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
+) -> Result<TwoChartSampleModes, cadmpeg_core::CodecError> {
+    let (payload, cache) = (section.payload, section.scalars);
+    losses.extend(section.two_chart_losses.iter().cloned());
     let mut result = Vec::new();
     let mut angular_ids = BTreeSet::new();
     let mut legacy_compatible_ids = BTreeSet::new();
-    for frame in two_chart_scalar_frames(payload, face_ids, &cache, losses) {
+    for frame in &section.two_chart_frames {
         let mut samples =
             ctx.alloc_filled(frame.sample_count, [[0.0; 2]; 2], "creo two-chart samples")?;
         let mut cursor = frame.start;
@@ -8361,7 +8415,7 @@ pub(crate) fn two_chart_pcurve_samples_with_modes_and_legacy(
         {
             if repeated == 0 {
                 let Some((decoded, repeat, end)) =
-                    two_chart_scalar_run(frame.body, cursor, slot, previous, &cache, frame.mode)
+                    two_chart_scalar_run(frame.body, cursor, slot, previous, cache, frame.mode)
                 else {
                     complete = false;
                     break;
@@ -8383,7 +8437,7 @@ pub(crate) fn two_chart_pcurve_samples_with_modes_and_legacy(
                 &frame.body[..frame.end],
                 frame.start,
                 &samples,
-                &cache,
+                cache,
             ) {
                 legacy_compatible_ids.insert(frame.curve_id);
             }
@@ -8450,7 +8504,7 @@ pub(crate) fn two_chart_pcurve_samples_with_modes_and_legacy(
             continue;
         };
         let decoded =
-            two_chart_mode_sample_count(body, 0, count, &cache, TwoChartScalarMode::Angular);
+            two_chart_mode_sample_count(body, 0, count, cache, TwoChartScalarMode::Angular);
         let Some((sample_count, token_count, TwoChartScalarMode::Angular)) = decoded else {
             if decoded.is_none() && count != 2 {
                 losses.push(crate::loss::CreoLossCode::TwoChartScalarFrameUnresolved.note(format!("Curve {} named sampled pcurve at byte {points_label} has no complete angular scalar frame; its bytes remain native", topology.curve_id)));
@@ -8485,7 +8539,7 @@ pub(crate) fn two_chart_pcurve_samples_with_modes_and_legacy(
         {
             if remaining == 0 {
                 let Some((decoded, repeat, end)) =
-                    two_chart_scalar_run(frame.body, cursor, slot, previous, &cache, frame.mode)
+                    two_chart_scalar_run(frame.body, cursor, slot, previous, cache, frame.mode)
                 else {
                     complete = false;
                     break;
