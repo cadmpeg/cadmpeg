@@ -161,15 +161,22 @@ pub(crate) fn state_member_poses(
                 }
                 component_pose(&placements, &reached, &parents)
             }
-            Some(DesignScopeOwner::Document) | None => Some(identity),
+            Some(DesignScopeOwner::Document) | None => OriginPose::Stated(identity),
         };
-        let mut unplaced_origin = false;
+        let mut open_origin = None;
         let mut resolved = Vec::with_capacity(connectors.len());
         for (connector, occ_id) in connectors.iter().copied().zip(reached) {
             if is_owner_root_operand(connector) {
-                let Some(pose) = owner_pose else {
-                    unplaced_origin = true;
-                    continue;
+                let pose = match owner_pose {
+                    OriginPose::Stated(pose) => pose,
+                    OriginPose::AssumedIdentity => {
+                        open_origin = Some("the occurrence without a displacement is assumed");
+                        identity
+                    }
+                    OriginPose::Unplaced => {
+                        open_origin = Some("the origin gives the other members no pose");
+                        continue;
+                    }
                 };
                 resolved.push(ResolvedMember {
                     occ_idx: None,
@@ -219,8 +226,8 @@ pub(crate) fn state_member_poses(
             });
         }
 
-        if unplaced_origin {
-            charge_unplaced_origin(scope_id, losses);
+        if let Some(outcome) = open_origin {
+            charge_unplaced_origin(scope_id, outcome, losses);
         }
 
         let Some(group_frame) = agreed_group_frame(&resolved)? else {
@@ -500,15 +507,25 @@ fn places_linked_design(occurrence: &Occurrence) -> bool {
         || crate::ids::member_definition_key(occurrence.prototype.as_str()).is_some()
 }
 
+/// The world pose of the origin of the component that owns a group.
+#[derive(Clone, Copy)]
+enum OriginPose {
+    Stated(Transform),
+    /// Several placements remain, and one of them has the identity pose.
+    AssumedIdentity,
+    /// Several placements remain, and none has the identity pose.
+    Unplaced,
+}
+
 /// The world pose of the component that owns a group: that of the placement
 /// that holds the occurrences `reached` that the group connects, or of the only
 /// placement where none holds any. A component without a placement stands at the
-/// origin. `None` where several placements remain.
+/// origin.
 fn component_pose(
     placements: &[(&OccurrenceId, Transform)],
     reached: &[Option<OccurrenceId>],
     parents: &BTreeMap<OccurrenceId, OccurrenceId>,
-) -> Option<Transform> {
+) -> OriginPose {
     let holding = reached
         .iter()
         .flatten()
@@ -517,23 +534,22 @@ fn component_pose(
                 .find_map(|id| placements.iter().position(|(placed, _)| *placed == id))
         })
         .collect::<BTreeSet<_>>();
-    match (holding.len(), placements) {
-        (0, []) => Some(Transform::identity()),
-        (0, [(_, pose)]) => Some(*pose),
-        (1, _) => holding
-            .first()
-            .and_then(|&at| placements.get(at))
-            .map(|(_, pose)| *pose),
-        _ => None,
+    let held = holding.first().and_then(|&at| placements.get(at));
+    match (held, holding.len(), placements) {
+        (None, _, []) => OriginPose::Stated(Transform::identity()),
+        (None, _, [(_, pose)]) | (Some((_, pose)), 1, _) => OriginPose::Stated(*pose),
+        _ if placements.iter().any(|(_, pose)| is_identity(*pose)) => OriginPose::AssumedIdentity,
+        _ => OriginPose::Unplaced,
     }
 }
 
-/// Charge the group of `scope_id` for its unplaced origin, once: the group of
+/// Charge the group of `scope_id` for the open placement of its origin, with
+/// the `outcome` for the other members, once: the group of
 /// an archive member is read again after the member is merged, and its first
 /// loss then follows the label of the member.
-fn charge_unplaced_origin(scope_id: &str, losses: &mut Vec<LossNote>) {
+fn charge_unplaced_origin(scope_id: &str, outcome: &str, losses: &mut Vec<LossNote>) {
     let note = F3dLossCode::AssemblyRigidGroupOriginUnplaced.note(format!(
-        "Rigid group {scope_id} connects the origin of its component, which several occurrences place, and no single one of them holds other members of the group; the origin gives the other members no pose"
+        "Rigid group {scope_id} connects the origin of its component, which several occurrences place, and no single one of them holds other members of the group; {outcome}"
     ));
     if !losses
         .iter()
