@@ -14,8 +14,8 @@ use super::selections::{
     compact_mixed_component_at, compact_mixed_component_path, compact_profile_general_curve_ref_at,
     component_profile_source_at, component_reference_curve_path_at,
     declared_general_curve_profile_prefix, identified_section_prefix_at,
-    is_component_vector_selector, is_component_vector_selector_for_role, sweep_section_source_at,
-    COMPACT_EDGE_VECTOR_MARKER,
+    is_component_vector_selector, is_component_vector_selector_for_role, section_profile_source_at,
+    sweep_section_source_at, COMPACT_EDGE_VECTOR_MARKER,
 };
 use crate::carchive::reader::{ForeignEntity, WalkedEndSpec, WalkedEndTarget};
 use crate::carchive::rules::endspec::{up_to_vertex_handle_tail, POINT_BYTES};
@@ -906,7 +906,10 @@ fn layout_depth_dimension_travel(
 /// The start point, the end point and the direction that a length dimension
 /// writes after its value at `value`, in model coordinates, where its point
 /// frame is written.
-fn dimension_points(payload: &[u8], value: usize) -> Option<([f64; 3], [f64; 3], [f64; 3])> {
+pub(super) fn dimension_points(
+    payload: &[u8],
+    value: usize,
+) -> Option<([f64; 3], [f64; 3], [f64; 3])> {
     [DEPTH_DIMENSION_TRAVEL, DEPTH_DIMENSION_TRAVEL_EXTRA_ZERO]
         .iter()
         .find_map(|layout| layout_dimension_points(payload, value, layout))
@@ -1310,7 +1313,7 @@ pub(crate) fn enrich_history_sweep_profiles(
                 .iter()
                 .filter_map(|(_, prefix)| *prefix)
                 .filter(|prefix| {
-                    component_profile_source_at(&lane.native_payload[..end], *prefix).is_some()
+                    section_profile_source_at(&lane.native_payload[..end], *prefix).is_some()
                 })
                 .collect::<Vec<_>>();
             let mut profile_offset = None;

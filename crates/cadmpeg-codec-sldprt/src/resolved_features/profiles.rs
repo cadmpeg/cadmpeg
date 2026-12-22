@@ -140,6 +140,8 @@ pub(crate) struct ExactProfiles {
     face_refs: HashMap<String, Vec<crate::carchive::reader::WalkedFaceReference>>,
     plane_face_refs: HashMap<String, HashMap<usize, Vec<usize>>>,
     end_specs: HashMap<String, Vec<crate::carchive::reader::WalkedEndSpec>>,
+    /// The length dimensions that the stream of each lane and its `Config-N` stream measure.
+    measured_lengths: HashMap<String, Vec<super::setbacks::MeasuredLength>>,
     known_tags: HashMap<String, HashMap<u16, String>>,
     /// The classes that only a long class tag states, by map index.
     long_tags: HashMap<String, HashMap<u32, String>>,
@@ -190,6 +192,20 @@ impl ExactProfiles {
         self.plane_face_refs
             .insert(lane.to_owned(), plane_face_refs);
         self.known_tags.insert(lane.to_owned(), known_tags);
+    }
+
+    /// Keep the length dimensions that the streams of the lane `lane` measure.
+    pub(crate) fn insert_measured_lengths(
+        &mut self,
+        lane: &str,
+        lengths: Vec<super::setbacks::MeasuredLength>,
+    ) {
+        self.measured_lengths.insert(lane.to_owned(), lengths);
+    }
+
+    /// The length dimensions that the streams of the lane `lane` measure.
+    pub(crate) fn measured_lengths(&self, lane: &str) -> &[super::setbacks::MeasuredLength] {
+        self.measured_lengths.get(lane).map_or(&[], Vec::as_slice)
     }
 
     /// Keep the `moEndSpec_c` objects the walk of the lane `lane` read, in stream order.

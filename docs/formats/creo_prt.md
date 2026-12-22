@@ -3362,7 +3362,10 @@ conflicts with an already solved endpoint vertex is not evidence. When the
 incident carriers do not provide a unique supported join, retain the complete
 face paths and require their mapped endpoint pairs to agree. Positional
 endpoint paths and analytic vertex-domain intersections agree at the stored
-positional sample precision of `1e-7` relative.
+positional sample precision of `1e-7` relative. In the analytic vertex solver,
+the fixed-point candidate, endpoint-ambiguity, and analytic-candidate dedupe
+gates keep the strict `1e-9` relative comparison, while the fixed-endpoint
+conflict gate uses `1e-7` relative.
 
 ### 4.2 `fc` curve bodies
 
