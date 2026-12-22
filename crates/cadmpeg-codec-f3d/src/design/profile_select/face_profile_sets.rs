@@ -46,7 +46,7 @@ use crate::history::extrude_start_offset::historical_outward;
 use crate::history_records::{AsmHistoricalPlane, AsmHistoricalTopology, AsmHistory};
 use crate::ids::native_stream;
 use crate::loss::F3dLossCode;
-use crate::records::feature::extrude::DesignExtrudeOperation;
+use crate::records::feature::extrude::{DesignExtrudeOperation, DesignExtrudePrologue};
 use crate::records::topology::{
     construction::DesignConstructionOperandGroup, extrude_selection::DesignExtrudeOperandRole,
     face::DesignFaceOperand,
@@ -160,8 +160,8 @@ enum SetRule {
 impl PassedOver {
     fn describe(&self) -> String {
         format!(
-            "The end-cap search passes over faces {:?} outside the caps, unreadable faces {:?} clear of the caps, and {} planes or sides whose faces no member resolves and the transition neither deletes nor updates.",
-            self.outside, self.clear, self.skipped,
+            "The end-cap search passes over faces {:?} outside the caps, unreadable faces {:?} clear of the caps, faces {:?} inside the caps that look against the profile normal, and {} planes or sides whose faces no member resolves and the transition neither deletes nor updates.",
+            self.outside, self.clear, self.turned, self.skipped,
         )
     }
 }
@@ -419,9 +419,9 @@ fn bind_one(
     *profile = ProfileRef::Planar(selected);
     *inferred = true;
     let mut losses = vec![inference];
-    if !turned.is_empty() {
+    if !turned.is_empty() && !side_is_stated(scope.extrude_prologue()) {
         losses.push(F3dLossCode::FeatureExtrudeProfileFaceSideAssumed.note(format!(
-            "Extrude profile group {group} passes over faces {turned:?} at the place of its profile: it assumes that the outward normal of a profile face is the profile normal of the stored travel (DR-262)."
+            "Extrude profile group {group} passes over faces {turned:?} at the place of its profile: it assumes that the outward normal of a profile face is the profile normal also when the direction-reversal flag is not 0 (DR-262)."
         )));
     }
     if unresolved > 1 {
@@ -432,6 +432,13 @@ fn bind_one(
         )));
     }
     Ok(losses)
+}
+
+/// Whether the prologue states that the profile normal of a face profile is
+/// the outward normal of the face, which holds for direction-reversal flag
+/// `0`.
+fn side_is_stated(prologue: Option<DesignExtrudePrologue>) -> bool {
+    prologue.is_some_and(|prologue| !prologue.direction_reversed())
 }
 
 /// Resolved members' faces at their positions, then the other `faces` in

@@ -16,7 +16,7 @@ use crate::history_records::{
     AsmHistory,
 };
 use crate::loss::F3dLossCode;
-use crate::records::feature::extrude::DesignExtrudeOperation;
+use crate::records::feature::extrude::{DesignExtrudeOperation, DesignExtrudePrologue};
 use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
 use crate::records::topology::{
     construction::DesignConstructionOperandGroup, face::DesignFaceOperand,
@@ -25,8 +25,8 @@ use crate::test_support::extrusion::{distance, extrusion, travel};
 
 use super::{
     bind_extrude_face_profile_sets, bind_one, cap_profile_faces, deleted_profile_faces,
-    face_vertex_rings, member_order, reaches_a_cap, CapReading, CapSearch, DeletedFaces,
-    FaceProfileSetResolution, PassedOver, SearchLimits,
+    face_vertex_rings, member_order, reaches_a_cap, side_is_stated, CapReading, CapSearch,
+    DeletedFaces, FaceProfileSetResolution, PassedOver, SearchLimits,
 };
 use crate::design::profile_select::cap_regions::{face_cap, PlaneFrame};
 
@@ -1424,7 +1424,24 @@ fn a_resolved_member_keeps_its_face_and_one_unresolved_member_states_only_the_in
 }
 
 #[test]
-fn a_profile_face_that_meets_another_body_charges_its_side() {
+fn only_a_prologue_with_reversal_flag_zero_states_the_side_of_a_profile_face() {
+    let prologue = |direction_reversed| DesignExtrudePrologue::LegacyDistance {
+        prefix_zero_offset: None,
+        operation: DesignExtrudeOperation::NewBody,
+        operation_offset: 0,
+        extent_kind_offset: 0,
+        direction_reversed,
+        direction_reversed_offset: 0,
+        solid_operation: true,
+        solid_operation_offset: 0,
+    };
+    assert!(side_is_stated(Some(prologue(false))));
+    assert!(!side_is_stated(Some(prologue(true))));
+    assert!(!side_is_stated(None));
+}
+
+#[test]
+fn a_profile_face_that_meets_another_body_charges_its_side_without_a_prologue() {
     let mut current = capped(1.0);
     current.faces.push(2);
     current.faces.sort_unstable();
