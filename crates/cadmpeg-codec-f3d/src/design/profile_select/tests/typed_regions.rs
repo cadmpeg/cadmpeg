@@ -41,6 +41,7 @@ fn selection(
                         primary_id_offset: 588,
                         secondary_id: 0,
                         entry_fields: [1, 1, 1],
+                        assumed_kind: None,
                     }],
                 }],
                 further: vec![],

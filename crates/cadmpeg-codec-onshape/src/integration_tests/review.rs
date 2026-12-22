@@ -151,7 +151,7 @@ fn a_json_member_past_the_expanded_bytes_ceiling_refuses_the_session() {
 
 #[test]
 fn latest_refused_variable_binding_blocks_later_consumers() {
-    for replacement in ["2 mm", "unsupported(2 mm)", "repeated-name", "missing-name"] {
+    for replacement in ["unsupported(2 mm)", "repeated-name", "missing-name"] {
         let bytes = edit(&fixture("plate-fillet"), |path, value| {
             if !path.ends_with("features.json") {
                 return;

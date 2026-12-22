@@ -153,3 +153,77 @@ fn a_bspline_face_with_a_reversed_normal_keeps_its_outward_side() {
     }
     assert_eq!(patches, 1);
 }
+
+#[test]
+fn degenerate_torus_with_reversed_parameter_frame_flips_face_sense() {
+    use crate::export::write_step;
+    use crate::loss::StepLossCode;
+    use crate::{StepSchema, StepWriteOptions};
+    use cadmpeg_ir::geometry::analytic::TorusSurface;
+    use cadmpeg_ir::geometry::SurfaceGeometry;
+
+    let sense_for = |reversed: bool| {
+        let mut ir = unit_cube().expect("unit cube fixture is admitted");
+        ir.geometry.surfaces[0].geometry = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Torus(
+            TorusSurface::with_parameter_frame_reversed(
+                cadmpeg_ir::units::FinitePoint3::new(Point3::new(0.0, 0.0, 0.0)).unwrap(),
+                cadmpeg_ir::units::OrthonormalFrame3::new(
+                    Vector3::new(0.0, 0.0, 1.0),
+                    Vector3::new(1.0, 0.0, 0.0),
+                )
+                .unwrap(),
+                cadmpeg_ir::scalar::PositiveLength::new(1.0).unwrap(),
+                cadmpeg_ir::scalar::NonZeroLength::new(2.0).unwrap(),
+                reversed,
+            ),
+        ));
+        let owner = ir.geometry.surfaces[0].id.clone();
+        ir.geometry
+            .add_procedural_surface(
+                &owner,
+                cadmpeg_ir::geometry::ProceduralSurface::new(
+                    cadmpeg_ir::ids::ProceduralSurfaceId::mint(
+                        "test:model:procedural-surface#degenerate_torus_sense",
+                    )
+                    .expect("identity grammar"),
+                    cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition::DegenerateTorus {
+                        select_outer: true,
+                    },
+                    None,
+                ),
+            )
+            .expect("degenerate torus construction");
+        let mut buf = Vec::new();
+        let report = write_step(
+            &ir,
+            &mut buf,
+            StepSchema::Ap214,
+            &StepWriteOptions::default(),
+        )
+        .unwrap();
+        let text = String::from_utf8(buf).expect("STEP output is UTF-8");
+        let surface_id = text
+            .lines()
+            .find(|line| line.contains("DEGENERATE_TOROIDAL_SURFACE("))
+            .and_then(|line| line.split(" = ").next())
+            .expect("degenerate torus entity")
+            .trim()
+            .to_owned();
+        let face_line = text
+            .lines()
+            .find(|line| line.contains("ADVANCED_FACE(") && line.contains(&surface_id))
+            .expect("face referencing degenerate torus")
+            .to_owned();
+        let same_sense = face_line.ends_with(",.T.);");
+        let normalized = report
+            .losses
+            .iter()
+            .any(|loss| loss.code == StepLossCode::AnalyticSurfaceNormalized.kind());
+        (same_sense, normalized)
+    };
+    let (standard_sense, standard_normalized) = sense_for(false);
+    let (reversed_sense, reversed_normalized) = sense_for(true);
+    assert!(!standard_normalized);
+    assert!(reversed_normalized);
+    assert_ne!(standard_sense, reversed_sense);
+}

@@ -549,7 +549,9 @@ pub(super) fn motion_suppression(
             .or(feature.scope.configured_suppression)
         {
             Some(stated) => {
-                if stated != motion {
+                // A timeline item and its joint have separate suppressions:
+                // the joint of a suppressed item can store a clear byte.
+                if motion && !stated {
                     losses.push(F3dLossCode::AssemblyJointSuppressionConflict.note(format!(
                         "scope {} states suppression {stated} and its motion record {motion} at byte {}; the stated suppression is kept.",
                         feature.scope.id, activation.suppressed.offset
@@ -1091,6 +1093,7 @@ impl Freedom {
                     .collect::<Vec<_>>()
                     .join(",")
             )),
+            (_, []) => Self::Rigid,
             ([Rotation(axis)], _) => Self::Rotation(*axis),
             ([Translation(axis)], _) => Self::Translation(*axis),
             ([Rotation(axis), Translation(slide)], _) if axis == slide => Self::Cylindrical(*axis),
