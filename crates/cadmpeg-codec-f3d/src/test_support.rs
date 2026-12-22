@@ -458,6 +458,7 @@ pub(crate) mod protein_fixture;
 pub(crate) mod empty_attribute_occurrences;
 pub(crate) mod streams_fixture;
 
+pub(crate) mod through_all_fixture;
 pub(crate) mod zip_fixture;
 
 pub(crate) mod assembly_fixture;
