@@ -70,7 +70,7 @@ pub fn check_with_context(
         .filter_map(|descriptor| descriptor.codec())
     {
         let id = codec.id().as_str();
-        if document.native.namespace(id).is_some() {
+        if document.native.namespace_any(id).is_some() {
             if ctx.wants_native(id) {
                 has_native = true;
             } else {
@@ -80,7 +80,7 @@ pub fn check_with_context(
     }
     if let Some(source) = &document.source {
         let id = source.format();
-        if !ctx.wants_native(id) && document.native.namespace(id).is_none() {
+        if !ctx.wants_native(id) && document.native.namespace_any(id).is_none() {
             skipped_native.insert(id.to_owned());
         }
     }
@@ -147,7 +147,7 @@ pub fn validate_native(
             continue;
         };
         let id = codec.id().as_str();
-        if ctx.wants_native(id) && document.native.namespace(id).is_some() {
+        if ctx.wants_native(id) && document.native.namespace_any(id).is_some() {
             findings.extend(codec.validate_native(ctx, document, source)?);
         }
     }

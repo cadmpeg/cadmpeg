@@ -279,7 +279,7 @@ fn rigid_group_propagates_non_identity_locator_poses_for_unplaced_and_nested_mem
 
     let scope_id = format!("{STREAM}:design-parameter-scope#100");
     let scope = rigid_scope(&scope_id, None);
-    let ns = ir.native.namespace_mut(cadmpeg_ir::codec_id!("f3d"));
+    let ns = ir.native.namespace_any_mut(cadmpeg_ir::codec_id!("f3d"));
     ns.set_arena(&ctx, "design_parameter_scopes", &[scope])
         .unwrap();
     ns.set_arena(&ctx, "design_component_occurrences", &carriers)
@@ -328,6 +328,7 @@ fn rigid_group_propagates_non_identity_locator_poses_for_unplaced_and_nested_mem
     let mut losses = vec![crate::design::assembly::joint_placed_occurrence_loss(1).unwrap()];
     let changed = state_member_poses(
         &ctx,
+        cadmpeg_ir::codec::Codec::native_token(&crate::F3dCodec),
         &mut ir,
         &joints,
         &BTreeSet::new(),
@@ -436,7 +437,7 @@ fn rigid_group_respects_explicit_poses_suppression_and_non_rigid_groups() {
         ),
         non_rigid_scope(&non_rigid_id),
     ];
-    let ns = ir.native.namespace_mut(cadmpeg_ir::codec_id!("f3d"));
+    let ns = ir.native.namespace_any_mut(cadmpeg_ir::codec_id!("f3d"));
     ns.set_arena(&ctx, "design_parameter_scopes", &scopes)
         .unwrap();
     ns.set_arena(&ctx, "design_component_occurrences", &carriers)
@@ -497,6 +498,7 @@ fn rigid_group_respects_explicit_poses_suppression_and_non_rigid_groups() {
     let protected = BTreeSet::from([occ_id("protected")]);
     let changed = state_member_poses(
         &ctx,
+        cadmpeg_ir::codec::Codec::native_token(&crate::F3dCodec),
         &mut ir,
         &joints,
         &protected,
@@ -533,7 +535,7 @@ fn linked_group(linked: ProductDefinitionId, holder: Transform) -> (CadIr, Strin
     ];
     let scope_id = format!("{STREAM}:design-parameter-scope#100");
     ir.native
-        .namespace_mut(cadmpeg_ir::codec_id!("f3d"))
+        .namespace_any_mut(cadmpeg_ir::codec_id!("f3d"))
         .set_arena(
             &ctx,
             "design_parameter_scopes",
@@ -571,6 +573,7 @@ fn state_kept(
 ) -> usize {
     state_member_poses(
         &service_decode_context(),
+        cadmpeg_ir::codec::Codec::native_token(&crate::F3dCodec),
         ir,
         joints,
         protected,
@@ -708,7 +711,7 @@ fn an_operation_projected_direct_member_keeps_its_pose_outside_the_majority_fram
     let key = carrier.id.clone();
     ir.model.occurrences[2].native_ref = cadmpeg_ir::native::native_record_id(&key);
     ir.native
-        .namespace_mut(cadmpeg_ir::codec_id!("f3d"))
+        .namespace_any_mut(cadmpeg_ir::codec_id!("f3d"))
         .set_arena(&ctx, "design_component_occurrences", &[carrier])
         .unwrap();
     let poses = [(50.0, None), (70.0, Some(placed))].map(|(table, record)| {
@@ -744,11 +747,11 @@ fn an_operation_projected_direct_member_keeps_its_pose_outside_the_majority_fram
         let protected = if in_members {
             crate::xref_compose::operation_pose::project_in_members_protected(
                 &ctx,
+                cadmpeg_ir::codec::Codec::native_token(&crate::F3dCodec),
                 &mut ir,
-                poses,
+                (poses, &BTreeMap::new()),
                 &BTreeSet::new(),
                 &mut losses,
-                &BTreeMap::new(),
                 &BTreeMap::new(),
             )
             .unwrap()
@@ -756,6 +759,7 @@ fn an_operation_projected_direct_member_keeps_its_pose_outside_the_majority_fram
         } else {
             crate::xref_compose::operation_pose::project_protected(
                 &ctx,
+                cadmpeg_ir::codec::Codec::native_token(&crate::F3dCodec),
                 &mut ir,
                 poses,
                 &BTreeSet::new(),

@@ -218,9 +218,15 @@ traversal sense. The sense is positive when, from the stored start point, the
 parameter angle reaches the midpoint before the end point, and negative
 otherwise. The tangent therefore follows the stored edge traversal for either
 sign of `normal`. A closed ellipse edge, whose start and end points coincide,
-states no traversal and stays unsampled. An edge whose
+uses its stored `geometry.startVector` to select traversal when that vector
+is tangent to the ellipse at the start point. Without that vector it stays
+unsampled. A contradictory vector also leaves it unsampled. An edge whose
 geometry the decoder cannot sample charges `topology.edge-geometry-unsampled`,
-and the decoder omits that sample. The note names the missing field, or for a
+and the decoder omits that sample. An `ICURVE` edge can instead take its
+tangent from the cross product of the normals of its two adjacent faces.
+Both faces must state plane or cylinder carriers. The stored start tangent
+must agree with that intersection and selects its traversal sense.
+The note names the missing field, or for a
 curve type without a tangent rule lists the stored curve fields. When a
 Part Studio has more than one final body and at least one active `NEW` creator
 of type `extrude`, `revolve` or `sweep`, incomplete body bindings charge
@@ -1062,8 +1068,13 @@ An `assignVariable` feature with `mode` `ASSIGNED` stores its identifier in
 `ANGLE`, `numberValue` for `NUMBER`, and `anyValue` for `ANY`. Each selected
 quantity stores an `expression`; a numeric cache uses `value` and `units`.
 `ANY` can state a scalar, a length, an angle, or a value of another type.
-A `#name` term reads the preceding assignment of that name. Arithmetic
+Each assignment keeps a separate design parameter. A `#name` term reads the
+last preceding assignment of that name, including in a reassignment expression. Arithmetic
 operators `+`, `-`, `*`, and `/` and parentheses compose quantity expressions.
+When `mode` is explicitly `ASSIGNED`, measurement selectors, operands, and
+results have no effect. They do not charge a parameter loss. A `value` row
+with the same expression, stored value, and units as the selected quantity
+is an alias of that quantity.
 
 ### Face edit controls
 
@@ -1365,6 +1376,9 @@ select a minimal-gap control.
 `flangeAlignment` takes `INNER`, `OUTER`, `MIDDLE`, or `BEND`.
 `MIDDLE` places the bend tangent to the side face.
 `useDefaultRadius` selects the shared radius; otherwise `bendRadius` is active.
+An absent `isPartialFlange` is read as a full-edge flange and charges
+`sheet-metal.controls-assumed`. Partial flanges with bounding entities stay
+native because the flange width fields cannot state those bounds.
 
 `sheetMetalHem` selects `edges`. `hemType = STRAIGHT` uses `length` and
 `useMinimalGapForStraight`; an explicit inner radius gives half the gap.
@@ -1387,7 +1401,15 @@ false breaks each corner with a round of `radius`. `blendType = CHAMFER` with
 corner with equal legs of `width`. The parameters of the other blend form are
 inactive. The decoder refuses conic or curvature sections, width control,
 asymmetric rounds, edge overflow, `TWO_OFFSETS`, `OFFSET_ANGLE`, and
-`APEX_RANGE` as native forms.
+`APEX_RANGE` as native forms. An absent `crossSection`, `blendControlType`,
+or `isAsymmetric` is read as a circular symmetric radius form and charges
+`sheet-metal.controls-assumed`.
+
+Sheet-metal geometry replay is unresolved independently of design operation
+projection. Its report states that distinction. Shared `OBROUND` bend relief
+states its shape; scale controls stay native because their length basis is
+unresolved. Any other `defaultBendReliefStyle` stays a native option and
+charges `history.parameter-not-projected`.
 
 `sheetMetalUnfold` with `unfoldAll = true` flattens every bend about the face
 that `holdEntity` selects. The IR unfold has no part field, so `partToUnfold`
@@ -1621,8 +1643,8 @@ A loss with the same subject and text in several states is reported once.
 Coedges take `orientation` false as reversed and true as forward relative to
 the edge carrier. Uses of each edge form a radial ring in stored occurrence
 order. These readings charge `onshape/history.evaluation-coedge-sense-assumed`.
-Plane and
-cylinder surfaces and line and circle curves retain their analytic carriers in
+Plane and cylinder surfaces and line, circle and ellipse curves retain their
+analytic carriers in
 millimetres. Three readings are assumed. Each one charges its loss once per
 decode, with the subject `Part Studio rollback states`, when a state uses it:
 

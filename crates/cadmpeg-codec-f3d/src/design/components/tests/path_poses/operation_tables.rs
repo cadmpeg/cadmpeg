@@ -91,7 +91,7 @@ fn decide(
         project(carriers, components, paths).into(),
         None,
     );
-    let namespace = ir.native.namespace_mut(cadmpeg_ir::codec_id!("f3d"));
+    let namespace = ir.native.namespace_any_mut(cadmpeg_ir::codec_id!("f3d"));
     namespace
         .set_arena(&ctx, "design_component_occurrences", carriers)
         .unwrap();
@@ -120,10 +120,11 @@ fn decide(
         .collect();
     let tables = OperationTables { poses, native: 0 };
     let mut losses = Vec::new();
-    let poses = select_tables(&ctx, tables, components, &ir, &mut losses).unwrap();
+    let token = cadmpeg_ir::codec::Codec::native_token(&crate::F3dCodec);
+    let poses = select_tables(&ctx, token, tables, components, &ir, &mut losses).unwrap();
     let applied = poses.values().filter(|pose| pose.record.is_none()).count();
     let (_, protected) =
-        project_protected(&ctx, &mut ir, &poses, &BTreeSet::new(), &mut losses).unwrap();
+        project_protected(&ctx, token, &mut ir, &poses, &BTreeSet::new(), &mut losses).unwrap();
     Decided {
         ir,
         losses,

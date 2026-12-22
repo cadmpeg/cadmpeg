@@ -255,7 +255,7 @@ fn a_given_up_conic_is_the_part_of_its_directory_entry_pair() {
         .nth(1)
         .and_then(|rest| rest.split(": ").next())
         .unwrap();
-    let native = result.ir().native.namespace("iges").unwrap();
+    let native = result.ir().native.namespace_any("iges").unwrap();
     assert!(native.arenas()["unknowns"]
         .iter()
         .any(|record| record.id() == stub));
