@@ -2,7 +2,7 @@
 
 use super::*;
 use crate::design_v11::body::tests::{
-    group, names, scope, scope_at, Document, Stated, SCOPE, STREAM,
+    group, names, referring, scope, scope_at, Document, Stated, SCOPE, STREAM,
 };
 use crate::loss::F3dLossCode;
 use crate::records::feature::scope::{
@@ -1041,6 +1041,87 @@ fn a_bend_states_its_line_and_one_positive_angle() {
         assert_eq!(values.len(), angles.len());
     }
     assert!(document(&[]).stated().lost("the angle"));
+}
+
+/// A two-line bend whose first line group picks the record that sorts last. Its
+/// angle owners, one parameter each, stand at `owners` of the reference table.
+fn two_line_bend(references: &[u32], owners: [(u32, f64); 2]) -> Stated {
+    use crate::design_v11::parameters::OwnerPlace;
+    let mut document = Document::new([referring(scope(DesignFeatureKind::Bend), references)])
+        .groups([
+            group(0, 110, &[111], DesignOperandRole::ROLE_0X10),
+            group(2, 200, &[203], DesignOperandRole::ROLE_0X21),
+            group(5, 300, &[103], DesignOperandRole::ROLE_0X21),
+        ]);
+    for (ordinal, (owner, value)) in (0..).zip(owners) {
+        document = document.parameter(
+            "BendAngle",
+            ValueKind::Quantity(Quantity::ANGLE),
+            ParameterValue::Number(real(value)),
+        );
+        let native = format!("{STREAM}:design-parameter#{owner}");
+        document.parameters.last_mut().unwrap().native_ref = native_record_id(native.clone());
+        document.places.insert(
+            native,
+            OwnerPlace {
+                list: (STREAM.to_owned(), SCOPE),
+                ordinal,
+                owner_index: owner,
+                evaluated: real(value),
+            },
+        );
+    }
+    document
+        .parameter(
+            "BendRadius",
+            ValueKind::Quantity(Quantity::LENGTH),
+            ParameterValue::Number(real(2.0)),
+        )
+        .stated()
+}
+
+/// The parameter ids that `f3d:bend_angle` lists.
+fn listed_angles(stated: &Stated) -> Vec<String> {
+    let NativeOption::List(values) =
+        &sheet(stated).native_options[&cadmpeg_ir::codec_name!("f3d:bend_angle")]
+    else {
+        panic!("expected a list")
+    };
+    values
+        .iter()
+        .map(|value| match value {
+            NativeOption::Angle(Dimension::Parameter(id)) => id.to_string(),
+            other => panic!("expected an angle parameter, got {other:?}"),
+        })
+        .collect()
+}
+
+#[test]
+fn each_angle_of_a_two_line_bend_stands_with_its_line() {
+    let lines = cadmpeg_ir::codec_name!("f3d:bend_lines");
+    let references = [110, 111, 200, 203, 205, 300, 103, 305];
+    let stated = two_line_bend(&references, [(305, 1.0), (205, 0.5)]);
+    assert!(stated.complete());
+    let SheetMetalKind::Bend { line, angle, .. } = &sheet(&stated).kind else {
+        panic!("expected a bend")
+    };
+    assert_eq!((names(line), angle), (vec![103, 203], &None));
+    let NativeOption::OrderedSelection(ordered) = &sheet(&stated).native_options[&lines] else {
+        panic!("expected an ordered selection")
+    };
+    assert_eq!(names(ordered), [203, 103]);
+    assert_eq!(
+        listed_angles(&stated),
+        ["f3d:model:parameter#1", "f3d:model:parameter#0"]
+    );
+
+    let unpaired = two_line_bend(
+        &[110, 111, 200, 203, 300, 103, 205, 305],
+        [(205, 0.5), (305, 1.0)],
+    );
+    assert!(unpaired.lost("the line of each angle"));
+    assert!(!sheet(&unpaired).native_options.contains_key(&lines));
+    assert_eq!(listed_angles(&unpaired).len(), 2);
 }
 
 #[test]

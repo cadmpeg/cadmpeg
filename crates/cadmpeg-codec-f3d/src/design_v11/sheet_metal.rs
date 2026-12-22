@@ -28,7 +28,7 @@ use cadmpeg_ir::Exactness;
 
 use super::body::{Source, MM_PER_CM};
 use super::records::Records;
-use super::{read, selections};
+use super::{pattern, read, selections};
 use crate::ids::native_stream;
 use crate::loss::F3dLossCode;
 use crate::records::feature::sheet_metal::contour::DesignContourFlangeOperation;
@@ -43,6 +43,7 @@ use crate::records::feature::sheet_metal::{
 };
 use crate::records::identity::Located;
 use crate::records::sheet_metal_settings::DesignSheetMetalSettings;
+use crate::records::topology::construction::DesignConstructionOperandGroup;
 use crate::records::topology::extrude_selection::DesignOperandRole;
 
 /// The rules that the settings records name.
@@ -1050,23 +1051,50 @@ pub(super) fn refold(
     sheet_metal(SheetMetalKind::Refold { bends: None }, native_options)
 }
 
+/// The angle of each line of the bend, where every line group has one member and
+/// is followed by one angle owner before the next line group.
+fn line_angles<'a>(
+    lines: &[&DesignConstructionOperandGroup],
+    source: &Source<'a>,
+) -> Option<Vec<&'a DesignParameter>> {
+    let kind = ValueKind::Quantity(Quantity::ANGLE);
+    let references = source.scope.reference_members();
+    lines
+        .iter()
+        .map(|line| {
+            let [_] = line.members() else {
+                return None;
+            };
+            let mut owned = references
+                .values()
+                .skip_while(|record| **record != line.record_index)
+                .skip(1)
+                .take_while(|record| lines.iter().all(|other| other.record_index != **record))
+                .filter_map(|record| source.owner(*record, &kind))
+                .filter(|parameter| pattern::has_role(parameter, "BendAngle"));
+            let angle = owned.next()?;
+            owned.next().is_none().then_some(angle)
+        })
+        .collect()
+}
+
 /// A bend along the lines of its line groups. The angle of one line is typed
-/// where it is positive.
+/// where it is positive. The angles of several lines are listed in the order of
+/// `f3d:bend_lines`, because the typed selection has no order.
 pub(super) fn bend(source: &mut Source<'_>) -> FeatureOperation {
     let mut native_options = NativeOptions::new();
+    let is_line = |role| role == DesignOperandRole::ROLE_0X21;
     let lines = source
         .read
         .groups(source.scope)
         .iter()
-        .filter(|group| group.role() == DesignOperandRole::ROLE_0X21)
-        .count();
-    let line = source.role_members(
-        |role| role == DesignOperandRole::ROLE_0X21,
-        "the bend lines",
-    );
+        .copied()
+        .filter(|group| is_line(group.role()))
+        .collect::<Vec<_>>();
+    let line = source.role_members(is_line, "the bend lines");
     let angles = source.roles("BendAngle", &ValueKind::Quantity(Quantity::ANGLE));
     let angle = match angles.as_slice() {
-        [angle] if lines == 1 && states(angle, |value| value > 0.0) => {
+        [angle] if lines.len() == 1 && states(angle, |value| value > 0.0) => {
             Some(Dimension::Parameter(angle.id.clone()))
         }
         [] => {
@@ -1074,10 +1102,24 @@ pub(super) fn bend(source: &mut Source<'_>) -> FeatureOperation {
             None
         }
         angles => {
+            let paired = (lines.len() > 1)
+                .then(|| line_angles(&lines, source))
+                .flatten();
+            if paired.is_some() {
+                let ordered = source.role_members(is_line, "the bend lines");
+                native_options.insert(
+                    cadmpeg_ir::codec_name!("f3d:bend_lines"),
+                    NativeOption::OrderedSelection(ordered),
+                );
+            } else if lines.len() > 1 {
+                source.unstated("the line of each angle");
+            }
             native_options.insert(
                 cadmpeg_ir::codec_name!("f3d:bend_angle"),
                 NativeOption::List(
-                    angles
+                    paired
+                        .as_deref()
+                        .unwrap_or(angles)
                         .iter()
                         .map(|angle| NativeOption::Angle(Dimension::Parameter(angle.id.clone())))
                         .collect(),
