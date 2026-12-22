@@ -64,6 +64,7 @@
 //! decode, the scope states no evaluation and a loss names it.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::hash::BuildHasher;
 
 use cadmpeg_core::decode::{
     u64_from_index, AtomicWorkPool, DecodeArena, DecodeContext, ForkOptions, WorkBudget,
@@ -197,6 +198,103 @@ pub(crate) fn prepare_projection(
     )
 }
 
+/// Compact byte-packed exact string set with no lifetime link to the source
+/// [`CadIr`], built lazily once across concurrent projection waves.
+struct PackedIdSet {
+    bytes: Vec<u8>,
+    starts: Vec<usize>,
+    slots: Vec<usize>,
+    hasher: cadmpeg_ir::index::FastBuildHasher,
+}
+
+impl PackedIdSet {
+    fn from_iter<'a>(ids: impl IntoIterator<Item = &'a str>) -> Self {
+        let mut bytes = Vec::new();
+        let mut starts = vec![0usize];
+        let mut count = 0usize;
+        for id in ids {
+            bytes.extend_from_slice(id.as_bytes());
+            starts.push(bytes.len());
+            count += 1;
+        }
+        let cap = count
+            .checked_mul(2)
+            .and_then(usize::checked_next_power_of_two)
+            .map_or(16, |n| n.max(16));
+        let mut slots: Vec<usize> = std::iter::repeat_n(0usize, cap).collect();
+        let mask = cap - 1;
+        let hasher = cadmpeg_ir::index::FastBuildHasher::default();
+        for idx in 0..count {
+            let entry = &bytes[starts[idx]..starts[idx + 1]];
+            let Some(mut slot) = Self::slot_index(hasher.hash_one(entry), mask) else {
+                continue;
+            };
+            loop {
+                let stored = slots[slot];
+                if stored == 0 {
+                    slots[slot] = idx + 1;
+                    break;
+                }
+                let prev = stored - 1;
+                if &bytes[starts[prev]..starts[prev + 1]] == entry {
+                    break;
+                }
+                slot = (slot + 1) & mask;
+            }
+        }
+        Self {
+            bytes,
+            starts,
+            slots,
+            hasher,
+        }
+    }
+
+    fn slot_index(hash: u64, mask: usize) -> Option<usize> {
+        let masked = hash & u64::try_from(mask).ok()?;
+        usize::try_from(masked).ok()
+    }
+
+    fn contains(&self, key: &str) -> bool {
+        let Some(mask) = self.slots.len().checked_sub(1) else {
+            return false;
+        };
+        let needle = key.as_bytes();
+        let Some(mut slot) = Self::slot_index(self.hasher.hash_one(needle), mask) else {
+            return false;
+        };
+        loop {
+            let stored = self.slots[slot];
+            if stored == 0 {
+                return false;
+            }
+            let idx = stored - 1;
+            if &self.bytes[self.starts[idx]..self.starts[idx + 1]] == needle {
+                return true;
+            }
+            slot = (slot + 1) & mask;
+        }
+    }
+}
+
+/// Shared lazy id sets for the document's native unknown records and geometry
+/// records so concurrent projection workers index the document at most once.
+#[derive(Default)]
+pub(crate) struct SharedDocumentIds {
+    native: std::sync::OnceLock<PackedIdSet>,
+    document: std::sync::OnceLock<PackedIdSet>,
+}
+
+impl SharedDocumentIds {
+    fn native(&self, ir: &CadIr) -> &PackedIdSet {
+        self.native.get_or_init(|| native_ids(ir))
+    }
+
+    fn document(&self, ir: &CadIr) -> &PackedIdSet {
+        self.document.get_or_init(|| geometry_id_set(&ir.geometry))
+    }
+}
+
 pub(crate) fn prepare_projection_with_workers(
     ctx: &DecodeContext<'_>,
     ir: &CadIr,
@@ -205,6 +303,27 @@ pub(crate) fn prepare_projection_with_workers(
     scope: &Scope,
     tails: &Tails<'_>,
     workers: usize,
+) -> Result<PreparedScope, CodecError> {
+    let shared_ids = SharedDocumentIds::default();
+    prepare_projection_with_workers_and_ids(
+        ctx,
+        ir,
+        records,
+        walk,
+        scope,
+        tails,
+        (workers, &shared_ids),
+    )
+}
+
+pub(crate) fn prepare_projection_with_workers_and_ids(
+    ctx: &DecodeContext<'_>,
+    ir: &CadIr,
+    records: &Records,
+    walk: &Inputs<'_>,
+    scope: &Scope,
+    tails: &Tails<'_>,
+    (workers, shared_ids): (usize, &SharedDocumentIds),
 ) -> Result<PreparedScope, CodecError> {
     let arena = DecodeArena::new();
     let local = ctx.checkpoint().resume(&arena);
@@ -223,6 +342,7 @@ pub(crate) fn prepare_projection_with_workers(
         pairs: walk.history_owners,
         bindings: &records.design_body_bindings,
         body_states: &records.body_states,
+        shared_ids,
         digests: DigestCache::default(),
         losses: &mut found,
         head_consumed: &mut head_consumed,
@@ -1790,6 +1910,7 @@ struct Reader<'r, 'c> {
     bindings: &'r [DesignBodyBinding],
     /// The native ids of the states that hold a body.
     body_states: &'r BTreeSet<String>,
+    shared_ids: &'r SharedDocumentIds,
     digests: DigestCache,
     losses: &'r mut Vec<LossNote>,
     /// Unique `(blob_name, asm_body_key)` to qualified `BodyId` resolved from
@@ -2184,7 +2305,7 @@ impl<'r> Reader<'r, '_> {
             .map(EntityRef::id)
             .collect::<HashSet<_>>();
         let records = Current::new(current.records());
-        let native = std::sync::OnceLock::new();
+        let shared_ids = self.shared_ids;
         let ir = self.ir;
         let fidelity = self.fidelity;
         let digests = &self.digests;
@@ -2236,7 +2357,7 @@ impl<'r> Reader<'r, '_> {
                 ctx,
                 ir,
                 fidelity,
-                native: &native,
+                shared_ids,
                 carried: HashMap::new(),
                 digests: digests.clone(),
             }));
@@ -2485,7 +2606,7 @@ impl<'r> Reader<'r, '_> {
             .map(|(body, owner)| (body.clone(), owner.clone()))
             .collect::<BTreeMap<_, _>>();
         let mut named = current.names().keys().cloned().collect::<BTreeSet<_>>();
-        let mut carrying = Carrying::new(self.ir, carried, self.digests.clone());
+        let mut carrying = Carrying::new(self.ir, carried, self.shared_ids, self.digests.clone());
         let limit = self.ctx.policy().limits.max_state_chain_depth;
         let mut depth = 0_u64;
         let mut base = StateBase::Current(scope.at.clone());
@@ -2821,7 +2942,7 @@ impl<'r> Reader<'r, '_> {
         let mut additions = Vec::new();
         let mut rewrites = FastMap::<String, UnknownId>::default();
         let ir = carrying.ir;
-        let native = carrying.native.get_or_insert_with(|| native_ids(ir));
+        let native = carrying.shared_ids.native(ir);
         let positions = &carrying.positions;
         let carried = &*carrying.carried;
         let digests = &mut carrying.digests;
@@ -2849,7 +2970,7 @@ impl<'r> Reader<'r, '_> {
                 CarryChoice::Conflict(reason) => return Ok(Err(reason)),
             };
             for link in record.links() {
-                let document = carrying.document.get_or_insert_with(|| ids(&ir.geometry));
+                let document = carrying.shared_ids.document(ir);
                 if !(document.contains(link.as_str())
                     || native.contains(link.as_str())
                     || self.fidelity.retained_record(link).is_some())
@@ -2920,13 +3041,17 @@ struct Carrying<'r, 'c> {
     carried: &'c mut Vec<UnknownRecord>,
     /// The position in `carried` of the first record with each id.
     positions: HashMap<String, usize>,
-    native: Option<HashSet<&'r str>>,
-    document: Option<BTreeSet<&'r str>>,
+    shared_ids: &'r SharedDocumentIds,
     digests: DigestCache,
 }
 
 impl<'r, 'c> Carrying<'r, 'c> {
-    fn new(ir: &'r CadIr, carried: &'c mut Vec<UnknownRecord>, digests: DigestCache) -> Self {
+    fn new(
+        ir: &'r CadIr,
+        carried: &'c mut Vec<UnknownRecord>,
+        shared_ids: &'r SharedDocumentIds,
+        digests: DigestCache,
+    ) -> Self {
         let mut positions = HashMap::new();
         for (at, unknown) in carried.iter().enumerate() {
             positions
@@ -2937,22 +3062,34 @@ impl<'r, 'c> Carrying<'r, 'c> {
             ir,
             carried,
             positions,
-            native: None,
-            document: None,
+            shared_ids,
             digests,
         }
     }
 }
 
 /// The ids of the document's native unknown records.
-fn native_ids(ir: &CadIr) -> HashSet<&str> {
-    ir.native
-        .namespace("f3d")
-        .and_then(|namespace| namespace.arenas().get("unknowns"))
-        .into_iter()
-        .flatten()
-        .map(cadmpeg_ir::native::NativeRecord::id)
-        .collect()
+fn native_ids(ir: &CadIr) -> PackedIdSet {
+    PackedIdSet::from_iter(
+        ir.native
+            .namespace("f3d")
+            .and_then(|namespace| namespace.arenas().get("unknowns"))
+            .into_iter()
+            .flatten()
+            .map(cadmpeg_ir::native::NativeRecord::id),
+    )
+}
+
+/// The record ids of `topology` packed for shared membership checks.
+fn geometry_id_set(topology: &Topology) -> PackedIdSet {
+    let mut ids = Vec::new();
+    macro_rules! collect {
+        ($($field:ident $arm:ident),*) => {
+            $(ids.extend(topology.$field.iter().map(ArenaRecord::record_identity));)*
+        };
+    }
+    topology_arenas!(collect);
+    PackedIdSet::from_iter(ids)
 }
 
 const DIGEST_CACHE_MAX_BYTES: usize = 64 * 1024;
@@ -3166,7 +3303,7 @@ struct CarryStop<'r, 'c, 'task> {
     ctx: &'task DecodeContext<'c>,
     ir: &'r CadIr,
     fidelity: &'r SourceFidelity,
-    native: &'r std::sync::OnceLock<HashSet<&'r str>>,
+    shared_ids: &'r SharedDocumentIds,
     /// The first record with each id that an earlier step carries.
     carried: HashMap<String, UnknownRecord>,
     digests: DigestCache,
@@ -3192,11 +3329,7 @@ impl StepStop for CarryStop<'_, '_, '_> {
                 unknown,
                 self.fidelity,
                 &mut self.digests,
-                |key| {
-                    self.native
-                        .get_or_init(|| native_ids(self.ir))
-                        .contains(key)
-                },
+                |key| self.shared_ids.native(self.ir).contains(key),
                 |key| self.carried.get(key),
             ) {
                 CarryChoice::Reuse => {}

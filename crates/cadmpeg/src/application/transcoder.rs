@@ -891,14 +891,20 @@ pub(crate) fn emit_export_plan(
         );
     match destination {
         ResolvedDestination::File(path) => {
+            let annotations_unchanged = plan.annotations_unchanged();
             let annotations = plan.take_annotations();
+            let sidecar_annotations = annotations.as_ref().or_else(|| {
+                annotations_unchanged
+                    .then(|| origin.fidelity().map(|fidelity| &fidelity.annotations))
+                    .flatten()
+            });
             let (report, written) = artifact_store::write_plan_atomic(path, plan, spool)?;
             let sidecar = match written.iter().find(|file| &file.path == path) {
                 Some(file) if format == Format::Cadir => artifact_store::persist_decode_sidecar(
                     path,
                     &file.sha256,
                     origin,
-                    annotations.as_ref(),
+                    sidecar_annotations,
                 )?,
                 Some(_) | None => SidecarPersistOutcome::Absent,
             };

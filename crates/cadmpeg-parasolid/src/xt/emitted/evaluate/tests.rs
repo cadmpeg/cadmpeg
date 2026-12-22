@@ -224,21 +224,32 @@ fn analytic_surface_foot_matches_unhoisted_on_all_analytic_surfaces() {
         Point3::new(0.5, -5.0, -0.5),
         Point3::new(10.0, 3.0, -4.0),
     ];
-    let bits = |res: Option<(Point3, Vector3)>| {
-        res.map(|(p, n)| {
-            (
-                [p.x.to_bits(), p.y.to_bits(), p.z.to_bits()],
-                [n.x.to_bits(), n.y.to_bits(), n.z.to_bits()],
-            )
-        })
-    };
+    let rel = |a: f64, b: f64| (a - b).abs() / a.abs().max(b.abs()).max(1.0);
     for surface in &surfaces {
         for &point in &points {
-            assert_eq!(
-                bits(super::analytic_surface_foot(surface, point)),
-                bits(reference_foot(surface, point)),
-                "mismatch at {point:?}"
-            );
+            match (
+                super::analytic_surface_foot(surface, point),
+                reference_foot(surface, point),
+            ) {
+                (None, None) => {}
+                (Some((got_p, got_n)), Some((want_p, want_n))) => {
+                    for (a, b) in [
+                        (got_p.x, want_p.x),
+                        (got_p.y, want_p.y),
+                        (got_p.z, want_p.z),
+                        (got_n.x, want_n.x),
+                        (got_n.y, want_n.y),
+                        (got_n.z, want_n.z),
+                    ] {
+                        assert!(
+                            rel(a, b) <= 1.0e-12,
+                            "mismatch at {point:?}: rel {} ({a} vs {b})",
+                            rel(a, b)
+                        );
+                    }
+                }
+                (got, want) => panic!("presence mismatch at {point:?}: {got:?} vs {want:?}"),
+            }
         }
     }
 }

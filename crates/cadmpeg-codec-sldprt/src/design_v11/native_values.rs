@@ -9,7 +9,7 @@ use cadmpeg_ir::design::feature::{Feature, FeatureOperation};
 use cadmpeg_ir::design::ids::ParameterId;
 use cadmpeg_ir::design::names::CodecName;
 use cadmpeg_ir::design::ops::shared::{Limit, Span};
-use cadmpeg_ir::design::ops::sheet_metal::SheetMetalKind;
+use cadmpeg_ir::design::ops::sheet_metal::{BendAllowance, SheetMetalKind, SheetMetalRule};
 use cadmpeg_ir::design::options::{BlankText, NativeOption};
 use cadmpeg_ir::design::parameter::DesignParameter;
 use cadmpeg_ir::design::units::{Quantity, ValueKind};
@@ -26,11 +26,40 @@ use crate::records::FeatureHistory;
 /// Property that marks a net blend whose reference cells were read.
 const NET_BLEND_FIRST_CELL: &str = "NetBlendReferenceCell1";
 
-/// Sketch block instances by native record id: those the design states, and
-/// those whose insertion, angle and scale are all stated.
-pub(super) struct BlockInstances<'a> {
-    pub(super) stated: HashSet<&'a str>,
-    pub(super) complete: HashSet<&'a str>,
+/// What the typed design already states, so that it is not repeated as native values.
+pub(super) struct Stated<'a> {
+    /// Sketch block instances, by native record id.
+    pub(super) instances: HashSet<&'a str>,
+    /// Of those, the ones whose insertion, angle and scale are all stated.
+    pub(super) complete_instances: HashSet<&'a str>,
+    /// Sheet-metal rules, whose thickness, bend radius and K-factor are typed.
+    pub(super) rules: &'a [SheetMetalRule],
+}
+
+/// The parameters a sheet-metal rule states as its thickness, bend radius or
+/// K-factor. Those have a typed place, so they are not native options too.
+fn rule_parameters(rules: &[SheetMetalRule]) -> HashSet<&ParameterId> {
+    fn stated<T>(dimension: &Dimension<T>) -> Option<&ParameterId> {
+        match dimension {
+            Dimension::Parameter(id) => Some(id),
+            _ => None,
+        }
+    }
+    rules
+        .iter()
+        .flat_map(|rule| {
+            let factor = match &rule.allowance {
+                Some(BendAllowance::KFactor(factor)) => stated(factor),
+                _ => None,
+            };
+            [
+                rule.thickness.as_ref().and_then(stated),
+                rule.bend.radius.as_ref().and_then(stated),
+                factor,
+            ]
+        })
+        .flatten()
+        .collect()
 }
 
 pub(super) fn project(
@@ -39,9 +68,10 @@ pub(super) fn project(
     histories: &[FeatureHistory],
     parameter_histories: &[FeatureHistory],
     entries: &Entries<'_>,
-    instances: &BlockInstances<'_>,
+    typed: &Stated<'_>,
     losses: &mut Vec<LossNote>,
 ) {
+    let ruled = rule_parameters(typed.rules);
     for history in histories {
         let roles = crate::history::classify::HistoryRoles::new(&history.features);
         for record in &history.features {
@@ -178,8 +208,8 @@ pub(super) fn project(
             .unwrap_or(record);
         for name in values.parameters.keys() {
             let parameter = entries.owned(&feature.id, name.as_str());
-            if parameter.is_some_and(|id| span_parameters.contains(id)) {
-                // The span of the revolve states this angle.
+            if parameter.is_some_and(|id| span_parameters.contains(id) || ruled.contains(id)) {
+                // The span of the revolve or the sheet-metal rule states this value.
                 continue;
             }
             let option = parameter
@@ -199,12 +229,12 @@ pub(super) fn project(
         let missing = match classify(record) {
             Some(FeatureClass::SketchBlockDefinition) => Some("the block definition operands"),
             Some(FeatureClass::SketchBlockInstance)
-                if instances.complete.contains(record.id.as_str()) =>
+                if typed.complete_instances.contains(record.id.as_str()) =>
             {
                 None
             }
             Some(FeatureClass::SketchBlockInstance)
-                if instances.stated.contains(record.id.as_str()) =>
+                if typed.instances.contains(record.id.as_str()) =>
             {
                 Some("the full instance placement")
             }
