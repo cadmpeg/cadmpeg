@@ -289,6 +289,18 @@ enum CompoundInner<'a, E: ?Sized> {
 /// or the direct-to-buffer pretty JSON serializer.
 pub struct SerAdapter<'a>(SerAdapterInner<'a>);
 
+impl SerAdapter<'_> {
+    /// Serializes a type-erased value through this adapter.
+    pub fn serialize_erased(self, value: &dyn ErasedSerialize) -> Result<(), SerError> {
+        match self.0 {
+            SerAdapterInner::Erased(s) => value.erased_serialize(s),
+            SerAdapterInner::Pretty(_) => Err(ser::Error::custom(
+                "erased value cannot nest inside pretty renderer",
+            )),
+        }
+    }
+}
+
 /// Concrete [`SerializeSeq`] forwarding into a type-erased sequence serializer.
 pub struct ErasedSeq<'a>(CompoundInner<'a, dyn ErasedSerializeSeq + 'a>);
 
