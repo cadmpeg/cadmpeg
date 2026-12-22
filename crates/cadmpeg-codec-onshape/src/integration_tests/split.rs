@@ -1216,7 +1216,10 @@ fn split_front_plane_keeps_the_side_of_the_stored_front_normal() {
             let result = review::decode(&bytes);
             let mode = &review::design_operation(result.ir(), "Corner round")["value"]["mode"];
             assert_eq!(mode["tools"]["kind"], "plane");
-            assert_eq!(mode["kept"]["side"]["value"], json!(front == opposite));
+            assert_eq!(
+                mode["kept"]["value"]["side"],
+                json!({"kind":"literal","value":front == opposite})
+            );
             review::validate(result);
         }
     }
