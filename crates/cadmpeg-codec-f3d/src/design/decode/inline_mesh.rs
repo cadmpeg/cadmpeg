@@ -3,9 +3,10 @@
 
 use super::meta::{metadata_for_bulk_stream, scan_typed_primary_frames};
 use super::scopes::shared_frames::marked_record_reference;
-use crate::container::{ContainerRole, ContainerScan};
+use crate::container::ContainerScan;
 use crate::layout::{inline_mesh_record as record, inline_mesh_topology as topology};
 use crate::records::inline_mesh::DesignInlineMesh;
+use cadmpeg_core::container::ContainerRole;
 use cadmpeg_core::decode::{bounded_len, u64_from_index, DecodeContext, View};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::math::Point3;
