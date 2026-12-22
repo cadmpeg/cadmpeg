@@ -207,3 +207,54 @@ fn controls_that_the_prologue_cannot_store_are_refused() {
     };
     assert!(!extrude_side_controls_admitted(changed, two_sided, 6));
 }
+
+/// A one-sided through-all Extrude with its operation at offset 27, four present
+/// slots, its first-side extent at offset 116, and the control word `control`.
+fn legacy(control: u32) -> Vec<u8> {
+    let mut bytes = vec![0; 400];
+    for (at, value) in [(20, 1_u32), (27, 2), (31, 1), (35, 2), (116, 4)] {
+        bytes[at..at + 4].copy_from_slice(&value.to_le_bytes());
+    }
+    bytes[40..42].fill(1);
+    bytes[45..53].copy_from_slice(&1.0_f64.to_le_bytes());
+    for slot in [72, 83, 94, 105] {
+        bytes[slot] = 1;
+        bytes[slot + 1..slot + 5].copy_from_slice(&GROUP.to_le_bytes());
+    }
+    bytes[121..125].copy_from_slice(&control.to_le_bytes());
+    bytes
+}
+
+#[test]
+fn a_legacy_through_all_side_keeps_its_control_word() {
+    let members = members(5);
+    for reference_count in [262, 272, 276, 283, 294] {
+        for (control, settled) in [(0, true), (2, true), (3, false)] {
+            let bytes = legacy(control);
+            let prologue = super::super::exact_legacy_shifted_extrude_prologue(
+                &bytes,
+                0,
+                reference_count,
+                &members,
+            )
+            .expect("a legacy prologue");
+            assert_eq!(
+                prologue.extent(),
+                Some(DesignExtrudeExtent::OneSidedThroughAll)
+            );
+            let controls = exact_extrude_side_controls(&bytes, prologue, false, &members);
+            let expected = (control != 0).then_some((control, 0, 0)).and_then(stated);
+            assert_eq!(
+                controls, expected,
+                "reference count {reference_count}, control {control}"
+            );
+            if let Some(controls) = controls {
+                assert!(extrude_side_controls_admitted(controls, prologue, 6));
+                assert_eq!(
+                    settled_side_controls(controls, prologue),
+                    [settled, true, true]
+                );
+            }
+        }
+    }
+}

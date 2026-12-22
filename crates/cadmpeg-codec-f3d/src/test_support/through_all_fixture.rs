@@ -27,6 +27,8 @@ pub(crate) struct Travel {
     pub(crate) direction: u32,
     /// The extent value and the control word of each side.
     pub(crate) sides: [(u32, u32); 2],
+    /// The target option, `0` or `1` in a two-sided cut.
+    pub(crate) target_option: u32,
     /// The value between the extent and the control word of the second side.
     pub(crate) second_prefix: u16,
     /// Whether slot five names a taper owner, which moves the participant
@@ -67,7 +69,7 @@ fn scope(travel: Travel) -> Vec<u8> {
     out.extend_from_slice(&first.0.to_le_bytes());
     out.push(0);
     out.extend_from_slice(&first.1.to_le_bytes());
-    out.extend_from_slice(&0_u32.to_le_bytes());
+    out.extend_from_slice(&travel.target_option.to_le_bytes());
     out.extend_from_slice(&second.0.to_le_bytes());
     out.extend_from_slice(&travel.second_prefix.to_le_bytes());
     out.extend_from_slice(&second.1.to_le_bytes());

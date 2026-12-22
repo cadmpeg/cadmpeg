@@ -264,7 +264,7 @@ pub(super) fn extrude(
     let origin = origin(prologue, &measures, &faces, sign, source, losses);
     assumptions(prologue, source, losses);
     if let Some(controls) = stored.extrude_side_controls {
-        side_controls(controls, source, &mut native_options, losses);
+        side_controls(controls, prologue, source, &mut native_options, losses);
     }
     unused(prologue, &measures, &faces, source);
     if let Some(Span::Between { start, end }) = &span {
@@ -984,16 +984,20 @@ fn origin(
 }
 
 /// Keep the nonzero control fields of the sides as native options and charge
-/// the readings that they leave open.
+/// the readings that the specification leaves open.
 fn side_controls(
     controls: DesignExtrudeSideControls,
+    prologue: DesignExtrudePrologue,
     source: &Source<'_>,
     native_options: &mut NativeOptions,
     losses: &mut Vec<LossNote>,
 ) {
     let feature = &source.feature;
-    let mut stored = Vec::new();
-    for (key, name, value) in [
+    let settled = crate::design::decode::scopes::extrude::side_controls::settled_side_controls(
+        controls, prologue,
+    );
+    let mut assumed = Vec::new();
+    for ((key, name, value), settled) in [
         (
             cadmpeg_ir::codec_name!("f3d:first_side_control"),
             "first-side control word",
@@ -1009,19 +1013,26 @@ fn side_controls(
             "second-side control word",
             controls.second,
         ),
-    ] {
+    ]
+    .into_iter()
+    .zip(settled)
+    {
         if value != 0 {
             native_options.insert(
                 key,
                 NativeOption::Integer(Dimension::Literal(i64::from(value))),
             );
-            stored.push(format!("{name} {value}"));
+        }
+        if !settled {
+            assumed.push(format!("{name} {value}"));
         }
     }
-    losses.push(F3dLossCode::FeatureExtrudeSideControlAssumed.note(format!(
-        "Extrude {feature} assumes that {} does not change the stored extent of its side (DR-4208).",
-        stored.join(", ")
-    )));
+    if !assumed.is_empty() {
+        losses.push(F3dLossCode::FeatureExtrudeSideControlAssumed.note(format!(
+            "Extrude {feature} assumes that {} does not change the stored extent of its side (DR-4208).",
+            assumed.join(", ")
+        )));
+    }
     if let Some(target) = controls.shape_target {
         losses.push(F3dLossCode::FeatureExtrudeShapeTargetOrdinalAssumed.note(format!(
             "Extrude {feature} reads the value {} at offset {} as a through-all extent; the bytes also spell a shape target at that scope-reference ordinal (DR-4208A).",

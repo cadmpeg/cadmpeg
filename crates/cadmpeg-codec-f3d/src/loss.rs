@@ -852,7 +852,8 @@ pub(crate) enum F3dLossCode {
     FeatureExtrudeTargetOptionAssumed,
     /// The through-all control reading assumes independent side taper laws (DR-1197).
     FeatureExtrudeThroughAllControlsAssumed,
-    /// A nonzero control field of a side is assumed to keep the extent (DR-4208).
+    /// A control field of a side whose value the specification does not settle is
+    /// assumed to keep the extent (DR-4208).
     FeatureExtrudeSideControlAssumed,
     /// Bytes that spell a shape target and a through-all side are read as the
     /// through-all side (DR-4208A).

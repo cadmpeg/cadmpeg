@@ -6,6 +6,7 @@ use cadmpeg_core::decode::{index_from_u64, u64_from_index, View};
 use super::reference_slots;
 use crate::layout::current_extrude_non_target_extent_pair as extent_pair;
 use crate::layout::current_extrude_tapered_through_all_tail as tapered_all;
+use crate::layout::shifted_extrude_offset_profile_extent_lane as offset_lane;
 use crate::records::feature::extrude::{
     DesignExtrudePrologue, DesignExtrudeSideControls, DesignExtrudeTargetOrdinal,
 };
@@ -18,6 +19,8 @@ const THROUGH_ALL_CONTROL: u32 = 2;
 const THROUGH_ALL_PREFIX: u16 = 1;
 const SECOND_PREFIX: usize = tapered_all::ZERO_RUN_2 - tapered_all::SECOND_SIDE_EXTENT;
 const SECOND_CONTROL: usize = tapered_all::SECOND_CONTROL - tapered_all::SECOND_SIDE_EXTENT;
+/// The distance between the side extents of a widened legacy extent lane.
+const WIDENED_LANE: usize = offset_lane::SECOND_SIDE_EXTENT - offset_lane::FIRST_SIDE_EXTENT;
 
 /// Whether `ordinal` can stand before the extent of a shape target. In that
 /// place a through-all side and its control word have the bytes of the ordinal
@@ -62,6 +65,7 @@ struct SidePair {
     direction: u32,
     extents: [u32; 2],
     offsets: [u64; 2],
+    widened: bool,
 }
 
 impl SidePair {
@@ -87,17 +91,22 @@ impl SidePair {
         else {
             return None;
         };
-        let second = offsets[0].checked_add(u64_from_index(extent_pair::SECOND_SIDE_EXTENT))?;
-        (extents[0] != TO_TARGET && offsets[1] == second).then_some(Self {
+        let distance = offsets[1].checked_sub(offsets[0])?;
+        let widened = matches!(prologue, DesignExtrudePrologue::LegacyShifted { .. })
+            && distance == u64_from_index(WIDENED_LANE);
+        (extents[0] != TO_TARGET
+            && (widened || distance == u64_from_index(extent_pair::SECOND_SIDE_EXTENT)))
+        .then_some(Self {
             direction,
             extents,
             offsets,
+            widened,
         })
     }
 
     /// Whether the second side stores a prefix and a control word.
     fn has_second_fields(self) -> bool {
-        matches!(self.direction, 2 | 3) && self.extents[1] != TO_TARGET
+        !self.widened && matches!(self.direction, 2 | 3) && self.extents[1] != TO_TARGET
     }
 
     /// The shape target that a through-all first side with a nonzero control
@@ -140,6 +149,22 @@ pub(crate) fn exact_extrude_side_controls(
         shape_target,
     };
     controls.is_stated().then_some(controls)
+}
+
+/// Whether the first control word, the second prefix, and the second control
+/// word of `controls` each have a value whose extent is settled.
+pub(crate) fn settled_side_controls(
+    controls: DesignExtrudeSideControls,
+    prologue: DesignExtrudePrologue,
+) -> [bool; 3] {
+    let Some(pair) = SidePair::of(prologue) else {
+        return [false; 3];
+    };
+    [
+        side_control_admitted(pair.extents[0], controls.first),
+        controls.second_prefix == 0,
+        side_control_admitted(pair.extents[1], controls.second),
+    ]
 }
 
 /// Whether [`exact_extrude_side_controls`] can state `controls` for `prologue`
