@@ -695,7 +695,12 @@ fn decoded_within(bytes: &[u8], entities: Option<u64>) -> (cadmpeg_ir::codec::De
     let (ctx, root) =
         DecodeContext::from_root_bytes_at(bytes, &arena, &policy, DecodeDepth::Design)
             .expect("a root");
-    let decoded = crate::f3z::decode_input(&ctx, root).expect("the decode fits its budget");
+    let decoded = crate::f3z::decode_input(
+        &ctx,
+        cadmpeg_ir::codec::Codec::native_token(&F3dCodec),
+        root,
+    )
+    .expect("the decode fits its budget");
     let Err(cadmpeg_core::CodecError::ResourceLimit(limit)) =
         ctx.charge_entities(u64::MAX, "measure charge")
     else {

@@ -30,7 +30,7 @@ const ARCHIVE_ENTRY_PART: &str = "archive-entry";
 
 pub(super) struct Bundle<'a> {
     pub(super) snapshot: ArchiveSnapshot<'a>,
-    root: View<'a>,
+    pub(super) root: View<'a>,
     members: BTreeMap<String, View<'a>>,
     json: BTreeMap<String, Value>,
     pub(super) losses: Vec<LossNote>,

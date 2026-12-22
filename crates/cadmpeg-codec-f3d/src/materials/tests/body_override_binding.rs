@@ -118,19 +118,17 @@ fn the_first_body_override_wins_over_a_later_one() {
 
 #[test]
 fn decode_binds_the_override_appearance_over_a_different_assignment_and_charges_the_assumption() {
-    assert_override_binds(
-        "11111111-2222-3333-4444-555555555555",
-        "00000000-2222-3333-4444-555555555555",
-    );
-}
+    use crate::test_support::appearance_fixture::{
+        f3d_with_appearance_record, BODY_VISUAL, EARLIER_BODY_PRESENTATION,
+    };
 
-fn assert_override_binds(assigned: &str, overriding: &str) {
-    let f3d =
-        crate::test_support::zip_fixture::f3d_with_smbh_and_protein_guids_and_browser_override(
-            &crate::test_support::smbh_geometry_fixture::synthetic_geometry_smbh(),
-            &[assigned, overriding],
-            overriding,
-        );
+    let assigned = BODY_VISUAL;
+    let overriding = "00000000-2222-3333-4444-555555555555";
+    let f3d = f3d_with_appearance_record(
+        &crate::test_support::smbh_geometry_fixture::synthetic_geometry_smbh(),
+        EARLIER_BODY_PRESENTATION,
+        overriding,
+    );
     let result = crate::F3dCodec
         .decode(
             &mut std::io::Cursor::new(f3d),

@@ -274,6 +274,9 @@ fn exact_rectangular_pattern_direction(
     )
 }
 
+/// Length of a plain local reference with its zero tail.
+const PLAIN_REFERENCE_LEN: usize = 11;
+
 fn exact_pattern_direction_frame(
     bytes: &[u8],
     start: usize,
@@ -291,9 +294,12 @@ fn exact_pattern_direction_frame(
     use crate::layout::rectangular_pattern_linked_extent_direction_record as linked_extent;
     use crate::layout::rectangular_pattern_linked_spacing_direction_record as linked;
     use crate::layout::rectangular_pattern_spacing_direction_record as spacing;
+    use crate::layout::rectangular_pattern_typed_compact_spacing_direction_record as typed_compact;
 
     let entity_kind = View::u32_le_at(bytes, start + frame::ENTITY_KIND)?;
     let length = paired_at.checked_sub(start)?;
+    let typed = length == typed_compact::LEN;
+    let length = if typed { compact::LEN } else { length };
     let shift = match (length, entity_kind) {
         (frame::LEN, 8) => 0,
         (circular::LEN, circular::CONTROL_VALUE) if circular_axis => 0,
@@ -314,25 +320,38 @@ fn exact_pattern_direction_frame(
     let linked_unflagged = length == linked_extent::LEN;
     let linked_record = length == linked::LEN || linked_unflagged;
     let extent_form = length == compact_extent::LEN || linked_record;
+    // The typed spelling widens each reference before a field.
+    let widened = |plain: usize| {
+        let references = [
+            compact::SELECTION_REFERENCE,
+            compact::AUXILIARY_REFERENCE,
+            compact::INDEX_PLUS_TWO_REFERENCE,
+            compact::INDEX_PLUS_ONE_REFERENCE,
+            compact::SCOPE_REFERENCE,
+        ];
+        let before = references.iter().filter(|at| **at < plain).count();
+        let widening = crate::bytes::TYPED_LOCAL_REFERENCE_LEN - PLAIN_REFERENCE_LEN;
+        start + plain + if typed { before * widening } else { 0 }
+    };
+    let reference = |at| crate::bytes::local_reference_target(bytes, at, typed);
     let at = |offset| {
-        start
-            + if circular_links && offset >= frame::AUXILIARY_COUNT {
-                offset + (linked_circular::AUXILIARY_COUNT - frame::AUXILIARY_COUNT)
-            } else if circular_links && offset >= frame::NEGATIVE_ONES {
-                offset + (linked_circular::NEGATIVE_ONES - frame::NEGATIVE_ONES)
-            } else if linked_unflagged && offset >= frame::INDEX_PLUS_ONE_REFERENCE {
-                offset - (frame::INDEX_PLUS_ONE_REFERENCE - linked_extent::INDEX_PLUS_ONE_REFERENCE)
-            } else if linked_record && offset >= frame::AUXILIARY_COUNT {
-                offset - (frame::AUXILIARY_COUNT - linked::AUXILIARY_COUNT)
-            } else if extent_form && offset >= frame::SELECTION_COUNT {
-                offset - (frame::SELECTION_COUNT - compact_extent::SELECTION_COUNT)
-            } else if compact_spacing && offset >= frame::INDEX_PLUS_ONE_REFERENCE {
-                offset - (frame::INDEX_PLUS_ONE_REFERENCE - compact::INDEX_PLUS_ONE_REFERENCE)
-            } else if compact_spacing && offset >= frame::SELECTION_COUNT {
-                offset - (frame::SELECTION_COUNT - compact::SELECTION_COUNT)
-            } else {
-                offset + shift
-            }
+        widened(if circular_links && offset >= frame::AUXILIARY_COUNT {
+            offset + (linked_circular::AUXILIARY_COUNT - frame::AUXILIARY_COUNT)
+        } else if circular_links && offset >= frame::NEGATIVE_ONES {
+            offset + (linked_circular::NEGATIVE_ONES - frame::NEGATIVE_ONES)
+        } else if linked_unflagged && offset >= frame::INDEX_PLUS_ONE_REFERENCE {
+            offset - (frame::INDEX_PLUS_ONE_REFERENCE - linked_extent::INDEX_PLUS_ONE_REFERENCE)
+        } else if linked_record && offset >= frame::AUXILIARY_COUNT {
+            offset - (frame::AUXILIARY_COUNT - linked::AUXILIARY_COUNT)
+        } else if extent_form && offset >= frame::SELECTION_COUNT {
+            offset - (frame::SELECTION_COUNT - compact_extent::SELECTION_COUNT)
+        } else if compact_spacing && offset >= frame::INDEX_PLUS_ONE_REFERENCE {
+            offset - (frame::INDEX_PLUS_ONE_REFERENCE - compact::INDEX_PLUS_ONE_REFERENCE)
+        } else if compact_spacing && offset >= frame::SELECTION_COUNT {
+            offset - (frame::SELECTION_COUNT - compact::SELECTION_COUNT)
+        } else {
+            offset + shift
+        })
     };
     let header = start + frame::INDEXED_HEADER;
     let (class_tag, after_tag) =
@@ -351,8 +370,7 @@ fn exact_pattern_direction_frame(
                 View::f64_le_at(bytes, at(frame::NEGATIVE_ONES) + lane * 8) != Some(-1.0)
             }))
         || View::u32_le_at(bytes, at(frame::SELECTION_COUNT)) != Some(1)
-        || marked_record_reference(bytes, at(frame::SELECTION_REFERENCE))
-            != Some(selection_record_index)
+        || reference(at(frame::SELECTION_REFERENCE)) != Some(selection_record_index)
         || if linked_record || circular_links {
             if circular_links {
                 [
@@ -368,7 +386,7 @@ fn exact_pattern_direction_frame(
             bytes.get(at(frame::ZERO_RUN_2)..at(frame::AUXILIARY_COUNT)) != Some(&[0; 2])
         }
         || View::u32_le_at(bytes, at(frame::AUXILIARY_COUNT)) != Some(1)
-        || marked_record_reference(bytes, at(frame::AUXILIARY_REFERENCE)).is_none()
+        || reference(at(frame::AUXILIARY_REFERENCE)).is_none()
         || View::u64_le_at(bytes, at(frame::ROLE)) != Some(0x0000_0004_0000_0000)
         || bytes.get(at(frame::ZERO_RUN_AFTER_ROLE)..at(frame::OPAQUE_INDEX)) != Some(&[0; 10])
     {
@@ -378,23 +396,21 @@ fn exact_pattern_direction_frame(
     if opaque_index == 0
         || !View::f64_le_at(bytes, at(frame::OPAQUE_SCALAR))?.is_finite()
         || View::u32_le_at(bytes, at(frame::OPAQUE_INDEX_REPEAT)) != Some(opaque_index)
-        || marked_record_reference(bytes, at(frame::INDEX_PLUS_TWO_REFERENCE))
-            != record_index.checked_add(2)
+        || reference(at(frame::INDEX_PLUS_TWO_REFERENCE)) != record_index.checked_add(2)
         || (!(compact_spacing || linked_unflagged)
             && bytes.get(at(frame::SEPARATOR_FLAG)) != Some(&1))
         || bytes.get(
             if compact_spacing {
-                start + compact::SEPARATOR_ZERO_RUN
+                widened(compact::SEPARATOR_ZERO_RUN)
             } else if linked_unflagged {
                 start + linked_extent::SEPARATOR_ZERO_RUN
             } else {
                 at(frame::SEPARATOR_ZERO_RUN)
             }..at(frame::INDEX_PLUS_ONE_REFERENCE),
         ) != Some(&[0; 2])
-        || marked_record_reference(bytes, at(frame::INDEX_PLUS_ONE_REFERENCE))
-            != record_index.checked_add(1)
+        || reference(at(frame::INDEX_PLUS_ONE_REFERENCE)) != record_index.checked_add(1)
         || bytes.get(at(frame::SCOPE_SEPARATOR)) != Some(&0)
-        || marked_record_reference(bytes, at(frame::SCOPE_REFERENCE)) != Some(scope_record_index)
+        || reference(at(frame::SCOPE_REFERENCE)) != Some(scope_record_index)
     {
         return None;
     }
@@ -420,9 +436,6 @@ fn exact_pattern_direction_frame(
     };
     direction.direction().is_some().then_some(direction)
 }
-
-/// Length of a plain local reference with its zero tail.
-const PLAIN_REFERENCE_LEN: usize = 11;
 
 /// Spelling of a rectangular-pattern payload.
 #[derive(Clone, Copy)]

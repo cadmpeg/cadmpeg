@@ -279,10 +279,10 @@ pub(super) fn arena_counts(ir: &CadIr) -> Vec<(String, String, u64)> {
             rows.push((home.as_str().to_owned(), arena.to_owned(), entries));
         }
     }
-    for (codec, namespace) in &ir.native.0 {
+    for (codec, namespace) in ir.native.iter_any() {
         for (arena, records) in namespace.arenas() {
             rows.push((
-                format!("native.{}", codec.as_str()),
+                format!("native.{codec}"),
                 arena.as_str().to_owned(),
                 cadmpeg_core::decode::u64_from_index(records.len()),
             ));
@@ -411,7 +411,7 @@ mod tests {
         .unwrap();
         assert_eq!(ir.design.names.entries().len(), 1);
         ir.native
-            .namespace_mut(cadmpeg_ir::codec_id!("step"))
+            .namespace_any_mut(cadmpeg_ir::codec_id!("step"))
             .arenas_mut()
             .insert(
                 cadmpeg_core::nonblank_literal!("records"),

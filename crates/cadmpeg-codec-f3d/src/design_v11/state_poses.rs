@@ -528,7 +528,7 @@ impl<'a> Model<'a> {
             .zip(steps)
             .map(|(entry, step)| {
                 let (_, position) = (*step)?;
-                if entry.removed {
+                if entry.removed() {
                     return None;
                 }
                 Some((position, neutral_transform(entry.matrix).ok()?))

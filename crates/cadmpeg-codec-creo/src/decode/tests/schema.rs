@@ -224,7 +224,7 @@ fn decode_uses_stored_family_when_row_schema_is_not_registered() {
     let feature = design::feature(result.ir(), 4);
 
     design::assert_unread_round(feature);
-    let rows = &result.ir().native.namespace("creo").unwrap().arenas()["feature_rows"];
+    let rows = &result.ir().native.namespace_any("creo").unwrap().arenas()["feature_rows"];
     assert_eq!(rows[0].fields().unwrap()["root_schema_class"], 1104);
 }
 
@@ -940,7 +940,7 @@ fn to_angle_revolution_with_a_360_degree_dimension_decodes_a_full_turn() {
         })
     );
     let records =
-        &result.ir().native.namespace("creo").unwrap().arenas()["feature_revolution_extents"];
+        &result.ir().native.namespace_any("creo").unwrap().arenas()["feature_revolution_extents"];
     assert_eq!(records.len(), 1);
     assert_eq!(records[0].fields().unwrap()["kind"], "full_turn");
 }
@@ -958,7 +958,7 @@ fn revolution_without_a_360_degree_to_angle_dimension_has_no_extent() {
         assert!(result
             .ir()
             .native
-            .namespace("creo")
+            .namespace_any("creo")
             .expect("Native namespace")
             .arenas()
             .get("feature_revolution_extents")

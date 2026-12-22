@@ -59,7 +59,7 @@ fn inline_entity_and_object_records_pair_by_extent_and_cardinality() {
 
 #[test]
 fn native_namespace_retains_and_validates_definition_schema_selections() {
-    let field = SeparatorField::new(0x04, 0xa1, 1, 1, None).defined_by(&[0, 0, 0x32, 4, 0, 0, 0]);
+    let field = SeparatorField::new(0x04, 0xa1, 1, 1, None).defined_by(&[0, 0, 0x32, 5, 0, 0, 0]);
     let mut bytes = paired_object_graph(
         [field.entity_record(1, &[])],
         &[field.object_record(&[0xfe])],
@@ -77,7 +77,7 @@ fn native_namespace_retains_and_validates_definition_schema_selections() {
         native.entity_records[0].definition_schema_selections,
         [crate::native::CatiaDefinitionSchemaSelection {
             offset: 2,
-            ordinal: 4,
+            ordinal: 5,
             entry: Some(native.catalogs[0].entries[4].id.clone()),
             name: Some("Sketch".to_string()),
         }]
@@ -93,6 +93,84 @@ fn native_namespace_retains_and_validates_definition_schema_selections() {
         crate::native::CatiaNative::load(&namespace),
         Err(cadmpeg_ir::NativeConvertError::InvalidOwner(_))
     ));
+}
+
+#[test]
+fn fixed_width_selectors_name_catalog_entries_by_one_based_ordinal() {
+    let names = [
+        "CATCatalogManager",
+        "catalogManager",
+        "catalogLinks",
+        "",
+        "Sketch",
+        "Pad",
+    ];
+    for (selector, expected) in [
+        (0, None),
+        (1, Some("CATCatalogManager")),
+        (5, Some("Sketch")),
+        (6, Some("Pad")),
+        (7, None),
+        (u32::MAX, None),
+    ] {
+        let mut field = vec![0x32];
+        field.extend_from_slice(&selector.to_le_bytes());
+        let mut value = field.clone();
+        value.push(0xfe);
+        let head = SeparatorField::new(0x04, 0xa1, 1, 1, None)
+            .defined_by(&[&[0, 0][..], &field[..], &field[..]].concat());
+        let mut entity = head.entity_record(1, &value);
+        entity[6] = 2;
+        entity.extend_from_slice(&[0x84, 0x88, 0x82]);
+        entity.extend_from_slice(&field);
+        entity.push(0xe7);
+        let length = u32::try_from(entity.len()).expect("bounded entity record");
+        entity[2..6].copy_from_slice(&length.to_le_bytes());
+        let payload = [&field[..], &[0x81, 0x82, 0xfe]].concat();
+        let mut bytes = paired_object_graph([entity], &[head.object_record(&payload)]);
+        bytes.extend(catalog_stream(&names));
+
+        let native = crate::native::CatiaNative::decode(&bytes);
+        let entity = &native.entity_records[0];
+        assert_eq!(
+            entity
+                .definition_schema_selections
+                .iter()
+                .map(|selection| (selection.ordinal, selection.name.as_deref()))
+                .collect::<Vec<_>>(),
+            [(selector, expected); 2]
+        );
+        let [key] = native.object_graphs[0].records[0].field_keys.as_slice() else {
+            panic!("one payload field key");
+        };
+        assert_eq!(
+            (key.selection.ordinal, key.selection.name.as_deref()),
+            (selector, expected)
+        );
+        assert_eq!(
+            entity
+                .value_schema_selections
+                .iter()
+                .map(|selection| (selection.ordinal, selection.name.as_str()))
+                .collect::<Vec<_>>(),
+            expected
+                .map(|name| (selector, name))
+                .into_iter()
+                .collect::<Vec<_>>()
+        );
+        assert_eq!(
+            entity
+                .suffix_schema_selection
+                .as_ref()
+                .map(|selection| (selection.ordinal, selection.name.as_str())),
+            expected.map(|name| (selector, name))
+        );
+        assert_eq!(
+            native.object_graphs[0].records[0].class_name(),
+            expected,
+            "the class and the definition selection read one key"
+        );
+    }
 }
 
 #[test]
@@ -496,7 +574,7 @@ fn native_namespace_resolves_and_validates_entity_value_schema_selections() {
     let native =
         crate::native::CatiaNative::decode(&standard_catpart_with_entity_value_schema_selection());
     let selection = &native.entity_records[0].value_schema_selections[0];
-    assert_eq!(selection.ordinal, 4);
+    assert_eq!(selection.ordinal, 5);
     assert_eq!(selection.offset, 0);
     assert_eq!(selection.name, "TargetValue");
     assert!(!selection.entry.is_empty());
@@ -641,7 +719,7 @@ fn native_namespace_binds_two_definition_value_chains() {
     };
 
     let bits = 12.5_f64.to_bits();
-    let mut suffix = vec![0x84, 0x88, 0x82, 0x32, 4, 0, 0, 0, 0xe6];
+    let mut suffix = vec![0x84, 0x88, 0x82, 0x32, 5, 0, 0, 0, 0xe6];
     suffix.extend_from_slice(&bits.to_le_bytes());
     suffix.extend_from_slice(&[0x81, 0x49]);
     let decoded = CatiaCodec
@@ -708,7 +786,11 @@ fn native_namespace_binds_two_definition_value_chains() {
         0
     );
     let mut native = crate::native::CatiaNative::load(
-        decoded.ir().native.namespace("catia").expect("namespace"),
+        decoded
+            .ir()
+            .native
+            .namespace_any("catia")
+            .expect("namespace"),
     )
     .expect("load definition-chain evaluation");
     assert_eq!(
@@ -766,7 +848,7 @@ fn native_namespace_binds_two_definition_value_chains() {
 
     let wrong_selector =
         crate::native::CatiaNative::decode(&standard_catpart_with_definition_chain_value(&[
-            0x84, 0x88, 0x82, 0x32, 5, 0, 0, 0, 0xe7,
+            0x84, 0x88, 0x82, 0x32, 6, 0, 0, 0, 0xe7,
         ]));
     assert!(wrong_selector.entity_records[0]
         .definition_chain_value()
@@ -775,7 +857,7 @@ fn native_namespace_binds_two_definition_value_chains() {
     let atom = CatiaCodec
         .decode(
             &mut Cursor::new(standard_catpart_with_definition_chain_value(&[
-                0x84, 0x88, 0x82, 0x32, 4, 0, 0, 0, 0x87,
+                0x84, 0x88, 0x82, 0x32, 5, 0, 0, 0, 0x87,
             ])),
             &DecodeOptions::default(),
         )
@@ -801,9 +883,10 @@ fn native_namespace_binds_two_definition_value_chains() {
         ),
         0
     );
-    let atom_native =
-        crate::native::CatiaNative::load(atom.ir().native.namespace("catia").expect("namespace"))
-            .expect("load definition-chain atom");
+    let atom_native = crate::native::CatiaNative::load(
+        atom.ir().native.namespace_any("catia").expect("namespace"),
+    )
+    .expect("load definition-chain atom");
     assert_eq!(
         atom_native.entity_records[0]
             .definition_chain_value()
@@ -818,7 +901,7 @@ fn native_namespace_binds_two_definition_value_chains() {
         let decoded = CatiaCodec
             .decode(
                 &mut Cursor::new(standard_catpart_with_definition_chain_value(&[
-                    0x84, 0x88, 0x82, 0x32, 4, 0, 0, 0, payload,
+                    0x84, 0x88, 0x82, 0x32, 5, 0, 0, 0, payload,
                 ])),
                 &DecodeOptions::default(),
             )
@@ -835,7 +918,7 @@ fn native_namespace_binds_two_definition_value_chains() {
     let nested = CatiaCodec
         .decode(
             &mut Cursor::new(standard_catpart_with_definition_chain_value(&[
-                0x84, 0x88, 0x82, 0x32, 4, 0, 0, 0, 0x32, 5, 0, 0, 0,
+                0x84, 0x88, 0x82, 0x32, 5, 0, 0, 0, 0x32, 6, 0, 0, 0,
             ])),
             &DecodeOptions::default(),
         )
@@ -847,16 +930,21 @@ fn native_namespace_binds_two_definition_value_chains() {
         ),
         1
     );
-    let nested_native =
-        crate::native::CatiaNative::load(nested.ir().native.namespace("catia").expect("namespace"))
-            .expect("load nested definition-chain selector");
+    let nested_native = crate::native::CatiaNative::load(
+        nested
+            .ir()
+            .native
+            .namespace_any("catia")
+            .expect("namespace"),
+    )
+    .expect("load nested definition-chain selector");
     assert_eq!(
         nested_native.entity_records[0]
             .definition_chain_value()
             .map(|value| &value.value),
         Some(&CatiaEntitySuffixSchemaValue::SchemaSelector {
             offset: 8,
-            ordinal: 5,
+            ordinal: 6,
             resolution: Some(crate::native::CatiaDesignClass {
                 entry: nested_native.catalogs[0].entries[5].id.clone(),
                 name: "Real".to_string(),
@@ -868,7 +956,7 @@ fn native_namespace_binds_two_definition_value_chains() {
 #[test]
 fn definition_chain_values_transfer_only_as_explicit_formula_inputs() {
     let bits = 12.5_f64.to_bits();
-    let mut suffix = vec![0x84, 0x88, 0x82, 0x32, 4, 0, 0, 0, 0xe6];
+    let mut suffix = vec![0x84, 0x88, 0x82, 0x32, 5, 0, 0, 0, 0xe6];
     suffix.extend_from_slice(&bits.to_le_bytes());
     suffix.extend_from_slice(&[0x81, 0x49]);
     let decoded = CatiaCodec
@@ -888,7 +976,7 @@ fn definition_chain_values_transfer_only_as_explicit_formula_inputs() {
 
     let mut native =
         crate::native::CatiaNative::decode(&standard_catpart_with_definition_chain_value(&[
-            0x84, 0x88, 0x82, 0x32, 4, 0, 0, 0, 0xe6, 0, 0, 0, 0, 0, 0, 0, 0,
+            0x84, 0x88, 0x82, 0x32, 5, 0, 0, 0, 0xe6, 0, 0, 0, 0, 0, 0, 0, 0,
         ]));
     let parameter_entity = native.entity_records[0].clone();
     native.entity_records[0].object_production = Some(
@@ -1009,7 +1097,11 @@ fn literal_owner_slots_remain_unassigned() {
     );
 
     let native = crate::native::CatiaNative::load(
-        decoded.ir().native.namespace("catia").expect("namespace"),
+        decoded
+            .ir()
+            .native
+            .namespace_any("catia")
+            .expect("namespace"),
     )
     .expect("load literal owner slot");
     let record = &native.object_graphs[0].records[0];
@@ -1043,7 +1135,7 @@ fn native_namespace_binds_and_validates_definition_values() {
     let bits = 12.5_f64.to_bits();
     let mut suffix = vec![0xd1, 0x53, 0x96, 0x82, 0xa6, 0xe6];
     suffix.extend_from_slice(&bits.to_le_bytes());
-    let definition = [0x00, 0x08, 0x32, 4, 0, 0, 0];
+    let definition = [0x00, 0x08, 0x32, 5, 0, 0, 0];
     let decoded = CatiaCodec
         .decode(
             &mut Cursor::new(standard_catpart_with_definition_value(
@@ -1076,7 +1168,11 @@ fn native_namespace_binds_and_validates_definition_values() {
         0
     );
     let mut native = crate::native::CatiaNative::load(
-        decoded.ir().native.namespace("catia").expect("namespace"),
+        decoded
+            .ir()
+            .native
+            .namespace_any("catia")
+            .expect("namespace"),
     )
     .expect("load definition-bound value");
     assert_eq!(
@@ -1174,14 +1270,14 @@ fn native_namespace_binds_and_validates_definition_values() {
         crate::native::CatiaNative::decode(&standard_catpart_with_definition_value(
             &definition,
             &[0xfe],
-            &[0x84, 0x96, 0x82, 0x32, 4, 0, 0, 0, 0xe7, 0x81, 0x49],
+            &[0x84, 0x96, 0x82, 0x32, 5, 0, 0, 0, 0xe7, 0x81, 0x49],
         ));
     let definition_value = schema_selected.entity_records[0]
         .definition_value()
         .expect("definition-bound schema-selected value");
     assert!(matches!(
         definition_value.payload,
-        CatiaEntitySuffixPayload::SchemaSelected { selector: 4, .. }
+        CatiaEntitySuffixPayload::SchemaSelected { selector: 5, .. }
     ));
     assert_eq!(
         definition_value
@@ -1194,7 +1290,7 @@ fn native_namespace_binds_and_validates_definition_values() {
 
     for (definition, value) in [
         (
-            vec![0x00, 0x08, 0x32, 4, 0, 0, 0, 0x32, 4, 0, 0, 0],
+            vec![0x00, 0x08, 0x32, 5, 0, 0, 0, 0x32, 5, 0, 0, 0],
             vec![0xfe],
         ),
         (definition.to_vec(), vec![0x80, 0xfe]),
@@ -1344,7 +1440,7 @@ fn the_minimal_parsed_entity_frame_is_the_empty_nested_body() {
 
 #[test]
 fn derived_definition_schema_selections_match_decoded_record() {
-    let field = SeparatorField::new(0x04, 0xa1, 1, 1, None).defined_by(&[0, 0, 0x32, 4, 0, 0, 0]);
+    let field = SeparatorField::new(0x04, 0xa1, 1, 1, None).defined_by(&[0, 0, 0x32, 5, 0, 0, 0]);
     let mut bytes = paired_object_graph(
         [field.entity_record(1, &[])],
         &[field.object_record(&[0xfe])],
@@ -1519,7 +1615,7 @@ fn derived_scalar_value_production_matches_decoded_entity() {
 
 #[test]
 fn definition_value_and_chain_value_decode_with_matching_production() {
-    let definition = [0x00, 0x08, 0x32, 4, 0, 0, 0];
+    let definition = [0x00, 0x08, 0x32, 5, 0, 0, 0];
     let definition_native =
         crate::native::CatiaNative::decode(&standard_catpart_with_definition_value(
             &definition,
@@ -1531,7 +1627,7 @@ fn definition_value_and_chain_value_decode_with_matching_production() {
 
     let chain_native =
         crate::native::CatiaNative::decode(&standard_catpart_with_definition_chain_value(&[
-            0x84, 0x88, 0x82, 0x32, 4, 0, 0, 0, 0x87,
+            0x84, 0x88, 0x82, 0x32, 5, 0, 0, 0, 0x87,
         ]));
     let chain_entity = &chain_native.entity_records[0];
     assert!(chain_entity.definition_chain_value().is_some());

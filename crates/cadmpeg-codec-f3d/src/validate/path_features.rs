@@ -168,6 +168,8 @@ pub(super) fn validate_path_feature_operand_roles(ctx: &Ctx, findings: &mut Vec<
                             operation_offset,
                             values,
                             solid_flag,
+                            orientation,
+                            profile_scaling,
                             ..
                         }),
                     ..
@@ -261,6 +263,12 @@ pub(super) fn validate_path_feature_operand_roles(ctx: &Ctx, findings: &mut Vec<
                 });
                 (closed_groups_hold || unclosed_groups_complete)
                     && sweep_flag_holds(scope, *operation_offset, values, *solid_flag)
+                    && sweep_orientation_holds(
+                        *operation_offset,
+                        values.len(),
+                        *orientation,
+                        profile_scaling.is_some(),
+                    )
             }
             _ => false,
         };
@@ -438,4 +446,26 @@ fn sweep_flag_holds(
                 .and_then(|delta| operation_offset.checked_add(delta))
                 == Some(flag.offset)
     })
+}
+
+/// Whether the orientation of a Sweep construction with `lanes` scalar lanes
+/// stands where the scope body stores it, and a profile scaling belongs to a
+/// six-lane Sweep with a guide rail.
+fn sweep_orientation_holds(
+    operation_offset: u64,
+    lanes: usize,
+    orientation: Option<records::feature::path_features::DesignSweepOrientation>,
+    is_scaled: bool,
+) -> bool {
+    let placed = orientation.is_none_or(|orientation| {
+        orientation
+            .kind()
+            .and_then(|kind| kind.offset_from_operation(lanes))
+            .and_then(|delta| operation_offset.checked_add(u64::try_from(delta).ok()?))
+            == Some(orientation.offset)
+    });
+    let follows_rail = orientation
+        .and_then(records::feature::path_features::DesignSweepOrientation::kind)
+        .is_none_or(records::feature::path_features::DesignSweepOrientationKind::follows_rail);
+    placed && (!is_scaled || (lanes == 6 && follows_rail))
 }

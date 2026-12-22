@@ -37,7 +37,9 @@ fn an_admitted_suppressed_group_scope_keeps_the_preceding_evaluation() {
         let pairs = std::collections::HashMap::new();
         let mut losses = Vec::new();
         let mut head_consumed = std::collections::BTreeMap::new();
-        let shared_ids = crate::design_v11::states::SharedDocumentIds::default();
+        let shared_ids = crate::design_v11::states::SharedDocumentIds::new(
+            cadmpeg_ir::codec::Codec::native_token(&crate::F3dCodec),
+        );
         let reader = Reader {
             pose_gap: &mut None,
             workers: 1,

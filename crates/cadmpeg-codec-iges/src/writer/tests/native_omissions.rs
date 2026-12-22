@@ -284,7 +284,7 @@ fn the_cards_of_an_empty_output_are_listed_by_id() {
     );
     let decoded = decode(&file);
     let cards = |sections: &[&str]| {
-        decoded.native.namespace("iges").unwrap().arenas()["cards"]
+        decoded.native.namespace_any("iges").unwrap().arenas()["cards"]
             .iter()
             .filter(|card| {
                 card.field("section")

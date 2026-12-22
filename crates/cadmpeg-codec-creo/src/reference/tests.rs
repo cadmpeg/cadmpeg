@@ -542,7 +542,8 @@ fn decode_transfers_equation_verified_model_reference_circles() {
         circle.source_object.as_ref().unwrap().object_id,
         "MdlRefInfo:arc_z:45"
     );
-    let record = &result.ir().native.namespace("creo").unwrap().arenas()["reference_circles"][0];
+    let record =
+        &result.ir().native.namespace_any("creo").unwrap().arenas()["reference_circles"][0];
     assert_eq!(record.fields().unwrap()["entity_id"], 45);
     assert_eq!(
         record.fields().unwrap()["center_source"],
@@ -579,7 +580,7 @@ fn decode_retains_line3d_original_length() {
     let result = CreoCodec
         .decode(&mut Cursor::new(data), &DecodeOptions::default())
         .expect("decode");
-    let record = &result.ir().native.namespace("creo").unwrap().arenas()["reference_lines"][0];
+    let record = &result.ir().native.namespace_any("creo").unwrap().arenas()["reference_lines"][0];
     assert_eq!(record.fields().unwrap()["family"], "line3d");
     assert_eq!(record.fields().unwrap()["entity_id"], 35);
     assert_eq!(record.fields().unwrap()["original_length"], 1.0);
@@ -646,7 +647,8 @@ fn decode_reports_and_retains_invariant_complete_reference_ellipses() {
         |curve| matches!(curve.geometry, cadmpeg_ir::geometry::CurveGeometry::Solved(SolvedCurveGeometry::Ellipse(ellipse_curve))
                 if { (ellipse_curve.major_radius().get() == 1.0) && (ellipse_curve.minor_radius().get() == 1.0) })
     ));
-    let record = &result.ir().native.namespace("creo").unwrap().arenas()["reference_ellipses"][0];
+    let record =
+        &result.ir().native.namespace_any("creo").unwrap().arenas()["reference_ellipses"][0];
     assert_eq!(record.fields().unwrap()["source_entity_id"], 43);
     assert_eq!(record.fields().unwrap()["major_radius"], 1.0);
     assert_eq!(record.fields().unwrap()["minor_radius"], 1.0);

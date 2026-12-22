@@ -165,16 +165,116 @@ fn flat_pattern_is_typed_in_a_separate_root_without_a_current_state() {
     }));
 }
 
+fn assert_flat_pattern_records(body: bool, classless: bool) {
+    use cadmpeg_ir::design::container::{Container, OrderedKind};
+    use cadmpeg_ir::design::ops::sheet_metal::SheetMetalKind;
+    use cadmpeg_ir::design::refs::{Member, Position};
+
+    let mut xml = String::from(
+        "<Keywords><Feature Name=\"Before\" Type=\"Sheet-Metal\" id=\"31\"/><Feature Name=\"Template\" Type=\"FlatPattern\" id=\"32\"/><Feature Name=\"Middle\" Type=\"Sheet-Metal\" id=\"33\"/>",
+    );
+    let mut classes = vec![
+        ("moTemplateSheetMetal_c", "Before", 31),
+        ("moTemplateFlatPattern_c", "Template", 32),
+        ("moTemplateSheetMetal_c", "Middle", 33),
+    ];
+    let mut flat_names = vec!["Template"];
+    if body {
+        xml.push_str("<Feature Name=\"BodyFlat\" Type=\"FlatPattern\" id=\"34\"/>");
+        classes.push(("moFlatPattern_c", "BodyFlat", 34));
+        flat_names.push("BodyFlat");
+    }
+    if classless {
+        xml.push_str("<Feature Name=\"Classless\" Type=\"FlatPattern\" id=\"35\"/>");
+        flat_names.push("Classless");
+    }
+    xml.push_str("<Feature Name=\"After\" Type=\"Sheet-Metal\" id=\"36\"/></Keywords>");
+    classes.push(("moTemplateSheetMetal_c", "After", 36));
+    let decoded = super::decode(sldprt_with_keyword_classes(xml.as_bytes(), &classes));
+    let ir = decoded.ir();
+    let members = |names: &[&str]| {
+        names
+            .iter()
+            .map(|name| {
+                let feature = ir
+                    .design
+                    .features
+                    .iter()
+                    .find(|f| f.name.as_deref() == Some(*name))
+                    .expect("feature");
+                Member::Feature(feature.id.clone())
+            })
+            .collect::<Vec<_>>()
+    };
+    let folded = members(&["Before", "Middle", "After"]);
+    let flat = members(&flat_names);
+    for name in &flat_names {
+        let feature = ir
+            .design
+            .features
+            .iter()
+            .find(|f| f.name.as_deref() == Some(*name))
+            .unwrap();
+        assert!(
+            matches!(&feature.definition.operation, FeatureOperation::SheetMetal(sheet)
+            if matches!(sheet.kind, SheetMetalKind::FlatPattern { fixed: None }))
+        );
+    }
+    let scope = &ir.design.scopes[0];
+    assert_eq!(scope.roots.len(), 2);
+    for expected in [&folded, &flat] {
+        assert!(ir.design.containers.iter().any(|container| {
+            matches!(container, Container::Ordered { id, kind: OrderedKind::Timeline, members, .. }
+                if members == expected && scope.roots.contains(id))
+        }));
+    }
+    assert_eq!(scope.current.len(), 1);
+    let folded_id = ir
+        .design
+        .containers
+        .iter()
+        .find_map(|container| match container {
+            Container::Ordered {
+                id,
+                members,
+                rollback: None,
+                ..
+            } if members == &folded => Some(id),
+            _ => None,
+        })
+        .expect("folded timeline with unstated rollback");
+    assert_eq!(
+        scope.current[0].at,
+        Position::After(Member::Container(folded_id.clone()))
+    );
+    assert_eq!(scope.current[0].bodies.len(), ir.geometry.bodies.len());
+    assert_eq!(
+        decoded
+            .report()
+            .losses
+            .iter()
+            .filter(|loss| {
+                loss.code == crate::loss::SldprtLossCode::DesignFlatPatternFixedUnread.kind()
+            })
+            .count(),
+        flat_names.len()
+    );
+    crate::design_v11::tests::assert_no_design_findings(ir);
+}
+
 #[test]
-fn flat_pattern_template_states_its_source_kind_in_the_folded_timeline() {
-    let decoded = super::decode(sldprt_with_keyword_classes(
-        br#"<Keywords><Feature Name="Template" Type="FlatPattern" id="41"/></Keywords>"#,
-        &[("moTemplateFlatPattern_c", "Template", 41)],
-    ));
-    assert_eq!(decoded.ir().design.scopes[0].roots.len(), 1);
-    assert!(decoded.ir().design.features.iter().all(|feature| {
-        source_kind(&feature.definition.operation) == Some("sldprt:flat_pattern")
-    }));
+fn flat_pattern_template_is_typed_outside_the_folded_timeline() {
+    assert_flat_pattern_records(false, false);
+}
+
+#[test]
+fn flat_pattern_template_and_body_keep_the_folded_result() {
+    assert_flat_pattern_records(true, false);
+}
+
+#[test]
+fn flat_pattern_classless_record_is_typed_outside_the_folded_timeline() {
+    assert_flat_pattern_records(true, true);
 }
 
 #[test]
