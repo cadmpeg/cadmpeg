@@ -5,7 +5,7 @@ use super::cache::SnapshotCache;
 use crate::history_records::{AsmHistoricalRelation, AsmHistoricalTopology};
 use crate::records::feature::scope::DesignFeatureKind;
 use crate::records::topology::face::{
-    prefix_operand_ordinals, DesignFaceOperand, DesignFaceRecipeStructure,
+    prefix_operand_count, prefix_operand_ordinals, DesignFaceOperand, DesignFaceRecipeStructure,
 };
 use cadmpeg_core::decode::{BudgetExhausted, WorkBudget};
 use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
@@ -471,9 +471,10 @@ impl FaceRecipeIndex {
             .iter()
             .map(|node| node.recipe_structure.as_ref())
             .collect::<Option<Vec<_>>>()?;
+        let operand_count = prefix_operand_count(&ordinals);
         if nodes
             .iter()
-            .any(|node| !node.has_valid_boundary_edge_ordinals(&operand.recipe_references))
+            .any(|node| !node.has_boundary_edge_ordinals_below(operand_count))
         {
             return None;
         }
