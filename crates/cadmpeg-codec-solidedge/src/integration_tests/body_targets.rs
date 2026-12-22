@@ -33,7 +33,7 @@ fn join_and_cut_targets_use_the_shared_input_body_proof() {
                 Member2d::Line([0.0, 0.01, 0.0, 0.0]),
             ],
             Slots {
-                kind: Slot::Double(1.0),
+                kind: Slot::Double(13.0),
                 side: Slot::Double(1.0),
                 third: Slot::Double(0.01),
                 angle: Slot::Empty,
