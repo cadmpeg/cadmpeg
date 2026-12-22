@@ -177,12 +177,15 @@ pub(crate) fn resolve_bodies(
     keys: &BTreeMap<u32, cadmpeg_ir::ids::BodyId>,
     ir: &mut CadIr,
     losses: &mut Vec<LossNote>,
-) {
-    let entries = snapshot
+) -> Result<(), CodecError> {
+    let entries = match snapshot
         .stream(crate::parts_lite::STREAM)
-        .and_then(|entry| snapshot.open(ctx, entry).ok())
-        .map(|view| crate::parts_lite::entries(view.window()))
-        .unwrap_or_default();
+        .map(|entry| snapshot.open(ctx, entry))
+    {
+        Some(Ok(view)) => crate::parts_lite::entries(view.window()),
+        Some(Err(error @ CodecError::ResourceLimit(_))) => return Err(error),
+        Some(Err(_)) | None => BTreeMap::new(),
+    };
     let design_bodies = ir
         .model
         .product_definitions
@@ -197,6 +200,17 @@ pub(crate) fn resolve_bodies(
         .filter(|feature| !feature.definition.operation.cannot_change_state())
         .count()
         == 1;
+    // The model holds each body in its final state only.
+    let last_change = ir.design.features.iter().rposition(|feature| {
+        !feature.definition.operation.cannot_change_state()
+            && !matches!(
+                feature.definition.operation,
+                FeatureOperation::Stored {
+                    origin: StoredOrigin::Linked(_),
+                    ..
+                }
+            )
+    });
     let mut names = BTreeMap::new();
     for feature in &ir.design.features {
         if let Some(name) = &feature.name {
@@ -207,7 +221,11 @@ pub(crate) fn resolve_bodies(
         .design
         .features
         .iter()
-        .map(|feature| {
+        .enumerate()
+        .map(|(position, feature)| {
+            if last_change.is_some_and(|change| change > position) {
+                return None;
+            }
             let named = feature
                 .name
                 .as_deref()
@@ -240,8 +258,9 @@ pub(crate) fn resolve_bodies(
             *bodies = body.map(|body| vec![body]);
             if bodies.is_none() {
                 losses.push(SolidEdgeLossCode::FeaturePartCopyUnread.note(
-                    "part-copy result body is unresolved: no unique creator link or sole-feature body"));
+                    "part-copy result body is unresolved: a later feature can change it, or it has no unique creator link and is not the sole feature's body"));
             }
         }
     }
+    Ok(())
 }

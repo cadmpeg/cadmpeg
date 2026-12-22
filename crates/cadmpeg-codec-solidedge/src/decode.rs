@@ -309,7 +309,7 @@ pub(crate) fn decode(ctx: &DecodeContext<'_>, root: View<'_>) -> Result<Decoded,
             &design_body_keys,
             &mut ir,
             &mut body.losses,
-        );
+        )?;
         features::state_current_bodies(&mut ir);
         for part in given_up {
             body.losses.push(part.commit(ctx, &mut ir, &mut fidelity)?);

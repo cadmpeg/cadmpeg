@@ -148,3 +148,56 @@ fn part_copy_result_body_requires_a_unique_link_or_a_single_feature_body() {
         }
     }
 }
+
+#[test]
+fn part_copy_result_body_is_unread_when_a_later_feature_can_change_it() {
+    use cadmpeg_ir::design::feature::FeatureOperation;
+    let copy = || test_support::Feature::PartCopy {
+        plane: false,
+        valid_source: true,
+        linked: false,
+    };
+    let change = || test_support::Feature::Part("JMProtrusionFunction");
+    for (features, names, resolved) in [
+        (
+            vec![copy(), change()],
+            [(10, "CopyA"), (11, "Change")],
+            false,
+        ),
+        (
+            vec![change(), copy()],
+            [(10, "Change"), (11, "CopyA")],
+            true,
+        ),
+    ] {
+        let bytes = test_support::feature_document_streams(
+            &features,
+            None,
+            &names,
+            &[
+                (
+                    "PARASOLID/STREAM0.P_B",
+                    test_support::role_partition_with_identifier(
+                        "MONIKER/BODY_ID_ATTRIB",
+                        "SE 7.0.0.1 Type86",
+                        Some(1.0),
+                    ),
+                ),
+                (
+                    "PartsLiteData",
+                    test_support::body_entry_created_by(0x0030_0803, 1, 1, "First", "CopyA"),
+                ),
+            ],
+        );
+        let result = SolidEdgeCodec
+            .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
+            .unwrap();
+        let stated = result.ir().design.features.iter().any(|feature| {
+            matches!(
+                &feature.definition.operation,
+                FeatureOperation::Stored { bodies: Some(bodies), .. } if bodies.len() == 1
+            )
+        });
+        assert_eq!(stated, resolved);
+    }
+}
