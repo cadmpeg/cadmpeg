@@ -664,6 +664,7 @@ impl<'ir> UseFrame<'_, 'ir> {
         let mut previous = c0;
         let mut farthest: f64 = 0.0;
         let mut pcurve_caches: Vec<Option<PcurveSpanPower>> = vec![None; spans.len()];
+        let mut curve_cache = None;
         for (position, (index, t)) in nodes.iter().enumerate() {
             let point = self.map(
                 eval,
@@ -677,9 +678,10 @@ impl<'ir> UseFrame<'_, 'ir> {
                 Some(period) => found + ((previous - found) / period).round() * period,
                 None => found,
             };
-            let reached = curve.point(eval, lifted)?;
+            let (reached, tangent) =
+                curve.point_and_tangent_local_cached(eval, lifted, &mut curve_cache, 2)?;
             farthest = farthest.max(reached.distance(point));
-            let speed = curve.tangent(eval, lifted)?.norm();
+            let speed = tangent.norm();
             let resolution = if speed > 0.0 { delta / speed } else { 0.0 };
             if position == 0 && (lifted - c0).abs() > resolution {
                 return Err(mismatch(

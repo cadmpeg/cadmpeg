@@ -443,6 +443,61 @@ impl<'ir> CurveChart<'ir> {
         }
     }
 
+    /// Mutex-free fused point and tangent evaluation using a stack-local
+    /// [`super::column::CurveSpanPower`] cache. When `charge_count == 2`, charges
+    /// twice the fast-path work units to preserve exact `WorkBudget` parity with
+    /// separate `point()` and `tangent()` calls.
+    pub(crate) fn point_and_tangent_local_cached(
+        &self,
+        eval: &Eval<'_, '_>,
+        t: f64,
+        local_cache: &mut Option<super::column::CurveSpanPower>,
+        charge_count: usize,
+    ) -> Measure<(Point3, Vector3)> {
+        match &self.shape {
+            CurveShape::Line { origin, direction } => {
+                Ok((offset(*origin, direction.scale(t)), *direction))
+            }
+            CurveShape::Conic {
+                center,
+                e1,
+                e2,
+                major,
+                minor,
+            } => {
+                let (sine, cosine) = t.sin_cos();
+                Ok((
+                    offset(
+                        *center,
+                        combine(&[(major * cosine, *e1), (minor * sine, *e2)]),
+                    ),
+                    combine(&[(-major * sine, *e1), (minor * cosine, *e2)]),
+                ))
+            }
+            CurveShape::Degenerate { point } => Ok((*point, Vector3::new(0.0, 0.0, 0.0))),
+            CurveShape::Evaluated => {
+                if let Some(nurbs) = self.nurbs {
+                    if let Some(pair) = super::column::nurbs_curve_point_and_tangent_local_cached(
+                        eval,
+                        nurbs,
+                        t,
+                        self.placement,
+                        local_cache,
+                        charge_count,
+                    )? {
+                        return Ok(pair);
+                    }
+                }
+                Ok((self.point(eval, t)?, self.tangent(eval, t)?))
+            }
+            CurveShape::Unsupported(reason) => Err(MeasureFailure::unavailable(
+                *reason,
+                Some(self.id()),
+                "the curve has no parameterization",
+            )),
+        }
+    }
+
     /// The model-space point at `t`.
     pub(crate) fn point(&self, eval: &Eval<'_, '_>, t: f64) -> Measure<Point3> {
         match &self.shape {
@@ -689,20 +744,36 @@ impl<'ir> CurveChart<'ir> {
             self.domain()
                 .map_or(value, |[lower, upper]| value.clamp(lower, upper))
         };
+        let mut local_cache = None;
         let mut best = (self.point(eval, t)?.distance(point), t);
         let mut current = t;
         for _ in 0..MAX_FOOT_POINT_STEPS {
-            let tangent = self.tangent(eval, current)?;
+            let (current_point, tangent) =
+                self.point_and_tangent_local_cached(eval, current, &mut local_cache, 2)?;
             let speed = tangent.dot(tangent);
             if !speed.is_finite() || speed <= 0.0 {
                 break;
             }
-            let residual = self.point(eval, current)?.vector_from(point);
+            let residual = current_point.vector_from(point);
             let next = clamp(current - residual.dot(tangent) / speed);
             if !next.is_finite() || next == current {
                 break;
             }
-            let distance = self.point(eval, next)?.distance(point);
+            let next_point = match self.nurbs {
+                Some(nurbs) => match super::column::nurbs_curve_point_and_tangent_local_cached(
+                    eval,
+                    nurbs,
+                    next,
+                    self.placement,
+                    &mut local_cache,
+                    1,
+                )? {
+                    Some((pt, _)) => pt,
+                    None => self.point(eval, next)?,
+                },
+                None => self.point(eval, next)?,
+            };
+            let distance = next_point.distance(point);
             if distance >= best.0 {
                 break;
             }

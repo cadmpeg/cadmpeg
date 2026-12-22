@@ -183,13 +183,38 @@ pub(super) fn refine(
     resolution: [f64; 2],
     slack: Option<f64>,
 ) -> Measure<Option<([f64; 2], Point3)>> {
+    let mut patch_cache = None;
+    refine_with_patch(
+        chart,
+        eval,
+        point,
+        start,
+        normalize,
+        resolution,
+        slack,
+        &mut patch_cache,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(super) fn refine_with_patch(
+    chart: &Chart<'_>,
+    eval: &Eval<'_, '_>,
+    point: Point3,
+    start: [f64; 2],
+    normalize: impl Fn([f64; 2]) -> [f64; 2],
+    resolution: [f64; 2],
+    slack: Option<f64>,
+    patch_cache: &mut Option<crate::canonical::column::SurfacePatchPower>,
+) -> Measure<Option<([f64; 2], Point3)>> {
     let mut uv = normalize(start);
     let mut span_hint: Option<(usize, usize)> = None;
-    let mut partials = match chart.partials_with_hint(eval, uv[0], uv[1], &mut span_hint) {
-        Ok(partials) => partials,
-        Err(failure) if skipped(&failure) => return Ok(None),
-        Err(failure) => return Err(failure),
-    };
+    let mut partials =
+        match chart.partials_with_patch(eval, uv[0], uv[1], &mut span_hint, patch_cache) {
+            Ok(partials) => partials,
+            Err(failure) if skipped(&failure) => return Ok(None),
+            Err(failure) => return Err(failure),
+        };
     let mut distance = partials.point.distance(point);
     let mut previous = f64::INFINITY;
     for _ in 0..MAX_PROCEDURAL_INVERSION_STEPS {
@@ -200,7 +225,7 @@ pub(super) fn refine(
             break;
         };
         let Some((step_u, step_v)) =
-            cadmpeg_ir::math::solve::least_squares_step(du, dv, point.vector_from(partials.point))
+            super::fast_least_squares_step(du, dv, point.vector_from(partials.point))
         else {
             break;
         };
@@ -236,11 +261,12 @@ pub(super) fn refine(
             partials.point = reached_point;
             break;
         }
-        let reached = match chart.partials_unless_with_hint(
+        let reached = match chart.partials_unless_with_patch(
             eval,
             next[0],
             next[1],
             &mut span_hint,
+            patch_cache,
             |reached| check_reject(reached, &mut next_distance),
         ) {
             Ok(Some(reached)) => reached,

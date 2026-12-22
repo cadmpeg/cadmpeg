@@ -25,6 +25,53 @@ use procedural::ProceduralChart;
 pub(crate) mod canal;
 pub(crate) mod procedural;
 
+/// Guarded binary64 2×2 Gram least-squares solver for Gauss-Newton steps
+/// (zero FMA), falling back to exact Shewchuk `least_squares_step` on
+/// ill-conditioned, non-normal, or cancelling frames.
+pub(crate) fn fast_least_squares_step(
+    du: FiniteVector3,
+    dv: FiniteVector3,
+    rhs: Vector3,
+) -> Option<(
+    cadmpeg_ir::scalar::FiniteReal,
+    cadmpeg_ir::scalar::FiniteReal,
+)> {
+    let du_v = du.get();
+    let dv_v = dv.get();
+    let g00 = du_v.x * du_v.x + du_v.y * du_v.y + du_v.z * du_v.z;
+    let g01 = du_v.x * dv_v.x + du_v.y * dv_v.y + du_v.z * dv_v.z;
+    let g11 = dv_v.x * dv_v.x + dv_v.y * dv_v.y + dv_v.z * dv_v.z;
+    let det = g00 * g11 - g01 * g01;
+    let b0 = du_v.x * rhs.x + du_v.y * rhs.y + du_v.z * rhs.z;
+    let b1 = dv_v.x * rhs.x + dv_v.y * rhs.y + dv_v.z * rhs.z;
+    let gram_ok =
+        g00.is_normal() && g11.is_normal() && det.is_normal() && det > 1.0e-12 * g00 * g11;
+    if gram_ok {
+        let r_sq = rhs.x * rhs.x + rhs.y * rhs.y + rhs.z * rhs.z;
+        let du_r = (g00 * r_sq).sqrt();
+        let dv_r = (g11 * r_sq).sqrt();
+        let b0_ok = r_sq == 0.0 || b0.abs() >= 1.0e-3 * du_r;
+        let b1_ok = r_sq == 0.0 || b1.abs() >= 1.0e-3 * dv_r;
+        if b0_ok && b1_ok {
+            let num_u = g11 * b0 - g01 * b1;
+            let num_v = g00 * b1 - g01 * b0;
+            let mag_u = g11 * b0.abs() + g01.abs() * b1.abs();
+            let mag_v = g00 * b1.abs() + g01.abs() * b0.abs();
+            if (mag_u == 0.0 || num_u.abs() >= 1.0e-3 * mag_u)
+                && (mag_v == 0.0 || num_v.abs() >= 1.0e-3 * mag_v)
+            {
+                if let (Some(su), Some(sv)) = (
+                    cadmpeg_ir::scalar::FiniteReal::new(num_u / det),
+                    cadmpeg_ir::scalar::FiniteReal::new(num_v / det),
+                ) {
+                    return Some((su, sv));
+                }
+            }
+        }
+    }
+    cadmpeg_ir::math::solve::least_squares_step(du, dv, rhs)
+}
+
 /// Gauss–Newton steps refining one point inverted onto a NURBS carrier.
 // resource-cap: MAX_INVERSION_REFINEMENT_STEPS = 4
 const MAX_INVERSION_REFINEMENT_STEPS: usize = 16;
@@ -398,6 +445,45 @@ impl<'ir> NurbsChart<'ir> {
         })
     }
 
+    fn partials_with_patch(
+        &self,
+        eval: &Eval<'_, '_>,
+        u: f64,
+        v: f64,
+        span_hint: &mut Option<(usize, usize)>,
+        patch_cache: &mut Option<super::column::SurfacePatchPower>,
+    ) -> Measure<Partials> {
+        let [u, v] = self.in_domain([u, v]);
+        if self.evaluation.is_none() {
+            if let Some(fast) = super::column::nurbs_surface_partials_fast_with_patch(
+                eval,
+                self.surface,
+                u,
+                v,
+                self.domain,
+                self.placement,
+                span_hint,
+                patch_cache,
+            )? {
+                return Ok(fast);
+            }
+        }
+        let local = eval
+            .work
+            .evaluate(eval.ctx, |admission| match self.evaluation {
+                Some(surface) => cadmpeg_ir::eval::model_surface_partials_by_id(
+                    admission, eval.index, surface, u, v,
+                ),
+                None => cadmpeg_ir::eval::nurbs_surface_partials(admission, self.surface, u, v),
+            })?;
+        let placement = self.placement;
+        Ok(Partials {
+            point: placement.point(local.point.get()),
+            du: placement.vector(local.du.get()),
+            dv: placement.vector(local.dv.get()),
+        })
+    }
+
     fn partials_with_hint(
         &self,
         eval: &Eval<'_, '_>,
@@ -540,10 +626,30 @@ impl<'ir> NurbsChart<'ir> {
         u: f64,
         v: f64,
     ) -> Measure<Option<SecondPartials>> {
+        self.second_partials_with_hint(eval, u, v, &mut None)
+    }
+
+    pub(super) fn second_partials_with_hint(
+        &self,
+        eval: &Eval<'_, '_>,
+        u: f64,
+        v: f64,
+        span_hint: &mut Option<(usize, usize)>,
+    ) -> Measure<Option<SecondPartials>> {
         if self.evaluation.is_some() {
             return Ok(None);
         }
         let [u, v] = self.in_domain([u, v]);
+        if let Some(fast) = super::column::nurbs_surface_second_partials_fast_in_domain_with_hint(
+            eval,
+            self.surface,
+            u,
+            v,
+            self.placement,
+            span_hint,
+        )? {
+            return Ok(Some(fast));
+        }
         let local = eval.work.evaluate(eval.ctx, |admission| {
             cadmpeg_ir::eval::nurbs_surface_second_partials(admission, self.surface, u, v)
         })?;
@@ -584,7 +690,9 @@ impl<'ir> NurbsChart<'ir> {
             INVERSION_PARAMETER_RESOLUTION * (self.domain[axis][1] - self.domain[axis][0])
         });
         let mut span_hint: Option<(usize, usize)> = None;
-        let mut partials = self.partials_with_hint(eval, uv[0], uv[1], &mut span_hint)?;
+        let mut patch_cache: Option<super::column::SurfacePatchPower> = None;
+        let mut partials =
+            self.partials_with_patch(eval, uv[0], uv[1], &mut span_hint, &mut patch_cache)?;
         let mut current_dist = partials.point.distance(point);
         if !current_dist.is_finite() {
             return Ok(None);
@@ -596,11 +704,9 @@ impl<'ir> NurbsChart<'ir> {
             ) else {
                 break;
             };
-            let Some((step_u, step_v)) = cadmpeg_ir::math::solve::least_squares_step(
-                du,
-                dv,
-                point.vector_from(partials.point),
-            ) else {
+            let Some((step_u, step_v)) =
+                fast_least_squares_step(du, dv, point.vector_from(partials.point))
+            else {
                 break;
             };
             let step = [step_u.get(), step_v.get()];
@@ -947,22 +1053,23 @@ impl Chart<'_> {
         v: f64,
         rejected: impl FnOnce(Point3) -> bool,
     ) -> Measure<Option<Partials>> {
-        self.partials_unless_with_hint(eval, u, v, &mut None, rejected)
+        self.partials_unless_with_patch(eval, u, v, &mut None, &mut None, rejected)
     }
 
-    /// [`Self::partials_unless`] threading a NURBS `(u_span, v_span)` hint.
-    pub(crate) fn partials_unless_with_hint(
+    /// [`Self::partials_unless`] also reusing a NURBS [`super::column::SurfacePatchPower`].
+    pub(crate) fn partials_unless_with_patch(
         &self,
         eval: &Eval<'_, '_>,
         u: f64,
         v: f64,
         span_hint: &mut Option<(usize, usize)>,
+        patch_cache: &mut Option<super::column::SurfacePatchPower>,
         rejected: impl FnOnce(Point3) -> bool,
     ) -> Measure<Option<Partials>> {
         if let Self::Canal(canal) = self {
             return canal.partials_unless(eval, u, v, rejected);
         }
-        let partials = self.partials_with_hint(eval, u, v, span_hint)?;
+        let partials = self.partials_with_patch(eval, u, v, span_hint, patch_cache)?;
         Ok((!rejected(partials.point)).then_some(partials))
     }
 
@@ -1056,6 +1163,25 @@ impl Chart<'_> {
     /// The point and first partials at `(u, v)`.
     pub(crate) fn partials(&self, eval: &Eval<'_, '_>, u: f64, v: f64) -> Measure<Partials> {
         self.partials_with_hint(eval, u, v, &mut None)
+    }
+
+    /// [`Self::partials_with_hint`] also reusing a NURBS [`super::column::SurfacePatchPower`].
+    pub(crate) fn partials_with_patch(
+        &self,
+        eval: &Eval<'_, '_>,
+        u: f64,
+        v: f64,
+        span_hint: &mut Option<(usize, usize)>,
+        patch_cache: &mut Option<super::column::SurfacePatchPower>,
+    ) -> Measure<Partials> {
+        match self {
+            Self::Nurbs(nurbs) => nurbs.partials_with_patch(eval, u, v, span_hint, patch_cache),
+            Self::Procedural(procedural) => procedural.partials(eval, u, v),
+            Self::Canal(canal) => canal.partials(eval, u, v),
+            analytic => analytic
+                .closed_partials(u, v)
+                .ok_or_else(|| no_value("the chart has no closed form")),
+        }
     }
 
     /// [`Self::partials`] threading a NURBS `(u_span, v_span)` hint.

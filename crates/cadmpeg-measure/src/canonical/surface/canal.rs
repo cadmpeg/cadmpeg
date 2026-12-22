@@ -575,6 +575,7 @@ impl<'ir> CanalChart<'ir> {
         index: usize,
         x: Point3,
         seed: Option<[f64; 2]>,
+        patch_cache: &mut Option<crate::canonical::column::SurfacePatchPower>,
     ) -> Measure<Foot> {
         let seed = seed.filter(|_| self.seeded(index));
         match &self.supports[index] {
@@ -609,8 +610,16 @@ impl<'ir> CanalChart<'ir> {
                 };
                 let resolution =
                     start.map(|value| INVERSION_PARAMETER_RESOLUTION * value.abs().max(1.0));
-                let Some((uv, reached)) =
-                    refine(&chart, eval, x, start, |uv| uv, resolution, None)?
+                let Some((uv, reached)) = super::procedural::refine_with_patch(
+                    &chart,
+                    eval,
+                    x,
+                    start,
+                    |uv| uv,
+                    resolution,
+                    None,
+                    patch_cache,
+                )?
                 else {
                     return Err(no_value("a blend support has no foot point"));
                 };
@@ -720,13 +729,18 @@ impl<'ir> CanalChart<'ir> {
             [reach.dot(first.du), reach.dot(first.dv)]
         };
         let size = |[a, b]: [f64; 2]| a.abs().max(b.abs());
-        let before = eval.work.slice().consumed();
-        let Some(second_partials) =
-            unless_skipped(chart.second_partials(eval, foot.seed[0], foot.seed[1]))?
-        else {
-            return Ok(foot);
+        let (second_partials, second_units) = match foot.second {
+            Some((second, units)) if eval.work.repay(eval.ctx, units) => (second, units),
+            _ => {
+                let before = eval.work.slice().consumed();
+                let Some(second_partials) =
+                    unless_skipped(chart.second_partials(eval, foot.seed[0], foot.seed[1]))?
+                else {
+                    return Ok(foot);
+                };
+                (second_partials, eval.consumed_since(before)?)
+            }
         };
-        let second_units = eval.consumed_since(before)?;
         let SecondPartials {
             first,
             second: [uu, uv, vv],
@@ -805,10 +819,12 @@ impl<'ir> CanalChart<'ir> {
         let mut converged = None;
         let mut previous = f64::INFINITY;
         let seeded = [self.seeded(0), self.seeded(1)];
+        let mut patch_caches: [Option<crate::canonical::column::SurfacePatchPower>; 2] =
+            [None, None];
         for _ in 0..MAX_CANAL_CENTRE_STEPS {
-            let feet = [
-                self.foot(eval, 0, centre, seeds[0])?,
-                self.foot(eval, 1, centre, seeds[1])?,
+            let mut feet = [
+                self.foot(eval, 0, centre, seeds[0], &mut patch_caches[0])?,
+                self.foot(eval, 1, centre, seeds[1], &mut patch_caches[1])?,
             ];
             let reseeded = [0, 1].map(|index| {
                 seeded[index] && seeds[index].map(bits) != Some(bits(feet[index].seed))
@@ -841,8 +857,15 @@ impl<'ir> CanalChart<'ir> {
             let across = combine(&[(1.0, reach), (-reach.dot(tangent), tangent)]).norm();
             let turns = length > 0.0
                 && across > CANAL_PLANE_TURN_RELATIVE * distances[0].min(distances[1]) * length;
+            let mut kept_second: [Option<(SecondPartials, usize)>; 2] = [None, None];
             let hessians = if turns {
-                self.distance_hessians(eval, centre, feet.map(|foot| foot.seed), &[None, None])?
+                self.distance_hessians_keeping(
+                    eval,
+                    centre,
+                    feet.map(|foot| foot.seed),
+                    &[None, None],
+                    &mut kept_second,
+                )?
             } else {
                 None
             };
@@ -868,6 +891,13 @@ impl<'ir> CanalChart<'ir> {
             let solved = residual[0].abs() <= resolution
                 && residual[1].abs() <= resolution
                 && residual[2].abs() <= band;
+            if solved {
+                for index in 0..2 {
+                    if kept_second[index].is_some() {
+                        feet[index].second = kept_second[index];
+                    }
+                }
+            }
             converged = solved.then_some((feet, centre));
             let rows = [gradients[0], gradients[1], row];
             let step = solve3(rows, contact_cross, residual.map(|value| -value))
@@ -1210,12 +1240,30 @@ impl<'ir> CanalChart<'ir> {
         seeds: [[f64; 2]; 2],
         cached_second: &[Option<(SecondPartials, usize)>; 2],
     ) -> Measure<Option<([Vector3; 2], [Rows; 2])>> {
+        let mut ignored = [None, None];
+        self.distance_hessians_keeping(eval, centre, seeds, cached_second, &mut ignored)
+    }
+
+    fn distance_hessians_keeping(
+        &self,
+        eval: &Eval<'_, '_>,
+        centre: Point3,
+        seeds: [[f64; 2]; 2],
+        cached_second: &[Option<(SecondPartials, usize)>; 2],
+        kept_second: &mut [Option<(SecondPartials, usize)>; 2],
+    ) -> Measure<Option<([Vector3; 2], [Rows; 2])>> {
         let zero = Vector3::new(0.0, 0.0, 0.0);
         let mut normals = [zero; 2];
         let mut hessians: [Rows; 2] = [[zero; 3]; 2];
         for index in 0..2 {
-            let Some((foot, follow)) =
-                self.follow(eval, index, centre, seeds[index], cached_second[index])?
+            let Some((foot, follow)) = self.follow_keeping(
+                eval,
+                index,
+                centre,
+                seeds[index],
+                cached_second[index],
+                &mut kept_second[index],
+            )?
             else {
                 return Ok(None);
             };
@@ -1239,9 +1287,7 @@ impl<'ir> CanalChart<'ir> {
         Ok(Some((normals, hessians)))
     }
 
-    /// The foot point of support `index` with parameters `seed`, and the
-    /// rows of `dP/dC`, the rate at which the foot point follows the ball
-    /// centre `centre`; `None` without exact second partials there.
+    #[cfg(test)]
     fn follow(
         &self,
         eval: &Eval<'_, '_>,
@@ -1249,6 +1295,21 @@ impl<'ir> CanalChart<'ir> {
         centre: Point3,
         seed: [f64; 2],
         cached_second: Option<(SecondPartials, usize)>,
+    ) -> Measure<Option<(Point3, [Vector3; 3])>> {
+        self.follow_keeping(eval, index, centre, seed, cached_second, &mut None)
+    }
+
+    /// The foot point of support `index` with parameters `seed`, and the
+    /// rows of `dP/dC`, the rate at which the foot point follows the ball
+    /// centre `centre`; `None` without exact second partials there.
+    fn follow_keeping(
+        &self,
+        eval: &Eval<'_, '_>,
+        index: usize,
+        centre: Point3,
+        seed: [f64; 2],
+        cached_second: Option<(SecondPartials, usize)>,
+        kept_second: &mut Option<(SecondPartials, usize)>,
     ) -> Measure<Option<(Point3, [Vector3; 3])>> {
         match &self.supports[index] {
             CanalSupport::Edge(curve) => {
@@ -1266,21 +1327,31 @@ impl<'ir> CanalChart<'ir> {
             }
             CanalSupport::Surface(chart) => {
                 let chart = (**chart).chart();
-                let SecondPartials {
-                    first,
-                    second: [uu, uv, vv],
-                } = match cached_second {
+                let (second_partials, units) = match cached_second {
                     Some((second, units)) => {
                         if units > 0 {
                             eval.charge(units)?;
                         }
-                        second
+                        (second, units)
                     }
-                    None => match unless_skipped(chart.second_partials(eval, seed[0], seed[1]))? {
-                        Some(second) => second,
-                        None => return Ok(None),
-                    },
+                    None => {
+                        let before = eval.work.slice().consumed();
+                        match unless_skipped(chart.second_partials(eval, seed[0], seed[1]))? {
+                            Some(second) => (second, eval.consumed_since(before)?),
+                            None => return Ok(None),
+                        }
+                    }
                 };
+                if !matches!(
+                    chart,
+                    Chart::Plane(_) | Chart::Cylinder(_) | Chart::Sphere(_) | Chart::Torus(_)
+                ) {
+                    *kept_second = Some((second_partials, units));
+                }
+                let SecondPartials {
+                    first,
+                    second: [uu, uv, vv],
+                } = second_partials;
                 // The foot conditions `(S − C)·S_u = (S − C)·S_v = 0`
                 // differentiated: `J·d(u, v) = [S_u, S_v]ᵀ·dC`.
                 let reach = first.point.vector_from(centre);
@@ -1682,7 +1753,13 @@ mod tests {
             );
             // Also verify direct follow() with cached second partials vs None.
             let raw_foot = canal
-                .foot(&eval, 0, frame_cached.centre, frame_cached.seeds[0])
+                .foot(
+                    &eval,
+                    0,
+                    frame_cached.centre,
+                    frame_cached.seeds[0],
+                    &mut None,
+                )
                 .unwrap();
             let polished = canal
                 .polished(&eval, 0, frame_cached.centre, raw_foot)

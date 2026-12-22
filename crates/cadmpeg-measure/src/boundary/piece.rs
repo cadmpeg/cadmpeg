@@ -127,9 +127,16 @@ pub(crate) struct Piece<'ir> {
     /// Cached unshifted samples keyed by `t.to_bits()` for inverted NURBS /
     /// extrusion curve pieces shared across area and flux quadratures.
     sample_cache: Mutex<FastMap<u64, Sample>>,
+    /// Cached unshifted `(uv, work_units)` keyed by `t.to_bits()` for inverted
+    /// `Source::Curve` pieces (repaying exact `WorkBudget` on hit).
+    uv_cache: Mutex<FastMap<u64, ([f64; 2], usize)>>,
     /// Cached power-basis span coefficients for a NURBS pcurve piece.
     pcurve_power: Mutex<Option<PcurveSpanPower>>,
 }
+
+/// Cached sample `(t, raw_uv, singular, distance, work_units)` kept across
+/// interval-doubling iterations in `Piece::inverted_interval`.
+type PrevIntervalSample = (f64, [f64; 2], bool, f64, Option<usize>);
 
 /// Unshifted samples a piece keeps.
 // resource-cap: MAX_KEPT_SAMPLES = N
@@ -151,6 +158,12 @@ impl Clone for Piece<'_> {
             held: self.held,
             knot_crossings: self.knot_crossings.clone(),
             sample_cache: Mutex::new(self.samples().clone()),
+            uv_cache: Mutex::new(
+                self.uv_cache
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .clone(),
+            ),
             pcurve_power: Mutex::new(
                 *self
                     .pcurve_power
@@ -217,6 +230,7 @@ impl<'ir> Piece<'ir> {
             held: [None, None],
             knot_crossings: [OnceLock::new(), OnceLock::new()],
             sample_cache: Mutex::new(fast_map()),
+            uv_cache: Mutex::new(fast_map()),
             pcurve_power: Mutex::new(None),
         }
     }
@@ -245,6 +259,7 @@ impl<'ir> Piece<'ir> {
             held: [None, None],
             knot_crossings: [OnceLock::new(), OnceLock::new()],
             sample_cache: Mutex::new(fast_map()),
+            uv_cache: Mutex::new(fast_map()),
             pcurve_power: Mutex::new(None),
         }
     }
@@ -357,37 +372,57 @@ impl<'ir> Piece<'ir> {
         let alpha = use_.alpha;
         let periods = chart.periods();
         let mut count = 4_usize;
+        let mut prev_samples: Vec<PrevIntervalSample> = Vec::new();
         let (mut reference, off_surface) = loop {
+            let mut cur_samples: Vec<PrevIntervalSample> = Vec::with_capacity(count + 1);
             let mut raw_samples: Vec<(f64, [f64; 2], bool)> = Vec::with_capacity(count + 1);
             let mut off_surface: f64 = 0.0;
             let mut seed: Option<[f64; 2]> = None;
             for index in 0..=count {
-                let t = interpolate(t0, t1, index, count);
-                let point = curve.point(eval, t)?;
-                let Some((raw, maybe_partials)) =
-                    chart.invert_with_partials(eval, point, seed, alpha)?
-                else {
-                    return Err(MeasureFailure::unavailable(
-                        UnavailableReason::BoundaryInversionFailed,
-                        None,
-                        "a boundary point does not invert onto the surface",
-                    ));
-                };
-                seed = Some(raw);
-                let surface_point = match maybe_partials {
-                    Some(partials) => partials.point,
-                    None => chart.partials(eval, raw[0], raw[1])?.point,
-                };
-                let distance = surface_point.distance(point);
-                if distance.is_nan() || distance > alpha {
-                    return Err(MeasureFailure::unavailable(
-                        UnavailableReason::BoundaryInversionFailed,
-                        None,
-                        format!("a boundary point lies {distance} mm off the surface"),
-                    ));
+                if index % 2 == 0 {
+                    if let Some(&(t, raw, singular, distance, Some(units))) =
+                        prev_samples.get(index / 2)
+                    {
+                        if eval.work.repay(eval.ctx, units) {
+                            seed = Some(raw);
+                            off_surface = off_surface.max(distance);
+                            raw_samples.push((t, raw, singular));
+                            cur_samples.push((t, raw, singular, distance, Some(units)));
+                            continue;
+                        }
+                    }
                 }
+                let t = interpolate(t0, t1, index, count);
+                let (result, units) = eval.work.charged(eval.ctx, || -> Measure<_> {
+                    let point = curve.point(eval, t)?;
+                    let Some((raw, maybe_partials)) =
+                        chart.invert_with_partials(eval, point, seed, alpha)?
+                    else {
+                        return Err(MeasureFailure::unavailable(
+                            UnavailableReason::BoundaryInversionFailed,
+                            None,
+                            "a boundary point does not invert onto the surface",
+                        ));
+                    };
+                    let surface_point = match maybe_partials {
+                        Some(partials) => partials.point,
+                        None => chart.partials(eval, raw[0], raw[1])?.point,
+                    };
+                    let distance = surface_point.distance(point);
+                    if distance.is_nan() || distance > alpha {
+                        return Err(MeasureFailure::unavailable(
+                            UnavailableReason::BoundaryInversionFailed,
+                            None,
+                            format!("a boundary point lies {distance} mm off the surface"),
+                        ));
+                    }
+                    Ok((raw, distance, chart.singular_at(point, alpha)))
+                });
+                let (raw, distance, singular) = result?;
+                seed = Some(raw);
                 off_surface = off_surface.max(distance);
-                raw_samples.push((t, raw, chart.singular_at(point, alpha)));
+                raw_samples.push((t, raw, singular));
+                cur_samples.push((t, raw, singular, distance, units));
             }
             if let Some(bracket) = interior_singular_bracket(&raw_samples) {
                 return crossing(eval, chart, &curve, bracket, [t0, t1], alpha)
@@ -408,6 +443,7 @@ impl<'ir> Piece<'ir> {
                     "the piece's parameter image could not be unwrapped within the sample cap",
                 ));
             }
+            prev_samples = cur_samples;
             count *= 2;
         };
         let held = held_ends(eval, chart, &curve, &mut reference, alpha)?;
@@ -425,6 +461,7 @@ impl<'ir> Piece<'ir> {
             held,
             knot_crossings: [OnceLock::new(), OnceLock::new()],
             sample_cache: Mutex::new(fast_map()),
+            uv_cache: Mutex::new(fast_map()),
             pcurve_power: Mutex::new(None),
         })))
     }
@@ -740,8 +777,30 @@ impl<'ir> Piece<'ir> {
                 Ok([uv[0] + self.shift[0], uv[1] + self.shift[1]])
             }
             Source::Curve(curve) => {
-                let point = curve.point(eval, t)?;
-                let (lifted, _) = self.lifted(eval, chart, t, point)?;
+                let key = t.to_bits();
+                let cached = self
+                    .uv_cache
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .get(&key)
+                    .copied();
+                if let Some((lifted, units)) = cached {
+                    if eval.work.repay(eval.ctx, units) {
+                        return Ok([lifted[0] + self.shift[0], lifted[1] + self.shift[1]]);
+                    }
+                }
+                let (result, units) = eval.work.charged(eval.ctx, || -> Measure<_> {
+                    let point = curve.point(eval, t)?;
+                    let (lifted, _) = self.lifted(eval, chart, t, point)?;
+                    Ok(lifted)
+                });
+                let lifted = result?;
+                if let Some(units) = units {
+                    let mut cache = self.uv_cache.lock().unwrap_or_else(PoisonError::into_inner);
+                    if cache.len() < MAX_KEPT_SAMPLES {
+                        cache.insert(key, (lifted, units));
+                    }
+                }
                 Ok([lifted[0] + self.shift[0], lifted[1] + self.shift[1]])
             }
         }
@@ -1376,7 +1435,7 @@ fn parameter_velocity(du: Vector3, dv: Vector3, tangent: Vector3) -> Measure<[f6
     let (Some(du), Some(dv)) = (FiniteVector3::new(du), FiniteVector3::new(dv)) else {
         return Err(no_value());
     };
-    cadmpeg_ir::math::solve::least_squares_step(du, dv, tangent)
+    crate::canonical::surface::fast_least_squares_step(du, dv, tangent)
         .map(|(u, v)| [u.get(), v.get()])
         .ok_or_else(no_value)
 }

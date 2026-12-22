@@ -13,7 +13,7 @@ use cadmpeg_ir::units::{FinitePoint3, FiniteVector3};
 
 use super::placement::Placement;
 use super::surface::canal::CanalColumn;
-use super::surface::{Chart, Partials};
+use super::surface::{Chart, Partials, SecondPartials};
 use crate::context::Eval;
 use crate::failure::Measure;
 use crate::report::PlacementClass;
@@ -1182,6 +1182,7 @@ struct SpanPower {
     span: usize,
     /// Whether the span's knots and coefficients admit the power form.
     usable: bool,
+    degree: u8,
     low: f64,
     /// The reciprocal of the span's width.
     scale: f64,
@@ -1343,6 +1344,7 @@ impl SpanPower {
         Self {
             span,
             usable: false,
+            degree: 3,
             low: 0.0,
             scale: 0.0,
             reference: [0.0; 3],
@@ -1466,6 +1468,7 @@ impl SpanPower {
         finite.then_some(Self {
             span,
             usable: true,
+            degree: u8::try_from(degree).ok()?,
             low,
             scale,
             reference: [placed.x, placed.y, placed.z],
@@ -1556,9 +1559,16 @@ impl SpanPower {
             let c2 = coefficients[2][lane];
             let c3 = coefficients[3][lane];
             let mut out = [0.0; K];
-            for i in 0..K {
-                let t = tau[i];
-                out[i] = ((c3 * t + c2) * t + c1) * t + c0;
+            if self.degree <= 2 {
+                for i in 0..K {
+                    let t = tau[i];
+                    out[i] = (c2 * t + c1) * t + c0;
+                }
+            } else {
+                for i in 0..K {
+                    let t = tau[i];
+                    out[i] = ((c3 * t + c2) * t + c1) * t + c0;
+                }
             }
             out
         };
@@ -1567,9 +1577,16 @@ impl SpanPower {
             let c1 = self.along[1][lane];
             let c2 = self.along[2][lane];
             let mut out = [0.0; K];
-            for i in 0..K {
-                let t = tau[i];
-                out[i] = (c2 * t + c1) * t + c0;
+            if self.degree <= 2 {
+                for i in 0..K {
+                    let t = tau[i];
+                    out[i] = c1 * t + c0;
+                }
+            } else {
+                for i in 0..K {
+                    let t = tau[i];
+                    out[i] = (c2 * t + c1) * t + c0;
+                }
             }
             out
         };
@@ -1674,9 +1691,16 @@ impl SpanPower {
             let c2 = coefficients[2][lane];
             let c3 = coefficients[3][lane];
             let mut out = [0.0; K];
-            for i in 0..K {
-                let t = tau[i];
-                out[i] = ((c3 * t + c2) * t + c1) * t + c0;
+            if self.degree <= 2 {
+                for i in 0..K {
+                    let t = tau[i];
+                    out[i] = (c2 * t + c1) * t + c0;
+                }
+            } else {
+                for i in 0..K {
+                    let t = tau[i];
+                    out[i] = ((c3 * t + c2) * t + c1) * t + c0;
+                }
             }
             out
         };
@@ -1685,9 +1709,16 @@ impl SpanPower {
             let c1 = self.along[1][lane];
             let c2 = self.along[2][lane];
             let mut out = [0.0; K];
-            for i in 0..K {
-                let t = tau[i];
-                out[i] = (c2 * t + c1) * t + c0;
+            if self.degree <= 2 {
+                for i in 0..K {
+                    let t = tau[i];
+                    out[i] = c1 * t + c0;
+                }
+            } else {
+                for i in 0..K {
+                    let t = tau[i];
+                    out[i] = (c2 * t + c1) * t + c0;
+                }
             }
             out
         };
@@ -1783,40 +1814,54 @@ impl SpanPower {
         along_u: bool,
     ) -> Option<[f64; K]> {
         let mut out = [0.0; K];
-        if !rational {
-            let mut tau = [0.0; K];
-            for i in 0..K {
-                tau[i] = (xs[i] - self.low) * self.scale;
-            }
-            let slope_lane = |lane: usize| -> [f64; K] {
-                let c0 = self.along[0][lane];
-                let c1 = self.along[1][lane];
-                let c2 = self.along[2][lane];
-                let mut lane_out = [0.0; K];
+        let mut tau = [0.0; K];
+        for i in 0..K {
+            tau[i] = (xs[i] - self.low) * self.scale;
+        }
+        let slope_lane = |lane: usize| -> [f64; K] {
+            let c0 = self.along[0][lane];
+            let c1 = self.along[1][lane];
+            let c2 = self.along[2][lane];
+            let mut lane_out = [0.0; K];
+            if self.degree <= 2 {
+                for i in 0..K {
+                    let t = tau[i];
+                    lane_out[i] = c1 * t + c0;
+                }
+            } else {
                 for i in 0..K {
                     let t = tau[i];
                     lane_out[i] = (c2 * t + c1) * t + c0;
                 }
-                lane_out
-            };
-            let across_lane = |lane: usize| -> [f64; K] {
-                let c0 = self.across[0][lane];
-                let c1 = self.across[1][lane];
-                let c2 = self.across[2][lane];
-                let c3 = self.across[3][lane];
-                let mut lane_out = [0.0; K];
+            }
+            lane_out
+        };
+        let horner_lane = |coefficients: &[[f64; 4]; 4], lane: usize| -> [f64; K] {
+            let c0 = coefficients[0][lane];
+            let c1 = coefficients[1][lane];
+            let c2 = coefficients[2][lane];
+            let c3 = coefficients[3][lane];
+            let mut lane_out = [0.0; K];
+            if self.degree <= 2 {
+                for i in 0..K {
+                    let t = tau[i];
+                    lane_out[i] = (c2 * t + c1) * t + c0;
+                }
+            } else {
                 for i in 0..K {
                     let t = tau[i];
                     lane_out[i] = ((c3 * t + c2) * t + c1) * t + c0;
                 }
-                lane_out
-            };
+            }
+            lane_out
+        };
+        if !rational {
             let ax = slope_lane(0);
             let ay = slope_lane(1);
             let az = slope_lane(2);
-            let cx = across_lane(0);
-            let cy = across_lane(1);
-            let cz = across_lane(2);
+            let cx = horner_lane(&self.across, 0);
+            let cy = horner_lane(&self.across, 1);
+            let cz = horner_lane(&self.across, 2);
             for i in 0..K {
                 let along = Vector3::new(ax[i], ay[i], az[i]);
                 let across = Vector3::new(cx[i], cy[i], cz[i]);
@@ -1836,12 +1881,47 @@ impl SpanPower {
             }
             return Some(out);
         }
-        let (_, alongs, acrosses) = self.sample_batch(xs, true, false)?;
+        let pw = horner_lane(&self.point, 3);
+        let mut inv_w = [0.0; K];
         for i in 0..K {
+            if !(pw[i].is_finite() && pw[i] != 0.0) {
+                return None;
+            }
+            inv_w[i] = 1.0 / pw[i];
+        }
+        let px = horner_lane(&self.point, 0);
+        let py = horner_lane(&self.point, 1);
+        let pz = horner_lane(&self.point, 2);
+        let ax = slope_lane(0);
+        let ay = slope_lane(1);
+        let az = slope_lane(2);
+        let aw = slope_lane(3);
+        let cx = horner_lane(&self.across, 0);
+        let cy = horner_lane(&self.across, 1);
+        let cz = horner_lane(&self.across, 2);
+        let cw = horner_lane(&self.across, 3);
+        for i in 0..K {
+            let inverse = inv_w[i];
+            let ox = px[i] * inverse;
+            let oy = py[i] * inverse;
+            let oz = pz[i] * inverse;
+            let along = Vector3::new(
+                (ax[i] - ox * aw[i]) * inverse,
+                (ay[i] - oy * aw[i]) * inverse,
+                (az[i] - oz * aw[i]) * inverse,
+            );
+            let across = Vector3::new(
+                (cx[i] - ox * cw[i]) * inverse,
+                (cy[i] - oy * cw[i]) * inverse,
+                (cz[i] - oz * cw[i]) * inverse,
+            );
+            if !(along.is_finite() && across.is_finite()) {
+                return None;
+            }
             let (du, dv) = if along_u {
-                (alongs[i], acrosses[i])
+                (along, across)
             } else {
-                (acrosses[i], alongs[i])
+                (across, along)
             };
             let norm = fast_cross_norm(du, dv).unwrap_or_else(|| du.cross(dv).norm());
             if !norm.is_finite() {
@@ -2165,6 +2245,797 @@ fn span_with_hint(
     Some(found)
 }
 
+/// Exact binary64 fast-path constants matching `cadmpeg_ir::eval::fast_nurbs`.
+const FAST_BASIS_MIN_BITS: u64 = (1023_u64 - 250) << 52;
+const FAST_BASIS_MAX_BITS: u64 = (1023_u64 + 100) << 52;
+const FAST_WEIGHT_MIN_BITS: u64 = (1023_u64 - 200) << 52;
+const FAST_WEIGHT_MAX_BITS: u64 = (1023_u64 + 200) << 52;
+const FAST_COORD_MIN_BITS: u64 = (1023_u64 - 200) << 52;
+const FAST_COORD_MAX_BITS: u64 = (1023_u64 + 400) << 52;
+const FAST_SETTLED: f64 = f64::from_bits((1023 - 20) << 52);
+/// `unit_roundoff / 5e-13` where `unit_roundoff = f64::EPSILON * 0.5 = 2^-53`.
+/// Multiplying by the rounding count `(2 * (pu + pv) + 30)` gives a strict
+/// `<= 5e-13` relative error bound (2× margin under `1e-12`, zero FMA).
+const SECOND_PARTIALS_ACCEPT_UNIT: f64 = (f64::EPSILON * 0.5) / POWER_MAX_REL_ERR;
+const MAX_FAST_SECOND_DEGREE: usize = 5;
+const FAST_SECOND_SUPPORT: usize = MAX_FAST_SECOND_DEGREE + 1;
+
+const SP_POINT: usize = 0;
+const SP_DU: usize = 1;
+const SP_DV: usize = 2;
+const SP_DUU: usize = 3;
+const SP_DUV: usize = 4;
+const SP_DVV: usize = 5;
+const SP_LEVELS: [[usize; 2]; 6] = [[0, 0], [1, 0], [0, 1], [2, 0], [1, 1], [0, 2]];
+
+#[inline]
+fn fast_in_basis_range_or_zero(value: f64) -> bool {
+    let abs_bits = value.to_bits() & 0x7fff_ffff_ffff_ffff;
+    abs_bits == 0 || (FAST_BASIS_MIN_BITS..=FAST_BASIS_MAX_BITS).contains(&abs_bits)
+}
+
+#[inline]
+fn fast_in_weight_range(value: f64) -> bool {
+    (FAST_WEIGHT_MIN_BITS..=FAST_WEIGHT_MAX_BITS).contains(&value.to_bits())
+}
+
+#[inline]
+fn fast_in_coord_range_or_zero(value: f64) -> bool {
+    let abs_bits = value.to_bits() & 0x7fff_ffff_ffff_ffff;
+    abs_bits == 0 || (FAST_COORD_MIN_BITS..=FAST_COORD_MAX_BITS).contains(&abs_bits)
+}
+
+#[inline]
+fn fast_normal_product(ratio: f64, factor: f64) -> Option<f64> {
+    if factor == 0.0 {
+        return Some(0.0);
+    }
+    let product = ratio * factor;
+    product.is_normal().then_some(product)
+}
+
+#[inline]
+fn fast_cox_step<const J: usize>(
+    values: &mut [f64],
+    right_d: &[f64],
+    left_d: &[f64],
+) -> Option<()> {
+    let mut saved = 0.0;
+    for r in 0..J {
+        let value = values[r];
+        let right = right_d[r];
+        let left = left_d[J - 1 - r];
+        let denom = right + left;
+        if !denom.is_finite() {
+            return None;
+        }
+        let [right_term, left_term] = if value == 0.0 || denom == 0.0 {
+            [0.0; 2]
+        } else {
+            let ratio = value / denom;
+            if !ratio.is_finite() || ratio.abs() <= f64::MIN_POSITIVE {
+                return None;
+            }
+            [
+                fast_normal_product(ratio, right)?,
+                fast_normal_product(ratio, left)?,
+            ]
+        };
+        values[r] = saved + right_term;
+        saved = left_term;
+    }
+    values[J] = saved;
+    Some(())
+}
+
+#[inline]
+fn fast_diff_window<const DEGREE: usize>(window: &[f64], level: &mut [f64]) -> Option<()> {
+    let degree_real = f64_from_index(DEGREE)?;
+    if !(window[DEGREE] - window[0]).is_finite()
+        || !(window[2 * DEGREE + 1] - window[DEGREE + 1]).is_finite()
+    {
+        return None;
+    }
+    let mut left = 0.0;
+    for local in 0..DEGREE {
+        let denom = window[DEGREE + 1 + local] - window[local + 1];
+        if !denom.is_finite() {
+            return None;
+        }
+        let right = if denom == 0.0 {
+            0.0
+        } else {
+            degree_real * level[local] / denom
+        };
+        level[local] = left - right;
+        left = right;
+    }
+    level[DEGREE] = left;
+    Some(())
+}
+
+#[inline]
+const fn exact_basis_work(degree: usize) -> usize {
+    let support = degree + 1;
+    let storage = if support > 4 { support } else { 0 };
+    let recurrence = if degree > 1 {
+        degree * (degree + 3) / 2 + 1
+    } else {
+        0
+    };
+    storage + recurrence
+}
+
+#[inline]
+const fn exact_slope_work(degree: usize) -> usize {
+    match degree {
+        0 => 1,
+        d => exact_basis_work(d - 1) + d + 1,
+    }
+}
+
+#[inline]
+const fn exact_value_work(degree: usize, steps: usize) -> usize {
+    let support = degree + 1;
+    steps + exact_basis_work(degree) + if support > 2 { support } else { 0 }
+}
+
+#[inline]
+const fn exact_curvature_work(degree: usize) -> usize {
+    match degree {
+        0 | 1 => 0,
+        d => exact_slope_work(d - 1) + d + 1,
+    }
+}
+
+#[derive(Clone, Copy)]
+struct FastSecondBasis {
+    span: usize,
+    degree: usize,
+    steps: usize,
+    levels: [[f64; FAST_SECOND_SUPPORT]; 3],
+}
+
+impl FastSecondBasis {
+    fn fill(
+        knots: &[f64],
+        degree: usize,
+        count: usize,
+        t: f64,
+        hint: &mut Option<usize>,
+    ) -> Option<Self> {
+        if degree > MAX_FAST_SECOND_DEGREE {
+            return None;
+        }
+        let (span, steps) = match *hint {
+            Some(s)
+                if s >= degree
+                    && s < count
+                    && knots[s] <= t
+                    && (t < knots[s + 1] || (s + 1 == count && t == knots[s + 1])) =>
+            {
+                let steps = if t == knots[degree] || t == knots[count] {
+                    0
+                } else {
+                    span_interior_steps(degree, count, s)
+                };
+                (s, steps)
+            }
+            _ => {
+                let (s, steps) = find_nurbs_span_counting(knots, degree, count, t)?;
+                *hint = Some(s);
+                (s, steps)
+            }
+        };
+        let window = knots.get(span.checked_sub(degree)?..=span.checked_add(degree + 1)?)?;
+        let mut levels = [[0.0_f64; FAST_SECOND_SUPPORT]; 3];
+        let [values, slopes, curvatures] = &mut levels;
+        match degree {
+            0 => {
+                values[0] = 1.0;
+                return Some(Self {
+                    span,
+                    degree,
+                    steps,
+                    levels,
+                });
+            }
+            1 => {
+                let right0 = window[2] - t;
+                let left0 = t - window[1];
+                let denom = right0 + left0;
+                if !right0.is_finite() || !left0.is_finite() || !denom.is_finite() {
+                    return None;
+                }
+                slopes[0] = 1.0;
+                let [right_term, left_term] = if denom == 0.0 {
+                    [0.0; 2]
+                } else {
+                    let ratio = 1.0 / denom;
+                    if !ratio.is_finite() || ratio.abs() <= f64::MIN_POSITIVE {
+                        return None;
+                    }
+                    [
+                        fast_normal_product(ratio, right0)?,
+                        fast_normal_product(ratio, left0)?,
+                    ]
+                };
+                values[0] = right_term;
+                values[1] = left_term;
+                fast_diff_window::<1>(window, slopes)?;
+            }
+            2 => {
+                let right_d = [window[3] - t, window[4] - t];
+                let left_d = [t - window[2], t - window[1]];
+                if !right_d[0].is_finite()
+                    || !right_d[1].is_finite()
+                    || !left_d[0].is_finite()
+                    || !left_d[1].is_finite()
+                {
+                    return None;
+                }
+                values[0] = 1.0;
+                curvatures[0] = 1.0;
+                fast_cox_step::<1>(values, &right_d, &left_d)?;
+                slopes[0] = values[0];
+                slopes[1] = values[1];
+                fast_cox_step::<2>(values, &right_d, &left_d)?;
+                fast_diff_window::<2>(window, slopes)?;
+                fast_diff_window::<1>(&window[1..], curvatures)?;
+                fast_diff_window::<2>(window, curvatures)?;
+            }
+            3 => {
+                let right_d = [window[4] - t, window[5] - t, window[6] - t];
+                let left_d = [t - window[3], t - window[2], t - window[1]];
+                if !right_d.iter().chain(&left_d).all(|x| x.is_finite()) {
+                    return None;
+                }
+                values[0] = 1.0;
+                fast_cox_step::<1>(values, &right_d, &left_d)?;
+                curvatures[0] = values[0];
+                curvatures[1] = values[1];
+                fast_cox_step::<2>(values, &right_d, &left_d)?;
+                slopes[0] = values[0];
+                slopes[1] = values[1];
+                slopes[2] = values[2];
+                fast_cox_step::<3>(values, &right_d, &left_d)?;
+                fast_diff_window::<3>(window, slopes)?;
+                fast_diff_window::<2>(&window[1..], curvatures)?;
+                fast_diff_window::<3>(window, curvatures)?;
+            }
+            4 => {
+                let right_d = [window[5] - t, window[6] - t, window[7] - t, window[8] - t];
+                let left_d = [t - window[4], t - window[3], t - window[2], t - window[1]];
+                if !right_d.iter().chain(&left_d).all(|x| x.is_finite()) {
+                    return None;
+                }
+                values[0] = 1.0;
+                fast_cox_step::<1>(values, &right_d, &left_d)?;
+                fast_cox_step::<2>(values, &right_d, &left_d)?;
+                curvatures[..3].copy_from_slice(&values[..3]);
+                fast_cox_step::<3>(values, &right_d, &left_d)?;
+                slopes[..4].copy_from_slice(&values[..4]);
+                fast_cox_step::<4>(values, &right_d, &left_d)?;
+                fast_diff_window::<4>(window, slopes)?;
+                fast_diff_window::<3>(&window[1..], curvatures)?;
+                fast_diff_window::<4>(window, curvatures)?;
+            }
+            5 => {
+                let right_d = [
+                    window[6] - t,
+                    window[7] - t,
+                    window[8] - t,
+                    window[9] - t,
+                    window[10] - t,
+                ];
+                let left_d = [
+                    t - window[5],
+                    t - window[4],
+                    t - window[3],
+                    t - window[2],
+                    t - window[1],
+                ];
+                if !right_d.iter().chain(&left_d).all(|x| x.is_finite()) {
+                    return None;
+                }
+                values[0] = 1.0;
+                fast_cox_step::<1>(values, &right_d, &left_d)?;
+                fast_cox_step::<2>(values, &right_d, &left_d)?;
+                fast_cox_step::<3>(values, &right_d, &left_d)?;
+                curvatures[..4].copy_from_slice(&values[..4]);
+                fast_cox_step::<4>(values, &right_d, &left_d)?;
+                slopes[..5].copy_from_slice(&values[..5]);
+                fast_cox_step::<5>(values, &right_d, &left_d)?;
+                fast_diff_window::<5>(window, slopes)?;
+                fast_diff_window::<4>(&window[1..], curvatures)?;
+                fast_diff_window::<5>(window, curvatures)?;
+            }
+            _ => return None,
+        }
+        for level in &levels {
+            for &value in &level[..=degree] {
+                if !fast_in_basis_range_or_zero(value) {
+                    return None;
+                }
+            }
+        }
+        Some(Self {
+            span,
+            degree,
+            steps,
+            levels,
+        })
+    }
+
+    #[inline]
+    fn first(&self) -> usize {
+        self.span - self.degree
+    }
+
+    #[inline]
+    fn largest(&self) -> usize {
+        let values = &self.levels[0][..=self.degree];
+        (1..values.len()).fold(0, |best, i| {
+            if values[i].abs() > values[best].abs() {
+                i
+            } else {
+                best
+            }
+        })
+    }
+}
+
+#[derive(Clone, Copy, Default)]
+struct Lanes4 {
+    sum: [f64; 4],
+    magnitude: [f64; 4],
+}
+
+impl Lanes4 {
+    #[inline]
+    fn add<const RATIONAL: bool>(&mut self, blend: f64, lanes: &Self) {
+        let mag = blend.abs();
+        let limit = if RATIONAL { 4 } else { 3 };
+        for lane in 0..limit {
+            self.sum[lane] += blend * lanes.sum[lane];
+            self.magnitude[lane] += mag * lanes.magnitude[lane];
+        }
+    }
+
+    #[inline]
+    fn untranslated(&self, reference: [f64; 3]) -> Self {
+        let mut out = *self;
+        for (axis, r) in reference.into_iter().enumerate() {
+            out.sum[axis] += r * self.sum[3];
+            out.magnitude[axis] += r.abs() * self.magnitude[3];
+        }
+        out
+    }
+}
+
+#[inline]
+fn lanes_accepted(vectors: &[[f64; 3]], scales: &[[f64; 3]], acceptance: f64) -> bool {
+    let largest = vectors
+        .iter()
+        .flatten()
+        .fold(0.0_f64, |acc, v| acc.max(v.abs()));
+    let scale = scales.iter().flatten().fold(0.0_f64, |acc, v| acc.max(*v));
+    largest.is_finite() && scale.is_finite() && largest >= acceptance * scale
+}
+
+fn replays_grid_poly(u_values: &[f64], v_values: &[f64]) -> usize {
+    let mut sum = 0.0_f64;
+    let mut largest = 0.0_f64;
+    for &u_val in u_values {
+        if u_val == 0.0 {
+            continue;
+        }
+        for &v_val in v_values {
+            if v_val == 0.0 {
+                continue;
+            }
+            let term = u_val * v_val;
+            sum += term;
+            largest = largest.max(term.abs());
+        }
+    }
+    usize::from(largest != 0.0 && sum.abs() / largest < f64::EPSILON)
+}
+
+fn replays_grid_surface(
+    pole_grid: &NurbsPoleGrid<FinitePoint3>,
+    first_pole: [usize; 2],
+    u_values: &[f64],
+    v_values: &[f64],
+    untranslated: &Lanes4,
+) -> usize {
+    let open = [0, 1, 2, 3].map(|lane| {
+        let (sum, magnitude) = (untranslated.sum[lane], untranslated.magnitude[lane]);
+        magnitude != 0.0 && sum.abs() < FAST_SETTLED * magnitude
+    });
+    if !open[0] && !open[1] && !open[2] && !open[3] {
+        return 0;
+    }
+    if open == [false, false, false, true] {
+        return match pole_grid {
+            NurbsPoleGrid::Polynomial { .. } => replays_grid_poly(u_values, v_values),
+            NurbsPoleGrid::Rational { rows } => {
+                let mut sum = 0.0_f64;
+                let mut largest = 0.0_f64;
+                for (row, &u_val) in rows[first_pole[0]..].iter().zip(u_values) {
+                    if u_val == 0.0 {
+                        continue;
+                    }
+                    for (pole, &v_val) in row[first_pole[1]..].iter().zip(v_values) {
+                        if v_val == 0.0 {
+                            continue;
+                        }
+                        let term = u_val * v_val * pole.weight.get();
+                        sum += term;
+                        largest = largest.max(term.abs());
+                    }
+                }
+                usize::from(largest != 0.0 && sum.abs() / largest < f64::EPSILON)
+            }
+        };
+    }
+    let mut sums = [0.0_f64; 4];
+    let mut largest = [0.0_f64; 4];
+    match pole_grid {
+        NurbsPoleGrid::Polynomial { rows } => {
+            for (row, &u_val) in rows[first_pole[0]..].iter().zip(u_values) {
+                if u_val == 0.0 {
+                    continue;
+                }
+                for (pole, &v_val) in row[first_pole[1]..].iter().zip(v_values) {
+                    if v_val == 0.0 {
+                        continue;
+                    }
+                    let p = pole.get();
+                    let blend = u_val * v_val;
+                    for (lane, factor) in [p.x, p.y, p.z, 1.0].into_iter().enumerate() {
+                        if open[lane] {
+                            let term = blend * factor;
+                            sums[lane] += term;
+                            largest[lane] = largest[lane].max(term.abs());
+                        }
+                    }
+                }
+            }
+        }
+        NurbsPoleGrid::Rational { rows } => {
+            for (row, &u_val) in rows[first_pole[0]..].iter().zip(u_values) {
+                if u_val == 0.0 {
+                    continue;
+                }
+                for (pole, &v_val) in row[first_pole[1]..].iter().zip(v_values) {
+                    if v_val == 0.0 {
+                        continue;
+                    }
+                    let p = pole.point.get();
+                    let blend = u_val * v_val * pole.weight.get();
+                    for (lane, factor) in [p.x, p.y, p.z, 1.0].into_iter().enumerate() {
+                        if open[lane] {
+                            let term = blend * factor;
+                            sums[lane] += term;
+                            largest[lane] = largest[lane].max(term.abs());
+                        }
+                    }
+                }
+            }
+        }
+    }
+    (0..4)
+        .filter(|&lane| {
+            open[lane] && largest[lane] != 0.0 && sums[lane].abs() / largest[lane] < f64::EPSILON
+        })
+        .count()
+}
+
+/// Fast binary64 NURBS surface point, first, and second partials for degree
+/// `<= 5` with exact `WorkBudget` parity matching
+/// `cadmpeg_ir::eval::nurbs_surface_second_partials` (zero FMA, `<= 5e-13`
+/// relative rounding bound). Returns `Ok(None)` uncharged on any guard miss
+/// or when remaining budget is smaller than the exact charge.
+pub(crate) fn nurbs_surface_second_partials_fast_in_domain_with_hint(
+    eval: &Eval<'_, '_>,
+    surface: &NurbsSurface,
+    u: f64,
+    v: f64,
+    placement: Placement,
+    span_hint: &mut Option<(usize, usize)>,
+) -> Measure<Option<SecondPartials>> {
+    if !u.is_finite() || !v.is_finite() {
+        return Ok(None);
+    }
+    let (Ok(u_deg), Ok(v_deg)) = (
+        usize::try_from(surface.u_degree()),
+        usize::try_from(surface.v_degree()),
+    ) else {
+        return Ok(None);
+    };
+    if u_deg > MAX_FAST_SECOND_DEGREE || v_deg > MAX_FAST_SECOND_DEGREE {
+        return Ok(None);
+    }
+    let u_knots = surface.u_knots().as_slice();
+    let v_knots = surface.v_knots().as_slice();
+    let (u_count, v_count) = (surface.u_count(), surface.v_count());
+    if u_count <= u_deg || v_count <= v_deg || u_knots.len() <= u_count || v_knots.len() <= v_count
+    {
+        return Ok(None);
+    }
+    let (u0, u1) = (u_knots[u_deg], u_knots[u_count]);
+    let (v0, v1) = (v_knots[v_deg], v_knots[v_count]);
+    if !(u0..=u1).contains(&u) || !(v0..=v1).contains(&v) {
+        return Ok(None);
+    }
+    let (mut u_hint, mut v_hint) = match *span_hint {
+        Some((uh, vh)) => (Some(uh), Some(vh)),
+        None => (None, None),
+    };
+    let (Some(u_basis), Some(v_basis)) = (
+        FastSecondBasis::fill(u_knots, u_deg, u_count, u, &mut u_hint),
+        FastSecondBasis::fill(v_knots, v_deg, v_count, v, &mut v_hint),
+    ) else {
+        return Ok(None);
+    };
+    *span_hint = Some((u_basis.span, v_basis.span));
+    let u_first = u_basis.first();
+    let v_first = v_basis.first();
+    let u_rows = u_first..u_first + u_deg + 1;
+    let v_cols = v_first..v_first + v_deg + 1;
+    let mut sums = [Lanes4::default(); 6];
+    let mut admitted = true;
+    let reference: [f64; 3];
+    let rational: bool;
+    match surface.pole_grid() {
+        NurbsPoleGrid::Rational { rows } => {
+            rational = true;
+            let Some(active_rows) = rows.get(u_rows) else {
+                return Ok(None);
+            };
+            let Some(ref_pole) = active_rows
+                .get(u_basis.largest())
+                .and_then(|r| r.get(v_first + v_basis.largest()))
+            else {
+                return Ok(None);
+            };
+            let rp = ref_pole.point.get();
+            reference = [rp.x, rp.y, rp.z];
+            for (a, row) in active_rows.iter().enumerate() {
+                let Some(active_cols) = row.get(v_cols.clone()) else {
+                    return Ok(None);
+                };
+                let mut along = [Lanes4::default(); 3];
+                for (b, pole) in active_cols.iter().enumerate() {
+                    let p = pole.point.get();
+                    let w = pole.weight.get();
+                    admitted &= fast_in_weight_range(w)
+                        & fast_in_coord_range_or_zero(p.x)
+                        & fast_in_coord_range_or_zero(p.y)
+                        & fast_in_coord_range_or_zero(p.z);
+                    let sx = (p.x - reference[0]) * w;
+                    let sy = (p.y - reference[1]) * w;
+                    let sz = (p.z - reference[2]) * w;
+                    let mx = sx.abs();
+                    let my = sy.abs();
+                    let mz = sz.abs();
+                    for (level, al) in along.iter_mut().enumerate() {
+                        let blend = v_basis.levels[level][b];
+                        let mag = blend.abs();
+                        al.sum[0] += blend * sx;
+                        al.sum[1] += blend * sy;
+                        al.sum[2] += blend * sz;
+                        al.sum[3] += blend * w;
+                        al.magnitude[0] += mag * mx;
+                        al.magnitude[1] += mag * my;
+                        al.magnitude[2] += mag * mz;
+                        al.magnitude[3] += mag * w;
+                    }
+                }
+                for (sum, [ul, vl]) in sums.iter_mut().zip(SP_LEVELS) {
+                    sum.add::<true>(u_basis.levels[ul][a], &along[vl]);
+                }
+            }
+        }
+        NurbsPoleGrid::Polynomial { rows } => {
+            rational = false;
+            let Some(active_rows) = rows.get(u_rows) else {
+                return Ok(None);
+            };
+            let Some(ref_pole) = active_rows
+                .get(u_basis.largest())
+                .and_then(|r| r.get(v_first + v_basis.largest()))
+            else {
+                return Ok(None);
+            };
+            let rp = ref_pole.get();
+            reference = [rp.x, rp.y, rp.z];
+            let mut unit_sum = [0.0_f64; 3];
+            let mut unit_mag = [0.0_f64; 3];
+            for level in 0..3 {
+                let mut s = 0.0_f64;
+                let mut m = 0.0_f64;
+                for &val in &v_basis.levels[level][..=v_deg] {
+                    s += val;
+                    m += val.abs();
+                }
+                unit_sum[level] = s;
+                unit_mag[level] = m;
+            }
+            for (a, row) in active_rows.iter().enumerate() {
+                let Some(active_cols) = row.get(v_cols.clone()) else {
+                    return Ok(None);
+                };
+                let mut along_sum = [[0.0_f64; 3]; 3];
+                let mut along_mag = [[0.0_f64; 3]; 3];
+                for (b, pole) in active_cols.iter().enumerate() {
+                    let p = pole.get();
+                    admitted &= fast_in_coord_range_or_zero(p.x)
+                        & fast_in_coord_range_or_zero(p.y)
+                        & fast_in_coord_range_or_zero(p.z);
+                    let dx = p.x - reference[0];
+                    let dy = p.y - reference[1];
+                    let dz = p.z - reference[2];
+                    let adx = dx.abs();
+                    let ady = dy.abs();
+                    let adz = dz.abs();
+                    for level in 0..3 {
+                        let blend = v_basis.levels[level][b];
+                        let mag = blend.abs();
+                        along_sum[level][0] += blend * dx;
+                        along_sum[level][1] += blend * dy;
+                        along_sum[level][2] += blend * dz;
+                        along_mag[level][0] += mag * adx;
+                        along_mag[level][1] += mag * ady;
+                        along_mag[level][2] += mag * adz;
+                    }
+                }
+                for (sum, [ul, vl]) in sums.iter_mut().zip(SP_LEVELS) {
+                    let blend = u_basis.levels[ul][a];
+                    let mag = blend.abs();
+                    for axis in 0..3 {
+                        sum.sum[axis] += blend * along_sum[vl][axis];
+                        sum.magnitude[axis] += mag * along_mag[vl][axis];
+                    }
+                    sum.sum[3] += blend * unit_sum[vl];
+                    sum.magnitude[3] += mag * unit_mag[vl];
+                }
+            }
+        }
+    }
+    if !admitted || !sums[SP_POINT].sum[3].is_normal() {
+        return Ok(None);
+    }
+    let weight = sums[SP_POINT].sum[3];
+    let weights = sums.map(|l| l.sum[3]);
+    let w_scales = sums.map(|l| l.magnitude[3]);
+    let unit = !rational && weight == 1.0 && weights[1..].iter().all(|&w| w == 0.0);
+    let mut values = [[0.0_f64; 3]; 6];
+    let mut scales = [[0.0_f64; 3]; 6];
+    let mut quotient = |idx: usize, axis: usize, num: f64, scale: f64| {
+        let val = if unit { num } else { num / weight };
+        values[idx][axis] = val;
+        let bound = scale + val.abs() * w_scales[SP_POINT];
+        scales[idx][axis] = if unit { bound } else { bound / weight.abs() };
+        (val, scales[idx][axis])
+    };
+    for axis in 0..3 {
+        let ls = sums.map(|l| l.sum[axis]);
+        let ms = sums.map(|l| l.magnitude[axis]);
+        let pt = quotient(SP_POINT, axis, ls[SP_POINT], ms[SP_POINT]);
+        let du = quotient(
+            SP_DU,
+            axis,
+            ls[SP_DU] - weights[SP_DU] * pt.0,
+            ms[SP_DU] + w_scales[SP_DU] * pt.0.abs() + weights[SP_DU].abs() * pt.1,
+        );
+        let dv = quotient(
+            SP_DV,
+            axis,
+            ls[SP_DV] - weights[SP_DV] * pt.0,
+            ms[SP_DV] + w_scales[SP_DV] * pt.0.abs() + weights[SP_DV].abs() * pt.1,
+        );
+        for (idx, lw, lval, rw, rval) in [
+            (SP_DUU, SP_DU, du, SP_DU, du),
+            (SP_DUV, SP_DU, dv, SP_DV, du),
+            (SP_DVV, SP_DV, dv, SP_DV, dv),
+        ] {
+            quotient(
+                idx,
+                axis,
+                ls[idx] - weights[idx] * pt.0 - weights[lw] * lval.0 - weights[rw] * rval.0,
+                ms[idx]
+                    + w_scales[idx] * pt.0.abs()
+                    + weights[idx].abs() * pt.1
+                    + w_scales[lw] * lval.0.abs()
+                    + weights[lw].abs() * lval.1
+                    + w_scales[rw] * rval.0.abs()
+                    + weights[rw].abs() * rval.1,
+            );
+        }
+    }
+    if !rational {
+        let zero_u = u_deg == 0 || (u_deg == 1 && u_basis.levels[1][0] == -u_basis.levels[1][1]);
+        if zero_u {
+            values[SP_DUU] = [0.0; 3];
+            scales[SP_DUU] = [0.0; 3];
+        }
+        let zero_v = v_deg == 0 || (v_deg == 1 && v_basis.levels[1][0] == -v_basis.levels[1][1]);
+        if zero_v {
+            values[SP_DVV] = [0.0; 3];
+            scales[SP_DVV] = [0.0; 3];
+        }
+    }
+    let acceptance =
+        f64_from_index(2 * (u_deg + v_deg) + 30).unwrap_or(64.0) * SECOND_PARTIALS_ACCEPT_UNIT;
+    let abs_point = [0, 1, 2].map(|axis| reference[axis] + values[SP_POINT][axis]);
+    if !abs_point.iter().all(|x| x.is_finite())
+        || !lanes_accepted(&[abs_point], &[scales[SP_POINT]], acceptance)
+        || !lanes_accepted(&[values[SP_DU]], &[scales[SP_DU]], acceptance)
+        || !lanes_accepted(&[values[SP_DV]], &[scales[SP_DV]], acceptance)
+        || !lanes_accepted(
+            &[values[SP_DUU], values[SP_DUV], values[SP_DVV]],
+            &[scales[SP_DUU], scales[SP_DUV], scales[SP_DVV]],
+            acceptance,
+        )
+    {
+        return Ok(None);
+    }
+    if !values[1..].iter().flatten().all(|x| x.is_finite()) {
+        return Ok(None);
+    }
+    let terms = (u_deg + 1) * (v_deg + 1);
+    let first_pole = [u_first, v_first];
+    let pole_grid = surface.pole_grid();
+    let sum_work = |idx: usize| -> usize {
+        let [ul, vl] = SP_LEVELS[idx];
+        let u_slice = &u_basis.levels[ul][..=u_deg];
+        let v_slice = &v_basis.levels[vl][..=v_deg];
+        let replay = replays_grid_surface(
+            pole_grid,
+            first_pole,
+            u_slice,
+            v_slice,
+            &sums[idx].untranslated(reference),
+        );
+        terms * (5 + replay)
+    };
+    let point_work = exact_value_work(u_deg, u_basis.steps)
+        + exact_value_work(v_deg, v_basis.steps)
+        + sum_work(SP_POINT);
+    let first_work =
+        exact_slope_work(u_deg) + exact_slope_work(v_deg) + sum_work(SP_DU) + sum_work(SP_DV);
+    let second_work = exact_curvature_work(u_deg)
+        + exact_curvature_work(v_deg)
+        + sum_work(SP_DUU)
+        + sum_work(SP_DUV)
+        + sum_work(SP_DVV);
+    let total_work = point_work + first_work + second_work;
+    if eval.work.remaining() < total_work {
+        return Ok(None);
+    }
+    eval.charge(total_work)?;
+    Ok(Some(SecondPartials {
+        first: Partials {
+            point: placement.point(Point3::new(abs_point[0], abs_point[1], abs_point[2])),
+            du: placement.vector(Vector3::new(
+                values[SP_DU][0],
+                values[SP_DU][1],
+                values[SP_DU][2],
+            )),
+            dv: placement.vector(Vector3::new(
+                values[SP_DV][0],
+                values[SP_DV][1],
+                values[SP_DV][2],
+            )),
+        },
+        second: [SP_DUU, SP_DUV, SP_DVV].map(|idx| {
+            placement.vector(Vector3::new(values[idx][0], values[idx][1], values[idx][2]))
+        }),
+    }))
+}
+
 /// Fast binary64 point and first partials for a plain NURBS surface of degree
 /// at most [`MAX_COLUMN_DEGREE`], returning `None` to fall back to the exact
 /// IR evaluator on range loss, non-normal weights, or higher degrees.
@@ -2334,6 +3205,24 @@ fn nurbs_surface_partials_fast_in_domain_with_hint_inner(
         }
         (3, 1, true) => {
             contract_surface_partials_fixed::<3, 1, 4, 2, true>(eval, surface, &at, charge)
+        }
+        (1, 2, false) => {
+            contract_surface_partials_fixed::<1, 2, 2, 3, false>(eval, surface, &at, charge)
+        }
+        (1, 2, true) => {
+            contract_surface_partials_fixed::<1, 2, 2, 3, true>(eval, surface, &at, charge)
+        }
+        (2, 1, false) => {
+            contract_surface_partials_fixed::<2, 1, 3, 2, false>(eval, surface, &at, charge)
+        }
+        (2, 1, true) => {
+            contract_surface_partials_fixed::<2, 1, 3, 2, true>(eval, surface, &at, charge)
+        }
+        (1, 1, false) => {
+            contract_surface_partials_fixed::<1, 1, 2, 2, false>(eval, surface, &at, charge)
+        }
+        (1, 1, true) => {
+            contract_surface_partials_fixed::<1, 1, 2, 2, true>(eval, surface, &at, charge)
         }
         _ if u_degree <= 3 && v_degree <= 3 => {
             contract_surface_partials::<4>(eval, surface, &at, charge)
@@ -2807,6 +3696,33 @@ fn nurbs_surface_point_fast_in_domain_with_hint_inner(
         ),
         (3, 1, true) => {
             contract_surface_point_fixed::<3, 1, 4, 2, true>(eval, surface, &at, charge_as_partials)
+        }
+        (1, 2, false) => contract_surface_point_fixed::<1, 2, 2, 3, false>(
+            eval,
+            surface,
+            &at,
+            charge_as_partials,
+        ),
+        (1, 2, true) => {
+            contract_surface_point_fixed::<1, 2, 2, 3, true>(eval, surface, &at, charge_as_partials)
+        }
+        (2, 1, false) => contract_surface_point_fixed::<2, 1, 3, 2, false>(
+            eval,
+            surface,
+            &at,
+            charge_as_partials,
+        ),
+        (2, 1, true) => {
+            contract_surface_point_fixed::<2, 1, 3, 2, true>(eval, surface, &at, charge_as_partials)
+        }
+        (1, 1, false) => contract_surface_point_fixed::<1, 1, 2, 2, false>(
+            eval,
+            surface,
+            &at,
+            charge_as_partials,
+        ),
+        (1, 1, true) => {
+            contract_surface_point_fixed::<1, 1, 2, 2, true>(eval, surface, &at, charge_as_partials)
         }
         _ if u_degree <= 3 && v_degree <= 3 => {
             contract_surface_point::<4>(eval, surface, &at, charge_as_partials)
@@ -4115,6 +5031,475 @@ impl CurveSpanPower {
         }
         Some((Point3::new(px, py, pz), Vector3::new(dx, dy, dz)))
     }
+}
+
+/// Bivariate power-basis cache for one knot span of a degree `1..=3` NURBS
+/// surface patch (zero `fdiv` for polynomial, single `1/w` for rational, zero
+/// `Vec<Vec<Pole>>` chasing across Newton iterations, zero FMA, exact
+/// `WorkBudget` parity with `contract_surface_partials_fixed`).
+#[derive(Clone, Copy)]
+pub(crate) struct SurfacePatchPower {
+    u_span: usize,
+    v_span: usize,
+    u_deg: usize,
+    v_deg: usize,
+    rational: bool,
+    usable: bool,
+    last_flags: u8,
+    u_low: f64,
+    u_high: f64,
+    u_scale: f64,
+    v_low: f64,
+    v_high: f64,
+    v_scale: f64,
+    reference: [f64; 3],
+    /// Power coefficients of `(p - reference) * w` (lanes 0..3) and `w` (lane 3),
+    /// indexed as `coeffs[iu][iv][lane]`.
+    coeffs: [[[f64; 4]; 4]; 4],
+    coeff_bound: [f64; 4],
+    min_weight: f64,
+}
+
+impl SurfacePatchPower {
+    #[allow(clippy::too_many_arguments)]
+    fn unusable(
+        u_span: usize,
+        v_span: usize,
+        u_low: f64,
+        u_high: f64,
+        v_low: f64,
+        v_high: f64,
+        u_last: bool,
+        v_last: bool,
+    ) -> Self {
+        Self {
+            u_span,
+            v_span,
+            u_deg: 0,
+            v_deg: 0,
+            rational: false,
+            usable: false,
+            last_flags: u8::from(u_last) | (u8::from(v_last) << 1),
+            u_low,
+            u_high,
+            u_scale: 0.0,
+            v_low,
+            v_high,
+            v_scale: 0.0,
+            reference: [0.0; 3],
+            coeffs: [[[0.0; 4]; 4]; 4],
+            coeff_bound: [0.0; 4],
+            min_weight: 0.0,
+        }
+    }
+
+    #[inline]
+    fn contains(&self, u: f64, v: f64) -> bool {
+        let u_last = (self.last_flags & 1) != 0;
+        let v_last = (self.last_flags & 2) != 0;
+        let in_u = u >= self.u_low && (u < self.u_high || (u_last && u == self.u_high));
+        let in_v = v >= self.v_low && (v < self.v_high || (v_last && v == self.v_high));
+        in_u && in_v
+    }
+
+    fn build(surface: &NurbsSurface, u_span: usize, v_span: usize) -> Option<Self> {
+        let u_deg = usize::try_from(surface.u_degree()).ok()?;
+        let v_deg = usize::try_from(surface.v_degree()).ok()?;
+        if u_deg > 3 || v_deg > 3 {
+            return None;
+        }
+        let u_knots = surface.u_knots().as_slice();
+        let v_knots = surface.v_knots().as_slice();
+        let u_count = surface.u_count();
+        let v_count = surface.v_count();
+        let u_basis = span_basis(u_knots, u_deg, u_span)?;
+        let v_basis = span_basis(v_knots, v_deg, v_span)?;
+        let u_low = *u_knots.get(u_span)?;
+        let u_high = *u_knots.get(u_span + 1)?;
+        let v_low = *v_knots.get(v_span)?;
+        let v_high = *v_knots.get(v_span + 1)?;
+        let u_scale = 1.0 / (u_high - u_low);
+        let v_scale = 1.0 / (v_high - v_low);
+        if !u_scale.is_finite() || !v_scale.is_finite() {
+            return None;
+        }
+        let u_start = u_span.checked_sub(u_deg)?;
+        let v_start = v_span.checked_sub(v_deg)?;
+        let mut coeffs = [[[0.0_f64; 4]; 4]; 4];
+        let mut min_weight = f64::INFINITY;
+        let mut max_weight = 0.0_f64;
+        let reference: [f64; 3];
+        let rational: bool;
+        match surface.pole_grid() {
+            NurbsPoleGrid::Polynomial { rows } => {
+                rational = false;
+                let active_rows = rows.get(u_start..=u_span)?;
+                let rp = active_rows.first()?.get(v_start)?.get();
+                reference = [rp.x, rp.y, rp.z];
+                let mut row_poly = [[[0.0_f64; 3]; 4]; 4];
+                for (a, row) in active_rows.iter().enumerate() {
+                    let cols = row.get(v_start..=v_span)?;
+                    for (b, pole) in cols.iter().enumerate() {
+                        let p = pole.get();
+                        let dx = p.x - reference[0];
+                        let dy = p.y - reference[1];
+                        let dz = p.z - reference[2];
+                        let vb = v_basis[b];
+                        for (iv, &c) in vb.iter().enumerate().take(v_deg + 1) {
+                            row_poly[a][iv][0] += c * dx;
+                            row_poly[a][iv][1] += c * dy;
+                            row_poly[a][iv][2] += c * dz;
+                        }
+                    }
+                }
+                for (a, ua) in u_basis.iter().enumerate().take(u_deg + 1) {
+                    for (iu, &c) in ua.iter().enumerate().take(u_deg + 1) {
+                        for iv in 0..=v_deg {
+                            coeffs[iu][iv][0] += c * row_poly[a][iv][0];
+                            coeffs[iu][iv][1] += c * row_poly[a][iv][1];
+                            coeffs[iu][iv][2] += c * row_poly[a][iv][2];
+                        }
+                    }
+                }
+                min_weight = 1.0;
+            }
+            NurbsPoleGrid::Rational { rows } => {
+                rational = true;
+                let active_rows = rows.get(u_start..=u_span)?;
+                let rp = active_rows.first()?.get(v_start)?.point.get();
+                reference = [rp.x, rp.y, rp.z];
+                let mut row_poly = [[[0.0_f64; 4]; 4]; 4];
+                for (a, row) in active_rows.iter().enumerate() {
+                    let cols = row.get(v_start..=v_span)?;
+                    for (b, pole) in cols.iter().enumerate() {
+                        let p = pole.point.get();
+                        let w = pole.weight.get();
+                        if !w.is_normal() || w <= 0.0 {
+                            return None;
+                        }
+                        min_weight = min_weight.min(w);
+                        max_weight = max_weight.max(w);
+                        let sx = (p.x - reference[0]) * w;
+                        let sy = (p.y - reference[1]) * w;
+                        let sz = (p.z - reference[2]) * w;
+                        let vb = v_basis[b];
+                        for (iv, &c) in vb.iter().enumerate().take(v_deg + 1) {
+                            row_poly[a][iv][0] += c * sx;
+                            row_poly[a][iv][1] += c * sy;
+                            row_poly[a][iv][2] += c * sz;
+                            row_poly[a][iv][3] += c * w;
+                        }
+                    }
+                }
+                if max_weight > POWER_WEIGHT_RATIO_LIMIT * min_weight {
+                    return None;
+                }
+                for (a, ua) in u_basis.iter().enumerate().take(u_deg + 1) {
+                    for (iu, &c) in ua.iter().enumerate().take(u_deg + 1) {
+                        for iv in 0..=v_deg {
+                            for lane in 0..4 {
+                                coeffs[iu][iv][lane] += c * row_poly[a][iv][lane];
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        let mut coeff_bound = [0.0_f64; 4];
+        let mut finite = reference.iter().all(|v| v.is_finite());
+        for coeff_row in coeffs.iter().take(u_deg + 1) {
+            for cell in coeff_row.iter().take(v_deg + 1) {
+                for (bound, &val) in coeff_bound.iter_mut().zip(cell) {
+                    finite &= val.is_finite();
+                    *bound += val.abs();
+                }
+            }
+        }
+        finite &= coeff_bound.iter().all(|v| v.is_finite());
+        finite.then_some(Self {
+            u_span,
+            v_span,
+            u_deg,
+            v_deg,
+            rational,
+            usable: true,
+            last_flags: u8::from(u_span + 1 == u_count) | (u8::from(v_span + 1 == v_count) << 1),
+            u_low,
+            u_high,
+            u_scale,
+            v_low,
+            v_high,
+            v_scale,
+            reference,
+            coeffs,
+            coeff_bound,
+            min_weight,
+        })
+    }
+
+    #[inline]
+    fn sample_partials(&self, u: f64, v: f64, placement: Placement) -> Option<Partials> {
+        const GUARD_MULT: f64 = 64.0 * (f64::EPSILON * 0.5) / POWER_MAX_REL_ERR;
+        let tu = (u - self.u_low) * self.u_scale;
+        let tv = (v - self.v_low) * self.v_scale;
+        if !(0.0..=1.0).contains(&tu) || !(0.0..=1.0).contains(&tv) {
+            return None;
+        }
+        let nu = self.u_deg;
+        let nv = self.v_deg;
+        let lane_limit = if self.rational { 4 } else { 3 };
+        let mut p_row = [[0.0_f64; 4]; 4];
+        let mut dv_row = [[0.0_f64; 4]; 4];
+        for iu in 0..=nu {
+            let row = &self.coeffs[iu];
+            for lane in 0..lane_limit {
+                let mut val = row[nv][lane];
+                let mut der = 0.0_f64;
+                for iv in (0..nv).rev() {
+                    der = der * tv + val;
+                    val = val * tv + row[iv][lane];
+                }
+                p_row[iu][lane] = val;
+                dv_row[iu][lane] = der;
+            }
+        }
+        let mut p_hom = [0.0_f64; 4];
+        let mut du_hom = [0.0_f64; 4];
+        let mut dv_hom = [0.0_f64; 4];
+        for lane in 0..lane_limit {
+            let mut val = p_row[nu][lane];
+            let mut der_u = 0.0_f64;
+            let mut val_dv = dv_row[nu][lane];
+            for iu in (0..nu).rev() {
+                der_u = der_u * tu + val;
+                val = val * tu + p_row[iu][lane];
+                val_dv = val_dv * tu + dv_row[iu][lane];
+            }
+            p_hom[lane] = val;
+            du_hom[lane] = der_u * self.u_scale;
+            dv_hom[lane] = val_dv * self.v_scale;
+        }
+        let max_coord_bound = self.coeff_bound[0]
+            .max(self.coeff_bound[1])
+            .max(self.coeff_bound[2]);
+        let (pt_local, du_local, dv_local) = if self.rational {
+            let w = p_hom[3];
+            if !w.is_normal() || w < 0.5 * self.min_weight {
+                return None;
+            }
+            let inv_w = 1.0 / w;
+            let ox = p_hom[0] * inv_w;
+            let oy = p_hom[1] * inv_w;
+            let oz = p_hom[2] * inv_w;
+            let pt = [
+                self.reference[0] + ox,
+                self.reference[1] + oy,
+                self.reference[2] + oz,
+            ];
+            let du = [
+                (du_hom[0] - ox * du_hom[3]) * inv_w,
+                (du_hom[1] - oy * du_hom[3]) * inv_w,
+                (du_hom[2] - oz * du_hom[3]) * inv_w,
+            ];
+            let dv = [
+                (dv_hom[0] - ox * dv_hom[3]) * inv_w,
+                (dv_hom[1] - oy * dv_hom[3]) * inv_w,
+                (dv_hom[2] - oz * dv_hom[3]) * inv_w,
+            ];
+            let o_max = ox.abs().max(oy.abs()).max(oz.abs());
+            let hom_scale = (max_coord_bound + o_max * self.coeff_bound[3]) * inv_w;
+            let p_max = pt[0].abs().max(pt[1].abs()).max(pt[2].abs());
+            let du_max = du[0].abs().max(du[1].abs()).max(du[2].abs());
+            let dv_max = dv[0].abs().max(dv[1].abs()).max(dv[2].abs());
+            if p_max < GUARD_MULT * hom_scale
+                || du_max < GUARD_MULT * hom_scale * self.u_scale
+                || dv_max < GUARD_MULT * hom_scale * self.v_scale
+            {
+                return None;
+            }
+            (pt, du, dv)
+        } else {
+            let pt = [
+                self.reference[0] + p_hom[0],
+                self.reference[1] + p_hom[1],
+                self.reference[2] + p_hom[2],
+            ];
+            let p_max = pt[0].abs().max(pt[1].abs()).max(pt[2].abs());
+            let du_max = du_hom[0].abs().max(du_hom[1].abs()).max(du_hom[2].abs());
+            let dv_max = dv_hom[0].abs().max(dv_hom[1].abs()).max(dv_hom[2].abs());
+            if p_max < GUARD_MULT * max_coord_bound
+                || du_max < GUARD_MULT * max_coord_bound * self.u_scale
+                || dv_max < GUARD_MULT * max_coord_bound * self.v_scale
+            {
+                return None;
+            }
+            (
+                pt,
+                [du_hom[0], du_hom[1], du_hom[2]],
+                [dv_hom[0], dv_hom[1], dv_hom[2]],
+            )
+        };
+        let point = Point3::new(pt_local[0], pt_local[1], pt_local[2]);
+        let du = Vector3::new(du_local[0], du_local[1], du_local[2]);
+        let dv = Vector3::new(dv_local[0], dv_local[1], dv_local[2]);
+        if !(point.is_finite() && du.is_finite() && dv.is_finite()) {
+            return None;
+        }
+        Some(Partials {
+            point: placement.point(point),
+            du: placement.vector(du),
+            dv: placement.vector(dv),
+        })
+    }
+
+    #[inline]
+    fn partials_work(&self) -> usize {
+        let nu = self.u_deg + 1;
+        let nv = self.v_deg + 1;
+        nu * nv + nu * (nu + 1) + nv * (nv + 1)
+    }
+}
+
+/// Evaluate NURBS surface first partials using a reusable bivariate
+/// [`SurfacePatchPower`] cache across sequential Newton steps on the same
+/// knot span, falling back to `nurbs_surface_partials_fast_in_domain_with_hint_inner`.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn nurbs_surface_partials_fast_with_patch(
+    eval: &Eval<'_, '_>,
+    surface: &NurbsSurface,
+    u: f64,
+    v: f64,
+    domain: [[f64; 2]; 2],
+    placement: Placement,
+    span_hint: &mut Option<(usize, usize)>,
+    patch_cache: &mut Option<SurfacePatchPower>,
+) -> Measure<Option<Partials>> {
+    if let (Some(u_in), Some(v_in)) = (in_domain(u, domain[0]), in_domain(v, domain[1])) {
+        if let Some(patch) = patch_cache.as_ref() {
+            if patch.contains(u_in, v_in) {
+                *span_hint = Some((patch.u_span, patch.v_span));
+                if patch.usable {
+                    if let Some(partials) = patch.sample_partials(u_in, v_in, placement) {
+                        eval.charge(patch.partials_work())?;
+                        return Ok(Some(partials));
+                    }
+                }
+            }
+        }
+        let u_deg = usize::try_from(surface.u_degree()).ok();
+        let v_deg = usize::try_from(surface.v_degree()).ok();
+        if let (Some(pu), Some(pv)) = (u_deg, v_deg) {
+            if pu <= 3 && pv <= 3 {
+                let u_knots = surface.u_knots().as_slice();
+                let v_knots = surface.v_knots().as_slice();
+                let (mut uh, mut vh) = match *span_hint {
+                    Some((a, b)) => (Some(a), Some(b)),
+                    None => (None, None),
+                };
+                if let (Some(us), Some(vs)) = (
+                    span_with_hint(u_knots, pu, surface.u_count(), u_in, &mut uh),
+                    span_with_hint(v_knots, pv, surface.v_count(), v_in, &mut vh),
+                ) {
+                    *span_hint = Some((us, vs));
+                    let need_build = patch_cache
+                        .as_ref()
+                        .is_none_or(|p| p.u_span != us || p.v_span != vs);
+                    if need_build {
+                        let built =
+                            SurfacePatchPower::build(surface, us, vs).unwrap_or_else(|| {
+                                SurfacePatchPower::unusable(
+                                    us,
+                                    vs,
+                                    u_knots.get(us).copied().unwrap_or(0.0),
+                                    u_knots.get(us + 1).copied().unwrap_or(0.0),
+                                    v_knots.get(vs).copied().unwrap_or(0.0),
+                                    v_knots.get(vs + 1).copied().unwrap_or(0.0),
+                                    us + 1 == surface.u_count(),
+                                    vs + 1 == surface.v_count(),
+                                )
+                            });
+                        *patch_cache = Some(built);
+                    }
+                    if let Some(patch) = patch_cache.as_ref().filter(|p| p.usable) {
+                        if let Some(partials) = patch.sample_partials(u_in, v_in, placement) {
+                            eval.charge(patch.partials_work())?;
+                            return Ok(Some(partials));
+                        }
+                    }
+                }
+            }
+        }
+    }
+    nurbs_surface_partials_fast_in_domain_with_hint_inner(
+        eval,
+        surface,
+        [u, v],
+        domain,
+        placement,
+        span_hint,
+        true,
+    )
+}
+
+/// Stack-local variant of [`nurbs_curve_point_and_tangent_cached`] avoiding
+/// mutex locking. When `charge_count == 2`, charges twice the fast-path work
+/// units (falling back uncharged when remaining budget is smaller) to preserve
+/// exact `WorkBudget` parity with separate `point()` and `tangent()` calls.
+pub(crate) fn nurbs_curve_point_and_tangent_local_cached(
+    eval: &Eval<'_, '_>,
+    curve: &cadmpeg_ir::geometry::nurbs::NurbsCurve,
+    t: f64,
+    placement: Placement,
+    cache: &mut Option<CurveSpanPower>,
+    charge_count: usize,
+) -> Measure<Option<(Point3, Vector3)>> {
+    if let Ok(degree) = usize::try_from(curve.degree()) {
+        if (1..=3).contains(&degree) {
+            let knots = curve.knots();
+            let count = curve.pole_count();
+            if let (Some(low), Some(high)) = (knots.get(degree).copied(), knots.get(count).copied())
+            {
+                let t_eval = if curve.periodic() && !(low..=high).contains(&t) {
+                    low + (t - low).rem_euclid(high - low)
+                } else {
+                    t
+                };
+                if (low..=high).contains(&t_eval) {
+                    if cache.as_ref().is_none_or(|p| !p.contains(t_eval)) {
+                        if let Some(span_idx) = span(knots, degree, count, t_eval) {
+                            if cache.as_ref().is_none_or(|p| p.span != span_idx) {
+                                let built =
+                                    CurveSpanPower::of(curve, span_idx).unwrap_or_else(|| {
+                                        let s_low = knots.get(span_idx).copied().unwrap_or(0.0);
+                                        let s_high =
+                                            knots.get(span_idx + 1).copied().unwrap_or(0.0);
+                                        CurveSpanPower::unusable(
+                                            span_idx,
+                                            s_low,
+                                            s_high,
+                                            span_idx + 1 == count,
+                                        )
+                                    });
+                                *cache = Some(built);
+                            }
+                        }
+                    }
+                    if let Some(power) = cache.as_ref().filter(|p| p.usable) {
+                        if let Some((at, tangent)) = power.sample_local(t_eval) {
+                            let work = ((power.degree + 1) * (power.degree + 2))
+                                .saturating_mul(charge_count);
+                            if eval.work.remaining() < work {
+                                return Ok(None);
+                            }
+                            eval.charge(work)?;
+                            return Ok(Some((placement.point(at), placement.vector(tangent))));
+                        }
+                    }
+                }
+            }
+        }
+    }
+    Ok(None)
 }
 
 /// Fast binary64 point and first derivative for a NURBS curve using a cached
@@ -6500,6 +7885,238 @@ mod tests {
             let outside = sub.partials(&eval, 0.1).unwrap();
             let expected_outside = full.partials(&eval, 0.1).unwrap();
             assert!(rel_err(outside.point.x, expected_outside.point.x) <= 1.0e-12);
+        }
+    }
+
+    #[test]
+    fn second_partials_fast_matches_ir_eval_within_1e12_and_exact_work_charge() {
+        use super::nurbs_surface_second_partials_fast_in_domain_with_hint;
+        use crate::budget::PassAllowance;
+        use crate::canonical::placement::Placement;
+        use crate::canonical::surface::{Partials, SecondPartials};
+        use crate::context::Eval;
+        use crate::test_support::builders::{service_context, Builder};
+        use cadmpeg_core::convert::f64_from_index;
+        use cadmpeg_ir::eval::nurbs_surface_second_partials;
+        use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
+        use cadmpeg_ir::math::Point3;
+        use cadmpeg_ir::topology::{BodyKind, Sense};
+
+        let rel_vec = |got: Vector3, want: Vector3, scale: f64| {
+            let diff = (got.x - want.x)
+                .abs()
+                .max((got.y - want.y).abs())
+                .max((got.z - want.z).abs());
+            diff / scale.max(1.0e-300)
+        };
+        let max_comp = |v: Vector3| v.x.abs().max(v.y.abs()).max(v.z.abs());
+
+        let make_ir = |pu: usize, pv: usize, rational: bool| {
+            let nu = pu + 2;
+            let nv = pv + 2;
+            let make_knots = |p: usize, n: usize| {
+                let mut k = vec![0.0; p + 1];
+                k.push(0.45);
+                k.extend(std::iter::repeat_n(1.0, p + 1));
+                assert_eq!(k.len(), n + p + 1);
+                k
+            };
+            let u_knots = make_knots(pu, nu);
+            let v_knots = make_knots(pv, nv);
+            let rows: Vec<Vec<([f64; 3], f64)>> = (0..nu)
+                .map(|i| {
+                    (0..nv)
+                        .map(|j| {
+                            let fi = f64_from_index(i).unwrap();
+                            let fj = f64_from_index(j).unwrap();
+                            let w = if rational {
+                                0.75 + 0.15 * f64_from_index((i + j) % 3).unwrap()
+                            } else {
+                                1.0
+                            };
+                            (
+                                [
+                                    10.0 + 1.3 * fi + 0.1 * fj * fj,
+                                    -5.0 + 0.9 * fj + 0.07 * fi * fj,
+                                    2.0 + 0.3 * (fi - fj).sin() + 0.05 * fi * fi,
+                                ],
+                                w,
+                            )
+                        })
+                        .collect()
+                })
+                .collect();
+            let mut builder = Builder::new();
+            let patch = builder.nurbs(
+                (u32::try_from(pu).unwrap(), u_knots),
+                (u32::try_from(pv).unwrap(), v_knots),
+                &rows,
+            );
+            builder.face(&patch, Sense::Forward, &[], false);
+            builder.finish(BodyKind::Sheet)
+        };
+
+        let ctx = service_context();
+        let placement = Placement::identity();
+        let params = [
+            (0.0, 0.0),
+            (0.2, 0.3),
+            (0.45, 0.7),
+            (0.85, 0.15),
+            (1.0, 1.0),
+        ];
+
+        for pu in 1..=5 {
+            for pv in 1..=5 {
+                if pu != pv && pu > 3 && pv > 3 {
+                    continue;
+                }
+                for rational in [false, true] {
+                    let ir = make_ir(pu, pv, rational);
+                    let SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(surface)) =
+                        &ir.geometry.surfaces[0].geometry
+                    else {
+                        panic!("nurbs");
+                    };
+                    let index = cadmpeg_ir::index::ModelIndex::new_model_only(&ir);
+                    let mut span_hint = None;
+                    for &(u, v) in &params {
+                        let fast_pass = PassAllowance::new(100_000);
+                        let fast_slice = fast_pass.face_slice();
+                        let fast_eval = Eval {
+                            ctx: &ctx,
+                            index: &index,
+                            work: &fast_slice,
+                        };
+                        let exact_pass = PassAllowance::new(100_000);
+                        let exact_slice = exact_pass.face_slice();
+                        let exact_eval = Eval {
+                            ctx: &ctx,
+                            index: &index,
+                            work: &exact_slice,
+                        };
+                        let fast = nurbs_surface_second_partials_fast_in_domain_with_hint(
+                            &fast_eval,
+                            surface,
+                            u,
+                            v,
+                            placement,
+                            &mut span_hint,
+                        )
+                        .unwrap()
+                        .unwrap_or_else(|| {
+                            panic!(
+                                "fast path returned None pu={pu} pv={pv} rat={rational} ({u},{v}) rem={}",
+                                fast_eval.work.remaining()
+                            )
+                        });
+                        let exact = exact_eval
+                            .work
+                            .evaluate(exact_eval.ctx, |admission| {
+                                nurbs_surface_second_partials(admission, surface, u, v)
+                            })
+                            .unwrap();
+                        assert_eq!(
+                            fast_pass.used(),
+                            exact_pass.used(),
+                            "work mismatch pu={pu} pv={pv} rat={rational} ({u},{v})"
+                        );
+                        let origin = Point3::new(0.0, 0.0, 0.0);
+                        let p_scale = max_comp(exact.point.get().vector_from(origin));
+                        assert!(
+                            rel_vec(
+                                fast.first.point.vector_from(exact.point.get()),
+                                Vector3::new(0.0, 0.0, 0.0),
+                                p_scale
+                            ) <= 1.0e-12
+                        );
+                        assert!(
+                            rel_vec(fast.first.du, exact.du.get(), max_comp(exact.du.get()))
+                                <= 1.0e-12
+                        );
+                        assert!(
+                            rel_vec(fast.first.dv, exact.dv.get(), max_comp(exact.dv.get()))
+                                <= 1.0e-12
+                        );
+                        let s_scale = max_comp(exact.duu.get())
+                            .max(max_comp(exact.duv.get()))
+                            .max(max_comp(exact.dvv.get()));
+                        for (g, w) in fast.second.into_iter().zip([
+                            exact.duu.get(),
+                            exact.duv.get(),
+                            exact.dvv.get(),
+                        ]) {
+                            assert!(
+                                rel_vec(g, w, s_scale) <= 1.0e-12,
+                                "second partial mismatch pu={pu} pv={pv} rat={rational} ({u},{v}): {g:?} vs {w:?}"
+                            );
+                        }
+                    }
+                }
+            }
+        }
+        // Sweep tight allowances to verify exact exhaustion parity.
+        for rational in [false, true] {
+            let ir = make_ir(3, 3, rational);
+            let SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(surface)) =
+                &ir.geometry.surfaces[0].geometry
+            else {
+                panic!("nurbs");
+            };
+            let index = cadmpeg_ir::index::ModelIndex::new_model_only(&ir);
+            for allowance in 0..=400 {
+                let fast_pass = PassAllowance::new(allowance);
+                let fast_slice = fast_pass.face_slice();
+                let fast_eval = Eval {
+                    ctx: &ctx,
+                    index: &index,
+                    work: &fast_slice,
+                };
+                let exact_pass = PassAllowance::new(allowance);
+                let exact_slice = exact_pass.face_slice();
+                let exact_eval = Eval {
+                    ctx: &ctx,
+                    index: &index,
+                    work: &exact_slice,
+                };
+                let fast_res = nurbs_surface_second_partials_fast_in_domain_with_hint(
+                    &fast_eval, surface, 0.31, 0.67, placement, &mut None,
+                )
+                .and_then(|opt| match opt {
+                    Some(sp) => Ok(sp),
+                    None => fast_eval
+                        .work
+                        .evaluate(fast_eval.ctx, |admission| {
+                            nurbs_surface_second_partials(admission, surface, 0.31, 0.67)
+                        })
+                        .map(|local| SecondPartials {
+                            first: Partials {
+                                point: local.point.get(),
+                                du: local.du.get(),
+                                dv: local.dv.get(),
+                            },
+                            second: [local.duu.get(), local.duv.get(), local.dvv.get()],
+                        }),
+                });
+                let exact_res = exact_eval.work.evaluate(exact_eval.ctx, |admission| {
+                    nurbs_surface_second_partials(admission, surface, 0.31, 0.67)
+                });
+                assert_eq!(
+                    fast_res.is_ok(),
+                    exact_res.is_ok(),
+                    "rat={rational} allow={allowance}"
+                );
+                assert_eq!(
+                    fast_pass.used(),
+                    exact_pass.used(),
+                    "rat={rational} allow={allowance}"
+                );
+                assert_eq!(
+                    fast_slice.slice().exhausted(),
+                    exact_slice.slice().exhausted(),
+                    "rat={rational} allow={allowance}"
+                );
+            }
         }
     }
 }
