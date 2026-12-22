@@ -496,7 +496,8 @@ fn walk_deleting<'d>(
                     .feature_definition_in(feature, None)
                     .expect("a definition")
                     .operation,
-            );
+            )
+            .settled(!matches!(kind, Kind::NoState | Kind::Tailless));
             Entry {
                 feature,
                 stream,
@@ -1487,6 +1488,9 @@ fn a_grounding_and_a_rigid_group_change_no_state() {
         assert_eq!(role(&native(kind)), Role::Inert, "{kind}");
     }
     assert_eq!(role(&operation("group")), Role::Inert);
+    let frame = role(&native("CoordinateSystem"));
+    assert_eq!(frame.settled(false), Role::Inert);
+    assert_eq!(frame.settled(true), Role::Geometry);
     assert_eq!(role(&native("NewComponent")), Role::Assembly);
     assert_eq!(role(&operation("joint")), Role::Assembly);
     assert_eq!(role(&operation("move")), Role::Move);

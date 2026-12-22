@@ -35,6 +35,12 @@ pub(crate) enum InventorLossCode {
     GeometryKernelCarrierNotTransferred,
     /// Faces use procedural surfaces without a decoded carrier.
     GeometryProceduralSurfaceNotTransferred,
+    /// The faces on a spindle torus do not select one sheet, so the surface
+    /// carries no sheet selection.
+    SurfaceTorusSheetUnresolved,
+    /// The boundary of the faces on a spindle torus lies outside its tolerance
+    /// of both sheets; the nearer sheet is assumed.
+    SurfaceTorusSheetAssumed,
     /// A helix curve record stores the zero vector as its axis; the axis is
     /// stated as the unit normal of the radial plane.
     GeometryHelixAxisAssumed,
@@ -665,6 +671,8 @@ impl InventorLossCode {
             Self::GeometryProceduralSurfaceNotTransferred => {
                 "geometry.procedural-surface-not-transferred"
             }
+            Self::SurfaceTorusSheetUnresolved => "surface.torus-sheet-unresolved",
+            Self::SurfaceTorusSheetAssumed => "surface.torus-sheet-assumed",
             Self::GeometryHelixAxisAssumed => "geometry.helix-axis-assumed",
             Self::GeometryTolerantCoedgeExtensionUnsettled => {
                 "geometry.tolerant-coedge-extension-unsettled"
@@ -1002,6 +1010,7 @@ impl InventorLossCode {
             }
             Self::GeometryKernelCarrierNotTransferred
             | Self::GeometryProceduralSurfaceNotTransferred
+            | Self::SurfaceTorusSheetUnresolved
             | Self::AssemblyChangedSolidNative
             | Self::AssemblyCosmeticWeldNative => LossTaxonomy::GeometryNotTransferred,
             Self::TopologyFaceBoundaryUnstated | Self::TopologyBodyOutsideFinalSolid => {
@@ -1021,7 +1030,8 @@ impl InventorLossCode {
             | Self::AssemblyOccurrenceRecordUnread
             | Self::GeometryHelixAxisAssumed
             | Self::GeometryTolerantCoedgeExtensionUnsettled
-            | Self::GeometryTolerantCoedgeExtensionTailUnread => LossTaxonomy::DecodeDiagnostic,
+            | Self::GeometryTolerantCoedgeExtensionTailUnread
+            | Self::SurfaceTorusSheetAssumed => LossTaxonomy::DecodeDiagnostic,
             Self::KernelCarrierUnparseable => LossTaxonomy::RecordNotTyped,
             Self::KernelHeaderMetadataUnresolved
             | Self::ContainerNoncanonical
@@ -1293,6 +1303,8 @@ mod tests {
             [
                 "geometry.kernel-carrier-not-transferred",
                 "geometry.procedural-surface-not-transferred",
+                "surface.torus-sheet-unresolved",
+                "surface.torus-sheet-assumed",
                 "geometry.helix-axis-assumed",
                 "geometry.tolerant-coedge-extension-unsettled",
                 "geometry.tolerant-coedge-extension-tail-unread",

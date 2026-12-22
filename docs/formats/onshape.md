@@ -232,7 +232,24 @@ the final rollback state and has no final body binding.
 
 Final STEP topology describes final geometry. Historical selections use
 the rollback response for their consuming feature. A deterministic ID must
-resolve uniquely in that response. Tangent chains follow the response's
+resolve uniquely in that response. For an absent edge ID, the unresolved
+operation note distinguishes an ID in the feature result, a later captured
+state, earlier captured states only, a stored sketch entity, or no captured
+state. Result and later states take precedence over earlier states. A sketch
+entity match requires the exact stored entity ID. These cases do not prove
+an input edge identity; the native selection remains stored. Synthetic unit
+tests in `reader/topology/tests.rs` cover the five classifications.
+A plain `sketchEntityQuery(makeId(...), EntityType.EDGE, ...)` names the
+sketch feature and entity directly. The decoder resolves that line in the
+solved sketch, even when its deterministic ID is absent from body topology.
+The revolve axis keeps its sketch-entity input. A single `DUMMY` face query
+that names a resolved datum plane can supply an extrude bound or start
+reference. The design states that bound or start as a plane coincident with the
+whole `Datum`. An end bound with an offset keeps a native reference to the plane
+feature, because the bundle does not state the sign of the offset relative to the
+plane normal. Other operands pick the plane as a whole `Datum`. Neither route
+selects an arbitrary edge or face from a neighbouring state.
+Tangent chains follow the response's
 vertex connectivity and edge tangents. A next-face termination requires a
 common first intersection across the complete selected profile.
 
@@ -283,6 +300,24 @@ digits. The record also has `partQuery` (a query list), `partIdentity`,
 `elementLibraryData`. The default of `partIdentity` and `elementLibraryData` is
 null, of `namespace` and `standardContentParametersId` the empty string, and of
 `configuration` and of the queries of `partQuery` the empty array.
+
+A nonempty reference namespace of the form `e<element>::m<microversion>`
+pins two 24-digit hexadecimal identifiers. It does not state a document ID
+or a document version. The decoder does not use it as a document/version
+identity. A unique captured manifest can supply the document and version
+identity when its element and microversion match the namespace. Its pinned
+version folder and manifest must agree. Ambiguous matches are refused.
+When explicit document/version/element fields select a captured
+studio, its element and microversion must also match the namespace.
+
+When the linked studio is absent, a valid pinned namespace permits
+an imported rollback boundary. The decoder keeps only solid bodies added
+by this step and requires all prior bodies to remain unchanged. The stored
+operation carries their bodydetails under `onshape:bodydetails`. The
+`onshape/history.derived-link-severed` loss names the namespace and the
+reason. Configuration and placement are frozen in host coordinates; they
+are not editable source links. Later features retain the inserted body
+producer identities. This path does not reconstruct missing source history.
 
 The other parameters of the feature are `newUI` (Boolean, default true),
 `preserveActiveSheetMetal` (Boolean, default false), `location` (query list),
@@ -423,10 +458,14 @@ text holds `var` bindings and a last statement `query = <expression>;`, in
 braces or not. An expression is `sketchEntityQuery(id + "<operation>",
 EntityType.<type>, "<entity>")`, `makeQuery(id + "<operation>", "<query type>",
 EntityType.<type>, {<fields>})`, `topologyDisambiguation([[<query>, <side>],
-...])`, `dummyQuery(id + "<operation>", EntityType.<type>)`, a bound name, a string, a number or an array or map of these. The
+...])`, `dummyQuery(id + "<operation>", EntityType.<type>)` with an optional
+number as third argument, `makeId("<operation>")`, a bound name, a string, a
+number, `true`, `false`, or an array or map of these. `makeId("<operation>")`
+states the same operation id as `id + "<operation>"` and can stand in its
+place. The
 reader gives the plain form the same reading as the compressed form of that
 object, and a whole number such as `1.0` reads as the integer `1`. An unbound
-name, a call outside these four, a repeated field, a field that repeats one
+name, a call outside these calls, a repeated field, a field that repeats one
 that the call sets, or text after the last statement leaves the query unread.
 A plain query that the reader cannot state remains a selection by its
 deterministic ids. A feature parameter can hold several region queries of one
@@ -872,6 +911,10 @@ Assembly Part Studio geometry uses the `partstudios/<id>/features.json`,
 `bodydetails/index.json`, indexed body-detail responses, and `export.step`
 members from section 2. A Part instance selects that prefix with its
 `elementId`; its `partId` selects a part within that studio.
+
+An assembly whose parts all belong to other documents has no `partstudios`
+member. `manifest.json` with an `assemblies/<id>/definition.json` member
+identifies it as an Onshape bundle.
 
 `rootAssembly.occurrences` stores placements. `path` is the ordered array of
 instance IDs from the root. `transform` holds 16 row-major coefficients. The
@@ -1518,6 +1561,14 @@ does not list, or that two features assign, has no `position`. Without a
 captured table, `position` of an assigned variable is the position of its
 feature in the history.
 
+A quantity row with an `expression` stores `value` `0.0` as a placeholder. The
+decoder does not read that zero as the evaluated value. A variable that one
+unsuppressed feature assigns takes its evaluated value from its row in the Part
+Studio table. The table states the last value only, so a name that two
+unsuppressed features assign takes no value from it. An assignment whose `mode`
+is not `ASSIGNED` counts, because the table then can hold its result. A
+suppressed assignment does not count and takes no value from the table.
+
 ### Malformed history records
 
 A `booleanScope` whose `queries` value is not a list stays native and charges
@@ -1550,16 +1601,27 @@ Body records use a general region and shell to retain face and edge ownership.
 A vertex with no retained edge is a free vertex of its body shell. In a body
 that is not a `POINT` body, it also charges
 `onshape/history.evaluation-vertex-unowned`, with its native id as the subject.
-Each retained edge is a wire member of its body shell. Each retained face
+Each retained edge that no retained face loop uses is a wire member of its
+body shell. Each retained face
 names that shell. These ownership rules also apply to stored rollback states.
 Each stored vertex keeps its point in millimetres, and an edge keeps the end
 vertices that its record lists. An edge that lists no end vertices takes the
 `startPoint` and `endPoint` of its `geometry` as two vertices whose ids are the
 edge id with `/start` and `/end`; a closed circle whose two points are equal
 keeps no vertex. An edge on an open carrier that states neither is left out of
-the state. Face boundaries are partial. The reader reports
-`onshape/history.evaluation-boundary-partial` once per decode, with the subject
-`Part Studio rollback states`, when a state holds a body. Plane and
+the state. Stored face loops retain coedge order, repeated uses of an edge,
+and outer-loop roles. A loop with a missing edge or orientation stays out of
+that face's boundary; the other loops remain. The face is partial in that case,
+or when it has no nonempty stored loop. Boundary losses name each affected
+face or omitted edge and state the fields the exporter must store. Each body
+has a separate boundary loss for its general region and shell grouping;
+that loss does not mark retained face loops or edge endpoints incomplete.
+A loss with the same subject and text in several states is reported once.
+
+Coedges take `orientation` false as reversed and true as forward relative to
+the edge carrier. Uses of each edge form a radial ring in stored occurrence
+order. These readings charge `onshape/history.evaluation-coedge-sense-assumed`.
+Plane and
 cylinder surfaces and line and circle curves retain their analytic carriers in
 millimetres. Three readings are assumed. Each one charges its loss once per
 decode, with the subject `Part Studio rollback states`, when a state uses it:

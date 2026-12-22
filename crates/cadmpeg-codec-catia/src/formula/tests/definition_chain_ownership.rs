@@ -5,10 +5,10 @@ fn standalone_class_selector_is_not_a_named_parameter() {
         (
             "Real",
             vec![
-                0x84, 0x88, 0x82, 0x32, 4, 0, 0, 0, 0xe6, 0, 0, 0, 0, 0, 0, 0xf0, 0x3f, 0x81, 0x4a,
+                0x84, 0x88, 0x82, 0x32, 5, 0, 0, 0, 0xe6, 0, 0, 0, 0, 0, 0, 0xf0, 0x3f, 0x81, 0x4a,
             ],
         ),
-        ("Boolean", vec![0x84, 0x88, 0x82, 0x32, 4, 0, 0, 0, 0x81]),
+        ("Boolean", vec![0x84, 0x88, 0x82, 0x32, 5, 0, 0, 0, 0x81]),
     ] {
         let bytes = crate::test_support::test_formula::standard_catpart_with_definition_chain_type(
             role, &suffix,

@@ -99,13 +99,22 @@ pub(crate) fn extract_streams_in_section(
             return Ok(direct);
         }
     }
-    extract_streams_with_offsets(payload, ctx)
+    let dedup = !section.is_some_and(crate::decode::is_local_bodies_section);
+    extract_streams_with_offsets_mode(payload, ctx, dedup)
 }
 
 /// Extract every stream with its direct or wrapper offset in the outer payload.
 pub(crate) fn extract_streams_with_offsets(
     payload: &[u8],
     ctx: &DecodeContext<'_>,
+) -> Result<ExtractedStreams, CodecError> {
+    extract_streams_with_offsets_mode(payload, ctx, true)
+}
+
+fn extract_streams_with_offsets_mode(
+    payload: &[u8],
+    ctx: &DecodeContext<'_>,
+    dedup: bool,
 ) -> Result<ExtractedStreams, CodecError> {
     let mut out = Vec::new();
     let wrapped_prefix = has_wrapped_prefix(payload);
@@ -139,7 +148,7 @@ pub(crate) fn extract_streams_with_offsets(
         };
         match stream {
             Wrapped::Stream(stream) => {
-                if !stream_payload_present(&out, &stream.payload) {
+                if !dedup || !stream_payload_present(&out, &stream.payload) {
                     out.push(stream);
                 }
             }
@@ -147,7 +156,7 @@ pub(crate) fn extract_streams_with_offsets(
                 stream,
                 unread: span,
             } => {
-                if !stream_payload_present(&out, &stream.payload) {
+                if !dedup || !stream_payload_present(&out, &stream.payload) {
                     out.push(stream);
                 }
                 unread.push(span);
