@@ -123,6 +123,69 @@ fn an_occurrence_beside_the_path_charges_the_assumption() {
     }
 }
 
+/// The members of a record can include the instance record of the root
+/// component, which is in no path.
+#[test]
+fn the_root_instance_among_the_members_has_no_effect() {
+    for stored in [
+        StoredPath::References,
+        StoredPath::ReferencesAndNumbers,
+        StoredPath::Numbers,
+    ] {
+        let record = Record {
+            beside: Some(400),
+            ..Record::set(&[401, 402], RED).stored(stored)
+        };
+        let result = design(None, &[record]);
+        assert_eq!(bound(&result), [at(&["401", "402"], RED)]);
+        assert_eq!(native_losses(&result), 0);
+        assert_eq!(count_losses(&result, ASSUMED), 0);
+    }
+}
+
+/// The root component is above every occurrence. Its record names it, with or
+/// without its instance record.
+#[test]
+fn an_appearance_of_the_root_component_reaches_every_instance() {
+    for beside in [None, Some(400)] {
+        let root = Record {
+            component: 100,
+            beside,
+            ..Record::set(&[], RED)
+        };
+        let result = design(None, std::slice::from_ref(&root));
+        assert_eq!(bound(&result), [at(&[], RED)]);
+        assert_eq!(native_losses(&result), 0);
+        assert_eq!(count_losses(&result, ASSUMED), 0);
+
+        let result = design(None, &[root, Record::set(&[401], BLUE)]);
+        assert_eq!(
+            bound(&result),
+            [
+                at(&["401", "402"], BLUE),
+                at(&["401", "403"], BLUE),
+                at(&["404", "402"], RED),
+                at(&["404", "403"], RED),
+            ]
+        );
+        assert_eq!(native_losses(&result), 0);
+    }
+}
+
+#[test]
+fn a_record_of_another_type_version_charges_the_assumption() {
+    for version in [1, 3] {
+        let record = Record {
+            version,
+            ..Record::set(&[401, 402], RED)
+        };
+        let result = design(None, &[record]);
+        assert_eq!(bound(&result), [at(&["401", "402"], RED)]);
+        assert_eq!(native_losses(&result), 0);
+        assert_eq!(count_losses(&result, ASSUMED), 1);
+    }
+}
+
 #[test]
 fn an_occurrence_appearance_reaches_the_bodies_of_nested_components() {
     let result = design(None, &[Record::set(&[404], RED)]);
@@ -229,14 +292,10 @@ fn an_unread_nearer_appearance_hides_the_outer_one() {
 fn an_unread_occurrence_appearance_charges_a_loss() {
     let set = Record::set(&[401], RED);
     let unread = [
-        // An appearance of the root component.
+        // An appearance of a component that is not the root component.
         Record::set(&[], RED),
         Record {
             library: USER_LIBRARY,
-            ..set.clone()
-        },
-        Record {
-            version: 3,
             ..set.clone()
         },
         // A member that is neither an occurrence nor a component.

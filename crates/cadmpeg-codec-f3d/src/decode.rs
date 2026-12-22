@@ -2560,7 +2560,6 @@ impl<'a> F3dDecodeSession<'a> {
             )));
         }
         let unstated = materials::occurrences::bind(
-            self.ctx,
             &mut self.ir,
             &parents,
             &crate::design::decode::hidden_occurrences::carrier_records(
@@ -2570,6 +2569,7 @@ impl<'a> F3dDecodeSession<'a> {
                     .map_or(&[], |table| table.references.as_slice()),
             ),
             &occurrence_appearances,
+            materials::occurrences::MAX_BOUND_INSTANCES,
         )?;
         self.report.losses.extend(unstated.losses());
         self.report.losses.extend(local.losses);
