@@ -202,6 +202,7 @@ type WalkChunkResult = Result<
         Vec<Mark>,
         Vec<LossNote>,
         Vec<(FeatureId, exactness::Selected)>,
+        Vec<FeatureId>,
     ),
     CodecError,
 >;
@@ -248,12 +249,14 @@ fn resolve_inner(
         .collect();
     let groups_by_scope = groups_by_scope(records);
 
+    let linear_tolerance = ir.tolerances.linear.get();
+    let angular_tolerance = ir.tolerances.angular.get();
     let walk_one = |feature: &mut cadmpeg_ir::design::feature::Feature,
                     stream: &str,
                     scope_record_index: u32,
                     marks: &mut Vec<Mark>,
                     losses: &mut Vec<LossNote>|
-     -> Result<Option<(FeatureId, exactness::Selected)>, CodecError> {
+     -> Result<Option<(FeatureId, exactness::Selected, bool)>, CodecError> {
         let native_ref = feature
             .native_ref
             .as_ref()
@@ -276,6 +279,9 @@ fn resolve_inner(
             datum_element: false,
             assumed_datum: std::cell::Cell::new(false),
             assumed_datum_face: std::cell::Cell::new(false),
+            offset_parent: OffsetParentState::Unchanged,
+            linear_tolerance,
+            angular_tolerance,
             changed: false,
             unstored: 0,
             marks,
@@ -331,6 +337,7 @@ fn resolve_inner(
             Ok(Some((
                 feature.id.clone(),
                 exactness::selected(&feature.definition.operation, groups)?,
+                walker.offset_parent == OffsetParentState::Resolved,
             )))
         } else {
             Ok(None)
@@ -356,6 +363,7 @@ fn resolve_inner(
     }
 
     let mut refreshed = Vec::new();
+    let mut resolved_offset_parents = Vec::new();
     let helpers = cadmpeg_core::parallelism::available_helpers();
     if owned.len() >= 32 && helpers >= 1 {
         let workers = (helpers + 1).min(owned.len());
@@ -390,6 +398,7 @@ fn resolve_inner(
             let mut local_marks = Vec::new();
             let mut local_losses = Vec::new();
             let mut local_refreshed = Vec::new();
+            let mut local_offset_parents = Vec::new();
             let mut err = None;
             for (feature, stream, scope_record_index) in chunk.iter_mut() {
                 match walk_one(
@@ -399,7 +408,12 @@ fn resolve_inner(
                     &mut local_marks,
                     &mut local_losses,
                 ) {
-                    Ok(Some(item)) => local_refreshed.push(item),
+                    Ok(Some((feature_id, selected, resolved_offset_parent))) => {
+                        if resolved_offset_parent {
+                            local_offset_parents.push(feature_id.clone());
+                        }
+                        local_refreshed.push((feature_id, selected));
+                    }
                     Ok(None) => {}
                     Err(error) => {
                         err = Some(error);
@@ -409,23 +423,55 @@ fn resolve_inner(
             }
             *slot = Some(match err {
                 Some(error) => Err(error),
-                None => Ok((local_marks, local_losses, local_refreshed)),
+                None => Ok((
+                    local_marks,
+                    local_losses,
+                    local_refreshed,
+                    local_offset_parents,
+                )),
             });
         };
         cadmpeg_core::parallelism::join_pool(helpers.min(tasks.len() - 1), &run_worker, run_worker);
         for slot in out_slots {
-            let (local_marks, local_losses, local_refreshed) = slot
+            let (local_marks, local_losses, local_refreshed, local_offset_parents) = slot
                 .ok_or_else(|| CodecError::malformed("parallel feature walk skipped a chunk"))??;
             marks.extend(local_marks);
             losses.extend(local_losses);
             refreshed.extend(local_refreshed);
+            resolved_offset_parents.extend(local_offset_parents);
         }
     } else {
         for (feature, stream, scope_record_index) in owned {
-            if let Some(item) = walk_one(feature, stream, scope_record_index, marks, losses)? {
-                refreshed.push(item);
+            if let Some((feature_id, selected, resolved_offset_parent)) =
+                walk_one(feature, stream, scope_record_index, marks, losses)?
+            {
+                if resolved_offset_parent {
+                    resolved_offset_parents.push(feature_id.clone());
+                }
+                refreshed.push((feature_id, selected));
             }
         }
+    }
+
+    if !resolved_offset_parents.is_empty() {
+        let resolved_set: BTreeSet<&FeatureId> = resolved_offset_parents.iter().collect();
+        let kind = F3dLossCode::WorkPlaneOffsetParentInferred.kind();
+        let prefixes: BTreeSet<String> = resolved_set
+            .iter()
+            .map(|id| format!("feature {id}: "))
+            .collect();
+        losses.retain(|loss| {
+            !(loss.code == kind
+                && prefixes
+                    .iter()
+                    .any(|prefix| loss.message.starts_with(prefix)))
+        });
+        marks.retain(|mark| {
+            !(resolved_set.contains(&mark.feature)
+                && mark.exactness == Exactness::Inferred
+                && mark.field
+                    == "value.element.value.inputs.0.reference.value.picks.value.0.witness")
+        });
     }
 
     let mut cleared = BTreeSet::new();
@@ -1967,6 +2013,7 @@ struct EdgeTopo {
 #[derive(Clone)]
 struct FaceTopo {
     surface: SurfaceId,
+    sense: Sense,
     loops: Vec<LoopId>,
     partial: bool,
 }
@@ -2055,6 +2102,7 @@ fn face_topo_from(face: &cadmpeg_ir::topology::Face) -> FaceTopo {
     };
     FaceTopo {
         surface: face.surface.clone(),
+        sense: face.sense,
         loops,
         partial,
     }
@@ -2510,6 +2558,38 @@ impl<'a> TopoIndex<'a> {
             }
         }
         Some((surface, curves))
+    }
+
+    /// The origin and outward unit normal of a planar face, oriented by the
+    /// face's `sense`.
+    fn face_oriented_plane(
+        &self,
+        face: &FaceId,
+    ) -> Option<(cadmpeg_ir::math::Point3, cadmpeg_ir::math::Vector3)> {
+        let (surface_id, sense) = if let Some(topo) = self.overlay.faces.get(face.as_str()) {
+            (&topo.surface, topo.sense)
+        } else {
+            match &self.base {
+                BaseTopoLayer::Borrowed(b) => {
+                    let face_rec = b.faces.get(face.as_str())?;
+                    (&face_rec.surface, face_rec.sense)
+                }
+                BaseTopoLayer::Shared(s) => {
+                    let topo = s.faces.get(face.as_str())?;
+                    (&topo.surface, topo.sense)
+                }
+            }
+        };
+        let InlineSurface::Plane(plane) = self.inline_surface(surface_id.as_str())? else {
+            return None;
+        };
+        let normal = cadmpeg_ir::math::Vector3::from(*plane.frame().axis());
+        let outward = if sense == Sense::Forward {
+            normal
+        } else {
+            cadmpeg_ir::math::Vector3::new(-normal.x, -normal.y, -normal.z)
+        };
+        Some((plane.origin().get(), outward))
     }
 
     fn face_loop_info(&self, face: &FaceId) -> Option<(bool, usize)> {
@@ -3731,6 +3811,14 @@ impl GeometryReach<'_> {
     }
 }
 
+/// Whether `try_resolve_offset_plane_parent` verified and resolved an offset
+/// plane's planar-face parent.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum OffsetParentState {
+    Unchanged,
+    Resolved,
+}
+
 struct FeatureWalker<'a, 'b> {
     states: &'a ScopeStates<'b>,
     slots: &'a OperandSlots<'a>,
@@ -3746,6 +3834,9 @@ struct FeatureWalker<'a, 'b> {
     datum_element: bool,
     assumed_datum: std::cell::Cell<bool>,
     assumed_datum_face: std::cell::Cell<bool>,
+    offset_parent: OffsetParentState,
+    linear_tolerance: f64,
+    angular_tolerance: f64,
     changed: bool,
     /// The picks whose resolved entities a selection anchored at an unstored
     /// state gives up.
@@ -4536,6 +4627,143 @@ impl FeatureWalker<'_, '_> {
             creator = Some(after);
         }
         creator.cloned()
+    }
+
+    /// Resolve a candidate `5662F619` planar-face parent of an offset
+    /// `WorkPlane` when its recipe resolves to a unique planar face in every
+    /// stored entering state and that face's oriented plane matches the
+    /// expected parent plane stored in the pick witness. Returns `true` when
+    /// the plane matched the offset-parent-candidate shape (whether resolved
+    /// or cleanly reverted to an unnamed inferred witness).
+    fn try_resolve_offset_plane_parent(
+        &mut self,
+        plane: &mut cadmpeg_ir::design::construction::Construction<
+            cadmpeg_ir::design::construction::kinds::Plane,
+        >,
+    ) -> bool {
+        use cadmpeg_ir::design::construction::{
+            InputReference, Relation, ScalarDimension, Subject,
+        };
+        use cadmpeg_ir::design::dimension::Dimension;
+        use cadmpeg_ir::math::portable::Portable;
+        use cadmpeg_ir::math::Vector3;
+
+        if plane.resolved.is_none() || plane.inputs.len() != 1 {
+            return false;
+        }
+        let input = &mut plane.inputs[0];
+        if !matches!(
+            input.role,
+            Some(ref role) if role.subject == Subject::Whole && role.relation == Relation::Offset
+        ) || !matches!(
+            input.value,
+            Some(ScalarDimension::Length(Dimension::Parameter(_)))
+        ) {
+            return false;
+        }
+        let Some(InputReference::Picks(picks)) = &mut input.reference else {
+            return false;
+        };
+        let Picks::Named(members) = &mut picks.picks else {
+            return false;
+        };
+        if members.as_slice().len() != 1 {
+            return false;
+        }
+        let pick = &members.as_slice()[0];
+        if pick.resolved.is_some()
+            || pick.context.is_some()
+            || pick.target != (PickTarget::Native { within: None })
+        {
+            return false;
+        }
+        let Some(record) = integer_native_record(pick) else {
+            return false;
+        };
+        let Some(InlineSurface::Plane(expected_parent)) = pick
+            .witness
+            .as_ref()
+            .and_then(|witness| witness.surface.as_ref())
+        else {
+            return false;
+        };
+
+        let expected_origin = expected_parent.origin().get();
+        let expected_normal = Vector3::from(*expected_parent.frame().axis());
+        let sin_angular = self.angular_tolerance.portable_sin();
+        let stored = self.states.anchored_states(self.feature, &picks.at);
+        let key = (self.stream, self.scope_record_index, record);
+        let matched_entity = if stored.is_empty() {
+            None
+        } else {
+            self.slots.resolve_datum(key).and_then(|(kind, slots, _)| {
+                if kind != EntityKind::Face {
+                    return None;
+                }
+                let datum_candidates = self.slots.datum_face_candidates.contains_key(&key);
+                if !datum_candidates && slots.len() != 1 {
+                    return None;
+                }
+                let mut resolved: Option<EntityRef> = None;
+                for slot in slots {
+                    match self.states.slot_entities(
+                        &stored,
+                        self.prefix,
+                        self.brep_source,
+                        EntityKind::Face,
+                        slot,
+                    ) {
+                        0 if datum_candidates => continue,
+                        1 => {}
+                        _ => return None,
+                    }
+                    let entity = self.states.match_slot(
+                        &stored,
+                        self.prefix,
+                        self.brep_source,
+                        EntityKind::Face,
+                        slot,
+                    )?;
+                    if resolved.as_ref().is_some_and(|prev| *prev != entity) {
+                        return None;
+                    }
+                    resolved = Some(entity);
+                }
+                let entity = resolved?;
+                let EntityRef::Face(ref face_id) = entity else {
+                    return None;
+                };
+                let (face_origin, face_normal) = self.states.topo.face_oriented_plane(face_id)?;
+                let delta = Vector3::new(
+                    expected_origin.x - face_origin.x,
+                    expected_origin.y - face_origin.y,
+                    expected_origin.z - face_origin.z,
+                );
+                (face_normal.dot(expected_normal) > 0.0
+                    && face_normal.cross(expected_normal).norm() <= sin_angular
+                    && delta.dot(face_normal).abs() <= self.linear_tolerance)
+                    .then_some(entity)
+            })
+        };
+
+        let mut updated = members.as_slice().to_vec();
+        if let Some(entity) = matched_entity {
+            updated[0].resolved = Some(vec![entity]);
+            self.marks.push(Mark {
+                feature: self.feature.clone(),
+                field: "value.element.value.inputs.0.reference.value.picks.value.0.resolved"
+                    .to_owned(),
+                exactness: Exactness::Derived,
+            });
+            self.offset_parent = OffsetParentState::Resolved;
+            self.changed = true;
+        } else {
+            updated[0].native = None;
+        }
+        if let Ok(rebuilt) = Members::new(updated) {
+            *members = rebuilt;
+        }
+        true
     }
 
     fn construction<K: ConstructionKind>(
@@ -5353,7 +5581,9 @@ impl FeatureWalker<'_, '_> {
             FeatureOperation::Datum(datum) => {
                 match &mut datum.element {
                     DatumElement::Plane(plane) => {
-                        self.construction("element.value", plane, ExpectedKind::Any);
+                        if !self.try_resolve_offset_plane_parent(plane) {
+                            self.construction("element.value", plane, ExpectedKind::Any);
+                        }
                     }
                     DatumElement::Axis(axis) => {
                         self.construction("element.value", axis, ExpectedKind::Any);
@@ -5725,6 +5955,18 @@ impl FeatureWalker<'_, '_> {
     }
 }
 
+/// The first vertex in pick order with more than two of the selected edges, and
+/// the number of its edges.
+fn first_branch<'a>(
+    ends: &'a [[VertexId; 2]],
+    adjacency: &HashMap<&VertexId, Vec<usize>>,
+) -> Option<(&'a VertexId, usize)> {
+    ends.iter()
+        .flatten()
+        .map(|vertex| (vertex, adjacency[vertex].len()))
+        .find(|(_, incident)| *incident > 2)
+}
+
 fn order_loft_edge_picks(
     picks: &mut Vec<Picked>,
     marks: &mut [(usize, Exactness)],
@@ -5778,10 +6020,9 @@ fn order_loft_edge_picks(
         adjacency.entry(start).or_default().push(idx);
         adjacency.entry(end).or_default().push(idx);
     }
-    if let Some((vertex, incident)) = adjacency.iter().find(|(_, list)| list.len() > 2) {
+    if let Some((vertex, incident)) = first_branch(&ends, &adjacency) {
         return Err(format!(
-            "selected edges branch at vertex {vertex} ({} incident edges) rather than forming a single loop",
-            incident.len()
+            "selected edges branch at vertex {vertex} ({incident} incident edges) rather than forming a single loop"
         ));
     }
     let mut visited = vec![false; picks.len()];

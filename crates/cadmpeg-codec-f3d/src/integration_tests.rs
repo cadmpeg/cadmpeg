@@ -63,6 +63,7 @@ mod occurrence_appearances;
 mod optional_payloads;
 mod patch_session;
 mod pcurve_uv_offset;
+mod placement_frames;
 mod placement_history;
 mod position;
 mod procedural_support;
