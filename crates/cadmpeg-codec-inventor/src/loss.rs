@@ -1368,6 +1368,7 @@ mod tests {
                 "feature.rectangular-pattern-operands-native",
                 "feature.rectangular-pattern-computation-assumed",
                 "feature.circular-pattern-operands-native",
+                "feature.circular-pattern-count-copy-assumed",
                 "feature.circular-pattern-angle-step-assumed",
                 "feature.circular-pattern-mode-unread",
                 "feature.circular-pattern-omissions-assumed",
