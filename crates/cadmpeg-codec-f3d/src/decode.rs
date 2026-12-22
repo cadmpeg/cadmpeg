@@ -6797,7 +6797,7 @@ fn apply_body_opacities(
         .filter(|visibility| {
             visibility
                 .display
-                .is_some_and(|display| display.is_assumed())
+                .is_some_and(crate::records::bodies::BodyDisplay::is_assumed)
         })
         .count();
     if assumed != 0 {
