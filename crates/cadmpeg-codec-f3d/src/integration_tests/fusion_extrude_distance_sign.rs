@@ -5,7 +5,12 @@
 //! 20 x 20 x 10 mm box that spans z 0..10. The sketch normal is +Z. The cut
 //! travels the signed distance along the sketch normal.
 
+use std::io::Cursor;
+
+use cadmpeg_ir::{Codec, DecodeOptions};
+
 use crate::test_support::design_facts::{feature, operation, picks, rows, scalar, wire};
+use crate::F3dCodec;
 
 /// Allowance on a volume that the source states to three decimals, in mm³.
 const SOURCE_VOLUME_TOLERANCE: f64 = 1e-3;
@@ -18,8 +23,10 @@ const BOX_VOLUME: f64 = 4000.0;
 
 /// The z interval that Extrude2 sweeps, and the measured volume of the one
 /// body.
-fn cut(bytes: &'static [u8]) -> ((f64, f64), f64) {
-    let result = super::default_corpus_decode(bytes);
+fn cut(bytes: &[u8]) -> ((f64, f64), f64) {
+    let result = F3dCodec
+        .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
+        .expect("decode the corpus file");
     let validation = cadmpeg_ir::validate_neutral(result.ir()).unwrap();
     assert!(validation.is_ok(), "{validation:#?}");
     let report = cadmpeg_measure::test_support::round_trip::measured("extrude sign", result.ir())
@@ -74,7 +81,7 @@ fn cut(bytes: &'static [u8]) -> ((f64, f64), f64) {
     ((base.min(end), base.max(end)), volume)
 }
 
-fn assert_cut(bytes: &'static [u8], expected: (f64, f64), expected_volume: f64) {
+fn assert_cut(bytes: &[u8], expected: (f64, f64), expected_volume: f64) {
     let ((low, high), volume) = cut(bytes);
     assert!(
         (low - expected.0).abs() < LENGTH_TOLERANCE && (high - expected.1).abs() < LENGTH_TOLERANCE,

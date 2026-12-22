@@ -11,7 +11,9 @@ use crate::F3dCodec;
 #[test]
 fn an_assemble_scope_with_associated_tail_references_projects_its_joint() {
     let bytes = include_bytes!("../../../../corpus/f3d/joint_revolute_limits.f3d");
-    let result = super::default_corpus_decode(bytes);
+    let result = F3dCodec
+        .decode(&mut Cursor::new(&bytes[..]), &DecodeOptions::default())
+        .expect("decode the corpus file");
     let validation = cadmpeg_ir::validate_neutral(result.ir()).unwrap();
     assert!(validation.is_ok(), "{validation:#?}");
     let joints = result

@@ -2,7 +2,12 @@
 //! CC0 Fusion saves of root-level component occurrences whose placements are
 //! set when the occurrence is created or moved after it.
 
+use std::io::Cursor;
+
+use cadmpeg_ir::{Codec, DecodeOptions};
+
 use crate::loss::F3dLossCode;
+use crate::F3dCodec;
 
 const TOLERANCE_MM: f64 = 1e-9;
 
@@ -19,8 +24,10 @@ const MINUS_X: [f64; 3] = [-1.0, 0.0, 0.0];
 const MOVED_B: Placement = ("B", [30.0, 15.0, 5.0], Y, MINUS_X);
 const ORIGIN_A: Placement = ("A", [0.0, 0.0, 0.0], X, Y);
 
-fn decoded(bytes: &'static [u8]) -> std::sync::Arc<cadmpeg_ir::DecodeResult> {
-    let result = super::default_corpus_decode(bytes);
+fn decoded(bytes: &[u8]) -> cadmpeg_ir::DecodeResult {
+    let result = F3dCodec
+        .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
+        .expect("decode the corpus file");
     let validation = cadmpeg_ir::validate_neutral(result.ir()).unwrap();
     assert!(validation.is_ok(), "{validation:#?}");
     for code in [

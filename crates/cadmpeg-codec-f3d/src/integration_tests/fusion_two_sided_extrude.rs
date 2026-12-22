@@ -2,11 +2,18 @@
 //! A CC0 Fusion save of two-sided distance Extrudes with every sign pair of
 //! their side distances, wall-thickness Extrudes, and a drafted Extrude.
 
+use std::io::Cursor;
+
+use cadmpeg_ir::{Codec, DecodeOptions};
+
 use crate::test_support::design_facts::{feature, operation, scalar, wire};
+use crate::F3dCodec;
 
 fn decoded() -> serde_json::Value {
     let bytes = include_bytes!("../../../../corpus/f3d/extrude_two_sided_signs.f3d");
-    let result = super::default_corpus_decode(bytes);
+    let result = F3dCodec
+        .decode(&mut Cursor::new(&bytes[..]), &DecodeOptions::default())
+        .expect("decode the corpus file");
     let validation = cadmpeg_ir::validate_neutral(result.ir()).unwrap();
     assert!(validation.is_ok(), "{validation:#?}");
     wire(result.ir())

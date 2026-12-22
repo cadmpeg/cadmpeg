@@ -2,15 +2,21 @@
 //! CC0 Fusion saves of Box primitives: a negative height, a join onto a face,
 //! and a box whose sizes changed after it was placed.
 
+use std::io::Cursor;
+
+use cadmpeg_ir::{Codec, DecodeOptions};
 use serde_json::Value;
 
 use crate::test_support::design_facts::{feature, operation, rows, scalar, wire};
+use crate::F3dCodec;
 
 const TOLERANCE_MM: f64 = 1e-6;
 
 /// The box feature and the model-space extents of the box that it states.
-fn box_extents(bytes: &'static [u8]) -> (Value, [[f64; 3]; 2]) {
-    let result = super::default_corpus_decode(bytes);
+fn box_extents(bytes: &[u8]) -> (Value, [[f64; 3]; 2]) {
+    let result = F3dCodec
+        .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
+        .expect("decode the corpus file");
     let validation = cadmpeg_ir::validate_neutral(result.ir()).unwrap();
     assert!(validation.is_ok(), "{validation:#?}");
     let wire = wire(result.ir());

@@ -11,8 +11,8 @@ use crate::test_support::design_facts::{operation, pick_records, rows, wire};
 /// The decode of a corpus file, after checking that the neutral model
 /// validates and that the paste resolves its sources and inserts its copies
 /// with a construction.
-fn decoded(bytes: &'static [u8]) -> std::sync::Arc<cadmpeg_ir::DecodeResult> {
-    let result = super::corpus_decode(bytes);
+fn decoded(bytes: &[u8]) -> cadmpeg_ir::DecodeResult {
+    let result = crate::test_support::native_fixture::decode_full(bytes);
     let validation = cadmpeg_ir::validate_neutral(result.ir()).unwrap();
     assert!(validation.is_ok(), "{validation:#?}");
     let code = F3dLossCode::FeaturePasteSourcesUnresolved.kind();

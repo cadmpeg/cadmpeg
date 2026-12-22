@@ -10,7 +10,7 @@ fn a_mirrored_then_removed_body_is_generated_by_the_extrude_that_made_it() {
     // Fusion: Extrude1, a cut, Mirror1 of the body across YZ as a new body,
     // then RemoveBody of the original. The final model holds the copy.
     let bytes = include_bytes!("../../../../corpus/f3d/mirror_remove.f3d");
-    let result = super::corpus_decode(bytes);
+    let result = crate::test_support::native_fixture::decode_full(bytes);
     let validation = cadmpeg_ir::validate_neutral(result.ir()).unwrap();
     assert!(validation.is_ok(), "{validation:#?}");
     assert_eq!(result.ir().geometry.bodies.len(), 1);

@@ -6,12 +6,18 @@
 //! sketches of three frames; and open chains of lines and arcs that close
 //! their chord on either side.
 
+use std::io::Cursor;
+
+use cadmpeg_ir::{Codec, DecodeOptions};
 use serde_json::Value;
 
 use crate::test_support::design_facts::{operation, picks, rows, scalar, wire};
+use crate::F3dCodec;
 
-fn decoded(bytes: &'static [u8]) -> Value {
-    let result = super::default_corpus_decode(bytes);
+fn decoded(bytes: &[u8]) -> Value {
+    let result = F3dCodec
+        .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
+        .expect("decode the corpus file");
     validated_wire(result.ir())
 }
 
@@ -502,7 +508,9 @@ fn an_open_chain_puts_side_one_on_the_side_that_its_chord_closes() {
             [40.0, 10.0, 5.0],
         ),
     ] {
-        let result = super::default_corpus_decode(bytes);
+        let result = F3dCodec
+            .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
+            .expect("decode the corpus file");
         let ir = validated_wire(result.ir());
         let (_, extrude) = thin_extrude(&ir);
         let stated = wall(&ir, &extrude["output"]["body"]["thickness"]);

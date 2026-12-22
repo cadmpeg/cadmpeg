@@ -3,13 +3,19 @@
 //! consumed-body lists.
 
 use cadmpeg_core::serde_erase::json;
+use std::io::Cursor;
 
+use cadmpeg_ir::{Codec, DecodeOptions};
 use serde_json::Value;
+
+use crate::F3dCodec;
 
 /// The native operation of the one Combine scope of a corpus file and the
 /// decode loss codes.
-fn combine_operation(bytes: &'static [u8]) -> (Value, Vec<String>) {
-    let result = super::default_corpus_decode(bytes);
+fn combine_operation(bytes: &[u8]) -> (Value, Vec<String>) {
+    let result = F3dCodec
+        .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
+        .expect("decode the corpus file");
     let codes = result
         .report()
         .losses
