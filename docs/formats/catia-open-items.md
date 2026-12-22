@@ -178,7 +178,7 @@ This document uses ASD-STE100 Simplified Technical English. Record names, field 
 
 **Conflict.** The current owner-first head interpretation groups records by runtime class. The paired definition suffix identifies that class; the next head operand selects the owner. Compact references and escaped `80` references use different identity encodings. Applying a one-based correction to the escaped form selects the wrong owner or a sketch itself.
 
-### DI-30. Value-block selector indexing and value-program owners
+### DI-30. Source-schema selector indexing
 
 **Question.** Is the fixed-width ordinal of a `7C0B` value-block selector zero-based or one-based, and how does a selected value program bind to its owner?
 
