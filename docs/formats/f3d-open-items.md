@@ -4632,9 +4632,9 @@ In the leading-flag form, a placement set when the occurrence is created is its 
 
 **Question.** Does a u32 lane of `1` in a two-opaque-byte planar sketch-curve tail mark construction geometry?
 
-**Known.** In the three-opaque-byte tail the u32 after the tail marker is `1`, and the byte after it is the construction flag. In the two-opaque-byte tail the byte after the u32 lane is always `1`, and the lane is `0` or `1`. The decoder reads a lane of `1` as construction geometry and charges `sketch.curve-tail-construction-assumed` for every two-opaque-byte tail.
+**Known.** In the three-opaque-byte tail the u32 after the tail marker is `1`, and the byte after it is the construction flag. In the two-opaque-byte tail the byte after the u32 lane is always `1`, and the lane is `0` or `1`. The decoder reads a lane of `1` as construction geometry and charges `sketch.curve-tail-construction-assumed` for every two-opaque-byte tail. The first pad byte after two or three point references, or the third pad byte after one, can be `1` in this tail and in the three-opaque-byte tail with u32 `0` and flag byte `1`. An `Extrude`'s stored region loops name curves that store it, every curve of a Sketch can store it, and in one Sketch such curves stand beside curves of lane `1`. The decoder gives it no reading; a tail that stores it after one or three references stays unread.
 
-**Need.** Two-opaque-byte tails of curves with a known construction status, for lane `0` and for lane `1`.
+**Need.** Two-opaque-byte tails of curves with a known construction status, for lane `0` and for lane `1`, and the state that sets the pad byte.
 
 ### DR-895. Direction record of an inactive rectangular-pattern direction one
 

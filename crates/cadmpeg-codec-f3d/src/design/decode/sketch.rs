@@ -4738,7 +4738,7 @@ fn decode_sketch_curve_identities_with_frames(
             "{short_tails} planar sketch curve(s) in {stream} store two opaque bytes in the tail; the byte before the u32 lane is read as the tail marker."
         )));
         losses.push(F3dLossCode::SketchCurveTailConstructionAssumed.note(format!(
-            "{short_tails} planar sketch curve(s) in {stream} store two opaque bytes in the tail; a u32 lane of 1 is read as construction geometry."
+            "{short_tails} planar sketch curve(s) in {stream} store two opaque bytes in the tail; a u32 lane of 1 is read as construction geometry, and a first pad byte of 1 carries no reading (DR-898)."
         )));
     }
     if typed_tails != 0 {
@@ -5297,7 +5297,7 @@ fn planar_curve_tail_for_payload(
     if let Some(lane) = short_lane(tail, pad.fields) {
         return Some(PlanarCurveTail {
             marker: *tail.get(pad.fields + 2)?,
-            construction: Some(lane == 1 || pad.first == 1),
+            construction: Some(lane == 1),
             short: true,
             fixed: (references == 2).then_some(pad.third == 1),
             typed_assumed: false,
@@ -5307,7 +5307,8 @@ fn planar_curve_tail_for_payload(
     Some(PlanarCurveTail {
         marker: fields.marker,
         construction: fields.lane.zip(fields.flag).and_then(|pair| match pair {
-            (0, 1) | (1, 0) => Some(pad.first == 1),
+            (1, 0) => Some(pad.first == 1),
+            (0, 1) => Some(false),
             (1, 1) => Some(true),
             _ => None,
         }),

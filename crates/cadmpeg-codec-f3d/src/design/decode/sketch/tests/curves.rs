@@ -754,6 +754,39 @@ fn a_fixed_line_reads_the_two_opaque_byte_form() {
 }
 
 #[test]
+fn the_first_pad_byte_of_a_two_opaque_byte_tail_states_no_construction() {
+    let first_pad = 133 + 96 + 22;
+    for (lane, construction) in [(0, false), (1, true)] {
+        let mut bytes = lane_tail(&[7, 8], lane);
+        bytes[first_pad] = 1;
+        let tail = crate::design::decode::sketch::planar_curve_tail(&bytes, 133)
+            .expect("a short line tail");
+        assert!(tail.short);
+        assert_eq!(tail.construction, Some(construction), "lane {lane}");
+        assert_eq!(tail.fixed, Some(false));
+    }
+}
+
+#[test]
+fn the_first_pad_byte_states_construction_only_before_u32_one_and_a_zero_flag() {
+    let first_pad = 133 + 96 + 22;
+    for (lane, flag, construction) in [(1u8, 0, true), (0, 1, false), (1, 1, true)] {
+        let mut bytes = planar_tail(133, 2, 0);
+        bytes[first_pad] = 1;
+        bytes[first_pad + 7] = lane;
+        bytes[first_pad + 11] = flag;
+        let tail = crate::design::decode::sketch::planar_curve_tail(&bytes, 133)
+            .expect("a three-opaque-byte line tail");
+        assert!(!tail.short);
+        assert_eq!(
+            tail.construction,
+            Some(construction),
+            "lane {lane} flag {flag}"
+        );
+    }
+}
+
+#[test]
 fn a_two_opaque_byte_tail_of_one_or_three_references_states_no_fixed_line() {
     for references in [1usize, 3] {
         let mut bytes = vec![0xAA; 133 + 96];
