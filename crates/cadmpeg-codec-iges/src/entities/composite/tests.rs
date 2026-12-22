@@ -1306,6 +1306,26 @@ fn repeated_nested_composites_flatten_within_the_entity_budget() {
     ctx.charge_entities(4096, "verify composite cache leaves entity budget intact")
         .expect("cached poles are not additional entities");
 
+    // Level six has 129 poles, but its repeated child has only 65. A
+    // cache-hit-only guard would accept this oversized root at a limit of 128.
+    for limit in [128, 129] {
+        let mut bounded = DecodePolicy::service();
+        bounded.limits.max_entities = limit;
+        let arena = DecodeArena::new();
+        let (ctx, _) = DecodeContext::from_root_bytes(&[0], &arena, &bounded).unwrap();
+        let result = bounded_nurbs_for_curve(&ir, &levels[6], &ctx, None);
+        if limit == 128 {
+            assert!(result
+                .expect_err("oversized on first expansion")
+                .non_resource()
+                .is_err());
+        } else {
+            assert!(result.unwrap().is_some());
+            ctx.charge_entities(limit, "unchanged entity allowance")
+                .unwrap();
+        }
+    }
+
     let arena = DecodeArena::new();
     let (ctx, _) = DecodeContext::from_root_bytes(&[0], &arena, &policy).unwrap();
     assert!(bounded_nurbs_for_curve(&ir, &levels[50], &ctx, None)

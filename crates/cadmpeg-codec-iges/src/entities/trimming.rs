@@ -15,7 +15,7 @@ use crate::directory::{DirectoryEntry, UseFlag};
 use crate::global::{ProjectedGlobal, RealPrecision};
 use crate::loss::IgesLossCode;
 use crate::parameter::{ParameterRecord, TokenValue};
-use cadmpeg_core::decode::{u64_from_index, DecodeContext};
+use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::draft::{CommitSession, ModelDraft};
 use cadmpeg_ir::eval::finite_or_refusal;
@@ -595,11 +595,6 @@ impl PcurveCollection<'_, '_, '_> {
             .get(curve_id)
             .filter(|(collected_at, _)| depth <= *collected_at)
         {
-            // Bound a single expansion without debiting repeated cache hits.
-            let count = u64_from_index(pieces.len());
-            if count > self.ctx.policy().limits.max_entities {
-                self.ctx.charge_entities(count, "iges_pcurve_pieces")?;
-            }
             return Ok(Some(pieces.clone()));
         }
         let curve = self
@@ -631,6 +626,11 @@ impl PcurveCollection<'_, '_, '_> {
                     let Some(child_pieces) = self.collect(&segment.curve, depth + 1)? else {
                         return Ok(None);
                     };
+                    let count = pieces
+                        .len()
+                        .checked_add(child_pieces.len())
+                        .ok_or_else(|| CodecError::malformed("IGES pcurve piece count overflow"))?;
+                    super::composite::check_expansion(self.ctx, count, "iges_pcurve_pieces")?;
                     pieces.extend(child_pieces);
                 }
                 pieces
@@ -638,6 +638,9 @@ impl PcurveCollection<'_, '_, '_> {
         };
         if pieces.is_empty() {
             return Ok(None);
+        }
+        if segments.is_some() {
+            super::composite::check_expansion(self.ctx, pieces.len(), "iges_pcurve_pieces")?;
         }
         if depth > 0 && segments.is_some() {
             self.collected

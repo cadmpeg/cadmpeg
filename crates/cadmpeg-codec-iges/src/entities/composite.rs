@@ -1355,6 +1355,21 @@ fn bounded_edge_for_curve(
 /// which it flattened.
 type FlattenedComposites = HashMap<CurveId, (usize, (NurbsCurve, [f64; 2]))>;
 
+/// Bound one materialized result, not the number of times it was referenced.
+/// Within the limit no entities are admitted or debited. Above it the normal
+/// refusal path records the resource error on the session.
+pub(super) fn check_expansion(
+    ctx: &DecodeContext<'_>,
+    count: usize,
+    operation: &'static str,
+) -> Result<(), CodecError> {
+    let count = u64_from_index(count);
+    if count > ctx.policy().limits.max_entities {
+        ctx.charge_entities(count, operation)?;
+    }
+    Ok(())
+}
+
 fn bounded_nurbs_for_id(
     ir: &CadIr,
     curve_id: &CurveId,
@@ -1389,15 +1404,10 @@ fn bounded_nurbs_for_id(
             .get(curve_id)
             .filter(|(flattened_at, _)| depth <= *flattened_at)
         {
-            // Reuse does not admit entities. Still refuse a single expansion
-            // larger than the entire policy before cloning a doubling DAG.
-            let poles = u64_from_index(nurbs.pole_count());
-            if poles > ctx.policy().limits.max_entities {
-                ctx.charge_entities(poles, "iges_composite_flatten")?;
-            }
             return Ok(Some((nurbs.clone(), *range)));
         }
         let mut children = Vec::new();
+        let mut minimum_poles = 1usize;
         for segment in segments {
             let Some(child) = bounded_nurbs_for_id(
                 ir,
@@ -1411,6 +1421,12 @@ fn bounded_nurbs_for_id(
             else {
                 return Ok(None);
             };
+            // Each join can eliminate at most one pole. Bound the accumulated
+            // children before retaining another copy, then check degree elevation.
+            minimum_poles = minimum_poles
+                .checked_add(child.0.pole_count() - 1)
+                .ok_or_else(|| CodecError::malformed("IGES composite pole count overflow"))?;
+            check_expansion(ctx, minimum_poles, "iges_composite_flatten")?;
             let (curve, range) = if segment.same_sense {
                 child
             } else {
@@ -1421,6 +1437,11 @@ fn bounded_nurbs_for_id(
         let Some(concatenated) = concatenate_nurbs(ctx, children, join_tolerance)? else {
             return Ok(None);
         };
+        check_expansion(
+            ctx,
+            concatenated.nurbs.pole_count(),
+            "iges_composite_flatten",
+        )?;
         let range = [0.0, concatenated.segments.end()];
         if depth > 0 {
             flattened.insert(
