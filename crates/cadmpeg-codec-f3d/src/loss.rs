@@ -735,6 +735,9 @@ pub(crate) enum F3dLossCode {
     HistoryMemberComponentUnstated,
     /// A coordinate frame retains its source construction references and expressions.
     CoordinateSystemConstructionNative,
+    /// A `CoordinateSystem` carrier with three or four inputs, read by the
+    /// layout of the forms with one and two inputs.
+    CoordinateSystemInputCountAssumed,
     /// A coordinate-system scope has an unresolved solved frame.
     CoordinateSystemFrameUnresolved,
     /// A `Fillet` edge is inferred from blend geometry; no two supports share it.
@@ -1917,6 +1920,9 @@ impl F3dLossCode {
             Self::HistoryStateInferred => "history.state-inferred",
             Self::HistorySketchOwnerAssumed => "history.sketch-owner-assumed",
             Self::HistoryMemberComponentUnstated => "history.member-component-unstated",
+            Self::CoordinateSystemInputCountAssumed => {
+                "feature.coordinate-system-input-count-assumed"
+            }
             Self::CoordinateSystemConstructionNative => {
                 "feature.coordinate-system-construction-native"
             }
@@ -2828,6 +2834,7 @@ impl F3dLossCode {
             | Self::HistorySketchOwnerAssumed
             | Self::HistoryMemberComponentUnstated
             | Self::CoordinateSystemConstructionNative
+            | Self::CoordinateSystemInputCountAssumed
             | Self::CoordinateSystemFrameUnresolved
             | Self::HistoricalFilletEdgeInferred
             | Self::HistoricalSweepWireReferenceAssumed
@@ -3477,6 +3484,7 @@ impl F3dLossCode {
             | Self::HistorySketchOwnerAssumed
             | Self::HistoryMemberComponentUnstated
             | Self::CoordinateSystemConstructionNative
+            | Self::CoordinateSystemInputCountAssumed
             | Self::CoordinateSystemFrameUnresolved
             | Self::HistoricalFilletEdgeInferred
             | Self::HistoricalSweepWireReferenceAssumed
@@ -4279,6 +4287,7 @@ mod tests {
                 "history.sketch-owner-assumed",
                 "history.member-component-unstated",
                 "feature.coordinate-system-construction-native",
+                "feature.coordinate-system-input-count-assumed",
                 "feature.coordinate-system-frame-unresolved",
                 "history.fillet-edge-inferred",
                 "history.edge-selection-inferred",
