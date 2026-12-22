@@ -362,7 +362,7 @@ fn of_open_group(
     let candidates = stream.and_then(|stream| {
         profile_curve_selection_candidates(group, stream, &selection.path_resolution(), true, true)
     });
-    let Some((owner, entries)) = candidates.filter(|(owner, _)| *owner == sketch.id) else {
+    let Some((_, entries)) = candidates.filter(|(owner, _)| *owner == sketch.id) else {
         return Ok(None);
     };
     let mut entries = entries.into_iter();
