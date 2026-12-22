@@ -1828,6 +1828,23 @@ Unstated regions:
 - `39..48` (9 B): The zero bytes before the state value are the same as the non-terminal variant.
 - `56..64` (8 B): The zero bytes before the coordinate tag are the same as the non-terminal variant.
 
+## `sketch_block_instance_name_tail`
+
+Spec §2 · layout: byte offsets · size: 30 B
+
+Offsets begin at the byte after the UTF-16LE feature name.
+
+Parsed by:
+- `crates/cadmpeg-codec-sldprt/src/resolved_features/reference_geometry.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 28 | 2 | `definition` | `u16` | little | spec | At name-end +28, a sketch-block instance writes a u16 LE |
+
+Unstated regions:
+
+- `0..28` (28 B): The named-object header and the head of the feature block.
+
 ## `reference_point_short_solved_cache`
 
 Spec §2 · layout: byte offsets · size: 277 B
