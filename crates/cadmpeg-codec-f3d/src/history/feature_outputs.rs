@@ -372,7 +372,7 @@ pub(crate) fn bind_source_outputs(
                         .collect::<Vec<_>>(),
                 ));
                 let cvar = std::sync::Condvar::new();
-                let consumer_count = chunk_count.saturating_sub(1).max(1);
+                let consumer_count = chunk_count.checked_sub(1).map_or(1, |n| n.max(1));
                 let mut ordered = crate::scoped::scope(|scope| {
                     let producer = scope.spawn(|| {
                         history_ref.warm_checkpoints_streaming(last_rank, |bucket| {

@@ -261,7 +261,11 @@ pub fn partition_record_batches(
     }
     let mut units: Vec<Vec<usize>> = components.into_values().collect();
     units.sort_by_key(|u| (std::cmp::Reverse(u.len()), u[0]));
-    let batch_count = workers.saturating_mul(2).max(1).min(units.len());
+    let batch_count = workers
+        .checked_mul(2)
+        .unwrap_or(units.len())
+        .max(1)
+        .min(units.len());
     let mut batches: Vec<(usize, Vec<usize>)> = (0..batch_count).map(|_| (0, Vec::new())).collect();
     for unit in units {
         if let Some((load, members)) = batches.iter_mut().min_by_key(|(load, _)| *load) {
@@ -2933,7 +2937,9 @@ impl StreamUnits {
                     origins.$name = if len == 0 {
                         ArenaOrigins::Identity(0)
                     } else {
-                        ArenaOrigins::Full(vec![NEW; len])
+                        let mut full = Vec::new();
+                        full.resize(len, NEW);
+                        ArenaOrigins::Full(full)
                     };
                 } else if (dirty_arenas_mask & bit) == 0 {
                     runs[arena] = std::mem::take(&mut self.runs[arena]);

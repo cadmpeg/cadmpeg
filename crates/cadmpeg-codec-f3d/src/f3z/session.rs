@@ -168,7 +168,9 @@ impl<'a> StreamingMemberPool<'a> {
                     if let Some(prio) = chosen {
                         let weight = self.weights[prio];
                         state.inflight.insert(prio);
-                        state.inflight_bytes = state.inflight_bytes.saturating_add(weight);
+                        if let Some(next_bytes) = state.inflight_bytes.checked_add(weight) {
+                            state.inflight_bytes = next_bytes;
+                        }
                         break prio;
                     }
                     while state.next_idx < self.order.len()
@@ -183,15 +185,17 @@ impl<'a> StreamingMemberPool<'a> {
                     }
                     let next = state.next_idx;
                     let weight = self.weights[next];
-                    let active = state.inflight_bytes.saturating_add(state.ready_bytes);
-                    let fits_budget = active == 0
+                    let active = state.inflight_bytes.checked_add(state.ready_bytes);
+                    let fits_budget = active == Some(0)
                         || active
-                            .checked_add(weight)
+                            .and_then(|cur| cur.checked_add(weight))
                             .is_some_and(|sum| sum <= MEMBER_INFLIGHT_WEIGHT_BUDGET);
                     if state.ready.len() < ready_cap && fits_budget {
                         state.next_idx += 1;
                         state.inflight.insert(next);
-                        state.inflight_bytes = state.inflight_bytes.saturating_add(weight);
+                        if let Some(next_bytes) = state.inflight_bytes.checked_add(weight) {
+                            state.inflight_bytes = next_bytes;
+                        }
                         break next;
                     }
                     state = self
@@ -205,12 +209,16 @@ impl<'a> StreamingMemberPool<'a> {
             {
                 let mut state = lock();
                 state.inflight.remove(&idx);
-                state.inflight_bytes = state.inflight_bytes.saturating_sub(weight);
+                if let Some(next_bytes) = state.inflight_bytes.checked_sub(weight) {
+                    state.inflight_bytes = next_bytes;
+                }
                 if !state.cancelled {
                     match decoded {
                         Ok(member) => {
                             state.ready.insert(idx, (member, weight));
-                            state.ready_bytes = state.ready_bytes.saturating_add(weight);
+                            if let Some(next_bytes) = state.ready_bytes.checked_add(weight) {
+                                state.ready_bytes = next_bytes;
+                            }
                         }
                         Err(_) => {
                             state.failed.insert(idx);
@@ -233,7 +241,9 @@ impl<'a> StreamingMemberPool<'a> {
             while let Some((&first_pos, _)) = state.ready.first_key_value() {
                 if first_pos < req_pos && first_pos < self.root_dfs_len {
                     if let Some((_, (_, weight))) = state.ready.pop_first() {
-                        state.ready_bytes = state.ready_bytes.saturating_sub(weight);
+                        if let Some(next_bytes) = state.ready_bytes.checked_sub(weight) {
+                            state.ready_bytes = next_bytes;
+                        }
                         evicted = true;
                     }
                 } else {
@@ -246,7 +256,9 @@ impl<'a> StreamingMemberPool<'a> {
         }
         loop {
             if let Some((member, weight)) = state.ready.remove(&req_pos) {
-                state.ready_bytes = state.ready_bytes.saturating_sub(weight);
+                if let Some(next_bytes) = state.ready_bytes.checked_sub(weight) {
+                    state.ready_bytes = next_bytes;
+                }
                 self.cvar.notify_all();
                 return Some(member);
             }

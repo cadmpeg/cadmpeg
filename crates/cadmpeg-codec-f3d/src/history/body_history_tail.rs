@@ -532,7 +532,7 @@ fn precompute_touch_cache<'h>(
                 .collect::<Vec<_>>(),
         ));
         let cvar = std::sync::Condvar::new();
-        let consumer_count = chunks.len().saturating_sub(1).max(1);
+        let consumer_count = chunks.len().checked_sub(1).map_or(1, |n| n.max(1));
         let mut ordered = crate::scoped::scope(|scope| {
             let producer = scope.spawn(|| {
                 history.warm_checkpoints_streaming(max_needed_rank, |bucket| {

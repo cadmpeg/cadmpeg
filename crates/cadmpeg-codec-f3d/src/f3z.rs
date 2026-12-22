@@ -139,7 +139,7 @@ fn decode_with_compact<'a>(
                 .map(|id| session.member_working_bytes(id))
                 .collect();
             let pool = session::StreamingMemberPool::new(&order, root_dfs_len, &weights);
-            let ready_cap = stream_workers.saturating_mul(2);
+            let ready_cap = stream_workers.checked_mul(2).unwrap_or(order.len());
             let pool_ref = &pool;
             let session_ref = &session;
             let result = std::thread::scope(|scope| {
