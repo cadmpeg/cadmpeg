@@ -1184,8 +1184,15 @@ and the opposite side when it is false; an absent `keepFront` is then read as
 false. The decoder reads the front side as the side the tool's oriented
 normal points to and charges `history.split-side-assumed` for each one-side
 split (ONSHAPE-042).
+A single construction-plane creation query names the plane feature as the tool.
+The plane must precede the split, be unsuppressed, and have a resolved frame.
+Default planes use the same rule. A plane tool for `PART` still requires every
+target body to resolve at the feature input.
 `FACE` cuts `faceTargets` with
-`faceTools`. `projectionType` selects `NORMAL_TO_TARGET` or `DIRECTION`.
+`faceTools`. A plane tool uses intersection. A stored `projectionType`,
+`directionQuery` or `useSketchPlaneDirection` has no effect on a plane tool.
+The front side of the default plane `Front` is the side of its normal `-Y`.
+Other tools with no `projectionType` remain unresolved. `projectionType` selects `NORMAL_TO_TARGET` or `DIRECTION`.
 `DIRECTION` uses the sketch normal when `useSketchPlaneDirection` is true;
 otherwise `directionQuery` supplies the direction. Active `useTrimmed` and
 `keepToolSurfaces` controls require an unresolved operation. Unread parameters
