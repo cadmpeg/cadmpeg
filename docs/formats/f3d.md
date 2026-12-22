@@ -2699,13 +2699,13 @@ associated-reference count `A`, `A` nonnull references, the three state bytes of
 the feature item tail, each `0` or `1`, a
 nonnull reference, an optional zero separator of length `S` (`0` or `1`), the
 previous history word, a u32 word, a finite f64, an independent u32 word, a
-nonnull reference, two boolean bytes, a nonnull reference, and either two zero
+nonnull reference, two flag bytes, a nonnull reference, and either two zero
 bytes or a closing reference to the scope itself and one zero byte (`C = 1`).
-The first boolean byte is `s0` of the feature item tail. In scope versions 3 and
-5, a scope of a suppressed timeline item can store the state bytes `01 01 00`
-and the boolean bytes `01 00`. In scope version 3, it can also store the state
-bytes `00 01 00` with the same boolean bytes. It keeps its connectors, locators
-and alignment owners. The meaning of the second boolean byte is open (DR-249).
+The two flag bytes are the no-result flag `s0` and the rolled-back flag `s1` of
+the feature item tail, each `0` or `1`. In scope versions 3 and 5, a scope of a
+suppressed timeline item can store the state bytes `01 01 00` with `s0 = 1` and
+`s1 = 0`. In scope version 3, it can also store the state bytes `00 01 00` with
+the same flags. It keeps its connectors, locators and alignment owners.
 Most scopes store `A = 0` and `C = 0`. Others store `A = 2`, naming the
 scope itself and the second connector's construction record, together with
 `C = 1`; what selects this form is open (DR-1081). With plain references,
@@ -2718,7 +2718,7 @@ tail is 108 bytes, and the previous history word is at tail offset 52; what
 selects `S = 0` is open (DR-1042). With `A = 2`, `C = 1` and the added
 reference of the extended tail below, the tail is 119 bytes, and the previous
 history word is at tail offset 63. The 108-, 109- and 119-byte tails store no
-byte `1` before the two boolean bytes. A tail is read only when exactly one of
+byte `1` before the two flag bytes. A tail is read only when exactly one of
 these readings ends at the paired header. Only the version-3 grammar
 checks the type of the slot reference. When it does not read a 119-byte tail of
 the registered `Assemble` type, the decoder keeps the scope without the slot
@@ -2758,8 +2758,8 @@ stores six zero bytes between its reference and identity byte, and an
 LP-UTF16 GUID of 36 code units after its identity byte or explicit matrix.
 Two zero bytes follow the angle-owner reference. An additional nonnull
 reference follows the first tail reference. This tail uses separator length
-`S = 0`. One zero byte separates its two boolean bytes from its last
-reference. Version 5 uses eleven-byte plain local references. Its span is
+`S = 0`. It stores u8 `1` before its two flag bytes, and its last reference
+follows them directly. Version 5 uses eleven-byte plain local references. Its span is
 `377 + (R + K + 12 + A) * 11 + 128 * M + 4 * E + 10 * C`. The four explicit owner references
 select angle, Z, X, and Y lanes.
 An additional-owner run follows the four explicit alignment references.
@@ -2786,8 +2786,7 @@ follow the facing byte's two zero bytes. Each connector stores a plain local
 reference, six zero bytes, an identity byte, and its explicit matrix when
 the identity byte is zero. The second connector follows the first connector
 frame directly. Four zero bytes follow the second connector frame. No zero
-bytes follow the angle-owner reference. The tail stores u8 `1` before its
-two boolean bytes, and no zero byte follows them. Its span is `222 + (R + K + 12 + A) * 11 + 128 * M + 4 * E + 10 * C`.
+bytes follow the angle-owner reference. Its span is `222 + (R + K + 12 + A) * 11 + 128 * M + 4 * E + 10 * C`.
 
 The span formulas count the eight code units of the stored family name
 `Assemble`. A stored family name of `L` UTF-16 code units adds `2 * (L - 8)`

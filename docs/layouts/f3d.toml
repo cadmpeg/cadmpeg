@@ -44595,26 +44595,26 @@ source = "spec"
 anchor = "Version 5 uses the same type GUID and field order"
 
 [[record.field]]
-name = "first_boolean"
+name = "tail_marker"
 offset = 929
 type = "u8"
 source = "spec"
 anchor = "Version 5 uses the same type GUID and field order"
+value = 1
 
 [[record.field]]
-name = "second_boolean"
+name = "no_result"
 offset = 930
 type = "u8"
 source = "spec"
 anchor = "Version 5 uses the same type GUID and field order"
 
 [[record.field]]
-name = "tail_separator"
+name = "rolled_back"
 offset = 931
-type = "bytes[1]"
+type = "u8"
 source = "spec"
 anchor = "Version 5 uses the same type GUID and field order"
-value = [0]
 
 [[record.field]]
 name = "last_tail_reference"

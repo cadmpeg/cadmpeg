@@ -88,7 +88,7 @@ pub(crate) fn assumed_suppression(
         );
     (!settled).then(|| {
         crate::loss::F3dLossCode::AssemblyJointSuppressionAssumed.note(format!(
-            "Design Assemble scope {} at {} stores the state bytes {:?} and the tail booleans {:?}; its joint is assumed suppressed, as a feature of another kind with a set state byte 0 or 1 is.",
+            "Design Assemble scope {} at {} stores the state bytes {:?} and the no-result and rolled-back flags {:?}; its joint is assumed suppressed, as a feature of another kind with a set state byte 0 or 1 is.",
             scope.record_index,
             scope.byte_offset(),
             grammar.state,
@@ -135,7 +135,6 @@ struct VersionLayout {
     angle_zeros: usize,
     tail_reference: bool,
     tail_marker: bool,
-    tail_zeros: usize,
 }
 
 impl VersionLayout {
@@ -153,7 +152,6 @@ impl VersionLayout {
                 angle_zeros: 0,
                 tail_reference: false,
                 tail_marker: false,
-                tail_zeros: 0,
             },
             4 => Self {
                 joint_versions: &[5],
@@ -166,7 +164,6 @@ impl VersionLayout {
                 angle_zeros: 0,
                 tail_reference: true,
                 tail_marker: true,
-                tail_zeros: 0,
             },
             5 => Self {
                 joint_versions: &[6],
@@ -176,8 +173,7 @@ impl VersionLayout {
                 frame_guid: true,
                 angle_zeros: five::ANGLE_ZEROS_VALUE.len(),
                 tail_reference: true,
-                tail_marker: false,
-                tail_zeros: five::TAIL_SEPARATOR_VALUE.len(),
+                tail_marker: true,
             },
             _ => return None,
         })
@@ -205,7 +201,6 @@ impl VersionLayout {
             + self.angle_zeros
             + usize::from(self.tail_reference) * stride
             + usize::from(self.tail_marker)
-            + self.tail_zeros
     }
 }
 
@@ -242,6 +237,7 @@ pub(crate) struct ScopeGrammar {
     pub(crate) stride: usize,
     pub(crate) facing: DesignJointFrameSense,
     pub(crate) joint: u32,
+    /// The no-result flag and the rolled-back flag of the feature.
     pub(crate) tail_state: [u8; 2],
     /// The three state bytes of the feature.
     pub(crate) state: [u8; 3],
@@ -253,7 +249,7 @@ impl ScopeGrammar {
         self.state[..2].contains(&1)
     }
 
-    /// Whether the state bytes and the tail booleans are a stored form of
+    /// Whether the state bytes and the no-result flag are a stored form of
     /// `version`: a set state byte needs the no-result flag, state byte 2 is
     /// not set in a suppressed feature, and version 4 has no suppressed form.
     fn state_holds(&self, version: u32) -> bool {
@@ -561,7 +557,6 @@ fn parse_with_layout(
                 if state.iter().any(|value| *value > 1) {
                     return None;
                 }
-                fields.zero(layout.tail_zeros)?;
                 fields.reference()?;
                 // Two zero bytes, or a closing reference to the scope itself and
                 // one zero byte.
@@ -679,9 +674,8 @@ pub(super) fn alignment(
     }
     let paths = exact_assembly_operand_paths(bytes, records, scope, types)?;
     // A suppressed feature has no current result.
-    let plain_state = grammar.tail_state == [0, 0]
-        || grammar.suppressed() && grammar.tail_state == [1, 0]
-        || version_five(scope, types);
+    let plain_state =
+        grammar.tail_state == [0, 0] || grammar.suppressed() && grammar.tail_state == [1, 0];
     let form = match paths {
         Some(paths) if grammar.joint.checked_add(1) == Some(scope.record_index) && plain_state => {
             DesignAssemblyAlignmentForm::qualified(

@@ -152,9 +152,7 @@ fn named_fixture(
     bytes.extend(0_f64.to_le_bytes());
     bytes.extend(9_u32.to_le_bytes());
     reference(&mut bytes, 61, typed);
-    if version == 5 {
-        bytes.extend([1, 1, 0]);
-    } else if version == 4 {
+    if extended {
         bytes.extend([1, 0, 0]);
     } else {
         bytes.extend([0, 0]);
@@ -1169,7 +1167,7 @@ struct StatedJoint {
 }
 
 /// A version-`version` joint with paths, whose three state bytes are `state`
-/// and whose two boolean bytes are `flags`.
+/// and whose no-result and rolled-back flags are `flags`.
 fn joint_with_state(version: u32, state: [u8; 3], flags: [u8; 2]) -> StatedJoint {
     let (mut bytes, scope, owners, mut types) =
         versioned_fixture(version, 7, false, false, false, 0);
@@ -1182,10 +1180,9 @@ fn joint_with_state(version: u32, state: [u8; 3], flags: [u8; 2]) -> StatedJoint
     // the state bytes.
     let state_at = usize::try_from(scope.feature_ordinal_offset()).unwrap() + 16;
     bytes[state_at..state_at + 3].copy_from_slice(&state);
-    // A zero byte in version 5, a reference and two zero bytes follow the
-    // boolean bytes.
+    // A reference and two zero bytes follow the two flags.
     let end = usize::try_from(scope.paired_byte_offset()).unwrap();
-    let flags_at = end - 2 - 11 - usize::from(version == 5) - 2;
+    let flags_at = end - 2 - 11 - 2;
     bytes[flags_at..flags_at + 2].copy_from_slice(&flags);
     let alignment = crate::test_support::with_decode_context(|ctx| {
         alignment(
@@ -1242,15 +1239,30 @@ fn a_suppressed_joint_keeps_its_connector_frames_and_paths() {
 }
 
 #[test]
+fn a_version_five_tail_stores_a_marker_before_the_no_result_and_rolled_back_flags() {
+    let (bytes, scope, _, types) = versioned_fixture(5, 7, false, false, false, 0);
+    let end = usize::try_from(scope.paired_byte_offset()).unwrap();
+    let marker_at = end - 2 - 11 - 3;
+    let flags = |stored: [u8; 3]| {
+        let mut bytes = bytes.clone();
+        bytes[marker_at..marker_at + 3].copy_from_slice(&stored);
+        parse(&bytes, &scope, &types).map(|grammar| grammar.tail_state)
+    };
+    assert_eq!(flags([1, 0, 0]), Some([0, 0]));
+    assert_eq!(flags([1, 1, 0]), Some([1, 0]));
+    assert_eq!(flags([1, 0, 1]), Some([0, 1]));
+    assert_eq!(flags([1, 1, 1]), Some([1, 1]));
+    assert_eq!(flags([0, 0, 0]), None);
+    assert_eq!(flags([0, 1, 0]), None);
+    assert_eq!(flags([1, 2, 0]), None);
+}
+
+#[test]
 fn a_joint_without_a_result_that_is_not_suppressed_assumes_no_suppression() {
     for version in [3, 4, 5] {
         for state in [[0, 0, 0], [0, 0, 1]] {
             let joint = joint_with_state(version, state, [1, 0]);
-            assert_eq!(
-                has_paths(&joint),
-                version == 5,
-                "version {version}, state {state:?}"
-            );
+            assert!(!has_paths(&joint), "version {version}, state {state:?}");
             assert_eq!(joint.assumed, None);
         }
     }
