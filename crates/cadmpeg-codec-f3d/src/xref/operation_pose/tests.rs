@@ -454,12 +454,12 @@ fn applied_version_4_table_charges_the_path_ordinal_loss() {
 }
 
 #[test]
-fn applied_version_2_or_3_table_charges_the_version_loss() {
+fn applied_version_3_table_charges_the_version_loss() {
     for (version, charged) in [
         (None, false),
         (Some(0), false),
         (Some(1), false),
-        (Some(2), true),
+        (Some(2), false),
         (Some(3), true),
         (Some(4), false),
     ] {
@@ -1081,33 +1081,32 @@ fn a_three_reference_path_gives_a_pose_in_the_root_component_frame() {
 }
 
 #[test]
-fn a_nested_pose_that_the_stored_placement_does_not_confirm_charges_its_frame() {
+fn a_nested_pose_that_the_stored_placement_does_not_confirm_charges_an_unsettled_frame() {
     // World (70, 0, 0) under the quarter turn stands at (0, 30, 0) in the outer
     // occurrence, whose component stores (0, 5, 0).
-    let (placed, losses) =
-        project_chain(&[(12, TURNED), (10, shifted(0.0, 5.0, 0.0))], 1, TURNED_30);
-    assert_rows(placed[1], shifted(0.0, 30.0, 0.0));
-    assert_eq!(frame_assumed(&losses), 1);
+    let moved = [(12, TURNED), (10, shifted(0.0, 5.0, 0.0))];
     // The table repeats the stored placement of an occurrence whose outer one moved.
-    let mut repeated = IDENTITY_ROWS;
-    repeated[1][3] = 3.0;
-    let (placed, losses) = project_chain(
-        &[
-            (12, shifted(100.0, 0.0, 0.0)),
-            (10, shifted(0.0, 30.0, 0.0)),
-        ],
-        1,
-        repeated,
-    );
-    assert_rows(placed[1], shifted(-100.0, 30.0, 0.0));
-    assert_eq!(frame_assumed(&losses), 1);
+    let repeated = [
+        (12, shifted(100.0, 0.0, 0.0)),
+        (10, shifted(0.0, 30.0, 0.0)),
+    ];
+    let mut stored = IDENTITY_ROWS;
+    stored[1][3] = 3.0;
+    for (version, charged) in [(0, 1), (1, 0), (2, 0), (3, 1), (4, 1)] {
+        let (placed, losses) = project_chain(&moved, version, TURNED_30);
+        assert_rows(placed[1], shifted(0.0, 30.0, 0.0));
+        assert_eq!(frame_assumed(&losses), charged, "version {version}");
+        let (placed, losses) = project_chain(&repeated, version, stored);
+        assert_rows(placed[1], shifted(-100.0, 30.0, 0.0));
+        assert_eq!(frame_assumed(&losses), charged, "version {version}");
+    }
     // Both frames are the same while the outer occurrence stands at identity, and a
     // one-reference path names no containing occurrence.
     for chain in [
         &[(12, shifted(0.0, 0.0, 0.0)), (10, shifted(0.0, 5.0, 0.0))][..],
         &[(10, shifted(0.0, 5.0, 0.0))],
     ] {
-        let (_, losses) = project_chain(chain, 1, TURNED_30);
+        let (_, losses) = project_chain(chain, 3, TURNED_30);
         assert_eq!(frame_assumed(&losses), 0);
     }
 }
