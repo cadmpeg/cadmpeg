@@ -582,6 +582,59 @@ fn a_flange_up_to_an_object_states_its_target_and_offset() {
 }
 
 #[test]
+fn a_reference_framed_flange_up_to_an_object_states_no_distance() {
+    let located = |value| Some(Located { value, offset: 0 });
+    let stored = DesignReferenceEdgeFlange {
+        height_owner: located(20),
+        height_offset_owner: located(40),
+        height_target_group: located(110),
+        flipped: Some(Located {
+            value: true,
+            offset: 0,
+        }),
+        ..DesignReferenceEdgeFlange::default()
+    };
+    let stated = flange_document(DesignScopePayload::EdgeFlange(
+        DesignEdgeFlangeScope::ReferenceFramed(stored),
+    ))
+    .stated();
+    let Some(FlangeHeight::UpTo { target, offset }) = &flange(&stated).height else {
+        panic!("expected a target")
+    };
+    assert_eq!(names(target), [111]);
+    assert_eq!(*offset, mm(1.0, Length::new));
+    assert!(stated.lost("the flipped side of the wall"));
+    assert_eq!(
+        sheet(&stated).native_options[&cadmpeg_ir::codec_name!("f3d:flange_flipped")],
+        NativeOption::Bool(Dimension::Literal(true))
+    );
+}
+
+#[test]
+fn an_unread_flange_with_an_object_offset_states_no_height() {
+    let length = ValueKind::Quantity(Quantity::LENGTH);
+    let document = |role: &str| {
+        flange_document(DesignScopePayload::EdgeFlange(
+            DesignEdgeFlangeScope::Unresolved,
+        ))
+        .parameter(
+            "FlangeHeight",
+            length.clone(),
+            ParameterValue::Number(real(5.0)),
+        )
+        .parameter(role, length.clone(), ParameterValue::Number(real(3.0)))
+        .stated()
+    };
+    let bounded = document("ToObjectOffset");
+    assert!(bounded.lost("the height"));
+    assert_eq!(flange(&bounded).height, None);
+    assert!(matches!(
+        flange(&document("BendRadius")).height,
+        Some(FlangeHeight::Distance(_))
+    ));
+}
+
+#[test]
 fn an_unread_member_of_a_flange_is_marked() {
     for (field, value, operand) in [
         ("height_owner_record_index", 80, "the height"),

@@ -238,6 +238,15 @@ Built through the Fusion API in Fusion `2706.1.17`. `Sketch1` has a circle of ra
 | `reverse_normal_loft_control.f3d` | `Loft1` only | 1 surface body | `0` | `1025.2187` | 1 cone face |
 | `reverse_normal_loft.f3d` | `Loft1`, then `Reverse Normal` of the Loft body | 1 surface body | `0` | `1025.2187` | 1 cone face |
 
+### Edge flanges
+
+Built through the Fusion API in Fusion `2706.1.17`. Each design converts a 60 x 40 x 2 mm plate to sheet metal and adds one edge flange on the top edge at `x = 60`. Every fixture yields `1 body`.
+
+| File | Edge flange | Volume (mm³) | Faces |
+| --- | --- | ---: | ---: |
+| `edge_flange_to_plane.f3d` | an edge flange up to a construction plane 25 mm above the plate, with a 3 mm offset | `7096.99` | 14 |
+| `edge_flange_flipped.f3d` | a flipped 20 mm edge flange, whose wall is built from the face opposite the picked edge | `6456.99` | 14 |
+
 ### Reverse Normal
 
 Authored in Fusion `2706.1.17`.

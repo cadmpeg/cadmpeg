@@ -32,6 +32,7 @@ mod fusion_combine_producers;
 mod fusion_combine_tools;
 mod fusion_copy_paste;
 mod fusion_cylinder_489;
+mod fusion_edge_flanges;
 mod fusion_extrude_distance_sign;
 mod fusion_extrude_start_offset;
 mod fusion_gated_occurrence_carriers;
