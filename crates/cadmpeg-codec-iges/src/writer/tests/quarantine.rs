@@ -48,7 +48,7 @@ fn a_quarantined_record_stub_is_written_as_an_omitted_native_record() {
         )
         .unwrap();
     crate::test_support::given_up_part_bytes(&decoded, ("directory-entry", 3));
-    let stub = decoded.ir().native.namespace("iges").unwrap().arenas()["unknowns"][0]
+    let stub = decoded.ir().native.namespace_any("iges").unwrap().arenas()["unknowns"][0]
         .id()
         .to_owned();
 
@@ -90,7 +90,7 @@ fn a_quarantined_record_stub_is_written_as_an_omitted_native_record() {
     assert!(!round_trip
         .ir()
         .native
-        .namespace("iges")
+        .namespace_any("iges")
         .unwrap()
         .arenas()
         .contains_key("unknowns"));

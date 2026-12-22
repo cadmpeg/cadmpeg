@@ -576,7 +576,7 @@ fn does_not_promote_an_unadmitted_helper_owner_class() {
 
 #[test]
 fn pattern_schema_definition_does_not_create_a_feature_instance() {
-    let definition = [0x00, 0x08, 0x32, 4, 0, 0, 0];
+    let definition = [0x00, 0x08, 0x32, 5, 0, 0, 0];
     let mut native = crate::native::CatiaNative::decode(&standard_catpart_with_definition_value(
         &definition,
         &[0xfe],
@@ -644,7 +644,7 @@ fn prt_sketch_schema_field_does_not_create_a_feature_instance() {
 #[test]
 fn exact_sketch_owner_declaration_transfers_identity_without_geometry() {
     let mut native = crate::native::CatiaNative::decode(&standard_catpart_with_definition_value(
-        &[0x00, 0x08, 0x32, 4, 0, 0, 0],
+        &[0x00, 0x08, 0x32, 5, 0, 0, 0],
         &[0xfe],
         &[0xd1, 0x67, 0x88, 0x81, 0xbd, 0xe8, 0x81, 0x49],
     ));

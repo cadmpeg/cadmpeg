@@ -70,7 +70,7 @@ fn a_document_with_no_geometry_writes_an_empty_design() {
 #[test]
 fn a_body_that_cannot_be_written_is_dropped_with_the_native_records_naming_it() {
     let mut ir = source_less(&synthetic_geometry_smbh());
-    assert!(ir.native.namespace("f3d").is_some());
+    assert!(ir.native.namespace_any("f3d").is_some());
     let body = ir.geometry.bodies[0].id.to_string();
     ir.geometry.bodies[0].kind = cadmpeg_ir::topology::BodyKind::Solid;
     let report = assert_written_with_loss(

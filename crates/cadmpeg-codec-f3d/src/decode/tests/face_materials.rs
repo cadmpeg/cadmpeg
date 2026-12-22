@@ -103,6 +103,23 @@ fn repeated_complete_face_material_token_binds_once_without_loss() {
     );
 }
 
+#[test]
+fn a_face_token_without_an_appearance_charges_a_loss() {
+    let mut ir = model();
+    let unknown = "99999999-2222-3333-4444-555555555555";
+    let losses =
+        super::super::resolve_face_appearance_bindings(&mut ir, &[assignment(FACE_GUID, unknown)])
+            .expect("a visual token without an appearance is admitted");
+    let [loss] = losses.as_slice() else {
+        panic!("one loss: {losses:#?}")
+    };
+    assert_eq!(
+        loss.code,
+        crate::loss::F3dLossCode::FaceAppearanceUnresolved.kind()
+    );
+    assert!(ir.model.appearance_bindings.is_empty());
+}
+
 fn synthetic_body_presentation_payloads(entity: u64, body_name: &str) -> (Vec<u8>, Vec<u8>) {
     use crate::records::entity_header::DESIGN_MODULE_BODY;
     use crate::records::presentation::{

@@ -11,7 +11,7 @@ pub(crate) fn state_evidence(
 ) -> Box<cadmpeg_asm::brep::transfer::InspectionGeometry> {
     let body_keys = model
         .native
-        .namespace("inventor")
+        .namespace_any("inventor")
         .map_or_else(Vec::new, |namespace| {
             namespace
                 .arena_as("body_native_keys")

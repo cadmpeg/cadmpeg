@@ -65,7 +65,7 @@ pub(crate) fn given_up_part_bytes(
         .nth(1)
         .and_then(|rest| rest.split(": ").next())
         .unwrap();
-    let native = result.ir().native.namespace("iges").unwrap();
+    let native = result.ir().native.namespace_any("iges").unwrap();
     assert!(native.arenas()["unknowns"]
         .iter()
         .any(|record| record.id() == stub));

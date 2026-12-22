@@ -136,7 +136,7 @@ fn records(result: &DecodeResult) -> Vec<serde_json::Map<String, Value>> {
     result
         .ir()
         .native
-        .namespace("solidedge")
+        .namespace_any("solidedge")
         .and_then(|namespace| namespace.arenas().get("assembly_relations"))
         .map(|records| {
             records
@@ -211,7 +211,12 @@ fn a_ground_relation_states_a_grounded_joint_at_the_occurrence_placement() {
     let records = records(&result);
     assert_eq!(records.len(), 1);
     assert_eq!(records[0]["kind"], "ground");
-    let arena = &result.ir().native.namespace("solidedge").unwrap().arenas()["assembly_relations"];
+    let arena = &result
+        .ir()
+        .native
+        .namespace_any("solidedge")
+        .unwrap()
+        .arenas()["assembly_relations"];
     assert_eq!(
         joint
             .native_ref
