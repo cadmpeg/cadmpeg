@@ -36,6 +36,7 @@ fn an_admitted_suppressed_group_scope_keeps_the_preceding_evaluation() {
     crate::test_support::with_decode_context(|ctx| {
         let pairs = std::collections::HashMap::new();
         let mut losses = Vec::new();
+        let mut head_consumed = std::collections::BTreeMap::new();
         let reader = Reader {
             poses: &crate::design_v11::state_poses::StatePoses::default(),
             workers: 1,
@@ -48,7 +49,9 @@ fn an_admitted_suppressed_group_scope_keeps_the_preceding_evaluation() {
             pairs: &pairs,
             bindings: &[],
             body_states: &BTreeSet::new(),
+            digests: crate::design_v11::states::DigestCache::default(),
             losses: &mut losses,
+            head_consumed: &mut head_consumed,
         };
         let entries = design
             .scope

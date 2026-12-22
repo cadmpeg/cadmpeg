@@ -241,6 +241,45 @@ fn a_table_without_entries_states_no_pose_and_no_loss() {
 }
 
 #[test]
+fn a_version_4_table_that_fits_neither_layout_stays_native() {
+    let ctx = cadmpeg_core::decode::test_support::service_decode_context();
+    let native = |body: &[u8]| {
+        let mut table = OperationTables::default();
+        register(&ctx, &mut table, "Design/BulkStream.dat", body, Some(4)).unwrap();
+        assert!(direct_table_targets([(4, body)]).is_empty());
+        (table.poses.len(), table.native) == (0, 1)
+    };
+    for body in [
+        frame(6, true),
+        path_ordinal_frame(&[10], 1, &[1]),
+        path_ordinal_frame(&[12, 10], 2, &[1, 2]),
+    ] {
+        assert!(!native(&body));
+        for length in 15..body.len() {
+            assert!(native(&body[..length]), "cut at {length}");
+        }
+        for extra in 1..=16 {
+            let mut longer = body.clone();
+            longer.resize(body.len() + extra, 0);
+            assert!(native(&longer), "{extra} bytes too long");
+        }
+    }
+    // Bytes between the path and the component reference that are not the
+    // path-ordinal field.
+    let component_at = 15 + 4 + 6 + 4 + 4 + local_reference(10).len();
+    for inserted in [
+        &[0][..],
+        &[2],
+        &[2, 1, 0, 0, 0],
+        &[3, 1, 0, 0, 0, 1, 0, 0, 0],
+    ] {
+        let mut body = frame(6, true);
+        body.splice(component_at..component_at, inserted.iter().copied());
+        assert!(native(&body), "{inserted:?}");
+    }
+}
+
+#[test]
 fn version_4_table_can_omit_the_path_ordinal_field() {
     let ctx = cadmpeg_core::decode::test_support::service_decode_context();
     let body = frame(6, true);

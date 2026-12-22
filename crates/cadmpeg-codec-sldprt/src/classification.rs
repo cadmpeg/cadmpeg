@@ -92,6 +92,7 @@ pub(crate) enum NativeClassKind {
     Helix,
     HoleWizard,
     Revolution,
+    SurfaceRevolution,
     LinearPattern,
     CircularPattern,
     CurvePattern,
@@ -133,6 +134,7 @@ impl NativeClassKind {
             | Self::Helix
             | Self::HoleWizard
             | Self::Revolution
+            | Self::SurfaceRevolution
             | Self::LinearPattern
             | Self::CircularPattern
             | Self::CurvePattern
@@ -160,7 +162,7 @@ impl NativeClassKind {
             LoftCut, MirrorPattern, Operation, OriginProfileFeature, PlanarSurface, ProfileFeature,
             Reference, ReferenceAxis, ReferencePlane, Revolution, Sketch, SketchBlockDefinition,
             SketchBlockInstance, SketchEntity, SketchRelation, SurfaceExtrusion, SurfaceLoft,
-            Sweep, SweepCut, SweepReferenceSurface, Thicken, TreeNode, Unknown,
+            SurfaceRevolution, Sweep, SweepCut, SweepReferenceSurface, Thicken, TreeNode, Unknown,
         };
         Some(match self {
             Operation(feature) => feature,
@@ -177,7 +179,7 @@ impl NativeClassKind {
             Loft | LoftCut | SurfaceLoft => FeatureClass::Loft,
             Helix => FeatureClass::Helix,
             HoleWizard => FeatureClass::Hole,
-            Revolution => FeatureClass::Revolve,
+            Revolution | SurfaceRevolution => FeatureClass::Revolve,
             LinearPattern | CircularPattern | CurvePattern | MirrorPattern => FeatureClass::Pattern,
             Combine => FeatureClass::Combine,
             DeleteBody => FeatureClass::DeleteBody,
@@ -260,10 +262,13 @@ pub(crate) fn native_object_class(name: &str) -> NativeClassKind {
         "moSweepThread_c" => NativeClassKind::Operation(FeatureClass::Thread),
         "moHoleWzd_c" => NativeClassKind::HoleWizard,
         "moRevolution_c" | "moRevCut_c" => NativeClassKind::Revolution,
+        "moRevolvRefSurf_c" => NativeClassKind::SurfaceRevolution,
         "moLPattern_c" => NativeClassKind::LinearPattern,
         "moCirPattern_c" => NativeClassKind::CircularPattern,
         "moCurvePattern_c" => NativeClassKind::CurvePattern,
         "moMirrorPattern_c" | "moMirrorSolid_c" => NativeClassKind::MirrorPattern,
+        "moAPattern_c" => NativeClassKind::Operation(FeatureClass::Pattern),
+        "moCompositeCurve_c" => NativeClassKind::Operation(FeatureClass::CompositeCurve),
         "moCombineBodies_c" => NativeClassKind::Combine,
         "moDeleteBody_c" => NativeClassKind::DeleteBody,
         "moDome_c" => NativeClassKind::Operation(FeatureClass::Dome),
@@ -281,6 +286,7 @@ pub(crate) fn native_object_class(name: &str) -> NativeClassKind {
         "moSculpt_c" => NativeClassKind::Operation(FeatureClass::Intersect),
         "moPlanarSurface_c" => NativeClassKind::PlanarSurface,
         "moDelFace_c" => NativeClassKind::Operation(FeatureClass::DeleteFace),
+        "moReplaceFace_c" => NativeClassKind::Operation(FeatureClass::ReplaceFace),
         "moMoveFace_c" => NativeClassKind::Operation(FeatureClass::MoveFace),
         "moMoveCopyBody_c" => NativeClassKind::Operation(FeatureClass::MoveBody),
         "moScale_c" => NativeClassKind::Operation(FeatureClass::Scale),
@@ -668,6 +674,10 @@ mod tests {
             ("moPLine_c", FeatureClass::SplitFace),
             ("moScale_c", FeatureClass::Scale),
             ("moSculpt_c", FeatureClass::Intersect),
+            ("moRevolvRefSurf_c", FeatureClass::Revolve),
+            ("moAPattern_c", FeatureClass::Pattern),
+            ("moCompositeCurve_c", FeatureClass::CompositeCurve),
+            ("moReplaceFace_c", FeatureClass::ReplaceFace),
         ] {
             assert_eq!(
                 classify(&feature("Feature", "localized", "localized", Some(class))),
