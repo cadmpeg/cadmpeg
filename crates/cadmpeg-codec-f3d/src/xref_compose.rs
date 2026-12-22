@@ -351,29 +351,86 @@ pub(crate) mod operation_pose {
         }
     }
 
+    /// The component-path records whose occurrence chain is the containing chain
+    /// of a projected instance.
+    struct PathRecords {
+        /// The poses of the records of one stream and chain.
+        by_chain: BTreeMap<(String, Vec<u64>), Vec<Transform>>,
+        /// The world poses of the instances of a native occurrence that stand at the
+        /// pose of every record of their chain.
+        followed: BTreeMap<String, Vec<Transform>>,
+    }
+
+    impl PathRecords {
+        fn new(
+            paths: &[crate::records::component_path::DesignComponentPath],
+        ) -> Result<Self, CodecError> {
+            let mut by_chain: BTreeMap<(String, Vec<u64>), Vec<Transform>> = BTreeMap::new();
+            for path in paths {
+                let (Some(stream), Some(chain)) = (
+                    crate::ids::native_stream(&path.id),
+                    crate::design::components::paths::occurrence_chain(path),
+                ) else {
+                    continue;
+                };
+                let pose = path
+                    .transform
+                    .map_or(Ok(Transform::identity()), |transform| {
+                        neutral_transform(transform.rows())
+                    })?;
+                by_chain
+                    .entry((stream.to_owned(), chain))
+                    .or_default()
+                    .push(pose);
+            }
+            Ok(Self {
+                by_chain,
+                followed: BTreeMap::new(),
+            })
+        }
+
+        /// Record that the instance of `id` below `chain` stands at `world`.
+        fn follow(&mut self, id: &str, stream: &str, chain: &[u64], world: Transform) {
+            let key = (stream.to_owned(), chain.to_vec());
+            if let Some(poses) = self.by_chain.get(&key) {
+                if poses.iter().all(|pose| agree(*pose, world)) {
+                    self.followed.entry(id.to_owned()).or_default().push(world);
+                }
+            }
+        }
+
+        /// Whether an instance of `id` stands at the pose of its record and `table`
+        /// would move it away.
+        fn overrules(&self, id: &str, table: &OperationPose) -> Result<bool, CodecError> {
+            let table = neutral_transform(table.matrix)?;
+            Ok(self
+                .followed
+                .get(id)
+                .is_some_and(|poses| poses.iter().any(|pose| !agree(*pose, table))))
+        }
+    }
+
     pub(crate) fn collect(
         ctx: &DecodeContext<'_>,
         scan: &crate::container::ContainerScan<'_>,
         ir: &cadmpeg_ir::CadIr,
         losses: &mut Vec<LossNote>,
     ) -> Result<BTreeMap<String, OperationPose>, CodecError> {
-        let mut result = BTreeMap::new();
         if ctx.container_only() {
-            return Ok(result);
+            return Ok(BTreeMap::new());
         }
-        let mut matched = BTreeSet::new();
-        let mut table = read(ctx, scan)?;
+        let table = read(ctx, scan)?;
         if table.native != 0 {
             losses.push(F3dLossCode::OperationPoseNative.note(format!("{} operation table(s) have no unique admitted direct occurrence frame; they stay native", table.native)));
         }
         if table.poses.values().all(Option::is_none) {
-            return Ok(result);
+            return Ok(BTreeMap::new());
         }
         let Some(ns) = ir.native.namespace("f3d") else {
             losses.push(F3dLossCode::OperationPoseNative.note(
                 "direct operation tables have no native occurrence namespace; they stay native",
             ));
-            return Ok(result);
+            return Ok(BTreeMap::new());
         };
         let spaces = ns
             .arena_iter_as_for_decode::<crate::records::recipes::DesignComponentNamingSpace>(
@@ -382,6 +439,22 @@ pub(crate) mod operation_pose {
             )
             .collect::<Result<Vec<_>, _>>()?;
         let components = crate::design::decode::components::decode_local_components(scan, &spaces)?;
+        select_tables(ctx, table, &components, ir, losses)
+    }
+
+    /// The table that poses each occurrence of `ir`, by native record.
+    pub(crate) fn select_tables(
+        ctx: &DecodeContext<'_>,
+        mut table: OperationTables,
+        components: &BTreeMap<String, crate::design::decode::components::StreamComponents>,
+        ir: &cadmpeg_ir::CadIr,
+        losses: &mut Vec<LossNote>,
+    ) -> Result<BTreeMap<String, OperationPose>, CodecError> {
+        let mut result = BTreeMap::new();
+        let mut matched = BTreeSet::new();
+        let Some(ns) = ir.native.namespace("f3d") else {
+            return Ok(result);
+        };
         let roots = components
             .iter()
             .filter_map(|(stream, components)| {
@@ -417,7 +490,7 @@ pub(crate) mod operation_pose {
             )
             .collect::<Result<Vec<_>, _>>()?;
         let superseded =
-            crate::design::components::paths::superseded_paths(&paths, &locals, &components);
+            crate::design::components::paths::superseded_paths(&paths, &locals, components);
         let mut occ_records = BTreeMap::<&str, (&str, u64)>::new();
         for r in &xrefs {
             if let Some(source) = &r.placement_source {
@@ -441,6 +514,7 @@ pub(crate) mod operation_pose {
             .map(|(i, o)| (o.id.as_str(), i))
             .collect();
         let mut instance_paths: BTreeMap<&str, BTreeSet<Vec<u64>>> = BTreeMap::new();
+        let mut path_records = PathRecords::new(&paths)?;
         for o in &ir.model.occurrences {
             let Some(ref_id) = o.native_ref.as_ref().map(cadmpeg_ir::ids::Identity::as_str) else {
                 continue;
@@ -449,6 +523,7 @@ pub(crate) mod operation_pose {
                 continue;
             };
             let mut chain = vec![target];
+            let mut world = Some(o.transform.unwrap_or_default());
             let mut at = parents.get(&o.id);
             let mut steps = 0;
             while let Some(parent_id) = at {
@@ -473,9 +548,16 @@ pub(crate) mod operation_pose {
                     break;
                 }
                 chain.push(parent_rec);
+                world = world.and_then(|world| {
+                    let parent = ir.model.occurrences[parent_idx].transform;
+                    parent.unwrap_or_default().compose(world).ok()
+                });
                 at = parents.get(parent_id);
             }
             chain.reverse();
+            if let Some(world) = world {
+                path_records.follow(ref_id, stream, &chain, world);
+            }
             instance_paths.entry(ref_id).or_default().insert(chain);
         }
         let selection = PoseSelection {
@@ -523,7 +605,11 @@ pub(crate) mod operation_pose {
                 continue;
             }
             if let Some(pose) = selection.pose(&r.id, stream, u64::from(r.record_index), losses) {
-                result.insert(r.id, pose);
+                if path_records.overrules(&r.id, &pose)? {
+                    losses.push(F3dLossCode::OperationPoseNative.note(format!("occurrence {}: the component-path record of its containing chain states another pose than its operation table and takes precedence", r.id)));
+                } else {
+                    result.insert(r.id, pose);
+                }
             }
         }
         let mut reported_unmatched = BTreeSet::new();

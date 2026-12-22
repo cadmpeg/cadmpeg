@@ -69,6 +69,11 @@ pub(crate) fn superseded_paths<'a>(
         .collect()
 }
 
+/// The records of the occurrence chain that closes `path`, outermost first.
+pub(crate) fn occurrence_chain(path: &DesignComponentPath) -> Option<Vec<u64>> {
+    super::closing_occurrence_path(path)?.records()
+}
+
 /// The pose of the one two-element component path that names `carrier`, unless
 /// the occurrence chain of that path is superseded.
 pub(crate) fn current_pose<'c>(
