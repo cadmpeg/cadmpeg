@@ -987,6 +987,7 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
         given_up: related_given_up,
         mut scope_histories,
         scope_history_losses,
+        shell_wall_selections,
     } = extend_related_design_records(
         ctx,
         scan,
@@ -1135,6 +1136,14 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
         .try_into()
         .map_err(|error: String| CodecError::malformed(format_args!("{error}")))?;
     design.design_dimension_annotation_frames = annotations?;
+    let typed_frames =
+        frames::typed::decode_typed_dimension_frames(&dimension_inputs, headers, &mut losses)?;
+    design
+        .design_dimension_annotation_frames
+        .extend(typed_frames);
+    design
+        .design_dimension_annotation_frames
+        .sort_by(|a, b| a.id.cmp(&b.id));
     design.design_dimension_presentation_frames = presentations?;
     design.design_dimension_locus_groups = groups?;
     design.design_dimension_null_locus_pairs =
@@ -1525,12 +1534,10 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
         &mut losses,
     );
     losses.extend(std::mem::take(&mut bound_outputs.losses));
-    let shell_losses = crate::history::shell_walls::losses(
-        &design.design_parameter_scopes,
+    let shell_losses = crate::history::shell_walls::losses_from_selections(
+        &shell_wall_selections,
         &design.design_construction_operand_groups,
         &design.design_face_operands,
-        &scope_histories,
-        &design.asm_histories,
     );
     design.body_history_tails = body_tails;
     let (sketches, unprofiled, sketch_losses) = sketch_result?;
@@ -1961,6 +1968,8 @@ struct RelatedDesignOutcome {
     scope_histories: HashMap<String, String>,
     /// Losses collected while binding `scope_histories`.
     scope_history_losses: Vec<LossNote>,
+    /// Shell wall selections computed once and reused for recipe-vs-wall losses.
+    shell_wall_selections: Vec<crate::history::shell_walls::ShellWallSelection>,
 }
 
 /// Bind each `WorkPoint` input to its carrier, then the persistent subentity
@@ -2547,6 +2556,11 @@ fn extend_related_design_records(
                 &prereqs.construction_recipes,
             )?;
     }
+    profile_losses.extend(
+        crate::design::decode::operands::sketch_profiles::profile_entry_kind_losses(
+            &design.design_profile_curve_selections,
+        ),
+    );
     crate::history::selection::bind_selection_history(
         &mut design.design_entity_selection_operands,
         &mut design.design_parameter_scopes,
@@ -2812,7 +2826,7 @@ fn extend_related_design_records(
     design.design_face_operands = face_operands;
     profile_losses.extend(face_operand_losses);
     profile_losses.extend(face_history_losses);
-    crate::history::shell_walls::bind_shell_wall_selections(
+    let shell_wall_selections = crate::history::shell_walls::bind_shell_wall_selections(
         &design.design_parameter_scopes,
         &mut design.design_construction_operand_groups,
         &design.design_face_operands,
@@ -2914,5 +2928,6 @@ fn extend_related_design_records(
         given_up,
         scope_histories,
         scope_history_losses,
+        shell_wall_selections,
     })
 }

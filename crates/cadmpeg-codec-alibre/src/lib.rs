@@ -38,6 +38,7 @@ use cadmpeg_container::compound::CompoundPrefixProbe;
 use cadmpeg_core::decode::{DecodeContext, View};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::codec::{CodecBackend, Confidence, Decoded, FormatId};
+use cadmpeg_ir::native::NativeToken;
 use cadmpeg_ir::ContainerSummary;
 
 use dialect::registry_ids::FORMAT;
@@ -80,8 +81,13 @@ impl CodecBackend for AlibreCodec {
         container.summary(classification, kernel.as_ref())
     }
 
-    fn decode_impl(&self, ctx: &DecodeContext<'_>, root: View<'_>) -> Result<Decoded, CodecError> {
-        decode::decode(ctx, root)
+    fn decode_impl(
+        &self,
+        ctx: &DecodeContext<'_>,
+        token: NativeToken,
+        root: View<'_>,
+    ) -> Result<Decoded, CodecError> {
+        decode::decode(ctx, token, root)
     }
 }
 

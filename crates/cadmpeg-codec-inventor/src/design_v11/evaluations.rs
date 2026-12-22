@@ -25,7 +25,7 @@ use cadmpeg_ir::design::ids::{ContainerId, EvaluationId};
 use cadmpeg_ir::design::refs::{Evaluated, Member, Position};
 use cadmpeg_ir::document::Topology;
 use cadmpeg_ir::ids::ProductDefinitionId;
-use cadmpeg_ir::native::native_record_id;
+use cadmpeg_ir::native::{native_record_id, NativeToken};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::{CadIr, SourceFidelity, UnknownRecord};
 use serde::Serialize;
@@ -101,6 +101,7 @@ pub(crate) struct Evidence<'a> {
 /// or the decode's resource policy refuses the work.
 pub(crate) fn project(
     ctx: &DecodeContext<'_>,
+    token: NativeToken,
     ir: &mut CadIr,
     history: Evidence<'_>,
     fidelity: &SourceFidelity,
@@ -312,7 +313,7 @@ pub(crate) fn project(
     if !native.is_empty() {
         let native = native.into_values().collect::<Vec<_>>();
         ir.native
-            .namespace_mut(cadmpeg_ir::codec_id!("inventor"))
+            .own_mut(token)
             .set_arena(ctx, HISTORY_STATES, &native)?;
     }
     ir.design.evaluations.extend(evaluations);

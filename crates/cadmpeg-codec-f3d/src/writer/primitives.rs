@@ -10,15 +10,17 @@ use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::ids::{FeatureId, ParameterId};
 use cadmpeg_ir::document::CadIr;
+use cadmpeg_ir::native::NativeToken;
 use cadmpeg_ir::topology::Sense;
 use serde::Serialize;
 
 pub(super) fn f3d_native(
     ctx: &DecodeContext<'_>,
+    token: NativeToken,
     ir: &CadIr,
 ) -> Result<Option<F3dNative>, CodecError> {
     ir.native
-        .namespace("f3d")
+        .own(token)
         .map(|namespace| F3dNative::load_inner(ctx, namespace))
         .transpose()
         .map_err(Into::into)

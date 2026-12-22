@@ -60,11 +60,16 @@ pub enum NodeKind {
     SpCurve,
 }
 
-/// The one-byte tag of a node type that the fixed-record graph reads.
-const fn tag(node_type: u16) -> u8 {
-    let [high, low] = node_type.to_be_bytes();
-    assert!(high == 0, "a fixed-record node type fits one byte");
-    low
+/// The one-byte tag of a node type that the fixed-record graph reads, checked
+/// when the crate builds.
+macro_rules! tag {
+    ($node_type:ident) => {
+        const {
+            let [high, low] = node_type::$node_type.to_be_bytes();
+            assert!(high == 0, "a fixed-record node type fits one byte");
+            low
+        }
+    };
 }
 
 impl NodeKind {
@@ -102,32 +107,32 @@ impl NodeKind {
     #[must_use]
     pub const fn code(self) -> u8 {
         match self {
-            Self::Body => tag(node_type::BODY),
-            Self::Shell => tag(node_type::SHELL),
-            Self::Face => tag(node_type::FACE),
-            Self::Loop => tag(node_type::LOOP),
-            Self::Edge => tag(node_type::EDGE),
-            Self::Fin => tag(node_type::FIN),
-            Self::Vertex => tag(node_type::VERTEX),
-            Self::Region => tag(node_type::REGION),
-            Self::Point => tag(node_type::POINT),
-            Self::Line => tag(node_type::LINE),
-            Self::Circle => tag(node_type::CIRCLE),
-            Self::Ellipse => tag(node_type::ELLIPSE),
-            Self::Intersection => tag(node_type::INTERSECTION),
-            Self::Plane => tag(node_type::PLANE),
-            Self::Cylinder => tag(node_type::CYLINDER),
-            Self::Cone => tag(node_type::CONE),
-            Self::Sphere => tag(node_type::SPHERE),
-            Self::Torus => tag(node_type::TORUS),
-            Self::SweptSurface => tag(node_type::SWEPT_SURF),
-            Self::SpunSurface => tag(node_type::SPUN_SURF),
-            Self::BlendSurface => tag(node_type::BLEND_SURF),
-            Self::OffsetSurface => tag(node_type::OFFSET_SURF),
-            Self::BSurface => tag(node_type::B_SURFACE),
-            Self::TrimmedCurve => tag(node_type::TRIMMED_CURVE),
-            Self::BCurve => tag(node_type::B_CURVE),
-            Self::SpCurve => tag(node_type::SP_CURVE),
+            Self::Body => tag!(BODY),
+            Self::Shell => tag!(SHELL),
+            Self::Face => tag!(FACE),
+            Self::Loop => tag!(LOOP),
+            Self::Edge => tag!(EDGE),
+            Self::Fin => tag!(FIN),
+            Self::Vertex => tag!(VERTEX),
+            Self::Region => tag!(REGION),
+            Self::Point => tag!(POINT),
+            Self::Line => tag!(LINE),
+            Self::Circle => tag!(CIRCLE),
+            Self::Ellipse => tag!(ELLIPSE),
+            Self::Intersection => tag!(INTERSECTION),
+            Self::Plane => tag!(PLANE),
+            Self::Cylinder => tag!(CYLINDER),
+            Self::Cone => tag!(CONE),
+            Self::Sphere => tag!(SPHERE),
+            Self::Torus => tag!(TORUS),
+            Self::SweptSurface => tag!(SWEPT_SURF),
+            Self::SpunSurface => tag!(SPUN_SURF),
+            Self::BlendSurface => tag!(BLEND_SURF),
+            Self::OffsetSurface => tag!(OFFSET_SURF),
+            Self::BSurface => tag!(B_SURFACE),
+            Self::TrimmedCurve => tag!(TRIMMED_CURVE),
+            Self::BCurve => tag!(B_CURVE),
+            Self::SpCurve => tag!(SP_CURVE),
         }
     }
 }

@@ -181,7 +181,7 @@ fn derived_rows_decode_without_table_loss_and_survive_native_reload() {
                 .iter()
                 .any(crate::test_support::xref_table_given_up));
             if container_only {
-                assert!(decoded.ir().native.namespace("f3d").is_none());
+                assert!(decoded.ir().native.namespace_any("f3d").is_none());
                 continue;
             }
             let native = f3d_native(decoded.ir());

@@ -2370,7 +2370,8 @@ Every literal replaces the preceding value. Repeats carry across domain-bound
 and corner-coordinate boundaries but cannot exceed the complete declared
 extent. Explicit scalars use the signed first-coordinate lane, including
 positive `2d`, negative `46`, and the positive DICT exponent lattice at every
-slot. The ten-slot angular-stream scalar production of §4.1.1 is read
+slot. The fixed-width `ec <tail7>` form reconstructs the eight-byte image
+`<tail7> 00` in this lane. The ten-slot angular-stream scalar production of §4.1.1 is read
 first when it consumes the complete envelope, including constant-replacement
 heads and counted `e7` repeats; otherwise the stateful production supplies the
 ten slots. The leading-compact and structural-prefix terminal nine-slot frames retain the
@@ -2408,7 +2409,9 @@ columns. Slots nine through eleven are the parameter-chart origin. Origin
 scalars use the signed first-coordinate lane at all three positions, including
 positive `2d`, negative `46`, and the positive DICT exponent lattice.
 The repeat tokens keep their repeat meaning in the origin slots; `18` is an
-explicit zero there.
+explicit zero there. The fixed-width `ec <tail7>` origin literal reconstructs
+the eight-byte IEEE-754 image `<tail7> 00`. Origin slots also read the
+stateful plane lane's constant-replacement heads `00..02`.
 
 The surface-row frame lane and the stateful plane scalar lane share these
 tiny-magnitude literals. A three-byte form `<prefix> XX YY` reconstructs a
@@ -2428,7 +2431,12 @@ double from `(byte0, XX, fill...)`.
 In the surface-row frame lane, `37 <tail7>` reconstructs `3c <tail7>`, and
 `36 <tail6>` reconstructs `bc <tail6> 00`. In the stateful plane lane,
 `3c <tail7>` reconstructs `be <tail7>`. `00 04 <low>` reconstructs
-`3f ef ff ff ff ff ff <low>`, as in the angular stream (§4.1.1).
+`3f ef ff ff ff ff ff <low>`, as in the angular stream (§4.1.1). The
+stateful plane lane also reads constant-replacement heads `00..02`: selectors
+`04` (largest double below one), `0c` (0.1), `0e` (0.5), `0f` (1.0), `10`
+(-1.0), and `18` (0.0) replace the low one, two, or three IEEE-754 bytes with
+the following bytes. The structural triples `00 0c 98` and `00 0c 9a` retain
+their structural roles.
 
 An angular-stream plane rotation stores nine row-major direction slots and
 three origin slots through the angular stream defined in §4.1.1. In the nine
@@ -2730,6 +2738,25 @@ every boundary line, and every solved boundary vertex of that face must agree.
 Duplicate surface or curve identities, a line set with no distinct pair,
 collinear vertices, or conflicting boundary evidence leave the carrier
 unresolved.
+
+A topology face identifier absent from the surface rows, or whose visible
+surface row has unresolved geometry, takes a model-space cylinder carrier when
+its uniquely identified boundary carriers contain at least two coaxial
+equal-radius circles with distinct axial centers and at least one boundary line
+parallel to that axis at the same radius. Every circle center lies on the common
+axis, every circle and line has the common radius, and the line boundary
+carriers agree on the frame. A visible surface row with a solved carrier is not
+replaced. A boundary line with a complete pcurve endpoint pair on that face
+fixes the axis sign, reference direction, and axial origin: the pair has one
+constant `u` and distinct `v` values, the endpoint order follows the solved edge
+endpoints and the topology direction flags (`01 f6` preserves the side-0
+start/end order; `f6 01` reverses it), and the radial direction at the first
+endpoint equals the reference direction rotated by `u` about the axis. When the
+surface row is absent, the face orientation follows the signed area of the
+boundary loop in the unwrapped cylinder chart; a positive area is reversed and
+a negative area is forward. When the surface row exists, its stored orientation
+is kept. Missing circles, conflicting axes, radii, or chart witnesses leave the
+carrier unresolved.
 
 A `crv_array` edge whose two face references resolve to nonparallel placed
 planes has the exact model-space carrier given by their intersection line. Its
@@ -3441,7 +3468,20 @@ interior point is the reflection of the proved edge's arc midpoint through the
 common center. The unbounded edge's increasing parameter range in its own
 oriented carrier is fixed by that interior point and its traversal endpoints.
 
-Build the B-rep half-edge graph from the `crv_array` suffixes. A single-loop face has an outer boundary by topology. A two-edge loop is admissible only when its distinct edge carriers have typed non-linear geometry, complete native pcurve endpoint paths or proved planar-cap parameter paths close in traversal order, and the resulting boundary is otherwise ordered by the same face rules. For multiple two-edge circular loops on a plane, complete circle carriers with a common center and distinct radii provide the outer-to-inner order. Two-edge line-only loops and ambiguous circular loop sets remain native. Multi-loop faces otherwise require parameter-space containment to distinguish outer from inner loops. When no placed surface chart is available, complete solved boundary vertices must prove one common plane before the same containment rule is applied. Native body components follow connected components of nonzero face references. In a legacy ASCII layout, a component is eligible for neutral admission when it contains at least one face whose visible surface carrier, boundary loops, edge carriers, and solved vertices all pass the admission gates. Only those eligible faces and edges enter the neutral body; references in the same component that do not pass the gates remain native. A component with no eligible visible face remains native. Neutral shells follow connected components of admitted face topology through shared edges or vertices.
+On a plane, a two-edge loop of one bounded circle arc and one line chord is a
+circular segment. The circle carrier has its center on the plane, an axis
+parallel to the plane normal, and a parameter range span strictly between zero
+and a full turn. The line carrier lies in the plane and contains both solved
+endpoints. Solved boundary vertices lie on the plane, close in traversal order,
+and match the projected circle range endpoints and line carrier. Native pcurve
+endpoint paths, when present, agree with those endpoints. Sampling the arc
+gives an inscribed polygon inside the segment; tangent lines at the arc samples
+with the chord give a circumscribed polygon outside the segment. Containment of
+a loop inside this segment uses the inscribed polygon. Containment of this
+segment inside another loop uses the circumscribed polygon. A disjoint segment
+loop is an outer region of its planar face.
+
+Build the B-rep half-edge graph from the `crv_array` suffixes. A single-loop face has an outer boundary by topology. A two-edge loop is admissible only when its distinct edge carriers have typed non-linear geometry, or one bounded circle arc and one line chord meeting the planar circular-segment conditions, its boundary closes in traversal order from complete native pcurve endpoint paths, proved planar-cap parameter paths, or solved boundary vertices with analytic carrier geometry, and the resulting boundary is otherwise ordered by the same face rules. For multiple two-edge circular loops on a plane, complete circle carriers with a common center and distinct radii provide the outer-to-inner order. Two-edge line-only loops, unbounded circle-line loops, and ambiguous circular loop sets remain native. Multi-loop faces otherwise require parameter-space containment to distinguish outer from inner loops. When no placed surface chart is available, complete solved boundary vertices must prove one common plane before the same containment rule is applied. Native body components follow connected components of nonzero face references. In a legacy ASCII layout, a component is eligible for neutral admission when it contains at least one face whose visible surface carrier, boundary loops, edge carriers, and solved vertices all pass the admission gates. Only those eligible faces and edges enter the neutral body; references in the same component that do not pass the gates remain native. A component with no eligible visible face remains native. Neutral shells follow connected components of admitted face topology through shared edges or vertices.
 
 A positive `Geomlists.n_bodies` states expected body cardinality. A null
 `first_quilt_ptr` distinguishes the absence of a quilt root; a face-adjacency

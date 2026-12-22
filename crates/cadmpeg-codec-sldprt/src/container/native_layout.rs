@@ -3,7 +3,7 @@
 
 use std::collections::BTreeSet;
 
-use cadmpeg_core::decode::{bounded_len, index_from_u32, View};
+use cadmpeg_core::decode::{bounded_len, index_from_u32, ResourceDimension, ResourceLimit, View};
 use cadmpeg_core::CodecError;
 
 use crate::layout::zip_central_header as central;
@@ -29,41 +29,58 @@ pub(crate) struct Envelope {
     pub(crate) padding_bytes: usize,
     pub(crate) members: BTreeSet<usize>,
     pub(crate) entries: Vec<DirectoryEntry>,
+    oversized_declared: Option<u64>,
 }
 
 /// A local frame whose payload failed DEFLATE, size or CRC validation: its
 /// offset and the end of its payload.
 pub(crate) type UnreadableFrame = (usize, usize);
 
-/// The end and stored name of the local member frame at `local`, a block or
-/// an unreadable frame.
+/// A local frame whose declared uncompressed size exceeds the active
+/// per-expansion allowance: its offset, the end of its payload, and its
+/// declared size.
+pub(crate) type OversizedFrame = (usize, usize, u64);
+
+/// The end, stored name, and oversized declared size (when skipped for
+/// exceeding the per-expansion allowance) of the local member frame at `local`.
 fn local_member(
     bytes: &[u8],
     local: usize,
     blocks: &[Block],
     unreadable: &[UnreadableFrame],
-) -> Option<(usize, Option<String>)> {
+    oversized: &[OversizedFrame],
+) -> Option<(usize, Option<String>, Option<u64>)> {
     if let Some(block) = blocks.iter().find(|block| block.offset == local) {
         return Some((
             block_end(bytes, block)?,
             block.section.name().map(str::to_owned),
+            None,
         ));
     }
-    let &(_, end) = unreadable.iter().find(|(offset, _)| *offset == local)?;
+    if let Some(&(_, end)) = unreadable.iter().find(|(offset, _)| *offset == local) {
+        let (_, start, _) = read_block_frame(bytes, local)?;
+        return Some((
+            end,
+            nibble_swap_name(bytes.get(local.checked_add(block_hdr::LEN)?..start)?),
+            None,
+        ));
+    }
+    let &(_, end, declared) = oversized.iter().find(|(offset, _, _)| *offset == local)?;
     let (_, start, _) = read_block_frame(bytes, local)?;
     Some((
         end,
         nibble_swap_name(bytes.get(local.checked_add(block_hdr::LEN)?..start)?),
+        Some(declared),
     ))
 }
 
 fn central_end(
     bytes: &[u8],
     at: usize,
-    (blocks, unreadable): (&[Block], &[UnreadableFrame]),
+    (blocks, unreadable, oversized): (&[Block], &[UnreadableFrame], &[OversizedFrame]),
     seen: &mut BTreeSet<usize>,
     local_limit: usize,
-) -> Option<usize> {
+) -> Option<(usize, Option<u64>)> {
     bytes.get(at..at.checked_add(central::LEN)?)?;
     if bytes.get(at + central::VERSION_NEEDED..at + central::VERSION_NEEDED + MARKER.len())
         != Some(MARKER.as_slice())
@@ -75,7 +92,8 @@ fn central_end(
     let comment = usize::from(View::u16_le_at(bytes, at + central::COMMENT_LEN)?);
     let relative = index_from_u32(View::u32_le_at(bytes, at + central::LOCAL_OFFSET)?);
     let local = relative.checked_add(outer_hdr::LEN)?.checked_add(4)?;
-    let (member_end, member_name) = local_member(bytes, local, blocks, unreadable)?;
+    let (member_end, member_name, member_oversized) =
+        local_member(bytes, local, blocks, unreadable, oversized)?;
     if local >= local_limit || member_end > local_limit {
         return None;
     }
@@ -99,7 +117,7 @@ fn central_end(
     {
         return None;
     }
-    Some(end)
+    Some((end, member_oversized))
 }
 
 /// Establish complete anchored tail ownership before selecting an EOCD.
@@ -293,10 +311,19 @@ pub(crate) fn source_envelope(
     blocks: &[Block],
     unreadable: &[UnreadableFrame],
 ) -> Result<Option<Envelope>, CodecError> {
-    if blocks.is_empty() && unreadable.is_empty() {
+    source_envelope_with_oversized(bytes, blocks, unreadable, &[])
+}
+
+fn source_envelope_with_oversized(
+    bytes: &[u8],
+    blocks: &[Block],
+    unreadable: &[UnreadableFrame],
+    oversized: &[OversizedFrame],
+) -> Result<Option<Envelope>, CodecError> {
+    if blocks.is_empty() && unreadable.is_empty() && oversized.is_empty() {
         return Ok(None);
     }
-    let members = (blocks, unreadable);
+    let members = (blocks, unreadable, oversized);
     let Some(last_central) = bytes.len().checked_sub(central::LEN) else {
         return Ok(None);
     };
@@ -347,7 +374,7 @@ pub(crate) fn source_envelope(
             continue;
         };
         if View::u16_le_at(bytes, root + eocd::ENTRIES_DISK) != Some(count)
-            || usize::from(count) > blocks.len() + unreadable.len()
+            || usize::from(count) > blocks.len() + unreadable.len() + oversized.len()
         {
             continue;
         }
@@ -371,15 +398,21 @@ pub(crate) fn source_envelope(
         let mut seen = BTreeSet::new();
         let mut at = start;
         let mut entries = Vec::new();
+        let mut oversized_declared: Option<u64> = None;
         for _ in 0..count {
-            let Some(end) =
-                central_end(bytes, at, members, &mut seen, start).filter(|end| *end <= root)
+            let Some((end, member_oversized)) =
+                central_end(bytes, at, members, &mut seen, start).filter(|(end, _)| *end <= root)
             else {
                 break;
             };
             let Some(entry) = full_directory_entry(bytes, at + central::VERSION_NEEDED, end) else {
                 break;
             };
+            if let Some(member_declared) = member_oversized {
+                oversized_declared = Some(
+                    oversized_declared.map_or(member_declared, |prev| prev.max(member_declared)),
+                );
+            }
             entries.push(entry);
             at = end;
         }
@@ -387,7 +420,9 @@ pub(crate) fn source_envelope(
             continue;
         }
         let mut additional = seen.clone();
-        if central_end(bytes, at, members, &mut additional, start).is_some_and(|end| end <= root) {
+        if central_end(bytes, at, members, &mut additional, start)
+            .is_some_and(|(end, _)| end <= root)
+        {
             continue;
         }
         if !tail_tiles(bytes, at, root, count) {
@@ -402,6 +437,7 @@ pub(crate) fn source_envelope(
             padding_bytes: root - at + bytes.len() - (root + eocd::LEN),
             members: seen,
             entries,
+            oversized_declared,
         });
     }
     if declared && selected.is_none() {
@@ -487,10 +523,21 @@ pub(super) fn validate(
     bytes: &[u8],
     blocks: &mut Vec<Block>,
     unreadable: &mut Vec<UnreadableFrame>,
+    oversized: &[OversizedFrame],
+    per_expand: u64,
     cells: &mut Vec<CacheCell>,
     directory: &mut Vec<DirectoryEntry>,
 ) -> Result<usize, CodecError> {
-    let tail = source_envelope(bytes, blocks, unreadable)?;
+    let tail = source_envelope_with_oversized(bytes, blocks, unreadable, oversized)?;
+    if let Some(declared) = tail.as_ref().and_then(|tail| tail.oversized_declared) {
+        return Err(CodecError::ResourceLimit(ResourceLimit::budget_exceeded(
+            ResourceDimension::DecompressedBytes,
+            per_expand,
+            0,
+            declared,
+            "expand SLDPRT native block",
+        )));
+    }
     let limit = tail.as_ref().map_or(bytes.len(), |tail| tail.start);
     cells.retain(|cell| cell.offset < limit);
     let anchored_frames = match tail {

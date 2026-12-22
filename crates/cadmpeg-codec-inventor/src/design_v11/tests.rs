@@ -426,7 +426,7 @@ fn reports_feature_output_only_when_no_design_state_names_it() {
     };
     ir.ir
         .native
-        .namespace_mut(cadmpeg_ir::codec_id!("inventor"))
+        .namespace_any_mut(cadmpeg_ir::codec_id!("inventor"))
         .arenas_mut()
         .insert(
             cadmpeg_core::nonblank_literal!("pm_dc_feature_properties"),
@@ -446,10 +446,10 @@ fn reports_feature_output_only_when_no_design_state_names_it() {
     };
     let mut losses = Vec::new();
     omissions::charge(
+        cadmpeg_ir::codec::Codec::native_token(&crate::InventorCodec),
         &ir,
         reads,
-        std::slice::from_ref(&result),
-        &bodies,
+        (std::slice::from_ref(&result), &bodies),
         &[],
         omissions::ResultKeys {
             history: &[],
@@ -473,10 +473,10 @@ fn reports_feature_output_only_when_no_design_state_names_it() {
     };
     losses.clear();
     omissions::charge(
+        cadmpeg_ir::codec::Codec::native_token(&crate::InventorCodec),
         &ir,
         reads,
-        std::slice::from_ref(&result),
-        &bodies,
+        (std::slice::from_ref(&result), &bodies),
         &[],
         omissions::ResultKeys {
             history: &[],
@@ -491,10 +491,10 @@ fn reports_feature_output_only_when_no_design_state_names_it() {
         .edges
         .push(cadmpeg_core::text::NonBlankString::new("edge-1").expect("edge"));
     omissions::charge(
+        cadmpeg_ir::codec::Codec::native_token(&crate::InventorCodec),
         &ir,
         reads,
-        &[missing],
-        &bodies,
+        (&[missing], &bodies),
         &[],
         omissions::ResultKeys {
             history: &[],

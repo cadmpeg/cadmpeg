@@ -1811,6 +1811,7 @@ fn an_owned_parameter_is_placed_by_its_owner_record() {
 mod definition_incomplete;
 mod member_component;
 mod parameter_display;
+mod parameter_only;
 mod timeline_items;
 mod timeline_match;
 

@@ -15,6 +15,7 @@ mod offset_group_frame;
 mod owner_scoped;
 mod recipe;
 mod relations;
+mod sketch_relation_bounds;
 
 const EPS_DIMENSION_PROJECTION_LINEAR: f64 = 1.0e-6;
 
@@ -28,6 +29,7 @@ fn project_dimension_constraints(
         spatial_sketches,
         EPS_DIMENSION_PROJECTION_LINEAR,
     )
+    .0
 }
 
 fn project_spatial_dimension_constraints(
@@ -46,7 +48,9 @@ fn project_spatial_dimension_constraints(
 mod numerical_ranges;
 mod parameter_iteration;
 
+mod container_companions;
 mod relation_kinds;
+mod typed_frames;
 
 #[test]
 fn planar_dimension_output_keeps_unplaced_constraints() {

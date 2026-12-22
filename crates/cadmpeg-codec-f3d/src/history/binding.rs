@@ -2301,7 +2301,8 @@ type PlanStep<'a> = Result<ParallelStepPlan<'a>, OverBudget>;
 /// Plans each step, and stops at the first step whose plan takes the total
 /// past the work left.
 fn plan_steps<'a>(states: &[DeltaStateView<'_>], env: &ParallelBindEnv<'a>) -> Planned<'a> {
-    if states.len() >= 24 && env.active_count <= 100_000 && env.workers >= 2 {
+    let min_states = if env.active_count > 100_000 { 48 } else { 24 };
+    if states.len() >= min_states && env.active_count <= 400_000 && env.workers >= 2 {
         if let Some(planned) = plan_steps_parallel(states, env) {
             return planned;
         }
@@ -2332,76 +2333,65 @@ fn plan_steps_parallel<'a>(
     states: &[DeltaStateView<'_>],
     env: &ParallelBindEnv<'a>,
 ) -> Option<Planned<'a>> {
+    let target_k = if states.len() >= 120 {
+        4
+    } else if states.len() >= 72 {
+        3
+    } else {
+        2
+    };
+    let k = env.workers.min(states.len() / 12).min(target_k);
+    if k < 2 {
+        return None;
+    }
+    let chunk = states.len().div_ceil(k);
     let mut walker = cadmpeg_asm::history::EntityVersionWalker::<FastBuildHasher>::new(
         states,
         env.active_count,
         env.archived_ids,
     );
     let mut ordinals = Vec::with_capacity(states.len());
-    while let Some(ordinal) = walker.next_step() {
-        ordinals.push(ordinal);
-    }
-    if !walker.complete() || ordinals.len() < 24 {
-        return None;
-    }
-    let k = env.workers.min(ordinals.len() / 8).min(3);
-    if k < 2 {
-        return None;
-    }
-    let chunk = ordinals.len().div_ceil(k);
-    let mut seg_boundaries = Vec::with_capacity(k);
-    for seg_idx in 0..k {
-        let start = seg_idx * chunk;
-        if start >= ordinals.len() {
-            break;
+    let mut raw_snapshots: Vec<(usize, Option<usize>, cadmpeg_asm::history::SlotVersions)> =
+        Vec::with_capacity(k);
+    let mut next_seg_start = 0_usize;
+    let mut prev_ord = None;
+    let mut prev_versions = cadmpeg_asm::history::SlotVersions::new(0);
+    while let Some(ord) = walker.next_step() {
+        let step_idx = ordinals.len();
+        ordinals.push(ord);
+        if raw_snapshots.len() < k && step_idx == next_seg_start {
+            let init_v = if step_idx == 0 {
+                walker.versions().clone()
+            } else {
+                prev_versions.clone()
+            };
+            raw_snapshots.push((step_idx, prev_ord, init_v));
+            next_seg_start = step_idx.checked_add(chunk)?;
         }
-        let end = (start + chunk).min(ordinals.len());
-        seg_boundaries.push((start, end));
+        prev_ord = Some(ord);
+        if raw_snapshots.len() < k && step_idx + 1 == next_seg_start {
+            prev_versions = walker.versions().clone();
+        }
     }
-    if seg_boundaries.len() < 2 {
+    if !walker.complete() || ordinals.len() < 24 || raw_snapshots.len() < 2 {
         return None;
     }
-    let mut snap_walker = cadmpeg_asm::history::EntityVersionWalker::<FastBuildHasher>::new(
-        states,
-        env.active_count,
-        env.archived_ids,
-    );
     let mut snapshots: Vec<(
         usize,
         usize,
         Option<usize>,
         cadmpeg_asm::history::SlotVersions,
-    )> = Vec::with_capacity(seg_boundaries.len());
-    let mut step_idx = 0_usize;
-    let mut next_seg = 0_usize;
-    let mut prev_ord = None;
-    let mut prev_versions = cadmpeg_asm::history::SlotVersions::new(0);
-    while let Some(ord) = snap_walker.next_step() {
-        if next_seg < seg_boundaries.len() && step_idx == seg_boundaries[next_seg].0 {
-            let init_v = if next_seg == 0 {
-                snap_walker.versions().clone()
-            } else {
-                prev_versions.clone()
-            };
-            snapshots.push((
-                seg_boundaries[next_seg].0,
-                seg_boundaries[next_seg].1,
-                prev_ord,
-                init_v,
-            ));
-            next_seg += 1;
-            if next_seg == seg_boundaries.len() {
-                break;
-            }
-        }
-        prev_ord = Some(ord);
-        if next_seg < seg_boundaries.len() && step_idx + 1 == seg_boundaries[next_seg].0 {
-            prev_versions = snap_walker.versions().clone();
-        }
-        step_idx += 1;
-    }
-    if snapshots.len() != seg_boundaries.len() {
-        return None;
+    )> = Vec::with_capacity(raw_snapshots.len());
+    for i in 0..raw_snapshots.len() {
+        let end = raw_snapshots
+            .get(i + 1)
+            .map_or(ordinals.len(), |next| next.0);
+        let (start, prev_ord, init_v) = (
+            raw_snapshots[i].0,
+            raw_snapshots[i].1,
+            raw_snapshots[i].2.clone(),
+        );
+        snapshots.push((start, end, prev_ord, init_v));
     }
 
     let work_left = env.work.remaining();
