@@ -390,14 +390,14 @@ mod joint_origins {
             owners.push(owner(record + 1, *scope, local_ordinal));
         }
         let mut scopes = scopes.to_vec();
-        for origin in &mut scopes {
-            if origin.kind() == DesignFeatureKind::JointOrigin {
+        for scope in &mut scopes {
+            if scope.assembly_alignment().is_none() {
                 let listed = owners
                     .iter()
-                    .filter(|owner| owner.scope_record_index() == origin.record_index)
+                    .filter(|owner| owner.scope_record_index() == scope.record_index)
                     .map(DesignParameterOwner::record_index)
                     .collect::<Vec<_>>();
-                name_scope_references(origin, listed);
+                name_scope_references(scope, listed);
             }
         }
         read_records(&scopes, listed, &parameters, &owners)
@@ -604,7 +604,7 @@ mod joint_origins {
             assert_eq!(operand.owner.feature().is_some(), taken);
             let source = by_role("AlongDistance", "d1").unwrap_or(operand);
             let user = by_role("AlongDistance", "d2").unwrap();
-            assert_eq!(user.dependencies, [source.id.clone()]);
+            assert_eq!(user.dependencies, std::slice::from_ref(&source.id));
         }
     }
 
