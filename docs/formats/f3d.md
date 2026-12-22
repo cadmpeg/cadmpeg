@@ -2464,6 +2464,8 @@ A `CoordinateSystem` scope stores its solved frame in a version-16 placement car
 
 The marked scope reference in an `Assemble` datum envelope identifies its `JointOrigin`. For a carrier-backed `JointOrigin`, the carrier matrix is the solved frame even when the datum envelope stores a different matrix at offset 36.
 
+A `JointOrigin` scope with no timeline item can be an operand of a joint: an operand frame of the `Assemble` scope of that joint names it. Its owner records can list the parameters `OffsetX`, `OffsetY`, `OffsetZ`, and `AngleZ`. These parameters are parameters of the joint when all of these conditions are true: the `JointOrigin` scope has no timeline position, exactly one `Assemble` scope of the stream names the `JointOrigin` scope by an operand frame or as its datum envelope, and that `Assemble` scope has a timeline position. Their owner records stay listed in the `JointOrigin` scope, so they take no position in the parameter list of the joint, and the positions of the joint's own parameters do not change. The decoder assumes this ownership and charges `parameter.joint-origin-owner-assumed` (DR-4300). When a condition is false, the parameters of a `JointOrigin` scope with no timeline position have no neutral owner.
+
 A direct `WorkPoint` scope references a point-data construction record. The primary record is paired by its record index. Its class level is:
 
 ```

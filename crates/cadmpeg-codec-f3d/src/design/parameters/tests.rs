@@ -235,10 +235,12 @@ fn a_parameter_of_the_thread_of_a_hole_records_the_hole() {
         let stated = read(&inputs, &mut vec![]).unwrap();
         ["d5", "d6", "d7"].map(|name| {
             let parameter = stated.iter().find(|parameter| parameter.name == name);
-            parameter.and_then(|parameter| parameter.hole.clone())
+            parameter.and_then(|parameter| parameter.host.clone())
         })
     };
-    let hole_feature = Some(crate::record_ids::neutral_feature_id(&hole));
+    let hole_feature = Some(super::Host::Hole(crate::record_ids::neutral_feature_id(
+        &hole,
+    )));
     let one = [
         hole.clone(),
         extrude.clone(),
@@ -271,4 +273,225 @@ fn a_parameter_of_the_thread_of_a_hole_records_the_hole() {
     assert_eq!(holes(&undecoded("Design2")), [hole_feature, None, None]);
     let unlisted = [extrude, thread(40, 10), hole, thread(50, 20)];
     assert_eq!(holes(&unlisted), [None, None, None]);
+}
+
+mod joint_origins {
+    use crate::design::parameters::{read, Host, Inputs, Owner, Parameter};
+    use crate::design::test_support::synthetic_feature_timelines;
+    use crate::record_ids::neutral_feature_id;
+    use crate::records::feature::assembly::{
+        DesignAssemblyAlignment, DesignAssemblyAlignmentForm, DesignAssemblyOperandFrame,
+    };
+    use crate::records::feature::scope::{
+        DesignFeatureKind, DesignParameterScope, DesignScopePayload,
+    };
+    use crate::records::parameters::{DesignParameterOwner, DesignParameterOwnerWire};
+    use crate::records::sketch_placement::SketchPlacementMatrix;
+
+    fn id(stream: &str, record: u32) -> String {
+        format!("f3d:{stream}/BulkStream.dat:scope#{record}")
+    }
+
+    fn assemble(
+        stream: &str,
+        record: u32,
+        form: DesignAssemblyAlignmentForm,
+    ) -> DesignParameterScope {
+        DesignParameterScope::empty(
+            &id(stream, record),
+            DesignScopePayload::Assemble(Some(
+                DesignAssemblyAlignment::try_new(0.0, [0.0; 3], Vec::new(), Some(form)).unwrap(),
+            )),
+            record,
+        )
+    }
+
+    /// An `Assemble` scope whose operand frames name `origins`.
+    fn joint(stream: &str, record: u32, origins: [u32; 2]) -> DesignParameterScope {
+        let frames = origins.map(|reference_record_index| DesignAssemblyOperandFrame {
+            reference_record_index,
+            reference_offset: 0,
+            transform: SketchPlacementMatrix::IDENTITY,
+            transform_offset: 0,
+        });
+        assemble(
+            stream,
+            record,
+            DesignAssemblyAlignmentForm::Frames { frames },
+        )
+    }
+
+    fn origin(record: u32) -> DesignParameterScope {
+        let mut origin = DesignParameterScope::empty(
+            &id("Design", record),
+            DesignFeatureKind::JointOrigin,
+            record,
+        );
+        origin.with_joint_origin_transform(SketchPlacementMatrix::IDENTITY);
+        origin
+    }
+
+    fn owner(record: u32, scope: u32) -> DesignParameterOwner {
+        DesignParameterOwner::try_from(DesignParameterOwnerWire {
+            id: format!("f3d:Design/BulkStream.dat:design-parameter-owner#{record}"),
+            byte_offset: 0,
+            frame_length: 99,
+            class_tag: "302".to_owned().try_into().unwrap(),
+            record_index: record,
+            scope_record_index: scope,
+            local_ordinal: 0,
+            evaluated_value: 2.0,
+            evaluated_value_offset: 40,
+            parameter_record_index: record - 1,
+            owned_ordinal: 0,
+            variant: None,
+            companion_record_index: record + 1,
+        })
+        .unwrap()
+    }
+
+    /// The parameters of `owned`, each a name, an expression, and the scope
+    /// that lists its owner record, where the timeline holds `listed`.
+    fn stated(
+        scopes: &[DesignParameterScope],
+        listed: &[DesignParameterScope],
+        owned: &[(&str, &str, u32)],
+    ) -> Vec<Parameter> {
+        let mut parameters = Vec::new();
+        let mut owners = Vec::new();
+        for (record, (name, expression, scope)) in (101..).step_by(10).zip(owned) {
+            parameters.push(super::parameter(record, name, expression, Some(record + 1)));
+            owners.push(owner(record + 1, *scope));
+        }
+        let timelines = synthetic_feature_timelines(listed);
+        read(
+            &Inputs {
+                parameters: &parameters,
+                owners: &owners,
+                scopes,
+                ordinals: crate::design::features::ordinals(scopes, &timelines),
+                ..Inputs::default()
+            },
+            &mut Vec::new(),
+        )
+        .unwrap()
+    }
+
+    fn owned_by(
+        scopes: &[DesignParameterScope],
+        listed: &[DesignParameterScope],
+    ) -> (Owner, Option<Host>) {
+        let [parameter] = &stated(scopes, listed, &[("d1", "2", 20)])[..] else {
+            panic!("one parameter")
+        };
+        (parameter.owner.clone(), parameter.host.clone())
+    }
+
+    #[test]
+    fn a_parameter_of_an_unlisted_joint_origin_records_the_one_joint_that_names_it() {
+        let joint_10 = joint("Design", 10, [20, 30]);
+        let hosted = (
+            Owner::Feature(neutral_feature_id(&origin(20))),
+            Some(Host::Joint(neutral_feature_id(&joint_10))),
+        );
+        let unresolved = (Owner::Unresolved(102), None);
+        for (scopes, expected) in [
+            (vec![joint_10.clone(), origin(20)], &hosted),
+            (vec![joint("Design", 10, [30, 20]), origin(20)], &hosted),
+            (vec![joint("Design", 10, [20, 20]), origin(20)], &hosted),
+            (vec![joint("Design", 10, [30, 40]), origin(20)], &unresolved),
+            (
+                vec![joint_10.clone(), joint("Design", 11, [20, 40]), origin(20)],
+                &unresolved,
+            ),
+            (
+                vec![joint_10.clone(), joint("Design2", 11, [20, 40]), origin(20)],
+                &hosted,
+            ),
+            (
+                vec![
+                    joint_10.clone(),
+                    DesignParameterScope::empty(&id("Design", 20), DesignFeatureKind::Extrude, 20),
+                ],
+                &unresolved,
+            ),
+        ] {
+            assert_eq!(&owned_by(&scopes, &scopes[..1]), expected, "{scopes:?}");
+        }
+    }
+
+    #[test]
+    fn the_datum_envelope_of_another_joint_also_names_a_joint_origin() {
+        let envelope = assemble(
+            "Design",
+            11,
+            DesignAssemblyAlignmentForm::DatumEnvelope {
+                joint_origin_scope_record_index: 20,
+            },
+        );
+        let scopes = [joint("Design", 10, [20, 30]), envelope, origin(20)];
+        assert_eq!(
+            owned_by(&scopes, &scopes[..1]),
+            (Owner::Unresolved(102), None)
+        );
+    }
+
+    #[test]
+    fn an_as_built_scope_that_names_a_joint_origin_gives_no_host() {
+        let named = joint("Design", 10, [20, 30]);
+        let alignment = named.assembly_alignment().unwrap().clone();
+        let as_built = DesignParameterScope::empty(
+            &id("Design", 10),
+            DesignScopePayload::AsBuilt(Some(alignment)),
+            10,
+        );
+        let scopes = [as_built, origin(20)];
+        assert_eq!(
+            owned_by(&scopes, &scopes[..1]),
+            (Owner::Unresolved(102), None)
+        );
+    }
+
+    #[test]
+    fn a_listed_joint_origin_and_an_unlisted_joint_give_no_host() {
+        let scopes = [joint("Design", 10, [20, 30]), origin(20)];
+        assert_eq!(
+            owned_by(&scopes, &scopes),
+            (Owner::Feature(neutral_feature_id(&scopes[1])), None)
+        );
+        let extrude =
+            DesignParameterScope::empty(&id("Design", 40), DesignFeatureKind::Extrude, 40);
+        let scopes = [extrude, joint("Design", 10, [20, 30]), origin(20)];
+        assert_eq!(
+            owned_by(&scopes, &scopes[..1]),
+            (Owner::Unresolved(102), None)
+        );
+    }
+
+    /// The name `d1` of two features binds to the one before the joint.
+    #[test]
+    fn a_joint_origin_parameter_binds_names_at_the_position_of_its_joint() {
+        let extrude = |record| {
+            DesignParameterScope::empty(&id("Design", record), DesignFeatureKind::Extrude, record)
+        };
+        let scopes = [
+            extrude(40),
+            joint("Design", 10, [20, 30]),
+            extrude(50),
+            origin(20),
+        ];
+        let stated = stated(
+            &scopes,
+            &scopes[..3],
+            &[("d1", "2", 40), ("d1", "3", 50), ("d2", "d1 * 2", 20)],
+        );
+        let of = |scope: &DesignParameterScope| {
+            let feature = neutral_feature_id(scope);
+            stated
+                .iter()
+                .find(|parameter| parameter.owner.feature() == Some(&feature))
+                .unwrap()
+        };
+        assert_eq!(of(&scopes[3]).dependencies, [of(&scopes[0]).id.clone()]);
+    }
 }

@@ -63,7 +63,7 @@ fn scalar_parameter(
         display: None,
         dependencies: deps,
         role: Some("Offset".to_owned()),
-        hole: None,
+        host: None,
         comment: None,
         driven: None,
     };

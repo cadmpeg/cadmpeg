@@ -4869,6 +4869,18 @@ In the leading-flag form, a placement set when the occurrence is created is its 
 
 **Conflict.** None.
 
+### DR-4300. Owner of the placement parameters of a joint operand
+
+**Question.** Does Fusion give the `OffsetX`, `OffsetY`, `OffsetZ`, and `AngleZ` parameters of a `JointOrigin` scope with no timeline item to the joint that uses it, and to which operand of the joint does each group belong?
+
+**Known.** `f3d.md` §3.1 "A `JointOrigin` scope with no timeline item can be an operand of a joint" gives the rule. An `Assemble` scope can list placement groups of the same four source kinds before or after its alignment parameters, and the `JointOrigin` scope that its operand frame names can list one more such group. In the documents that store such a group, one `Assemble` record names the `JointOrigin` scope, at the construction reference of its first or its second operand frame. The stored values of these parameters are zero, so they do not show whether the operand frame includes them.
+
+**Need.** A document that stores such parameters, with a nonzero offset and a nonzero rotation on one operand of a joint, and the Fusion parameter list of that document with the creating feature of each parameter.
+
+**Conflict.** None.
+
+**Note.** The decoder gives the parameters to the joint, without a position, and charges one `parameter.joint-origin-owner-assumed` loss that names them. The source setting `f3d:role` keeps the source kind of each parameter. The neutral joint does not state the operand to which a group belongs.
+
 ### DR-4065Q. Untyped T-spline record kinds and unresolved radial symmetry pairs
 
 **Question.** What are the binary layout and semantics of untyped T-spline cage records such as `105isolate`, and how do radial symmetry pair identifiers map unambiguously to cage topology?

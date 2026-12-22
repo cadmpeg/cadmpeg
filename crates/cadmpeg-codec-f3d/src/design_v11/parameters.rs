@@ -39,7 +39,7 @@ use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::{FiniteReal, NonNegativeReal};
 
 use crate::design::parameters::DESIGN_LENGTH_TO_MILLIMETRE;
-use crate::design::parameters::{design_no_unit, Display, Owner, Parameter, Value};
+use crate::design::parameters::{design_no_unit, Display, Host, Owner, Parameter, Value};
 use crate::ids::{document_prefix, native_stream};
 use crate::loss::F3dLossCode;
 use crate::records::parameters::{
@@ -108,7 +108,9 @@ pub(crate) fn owner_places(
 /// parameter scope and state distinct local ordinals. A parameter whose owner
 /// is a Thread with no timeline item, where that Thread is the one that names
 /// a Hole of the timeline and every Thread of its stream is decoded, belongs
-/// to that Hole and takes no position.
+/// to that Hole and takes no position. A parameter whose owner is a joint
+/// origin with no timeline item, which the operand frame of one joint of the
+/// timeline names, belongs to that joint, takes no position, and is charged.
 pub(crate) fn project(
     stated: &[Parameter],
     places: &HashMap<String, OwnerPlace>,
@@ -134,11 +136,11 @@ pub(crate) fn project(
                 Owner::Document => None,
                 Owner::Feature(owner) if features.contains(owner.as_str()) => Some(owner),
                 Owner::Feature(_) => match parameter
-                    .hole
+                    .host
                     .as_ref()
-                    .filter(|hole| features.contains(hole.as_str()))
+                    .filter(|host| features.contains(host.feature().as_str()))
                 {
-                    Some(hole) => Some(hole),
+                    Some(host) => Some(host.feature()),
                     None => {
                         outside.push(id);
                         return None;
@@ -199,6 +201,20 @@ pub(crate) fn project(
             .feature()
             .is_some_and(|owner| !features.contains(owner.as_str()))
     };
+    let joint_origins = scoped
+        .iter()
+        .filter(|(parameter, ..)| {
+            moved(parameter) && matches!(parameter.host, Some(Host::Joint(_)))
+        })
+        .map(|(parameter, ..)| parameter.id.as_str())
+        .collect::<Vec<_>>();
+    if !joint_origins.is_empty() {
+        losses.push(F3dLossCode::ParameterJointOriginOwnerAssumed.note(format!(
+            "{} model parameter(s) of joint origin(s) with no timeline item are assumed to be parameters of the joint whose operand frame names the joint origin: {}",
+            joint_origins.len(),
+            joint_origins.join(" ")
+        )));
+    }
     let mut lists = HashMap::<_, Vec<Option<&OwnerPlace>>>::new();
     for (parameter, scope, owner, _) in &scoped {
         if let Some(owner) = owner.as_ref().filter(|_| !moved(parameter)) {

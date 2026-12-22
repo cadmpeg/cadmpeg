@@ -881,7 +881,7 @@ pub(super) fn parameter(
         display: None,
         dependencies: Vec::new(),
         role: None,
-        hole: None,
+        host: None,
         comment: None,
         driven: None,
     }
@@ -1809,6 +1809,7 @@ fn an_owned_parameter_is_placed_by_its_owner_record() {
 }
 
 mod definition_incomplete;
+mod joint_origin_parameters;
 mod member_component;
 mod parameter_display;
 mod parameter_only;
