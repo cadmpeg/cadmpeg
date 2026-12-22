@@ -24,6 +24,9 @@ const LEFT: u64 = 112;
 /// The curves that the Sketch lost.
 const DIVIDER: u64 = 115;
 const SECOND: u64 = 118;
+/// The secondary identity of a second curve with the primary identity of
+/// `LEFT`.
+const TWIN: u64 = 91;
 
 type Segment = (u64, (f64, f64), (f64, f64));
 /// A stored curve: its identity, its traversal flag, its piece and the number
@@ -97,6 +100,8 @@ struct Case<'a> {
     profile: &'a [u64],
     /// Whether the scope has a selection group whose members name no curve.
     group: bool,
+    /// Whether another curve of the Sketch has the primary identity of `LEFT`.
+    twin: bool,
 }
 
 impl Default for Case<'_> {
@@ -109,6 +114,7 @@ impl Default for Case<'_> {
             tracked: grown(),
             profile: &[BOTTOM, RIGHT, TOP, LEFT],
             group: false,
+            twin: false,
         }
     }
 }
@@ -202,11 +208,11 @@ impl Bound {
 fn bind(case: Case<'_>) -> Bound {
     let placements = [placement()];
     let sketch_id = neutral_sketch_id(&placements[0]);
-    let curves = (31..)
+    let mut curves = (31..)
         .zip(case.segments)
         .map(|(record, (id, ..))| curve(record, *id, secondary(*id)))
         .collect::<Vec<_>>();
-    let entities = case
+    let mut entities = case
         .segments
         .iter()
         .map(|(id, start, end)| {
@@ -218,6 +224,14 @@ fn bind(case: Case<'_>) -> Bound {
             )
         })
         .collect::<Vec<_>>();
+    if case.twin {
+        curves.push(curve(60, LEFT, TWIN));
+        entities.push(SketchEntity::new(
+            neutral_sketch_curve_id(&sketch_id, LEFT, TWIN),
+            sketch_id.clone(),
+            SketchGeometry::line(Point2::new(100.0, 0.0), Point2::new(110.0, 0.0)).unwrap(),
+        ));
+    }
     let sketches = [Sketch {
         id: sketch_id.clone(),
         name: None,
@@ -621,7 +635,7 @@ fn a_whole_loop_that_leaves_out_a_held_stored_curve_is_no_reading() {
 }
 
 /// The loop holds every stored curve that the Sketch holds. It stays the
-/// reading, and a loss names the lost curve.
+/// reading, and one loss names the lost curve.
 #[test]
 fn a_whole_loop_with_every_held_stored_curve_names_the_lost_curve() {
     let bound = bind(Case {
@@ -634,7 +648,74 @@ fn a_whole_loop_with_every_held_stored_curve_names_the_lost_curve() {
         panic!("the loop of the Sketch: {:?}", bound.losses);
     };
     assert_eq!(profiles.as_ref(), [0]);
-    assert_eq!(bound.codes(), [true]);
+    let [loss] = bound.losses.as_slice() else {
+        panic!("one loss: {:?}", bound.losses);
+    };
+    assert_eq!(
+        loss.code,
+        F3dLossCode::FeatureProfileTransitionRegionAssumed.kind()
+    );
     assert!(bound.inferred);
     assert!(bound.losses[0].message.contains("{115}"));
+}
+
+/// Another line of the loop lies on the line of a held stored curve. The
+/// regions of a transition meet the same conditions with and without lost
+/// curves.
+#[test]
+fn a_whole_loop_along_a_held_stored_curve_is_a_reading() {
+    let mut segments = RECTANGLE.to_vec();
+    segments.push((SECOND, (5.0, 0.0), (15.0, 0.0)));
+    let stored: [Stored; 4] = [
+        (SECOND, false, [1, 1]),
+        (DIVIDER, false, [1, 1]),
+        (TOP, false, [2, 2]),
+        (LEFT, false, [1, 1]),
+    ];
+    let loops: [(bool, &[Stored]); 1] = [(true, &stored)];
+    let bound = bind(Case {
+        segments: &segments,
+        loops: &loops,
+        tracked: Vec::new(),
+        group: true,
+        ..Case::default()
+    });
+    assert!(matches!(
+        &bound.profile,
+        ProfileRef::Planar(PlanarProfileRef::SketchProfiles { .. })
+    ));
+    let [loss] = bound.losses.as_slice() else {
+        panic!("one loss: {:?}", bound.losses);
+    };
+    assert_eq!(
+        loss.code,
+        F3dLossCode::FeatureProfileTransitionRegionAssumed.kind()
+    );
+}
+
+/// The ends of a tracked curve name primary identities. Two curves of the
+/// Sketch have the one that the lost curve meets.
+#[test]
+fn a_neighbour_that_shares_its_primary_identity_is_an_assumed_reading() {
+    let stored: [Stored; 4] = [
+        (BOTTOM, false, [1, 1]),
+        (RIGHT, false, [1, 1]),
+        (DIVIDER, false, [1, 1]),
+        (LEFT, false, [1, 1]),
+    ];
+    let loops: [(bool, &[Stored]); 1] = [(true, &stored)];
+    for twin in [false, true] {
+        let bound = bind(Case {
+            loops: &loops,
+            tracked: vec![track(DIVIDER, RIGHT, LEFT), track(TOP, RIGHT, LEFT)],
+            twin,
+            ..Case::default()
+        });
+        assert_eq!(bound.outline(), bound.curves(&WHOLE));
+        if twin {
+            bound.assert_assumed("{109}", "{115}");
+        } else {
+            bound.assert_settled();
+        }
+    }
 }

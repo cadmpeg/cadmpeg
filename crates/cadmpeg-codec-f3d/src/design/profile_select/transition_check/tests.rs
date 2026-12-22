@@ -1,0 +1,252 @@
+// SPDX-License-Identifier: Apache-2.0
+
+use super::{compare, Checked, Stored};
+use crate::design::geometry::ProfileGeometryWork;
+use crate::design::profile_select::ExtrudeProfileResolution;
+use crate::design::profiles::{PlanarProfileRef, SketchProfileBoundaryUse, SketchProfileRegion};
+use crate::design::sketches::{Sketch, SketchEntity, SketchEntityUse, SketchGeometry};
+use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
+use cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange;
+use cadmpeg_ir::math::Point2;
+use cadmpeg_ir::scalar::Length;
+use std::collections::HashMap;
+
+const LINEAR_TOLERANCE: f64 = 1.0e-7;
+const ANGULAR_TOLERANCE: f64 = 1.0e-9;
+
+/// The circles of the Sketch: centre and radius. Each is also one loop of the
+/// Sketch. The last one holds the first one.
+const CIRCLES: [((f64, f64), f64); 4] = [
+    ((0.0, 3.5), 1.0),
+    ((20.0, 0.0), 2.0),
+    ((30.0, 0.0), 2.0),
+    ((0.0, 0.0), 5.0),
+];
+
+fn circle(index: usize) -> SketchEntityId {
+    SketchEntityId::mint(format!("f3d:model:sketch-entity#{index}")).unwrap()
+}
+
+/// The disc of the circle `outer` without the discs of the circles `holes`.
+fn region(outer: usize, holes: &[usize]) -> SketchProfileRegion {
+    let ring = |index| {
+        vec![SketchProfileBoundaryUse {
+            entity: circle(index),
+            parameter_range: DirectedParameterRange::new([0.0, std::f64::consts::TAU]).unwrap(),
+            reversed: false,
+        }]
+    };
+    SketchProfileRegion::trimmed(ring(outer), holes.iter().copied().map(ring).collect()).unwrap()
+}
+
+fn disc(index: usize) -> SketchProfileRegion {
+    region(index, &[])
+}
+
+fn sketch_id() -> SketchId {
+    SketchId::mint("f3d:model:sketch#circles").unwrap()
+}
+
+/// Whole loops of the Sketch.
+fn loops(indices: &[u32]) -> PlanarProfileRef {
+    PlanarProfileRef::sketch_profiles(sketch_id(), indices.to_vec()).unwrap()
+}
+
+fn stored(outline: &[usize], named: &[usize], closed: &[usize], complete: bool) -> Stored {
+    Stored {
+        outline: outline.iter().copied().map(circle).collect(),
+        named: named.iter().copied().map(circle).collect(),
+        closed: closed.iter().copied().map(disc).collect(),
+        complete,
+        absent: false,
+    }
+}
+
+fn check(shown: &PlanarProfileRef, stored: Stored) -> Checked {
+    let entities = CIRCLES
+        .iter()
+        .enumerate()
+        .map(|(index, ((u, v), radius))| {
+            SketchEntity::new(
+                circle(index),
+                sketch_id(),
+                SketchGeometry::circle(Point2::new(*u, *v), Length::new(*radius).unwrap()).unwrap(),
+            )
+        })
+        .collect::<Vec<_>>();
+    let sketch = Sketch {
+        id: sketch_id(),
+        name: None,
+        visible: None,
+        frame: crate::design::test_support::sketch_frame(),
+        origin: None,
+        profiles: (0..CIRCLES.len())
+            .map(|index| {
+                vec![SketchEntityUse {
+                    entity: circle(index),
+                    reversed: false,
+                }]
+            })
+            .collect(),
+        native_ref: None,
+    };
+    let work = ProfileGeometryWork::new();
+    let scope_histories = HashMap::new();
+    crate::test_support::with_decode_context(|ctx| {
+        let resolution = ExtrudeProfileResolution {
+            entities: &entities,
+            spatial_sketches: &[],
+            spatial_entities: &[],
+            histories: &[],
+            scope_histories: &scope_histories,
+            linear_tolerance: LINEAR_TOLERANCE,
+            angular_tolerance: ANGULAR_TOLERANCE,
+            profile_work: &work,
+            ctx,
+        }
+        .scoped(&[]);
+        compare(shown, stored, &sketch, resolution)
+    })
+    .unwrap()
+}
+
+fn region_count(profile: &PlanarProfileRef) -> usize {
+    match profile {
+        PlanarProfileRef::SketchRegions { regions, .. } => regions.as_slice().len(),
+        PlanarProfileRef::SketchProfiles { profiles, .. } => profiles.as_slice().len(),
+        _ => panic!("regions of the Sketch"),
+    }
+}
+
+#[test]
+fn regions_that_equal_the_closed_rings_agree() {
+    let whole = stored(&[1, 2], &[1, 2], &[1, 2], true);
+    assert!(matches!(check(&loops(&[1, 2]), whole), Checked::Agrees));
+}
+
+/// The transition shows one part of the profile, or one more.
+#[test]
+fn closed_rings_replace_other_regions() {
+    for shown in [&[1][..], &[1, 2, 3]] {
+        let whole = stored(&[1, 2], &[1, 2], &[1, 2], true);
+        let Checked::Stored(profile) = check(&loops(shown), whole) else {
+            panic!("the stored rings: {shown:?}");
+        };
+        assert_eq!(region_count(&profile), 2);
+    }
+}
+
+/// The stored ring of the large circle has the small circle as its hole.
+fn ring_with_hole() -> Stored {
+    Stored {
+        closed: vec![region(3, &[0])],
+        ..stored(&[3, 0], &[3, 0], &[], true)
+    }
+}
+
+/// Every curve around the shown regions is stored, and they also cover the
+/// hole of the stored region.
+#[test]
+fn closed_rings_replace_regions_that_cover_more() {
+    let whole = |outer, holes: &[u32]| SketchProfileRegion::loops(outer, holes.to_vec()).unwrap();
+    for shown in [
+        vec![whole(3, &[0]), whole(0, &[])],
+        vec![whole(3, &[]), whole(0, &[])],
+        vec![region(3, &[0]), disc(0)],
+    ] {
+        let shown = PlanarProfileRef::sketch_regions(sketch_id(), shown).unwrap();
+        let Checked::Stored(profile) = check(&shown, ring_with_hole()) else {
+            panic!("the stored ring: {shown:?}");
+        };
+        assert_eq!(region_count(&profile), 1);
+    }
+    assert!(matches!(
+        check(&loops(&[3, 0]), ring_with_hole()),
+        Checked::Stored(_)
+    ));
+}
+
+/// A selected loop of the Sketch leaves out the loops directly inside it.
+#[test]
+fn a_whole_loop_is_compared_without_the_loops_inside_it() {
+    assert!(matches!(
+        check(&loops(&[3]), ring_with_hole()),
+        Checked::Agrees
+    ));
+    assert!(matches!(
+        check(&loops(&[3]), stored(&[3], &[3], &[3], true)),
+        Checked::Stored(_)
+    ));
+}
+
+/// The large disc in four arcs. Arcs that run against their circle join in the
+/// direction of the ring.
+#[test]
+fn a_ring_with_a_reversed_curve_is_measured_along_the_ring() {
+    let half = |reversed: bool| {
+        let use_ = |from: f64, to: f64| SketchProfileBoundaryUse {
+            entity: circle(3),
+            parameter_range: DirectedParameterRange::new([from, to]).unwrap(),
+            reversed,
+        };
+        let quarter = std::f64::consts::FRAC_PI_2;
+        let mut ring = (0..4u32)
+            .map(|at| use_(quarter * f64::from(at), quarter * f64::from(at + 1)))
+            .collect::<Vec<_>>();
+        if reversed {
+            ring.reverse();
+        }
+        SketchProfileRegion::trimmed(ring, Vec::new()).unwrap()
+    };
+    for reversed in [false, true] {
+        let shown = PlanarProfileRef::sketch_regions(sketch_id(), vec![half(reversed)]).unwrap();
+        assert!(matches!(
+            check(&shown, stored(&[3], &[3], &[3], true)),
+            Checked::Agrees
+        ));
+    }
+}
+
+#[test]
+fn regions_that_no_open_ring_contradicts_are_assumed() {
+    let Checked::Assumed(profile) = check(&loops(&[1]), stored(&[1], &[1, 2], &[], false)) else {
+        panic!("an assumption");
+    };
+    assert_eq!(region_count(&profile), 1);
+}
+
+/// A part whose rings close belongs to the profile, also when the transition
+/// does not show it.
+#[test]
+fn a_closed_part_that_the_transition_does_not_show_is_added() {
+    let Checked::Assumed(profile) = check(&loops(&[1]), stored(&[1], &[1, 2], &[2], false)) else {
+        panic!("an assumption");
+    };
+    assert_eq!(region_count(&profile), 2);
+}
+
+#[test]
+fn a_region_inside_a_part_that_is_not_shown_is_refused() {
+    let shown = PlanarProfileRef::sketch_regions(sketch_id(), vec![disc(0)]).unwrap();
+    let parts = stored(&[0], &[0, 3], &[3], false);
+    assert!(matches!(check(&shown, parts), Checked::Refused));
+}
+
+#[test]
+fn regions_that_contradict_open_rings_are_refused() {
+    // A stored curve around the profile is around no region.
+    let lacking = stored(&[1, 2], &[1, 2], &[], false);
+    assert!(matches!(check(&loops(&[1]), lacking), Checked::Refused));
+    // A region has a curve around it that no ring names.
+    let added = stored(&[1], &[1], &[], false);
+    assert!(matches!(check(&loops(&[1, 2]), added), Checked::Refused));
+    // The curve can stand for one that the Sketch lost.
+    let replaced = Stored {
+        absent: true,
+        ..stored(&[1], &[1], &[], false)
+    };
+    assert!(matches!(
+        check(&loops(&[1, 2]), replaced),
+        Checked::Assumed(_)
+    ));
+}

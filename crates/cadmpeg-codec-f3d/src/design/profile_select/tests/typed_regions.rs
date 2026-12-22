@@ -6,6 +6,8 @@ mod absent_curves;
 mod compact_binding;
 mod compact_exterior;
 mod lost_member_binding;
+mod own_rings;
+mod transition_rings;
 mod union_groups;
 use crate::records::topology::entity_selection::{
     DesignProfileCurveEntry, DesignProfileCurveLoop, DesignProfileCurveSelection,

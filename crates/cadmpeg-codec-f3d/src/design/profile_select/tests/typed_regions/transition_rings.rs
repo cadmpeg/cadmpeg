@@ -1,0 +1,471 @@
+// SPDX-License-Identifier: Apache-2.0
+//! Region selections whose Extrude also has a group that shows whole loops.
+
+use super::*;
+use crate::design::profile_select::{
+    bind_extrude_profile_selections, ExtrudeBindInputs, SketchCurveSelectionResolution,
+};
+use crate::design::profiles::{PlanarProfileRef, ProfileRef};
+use crate::loss::F3dLossCode;
+use crate::records::feature::scope::{
+    DesignExtrudeScope, DesignParameterScope, DesignScopePayload,
+};
+use crate::records::topology::construction::DesignConstructionOperandRole;
+use crate::records::topology::extrude_selection::{
+    DesignExtrudeSelectionGroupWire, DesignExtrudeSelectionMemberDraft,
+};
+use cadmpeg_core::json;
+use cadmpeg_core::serde_erase::json;
+
+const BOTTOM: u64 = 103;
+const RIGHT: u64 = 106;
+const TOP: u64 = 109;
+const LEFT: u64 = 112;
+const DIVIDER: u64 = 115;
+const UNLISTED: u64 = 118;
+
+type Segment = (u64, (f64, f64), (f64, f64));
+/// A stored curve: its identity, its piece and the number of its pieces.
+type Member = (u64, [u32; 2]);
+
+/// The transition reading applies to a selection with a secondary identity.
+fn secondary(primary: u64) -> u64 {
+    if primary == LEFT {
+        90
+    } else {
+        0
+    }
+}
+
+/// A rectangle of 20 by 10, counterclockwise. It is the one loop of the
+/// Sketch.
+const RECTANGLE: [Segment; 4] = [
+    (BOTTOM, (0.0, 0.0), (20.0, 0.0)),
+    (RIGHT, (20.0, 0.0), (20.0, 10.0)),
+    (TOP, (20.0, 10.0), (0.0, 10.0)),
+    (LEFT, (0.0, 10.0), (0.0, 0.0)),
+];
+const DIVIDED: Segment = (DIVIDER, (8.0, 0.0), (8.0, 10.0));
+/// A line across the part left of the divider.
+const ACROSS: Segment = (UNLISTED, (0.0, 5.0), (8.0, 5.0));
+
+/// The part left of the divider, with the pieces that it makes.
+const LEFT_PART: [Member; 4] = [
+    (BOTTOM, [1, 2]),
+    (DIVIDER, [1, 1]),
+    (TOP, [2, 2]),
+    (LEFT, [1, 1]),
+];
+
+/// A square inside the rectangle.
+const SQUARE: [Segment; 4] = [
+    (201, (8.0, 3.0), (12.0, 3.0)),
+    (202, (12.0, 3.0), (12.0, 7.0)),
+    (203, (12.0, 7.0), (8.0, 7.0)),
+    (204, (8.0, 7.0), (8.0, 3.0)),
+];
+
+/// How the scope stores its profile.
+#[derive(Clone, Copy, PartialEq)]
+enum Form {
+    /// The counted regions of the sketch-profile operand.
+    Counted,
+    /// A profile group with one curve selection.
+    Group,
+}
+
+/// The stored loops of a selection, each with its region and whether it is a
+/// hole.
+type Stored<'a> = &'a [(u32, bool, &'a [Member])];
+
+struct Bound {
+    profile: ProfileRef,
+    inferred: bool,
+    losses: Vec<cadmpeg_ir::report::loss::LossNote>,
+}
+
+impl Bound {
+    fn holds(&self, code: F3dLossCode) -> bool {
+        self.losses.iter().any(|loss| loss.code == code.kind())
+    }
+}
+
+/// Bind an Extrude that stores one region of `members` in a Sketch of
+/// `segments`.
+fn bind(segments: &[Segment], members: &[Member]) -> Bound {
+    bind_form(
+        Form::Counted,
+        segments,
+        &[&RECTANGLE],
+        &[(0, false, members)],
+        &[],
+    )
+}
+
+/// Bind an Extrude whose scope stores the loops `stored` in a Sketch of
+/// `segments` with the given loops. The members of its selection group name
+/// the curves `picks`.
+fn bind_form(
+    form: Form,
+    segments: &[Segment],
+    loops: &[&[Segment]],
+    stored: Stored<'_>,
+    picks: &[u64],
+) -> Bound {
+    let placements = [placement()];
+    let sketch_id = neutral_sketch_id(&placements[0]);
+    let curves = (1..)
+        .zip(segments)
+        .map(|(record, (id, ..))| curve(record, *id, secondary(*id)))
+        .collect::<Vec<_>>();
+    let entities = segments
+        .iter()
+        .map(|(id, start, end)| {
+            SketchEntity::new(
+                neutral_sketch_curve_id(&sketch_id, *id, secondary(*id)),
+                sketch_id.clone(),
+                SketchGeometry::line(Point2::new(start.0, start.1), Point2::new(end.0, end.1))
+                    .unwrap(),
+            )
+        })
+        .collect::<Vec<_>>();
+    let sketches = [Sketch {
+        id: sketch_id.clone(),
+        name: None,
+        visible: None,
+        native_ref: None,
+        frame: crate::design::test_support::sketch_frame(),
+        origin: None,
+        profiles: loops
+            .iter()
+            .map(|segments| {
+                segments
+                    .iter()
+                    .map(|(id, ..)| SketchEntityUse {
+                        entity: neutral_sketch_curve_id(&sketch_id, *id, secondary(*id)),
+                        reversed: false,
+                    })
+                    .collect()
+            })
+            .collect(),
+    }];
+    let regions = stored
+        .iter()
+        .map(|(region, hole, members)| {
+            let members = members
+                .iter()
+                .map(|(id, [piece, pieces])| {
+                    json!({
+                        "kind": 3, "kind_offset": 0, "curve_primary_id": id,
+                        "curve_primary_id_offset": 4,
+                        "incidence_words": [0, secondary(*id), 0, 0, piece, pieces, 0, 0],
+                        "incidence_words_offset": 8,
+                    })
+                })
+                .collect::<Vec<_>>();
+            json!({
+                "region_ordinal": region, "hole": hole, "member_count_offset": 340,
+                "members": members,
+            })
+        })
+        .collect::<Vec<_>>();
+    let operand: DesignSketchProfileOperand = json::from_value(json!({
+        "scope_reference_ordinal": 0, "record_index": 10, "byte_offset": 10,
+        "class_tag": "343", "asset_id": "01234567-89ab-cdef-0123-456789abcdef",
+        "asset_id_offset": 20, "entity_id": "Sketch_42", "entity_suffix": 42,
+        "entity_reference_offset": 100, "paired_class_tag": "265", "paired_byte_offset": 200,
+        "region_selection": {
+            "record_index": 13, "byte_offset": 300, "class_tag": "302", "region_count_offset": 336,
+            "regions": regions,
+            "companion_class_tag": "260", "companion_byte_offset": 700,
+        }
+    }))
+    .unwrap();
+    let scope = DesignParameterScope::empty(
+        "stream:scope#7",
+        DesignScopePayload::Extrude(Some(DesignExtrudeScope {
+            extrude_profile: (form == Form::Counted).then_some(operand),
+            ..Default::default()
+        })),
+        7,
+    );
+    let (groups, selections) = if form == Form::Group {
+        let (group, selection) = profile_group(stored);
+        (vec![group], vec![selection])
+    } else {
+        (Vec::new(), Vec::new())
+    };
+    let mut selection_group = selection_group();
+    let mut picked = Vec::new();
+    if !picks.is_empty() {
+        selection_group.members = (20..).zip(picks).map(|(record, _)| record).collect();
+        selection_group.member_offsets = (0..).zip(picks).map(|(at, _)| 37 + 11 * at).collect();
+        let run = selection_group.member_offsets[picks.len() - 1] - 37;
+        selection_group.opaque_index_offset += run;
+        selection_group.opaque_scalar_offset += run;
+        selection_group.paired_byte_offset += run;
+        picked = (0..).zip(picks).map(|(at, id)| pick(at, *id)).collect();
+    }
+    let selection_groups = [DesignExtrudeSelectionGroup::try_from(selection_group).unwrap()];
+    let mut extrusion = crate::test_support::extrusion::new_body(
+        &scope,
+        ProfileRef::Planar(PlanarProfileRef::Sketch(sketch_id)),
+    );
+    let losses = crate::test_support::with_decode_context(|ctx| {
+        let work = ProfileGeometryWork::new();
+        bind_extrude_profile_selections(
+            std::slice::from_mut(&mut extrusion),
+            &ExtrudeBindInputs {
+                groups: &selection_groups,
+                members: &picked,
+                sketches: &sketches,
+                curve_resolution: &SketchCurveSelectionResolution {
+                    groups: &groups,
+                    operands: &[],
+                    profile_curves: &selections,
+                    placements: &placements,
+                    curve_identities: &curves,
+                    sketches: &sketches,
+                    sketch_entities: &entities,
+                    spatial_sketches: &[],
+                    spatial_sketch_entities: &[],
+                },
+                resolution: ExtrudeProfileResolution {
+                    entities: &entities,
+                    spatial_sketches: &[],
+                    spatial_entities: &[],
+                    histories: &[],
+                    scope_histories: &HashMap::new(),
+                    linear_tolerance: 1.0e-7,
+                    angular_tolerance: 1.0e-9,
+                    profile_work: &work,
+                    ctx,
+                },
+            },
+        )
+    })
+    .unwrap();
+    Bound {
+        profile: extrusion.profile,
+        inferred: extrusion.inferred,
+        losses,
+    }
+}
+
+/// The profile group of the scope and its one curve selection, with one region
+/// of the loops `stored`.
+fn profile_group(
+    stored: Stored<'_>,
+) -> (DesignConstructionOperandGroup, DesignProfileCurveSelection) {
+    let mut group = group();
+    group
+        .try_set_members(group.members()[..1].to_vec())
+        .unwrap();
+    group.operand_role = DesignConstructionOperandRole::Other(DesignOperandRole::PROFILE);
+    let mut selection = selection(10, 0, 0, true);
+    let mut offset = 588;
+    selection.groups[0].region = stored
+        .iter()
+        .map(|(_, hole, members)| {
+            let entries = members
+                .iter()
+                .map(|(id, [piece, pieces])| {
+                    let entry = DesignProfileCurveEntry {
+                        primary_id: *id,
+                        primary_id_offset: offset,
+                        secondary_id: secondary(*id),
+                        entry_fields: [0, *piece, *pieces],
+                    };
+                    offset += 40;
+                    entry
+                })
+                .collect();
+            offset += 5;
+            DesignProfileCurveLoop {
+                entries,
+                outer: !hole,
+            }
+        })
+        .collect();
+    selection.identity_end_offset = selection.lists_end().unwrap();
+    (group, selection)
+}
+
+/// Member `ordinal` of the selection group. It names the curve `primary_id`.
+fn pick(ordinal: u32, primary_id: u64) -> DesignExtrudeSelectionMember {
+    let record_index = 20 + ordinal;
+    let guid = |text: &str| {
+        crate::records::mesh::DesignRelaxedGuidText::try_from(text.to_owned()).unwrap()
+    };
+    DesignExtrudeSelectionMember::try_new(DesignExtrudeSelectionMemberDraft {
+        id: format!("stream:selection-member#{record_index}"),
+        group_record_index: 19,
+        group_member_ordinal: ordinal,
+        record_index,
+        byte_offset: 0,
+        class_tag: crate::records::references::DesignClassTag::try_from("278".to_owned()).unwrap(),
+        local_id: primary_id,
+        local_id_offset: 21,
+        asset_id: guid("0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d"),
+        asset_id_offset: 33,
+        context_id: guid("1b2c3d4e-5f6a-4b7c-8d9e-0f1a2b3c4d5e"),
+        context_id_offset: 109,
+        tail_slot_present: false,
+        tail_slot_offset: 0,
+        resolved_geometry: Some(SketchRelationOperand::Curve {
+            record_index: 0,
+            primary_id,
+            secondary_id: secondary(primary_id),
+        }),
+        operand_identity_ids: Vec::new(),
+        historical: None,
+        scope_tail: None,
+        next_record_index: record_index + 1,
+        next_byte_offset: 190,
+    })
+    .unwrap()
+}
+
+/// A group whose one member names no curve. The one loop of the Sketch then
+/// stands for the profile.
+fn selection_group() -> DesignExtrudeSelectionGroupWire {
+    DesignExtrudeSelectionGroupWire {
+        id: "stream:selection-group#19".into(),
+        scope_record_index: 7,
+        scope_reference_ordinal: 0,
+        record_index: 19,
+        byte_offset: 0,
+        class_tag: "277".to_owned(),
+        member_count_offset: 32,
+        members: vec![20],
+        member_offsets: vec![37],
+        opaque_index: 1,
+        opaque_index_offset: 47,
+        opaque_scalar: 0.0,
+        opaque_scalar_offset: 51,
+        variant: Some(false),
+        typed_references: false,
+        paired_class_tag: "277".to_owned(),
+        paired_byte_offset: 100,
+    }
+}
+
+/// The unlisted line leaves the stored ring without a face of the Sketch. The
+/// ring states the picked part, and the whole loop is another area.
+#[test]
+fn a_closed_ring_replaces_the_whole_loop_of_the_transition() {
+    let mut segments = RECTANGLE.to_vec();
+    segments.extend([DIVIDED, ACROSS]);
+    let bound = bind(&segments, &LEFT_PART);
+    let ProfileRef::Planar(PlanarProfileRef::SketchRegions { regions, .. }) = &bound.profile else {
+        panic!("regions: {:?}", bound.losses);
+    };
+    let [SketchProfileRegion::Trimmed { outer_boundary, .. }] = regions.as_slice() else {
+        panic!("one trimmed region");
+    };
+    let divider = neutral_sketch_curve_id(&neutral_sketch_id(&placement()), DIVIDER, 0);
+    assert!(outer_boundary.iter().any(|use_| use_.entity == divider));
+    assert!(bound.losses.is_empty(), "{:?}", bound.losses);
+    assert!(!bound.inferred);
+}
+
+/// The Sketch lost the divider, and the loop holds every other stored curve.
+#[test]
+fn a_whole_loop_that_no_stored_curve_contradicts_is_an_assumption() {
+    let bound = bind(&RECTANGLE, &LEFT_PART);
+    let ProfileRef::Planar(PlanarProfileRef::SketchProfiles { profiles, .. }) = &bound.profile
+    else {
+        panic!("the loop of the Sketch: {:?}", bound.losses);
+    };
+    assert_eq!(profiles.as_ref(), [0]);
+    assert!(bound.holds(F3dLossCode::FeatureProfileTransitionRegionAssumed));
+    assert!(bound.inferred);
+}
+
+/// The stored ring names a line that crosses the loop, and a lost curve keeps
+/// it open.
+#[test]
+fn a_whole_loop_without_a_stored_curve_stays_native_with_a_loss() {
+    let mut segments = RECTANGLE.to_vec();
+    segments.push(DIVIDED);
+    let mut members = LEFT_PART.to_vec();
+    members.push((UNLISTED, [1, 1]));
+    let bound = bind(&segments, &members);
+    assert!(matches!(
+        &bound.profile,
+        ProfileRef::Planar(PlanarProfileRef::SketchSelection { .. } | PlanarProfileRef::Native(_))
+    ));
+    assert!(bound.holds(F3dLossCode::FeatureProfileRegionUnresolved));
+}
+
+/// Two stored regions are the rectangle without the square, and a line of no
+/// ring divides that area. The transition shows the loops of both, so it also
+/// covers the square, and every curve around it is stored.
+#[test]
+fn closed_rings_replace_a_transition_that_also_covers_their_hole() {
+    let mut segments = RECTANGLE.to_vec();
+    segments.extend(SQUARE);
+    segments.push((UNLISTED, (0.0, 5.0), (20.0, 5.0)));
+    let outer = RECTANGLE.map(|(id, ..)| (id, [1, 1]));
+    let hole = SQUARE.map(|(id, ..)| (id, [1, 1]));
+    let bound = bind_form(
+        Form::Counted,
+        &segments,
+        &[&RECTANGLE, &SQUARE],
+        &[
+            (0, false, &outer),
+            (0, true, &hole),
+            (1, false, &outer),
+            (1, true, &hole),
+        ],
+        &[BOTTOM, SQUARE[0].0],
+    );
+    let ProfileRef::Planar(PlanarProfileRef::SketchRegions { regions, .. }) = &bound.profile else {
+        panic!("regions: {:?} {:?}", bound.profile, bound.losses);
+    };
+    let [SketchProfileRegion::Trimmed {
+        hole_boundaries, ..
+    }] = regions.as_slice()
+    else {
+        panic!("one trimmed region: {regions:?}");
+    };
+    assert_eq!(hole_boundaries.len(), 1);
+    assert!(bound.losses.is_empty(), "{:?}", bound.losses);
+}
+
+/// The rings of a profile group meet the conditions of a counted selection.
+#[test]
+fn the_open_rings_of_a_profile_group_can_contradict_a_whole_loop() {
+    let bound = bind_form(
+        Form::Group,
+        &RECTANGLE,
+        &[&RECTANGLE],
+        &[(0, false, &LEFT_PART)],
+        &[],
+    );
+    assert!(matches!(
+        &bound.profile,
+        ProfileRef::Planar(PlanarProfileRef::SketchProfiles { .. })
+    ));
+    assert!(bound.holds(F3dLossCode::FeatureProfileTransitionRegionAssumed));
+
+    let mut segments = RECTANGLE.to_vec();
+    segments.push(DIVIDED);
+    let mut members = LEFT_PART.to_vec();
+    members.push((UNLISTED, [1, 1]));
+    let bound = bind_form(
+        Form::Group,
+        &segments,
+        &[&RECTANGLE],
+        &[(0, false, &members)],
+        &[],
+    );
+    assert!(!matches!(
+        &bound.profile,
+        ProfileRef::Planar(
+            PlanarProfileRef::SketchProfiles { .. } | PlanarProfileRef::SketchRegions { .. }
+        )
+    ));
+    assert!(!bound.holds(F3dLossCode::FeatureProfileTransitionRegionAssumed));
+    assert!(bound.holds(F3dLossCode::FeatureProfileRegionUnresolved));
+}

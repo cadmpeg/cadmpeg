@@ -20,6 +20,9 @@ use crate::records::feature::scope::{
     DesignExtrudeScope, DesignParameterScope, DesignScopePayload,
 };
 use crate::records::sketch_geometry::SketchCurveIdentity;
+use crate::records::sketch_placement::{
+    DesignSketchFrame, DesignSketchFrameForm, DesignSketchPlacement,
+};
 use crate::records::topology::sketch_profile::DesignSketchProfileOperand;
 use cadmpeg_ir::report::loss::LossNote;
 
@@ -96,6 +99,21 @@ fn fixture_with_flags(
     fixture_with_pieces(geometry, profile_entities, &members)
 }
 
+/// The placement of the Sketch of the fixtures.
+fn sketch_placement() -> DesignSketchPlacement {
+    DesignSketchPlacement {
+        id: "f3d:Design/BulkStream.dat:placement#20".into(),
+        scope_record_index: Some(7),
+        entity_id: crate::records::identity::DesignEntityId::from_parts("0", 42),
+        display_name: None,
+        visibility: None,
+        class_tag: "277".to_owned().try_into().unwrap(),
+        record_index: 20,
+        paired_class_tag: "277".to_owned().try_into().unwrap(),
+        frame: DesignSketchFrame::new(0, DesignSketchFrameForm::ScopeCompact).unwrap(),
+    }
+}
+
 /// The fixture whose counted members carry a primary curve identity, traversal
 /// direction flag, and `[ordinal, count]` piece words.
 fn fixture_with_pieces(
@@ -108,7 +126,7 @@ fn fixture_with_pieces(
     Vec<SketchCurveIdentity>,
     DesignParameterScope,
 ) {
-    let sketch_id = cadmpeg_ir::design::ids::SketchId::mint("synthetic:test:sketch#42").unwrap();
+    let sketch_id = crate::record_ids::neutral_sketch_id(&sketch_placement());
     let mut entities = Vec::new();
     let mut curves = Vec::new();
     for (index, geometry) in geometry.into_iter().enumerate() {
@@ -211,21 +229,35 @@ fn bound_fixture(
     bound_fixture_with_losses(fixture).0
 }
 
-/// `bound_fixture` with the losses of its profile geometry work.
+/// `bound_fixture` with the losses of its profile geometry work and of the
+/// binding.
 fn bound_fixture_with_losses(
-    (sketch, entities, curves, scope): (
+    fixture: (
         Sketch,
         Vec<SketchEntity>,
         Vec<SketchCurveIdentity>,
         DesignParameterScope,
     ),
 ) -> (ProfileRef, Vec<LossNote>) {
+    bound_placed_fixture(fixture, &[])
+}
+
+/// `bound_fixture_with_losses` with the Sketch placements of the design.
+fn bound_placed_fixture(
+    (sketch, entities, curves, scope): (
+        Sketch,
+        Vec<SketchEntity>,
+        Vec<SketchCurveIdentity>,
+        DesignParameterScope,
+    ),
+    placements: &[DesignSketchPlacement],
+) -> (ProfileRef, Vec<LossNote>) {
     let work = ProfileGeometryWork::new();
     let scopes = [scope];
     let profile = ProfileRef::Planar(PlanarProfileRef::Sketch(sketch.id.clone()));
     let mut extrusion = crate::test_support::extrusion::new_body(&scopes[0], profile);
     extrusion.travel.operation = DesignExtrudeOperation::Cut;
-    crate::test_support::with_decode_context(|ctx| {
+    let bound = crate::test_support::with_decode_context(|ctx| {
         let sketches = [sketch];
         bind_extrude_profile_selections(
             std::slice::from_mut(&mut extrusion),
@@ -237,7 +269,7 @@ fn bound_fixture_with_losses(
                     groups: &[],
                     operands: &[],
                     profile_curves: &[],
-                    placements: &[],
+                    placements,
                     curve_identities: &curves,
                     sketches: &sketches,
                     sketch_entities: &entities,
@@ -260,7 +292,9 @@ fn bound_fixture_with_losses(
     })
     .unwrap();
     assert_eq!(extrusion.inferred, work.assumptions() != 0);
-    (extrusion.profile, work.losses())
+    let mut losses = work.losses();
+    losses.extend(bound);
+    (extrusion.profile, losses)
 }
 
 #[test]
@@ -797,6 +831,54 @@ fn bound_whole_loop_region_that_holds_an_unlisted_loop_divides_with_a_loss() {
     assert!(losses
         .iter()
         .any(|note| note.code == F3dLossCode::FeatureProfileRegionDivisionAssumed.kind()));
+}
+
+#[test]
+fn a_divided_whole_loop_charges_unless_its_list_names_the_loop_with_its_pieces() {
+    for (members, charged) in [
+        (vec![[1, 1], [1, 1], [1, 1], [1, 1]], false),
+        (vec![[1, 2], [1, 1], [1, 1], [1, 1]], true),
+        (vec![[1, 1], [1, 1], [1, 1]], true),
+    ] {
+        let members = (1..)
+            .zip(members)
+            .map(|(primary, pieces)| (primary, false, pieces))
+            .collect::<Vec<_>>();
+        let fixture = fixture_with_pieces(
+            vec![
+                line((0.0, 0.0), (20.0, 0.0)),
+                line((20.0, 0.0), (20.0, 10.0)),
+                line((20.0, 10.0), (0.0, 10.0)),
+                line((0.0, 10.0), (0.0, 0.0)),
+                circle((10.0, 5.0), 2.0),
+            ],
+            &[&[0, 1, 2, 3], &[4]],
+            &members,
+        );
+        let sketch = fixture.0.id.clone();
+        let (profile, losses) = bound_placed_fixture(fixture, &[sketch_placement()]);
+        assert_eq!(
+            profile,
+            ProfileRef::Planar(
+                PlanarProfileRef::sketch_regions(
+                    sketch,
+                    vec![
+                        SketchProfileRegion::loops(0, vec![1]).unwrap(),
+                        SketchProfileRegion::loops(1, vec![]).unwrap(),
+                    ]
+                )
+                .unwrap()
+            ),
+            "{members:?}"
+        );
+        assert_eq!(
+            losses
+                .iter()
+                .any(|note| note.code == F3dLossCode::FeatureProfileRegionDivisionAssumed.kind()),
+            charged,
+            "{members:?}: {losses:?}"
+        );
+    }
 }
 
 #[test]

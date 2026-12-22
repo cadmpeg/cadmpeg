@@ -9,9 +9,7 @@ use crate::container::ContainerScan;
 use crate::design::decode::operands::tracked_curves::{bind_tracked_curves, TrackedCurve};
 use crate::design::extrusions::{AbsentProfileCurves, Extrusion};
 use crate::design::geometry::{arrangement_regions_matching_member_rings, ProfileGeometryWork};
-use crate::design::profiles::{
-    PlanarProfileRef, ProfileRef, SketchProfileBoundaryUse, SketchProfileRegion,
-};
+use crate::design::profiles::{PlanarProfileRef, SketchProfileBoundaryUse, SketchProfileRegion};
 use crate::design::sketches::{Sketch, SketchEntityUse};
 use crate::loss::F3dLossCode;
 use crate::records::sketch_geometry::SketchCurveIdentity;
@@ -263,6 +261,13 @@ impl<'a> HeldCurves<'a> {
         self.curves.contains_key(&primary_id)
     }
 
+    /// Whether one curve has `primary_id`.
+    fn holds_one(&self, primary_id: u64) -> bool {
+        self.curves
+            .get(&primary_id)
+            .is_some_and(|curves| curves.len() == 1)
+    }
+
     /// The one curve that `entry` names.
     fn entity(&self, entry: &Entry) -> Option<SketchEntityId> {
         let mut curves =
@@ -423,7 +428,9 @@ fn chains(
 struct CurrentLoops {
     loops: Vec<Loop>,
     /// Whether the loop has no absent curve, or one run of them between two
-    /// different held curves with one list of tracked curves in its place.
+    /// different held curves with one list of tracked curves in its place. The
+    /// ends of a tracked curve name primary identities, so each curve of the
+    /// join is the only one with its primary identity.
     settled: bool,
 }
 
@@ -449,9 +456,15 @@ fn current_loops(
     }
     let mut current = vec![stored.clone()];
     let runs = absent_runs(stored, held, tracked)?;
-    let one_run = matches!(runs.as_slice(), [run] if run.before != run.after);
+    let mut one_join = matches!(runs.as_slice(), [run] if run.before != run.after);
     for run in runs {
         let chains = chains(&run, stored, held, tracked)?;
+        one_join &= chains
+            .iter()
+            .flatten()
+            .map(|entry| entry.primary_id)
+            .chain([run.before, run.after])
+            .all(|primary| held.holds_one(primary));
         current = current
             .iter()
             .flat_map(|loops| {
@@ -468,7 +481,7 @@ fn current_loops(
             .collect();
     }
     Some(CurrentLoops {
-        settled: one_run && current.len() == 1,
+        settled: one_join && current.len() == 1,
         loops: current,
     })
 }
@@ -689,49 +702,4 @@ pub(super) fn current_profile(
         selected: profile,
         assumed,
     }))
-}
-
-/// Whether `profile` states whole loops of the Sketch and a held curve that
-/// bounds a stored region is on none of them.
-pub(super) fn contradicted(
-    profile: &ProfileRef,
-    scope: &DesignParameterScope,
-    selection: &SketchCurveSelectionResolution<'_>,
-) -> bool {
-    let loops: BTreeSet<u32> = match profile {
-        ProfileRef::Planar(PlanarProfileRef::SketchProfiles { profiles, .. }) => {
-            profiles.iter().copied().collect()
-        }
-        ProfileRef::Planar(PlanarProfileRef::SketchRegions { regions, .. }) => {
-            let mut stated = BTreeSet::new();
-            for region in regions.as_slice() {
-                let SketchProfileRegion::Loops { loops } = region else {
-                    return false;
-                };
-                stated.insert(loops.outer());
-                stated.extend(loops.holes());
-            }
-            stated
-        }
-        _ => return false,
-    };
-    let Some(stored) = StoredProfile::of(scope, selection.groups, selection.profile_curves) else {
-        return false;
-    };
-    let Some(held) = HeldCurves::of(&stored, selection) else {
-        return false;
-    };
-    let bounding = loops
-        .iter()
-        .filter_map(|index| held.sketch.profiles.get(usize::try_from(*index).ok()?))
-        .flatten()
-        .map(|use_| &use_.entity)
-        .collect::<HashSet<_>>();
-    stored
-        .regions
-        .iter()
-        .flat_map(|region| &region.first)
-        .flat_map(|stored| &stored.entries)
-        .filter_map(|entry| held.entity(entry))
-        .any(|entity| !bounding.contains(&entity))
 }
