@@ -218,12 +218,14 @@ fn target_records(
     let targets = hole(&stated).targets.as_ref().unwrap();
     let records = if *targets == Targets::unread(Anchor::Input) {
         assert!(stated.lost("the target bodies"));
+        assert!(!stated.noted(F3dLossCode::HoleParticipantBodiesAssumed));
         None
     } else {
         let Targets::Selected(selection) = targets else {
             panic!("expected selected bodies")
         };
         assert!(stated.complete(), "{:?}", stated.losses);
+        assert!(stated.noted(F3dLossCode::HoleParticipantBodiesAssumed));
         Some(names(selection))
     };
     (
