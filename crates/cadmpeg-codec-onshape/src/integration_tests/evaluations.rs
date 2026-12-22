@@ -235,6 +235,56 @@ fn rollback_carriers_report_each_assumption_once() {
 }
 
 #[test]
+fn rollback_stored_loops_keep_order_roles_and_repeated_edge_uses() {
+    let mut state = body(0.002);
+    state[0]["faces"][0]["loops"] = json!([{"isOuter":true,"coedges":[
+        {"edgeId":"side","orientation":true},
+        {"edgeId":"side","orientation":false}]}]);
+    let result = decode(&bundle(&[json!([]), json!([]), state]));
+    let records = result
+        .ir()
+        .design
+        .evaluations
+        .iter()
+        .map(|evaluation| &evaluation.content.as_ref().unwrap().delta.records)
+        .find(|records| !records.faces.is_empty())
+        .unwrap();
+    let rows = json::to_value(records).unwrap();
+    assert_eq!(rows["faces"][0]["loops"]["kind"], "classified");
+    assert_eq!(records.loops.len(), 1);
+    assert_eq!(records.coedges.len(), 2);
+    assert_eq!(rows["coedges"][0]["sense"], "forward");
+    assert_eq!(rows["coedges"][1]["sense"], "reversed");
+    assert_eq!(records.coedges[0].radial_next, records.coedges[1].id);
+    assert_eq!(records.coedges[1].radial_next, records.coedges[0].id);
+    assert!(records.shells[0].members.is_empty());
+}
+
+#[test]
+fn rollback_missing_edge_keeps_only_the_proven_loops() {
+    let mut state = body(0.002);
+    state[0]["faces"][0]["loops"] = json!([
+        {"isOuter":true,"coedges":[{"edgeId":"side","orientation":true}]},
+        {"isOuter":false,"coedges":[{"edgeId":"absent","orientation":false}]}]);
+    let result = decode(&bundle(&[json!([]), json!([]), state]));
+    let records = result
+        .ir()
+        .design
+        .evaluations
+        .iter()
+        .map(|evaluation| &evaluation.content.as_ref().unwrap().delta.records)
+        .find(|records| !records.faces.is_empty())
+        .unwrap();
+    assert!(records.faces[0].loops.is_partial());
+    assert_eq!(records.loops.len(), 1);
+    assert_eq!(records.coedges.len(), 1);
+    assert!(result.report().losses.iter().any(|loss| loss
+        .message
+        .contains("rollback face boundary is incomplete")
+        && loss.message.contains("subject: entry")));
+}
+
+#[test]
 fn rollback_point_body_has_a_free_vertex_shell() {
     let state =
         json!([{"id":"point-body","type":"POINT","vertices":[{"id":"tip","point":[0.0,0.0,0.0]}]}]);
@@ -298,4 +348,20 @@ fn rollback_point_vertex_is_shared_between_states() {
     let next = &states[2].content.as_ref().unwrap().delta;
     assert!(next.records.vertices.is_empty());
     assert!(next.removed.is_empty());
+}
+
+#[test]
+fn rollback_loss_is_stated_once_for_a_body_in_several_states() {
+    let result = decode(&bundle_of(
+        "hole-forms",
+        &[json!([]), json!([]), body(0.002), body(0.002), body(0.002)],
+    ));
+    assert_eq!(result.ir().design.evaluations.len(), 3);
+    let grouping = result
+        .report()
+        .losses
+        .iter()
+        .filter(|loss| loss.message.contains("one general region and shell"))
+        .count();
+    assert_eq!(grouping, 1);
 }

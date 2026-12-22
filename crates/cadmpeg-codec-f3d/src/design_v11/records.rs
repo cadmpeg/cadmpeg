@@ -35,6 +35,7 @@ use crate::records::feature::scope::DesignParameterScope;
 use crate::records::feature::surface_ops::DesignSurfaceTrimOperation;
 use crate::records::feature::timeline_group::DesignTimelineGroup;
 use crate::records::feature::work_geometry::DesignEdgeTreatmentVertexOperand;
+use crate::records::inline_mesh::DesignInlineMesh;
 use crate::records::mesh::DesignMeshFeature;
 use crate::records::parameters::{DesignParameter, DesignParameterCompanion, DesignParameterOwner};
 use crate::records::placement_construction::DesignPlacementConstruction;
@@ -511,6 +512,7 @@ declare_records! {
     design_canvas_images: DesignCanvasImage, |record| &record.id;
     design_decal_images: DesignDecalImage, |record| &record.id;
     design_mesh_features: DesignMeshFeature, |record| &record.id;
+    design_inline_meshes: DesignInlineMesh, |record| &record.id;
     design_component_occurrences: DesignComponentOccurrence, |record| &record.id;
     design_component_naming_spaces: DesignComponentNamingSpace, |record| &record.id;
     xref_references: XrefReference, |record| &record.id;

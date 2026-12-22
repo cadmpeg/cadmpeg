@@ -30,6 +30,7 @@ impl JsonSchema for AssetData {
         // The separate alphabet check also rejects a trailing line terminator,
         // which some regular-expression engines permit before `$`.
         schemars::json_schema!({
+            "description": "Nonempty embedded asset bytes, in base64.",
             "type": "string",
             "minLength": 4,
             "contentEncoding": "base64",
