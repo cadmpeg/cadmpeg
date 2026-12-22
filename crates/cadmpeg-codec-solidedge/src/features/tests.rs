@@ -7,8 +7,8 @@ use cadmpeg_ir::design::feature::OperationFamily;
 use super::{function_family, has_feature_objects, item_names, navigator, Kind, Listed, Navigator};
 use crate::psm::{Cluster, SpaceMap, TypeTable};
 use crate::test_support::{
-    cluster_and_map, feature_document, names_stream, navigator_body, part_body, type_table,
-    Feature, Object,
+    cluster_and_map, feature_document, names_stream, navigator_body, part_body, part_body_state,
+    type_table, Feature, Object,
 };
 
 fn listed_of(features: &[Feature<'_>]) -> Vec<Listed> {
@@ -821,34 +821,72 @@ fn revolved_cutout_has_revolve_family() {
     );
 }
 
-#[test]
-fn older_part_objects_use_the_predecessor_chain_without_suppression() {
-    let objects = [(7, 90), (31, 7), (90, 0)].map(|(id, previous)| {
-        let mut body = part_body("JMProtrusionFunction");
-        let at = body.len() + crate::layout::feature_predecessor::PREVIOUS;
-        body.resize(at + 4, 0);
-        body[at..at + 4].copy_from_slice(&u32::to_le_bytes(previous));
-        Object {
-            id,
-            form: 0,
+/// The navigator result of three older part objects in the chain 90, 7, 31.
+/// Object 7 has the state word `state`; `last` is the owner's rollback word.
+fn older_chain(state: u32, last: Option<u32>) -> Navigator {
+    use crate::layout::{feature_predecessor, part_owner_rollback};
+    let mut objects: Vec<Object> = [(7, 90), (31, 7), (90, 0)]
+        .into_iter()
+        .map(|(id, previous)| {
+            let mut body = part_body_state("JMProtrusionFunction", if id == 7 { state } else { 0 });
+            let at = body.len() + feature_predecessor::PREVIOUS;
+            body.resize(at + 4, 0);
+            body[at..at + 4].copy_from_slice(&u32::to_le_bytes(previous));
+            Object {
+                id,
+                form: 0,
+                flags: 0,
+                body,
+            }
+        })
+        .collect();
+    if let Some(last) = last {
+        let mut body = b"JMTransmigrateAssocFunction\0".to_vec();
+        let start = body.len();
+        body.resize(start + part_owner_rollback::LAST_FEATURE + 4, 0);
+        for (offset, value) in [
+            (part_owner_rollback::MARKER, 16),
+            (part_owner_rollback::FLAGS, 0x8000_0000),
+            (part_owner_rollback::LAST_FEATURE, last),
+        ] {
+            body[start + offset..start + offset + 4].copy_from_slice(&u32::to_le_bytes(value));
+        }
+        objects.push(Object {
+            id: 200,
+            form: 1,
             flags: 0,
             body,
-        }
-    });
+        });
+    }
     let (bytes, map) = cluster_and_map(&objects);
     let map = SpaceMap::parse(&map).unwrap();
     let cluster = Cluster::parse(&bytes, &map).unwrap();
-    let types =
-        TypeTable::parse(&type_table(&["PartObject", "Feature Navigator View"], &[])).unwrap();
-    let Navigator::Features { last, listed, .. } = navigator(&cluster, &types) else {
+    let types = TypeTable::parse(&type_table(&["PartObject", "JMPartOwner"], &[])).unwrap();
+    navigator(&cluster, &types)
+}
+
+#[test]
+fn older_part_objects_use_the_predecessor_chain_and_state_suppression() {
+    let Navigator::Features { listed, .. } = older_chain(0x10, None) else {
         panic!("expected chain order");
     };
-    assert_eq!(last, 0);
     assert_eq!(
-        listed.iter().map(|entry| entry.object).collect::<Vec<_>>(),
-        vec![90, 7, 31]
+        listed
+            .iter()
+            .map(|entry| (entry.object, entry.suppressed))
+            .collect::<Vec<_>>(),
+        vec![(90, Some(false)), (7, Some(true)), (31, Some(false))]
     );
-    assert!(listed.iter().all(|entry| entry.suppressed.is_none()));
+}
+
+#[test]
+fn part_owner_states_the_rollback_of_a_predecessor_chain() {
+    for (stated, expected) in [(None, 0), (Some(0), 31), (Some(7), 7)] {
+        let Navigator::Features { last, .. } = older_chain(0, stated) else {
+            panic!("expected chain order");
+        };
+        assert_eq!(last, expected, "{stated:?}");
+    }
 }
 
 #[test]

@@ -6630,3 +6630,37 @@ offset = 40
 type = "u32"
 source = "spec"
 anchor = "function-name end + 40"
+
+[[record]]
+name = "part_owner_rollback"
+kind = "byte"
+parsed_by = "crates/cadmpeg-codec-solidedge/src/features.rs"
+section = "4.3"
+anchor = "`JMTransmigrateAssocFunction` and its zero byte"
+size = 72
+
+[[record.gap]]
+offset = 0
+size = 60
+note = "Offsets start after the zero byte of the function name."
+
+[[record.field]]
+name = "marker"
+offset = 60
+type = "u32"
+source = "spec"
+anchor = "60, 64 and 68 are `16`, `0x80000000`"
+
+[[record.field]]
+name = "flags"
+offset = 64
+type = "u32"
+source = "spec"
+anchor = "60, 64 and 68 are `16`, `0x80000000`"
+
+[[record.field]]
+name = "last_feature"
+offset = 68
+type = "u32"
+source = "spec"
+anchor = "60, 64 and 68 are `16`, `0x80000000`"

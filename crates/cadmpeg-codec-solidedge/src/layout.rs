@@ -2084,3 +2084,15 @@ pub(crate) mod feature_predecessor {
     /// Offset of `previous` (`u32`, little-endian). Spec §4.2.
     pub(crate) const PREVIOUS: usize = 40;
 }
+
+/// Byte offsets for the `part_owner_rollback` record.
+///
+/// Spec §4.3. Record length 72 B.
+pub(crate) mod part_owner_rollback {
+    /// Offset of `marker` (`u32`, little-endian). Spec §4.3.
+    pub(crate) const MARKER: usize = 60;
+    /// Offset of `flags` (`u32`, little-endian). Spec §4.3.
+    pub(crate) const FLAGS: usize = 64;
+    /// Offset of `last_feature` (`u32`, little-endian). Spec §4.3.
+    pub(crate) const LAST_FEATURE: usize = 68;
+}

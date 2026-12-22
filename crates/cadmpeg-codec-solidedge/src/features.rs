@@ -148,14 +148,14 @@ pub(crate) fn navigator(cluster: &Cluster<'_>, types: &TypeTable) -> Navigator {
         }
     }
     if let Some(order) = chain_order(cluster, types) {
-        if let Some(mut listed) = listed(cluster, types, &order) {
-            if types.has_legacy_feature_storage() {
-                for entry in &mut listed {
-                    entry.suppressed = None;
-                }
-            }
+        if let Some(listed) = listed(cluster, types, &order) {
+            let last = match owner_last_feature(cluster, types) {
+                Some(0) => order.last().copied().unwrap_or(0),
+                Some(last) => last,
+                None => 0,
+            };
             return Navigator::Features {
-                last: 0,
+                last,
                 listed,
                 opaque_tail: false,
             };
@@ -166,6 +166,33 @@ pub(crate) fn navigator(cluster: &Cluster<'_>, types: &TypeTable) -> Navigator {
     } else {
         Navigator::Absent
     }
+}
+
+/// The last built feature that the part owner states, or 0 where no feature is
+/// rolled back (§4.3).
+fn owner_last_feature(cluster: &Cluster<'_>, types: &TypeTable) -> Option<u32> {
+    use crate::layout::part_owner_rollback;
+    const NAME: &[u8] = b"JMTransmigrateAssocFunction\0";
+    let mut stated = cluster
+        .objects()
+        .filter(|object| types.class_name(object.form, object.flags) == Some("CLSID_JMPartOwner"))
+        .filter_map(|object| {
+            let at = object
+                .bytes
+                .windows(NAME.len())
+                .position(|window| window == NAME)?;
+            let word = |after: usize| {
+                View::u32_le_at(
+                    object.bytes,
+                    at.checked_add(NAME.len())?.checked_add(after)?,
+                )
+            };
+            (word(part_owner_rollback::MARKER)? == 16
+                && word(part_owner_rollback::FLAGS)? == 0x8000_0000)
+                .then(|| word(part_owner_rollback::LAST_FEATURE))?
+        });
+    let last = stated.next()?;
+    stated.next().is_none().then_some(last)
 }
 
 fn chain_order(cluster: &Cluster<'_>, types: &TypeTable) -> Option<Vec<u32>> {
@@ -1056,12 +1083,12 @@ pub(crate) fn project<'a>(
         .any(|object| names_navigator(object.bytes) && entries(object.bytes).is_some())
     {
         losses.push(SolidEdgeLossCode::FeatureChainAssumed.note(
-            "feature order uses the predecessor chain and unique mirror or pattern carriers; rollback state is not read",
+            "feature order uses the predecessor chain and unique mirror or pattern carriers",
         ));
     }
     if types.has_legacy_feature_storage() {
         losses.push(SolidEdgeLossCode::FeatureLegacyOperandsAssumed.note(
-            "older class names use the corresponding profile, curve, axis, pattern, dimension, hole-property and topology-proxy layouts",
+            "older class names use the corresponding profile, curve, axis, pattern, dimension, hole-property and topology-proxy layouts, and the current suppression bit",
         ));
     }
     let mut notes = Vec::new();

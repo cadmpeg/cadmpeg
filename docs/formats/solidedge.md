@@ -314,9 +314,11 @@ object identifier. Zero starts the chain. When the navigator does not read,
 the decoder uses this chain under `feature.chain-assumed`. Each part must
 occur once in one chain, with one root and no missing target, branch or
 cycle. An invalid chain charges `feature.storage-unread` and states no
-order. The owner list does not state tree order. Older objects do not state
-a readable suppression word; `feature.suppression-unread` reports this.
-The chain does not state the rollback position.
+order. The owner list does not state tree order. The rollback position comes
+from the `CLSID_JMPartOwner` object (§4.3). When that object does not state it,
+the decoder charges `feature.rollback-unread`. The decoder reads the
+suppressed state of an older object at the offsets of §4.3 under
+`feature.legacy-operands-assumed`.
 
 A group replaces its carrier part in the chain. In the navigator form,
 the carrier identifier is at group offset 106 (§8.1). Older group forms
