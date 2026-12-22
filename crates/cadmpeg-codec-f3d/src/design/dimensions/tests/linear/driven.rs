@@ -284,3 +284,63 @@ fn the_parameter_of_a_driven_dimension_states_it_is_driven() {
         None
     );
 }
+
+#[test]
+fn a_driven_dimension_projects_using_its_frame_measurement_not_its_stale_record() {
+    let ExactPair {
+        stream,
+        placement,
+        parameter,
+        owner,
+        companion,
+        pair,
+        group,
+        mut entities,
+        points,
+        ..
+    } = exact_pair();
+    let flagged = parameter
+        .clone()
+        .with_flags(crate::records::parameters::DesignParameterFlags {
+            driven: true,
+            favorite: false,
+        })
+        .unwrap();
+    // Move the second point so the solved distance is 2.5 mm while the raw
+    // parameter record still holds its stale 2.0 mm literal.
+    entities[1].geometry =
+        crate::design::sketches::SketchGeometry::point(cadmpeg_ir::math::Point2::new(2.5, 0.0))
+            .unwrap();
+    let project = |annotation_frames: &[DesignDimensionAnnotationFrame]| {
+        crate::design::dimensions::project_dimension_constraints(
+            &crate::design::dimensions::DimensionConstraintInputs {
+                placements: std::slice::from_ref(&placement),
+                parameters: std::slice::from_ref(&flagged),
+                owners: std::slice::from_ref(&owner),
+                pairs: std::slice::from_ref(&pair),
+                groups: std::slice::from_ref(&group),
+                annotation_frames,
+                null_pairs: &[],
+                companions: std::slice::from_ref(&companion),
+                recipe_records: &[],
+                points: &points,
+                curves: &[],
+                entities: &entities,
+            },
+            &[],
+            &[],
+            EPS_DIMENSION_PROJECTION_LINEAR,
+        )
+    };
+
+    let matched = project(&[annotation_of(stream, measured(1, 0.25))]);
+    assert!(matched.iter().any(|constraint| matches!(
+        constraint.definition,
+        crate::design::sketches::SketchConstraintDefinition::HorizontalDistance { .. }
+    )));
+    let mismatched = project(&[annotation_of(stream, measured(1, 0.30))]);
+    assert!(mismatched.iter().all(|constraint| matches!(
+        constraint.definition,
+        crate::design::sketches::SketchConstraintDefinition::Native { .. }
+    )));
+}

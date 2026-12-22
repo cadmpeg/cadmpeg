@@ -1148,8 +1148,8 @@ accessors!(BodyMeasures {
     status: RowStatus;
 });
 
-/// The boxes of one body from [`crate::body_boxes`], in millimetres with the
-/// body transform applied.
+/// The boxes of one body from [`crate::body_boxes`] or
+/// [`crate::state_body_boxes`], in millimetres with the body transform applied.
 #[derive(Debug, Clone)]
 pub struct BodyBox {
     pub(crate) body: String,

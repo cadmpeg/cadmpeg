@@ -4931,7 +4931,7 @@ Unstated regions:
 
 Spec §3.1 · layout: byte offsets · size: 128 B
 
-The block begins at primary indexed scope offset 77. Its final row is `(0, 0, 0, 1)`; the 572-byte form carries Boolean operations and the 578-byte form carries new body.
+The block begins at primary indexed scope offset 77. Its final row is `(0, 0, 0, 1)`.
 
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
@@ -17885,7 +17885,7 @@ Unstated regions:
 - `0..220` (220 B): The scope prologue and matrix precede the section fields.
 - `224..235` (11 B): The section fields have eleven intervening bytes.
 
-## `coil_matrix_new_body_section`
+## `coil_matrix_578_section`
 
 Spec §3.1 · layout: byte offsets · size: 235 B
 
