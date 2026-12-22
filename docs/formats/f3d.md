@@ -3249,17 +3249,16 @@ occurrence records of type `CE2913AA-CFE0-4F04-9102-24424ED3BCFA` version 2.
 Each freedom entry stores the lock byte at entry offset 4: `1` locks the
 joint and `0` leaves it free. Entry offsets count from the u32 slot count. Every entry
 of one motion record stores the same lock byte. Entry offset 21 stores the u32
-freedom code when the expression is empty. A motion record outside the compact As-built form that names its
-joint at offset 24, where the joint's `Assemble` scope follows the joint
-record, ends with a 64-byte suffix when each of its entries stores word `3`. Suffix offset 0 stores the
+freedom code when the expression is empty. A version-3 motion record
+stores its state directly after the six slots. State offset 0 stores the
 suppression byte: `1` suppresses the joint and `0` keeps it active. The
 suppression byte gives the suppression of the joint's `Assemble` feature where
-its scope tail and the active row state none. Offset 1
-stores the joint type: `1` revolute, `2` slider, `3` cylindrical, `4`
-pin-slot, `5` planar, and `6` ball. A revolute or slider record stores one
-freedom entry, a cylindrical or pin-slot record two, and a planar or ball
-record three. Offsets 2 through 4 store zero bytes. Offset 5 stores the
-light-bulb byte: `1` shows the joint and `0` hides it.
+its scope tail does not mark the feature suppressed and the active row states
+none. The timeline item of the joint has a separate suppression in the scope
+tail: an item can be suppressed while this byte is `0`, and the byte can be `1`
+while the item is active. Offset 1 stores the u32 joint ordinal. Offset 5
+stores the light-bulb byte: `1` shows the joint and `0` hides it. A rigid joint
+stores this state after six empty slots, and it stores no lock byte.
 
 The class-363 carrier subform uses the operand-frame reference as its locator.
 The class-363 frame is 389 bytes and has a paired class-264 header. Its rigid
