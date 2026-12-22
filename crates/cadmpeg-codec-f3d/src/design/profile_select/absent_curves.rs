@@ -385,7 +385,7 @@ fn chains(
     let mut steps = candidates.len().checked_mul(2)?;
     let mut open = vec![(run.before, None::<&[u64]>, Vec::<Entry>::new())];
     while let Some((previous, exits, path)) = open.pop() {
-        if !work.charge_walks(candidates.len(), path.len() + 1) {
+        if !work.charge_walks(candidates.len().checked_mul(path.len() + 1)) {
             return None;
         }
         for curve in &candidates {
@@ -487,20 +487,20 @@ impl CurrentLoop {
         })
     }
 
-    /// The number of readings.
-    fn readings(&self) -> usize {
+    /// The number of readings. `None` when it overflows.
+    fn readings(&self) -> Option<usize> {
         self.runs
             .iter()
-            .map(Vec::len)
-            .fold(1, usize::saturating_mul)
+            .try_fold(1_usize, |count, chains| count.checked_mul(chains.len()))
     }
 
-    /// The number of curves that one reading holds at most.
-    fn curves(&self) -> usize {
+    /// The number of curves that one reading holds at most. `None` when it
+    /// overflows.
+    fn curves(&self) -> Option<usize> {
         self.runs
             .iter()
             .filter_map(|chains| chains.iter().map(Vec::len).max())
-            .fold(self.held.entries.len(), usize::saturating_add)
+            .try_fold(self.held.entries.len(), usize::checked_add)
     }
 
     /// The reading that `index` selects. The rest of `index` selects among the
@@ -526,17 +526,18 @@ fn current_region(
     resolution: ScopedExtrudeProfileResolution<'_>,
 ) -> Result<Option<SketchProfileRegion>, CodecError> {
     let work = resolution.profile_work;
-    let readings = part
-        .iter()
-        .map(CurrentLoop::readings)
-        .fold(1, usize::saturating_mul);
-    let size = part
-        .iter()
-        .map(CurrentLoop::curves)
-        .fold(entities.len(), usize::saturating_add);
-    if !work.charge_walks(readings, size) {
+    let readings = part.iter().try_fold(1_usize, |count, stored| {
+        count.checked_mul(stored.readings()?)
+    });
+    let curves = part.iter().try_fold(entities.len(), |count, stored| {
+        count.checked_add(stored.curves()?)
+    });
+    let walks = readings
+        .zip(curves)
+        .and_then(|(readings, curves)| readings.checked_mul(curves));
+    let (Some(readings), true) = (readings, work.charge_walks(walks)) else {
         return Ok(None);
-    }
+    };
     let mut found = None;
     for mut index in 0..readings {
         let reading = part
