@@ -728,22 +728,23 @@ fn the_offset_of_a_work_plane_target_runs_along_its_normal() {
 }
 
 #[test]
-fn an_offset_from_an_inclined_work_plane_is_an_option() {
+fn an_offset_moves_an_inclined_work_plane_along_its_normal() {
     let stated = past_work_plane([0.8, 0.0, 0.6]);
-    assert!(stated.lost("the side of a target offset"));
+    assert!(!stated.lost("the side of a target offset"));
     let plane = target_plane(&stated);
     assert_eq!(
         plane.inputs[0].role.as_ref().unwrap().relation,
-        Relation::Coincident
+        Relation::Offset
     );
-    assert_eq!(
-        plane.resolved.as_ref().unwrap().origin.get(),
-        Point3::new(5.0, 0.0, 0.0)
-    );
-    assert_eq!(
-        extrude(&stated).native_options[&cadmpeg_ir::codec_name!("f3d:Side1Offset")],
-        NativeOption::Length(parameter(0))
-    );
+    let origin = plane.resolved.as_ref().unwrap().origin.get();
+    let expected = Point3::new(6.6, 0.0, 1.2);
+    for (stated, expected) in [
+        (origin.x, expected.x),
+        (origin.y, expected.y),
+        (origin.z, expected.z),
+    ] {
+        assert!((stated - expected).abs() < 1e-12, "{origin:?}");
+    }
 }
 
 #[test]
@@ -1181,17 +1182,16 @@ fn a_start_on_no_face_is_an_offset_only_before_a_face() {
 }
 
 #[test]
-fn the_offset_of_an_inclined_target_is_an_option() {
+fn the_offset_of_an_inclined_target_runs_along_its_normal() {
     let inclined = Vector3::new(0.8, 0.0, 0.6);
-    let form = to(DesignExtrudeExtent::OneSidedToFace);
-    let document = over_face(form, inclined, false).groups([end(1, 120, 121)]);
-    let stated = length(document, "Side1Offset", 2.0).stated();
-    assert!(!stated.marked && stated.lost("the side of a target offset"));
-    assert_eq!(target(limits(&stated).1).1, None);
-    assert_eq!(
-        extrude(&stated).native_options[&cadmpeg_ir::codec_name!("f3d:Side1Offset")],
-        NativeOption::Length(parameter(0))
-    );
+    for (reversed, expected) in [(false, parameter(0)), (true, negated(0))] {
+        let form = to(DesignExtrudeExtent::OneSidedToFace);
+        let document = over_face(form, inclined, reversed).groups([end(1, 120, 121)]);
+        let stated = length(document, "Side1Offset", 2.0).stated();
+        assert!(stated.complete());
+        let offset = target(limits(&stated).1).1;
+        assert_eq!(offset, Some(&LimitOffset::Distance(expected)));
+    }
 }
 
 /// A part of a sketch that the states show is computed. A whole sketch is what
