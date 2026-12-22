@@ -1252,6 +1252,26 @@ that a native pcurve midpoint selects, or the parabola or hyperbola branch
 interval, runs from the end vertex to the start vertex, the carrier reverses its
 parameter direction and the interval maps to the reversed parameters. A
 periodic start angle lies in `[0, tau)`; an angle that wraps to one full turn
-becomes zero. Synthetic checks cover reversed circle, parabola, and hyperbola
-intervals, an unchanged forward arc, a seam-crossing arc, and an endpoint just
-below the seam.
+becomes zero. A stored two-chart interior sample that is not the arc midpoint
+selects the ellipse arc that contains it; synthetic checks cover both arcs,
+endpoint-only ambiguity, and an off-curve point. Synthetic checks cover
+reversed circle, parabola, and hyperbola intervals, an unchanged forward arc, a
+seam-crossing arc, and an endpoint just below the seam.
+
+The legacy and pcurve stateful scalar streams read the four-byte `ea` literal
+with the angular and frame-slot reconstruction. Synthetic coverage checks the
+bit image and consumed length.
+
+A fillet NURBS carrier normalizes its longitudinal knot vector by
+`par_v_1 - par_v_0` and subdivides each angular quadrant into eight rational
+quadratic spans. Synthetic coverage checks the `[0, 1]` domain, linear
+longitudinal station coordinates, and cross-section angle agreement.
+
+Complete two-chart sample paths over any solved surface pair produce cubic
+NURBS intersection curves and two parameter-space NURBS pcurves when the charts
+agree at stored sample precision and dense chart-mapped samples remain on the
+3D curve. A solved NURBS carrier is typed non-linear geometry for a two-edge
+loop, and complete sample paths supply loop chart polygons when start-vertex
+polygons are degenerate. Synthetic coverage checks the curve and both chart
+pcurves, refuses a mismatched sample and an incomplete chart path, and checks
+the NURBS two-edge classification.

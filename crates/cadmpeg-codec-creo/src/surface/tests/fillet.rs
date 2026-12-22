@@ -203,6 +203,66 @@ fn positional_fillet_row_decodes_and_evaluates_two_mm_round_along_ten_mm_edge() 
 }
 
 #[test]
+fn positional_fillet_chart_uses_normalized_longitudinal_parameters_and_angle_tracks_u() {
+    let params = [0.0, 5.0, 10.0];
+    let ctr_points = [[0.0, 2.0, 2.0], [50.0, 2.0, 2.0], [100.0, 2.0, 2.0]];
+    let pnt_points = [[0.0, 0.0, 2.0], [50.0, 0.0, 2.0], [100.0, 0.0, 2.0]];
+    let tan_points = [[1.0, 0.0, 0.0]; 3];
+    let envelope = [0.0, 0.0, FRAC_PI_2, 1.0, 0.0, 0.0, 0.0, 10.0, 2.0, 2.0];
+    let row = build_synthetic_positional_fillet_row(
+        &envelope,
+        None,
+        &pnt_points,
+        &ctr_points,
+        &tan_points,
+        &params,
+    );
+    let records = parameter_records(&row);
+    assert_eq!(records.len(), 1);
+    assert_eq!(records[0].kind(), SurfaceKind::Fillet);
+    let carrier = records[0]
+        .positional_fillet_carrier()
+        .expect("decoded positional fillet carrier");
+    assert_eq!(carrier.params, params);
+    assert_eq!(carrier.par_v, [0.0, 10.0]);
+
+    let mut visibgeom = crate::test_support::visibgeom_payload(1, 0);
+    visibgeom.extend_from_slice(&row);
+    let bytes = crate::test_support::build_prt("normalized_fillet", &[("VisibGeom", visibgeom)]);
+    let decoded = crate::CreoCodec
+        .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
+        .expect("decode positional fillet part");
+    let surface = decoded
+        .ir()
+        .geometry
+        .surfaces
+        .iter()
+        .find(|surface| surface.id.as_str() == "creo:visibgeom:surface#7")
+        .expect("transferred positional fillet surface");
+    let Some(SolvedSurfaceGeometry::Nurbs(nurbs)) = surface.geometry.solved() else {
+        panic!("expected NURBS surface for positional fillet row");
+    };
+    assert_eq!(nurbs.v_knots().as_slice()[0], 0.0);
+    assert_eq!(*nurbs.v_knots().as_slice().last().unwrap(), 1.0);
+    super::with_decode_ctx(&[], |ctx| {
+        for v in [0.0, 0.25, 0.5, 0.75, 1.0] {
+            let point = nurbs_surface_point(ctx, nurbs, FRAC_PI_2 * 0.37, v)
+                .expect("valid point")
+                .get();
+            let expected_x = 100.0 * v;
+            assert!(
+                (point.x - expected_x).abs() < 1.0e-9,
+                "v={v} point={point:?} expected_x={expected_x}"
+            );
+            let radial = [0.0, point.y - 2.0, point.z - 2.0];
+            let angle = (-radial[2]).atan2(-radial[1]);
+            assert!((angle - FRAC_PI_2 * 0.37).abs() < 1.0e-4);
+        }
+        Ok(())
+    });
+}
+
+#[test]
 fn positional_fillet_handles_envelope_backref_compact_scalars_and_inherited_count() {
     let params = [0.0, 0.5, 1.0];
     let ctr_points = [[0.0, 2.0, 2.0], [5.0, 2.0, 2.0], [10.0, 2.0, 2.0]];

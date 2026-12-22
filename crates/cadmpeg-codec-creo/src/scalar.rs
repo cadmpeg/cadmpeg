@@ -3147,6 +3147,21 @@ pub(crate) fn decode_stateful_scalar_run(
             (previous?, usize::try_from(count).ok()?, end)
         }
         0x18 => (0.0, 1, cursor + 1),
+        0xea if matches!(
+            kind,
+            StatefulScalarKind::Pcurve
+                | StatefulScalarKind::LegacyTwoChart
+                | StatefulScalarKind::RevolutionEndpoint
+        ) =>
+        {
+            let bytes = body.get(cursor + 1..cursor + 4)?;
+            (
+                // endian-exception: reconstructed-scalar
+                f64::from_be_bytes([bytes[0], bytes[1], bytes[2], 0, 0, 0, 0, 0]),
+                1,
+                cursor + 4,
+            )
+        }
         0x12 if matches!(
             kind,
             StatefulScalarKind::Pcurve

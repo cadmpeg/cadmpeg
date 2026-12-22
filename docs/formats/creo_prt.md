@@ -2302,7 +2302,12 @@ the `u = 0` boundary; `ctr_spline` defines `C(v)`, the locus of arc centers;
 and `tan_spline` defines `T(v)`, the unit tangents along the fillet axis.
 With `R(v) = P(v) - C(v)`, the carrier equation is
 `S(u,v) = C(v) + R(v)*cos(u) + (T(v) cross R(v))*sin(u)`.
-A straight-edge fillet uses a cylinder carrier.
+A straight-edge fillet uses a cylinder carrier. The emitted NURBS carrier uses
+the native chart parameterization: `u` knots span `u_bounds`, with each
+quadrant subdivided into eight rational quadratic segments so the rational
+parameter tracks the cross-section angle, and `v` knots are the shared station
+parameters mapped by `(v - par_v_0)/(par_v_1 - par_v_0)`, so the surface
+domain is `[0, 1]` and agrees with native fillet pcurve samples.
 
 The direct `fillet_srf` form has the three spline fields and `par_v_0` and
 `par_v_1`. In a positional type-41 (`0x29`) row, the 10-scalar envelope and its
@@ -3275,7 +3280,8 @@ Its tiny forms reconstruct IEEE-754 bytes as follows: `19 <tail7>` gives `3c
 `3c B C 00 00 00 00 00`. The seven-byte form `1d <tail6>` gives
 `3c <tail6> 00`; the eight-byte form `1e <tail7>` gives `3d <tail7>`. The
 four-byte form `ea B0 B1 B2` gives `B0 B1 B2 00 00 00 00 00`, as in the frame-slot
-lane (§9.1). Each occupies one scalar slot. The form `00 <literal> <low>`
+lane (§9.1). The legacy two-chart and pcurve stateful streams also read this
+four-byte form. Each occupies one scalar slot. The form `00 <literal> <low>`
 replaces the literal's low IEEE byte with `low`; the literal is an angle or one
 of `04`, `0e`, `0f`, `10`, and `18`. For this replacement, `04` has IEEE image
 `3f ef ff ff ff ff ff ff`. The replacement supplies the value used by following
@@ -3534,7 +3540,7 @@ a loop inside this segment uses the inscribed polygon. Containment of this
 segment inside another loop uses the circumscribed polygon. A disjoint segment
 loop is an outer region of its planar face.
 
-Build the B-rep half-edge graph from the `crv_array` suffixes. A single-loop face has an outer boundary by topology. A two-edge loop is admissible only when its distinct edge carriers have typed non-linear geometry, or one bounded circle arc and one line chord meeting the planar circular-segment conditions, its boundary closes in traversal order from complete native pcurve endpoint paths, proved planar-cap parameter paths, or solved boundary vertices with analytic carrier geometry, and the resulting boundary is otherwise ordered by the same face rules. For multiple two-edge circular loops on a plane, complete circle carriers with a common center and distinct radii provide the outer-to-inner order. Two-edge line-only loops, unbounded circle-line loops, and ambiguous circular loop sets remain native. Multi-loop faces otherwise require parameter-space containment to distinguish outer from inner loops. When no placed surface chart is available, complete solved boundary vertices must prove one common plane before the same containment rule is applied. Native body components follow connected components of nonzero face references. In a legacy ASCII layout, a component is eligible for neutral admission when it contains at least one face whose visible surface carrier, boundary loops, edge carriers, and solved vertices all pass the admission gates. Only those eligible faces and edges enter the neutral body; references in the same component that do not pass the gates remain native. A component with no eligible visible face remains native. Neutral shells follow connected components of admitted face topology through shared edges or vertices.
+Build the B-rep half-edge graph from the `crv_array` suffixes. A single-loop face has an outer boundary by topology. A two-edge loop is admissible only when its distinct edge carriers have typed non-linear geometry (circle, ellipse, parabola, hyperbola, or solved NURBS), or one bounded circle arc and one line chord meeting the planar circular-segment conditions, its boundary closes in traversal order from complete native pcurve endpoint paths, proved planar-cap parameter paths, or solved boundary vertices with analytic carrier geometry, and the resulting boundary is otherwise ordered by the same face rules. For multiple two-edge circular loops on a plane, complete circle carriers with a common center and distinct radii provide the outer-to-inner order. Two-edge line-only loops, unbounded circle-line loops, and ambiguous circular loop sets remain native. Multi-loop faces otherwise require parameter-space containment to distinguish outer from inner loops. When a face loop's start-vertex polygon is degenerate, complete two-chart sample paths supply the chart polygons for the same containment test. When no placed surface chart is available, complete solved boundary vertices must prove one common plane before the same containment rule is applied. A complete two-chart sample path over any solved surface pair supplies a cubic NURBS intersection curve and both chart pcurves when the chart images agree at `2e-5` relative to the larger chart or model coordinate scale and the chart-mapped NURBS paths agree with the 3D curve at `1e-4`. A polar cylinder pcurve that crosses the negative chart branch uses the complete sampled chart pcurve instead. A periodic conic edge whose stored two-chart sample path contains an interior point selects the directed arc that contains that point; the carrier reverses its parameter when that arc starts at the end vertex. Native body components follow connected components of nonzero face references. In a legacy ASCII layout, a component is eligible for neutral admission when it contains at least one face whose visible surface carrier, boundary loops, edge carriers, and solved vertices all pass the admission gates. Only those eligible faces and edges enter the neutral body; references in the same component that do not pass the gates remain native. A component with no eligible visible face remains native. Neutral shells follow connected components of admitted face topology through shared edges or vertices.
 
 A positive `Geomlists.n_bodies` states expected body cardinality. A null
 `first_quilt_ptr` distinguishes the absence of a quilt root; a face-adjacency

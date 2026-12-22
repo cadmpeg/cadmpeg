@@ -12,13 +12,14 @@ use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::AnnotationBuilder;
 
 use super::{
-    admitted_face_components, component_is_closed, is_neutral_face_reference,
-    legacy_body_ownership_is_unambiguous, merge_body_components, model_typed_nonlinear_curve_ids,
-    native_parameter_loop_polygon, ordered_native_parameter_face_loops,
-    push_native_pcurve_candidate, split_neutral_component_shells, transfer_native_brep,
-    BrepEdgeIndexes, BrepFaceCandidateIndexes, BrepSourceIndexes, BrepTransferDiagnostics,
-    FaceAdmissionDetail, FaceAdmissionRejection, NativeBrepCurveEvidence, NativeCurveEvidence,
-    NativePcurveCandidates, NativeSurfaceNamespaces, NeutralShellSpec,
+    admitted_face_components, component_is_closed, curve_geometry_is_typed_nonlinear,
+    is_neutral_face_reference, legacy_body_ownership_is_unambiguous, merge_body_components,
+    model_typed_nonlinear_curve_ids, native_parameter_loop_polygon,
+    ordered_native_parameter_face_loops, push_native_pcurve_candidate,
+    split_neutral_component_shells, transfer_native_brep, BrepEdgeIndexes,
+    BrepFaceCandidateIndexes, BrepSourceIndexes, BrepTransferDiagnostics, FaceAdmissionDetail,
+    FaceAdmissionRejection, NativeBrepCurveEvidence, NativeCurveEvidence, NativePcurveCandidates,
+    NativeSurfaceNamespaces, NeutralShellSpec,
 };
 
 mod body_index;
@@ -217,6 +218,17 @@ fn brep_typed_curve_ids_keep_each_distinct_id() {
         )
     };
     assert_eq!(ids, BTreeSet::from([10, 20]));
+    let nurbs = cadmpeg_ir::geometry::nurbs::NurbsCurve::from_lanes(
+        1,
+        vec![0.0, 0.0, 1.0, 1.0],
+        vec![Point3::new(0.0, 0.0, 0.0), Point3::new(1.0, 0.0, 0.0)],
+        None,
+        false,
+    )
+    .expect("valid NURBS fixture");
+    assert!(curve_geometry_is_typed_nonlinear(
+        &SolvedCurveGeometry::Nurbs(nurbs)
+    ));
 }
 
 fn native_parameter_loop_polygon_service(

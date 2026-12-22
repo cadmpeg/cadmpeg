@@ -1973,3 +1973,22 @@ fn two_chart_scalar_streams_read_section_full_width_scalar() {
     .is_none());
     assert!(crate::scalar::sweep::run(&nan, 0, None, &cache).is_none());
 }
+
+#[test]
+fn legacy_two_chart_scalar_streams_read_four_byte_literal() {
+    let bytes = [0xea, 0x3a, 0xb0, 0x00];
+    let cache = ScalarCache::default();
+    for kind in [
+        crate::scalar::StatefulScalarKind::Pcurve,
+        crate::scalar::StatefulScalarKind::LegacyTwoChart,
+        crate::scalar::StatefulScalarKind::RevolutionEndpoint,
+    ] {
+        let (value, repeat, end) =
+            crate::scalar::decode_stateful_scalar_run(&bytes, 0, None, &cache, kind)
+                .expect("four-byte scalar");
+        assert_eq!(
+            (value.to_bits(), repeat, end),
+            (0x3ab0_0000_0000_0000, 1, 4)
+        );
+    }
+}

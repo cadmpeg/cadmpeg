@@ -772,7 +772,7 @@ pub(in crate::decode) fn rolling_ball_fillet_nurbs_surface(
     if !u0.is_finite() || !u1.is_finite() || sweep <= EPS_FILLET_ANGULAR_SWEEP {
         return Ok(None);
     }
-    let segments: u8 = if sweep <= std::f64::consts::FRAC_PI_2 + EPS_FILLET_QUADRANT_PAD {
+    let quadrants: u8 = if sweep <= std::f64::consts::FRAC_PI_2 + EPS_FILLET_QUADRANT_PAD {
         1
     } else if sweep <= std::f64::consts::PI + EPS_FILLET_QUADRANT_PAD {
         2
@@ -781,6 +781,9 @@ pub(in crate::decode) fn rolling_ball_fillet_nurbs_surface(
     } else {
         4
     };
+    // The native fillet chart uses its cross-section angle as u; subdividing each
+    // quadrant keeps the rational quadratic arc parameter near that angle.
+    let segments = quadrants * 8;
     let delta = sweep / f64::from(segments);
     let half = 0.5 * delta;
     let w_mid = half.cos();
@@ -899,6 +902,14 @@ pub(in crate::decode) fn rolling_ball_fillet_nurbs_surface(
     let Some(v_knots) = v_knots else {
         return Ok(None);
     };
+    let span = carrier.par_v[1] - carrier.par_v[0];
+    if !span.is_finite() || span <= 0.0 {
+        return Ok(None);
+    }
+    let v_knots = v_knots
+        .into_iter()
+        .map(|knot| (knot - carrier.par_v[0]) / span)
+        .collect::<Vec<_>>();
     let Ok(surface) = NurbsSurface::from_lanes(
         NurbsSurfaceAxis::new(2, u_knots, false),
         NurbsSurfaceAxis::new(3, v_knots, false),
