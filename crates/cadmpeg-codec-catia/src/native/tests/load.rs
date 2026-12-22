@@ -20,7 +20,7 @@ use crate::test_support::test_formula::{
 };
 use crate::test_support::test_object_graph::{
     catalog_stream, object_graph_from_records, object_graph_record, object_graph_stream,
-    standard_catpart_with_value_block,
+    separator_head, standard_catpart_with_classed_value_block, standard_catpart_with_value_block,
 };
 use crate::CatiaCodec;
 
@@ -197,8 +197,10 @@ fn native_load_rejects_dangling_cross_arena_links() {
         Err(cadmpeg_ir::NativeConvertError::InvalidOwner(_))
     ));
 
-    let graph =
-        object_graph_from_records(&[object_graph_record(&[0x04, 0x01, 0x81, 0x81], &[0xfe])]);
+    let graph = object_graph_from_records(&[object_graph_record(
+        &separator_head(0x04, 0xa1, 1, None),
+        &[0xfe],
+    )]);
     let mut linked_alias = surface_alias_stream();
     linked_alias[15] = 1;
     let mut linked_stream = graph;
@@ -850,7 +852,7 @@ fn native_load_validates_configuration_incidences() {
 
 #[test]
 fn native_load_rejects_noncanonical_graph_catalog_views() {
-    let native = crate::native::CatiaNative::decode(&standard_catpart_with_value_block());
+    let native = crate::native::CatiaNative::decode(&standard_catpart_with_classed_value_block());
     assert!(native.object_graphs[0].catalog_byte_offset.is_some());
     assert!(native.object_graphs[0].catalog.is_some());
     assert!(native.object_graphs[0].records[0].class_name().is_some());
@@ -1170,6 +1172,20 @@ fn object_graph_fixture_projects_nonempty_records() {
     let parsed = crate::object_graph::parse(&bytes).expect("fixture has an object graph");
     let admitted = super::super::projection::native_object_graph(parsed, Vec::new(), None, None);
     assert!(!admitted.0.records.is_empty());
+}
+
+#[test]
+fn an_exact_token_sequence_states_references_and_no_field_keys() {
+    let file = standard_catpart_with_configuration_incidences(8, 5, 7);
+    let native = crate::native::CatiaNative::decode(&file);
+    let record = &native.object_graphs[0].records[0];
+    let entities: Vec<_> = record
+        .references
+        .iter()
+        .map(super::super::CatiaObjectRecordReference::entity_id)
+        .collect();
+    assert_eq!(entities, [8, 5]);
+    assert!(record.field_keys.is_empty());
 }
 
 #[test]
