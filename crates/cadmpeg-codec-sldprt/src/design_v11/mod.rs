@@ -412,6 +412,7 @@ pub(crate) fn project(
     let mut entries = parameters::Entries::new(histories, parameter_histories, &timeline)?;
     losses.extend(entries.outside(&read.parameters));
     let mut decoded = parameters::Decoded::new(&read.parameters, lanes, configuration_maps);
+    decoded.hold_companion_dimensions(histories, lanes);
     decoded.repeat_dimensions(histories);
     let mut readings = parameters::Readings::new(
         decoded,
