@@ -202,7 +202,10 @@ fn fillet_first_refusal_and_loss_cover_each_operand_check() {
                 });
             }
             NativeReason::Radius => radius = 0.0,
-            NativeReason::Result => panic!("unexpected branch"),
+            NativeReason::Result
+            | NativeReason::StationCount
+            | NativeReason::StationPoint
+            | NativeReason::ChainOrder => panic!("unexpected branch"),
         }
         assert_eq!(
             read(&source, &properties, radius, false).err(),
@@ -218,6 +221,16 @@ fn fillet_first_refusal_and_loss_cover_each_operand_check() {
             .starts_with("Retained Inventor fillet natively:"));
     }
     assert!(NativeReason::Result.note().message.contains("result-body"));
+    let messages = [
+        NativeReason::StationCount,
+        NativeReason::StationPoint,
+        NativeReason::ChainOrder,
+    ]
+    .map(|reason| reason.note().message);
+    assert!(messages
+        .iter()
+        .all(|message| message.contains("station") || message.contains("edge")));
+    assert!(messages[0] != messages[1] && messages[1] != messages[2]);
 }
 
 #[test]

@@ -1421,6 +1421,7 @@ mod tests {
                 "feature.revolve-operands-native",
                 "feature.delete-face-operands-native",
                 "feature.fillet-operands-native",
+                "feature.variable-fillet-controls-assumed",
                 "feature.chamfer-operands-native",
                 "feature.mirror-operands-native",
                 "feature.mirror-boolean-native",
