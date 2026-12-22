@@ -31,6 +31,7 @@ fn entry(primary_id: u64, at: u64, entry_fields: [u32; 3]) -> DesignProfileCurve
         primary_id_offset: at,
         secondary_id: 0,
         entry_fields,
+        assumed_kind: None,
     }
 }
 
