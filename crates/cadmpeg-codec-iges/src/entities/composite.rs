@@ -12,7 +12,7 @@ use crate::directory::{DirectoryEntry, Hierarchy, UseFlag};
 use crate::global::{GlobalTable, ProjectedGlobal};
 use crate::loss::IgesLossCode;
 use crate::parameter::ParameterRecord;
-use cadmpeg_core::decode::{u64_from_index, DecodeContext};
+use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::eval::finite_or_refusal;
 use cadmpeg_ir::geometry::nurbs::{NurbsCurve, NurbsError, NurbsPoles3, WeightedPole3};
@@ -41,6 +41,9 @@ const MAX_COMPOSITE_CHILDREN: usize = 100_000;
 const MAX_COMPOSITE_DEGREE: usize = 1024;
 // resource-cap: MAX_COMPOSITE_DEPTH = 4
 const MAX_COMPOSITE_DEPTH: usize = 64;
+/// The poles that the children of one composite may hold together.
+// resource-cap: MAX_COMPOSITE_POLES = 4
+const MAX_COMPOSITE_POLES: usize = 1 << 22;
 
 fn composite_minimum_child_count(global_table: GlobalTable) -> usize {
     if matches!(global_table, GlobalTable::V4_0) {
@@ -782,6 +785,18 @@ pub(super) enum CompositeCurveError {
         /// The nesting depth the flattening admits.
         limit: usize,
     },
+    /// The children of the composite hold more poles than [`MAX_COMPOSITE_POLES`].
+    #[error("the composite holds more than {limit} child poles")]
+    PoleLimit {
+        /// The child poles that one composite admits.
+        limit: usize,
+    },
+    /// The boundary composes more parameter curves than one boundary admits.
+    #[error("the boundary composes more than {limit} parameter curves")]
+    PcurvePieceLimit {
+        /// The parameter curves that one boundary admits.
+        limit: usize,
+    },
     /// Raising the children's Bézier spans to the composite degree exceeds
     /// [`MAX_BEZIER_BLENDS`].
     #[error("raising the children to the composite degree {degree} exceeds MAX_BEZIER_BLENDS")]
@@ -1355,17 +1370,13 @@ fn bounded_edge_for_curve(
 /// which it flattened.
 type FlattenedComposites = HashMap<CurveId, (usize, (NurbsCurve, [f64; 2]))>;
 
-/// Bound one materialized result, not the number of times it was referenced.
-/// Within the limit no entities are admitted or debited. Above it the normal
-/// refusal path records the resource error on the session.
-pub(super) fn check_expansion(
-    ctx: &DecodeContext<'_>,
-    count: usize,
-    operation: &'static str,
-) -> Result<(), CodecError> {
-    let count = u64_from_index(count);
-    if count > ctx.policy().limits.max_entities {
-        ctx.charge_entities(count, operation)?;
+/// Add the poles of one more child to the `poles` that a composite holds.
+fn add_child_poles(poles: &mut usize, child: &NurbsCurve) -> Result<(), CompositeCurveError> {
+    *poles = poles.saturating_add(child.pole_count());
+    if *poles > MAX_COMPOSITE_POLES {
+        return Err(CompositeCurveError::PoleLimit {
+            limit: MAX_COMPOSITE_POLES,
+        });
     }
     Ok(())
 }
@@ -1407,7 +1418,7 @@ fn bounded_nurbs_for_id(
             return Ok(Some((nurbs.clone(), *range)));
         }
         let mut children = Vec::new();
-        let mut minimum_poles = 1usize;
+        let mut poles = 0;
         for segment in segments {
             let Some(child) = bounded_nurbs_for_id(
                 ir,
@@ -1421,12 +1432,7 @@ fn bounded_nurbs_for_id(
             else {
                 return Ok(None);
             };
-            // Each join can eliminate at most one pole. Bound the accumulated
-            // children before retaining another copy, then check degree elevation.
-            minimum_poles = minimum_poles
-                .checked_add(child.0.pole_count() - 1)
-                .ok_or_else(|| CodecError::malformed("IGES composite pole count overflow"))?;
-            check_expansion(ctx, minimum_poles, "iges_composite_flatten")?;
+            add_child_poles(&mut poles, &child.0)?;
             let (curve, range) = if segment.same_sense {
                 child
             } else {
@@ -1437,11 +1443,6 @@ fn bounded_nurbs_for_id(
         let Some(concatenated) = concatenate_nurbs(ctx, children, join_tolerance)? else {
             return Ok(None);
         };
-        check_expansion(
-            ctx,
-            concatenated.nurbs.pole_count(),
-            "iges_composite_flatten",
-        )?;
         let range = [0.0, concatenated.segments.end()];
         if depth > 0 {
             flattened.insert(
@@ -2274,10 +2275,17 @@ fn project_with_type_130_policy(
         };
 
         let mut children = Vec::new();
+        let mut poles = 0;
         let mut child_refusal = None;
         for (curve_id, sequence) in curve_ids.iter().zip(&curve_sequences) {
             match bounded_nurbs(ir, &index, curve_id, join_tolerance, ctx) {
-                Ok(Some((curve, range))) => children.push((curve, range, curve_id.clone())),
+                Ok(Some((curve, range))) => {
+                    if let Err(error) = add_child_poles(&mut poles, &curve) {
+                        child_refusal = Some(CompositeRefusal::Other(error));
+                        break;
+                    }
+                    children.push((curve, range, curve_id.clone()));
+                }
                 Ok(None) => {
                     if index.curve_by_id(ir, curve_id).is_none() {
                         carrier.missing_child =

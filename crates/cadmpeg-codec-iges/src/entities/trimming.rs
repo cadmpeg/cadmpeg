@@ -567,6 +567,10 @@ fn pcurve_geometry_for_curve_id(
     )))
 }
 
+/// The parameter curves that one boundary curve may compose.
+// resource-cap: MAX_PCURVE_PIECES = 4
+const MAX_PCURVE_PIECES: usize = 1 << 18;
+
 type CollectedPcurvePieces = Vec<((PcurveGeometry, [f64; 2]), CurveId)>;
 
 /// One reading of the parameter curves that a boundary curve composes.
@@ -626,11 +630,11 @@ impl PcurveCollection<'_, '_, '_> {
                     let Some(child_pieces) = self.collect(&segment.curve, depth + 1)? else {
                         return Ok(None);
                     };
-                    let count = pieces
-                        .len()
-                        .checked_add(child_pieces.len())
-                        .ok_or_else(|| CodecError::malformed("IGES pcurve piece count overflow"))?;
-                    super::composite::check_expansion(self.ctx, count, "iges_pcurve_pieces")?;
+                    if child_pieces.len() > MAX_PCURVE_PIECES - pieces.len() {
+                        return Err(super::composite::CompositeCurveError::PcurvePieceLimit {
+                            limit: MAX_PCURVE_PIECES,
+                        });
+                    }
                     pieces.extend(child_pieces);
                 }
                 pieces
@@ -638,9 +642,6 @@ impl PcurveCollection<'_, '_, '_> {
         };
         if pieces.is_empty() {
             return Ok(None);
-        }
-        if segments.is_some() {
-            super::composite::check_expansion(self.ctx, pieces.len(), "iges_pcurve_pieces")?;
         }
         if depth > 0 && segments.is_some() {
             self.collected

@@ -1235,7 +1235,9 @@ mod attachments;
 mod carrier_projection;
 
 #[test]
-fn repeated_nested_composites_flatten_within_the_entity_budget() {
+fn repeated_nested_composites_flatten_up_to_the_composite_pole_limit() {
+    use super::{CompositeCurveError, MAX_COMPOSITE_POLES};
+
     let base = CurveId::mint("test:model:curve#base").expect("identity grammar");
     let vertex = VertexId::mint("test:model:vertex#base").expect("identity grammar");
     let point = PointId::mint("test:model:point#base").expect("identity grammar");
@@ -1295,7 +1297,7 @@ fn repeated_nested_composites_flatten_within_the_entity_budget() {
     }
 
     let mut policy = DecodePolicy::service();
-    policy.limits.max_entities = 4096;
+    policy.limits.max_entities = 64;
     let arena = DecodeArena::new();
     let (ctx, _) = DecodeContext::from_root_bytes(&[0], &arena, &policy).unwrap();
     let (nurbs, range) = bounded_nurbs_for_curve(&ir, &levels[6], &ctx, None)
@@ -1303,33 +1305,18 @@ fn repeated_nested_composites_flatten_within_the_entity_budget() {
         .expect("the composite flattens");
     assert_eq!(nurbs.pole_count(), 2 * 64 + 1);
     assert_eq!(range, [0.0, 128.0]);
-    ctx.charge_entities(4096, "verify composite cache leaves entity budget intact")
-        .expect("cached poles are not additional entities");
 
-    // Level six has 129 poles, but its repeated child has only 65. A
-    // cache-hit-only guard would accept this oversized root at a limit of 128.
-    for limit in [128, 129] {
-        let mut bounded = DecodePolicy::service();
-        bounded.limits.max_entities = limit;
-        let arena = DecodeArena::new();
-        let (ctx, _) = DecodeContext::from_root_bytes(&[0], &arena, &bounded).unwrap();
-        let result = bounded_nurbs_for_curve(&ir, &levels[6], &ctx, None);
-        if limit == 128 {
-            assert!(result
-                .expect_err("oversized on first expansion")
-                .non_resource()
-                .is_err());
-        } else {
-            assert!(result.unwrap().is_some());
-            ctx.charge_entities(limit, "unchanged entity allowance")
-                .unwrap();
-        }
-    }
-
-    let arena = DecodeArena::new();
-    let (ctx, _) = DecodeContext::from_root_bytes(&[0], &arena, &policy).unwrap();
-    assert!(bounded_nurbs_for_curve(&ir, &levels[50], &ctx, None)
-        .expect_err("the poles exceed the entity budget")
+    // The last level states 2^50 repeated children.
+    let refusal = bounded_nurbs_for_curve(&ir, &levels[50], &ctx, None)
+        .expect_err("the children hold more poles than one composite admits")
         .non_resource()
-        .is_err());
+        .expect("the limit refuses this composite alone");
+    assert!(matches!(
+        refusal,
+        CompositeCurveError::PoleLimit {
+            limit: MAX_COMPOSITE_POLES
+        }
+    ));
+    ctx.charge_entities(64, "later entities of the file")
+        .expect("poles are not entities");
 }
