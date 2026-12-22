@@ -859,6 +859,48 @@ fn a_feature_of_an_operand_component_keeps_it_and_picks_through_the_scope_defini
     assert!(cleared.is_empty());
 }
 
+/// A rigid as-built joint of two occurrences outside its component leaves the
+/// component out, and its picks start at the scope's definition.
+#[test]
+fn a_rigid_as_built_joint_of_an_operand_component_leaves_the_component_out() {
+    let pair = joint(
+        "pair",
+        83,
+        fixed(),
+        [connector(on("a"), STORED), connector(on("c"), STORED)],
+    );
+    let mut feature = unresolved("pair", &pair);
+    feature.component = Some(definition("part-b"));
+    let mut features = [feature];
+    let (losses, cleared) = restate_with(
+        &mut features,
+        &[pair],
+        &[(
+            83,
+            Source {
+                as_built: true,
+                rigid: Some(crate::design::assembly::RigidAsBuilt::Joint),
+                ..Source::default()
+            },
+        )],
+    );
+    assert!(losses.is_empty(), "{losses:?}");
+    assert_eq!(features[0].component, None);
+    assert_eq!(cleared, [features[0].id.clone()]);
+    let contexts = the_joint(&features[0])
+        .connectors
+        .iter()
+        .map(|connector| only_pick(construction(connector)).context.clone())
+        .collect::<Vec<_>>();
+    assert_eq!(
+        contexts,
+        [
+            Some(PickContext::Occurrence(path(&["a"]))),
+            Some(PickContext::Occurrence(path(&["a", "c"]))),
+        ]
+    );
+}
+
 /// A rigid group's member paths start at the definition that owns the
 /// group: the group roots at the scope's definition and leaves out the
 /// component.

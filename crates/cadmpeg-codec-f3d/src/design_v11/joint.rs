@@ -408,13 +408,16 @@ pub(super) fn project(
         };
         let source = inputs.source(joint);
         let component = feature.component.clone();
+        // The naming space that holds a scope in the rigid-group layout can be
+        // that of a part, which does not list the joint or the group.
+        let unlisted = source.group || source.rigid.is_some();
         let (site, cleared) = match &component {
             Some(component)
                 if component != owner
                     && !site(component, None).roots(joint)
-                    && (source.group || site(owner, None).roots(joint)) =>
+                    && (unlisted || site(owner, None).roots(joint)) =>
             {
-                if source.group {
+                if unlisted {
                     (site(owner, None), true)
                 } else {
                     (site(owner, Some(component)), false)
