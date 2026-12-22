@@ -2686,12 +2686,14 @@ scopes. A length-prefixed UTF-16 GUID with 36 code units and three zero bytes
 precede the counted scope-reference table. The table contains `R` nonnull
 references. The four alignment-owner targets occur in this table. The current history word, the length-prefixed UTF-16 stored feature-family name, and
 feature ordinal follow the table. The tail contains eight zero bytes, a u32
-associated-reference count `A`, `A` nonnull references, three zero bytes, a
+associated-reference count `A`, `A` nonnull references, the three state bytes of
+the feature item tail, each `0` or `1`, a
 nonnull reference, an optional zero separator of length `S` (`0` or `1`), the
 previous history word, a u32 word, a finite f64, an independent u32 word, a
 nonnull reference, two boolean bytes, a nonnull reference, and either two zero
 bytes or a closing reference to the scope itself and one zero byte (`C = 1`).
-Most scopes store `A = 0` and `C = 0`. Others store `A = 2`, naming the
+A scope of a suppressed timeline item keeps its connectors, locators and
+alignment owners. Most scopes store `A = 0` and `C = 0`. Others store `A = 2`, naming the
 scope itself and the second connector's construction record, together with
 `C = 1`; what selects this form is open (DR-1081). With plain references,
 `A = 2`, `S = 1` and `C = 1`, the tail from the feature ordinal to the paired

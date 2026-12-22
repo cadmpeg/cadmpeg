@@ -443,7 +443,7 @@ fn parse_with_layout(
         return None;
     }
     // Eight zero bytes, a counted run of references (empty in most scopes) and
-    // three zero bytes precede the tail reference.
+    // the three state bytes of the feature precede the tail reference.
     fields.zero(8)?;
     let tail_link_count = Located {
         offset: u64_from_index(fields.view.position()),
@@ -473,7 +473,9 @@ fn parse_with_layout(
         count: tail_link_count,
         references: tail_link_references,
     });
-    fields.zero(3)?;
+    if fields.view.take(3)?.iter().any(|state| *state > 1) {
+        return None;
+    }
     fields.reference()?;
     if layout.tail_reference {
         fields.reference()?;

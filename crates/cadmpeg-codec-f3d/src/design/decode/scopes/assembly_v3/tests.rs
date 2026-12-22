@@ -1159,3 +1159,36 @@ fn version_four_expanded_connector_guids_preserve_frames_and_alignment() {
     bytes[four_guid::FIRST_CONNECTOR_GUID] = 0;
     assert!(parse(&bytes, &scope, &types).is_none());
 }
+
+/// The state bytes of a suppressed feature leave its joint operands in place.
+#[test]
+fn a_suppressed_joint_keeps_its_connector_frames_and_paths() {
+    for version in [3, 4, 5] {
+        let (mut bytes, scope, owners, mut types) =
+            versioned_fixture(version, 7, false, false, false, 0);
+        append_paths(&mut bytes, &mut types);
+        let read = |bytes: &[u8]| {
+            crate::test_support::with_decode_context(|ctx| {
+                alignment(
+                    ctx,
+                    bytes,
+                    &IndexedRecordOffsets::build(bytes),
+                    &scope,
+                    &owners,
+                    &types,
+                )
+            })
+            .unwrap()
+        };
+        let active = read(&bytes);
+        assert!(active.is_some(), "version {version}");
+        // The ordinal, eight zero bytes and the associated-reference count.
+        let state_at = usize::try_from(scope.feature_ordinal_offset()).unwrap() + 16;
+        for state in [[1, 0, 0], [0, 1, 0], [1, 1, 0], [0, 0, 1]] {
+            bytes[state_at..state_at + 3].copy_from_slice(&state);
+            assert_eq!(read(&bytes), active, "version {version}, state {state:?}");
+        }
+        bytes[state_at..state_at + 3].copy_from_slice(&[2, 0, 0]);
+        assert!(read(&bytes).is_none(), "version {version}");
+    }
+}
