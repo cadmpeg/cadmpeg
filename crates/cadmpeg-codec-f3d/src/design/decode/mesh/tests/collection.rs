@@ -586,6 +586,24 @@ fn an_operation_scope_changes_the_older_bodies_to_the_first_state_that_it_names(
     }
 }
 
+/// The import scope 109 and the body 117 are both newer than a scope 99, so
+/// the body holds a copy. Between the two, scope 113 is newer than the import
+/// and older than the body.
+#[test]
+fn a_body_newer_than_an_operation_after_its_import_is_unsettled() {
+    for (scope_index, unsettled) in [(99, None), (113, Some(113)), (122, None)] {
+        let mut graph = synthetic_mesh_graph_with_body_count(false, 2);
+        push_state_scope(
+            &mut graph,
+            super::super::MESH_CUT_SCOPE_TYPE_GUID,
+            scope_index,
+            &[116, 103],
+        );
+        let feature = parse_mesh_graph(&graph).features.remove(0);
+        assert_eq!(unsettled_scopes(&feature), [None, unsettled]);
+    }
+}
+
 /// The two mesh references of a face-group scope have no settled order, and an
 /// unknown scope type has no known references. The bodies whose state such a
 /// scope names keep the scope.

@@ -5,7 +5,7 @@
 //! that the operand names, and its witness is the geometry of the entity that
 //! the operand resolves to in the state before the feature.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use cadmpeg_ir::assets::{Asset, AssetContent};
 use cadmpeg_ir::design::construction::FrameValue;
@@ -123,6 +123,8 @@ pub(super) struct Index<'a> {
     procedural_surfaces: &'a [ProceduralSurface],
     bindings: HashMap<(&'a str, u64), Option<&'a BodyId>>,
     meshes: HashMap<(&'a str, u32), Vec<&'a DesignMeshBody>>,
+    /// The mesh imports that list a body without a joined mesh.
+    partial_meshes: HashSet<(&'a str, u32)>,
     canvases: HashMap<(&'a str, u32), Option<&'a DesignCanvasImage>>,
     decals: HashMap<(&'a str, u32), Option<&'a DesignDecalImage>>,
     derived_bases: HashMap<(&'a str, u32), Vec<&'a DesignParameterScope>>,
@@ -395,10 +397,17 @@ impl<'a> Index<'a> {
             }
         }
         let mut meshes = HashMap::<_, Vec<_>>::new();
+        let mut partial_meshes = HashSet::new();
         for feature in &records.design_mesh_features {
             let Some(stream) = native_stream(&feature.id) else {
                 continue;
             };
+            partial_meshes.extend(
+                feature
+                    .scopes()
+                    .filter(|scope| !scope.absent_body_records.is_empty())
+                    .map(|scope| (stream, scope.record().record_index())),
+            );
             for body in feature.bodies() {
                 if let Some(scope) = body.scope_record_index {
                     meshes.entry((stream, scope)).or_default().push(body);
@@ -670,6 +679,7 @@ impl<'a> Index<'a> {
             scope_histories: scope_histories.clone(),
             bindings,
             meshes,
+            partial_meshes,
             canvases: unique(records.design_canvas_images.iter().filter_map(|image| {
                 Some(((native_stream(&image.id)?, image.scope_record_index), image))
             })),
@@ -812,6 +822,15 @@ impl<'a> Read<'a> {
         native_stream(&scope.id)
             .and_then(|stream| self.index.meshes.get(&(stream, scope.record_index)))
             .map_or(&[], Vec::as_slice)
+    }
+
+    /// Whether the mesh import `scope` lists a body without a joined mesh.
+    pub(super) fn lists_absent_mesh(&self, scope: &DesignParameterScope) -> bool {
+        native_stream(&scope.id).is_some_and(|stream| {
+            self.index
+                .partial_meshes
+                .contains(&(stream, scope.record_index))
+        })
     }
 
     /// The image record of the canvas `scope`.

@@ -299,6 +299,11 @@ impl Serialize for ScopeRows<'_> {
             body_count_offset: u64,
             #[serde(rename = "scope_flagged_word", skip_serializing_if = "Option::is_none")]
             flagged_word: Option<u32>,
+            #[serde(
+                rename = "scope_absent_body_records",
+                skip_serializing_if = "<[u32]>::is_empty"
+            )]
+            absent_body_records: &'a [u32],
         }
         serializer.collect_seq(self.0.iter().map(|scope| Wire {
             record: RecordRef::from_identity(scope.record()),
@@ -307,6 +312,7 @@ impl Serialize for ScopeRows<'_> {
             owner_reference_offset: scope.owner_reference_offset(),
             body_count_offset: scope.body_count_offset(),
             flagged_word: scope.flagged_word(),
+            absent_body_records: &scope.absent_body_records,
         }))
     }
 }

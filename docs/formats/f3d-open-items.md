@@ -1031,6 +1031,18 @@ The version-3 `Assemble` scope (`f3d.md` §3.1, version-3 `Assemble` tail) has t
 
 **Need.** A design of one Sketch and one one-sided new-body `Revolve`, saved in a stream with serializer magic `1234`: the `Body` owner of its result body compared with the 103-byte form.
 
+### DR-4206. Body operand whose design link and face clauses name two bodies
+
+**Question.** Which body does a body-recipe member select when its design link names one body of the preceding state and its persistent-face clauses agree on another one?
+
+**Known.** `f3d.md` §3.1 "The ordered persistent-face clauses of a body-recipe member identify its body" gives both identities and their order. A body browser node of the member names the linked body when the recipe stores the Design id of the last clause. When the recipe stores the id of an earlier clause, the browser node names the linked body in some members and the body of the clauses in others.
+
+**Need.** A design with two bodies and a feature that selects one of them, saved before and after an earlier feature changes its operation from Join to New Body.
+
+**Conflict.** None.
+
+**Note.** A selection between two different bodies, with no browser node that names the selected one, reports `feature.body-design-link-assumed`.
+
 ### DR-1045. Clauses and body recipe of a body that other features changed
 
 **Question.** When the clause identities of the whole-body member of a join or cut name scopes of families other than `Extrude`, which clauses, forms, and recipe entries does the member store, and what do the further items of its body recipe hold?
@@ -3051,7 +3063,7 @@ DR-481 tracks a Chamfer group with two bounded-face members and a nonempty trans
 
 **Conflict.** None.
 
-**Note.** `MeshReduce`, `MeshSmooth` and `MeshReverseNormals` state neither reference and keep both in the native record without a loss. Other mesh operations keep their native operation, and the decoder reports `feature.native-value-omitted`.
+**Note.** `MeshReduce`, `MeshSmooth` and `MeshReverseNormals` state neither reference and keep both in the native record without a loss. Other mesh operations keep their native operation, and the decoder reports `feature.native-value-omitted`. Where a body that names the made state is newer than the operation and its import scope is older, the import states the mesh and reports `feature.mesh-import-state-assumed`.
 
 ### DR-474. Mesh operation selector values and fixed fields
 
@@ -4130,7 +4142,7 @@ A compact Sketch-point termination of an Extrude is tracked in DR-480.
 
 **Conflict.** The user-facing tolerance is described as a proportion of mesh extent; the native parameter is dimensioned as length.
 
-**Note.** The design states no operation for these scopes and reports `feature.native-value-omitted`. The native records keep the method, the tolerance, the mesh references, the settings and the UUID run. A mesh import states the current mesh of a body whose GUID record a face-group scope names, also where an earlier operation changed that mesh, and reports `feature.mesh-import-state-assumed`.
+**Note.** The design states no operation for these scopes and reports `feature.native-value-omitted`. The native records keep the method, the tolerance, the mesh references, the settings and the UUID run. A mesh import states the current mesh of a body whose GUID record a face-group scope names, also where an operation made an earlier state of that mesh, and reports `feature.mesh-import-state-assumed`. Where a mesh operation scope of `f3d.md` §3.1 made the current state itself, the import leaves that mesh to the operation.
 
 ### DR-493. Partial PathPattern seed and placement semantics
 
