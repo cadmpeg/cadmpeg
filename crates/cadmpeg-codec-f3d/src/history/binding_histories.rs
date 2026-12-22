@@ -170,6 +170,93 @@ pub(super) fn visit_histories_parallel<J: Send, R: Send + Default>(
     vec![run(histories, jobs)]
 }
 
+type TopologyChunk<J> = Vec<(usize, usize, J)>;
+
+struct PlannedTopologyChunks<J> {
+    chunks: Vec<TopologyChunk<J>>,
+    checkpoint_warm: FastMap<usize, usize>,
+    max_history_len: usize,
+}
+
+fn plan_topology_chunks<J>(
+    all: &[AsmHistory],
+    mut jobs: Vec<(usize, usize, J)>,
+) -> PlannedTopologyChunks<J> {
+    let mut orders = FastMap::default();
+    let mut ranked = jobs
+        .drain(..)
+        .map(|(history_index, state_index, job)| {
+            let order = orders.entry(history_index).or_insert_with(|| {
+                all.get(history_index)
+                    .and_then(AsmHistory::states_oldest_first)
+                    .unwrap_or_default()
+                    .into_iter()
+                    .enumerate()
+                    .map(|(rank, index)| (index, rank))
+                    .collect::<FastMap<_, _>>()
+            });
+            let pos = order.get(&state_index).copied();
+            (history_index, pos, state_index, job)
+        })
+        .collect::<Vec<_>>();
+    ranked.sort_by_key(|&(h, pos, state_index, _)| (h, pos.is_none(), pos, state_index));
+
+    let mut chunks: Vec<TopologyChunk<J>> = Vec::new();
+    let mut checkpoint_warm: FastMap<usize, usize> = FastMap::default();
+    let mut current_key: Option<(usize, usize)> = None;
+    let mut max_history_len = 0usize;
+    for (h, pos, state_index, job) in ranked {
+        let history_len = all.get(h).map_or(0, |hist| hist.states().len());
+        max_history_len = max_history_len.max(history_len);
+        let spacing = crate::history_records::chain::checkpoint_spacing(history_len);
+        let bucket = match pos {
+            Some(rank) => {
+                if history_len > spacing {
+                    if rank > 0 {
+                        checkpoint_warm
+                            .entry(h)
+                            .and_modify(|max_rank| *max_rank = (*max_rank).max(rank))
+                            .or_insert(rank);
+                    }
+                    rank / spacing
+                } else {
+                    0
+                }
+            }
+            None => usize::MAX,
+        };
+        if current_key != Some((h, bucket)) {
+            chunks.push(Vec::new());
+            current_key = Some((h, bucket));
+        }
+        if let Some(chunk) = chunks.last_mut() {
+            chunk.push((h, state_index, job));
+        }
+    }
+    PlannedTopologyChunks {
+        chunks,
+        checkpoint_warm,
+        max_history_len,
+    }
+}
+
+fn warm_history_checkpoints(all: &[AsmHistory], checkpoint_warm: FastMap<usize, usize>) {
+    for (h, max_rank) in checkpoint_warm {
+        if let Some(history) = all.get(h) {
+            let history_len = history.states().len();
+            if history_len > crate::history_records::archive::KEEP_MATERIALIZED_MAX_STATES {
+                let spacing = crate::history_records::chain::checkpoint_spacing(history_len);
+                let ckpt_rank = (max_rank / spacing) * spacing;
+                if let Some(order) = history.states_oldest_first() {
+                    if let Some(&idx) = order.get(ckpt_rank) {
+                        drop(history.topology(&history.states()[idx]));
+                    }
+                }
+            }
+        }
+    }
+}
+
 /// Visit `(history_index, state_index, job)` groups oldest-first within each
 /// chunk, advancing one cloned topology in place per shared chunk.
 pub(super) fn visit_histories_with_topology<J: Send, R: Send + Default>(
@@ -188,75 +275,13 @@ pub(super) fn visit_histories_with_topology<J: Send, R: Send + Default>(
     let workers = cadmpeg_core::parallelism();
     if let BindingHistories::Shared(all) = histories {
         if independent && workers > 1 && jobs.len() > 1 {
-            let mut orders = FastMap::default();
-            let mut ranked = jobs
-                .drain(..)
-                .map(|(history_index, state_index, job)| {
-                    let order = orders.entry(history_index).or_insert_with(|| {
-                        all.get(history_index)
-                            .and_then(AsmHistory::states_oldest_first)
-                            .unwrap_or_default()
-                            .into_iter()
-                            .enumerate()
-                            .map(|(rank, index)| (index, rank))
-                            .collect::<FastMap<_, _>>()
-                    });
-                    let pos = order.get(&state_index).copied();
-                    (history_index, pos, state_index, job)
-                })
-                .collect::<Vec<_>>();
-            ranked.sort_by_key(|&(h, pos, state_index, _)| (h, pos.is_none(), pos, state_index));
-
-            let mut chunks: Vec<Vec<(usize, usize, J)>> = Vec::new();
-            let mut checkpoint_warm: FastMap<usize, usize> = FastMap::default();
-            let mut current_key: Option<(usize, usize)> = None;
-            let mut max_history_len = 0usize;
-            for (h, pos, state_index, job) in ranked {
-                let history_len = all.get(h).map_or(0, |hist| hist.states().len());
-                max_history_len = max_history_len.max(history_len);
-                let spacing = crate::history_records::chain::checkpoint_spacing(history_len);
-                let bucket = match pos {
-                    Some(rank) => {
-                        if history_len > spacing {
-                            if rank > 0 {
-                                checkpoint_warm
-                                    .entry(h)
-                                    .and_modify(|max_rank| *max_rank = (*max_rank).max(rank))
-                                    .or_insert(rank);
-                            }
-                            rank / spacing
-                        } else {
-                            0
-                        }
-                    }
-                    None => usize::MAX,
-                };
-                if current_key != Some((h, bucket)) {
-                    chunks.push(Vec::new());
-                    current_key = Some((h, bucket));
-                }
-                if let Some(chunk) = chunks.last_mut() {
-                    chunk.push((h, state_index, job));
-                }
-            }
+            let PlannedTopologyChunks {
+                chunks,
+                checkpoint_warm,
+                max_history_len,
+            } = plan_topology_chunks(all, jobs);
             if chunks.len() > 1 {
-                for (h, max_rank) in checkpoint_warm {
-                    if let Some(history) = all.get(h) {
-                        let history_len = history.states().len();
-                        if history_len
-                            > crate::history_records::archive::KEEP_MATERIALIZED_MAX_STATES
-                        {
-                            let spacing =
-                                crate::history_records::chain::checkpoint_spacing(history_len);
-                            let ckpt_rank = (max_rank / spacing) * spacing;
-                            if let Some(order) = history.states_oldest_first() {
-                                if let Some(&idx) = order.get(ckpt_rank) {
-                                    drop(history.topology(&history.states()[idx]));
-                                }
-                            }
-                        }
-                    }
-                }
+                warm_history_checkpoints(all, checkpoint_warm);
                 let chunk_count = chunks.len();
                 let chunk_workers = if max_history_len > 128 {
                     workers.min(8)
@@ -341,6 +366,136 @@ pub(super) fn visit_histories_with_topology<J: Send, R: Send + Default>(
         };
         visit(all, h, s, &topology, group, &mut result);
     });
+    vec![result]
+}
+
+/// Visit `(history_index, state_index, job)` groups oldest-first within each
+/// chunk with a forked [`cadmpeg_core::decode::DecodeContext`] per chunk.
+/// Forks commit in deterministic chunk order, falling back serially for any
+/// chunk whose fork is refused.
+pub(super) fn visit_histories_with_topology_ctx<J: Sync, R: Send + Default>(
+    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
+    histories: &[AsmHistory],
+    mut jobs: Vec<(usize, usize, J)>,
+    independent: bool,
+    visit: impl Fn(
+            &cadmpeg_core::decode::DecodeContext<'_>,
+            &[AsmHistory],
+            usize,
+            usize,
+            &crate::history_records::AsmHistoricalTopology,
+            &[&J],
+            &mut R,
+        ) + Sync,
+) -> Vec<R> {
+    let run_chunk = |local_ctx: &cadmpeg_core::decode::DecodeContext<'_>,
+                     chunk: &[(usize, usize, J)],
+                     result: &mut R| {
+        let Some(&(h, _, _)) = chunk.first() else {
+            return;
+        };
+        let Some(history) = histories.get(h) else {
+            return;
+        };
+        let mut groups: Vec<(usize, Vec<&J>)> = Vec::new();
+        for (_, state_index, job) in chunk {
+            if let Some((last_state, group)) = groups.last_mut() {
+                if *last_state == *state_index {
+                    group.push(job);
+                    continue;
+                }
+            }
+            groups.push((*state_index, vec![job]));
+        }
+        let state_indices: Vec<usize> = groups.iter().map(|(s, _)| *s).collect();
+        let mut group_iter = groups.into_iter();
+        let mut next_group = group_iter.next();
+        history.visit_chunk_topologies(&state_indices, |state_index, topology| {
+            while let Some((gs, _)) = &next_group {
+                if *gs == state_index {
+                    break;
+                }
+                next_group = group_iter.next();
+            }
+            if let Some((gs, group)) = next_group.take() {
+                if gs == state_index {
+                    visit(
+                        local_ctx,
+                        histories,
+                        h,
+                        state_index,
+                        topology,
+                        &group,
+                        result,
+                    );
+                }
+                next_group = group_iter.next();
+            }
+        });
+    };
+
+    let workers = cadmpeg_core::parallelism();
+    if independent && workers > 1 && jobs.len() > 1 {
+        let PlannedTopologyChunks {
+            chunks,
+            checkpoint_warm,
+            max_history_len,
+        } = plan_topology_chunks(histories, jobs);
+        if chunks.len() > 1 {
+            warm_history_checkpoints(histories, checkpoint_warm);
+            let chunk_workers = if max_history_len > 128 {
+                workers.min(8)
+            } else {
+                workers
+            }
+            .min(chunks.len());
+            let forks = ctx.fork_each(chunk_workers, &chunks, |local_ctx, chunk| {
+                let mut result = R::default();
+                run_chunk(local_ctx, chunk, &mut result);
+                if local_ctx.resource_refusal().is_some() {
+                    return None;
+                }
+                Some(result)
+            });
+            let mut forks = forks.into_iter();
+            let mut out = Vec::with_capacity(chunks.len());
+            let mut fell_back = false;
+            for chunk in &chunks {
+                if !fell_back {
+                    if let Some(forked) = forks.next() {
+                        if ctx.commit_fork(&forked) {
+                            out.push(forked.value);
+                            continue;
+                        }
+                    }
+                    fell_back = true;
+                }
+                let mut result = R::default();
+                run_chunk(ctx, chunk, &mut result);
+                out.push(result);
+            }
+            return out;
+        }
+        jobs = chunks.into_iter().flatten().collect();
+    }
+    let mut result = R::default();
+    visit_state_groups_oldest_first(
+        BindingHistories::Shared(histories),
+        jobs,
+        |all, h, s, group| {
+            let Some(history) = all.get(h) else {
+                return;
+            };
+            let Some(state) = history.states().get(s) else {
+                return;
+            };
+            let Some(topology) = history.topology(state) else {
+                return;
+            };
+            let refs: Vec<&J> = group.iter().collect();
+            visit(ctx, all, h, s, &topology, &refs, &mut result);
+        },
+    );
     vec![result]
 }
 

@@ -222,7 +222,13 @@ pub(crate) fn bind_source_outputs(
                                 && transition.apply_topology_without_envelopes(topo).is_ok()
                             {
                                 *cached_idx = index;
-                                body_cache = None;
+                                match &mut body_cache {
+                                    Some((cached, cache)) if Some(*cached) == previous => {
+                                        cache.advance(transition, topo);
+                                        *cached = index;
+                                    }
+                                    _ => body_cache = None,
+                                }
                                 continue;
                             }
                         }
