@@ -58,18 +58,20 @@ use crate::records::xref::XrefReference;
 
 /// Compact history metadata and referenced predecessor body slots for
 /// `state_picks::tail_slots` lookups once full `Vec<AsmHistory>` is dropped.
-#[derive(Default)]
+#[derive(Clone, Debug, Default)]
 pub(crate) struct BodySlotIndex {
     populated: bool,
     pub(super) histories: Vec<IndexedHistoryBodySlots>,
 }
 
+#[derive(Clone, Debug)]
 pub(super) struct IndexedHistoryBodySlots {
     pub(super) id: String,
     by_state_id: FastMap<i64, Option<usize>>,
     pub(super) states: Vec<IndexedStateBodySlots>,
 }
 
+#[derive(Clone, Debug)]
 pub(super) struct IndexedStateBodySlots {
     pub(super) state_id: i64,
     pub(super) previous_state_id: Option<i64>,
@@ -120,6 +122,26 @@ impl IndexedHistoryBodySlots {
 impl BodySlotIndex {
     pub(super) fn is_populated(&self) -> bool {
         self.populated
+    }
+
+    /// Merge histories from `other`, mapping each history identity with
+    /// `map_id` and replacing any empty-state placeholder for the same id.
+    pub(crate) fn merge_mapped(&mut self, other: &Self, mut map_id: impl FnMut(&str) -> String) {
+        if !other.populated {
+            return;
+        }
+        self.populated = true;
+        for history in &other.histories {
+            let mut cloned = history.clone();
+            cloned.id = map_id(&history.id);
+            if let Some(existing) = self.histories.iter_mut().find(|held| held.id == cloned.id) {
+                if existing.states.is_empty() {
+                    *existing = cloned;
+                }
+            } else {
+                self.histories.push(cloned);
+            }
+        }
     }
 
     pub(super) fn effective_scope_previous_history_state_id(
@@ -262,8 +284,8 @@ impl BodySlotIndex {
         if histories.is_empty() {
             return out;
         }
-        let tail_scopes = match tail_nodes {
-            Some([]) => None,
+        let (tail_scopes, tail_keys) = match tail_nodes {
+            Some([]) => (None, None),
             Some(tails) => {
                 let tail_keys: FastSet<(&str, u64)> = tails
                     .iter()
@@ -284,22 +306,32 @@ impl BodySlotIndex {
                         matched.insert((stream, group.scope_record_index));
                     }
                 }
-                Some(matched)
+                (Some(matched), Some(tail_keys))
             }
-            None => None,
+            None => (None, None),
         };
         for scope in scopes {
             let Some(state_id) = scope.history_state_id() else {
                 continue;
             };
+            let scope_stream = native_stream(&scope.id);
             let has_combine_nodes = scope.combine_operation().is_some_and(|combine| {
                 combine.target_body_node.is_some()
                     || combine.tools.iter().any(|tool| tool.body_node.is_some())
+                    || scope_stream
+                        .zip(tail_keys.as_ref())
+                        .is_some_and(|(s, keys)| {
+                            keys.contains(&(s, u64::from(combine.target_record_index)))
+                                || combine
+                                    .tools
+                                    .iter()
+                                    .any(|tool| keys.contains(&(s, u64::from(tool.record_index))))
+                        })
             });
             let may_query_tails = match (tail_nodes, &tail_scopes) {
                 (None, _) => true,
                 (Some(_), _) if has_combine_nodes => true,
-                (Some(_), Some(matched)) => native_stream(&scope.id)
+                (Some(_), Some(matched)) => scope_stream
                     .is_some_and(|stream| matched.contains(&(stream, scope.record_index))),
                 (Some([]), None) => false,
                 (Some(_), None) => false,
@@ -360,7 +392,7 @@ macro_rules! declare_records {
             pub(super) design_dimension_null_locus_pairs: DesignDimensionNullLocusPairs,
             pub(super) design_configurations: Vec<DesignConfiguration>,
             pub(super) histories: Vec<AsmHistory>,
-            pub(super) body_slots: BodySlotIndex,
+            pub(crate) body_slots: BodySlotIndex,
             /// Whether the document stores an ASM history.
             pub(super) stored_histories: bool,
             /// The native ids of the ASM history states that hold a body.

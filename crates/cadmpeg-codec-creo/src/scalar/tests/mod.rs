@@ -1904,6 +1904,24 @@ fn lattice_form_three_consumes_four_bytes() {
 }
 
 #[test]
+fn plane_and_rotation_scalars_keep_the_signed_fixed_form_before_the_dict_lane() {
+    let bytes = [0x58, 0xb9, 0x1f, 0x3b, 0xbb, 0xa1, 0x41];
+    let cache = ScalarCache::default();
+    for kind in [
+        crate::scalar::StatefulScalarKind::Plane,
+        crate::scalar::StatefulScalarKind::CylinderRotation,
+    ] {
+        let (value, repeat, end) =
+            crate::scalar::decode_stateful_scalar_run(&bytes, 0, None, &cache, kind)
+                .expect("signed fixed scalar");
+        assert_eq!(
+            (value.to_bits(), repeat, end),
+            (0x3fb9_1f3b_bba1_4100, 1, 7)
+        );
+    }
+}
+
+#[test]
 fn two_chart_scalar_streams_read_section_full_width_scalar() {
     let bytes = [0xed, 0xb9, 0xf4, 0, 0, 0, 0, 0, 0x14];
     let cache = ScalarCache::default();

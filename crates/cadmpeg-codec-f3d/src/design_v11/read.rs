@@ -109,6 +109,7 @@ pub(super) struct Index<'a> {
     pub(super) placements: &'a [DesignPlacementConstruction],
     sketch_placements: HashMap<(&'a str, u64), Option<&'a DesignSketchPlacement>>,
     curves: HashMap<(&'a str, u32, u64), Vec<&'a SketchCurveIdentity>>,
+    curves_by_record: HashMap<(&'a str, u32), Option<&'a SketchCurveIdentity>>,
     points: HashMap<(&'a str, u64, u64), Option<&'a SketchPoint>>,
     origins: HashMap<&'a str, HashMap<u64, OriginEntity>>,
     component_origins: HashMap<&'a str, HashMap<String, HashMap<u64, OriginEntity>>>,
@@ -352,12 +353,19 @@ impl<'a> Index<'a> {
             groups.sort_by_key(|group| group.scope_reference_ordinal);
         }
         let mut by_owner = HashMap::<_, Vec<_>>::new();
+        let mut by_record = HashMap::<_, Option<&SketchCurveIdentity>>::new();
         for curve in &records.sketch_curve_identities {
-            if let (Some(stream), Some(owner)) = (native_stream(&curve.id), curve.owner_reference) {
-                by_owner
-                    .entry((stream, owner, curve.primary_id.get()))
-                    .or_default()
-                    .push(curve);
+            if let Some(stream) = native_stream(&curve.id) {
+                by_record
+                    .entry((stream, curve.record_index))
+                    .and_modify(|held| *held = None)
+                    .or_insert(Some(curve));
+                if let Some(owner) = curve.owner_reference {
+                    by_owner
+                        .entry((stream, owner, curve.primary_id.get()))
+                        .or_default()
+                        .push(curve);
+                }
             }
         }
         let mut threads = HashMap::<_, Vec<_>>::new();
@@ -561,6 +569,7 @@ impl<'a> Index<'a> {
                 },
             )),
             curves: by_owner,
+            curves_by_record: by_record,
             points: unique(records.sketch_points.iter().filter_map(|point| {
                 Some((
                     (
@@ -1587,9 +1596,31 @@ impl<'a> Read<'a> {
                 .or_else(|| self.work_point(scope, selection))
             {
                 Some(datum) => self.datum(datum).map(|pick| pick.target),
-                None => Some(principal(
-                    self.origin_entity(scope, selection.primary_identity)?,
-                )),
+                None => self
+                    .origin_entity(scope, selection.primary_identity)
+                    .map(principal)
+                    .or_else(|| {
+                        if !selection.is_compact_three_record() {
+                            return None;
+                        }
+                        let record = u32::try_from(selection.primary_identity).ok()?;
+                        let curve = (*self.index.curves_by_record.get(&(stream, record))?)?;
+                        if let Some(owner) = curve.owner_reference {
+                            if let Some(Some(owner_scope)) = self.index.scopes.get(&(stream, owner))
+                            {
+                                let target = crate::record_ids::neutral_feature_id(owner_scope);
+                                let holder = crate::record_ids::neutral_feature_id(scope);
+                                if self
+                                    .order
+                                    .as_ref()
+                                    .is_some_and(|order| !order.precedes(&target, &holder))
+                                {
+                                    return None;
+                                }
+                            }
+                        }
+                        self.sketch_entity(&curve.id)
+                    }),
             };
         };
         let owner = u32::try_from(selection.primary_identity).ok()?;
