@@ -129,10 +129,10 @@ pub(super) fn sweep(
         .orientation
         .and_then(DesignSweepOrientation::kind);
     let names_rail = stored_orientation.is_some_and(DesignSweepOrientationKind::follows_rail);
-    if names_rail && guide.is_none() {
+    if stored_orientation.is_some() && guide.is_none() && (names_rail || rail.is_some()) {
         source.assume(
             F3dLossCode::FeatureSweepRailTurnAssumed,
-            "its section is assumed to keep its angle to the path, without a turn toward the guide rail",
+            "its section is assumed to keep the stated orientation, without a turn toward the guide rail",
         );
     }
     if names_rail && rail.is_none() {

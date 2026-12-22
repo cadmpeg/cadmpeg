@@ -114,3 +114,55 @@ fn a_guide_rail_sweep_states_its_scaling_or_charges_it() {
         );
     }
 }
+
+/// A scope without the rail controls can list a second path group.
+#[test]
+fn a_rail_group_beside_a_stored_orientation_charges_the_turn() {
+    for (value, orientation) in [
+        (Some(1), Some(SweepOrientation::Fixed)),
+        (Some(2), Some(SweepOrientation::FollowPath)),
+        (None, None),
+    ] {
+        for rail in [false, true] {
+            let mut scope = scope(DesignFeatureKind::Sweep);
+            let DesignScopePayloadMut::Sweep(slot) = scope.payload_mut() else {
+                panic!("sweep scope")
+            };
+            *slot = Some(DesignSweepScope {
+                construction: Some(DesignSweepConstruction {
+                    operation: DesignExtrudeOperation::Join,
+                    operation_offset: 0,
+                    values: crate::test_support::reals([1.0, 0.0, 1.0, 0.0, 0.0, 0.0]).to_vec(),
+                    record_indexes: (30..36).collect(),
+                    value_offsets: Vec::new(),
+                    orientation: value.map(|value| DesignSweepOrientation { value, offset: 128 }),
+                    profile_scaling: None,
+                    solid_flag: None,
+                }),
+                sweep_profile: None,
+            });
+            let groups = [
+                group(0, 100, &[101], DesignOperandRole::PROFILE),
+                group(1, 102, &[103], DesignOperandRole::ROLE_0X5),
+            ];
+            let second = rail.then(|| group(2, 104, &[105], DesignOperandRole::ROLE_0X5));
+            let stated = Document::new([scope])
+                .groups(groups.into_iter().chain(second))
+                .stated();
+            assert_eq!(
+                stated.noted(F3dLossCode::FeatureSweepRailTurnAssumed),
+                rail && value.is_some(),
+                "{value:?} {rail}"
+            );
+            assert_eq!(
+                stated.lost("the profile scaling of the guide rail"),
+                rail,
+                "{value:?} {rail}"
+            );
+            let FeatureOperation::Sweep(sweep) = stated.operation else {
+                panic!("expected a sweep")
+            };
+            assert_eq!(sweep.controls.orientation, orientation);
+        }
+    }
+}

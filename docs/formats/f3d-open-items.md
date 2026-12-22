@@ -4032,7 +4032,7 @@ A compact Sketch-point termination of an Extrude is tracked in DR-480.
 
 **Conflict.** None.
 
-**Note.** The design operation states an orientation that follows the path, with `feature.sweep-rail-turn-assumed`.
+**Note.** The design operation states the stored orientation without a turn toward the rail, with `feature.sweep-rail-turn-assumed`, also for orientations `1` and `2` of a scope that lists a second path group.
 
 ### DR-621. Zero marker in the compact Sweep prefix
 

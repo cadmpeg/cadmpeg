@@ -515,8 +515,8 @@ pub(crate) enum F3dLossCode {
     /// An affected body slot has no unique active body in the selected BREP.
     FeatureOutputBodyUnbound,
     FeatureSweepResultModeInferred,
-    /// The section of a Sweep with a guide rail is assumed to keep its angle to
-    /// the path, without a turn toward the rail.
+    /// The section of a Sweep with a guide rail is assumed to keep the stated
+    /// orientation, without a turn toward the rail.
     FeatureSweepRailTurnAssumed,
     FeaturePipePathParameterizationAssumed,
     SurfacePatchInteriorConstraintAssumed,
