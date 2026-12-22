@@ -422,6 +422,34 @@ fn a_closed_ring_replaces_the_whole_loop_without_shared_work() {
     assert!(bound.losses.is_empty(), "{:?}", bound.losses);
 }
 
+/// The stored rings contradict the whole loop. When their own budget ends
+/// before they are read, the regions of the transition stay.
+#[test]
+fn a_ring_that_reaches_its_own_cap_keeps_the_regions_of_the_transition() {
+    let mut segments = RECTANGLE.to_vec();
+    segments.extend([DIVIDED, ACROSS]);
+    let mut work = ProfileGeometryWork::new();
+    work.isolated_limit = 0;
+    let bound = bind_with_work(
+        &work,
+        Form::Counted,
+        &segments,
+        &[&RECTANGLE],
+        &[(0, false, &LEFT_PART)],
+        &[],
+    );
+    assert_eq!(
+        bound.regions(),
+        [SketchProfileRegion::loops(0, Vec::new()).unwrap()]
+    );
+    assert!(bound.inferred);
+    assert!(bound.holds(F3dLossCode::FeatureProfileTransitionRegionAssumed));
+    assert!(work
+        .losses()
+        .iter()
+        .any(|loss| loss.code == F3dLossCode::FeatureProfileArrangementCapped.kind()));
+}
+
 /// The Sketch lost the divider, and the loop holds every other stored curve.
 #[test]
 fn a_whole_loop_that_no_stored_curve_contradicts_is_an_assumption() {

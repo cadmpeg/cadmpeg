@@ -907,6 +907,41 @@ fn a_divided_whole_loop_charges_unless_its_list_names_the_loop_with_its_pieces()
     }
 }
 
+/// The rings name the loop with its pieces. When their own budget ends before
+/// they are read, the division stays an assumption and the cap is reported.
+#[test]
+fn own_rings_that_reach_their_cap_charge_the_division_and_the_cap() {
+    let (sketch, entities, curves, scope) = fixture_with_pieces(
+        vec![
+            line((0.0, 0.0), (20.0, 0.0)),
+            line((20.0, 0.0), (20.0, 10.0)),
+            line((20.0, 10.0), (0.0, 10.0)),
+            line((0.0, 10.0), (0.0, 0.0)),
+            circle((10.0, 5.0), 2.0),
+        ],
+        &[&[0, 1, 2, 3], &[4]],
+        &[1, 2, 3, 4].map(|primary| (primary, false, [1, 1])),
+    );
+    let mut work = ProfileGeometryWork::new();
+    work.isolated_limit = 0;
+    let (profiles, losses) = bound_scopes(
+        (sketch, &entities, &curves, &[scope]),
+        &[sketch_placement()],
+        &work,
+    );
+    let ProfileRef::Planar(PlanarProfileRef::SketchRegions { regions, .. }) = &profiles[0].0 else {
+        panic!("no regions: {losses:?}");
+    };
+    assert_eq!(regions.len(), 2);
+    assert!(losses
+        .iter()
+        .any(|note| note.code == F3dLossCode::FeatureProfileRegionDivisionAssumed.kind()));
+    assert!(work
+        .losses()
+        .iter()
+        .any(|note| note.code == F3dLossCode::FeatureProfileArrangementCapped.kind()));
+}
+
 /// A whole loop that holds an unlisted loop comes first, and its own rings are
 /// read. The part of a divided rectangle comes next, and its reading needs work
 /// of the budget that the profiles of the design share.

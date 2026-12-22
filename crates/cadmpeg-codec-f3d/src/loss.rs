@@ -998,7 +998,8 @@ pub(crate) enum F3dLossCode {
     /// sketch loops inside it that its hole list does not name.
     FeatureProfileRegionDivisionAssumed,
     /// Extrude profile selections took the regions that a stored transition
-    /// shows, where the stored rings contradict none and do not all close.
+    /// shows, where the stored rings contradict none and do not all close, or
+    /// where the reading of the stored rings reached a work cap.
     FeatureProfileTransitionRegionAssumed,
     /// Extrude profile selections assume the smallest concentric sketch-circle ring set that
     /// covers a cap bounded by a preceding body cylinder.
