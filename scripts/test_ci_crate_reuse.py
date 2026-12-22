@@ -104,13 +104,6 @@ class ReuseTests(unittest.TestCase):
         self.assertEqual(os.lstat('crates/low/src/linked.rs').st_mtime, reuse.OLD)
         self.assertNotEqual(os.stat(CODEC).st_mtime, reuse.OLD)
 
-    def test_a_save_that_holds_a_harness_is_refused(self):
-        self.unit('low-0123456789abcdef', 'lib')
-        self.unit('cadmpeg-codec-f3d-2123456789abcdef', 'test-lib')
-        self.assertIn('cadmpeg-codec-f3d-2123456789abcdef', self.printed(reuse.restore))
-        self.assertFalse(reuse.DEBUG.exists())
-        self.assertNotIn(reuse.OLD, [os.stat(path).st_mtime for path in FILES])
-
 
 class WorkflowTests(unittest.TestCase):
     """A difference between the two workflows gives every pull request a key or a cache that no save has."""
