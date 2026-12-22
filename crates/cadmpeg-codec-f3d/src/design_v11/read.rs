@@ -1057,12 +1057,15 @@ impl<'a> Read<'a> {
     /// The pick of the operand of `scope` at `record`.
     pub(super) fn pick(&self, scope: &'a DesignParameterScope, record: u32) -> Picked {
         let target = self.target(scope, record);
-        // The numbers of a selection that names a design object are numbers of
-        // Design records. The history numbers its entities on its own, so an
-        // edge with one of these numbers has no relation to the object.
+        // The numbers of a selection that names a design object belong to the
+        // Design stream. The history numbers its entities on its own, so an
+        // edge with one of these numbers has no relation to the object. One
+        // number that names a sketch curve can be meant as that of an edge.
         let witness = match &target {
             None => self.witness(scope, record),
-            Some(target) if self.is_curve_of_one_number(scope, record, target) => {
+            Some(PickTarget::SketchEntity(_) | PickTarget::SpatialSketchEntity(_))
+                if self.is_one_number(scope, record) =>
+            {
                 self.witness(scope, record)
             }
             Some(PickTarget::Native { .. }) => self.face_witness(scope, record),
@@ -1077,32 +1080,23 @@ impl<'a> Read<'a> {
         }
     }
 
-    /// Whether `target` is a sketch entity that the operand of `scope` at
-    /// `record` names by one number alone.
-    fn is_curve_of_one_number(
-        &self,
-        scope: &'a DesignParameterScope,
-        record: u32,
-        target: &PickTarget,
-    ) -> bool {
-        matches!(
-            target,
-            PickTarget::SketchEntity(_) | PickTarget::SpatialSketchEntity(_)
-        ) && self
-            .entity(scope, record)
-            .is_some_and(DesignEntitySelectionOperand::is_compact_three_record)
+    /// Whether the operand of `scope` at `record` stores one number alone.
+    fn is_one_number(&self, scope: &'a DesignParameterScope, record: u32) -> bool {
+        self.entity(scope, record).is_some_and(|selection| {
+            selection.secondary().is_none() && selection.sketch_point().is_none()
+        })
     }
 
-    /// The operands of `scope` whose one number names a sketch curve and an
+    /// The operands of `scope` whose one number names a design object and an
     /// entity of the state before the feature.
-    pub(super) fn sketch_or_body_operands(&self, scope: &'a DesignParameterScope) -> BTreeSet<u32> {
+    pub(super) fn design_or_body_operands(&self, scope: &'a DesignParameterScope) -> BTreeSet<u32> {
         let members = self.groups(scope).iter().flat_map(|group| group.members());
         let members = members.map(|member| member.value);
         members
             .chain(scope.reference_members().values().copied())
             .filter(|record| {
-                self.target(scope, *record)
-                    .is_some_and(|target| self.is_curve_of_one_number(scope, *record, &target))
+                self.is_one_number(scope, *record)
+                    && self.target(scope, *record).is_some()
                     && self.witness(scope, *record).is_some()
             })
             .collect()
@@ -1749,20 +1743,6 @@ impl<'a> Read<'a> {
         }
     }
 
-    /// The pick of the operand at `record` of `scope`, which names the origin
-    /// `entity`.
-    pub(super) fn origin_pick(
-        &self,
-        scope: &'a DesignParameterScope,
-        record: u32,
-        entity: OriginEntity,
-    ) -> Picked {
-        Picked {
-            witness: self.witness(scope, record),
-            ..named(principal(entity), record)
-        }
-    }
-
     /// The origin entity whose entity identity is `identity` in the stream of
     /// `scope`, either from the sole origin of a single-component stream or
     /// from the origin uniquely paired with `scope`'s own component in a
@@ -1817,7 +1797,7 @@ impl<'a> Read<'a> {
             return None;
         }
         if let Some(entity @ OriginEntity::Plane(_)) = self.origin_entity(scope, identity) {
-            return Some(self.origin_pick(scope, selection.record_index, entity));
+            return Some(origin_pick(selection.record_index, entity));
         }
         if classify_origin_entity(self.index.design_types, stream, identity)
             != OriginClassification::NotOrigin
@@ -1880,7 +1860,7 @@ impl<'a> Read<'a> {
         let entity @ OriginEntity::Plane(_) = *origins.get(primary_identity)? else {
             return None;
         };
-        Some(self.origin_pick(scope, placement.selection_record_index, entity))
+        Some(origin_pick(placement.selection_record_index, entity))
     }
 
     /// The work plane that the operand at `record` names.
@@ -2351,6 +2331,11 @@ fn principal(entity: OriginEntity) -> PickTarget {
         },
         container: None,
     }
+}
+
+/// The pick of the operand at `record`, which names the origin `entity`.
+pub(super) fn origin_pick(record: u32, entity: OriginEntity) -> Picked {
+    named(principal(entity), record)
 }
 
 pub(super) fn named(target: PickTarget, record: impl Into<i64>) -> Picked {

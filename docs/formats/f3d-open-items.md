@@ -843,15 +843,15 @@ option `2`, and side extents `[1, 0]`.
 
 ### DR-4274. Numbering of a selection with one identity
 
-**Question.** Does the sole identity of a compact three-record entity-selection member state whether it is the record index of a Sketch curve or the identity of a history edge?
+**Question.** Does an entity-selection member with a sole identity state whether that identity names a Design object (a Sketch curve, a `WorkPlane`, a `WorkPoint` or an origin entity) or an entity of the shape history?
 
-**Known.** `f3d.md` §3.1 gives edge selections whose sole identity resolves through history to one edge of the preceding topology. A compact member can also name a Sketch curve by its record index. Record indices and history identities are separate numberings, so one number can name a curve and an edge.
+**Known.** `f3d.md` §3.1 gives edge selections whose sole identity resolves through history to one edge of the preceding topology. A sole identity can also name a Sketch curve by its record index, a `WorkPlane` or a `WorkPoint` by the record index before its scope, or an origin entity. The Design stream and the shape history have separate numberings, so one number can name an object of each.
 
-**Need.** A save whose compact member selects a Sketch curve and a save whose compact member selects an edge, each with a sole identity that both numberings contain, to show the bytes that tell them apart.
+**Need.** A save whose member selects a Design object and a save whose member selects an edge, each with a sole identity that both numberings contain, to show the bytes that tell them apart.
 
 **Conflict.** None.
 
-**Note.** The decoder reads such a number as the Sketch curve, keeps the geometry of the edge as the witness of the pick, and reports `feature.selection-sketch-or-body-assumed`. It reads a sole identity that names a `WorkPlane`, a `WorkPoint` or an origin entity as that entity.
+**Note.** The decoder reads such a number as the Design object and reports `feature.selection-sketch-or-body-assumed`. The pick of a Sketch curve keeps the geometry of the history entity as its witness.
 
 ### DR-258. Second marked reference of the 87-byte scope tail
 

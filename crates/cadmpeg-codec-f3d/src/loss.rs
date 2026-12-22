@@ -1130,7 +1130,7 @@ pub(crate) enum F3dLossCode {
     FeatureSplitToolFaceUnresolved,
     /// A Split Body tool of Sketch curves is projected along the Sketch normal.
     FeatureSplitSketchNormalAssumed,
-    /// The one number of a selection names a sketch curve and an edge or a face of the input state and is read as the curve.
+    /// The one number of a selection names a design object and an edge or a face of the input state and is read as the design object.
     FeatureSelectionSketchOrBodyAssumed,
     /// A `SurfaceExtend` scope stores a nonpositive extension distance and stays native.
     FeatureSurfaceExtendDistanceNonpositive,

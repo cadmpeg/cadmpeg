@@ -228,7 +228,7 @@ fn a_plane_carries_no_witness_of_an_edge_with_an_equal_number() {
     ] {
         document.records.design_entity_selection_operands[0].resolved_edge_slot = Some(31);
         let stated = after_edge(document, interior).stated();
-        assert!(!stated.noted(F3dLossCode::FeatureSelectionSketchOrBodyAssumed));
+        assert!(stated.noted(F3dLossCode::FeatureSelectionSketchOrBodyAssumed));
         let FeatureOperation::Split(split) = stated.operation else {
             panic!("expected split");
         };
