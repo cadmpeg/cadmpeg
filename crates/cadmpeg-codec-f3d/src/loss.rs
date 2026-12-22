@@ -308,6 +308,9 @@ pub(crate) enum F3dLossCode {
     /// Rigid-group members whose stored pose disagrees with the frame that the
     /// other members share, placed in the shared frame.
     AssemblyRigidGroupMajorityAssumed,
+    /// An `As-built` scope stated as a rigid group, whose joint record holds no
+    /// kind code of a rigid group.
+    AssemblyRigidGroupAssumed,
     /// Projected Design assembly joints whose motion record stores a
     /// suppression, a lock, or a light bulb that is off, which the assembly
     /// joint does not state.
@@ -438,6 +441,9 @@ pub(crate) enum F3dLossCode {
     FeatureEdgeGroupMembersLost,
     /// Feature scopes have no complete neutral feature definition.
     FeatureDefinitionIncomplete,
+    /// The first construction-marker byte of a word-prefixed compact Thread or
+    /// an external extended compact Thread is read as the full-length flag.
+    ThreadFullLengthAssumed,
     /// A Thread scope without the extended prefix stores modeled flag `0`, which is read as a cosmetic thread.
     ThreadModeledFlagAssumed,
     /// An extended Thread prefix stores no face entries for a thread whose
@@ -522,8 +528,8 @@ pub(crate) enum F3dLossCode {
     /// the one body that the transition into the state of its creating scope
     /// inserts.
     FeatureBodyTailSlotAssumed,
-    /// The design link and the agreeing face clauses of a body operand name
-    /// two bodies, and no body browser node names the selected one.
+    /// A stored Design identity selects a body in the input states when the
+    /// historical slot is unavailable or its face clauses name another body.
     FeatureBodyDesignLinkAssumed,
     /// A native operation value cannot be stated in the design layer.
     FeatureNativeValueOmitted,
@@ -590,13 +596,14 @@ pub(crate) enum F3dLossCode {
     FeatureBaseFeatureSuffixRunOrderAssumed,
     /// A Base Feature whose only body entity suffix no body-map pair names takes the one body that the state after it adds.
     FeatureBaseFeatureStateBodyAssumed,
-    /// A compact Fillet flag run or set frame stores nonzero bytes in its padding positions, which are read as padding.
+    /// The third byte of a compact Fillet flag run is nonzero and is read as padding.
     FeatureFilletPaddingAssumed,
     /// Stored variable Fillet midpoint pairs are read in increasing edge position.
     FeatureFilletMidpointOrderAssumed,
     /// The support face of each offset of a two-offset Fillet set, and the byte that reverses them, are read under an assumption.
     FeatureFilletOffsetSideAssumed,
-    /// Equal-radius blend edges fill unresolved members in stable-slot order.
+    /// Equal-radius blend edges fill unresolved members in stable-slot order;
+    /// the endpoint clauses of the member recipes allow several orders.
     FeatureFilletMemberEdgeOrderAssumed,
     /// A Fillet set uses an inferred input assignment or retains an unresolved input.
     FeatureFilletSetInputUnresolved,
@@ -773,8 +780,9 @@ pub(crate) enum F3dLossCode {
     HistoricalEdgeSelectionInferred,
     /// A sweep path uses the unique wire edge named by its persistent references.
     HistoricalSweepWireReferenceAssumed,
-    /// A one-side edge recipe is read with its two values as zero-based
-    /// prefix-reference ordinals after the one-based readings select no edge.
+    /// The edge that the two values of a one-side edge recipe select as
+    /// zero-based prefix-reference ordinals does not match the face fan that
+    /// its clause stores.
     HistoricalEdgeOneSideBaseAssumed,
     /// A two-face treatment group takes the edges its transition deletes; the
     /// treated set is assumed to equal the deleted set.
@@ -891,6 +899,12 @@ pub(crate) enum F3dLossCode {
     FeatureExtrudeTargetOptionAssumed,
     /// The through-all control reading assumes independent side taper laws (DR-1197).
     FeatureExtrudeThroughAllControlsAssumed,
+    /// A control field of a side whose value the specification does not settle is
+    /// assumed to keep the extent (DR-4208).
+    FeatureExtrudeSideControlAssumed,
+    /// Bytes that spell a shape target and a through-all side are read as the
+    /// through-all side (DR-4208A).
+    FeatureExtrudeShapeTargetOrdinalAssumed,
     FeatureExtrudeOpaqueDistanceWordAssumed,
     FeatureExtrudeStartFaceAbsentAssumed,
     /// An Extrude assumes the travel reading of its stored start-face offset.
@@ -1176,6 +1190,8 @@ pub(crate) enum F3dLossCode {
     FeatureSplitToolFaceUnresolved,
     /// A Split Body tool of Sketch curves is projected along the Sketch normal.
     FeatureSplitSketchNormalAssumed,
+    /// The one number of a selection names a design object and an edge or a face of the input state and is read as the design object.
+    FeatureSelectionSketchOrBodyAssumed,
     /// A `SurfaceExtend` scope stores a nonpositive extension distance and stays native.
     FeatureSurfaceExtendDistanceNonpositive,
     FeatureSurfaceBoundaryFlagRecordAssumed,
@@ -1690,6 +1706,7 @@ impl F3dLossCode {
             Self::AssemblyJointRestUnprojected => "assembly.joint-rest-unprojected",
             Self::AssemblyDesignJointUnprojected => "assembly.design-joint-unprojected",
             Self::AssemblyRigidGroupMajorityAssumed => "assembly.rigid-group-majority-assumed",
+            Self::AssemblyRigidGroupAssumed => "assembly.rigid-group-assumed",
             Self::AssemblyJointActivationAssumed => "assembly.joint-activation-assumed",
             Self::AssemblyJointStateNative => "assembly.joint-state-native",
             Self::AssemblyJointSuppressionConflict => "assembly.joint-suppression-conflict",
@@ -1859,6 +1876,7 @@ impl F3dLossCode {
             Self::FeatureBoxSupportFrameAssumed => "feature.box-support-frame-assumed",
             Self::FeatureBoxSupportFlagsAssumed => "feature.box-support-flags-assumed",
             Self::FeatureDefinitionIncomplete => "feature.definition-incomplete",
+            Self::ThreadFullLengthAssumed => "feature.thread-full-length-assumed",
             Self::ThreadModeledFlagAssumed => "feature.thread-modeled-flag-assumed",
             Self::ThreadModeledEntriesAbsent => "feature.thread-modeled-entries-absent",
             Self::ThreadDetailNative => "feature.thread-detail-native",
@@ -2059,6 +2077,10 @@ impl F3dLossCode {
             Self::FeatureExtrudeTargetOptionAssumed => "feature.extrude-target-option-assumed",
             Self::FeatureExtrudeThroughAllControlsAssumed => {
                 "feature.extrude-through-all-controls-assumed"
+            }
+            Self::FeatureExtrudeSideControlAssumed => "feature.extrude-side-control-assumed",
+            Self::FeatureExtrudeShapeTargetOrdinalAssumed => {
+                "feature.extrude-shape-target-ordinal-assumed"
             }
             Self::FeatureExtrudeOpaqueDistanceWordAssumed => {
                 "feature.extrude-opaque-distance-word-assumed"
@@ -2312,6 +2334,7 @@ impl F3dLossCode {
                 "feature.split-body-face-tool-group-assumed"
             }
             Self::FeatureSplitSketchNormalAssumed => "feature.split-sketch-normal-assumed",
+            Self::FeatureSelectionSketchOrBodyAssumed => "feature.selection-sketch-or-body-assumed",
             Self::FeatureSplitToolFaceUnresolved => "feature.split-tool-face-unresolved",
             Self::FeatureSplitToolExtensionAssumed => "feature.split-tool-extension-assumed",
             Self::FeatureSplitToolExtensionUnresolved => "feature.split-tool-extension-unresolved",
@@ -2736,6 +2759,7 @@ impl F3dLossCode {
             | Self::AssemblyJointRestUnprojected
             | Self::AssemblyDesignJointUnprojected
             | Self::AssemblyRigidGroupMajorityAssumed
+            | Self::AssemblyRigidGroupAssumed
             | Self::AssemblyJointActivationAssumed
             | Self::AssemblyJointStateNative
             | Self::AssemblyJointSuppressionConflict
@@ -2837,6 +2861,7 @@ impl F3dLossCode {
             | Self::FeatureFilletMidpointOrderAssumed
             | Self::FeatureFilletOffsetSideAssumed
             | Self::FeatureFilletSetInputUnresolved
+            | Self::ThreadFullLengthAssumed
             | Self::ThreadModeledFlagAssumed
             | Self::ThreadModeledEntriesAbsent
             | Self::ThreadDetailNative
@@ -2958,6 +2983,8 @@ impl F3dLossCode {
             | Self::FeatureExtrudeFaceControlAssumed
             | Self::FeatureExtrudeTargetOptionAssumed
             | Self::FeatureExtrudeThroughAllControlsAssumed
+            | Self::FeatureExtrudeSideControlAssumed
+            | Self::FeatureExtrudeShapeTargetOrdinalAssumed
             | Self::FeatureExtrudeOpaqueDistanceWordAssumed
             | Self::FeatureExtrudeStartFaceAbsentAssumed
             | Self::FeatureExtrudeStartOffsetDirectionAssumed
@@ -3120,6 +3147,7 @@ impl F3dLossCode {
             | Self::FeatureSplitToolFaceUnresolved
             | Self::HoleTerminationUnresolved
             | Self::FeatureSplitSketchNormalAssumed
+            | Self::FeatureSelectionSketchOrBodyAssumed
             | Self::FeatureSurfaceExtendDistanceNonpositive
             | Self::FeatureSurfaceBoundaryFlagRecordAssumed
             | Self::FeaturePathPatternFeatureSeedAssumed
@@ -3508,6 +3536,7 @@ impl F3dLossCode {
             | Self::FeatureFilletMidpointOrderAssumed
             | Self::FeatureFilletOffsetSideAssumed
             | Self::FeatureFilletSetInputUnresolved
+            | Self::ThreadFullLengthAssumed
             | Self::ThreadModeledFlagAssumed
             | Self::ThreadModeledEntriesAbsent
             | Self::ThreadDetailNative
@@ -3613,6 +3642,8 @@ impl F3dLossCode {
             | Self::FeatureExtrudeFaceControlAssumed
             | Self::FeatureExtrudeTargetOptionAssumed
             | Self::FeatureExtrudeThroughAllControlsAssumed
+            | Self::FeatureExtrudeSideControlAssumed
+            | Self::FeatureExtrudeShapeTargetOrdinalAssumed
             | Self::FeatureExtrudeOpaqueDistanceWordAssumed
             | Self::FeatureExtrudeStartFaceAbsentAssumed
             | Self::FeatureExtrudeStartOffsetDirectionAssumed
@@ -3775,6 +3806,7 @@ impl F3dLossCode {
             | Self::FeatureSplitToolFaceUnresolved
             | Self::HoleTerminationUnresolved
             | Self::FeatureSplitSketchNormalAssumed
+            | Self::FeatureSelectionSketchOrBodyAssumed
             | Self::FeatureSurfaceExtendDistanceNonpositive
             | Self::FeatureSurfaceBoundaryFlagRecordAssumed
             | Self::FeaturePathPatternFeatureSeedAssumed
@@ -3803,6 +3835,7 @@ impl F3dLossCode {
             | Self::AssemblyJointRestUnprojected
             | Self::AssemblyDesignJointUnprojected
             | Self::AssemblyRigidGroupMajorityAssumed
+            | Self::AssemblyRigidGroupAssumed
             | Self::AssemblyJointActivationAssumed
             | Self::AssemblyJointStateNative
             | Self::AssemblyJointSuppressionConflict
@@ -4183,6 +4216,7 @@ mod tests {
                 "assembly.design-joint-unprojected",
                 "assembly.joint-activation-assumed",
                 "assembly.rigid-group-majority-assumed",
+                "assembly.rigid-group-assumed",
                 "assembly.joint-state-native",
                 "assembly.joint-suppression-conflict",
                 "assembly.joint-motion-assumed-rigid",
@@ -4241,6 +4275,7 @@ mod tests {
                 "feature.edge-reference-lost",
                 "feature.edge-group-members-lost",
                 "feature.definition-incomplete",
+                "feature.thread-full-length-assumed",
                 "feature.thread-modeled-flag-assumed",
                 "feature.thread-modeled-entries-absent",
                 "feature.thread-detail-native",
@@ -4444,6 +4479,8 @@ mod tests {
                 "feature.extrude-face-control-assumed",
                 "feature.extrude-target-option-assumed",
                 "feature.extrude-through-all-controls-assumed",
+                "feature.extrude-side-control-assumed",
+                "feature.extrude-shape-target-ordinal-assumed",
                 "feature.extrude-opaque-distance-word-assumed",
                 "feature.extrude-start-face-absent-assumed",
                 "feature.extrude-start-offset-direction-assumed",
@@ -4605,6 +4642,7 @@ mod tests {
                 "feature.split-body-face-tool-group-assumed",
                 "feature.split-tool-face-unresolved",
                 "feature.split-sketch-normal-assumed",
+                "feature.selection-sketch-or-body-assumed",
                 "feature.surface-extend-distance-nonpositive",
                 "feature.surface-boundary-flag-record-assumed",
                 "feature.path-pattern-feature-seed-assumed",

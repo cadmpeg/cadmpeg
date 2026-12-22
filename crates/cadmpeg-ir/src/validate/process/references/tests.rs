@@ -191,7 +191,7 @@ fn native_kinds_name_any_codec_and_units_match_their_quantity() {
 fn with_native_record(record: &str) -> crate::document::CadIr {
     let mut ir = document();
     ir.native
-        .namespace_mut(crate::codec_id!("sldprt"))
+        .namespace_any_mut(crate::codec_id!("sldprt"))
         .arenas_mut()
         .insert(
             cadmpeg_core::nonblank_literal!("records"),

@@ -218,7 +218,7 @@ fn linked_datum(record: &str, link: &str) -> Feature {
 #[test]
 fn a_datum_link_native_ref_resolves() {
     let mut ir = document();
-    ir.native.namespace_mut(crate::codec_id!("sldprt"));
+    ir.native.namespace_any_mut(crate::codec_id!("sldprt"));
     ir.design.features.push(linked_datum(
         "sldprt:native:feature#missing",
         "sldprt:native:link#missing",
@@ -230,7 +230,7 @@ fn a_datum_link_native_ref_resolves() {
 
     let (record, link) = ("sldprt:native:feature#0", "sldprt:native:link#0");
     ir.native
-        .namespace_mut(crate::codec_id!("sldprt"))
+        .namespace_any_mut(crate::codec_id!("sldprt"))
         .arenas_mut()
         .insert(
             cadmpeg_core::nonblank_literal!("records"),
@@ -252,7 +252,7 @@ fn a_datum_link_native_ref_resolves() {
 #[test]
 fn a_design_native_ref_to_a_missing_record_in_a_held_namespace_is_reported() {
     let mut ir = document();
-    ir.native.namespace_mut(crate::codec_id!("sldprt"));
+    ir.native.namespace_any_mut(crate::codec_id!("sldprt"));
     let mut feature = unresolved("missing-native", OperationFamily::Datum);
     feature.native_ref = Some(crate::ids::Identity::new("sldprt:native:feature#missing").unwrap());
     ir.design.features.push(feature);
@@ -334,7 +334,7 @@ fn design_ids_do_not_share_native_record_ids() {
     };
     assert!(!has_collision(&ir));
     ir.native
-        .namespace_mut(crate::codec_id!("sldprt"))
+        .namespace_any_mut(crate::codec_id!("sldprt"))
         .arenas_mut()
         .insert(
             cadmpeg_core::nonblank_literal!("records"),

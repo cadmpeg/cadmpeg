@@ -63,7 +63,11 @@ fn read_line(output: Vec<u8>) -> (Point3, Vector3, CadIr) {
 
 /// The form of the one Type 110 entity that `ir` read.
 fn line_form(ir: &CadIr) -> i64 {
-    let records = &ir.native.namespace("iges").expect("IGES records").arenas()["entities"];
+    let records = &ir
+        .native
+        .namespace_any("iges")
+        .expect("IGES records")
+        .arenas()["entities"];
     let [record] = records.as_slice() else {
         panic!("one entity: {records:?}");
     };
@@ -178,7 +182,7 @@ fn the_line_of_a_segment_is_not_written_unbounded() {
     let forms: Vec<i64> = decoded
         .ir()
         .native
-        .namespace("iges")
+        .namespace_any("iges")
         .and_then(|namespace| namespace.arenas().get("entities"))
         .into_iter()
         .flatten()

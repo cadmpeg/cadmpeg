@@ -76,7 +76,7 @@ fn a_definition_member_that_does_not_decode_is_given_up_once() {
     let native = result
         .ir()
         .native
-        .namespace("rhino")
+        .namespace_any("rhino")
         .expect("Rhino namespace");
     assert_eq!(native.arenas()["product_occurrences"].len(), 2);
 }
@@ -91,7 +91,12 @@ fn a_member_the_instance_entity_cap_refuses_is_not_given_up() {
     );
     let scan = member_and_two_references(member);
     crate::decode::with_expand(&scan, |expand| {
-        let mut context = crate::decode::DecodeContext::new(&scan, expand).expect("transaction");
+        let mut context = crate::decode::DecodeContext::new(
+            cadmpeg_ir::codec::Codec::native_token(&crate::RhinoCodec),
+            &scan,
+            expand,
+        )
+        .expect("transaction");
         context.set_expansion_limits([16, 16, 0]);
         context
             .decode_geometry()

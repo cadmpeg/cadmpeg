@@ -577,6 +577,7 @@ fn bodyless_finalization_reports_the_body_history_tails() {
             ctx,
             &scan,
             DecodeSessionState {
+                token: cadmpeg_ir::codec::Codec::native_token(&crate::F3dCodec),
                 admitted_entities: 0,
                 report_scope: crate::report::ReportScope::Standalone,
                 model_body_count: None,

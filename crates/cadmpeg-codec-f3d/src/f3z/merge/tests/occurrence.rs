@@ -99,7 +99,12 @@ fn saved_edge_loss_counts_final_archive_ownership_once() {
     let policy = DecodePolicy::default();
     let (ctx, bytes) = DecodeContext::from_root_bytes(&bytes, &arena, &policy).unwrap();
     let scan = crate::container::scan(&ctx, bytes).unwrap();
-    let session = crate::F3zSession::open_scanned(&ctx, scan.fork()).unwrap();
+    let session = crate::F3zSession::open_scanned(
+        &ctx,
+        cadmpeg_ir::codec::Codec::native_token(&crate::F3dCodec),
+        scan.fork(),
+    )
+    .unwrap();
     let archive = &session.archive;
     for (has_definitions, owned_after_composition) in [(true, true), (true, false), (false, false)]
     {
@@ -269,13 +274,17 @@ fn occurrence_merge_rewrites_only_member_native_record_text() {
     let id = "f3d:Design1/BulkStream.dat:design-construction-operand-group#7";
     let mut native = Native::default();
     native
-        .namespace_mut(cadmpeg_ir::codec_id!("f3d"))
+        .namespace_any_mut(cadmpeg_ir::codec_id!("f3d"))
         .arenas_mut()
         .insert(
             cadmpeg_core::nonblank_literal!("operands"),
             vec![NativeRecord::new(id.try_into().unwrap(), serde_json::Map::new()).unwrap()],
         );
-    let targets = super::super::native_record_targets(&native, "member");
+    let targets = super::super::native_record_targets(
+        cadmpeg_ir::codec::Codec::native_token(&crate::F3dCodec),
+        &native,
+        "member",
+    );
     let native_text = TextReplacements::build(targets.iter()).unwrap();
     let mut scope = OccurrenceScope {
         ctx: &ctx,
@@ -347,7 +356,7 @@ fn occurrence_merge_remaps_and_retains_native_records() {
     };
     let mut component = Native::default();
     component
-        .namespace_mut(cadmpeg_ir::codec_id!("f3d"))
+        .namespace_any_mut(cadmpeg_ir::codec_id!("f3d"))
         .set_arena(
             &cadmpeg_core::decode::test_support::service_decode_context(),
             "design_sketch_placements",
@@ -357,6 +366,7 @@ fn occurrence_merge_remaps_and_retains_native_records() {
     let mut root = Native::default();
     extend_native(
         &cadmpeg_core::decode::test_support::service_decode_context(),
+        cadmpeg_ir::codec::Codec::native_token(&crate::F3dCodec),
         &mut root,
         component,
         "role/occurrence-0",
@@ -364,7 +374,7 @@ fn occurrence_merge_remaps_and_retains_native_records() {
     .unwrap();
 
     let merged: Vec<DesignSketchPlacement> = root
-        .namespace("f3d")
+        .namespace_any("f3d")
         .expect("merged f3d namespace")
         .arena_as("design_sketch_placements")
         .expect("read merged arena");
@@ -385,7 +395,7 @@ fn occurrence_configuration_survives_document_and_typed_native_admission() {
     .unwrap();
     let mut component = Native::default();
     component
-        .namespace_mut(cadmpeg_ir::codec_id!("f3d"))
+        .namespace_any_mut(cadmpeg_ir::codec_id!("f3d"))
         .set_arena(
             &cadmpeg_core::decode::test_support::service_decode_context(),
             "design_configurations",
@@ -395,6 +405,7 @@ fn occurrence_configuration_survives_document_and_typed_native_admission() {
     let mut ir = cadmpeg_ir::CadIr::empty();
     extend_native(
         &cadmpeg_core::decode::test_support::service_decode_context(),
+        cadmpeg_ir::codec::Codec::native_token(&crate::F3dCodec),
         &mut ir.native,
         component,
         "component-0",
@@ -404,7 +415,7 @@ fn occurrence_configuration_survives_document_and_typed_native_admission() {
     let admitted = cadmpeg_ir::CadIr::from_json(&wire).unwrap();
     let configurations = admitted
         .native
-        .namespace("f3d")
+        .namespace_any("f3d")
         .unwrap()
         .arena_as::<DesignConfiguration>("design_configurations")
         .unwrap();
@@ -454,7 +465,7 @@ fn occurrence_merge_scopes_admitted_native_references_and_preserves_configuratio
     .unwrap();
     let mut component = Native::default();
     component
-        .namespace_mut(cadmpeg_ir::codec_id!("f3d"))
+        .namespace_any_mut(cadmpeg_ir::codec_id!("f3d"))
         .set_arena(
             &cadmpeg_core::decode::test_support::service_decode_context(),
             "design_configurations",
@@ -462,7 +473,7 @@ fn occurrence_merge_scopes_admitted_native_references_and_preserves_configuratio
         )
         .expect("store configuration");
     component
-        .namespace_mut(cadmpeg_ir::codec_id!("f3d"))
+        .namespace_any_mut(cadmpeg_ir::codec_id!("f3d"))
         .set_arena(
             &cadmpeg_core::decode::test_support::service_decode_context(),
             "body_visibilities",
@@ -473,6 +484,7 @@ fn occurrence_merge_scopes_admitted_native_references_and_preserves_configuratio
     let mut root = Native::default();
     extend_native(
         &cadmpeg_core::decode::test_support::service_decode_context(),
+        cadmpeg_ir::codec::Codec::native_token(&crate::F3dCodec),
         &mut root,
         component,
         "role/occurrence-0",
@@ -480,7 +492,7 @@ fn occurrence_merge_scopes_admitted_native_references_and_preserves_configuratio
     .unwrap();
 
     let merged_visibility: Vec<BodyVisibility> = root
-        .namespace("f3d")
+        .namespace_any("f3d")
         .expect("merged f3d namespace")
         .arena_as("body_visibilities")
         .expect("read merged visibility arena");
@@ -496,7 +508,7 @@ fn occurrence_merge_scopes_admitted_native_references_and_preserves_configuratio
     assert_eq!(merged_visibility[0].browser_node_entity, 2);
 
     let merged_configurations: Vec<DesignConfiguration> = root
-        .namespace("f3d")
+        .namespace_any("f3d")
         .expect("merged f3d namespace")
         .arena_as("design_configurations")
         .expect("read merged configuration arena");
@@ -933,7 +945,12 @@ fn merged_joint_descent_selects_unique_member_children_and_retains_ambiguous_pat
     let policy = DecodePolicy::default();
     let (ctx, bytes) = DecodeContext::from_root_bytes(&bytes, &arena, &policy).unwrap();
     let scan = crate::container::scan(&ctx, bytes).unwrap();
-    let session = crate::F3zSession::open_scanned(&ctx, scan.fork()).unwrap();
+    let session = crate::F3zSession::open_scanned(
+        &ctx,
+        cadmpeg_ir::codec::Codec::native_token(&crate::F3dCodec),
+        scan.fork(),
+    )
+    .unwrap();
     let archive = &session.archive;
     let reference: XrefReference = json::from_value(cadmpeg_core::json!({
         "id":"f3d:xref:reference#0", "ordinal":0, "from":"root.f3d",
@@ -1102,12 +1119,19 @@ fn merged_joint_descent_selects_unique_member_children_and_retains_ambiguous_pat
         };
         let mut native = Native::default();
         native
-            .namespace_mut(cadmpeg_ir::codec_id!("f3d"))
+            .namespace_any_mut(cadmpeg_ir::codec_id!("f3d"))
             .set_arena(&ctx, "design_component_occurrences", &carriers)
             .unwrap();
-        extend_native(&ctx, &mut ir.native, native, &member_scope).unwrap();
+        extend_native(
+            &ctx,
+            cadmpeg_ir::codec::Codec::native_token(&crate::F3dCodec),
+            &mut ir.native,
+            native,
+            &member_scope,
+        )
+        .unwrap();
         ir.native
-            .namespace_mut(cadmpeg_ir::codec_id!("f3d"))
+            .namespace_any_mut(cadmpeg_ir::codec_id!("f3d"))
             .set_arena(&ctx, "xref_references", &table.references)
             .unwrap();
         let placing = crate::ids::neutral_xref_occurrence_id(0, 0);

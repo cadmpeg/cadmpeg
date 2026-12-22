@@ -197,6 +197,10 @@ pub(crate) enum InventorLossCode {
     FeatureExtrusionProfileNative,
     /// Sheet-metal Cut uses the extrusion operand interpretation.
     FeatureSheetMetalCutLayoutAssumed,
+    /// A local bend relief form is read as the document style form.
+    FeatureSheetMetalReliefStyleAssumed,
+    /// The attachment width operand names the seam gap; the relief record gives the width.
+    FeatureSheetMetalReliefWidthAssumed,
     /// Sheet-metal Cut controls remain in native records.
     FeatureSheetMetalCutControlsNative,
     /// A through-all surface extrusion reads its neutral extent as bounded by the selected solid body.
@@ -244,6 +248,8 @@ pub(crate) enum InventorLossCode {
     /// A typed Shell assumes the inside and outside polarity of direction values 0 and 1
     /// and a total wall thickness, split in half per side, for value 2.
     FeatureShellDirectionAssumed,
+    /// A typed Shell keeps its slot-10 extension only as a native record.
+    FeatureShellExtensionNative,
     /// Attachment type-9 modes, Boolean controls, and states have no construction map.
     FeatureSheetMetalAttachmentControlsNative,
     /// Separate bends retain unresolved attachment and scalar controls.
@@ -252,6 +258,8 @@ pub(crate) enum InventorLossCode {
     FeatureCornerSeamNative,
     FeatureCornerSeamControlsAssumed,
     FeatureCornerSeamGapMeasureAssumed,
+    /// A corner with several attachment edges reads as unchanged because no generated name has its source.
+    FeatureCornerUnchangedEdgesAssumed,
     FeatureSheetMetalCornerEffectNative,
     /// Sheet-metal corner rounds retain unresolved fillet operands.
     FeatureSheetMetalCornerRoundOperandsNative,
@@ -285,6 +293,8 @@ pub(crate) enum InventorLossCode {
     FeatureSheetMetalPlateRefused,
     /// A plate-and-bend face record stores no attachment selection; the plate stays native.
     FeatureSheetMetalPlateAttachmentNotStored,
+    /// A plate projects as a wall with an unread attachment; the note names the first refused attachment check.
+    FeatureSheetMetalWallAttachmentRefused,
     /// Projected contour flanges retain construction controls and their bend and corner records natively.
     FeatureSheetMetalContourControlsRetained,
     /// An attached contour keeps its setback and width controls unresolved.
@@ -342,6 +352,10 @@ pub(crate) enum InventorLossCode {
     FeatureBodySelectionNative,
     /// A history work plane's stored in-plane axes are not orthonormal.
     FeatureWorkPlaneFrameNative,
+    /// The flat-pattern model has no decoded fixed-face operand.
+    FeatureFlatPatternFixedFaceUnstated,
+    /// A flat-pattern definition reads as a flat-pattern operation.
+    FeatureFlatPatternDefinitionAssumed,
     /// A history work axis stores a zero span and states no direction.
     FeatureWorkAxisSpanNative,
     /// A history work point stores an origin outside the finite model space.
@@ -742,6 +756,8 @@ impl InventorLossCode {
             }
             Self::FeatureExtrusionOperandsNative => "feature.extrusion-operands-native",
             Self::FeatureExtrusionProfileNative => "feature.extrusion-profile-native",
+            Self::FeatureSheetMetalReliefStyleAssumed => "feature.sheet-metal-relief-style-assumed",
+            Self::FeatureSheetMetalReliefWidthAssumed => "feature.sheet-metal-relief-width-assumed",
             Self::FeatureSheetMetalCutLayoutAssumed => "feature.sheet-metal-cut-layout-assumed",
             Self::FeatureSheetMetalCutControlsNative => "feature.sheet-metal-cut-controls-native",
             Self::FeatureSurfaceExtrusionSolidBoundAssumed => {
@@ -785,12 +801,14 @@ impl InventorLossCode {
             Self::FeatureStitchControlsNative => "feature.stitch-controls-native",
             Self::FeatureShellDefinitionPartial => "feature.shell-definition-partial",
             Self::FeatureShellDirectionAssumed => "feature.shell-direction-assumed",
+            Self::FeatureShellExtensionNative => "feature.shell-extension-native",
             Self::FeatureSheetMetalAttachmentControlsNative => {
                 "feature.sheet-metal-attachment-controls-native"
             }
             Self::FeatureSheetMetalBendControlsNative => "feature.sheet-metal-bend-controls-native",
             Self::FeatureCornerSeamNative => "feature.corner-seam-native",
             Self::FeatureCornerSeamGapMeasureAssumed => "feature.corner-seam-gap-measure-assumed",
+            Self::FeatureCornerUnchangedEdgesAssumed => "feature.corner-unchanged-edges-assumed",
             Self::FeatureCornerSeamControlsAssumed => "feature.corner-seam-controls-assumed",
             Self::FeatureSheetMetalCornerEffectNative => "feature.sheet-metal-corner-effect-native",
             Self::FeatureSheetMetalCornerRoundOperandsNative => {
@@ -827,6 +845,9 @@ impl InventorLossCode {
             Self::FeatureSheetMetalPlateAttachmentNotStored => {
                 "feature.sheet-metal-plate-attachment-not-stored"
             }
+            Self::FeatureSheetMetalWallAttachmentRefused => {
+                "feature.sheet-metal-wall-attachment-refused"
+            }
             Self::FeatureSheetMetalContourControlsRetained => {
                 "feature.sheet-metal-contour-controls-retained"
             }
@@ -860,6 +881,8 @@ impl InventorLossCode {
             Self::FeatureSplitTrimSideNative => "feature.split-trim-side-native",
             Self::FeatureSplitFaceSelectionNative => "feature.split-face-selection-native",
             Self::FeatureSplitFaceControlsAssumed => "feature.split-face-controls-assumed",
+            Self::FeatureFlatPatternFixedFaceUnstated => "feature.flat-pattern-fixed-face-unstated",
+            Self::FeatureFlatPatternDefinitionAssumed => "feature.flat-pattern-definition-assumed",
             Self::FeatureWorkPlaneFrameNative => "feature.work-plane-frame-native",
             Self::FeatureWorkAxisSpanNative => "feature.work-axis-span-native",
             Self::FeatureWorkPointOriginNative => "feature.work-point-origin-native",
@@ -1063,6 +1086,8 @@ impl InventorLossCode {
             | Self::FeatureFaceMatchQualifierAssumed
             | Self::FeatureExtrusionOperandsNative
             | Self::FeatureExtrusionProfileNative
+            | Self::FeatureSheetMetalReliefStyleAssumed
+            | Self::FeatureSheetMetalReliefWidthAssumed
             | Self::FeatureSheetMetalCutLayoutAssumed
             | Self::FeatureSheetMetalCutControlsNative
             | Self::FeatureSurfaceExtrusionSolidBoundAssumed
@@ -1090,10 +1115,12 @@ impl InventorLossCode {
             | Self::SketchDesignConstraintNative
             | Self::FeatureShellDefinitionPartial
             | Self::FeatureShellDirectionAssumed
+            | Self::FeatureShellExtensionNative
             | Self::FeatureSheetMetalAttachmentControlsNative
             | Self::FeatureSheetMetalBendControlsNative
             | Self::FeatureCornerSeamNative
             | Self::FeatureCornerSeamGapMeasureAssumed
+            | Self::FeatureCornerUnchangedEdgesAssumed
             | Self::FeatureCornerSeamControlsAssumed
             | Self::FeatureSheetMetalCornerEffectNative
             | Self::FeatureSheetMetalCornerRoundOperandsNative
@@ -1112,6 +1139,7 @@ impl InventorLossCode {
             | Self::FeatureSheetMetalStyleFactorAssumed
             | Self::FeatureSheetMetalPlateRefused
             | Self::FeatureSheetMetalPlateAttachmentNotStored
+            | Self::FeatureSheetMetalWallAttachmentRefused
             | Self::FeatureSheetMetalContourControlsRetained
             | Self::FeatureSheetMetalContourPositionUnresolved
             | Self::FeatureSheetMetalContourFlangeRefused
@@ -1135,6 +1163,8 @@ impl InventorLossCode {
             | Self::FeatureSplitTrimSideNative
             | Self::FeatureSplitFaceControlsAssumed
             | Self::FeatureSplitFaceSelectionNative
+            | Self::FeatureFlatPatternFixedFaceUnstated
+            | Self::FeatureFlatPatternDefinitionAssumed
             | Self::FeatureWorkPlaneFrameNative
             | Self::FeatureWorkAxisSpanNative
             | Self::FeatureWorkPointOriginNative
@@ -1372,6 +1402,8 @@ mod tests {
                 "feature.extrusion-operands-native",
                 "feature.extrusion-profile-native",
                 "feature.sheet-metal-cut-layout-assumed",
+                "feature.sheet-metal-relief-style-assumed",
+                "feature.sheet-metal-relief-width-assumed",
                 "feature.sheet-metal-cut-controls-native",
                 "feature.surface-extrusion-solid-bound-assumed",
                 "feature.extrusion-target-face-native",
@@ -1395,11 +1427,13 @@ mod tests {
                 "feature.stitch-controls-native",
                 "feature.shell-definition-partial",
                 "feature.shell-direction-assumed",
+                "feature.shell-extension-native",
                 "feature.sheet-metal-attachment-controls-native",
                 "feature.sheet-metal-bend-controls-native",
                 "feature.corner-seam-native",
                 "feature.corner-seam-controls-assumed",
                 "feature.corner-seam-gap-measure-assumed",
+                "feature.corner-unchanged-edges-assumed",
                 "feature.sheet-metal-corner-effect-native",
                 "feature.sheet-metal-corner-round-operands-native",
                 "feature.sheet-metal-corner-controls-retained",
@@ -1417,6 +1451,7 @@ mod tests {
                 "feature.sheet-metal-style-factor-assumed",
                 "feature.sheet-metal-plate-refused",
                 "feature.sheet-metal-plate-attachment-not-stored",
+                "feature.sheet-metal-wall-attachment-refused",
                 "feature.sheet-metal-contour-controls-retained",
                 "feature.sheet-metal-contour-position-unresolved",
                 "feature.sheet-metal-contour-flange-refused",
@@ -1445,6 +1480,8 @@ mod tests {
                 "feature.split-face-controls-assumed",
                 "feature.body-selection-native",
                 "feature.work-plane-frame-native",
+                "feature.flat-pattern-fixed-face-unstated",
+                "feature.flat-pattern-definition-assumed",
                 "feature.work-axis-span-native",
                 "feature.work-point-origin-native",
                 "feature.work-frame-axes-native",

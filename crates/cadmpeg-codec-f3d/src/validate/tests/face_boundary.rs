@@ -145,7 +145,12 @@ fn findings(
 ) -> Vec<(String, String)> {
     crate::test_support::with_decode_context(|decode| {
         let ir = cadmpeg_ir::examples::unit_cube().unwrap();
-        let ctx = super::super::Ctx::new(&ir, native, decode);
+        let ctx = super::super::Ctx::new(
+            &ir,
+            native,
+            decode,
+            cadmpeg_ir::codec::Codec::native_token(&crate::F3dCodec),
+        );
         let mut findings = Vec::new();
         super::super::edge_operands::validate_face_boundaries(&ctx, &mut findings, expected);
         findings

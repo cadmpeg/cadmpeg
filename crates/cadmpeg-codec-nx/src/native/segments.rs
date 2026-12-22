@@ -870,7 +870,11 @@ mod tests {
         let result = NxCodec
             .decode(&mut Cursor::new(file), &DecodeOptions::default())
             .expect("required invariant");
-        let namespace = result.ir().native.namespace("nx").expect("NX namespace");
+        let namespace = result
+            .ir()
+            .native
+            .namespace_any("nx")
+            .expect("NX namespace");
         let rows = namespace
             .arena_as::<super::SegmentIndexRow>("segment_index_rows")
             .expect("required invariant");
@@ -915,7 +919,7 @@ mod tests {
         let links = result
             .ir()
             .native
-            .namespace("nx")
+            .namespace_any("nx")
             .expect("required invariant")
             .arena_as::<super::SegmentStreamLink>("segment_stream_links")
             .expect("required invariant");
@@ -1043,7 +1047,7 @@ mod tests {
         let bindings = result
             .ir()
             .native
-            .namespace("nx")
+            .namespace_any("nx")
             .expect("required invariant")
             .arena_as::<super::SegmentBodyBinding>("segment_body_bindings")
             .expect("required invariant");
@@ -1106,7 +1110,7 @@ mod tests {
         let bindings = result
             .ir()
             .native
-            .namespace("nx")
+            .namespace_any("nx")
             .expect("required invariant")
             .arena_as::<super::SegmentBodyBinding>("segment_body_bindings")
             .expect("required invariant");
@@ -1131,7 +1135,7 @@ mod tests {
         let result = NxCodec
             .decode(&mut Cursor::new(file), &DecodeOptions::default())
             .unwrap();
-        let namespace = result.ir().native.namespace("nx").unwrap();
+        let namespace = result.ir().native.namespace_any("nx").unwrap();
         let links = namespace
             .arena_as::<super::SegmentStreamLink>("segment_stream_links")
             .unwrap();
@@ -1155,7 +1159,11 @@ mod tests {
         let result = NxCodec
             .decode(&mut Cursor::new(file), &DecodeOptions::default())
             .expect("required invariant");
-        let namespace = result.ir().native.namespace("nx").expect("NX namespace");
+        let namespace = result
+            .ir()
+            .native
+            .namespace_any("nx")
+            .expect("NX namespace");
         let links = namespace
             .arena_as::<super::SegmentStreamLink>("segment_stream_links")
             .expect("required invariant");
@@ -1183,7 +1191,7 @@ mod tests {
         let namespace = result
             .ir()
             .native
-            .namespace("nx")
+            .namespace_any("nx")
             .expect("required invariant");
         let links = namespace
             .arena_as::<super::SegmentStreamLink>("segment_stream_links")
@@ -1212,7 +1220,7 @@ mod tests {
             let links = result
                 .ir()
                 .native
-                .namespace("nx")
+                .namespace_any("nx")
                 .expect("required invariant")
                 .arena_as::<super::SegmentOmLink>("segment_om_links")
                 .expect("required invariant");
@@ -1260,7 +1268,7 @@ mod tests {
         let links = result
             .ir()
             .native
-            .namespace("nx")
+            .namespace_any("nx")
             .expect("NX namespace")
             .arena_as::<super::SegmentOmLink>("segment_om_links")
             .expect("required invariant");
@@ -1297,7 +1305,7 @@ mod tests {
         let links = result
             .ir()
             .native
-            .namespace("nx")
+            .namespace_any("nx")
             .expect("NX namespace")
             .arena_as::<super::SegmentOmLink>("segment_om_links")
             .expect("required invariant");
@@ -1346,7 +1354,7 @@ mod tests {
         let links = result
             .ir()
             .native
-            .namespace("nx")
+            .namespace_any("nx")
             .unwrap()
             .arena_as::<super::SegmentOmLink>("segment_om_links")
             .unwrap();
