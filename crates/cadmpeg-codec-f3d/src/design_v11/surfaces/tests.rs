@@ -630,7 +630,7 @@ fn a_ruled_surface_along_a_direction_names_the_entity_that_gives_it() {
 }
 
 #[test]
-fn a_selection_input_that_is_not_the_first_ruled_edge_charges_its_assumed_reading() {
+fn selection_inputs_that_do_not_start_with_the_first_ruled_edge_charge_their_assumed_reading() {
     use DesignRuledSurfaceMethod::{Direction, Normal};
     let read = |method, inputs: &[u32], members: &[u32], edges: Vec<DesignEdgeOperand>| {
         let stored = DesignRuledSurfaceOperation {
@@ -648,11 +648,12 @@ fn a_selection_input_that_is_not_the_first_ruled_edge_charges_its_assumed_readin
     };
     let edges = |input: &[i32]| vec![edge(101, &[7]), edge(111, input), edge(112, &[7])];
 
-    assert!(!read(Normal, &[], &[111], edges(&[7])));
     assert!(!read(Normal, &[110], &[111], edges(&[7])));
     assert!(!read(Direction, &[110, 130], &[111], edges(&[7])));
-    assert!(!read(Direction, &[130], &[111], edges(&[7])));
 
+    assert!(read(Normal, &[], &[111], edges(&[7])));
+    assert!(read(Direction, &[], &[111], edges(&[7])));
+    assert!(read(Direction, &[130], &[111], edges(&[7])));
     assert!(read(Normal, &[110], &[111], edges(&[8])));
     assert!(read(Normal, &[110], &[111, 112], edges(&[7])));
     assert!(read(Normal, &[110], &[111], vec![edge(101, &[7])]));

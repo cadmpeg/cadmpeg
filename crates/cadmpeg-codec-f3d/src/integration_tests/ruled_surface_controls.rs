@@ -140,3 +140,47 @@ fn a_ruled_surface_along_a_direction_states_its_unit_vector() {
     );
     assert_eq!(ruled["corner"]["kind"], "round", "{ruled}");
 }
+
+#[test]
+fn only_a_version_4_carrier_gives_the_direction() {
+    for (version, stated, unexplained) in [(1, false, "2 "), (2, false, "2 "), (4, true, "1 ")] {
+        let bytes = f3d_with_ruled_surface(
+            &synthetic_geometry_smbh(),
+            Controls {
+                ruled_type: DIRECTION,
+                direction: Some([0.0, 0.0, 2.5]),
+                carrier_version: Some(version),
+                ..Controls::default()
+            },
+        );
+        let result = F3dCodec
+            .decode(&mut Cursor::new(&bytes[..]), &DecodeOptions::default())
+            .expect("decode the generated design");
+        let ir = wire(result.ir());
+        let sweep = rows(&ir["design"]["features"])
+            .iter()
+            .map(|feature| &feature["definition"]["operation"])
+            .find(|operation| operation["kind"] == "implicit_sweep")
+            .expect("a ruled surface");
+        let mode = &sweep["value"]["section"]["value"]["mode"];
+        assert_eq!(mode["kind"], "direction", "{sweep}");
+        assert_eq!(
+            mode["value"]["direction"]["resolved"].is_object(),
+            stated,
+            "version {version}: {sweep}"
+        );
+        let losses = &result.report().losses;
+        let noted = |code: F3dLossCode, text: &str| {
+            losses
+                .iter()
+                .any(|loss| loss.code == code.kind() && loss.message.contains(text))
+        };
+        assert!(
+            noted(
+                F3dLossCode::SurfaceRuledInputAssumed,
+                &format!("{unexplained}selection input(s)")
+            ),
+            "version {version}: {losses:#?}"
+        );
+    }
+}

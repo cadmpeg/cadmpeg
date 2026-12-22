@@ -71,6 +71,34 @@ pub(super) fn ruled_surface_operation_valid(
         })
 }
 
+/// Whether the selection inputs of a ruled surface have the form that the
+/// decoder reads without an assumption.
+pub(super) fn ruled_surface_inputs_hold(
+    scope: &DesignParameterScope,
+    operation: &records::feature::surface_ops::DesignRuledSurfaceOperation,
+    groups: &[&records::topology::construction::DesignConstructionOperandGroup],
+    edges: &[records::topology::edge_identity::DesignEdgeOperand],
+) -> bool {
+    let stream = design_stream(&scope.id);
+    operation
+        .input_deviation(
+            |record| {
+                groups
+                    .iter()
+                    .copied()
+                    .find(|group| group.record_index == record)
+            },
+            |record| {
+                edges.iter().find(|edge| {
+                    edge.record_index() == record
+                        && edge.scope_record_index == scope.record_index
+                        && design_stream(&edge.id) == stream
+                })
+            },
+        )
+        .is_none()
+}
+
 /// Validate feature parameter scopes and their paired feature-operation frames.
 /// The links resolve into design-intent records, so a document without them
 /// has nothing to check.
@@ -2557,6 +2585,13 @@ pub(super) fn validate_parameter_scopes(
         } && match &scope.payload() {
             records::feature::scope::DesignScopePayload::SurfaceRuled(operation) => {
                 ruled_surface_operation_valid(scope, operation)
+                    && operation.direction.as_ref().is_none_or(|direction| {
+                        stream_types
+                            .get(&u64::from(direction.carrier_record_index))
+                            .is_some_and(|(guid, version)| {
+                                records::feature::surface_ops::DesignRuledSurfaceDirection::carrier_type_holds(guid, *version)
+                            })
+                    })
             }
             _ => true,
         } && deleted_members_hold(scope, records_by_index, native_stream)
@@ -2621,6 +2656,27 @@ pub(super) fn validate_parameter_scopes(
                 "Fusion Design parameter scope has an invalid paired frame",
                 Some(scope.id.clone()),
             );
+        }
+        if scope.ruled_surface_operation().is_some_and(|operation| {
+            !ruled_surface_inputs_hold(
+                scope,
+                operation,
+                &scope_groups.clone().collect::<Vec<_>>(),
+                &native.design_edge_operands,
+            )
+        }) {
+            findings.push(Finding {
+                rule: cadmpeg_ir::rule_name!(
+                    "f3d/parameter_scopes.fusion-ruled-surface-inputs-assumed"
+                ),
+                related: Vec::new(),
+                check: Check::NativeLinks,
+                severity: Severity::Warning,
+                message:
+                    "Fusion SurfaceRuled selection inputs do not start with the first ruled edge, or hold an input of unknown meaning"
+                        .into(),
+                entity: Some(scope.id.clone()),
+            });
         }
         if split_face_link
             && scope.split_face_operation().is_some_and(

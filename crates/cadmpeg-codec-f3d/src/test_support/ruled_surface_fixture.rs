@@ -34,6 +34,14 @@ pub(crate) struct Controls {
     pub(crate) ruled_type: u32,
     /// The vector of the point-direction record that ends the input run.
     pub(crate) direction: Option<[f64; 3]>,
+    /// The registered version of that record, `4` where it is not given.
+    pub(crate) carrier_version: Option<u32>,
+}
+
+impl Controls {
+    fn carrier_version(self) -> u32 {
+        self.carrier_version.unwrap_or(4)
+    }
 }
 
 fn run(out: &mut Vec<u8>, records: &[u64]) {
@@ -98,8 +106,8 @@ fn scope(controls: Controls) -> Vec<u8> {
     out
 }
 
-/// A version-4 point-direction record whose one input is `SELECTOR`.
-fn point_direction(class_tag: [u8; 3], direction: [f64; 3]) -> Vec<u8> {
+/// A point-direction record of `version` whose one input is `SELECTOR`.
+fn point_direction(class_tag: [u8; 3], version: u32, direction: [f64; 3]) -> Vec<u8> {
     let mut out = Vec::new();
     indexed_header(&mut out, class_tag, CARRIER);
     out.extend_from_slice(&[0; 10]);
@@ -112,9 +120,13 @@ fn point_direction(class_tag: [u8; 3], direction: [f64; 3]) -> Vec<u8> {
         out.extend_from_slice(&f64::to_le_bytes(value));
     }
     out.extend_from_slice(&0_u32.to_le_bytes());
-    out.push(0);
-    for value in [-1.0_f64; 3] {
-        out.extend_from_slice(&value.to_le_bytes());
+    if version == 4 {
+        out.push(0);
+    }
+    if version != 1 {
+        for value in [-1.0_f64; 3] {
+            out.extend_from_slice(&value.to_le_bytes());
+        }
     }
     run(&mut out, &[SELECTOR]);
     indexed_header(&mut out, *b"261", CARRIER);
@@ -135,11 +147,14 @@ pub(crate) fn f3d_with_ruled_surface(smbh: &[u8], controls: Controls) -> Vec<u8>
     if let Some(direction) = controls.direction {
         let class_tag = (256 + types.len()).to_string();
         let class_tag = class_tag.as_bytes().try_into().expect("class tag");
-        append(CARRIER, &point_direction(class_tag, direction));
+        append(
+            CARRIER,
+            &point_direction(class_tag, controls.carrier_version(), direction),
+        );
         types.push((
             POINT_DIRECTION_TYPE_GUID,
             "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee",
-            4,
+            controls.carrier_version(),
             "Geometry",
             &[1440],
         ));

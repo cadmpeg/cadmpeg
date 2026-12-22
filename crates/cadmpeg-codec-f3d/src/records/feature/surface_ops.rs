@@ -2,7 +2,10 @@
 //! Surface operations: stitch, extend, offset, trim, rule and patch.
 
 use crate::records::{
-    identity::NonEmptyVec, mesh::DesignRelaxedGuidText, references::DesignClassTag,
+    feature::work_geometry::POINT_DIRECTION_TYPE_GUID, identity::NonEmptyVec,
+    mesh::DesignRelaxedGuidText, references::DesignClassTag,
+    topology::construction::DesignConstructionOperandGroup,
+    topology::edge_identity::DesignEdgeOperand,
 };
 use cadmpeg_ir::scalar::{FiniteReal, PositiveReal};
 use serde::{Deserialize, Serialize};
@@ -510,6 +513,57 @@ impl DesignRuledSurfaceOperation {
                 .chain(&self.input_record_indices)
                 .all(|record_index| members.contains(record_index))
     }
+
+    /// What the selection inputs store in place of their form: an edge group
+    /// whose one member repeats the edge recipe of the first ruled edge, then
+    /// the carrier of the solved direction.
+    pub(crate) fn input_deviation<'a>(
+        &self,
+        group: impl Fn(u32) -> Option<&'a DesignConstructionOperandGroup>,
+        edge: impl Fn(u32) -> Option<&'a DesignEdgeOperand>,
+    ) -> Option<RuledInputDeviation> {
+        let carrier = self
+            .direction
+            .as_ref()
+            .map(|direction| direction.carrier_record_index);
+        let first = self.input_record_indices.first().copied();
+        if first.is_none() || first == carrier {
+            return Some(RuledInputDeviation::NoRepeatedEdge);
+        }
+        let recipe = |record| {
+            edge(record).map(|operand| (&operand.recipe_prefix_bytes, &operand.recipe_program))
+        };
+        let repeats_first_edge = |input| {
+            let ruled = self
+                .edge_group_record_indices
+                .first()
+                .and_then(|record| group(*record))
+                .and_then(|ruled| ruled.members().first())
+                .and_then(|member| recipe(member.value));
+            match group(input).map(DesignConstructionOperandGroup::members) {
+                Some([member]) => ruled.is_some() && recipe(member.value) == ruled,
+                _ => false,
+            }
+        };
+        let unexplained = self
+            .input_record_indices
+            .iter()
+            .enumerate()
+            .filter(|(ordinal, input)| {
+                Some(**input) != carrier && !(*ordinal == 0 && repeats_first_edge(**input))
+            })
+            .count();
+        (unexplained != 0).then_some(RuledInputDeviation::Unexplained(unexplained))
+    }
+}
+
+/// A selection-input run of a `SurfaceRuled` operation without its usual form.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum RuledInputDeviation {
+    /// No input stands in the place of the repeated first ruled edge.
+    NoRepeatedEdge,
+    /// The number of inputs that are neither that edge nor the direction.
+    Unexplained(usize),
 }
 
 cadmpeg_core::named_optional_field!(
@@ -534,6 +588,14 @@ pub(crate) struct DesignRuledSurfaceDirection {
     pub(crate) selector_record_index: u32,
     /// Direction vector in model space.
     pub(crate) vector: [FiniteReal; 3],
+}
+
+impl DesignRuledSurfaceDirection {
+    /// Whether a registered type is that of a direction carrier: a version-4
+    /// point-direction record.
+    pub(crate) fn carrier_type_holds(type_guid: &str, version: u32) -> bool {
+        type_guid.eq_ignore_ascii_case(POINT_DIRECTION_TYPE_GUID) && version == 4
+    }
 }
 
 /// Boundary condition a `SurfacePatch` component imposes against its adjacent

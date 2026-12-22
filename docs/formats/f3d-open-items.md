@@ -3565,13 +3565,13 @@ DR-481 tracks a Chamfer group with two bounded-face members and a nonempty trans
 
 ### DR-4209. SurfaceRuled header without a property block
 
-**Question.** Where do the controls of a `SurfaceRuled` scope start when its property-block presence byte is `0`, what does the GUID after its reference runs name when it is not the null GUID, and what does a selection input add that is neither the repeated first ruled edge nor the point-direction record of a selected direction?
+**Question.** Where do the controls of a `SurfaceRuled` scope start when its property-block presence byte is `0`, what does the GUID after its reference runs name when it is not the null GUID, what does a selection input add that is neither the repeated first ruled edge nor the point-direction record of a selected direction, and what does a selection-input run without the repeated first ruled edge state?
 
 **Known.** `f3d.md` "Assembly operands" gives the header with presence byte `1`, the place of the GUID, and the two selection inputs. In the property blocks of other scopes, presence byte `0` omits the block, and the next field follows the byte.
 
-**Need.** A `SurfaceRuled` scope with presence byte `0`, with its settings, one whose GUID is not the null GUID, and one with another selection input.
+**Need.** A `SurfaceRuled` scope with presence byte `0`, with its settings, one whose GUID is not the null GUID, one with another selection input, and one without the repeated first ruled edge.
 
-**Note.** The decoder reads presence byte `0` as the end of the header at offset 21 and charges `feature.surface-ruled-header-assumed`. It keeps a GUID that is not the null GUID as the native option `f3d:entity_guid`. It reads another selection input as one that adds nothing and charges `feature.surface-ruled-input-assumed`.
+**Note.** The decoder reads presence byte `0` as the end of the header at offset 21 and charges `feature.surface-ruled-header-assumed`. It keeps a GUID that is not the null GUID as the native option `f3d:entity_guid`. It reads another selection input as one that adds nothing, takes the ruled edges from the boundary-edge groups alone where no input repeats the first of them, and charges `feature.surface-ruled-input-assumed` for both. A point-direction record of another version than 4 is another selection input, and the surface states no solved direction.
 
 ### DR-312. Zero SurfaceExtend distance
 

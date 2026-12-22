@@ -1154,8 +1154,8 @@ pub(crate) enum F3dLossCode {
     /// A `SurfaceRuled` scope stores property-block presence byte `0`, which is
     /// read as the end of its header.
     SurfaceRuledHeaderAssumed,
-    /// A selection input of a `SurfaceRuled` scope is neither the repeated first
-    /// ruled edge nor the direction, and is read as adding nothing.
+    /// The selection inputs of a `SurfaceRuled` scope do not repeat the first
+    /// ruled edge, or hold an input that is read as adding nothing.
     SurfaceRuledInputAssumed,
     /// A `Thicken` scope stores a prologue flag byte `1` whose Thicken setting is unresolved.
     FeatureThickenFlagsAssumed,

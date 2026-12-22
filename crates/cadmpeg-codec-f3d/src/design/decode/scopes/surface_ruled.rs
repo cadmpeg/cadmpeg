@@ -11,7 +11,6 @@ use crate::records::feature::surface_ops::{
     DesignRuledSurfaceCorner, DesignRuledSurfaceDirection, DesignRuledSurfaceMethod,
     DesignRuledSurfaceOperation,
 };
-use crate::records::feature::work_geometry::POINT_DIRECTION_TYPE_GUID;
 use cadmpeg_core::decode::{u64_from_index, DecodeContext, View};
 use cadmpeg_core::CodecError;
 use std::collections::HashMap;
@@ -141,7 +140,7 @@ pub(super) fn direction(
     let Some((guid, version)) = types.get(&u64::from(carrier)) else {
         return Ok(None);
     };
-    if !guid.eq_ignore_ascii_case(POINT_DIRECTION_TYPE_GUID) {
+    if !DesignRuledSurfaceDirection::carrier_type_holds(guid, *version) {
         return Ok(None);
     }
     let mut frames = records.frames(carrier);
