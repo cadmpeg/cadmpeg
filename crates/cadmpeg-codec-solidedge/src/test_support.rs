@@ -1206,6 +1206,9 @@ pub(crate) enum Dress {
         direction: [f64; 3],
         length: f64,
     },
+    /// A `CLSID_JMTopologyProxy` that holds straight edges by start, direction
+    /// and length, in metres.
+    Edges(&'static [([f64; 3], [f64; 3], f64)]),
     /// A `CLSID_JMTopologyProxy` that holds a vertex, in metres.
     Vertex([f64; 3]),
     /// A `CLSID_JMHolePropData`.
@@ -1263,6 +1266,22 @@ pub(crate) fn dressup_document(
                 }
                 for value in [0.0, *length, 0.0] {
                     bytes.extend_from_slice(&f64::to_le_bytes(value));
+                }
+                Some(Object {
+                    id,
+                    form: 19,
+                    flags: 0,
+                    body: bytes,
+                })
+            }
+            Dress::Edges(edges) => {
+                let mut bytes = Vec::new();
+                for (start, direction, length) in *edges {
+                    bytes.extend(proxy_geometry_prefix());
+                    bytes.push(3);
+                    for value in start.iter().chain(direction).chain(&[0.0, *length]) {
+                        bytes.extend_from_slice(&value.to_le_bytes());
+                    }
                 }
                 Some(Object {
                     id,

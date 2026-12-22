@@ -941,3 +941,44 @@ fn side_three_hole_assumes_direction_against_the_profile_normal() {
         .iter()
         .any(|code| code == "feature.dressup-unread"));
 }
+
+#[test]
+fn a_chamfer_of_four_edges_states_four_picks() {
+    const RING: [([f64; 3], [f64; 3], f64); 4] = [
+        ([0.0, 0.0, 0.01], [1.0, 0.0, 0.0], 0.02),
+        ([0.02, 0.0, 0.01], [0.0, 1.0, 0.0], 0.03),
+        ([0.02, 0.03, 0.01], [-1.0, 0.0, 0.0], 0.02),
+        ([0.0, 0.03, 0.01], [0.0, -1.0, 0.0], 0.03),
+    ];
+    // An edge without length does not read.
+    const PARTLY: [([f64; 3], [f64; 3], f64); 2] = [
+        ([0.0, 0.0, 0.01], [1.0, 0.0, 0.0], 0.02),
+        ([0.02, 0.0, 0.01], [0.0, 1.0, 0.0], 0.0),
+    ];
+    for (edges, picks, unread) in [(&RING[..], 4, false), (&PARTLY[..], 2, true)] {
+        let result = decode(dressup_document(
+            CHAMFER,
+            None,
+            &[
+                (68, Dress::Value(Slot::Double(41.0))),
+                (128, Dress::Edges(edges)),
+                (156, Dress::Value(Slot::Dim(0.003))),
+            ],
+        ));
+        let Picks::Named(named) = &chamfer(&result).sets[0].edges.picks else {
+            panic!("expected named edges");
+        };
+        assert_eq!(named.as_slice().len(), picks);
+        assert_eq!(
+            codes(&result).contains(&"feature.selection-unread".to_owned()),
+            unread
+        );
+        let mut ir = result.ir().clone();
+        ir.source = None;
+        assert!(cadmpeg_ir::validate::validate_neutral(&ir)
+            .unwrap()
+            .findings
+            .iter()
+            .all(|finding| finding.severity < cadmpeg_ir::report::Severity::Error));
+    }
+}

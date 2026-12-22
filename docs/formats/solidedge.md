@@ -898,9 +898,9 @@ removed.
 ### 7.6 Topology proxies
 
 A `CLSID_JMTopologyProxy` object holds the geometry of the entity it selects,
-in the part frame and in metres. The geometry class identifier is the first
+in the part frame and in metres. A geometry class identifier is a
 16-byte sequence in the object whose last ten bytes are `CE 11 9A 5E 08 00 36
-9B 41 02`. The geometry record starts at the byte after it. The first six
+9B 41 02`. A geometry record starts at the byte after it. The first six
 bytes of the identifier give the geometry class:
 
 | First six bytes | Selected entity | Geometry record |
@@ -911,6 +911,12 @@ bytes of the identifier give the geometry class:
 | `92 DA 66 66 16 3A` | circular edge | `u8` `15`, `f64` center (3), `f64` unit axis (3), `f64` start vector (3), `f64` `1`, `f64` `0` |
 | `BE DA BE 91 16 3A` | cylindrical face | `u8` `23`, `f64` point on the axis (3), `f64` unit axis (3), `f64` radius vector (3) |
 | `16 66 43 6B 16 3A` | circular arc | `u8` `16`, `f64` center (3), `f64` unit axis (3), `f64` start vector (3), `f64` `1`, `f64` `0`, `f64` end angle |
+
+A proxy that selects several edges holds one geometry class identifier and one
+geometry record for each edge, one after the other. Each record is one selected
+edge. A record that repeats an earlier record states its edge once. When a
+record does not read, the decoder states the edges that read and one pick
+without geometry, and charges `feature.selection-unread`.
 
 The fields at record offsets 1, 25 and 49 have the same positions as
 the center, normal and radius vector of the arc record in §15.6. The arc

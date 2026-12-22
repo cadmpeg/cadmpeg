@@ -153,7 +153,7 @@ fn analytic(kind: u8) -> Vec<u8> {
 
 #[test]
 fn circular_edge_states_a_circle_without_endpoints() {
-    let witness = super::edge_witness(&analytic(15)).unwrap();
+    let witness = super::edge_witness(&analytic(15), 16).unwrap();
     assert!(
         matches!(&witness.curves[..], [cadmpeg_ir::geometry::InlineCurve::Circle(circle)] if (circle.radius().get() - 5.0).abs() < EPS_MM)
     );
@@ -162,7 +162,7 @@ fn circular_edge_states_a_circle_without_endpoints() {
 
 #[test]
 fn arc_states_a_circle_and_both_endpoints() {
-    let witness = super::edge_witness(&analytic(16)).unwrap();
+    let witness = super::edge_witness(&analytic(16), 16).unwrap();
     assert_eq!(witness.curves.len(), 1);
     let endpoints = witness.endpoints.unwrap();
     assert!((endpoints[0].get().x - 15.0).abs() < EPS_MM);
@@ -207,12 +207,66 @@ fn absent_geometry_keeps_the_pick_unread() {
 
 #[test]
 fn unknown_edge_geometry_stays_unread() {
-    assert!(super::edge_witness(&analytic(17)).is_none());
+    assert!(super::edge_witness(&analytic(17), 16).is_none());
 }
 
 #[test]
 fn invalid_circle_frame_stays_unread() {
     let mut bytes = analytic(15);
     bytes[57..65].copy_from_slice(&0.0_f64.to_le_bytes());
-    assert!(super::edge_witness(&bytes).is_none());
+    assert!(super::edge_witness(&bytes, 16).is_none());
+}
+
+fn picks_of(bytes: &[u8]) -> (Vec<cadmpeg_ir::design::selection::Picked>, bool) {
+    let object = crate::psm::Object {
+        id: 1,
+        form: 0,
+        flags: 0,
+        bytes,
+    };
+    let (selection, read) =
+        super::edge_selection::<cadmpeg_ir::design::selection::Ordered>(&object);
+    let cadmpeg_ir::design::selection::Picks::Named(picks) = selection.picks else {
+        panic!("expected named picks");
+    };
+    (picks.into_vec(), read)
+}
+
+#[test]
+fn each_geometry_record_of_an_edge_proxy_is_one_pick() {
+    let mut bytes = proxy(185, [0.0; 3], [1.0, 0.0, 0.0], 0.010);
+    bytes.extend(&proxy(185, [0.010, 0.0, 0.0], [0.0, 1.0, 0.0], 0.020)[104..]);
+    bytes.extend(analytic(16));
+    let (picks, read) = picks_of(&bytes);
+    assert!(read);
+    let ends: Vec<_> = picks
+        .iter()
+        .map(|pick| pick.witness.as_ref().unwrap().endpoints.unwrap()[1].get())
+        .collect();
+    assert_eq!(ends.len(), 3);
+    assert!((ends[0].x - 10.0).abs() < EPS_MM);
+    assert!((ends[1].y - 20.0).abs() < EPS_MM);
+    assert!((ends[2].y - 25.0).abs() < EPS_MM);
+}
+
+#[test]
+fn an_edge_record_that_does_not_read_leaves_a_pick_without_geometry() {
+    let mut bytes = proxy(185, [0.0; 3], [1.0, 0.0, 0.0], 0.010);
+    bytes.extend(analytic(17));
+    bytes.extend(analytic(17));
+    let (picks, read) = picks_of(&bytes);
+    assert!(!read);
+    assert_eq!(picks.len(), 2);
+    assert_eq!(
+        picks.iter().filter(|pick| pick.witness.is_none()).count(),
+        1
+    );
+}
+
+#[test]
+fn a_repeated_edge_record_is_one_pick() {
+    let record = proxy(185, [0.0; 3], [1.0, 0.0, 0.0], 0.010);
+    let (picks, read) = picks_of(&[record.clone(), record].concat());
+    assert!(read);
+    assert_eq!(picks.len(), 1);
 }
