@@ -477,6 +477,7 @@ fn ruling(method: DesignRuledSurfaceMethod, direction: bool) -> DesignRuledSurfa
         edge_group_record_indices: vec![100],
         auxiliary_record_indices: Vec::new(),
         input_record_indices: vec![110, 130],
+        entity_guid: None,
         direction: direction.then(|| DesignRuledSurfaceDirection {
             carrier_record_index: 130,
             selector_record_index: 131,

@@ -20,9 +20,13 @@ const CARRIER: u32 = 1440;
 const SELECTOR: u64 = 1441;
 const CREATED_BODY_NODE: u64 = 1450;
 
-/// The controls of the scope.
+/// The header and the controls of the scope.
 #[derive(Clone, Copy, Default)]
 pub(crate) struct Controls {
+    /// Whether the presence byte `0` omits the property block.
+    pub(crate) no_property_block: bool,
+    /// The GUID after the reference runs, in place of the null GUID.
+    pub(crate) guid: Option<&'static str>,
     pub(crate) alternate_face: bool,
     pub(crate) mitered_corner: bool,
     /// `0` for normal, `1` for tangent, `2` for a selected direction.
@@ -39,14 +43,17 @@ fn run(out: &mut Vec<u8>, records: &[u64]) {
     }
 }
 
-/// The `SurfaceRuled` scope frame of `docs/formats/f3d.md` with an empty
-/// property block.
+/// The `SurfaceRuled` scope frame of `docs/formats/f3d.md`.
 fn scope(controls: Controls) -> Vec<u8> {
     let mut out = Vec::new();
     indexed_header(&mut out, *b"268", SCOPE);
     out.extend_from_slice(&[0; 9]);
-    out.push(1);
-    out.extend_from_slice(&0_u32.to_le_bytes());
+    if controls.no_property_block {
+        out.push(0);
+    } else {
+        out.push(1);
+        out.extend_from_slice(&0_u32.to_le_bytes());
+    }
     out.extend_from_slice(&[
         u8::from(controls.alternate_face),
         u8::from(controls.mitered_corner),
@@ -64,7 +71,12 @@ fn scope(controls: Controls) -> Vec<u8> {
     run(&mut out, &[CREATED_BODY_NODE]);
     out.extend_from_slice(&0_u32.to_le_bytes());
     run(&mut out, &inputs);
-    lp_utf16(&mut out, "00000000-0000-0000-0000-000000000000");
+    lp_utf16(
+        &mut out,
+        controls
+            .guid
+            .unwrap_or("00000000-0000-0000-0000-000000000000"),
+    );
     out.extend_from_slice(&[0; 3]);
 
     let mut references = vec![

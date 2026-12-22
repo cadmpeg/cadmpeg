@@ -3561,6 +3561,16 @@ DR-481 tracks a Chamfer group with two bounded-face members and a nonempty trans
 
 **Note.** The decoder reads the extension method from the fixed or the short scope prologue. With a positive distance, a scope whose prologue has neither form or whose method code is above `2` projects with `SurfaceExtension::Unresolved` and reports `feature.surface-extend-method-unresolved`. The decoder selects input-state faces for the boundary when each boundary edge has one edge-recipe operand, all operands name one input state, and each operand has one candidate face in that state with a boundary edge that the feature changes. The edge choice stays native. Another boundary keeps its native reference. The decoder retains each boundary operation and reports `feature.surface-boundary-flag-record-assumed` when its trailing reference does not name a compact flag record.
 
+### DR-4209. SurfaceRuled header without a property block
+
+**Question.** Where do the controls of a `SurfaceRuled` scope start when its property-block presence byte is `0`, and what does the GUID after its reference runs name when it is not the null GUID?
+
+**Known.** `f3d.md` "Assembly operands" gives the header with presence byte `1` and the place of the GUID. In the property blocks of other scopes, presence byte `0` omits the block, and the next field follows the byte.
+
+**Need.** A `SurfaceRuled` scope with presence byte `0`, with its settings, and one whose GUID is not the null GUID.
+
+**Note.** The decoder reads presence byte `0` as the end of the header at offset 21 and charges `feature.surface-ruled-header-assumed`. It keeps a GUID that is not the null GUID as the native option `f3d:entity_guid`.
+
 ### DR-312. Zero SurfaceExtend distance
 
 **Question.** What does a `SurfaceExtend` operation with a zero distance store and build?

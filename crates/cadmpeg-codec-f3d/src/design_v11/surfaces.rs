@@ -320,6 +320,30 @@ pub(super) fn ruled(
     stored: &DesignRuledSurfaceOperation,
     source: &mut Source<'_>,
 ) -> FeatureOperation {
+    let unmarked_header =
+        source
+            .scope
+            .byte_offset()
+            .checked_add(cadmpeg_core::decode::u64_from_index(
+                crate::layout::surface_ruled_scope_header::LEN,
+            ));
+    if unmarked_header == Some(stored.alternate_face_offset) {
+        source.assume(
+            F3dLossCode::SurfaceRuledHeaderAssumed,
+            "property-block presence byte 0 is read as the end of the header, so the controls start at offset 21 (DR-4209)",
+        );
+    }
+    let mut native_options = NativeOptions::new();
+    if let Some(guid) = stored
+        .entity_guid
+        .as_ref()
+        .and_then(|guid| NonBlankString::new(guid.as_str()))
+    {
+        native_options.insert(
+            cadmpeg_ir::codec_name!("f3d:entity_guid"),
+            NativeOption::Text(Dimension::Literal(guid)),
+        );
+    }
     let guide = source.listed(
         stored.edge_group_record_indices.iter().copied(),
         "the ruled edges",
@@ -377,7 +401,7 @@ pub(super) fn ruled(
             body: Some(BodyForm::Sheet),
             boolean: Some(Boolean::NewBody),
         },
-        native_options: NativeOptions::new(),
+        native_options,
         source_settings: NativeOptions::new(),
     }))
 }

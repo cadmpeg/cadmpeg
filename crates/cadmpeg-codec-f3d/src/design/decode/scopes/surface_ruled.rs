@@ -3,7 +3,7 @@
 
 use super::point_direction::{point_direction_carrier_at, PointDirectionBoundary};
 use crate::bytes::local_reference_target;
-use crate::design::decode::text::fixed_guid_end;
+use crate::design::decode::text::fixed_relaxed_guid_text;
 use crate::layout::{surface_ruled_controls as controls, surface_ruled_scope_header as header};
 use crate::metastream::IndexedRecordOffsets;
 use crate::records::feature::scope::DesignParameterScope;
@@ -17,6 +17,7 @@ use cadmpeg_core::CodecError;
 use std::collections::HashMap;
 
 const LOCAL_REFERENCE_LEN: usize = 11;
+const NULL_GUID: &str = "00000000-0000-0000-0000-000000000000";
 
 /// The operation that the prefix of a `SurfaceRuled` scope stores, without the
 /// solved direction, which [`direction`] reads from its carrier record.
@@ -72,7 +73,9 @@ pub(super) fn exact_ruled_surface_operation(
         return None;
     }
     let input_record_indices = references(&mut view)?;
-    let after_guid = fixed_guid_end(bytes, view.position())?;
+    let (entity_guid, after_guid) = fixed_relaxed_guid_text(bytes, view.position())
+        .ok()
+        .flatten()?;
     view.seek(after_guid)?;
     if view.take(3)? != [0; 3]
         || !view.is_empty()
@@ -99,6 +102,7 @@ pub(super) fn exact_ruled_surface_operation(
         edge_group_record_indices,
         auxiliary_record_indices,
         input_record_indices,
+        entity_guid: Some(entity_guid).filter(|guid| guid.as_str() != NULL_GUID),
         direction: None,
     })
 }

@@ -7,6 +7,7 @@ use std::io::Cursor;
 use cadmpeg_ir::{Codec, DecodeOptions};
 use serde_json::Value;
 
+use crate::loss::F3dLossCode;
 use crate::test_support::design_facts::{rows, wire};
 use crate::test_support::ruled_surface_fixture::{f3d_with_ruled_surface, Controls};
 use crate::test_support::smbh_geometry_fixture::synthetic_geometry_smbh;
@@ -17,6 +18,12 @@ const DIRECTION: u32 = 2;
 
 /// The operation of the one ruled surface of the design.
 fn ruled(controls: Controls) -> Value {
+    decoded(controls).0
+}
+
+/// The operation of the one ruled surface, and whether the decode assumes
+/// where its controls start.
+fn decoded(controls: Controls) -> (Value, bool) {
     let bytes = f3d_with_ruled_surface(&synthetic_geometry_smbh(), controls);
     let result = F3dCodec
         .decode(&mut Cursor::new(&bytes[..]), &DecodeOptions::default())
@@ -30,7 +37,12 @@ fn ruled(controls: Controls) -> Value {
         .next()
         .unwrap_or_else(|| panic!("a ruled surface: {}", ir["design"]["features"]));
     assert!(sweeps.next().is_none(), "one ruled surface");
-    sweep["value"].clone()
+    let assumed = result
+        .report()
+        .losses
+        .iter()
+        .any(|loss| loss.code == F3dLossCode::SurfaceRuledHeaderAssumed.kind());
+    (sweep["value"].clone(), assumed)
 }
 
 /// The relation to the support faces, the corners, and whether the opposite
@@ -77,6 +89,33 @@ fn a_ruled_surface_from_the_opposite_face_states_it() {
         ..Controls::default()
     });
     assert_surface(&ruled, "normal", "round", true);
+}
+
+#[test]
+fn a_header_without_a_property_block_charges_its_assumed_end() {
+    for no_property_block in [false, true] {
+        let (ruled, assumed) = decoded(Controls {
+            no_property_block,
+            ruled_type: TANGENT,
+            ..Controls::default()
+        });
+        assert_surface(&ruled, "tangent", "round", false);
+        assert_eq!(assumed, no_property_block);
+    }
+}
+
+#[test]
+fn a_guid_that_is_not_the_null_guid_stays_a_native_option() {
+    const GUID: &str = "01234567-89ab-cdef-0123-456789abcdef";
+    let held = |guid| {
+        let ruled = ruled(Controls {
+            guid,
+            ..Controls::default()
+        });
+        ruled["native_options"].to_string().contains(GUID)
+    };
+    assert!(held(Some(GUID)));
+    assert!(!held(None));
 }
 
 #[test]

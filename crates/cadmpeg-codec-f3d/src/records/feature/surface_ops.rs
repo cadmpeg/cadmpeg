@@ -471,6 +471,13 @@ pub(crate) struct DesignRuledSurfaceOperation {
     /// Ordered selection inputs: an edge group that repeats the first boundary
     /// edge, then the direction carrier of a `Direction` operation.
     pub(crate) input_record_indices: Vec<u32>,
+    /// The GUID after the reference runs, when it is not the null GUID.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_ruled_entity_guid"
+    )]
+    pub(crate) entity_guid: Option<DesignRelaxedGuidText>,
     /// Solved direction of a `Direction` operation.
     #[serde(
         default,
@@ -479,6 +486,12 @@ pub(crate) struct DesignRuledSurfaceOperation {
     )]
     pub(crate) direction: Option<DesignRuledSurfaceDirection>,
 }
+
+cadmpeg_core::named_optional_field!(
+    deserialize_ruled_entity_guid,
+    DesignRelaxedGuidText,
+    "entity_guid"
+);
 
 cadmpeg_core::named_optional_field!(
     deserialize_ruled_direction,
