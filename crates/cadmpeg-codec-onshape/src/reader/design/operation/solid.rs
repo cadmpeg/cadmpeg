@@ -220,7 +220,8 @@ fn mirror_plane_picks(
         .as_str()
         .or_else(|| resolved["operationId"][0].as_str())
         .or_else(|| query["queryString"].as_str())
-        .ok_or("mirrorPlane has no source reference")?;
+        .filter(|reference| !reference.trim().is_empty())
+        .ok_or_else(|| Refusal::form("mirrorPlane has no source reference"))?;
     source.usage.account(&["mirrorPlane"]);
     let feature_native = native.strip_suffix(".planeOp").unwrap_or(native);
     let feature_id = crate::reader::id("feature", feature_native);

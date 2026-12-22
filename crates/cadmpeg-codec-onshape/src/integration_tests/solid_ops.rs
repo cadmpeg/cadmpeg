@@ -483,6 +483,36 @@ fn mirror_plane_frames_follow_plane_equations() {
 }
 
 #[test]
+fn mirror_plane_without_a_source_reference_is_an_unsupported_form() {
+    for query in [json!({}), json!({"queryString": ""})] {
+        let bytes = bundle(
+            "mirror",
+            &json!([
+                selected("entities"), {"parameterId":"patternType","value":"PART"},
+                {"parameterId":"operationType","value":"NEW"},
+                {"parameterId":"mirrorPlane","queries":[query]}
+            ]),
+        );
+        let result = review::decode(&bytes);
+        let codes: Vec<_> = result
+            .report()
+            .losses
+            .iter()
+            .map(|loss| loss.code.to_string())
+            .collect();
+        assert!(
+            codes.contains(&"onshape/mirror.form-unsupported".to_owned()),
+            "{query}: {codes:?}"
+        );
+        assert!(
+            !codes.contains(&"onshape/history.design-operation-unresolved".to_owned()),
+            "{query}: {codes:?}"
+        );
+        review::validate(result);
+    }
+}
+
+#[test]
 fn mirror_unknown_plane_keeps_named_refusal() {
     let bytes = bundle(
         "mirror",
