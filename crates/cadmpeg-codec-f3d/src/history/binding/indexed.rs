@@ -210,6 +210,19 @@ impl<T> FamilyMap<T> {
 
     #[inline]
     fn push_row(&mut self, idx: usize, value: T) {
+        self.upsert(idx, value, Rows::One, Rows::push);
+    }
+
+    /// Gives `idx` a pool slot that holds `fresh(source)`, or applies `update`
+    /// to the rows that `idx` already has.
+    #[inline]
+    fn upsert<S>(
+        &mut self,
+        idx: usize,
+        source: S,
+        fresh: impl FnOnce(S) -> Rows<T>,
+        update: impl FnOnce(&mut Rows<T>, S),
+    ) {
         if idx >= self.index.len() {
             self.index.resize(idx + 1, u32::MAX);
         }
@@ -217,19 +230,19 @@ impl<T> FamilyMap<T> {
         if p == u32::MAX {
             let slot_p = if let Some(recycled) = self.free.pop() {
                 if let Some(pi) = pool_index(recycled) {
-                    self.pool[pi] = Rows::One(value);
+                    self.pool[pi] = fresh(source);
                 }
                 recycled
             } else {
                 let Ok(next) = u32::try_from(self.pool.len()) else {
                     return;
                 };
-                self.pool.push(Rows::One(value));
+                self.pool.push(fresh(source));
                 next
             };
             self.index[idx] = slot_p;
         } else if let Some(pi) = pool_index(p) {
-            self.pool[pi].push(value);
+            update(&mut self.pool[pi], source);
         }
     }
 
@@ -251,29 +264,16 @@ impl<T> FamilyMap<T> {
 impl<T: Clone> FamilyMap<T> {
     #[inline]
     fn set_slice(&mut self, idx: usize, rows: &[T]) {
-        if idx >= self.index.len() {
-            self.index.resize(idx + 1, u32::MAX);
-        }
-        let p = self.index[idx];
-        if p == u32::MAX {
-            let mut slot = Rows::Empty;
-            slot.assign_slice(rows);
-            let slot_p = if let Some(recycled) = self.free.pop() {
-                if let Some(pi) = pool_index(recycled) {
-                    self.pool[pi] = slot;
-                }
-                recycled
-            } else {
-                let Ok(next) = u32::try_from(self.pool.len()) else {
-                    return;
-                };
-                self.pool.push(slot);
-                next
-            };
-            self.index[idx] = slot_p;
-        } else if let Some(pi) = pool_index(p) {
-            self.pool[pi].assign_slice(rows);
-        }
+        self.upsert(
+            idx,
+            rows,
+            |rows| {
+                let mut slot = Rows::Empty;
+                slot.assign_slice(rows);
+                slot
+            },
+            Rows::assign_slice,
+        );
     }
 
     #[inline]

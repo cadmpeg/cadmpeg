@@ -485,35 +485,13 @@ fn occurrence_frames(
     bytes: &[u8],
     meta: &crate::metastream::MetaStream,
 ) -> Result<Vec<crate::metastream::PrimaryRecordFrame>, CodecError> {
-    let mut placement_entities = std::collections::BTreeMap::new();
-    for (ordinal, design_type) in meta.types.iter().enumerate().filter(|(_, row)| {
-        row.module == "Component"
-            && row
-                .type_guid
-                .as_str()
-                .eq_ignore_ascii_case(OCCURRENCE_PLACEMENT_TYPE_GUID)
-    }) {
-        for &entity in design_type.entities.values() {
-            placement_entities.insert(entity, ordinal);
-        }
-    }
-    let mut frames = Vec::new();
-    for frame in crate::metastream::primary_record_frames(meta, bytes.len())? {
-        let Some(&ordinal) = placement_entities.get(&frame.entity_id) else {
-            continue;
-        };
-        if !crate::metastream::indexed_header_selects(
-            &bytes[frame.start..frame.member_end],
-            ordinal,
-            frame.entity_id,
-        ) {
-            return Err(CodecError::malformed(
-                "F3D local occurrence header disagrees with its registered primary index",
-            ));
-        }
-        frames.push(frame);
-    }
-    Ok(frames)
+    crate::metastream::typed_record_frames(
+        bytes,
+        meta,
+        "Component",
+        OCCURRENCE_PLACEMENT_TYPE_GUID,
+        format_args!("local occurrence"),
+    )
 }
 
 /// The primary-index key of an occurrence frame.

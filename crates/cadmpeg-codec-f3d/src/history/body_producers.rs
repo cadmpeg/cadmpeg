@@ -74,7 +74,10 @@ impl<'a> BodyProducerIndex<'a> {
             let is_first = !histories_by_id.contains_key(hid);
             histories_by_id.entry(hid).or_insert(history);
             if is_first {
-                unique_states.insert(hid, unique_feature_history_states(history));
+                unique_states.insert(
+                    hid,
+                    crate::history_records::states::history_state_index(history),
+                );
                 if let Some(order) = history.states_oldest_first() {
                     let states: Vec<&'a AsmDeltaState> = order
                         .into_iter()
@@ -391,7 +394,7 @@ impl<'a> BodyProducerIndex<'a> {
         let states = match self.unique_states.get(history.id.as_str()) {
             Some(cached) => cached,
             None => {
-                states_owned = unique_feature_history_states(history);
+                states_owned = crate::history_records::states::history_state_index(history);
                 &states_owned
             }
         };
@@ -557,7 +560,7 @@ fn slots(
     let Some((previous, (history, state, _))) = pair else {
         return slots;
     };
-    let states = unique_feature_history_states(history);
+    let states = crate::history_records::states::history_state_index(history);
     let Some(operation) = combine else {
         slots.extend(singleton_body_revision_across_state_chain(
             history, state, previous, &states,
@@ -841,19 +844,6 @@ pub(super) fn combine_recipe_family_tool_slots(
         return None;
     }
     Some(selected.into_iter().collect::<Vec<_>>())
-}
-
-pub(super) fn unique_feature_history_states(
-    history: &AsmHistory,
-) -> HashMap<i64, Option<&AsmDeltaState>> {
-    let mut states = HashMap::new();
-    for state in history.states() {
-        states
-            .entry(state.state_id)
-            .and_modify(|existing| *existing = None)
-            .or_insert(Some(state));
-    }
-    states
 }
 
 pub(super) fn singleton_revised_input_body_across_state_chain<'a>(
