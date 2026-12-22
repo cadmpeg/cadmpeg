@@ -3706,6 +3706,30 @@ sha256 = "be3f9e07331bcfd20045329fe298d6a98b4b1dec497900cd416a02aef8bc1253"
 notes = "CC0 Fusion API save. As occurrence_moved_uncaptured.f3d, then Capture Position adds the Position1 timeline item."
 
 [[file]]
+filename = "f3d/occurrence_moved_into_component.f3d"
+format = "f3d"
+dialect = "f3d:manifest-3-2-0-0"
+author = "ZorbaTHut"
+authoring_app = "Autodesk Fusion"
+authoring_app_version = "2706.1.17"
+acquisition_date = "2026-12-22"
+license = "CC0-1.0"
+sha256 = "608624c8e75f6f896890b8674b41985c6819bc829cf2546211b0d8f6f39bb81e"
+notes = "CC0 Fusion API save. Occurrence B:1 moved and captured, moved again without a capture, then moved into component Outer by Occurrence.moveToComponent, which discards the pending move; Outer:1 is then moved and captured."
+
+[[file]]
+filename = "f3d/occurrence_moved_into_component_group.f3d"
+format = "f3d"
+dialect = "f3d:manifest-3-2-0-0"
+author = "ZorbaTHut"
+authoring_app = "Autodesk Fusion"
+authoring_app_version = "2706.1.17"
+acquisition_date = "2026-12-22"
+license = "CC0-1.0"
+sha256 = "fa1c6147807a4fbaafa3bac909a66a5d3b419d7c1b15330f2b3bb9a660a33145"
+notes = "CC0 Fusion API save. Occurrence B:1 moved without a capture, then moved into component Outer by Occurrence.moveToComponent, which discards the pending move; a rigid group joins A:1 and B:1, and Outer:1 is then moved and captured."
+
+[[file]]
 filename = "f3d/occurrence_moved_second_instance.f3d"
 format = "f3d"
 dialect = "f3d:manifest-3-2-0-0"
@@ -3716,6 +3740,18 @@ acquisition_date = "2026-11-28"
 license = "CC0-1.0"
 sha256 = "092c41fa91b07133464dc576b6a28795ad368dcbee9a015820d72b30e02bcf52"
 notes = "CC0 Fusion API save. As occurrence_moved_uncaptured.f3d, plus occurrence B:2 of component B added while the move of B:1 is pending and then set by Occurrence.transform2 to origin (-20, 0, 0) mm with identity rotation; not captured."
+
+[[file]]
+filename = "f3d/occurrence_nested_copy_moved.f3d"
+format = "f3d"
+dialect = "f3d:manifest-3-2-0-0"
+author = "ZorbaTHut"
+authoring_app = "Autodesk Fusion"
+authoring_app_version = "2706.1.17"
+acquisition_date = "2026-12-22"
+license = "CC0-1.0"
+sha256 = "05d05507950a1b51fa2f33c33a31c2a5588c2ce4662f229c2fbae80156a416a2"
+notes = "CC0 Fusion API save. Component Outer holds Leaf:1 and a copy of Leaf made by Occurrences.addNewComponentCopy; the copy is moved and captured, then moved again without a capture."
 
 [[file]]
 filename = "f3d/occurrence_creation_placements.f3d"

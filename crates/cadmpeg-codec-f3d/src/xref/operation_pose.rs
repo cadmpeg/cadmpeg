@@ -15,9 +15,8 @@ use crate::layout::operation_table_header as header;
 use crate::records::feature::assembly_features::DesignComponentOccurrence;
 
 const ROOT_COMPONENT_TYPE_GUID: &str = "E03784ED-5E19-4E14-B9F2-3B07017018CD";
-pub(crate) const TYPE_GUID: &str = "549FBB80-B890-473E-A5C0-415D3D9BF4E6";
-/// The type of an ACT component-instance record.
 const ACT_INSTANCE_TYPE_GUID: &str = "96E1B59A-1989-4493-AA92-67E6072135F6";
+pub(crate) const TYPE_GUID: &str = "549FBB80-B890-473E-A5C0-415D3D9BF4E6";
 const POSE_TRANSLATION_MM: f64 = 1.0e-4;
 const POSE_ROTATION: f64 = 1.0e-9;
 
@@ -570,8 +569,22 @@ fn read_histories(
                 .insert(u64::from(occurrence.record_index), occurrence.id.clone());
         }
     }
-    // An ACT instance record names the segment of its occurrence, which is
-    // unique in an asset with one Design stream.
+    let numbers = occurrence_numbers(scan)?;
+    for found in streams.values_mut() {
+        found.numbers.clone_from(&numbers);
+    }
+    Ok(streams)
+}
+
+/// The occurrence record of each occurrence number, from the ACT instance
+/// records of the Design asset. A number of several occurrences names none.
+///
+/// An ACT instance record names the segment of its occurrence, which is unique
+/// in an asset with one Design stream; another asset states no number. An ACT
+/// stream that cannot be framed states none.
+pub(crate) fn occurrence_numbers(
+    scan: &crate::container::ContainerScan<'_>,
+) -> Result<BTreeMap<u32, u64>, CodecError> {
     let designs = scan
         .entries
         .iter()
@@ -579,65 +592,67 @@ fn read_histories(
             scan.is_design_stream(entry, cadmpeg_core::container::ContainerRole::Bulkstream)
         })
         .count();
-    if designs == 1 {
-        let numbers = occurrence_numbers(scan)?;
-        for found in streams.values_mut() {
-            found.numbers.clone_from(&numbers);
-        }
+    if designs != 1 {
+        return Ok(BTreeMap::new());
     }
-    Ok(streams)
-}
-
-/// The occurrence record of each occurrence number, from the ACT instance
-/// records of the Design asset. A number of several occurrences names none.
-fn occurrence_numbers(
-    scan: &crate::container::ContainerScan<'_>,
-) -> Result<BTreeMap<u32, u64>, CodecError> {
     let mut numbers = BTreeMap::<u32, Option<u64>>::new();
     for entry in scan
         .entries
         .iter()
         .filter(|entry| scan.is_act_stream(entry))
     {
-        let Some(prefix) = entry.name.strip_suffix("BulkStream.dat") else {
-            continue;
-        };
-        let meta_name = format!("{prefix}MetaStream.dat");
-        if !scan.entries.iter().any(|entry| entry.name == meta_name) {
-            continue;
-        }
-        let meta = scan.parsed_metastream(&meta_name)?;
-        let instances = meta
-            .types
-            .iter()
-            .filter(|ty| {
-                ty.type_guid
-                    .as_str()
-                    .eq_ignore_ascii_case(ACT_INSTANCE_TYPE_GUID)
-            })
-            .flat_map(|ty| ty.entities.values().copied())
-            .collect::<std::collections::BTreeSet<_>>();
-        let bytes = scan.entry_bytes(&entry.name)?;
-        for record in crate::metastream::primary_record_frames(&meta, bytes.len())? {
-            if !instances.contains(&record.entity_id) {
-                continue;
-            }
-            let Some((number, occurrence)) = bytes
-                .get(record.start..record.member_end)
-                .and_then(|body| instance_number(body, record.entity_id))
-            else {
-                continue;
-            };
-            numbers
-                .entry(number)
-                .and_modify(|found| *found = None)
-                .or_insert(Some(occurrence));
+        match stream_numbers(scan, &entry.name, &mut numbers) {
+            Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
+            Ok(()) | Err(_) => {}
         }
     }
     Ok(numbers
         .into_iter()
         .filter_map(|(number, occurrence)| Some((number, occurrence?)))
         .collect())
+}
+
+/// Add the occurrence numbers of the ACT stream `name` to `numbers`.
+fn stream_numbers(
+    scan: &crate::container::ContainerScan<'_>,
+    name: &str,
+    numbers: &mut BTreeMap<u32, Option<u64>>,
+) -> Result<(), CodecError> {
+    let Some(prefix) = name.strip_suffix("BulkStream.dat") else {
+        return Ok(());
+    };
+    let meta_name = format!("{prefix}MetaStream.dat");
+    if !scan.entries.iter().any(|entry| entry.name == meta_name) {
+        return Ok(());
+    }
+    let meta = scan.parsed_metastream(&meta_name)?;
+    let instances = meta
+        .types
+        .iter()
+        .filter(|ty| {
+            ty.type_guid
+                .as_str()
+                .eq_ignore_ascii_case(ACT_INSTANCE_TYPE_GUID)
+        })
+        .flat_map(|ty| ty.entities.values().copied())
+        .collect::<std::collections::BTreeSet<_>>();
+    let bytes = scan.entry_bytes(name)?;
+    for record in crate::metastream::primary_record_frames(&meta, bytes.len())? {
+        if !instances.contains(&record.entity_id) {
+            continue;
+        }
+        let Some((number, occurrence)) = bytes
+            .get(record.start..record.member_end)
+            .and_then(|body| instance_number(body, record.entity_id))
+        else {
+            continue;
+        };
+        numbers
+            .entry(number)
+            .and_modify(|found| *found = None)
+            .or_insert(Some(occurrence));
+    }
+    Ok(())
 }
 
 /// The occurrence number of the ACT instance record `body` of entity
