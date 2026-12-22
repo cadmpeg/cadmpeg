@@ -1941,9 +1941,34 @@ impl<'a> Read<'a> {
             return Self::input(scope, *state, DesignGroupEntity::Face, *slot)
                 .map(|face| face.witness.clone());
         }
+        self.edge(scope, record).map(|edge| edge.witness.clone())
+    }
+
+    /// The edge that the operand at `record` resolves to in the state before
+    /// the feature.
+    fn edge(&self, scope: &'a DesignParameterScope, record: u32) -> Option<&'a DesignInputEntity> {
+        let key = (native_stream(&scope.id)?, scope.record_index, record);
         let (recipe, slot) = (*self.index.edges.get(&key)?)?;
         let state = recipe.or(scope.previous_history_state_id())?;
-        Self::input(scope, state, DesignGroupEntity::Edge, slot).map(|edge| edge.witness.clone())
+        Self::input(scope, state, DesignGroupEntity::Edge, slot)
+    }
+
+    /// Whether `group` selects one edge, which joins two plane faces in the
+    /// state before the feature.
+    pub(super) fn one_edge_between_planes(
+        &self,
+        scope: &'a DesignParameterScope,
+        group: &DesignConstructionOperandGroup,
+    ) -> bool {
+        let [member] = group.members() else {
+            return false;
+        };
+        let chained = group.selected.as_ref();
+        if chained.is_some_and(|selected| selected.slots.len() > 1) {
+            return false;
+        }
+        self.edge(scope, member.value)
+            .is_some_and(|edge| edge.between_planes)
     }
 
     /// The face slot that the face selection of the Hole `scope` at `record`
@@ -2359,6 +2384,7 @@ mod tests {
                 slot: 7,
                 witness: Witness::default(),
                 reversed: false,
+                between_planes: false,
             }],
         )];
         let mut missing = stored.clone();
@@ -2457,6 +2483,7 @@ mod tests {
                 slot: 7,
                 witness: Witness::default(),
                 reversed: false,
+                between_planes: false,
             }],
         )];
         let mut document = Document::new([stored]);

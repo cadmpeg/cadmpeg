@@ -485,6 +485,7 @@ fn synthetic_design_preserves_or_omits_historical_pick_anchor_state() {
                 slot: historical_face_slot,
                 witness: Witness::default(),
                 reversed: false,
+                between_planes: false,
             }],
         )];
         let e4 = make_extrude(40, Some(5), 6, &[400], DesignExtrudeStart::ProfilePlane);

@@ -453,16 +453,49 @@ fn held(
     let positions = rows(&topology.point_positions, |held| held.point, &points);
     let position =
         |vertex| FinitePoint3::new(positions.get(&carriers.get(vertex)?.carrier)?.position);
+    let between_planes = edges_between_planes(topology, &edges);
     let entity = |&(entity, slot): &(DesignGroupEntity, i64)| match entity {
         DesignGroupEntity::Edge => {
             let ends = ends.get(&slot).and_then(|ends| {
                 Some([position(&ends.start_vertex)?, position(&ends.end_vertex)?])
             });
-            edge(samples.get(&slot)?, ends)
+            edge(samples.get(&slot)?, ends, between_planes.contains(&slot))
         }
         DesignGroupEntity::Face => Some(face(faces.get(&slot)?)),
     };
     requested.iter().filter_map(entity).collect()
+}
+
+/// The edges of `wanted` whose two coedges belong to plane faces.
+fn edges_between_planes(topology: &AsmHistoricalTopology, wanted: &BTreeSet<i64>) -> BTreeSet<i64> {
+    let mut loops: HashMap<i64, Vec<i64>> = HashMap::new();
+    for coedge in topology.coedge_topology.iter() {
+        if wanted.contains(&coedge.edge) {
+            loops
+                .entry(coedge.edge)
+                .or_default()
+                .push(coedge.owner_loop);
+        }
+    }
+    let planes = topology
+        .face_samples
+        .iter()
+        .filter(|sample| matches!(sample.surface, HistoricalFaceSurface::Plane(_)))
+        .map(|sample| sample.face)
+        .collect::<BTreeSet<_>>();
+    let plane_loops = topology
+        .face_loops
+        .iter()
+        .filter(|face| planes.contains(&face.owner_ref))
+        .flat_map(|face| face.member_refs.iter().copied())
+        .collect::<BTreeSet<_>>();
+    loops
+        .into_iter()
+        .filter(|(_, loops)| {
+            loops.len() == 2 && loops.iter().all(|owner| plane_loops.contains(owner))
+        })
+        .map(|(edge, _)| edge)
+        .collect()
 }
 
 /// The first row of each key of `wanted`.
@@ -495,12 +528,14 @@ fn face(sample: &AsmHistoricalFaceSample) -> DesignInputEntity {
             ..Witness::default()
         },
         reversed: sample.reversed,
+        between_planes: false,
     }
 }
 
 fn edge(
     sample: &AsmHistoricalEdgeSample,
     endpoints: Option<[FinitePoint3; 2]>,
+    between_planes: bool,
 ) -> Option<DesignInputEntity> {
     Some(DesignInputEntity {
         entity: DesignGroupEntity::Edge,
@@ -512,6 +547,7 @@ fn edge(
             ..Witness::default()
         },
         reversed: false,
+        between_planes,
     })
 }
 

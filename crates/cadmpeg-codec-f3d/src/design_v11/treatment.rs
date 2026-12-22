@@ -496,7 +496,7 @@ fn bevel_set(set: BevelSet<'_>, source: &mut Source<'_>) -> ChamferSet {
         bevel,
         chain,
         reversed,
-        shared: _,
+        shared,
     } = set;
     let edges = edges(group, chain, source);
     let size = match bevel {
@@ -522,13 +522,19 @@ fn bevel_set(set: BevelSet<'_>, source: &mut Source<'_>) -> ChamferSet {
         source.unstated("the size of a set");
     }
     let sided = matches!(bevel, Bevel::Distances(_) | Bevel::DistanceAngle(_));
-    if sided {
+    let settled = !shared
+        && reversed.is_some()
+        && group.is_some_and(|group| source.read.one_edge_between_planes(source.scope, group));
+    if sided && !settled {
         source.assume(
             F3dLossCode::ChamferReferenceFaceAssumed,
-            "the first size of a set is read as the size on its reference face (DR-341)",
+            "the first size of a set that does not treat one edge between two planes is read as the size on its reference face (DR-341)",
         );
     }
-    if matches!(size, Some(ChamferSize::DistanceAngle { .. })) {
+    let rotate_angle = !source.held("Rotate Angle").is_empty()
+        && source.held("rotateAngle").is_empty()
+        && source.held("Angle").is_empty();
+    if matches!(size, Some(ChamferSize::DistanceAngle { .. })) && !(settled && rotate_angle) {
         source.assume(
             F3dLossCode::ChamferAngleReferenceAssumed,
             "the stored angle is read as the angle from the face of the distance (DR-343)",

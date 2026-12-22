@@ -29,6 +29,9 @@ pub(crate) struct DesignInputEntity {
     /// Whether a face looks against the normal of its surface.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub(crate) reversed: bool,
+    /// Whether an edge joins two plane faces.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub(crate) between_planes: bool,
 }
 
 rewrite_native_scalar!(DesignInputState);
