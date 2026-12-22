@@ -64,6 +64,9 @@ const DIRECT_SELECTION_GUID: &str = "5A1BF548-241F-46FD-9FB5-E4B05126EB9D";
 /// The whole-body selection record type inside a sketch derivation source group.
 const BODY_SELECTION_GUID: &str = "9716F783-676D-42E0-93F9-EBF273E7C035";
 
+/// Auxiliary occurrence-path locator record type attached to `2CA5A1CD` groups.
+const LOCATOR_TYPE_GUID: &str = "2E3AC990-483D-4A55-8662-C064B976A957";
+
 /// `EntityTracking` carrier GUID for a direct sketch point pick.
 const CARRIER_POINT_GUID: &str = "994C518A-A831-400A-B7C7-16DAC55F4F1C";
 
@@ -140,6 +143,7 @@ pub(crate) fn resolve_sketch_derivation_sources(
         member_index: u32,
         primary: Option<(usize, usize)>,
         siblings: Vec<(usize, usize)>,
+        compact_occurrence_records: Option<Vec<u32>>,
         kind: JobKind<'r>,
     }
     type EvalOutcome = Result<Option<(usize, SketchDerivationEntityKind, i64, i64)>, CodecError>;
@@ -280,6 +284,8 @@ pub(crate) fn resolve_sketch_derivation_sources(
     for (derivation_index, derivation) in derivations.iter_mut().enumerate() {
         derivation.resolved_source = None;
         derivation.resolved_sketch_source = None;
+        derivation.sibling_candidates.clear();
+        derivation.sibling_occurrence_records.clear();
         let Some(derivation_stream) = native_stream(&derivation.id) else {
             continue;
         };
@@ -459,11 +465,28 @@ pub(crate) fn resolve_sketch_derivation_sources(
                 continue;
             };
             let creator_bound = inputs.scope_histories.get(&creator.id).map(String::as_str);
+            let compact_occurrence_records = if siblings.len() >= 2 {
+                compact_aux_occurrence_records(
+                    AuxLocatorContext {
+                        scan,
+                        entry_name: &entry.name,
+                        bytes,
+                        stream,
+                        expected_scope_record_index: group.scope_record_index,
+                    },
+                    &group.frame.auxiliary_records,
+                    &mut offsets_cache,
+                    &mut meta_types_cache,
+                )
+            } else {
+                None
+            };
             jobs.push(PreparedJob {
                 derivation_index,
                 member_index,
                 primary,
                 siblings,
+                compact_occurrence_records,
                 kind: JobKind::Body {
                     creator_bound,
                     creator_state,
@@ -496,11 +519,28 @@ pub(crate) fn resolve_sketch_derivation_sources(
         else {
             continue;
         };
+        let compact_occurrence_records = if siblings.len() >= 2 {
+            compact_aux_occurrence_records(
+                AuxLocatorContext {
+                    scan,
+                    entry_name: &entry.name,
+                    bytes,
+                    stream,
+                    expected_scope_record_index: group.scope_record_index,
+                },
+                &group.frame.auxiliary_records,
+                &mut offsets_cache,
+                &mut meta_types_cache,
+            )
+        } else {
+            None
+        };
         jobs.push(PreparedJob {
             derivation_index,
             member_index,
             primary,
             siblings,
+            compact_occurrence_records,
             kind: JobKind::Recipe {
                 bytes,
                 offsets,
@@ -630,40 +670,58 @@ pub(crate) fn resolve_sketch_derivation_sources(
     }
 
     for (job_idx, (job, primary_outcome)) in jobs.iter().zip(primary_outcomes).enumerate() {
-        let resolved = match primary_outcome {
+        let (single, many) = match primary_outcome {
             Some(Err(err)) => return Err(err),
-            Some(Ok(Some(hit))) => Some(hit),
+            Some(Ok(Some(hit))) => (Some(hit), Vec::new()),
             None | Some(Ok(None)) => {
                 if let Some(mut candidates) = sibling_outcomes.remove(&job_idx) {
                     candidates.sort_unstable_by_key(|(sib_rank, _)| *sib_rank);
-                    let mut found = None;
+                    let mut matches = Vec::new();
                     for (_, outcome) in candidates {
-                        match outcome? {
-                            Some(_hit) if found.is_some() => {
-                                found = None;
-                                break;
-                            }
-                            Some(hit) => found = Some(hit),
-                            None => {}
+                        if let Some(hit) = outcome? {
+                            matches.push(hit);
                         }
                     }
-                    found
+                    match matches.as_slice() {
+                        [only] => (Some(*only), Vec::new()),
+                        list if list.len() >= 2 => (None, matches),
+                        _ => (None, Vec::new()),
+                    }
                 } else {
-                    None
+                    (None, Vec::new())
                 }
             }
         };
-        let Some((history_index, entity_kind, resolved_state_id, slot)) = resolved else {
-            continue;
-        };
-        derivations[job.derivation_index].resolved_source = Some(SketchDerivationResolvedSource {
-            member_record_index: job.member_index,
-            state_id: resolved_state_id,
-            brep_source: historical_brep_source(&inputs.histories[history_index].id)
-                .map(str::to_owned),
-            entity_kind,
-            slot,
-        });
+        if let Some((history_index, entity_kind, resolved_state_id, slot)) = single {
+            derivations[job.derivation_index].resolved_source =
+                Some(SketchDerivationResolvedSource {
+                    member_record_index: job.member_index,
+                    state_id: resolved_state_id,
+                    brep_source: historical_brep_source(&inputs.histories[history_index].id)
+                        .map(str::to_owned),
+                    entity_kind,
+                    slot,
+                });
+        } else if !many.is_empty() {
+            if let Some(occurrence_records) = job.compact_occurrence_records.clone() {
+                derivations[job.derivation_index].sibling_candidates = many
+                    .into_iter()
+                    .map(|(history_index, entity_kind, resolved_state_id, slot)| {
+                        SketchDerivationResolvedSource {
+                            member_record_index: job.member_index,
+                            state_id: resolved_state_id,
+                            brep_source: historical_brep_source(
+                                &inputs.histories[history_index].id,
+                            )
+                            .map(str::to_owned),
+                            entity_kind,
+                            slot,
+                        }
+                    })
+                    .collect();
+                derivations[job.derivation_index].sibling_occurrence_records = occurrence_records;
+            }
+        }
     }
     Ok(())
 }
@@ -1235,6 +1293,147 @@ fn preceding_sibling_history_state_indices(
     out
 }
 
+#[derive(Clone, Copy)]
+struct AuxLocatorContext<'a> {
+    scan: &'a ContainerScan<'a>,
+    entry_name: &'a str,
+    bytes: &'a [u8],
+    stream: &'a str,
+    expected_scope_record_index: u32,
+}
+
+/// Return `Some(occurrence_records)` when every auxiliary record attached to a
+/// `2CA5A1CD` sketch derivation group is absent or parses as a compact
+/// (non-transform) `2E3AC990` v3 occurrence-path locator targeting
+/// `ctx.expected_scope_record_index`.
+///
+/// For each compact locator whose `entity_ref` resolves to a unique `549FBB80`
+/// operation table with a single-element occurrence path, that `CE2913AA`
+/// occurrence placement record index is collected so `state_picks` can filter
+/// sibling candidates to the referenced component's B-rep history.
+///
+/// Groups that carry a 190-byte transform locator (or any unparsed auxiliary
+/// record) return `None` so rotated/translated occurrence projections are never
+/// bound without an explicit `Pick.context`.
+fn compact_aux_occurrence_records<'a>(
+    ctx: AuxLocatorContext<'a>,
+    auxiliary_records: &[crate::records::identity::Located<u32>],
+    offsets_cache: &mut HashMap<&'a str, Option<Arc<IndexedRecordOffsets>>>,
+    meta_types_cache: &mut HashMap<&'a str, Option<Vec<(String, u32)>>>,
+) -> Option<Vec<u32>> {
+    if auxiliary_records.is_empty() {
+        return Some(Vec::new());
+    }
+    let offsets = offsets_cache
+        .entry(ctx.stream)
+        .or_insert_with(|| Some(Arc::new(IndexedRecordOffsets::build(ctx.bytes))))
+        .as_deref()?;
+    let meta_types = meta_types_cache
+        .entry(ctx.stream)
+        .or_insert_with(|| {
+            let meta = metadata_for_bulk_stream(ctx.scan, ctx.entry_name).ok()??;
+            Some(
+                meta.types
+                    .iter()
+                    .map(|t| (t.type_guid.as_str().to_owned(), t.version))
+                    .collect(),
+            )
+        })
+        .as_deref()?;
+    let mut occurrence_records = Vec::new();
+    for record in auxiliary_records {
+        let entity_ref = is_compact_derivation_locator(
+            ctx.bytes,
+            offsets,
+            meta_types,
+            ctx.expected_scope_record_index,
+            record.value,
+        )?;
+        if let Some((start, end, version)) = unique_typed_frame_any_version(
+            offsets,
+            meta_types,
+            ctx.bytes.len(),
+            entity_ref,
+            crate::xref::operation_pose::TYPE_GUID,
+        ) {
+            if let Some(path) = crate::xref::operation_pose::path_record_indices_for_version(
+                version,
+                ctx.bytes.get(start..end)?,
+            ) {
+                if let [single] = path.as_slice() {
+                    if !occurrence_records.contains(single) {
+                        occurrence_records.push(*single);
+                    }
+                }
+            }
+        }
+    }
+    Some(occurrence_records)
+}
+
+fn unique_typed_frame_any_version(
+    offsets: &IndexedRecordOffsets,
+    meta_types: &[(String, u32)],
+    bytes_len: usize,
+    record_index: u32,
+    expected_guid: &str,
+) -> Option<(usize, usize, u32)> {
+    let mut found = None;
+    for &start in offsets.offsets(record_index) {
+        let ordinal = offsets
+            .header_at(start)?
+            .design_class_tag()?
+            .dynamic_ordinal()?;
+        let (guid, version) = meta_types.get(ordinal)?;
+        if guid.eq_ignore_ascii_case(expected_guid) {
+            if found.is_some() {
+                return None;
+            }
+            let end = offsets
+                .next_offset(start.checked_add(11)?)
+                .unwrap_or(bytes_len);
+            found = Some((start, end, *version));
+        }
+    }
+    found
+}
+
+/// If `record_index` is a unique 62-byte compact `2E3AC990` v3 locator
+/// targeting `expected_scope_record_index` with a nonzero local wrapper ref and
+/// a six-zero trailing terminator, return its `entity_ref` record index.
+fn is_compact_derivation_locator(
+    bytes: &[u8],
+    offsets: &IndexedRecordOffsets,
+    meta_types: &[(String, u32)],
+    expected_scope_record_index: u32,
+    record_index: u32,
+) -> Option<u32> {
+    let (start, end) = unique_typed_frame(
+        offsets,
+        meta_types,
+        bytes.len(),
+        record_index,
+        LOCATOR_TYPE_GUID,
+        3,
+    )?;
+    if end.checked_sub(start) != Some(62)
+        || bytes.get(start + 11..start + 21) != Some(&[0; 10])
+        || bytes.get(start + 21) != Some(&1)
+        || !matches!(bytes.get(start + 30..start + 34), Some([0, 0, 0 | 1, 0]))
+    {
+        return None;
+    }
+    let entity_ref = u32::try_from(View::u64_le_at(bytes, start + 22)?).ok()?;
+    let mut cursor = start + 34;
+    let scope_ref =
+        take_reference(bytes, &mut cursor).and_then(crate::bytes::Reference::into_local)?;
+    if scope_ref.0 != u64::from(expected_scope_record_index) {
+        return None;
+    }
+    let nested_ref =
+        take_reference(bytes, &mut cursor).and_then(crate::bytes::Reference::into_local)?;
+    (nested_ref.0 != 0 && bytes.get(cursor..end) == Some(&[0; 6])).then_some(entity_ref)
+}
 /// For each `Sketch` scope in an ordered timeline, find the last
 /// history-bearing feature scope and state that precedes it in the same stream.
 fn sketch_entering_states<'a>(
@@ -2896,6 +3095,65 @@ mod tests {
                 200,
                 2,
             ),
+            None
+        );
+    }
+
+    #[test]
+    fn compact_derivation_locator_accepts_62b_and_rejects_transform_or_bad_fields() {
+        let mut meta_types = vec![("00000000-0000-0000-0000-000000000000".to_owned(), 0)];
+        meta_types.push((LOCATOR_TYPE_GUID.to_owned(), 3));
+        let build =
+            |len: usize, plac_variant: u8, scope_ref: u32, nested_ref: u32, tail_byte: u8| {
+                let mut bytes = Vec::new();
+                let start = write_header(&mut bytes, "257", 500);
+                bytes.extend_from_slice(&[0; 10]);
+                bytes.push(1);
+                bytes.extend_from_slice(&999u64.to_le_bytes());
+                if len == 62 {
+                    bytes.extend_from_slice(&[0, 0, plac_variant, 0]);
+                } else {
+                    bytes.extend_from_slice(&[0, 0, 0]);
+                    bytes.resize(bytes.len() + 128, 0);
+                    bytes.push(0);
+                }
+                write_local_ref(&mut bytes, scope_ref);
+                write_local_ref(&mut bytes, nested_ref);
+                bytes.extend_from_slice(&[0, 0, 0, 0, 0, tail_byte]);
+                assert_eq!(bytes.len() - start, len);
+                let offsets = IndexedRecordOffsets::build(&bytes);
+                (bytes, offsets)
+            };
+
+        for variant in [0u8, 1u8] {
+            let (bytes, offsets) = build(62, variant, 200, 777, 0);
+            assert_eq!(
+                is_compact_derivation_locator(&bytes, &offsets, &meta_types, 200, 500),
+                Some(999)
+            );
+        }
+        // 190-byte transform locator -> rejected.
+        let (bytes, offsets) = build(190, 0, 200, 777, 0);
+        assert_eq!(
+            is_compact_derivation_locator(&bytes, &offsets, &meta_types, 200, 500),
+            None
+        );
+        // Wrong scope ref -> rejected.
+        let (bytes, offsets) = build(62, 1, 201, 777, 0);
+        assert_eq!(
+            is_compact_derivation_locator(&bytes, &offsets, &meta_types, 200, 500),
+            None
+        );
+        // Zero nested ref -> rejected.
+        let (bytes, offsets) = build(62, 1, 200, 0, 0);
+        assert_eq!(
+            is_compact_derivation_locator(&bytes, &offsets, &meta_types, 200, 500),
+            None
+        );
+        // Nonzero trailing byte -> rejected.
+        let (bytes, offsets) = build(62, 1, 200, 777, 1);
+        assert_eq!(
+            is_compact_derivation_locator(&bytes, &offsets, &meta_types, 200, 500),
             None
         );
     }

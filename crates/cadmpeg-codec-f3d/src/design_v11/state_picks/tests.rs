@@ -1867,3 +1867,4 @@ mod datum_elements;
 mod ordered_feature_paths;
 mod paged_bits;
 mod pattern_edge_source;
+mod sketch_derivation_candidates;
