@@ -9,13 +9,15 @@ use cadmpeg_ir::eval::decode::surface_point;
 use cadmpeg_ir::geometry::analytic::LineCurve;
 use cadmpeg_ir::geometry::{Curve, CurveGeometry, SolvedCurveGeometry, SurfaceGeometry};
 use cadmpeg_ir::ids::{CoedgeId, CurveId, EdgeId, LoopId, VertexId};
+use cadmpeg_ir::index::{ModelIndex, StandardIndex};
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::topology::{
     Coedge, Edge, EdgeCarrier, EdgeEnds, Face, FaceLoops, LoopBoundary, LoopRing, Sense,
 };
 
 use super::{
-    chained, coedge_trace, evaluated, joint_tolerance, Index, Line, Revolved, Trace, SAMPLES,
+    chained, coedge_trace, evaluated, is_bare_ring, joint_tolerance, position, Line, Revolved,
+    Trace, SAMPLES,
 };
 
 /// A seam edge that the writer adds to a band face: the face, the edge, and
@@ -96,7 +98,7 @@ impl Band {
 /// two rings run opposite ways about the axis.
 pub(super) fn seam(
     ctx: &DecodeContext<'_>,
-    index: &Index<'_>,
+    index: &ModelIndex<'_>,
     face: &Face,
     surface: &SurfaceGeometry,
     form: &Revolved,
@@ -112,24 +114,24 @@ pub(super) fn seam(
     let [kept, merged] = stated.as_slice() else {
         return Ok(None);
     };
-    if !index.is_bare_ring(kept) || !index.is_bare_ring(merged) {
+    if !is_bare_ring(index, kept) || !is_bare_ring(index, merged) {
         return Ok(None);
     }
     let vertex = |coedge: &Coedge| {
-        let edge = index.edges.get(coedge.edge.as_str())?;
+        let edge = index.edges(coedge.edge.as_str(), StandardIndex)?;
         let ends = edge.ends.as_ref()?;
         (ends.start == ends.end).then(|| ends.start.clone())
     };
     let (Some(vertex_a), Some(vertex_b)) = (vertex(ring_a), vertex(ring_b)) else {
         return Ok(None);
     };
-    let (Some(from), Some(to)) = (index.position(&vertex_a), index.position(&vertex_b)) else {
+    let (Some(from), Some(to)) = (position(index, &vertex_a), position(index, &vertex_b)) else {
         return Ok(None);
     };
     let Some(at_a) = form.parameters(from) else {
         return Ok(None);
     };
-    let tolerance = joint_tolerance(index.ir);
+    let tolerance = joint_tolerance(index.ir());
     let chord = to.vector_from(from);
     let length = chord.norm();
     let direction = Vector3::new(chord.x / length, chord.y / length, chord.z / length);
@@ -143,14 +145,14 @@ pub(super) fn seam(
             CoedgeId::try_from(super::super::derived_id(face, "coedge", "seam-reversed")?).ok()?;
         let pcurves = [&ring_a.id, &forward, &ring_b.id, &reversed]
             .map(|coedge| super::super::derived_id(coedge.as_str(), "pcurve", "analytic"));
-        let taken = index.curves.contains_key(curve.as_str())
-            || index.edges.contains_key(edge.as_str())
-            || index.coedges.contains_key(forward.as_str())
-            || index.coedges.contains_key(reversed.as_str())
+        let taken = index.curves(curve.as_str(), StandardIndex).is_some()
+            || index.edges(edge.as_str(), StandardIndex).is_some()
+            || index.coedges(forward.as_str(), StandardIndex).is_some()
+            || index.coedges(reversed.as_str(), StandardIndex).is_some()
             || pcurves.iter().any(|pcurve| {
                 pcurve
                     .as_deref()
-                    .is_none_or(|pcurve| index.pcurves.contains(pcurve))
+                    .is_none_or(|pcurve| index.pcurves(pcurve, StandardIndex).is_some())
             });
         (!taken).then_some((curve, edge, forward, reversed))
     };
@@ -204,7 +206,7 @@ pub(super) fn seam(
         trace_b,
         Trace::Line(seam_trace(&reversed, Sense::Reversed)),
     ];
-    let Some(chain) = chained(index.ir, form, traced) else {
+    let Some(chain) = chained(index.ir(), form, traced) else {
         return Ok(None);
     };
     let Ok(ring) = LoopRing::new(

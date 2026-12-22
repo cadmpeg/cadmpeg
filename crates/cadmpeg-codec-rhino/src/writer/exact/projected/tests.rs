@@ -166,8 +166,24 @@ fn at(spline: &Spline, parameter: f64) -> [f64; 4] {
     value(&piece.poles, (parameter - from) / (to - from))
 }
 
+/// The B-spline basis function `index` of `degree` over `knots` at
+/// `parameter`, from its recursive definition.
+fn basis(knots: &[f64], index: usize, degree: usize, parameter: f64) -> f64 {
+    if degree == 0 {
+        return f64::from(knots[index] <= parameter && parameter < knots[index + 1]);
+    }
+    let ratio = |part: f64, width: f64| if width > 0.0 { part / width } else { 0.0 };
+    let end = index + degree;
+    ratio(parameter - knots[index], knots[end] - knots[index])
+        * basis(knots, index, degree - 1, parameter)
+        + ratio(
+            knots[end + 1] - parameter,
+            knots[end + 1] - knots[index + 1],
+        ) * basis(knots, index + 1, degree - 1, parameter)
+}
+
 #[test]
-fn a_knot_span_window_clamps_to_the_values_of_the_whole_spline() {
+fn a_clamped_range_keeps_the_points_of_the_spline() {
     for (degree, knots) in [
         (1, vec![0.0, 0.0, 0.3, 0.7, 1.0, 1.0]),
         (
@@ -199,12 +215,34 @@ fn a_knot_span_window_clamps_to_the_values_of_the_whole_spline() {
         breaks.retain(|knot| start <= *knot && *knot <= end);
         breaks.dedup();
         assert!(breaks.len() > 2);
-        for pair in breaks.windows(2) {
-            let [lo, hi] = [pair[0], pair[1]];
-            let whole = spline.clamped(lo, hi).expect("a knot span");
-            let local = spline.window(lo, hi).clamped(lo, hi).expect("a knot span");
-            assert_eq!(local.knots, whole.knots, "degree {degree}, [{lo}, {hi}]");
-            assert_eq!(local.poles, whole.poles, "degree {degree}, [{lo}, {hi}]");
+        let middles: Vec<f64> = breaks
+            .windows(2)
+            .map(|pair| f64::midpoint(pair[0], pair[1]))
+            .collect();
+        breaks.extend(middles);
+        breaks.sort_by(f64::total_cmp);
+        let point = |spline: &Spline, parameter: f64| -> [f64; 4] {
+            std::array::from_fn(|lane| {
+                (0..spline.poles.len())
+                    .map(|index| {
+                        basis(&spline.knots, index, degree, parameter) * spline.poles[index][lane]
+                    })
+                    .sum()
+            })
+        };
+        for (at, &lo) in breaks.iter().enumerate() {
+            for &hi in &breaks[at + 1..] {
+                let piece = spline.clamped(lo, hi).expect("a range of the domain");
+                assert_eq!(piece.domain(), [lo, hi], "degree {degree}");
+                for share in [0.0, 0.2, 0.5, 0.9] {
+                    let parameter = lo + share * (hi - lo);
+                    let (expected, found) = (point(&spline, parameter), point(&piece, parameter));
+                    assert!(
+                        (0..4).all(|lane| (expected[lane] - found[lane]).abs() <= 1e-12),
+                        "degree {degree}, [{lo}, {hi}] at {parameter}: {found:?} for {expected:?}"
+                    );
+                }
+            }
         }
     }
 }

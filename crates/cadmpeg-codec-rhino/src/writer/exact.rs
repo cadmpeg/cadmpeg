@@ -173,11 +173,10 @@ impl Spline {
         self.knots.insert(span + 1, value);
     }
 
-    /// The part of this spline that [`Self::clamped`] reads over `[lo, hi]`,
-    /// whose ends are neighbouring distinct knots of the domain: the control
-    /// points and knots of the spans at both ends. Knot insertion computes
-    /// the same values in it as in the whole spline.
-    pub(super) fn window(&self, lo: f64, hi: f64) -> Self {
+    /// The control points and knots of the spans from the one that holds `lo`
+    /// to the one that holds `hi`: the part of this spline that knot
+    /// insertion at these two parameters reads.
+    fn window(&self, lo: f64, hi: f64) -> Self {
         let degree = self.degree;
         let last = self.poles.len() - 1;
         let span = |value: f64| {
@@ -205,7 +204,7 @@ impl Spline {
             ));
         }
         let degree = self.degree;
-        let mut spline = self.clone();
+        let mut spline = self.window(lo, hi);
         for value in [lo, hi] {
             while spline.multiplicity(value) < degree {
                 spline.insert(value);

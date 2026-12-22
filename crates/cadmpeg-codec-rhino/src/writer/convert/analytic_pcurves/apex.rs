@@ -8,13 +8,16 @@ use cadmpeg_core::decode::{DecodeContext, ResourceLimit};
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::geometry::SurfaceGeometry;
 use cadmpeg_ir::ids::{CoedgeId, EdgeId, LoopId, VertexId};
+use cadmpeg_ir::index::{ModelIndex, StandardIndex};
 use cadmpeg_ir::math::{Point2, Point3};
 use cadmpeg_ir::scalar::PositiveLength;
 use cadmpeg_ir::topology::{
     Coedge, Edge, EdgeCarrier, EdgeEnds, Face, LoopBoundary, LoopRing, Sense,
 };
 
-use super::{chained, coedge_trace, joint_tolerance, Index, Line, Revolved, Trace};
+use super::{
+    chained, coedge_trace, is_bare_ring, joint_tolerance, position, Line, Revolved, Trace,
+};
 use crate::writer::EPS_WRITE_DEGENERATE;
 
 /// A singular trim that the writer adds to a cone face at its apex: the
@@ -77,7 +80,7 @@ impl Apex {
 /// loop with the apex coedge does not close in the parameters.
 pub(super) fn trim(
     ctx: &DecodeContext<'_>,
-    index: &Index<'_>,
+    index: &ModelIndex<'_>,
     face: &Face,
     surface: &SurfaceGeometry,
     form: &Revolved,
@@ -90,7 +93,7 @@ pub(super) fn trim(
     let ([coedges], [loop_id]) = (face_loops, stated.as_slice()) else {
         return Ok(None);
     };
-    if !index.is_bare_ring(loop_id) {
+    if !is_bare_ring(index, loop_id) {
         return Ok(None);
     }
     let mut traced = Vec::with_capacity(coedges.len() + 1);
@@ -100,7 +103,7 @@ pub(super) fn trim(
         };
         traced.push(trace);
     }
-    let tolerance = joint_tolerance(index.ir);
+    let tolerance = joint_tolerance(index.ir());
     let height = -form.radius / form.slope;
     let apex = Point3::new(
         form.origin.x + form.z.x * height,
@@ -108,21 +111,27 @@ pub(super) fn trim(
         form.origin.z + form.z.z * height,
     );
     let end_vertex = |coedge: &Coedge| {
-        let ends = index.edges.get(coedge.edge.as_str())?.ends.as_ref()?;
+        let ends = index
+            .edges(coedge.edge.as_str(), StandardIndex)?
+            .ends
+            .as_ref()?;
         Some(match coedge.sense {
             Sense::Forward => ends.end.clone(),
             Sense::Reversed => ends.start.clone(),
         })
     };
     let start_vertex = |coedge: &Coedge| {
-        let ends = index.edges.get(coedge.edge.as_str())?.ends.as_ref()?;
+        let ends = index
+            .edges(coedge.edge.as_str(), StandardIndex)?
+            .ends
+            .as_ref()?;
         Some(match coedge.sense {
             Sense::Forward => ends.start.clone(),
             Sense::Reversed => ends.end.clone(),
         })
     };
     let at_apex = |id: &VertexId| {
-        let distance = index.position(id)?.distance(apex);
+        let distance = position(index, id)?.distance(apex);
         (distance <= tolerance).then_some(distance)
     };
     let count = coedges.len();
@@ -174,15 +183,16 @@ pub(super) fn trim(
         let face = face.id.as_str();
         let edge = EdgeId::try_from(super::super::derived_id(face, "edge", "apex")?).ok()?;
         let coedge = CoedgeId::try_from(super::super::derived_id(face, "coedge", "apex")?).ok()?;
-        let taken = index.edges.contains_key(edge.as_str())
-            || index.coedges.contains_key(coedge.as_str())
+        let taken = index.edges(edge.as_str(), StandardIndex).is_some()
+            || index.coedges(coedge.as_str(), StandardIndex).is_some()
             || coedges
                 .iter()
                 .map(|record| &record.id)
                 .chain([&coedge])
                 .any(|id| {
-                    super::super::derived_id(id.as_str(), "pcurve", "analytic")
-                        .is_none_or(|pcurve| index.pcurves.contains(pcurve.as_str()))
+                    super::super::derived_id(id.as_str(), "pcurve", "analytic").is_none_or(
+                        |pcurve| index.pcurves(pcurve.as_str(), StandardIndex).is_some(),
+                    )
                 });
         (!taken).then_some((edge, coedge))
     };
@@ -201,7 +211,7 @@ pub(super) fn trim(
             rate: Point2::new(-travel.signum(), 0.0),
         }),
     );
-    let Some(chain) = chained(index.ir, form, traced) else {
+    let Some(chain) = chained(index.ir(), form, traced) else {
         return Ok(None);
     };
     let mut ring = coedges
