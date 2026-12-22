@@ -422,10 +422,14 @@ pub(crate) fn sketch_block_hosts<'a>(
                     })
                     .unwrap_or(objects.len());
                 let blocks = &objects[index + 1..end];
-                if objects
-                    .get(end)
-                    .and_then(|(_, feature)| crate::classification::classify(feature))
-                    != Some(crate::classification::FeatureClass::Extrude)
+                // A profile that lists its block definitions owns them whatever feature follows.
+                let listed =
+                    !blocks.is_empty() && profile.properties.contains_key("DissectableChildren");
+                if !listed
+                    && objects
+                        .get(end)
+                        .and_then(|(_, feature)| crate::classification::classify(feature))
+                        != Some(crate::classification::FeatureClass::Extrude)
                     || objects
                         .get(index + 1)
                         .is_some_and(|next| next.0 == objects[index].0)

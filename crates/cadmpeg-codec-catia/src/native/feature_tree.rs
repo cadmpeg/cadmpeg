@@ -192,6 +192,31 @@ pub(crate) fn compact_class(
     }))
 }
 
+/// Catalog name the second field of a compact definition prefix selects.
+pub(crate) fn declared_name(
+    ctx: &DecodeContext<'_>,
+    prefix: &[u8],
+    catalog: Option<&CatiaCatalog>,
+) -> Result<Option<String>, CodecError> {
+    let Some(fields) = prefix.get(2..) else {
+        return Ok(None);
+    };
+    let Some((_, second)) = field_token(fields) else {
+        return Ok(None);
+    };
+    let Some((token, rest)) = field_token(second) else {
+        return Ok(None);
+    };
+    if !rest.is_empty() {
+        return Ok(None);
+    }
+    let Some(entry) = catalog.and_then(|catalog| token_entry(catalog, token)) else {
+        return Ok(None);
+    };
+    retain_text(ctx, &entry.value)?;
+    Ok(Some(entry.value.clone()))
+}
+
 /// One field token at the start of `bytes` and the bytes after it: the wide
 /// field `32 <ordinal:u32le>` or one tag byte.
 fn field_token(bytes: &[u8]) -> Option<(CatiaFieldToken, &[u8])> {

@@ -1006,7 +1006,6 @@ fn drop_pre_state_records(records: &mut Records) {
     records.design_canvas_images = Vec::new();
     records.design_decal_images = Vec::new();
     records.design_mesh_features = Vec::new();
-    records.design_component_occurrences = Vec::new();
     records.design_component_naming_spaces = Vec::new();
     records.xref_references = Vec::new();
     records.body_visibilities = Vec::new();

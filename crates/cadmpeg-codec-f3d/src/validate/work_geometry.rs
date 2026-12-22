@@ -192,6 +192,37 @@ fn valid_input_selections(
                             .and_then(header)
                             .is_none_or(|next| offset.checked_add(8) == Some(next.byte_offset))
                 }
+                (
+                    crate::design::decode::placement_construction::work_planes::OFFSET_REF_TYPE,
+                    DesignWorkPlaneInput::SketchProfile(profile),
+                ) => {
+                    let offset = profile.sketch_record_offset;
+                    constructions::registered_sketch_profile(&registrations, record)
+                        && profile.sketch_record_index != 0
+                        && start < offset
+                        && record
+                            .checked_add(1)
+                            .and_then(header)
+                            .is_none_or(|nested| nested.byte_offset < offset)
+                }
+                (
+                    crate::design::decode::placement_construction::work_planes::PATH_REF_TYPE,
+                    DesignWorkPlaneInput::SketchCurve(curve),
+                ) => {
+                    let offset = curve.sketch_placement_offset;
+                    constructions::registered_path_curve_selection(&registrations, record)
+                        && curve.sketch_placement_record != 0
+                        && curve.curve_identity != 0
+                        && start < offset
+                        && record
+                            .checked_add(3)
+                            .and_then(header)
+                            .is_none_or(|identity| identity.byte_offset < offset)
+                        && record
+                            .checked_add(4)
+                            .and_then(header)
+                            .is_none_or(|next| offset.checked_add(16) == Some(next.byte_offset))
+                }
                 (TANGENT_REF_TYPE, DesignWorkPlaneInput::Recipe(input)) => {
                     let envelope =
                         |index: u32| (0..=3).any(|delta| record.checked_add(delta) == Some(index));
