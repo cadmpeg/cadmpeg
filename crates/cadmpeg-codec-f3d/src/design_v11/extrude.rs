@@ -265,6 +265,14 @@ pub(super) fn extrude(
     assumptions(prologue, source, losses);
     if let Some(controls) = stored.extrude_side_controls {
         side_controls(controls, prologue, source, &mut native_options, losses);
+        if (controls.second_prefix, controls.second) != (0, 0)
+            && stored.extrude_walls.is_some_and(|walls| walls.thin)
+        {
+            losses.push(F3dLossCode::FeatureExtrudeSideControlAssumed.note(format!(
+                "Extrude {} assumes that its thin-wall block keeps its place behind the nonzero control fields of the second side (DR-4208).",
+                source.feature
+            )));
+        }
     }
     unused(prologue, &measures, &faces, source);
     if let Some(Span::Between { start, end }) = &span {
@@ -992,10 +1000,13 @@ fn side_controls(
     native_options: &mut NativeOptions,
     losses: &mut Vec<LossNote>,
 ) {
+    use crate::design::decode::scopes::extrude::side_controls::{
+        settled_side_controls, SideSpelling,
+    };
+
     let feature = &source.feature;
-    let settled = crate::design::decode::scopes::extrude::side_controls::settled_side_controls(
-        controls, prologue,
-    );
+    let spelling = SideSpelling::of(prologue, source.scope.has_typed_references());
+    let settled = settled_side_controls(controls, prologue, spelling);
     let mut assumed = Vec::new();
     for ((key, name, value), settled) in [
         (
@@ -1029,8 +1040,9 @@ fn side_controls(
     }
     if !assumed.is_empty() {
         losses.push(F3dLossCode::FeatureExtrudeSideControlAssumed.note(format!(
-            "Extrude {feature} assumes that {} does not change the stored extent of its side (DR-4208).",
-            assumed.join(", ")
+            "Extrude {feature} assumes that {} does not change the stored extent of its side in the {} spelling (DR-4208).",
+            assumed.join(", "),
+            spelling.name()
         )));
     }
     if let Some(target) = controls.shape_target {

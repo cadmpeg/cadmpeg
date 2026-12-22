@@ -1850,7 +1850,7 @@ pub(super) fn validate_parameter_scopes(
                 start,
                 ..
             }) => {
-                let typed_references = scope_has_typed_references(scope);
+                let typed_references = scope.has_typed_references();
                 let prefix_valid = reference.map_or(
                     direct_extrude_operation_valid(
                         scope.byte_offset(),
@@ -2747,19 +2747,6 @@ pub(super) fn act_link_is_document_root(
         })
     };
     !component_entities(STANDARD_ROOT_COMPONENT_ENTITY) && component_entities(tracked)
-}
-
-/// Whether a scope stores 51-byte typed reference-table entries: the last
-/// entry's target is followed by the 7-byte entry tail and the kind string.
-pub(super) fn scope_has_typed_references(
-    scope: &records::feature::scope::DesignParameterScope,
-) -> bool {
-    scope
-        .reference_members()
-        .offsets()
-        .last()
-        .and_then(|last| scope.kind_offset().checked_sub(*last))
-        == Some(u64_from_index(crate::bytes::TYPED_LOCAL_REFERENCE_LEN) + 7)
 }
 
 /// Whether a reference-aware Extrude scope without a prologue reference

@@ -151,19 +151,47 @@ pub(crate) fn exact_extrude_side_controls(
     controls.is_stated().then_some(controls)
 }
 
+/// The reference spelling of an Extrude prologue that stores side controls.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum SideSpelling {
+    Plain,
+    Typed,
+    LegacyShifted,
+}
+
+impl SideSpelling {
+    pub(crate) fn of(prologue: DesignExtrudePrologue, typed: bool) -> Self {
+        match prologue {
+            _ if typed => Self::Typed,
+            DesignExtrudePrologue::ReferenceAware { .. } => Self::Plain,
+            _ => Self::LegacyShifted,
+        }
+    }
+
+    pub(crate) fn name(self) -> &'static str {
+        match self {
+            Self::Plain => "plain reference",
+            Self::Typed => "typed-reference",
+            Self::LegacyShifted => "legacy shifted",
+        }
+    }
+}
+
 /// Whether the first control word, the second prefix, and the second control
-/// word of `controls` each have a value whose extent is settled.
+/// word of `controls` each have a value whose extent is settled in `spelling`.
 pub(crate) fn settled_side_controls(
     controls: DesignExtrudeSideControls,
     prologue: DesignExtrudePrologue,
+    spelling: SideSpelling,
 ) -> [bool; 3] {
-    let Some(pair) = SidePair::of(prologue) else {
-        return [false; 3];
+    let extents = SidePair::of(prologue).map_or([0; 2], |pair| pair.extents);
+    let word = |extent: u32, control: u32| {
+        control == 0 || (spelling == SideSpelling::Plain && side_control_admitted(extent, control))
     };
     [
-        side_control_admitted(pair.extents[0], controls.first),
+        word(extents[0], controls.first),
         controls.second_prefix == 0,
-        side_control_admitted(pair.extents[1], controls.second),
+        word(extents[1], controls.second),
     ]
 }
 

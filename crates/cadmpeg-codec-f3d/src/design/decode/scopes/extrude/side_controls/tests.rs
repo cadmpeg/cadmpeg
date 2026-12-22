@@ -229,7 +229,7 @@ fn legacy(control: u32) -> Vec<u8> {
 fn a_legacy_through_all_side_keeps_its_control_word() {
     let members = members(5);
     for reference_count in [262, 272, 276, 283, 294] {
-        for (control, settled) in [(0, true), (2, true), (3, false)] {
+        for control in [0, 2, 3] {
             let bytes = legacy(control);
             let prologue = super::super::exact_legacy_shifted_extrude_prologue(
                 &bytes,
@@ -250,11 +250,34 @@ fn a_legacy_through_all_side_keeps_its_control_word() {
             );
             if let Some(controls) = controls {
                 assert!(extrude_side_controls_admitted(controls, prologue, 6));
+                let spelling = SideSpelling::of(prologue, false);
+                assert_eq!(spelling, SideSpelling::LegacyShifted);
                 assert_eq!(
-                    settled_side_controls(controls, prologue),
-                    [settled, true, true]
+                    settled_side_controls(controls, prologue, spelling),
+                    [false, true, true]
                 );
             }
+        }
+    }
+}
+
+#[test]
+fn control_word_two_is_settled_in_the_plain_spelling_only() {
+    let members = members(5);
+    for (typed, spelling) in [(false, SideSpelling::Plain), (true, SideSpelling::Typed)] {
+        for (fields, settled) in [
+            ((2, 0, 2), [!typed, true, !typed]),
+            ((2, 1, 0), [!typed, false, true]),
+            ((0, 0, 3), [true, true, false]),
+        ] {
+            let (bytes, _) = frame(typed, (2, 0), [4, 4], fields);
+            let prologue = prologue(&bytes, typed, &members).expect("a two-sided prologue");
+            assert_eq!(SideSpelling::of(prologue, typed), spelling);
+            assert_eq!(
+                settled_side_controls(stated(fields), prologue, spelling),
+                settled,
+                "typed {typed}, {fields:?}"
+            );
         }
     }
 }

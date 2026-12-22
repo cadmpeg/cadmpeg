@@ -4806,6 +4806,16 @@ impl DesignParameterScope {
         self.extrude().and_then(|extrude| extrude.extrude_prologue)
     }
 
+    /// Whether the scope stores 51-byte typed reference-table entries: the last
+    /// entry's target is followed by the 7-byte entry tail and the kind string.
+    pub(crate) fn has_typed_references(&self) -> bool {
+        self.reference_members()
+            .offsets()
+            .last()
+            .and_then(|last| self.kind_offset().checked_sub(*last))
+            == Some(u64_from_index(crate::bytes::TYPED_LOCAL_REFERENCE_LEN) + 7)
+    }
+
     pub(crate) fn extrude_side_controls(&self) -> Option<DesignExtrudeSideControls> {
         self.extrude()
             .and_then(|extrude| extrude.extrude_side_controls)
