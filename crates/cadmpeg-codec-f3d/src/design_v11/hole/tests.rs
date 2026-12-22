@@ -19,6 +19,7 @@ use crate::records::topology::construction::DesignConstructionOperandGroup;
 use crate::records::topology::face::{DesignFaceOperand, DesignFaceOperandDraft};
 use crate::records::topology::historical_context::DesignHistoricalFaceSupportContext;
 use cadmpeg_core::serde_erase::json;
+use cadmpeg_ir::report::loss::LossNote;
 
 fn located<T>(value: T) -> Located<T> {
     Located { value, offset: 0 }
@@ -202,12 +203,11 @@ fn type_row(
 }
 
 /// The target records of a hole with `groups`, `None` where they are unread,
-/// and whether the hole notes an unverified participant body and an assumed
-/// body group.
+/// and the losses of the hole.
 fn target_records(
     groups: Vec<DesignConstructionOperandGroup>,
     row: Option<crate::records::entity_header::SegmentType>,
-) -> (Option<Vec<i64>>, [bool; 2]) {
+) -> (Option<Vec<i64>>, Vec<LossNote>) {
     let mut document = Document::new([hole_scope(extent())])
         .groups(groups)
         .parameter("HoleDiameter", LENGTH, number(4.0))
@@ -227,33 +227,31 @@ fn target_records(
         assert!(stated.complete(), "{:?}", stated.losses);
         Some(names(selection))
     };
-    (
-        records,
-        [
-            F3dLossCode::HoleParticipantBodyUnverified,
-            F3dLossCode::HoleParticipantBodiesAssumed,
-        ]
-        .map(|code| stated.noted(code)),
-    )
+    (records, stated.losses)
+}
+
+/// Whether `losses` note an unverified participant body.
+fn unverified(losses: &[LossNote]) -> bool {
+    let code = F3dLossCode::HoleParticipantBodyUnverified.kind();
+    losses.iter().any(|loss| loss.code == code)
 }
 
 #[test]
 fn a_hole_names_every_member_of_its_body_group_as_a_target() {
     use crate::records::feature::path_features::pipe::BODY_GUID;
-    for (role, assumed) in [
-        (DesignOperandRole::BODIES_A, false),
-        (DesignOperandRole::BODIES_B, true),
-    ] {
-        let groups = || vec![group(1, 80, &[81, 91], role)];
-        assert_eq!(
-            target_records(groups(), Some(type_row(BODY_GUID, 1, &[81, 91]))),
-            (Some(vec![81, 91]), [false, assumed])
-        );
-        // The type table does not register body 91.
-        assert_eq!(
-            target_records(groups(), Some(type_row(BODY_GUID, 1, &[81]))),
-            (Some(vec![81, 91]), [true, assumed])
-        );
+    // The type table does not register body 101 in the second row.
+    for (registered, unregistered) in [(&[81, 91, 101][..], false), (&[81, 91][..], true)] {
+        let read = |ordinal, role| {
+            target_records(
+                vec![group(ordinal, 80, &[81, 91, 101], role)],
+                Some(type_row(BODY_GUID, 1, registered)),
+            )
+        };
+        let first = read(0, DesignOperandRole::BODIES_A);
+        assert_eq!(first.0, Some(vec![81, 91, 101]));
+        assert_eq!(unverified(&first.1), unregistered);
+        // The group after the parameter owners has the same meaning.
+        assert_eq!(read(4, DesignOperandRole::BODIES_B), first);
     }
 }
 
@@ -280,7 +278,9 @@ fn a_hole_without_one_group_of_whole_bodies_keeps_its_targets_unread() {
             Some(type_row(other, 1, &[81])),
         ),
     ] {
-        assert_eq!(target_records(groups, row), (None, [false, false]));
+        let (records, losses) = target_records(groups, row);
+        assert_eq!(records, None);
+        assert!(!unverified(&losses));
     }
 }
 
