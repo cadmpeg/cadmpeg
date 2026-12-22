@@ -45,11 +45,8 @@ pub struct ModelCheckpoint {
 impl ModelCheckpoint {
     /// Capture a decoded document's arena lengths.
     pub fn capture(document: &CadIr) -> Self {
-        macro_rules! capture_lengths {
-            ($($field:ident: $ty:ty, $home:ident, $doc:literal, [$($attribute:meta),*] $(, [$($schema_attr:meta),*])?;)*) => { [$(document.$home.$field.len()),*] };
-        }
         Self {
-            lengths: crate::document::arena_registry!(capture_lengths),
+            lengths: crate::document::arena_lengths(document),
         }
     }
 

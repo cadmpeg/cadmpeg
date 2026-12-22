@@ -21,13 +21,13 @@
 use std::cell::OnceCell;
 use std::f64::consts::PI;
 
-use super::super::dimensions::{from_cache, Bound};
+use super::super::dimensions::Bound;
 use super::super::frames::{self, held_by, relative, Placement};
 use super::super::matching::StateTopology;
-use super::super::parameters::cache_in;
 use super::super::records::DesignRecords;
 use super::super::walk::ConstructionView;
 use super::super::warning;
+use super::dimension_value;
 use crate::design::configuration::DesignConfiguration;
 use crate::design::construction::{
     AnyConstruction, AxisValue, ConstructionInput, CurveValue, FrameValue, InputReference,
@@ -337,12 +337,7 @@ fn incidence(subject: Locus, reference: Locus) -> Option<Residuals> {
 
 impl Reader<'_, '_> {
     fn value<T: Bound + Clone>(&self, dimension: &Dimension<T>) -> Option<T> {
-        let (parameter, negated) = match dimension {
-            Dimension::Literal(value) => return Some(value.clone()),
-            Dimension::Parameter(parameter) => (parameter, false),
-            Dimension::Negated(parameter) => (parameter, true),
-        };
-        from_cache(cache_in(self.index, &self.chain, parameter)?, negated)
+        dimension_value(self.index, &self.chain, dimension)
     }
 
     /// The references of an input, each read as a locus.

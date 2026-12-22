@@ -123,27 +123,14 @@ impl<K: Kinded> Walk for Construction<K> {
 
 normalize_fields! {
     struct ConstructionInput { role: _, reference, value: _, reversed: _ }
-}
-
-impl Walk for InputReference {
-    fn walk(&mut self, into: &mut Visit<'_, '_>) -> Result<(), CodecError> {
-        match self {
-            Self::Picks(selection) => selection.walk(into),
-            Self::Built(construction) => construction.walk(into),
-        }
-    }
-}
-
-impl Walk for AnyConstruction {
-    fn walk(&mut self, into: &mut Visit<'_, '_>) -> Result<(), CodecError> {
-        match self {
-            Self::Point(construction) => construction.walk(into),
-            Self::Direction(construction) => construction.walk(into),
-            Self::Axis(construction) => construction.walk(into),
-            Self::Plane(construction) => construction.walk(into),
-            Self::Frame(construction) => construction.walk(into),
-            Self::Curve(construction) => construction.walk(into),
-        }
+    enum InputReference { Picks(selection), Built(construction) }
+    enum AnyConstruction {
+        Point(construction),
+        Direction(construction),
+        Axis(construction),
+        Plane(construction),
+        Frame(construction),
+        Curve(construction),
     }
 }
 

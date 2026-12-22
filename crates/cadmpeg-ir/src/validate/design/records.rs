@@ -809,16 +809,12 @@ impl<'a> DesignRecords<'a> {
 
     /// Planar sketches owned by `owner`, in arena order.
     pub(in crate::validate) fn owned_sketches(&self, owner: &str) -> &[&'a Sketch] {
-        self.sketches_by_owner
-            .get_or_init(|| {
-                let mut map: HashMap<&'a str, Vec<&'a Sketch>> = HashMap::new();
-                for sketch in &self.ir.design.sketches {
-                    map.entry(sketch.owner.as_str()).or_default().push(sketch);
-                }
-                map
-            })
-            .get(owner)
-            .map_or(&[][..], Vec::as_slice)
+        grouped(
+            &self.sketches_by_owner,
+            &self.ir.design.sketches,
+            |sketch| sketch.owner.as_str(),
+            owner,
+        )
     }
 
     /// Planar sketch constraints of `sketch`, in arena order.
@@ -826,18 +822,12 @@ impl<'a> DesignRecords<'a> {
         &self,
         sketch: &str,
     ) -> &[&'a SketchConstraint<Planar>] {
-        self.constraints_by_sketch
-            .get_or_init(|| {
-                let mut map: HashMap<&'a str, Vec<&'a SketchConstraint<Planar>>> = HashMap::new();
-                for constraint in &self.ir.design.sketch_constraints {
-                    map.entry(constraint.sketch.as_str())
-                        .or_default()
-                        .push(constraint);
-                }
-                map
-            })
-            .get(sketch)
-            .map_or(&[][..], Vec::as_slice)
+        grouped(
+            &self.constraints_by_sketch,
+            &self.ir.design.sketch_constraints,
+            |constraint| constraint.sketch.as_str(),
+            sketch,
+        )
     }
 
     /// Planar sketch entities of `sketch`, in arena order.
@@ -845,17 +835,32 @@ impl<'a> DesignRecords<'a> {
         &self,
         sketch: &str,
     ) -> &[&'a SketchEntity<Planar>] {
-        self.entities_by_sketch
-            .get_or_init(|| {
-                let mut map: HashMap<&'a str, Vec<&'a SketchEntity<Planar>>> = HashMap::new();
-                for entity in &self.ir.design.sketch_entities {
-                    map.entry(entity.sketch.as_str()).or_default().push(entity);
-                }
-                map
-            })
-            .get(sketch)
-            .map_or(&[][..], Vec::as_slice)
+        grouped(
+            &self.entities_by_sketch,
+            &self.ir.design.sketch_entities,
+            |entity| entity.sketch.as_str(),
+            sketch,
+        )
     }
+}
+
+/// The records of `records` whose `key` is `wanted`, in arena order, from a
+/// grouping of every record that `cell` keeps.
+fn grouped<'c, 'a, T>(
+    cell: &'c OnceLock<HashMap<&'a str, Vec<&'a T>>>,
+    records: &'a [T],
+    key: fn(&'a T) -> &'a str,
+    wanted: &str,
+) -> &'c [&'a T] {
+    cell.get_or_init(|| {
+        let mut map: HashMap<&'a str, Vec<&'a T>> = HashMap::new();
+        for record in records {
+            map.entry(key(record)).or_default().push(record);
+        }
+        map
+    })
+    .get(wanted)
+    .map_or(&[][..], Vec::as_slice)
 }
 
 impl CadIr {

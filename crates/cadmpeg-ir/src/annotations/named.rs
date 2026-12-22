@@ -12,18 +12,7 @@ use crate::native::NativeRecord;
 /// The id and the delta records of each evaluation and process state of `ir`
 /// that has content.
 pub(crate) fn deltas(ir: &CadIr) -> impl Iterator<Item = (&str, &Topology)> {
-    let evaluations = ir.design.evaluations.iter().filter_map(|evaluation| {
-        Some((
-            evaluation.id.as_str(),
-            &evaluation.content.as_ref()?.delta.records,
-        ))
-    });
-    let states = ir
-        .process
-        .states
-        .iter()
-        .filter_map(|state| Some((state.id.as_str(), &state.content.as_ref()?.delta.records)));
-    evaluations.chain(states)
+    crate::give_up::stored(ir).map(|(id, delta)| (id, &delta.records))
 }
 
 /// The `(qualifier, record)` ids of each record of each delta of [`deltas`].

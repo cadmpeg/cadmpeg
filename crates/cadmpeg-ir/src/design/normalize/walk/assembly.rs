@@ -9,14 +9,8 @@ use crate::design::ops::assembly::{
 
 use super::{Visit, Walk};
 
-impl Walk for AssemblyContext {
-    fn walk(&mut self, into: &mut Visit<'_, '_>) -> Result<(), CodecError> {
-        let Self { participants } = self;
-        participants.walk(into)
-    }
-}
-
 normalize_fields! {
+    struct AssemblyContext { participants }
     struct ComponentPattern { seeds, layout, instances: _, native_options, source_settings }
     struct MirrorComponents { seeds, plane, results: _, native_options, source_settings }
     struct Place {

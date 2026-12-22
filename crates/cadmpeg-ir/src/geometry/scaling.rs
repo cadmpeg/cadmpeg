@@ -50,6 +50,18 @@ impl From<cadmpeg_core::CodecError> for ScalingError {
         Self::Resource(error)
     }
 }
+/// The scaled carrier, or the refusal that stopped its scaling.
+fn settled<T>(
+    scaled: T,
+    outcome: Result<(), ScalingError>,
+) -> Result<Result<T, ScaleRefusal>, cadmpeg_core::CodecError> {
+    match outcome {
+        Ok(()) => Ok(Ok(scaled)),
+        Err(ScalingError::Geometry(error)) => Ok(Err(error)),
+        Err(ScalingError::Resource(error)) => Err(error),
+    }
+}
+
 /// `point` times `scale`, refused with `field` when a coordinate overflows.
 fn scaled_point(
     point: FinitePoint3,
@@ -120,11 +132,8 @@ impl SolvedCurveGeometry {
         ctx: &cadmpeg_core::decode::DecodeContext<'_>,
         scale: PositiveReal,
     ) -> Result<Result<Self, ScaleRefusal>, cadmpeg_core::CodecError> {
-        match self.scale_in_place(ctx, scale) {
-            Ok(()) => Ok(Ok(self)),
-            Err(ScalingError::Geometry(error)) => Ok(Err(error)),
-            Err(ScalingError::Resource(error)) => Err(error),
-        }
+        let outcome = self.scale_in_place(ctx, scale);
+        settled(self, outcome)
     }
 
     fn scale_in_place(
@@ -167,11 +176,8 @@ impl InlineCurve {
         scale: PositiveReal,
     ) -> Result<Result<Self, ScaleRefusal>, cadmpeg_core::CodecError> {
         let mut scaled = self.clone();
-        match scaled.scale_in_place(ctx, scale) {
-            Ok(()) => Ok(Ok(scaled)),
-            Err(ScalingError::Geometry(error)) => Ok(Err(error)),
-            Err(ScalingError::Resource(error)) => Err(error),
-        }
+        let outcome = scaled.scale_in_place(ctx, scale);
+        settled(scaled, outcome)
     }
 
     fn scale_in_place(
@@ -286,11 +292,8 @@ impl SolvedSurfaceGeometry {
         ctx: &cadmpeg_core::decode::DecodeContext<'_>,
         scale: PositiveReal,
     ) -> Result<Result<Self, ScaleRefusal>, cadmpeg_core::CodecError> {
-        match self.scale_in_place(ctx, scale) {
-            Ok(()) => Ok(Ok(self)),
-            Err(ScalingError::Geometry(error)) => Ok(Err(error)),
-            Err(ScalingError::Resource(error)) => Err(error),
-        }
+        let outcome = self.scale_in_place(ctx, scale);
+        settled(self, outcome)
     }
 
     fn scale_in_place(
@@ -322,11 +325,8 @@ impl InlineSurface {
         scale: PositiveReal,
     ) -> Result<Result<Self, ScaleRefusal>, cadmpeg_core::CodecError> {
         let mut scaled = self.clone();
-        match scaled.scale_in_place(ctx, scale) {
-            Ok(()) => Ok(Ok(scaled)),
-            Err(ScalingError::Geometry(error)) => Ok(Err(error)),
-            Err(ScalingError::Resource(error)) => Err(error),
-        }
+        let outcome = scaled.scale_in_place(ctx, scale);
+        settled(scaled, outcome)
     }
 
     fn scale_in_place(
