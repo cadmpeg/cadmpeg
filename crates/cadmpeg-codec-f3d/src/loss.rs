@@ -4289,6 +4289,7 @@ mod tests {
                 "feature.extrude-start-offset-direction-assumed",
                 "feature.extrude-target-offset-assumed",
                 "feature.extrude-zero-side-taper-ignored",
+                "feature.extrude-tool-taper-assumed",
                 "feature.extrude-profile-face-order-assumed",
                 "feature.extrude-profile-face-search-capped",
                 "feature.extrude-profile-cap-faces-inferred",
