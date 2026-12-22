@@ -1,6 +1,8 @@
 use super::assert_no_groups;
 use super::assert_sole_groups;
 use super::association_links;
+use super::by_sequence;
+use super::directory_target_with_form;
 use super::integer_parameter_record;
 use super::reports_ambiguous_boundary;
 use super::token_parameter_record;
@@ -10,15 +12,13 @@ use crate::parameter::TokenValue;
 use crate::test_support::decode;
 use crate::test_support::directory_target;
 use crate::test_support::test_owned::{owned_test_file, OwnedTestEntity};
-use std::collections::BTreeMap;
 
 #[test]
 fn type126_entity_table_boundary_uses_k_and_degree() {
     for (form, k, degree) in [(0_i64, 0_i64, 0_i64), (0, 1, 1), (3, 2, 1), (5, 3, 2)] {
         let association = directory_target(1, 402);
-        let mut curve = directory_target(3, 126);
-        curve.form = form;
-        let directory = BTreeMap::from([(1, &association), (3, &curve)]);
+        let curve = directory_target_with_form(3, 126, form);
+        let directory = by_sequence([&association, &curve]);
         let expected_start =
             18 + usize::try_from(k).unwrap() * 5 + usize::try_from(degree).unwrap();
         let mut values = vec![0_i64; expected_start + 3];
@@ -41,13 +41,7 @@ fn type126_entity_table_boundary_precedes_valid_generic_alternative() {
     let target_21 = directory_target(21, 402);
     let target_23 = directory_target(23, 402);
     let curve = directory_target(25, 126);
-    let directory = BTreeMap::from([
-        (1, &target_1),
-        (7, &target_7),
-        (21, &target_21),
-        (23, &target_23),
-        (25, &curve),
-    ]);
+    let directory = by_sequence([&target_1, &target_7, &target_21, &target_23, &curve]);
     let record = integer_parameter_record(
         25,
         &[
@@ -65,15 +59,8 @@ fn type126_malformed_k_or_degree_does_not_enable_generic_recovery() {
     let target_7 = directory_target(7, 402);
     let target_21 = directory_target(21, 402);
     let target_23 = directory_target(23, 402);
-    let mut curve = directory_target(25, 126);
-    curve.form = 0;
-    let directory = BTreeMap::from([
-        (1, &target_1),
-        (7, &target_7),
-        (21, &target_21),
-        (23, &target_23),
-        (25, &curve),
-    ]);
+    let curve = directory_target(25, 126);
+    let directory = by_sequence([&target_1, &target_7, &target_21, &target_23, &curve]);
     for (k, degree) in [(0_i64, 1_i64), (-1, 0), (1, -1)] {
         let mut values = [
             126, 1, 1, 0, 0, 1, 0, 18, 21, 23, 23, 21, 21, 21, 21, 21, 23, 21, 21, 21, 23, 1, 1, 1,
@@ -92,7 +79,7 @@ fn type112_entity_table_boundary_uses_segment_count() {
     for (segment_count, expected_start) in [(1_i64, 31_usize), (2, 44)] {
         let association = directory_target(1, 402);
         let spline = directory_target(3, 112);
-        let directory = BTreeMap::from([(1, &association), (3, &spline)]);
+        let directory = by_sequence([&association, &spline]);
         let mut values = vec![0_i64; expected_start + 3];
         values[0] = 112;
         values[1] = 3;
@@ -116,13 +103,8 @@ fn type112_entity_table_boundary_precedes_valid_generic_alternatives() {
     let target_17 = directory_target(17, 402);
     let target_39 = directory_target(39, 402);
     let spline = directory_target(41, 112);
-    let directory = BTreeMap::from([
-        (1, &target_1),
-        (7, &target_7),
-        (15, &target_15),
-        (17, &target_17),
-        (39, &target_39),
-        (41, &spline),
+    let directory = by_sequence([
+        &target_1, &target_7, &target_15, &target_17, &target_39, &spline,
     ]);
     let record = integer_parameter_record(
         41,
@@ -143,13 +125,8 @@ fn type112_malformed_segment_count_does_not_enable_generic_recovery() {
     let target_17 = directory_target(17, 402);
     let target_39 = directory_target(39, 402);
     let spline = directory_target(41, 112);
-    let directory = BTreeMap::from([
-        (1, &target_1),
-        (7, &target_7),
-        (15, &target_15),
-        (17, &target_17),
-        (39, &target_39),
-        (41, &spline),
+    let directory = by_sequence([
+        &target_1, &target_7, &target_15, &target_17, &target_39, &spline,
     ]);
     for segment_count in [0_i64, -1] {
         let mut values = [
@@ -204,9 +181,8 @@ fn type106_entity_table_boundary_uses_interpretation_width() {
             _ => panic!("unexpected branch"),
         };
         let association = directory_target(1, 402);
-        let mut copious = directory_target(3, 106);
-        copious.form = form;
-        let directory = BTreeMap::from([(1, &association), (3, &copious)]);
+        let copious = directory_target_with_form(3, 106, form);
+        let directory = by_sequence([&association, &copious]);
         let record = integer_parameter_record(3, &values);
 
         assert_sole_groups(&record, &directory, expected_start, &[1], &[]);
@@ -216,9 +192,8 @@ fn type106_entity_table_boundary_uses_interpretation_width() {
 #[test]
 fn type106_form_interpretation_mismatch_does_not_enable_generic_recovery() {
     let association = directory_target(1, 402);
-    let mut copious = directory_target(3, 106);
-    copious.form = 11;
-    let directory = BTreeMap::from([(1, &association), (3, &copious)]);
+    let copious = directory_target_with_form(3, 106, 11);
+    let directory = by_sequence([&association, &copious]);
     let record = integer_parameter_record(3, &[106, 2, 1, 1, 1, 0]);
 
     assert_no_groups(&record, &directory);
@@ -227,9 +202,8 @@ fn type106_form_interpretation_mismatch_does_not_enable_generic_recovery() {
 #[test]
 fn type106_form63_rejects_nonplanar_interpretation_for_boundary_recovery() {
     let association = directory_target(1, 402);
-    let mut copious = directory_target(3, 106);
-    copious.form = 63;
-    let directory = BTreeMap::from([(1, &association), (3, &copious)]);
+    let copious = directory_target_with_form(3, 106, 63);
+    let directory = by_sequence([&association, &copious]);
     let record = integer_parameter_record(3, &[106, 2, 2, 0, 0, 0, 0, 0, 0, 1, 1, 0]);
 
     assert_no_groups(&record, &directory);
@@ -239,7 +213,7 @@ fn type106_form63_rejects_nonplanar_interpretation_for_boundary_recovery() {
 fn type116_entity_table_boundary_keeps_defaulted_display_pointer_slot() {
     let association = directory_target(1, 402);
     let point = directory_target(3, 116);
-    let directory = BTreeMap::from([(1, &association), (3, &point)]);
+    let directory = by_sequence([&association, &point]);
     let token_values = [
         vec![116, 1, 2, 3, 0, 1, 1, 0]
             .into_iter()
@@ -267,7 +241,7 @@ fn type116_entity_table_boundary_keeps_defaulted_display_pointer_slot() {
 #[test]
 fn multiple_valid_trailing_pointer_group_boundaries_are_ambiguous() {
     let association = directory_target(1, 402);
-    let directory = BTreeMap::from([(1, &association)]);
+    let directory = by_sequence([&association]);
     let record = integer_parameter_record(1, &[116, 0, 0, 2, 1, 1, 0]);
 
     let analysis = analyze_trailing_pointer_groups_for_global_table(

@@ -1,4 +1,6 @@
 use super::assert_sole_groups;
+use super::by_sequence;
+use super::directory_target_with_form;
 use super::integer_parameter_record;
 use super::token_parameter_record;
 use crate::loss::IgesLossCode;
@@ -43,9 +45,8 @@ fn fixed_envelope_entity_forms_have_registered_primary_boundaries() {
             if matches!(entity_type, 0 | 306 | 422) {
                 continue;
             }
-            let mut entry = directory_target(sequence, entity_type);
-            entry.form = form;
-            let directory = BTreeMap::from([(sequence, &entry)]);
+            let entry = directory_target_with_form(sequence, entity_type, form);
+            let directory = by_sequence([&entry]);
             let mut values = vec![TokenValue::Integer(0); PROBE_TOKEN_COUNT];
             values[0] = entity_type.into();
             let record = token_parameter_record(sequence, values);
@@ -60,7 +61,7 @@ fn fixed_envelope_entity_forms_have_registered_primary_boundaries() {
 
     for (entity_type, form) in [(0_i64, 0_i64), (306, 0)] {
         let entry = directory_target(sequence, entity_type);
-        let directory = BTreeMap::from([(sequence, &entry)]);
+        let directory = by_sequence([&entry]);
         let record = token_parameter_record(
             sequence,
             vec![entity_type.into(), form.into(), 0_i64.into()],
@@ -75,7 +76,7 @@ fn fixed_envelope_entity_forms_have_registered_primary_boundaries() {
 
     for entity_type in [600_i64, 699, 10_000, 99_999] {
         let entry = directory_target(sequence, entity_type);
-        let directory = BTreeMap::from([(sequence, &entry)]);
+        let directory = by_sequence([&entry]);
         let record = token_parameter_record(sequence, vec![entity_type.into(), 0_i64.into()]);
         assert_eq!(
             entity_primary_end(&record, &directory),
@@ -85,8 +86,7 @@ fn fixed_envelope_entity_forms_have_registered_primary_boundaries() {
         sequence += 2;
     }
 
-    let mut definition = directory_target(sequence, 322);
-    definition.form = 0;
+    let definition = directory_target(sequence, 322);
     let definition_record = token_parameter_record(
         sequence,
         vec![
@@ -116,7 +116,7 @@ fn fixed_envelope_entity_forms_have_registered_primary_boundaries() {
             5_i64.into(),
         ],
     );
-    let directory = BTreeMap::from([(definition_sequence, &definition), (sequence, &instance)]);
+    let directory = by_sequence([&definition, &instance]);
     let records = BTreeMap::from([
         (definition_sequence, &definition_record),
         (sequence, &instance_record),
@@ -342,7 +342,7 @@ fn unique_invalid_trailing_pointer_group_remains_visible() {
 fn unique_valid_trailing_pointer_group_boundary_wins() {
     let first_association = directory_target(1, 402);
     let second_association = directory_target(3, 402);
-    let directory = BTreeMap::from([(1, &first_association), (3, &second_association)]);
+    let directory = by_sequence([&first_association, &second_association]);
     let record = integer_parameter_record(1, &[116, 0, 0, 2, 3, 1, 0]);
 
     let groups = assert_sole_groups(&record, &directory, 3, &[3, 1], &[]);

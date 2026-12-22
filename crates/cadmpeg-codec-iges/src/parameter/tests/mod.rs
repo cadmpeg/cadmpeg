@@ -1,11 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use crate::directory::{DirectoryEntry, SourceStatus};
+use crate::directory::DirectoryEntry;
 use cadmpeg_core::serde_erase::json;
 use std::collections::BTreeMap;
 
 use super::analyze_trailing_pointer_groups_for_global_table;
 use super::entity_primary_end;
+use super::groups_for_candidate;
 use super::structural_pointer_group_candidates;
 use super::ParameterRecord;
 use super::Token;
@@ -14,6 +15,7 @@ use super::TrailingPointerAnalysis;
 use super::TrailingPointerGroups;
 use crate::card::scan;
 use crate::card::Section;
+use crate::test_support::directory_target;
 use crate::test_support::test_owned::{owned_test_file, OwnedTestEntity};
 
 mod advanced_entity_boundaries;
@@ -279,27 +281,52 @@ pub(super) fn directory_target_with_form(
     form: i64,
 ) -> DirectoryEntry {
     DirectoryEntry {
-        source_offset: 0,
-        source_length: Some(160),
-        sequence,
-        entity_type,
-        parameter_start: 1,
-        structure: 0,
-        line_font: Some(0),
-        level: Some(0),
-        view: Some(0),
-        transform: 0,
-        label_display: Some(0),
-        status_padding_recovered: false,
-        status: SourceStatus::from_codes([0, 0, 0, 0]),
-        line_weight: Some(0),
-        color: Some(0),
-        parameter_line_count: 1,
         form,
-        reserved: [[b' '; 8]; 2],
-        label: [b' '; 8],
-        subscript: Some(0),
+        ..directory_target(sequence, entity_type)
     }
+}
+
+/// The directory that the parameter analysis reads: each entry under its sequence.
+fn by_sequence<'a>(
+    entries: impl IntoIterator<Item = &'a DirectoryEntry>,
+) -> BTreeMap<u32, &'a DirectoryEntry> {
+    entries
+        .into_iter()
+        .map(|entry| (entry.sequence, entry))
+        .collect()
+}
+
+/// A Type 406 property of `form` at sequence 1 and a General Note at sequence 3.
+fn property_table_entries(form: i64) -> [DirectoryEntry; 2] {
+    [
+        directory_target_with_form(1, 406, form),
+        directory_target(3, 212),
+    ]
+}
+
+/// The token starts of the generic pointer group candidates of `record`.
+fn generic_starts(record: &ParameterRecord) -> Vec<usize> {
+    structural_pointer_group_candidates(record)
+        .into_iter()
+        .map(|candidate| candidate.token_start)
+        .collect()
+}
+
+/// [`generic_starts`] of the candidates that are fully valid in `directory`.
+fn valid_generic_starts(
+    record: &ParameterRecord,
+    directory: &BTreeMap<u32, &DirectoryEntry>,
+) -> Vec<usize> {
+    structural_pointer_group_candidates(record)
+        .into_iter()
+        .filter(|candidate| {
+            groups_for_candidate(record, directory, *candidate)
+                .expect("generic candidate groups")
+                .fully_valid()
+                .is_some()
+        })
+        .map(|candidate| candidate.token_start)
+        .collect()
 }
 
 #[test]

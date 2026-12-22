@@ -2,23 +2,23 @@ use super::assert_no_groups;
 use super::assert_sole_boundary;
 use super::assert_sole_groups;
 use super::association_links;
+use super::by_sequence;
+use super::directory_target_with_form;
 use super::integer_parameter_record;
 use super::reports_ambiguous_boundary;
 use super::token_parameter_record;
-use crate::parameter::groups_for_candidate;
-use crate::parameter::structural_pointer_group_candidates;
+use super::valid_generic_starts;
 use crate::parameter::TokenValue;
 use crate::test_support::decode;
 use crate::test_support::directory_target;
 use crate::test_support::test_owned::{owned_test_file, OwnedTestEntity};
-use std::collections::BTreeMap;
 
 #[test]
 fn type114_entity_table_boundary_uses_segment_dimensions() {
     for ((u_segments, v_segments), expected_start) in [((1_i64, 1_i64), 201_usize), ((2, 1), 298)] {
         let association = directory_target(1, 212);
         let surface = directory_target(3, 114);
-        let directory = BTreeMap::from([(1, &association), (3, &surface)]);
+        let directory = by_sequence([&association, &surface]);
         let mut values = vec![0_i64; expected_start + 3];
         values[0] = 114;
         values[1] = 3;
@@ -38,7 +38,7 @@ fn type114_entity_table_boundary_uses_segment_dimensions() {
 fn type114_entity_table_boundary_precedes_valid_generic_alternative() {
     let association = directory_target(1, 212);
     let surface = directory_target(3, 114);
-    let directory = BTreeMap::from([(1, &association), (3, &surface)]);
+    let directory = by_sequence([&association, &surface]);
     let mut values = vec![1_i64; 204];
     values[0] = 114;
     values[1] = 3;
@@ -60,7 +60,7 @@ fn type114_entity_table_boundary_precedes_valid_generic_alternative() {
 fn type114_malformed_segment_dimensions_do_not_enable_generic_recovery() {
     let association = directory_target(1, 212);
     let surface = directory_target(3, 114);
-    let directory = BTreeMap::from([(1, &association), (3, &surface)]);
+    let directory = by_sequence([&association, &surface]);
     for (u_segments, v_segments) in [(0_i64, 1_i64), (-1, 1), (1, 0)] {
         let mut values = vec![1_i64; 204];
         values[0] = 114;
@@ -121,9 +121,8 @@ fn type128_entity_table_boundary_uses_surface_indices() {
         [((1_i64, 1_i64, 1_i64, 1_i64), 38_usize), ((2, 1, 1, 0), 46)]
     {
         let association = directory_target(1, 212);
-        let mut surface = directory_target(3, 128);
-        surface.form = 9;
-        let directory = BTreeMap::from([(1, &association), (3, &surface)]);
+        let surface = directory_target_with_form(3, 128, 9);
+        let directory = by_sequence([&association, &surface]);
         let mut values = vec![0_i64; expected_start + 3];
         values[0] = 128;
         values[1] = k1;
@@ -143,9 +142,8 @@ fn type128_entity_table_boundary_uses_surface_indices() {
 fn type128_entity_table_boundary_precedes_valid_generic_alternative() {
     let target_1 = directory_target(1, 212);
     let target_3 = directory_target(3, 212);
-    let mut surface = directory_target(5, 128);
-    surface.form = 0;
-    let directory = BTreeMap::from([(1, &target_1), (3, &target_3), (5, &surface)]);
+    let surface = directory_target(5, 128);
+    let directory = by_sequence([&target_1, &target_3, &surface]);
     let values = [
         128, 1, 1, 1, 1, 1, 1, 0, 0, 0, 0, 1, 3, 4, 0, 1, 3, 4, 21, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1,
         1, 1, 1, 1, 1, 1, 3, 1, 3, 1, 1, 0,
@@ -159,9 +157,8 @@ fn type128_entity_table_boundary_precedes_valid_generic_alternative() {
 fn type128_malformed_indices_do_not_enable_generic_recovery() {
     let target_1 = directory_target(1, 212);
     let target_3 = directory_target(3, 212);
-    let mut surface = directory_target(5, 128);
-    surface.form = 0;
-    let directory = BTreeMap::from([(1, &target_1), (3, &target_3), (5, &surface)]);
+    let surface = directory_target(5, 128);
+    let directory = by_sequence([&target_1, &target_3, &surface]);
     for (k1, k2, m1, m2) in [(0_i64, 1_i64, 1_i64, 1_i64), (-1, 1, 0, 0), (1, 0, 2, 0)] {
         let mut values = [
             128, 1, 1, 1, 1, 1, 1, 0, 0, 0, 0, 1, 3, 4, 0, 1, 3, 4, 21, 1, 1, 1, 1, 1, 1, 1, 1, 1,
@@ -223,7 +220,7 @@ fn type144_entity_table_boundary_uses_inner_boundary_count() {
     for (inner_count, expected_start) in [(0_i64, 5_usize), (1, 6)] {
         let association = directory_target(1, 212);
         let surface = directory_target(3, 144);
-        let directory = BTreeMap::from([(1, &association), (3, &surface)]);
+        let directory = by_sequence([&association, &surface]);
         let mut values = vec![0_i64; expected_start + 3];
         values[0] = 144;
         values[1] = 1;
@@ -243,7 +240,7 @@ fn type144_entity_table_boundary_precedes_valid_generic_alternative() {
     let target_1 = directory_target(1, 212);
     let target_3 = directory_target(3, 212);
     let source = directory_target(5, 144);
-    let directory = BTreeMap::from([(1, &target_1), (3, &target_3), (5, &source)]);
+    let directory = by_sequence([&target_1, &target_3, &source]);
     let values = [144, 1, 1, 1, 3, 2, 1, 3, 0];
     let record = integer_parameter_record(5, &values);
 
@@ -254,7 +251,7 @@ fn type144_entity_table_boundary_precedes_valid_generic_alternative() {
 fn type144_malformed_inner_counts_do_not_enable_generic_recovery() {
     let association = directory_target(1, 212);
     let source = directory_target(3, 144);
-    let directory = BTreeMap::from([(1, &association), (3, &source)]);
+    let directory = by_sequence([&association, &source]);
     for values in [
         vec![144, 1, 0, -1, 0, 1, 1, 0],
         vec![144, 1, 0, 100, 0, 1, 1, 0],
@@ -352,7 +349,7 @@ fn type143_entity_table_boundary_uses_boundary_count() {
     for (boundary_count, expected_start) in [(0_i64, 4_usize), (1, 5), (2, 6)] {
         let association = directory_target(1, 212);
         let source = directory_target(3, 143);
-        let directory = BTreeMap::from([(1, &association), (3, &source)]);
+        let directory = by_sequence([&association, &source]);
         let mut values = vec![0_i64; expected_start + 3];
         values[0] = 143;
         values[1] = 1;
@@ -372,7 +369,7 @@ fn type143_entity_table_boundary_precedes_valid_generic_alternative() {
     let target_1 = directory_target(1, 212);
     let target_3 = directory_target(3, 212);
     let source = directory_target(5, 143);
-    let directory = BTreeMap::from([(1, &target_1), (3, &target_3), (5, &source)]);
+    let directory = by_sequence([&target_1, &target_3, &source]);
     let values = [143, 1, 1, 1, 2, 1, 3, 0];
     let record = integer_parameter_record(5, &values);
 
@@ -383,7 +380,7 @@ fn type143_entity_table_boundary_precedes_valid_generic_alternative() {
 fn type143_malformed_boundary_counts_do_not_enable_generic_recovery() {
     let association = directory_target(1, 212);
     let source = directory_target(3, 143);
-    let directory = BTreeMap::from([(1, &association), (3, &source)]);
+    let directory = by_sequence([&association, &source]);
     for values in [
         vec![143, 1, 1, -1, 0, 1, 1, 0],
         vec![143, 1, 1, 100, 0, 1, 1, 0],
@@ -400,7 +397,7 @@ fn type140_form0_follows_five_primary_fields() {
     let association = directory_target(1, 212);
     let property = directory_target(5, 406);
     let source = directory_target(9, 140);
-    let directory = BTreeMap::from([(1, &association), (5, &property), (9, &source)]);
+    let directory = by_sequence([&association, &property, &source]);
     let record = integer_parameter_record(9, &[140, 0, 0, 1, 2, 3, 1, 1, 1, 5]);
 
     assert_sole_groups(&record, &directory, 6, &[1], &[5]);
@@ -412,22 +409,9 @@ fn type140_table_boundary_precedes_valid_generic_alternative() {
     let association_3 = directory_target(3, 212);
     let property = directory_target(5, 406);
     let source = directory_target(9, 140);
-    let directory = BTreeMap::from([
-        (1, &association_1),
-        (3, &association_3),
-        (5, &property),
-        (9, &source),
-    ]);
+    let directory = by_sequence([&association_1, &association_3, &property, &source]);
     let record = integer_parameter_record(9, &[140, 0, 0, 1, 2, 2, 1, 3, 1, 5]);
-    let valid_starts = structural_pointer_group_candidates(&record)
-        .into_iter()
-        .filter(|candidate| {
-            groups_for_candidate(&record, &directory, *candidate)
-                .is_some_and(|groups| groups.fully_valid().is_some())
-        })
-        .map(|candidate| candidate.token_start)
-        .collect::<Vec<_>>();
-    assert_eq!(valid_starts, vec![5, 6]);
+    assert_eq!(valid_generic_starts(&record, &directory), [5, 6]);
 
     assert_sole_groups(&record, &directory, 6, &[3], &[5]);
 }
@@ -437,7 +421,7 @@ fn type140_complete_wrong_fields_keep_boundary_and_truncated_spans_do_not_recove
     let association = directory_target(1, 212);
     let property = directory_target(5, 406);
     let source = directory_target(9, 140);
-    let directory = BTreeMap::from([(1, &association), (5, &property), (9, &source)]);
+    let directory = by_sequence([&association, &property, &source]);
     let wrong_field = token_parameter_record(
         9,
         vec![
@@ -465,7 +449,7 @@ fn type308_form0_entity_table_boundary_follows_member_count() {
     let association = directory_target(1, 212);
     let property = directory_target(5, 406);
     let source = directory_target(11, 308);
-    let directory = BTreeMap::from([(1, &association), (5, &property), (11, &source)]);
+    let directory = by_sequence([&association, &property, &source]);
 
     for (members, expected_start) in [(Vec::new(), 4_usize), (vec![7_i64], 5), (vec![7, 9], 6)] {
         let member_count = i64::try_from(members.len()).expect("test member count fits");
@@ -488,12 +472,7 @@ fn type308_table_boundary_precedes_valid_generic_alternative() {
     let association_3 = directory_target(3, 212);
     let property = directory_target(5, 406);
     let source = directory_target(11, 308);
-    let directory = BTreeMap::from([
-        (1, &association_1),
-        (3, &association_3),
-        (5, &property),
-        (11, &source),
-    ]);
+    let directory = by_sequence([&association_1, &association_3, &property, &source]);
     let record = token_parameter_record(
         11,
         vec![
@@ -509,15 +488,7 @@ fn type308_table_boundary_precedes_valid_generic_alternative() {
             5.into(),
         ],
     );
-    let valid_starts = structural_pointer_group_candidates(&record)
-        .into_iter()
-        .filter(|candidate| {
-            groups_for_candidate(&record, &directory, *candidate)
-                .is_some_and(|groups| groups.fully_valid().is_some())
-        })
-        .map(|candidate| candidate.token_start)
-        .collect::<Vec<_>>();
-    assert_eq!(valid_starts, vec![5, 6]);
+    assert_eq!(valid_generic_starts(&record, &directory), [5, 6]);
 
     assert_sole_groups(&record, &directory, 6, &[3], &[5]);
 }
