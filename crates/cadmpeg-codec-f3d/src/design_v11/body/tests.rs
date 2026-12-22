@@ -549,11 +549,11 @@ pub(in crate::design_v11) fn combine_transition(
         loops: vec![11],
         coedges: vec![12, 13],
         edges: vec![14],
-        body_regions: vec![relation(7, vec![8])],
-        region_shells: vec![relation(8, vec![9])],
-        shell_faces: vec![relation(9, vec![10])],
-        face_loops: vec![relation(10, vec![11])],
-        loop_coedges: vec![relation(11, vec![12, 13])],
+        body_regions: vec![relation(7, vec![8])].into(),
+        region_shells: vec![relation(8, vec![9])].into(),
+        shell_faces: vec![relation(9, vec![10])].into(),
+        face_loops: vec![relation(10, vec![11])].into(),
+        loop_coedges: vec![relation(11, vec![12, 13])].into(),
         coedge_topology: vec![
             AsmHistoricalCoedge {
                 coedge: 12,
@@ -571,7 +571,8 @@ pub(in crate::design_v11) fn combine_transition(
                 previous: 12,
                 radial_next: 12,
             },
-        ],
+        ]
+        .into(),
         ..Default::default()
     };
     if incomplete {
@@ -1232,10 +1233,16 @@ fn a_seed_record_of_a_listed_scope_seeds_that_feature() {
 
 #[test]
 fn mirror_states_its_plane_and_its_stitch_tolerance() {
-    use crate::records::feature::mirror::{DesignMirrorConstruction, DesignMirrorToleranceSource};
+    use crate::records::feature::mirror::{DesignMirrorConstruction, DesignMirrorStitchTolerance};
     let origin = FinitePoint3::new(Point3::new(1.0, 2.0, 3.0)).unwrap();
     let plane = work_plane(73);
-    for (by_datum, by_assumption) in [(false, false), (true, false), (false, true)] {
+    for (by_datum, by_assumption, owned) in [
+        (false, false, true),
+        (true, false, true),
+        (false, true, true),
+        (false, false, false),
+        (true, false, false),
+    ] {
         let mut scope = scope(DesignFeatureKind::Mirror);
         let DesignScopePayloadMut::Mirror(slot) = scope.payload_mut() else {
             panic!("mirror scope")
@@ -1243,9 +1250,11 @@ fn mirror_states_its_plane_and_its_stitch_tolerance() {
         *slot = Some(DesignMirrorConstruction {
             count_record_index: 11,
             count_offset: 0,
-            stitch_tolerance: cadmpeg_ir::scalar::PositiveReal::new(0.001).unwrap(),
-            stitch_tolerance_offset: 0,
-            tolerance_source: DesignMirrorToleranceSource::Owner { record_index: 12 },
+            stitch_tolerance: owned.then(|| DesignMirrorStitchTolerance {
+                value: cadmpeg_ir::scalar::PositiveReal::new(0.001).unwrap(),
+                offset: 0,
+                owner_record_index: 12,
+            }),
             seed_group_record_index: 20,
             plane_group_record_index: 30,
             seed_feature_scope_record_index: None,
@@ -1274,7 +1283,7 @@ fn mirror_states_its_plane_and_its_stitch_tolerance() {
         let stated = Document::new([scope, plane.clone()])
             .groups([group(0, 20, &[21], DesignOperandRole::BODIES_B)])
             .stated();
-        assert!(stated.complete());
+        assert_eq!(stated.complete(), owned);
         assert_eq!(
             stated.noted(F3dLossCode::FeatureMirrorPlaneWorkPlaneAssumed),
             by_assumption
@@ -1287,7 +1296,7 @@ fn mirror_states_its_plane_and_its_stitch_tolerance() {
         };
         assert_eq!(
             mirror.stitch_tolerance,
-            Length::new(0.01).map(Dimension::Literal)
+            Length::new(0.01).map(Dimension::Literal).filter(|_| owned)
         );
         let selection = reference(&mirror.plane.inputs[0]);
         let pick = &picks(selection)[0];

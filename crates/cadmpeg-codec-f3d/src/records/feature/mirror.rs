@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Mirror constructions and the scope tolerance they state.
+//! Mirror constructions.
 
 use super::patterns::DesignPlane;
 use crate::records::identity::Located;
@@ -35,11 +35,6 @@ cadmpeg_core::named_optional_field!(
     "plane_selection_record_index"
 );
 cadmpeg_core::named_optional_field!(
-    deserialize_repeated_marker_offset,
-    u64,
-    "repeated_marker_offset"
-);
-cadmpeg_core::named_optional_field!(
     deserialize_seed_feature_reference_offset,
     u64,
     "seed_feature_reference_offset"
@@ -54,10 +49,11 @@ cadmpeg_core::named_optional_field!(
     u32,
     "stitch_tolerance_record_index"
 );
+cadmpeg_core::named_optional_field!(deserialize_stitch_tolerance, f64, "stitch_tolerance");
 cadmpeg_core::named_optional_field!(
-    deserialize_stitch_tolerance_scope,
-    DesignMirrorScopeTolerance,
-    "stitch_tolerance_scope"
+    deserialize_stitch_tolerance_offset,
+    u64,
+    "stitch_tolerance_offset"
 );
 /// Exact construction carried by a Mirror scope.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -70,12 +66,8 @@ pub(crate) struct DesignMirrorConstruction {
     pub(crate) count_record_index: u32,
     /// Byte offset of the evaluated count scalar.
     pub(crate) count_offset: u64,
-    /// Model-space stitch tolerance in source centimetres.
-    pub(crate) stitch_tolerance: PositiveReal,
-    /// Byte offset of the evaluated stitch-tolerance scalar.
-    pub(crate) stitch_tolerance_offset: u64,
-    /// Owner-backed or inline scope-frame tolerance carrier.
-    pub(crate) tolerance_source: DesignMirrorToleranceSource,
+    /// Stitch tolerance, when the scope owns one.
+    pub(crate) stitch_tolerance: Option<DesignMirrorStitchTolerance>,
     /// Seed group selected by the source operation.
     pub(crate) seed_group_record_index: u32,
     /// Role-`0x5` mirror-plane group.
@@ -98,11 +90,14 @@ pub(crate) struct DesignMirrorConstruction {
     pub(crate) assumed_plane_scope: Option<DesignMirrorAssumedPlaneScope>,
 }
 
-/// Native carrier of a Mirror stitch tolerance.
+/// Stitch tolerance that a parameter owner of the Mirror scope carries.
 #[derive(Debug, Clone, Copy, PartialEq)]
-pub(crate) enum DesignMirrorToleranceSource {
-    Owner { record_index: u32 },
-    Scope(DesignMirrorScopeTolerance),
+pub(crate) struct DesignMirrorStitchTolerance {
+    /// Model-space tolerance in source centimetres.
+    pub(crate) value: PositiveReal,
+    /// Byte offset of the evaluated scalar.
+    pub(crate) offset: u64,
+    pub(crate) owner_record_index: u32,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -114,9 +109,13 @@ struct DesignMirrorConstructionWire {
     /// Byte offset of the evaluated count scalar.
     count_offset: u64,
     /// Positive model-space stitch tolerance in source centimetres.
-    stitch_tolerance: f64,
-    /// Parameter-owner record carrying `stitch_tolerance`, when the source
-    /// stores the scalar in a separate owner record.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_stitch_tolerance"
+    )]
+    stitch_tolerance: Option<f64>,
+    /// Parameter-owner record carrying `stitch_tolerance`.
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
@@ -124,14 +123,12 @@ struct DesignMirrorConstructionWire {
     )]
     stitch_tolerance_record_index: Option<u32>,
     /// Byte offset of the evaluated stitch-tolerance scalar.
-    stitch_tolerance_offset: u64,
-    /// Inline scope-frame carrier used by the legacy Mirror envelope.
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_stitch_tolerance_scope"
+        deserialize_with = "deserialize_stitch_tolerance_offset"
     )]
-    stitch_tolerance_scope: Option<DesignMirrorScopeTolerance>,
+    stitch_tolerance_offset: Option<u64>,
     /// Seed group selected by the source operation.
     seed_group_record_index: u32,
     /// Role-`0x5` mirror-plane group.
@@ -239,18 +236,26 @@ impl TryFrom<DesignMirrorConstructionWire> for DesignMirrorConstruction {
         if wire.count != 2 {
             return Err("count must be 2 for Mirror".into());
         }
-        let tolerance_source = match (wire.stitch_tolerance_record_index, wire.stitch_tolerance_scope) {
-            (Some(record_index), None) => DesignMirrorToleranceSource::Owner { record_index },
-            (None, Some(scope)) => DesignMirrorToleranceSource::Scope(scope),
-            _ => return Err("stitch_tolerance_record_index and stitch_tolerance_scope require exactly one carrier".into()),
+        let stitch_tolerance = match (
+            wire.stitch_tolerance,
+            wire.stitch_tolerance_record_index,
+            wire.stitch_tolerance_offset,
+        ) {
+            (None, None, None) => None,
+            (Some(value), Some(owner_record_index), Some(offset)) => {
+                Some(DesignMirrorStitchTolerance {
+                    value: PositiveReal::new(value)
+                        .ok_or("stitch_tolerance must be positive and finite")?,
+                    offset,
+                    owner_record_index,
+                })
+            }
+            _ => return Err("stitch_tolerance, stitch_tolerance_record_index and stitch_tolerance_offset must occur together".into()),
         };
         Ok(Self {
             count_record_index: wire.count_record_index,
             count_offset: wire.count_offset,
-            stitch_tolerance: PositiveReal::new(wire.stitch_tolerance)
-                .ok_or("stitch_tolerance must be positive and finite")?,
-            stitch_tolerance_offset: wire.stitch_tolerance_offset,
-            tolerance_source,
+            stitch_tolerance,
             seed_group_record_index: wire.seed_group_record_index,
             plane_group_record_index: wire.plane_group_record_index,
             seed_feature_scope_record_index: Located::from_wire(wire.seed_feature_scope_record_index, wire.seed_feature_reference_offset, "seed_feature_scope_record_index").map_err(|_| "seed_feature_scope_record_index and seed_feature_reference_offset must occur together")?,
@@ -273,19 +278,17 @@ impl TryFrom<DesignMirrorConstructionWire> for DesignMirrorConstruction {
 
 impl From<DesignMirrorConstruction> for DesignMirrorConstructionWire {
     fn from(record: DesignMirrorConstruction) -> Self {
-        let (stitch_tolerance_record_index, stitch_tolerance_scope) = match record.tolerance_source
-        {
-            DesignMirrorToleranceSource::Owner { record_index } => (Some(record_index), None),
-            DesignMirrorToleranceSource::Scope(scope) => (None, Some(scope)),
-        };
         Self {
             count: 2,
             count_record_index: record.count_record_index,
             count_offset: record.count_offset,
-            stitch_tolerance: record.stitch_tolerance.get(),
-            stitch_tolerance_record_index,
-            stitch_tolerance_offset: record.stitch_tolerance_offset,
-            stitch_tolerance_scope,
+            stitch_tolerance: record
+                .stitch_tolerance
+                .map(|tolerance| tolerance.value.get()),
+            stitch_tolerance_record_index: record
+                .stitch_tolerance
+                .map(|tolerance| tolerance.owner_record_index),
+            stitch_tolerance_offset: record.stitch_tolerance.map(|tolerance| tolerance.offset),
             seed_group_record_index: record.seed_group_record_index,
             plane_group_record_index: record.plane_group_record_index,
             seed_feature_scope_record_index: record
@@ -307,127 +310,6 @@ impl From<DesignMirrorConstruction> for DesignMirrorConstructionWire {
                 .map(|plane| FiniteVector3::from(plane.normal())),
             construction_plane_scope: record.construction_plane_scope,
             assumed_plane_scope: record.assumed_plane_scope,
-        }
-    }
-}
-
-/// Exact inline carrier for a legacy Mirror stitch tolerance.
-#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
-#[serde(
-    try_from = "DesignMirrorScopeToleranceWire",
-    into = "DesignMirrorScopeToleranceWire"
-)]
-pub(crate) struct DesignMirrorScopeTolerance {
-    /// Fixed scalar-lane marker preceding the tolerance value.
-    pub(crate) marker: DesignMirrorToleranceMarker,
-    /// Byte offset of the first scalar-lane marker.
-    pub(crate) marker_offset: u64,
-    /// First marked reference in the scalar lane.
-    pub(crate) first_reference: u32,
-    /// Byte offset of the first marked reference.
-    pub(crate) first_reference_offset: u64,
-    /// Second marked reference in the scalar lane.
-    pub(crate) second_reference: u32,
-    /// Byte offset of the second marked reference.
-    pub(crate) second_reference_offset: u64,
-}
-
-/// Scalar-lane marker and its required repeated location.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum DesignMirrorToleranceMarker {
-    Single61,
-    Repeated89(u64),
-    Repeated94(u64),
-    Repeated100(u64),
-}
-
-impl DesignMirrorToleranceMarker {
-    #[must_use]
-    pub(crate) fn code(self) -> u32 {
-        match self {
-            Self::Single61 => 61,
-            Self::Repeated89(_) => 89,
-            Self::Repeated94(_) => 94,
-            Self::Repeated100(_) => 100,
-        }
-    }
-
-    #[must_use]
-    pub(crate) fn repeated_offset(self) -> Option<u64> {
-        match self {
-            Self::Single61 => None,
-            Self::Repeated89(offset) | Self::Repeated94(offset) | Self::Repeated100(offset) => {
-                Some(offset)
-            }
-        }
-    }
-}
-
-impl TryFrom<(u32, Option<u64>)> for DesignMirrorToleranceMarker {
-    type Error = String;
-    fn try_from((marker, offset): (u32, Option<u64>)) -> Result<Self, Self::Error> {
-        match (marker, offset) {
-            (61, None) => Ok(Self::Single61),
-            (89, Some(offset)) => Ok(Self::Repeated89(offset)),
-            (94, Some(offset)) => Ok(Self::Repeated94(offset)),
-            (100, Some(offset)) => Ok(Self::Repeated100(offset)),
-            _ => Err("marker and repeated_marker_offset must identify a single 61 or repeated 89, 94, or 100 lane".into()),
-        }
-    }
-}
-
-/// Exact inline carrier for a legacy Mirror stitch tolerance.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-struct DesignMirrorScopeToleranceWire {
-    /// Fixed scalar-lane marker preceding the tolerance value.
-    marker: u32,
-    /// Byte offset of the first scalar-lane marker.
-    marker_offset: u64,
-    /// Byte offset of the repeated scalar-lane marker, when this generation
-    /// carries the marker twice.
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_repeated_marker_offset"
-    )]
-    repeated_marker_offset: Option<u64>,
-    /// First marked reference in the scalar lane.
-    first_reference: u32,
-    /// Byte offset of the first marked reference.
-    first_reference_offset: u64,
-    /// Second marked reference in the scalar lane.
-    second_reference: u32,
-    /// Byte offset of the second marked reference.
-    second_reference_offset: u64,
-}
-
-impl TryFrom<DesignMirrorScopeToleranceWire> for DesignMirrorScopeTolerance {
-    type Error = String;
-    fn try_from(wire: DesignMirrorScopeToleranceWire) -> Result<Self, Self::Error> {
-        Ok(Self {
-            marker: DesignMirrorToleranceMarker::try_from((
-                wire.marker,
-                wire.repeated_marker_offset,
-            ))?,
-            marker_offset: wire.marker_offset,
-            first_reference: wire.first_reference,
-            first_reference_offset: wire.first_reference_offset,
-            second_reference: wire.second_reference,
-            second_reference_offset: wire.second_reference_offset,
-        })
-    }
-}
-
-impl From<DesignMirrorScopeTolerance> for DesignMirrorScopeToleranceWire {
-    fn from(record: DesignMirrorScopeTolerance) -> Self {
-        Self {
-            marker: record.marker.code(),
-            marker_offset: record.marker_offset,
-            repeated_marker_offset: record.marker.repeated_offset(),
-            first_reference: record.first_reference,
-            first_reference_offset: record.first_reference_offset,
-            second_reference: record.second_reference,
-            second_reference_offset: record.second_reference_offset,
         }
     }
 }

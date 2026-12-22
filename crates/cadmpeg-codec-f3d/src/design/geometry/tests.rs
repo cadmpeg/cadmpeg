@@ -846,7 +846,8 @@ fn historical_edge_positions_require_a_complete_state_chain() {
             edge: 7,
             start_vertex: 8,
             end_vertex: 9,
-        }],
+        }]
+        .into(),
         vertex_points: vec![
             crate::history_records::AsmHistoricalCarrierBinding {
                 entity: 8,
@@ -856,7 +857,8 @@ fn historical_edge_positions_require_a_complete_state_chain() {
                 entity: 9,
                 carrier: 19,
             },
-        ],
+        ]
+        .into(),
         point_positions: vec![
             crate::history_records::AsmHistoricalPoint {
                 point: 18,
@@ -866,7 +868,8 @@ fn historical_edge_positions_require_a_complete_state_chain() {
                 point: 19,
                 position: Point3::new(4.0, 5.0, 6.0),
             },
-        ],
+        ]
+        .into(),
         ..crate::history_records::AsmHistoricalTopology::default()
     };
     assert_eq!(
@@ -897,11 +900,13 @@ fn historical_region_faces_follow_complete_ownership_hierarchy() {
         body_regions: vec![AsmHistoricalRelation {
             owner_ref: 1,
             member_refs: vec![2],
-        }],
+        }]
+        .into(),
         region_shells: vec![AsmHistoricalRelation {
             owner_ref: 2,
             member_refs: vec![3, 4],
-        }],
+        }]
+        .into(),
         shell_faces: vec![
             AsmHistoricalRelation {
                 owner_ref: 3,
@@ -911,7 +916,8 @@ fn historical_region_faces_follow_complete_ownership_hierarchy() {
                 owner_ref: 4,
                 member_refs: vec![6, 7],
             },
-        ],
+        ]
+        .into(),
         ..AsmHistoricalTopology::default()
     };
 

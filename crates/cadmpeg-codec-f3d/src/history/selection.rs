@@ -1173,9 +1173,6 @@ pub(crate) fn bind_selection_history(
             selection.historical_face_candidates = candidates;
         }
     }
-    for history in histories {
-        history.clear_topologies();
-    }
 }
 
 /// Resolve persistent circular-pattern axis identities in the feature input topology.
@@ -2399,41 +2396,57 @@ pub(super) fn unique_entity_selection_edge(
     unique
 }
 
-pub(crate) fn bind_edge_identity_history(
-    operands: &mut [DesignEdgeIdentityOperand],
-    _identities: &[crate::records::topology::construction::DesignConstructionOperandIdentity],
-    scopes: &[crate::records::feature::scope::DesignParameterScope],
-    histories: super::binding_histories::BindingHistories<'_>,
-    scope_histories: &HashMap<String, String>,
-    lineage_scopes: &HashSet<String>,
-) {
-    struct EdgeTreatmentTransitionCandidates {
-        radii: Vec<crate::records::topology::edge_identity::DesignEdgeTreatmentRadiusCandidate>,
-        treatment_edges: Vec<i64>,
-        deleted_edges: Vec<i64>,
-    }
-    struct EdgeIdentityUpdate {
-        position: usize,
-        treatment_radius_candidates:
-            Vec<crate::records::topology::edge_identity::DesignEdgeTreatmentRadiusCandidate>,
-        transition_edge_candidates: Vec<i64>,
-        resolved_edge_slot: Option<i64>,
-        resolution_identity_id: Option<String>,
-    }
+pub(super) struct EdgeTreatmentTransitionCandidates {
+    radii: Vec<crate::records::topology::edge_identity::DesignEdgeTreatmentRadiusCandidate>,
+    treatment_edges: Vec<i64>,
+    deleted_edges: Vec<i64>,
+}
 
-    if projection_was_finalized(histories.get()) || operands.is_empty() {
-        return;
+pub(super) struct EdgeIdentityUpdate {
+    position: usize,
+    treatment_radius_candidates:
+        Vec<crate::records::topology::edge_identity::DesignEdgeTreatmentRadiusCandidate>,
+    transition_edge_candidates: Vec<i64>,
+    resolved_edge_slot: Option<i64>,
+    resolution_identity_id: Option<String>,
+}
+
+pub(super) struct EdgeIdentityJob<'a> {
+    position: usize,
+    scope: &'a crate::records::feature::scope::DesignParameterScope,
+    current_state_id: Option<i64>,
+}
+
+pub(super) struct EdgeIdentityPlan<'a> {
+    snapshot: &'a [DesignEdgeIdentityOperand],
+    lineage_scopes: &'a HashSet<String>,
+    compact_group_counts: FastMap<(&'a str, u32, u32), Option<usize>>,
+}
+
+pub(super) type PreparedEdgeIdentityHistory<'a> = (
+    EdgeIdentityPlan<'a>,
+    Vec<(usize, usize, EdgeIdentityJob<'a>)>,
+);
+
+pub(super) fn prepare_edge_identity_history<'a>(
+    operands: &'a mut [DesignEdgeIdentityOperand],
+    scopes: &'a [crate::records::feature::scope::DesignParameterScope],
+    histories: &[AsmHistory],
+    scope_histories: &HashMap<String, String>,
+    lineage_scopes: &'a HashSet<String>,
+) -> Option<PreparedEdgeIdentityHistory<'a>> {
+    if projection_was_finalized(histories) || operands.is_empty() {
+        return None;
     }
     let scopes_by_key = super::binding_histories::scope_index(scopes);
     let local_ids = operands
         .iter()
         .map(|operand| operand.local_id)
         .collect::<Vec<_>>();
-    let history_identities =
-        HistoricalIdentityIndex::build(histories.get(), local_ids.iter().copied());
-    let multi_history = histories.get().len() > 1;
+    let history_identities = HistoricalIdentityIndex::build(histories, local_ids.iter().copied());
+    let multi_history = histories.len() > 1;
     let mut history_indices = FastMap::default();
-    for (index, history) in histories.get().iter().enumerate() {
+    for (index, history) in histories.iter().enumerate() {
         history_indices
             .entry(history.id.as_str())
             .and_modify(|slot| *slot = None)
@@ -2491,7 +2504,7 @@ pub(crate) fn bind_edge_identity_history(
                     (
                         history_index,
                         HistoricalIdentityIndex::build(
-                            std::slice::from_ref(&histories.get()[history_index]),
+                            std::slice::from_ref(&histories[history_index]),
                             local_ids.iter().copied(),
                         ),
                     )
@@ -2505,7 +2518,7 @@ pub(crate) fn bind_edge_identity_history(
                         (
                             history_index,
                             HistoricalIdentityIndex::build(
-                                std::slice::from_ref(&histories.get()[history_index]),
+                                std::slice::from_ref(&histories[history_index]),
                                 local_ids.iter().copied(),
                             ),
                         )
@@ -2538,7 +2551,7 @@ pub(crate) fn bind_edge_identity_history(
             }
         }
         let Some((history_index, history)) = bound_history
-            .and_then(|history_index| Some((history_index, histories.get().get(history_index)?)))
+            .and_then(|history_index| Some((history_index, histories.get(history_index)?)))
         else {
             continue;
         };
@@ -2556,193 +2569,238 @@ pub(crate) fn bind_edge_identity_history(
         jobs.push((
             history_index,
             previous_index,
-            (position, scope, current_state_id),
+            EdgeIdentityJob {
+                position,
+                scope,
+                current_state_id,
+            },
         ));
     }
-    let batches = {
-        let snapshot: &[DesignEdgeIdentityOperand] = operands;
-        let mut compact_group_counts = FastMap::<(&str, u32, u32), Option<usize>>::default();
-        for operand in snapshot {
+    let snapshot: &[DesignEdgeIdentityOperand] = operands;
+    let mut compact_group_counts = FastMap::<(&str, u32, u32), Option<usize>>::default();
+    for operand in snapshot {
+        let Some(stream) = crate::ids::native_stream(&operand.id) else {
+            continue;
+        };
+        let key = (
+            stream,
+            operand.scope_record_index,
+            operand.group_record_index,
+        );
+        compact_group_counts
+            .entry(key)
+            .and_modify(|count| {
+                *count = count.and_then(|count| operand.layout().is_compact().then_some(count + 1));
+            })
+            .or_insert(operand.layout().is_compact().then_some(1));
+    }
+    Some((
+        EdgeIdentityPlan {
+            snapshot,
+            lineage_scopes,
+            compact_group_counts,
+        },
+        jobs,
+    ))
+}
+
+impl EdgeIdentityPlan<'_> {
+    pub(super) fn visit(
+        &self,
+        histories: &[AsmHistory],
+        (history_index, previous_index): (usize, usize),
+        topology: &AsmHistoricalTopology,
+        group: Vec<EdgeIdentityJob<'_>>,
+        stepped_by_state: &mut FastMap<usize, Option<Box<AsmHistoricalTopology>>>,
+        updates: &mut Vec<EdgeIdentityUpdate>,
+    ) {
+        let Some(history) = histories.get(history_index) else {
+            return;
+        };
+        let Some(previous_state) = history.states().get(previous_index) else {
+            return;
+        };
+        let previous_state_id = previous_state.state_id;
+        let mut treatment_candidates_by_current =
+            FastMap::<i64, Option<EdgeTreatmentTransitionCandidates>>::default();
+        for EdgeIdentityJob {
+            position,
+            scope,
+            current_state_id,
+        } in group
+        {
+            let Some(operand) = self.snapshot.get(position) else {
+                continue;
+            };
             let Some(stream) = crate::ids::native_stream(&operand.id) else {
                 continue;
             };
-            let key = (
-                stream,
-                operand.scope_record_index,
-                operand.group_record_index,
-            );
-            compact_group_counts
-                .entry(key)
-                .and_modify(|count| {
-                    *count =
-                        count.and_then(|count| operand.layout().is_compact().then_some(count + 1));
-                })
-                .or_insert(operand.layout().is_compact().then_some(1));
-        }
-        super::binding_histories::visit_histories_with_topology(
-            histories,
-            jobs,
-            true,
-            |histories,
-             history_index,
-             previous_index,
-             topology,
-             group,
-             updates: &mut Vec<EdgeIdentityUpdate>| {
-                let Some(history) = histories.get(history_index) else {
-                    return;
-                };
-                let Some(previous_state) = history.states().get(previous_index) else {
-                    return;
-                };
-                let previous_state_id = previous_state.state_id;
-                let mut current_topologies: FastMap<
-                    i64,
-                    Option<std::sync::Arc<crate::history_records::AsmHistoricalTopology>>,
-                > = FastMap::default();
-                let mut treatment_candidates_by_current =
-                    FastMap::<i64, Option<EdgeTreatmentTransitionCandidates>>::default();
-                for (position, scope, current_state_id) in group {
-                    let Some(operand) = snapshot.get(position) else {
-                        continue;
-                    };
-                    let Some(stream) = crate::ids::native_stream(&operand.id) else {
-                        continue;
-                    };
-                    let mut treatment_radius_candidates = Vec::new();
-                    let mut transition_edge_candidates = Vec::new();
-                    if let Some(current_state_id) = current_state_id {
-                        let cached = treatment_candidates_by_current
-                            .entry(current_state_id)
-                            .or_insert_with(|| {
-                                let result_arc = current_topologies
-                                    .entry(current_state_id)
-                                    .or_insert_with(|| {
-                                        let mut current_states = history
-                                            .states()
-                                            .iter()
-                                            .filter(|state| state.state_id == current_state_id);
-                                        let current_state = current_states.next()?;
-                                        if current_states.next().is_some()
-                                            || !history_state_reaches(
-                                                history,
-                                                current_state,
-                                                previous_state_id,
-                                            )
-                                        {
-                                            return None;
-                                        }
-                                        history.topology(current_state)
-                                    })
-                                    .clone();
-                                let result = result_arc.as_deref()?;
-                                let mut treatment_cache =
-                                    super::treatment_index::TreatmentCache::default();
-                                let mut preceding_faces = FastSet::default();
-                                for face in &topology.faces {
-                                    preceding_faces.insert(*face);
-                                }
-                                let inserted_faces = result
-                                    .faces
-                                    .iter()
-                                    .copied()
-                                    .filter(|face| !preceding_faces.contains(face))
-                                    .collect::<Vec<_>>();
-                                let mut result_edges = FastSet::default();
-                                for edge in &result.edges {
-                                    result_edges.insert(*edge);
-                                }
-                                let deleted_edges = topology
-                                    .edges
-                                    .iter()
-                                    .copied()
-                                    .filter(|edge| !result_edges.contains(edge))
-                                    .collect::<Vec<_>>();
-                                let (radii, treatment_edges) = treatment_edge_candidates(
-                                    None,
-                                    &inserted_faces,
-                                    result,
-                                    topology,
-                                    &deleted_edges,
-                                    &mut treatment_cache,
-                                );
-                                Some(EdgeTreatmentTransitionCandidates {
-                                    radii,
-                                    treatment_edges,
-                                    deleted_edges,
-                                })
-                            });
-                        if let Some(candidates) = cached.as_ref() {
-                            treatment_radius_candidates.clone_from(&candidates.radii);
-                            let mut treatment_edges = candidates.treatment_edges.clone();
-                            // The geometric chain is transition-scoped. The deleted-
-                            // set fallback is group-scoped because its proof depends
-                            // on this operand group's compact member count.
-                            if lineage_scopes.contains(&scope.id) {
-                                if treatment_edges.len() != 1 {
-                                    treatment_edges.clear();
-                                    treatment_radius_candidates.clear();
-                                }
-                            } else if treatment_edges.is_empty() {
-                                let is_edge_treatment = matches!(
-                                    crate::design::design_feature_family(&scope.kind()),
-                                    Some(
-                                        crate::design::DesignFeatureFamily::Fillet
-                                            | crate::design::DesignFeatureFamily::Chamfer
-                                    )
-                                );
-                                let compact_member_count = compact_group_counts
-                                    .get(&(
-                                        stream,
-                                        operand.scope_record_index,
-                                        operand.group_record_index,
-                                    ))
-                                    .copied()
-                                    .flatten();
-                                treatment_edges = complete_compact_edge_treatment_deletions(
-                                    is_edge_treatment,
-                                    compact_member_count,
-                                    &candidates.deleted_edges,
-                                );
-                            }
-                            transition_edge_candidates = treatment_edges;
+            let mut treatment_radius_candidates = Vec::new();
+            let mut transition_edge_candidates = Vec::new();
+            if let Some(current_state_id) = current_state_id {
+                let cached = treatment_candidates_by_current
+                    .entry(current_state_id)
+                    .or_insert_with(|| {
+                        let mut current_states = history
+                            .states()
+                            .iter()
+                            .enumerate()
+                            .filter(|(_, state)| state.state_id == current_state_id);
+                        let (current_index, current_state) = current_states.next()?;
+                        if current_states.next().is_some()
+                            || !history_state_reaches(history, current_state, previous_state_id)
+                        {
+                            return None;
                         }
-                    }
-                    let mut resolved_edge_slot = None;
-                    let mut resolution_identity_id = None;
-                    if !lineage_scopes.contains(&scope.id) {
-                        let deleted_in_transition = current_state_id.and_then(|current_state_id| {
-                            treatment_candidates_by_current
-                                .get(&current_state_id)
-                                .and_then(Option::as_ref)
-                                .map(|candidates| candidates.deleted_edges.as_slice())
-                        });
-                        let direct = operand
-                            .historical
+                        let direct_transition = current_state
+                            .transition
                             .as_ref()
-                            .filter(|binding| binding.state_ids.contains(&previous_state_id))
-                            .and_then(|binding| {
-                                historical_identity_edge(binding.kind, binding.entity_ref, topology)
-                            })
-                            .filter(|edge| {
-                                deleted_in_transition.is_none_or(|deleted| deleted.contains(edge))
-                            });
-                        if let Some(edge) = direct {
-                            resolved_edge_slot = Some(edge);
-                            resolution_identity_id = Some(operand.id.clone());
-                        }
-                    }
-                    updates.push(EdgeIdentityUpdate {
-                        position,
-                        treatment_radius_candidates,
-                        transition_edge_candidates,
-                        resolved_edge_slot,
-                        resolution_identity_id,
+                            .filter(|t| t.previous_state_id == Some(previous_state_id));
+                        let held_arc;
+                        let stepped_ref = if let Some(transition) = direct_transition {
+                            stepped_by_state
+                                .entry(current_index)
+                                .or_insert_with(|| {
+                                    let mut next = topology.clone();
+                                    transition
+                                        .apply_topology_without_envelopes(&mut next)
+                                        .ok()?;
+                                    (history.topology_scope
+                                        != crate::history_records::AsmTopologyScope::Retained
+                                        || next.has_retained_rows())
+                                    .then(|| Box::new(next))
+                                })
+                                .as_deref()
+                        } else {
+                            None
+                        };
+                        let result = if let Some(next) = stepped_ref {
+                            next
+                        } else {
+                            held_arc = history.topology(current_state)?;
+                            held_arc.as_ref()
+                        };
+                        let mut treatment_cache = super::treatment_index::TreatmentCache::default();
+                        let (inserted_faces, deleted_edges) =
+                            match (stepped_ref.is_some(), direct_transition) {
+                                (true, Some(transition)) => (
+                                    transition.topology.faces.inserted.clone(),
+                                    transition.topology.edges.deleted.clone(),
+                                ),
+                                _ => {
+                                    let mut preceding_faces = FastSet::default();
+                                    for face in &topology.faces {
+                                        preceding_faces.insert(*face);
+                                    }
+                                    let inserted_faces = result
+                                        .faces
+                                        .iter()
+                                        .copied()
+                                        .filter(|face| !preceding_faces.contains(face))
+                                        .collect::<Vec<_>>();
+                                    let mut result_edges = FastSet::default();
+                                    for edge in &result.edges {
+                                        result_edges.insert(*edge);
+                                    }
+                                    let deleted_edges = topology
+                                        .edges
+                                        .iter()
+                                        .copied()
+                                        .filter(|edge| !result_edges.contains(edge))
+                                        .collect::<Vec<_>>();
+                                    (inserted_faces, deleted_edges)
+                                }
+                            };
+                        let (radii, treatment_edges) = treatment_edge_candidates(
+                            None,
+                            &inserted_faces,
+                            result,
+                            topology,
+                            &deleted_edges,
+                            &mut treatment_cache,
+                        );
+                        Some(EdgeTreatmentTransitionCandidates {
+                            radii,
+                            treatment_edges,
+                            deleted_edges,
+                        })
                     });
+                if let Some(candidates) = cached.as_ref() {
+                    treatment_radius_candidates.clone_from(&candidates.radii);
+                    let mut treatment_edges = candidates.treatment_edges.clone();
+                    // The geometric chain is transition-scoped. The deleted-
+                    // set fallback is group-scoped because its proof depends
+                    // on this operand group's compact member count.
+                    if self.lineage_scopes.contains(&scope.id) {
+                        if treatment_edges.len() != 1 {
+                            treatment_edges.clear();
+                            treatment_radius_candidates.clear();
+                        }
+                    } else if treatment_edges.is_empty() {
+                        let is_edge_treatment = matches!(
+                            crate::design::design_feature_family(&scope.kind()),
+                            Some(
+                                crate::design::DesignFeatureFamily::Fillet
+                                    | crate::design::DesignFeatureFamily::Chamfer
+                            )
+                        );
+                        let compact_member_count = self
+                            .compact_group_counts
+                            .get(&(
+                                stream,
+                                operand.scope_record_index,
+                                operand.group_record_index,
+                            ))
+                            .copied()
+                            .flatten();
+                        treatment_edges = complete_compact_edge_treatment_deletions(
+                            is_edge_treatment,
+                            compact_member_count,
+                            &candidates.deleted_edges,
+                        );
+                    }
+                    transition_edge_candidates = treatment_edges;
                 }
-            },
-        )
-    };
+            }
+            let mut resolved_edge_slot = None;
+            let mut resolution_identity_id = None;
+            if !self.lineage_scopes.contains(&scope.id) {
+                let deleted_in_transition = current_state_id.and_then(|current_state_id| {
+                    treatment_candidates_by_current
+                        .get(&current_state_id)
+                        .and_then(Option::as_ref)
+                        .map(|candidates| candidates.deleted_edges.as_slice())
+                });
+                let direct = operand
+                    .historical
+                    .as_ref()
+                    .filter(|binding| binding.state_ids.contains(&previous_state_id))
+                    .and_then(|binding| {
+                        historical_identity_edge(binding.kind, binding.entity_ref, topology)
+                    })
+                    .filter(|edge| {
+                        deleted_in_transition.is_none_or(|deleted| deleted.contains(edge))
+                    });
+                if let Some(edge) = direct {
+                    resolved_edge_slot = Some(edge);
+                    resolution_identity_id = Some(operand.id.clone());
+                }
+            }
+            updates.push(EdgeIdentityUpdate {
+                position,
+                treatment_radius_candidates,
+                transition_edge_candidates,
+                resolved_edge_slot,
+                resolution_identity_id,
+            });
+        }
+    }
+}
+
+pub(super) fn apply_edge_identity_updates(
+    operands: &mut [DesignEdgeIdentityOperand],
+    batches: Vec<Vec<EdgeIdentityUpdate>>,
+) {
     for batch in batches {
         for update in batch {
             if let Some(operand) = operands.get_mut(update.position) {
@@ -2753,6 +2811,42 @@ pub(crate) fn bind_edge_identity_history(
             }
         }
     }
+}
+
+pub(crate) fn bind_edge_identity_history(
+    operands: &mut [DesignEdgeIdentityOperand],
+    _identities: &[crate::records::topology::construction::DesignConstructionOperandIdentity],
+    scopes: &[crate::records::feature::scope::DesignParameterScope],
+    histories: super::binding_histories::BindingHistories<'_>,
+    scope_histories: &HashMap<String, String>,
+    lineage_scopes: &HashSet<String>,
+) {
+    let Some((plan, jobs)) = prepare_edge_identity_history(
+        operands,
+        scopes,
+        histories.get(),
+        scope_histories,
+        lineage_scopes,
+    ) else {
+        return;
+    };
+    let batches = super::binding_histories::visit_histories_with_topology(
+        histories,
+        jobs,
+        true,
+        |histories, history_index, previous_index, topology, group, updates| {
+            let mut stepped_by_state = FastMap::default();
+            plan.visit(
+                histories,
+                (history_index, previous_index),
+                topology,
+                group,
+                &mut stepped_by_state,
+                updates,
+            );
+        },
+    );
+    apply_edge_identity_updates(operands, batches);
 }
 
 pub(super) fn complete_compact_edge_treatment_deletions(

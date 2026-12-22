@@ -86,3 +86,22 @@ fn the_rotation_toggle_turns_a_face_coil_left_handed() {
         assert_eq!(coil["output"]["boolean"]["op"]["kind"], "join", "{coil}");
     }
 }
+
+#[test]
+fn a_face_coil_cuts_its_target_body() {
+    let coil = coil(include_bytes!("../../../../corpus/f3d/coil_face_cut.f3d"));
+    assert_frame(&coil, [19.943, 15.016, 10.0], [1.0, 0.0, 0.0], "right");
+    let boolean = &coil["output"]["boolean"];
+    assert_eq!(boolean["op"]["kind"], "cut", "{coil}");
+    assert_eq!(boolean["targets"]["kind"], "selected", "{coil}");
+    assert_ne!(boolean["targets"]["picks"]["kind"], "unread", "{coil}");
+}
+
+#[test]
+fn a_face_coil_makes_a_new_body() {
+    let coil = coil(include_bytes!(
+        "../../../../corpus/f3d/coil_face_newbody.f3d"
+    ));
+    assert_frame(&coil, [19.943, 15.016, 10.0], [1.0, 0.0, 0.0], "right");
+    assert_eq!(coil["output"]["boolean"]["kind"], "new_body", "{coil}");
+}

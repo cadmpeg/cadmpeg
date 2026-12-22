@@ -269,23 +269,47 @@ pub(super) fn historical_edge_id(
     cadmpeg_ir::ids::EdgeId::mint(text).map_err(cadmpeg_core::CodecError::malformed)
 }
 
-pub(crate) fn bind_face_operand_history_candidates(
-    decode: &cadmpeg_core::decode::DecodeContext<'_>,
-    operands: &mut [crate::records::topology::face::DesignFaceOperand],
-    scopes: &[crate::records::feature::scope::DesignParameterScope],
-    operand_groups: &[crate::records::topology::construction::DesignConstructionOperandGroup],
-    recipes: &[crate::records::recipes::ConstructionRecipe],
-    mut histories: BindingHistories<'_>,
+pub(super) struct FaceOperandJob<'a> {
+    position: usize,
+    scope: &'a crate::records::feature::scope::DesignParameterScope,
+    state_index: usize,
+    operand: &'a mut crate::records::topology::face::DesignFaceOperand,
+}
+
+#[derive(Default)]
+pub(super) struct FaceOperandBatch {
+    first_error: Option<(usize, cadmpeg_core::CodecError)>,
+    withdrawals: super::fallback_face::Withdrawals,
+}
+
+pub(super) struct FaceOperandPlan<'a> {
+    operand_groups: &'a [crate::records::topology::construction::DesignConstructionOperandGroup],
+    recipe_record_indices: crate::history_records::fast_map::FastMap<&'a str, i32>,
+    pub(super) independent: bool,
+}
+
+pub(super) type PreparedFaceOperandHistory<'s, 'o> =
+    (FaceOperandPlan<'s>, Vec<(usize, usize, FaceOperandJob<'o>)>);
+
+pub(super) fn prepare_face_operand_history<'s, 'o>(
+    operands: &'o mut [crate::records::topology::face::DesignFaceOperand],
+    scopes: &'s [crate::records::feature::scope::DesignParameterScope],
+    operand_groups: &'s [crate::records::topology::construction::DesignConstructionOperandGroup],
+    recipes: &'s [crate::records::recipes::ConstructionRecipe],
+    histories: &[AsmHistory],
     scope_histories: &HashMap<String, String>,
-) -> Result<Vec<cadmpeg_ir::report::loss::LossNote>, cadmpeg_core::CodecError> {
-    if projection_was_finalized(histories.get()) {
-        return Ok(Vec::new());
+) -> Option<PreparedFaceOperandHistory<'s, 'o>>
+where
+    's: 'o,
+{
+    if projection_was_finalized(histories) {
+        return None;
     }
     let recipe_record_indices = recipes
         .iter()
         .filter_map(|recipe| Some((recipe.id.as_str(), recipe.record_index?.value)))
         .collect::<crate::history_records::fast_map::FastMap<_, _>>();
-    let lookup = StateLookup::new(histories.get());
+    let lookup = StateLookup::new(histories);
     let scope_index = super::binding_histories::scope_index(scopes);
     let mut ids = crate::history_records::fast_map::FastSet::default();
     let independent = operands
@@ -338,85 +362,161 @@ pub(crate) fn bind_face_operand_history_candidates(
             jobs.push((
                 history_index,
                 previous_index,
-                (position, scope, state_index, operand),
+                FaceOperandJob {
+                    position,
+                    scope,
+                    state_index,
+                    operand,
+                },
             ));
         }
     }
-    let mut first_error = None;
-    let mut withdrawals = super::fallback_face::Withdrawals::default();
+    Some((
+        FaceOperandPlan {
+            operand_groups,
+            recipe_record_indices,
+            independent,
+        },
+        jobs,
+    ))
+}
+
+impl FaceOperandPlan<'_> {
+    pub(super) fn visit(
+        &self,
+        histories: &[AsmHistory],
+        history_index: usize,
+        previous_index: usize,
+        topology: &AsmHistoricalTopology,
+        group: Vec<FaceOperandJob<'_>>,
+        batch: &mut FaceOperandBatch,
+    ) {
+        let Some(history) = histories.get(history_index) else {
+            return;
+        };
+        let Some(previous) = history.states().get(previous_index) else {
+            return;
+        };
+        let held = crate::history_records::HeldTopologies::new(histories);
+        let mut caches = FaceOperandCaches::default();
+        for FaceOperandJob {
+            position,
+            scope,
+            state_index,
+            operand,
+        } in group
+        {
+            let Some(state) = history.states().get(state_index) else {
+                continue;
+            };
+            let transition = FaceOperandTransition {
+                scope,
+                history,
+                state,
+                previous,
+                topology,
+                held: &held,
+            };
+            if let Err(error) = bind_historical_face_operand_candidates(
+                operand,
+                &transition,
+                self.operand_groups,
+                &self.recipe_record_indices,
+                &mut caches,
+                &mut batch.withdrawals,
+            ) {
+                keep_first_error(&mut batch.first_error, position, error);
+            } else {
+                if let Some(loss) = super::face_recipe::bind_operation_operand(
+                    operand,
+                    &scope.kind(),
+                    topology,
+                    &mut caches.face_recipes,
+                ) {
+                    batch.withdrawals.losses.push(loss);
+                }
+                bind_offset_face_motion(operand, &transition, self.operand_groups);
+            }
+        }
+    }
+
+    pub(super) fn finish(
+        self,
+        decode: &cadmpeg_core::decode::DecodeContext<'_>,
+        results: Vec<FaceOperandBatch>,
+        operands: &mut [crate::records::topology::face::DesignFaceOperand],
+        scopes: &[crate::records::feature::scope::DesignParameterScope],
+        histories: &[AsmHistory],
+        scope_histories: &HashMap<String, String>,
+    ) -> Result<Vec<cadmpeg_ir::report::loss::LossNote>, cadmpeg_core::CodecError> {
+        let mut first_error = None;
+        let mut withdrawals = super::fallback_face::Withdrawals::default();
+        for batch in results {
+            withdrawals.losses.extend(batch.withdrawals.losses);
+            withdrawals.faces.extend(batch.withdrawals.faces);
+            if let Some((position, error)) = batch.first_error {
+                keep_first_error(&mut first_error, position, error);
+            }
+        }
+        if let Some((_, error)) = first_error {
+            return Err(error);
+        }
+        bind_profile_face_group_cardinality(
+            decode,
+            operands,
+            scopes,
+            self.operand_groups,
+            histories,
+            scope_histories,
+            &mut withdrawals,
+        )?;
+        Ok(withdrawals.losses)
+    }
+}
+
+pub(crate) fn bind_face_operand_history_candidates(
+    decode: &cadmpeg_core::decode::DecodeContext<'_>,
+    operands: &mut [crate::records::topology::face::DesignFaceOperand],
+    scopes: &[crate::records::feature::scope::DesignParameterScope],
+    operand_groups: &[crate::records::topology::construction::DesignConstructionOperandGroup],
+    recipes: &[crate::records::recipes::ConstructionRecipe],
+    mut histories: BindingHistories<'_>,
+    scope_histories: &HashMap<String, String>,
+) -> Result<Vec<cadmpeg_ir::report::loss::LossNote>, cadmpeg_core::CodecError> {
+    let Some((plan, jobs)) = prepare_face_operand_history(
+        operands,
+        scopes,
+        operand_groups,
+        recipes,
+        histories.get(),
+        scope_histories,
+    ) else {
+        return Ok(Vec::new());
+    };
+    let independent = plan.independent;
     let results = visit_histories_with_topology(
         histories.reborrow(),
         jobs,
         independent,
-        |histories,
-         history_index,
-         previous_index,
-         topology,
-         group,
-         (first_error, withdrawals): &mut (Option<_>, super::fallback_face::Withdrawals)| {
-            let Some(history) = histories.get(history_index) else {
-                return;
-            };
-            let Some(previous) = history.states().get(previous_index) else {
-                return;
-            };
-            let held = crate::history_records::HeldTopologies::new(histories);
-            let mut caches = FaceOperandCaches::default();
-            for (position, scope, state_index, operand) in group {
-                let Some(state) = history.states().get(state_index) else {
-                    continue;
-                };
-                let transition = FaceOperandTransition {
-                    scope,
-                    history,
-                    state,
-                    previous,
-                    topology,
-                    held: &held,
-                };
-                if let Err(error) = bind_historical_face_operand_candidates(
-                    operand,
-                    &transition,
-                    operand_groups,
-                    &recipe_record_indices,
-                    &mut caches,
-                    withdrawals,
-                ) {
-                    keep_first_error(first_error, position, error);
-                } else {
-                    if let Some(loss) = super::face_recipe::bind_operation_operand(
-                        operand,
-                        &scope.kind(),
-                        topology,
-                        &mut caches.face_recipes,
-                    ) {
-                        withdrawals.losses.push(loss);
-                    }
-                    bind_offset_face_motion(operand, &transition, operand_groups);
-                }
-            }
+        |histories, history_index, previous_index, topology, group, batch| {
+            plan.visit(
+                histories,
+                history_index,
+                previous_index,
+                topology,
+                group,
+                batch,
+            );
         },
     );
-    for (error, local) in results {
-        withdrawals.losses.extend(local.losses);
-        withdrawals.faces.extend(local.faces);
-        if let Some((position, error)) = error {
-            keep_first_error(&mut first_error, position, error);
-        }
-    }
-    if let Some((_, error)) = first_error {
-        return Err(error);
-    }
-    bind_profile_face_group_cardinality(
+    plan.finish(
         decode,
+        results,
         operands,
         scopes,
-        operand_groups,
         histories.get(),
         scope_histories,
-        &mut withdrawals,
-    )?;
-    Ok(withdrawals.losses)
+    )
 }
 
 fn bind_offset_face_motion(

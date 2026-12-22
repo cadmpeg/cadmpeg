@@ -214,6 +214,7 @@ fn decode_stream(
                 source_reference: parsed.source,
                 results,
                 resolved_source: None,
+                resolved_sketch_source: None,
             })
         })();
         match decoded {
