@@ -82,12 +82,15 @@ pub(crate) fn exact_extrude_walls(
         side_extent_discriminators: [first_side, _],
         side_extent_discriminator_offsets: [first_at, second_at],
         first_side_target_ordinal: None,
-        opaque_distance_word: None,
+        opaque_distance_word,
         ..
     } = prologue
     else {
         return None;
     };
+    if opaque_distance_word.is_some_and(|word| word.byte_offset < *second_at) {
+        return None;
+    }
     let second_at = second_side_extent(
         bytes,
         *first_side,

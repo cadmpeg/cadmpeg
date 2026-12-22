@@ -140,6 +140,32 @@ fn a_solid_extrude_keeps_its_wall_locations_and_names_no_owner() {
 }
 
 #[test]
+fn the_wall_block_is_read_behind_an_opaque_last_word_only() {
+    use crate::records::feature::extrude::{
+        DesignExtrudeOpaqueDistanceWord, DesignExtrudePrologue,
+    };
+    let (bytes, measurement) = frame(1, 0, [(0, None), (0, None)]);
+    let parsed =
+        super::super::exact_current_extrude_prologue(&bytes, 0, REFERENCE_COUNT, &[], false)
+            .unwrap();
+    for (at, read) in [(FIRST + 9, false), (measurement, true)] {
+        let mut prologue = parsed;
+        if let DesignExtrudePrologue::ReferenceAware {
+            opaque_distance_word,
+            ..
+        } = &mut prologue
+        {
+            *opaque_distance_word = Some(DesignExtrudeOpaqueDistanceWord {
+                value: std::num::NonZeroU32::MIN,
+                byte_offset: u64::try_from(at).unwrap(),
+            });
+        }
+        let walls = super::exact_extrude_walls(&bytes, &prologue, REFERENCE_COUNT, &[]);
+        assert_eq!(walls.is_some(), read);
+    }
+}
+
+#[test]
 fn a_block_with_an_unknown_value_or_a_foreign_owner_is_not_read() {
     let (flag, _) = frame(1, 2, [(0, None), (0, None)]);
     assert_eq!(parse(&flag, &[]), None);

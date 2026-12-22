@@ -4730,15 +4730,15 @@ In the leading-flag form, a placement set when the occurrence is created is its 
 
 **Need.** Controlled saves that vary the auxiliary references and settings while keeping the selected cells and tools fixed.
 
-### DR-819. Opaque word in a one-sided distance Extrude
+### DR-819. Opaque word in a distance Extrude
 
 **Question.** What does a nonzero opaque distance word encode?
 
-**Known.** Scopes with this word store a solid operation, a profile-plane start, and fixed distance and taper carriers. A Join transition inserts an end cap at the stored distance. A Cut transition opens the material between the start plane and the existing end cap within the stored travel.
+**Known.** Scopes with this word store a solid operation, a profile-plane start, and fixed distance and taper carriers. The word occurs in one-sided distance forms, and in typed symmetric distance forms whose tail holds a measurement. A typed two-sided distance form with face-extend option `2` stores `2` in this field and `2` in the place of its measurement word. The same form with face-extend option `0` stores `0` in both. In every typed form, the word is nonzero only when the word that ends the distance tail is nonzero. A Join transition inserts an end cap at the stored distance. A Cut transition opens the material between the start plane and the existing end cap within the stored travel.
 
-**Need.** Paired saves that vary this word and identify the Extrude setting or record that supplies it.
+**Need.** Paired saves that vary this word and identify the Extrude setting or record that supplies it. A typed two-sided save for each face-extend option.
 
-**Note.** The decoder retains the word and its offset. Neutral projection uses the stored blind distance and reports `feature.extrude-opaque-distance-word-assumed`.
+**Note.** The decoder retains the word and its offset. It also reads a typed two-sided distance form that stores target option `0` and a nonzero last word, and retains the last word. Neutral projection uses the stored distances and reports `feature.extrude-opaque-distance-word-assumed`.
 
 ### DR-880. Typed timeline-owned Base Feature body pairing
 
