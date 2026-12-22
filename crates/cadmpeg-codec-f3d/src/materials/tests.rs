@@ -932,6 +932,7 @@ fn face_appearance_bindings_stay_unique_when_one_appearance_binds_many_faces() {
             .unwrap(),
             color: None,
             owner: crate::materials::EntryOwner::Unknown,
+            common_form: true,
         }],
     )
     .expect("unique face appearance");
@@ -988,6 +989,7 @@ fn face_appearance_bindings_stay_unique_when_one_appearance_binds_many_faces() {
             .unwrap(),
             color: None,
             owner: crate::materials::EntryOwner::Unknown,
+            common_form: true,
         }],
     )
     .expect_err("a face material attribute with two GUID operands is ambiguous");
@@ -1045,6 +1047,7 @@ fn legacy_face_assignment_color_precedes_appearance_base_but_not_brep_color() {
         .unwrap(),
         color: Some(assignment_color),
         owner: crate::materials::EntryOwner::Unknown,
+        common_form: true,
     };
 
     let mut ir = make_ir();
@@ -1074,7 +1077,7 @@ fn legacy_face_assignment_color_precedes_appearance_base_but_not_brep_color() {
 }
 
 #[test]
-fn duplicate_face_assignments_reject_conflicting_colors() {
+fn duplicate_face_assignments_with_conflicting_colors_state_none() {
     use cadmpeg_ir::topology::Color;
 
     let face_guid = "aaaaaaaa-1111-2222-3333-bbbbbbbbbbbb";
@@ -1087,14 +1090,34 @@ fn duplicate_face_assignments_reject_conflicting_colors() {
         .unwrap(),
         color: Some(Color::new(r, 0.25, 0.5, 1.0).expect("valid color")),
         owner: crate::materials::EntryOwner::Unknown,
+        common_form: true,
     };
     let mut ir = cadmpeg_ir::examples::unit_cube().expect("unit cube fixture is admitted");
-    let error = crate::decode::resolve_face_appearance_bindings(
+    ir.model
+        .attributes
+        .push(cadmpeg_ir::attributes::SourceAttribute {
+            id: "test:model:attribute#0"
+                .to_owned()
+                .try_into()
+                .expect("identity grammar"),
+            target: cadmpeg_ir::attributes::AttributeTarget::Face(ir.geometry.faces[0].id.clone())
+                .into(),
+            name: "ATTRIB_CUSTOM-attrib".into(),
+            values: ["NEUTRON_Material_attrib_def", face_guid]
+                .map(|value| Some(cadmpeg_ir::attributes::AttributeValue::String(value.into())))
+                .into(),
+        });
+    ir.geometry.faces[0].color = None;
+    let losses = crate::decode::resolve_face_appearance_bindings(
         &mut ir,
         &[assignment(0.25), assignment(0.75)],
     )
-    .expect_err("one face material GUID cannot carry two neutral colors");
-    assert!(error.to_string().contains("conflicting neutral colors"));
+    .expect("the face states no colour");
+    assert_eq!(ir.geometry.faces[0].color, None);
+    let ambiguous = crate::loss::F3dLossCode::FaceAppearanceAmbiguous.kind();
+    assert!(losses
+        .iter()
+        .any(|loss| loss.code == ambiguous && loss.message.contains("different colours")));
 }
 
 mod generated_appearance;

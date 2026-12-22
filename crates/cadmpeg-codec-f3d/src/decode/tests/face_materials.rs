@@ -2,6 +2,7 @@
 
 use cadmpeg_ir::appearance::Appearance;
 use cadmpeg_ir::attributes::{AttributeTarget, AttributeValue, SourceAttribute};
+use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::topology::Color;
 
 use crate::materials::{EntryOwner, FaceAppearanceAssignment};
@@ -17,6 +18,7 @@ fn assignment(guid: &str, token: &str) -> FaceAppearanceAssignment {
         visual_guid: token.to_owned().try_into().expect("visual token"),
         color: Some(Color::new(0.25, 0.5, 0.75, 1.0).expect("normalized color")),
         owner: EntryOwner::Unknown,
+        common_form: true,
     }
 }
 
@@ -123,18 +125,196 @@ fn a_face_guid_of_several_bodies_takes_the_entry_of_its_own_body() {
     }
 }
 
-#[test]
-fn a_face_with_two_entries_in_the_record_of_its_body_is_not_selected() {
+/// Resolve `entries`, and return the visual token and the colour of the first
+/// face, with the losses.
+fn resolved(
+    entries: &[FaceAppearanceAssignment],
+) -> (Option<String>, Option<Color>, Vec<LossNote>) {
     let mut ir = model();
-    let own = ir.geometry.bodies[0].id.clone();
-    let entries = [VISUAL, REVISION].map(|token| FaceAppearanceAssignment {
-        owner: EntryOwner::Body(own.clone()),
-        ..assignment(FACE_GUID, token)
+    ir.geometry.faces[0].color = None;
+    let losses = super::super::resolve_face_appearance_bindings(&mut ir, entries)
+        .expect("the entries are admitted");
+    let visual = ir.model.appearance_bindings.first().and_then(|binding| {
+        let mut appearances = ir.model.appearances.iter();
+        appearances
+            .find(|appearance| appearance.id == binding.appearance)
+            .and_then(|appearance| appearance.visual_guid.clone())
     });
-    let losses = super::super::resolve_face_appearance_bindings(&mut ir, &entries)
-        .expect("distinct visual tokens are admitted");
-    assert!(ir.model.appearance_bindings.is_empty());
-    assert_eq!(losses.len(), 1);
+    (visual, ir.geometry.faces[0].color, losses)
+}
+
+fn own_body() -> EntryOwner {
+    EntryOwner::Body(model().geometry.bodies[0].id.clone())
+}
+
+fn other_body(key: &str) -> EntryOwner {
+    let id = cadmpeg_ir::ids::BodyId::mint(format!("test:brep:body#{key}"));
+    EntryOwner::Body(id.expect("identity"))
+}
+
+fn red() -> Option<Color> {
+    Color::new(1.0, 0.0, 0.0, 1.0)
+}
+
+fn assert_ambiguous(losses: &[LossNote], parts: &[&str]) {
+    let ambiguous = crate::loss::F3dLossCode::FaceAppearanceAmbiguous.kind();
+    assert_eq!(losses.len(), parts.len(), "{losses:?}");
+    for (loss, part) in losses.iter().zip(parts) {
+        assert_eq!(loss.code, ambiguous);
+        assert!(loss.message.contains(part), "{}", loss.message);
+    }
+}
+
+/// The face of a copied body that is painted again takes the appearance and
+/// the colour of one entry.
+#[test]
+fn a_painted_face_of_a_copied_body_takes_no_colour_of_the_other_body() {
+    let blue = assignment(FACE_GUID, VISUAL).color;
+    for (own, other) in [(red(), blue), (None, blue), (red(), None)] {
+        for (token, other_token) in [(VISUAL, REVISION), (VISUAL, VISUAL)] {
+            // The appearance has no colour, so the default colour of the own
+            // entry defers to another entry with that appearance.
+            let expected = own.or(other.filter(|_| token == other_token));
+            let mut entries = vec![
+                FaceAppearanceAssignment {
+                    owner: own_body(),
+                    color: own,
+                    ..assignment(FACE_GUID, token)
+                },
+                FaceAppearanceAssignment {
+                    owner: other_body("other"),
+                    color: other,
+                    ..assignment(FACE_GUID, other_token)
+                },
+            ];
+            for _ in 0..2 {
+                let (visual, color, losses) = resolved(&entries);
+                assert_eq!(visual.as_deref(), Some(VISUAL));
+                assert_eq!(color, expected);
+                assert_ambiguous(&losses, &["record of their own body"]);
+                entries.reverse();
+            }
+        }
+    }
+}
+
+/// Without an entry of its own body, a face keeps the entry of the common
+/// form.
+#[test]
+fn a_face_without_an_entry_of_its_body_takes_that_of_the_common_form() {
+    let common = FaceAppearanceAssignment {
+        owner: other_body("other"),
+        ..assignment(FACE_GUID, VISUAL)
+    };
+    let typed = FaceAppearanceAssignment {
+        owner: other_body("third"),
+        color: red(),
+        common_form: false,
+        ..assignment(FACE_GUID, REVISION)
+    };
+    for entries in [
+        vec![common.clone()],
+        vec![common.clone(), typed.clone()],
+        vec![typed.clone(), common.clone()],
+    ] {
+        let (visual, color, losses) = resolved(&entries);
+        assert_eq!(visual.as_deref(), Some(VISUAL));
+        assert_eq!(color, common.color);
+        assert_ambiguous(&losses, &["is not known to store one"]);
+    }
+    let other = FaceAppearanceAssignment {
+        owner: other_body("other"),
+        color: common.color,
+        ..typed.clone()
+    };
+    let (visual, color, losses) = resolved(&[
+        typed,
+        FaceAppearanceAssignment {
+            visual_guid: common.visual_guid,
+            ..other
+        },
+    ]);
+    assert_eq!((visual, color), (None, None));
+    assert_ambiguous(&losses, &["was not selected", "different colours"]);
+}
+
+/// Entries of one body that differ select nothing by their order. An entry of
+/// the common form holds over one of another form.
+#[test]
+fn entries_of_one_body_that_differ_charge_a_loss() {
+    let own = |token, color, common_form| FaceAppearanceAssignment {
+        owner: own_body(),
+        color,
+        common_form,
+        ..assignment(FACE_GUID, token)
+    };
+    let blue = assignment(FACE_GUID, VISUAL).color;
+    let not_selected = "was not selected";
+    let colors = "different colours";
+    let applies = "several that differ";
+    for (second, expected, parts) in [
+        (own(REVISION, blue, true), (None, blue), &[not_selected][..]),
+        (
+            own(REVISION, red(), true),
+            (None, None),
+            &[not_selected, colors][..],
+        ),
+        (
+            own(VISUAL, red(), true),
+            (Some(VISUAL), None),
+            &[colors][..],
+        ),
+        (
+            own(REVISION, red(), false),
+            (Some(VISUAL), blue),
+            &[applies][..],
+        ),
+        (
+            own(VISUAL, red(), false),
+            (Some(VISUAL), blue),
+            &[applies][..],
+        ),
+    ] {
+        let first = own(VISUAL, blue, true);
+        for entries in [[first.clone(), second.clone()], [second, first]] {
+            let (visual, color, losses) = resolved(&entries);
+            assert_eq!((visual.as_deref(), color), expected);
+            assert_ambiguous(&losses, parts);
+        }
+    }
+}
+
+/// An attribute without one face GUID selects no appearance.
+#[test]
+fn a_malformed_face_material_attribute_charges_a_loss() {
+    let text = |value: &str| Some(AttributeValue::String(value.into()));
+    let name = "NEUTRON_Material_attrib_def";
+    for values in [
+        vec![text(name)],
+        vec![text(name), text(FACE_GUID), text(OTHER_GUID)],
+        vec![text(name), text(name), text(FACE_GUID)],
+    ] {
+        let mut ir = model();
+        ir.model.attributes[0].values = values;
+        let entries = [FACE_GUID, OTHER_GUID].map(|guid| assignment(guid, VISUAL));
+        let losses = super::super::resolve_face_appearance_bindings(&mut ir, &entries)
+            .expect("the other face keeps its appearance");
+        let [binding] = ir.model.appearance_bindings.as_slice() else {
+            panic!("one binding")
+        };
+        let face = ir.geometry.faces[1].id.clone();
+        assert_eq!(
+            binding.target,
+            cadmpeg_ir::appearance::AppearanceTarget::Face(face).into()
+        );
+        let [loss] = losses.as_slice() else {
+            panic!("one loss: {losses:?}")
+        };
+        assert_eq!(
+            loss.code,
+            crate::loss::F3dLossCode::FaceAppearanceUnresolved.kind()
+        );
+    }
 }
 
 #[test]

@@ -6953,55 +6953,24 @@ pub(crate) fn resolve_face_appearance_bindings(
 ) -> Result<Vec<cadmpeg_ir::report::loss::LossNote>, CodecError> {
     use cadmpeg_ir::appearance::{AppearanceBinding, AppearanceTarget};
     use cadmpeg_ir::attributes::{AttributeTarget, AttributeValue};
-    use std::collections::btree_map::Entry;
-
-    struct Assignment<'a> {
-        /// `None` when the entries name different appearances.
-        visual_guid: Option<&'a crate::records::references::DesignVisualToken>,
-        color: Option<cadmpeg_ir::topology::Color>,
-        entries: Vec<&'a materials::FaceAppearanceAssignment>,
-    }
+    use materials::face_choice::{ChoiceOrigin, FaceChoice};
+    use std::collections::{BTreeMap, HashMap};
 
     if face_assignments.is_empty() {
         return Ok(Vec::new());
     }
 
-    let mut assignments_by_guid = std::collections::BTreeMap::new();
+    let mut entries_by_guid = BTreeMap::<&str, Vec<&materials::FaceAppearanceAssignment>>::new();
     for assignment in face_assignments {
-        match assignments_by_guid.entry(assignment.face_guid.as_str()) {
-            Entry::Vacant(entry) => {
-                entry.insert(Assignment {
-                    visual_guid: Some(&assignment.visual_guid),
-                    color: assignment.color,
-                    entries: vec![assignment],
-                });
-            }
-            Entry::Occupied(mut entry) => {
-                let existing = entry.get_mut();
-                existing.entries.push(assignment);
-                if existing
-                    .visual_guid
-                    .is_some_and(|token| !token.matches(&assignment.visual_guid))
-                {
-                    existing.visual_guid = None;
-                }
-                match (existing.color, assignment.color) {
-                    (Some(left), Some(right)) if left != right => {
-                        return Err(CodecError::malformed(format_args!(
-                            "F3D face material GUID {} carries conflicting neutral colors",
-                            assignment.face_guid
-                        )));
-                    }
-                    (None, Some(color)) => existing.color = Some(color),
-                    _ => {}
-                }
-            }
-        }
+        entries_by_guid
+            .entry(assignment.face_guid.as_str())
+            .or_default()
+            .push(assignment);
     }
 
-    let mut faces_by_guid =
-        std::collections::BTreeMap::<&str, Vec<&cadmpeg_ir::ids::FaceId>>::new();
-    let mut guid_by_face = std::collections::BTreeMap::<&cadmpeg_ir::ids::FaceId, &str>::new();
+    let mut faces_by_guid = BTreeMap::<&str, Vec<&cadmpeg_ir::ids::FaceId>>::new();
+    let mut guid_by_face = BTreeMap::<&cadmpeg_ir::ids::FaceId, &str>::new();
+    let mut malformed = 0_usize;
     for attribute in &ir.model.attributes {
         let AttributeTarget::Face(face) = &attribute.target.entity else {
             continue;
@@ -7018,89 +6987,25 @@ pub(crate) fn resolve_face_appearance_bindings(
         if material_name_count == 0 {
             continue;
         }
-        if material_name_count != 1 {
-            return Err(CodecError::Malformed(
-                "F3D face material attribute repeats its attribute-definition name".into(),
-            ));
-        }
         let mut face_guids = strings().filter(|value| {
             crate::bytes::is_guid_hyphenated(value)
                 && value.bytes().all(|byte| !byte.is_ascii_uppercase())
         });
-        let Some(face_guid) = face_guids.next() else {
-            return Err(CodecError::Malformed(
-                "F3D face material attribute does not carry exactly one lower-case face GUID"
-                    .into(),
-            ));
+        let (1, Some(face_guid), None) =
+            (material_name_count, face_guids.next(), face_guids.next())
+        else {
+            malformed += 1;
+            continue;
         };
-        if face_guids.next().is_some() {
-            return Err(CodecError::Malformed(
-                "F3D face material attribute does not carry exactly one lower-case face GUID"
-                    .into(),
-            ));
+        if *guid_by_face.entry(face).or_insert(face_guid) != face_guid {
+            malformed += 1;
+            continue;
         }
-        if let Some(previous) = guid_by_face.insert(face, face_guid) {
-            if previous != face_guid {
-                return Err(CodecError::malformed(format_args!(
-                    "F3D face {face} carries multiple material GUIDs"
-                )));
-            }
-        }
-
-        let faces = match faces_by_guid.entry(face_guid) {
-            Entry::Vacant(entry) => entry.insert(Vec::new()),
-            Entry::Occupied(entry) => entry.into_mut(),
-        };
-        faces.push(face);
+        faces_by_guid.entry(face_guid).or_default().push(face);
     }
     for faces in faces_by_guid.values_mut() {
         faces.sort_by(Ord::cmp);
         faces.dedup();
-    }
-    // Bodies can share a face GUID. The entries in the record of its own body
-    // then give the appearance of a face.
-    let mut own_tokens = std::collections::HashMap::new();
-    if assignments_by_guid
-        .values()
-        .any(|assignment| assignment.visual_guid.is_none())
-    {
-        let regions = ir
-            .geometry
-            .regions
-            .iter()
-            .map(|region| (&region.id, &region.body))
-            .collect::<std::collections::HashMap<_, _>>();
-        let shells = ir
-            .geometry
-            .shells
-            .iter()
-            .filter_map(|shell| Some((&shell.id, *regions.get(&shell.region)?)))
-            .collect::<std::collections::HashMap<_, _>>();
-        let bodies = ir
-            .geometry
-            .faces
-            .iter()
-            .filter_map(|face| Some((&face.id, *shells.get(&face.shell)?)))
-            .collect::<std::collections::HashMap<_, _>>();
-        for (face_guid, assignment) in &assignments_by_guid {
-            if assignment.visual_guid.is_some() {
-                continue;
-            }
-            for face in faces_by_guid.get(face_guid).into_iter().flatten() {
-                let Some(body) = bodies.get(face) else {
-                    continue;
-                };
-                let mut tokens = assignment.entries.iter().filter_map(|entry| {
-                    matches!(&entry.owner, materials::EntryOwner::Body(owner) if owner == *body)
-                        .then_some(&entry.visual_guid)
-                });
-                if let Some(token) = tokens.next() {
-                    if tokens.all(|other| other.matches(token)) {
-                        own_tokens.insert(*face, token);
-                    }
-                }
-            }
-        }
     }
     let mut bound_faces = ir
         .model
@@ -7112,56 +7017,59 @@ pub(crate) fn resolve_face_appearance_bindings(
             };
             Some((face, &binding.appearance))
         })
-        .collect::<std::collections::HashMap<_, _>>();
-    let mut face_indices = std::collections::HashMap::new();
-    for (index, face) in ir.geometry.faces.iter().enumerate() {
-        let id = face.id.as_str().to_owned();
-        face_indices.insert(id, index);
-    }
+        .collect::<HashMap<_, _>>();
+    let regions = ir
+        .geometry
+        .regions
+        .iter()
+        .map(|region| (&region.id, &region.body))
+        .collect::<HashMap<_, _>>();
+    let shells = ir
+        .geometry
+        .shells
+        .iter()
+        .filter_map(|shell| Some((&shell.id, *regions.get(&shell.region)?)))
+        .collect::<HashMap<_, _>>();
+    let places = ir
+        .geometry
+        .faces
+        .iter()
+        .enumerate()
+        .map(|(index, face)| (&face.id, (index, shells.get(&face.shell).copied())))
+        .collect::<HashMap<_, _>>();
     let appearance_index = materials::AppearanceIndex::new(&ir.model.appearances);
+    let shown = |token: &crate::records::references::DesignVisualToken| {
+        appearance_index.face_visual_token(&ir.model.appearances, token)
+    };
     let mut new_bindings = Vec::new();
+    let mut colors = Vec::new();
     let mut losses = Vec::new();
     let mut unresolved = 0_usize;
-    let mut selected = 0_usize;
-    for (face_guid, assignment) in assignments_by_guid {
+    let mut own_body = 0_usize;
+    let mut assumed = 0_usize;
+    let mut colorless = 0_usize;
+    for (face_guid, entries) in entries_by_guid {
         let Some(faces) = faces_by_guid.get(face_guid) else {
             continue;
         };
-        let shared = match assignment.visual_guid {
-            Some(token) => appearance_index.visual_token(&ir.model.appearances, token, None)?,
-            None => None,
-        };
-        let unselected = faces
-            .iter()
-            .filter(|face| assignment.visual_guid.is_none() && !own_tokens.contains_key(*face))
-            .count();
-        if unselected != 0 {
-            losses.push(F3dLossCode::FaceAppearanceAmbiguous.note(format!(
-                "{unselected} face(s) share a material GUID with distinct visual tokens; \
-                 the face appearance was not selected. Assignment records remain in the source image."
-            )));
-        }
+        let mut unselected = 0_usize;
         for face in faces {
-            if let Some(color) = assignment.color {
-                if let Some(index) = face_indices.get(face.as_str()).copied() {
-                    let target = &mut ir.geometry.faces[index];
-                    if target.color.is_none() {
-                        target.color = Some(color);
-                    }
-                }
+            let place = places.get(*face).copied();
+            let choice = FaceChoice::for_face(&entries, place.and_then(|(_, body)| body), shown);
+            if let Some((color, (index, _))) = choice.color.zip(place) {
+                colors.push((index, color));
             }
-            let (visual_guid, appearance) = if let Some(token) = assignment.visual_guid {
-                (token, shared)
-            } else if let Some(token) = own_tokens.get(face).copied() {
-                selected += 1;
-                (
-                    token,
-                    appearance_index.visual_token(&ir.model.appearances, token, None)?,
-                )
-            } else {
+            colorless += usize::from(choice.colors_differ);
+            let Some(visual_guid) = choice.visual_guid else {
+                unselected += 1;
                 continue;
             };
-            let Some(appearance) = appearance else {
+            match choice.origin {
+                ChoiceOrigin::Stated => {}
+                ChoiceOrigin::OwnBody => own_body += 1,
+                ChoiceOrigin::Assumed => assumed += 1,
+            }
+            let Some(appearance) = shown(visual_guid) else {
                 unresolved += 1;
                 continue;
             };
@@ -7194,21 +7102,49 @@ pub(crate) fn resolve_face_appearance_bindings(
                 precedence: None,
                 source_entity_id: None,
                 visible: None,
-                channels: std::collections::BTreeMap::new(),
+                channels: BTreeMap::new(),
                 native_ref: None,
             });
         }
+        if unselected != 0 {
+            losses.push(F3dLossCode::FaceAppearanceAmbiguous.note(format!(
+                "{unselected} face(s) share a material GUID with distinct visual tokens; \
+                 the face appearance was not selected. Assignment records remain in the source image."
+            )));
+        }
     }
     drop(bound_faces);
+    drop(places);
+    for (index, color) in colors {
+        let target = &mut ir.geometry.faces[index];
+        if target.color.is_none() {
+            target.color = Some(color);
+        }
+    }
     ir.model.appearance_bindings.extend(new_bindings);
-    if selected != 0 {
+    if own_body != 0 {
         losses.push(F3dLossCode::FaceAppearanceAmbiguous.note(format!(
-            "{selected} face(s) share a material GUID with distinct visual tokens and take the one in the record of their own body; that this record gives their appearance is assumed (DR-4320)."
+            "{own_body} face(s) share a material GUID with entries that differ and take the one in the record of their own body; that this record gives their appearance is assumed (DR-4320)."
+        )));
+    }
+    if assumed != 0 {
+        losses.push(F3dLossCode::FaceAppearanceAmbiguous.note(format!(
+            "{assumed} face(s) take the appearance of an entry, although the record of their own body is not known to store one, or stores several that differ; that the entry applies to them is assumed (DR-4320)."
+        )));
+    }
+    if colorless != 0 {
+        losses.push(F3dLossCode::FaceAppearanceAmbiguous.note(format!(
+            "{colorless} face(s) have entries with different colours and state none of these; the assignment records remain in the source image."
         )));
     }
     if unresolved != 0 {
         losses.push(F3dLossCode::FaceAppearanceUnresolved.note(format!(
-            "{unresolved} face(s) name a visual token that no decoded appearance has; the assignment records remain in the source image."
+            "{unresolved} face(s) name a visual token that no decoded appearance has, or that several have; the assignment records remain in the source image."
+        )));
+    }
+    if malformed != 0 {
+        losses.push(F3dLossCode::FaceAppearanceUnresolved.note(format!(
+            "{malformed} face material attribute(s) do not name one face GUID, or name another one than an earlier attribute of the face; they select no appearance."
         )));
     }
     Ok(losses)

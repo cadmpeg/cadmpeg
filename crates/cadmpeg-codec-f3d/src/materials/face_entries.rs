@@ -7,7 +7,8 @@ use cadmpeg_core::decode::View;
 use cadmpeg_ir::topology::Color;
 
 use super::{
-    is_lowercase_guid, lp_utf16_string_at, stated_face_color, EntryOwner, FaceAppearanceAssignment,
+    is_common_visual_token, is_lowercase_guid, lp_utf16_string_at, stated_face_color, EntryOwner,
+    FaceAppearanceAssignment,
 };
 use crate::bytes::{lp_utf16_bounded, take_reference};
 use crate::records::presentation::{APPEARANCE_LIBRARY_ID, GUID_LEN};
@@ -104,6 +105,9 @@ impl FaceEntry {
         };
         let assignment = FaceAppearanceAssignment {
             face_guid: self.face_guid,
+            common_form: !self.has_type_guid
+                && selector != Selector::FamilyWithoutColor
+                && is_common_visual_token(&visual_guid),
             visual_guid,
             color,
             owner: EntryOwner::Unknown,

@@ -46,6 +46,7 @@ use crate::records::presentation::{
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::unknown::part::{Cause, DecodeParts, GivenUpPart, Part};
 
+pub(crate) mod face_choice;
 mod face_entries;
 pub(crate) mod occurrences;
 
@@ -1047,7 +1048,7 @@ pub(crate) fn decode_assets<'a>(
         )));
     }
     out.dedup_by(|a, b| a.id == b.id);
-    face_appearances.refuse_other_colors(&out)?;
+    face_appearances.refuse_other_colors(&out);
     Ok(DecodedMaterialAssets {
         appearances: out,
         phys_defs,
@@ -1725,6 +1726,17 @@ pub(crate) struct FaceAppearanceAssignment {
     /// Face-local neutral color carried by a legacy assignment entry.
     pub(crate) color: Option<Color>,
     pub(crate) owner: EntryOwner,
+    /// The entry has no inline type GUID, the selector name of its form, and a
+    /// visual token of the common length.
+    pub(crate) common_form: bool,
+}
+
+/// The most code units of a visual token of the common length.
+const COMMON_VISUAL_TOKEN_UNITS: usize = 256;
+
+/// Whether `token`, which is ASCII, has the common length.
+fn is_common_visual_token(token: &DesignVisualToken) -> bool {
+    token.len() <= COMMON_VISUAL_TOKEN_UNITS
 }
 
 /// The body whose record stores a face entry.
@@ -1755,14 +1767,14 @@ struct FaceAppearances {
 impl FaceAppearances {
     /// Refuse each assumed entry whose stored colour differs from that of the
     /// appearance that it names.
-    fn refuse_other_colors(&mut self, appearances: &[Appearance]) -> Result<(), CodecError> {
+    fn refuse_other_colors(&mut self, appearances: &[Appearance]) {
         if self.assumed.is_empty() {
-            return Ok(());
+            return;
         }
         let index = AppearanceIndex::new(appearances);
         for assignment in std::mem::take(&mut self.assumed) {
             let shown = index
-                .visual_token(appearances, &assignment.visual_guid, None)?
+                .face_visual_token(appearances, &assignment.visual_guid)
                 .and_then(|appearance| appearance.base_color);
             let differs = assignment
                 .color
@@ -1774,7 +1786,6 @@ impl FaceAppearances {
                 self.assumed.push(assignment);
             }
         }
-        Ok(())
     }
 }
 
@@ -1956,6 +1967,7 @@ fn modern_face_appearance_assignments(
         }
         out.push(FaceAppearanceAssignment {
             face_guid,
+            common_form: is_common_visual_token(&visual),
             visual_guid: visual,
             color: None,
             owner: EntryOwner::Unknown,
@@ -2486,6 +2498,18 @@ impl AppearanceIndex {
             return Ok(None);
         };
         unique_appearance(appearances, self.names.get(name), "visual preset")
+    }
+
+    /// The one asset that the visual token of a face entry names.
+    pub(crate) fn face_visual_token<'a>(
+        &self,
+        appearances: &'a [Appearance],
+        token: &DesignVisualToken,
+    ) -> Option<&'a Appearance> {
+        match self.tokens.get(&token.to_ascii_lowercase())?.as_slice() {
+            [position] => appearances.get(*position),
+            _ => None,
+        }
     }
 }
 

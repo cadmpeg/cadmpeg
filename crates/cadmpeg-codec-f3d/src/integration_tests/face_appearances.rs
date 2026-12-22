@@ -250,3 +250,90 @@ fn a_face_takes_the_entry_in_the_record_of_its_body() {
         assert_eq!(ambiguous.count(), 1);
     }
 }
+
+/// The visual token and the colour of the generated face, and the messages of
+/// its ambiguous appearance.
+fn painted(archive: Vec<u8>) -> (Option<String>, Option<[f64; 3]>, Vec<String>) {
+    let result = decode(archive);
+    let ir = result.ir();
+    let visual = ir.model.appearance_bindings.iter().find_map(|binding| {
+        matches!(binding.target.entity, AppearanceTarget::Face(_)).then(|| {
+            let mut appearances = ir.model.appearances.iter();
+            appearances
+                .find(|appearance| appearance.id == binding.appearance)
+                .and_then(|appearance| appearance.visual_guid.clone())
+        })?
+    });
+    let color = ir.geometry.faces[0]
+        .color
+        .map(|color| [color.r(), color.g(), color.b()]);
+    let losses = result.report().losses.iter();
+    let losses = losses
+        .filter(|loss| loss.code.local_code() == "material.face-appearance-ambiguous")
+        .map(|loss| loss.message.clone())
+        .collect();
+    (visual, color, losses)
+}
+
+const REPAINTED: &str = "22222222-2222-3333-4444-555555555555";
+/// A colour that the asset of its appearance does not have.
+const OTHER_COLOR: [f32; 3] = [0.5, 0.25, 0.75];
+const REPAINTED_PLAIN: FaceEntry = FaceEntry {
+    visual: REPAINTED,
+    color: OTHER_COLOR,
+    ..PLAIN_COLORED
+};
+
+fn close(color: Option<[f64; 3]>, expected: [f32; 3]) -> bool {
+    color.is_some_and(|color| {
+        let mut pairs = color.into_iter().zip(expected);
+        pairs.all(|(stated, stored)| (stated - f64::from(stored)).abs() < 1.0e-6)
+    })
+}
+
+/// A copied body with one face painted again stores two colours for one GUID.
+#[test]
+fn a_copied_body_with_a_repainted_face_decodes_in_every_version() {
+    let geometry = synthetic_geometry_with_face_material_smbh(FACE_GUID);
+    for version in [15, 16, 17, 18, 19] {
+        let first = if version < 18 {
+            TYPED_COLORED
+        } else {
+            PLAIN_COLORED
+        };
+        for (own, other) in [(first, REPAINTED_PLAIN), (REPAINTED_PLAIN, first)] {
+            let archive = f3d_with_face_entries_of_two_bodies(&geometry, &[own], &[other], version);
+            let (visual, color, losses) = painted(archive);
+            assert_eq!(visual.as_deref(), Some(own.visual), "version {version}");
+            assert!(close(color, own.color), "version {version}: {color:?}");
+            assert_eq!(losses.len(), 1, "{losses:?}");
+        }
+    }
+}
+
+/// The entry of the plain form holds when the record of the body has none.
+#[test]
+fn a_face_without_an_entry_in_the_record_of_its_body_keeps_the_plain_one() {
+    let geometry = synthetic_geometry_with_face_material_smbh(FACE_GUID);
+    for version in [15, 16, 17] {
+        for others in [
+            [TYPED_COLORED, REPAINTED_PLAIN],
+            [REPAINTED_PLAIN, TYPED_COLORED],
+        ] {
+            let archive = f3d_with_face_entries_of_two_bodies(&geometry, &[], &others, version);
+            let (visual, color, losses) = painted(archive);
+            assert_eq!(visual.as_deref(), Some(REPAINTED), "version {version}");
+            assert!(close(color, OTHER_COLOR), "version {version}: {color:?}");
+            assert_eq!(losses.len(), 1, "{losses:?}");
+        }
+    }
+}
+
+#[test]
+fn two_entries_of_one_record_with_other_colours_charge_a_loss() {
+    let geometry = synthetic_geometry_with_face_material_smbh(FACE_GUID);
+    let archive = f3d_with_face_entries(&geometry, &[PLAIN_COLORED, REPAINTED_PLAIN], 19);
+    let (visual, color, losses) = painted(archive);
+    assert_eq!((visual, color), (None, None));
+    assert_eq!(losses.len(), 2, "{losses:?}");
+}
