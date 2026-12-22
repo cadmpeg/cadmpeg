@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Exact FSET counted and empty lanes with unresolved index targets.
 
-use super::{format_feature_history_id, visit_feature_history_operation_records};
+use super::{format_feature_history_id, try_visit_feature_history_operation_records};
 use crate::container::Container;
 use crate::om::compact::{
     CompactIndexAtom, CountedIndexMembers, LocatedCompactIndex, RawCompactIndex,
@@ -149,44 +149,24 @@ pub(in crate::native) fn feature_fset_index_lanes(
     container: &Container,
 ) -> Result<Vec<FeatureFsetIndexLane>, CodecError> {
     let mut lanes = Vec::new();
-    let mut failure = None;
-    visit_feature_history_operation_records(
+    try_visit_feature_history_operation_records(
         container,
         |_section, section_key, entry_offset, operation_ordinal, record| {
-            if failure.is_some() {
-                return;
-            }
-            let result = (|| -> Result<(), CodecError> {
-                let Some(lane) = FsetIndexLane::read(record.payload_view(), entry_offset)? else {
-                    return Ok(());
-                };
-                let id = format_feature_history_id(
-                    "fset-index-lane",
-                    section_key,
-                    operation_ordinal,
-                    None,
-                );
-                let operation_label = format_feature_history_id(
-                    "operation-label",
-                    section_key,
-                    operation_ordinal,
-                    None,
-                );
-                lanes.push(FeatureFsetIndexLane {
-                    id,
-                    operation_label,
-                    lane,
-                });
-                Ok(())
-            })();
-            if let Err(error) = result {
-                failure = Some(error);
-            }
+            let Some(lane) = FsetIndexLane::read(record.payload_view(), entry_offset)? else {
+                return Ok(());
+            };
+            let id =
+                format_feature_history_id("fset-index-lane", section_key, operation_ordinal, None);
+            let operation_label =
+                format_feature_history_id("operation-label", section_key, operation_ordinal, None);
+            lanes.push(FeatureFsetIndexLane {
+                id,
+                operation_label,
+                lane,
+            });
+            Ok(())
         },
     )?;
-    if let Some(error) = failure {
-        return Err(error);
-    }
     Ok(lanes)
 }
 

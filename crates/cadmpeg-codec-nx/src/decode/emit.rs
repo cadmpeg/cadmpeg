@@ -87,16 +87,7 @@ pub(super) fn source_meta(
         .iter()
         .filter(|entry| entry.name == "/Root/images/preview")
     {
-        let Some((offset, size)) = entry.file_span() else {
-            continue;
-        };
-        let (Ok(start), Ok(size)) = (usize::try_from(offset), usize::try_from(size)) else {
-            continue;
-        };
-        let Some(end) = start.checked_add(size) else {
-            continue;
-        };
-        let Some(payload) = scan.container.data.get(start..end) else {
+        let Some((_, payload)) = entry.payload_in(&scan.container.data) else {
             continue;
         };
         let Some((width, height, precision, components)) = jpeg_dimensions(payload) else {

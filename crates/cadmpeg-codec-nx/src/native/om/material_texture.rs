@@ -177,9 +177,8 @@ pub(in crate::native) fn material_texture_assets(
     let mut assets = Vec::new();
     for entry in entries {
         let parsed = (|| {
-            let (offset, size) = entry.file_span()?;
-            let (start, size) = (usize::try_from(offset).ok()?, usize::try_from(size).ok()?);
-            let payload = container.data.get(start..start.checked_add(size)?)?;
+            let (offset, payload) = entry.payload_in(&container.data)?;
+            let size = payload.len();
             let (byte_order, first_ifd_offset) = match payload.get(..8)? {
                 [b'I', b'I', 42, 0, ..] => {
                     (TiffByteOrder::LittleEndian, View::u32_le_at(payload, 4)?)

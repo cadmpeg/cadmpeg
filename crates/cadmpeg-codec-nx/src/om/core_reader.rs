@@ -3,6 +3,7 @@
 
 use super::body_write::BodyWriteIndex;
 use super::reference_index::{FeatureReferenceToken, PayloadIndexToken};
+use super::scalar::ShiftedBinary64;
 use std::num::NonZeroU8;
 
 pub(super) struct Reader<'a> {
@@ -21,6 +22,15 @@ impl<'a> Reader<'a> {
     }
     pub(super) fn fixed(&mut self, expected: &[u8]) -> Option<()> {
         (self.take(expected.len())? == expected).then_some(())
+    }
+    /// Skip one atom: a single zero byte or an eight-byte shifted binary64.
+    pub(super) fn zero_or_binary64(&mut self) -> Option<()> {
+        if self.bytes.get(self.at) == Some(&0) {
+            self.byte()?;
+        } else {
+            ShiftedBinary64::read(self.take(8)?)?;
+        }
+        Some(())
     }
     pub(super) fn feature(&mut self) -> Option<FeatureReferenceToken> {
         let token = FeatureReferenceToken::read(self.bytes.get(self.at..)?)?;

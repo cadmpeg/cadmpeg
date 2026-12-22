@@ -69,6 +69,7 @@ use crate::om::fixed::Q155;
 use crate::om::reference_index::PayloadIndexToken;
 use cadmpeg_core::nonempty::NonEmpty;
 
+use crate::om::discriminators::ConstructionBinary64Frame;
 use crate::om::scalar::ShiftedBinary64;
 use crate::om::scalar::ShiftedScalar;
 use crate::om::scalar_pair::{DatumPairForm, MixedPairForm, PairPosition, SketchPairForm};
@@ -3623,6 +3624,30 @@ fn visit_feature_history_operation_records(
     })
 }
 
+/// Run `visit` on each operation record until it first fails. The walk continues,
+/// so a later record that cannot be bounded still refuses first.
+fn try_visit_feature_history_operation_records(
+    container: &Container,
+    mut visit: impl FnMut(
+        &crate::om::Section<'_>,
+        &str,
+        u64,
+        usize,
+        crate::om::operation_record::OperationRecord<'_>,
+    ) -> Result<(), CodecError>,
+) -> Result<(), CodecError> {
+    let mut failure = None;
+    visit_feature_history_operation_records(
+        container,
+        |section, key, entry_offset, ordinal, record| {
+            if failure.is_none() {
+                failure = visit(section, key, entry_offset, ordinal, record).err();
+            }
+        },
+    )?;
+    failure.map_or(Ok(()), Err)
+}
+
 fn visit_feature_history_unlabeled_operation_records(
     container: &Container,
     mut visit: impl FnMut(
@@ -3748,6 +3773,48 @@ fn format_feature_history_id(
     }
 }
 
+/// Rebuild a binary64 scalar lane from its wire columns.
+fn binary64_lane_from_wire(
+    values: Vec<f64>,
+    raw_values: Vec<NativeBytes<[u8; 8]>>,
+    payload_offset: u64,
+    value_payload_offsets: Vec<u64>,
+    value_source_offsets: Vec<u64>,
+    length_error: &str,
+) -> Result<FramedScalarRun<ConstructionBinary64Frame, u64>, String> {
+    let count = values.len();
+    if raw_values.len() != count
+        || value_payload_offsets.len() != count
+        || value_source_offsets.len() != count
+    {
+        return Err(length_error.into());
+    }
+    let values = values
+        .into_iter()
+        .zip(raw_values)
+        .zip(value_source_offsets)
+        .map(|((value, raw), source)| {
+            Ok((
+                ConstructionBinary64Frame::atom_from_wire(value, *raw)?,
+                source,
+            ))
+        })
+        .collect::<Result<Vec<_>, String>>()?;
+    let lane = FramedScalarRun::new(
+        ConstructionBinary64Frame,
+        payload_offset,
+        NonEmpty::from_admitted_vec(values).ok_or("values must contain a binary64 atom")?,
+    )?;
+    if !lane
+        .iter()
+        .map(|(offset, _, _)| offset)
+        .eq(value_payload_offsets)
+    {
+        return Err("value_payload_offsets must follow the contiguous binary64 atoms".into());
+    }
+    Ok(lane)
+}
+
 fn format_feature_child_id(parent: &str, suffix: &'static str, ordinal: usize) -> String {
     format!("{parent}{suffix}{ordinal:010}")
 }
@@ -3854,13 +3921,9 @@ pub(super) fn feature_operation_records(
     let block_identities = operation_header_block_identities(container)?;
     let mut identity_counts = BTreeMap::<String, usize>::new();
     let mut records = Vec::new();
-    let mut failure = None;
-    visit_feature_history_operation_records(
+    try_visit_feature_history_operation_records(
         container,
         |section, section_key, entry_offset, operation_ordinal, record| {
-            if failure.is_some() {
-                return;
-            }
             let stable_identity = operation_header_identity_key(
                 record.label().header.objects().values(),
                 &block_identities,
@@ -3880,7 +3943,7 @@ pub(super) fn feature_operation_records(
                     )
                 })
             else {
-                return;
+                return Ok(());
             };
             let item = (|| -> Result<FeatureOperationRecord, CodecError> {
                 if let Some(key) = &stable_identity {
@@ -3921,15 +3984,10 @@ pub(super) fn feature_operation_records(
                     ),
                 })
             })();
-            match item {
-                Ok(item) => records.push(item),
-                Err(error) => failure = Some(error),
-            }
+            records.push(item?);
+            Ok(())
         },
     )?;
-    if let Some(error) = failure {
-        return Err(error);
-    }
     for record in &mut records {
         if record
             .stable_identity
@@ -4041,27 +4099,15 @@ pub(super) fn feature_operation_body_writes(
 ) -> Result<Vec<FeatureOperationBodyWrite>, cadmpeg_core::CodecError> {
     let indexed = container.indexed_om_sections();
     let mut writes = Vec::new();
-    let mut failure = None;
-    visit_feature_history_operation_records(
+    try_visit_feature_history_operation_records(
         container,
         |section, section_key, entry_offset, operation_ordinal, record| {
-            if failure.is_some() {
-                return;
-            }
-            let decoded = match if let Some(crate::om::operation_core::CoreView::MoveFace(core)) =
+            let decoded = if let Some(crate::om::operation_core::CoreView::MoveFace(core)) =
                 crate::om::operation_core::core_for_decode(record.payload_view(), &section.types)
             {
-                core.writes(record.payload_offset())
+                core.writes(record.payload_offset())?
             } else {
-                Ok(crate::om::operation_body_write_frames(
-                    record.payload_view(),
-                ))
-            } {
-                Ok(decoded) => decoded,
-                Err(error) => {
-                    failure = Some(error);
-                    return;
-                }
+                crate::om::operation_body_write_frames(record.payload_view())
             };
             for (ordinal, write) in decoded
                 .into_iter()
@@ -4102,19 +4148,11 @@ pub(super) fn feature_operation_body_writes(
                         frame,
                     })
                 })();
-                match item {
-                    Ok(item) => writes.push(item),
-                    Err(error) => {
-                        failure = Some(error);
-                        return;
-                    }
-                }
+                writes.push(item?);
             }
+            Ok(())
         },
     )?;
-    if let Some(error) = failure {
-        return Err(error);
-    }
     Ok(writes)
 }
 
@@ -4552,78 +4590,59 @@ pub(super) fn feature_operation_terminal_frames(
 ) -> Result<Vec<FeatureOperationTerminalFrame>, cadmpeg_core::CodecError> {
     let indexed = container.indexed_om_sections();
     let mut frames = Vec::new();
-    let mut failure = None;
-    visit_feature_history_operation_records(
+    try_visit_feature_history_operation_records(
         container,
         |_section, section_key, entry_offset, operation_ordinal, record| {
-            if failure.is_some() {
-                return;
-            }
-            let result = (|| -> Result<(), CodecError> {
-                let Some(decoded) = crate::om::operation_terminal_frame(record.payload_view())
-                else {
-                    return Ok(());
-                };
-                let operation_record = format_feature_history_id(
-                    "operation-record",
+            let Some(decoded) = crate::om::operation_terminal_frame(record.payload_view()) else {
+                return Ok(());
+            };
+            let operation_record =
+                format_feature_history_id("operation-record", section_key, operation_ordinal, None);
+
+            let immediate_common_frame = decoded
+                .immediate_common_frame_offset
+                .and_then(|offset| u64::try_from(offset).ok())
+                .and_then(|offset| entry_offset.checked_add(offset))
+                .and_then(|offset| {
+                    let mut matches = common_frames.iter().filter(|common| {
+                        common.operation_record == operation_record
+                            && common.frame.offset() == offset
+                    });
+                    let common = matches.next()?;
+                    matches.next().is_none().then_some(common.id.as_str())
+                });
+            let Some(offset) = u64::try_from(decoded.frame.offset())
+                .ok()
+                .and_then(|offset| entry_offset.checked_add(offset))
+            else {
+                return Ok(());
+            };
+            let target = decoded
+                .frame
+                .suffix()
+                .object_index()
+                .and_then(|index| unique_offset_data_block_id(&indexed, index));
+            let Some(frame) = crate::om::common_frame::TerminalFrame::<u64, Option<String>>::new(
+                (*decoded.frame.suffix()).map_target(|_, ()| target),
+                offset,
+            ) else {
+                return Ok(());
+            };
+
+            frames.push(FeatureOperationTerminalFrame {
+                id: format_feature_history_id(
+                    "operation-terminal-frame",
                     section_key,
                     operation_ordinal,
                     None,
-                );
-
-                let immediate_common_frame = decoded
-                    .immediate_common_frame_offset
-                    .and_then(|offset| u64::try_from(offset).ok())
-                    .and_then(|offset| entry_offset.checked_add(offset))
-                    .and_then(|offset| {
-                        let mut matches = common_frames.iter().filter(|common| {
-                            common.operation_record == operation_record
-                                && common.frame.offset() == offset
-                        });
-                        let common = matches.next()?;
-                        matches.next().is_none().then_some(common.id.as_str())
-                    });
-                let Some(offset) = u64::try_from(decoded.frame.offset())
-                    .ok()
-                    .and_then(|offset| entry_offset.checked_add(offset))
-                else {
-                    return Ok(());
-                };
-                let target = decoded
-                    .frame
-                    .suffix()
-                    .object_index()
-                    .and_then(|index| unique_offset_data_block_id(&indexed, index));
-                let Some(frame) =
-                    crate::om::common_frame::TerminalFrame::<u64, Option<String>>::new(
-                        (*decoded.frame.suffix()).map_target(|_, ()| target),
-                        offset,
-                    )
-                else {
-                    return Ok(());
-                };
-
-                frames.push(FeatureOperationTerminalFrame {
-                    id: format_feature_history_id(
-                        "operation-terminal-frame",
-                        section_key,
-                        operation_ordinal,
-                        None,
-                    ),
-                    operation_record,
-                    immediate_common_frame: immediate_common_frame.map(ToOwned::to_owned),
-                    frame,
-                });
-                Ok(())
-            })();
-            if let Err(error) = result {
-                failure = Some(error);
-            }
+                ),
+                operation_record,
+                immediate_common_frame: immediate_common_frame.map(ToOwned::to_owned),
+                frame,
+            });
+            Ok(())
         },
     )?;
-    if let Some(error) = failure {
-        return Err(error);
-    }
     Ok(frames)
 }
 
@@ -4711,56 +4730,44 @@ pub(super) fn feature_payload_strings(
     container: &Container,
 ) -> Result<Vec<FeaturePayloadString>, cadmpeg_core::CodecError> {
     let mut strings = Vec::new();
-    let mut failure = None;
-    visit_feature_history_operation_records(
+    try_visit_feature_history_operation_records(
         container,
         |_section, section_key, entry_offset, operation_ordinal, record| {
-            if failure.is_some() {
-                return;
-            }
-            let result = (|| -> Result<(), CodecError> {
-                let values = crate::om::operation_payload_strings(record.payload_view());
-                for (ordinal, value) in values.into_iter().enumerate() {
-                    let Some(ordinal_u32) = u32::try_from(ordinal).ok() else {
-                        continue;
-                    };
-                    let Some(source_offset) = u64::try_from(value.offset)
-                        .ok()
-                        .and_then(|offset| entry_offset.checked_add(offset))
-                    else {
-                        continue;
-                    };
+            let values = crate::om::operation_payload_strings(record.payload_view());
+            for (ordinal, value) in values.into_iter().enumerate() {
+                let Some(ordinal_u32) = u32::try_from(ordinal).ok() else {
+                    continue;
+                };
+                let Some(source_offset) = u64::try_from(value.offset)
+                    .ok()
+                    .and_then(|offset| entry_offset.checked_add(offset))
+                else {
+                    continue;
+                };
 
-                    let text = value.value.as_str().to_owned();
-                    strings.push(FeaturePayloadString {
-                        id: format_feature_history_id(
-                            "payload-string",
-                            section_key,
-                            operation_ordinal,
-                            Some(ordinal),
-                        ),
-                        operation_record: format_feature_history_id(
-                            "operation-record",
-                            section_key,
-                            operation_ordinal,
-                            None,
-                        ),
-                        ordinal: ordinal_u32,
-                        value: crate::payload_text::PayloadText::new(text)
-                            .map_err(|error| CodecError::InvalidInput(error.to_string()))?,
-                        source_offset,
-                    });
-                }
-                Ok(())
-            })();
-            if let Err(error) = result {
-                failure = Some(error);
+                let text = value.value.as_str().to_owned();
+                strings.push(FeaturePayloadString {
+                    id: format_feature_history_id(
+                        "payload-string",
+                        section_key,
+                        operation_ordinal,
+                        Some(ordinal),
+                    ),
+                    operation_record: format_feature_history_id(
+                        "operation-record",
+                        section_key,
+                        operation_ordinal,
+                        None,
+                    ),
+                    ordinal: ordinal_u32,
+                    value: crate::payload_text::PayloadText::new(text)
+                        .map_err(|error| CodecError::InvalidInput(error.to_string()))?,
+                    source_offset,
+                });
             }
+            Ok(())
         },
     )?;
-    if let Some(error) = failure {
-        return Err(error);
-    }
     Ok(strings)
 }
 
@@ -5449,75 +5456,58 @@ pub(super) fn feature_datum_csys_constructions(
     let indexed = container.indexed_om_sections();
     let inputs = feature_input_blocks(container)?;
     let mut constructions = Vec::new();
-    let mut failure = None;
-    visit_feature_history_operation_records(
+    try_visit_feature_history_operation_records(
         container,
         |_section, section_key, entry_offset, operation_ordinal, record| {
-            if failure.is_some() {
-                return;
-            }
             let Some(field) = crate::om::datum_csys::datum_csys_references(record.payload_view())
             else {
-                return;
+                return Ok(());
             };
-            let result = (|| -> Result<(), CodecError> {
-                let operation_label = format_feature_history_id(
-                    "operation-label",
-                    section_key,
-                    operation_ordinal,
-                    None,
-                );
+            let operation_label =
+                format_feature_history_id("operation-label", section_key, operation_ordinal, None);
 
-                let mut input_prefix = None;
-                for input in &inputs {
-                    if input.operation_label != operation_label {
-                        continue;
-                    }
-                    let Some((prefix, _)) = input.data_block.rsplit_once(":block#") else {
-                        continue;
-                    };
-                    match input_prefix {
-                        None => input_prefix = Some(prefix),
-                        Some(existing) if existing == prefix => {}
-                        Some(_) => return Ok(()),
-                    }
+            let mut input_prefix = None;
+            for input in &inputs {
+                if input.operation_label != operation_label {
+                    continue;
                 }
-                let Some(input_prefix) = input_prefix else {
-                    return Ok(());
+                let Some((prefix, _)) = input.data_block.rsplit_once(":block#") else {
+                    continue;
                 };
-                let Some(field) = field.relocate(entry_offset) else {
-                    return Ok(());
-                };
-                let Some(frame) = field.resolve(|index| {
-                    let data_block = unique_offset_data_block_id(&indexed, index)?;
-                    (data_block.rsplit_once(":block#").map(|(prefix, _)| prefix)
-                        == Some(input_prefix))
-                    .then_some(data_block)
-                }) else {
-                    return Ok(());
-                };
-                let id = format_feature_history_id(
-                    "datum-csys-construction",
-                    section_key,
-                    operation_ordinal,
-                    None,
-                );
-
-                constructions.push(FeatureDatumCsysConstruction {
-                    id,
-                    operation_label,
-                    frame,
-                });
-                Ok(())
-            })();
-            if let Err(error) = result {
-                failure = Some(error);
+                match input_prefix {
+                    None => input_prefix = Some(prefix),
+                    Some(existing) if existing == prefix => {}
+                    Some(_) => return Ok(()),
+                }
             }
+            let Some(input_prefix) = input_prefix else {
+                return Ok(());
+            };
+            let Some(field) = field.relocate(entry_offset) else {
+                return Ok(());
+            };
+            let Some(frame) = field.resolve(|index| {
+                let data_block = unique_offset_data_block_id(&indexed, index)?;
+                (data_block.rsplit_once(":block#").map(|(prefix, _)| prefix) == Some(input_prefix))
+                    .then_some(data_block)
+            }) else {
+                return Ok(());
+            };
+            let id = format_feature_history_id(
+                "datum-csys-construction",
+                section_key,
+                operation_ordinal,
+                None,
+            );
+
+            constructions.push(FeatureDatumCsysConstruction {
+                id,
+                operation_label,
+                frame,
+            });
+            Ok(())
         },
     )?;
-    if let Some(error) = failure {
-        return Err(error);
-    }
     Ok(constructions)
 }
 
@@ -5606,7 +5596,7 @@ fn construction_payload_frames<P, S, R>(
     payloads: &[P],
     data_blocks: impl Fn(&P) -> &[FeaturePayloadBlock],
     scan: impl Fn(&[u8]) -> Vec<S>,
-    mut build: impl FnMut(&P, usize, S, &dyn Fn(usize) -> Option<u64>) -> Result<Option<R>, CodecError>,
+    mut build: impl FnMut(&P, usize, S, &JoinedPayload) -> Result<Option<R>, CodecError>,
 ) -> Result<Vec<R>, cadmpeg_core::CodecError> {
     let blocks = offset_data_block_bytes(container)?;
     let mut output = Vec::new();
@@ -5616,10 +5606,8 @@ fn construction_payload_frames<P, S, R>(
         else {
             continue;
         };
-        let source_offset =
-            |relative: usize| joined.source_offset(cadmpeg_core::decode::u64_from_index(relative));
         for (ordinal, row) in scan(joined.bytes()).into_iter().enumerate() {
-            let Some(record) = build(payload, ordinal, row, &source_offset)? else {
+            let Some(record) = build(payload, ordinal, row, &joined)? else {
                 continue;
             };
 
@@ -5639,15 +5627,11 @@ pub(super) fn feature_datum_csys_payload_scalar_pairs(
         payloads,
         |payload| payload.content.blocks(),
         crate::om::binary64_pair::object_pairs,
-        |payload, ordinal, pair, source_offset| {
-            let Some((frame, first, second, source)) = (|| {
-                Some((
-                    pair.into_wire_frame()?,
-                    source_offset(pair.value_offsets()[0])?,
-                    source_offset(pair.value_offsets()[1])?,
-                    source_offset(pair.offset())?,
-                ))
-            })() else {
+        |payload, ordinal, pair, joined| {
+            let (Some(frame), Some((source, value_source_offsets))) = (
+                pair.into_wire_frame(),
+                joined.pair_source_offsets(pair.offset(), pair.value_offsets()),
+            ) else {
                 return Ok(None);
             };
             let id = format_feature_child_id(&payload.id, "-scalar-pair-", ordinal);
@@ -5662,7 +5646,7 @@ pub(super) fn feature_datum_csys_payload_scalar_pairs(
                     frame,
                 },
                 ordinal,
-                value_source_offsets: [first, second],
+                value_source_offsets,
                 source_offset: source,
             }))
         },
@@ -5679,18 +5663,11 @@ pub(super) fn feature_datum_csys_payload_fixed_pairs(
         payloads,
         |payload| payload.content.blocks(),
         crate::om::datum_csys_payload_fixed_pairs,
-        |payload, ordinal, pair, source_offset| {
-            let Some((position, source, first, second)) = (|| {
-                Some((
-                    PairPosition::new(
-                        pair.form,
-                        cadmpeg_core::decode::u64_from_index(pair.offset),
-                    )?,
-                    source_offset(pair.offset)?,
-                    source_offset(pair.value_offsets()[0])?,
-                    source_offset(pair.value_offsets()[1])?,
-                ))
-            })() else {
+        |payload, ordinal, pair, joined| {
+            let (Some(position), Some((source, value_source_offsets))) = (
+                PairPosition::new(pair.form, cadmpeg_core::decode::u64_from_index(pair.offset)),
+                joined.pair_source_offsets(pair.offset, pair.value_offsets()),
+            ) else {
                 return Ok(None);
             };
             let id = format_feature_child_id(&payload.id, "-fixed-pair-", ordinal);
@@ -5705,7 +5682,7 @@ pub(super) fn feature_datum_csys_payload_fixed_pairs(
                 values: pair.values,
                 position,
                 source_offset: source,
-                value_source_offsets: [first, second],
+                value_source_offsets,
             }))
         },
     )
@@ -5721,8 +5698,8 @@ pub(super) fn feature_datum_csys_payload_scalars(
         payloads,
         |payload| payload.content.blocks(),
         crate::om::construction_payload_scalar_fields,
-        |payload, ordinal, scalar, source_offset| {
-            let Some(source) = source_offset(scalar.offset) else {
+        |payload, ordinal, scalar, joined| {
+            let Some(source) = joined.source_offset_at(scalar.offset) else {
                 return Ok(None);
             };
             let id = format_feature_child_id(&payload.id, "-scalar-", ordinal);
@@ -5834,15 +5811,11 @@ pub(super) fn feature_datum_plane_payload_scalar_pairs(
         payloads,
         |payload| payload.content.blocks(),
         crate::om::binary64_pair::datum_plane_pairs,
-        |payload, ordinal, pair, source_offset| {
-            let Some((frame, first, second, source)) = (|| {
-                Some((
-                    pair.into_wire_frame()?,
-                    source_offset(pair.value_offsets()[0])?,
-                    source_offset(pair.value_offsets()[1])?,
-                    source_offset(pair.offset())?,
-                ))
-            })() else {
+        |payload, ordinal, pair, joined| {
+            let (Some(frame), Some((source, value_source_offsets))) = (
+                pair.into_wire_frame(),
+                joined.pair_source_offsets(pair.offset(), pair.value_offsets()),
+            ) else {
                 return Ok(None);
             };
             let id = format_feature_child_id(&payload.id, "-scalar-pair-", ordinal);
@@ -5857,7 +5830,7 @@ pub(super) fn feature_datum_plane_payload_scalar_pairs(
                     frame,
                 },
                 ordinal,
-                value_source_offsets: [first, second],
+                value_source_offsets,
                 source_offset: source,
             }))
         },
@@ -6186,15 +6159,11 @@ pub(super) fn feature_sketch_payload_coordinate_pairs(
         payloads,
         |payload| payload.content.blocks(),
         crate::om::binary64_pair::sketch_pairs,
-        |payload, ordinal, pair, source_offset| {
-            let Some((frame, first, second, source)) = (|| {
-                Some((
-                    pair.into_wire_frame()?,
-                    source_offset(pair.value_offsets()[0])?,
-                    source_offset(pair.value_offsets()[1])?,
-                    source_offset(pair.offset())?,
-                ))
-            })() else {
+        |payload, ordinal, pair, joined| {
+            let (Some(frame), Some((source, value_source_offsets))) = (
+                pair.into_wire_frame(),
+                joined.pair_source_offsets(pair.offset(), pair.value_offsets()),
+            ) else {
                 return Ok(None);
             };
             let id = format_feature_child_id(&payload.id, "-coordinate-pair-", ordinal);
@@ -6209,7 +6178,7 @@ pub(super) fn feature_sketch_payload_coordinate_pairs(
                     frame,
                 },
                 ordinal,
-                value_source_offsets: [first, second],
+                value_source_offsets,
                 source_offset: source,
             }))
         },
@@ -6226,18 +6195,11 @@ pub(super) fn feature_sketch_payload_fixed_pairs(
         payloads,
         |payload| payload.content.blocks(),
         crate::om::sketch_payload_fixed_pairs,
-        |payload, ordinal, pair, source_offset| {
-            let Some((position, source, first, second)) = (|| {
-                Some((
-                    PairPosition::new(
-                        pair.form,
-                        cadmpeg_core::decode::u64_from_index(pair.offset),
-                    )?,
-                    source_offset(pair.offset)?,
-                    source_offset(pair.value_offsets()[0])?,
-                    source_offset(pair.value_offsets()[1])?,
-                ))
-            })() else {
+        |payload, ordinal, pair, joined| {
+            let (Some(position), Some((source, value_source_offsets))) = (
+                PairPosition::new(pair.form, cadmpeg_core::decode::u64_from_index(pair.offset)),
+                joined.pair_source_offsets(pair.offset, pair.value_offsets()),
+            ) else {
                 return Ok(None);
             };
             let id = format_feature_child_id(&payload.id, "-fixed-pair-", ordinal);
@@ -6251,7 +6213,7 @@ pub(super) fn feature_sketch_payload_fixed_pairs(
                 values: pair.values,
                 position,
                 source_offset: source,
-                value_source_offsets: [first, second],
+                value_source_offsets,
             }))
         },
     )
@@ -6267,18 +6229,14 @@ pub(super) fn feature_sketch_payload_mixed_pairs(
         payloads,
         |payload| payload.content.blocks(),
         crate::om::sketch_payload_mixed_pairs,
-        |payload, ordinal, pair, source_offset| {
-            let Some((position, source, first, second)) = (|| {
-                Some((
-                    PairPosition::new(
-                        MixedPairForm,
-                        cadmpeg_core::decode::u64_from_index(pair.offset),
-                    )?,
-                    source_offset(pair.offset)?,
-                    source_offset(pair.value_offsets()[0])?,
-                    source_offset(pair.value_offsets()[1])?,
-                ))
-            })() else {
+        |payload, ordinal, pair, joined| {
+            let (Some(position), Some((source, value_source_offsets))) = (
+                PairPosition::new(
+                    MixedPairForm,
+                    cadmpeg_core::decode::u64_from_index(pair.offset),
+                ),
+                joined.pair_source_offsets(pair.offset, pair.value_offsets()),
+            ) else {
                 return Ok(None);
             };
             let id = format_feature_child_id(&payload.id, "-mixed-pair-", ordinal);
@@ -6292,7 +6250,7 @@ pub(super) fn feature_sketch_payload_mixed_pairs(
                 scalars: pair.scalars,
                 position,
                 source_offset: source,
-                value_source_offsets: [first, second],
+                value_source_offsets,
             }))
         },
     )
@@ -6411,18 +6369,14 @@ pub(super) fn feature_sketch_payload_scalar_lanes(
         payloads,
         |payload| payload.content.blocks(),
         crate::om::sketch_payload_scalar_lanes,
-        |payload, ordinal, lane, source_offset| {
-            let Some(header_source) = usize::try_from(lane.offset()).ok().and_then(source_offset)
-            else {
+        |payload, ordinal, lane, joined| {
+            let Some(header_source) = joined.source_offset(lane.offset()) else {
                 return Ok(None);
             };
-            let Some(terminator_source) = usize::try_from(lane.end()).ok().and_then(source_offset)
-            else {
+            let Some(terminator_source) = joined.source_offset(lane.end()) else {
                 return Ok(None);
             };
-            let Some(lane) = lane
-                .map_locations(|offset, ()| usize::try_from(offset).ok().and_then(source_offset))
-            else {
+            let Some(lane) = lane.map_locations(|offset, ()| joined.source_offset(offset)) else {
                 return Ok(None);
             };
             let id = format_feature_child_id(&payload.id, "-scalar-lane-", ordinal);
@@ -7243,59 +7197,47 @@ pub(super) fn feature_sketch_references(
 ) -> Result<Vec<FeatureSketchReference>, cadmpeg_core::CodecError> {
     let indexed = container.indexed_om_sections();
     let mut references = Vec::new();
-    let mut failure = None;
-    visit_feature_history_operation_records(
+    try_visit_feature_history_operation_records(
         container,
         |_section, section_key, entry_offset, operation_ordinal, record| {
-            if failure.is_some() {
-                return;
-            }
             let Some(decoded) = crate::om::sketch_payload_references(record.payload_view()) else {
-                return;
+                return Ok(());
             };
-            let projected = (|| -> Result<(), CodecError> {
-                for (position, reference) in decoded.into_positioned() {
-                    let data_block = unique_offset_data_block_id(&indexed, reference.token.value());
-                    let ordinal = usize::try_from(position.ordinal()).map_err(|_| {
-                        CodecError::malformed("NX sketch reference ordinal exceeds usize")
+            for (position, reference) in decoded.into_positioned() {
+                let data_block = unique_offset_data_block_id(&indexed, reference.token.value());
+                let ordinal = usize::try_from(position.ordinal()).map_err(|_| {
+                    CodecError::malformed("NX sketch reference ordinal exceeds usize")
+                })?;
+                let id = format_feature_history_id(
+                    "sketch-reference",
+                    section_key,
+                    operation_ordinal,
+                    Some(ordinal),
+                );
+                let operation_label = format_feature_history_id(
+                    "operation-label",
+                    section_key,
+                    operation_ordinal,
+                    None,
+                );
+                let source_offset = entry_offset
+                    .checked_add(cadmpeg_core::decode::u64_from_index(reference.offset))
+                    .ok_or_else(|| {
+                        CodecError::malformed("NX sketch reference source offset overflows")
                     })?;
-                    let id = format_feature_history_id(
-                        "sketch-reference",
-                        section_key,
-                        operation_ordinal,
-                        Some(ordinal),
-                    );
-                    let operation_label = format_feature_history_id(
-                        "operation-label",
-                        section_key,
-                        operation_ordinal,
-                        None,
-                    );
-                    let source_offset = entry_offset
-                        .checked_add(cadmpeg_core::decode::u64_from_index(reference.offset))
-                        .ok_or_else(|| {
-                            CodecError::malformed("NX sketch reference source offset overflows")
-                        })?;
 
-                    references.push(FeatureSketchReference {
-                        id,
-                        operation_label,
-                        position,
-                        token: reference.token,
-                        data_block,
-                        source_offset,
-                    });
-                }
-                Ok(())
-            })();
-            if let Err(error) = projected {
-                failure = Some(error);
+                references.push(FeatureSketchReference {
+                    id,
+                    operation_label,
+                    position,
+                    token: reference.token,
+                    data_block,
+                    source_offset,
+                });
             }
+            Ok(())
         },
     )?;
-    if let Some(error) = failure {
-        return Err(error);
-    }
     Ok(references)
 }
 
