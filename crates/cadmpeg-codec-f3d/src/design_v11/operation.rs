@@ -163,6 +163,14 @@ mod tests {
     }
 
     #[test]
+    fn a_reverse_normal_registration_establishes_a_reversal() {
+        assert_eq!(
+            type_family("693D6578-4BCE-44F8-B15A-2CE5162A23EE"),
+            Family::Typed(OperationFamily::ReverseBodies)
+        );
+    }
+
+    #[test]
     fn only_registered_items_establish_marker_semantics() {
         assert_eq!(
             family(&Kind::native("Position")),
