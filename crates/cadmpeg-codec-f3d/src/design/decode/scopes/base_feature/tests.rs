@@ -1004,6 +1004,35 @@ fn a_zero_body_frame_length_follows_the_length_of_its_kind_name() {
 }
 
 #[test]
+fn a_267_byte_frame_with_another_kind_name_keeps_its_own_form() {
+    // The zero-body frame with the 76-byte scope tail and 17 code units.
+    let (mut bytes, mut scope) = zero_body_frame_with_kind(267, 157, 32, ("336", "260"));
+    bytes[153..157].copy_from_slice(&17u32.to_le_bytes());
+    scope
+        .try_edit(|draft| {
+            draft.feature_ordinal_offset = 191;
+            draft.history_state_id = Some(5);
+            draft.previous_history_state_id = Some(5);
+            draft.previous_history_state_id_offset = Some(221);
+        })
+        .unwrap();
+    assert_eq!(zero_body_metadata(&bytes, &scope), Some((0, 77)));
+
+    // The ordinary frame with a zero body count and 11 code units.
+    let (mut bytes, mut scope) = ordinary_frame(&[], &[], &[], 0);
+    bytes.truncate(267);
+    bytes[165..169].copy_from_slice(&11u32.to_le_bytes());
+    scope
+        .try_edit(|draft| {
+            draft.frame_length = 267;
+            draft.paired_byte_offset = 267;
+            draft.feature_ordinal_offset = 191;
+        })
+        .unwrap();
+    assert_eq!(zero_body_metadata(&bytes, &scope), Some((0, 206)));
+}
+
+#[test]
 fn wide_zero_body_frame_reads_its_metadata_at_offset_37() {
     let (bytes, scope) = zero_body_frame(262, 36, ("284", "259"));
     assert_eq!(zero_body_metadata(&bytes, &scope), Some((0, 77)));

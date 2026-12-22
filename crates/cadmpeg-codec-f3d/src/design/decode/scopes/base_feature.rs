@@ -1449,7 +1449,8 @@ pub(in crate::design::decode) fn exact_base_feature_construction_flagged(
         if let Some(construction) = exact_typed_zero_body_base_feature(bytes, scope, start) {
             return Some(Ok(construction));
         }
-        if scope.frame_length() == 267 {
+        // Another kind name can give a frame of another form this length.
+        if scope.frame_length() == 267 && kind_length(bytes, scope) == ENGLISH_KIND_LENGTH {
             return Some(Ok(DesignBaseFeatureConstruction::ResultBodies {
                 null_reference_flag_offset: None,
                 repeats_body_suffixes: false,
