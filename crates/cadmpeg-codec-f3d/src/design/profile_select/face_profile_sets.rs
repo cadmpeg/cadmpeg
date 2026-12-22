@@ -56,9 +56,13 @@ const FACE_SAMPLE_GRID: u32 = 24;
 /// How many linear tolerances a face's sample point keeps from its boundary.
 const FACE_CLEARANCE: f64 = 10.0;
 
-/// The scope offsets of the operation field in the prologues that state the
-/// side of a profile face.
-const STATED_SIDE_OPERATION_OFFSETS: std::ops::RangeInclusive<u64> = 26..=28;
+/// The scope offsets of the operation field in the prologues of a Join or Cut
+/// that state the side of a profile face.
+const STATED_SIDE_JOIN_CUT_OFFSETS: std::ops::RangeInclusive<u64> = 26..=28;
+
+/// The scope offset of the operation field in the prologue of a New Body that
+/// states the side of a profile face.
+const STATED_SIDE_NEW_BODY_OFFSET: u64 = 28;
 
 /// Why a selection that can be the profile states none.
 const FAILED_SELECTION: &str = "a selection that can be the profile fails the member count, resolved face, area or outline check";
@@ -443,11 +447,16 @@ fn side_is_stated(prologue: Option<DesignExtrudePrologue>, scope: u64) -> bool {
     prologue.is_some_and(|prologue| {
         !prologue.direction_reversed()
             && prologue.solid_operation()
-            && prologue.operation() != DesignExtrudeOperation::Intersect
             && prologue
                 .operation_offset()
                 .checked_sub(scope)
-                .is_some_and(|offset| STATED_SIDE_OPERATION_OFFSETS.contains(&offset))
+                .is_some_and(|offset| match prologue.operation() {
+                    DesignExtrudeOperation::Join | DesignExtrudeOperation::Cut => {
+                        STATED_SIDE_JOIN_CUT_OFFSETS.contains(&offset)
+                    }
+                    DesignExtrudeOperation::NewBody => offset == STATED_SIDE_NEW_BODY_OFFSET,
+                    DesignExtrudeOperation::Intersect => false,
+                })
     })
 }
 

@@ -16,14 +16,14 @@ use crate::history_records::{
     AsmHistory,
 };
 use crate::loss::F3dLossCode;
-use crate::records::feature::extrude::{
-    DesignExtrudeOperation, DesignExtrudePrologue, DesignExtrudeStart,
+use crate::records::feature::extrude::DesignExtrudeOperation;
+use crate::records::feature::scope::{
+    DesignExtrudeScope, DesignFeatureKind, DesignParameterScope, DesignScopePayload,
 };
-use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
 use crate::records::topology::{
     construction::DesignConstructionOperandGroup, face::DesignFaceOperand,
 };
-use crate::test_support::extrusion::{distance, extrusion, travel};
+use crate::test_support::extrusion::{distance, extrusion, shifted_prologue, travel};
 
 use super::{
     bind_extrude_face_profile_sets, bind_one, cap_profile_faces, deleted_profile_faces,
@@ -1426,33 +1426,29 @@ fn a_resolved_member_keeps_its_face_and_one_unresolved_member_states_only_the_in
 }
 
 #[test]
-fn a_solid_join_cut_or_new_body_with_reversal_flag_zero_states_the_side_of_its_profile_face() {
+fn a_solid_join_cut_or_new_body_states_the_side_of_its_profile_face_at_known_offsets() {
     use DesignExtrudeOperation::{Cut, Intersect, Join, NewBody};
-    let states = |operation, offset: u64, direction_reversed, solid_operation| {
-        let prologue = DesignExtrudePrologue::LegacyShifted {
-            operation_prefix_marker_offset: None,
-            operation,
-            operation_offset: 1000 + offset,
-            direction_face_extend_values: [1, 2],
-            side_extent_discriminators: [1, 0],
-            side_extent_discriminator_offsets: [0, 0],
-            extent: None,
-            direction_face_extend_offsets: [0, 0],
-            direction_reversed,
-            direction_reversed_offset: 0,
-            solid_operation,
-            solid_operation_offset: 0,
-            start: DesignExtrudeStart::ProfilePlane,
-            start_offset: 0,
-        };
+    let states = |operation, offset: u64, reversed, solid| {
+        let prologue = shifted_prologue(operation, 1000 + offset, reversed, solid);
         side_is_stated(Some(prologue), 1000)
     };
+    for (operation, offset) in [
+        (Join, 26),
+        (Join, 27),
+        (Join, 28),
+        (Cut, 26),
+        (Cut, 27),
+        (Cut, 28),
+        (NewBody, 28),
+    ] {
+        assert!(states(operation, offset, false, true));
+        assert!(!states(operation, offset, true, true));
+        assert!(!states(operation, offset, false, false));
+    }
+    for offset in [26, 27] {
+        assert!(!states(NewBody, offset, false, true));
+    }
     for operation in [Join, Cut, NewBody] {
-        for offset in 26..=28 {
-            assert!(states(operation, offset, false, true));
-            assert!(!states(operation, offset, true, true));
-            assert!(!states(operation, offset, false, false));
-        }
         for offset in [21, 22, 23, 24, 25, 36, 37, 38, 76] {
             assert!(!states(operation, offset, false, true));
         }
@@ -1462,7 +1458,8 @@ fn a_solid_join_cut_or_new_body_with_reversal_flag_zero_states_the_side_of_its_p
 }
 
 #[test]
-fn a_profile_face_that_meets_another_body_charges_its_side_without_a_prologue() {
+fn a_profile_face_that_meets_another_body_charges_its_side_where_the_form_leaves_it_open() {
+    use DesignExtrudeOperation::{Cut, NewBody};
     let mut current = capped(1.0);
     current.faces.push(2);
     current.faces.sort_unstable();
@@ -1473,23 +1470,39 @@ fn a_profile_face_that_meets_another_body_charges_its_side_without_a_prologue() 
         false,
         vec![state(1, meeting_faces(), None), state(2, current, Some(1))],
     );
-    let mut features = [extrude(blind())];
-    let losses = bind_with(
-        &scope(),
-        &[group_at(100, 0, &[110])],
-        &history,
-        &mut features,
-        &[operand(110, 0, vec![])],
-    );
-    assert_eq!(profile_faces(&features[0]), Some(vec![1]));
-    assert_eq!(
-        loss_codes(&losses),
-        [
-            F3dLossCode::FeatureExtrudeProfileCapFacesInferred.kind(),
-            F3dLossCode::FeatureExtrudeProfileFaceSideAssumed.kind()
-        ]
-    );
-    assert!(losses[1].message.contains("faces [2]"));
+    let inferred = F3dLossCode::FeatureExtrudeProfileCapFacesInferred.kind();
+    let assumed = F3dLossCode::FeatureExtrudeProfileFaceSideAssumed.kind();
+    for (operation, offset, open) in [
+        (Cut, None, true),
+        (Cut, Some(26), false),
+        (NewBody, Some(26), true),
+        (NewBody, Some(27), true),
+        (NewBody, Some(28), false),
+    ] {
+        let mut scope = scope();
+        let extrude_prologue =
+            offset.map(|offset| shifted_prologue(operation, offset, false, true));
+        scope
+            .try_edit(|draft| {
+                draft.payload = DesignScopePayload::Extrude(Some(DesignExtrudeScope {
+                    extrude_prologue,
+                    ..DesignExtrudeScope::default()
+                }));
+            })
+            .unwrap();
+        let mut features = [extrude(blind())];
+        features[0].travel.operation = operation;
+        let group = group_at(100, 0, &[110]);
+        let operand = operand(110, 0, vec![]);
+        let losses = bind_with(&scope, &[group], &history, &mut features, &[operand]);
+        assert_eq!(profile_faces(&features[0]), Some(vec![1]));
+        let mut expected = vec![inferred.clone()];
+        if open {
+            expected.push(assumed.clone());
+            assert!(losses[1].message.contains("faces [2]"));
+        }
+        assert_eq!(loss_codes(&losses), expected, "{operation:?} at {offset:?}");
+    }
 }
 
 #[test]
