@@ -462,6 +462,14 @@ impl CompactInputKey {
         KeySink::solved_curve(self, curve)
     }
 
+    pub(crate) fn nurbs_curve(&mut self, curve: &NurbsCurve) -> Option<()> {
+        KeySink::nurbs_curve(self, curve)
+    }
+
+    pub(crate) fn nurbs_surface(&mut self, surface: &NurbsSurface) -> Option<()> {
+        KeySink::nurbs_surface(self, surface)
+    }
+
     pub(crate) fn surface_geometry(&mut self, surface: &SurfaceGeometry) -> Option<()> {
         KeySink::surface_geometry(self, surface)
     }
@@ -2467,21 +2475,27 @@ impl InputKey {
 
 struct HashMix {
     fast: <FastBuildHasher as std::hash::BuildHasher>::Hasher,
-    sip: std::collections::hash_map::DefaultHasher,
+    alt: u64,
 }
 
 impl HashMix {
+    const ALT_SEED: u64 = 0xd6e8_feb8_6659_fd93_u64;
+    const ALT_MULT: u64 = 0xa076_1d64_78bd_642f_u64;
+
     fn new() -> Self {
         Self {
             fast: std::hash::BuildHasher::build_hasher(&FastBuildHasher::default()),
-            sip: std::collections::hash_map::DefaultHasher::new(),
+            alt: Self::ALT_SEED,
         }
     }
 
     #[inline]
     fn write_u64(&mut self, value: u64) {
         std::hash::Hasher::write_u64(&mut self.fast, value);
-        std::hash::Hasher::write_u64(&mut self.sip, value);
+        // wrapping-exception: 64-bit multiplicative hash mixing operates modulo 2^64
+        self.alt = (self.alt ^ value)
+            .rotate_left(31)
+            .wrapping_mul(Self::ALT_MULT);
     }
 
     #[inline]
@@ -2522,10 +2536,12 @@ impl HashMix {
     }
 
     fn finish_u64_pair(self) -> [u64; 2] {
-        [
-            std::hash::Hasher::finish(&self.fast),
-            std::hash::Hasher::finish(&self.sip),
-        ]
+        // wrapping-exception: 64-bit finalizer avalanche operates modulo 2^64
+        let mut alt = self.alt;
+        alt = (alt ^ (alt >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9_u64);
+        alt = (alt ^ (alt >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb_u64);
+        alt ^= alt >> 31;
+        [std::hash::Hasher::finish(&self.fast), alt]
     }
 }
 

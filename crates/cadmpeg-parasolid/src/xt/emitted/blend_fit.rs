@@ -18,6 +18,7 @@ use cadmpeg_ir::geometry::nurbs::{NurbsPoleGrid, NurbsSurface, NurbsSurfaceAxis,
 use cadmpeg_ir::geometry::{
     CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry,
 };
+use cadmpeg_ir::index::FastBuildHasher;
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::scalar::NonZeroReal;
 
@@ -330,8 +331,8 @@ pub(crate) struct SolvedSpines {
 
 #[derive(Default)]
 struct HeldSpines {
-    spines: HashMap<CompactInputKey, Arc<SolvedSpine>>,
-    running: HashMap<CompactInputKey, Arc<SpineFlight>>,
+    spines: HashMap<CompactInputKey, Arc<SolvedSpine>, FastBuildHasher>,
+    running: HashMap<CompactInputKey, Arc<SpineFlight>, FastBuildHasher>,
     bytes: u64,
 }
 

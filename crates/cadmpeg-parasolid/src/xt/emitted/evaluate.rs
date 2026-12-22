@@ -107,6 +107,21 @@ pub(crate) fn nurbs_surface_point(
 ///
 /// # Errors
 ///
+fn surface_inverse_key(
+    surface: &cadmpeg_ir::geometry::nurbs::NurbsSurface,
+    point: cadmpeg_ir::math::Point3,
+    seed: Option<cadmpeg_ir::math::Point2>,
+) -> Option<super::replay_solves::CompactInputKey> {
+    let mut key = super::replay_solves::CompactInputKey::default();
+    key.add([point.x.to_bits(), point.y.to_bits(), point.z.to_bits()].into_iter())?;
+    match seed {
+        Some(seed) => key.add([1, seed.u.to_bits(), seed.v.to_bits()].into_iter())?,
+        None => key.add([0].into_iter())?,
+    }
+    key.nurbs_surface(surface)?;
+    Some(key)
+}
+
 /// Propagates the evaluator's resource refusal.
 pub fn nurbs_surface_parameter_near_point(
     ctx: &DecodeContext<'_>,
@@ -114,24 +129,20 @@ pub fn nurbs_surface_parameter_near_point(
     point: cadmpeg_ir::math::Point3,
     seed: Option<cadmpeg_ir::math::Point2>,
 ) -> Result<Option<cadmpeg_ir::units::FinitePoint2>, CodecError> {
-    let key = || {
-        super::inverse_cache::key(&(
-            [point.x.to_bits(), point.y.to_bits(), point.z.to_bits()],
-            seed.map(|p| [p.u.to_bits(), p.v.to_bits()]),
-            surface,
-        ))
-    };
-    super::inverse_cache::surface(key, || {
-        Ok(cadmpeg_ir::eval::nurbs_surface_parameter_near_point(
-            ctx, surface, point, seed,
-        )?)
-    })
+    super::inverse_cache::surface(
+        || surface_inverse_key(surface, point, seed),
+        || {
+            Ok(cadmpeg_ir::eval::nurbs_surface_parameter_near_point(
+                ctx, surface, point, seed,
+            )?)
+        },
+    )
 }
 
 /// The parameters [`nurbs_surface_parameter_near_point`] gives for `point`
 /// and the point [`nurbs_surface_point`] gives there. Where the decode on
-/// this thread holds no inverse cache, one search gives both, at the charges
-/// of the two queries.
+/// this thread holds an inverse cache, both are cached together without
+/// discarding the evaluated point.
 ///
 /// # Errors
 ///
@@ -142,18 +153,16 @@ pub(crate) fn nurbs_surface_parameter_and_point_near_point(
     point: cadmpeg_ir::math::Point3,
     seed: Option<cadmpeg_ir::math::Point2>,
 ) -> Result<Option<(cadmpeg_ir::units::FinitePoint2, FinitePoint3)>, CodecError> {
-    if !super::inverse_cache::active() {
-        return Ok(
-            cadmpeg_ir::eval::nurbs_surface_parameter_and_point_near_point(
-                ctx, surface, point, seed,
-            )?,
-        );
-    }
-    let Some(parameters) = nurbs_surface_parameter_near_point(ctx, surface, point, seed)? else {
-        return Ok(None);
-    };
-    let at = parameters.get();
-    Ok(nurbs_surface_point(ctx, surface, at.u, at.v)?.map(|found| (parameters, found)))
+    super::inverse_cache::surface_and_point(
+        || surface_inverse_key(surface, point, seed),
+        || {
+            Ok(
+                cadmpeg_ir::eval::nurbs_surface_parameter_and_point_near_point(
+                    ctx, surface, point, seed,
+                )?,
+            )
+        },
+    )
 }
 
 /// The point and first partials of one B-spline surface at `(u, v)`.
