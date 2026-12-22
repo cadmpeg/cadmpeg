@@ -333,13 +333,6 @@ fn hidden_top_level_and_nested_occurrences_survive_save_and_reopen() {
         assert_eq!(saved["measured"]["body_count"], 2);
     }
 
-    let mut suppressed = ir.clone();
-    suppressed.model.occurrences[0].suppressed = Some(true);
-    assert!(matches!(
-        document(&suppressed, Encoding::Json, None),
-        Err(CodecError::NotImplemented(reason)) if reason.contains("unsupported occurrence state")
-    ));
-
     let mut overridden = ir;
     overridden.model.occurrences[0]
         .overrides
@@ -1230,4 +1223,298 @@ fn live_count_excludes_markers_before_a_stored_import() {
         .notes
         .iter()
         .any(|note| note == "feature outcomes: 0 live native, 1 stored import"));
+}
+
+fn suppress_all(ir: &mut CadIr) {
+    for occurrence in &mut ir.model.occurrences {
+        occurrence.suppressed = Some(true);
+    }
+}
+
+fn add_root_features(ir: &mut CadIr) {
+    add_root_cube(ir);
+    design::push_sketch(
+        ir,
+        "RootSketch",
+        design::frame(UnitVector3::Z_AXIS),
+        design::polygon(&[[0.0, 0.0], [2.0, 0.0], [2.0, 2.0], [0.0, 2.0]]),
+    );
+    design::push_extrusion(ir, "RootExtrude", "RootSketch", Boolean::NewBody, 2.0);
+}
+
+fn messages(losses: &[cadmpeg_ir::report::loss::LossNote], code: SolidcraftLossCode) -> Vec<&str> {
+    losses
+        .iter()
+        .filter(|loss| loss.code == code.kind())
+        .map(|loss| loss.message.as_str())
+        .collect()
+}
+
+#[track_caller]
+fn holds_no_component(output: &Value) {
+    for key in ["components", "occurrences", "body_components", "visibility"] {
+        assert!(output.get(key).is_none(), "{key}");
+    }
+}
+
+#[test]
+fn a_suppressed_occurrence_leaves_the_other_placement_of_its_component() {
+    let (mut ir, part) = assembly_cube(false);
+    add_place(&mut ir, "Place", Vec::new());
+    add_cube_features(&mut ir, Some(part), 10.0);
+    ground_first(&mut ir);
+    add_native(&mut ir, "Ground", TimelineMarker::Grounding);
+    design::push_feature(
+        &mut ir,
+        "Joint",
+        FeatureOperation::Joint(Box::new(joint_from_source())),
+    );
+    ir.model.occurrences[0].suppressed = Some(true);
+    ir.model.occurrences[0].visible = Some(false);
+    let built = build_document(&ir, Encoding::Json, None).unwrap();
+    let output = &built.document;
+    assert_eq!(names_of(output), ["Sketch", "Extrude"]);
+    assert_eq!(output["components"].as_array().unwrap().len(), 1);
+    let [occurrence] = output["occurrences"].as_array().unwrap().as_slice() else {
+        panic!("one occurrence");
+    };
+    assert_eq!(occurrence["component"], output["components"][0]["id"]);
+    assert_eq!(occurrence["transform"][3], json!([30.0, 0.0, 0.0, 1.0]));
+    assert!(output.get("visibility").is_none());
+    assert!(output.get("assembly").is_none());
+
+    let id = ir.model.occurrences[0].id.as_str();
+    let omitted = messages(
+        &built.losses,
+        SolidcraftLossCode::WriterSuppressedOccurrenceOmitted,
+    );
+    assert_eq!(omitted.len(), 1);
+    assert!(omitted[0].contains(id) && omitted[0].contains("It is suppressed"));
+    assert!(messages(
+        &built.losses,
+        SolidcraftLossCode::WriterSuppressedComponentOmitted
+    )
+    .is_empty());
+    let features = messages(
+        &built.losses,
+        SolidcraftLossCode::WriterSuppressedOccurrenceFeatureOmitted,
+    );
+    assert_eq!(features.len(), 2);
+    for (message, name) in features.iter().zip(["Place", "Joint"]) {
+        assert!(message.contains(design::feature_id(name).as_str()));
+        assert!(message.contains(id));
+    }
+    let markers = messages(
+        &built.losses,
+        SolidcraftLossCode::WriterAssemblyMarkerOmitted,
+    );
+    assert_eq!(markers.len(), 1);
+    assert!(markers[0].contains("Every grounded occurrence is left out"));
+    for row in &built.lowering.features {
+        let kept = matches!(
+            row.source_name.as_ref().map(NonBlankString::as_str),
+            Some("Sketch" | "Extrude")
+        );
+        assert_eq!(row.outcome == LoweringOutcome::Editable, kept, "{row:?}");
+    }
+    let arenas = coverage(&ir, true, &built.sketches, &built.omissions, true);
+    assert_eq!(arenas.occurrences, ArenaDisposition::Reported);
+    assert_eq!(arenas.product_definitions, ArenaDisposition::Written);
+    assert_eq!(arenas.bodies, ArenaDisposition::Written);
+    if let Some(report) = eval_cli("suppressed-occurrence", output) {
+        assert_eq!(report["body_count"], 1);
+        assert_eq!(report["total"]["volume_mm3"], 1000.0);
+    }
+}
+
+#[test]
+fn a_component_that_only_suppressed_occurrences_reach_is_left_out() {
+    for nested in [false, true] {
+        let (mut ir, owner) = assembly_cube(nested);
+        add_cube_features(&mut ir, Some(owner.clone()), 10.0);
+        add_root_features(&mut ir);
+        ir.model.occurrences[0].suppressed = Some(true);
+        ir.model.occurrences[1].suppressed = Some(true);
+        if nested {
+            ir.model.occurrences[2].visible = Some(false);
+        }
+        let built = build_document(&ir, Encoding::Json, None).unwrap();
+        let output = &built.document;
+        assert_eq!(names_of(output), ["RootSketch", "RootExtrude"]);
+        holds_no_component(output);
+        assert_eq!(
+            messages(
+                &built.losses,
+                SolidcraftLossCode::WriterSuppressedOccurrenceOmitted
+            )
+            .len(),
+            ir.model.occurrences.len()
+        );
+        let components = messages(
+            &built.losses,
+            SolidcraftLossCode::WriterSuppressedComponentOmitted,
+        );
+        assert_eq!(components.len(), ir.model.product_definitions.len() - 1);
+        let message = components
+            .iter()
+            .find(|message| message.contains(owner.as_str()))
+            .unwrap();
+        assert!(message.contains(ir.geometry.bodies[0].id.as_str()));
+        for name in ["Sketch", "Extrude"] {
+            assert!(message.contains(design::feature_id(name).as_str()));
+        }
+        let arenas = coverage(&ir, true, &built.sketches, &built.omissions, false);
+        assert_eq!(arenas.product_definitions, ArenaDisposition::Reported);
+        assert_eq!(arenas.bodies, ArenaDisposition::Reported);
+        assert_eq!(arenas.design.sketches, ArenaDisposition::Reported);
+        assert_eq!(arenas.design.sketch_entities, ArenaDisposition::Reported);
+        if let Some(report) = eval_cli("suppressed-component", output) {
+            assert_eq!(report["body_count"], 1);
+            assert_eq!(report["total"]["volume_mm3"], 8.0);
+        }
+    }
+}
+
+#[test]
+fn a_nested_component_stays_where_another_placement_reaches_it() {
+    let (mut ir, child) = assembly_cube(true);
+    add_cube_features(&mut ir, Some(child.clone()), 10.0);
+    let direct: cadmpeg_ir::ids::OccurrenceId =
+        "synthetic:test:occurrence#direct".try_into().unwrap();
+    ir.model.product_definitions[0]
+        .occurrences
+        .push(direct.clone());
+    ir.model
+        .occurrences
+        .push(Occurrence::new(direct, child, Transform::default()));
+    ir.model.occurrences[0].suppressed = Some(true);
+    ir.model.occurrences[1].suppressed = Some(true);
+    let (output, _, _, _, losses) = document(&ir, Encoding::Json, None).unwrap();
+    assert_eq!(names_of(&output), ["Sketch", "Extrude"]);
+    let [component] = output["components"].as_array().unwrap().as_slice() else {
+        panic!("one component");
+    };
+    let [occurrence] = output["occurrences"].as_array().unwrap().as_slice() else {
+        panic!("one occurrence");
+    };
+    assert_eq!(occurrence["component"], component["id"]);
+    assert_eq!(component["parent"], 0);
+    let omitted = messages(
+        &losses,
+        SolidcraftLossCode::WriterSuppressedOccurrenceOmitted,
+    );
+    assert_eq!(omitted.len(), 3);
+    assert!(omitted[2].contains("inside a component"));
+}
+
+#[test]
+fn a_kept_feature_that_uses_an_omitted_feature_freezes() {
+    let (mut ir, part) = assembly_cube(false);
+    add_cube_features(&mut ir, Some(part), 10.0);
+    add_root_features(&mut ir);
+    design::push_feature(&mut ir, "Move", translate("Extrude"));
+    suppress_all(&mut ir);
+    assert!(document(&ir, Encoding::Json, None).is_err());
+    let built = build_document(&ir, Encoding::Json, Some(test_step_exporter)).unwrap();
+    assert_eq!(names_of(&built.document), ["Import1"]);
+    assert_eq!(built.document["features"][0]["component"], 0);
+    let [cut] = built.lowering.freeze_boundaries.as_slice() else {
+        panic!("one freeze");
+    };
+    assert_eq!(cut.trigger_feature, design::feature_id("Move"));
+    assert_eq!(
+        cut.frozen_features,
+        ["RootSketch", "RootExtrude", "Move"].map(design::feature_id)
+    );
+    assert!(cut
+        .severed_features
+        .contains(&design::feature_id("Extrude")));
+}
+
+#[test]
+fn an_omitted_feature_that_can_change_a_kept_body_freezes() {
+    let apply = |targets| Boolean::Apply {
+        op: BooleanOp::Cut,
+        targets,
+    };
+    let selected = |name| {
+        Some(Targets::Selected(design::picked(
+            PickTarget::FeatureResult(design::feature_id(name)),
+        )))
+    };
+    let unread = Some(Targets::unread(Anchor::Pinned(Position::After(
+        Member::Feature(design::feature_id("Extrude")),
+    ))));
+    for (targets, native) in [
+        (selected("Extrude"), true),
+        (selected("RootExtrude"), false),
+        (Some(Targets::All), false),
+        (unread, false),
+        (None, false),
+    ] {
+        let (mut ir, part) = assembly_cube(false);
+        add_cube_features(&mut ir, Some(part.clone()), 10.0);
+        add_root_features(&mut ir);
+        design::push_extrusion(&mut ir, "Cut", "Sketch", apply(targets.clone()), 1.0);
+        design::feature(&mut ir, "Cut").component = Some(part);
+        suppress_all(&mut ir);
+        let built = build_document(&ir, Encoding::Json, Some(test_step_exporter)).unwrap();
+        holds_component_free(&built.document);
+        if native {
+            assert_eq!(names_of(&built.document), ["RootSketch", "RootExtrude"]);
+            assert!(built.lowering.freeze_boundaries.is_empty());
+        } else {
+            assert_eq!(names_of(&built.document), ["Import1"], "{targets:?}");
+            let [cut] = built.lowering.freeze_boundaries.as_slice() else {
+                panic!("one freeze");
+            };
+            assert_eq!(cut.trigger_feature, design::feature_id("Cut"));
+        }
+    }
+}
+
+fn holds_component_free(output: &Value) {
+    assert!(output.get("components").is_none());
+    assert!(output.get("occurrences").is_none());
+}
+
+#[test]
+fn an_omitted_component_without_kept_history_imports_only_the_kept_bodies() {
+    let (mut ir, _) = assembly_with_appearance();
+    suppress_all(&mut ir);
+    let mut empty = ir.clone();
+    let (output, blobs, imported, _, _) = document(&empty, Encoding::Json, None).unwrap();
+    assert!(names_of(&output).is_empty());
+    assert!(blobs.is_empty() && !imported);
+    holds_no_component(&output);
+    add_native(&mut empty, "New", TimelineMarker::ComponentCreation);
+    let (_, _, _, _, losses) = document(&empty, Encoding::Json, None).unwrap();
+    assert!(
+        messages(&losses, SolidcraftLossCode::WriterAssemblyMarkerOmitted)[0]
+            .contains("Every component is left out")
+    );
+
+    add_root_cube(&mut ir);
+    let (output, _, imported, _, _) =
+        document(&ir, Encoding::Json, Some(test_step_exporter)).unwrap();
+    assert!(imported);
+    assert_eq!(names_of(&output), ["Import1"]);
+    assert_eq!(output["features"][0]["component"], 0);
+    assert_eq!(output["body_components"], json!({"Body1": 0}));
+    holds_component_free(&output);
+}
+
+#[test]
+fn an_omitted_independent_component_leaves_the_root_history() {
+    let mut ir = independent_component();
+    suppress_all(&mut ir);
+    let built = build_document(&ir, Encoding::Json, None).unwrap();
+    assert_eq!(names_of(&built.document), ["Sketch", "Extrude"]);
+    holds_no_component(&built.document);
+    assert!(built.lowering.freeze_boundaries.is_empty());
+    assert!(messages(
+        &built.losses,
+        SolidcraftLossCode::WriterSuppressedComponentOmitted
+    )[0]
+    .contains(design::feature_id("Unsupported").as_str()));
 }
