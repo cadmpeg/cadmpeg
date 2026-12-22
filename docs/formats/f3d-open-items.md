@@ -106,11 +106,11 @@ This document uses ASD-STE100 Simplified Technical English. Record names, field 
 
 ### DR-1006. Coordinate System construction inputs and frame ownership
 
-**Question.** Which type registration identifies a timeline Coordinate System, and how do its construction references select the origin, axes, and containing frame?
+**Question.** How do the construction references of a `JointOrigin` or `CoordinateSystem` frame select its origin and axes, and which space contains a `JointOrigin` frame?
 
-**Known.** `f3d.md` §3.1 "A `JointOrigin` scope owns one coordinate frame" defines admitted scope matrices and assembly operand frames. The separate placement-carrier grammar follows §3.1 "A version-2 `JointOrigin` scope can store its solved frame". A JointOrigin can have a 333-byte version-2 scope with nine ordered references. Its first reference names a 389-byte version-8 placement carrier with reference type 20 and four value references. The carrier stores a rigid matrix and a scope backlink. The carrier translation can lie outside the model-space z extent of the body: translation (172.435358383, 15.303201895, 38.907575495) millimetres occurs with body end planes at z = 0 and 14 millimetres. The decoder keeps this scope native with `feature.coordinate-system-frame-unresolved`. Admitted solved frames transfer to v11 datum frames. The construction record that a frame stores is the pick of its one projected input, which has no role; a frame that stores none has an unread input. The input references of a version-16 carrier after its count stay in the source. The scope references are the native options `f3d:reference:N`, and the parameters are the parameters that the feature owns. Each admitted frame charges `feature.coordinate-system-construction-native`.
+**Known.** `f3d.md` §3.1 "A `JointOrigin` scope owns one coordinate frame" defines admitted scope matrices and assembly operand frames. The separate placement-carrier grammar follows §3.1 "A version-2 `JointOrigin` scope can store its solved frame". A JointOrigin can have a 333-byte version-2 scope with nine ordered references. Its first reference names a 389-byte version-8 placement carrier with reference type 20 and four value references. The carrier stores a rigid matrix and a scope backlink. The carrier translation can lie outside the model-space z extent of the body: translation (172.435358383, 15.303201895, 38.907575495) millimetres occurs with body end planes at z = 0 and 14 millimetres. The decoder keeps this scope native with `feature.coordinate-system-frame-unresolved`. `f3d.md` §3.1 "A `CoordinateSystem` scope stores its solved frame" gives the frame of a scope whose input is a vertex or a planar face with base axes along the component axes. The decoder reads a `CoordinateSystem` carrier with three or four inputs by the layout of the carriers with one and two inputs, and charges `feature.coordinate-system-input-count-assumed`. Admitted solved frames transfer to v11 datum frames. The construction record that a frame stores is the pick of its one projected input, which has no role; a frame that stores none has an unread input. The input references of a version-16 carrier after its count stay in the source. The scope references are the native options `f3d:reference:N`, and the parameters are the parameters that the feature owns. Each admitted frame charges `feature.coordinate-system-construction-native`.
 
-**Need.** Bind the type registration, carrier frame, occurrence space, input roles, offset signs, and axis flags to final geometry in independent designs. Establish the relation between the timeline label Coordinate System and the registered JointOrigin type.
+**Need.** Saves of a Coordinate System on an inclined face, on an edge, with picked axes, and with three and four inputs, with the API origin and axes of each. Bind the carrier frame, occurrence space, input roles, offset signs, and axis flags of a `JointOrigin` to final geometry.
 
 ### DR-817. Silhouette Split direction selection
 
@@ -200,13 +200,13 @@ This document uses ASD-STE100 Simplified Technical English. Record names, field 
 
 **Question.** Which analytic sketch-curve tail frames carry the construction flag, and how does the type version select each frame?
 
-**Known.** `f3d.md` §3.1 "Immediately after the 96-byte analytic payload, a planar sketch-curve record stores" describes one tail frame. A two-reference tail can start after the references with three zero bytes, byte `1`, a variable Boolean byte, and five or six further bytes before a u32 `1`. Curves reported as unprofiled have that variable byte set. The current reader's guard does not admit these frames. The same tail form occurs on the two diagonals of a rectangle, on two diagonals and a divider whose two-reference tails store the variable Boolean byte set to one, and on the four curves of a rectangle that carry the same set byte. These curves participate in the current profile arrangement.
+**Known.** `f3d.md` §3.1 "Immediately after the 96-byte analytic payload, a planar sketch-curve record stores" describes one tail frame. A two-reference tail can start after the references with three zero bytes, byte `1`, a variable Boolean byte, and five or six further bytes before a u32 `1`. Curves reported as unprofiled have that variable byte set. The current reader's guard does not admit these frames. The same tail form occurs on the two diagonals of a rectangle, on two diagonals and a divider whose two-reference tails store the variable Boolean byte set to one, and on the four curves of a rectangle that carry the same set byte. These curves participate in the current profile arrangement. `f3d.md` §3.1 gives the inline-typed point references of a planar tail. After one to three such references, a tail stores pad bytes with the widths of the eleven-byte form, five after one reference and three after two or three, then nine bytes at the positions of its three opaque bytes, tail marker, u32 lane, and construction flag. Each pad byte and each opaque byte is `0` or `1`; after two references the third pad byte is `0`. The tail-marker byte and the flag byte are `0`. The u32 is `1`, `0x101`, or `0x201`, or `0` in the control-frame tail of `f3d.md` §3.1. Where an Extrude's stored region loop names lines that store `0` in the first pad byte, lines across that region store `1` there and are not named by the loop; the other tail bytes of these lines are equal. The third opaque byte is `0` or `1` independently of the first pad byte; whether it is the variable Boolean byte of the frame above is not established. The decoder reads the control-frame tail as construction geometry on line and arc records. It reads a line-record tail after exactly two inline-typed references at the positions of the eleven-byte form with three opaque bytes when these bytes take the values: first pad byte `0` or `1`, second and third pad bytes `0`, each opaque byte `0` or `1`, tail-marker byte `0`, u32 `1`, `0x101`, or `0x201`, and flag byte `0`. For u32 `1` it reads the curve as construction geometry for a first pad byte of `1` and as profile geometry for `0`; u32 `0x101` and `0x201` leave the construction state undecoded. It reads the zero byte in the tail-marker position as the tail marker and the zero third pad byte as a line that is not fixed. The opaque bytes carry no reading. Each stream with such tails charges `sketch.typed-curve-tail-assumed`. Tails after another number of inline-typed references, and such tails on arc records, are not read.
 
-**Need.** A type-version mapping and controlled construction/reference toggles that identify the Boolean byte and the complete tail boundary for each frame.
+**Need.** A type-version mapping and controlled construction/reference toggles that identify the Boolean byte and the complete tail boundary for each frame. For the inline-typed frame: saves in that container generation of a centre rectangle with its construction diagonals, of the same sketch with the diagonals set to profile geometry, and of one line toggled between construction and profile geometry, comparing the pad bytes and the nine bytes after the references.
 
 **Conflict.** The specified guard position differs from these stored tails.
 
-**Note.** The decoder retains each curve and applies the admitted construction-tail rule. Endpoint incidence and geometric closure remain independent of the unresolved Boolean.
+**Note.** The decoder retains each curve and applies the admitted construction-tail rule. Endpoint incidence and geometric closure remain independent of the tail bytes.
 
 ### DR-319. WorkAxis point-and-direction construction rules
 
@@ -565,7 +565,7 @@ option `2`, and side extents `[1, 0]`.
 
 **Question.** What are the dimension-locus, construction-recipe, feature-prologue, and other fixed scope-tail grammars in the container generation that writes typed references?
 
-**Known.** `f3d.md` §3.1 "The typed compact parameter form is the compact parameter form" gives the parameter form, and `f3d.md` §3.1 "In the container generation that writes typed references" gives the parameter-owner frames. In that generation every local reference carries its LP-ASCII 36 target type GUID, so each reference is 51 bytes instead of eleven. Sketch and feature records also store typed references. `f3d.md` §3.1 "A typed-reference parameter scope" gives the 196-byte scope tail and the typed reference table, and `f3d.md` §3.1 "A typed-reference sketch member-run record" gives the sketch container member run and the explicit head record. `f3d.md` §3.1 "A typed-reference companion prefix" gives the companion prefix, `f3d.md` §3.1 "A typed-reference Extrude scope" gives the typed and shifted typed Extrude prologues, `f3d.md` §3.1 "A typed-reference Extrude selection group" gives the selection group, and `f3d.md` §3.1 "The class-409 zero-body form has" gives the zero-body Base Feature. Typed dimension locus frames, construction recipes, and the other feature-specific fixed scope tails of this generation have no specified grammar.
+**Known.** `f3d.md` §3.1 "The typed compact parameter form is the compact parameter form" gives the parameter form, and `f3d.md` §3.1 "In the container generation that writes typed references" gives the parameter-owner frames. In that generation every local reference carries its LP-ASCII 36 target type GUID, so each reference is 51 bytes instead of eleven. Sketch and feature records also store typed references. `f3d.md` §3.1 "A typed-reference parameter scope" gives the 196-byte scope tail and the typed reference table, and `f3d.md` §3.1 "A typed-reference sketch member-run record" gives the sketch container member run and the explicit head record. `f3d.md` §3.1 "A typed-reference companion prefix" gives the companion prefix, `f3d.md` §3.1 "A typed-reference Extrude scope" gives the typed and shifted typed Extrude prologues, `f3d.md` §3.1 "A typed-reference Extrude selection group" gives the selection group, and `f3d.md` §3.1 "The class-409 zero-body form has" gives the zero-body Base Feature. `f3d.md` §3.1 "A dimension frame of the container generation that writes typed references" gives the sketch dimension frame in the owned payload of a parameter companion. Typed dimension locus frames, construction recipes, and the other feature-specific fixed scope tails of this generation have no specified grammar.
 
 **Need.** Sketch constraints and complete feature definitions in documents of this generation stay native until each fixed-offset grammar reads references by their encoded width.
 
@@ -681,15 +681,13 @@ option `2`, and side extents `[1, 0]`.
 
 **Note.** The decoder retains the rule controls in the source record and reports `feature.sheet-metal-rule-controls-native`.
 
-### DR-94. Freedom entry word and trailing value
+### DR-94. Freedom entry word `1`
 
-**Question.** What does the u32 word before a freedom code state, and what does the f64 after the code of a word-`1` entry state?
+**Question.** What does the u32 word `1` before a freedom code state, in place of `2` or `3`?
 
-**Known.** Word-`3` entries occur in current-document joints. Word-`1` entries occur in the motion records of `As-built` joints in inserted designs. The trailing f64 of those entries is `0` or 2π. Their freedom codes select the same motion as word-`3` codes: each word-`1` code-`2` joint's two connector frames share an origin and a z axis.
+**Known.** `f3d.md` "**Joint freedoms.**" gives the entry and the words `2` and `3`. An entry with word `1` stores an empty expression and a value. The value of a translation lies in its enabled range. The value of a rotation can be `2π` in an entry whose enabled range does not hold that angle. The word occurs in motion records of versions `2` and `3`.
 
-**Need.** Joints that differ only in their motion settings, saved once with each word, would fix what the word selects. Varying such a joint's angle would show whether the trailing value tracks it.
-
-**Conflict.** Treating the trailing value as an angle, a period, or a limit states a meaning that the stored values do not fix.
+**Need.** Saves of one joint that is moved by a drag, by a drive command, and by a contact, compared at the word.
 
 ### DR-95. Rectangular-pattern direction selection kind `16` and the reference at offset 138
 
@@ -710,16 +708,6 @@ option `2`, and side extents `[1, 0]`.
 **Need.** Controlled Extrudes of one region with a line that ends inside it, at several positions and across several regions, with the stored loops and the resulting end caps, to state which piece a loop lists for such a line and when a region lists it.
 
 **Conflict.** None.
-
-### DR-97. Freedom entry second value `0`
-
-**Question.** What does a freedom entry state when its second f64 is `0` rather than π?
-
-**Known.** `f3d.md` "Assembly operands" gives the freedom entry and its second f64. A zero second value occurs in a word-`1` rotation entry whose joint record enables both limit flags, with a −58° minimum and a 0° maximum. Word-`1` rotation entries of unlimited joints and word-`1` translation entries of limited joints store π.
-
-**Need.** A reader must know whether the value bounds the freedom, so that it can tell whether a limited rotation's range is complete without it. Rotations saved with and without limits, and with ranges of different widths, would fix what it states.
-
-**Conflict.** Treating the value as a period or as a range bound states a meaning that one stored entry does not fix.
 
 ### DR-98. Persistent selection long-tail fields
 
@@ -1017,13 +1005,15 @@ option `2`, and side extents `[1, 0]`.
 
 **Need.** `Revolve` features with a sketch-line axis saved in a stream with serializer magic `1234`, before and after an edit of the axis selection and of the profile, with the form of each record compared.
 
-### DR-1042. The 76-byte item tail of a Revolve
+### DR-1042. The 76-byte item tail of a Revolve and the omitted Assemble tail slot
 
-**Question.** What selects the 76-byte item tail of a `Revolve` over the 77-byte item tail in a plain-reference stream?
+**Question.** What selects the 76-byte item tail of a `Revolve` over the 77-byte item tail in a plain-reference stream, and what selects the omitted slot of a version-3 `Assemble` tail?
 
 **Known.** `f3d.md` §3.1 "**Revolve item tail.**" gives the forms. The 76-byte tail stores the family ordinal at tail offset 0, the custom-label count at 8, the state bytes at 16, the tracked-results table at 19, the preceding history-state identity at 30, the evaluation epoch at 34, the evaluation duration at 38, the second evaluation epoch at 46, the item-tail companion at 50, the no-result flag at 61, the rolled-back flag at 62, the record-timestamp table at 63, and two zero bytes at 74. A plain-reference stream stores the 76-byte tail for its `Sketch`, `Extrude`, and `Revolve` items when its MetaStream header stores a serializer magic from `134223405` to `134223991`, and the 77-byte or the 87-byte tail when it stores serializer magic `134224396` or a larger value.
 
-**Need.** One design of a `Sketch`, an `Extrude`, and a `Revolve`, saved by builds that write the serializer magic values between `134223991` and `134224396`: the item tail of each scope compared.
+The version-3 `Assemble` scope (`f3d.md` §3.1, version-3 `Assemble` tail) has the same three forms of the slot after its first tail reference: the null slot (`S = 1`, 109-byte short closing tail), the omitted slot (`S = 0`, 108 bytes), and a reference to a record of type `074F9459-89C2-4B7D-8AB4-DCE67AE944FE`, type version `1` (119 bytes). The omitted slot occurs with plain and with typed references. The extended version-3 tail occurs with a positive additional-owner count `K` and with `K = 0`.
+
+**Need.** One design of a `Sketch`, an `Extrude`, and a `Revolve`, saved by builds that write the serializer magic values between `134223991` and `134224396`: the item tail of each scope compared. For `Assemble`: one design with a rigid joint between two components, saved by builds on each side of the serializer magic `134224396`, with the slot form of each version-3 `Assemble` scope and the stream's serializer magic compared.
 
 ### DR-1043. Scope frame of a one-sided Revolve with serializer magic 1234
 
@@ -1611,13 +1601,13 @@ The first closing reference run identifies a direct contained child by its local
 
 **Note.** The complete locator frame and ordered path remain native. A positive-count null-construction member path projects only with a concrete local occurrence carrier or placement carrier join. A member without that join contributes to `AssemblyJointUnprojected`.
 
-### DR-82. Other joint freedom codes and the limit flags
+### DR-82. Separate limit flags and the `SlideRest` owner
 
-**Question.** Which degree of freedom does freedom code `0` name, what do the two joint-record limit flag bytes select, and does the 444-byte `As-built` form's `SlideRest` owner hold the joint-record rest value?
+**Question.** Which of the two joint-record limit flag bytes enables the minimum and which the maximum, and does the 444-byte `As-built` form's `SlideRest` owner hold the joint-record rest value?
 
-**Known.** `f3d.md` "Assembly operands" gives the joint and motion records, the freedom entry, codes `1`, `2`, and `8`, and the limit lanes. The decoder reads code `6` as a slide along the joint's local x axis and charges `assembly.joint-slide-axis-assumed`. Freedom codes `0`, `6`, and `7` also occur, alone and in pairs such as `2` with `7`, `0` with `8`, and `2` with `6` and `7`. Both flags are `1` on a joint with a minimum and a maximum. A slide whose joint record stores −0.5 and 1.6 has `SlideMinimum` and `SlideMaximum` owners of −5 mm and 16 mm, so translation limits are in centimetres. The 444-byte `As-built` form adds `SlideMinimum`, `SlideMaximum`, and `SlideRest` owners at local ordinals four, five, and six. Where both a `SlideRest` owner and a joint-record rest value are stored, both are `0.0`, so the stored values do not show whether the owner holds the rest value. In a 444-byte scope, the `SlideRest` owner stores f64 `0.0` cm, and the linked joint rest lane stores the equal value f64 `0.0` cm (`0.0` mm). The joint rest flag is `1`. Joint-record lanes give limits only for a single-lane joint: no save shows a limited lane on a joint with more than one lane, so a cylindrical or ball joint with a limited lane keeps its codes as `JointMotion::Native`, and below the design depth its scope joint is projected fixed with `AssemblyJointMotionUndecoded`. In the lane sample `corpus/f3d/joint_record_freedom_lanes.f3d`, whose joints are named by their Fusion joint types, the pin-slot joint stores lane codes `2, 6`, the planar joint `2, 6, 7`, and the ball joint `3, 4, 5`. From those names, code `6` is a translation along the joint's local x axis and code `7` a translation along its local y axis; no test asserts an axis. The decoder projects codes `3, 4, 5` on lanes none of which is limited as a ball joint, projects one lane of code `6` as a slider along the joint's local x axis, and keeps a lane of code `7` undecoded.
+**Known.** `f3d.md` "**Joint freedoms.**" gives the slots, the codes, and the lanes. Both flags are `1` on a joint with a minimum and a maximum, and both are `0` on a joint without limits. A joint that is given only a minimum, or only a maximum, also stores both flags as `1` and the value `0` for the other limit, and both of its limits are enabled. A lane can store the flags `1 0`. The decoder states no range for a lane whose flags differ and keeps its flags and values as native options. The 444-byte `As-built` form adds `SlideMinimum`, `SlideMaximum`, and `SlideRest` owners at local ordinals four, five, and six. Where both a `SlideRest` owner and a joint-record rest value are stored, both are `0.0`, so the stored values do not show whether the owner holds the rest value.
 
-**Need.** Cylindrical, pin-slot, planar, and ball joints combine freedoms. A joint with only one limit needs the flag that enables it.
+**Need.** A save of a joint whose lane stores flags that differ, with the state of its minimum and of its maximum. An `As-built` slider with a nonzero rest value.
 
 ### DR-83. Attributed occurrence members
 
@@ -2931,16 +2921,6 @@ DR-481 tracks a Chamfer group with two bounded-face members and a nonempty trans
 
 **Note.** The decoder validates `ordinal_prefix` as one byte (`0` or `1`, only when no GUID marker is present) or two bytes, keeps it in the native occurrence frame, and checks the one-byte value `1` during placement handling.
 
-### DR-268. Loft setting of the standard Loft scope marked reference
-
-**Question.** Which Loft setting selects a non-null marked reference at standard `Loft` scope offset 33?
-
-**Known.** `f3d.md` §3.1 "The compact fixed-prefix `Loft` scope has ten zero bytes" gives the reference syntax, and §3.1 "A `Loft` has at least two sections" makes the group that the target names a rail. In each scope with a non-null reference, the scope has one role-`0x0000000500000000` rail group and the target equals the record index of that group. Scopes with rail groups or a centerline group also store a null reference. The decoder keeps the target in the Loft construction, records `feature.loft-reference-unresolved`, and projects the Loft with ruled false and linearize false and with closed from its closed flag.
-
-**Need.** Saves of one railed `Loft` that change one rail or guide setting at a time, each recording byte 33 and the target, and a save whose target is not a record of the scope's reference table.
-
-**Conflict.** None.
-
 ### DR-294. Flag bytes of the three-flag Loft prefixes
 
 **Question.** Which Loft settings do the three flag bytes at offsets 21 through 23 of the three-flag compact `Loft` prefix and at offsets 25 through 27 of the three-flag standard `Loft` prefix select?
@@ -2963,17 +2943,15 @@ DR-481 tracks a Chamfer group with two bounded-face members and a nonempty trans
 
 **Conflict.** None.
 
-### DR-332. Centerline of a Loft rail list
+### DR-332. Role `0x7` of a Loft rail group
 
-**Question.** Does a rail list whose only entry is a role-`0x0000000700000000` group identify a centerline or one rail?
+**Question.** What does role `0x0000000700000000` of a Loft rail-list group state that role `0x0000000500000000` does not?
 
-**Known.** `f3d.md` §3.1 "A `Loft` has at least two sections" gives the rail list. A rail list with two or more entries can hold role-`0x0000000700000000` groups, and those groups are rails. When the rail list has one role-`0x0000000700000000` entry and the offset-33 reference is null, the decoder projects that entry as `LoftGuidance::Centerline` and records `feature.loft-centerline-assumed`.
+**Known.** `f3d.md` §3.1 "A `Loft` has at least two sections" gives the rail list and the centerline reference. A centerline group and a rail group with one sketch curve or one model edge have role `0x0000000500000000`. A rail list with two or more entries can hold role-`0x0000000700000000` groups, and those groups are rails. The decoder reads a sole rail-list entry of role `0x0000000700000000` as a rail and records `feature.loft-rail-role-assumed`.
 
-**Need.** One save of a centerline `Loft` and one save of a one-rail `Loft` whose rail is a model edge, each recording the rail list and the group roles.
+**Need.** A save of a `Loft` with a role-`0x0000000700000000` rail group. Candidates are a rail that is a chain of several edges or curves, and a rail picked before the sections. Each save records the rail list, the reference at offset 33, and the group roles.
 
-**Conflict.** The decoder assigns the centerline from the role of a sole rail-list entry, and role-`0x0000000700000000` entries of longer rail lists are rails.
-
-**Note.** None.
+**Conflict.** None.
 
 ### DR-313. Prologue flag byte of the Thicken scope frame
 
@@ -3417,13 +3395,13 @@ DR-481 tracks a Chamfer group with two bounded-face members and a nonempty trans
 
 ### DR-1030. Circular-pattern spacing control
 
-**Question.** Which bytes store the equal-spacing control of a circular pattern of features? Which bytes store the symmetric control in legacy circular-pattern records whose payload does not read?
+**Question.** Which spacing does a circular pattern over a partial turn or with symmetric byte `1` use, and which bytes store the spacing and symmetric controls of a circular pattern whose payload does not read?
 
-**Known.** `f3d.md` §3.1 "A Design circular-pattern scope stores one seed operand group" gives the Compute option and the symmetric byte of the circular payload. The payload of a circular pattern with a 220-byte axis frame does not read, and its distribution controls stay in native data. Their neutral definitions assume equal spacing: a full turn uses total angle divided by count; a partial turn uses total angle divided by count minus one and places the last instance at the total angle. A pattern of six over a full turn places its instances at 60 degree steps, and a pattern of four over a quarter turn places them at 30 degree steps with the last at the total angle; both store Compute option `2` and the symmetric byte `0`. Each circular projection reports `feature.circular-pattern-controls-assumed`, which names equal spacing and the unread spacing control, and also covers the separator byte of a partial-turn 130-byte axis record (assumed not to reverse travel direction, DR-327). A partial turn with an unread symmetric byte reports `feature.design-operand-omitted` for its distribution.
+**Known.** `f3d.md` §3.1 "A Design circular-pattern scope stores one seed operand group" gives the payload, its symmetric byte and Compute option, and the equal spacing of a one-sided full turn whose payload reads. A pattern of six over a full turn places its instances at 60 degree steps, and a pattern of four over a quarter turn places them at 30 degree steps with the last at the total angle; both store Compute option `2` and the symmetric byte `0`. A symmetric pattern of five over a quarter turn places its instances at 22.5 degree steps from −45 to +45 degrees. The payload of a circular pattern with a 220-byte axis frame does not read, and its distribution controls stay in native data. A partial turn, a symmetric run, a full turn whose 130-byte axis record has the separator byte and whose payload suppresses an instance, and every pattern whose payload does not read assume equal spacing (a partial turn: total angle divided by count minus one, the last instance at the total angle) and report `feature.circular-pattern-controls-assumed`. The note names equal spacing and, on a partial turn or a suppressed full turn with a 130-byte axis record, the separator byte, which is assumed not to reverse the direction of travel (DR-327): the suppressed keys name positions along that direction. A partial turn with an unread symmetric byte reports `feature.design-operand-omitted` for its distribution.
 
-**Need.** Saves with the equal-spacing control changed separately from the Compute option and the symmetric byte, over three instances on a partial turn with asymmetric seed geometry, with the stored result bodies. Saves of the legacy patterns with the symmetric control changed.
+**Need.** Saves of one-sided partial turns over three instances with asymmetric seed geometry and of symmetric runs with even and odd counts, with the stored result bodies, and saves of the patterns whose payload does not read, with the symmetric control and the instance angles changed separately.
 
-**Note.** The raw legacy distribution controls stay in the native payload.
+**Note.** The raw distribution controls of an unread payload stay in the native payload.
 
 ### DR-818. Targets of rectangular-pattern body references
 
@@ -4610,9 +4588,9 @@ In the leading-flag form, a placement set when the occurrence is created is its 
 
 **Need.** Controlled saves that vary the auxiliary references and settings while keeping the selected cells and tools fixed.
 
-### DR-819. Opaque word in a typed one-sided distance Extrude
+### DR-819. Opaque word in a one-sided distance Extrude
 
-**Question.** What does a nonzero opaque distance word encode in the direct typed-reference scope?
+**Question.** What does a nonzero opaque distance word encode?
 
 **Known.** Scopes with this word store a solid operation, a profile-plane start, and fixed distance and taper carriers. A Join transition inserts an end cap at the stored distance. A Cut transition opens the material between the start plane and the existing end cap within the stored travel.
 
@@ -4870,6 +4848,26 @@ In the leading-flag form, a placement set when the occurrence is created is its 
 **Conflict.** None.
 
 **Note.** The decoder binds a `Loft` section face when its recipe binds one complete boundary under the ordinary reading. Other section faces stay native.
+
+### DR-1284. Paired flag byte of a typed-reference dimension frame
+
+**Question.** What does the byte after the f32 `1.0` of the paired part of a typed-reference dimension frame record?
+
+**Known.** `f3d.md` §3.1 "A dimension frame of the container generation that writes typed references" gives the frame. Segments whose `MetaStream` serializer magic is from `134220853` to `134223247` store such frames, and the B-rep blobs of their documents carry ASM builds 222 to 224. The paired part stores the paired indexed header, eight zero bytes, a typed sketch container reference, twelve zero bytes, the f32 `1.0`, the flag byte, a zero byte, and the same typed sketch container reference. The flag byte is `0` or `1`. The eleven-byte form stores two zero bytes at that position. The owner reference of each such frame names the next parameter owner after its paired part, and the frame occurs in the owned payload of the companion of the previous dimension; the decoder keeps that companion a dimension payload. Frames of both values store linear, angular, diameter, and radial measurements, and their operands, owners, and paired references have the same form. The decoder reads frames of both values and keeps the byte in the frame record. It reads a frame whose flag byte is `1` as a frame whose flag byte is `0`, and charges one `f3d/dimension.paired-flag-assumed` loss for each such frame, with the frame identity, for at most 16 frames, and one loss that counts the remaining frames. A frame with another value keeps the native dimension. The decoder reads such frames only in the owned payloads of the companions of dimension parameters, and admits a frame by its references, its two or three operands, its return members, its frame type, and its fixed values. The paired part ends in the owned payload of the companion that holds the frame. The source kind of the governed parameter is the kind of the frame type, a hyphen, and decimal digits. As in the eleven-byte form, a frame whose property block has the count `0` is read only with three operands; a frame of two operands with that block keeps the native dimension. It does not check the serializer magic, the ascending record-index order of the measured operands, the measurement, the text frame, the kind block, the member count and member geometry of each frame type, that the owner is the next parameter owner, or that the companion that holds the frame is the companion of the previous dimension. The sketch relation code states a relation only where the stored members measure the parameter value. DR-1285 gives how the dimension projection uses the frame.
+
+**Need.** A document saved by a Fusion build that writes typed references, with one sketch dimension: save it, change the display of that dimension (driven, text position, then visibility), and save after each change. Compare the paired flag byte of the dimension frame in each save.
+
+**Conflict.** None.
+
+### DR-1285. Members of a typed-reference dimension frame against the companion reading
+
+**Question.** Where a typed-reference dimension frame states a relation other than the relation that the companion reading gives its parameter, which members does the dimension measure?
+
+**Known.** The typed frame stores its measured members and its return members by typed reference (DR-1284). The companion reading resolves the parameter from the owned payload of its companion and from the solved geometry. Both readings check that the members measure the parameter value. The dimension projection first runs as in a document whose typed frames are not read. A typed frame then adds its relation only for a parameter that has no relation there other than native constraints, and its relation replaces those native constraints. A typed frame adds no relation when its members give no relation, when its sketch, parameter, or definition does not resolve, when its parameter already has a relation, or when another typed frame gives a different relation of the same parameter. Such a frame leaves the companion and recipe resolution of its dimension as in a document whose typed frames are not read. In the projection that reads every frame and in the `f3d/dimension.unprojected` count, a typed frame counts as the governor of the companion that it names and not as containment of the companion that holds it. In the `f3d/dimension.companion-untyped` count, a typed frame counts as governor only when the decoder states its relation. Where typed frames count as containment, a holder whose governing frame the reader does not admit becomes a container and loses the companion relation of its own parameter, which the decoder states when it reads no typed frame. It still gives its parameter the stored driven style and measured value, and a kept relation of that parameter with no driving state takes that driven style. A typed frame binds no member to a sketch container. Where the relation of a typed frame differs from the kept relation of its parameter, the decoder keeps the relation of the companion reading and charges one `f3d/dimension.companion-relation-assumed` loss for each such frame, with the frame identity, for at most 16 frames, and one loss that counts the remaining frames. In such documents the companion reading can give two diameter parameters the same circle, and it can give an equal relation of one parameter over several curves with no stored equal relation; the typed frames of the same parameters name a different circle for each parameter. No document with known design intent shows which reading is correct, so the decoder keeps the reading that it applies to documents whose typed frames it does not read.
+
+**Need.** A document of the serializer generation that writes typed references (DR-1284), with known design intent: three circles of one diameter, each with its own diameter dimension; one circle with a diameter dimension and two circles Equal to it; and horizontal, vertical, and aligned dimensions between corner pairs of equal length. A reader that admits every typed-reference frame of a chain, or such a document, also settles whether a holder with no read governing frame is only a container.
+
+**Conflict.** None.
 
 ### DR-4065Q. Untyped T-spline record kinds and unresolved radial symmetry pairs
 

@@ -164,7 +164,7 @@ pub enum ExtrudeOrigin {
     Faces {
         /// The faces.
         faces: SetSelection,
-        /// The offset from the faces.
+        /// The signed offset from the faces, along the direction.
         #[serde(
             default,
             skip_serializing_if = "Option::is_none",

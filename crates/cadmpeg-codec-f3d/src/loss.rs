@@ -115,6 +115,12 @@ pub(crate) enum F3dLossCode {
     OperationPoseNative,
     /// Payload-bearing Design dimension companions have no typed locus frame.
     DimensionCompanionUntyped,
+    /// A typed-reference dimension frame stores paired flag byte `1`, and its
+    /// dimension is read as with flag byte `0`.
+    DimensionPairedFlagAssumed,
+    /// A typed-reference dimension frame states a relation other than the
+    /// kept relation of its parameter, and the companion relation is kept.
+    DimensionCompanionRelationAssumed,
     /// A whole-body reference tail has no admitted standard reference-run frame.
     BodyReferenceTailUntyped,
     BodyRecipeSerializationFormAssumed,
@@ -160,6 +166,10 @@ pub(crate) enum F3dLossCode {
     /// Planar sketch-curve tails with two opaque bytes read a u32 lane of `1`
     /// as construction geometry.
     SketchCurveTailConstructionAssumed,
+    /// Planar sketch-line tails after two inline-typed point references, other
+    /// than the spline control-frame tail, are read with the pad and fields of
+    /// the eleven-byte reference tail.
+    SketchTypedCurveTailAssumed,
     /// Elliptical sketch curves without the tail form that states their
     /// construction lane are read as profile geometry.
     SketchEllipseConstructionAssumed,
@@ -309,12 +319,14 @@ pub(crate) enum F3dLossCode {
     /// where a record of freedom entries binds no joint record of its
     /// stream.
     AssemblyJointMotionAssumedRigid,
-    /// Design assembly joints whose freedom code 6 is read as a translation
-    /// along the joint's local x axis; the stored value does not settle x
-    /// over y.
-    AssemblyJointSlideAxisAssumed,
-    /// Rotation limits retained natively because the zero-lane freedom value is unsettled.
+    /// Rotation limits retained natively because the freedom entry and the
+    /// joint record store different maxima, or because they are the limits of
+    /// a ball joint.
     AssemblyJointAngularLimitsNative,
+    /// Joint features with a freedom whose lane in the joint record is absent
+    /// or holds a refused flag or value. The feature states no range for that
+    /// freedom.
+    AssemblyJointLimitsUnread,
     /// Projected Design assembly joints whose operand paths carry occurrence
     /// identity pairs of unknown effect on the joint, retained natively.
     AssemblyOperandPathPairsNative,
@@ -338,6 +350,10 @@ pub(crate) enum F3dLossCode {
     AssemblyAdditionalOwnerMotionAssumed,
     AssemblyExtendedTailAssumed,
     AssemblyExtendedTypedTailAssumed,
+    /// A registered `Assemble` scope with a reference in its tail slot that the
+    /// version-three grammar does not read; the decoder keeps the scope
+    /// without the reference.
+    AssemblyTailSlotUnverified,
     /// A joint operand path continues inside an unmerged inserted document; the
     /// remaining keys stay a nested occurrence path.
     AssemblyOperandNestedPathRetained,
@@ -449,13 +465,15 @@ pub(crate) enum F3dLossCode {
     /// A Revolve plane target is read from the `WorkPlane` scope at the record after its selection identity.
     FeatureRevolvePlaneWorkPlaneAssumed,
     FeatureMirrorPlaneWorkPlaneAssumed,
-    /// A circular pattern assumes equal spacing because its spacing control is unread.
+    /// A circular pattern assumes equal spacing and, on a partial turn or a
+    /// suppressed full turn with a 130-byte axis record, a separator byte that
+    /// does not reverse the direction of travel.
     FeatureCircularPatternControlsAssumed,
     /// A rectangular-pattern payload's seed kind or body references disagree
     /// with its seed group, whose seeds are kept.
     FeaturePatternPayloadSeedUnconfirmed,
-    /// A rectangular-pattern direction record of distance type 10 without a
-    /// readable distribution block is read as a seed-to-final-instance extent.
+    /// The distances of a rectangular pattern without a readable distribution
+    /// block or generated instances are read as spacings.
     FeatureRectangularPatternDistanceFormAssumed,
     /// A rectangular pattern of features with the Optimized Compute option is
     /// read as the Adjust method.
@@ -705,6 +723,9 @@ pub(crate) enum F3dLossCode {
     HistoryMemberComponentUnstated,
     /// A coordinate frame retains its source construction references and expressions.
     CoordinateSystemConstructionNative,
+    /// A `CoordinateSystem` carrier with three or four inputs, read by the
+    /// layout of the forms with one and two inputs.
+    CoordinateSystemInputCountAssumed,
     /// A coordinate-system scope has an unresolved solved frame.
     CoordinateSystemFrameUnresolved,
     /// A `Fillet` edge is inferred from blend geometry; no two supports share it.
@@ -1093,14 +1114,12 @@ pub(crate) enum F3dLossCode {
     FeatureModifyTableAssumed,
     /// A projected `Modify` commits a current history state.
     FeatureModifyStateAssumed,
-    /// A standard `Loft` scope stores a non-null marked reference whose target and setting are unresolved.
-    FeatureLoftReferenceUnresolved,
     /// A three-flag `Loft` scope stores flag bytes whose Loft settings are unresolved.
     FeatureLoftSettingsAssumed,
     /// A `Loft` scope body has no unique reading of its section and rail lists, and the scope stays native.
     FeatureLoftListsUnresolved,
-    /// A `Loft` projects the one role-`0x7` group of its rail list as a centerline.
-    FeatureLoftCenterlineAssumed,
+    /// A `Loft` projects the one role-`0x7` group of its rail list as a rail.
+    FeatureLoftRailRoleAssumed,
     /// A `Loft` section stays native because its selection is ambiguous across multiple loops or branches in its input state.
     FeatureLoftSectionAmbiguous,
     /// A `Loft` section stays native because its operand does not resolve in its input state.
@@ -1516,6 +1535,8 @@ impl F3dLossCode {
             Self::OperationPoseDisagrees => "assembly.operation-table-pose-disagrees",
             Self::OperationPoseNative => "assembly.operation-table-pose-native",
             Self::DimensionCompanionUntyped => "dimension.companion-untyped",
+            Self::DimensionPairedFlagAssumed => "dimension.paired-flag-assumed",
+            Self::DimensionCompanionRelationAssumed => "dimension.companion-relation-assumed",
             Self::BodyReferenceTailUntyped => "body-reference.tail-untyped",
             Self::BodyRecipeSerializationFormAssumed => "body-recipe.serialization-form-assumed",
             Self::PlacementConstructionUntyped => "placement.construction-untyped",
@@ -1541,6 +1562,7 @@ impl F3dLossCode {
             Self::SketchFixedPointAssumed => "sketch.fixed-point-assumed",
             Self::SketchCurveTailMarkerAssumed => "sketch.curve-tail-marker-assumed",
             Self::SketchCurveTailConstructionAssumed => "sketch.curve-tail-construction-assumed",
+            Self::SketchTypedCurveTailAssumed => "sketch.typed-curve-tail-assumed",
             Self::SketchEllipseConstructionAssumed => "sketch.ellipse-construction-assumed",
             Self::SketchFixedLineAssumed => "sketch.fixed-line-assumed",
             Self::SketchOriginAssumed => "sketch.origin-assumed",
@@ -1620,8 +1642,8 @@ impl F3dLossCode {
             Self::AssemblyJointStateNative => "assembly.joint-state-native",
             Self::AssemblyJointSuppressionConflict => "assembly.joint-suppression-conflict",
             Self::AssemblyJointMotionAssumedRigid => "assembly.joint-motion-assumed-rigid",
-            Self::AssemblyJointSlideAxisAssumed => "assembly.joint-slide-axis-assumed",
             Self::AssemblyJointAngularLimitsNative => "assembly.joint-angular-limits-native",
+            Self::AssemblyJointLimitsUnread => "assembly.joint-limits-unread",
             Self::AssemblyOperandPathPairsNative => "assembly.operand-path-pairs-native",
             Self::AssemblyRootPathIdentitiesNative => "assembly.root-path-identities-native",
             Self::AssemblyOperandDescentAmbiguous => "assembly.operand-descent-ambiguous",
@@ -1637,6 +1659,7 @@ impl F3dLossCode {
             }
             Self::AssemblyExtendedTailAssumed => "assembly.extended-tail-assumed",
             Self::AssemblyExtendedTypedTailAssumed => "assembly.extended-typed-tail-assumed",
+            Self::AssemblyTailSlotUnverified => "assembly.tail-slot-unverified",
             Self::AssemblyOperandNestedPathRetained => "assembly.operand-nested-path-retained",
             Self::AssemblyLocatorPrefixFrameAssumed => "assembly.locator-prefix-frame-assumed",
             Self::AssemblyOperandPathWordAssumed => "assembly.operand-path-word-assumed",
@@ -1877,6 +1900,9 @@ impl F3dLossCode {
             Self::HistoryStateInferred => "history.state-inferred",
             Self::HistorySketchOwnerAssumed => "history.sketch-owner-assumed",
             Self::HistoryMemberComponentUnstated => "history.member-component-unstated",
+            Self::CoordinateSystemInputCountAssumed => {
+                "feature.coordinate-system-input-count-assumed"
+            }
             Self::CoordinateSystemConstructionNative => {
                 "feature.coordinate-system-construction-native"
             }
@@ -2204,10 +2230,9 @@ impl F3dLossCode {
             Self::FeatureModifyUnlistedGroupsAssumed => "feature.modify-unlisted-groups-assumed",
             Self::FeatureModifyTableAssumed => "feature.modify-table-assumed",
             Self::FeatureModifyStateAssumed => "feature.modify-state-assumed",
-            Self::FeatureLoftReferenceUnresolved => "feature.loft-reference-unresolved",
             Self::FeatureLoftSettingsAssumed => "feature.loft-settings-assumed",
             Self::FeatureLoftListsUnresolved => "feature.loft-lists-unresolved",
-            Self::FeatureLoftCenterlineAssumed => "feature.loft-centerline-assumed",
+            Self::FeatureLoftRailRoleAssumed => "feature.loft-rail-role-assumed",
             Self::FeatureLoftSectionAmbiguous => "feature.loft-section-ambiguous",
             Self::FeatureLoftSectionUnresolved => "feature.loft-section-unresolved",
             Self::FeatureLoftPointUnresolved => "feature.loft-point-unresolved",
@@ -2562,8 +2587,11 @@ impl F3dLossCode {
             | Self::SketchFixedPointAssumed
             | Self::SketchCurveTailMarkerAssumed
             | Self::SketchCurveTailConstructionAssumed
+            | Self::SketchTypedCurveTailAssumed
             | Self::SketchEllipseConstructionAssumed
             | Self::SketchFixedLineAssumed
+            | Self::DimensionPairedFlagAssumed
+            | Self::DimensionCompanionRelationAssumed
             | Self::SketchOriginAssumed
             | Self::SketchOffsetOneOperandAssumed
             | Self::ChamferEdgeRoleAssumed
@@ -2619,6 +2647,7 @@ impl F3dLossCode {
             | Self::AssemblyJointUnprojected
             | Self::AssemblyJointMotionUndecoded
             | Self::AssemblyJointAngularLimitsNative
+            | Self::AssemblyJointLimitsUnread
             | Self::AssemblyJointRestUnprojected
             | Self::AssemblyDesignJointUnprojected
             | Self::AssemblyRigidGroupMajorityAssumed
@@ -2626,7 +2655,6 @@ impl F3dLossCode {
             | Self::AssemblyJointStateNative
             | Self::AssemblyJointSuppressionConflict
             | Self::AssemblyJointMotionAssumedRigid
-            | Self::AssemblyJointSlideAxisAssumed
             | Self::AssemblyOperandPathPairsNative
             | Self::AssemblyOperandDescentUnresolved
             | Self::AssemblyJointSourceBindingAssumed
@@ -2637,6 +2665,7 @@ impl F3dLossCode {
             | Self::AssemblyAdditionalOwnerMotionAssumed
             | Self::AssemblyExtendedTailAssumed
             | Self::AssemblyExtendedTypedTailAssumed
+            | Self::AssemblyTailSlotUnverified
             | Self::AssemblyOperandNestedPathRetained
             | Self::AssemblyLocatorPrefixFrameAssumed
             | Self::AssemblyOperandPathWordAssumed
@@ -2781,6 +2810,7 @@ impl F3dLossCode {
             | Self::HistorySketchOwnerAssumed
             | Self::HistoryMemberComponentUnstated
             | Self::CoordinateSystemConstructionNative
+            | Self::CoordinateSystemInputCountAssumed
             | Self::CoordinateSystemFrameUnresolved
             | Self::HistoricalFilletEdgeInferred
             | Self::HistoricalSweepWireReferenceAssumed
@@ -2980,10 +3010,9 @@ impl F3dLossCode {
             | Self::FeatureModifyUnlistedGroupsAssumed
             | Self::FeatureModifyTableAssumed
             | Self::FeatureModifyStateAssumed
-            | Self::FeatureLoftReferenceUnresolved
             | Self::FeatureLoftSettingsAssumed
             | Self::FeatureLoftListsUnresolved
-            | Self::FeatureLoftCenterlineAssumed
+            | Self::FeatureLoftRailRoleAssumed
             | Self::FeatureLoftSectionAmbiguous
             | Self::FeatureLoftSectionUnresolved
             | Self::FeatureLoftPointUnresolved
@@ -3192,8 +3221,11 @@ impl F3dLossCode {
             | Self::SketchFixedPointAssumed
             | Self::SketchCurveTailMarkerAssumed
             | Self::SketchCurveTailConstructionAssumed
+            | Self::SketchTypedCurveTailAssumed
             | Self::SketchEllipseConstructionAssumed
             | Self::SketchFixedLineAssumed
+            | Self::DimensionPairedFlagAssumed
+            | Self::DimensionCompanionRelationAssumed
             | Self::SketchOriginAssumed
             | Self::SketchOffsetOneOperandAssumed
             | Self::ChamferEdgeRoleAssumed
@@ -3424,6 +3456,7 @@ impl F3dLossCode {
             | Self::HistorySketchOwnerAssumed
             | Self::HistoryMemberComponentUnstated
             | Self::CoordinateSystemConstructionNative
+            | Self::CoordinateSystemInputCountAssumed
             | Self::CoordinateSystemFrameUnresolved
             | Self::HistoricalFilletEdgeInferred
             | Self::HistoricalSweepWireReferenceAssumed
@@ -3618,10 +3651,9 @@ impl F3dLossCode {
             | Self::FeatureModifyUnlistedGroupsAssumed
             | Self::FeatureModifyTableAssumed
             | Self::FeatureModifyStateAssumed
-            | Self::FeatureLoftReferenceUnresolved
             | Self::FeatureLoftSettingsAssumed
             | Self::FeatureLoftListsUnresolved
-            | Self::FeatureLoftCenterlineAssumed
+            | Self::FeatureLoftRailRoleAssumed
             | Self::FeatureLoftSectionAmbiguous
             | Self::FeatureLoftSectionUnresolved
             | Self::FeatureLoftPointUnresolved
@@ -3656,6 +3688,7 @@ impl F3dLossCode {
             | Self::AssemblyJointUnprojected
             | Self::AssemblyJointMotionUndecoded
             | Self::AssemblyJointAngularLimitsNative
+            | Self::AssemblyJointLimitsUnread
             | Self::AssemblyJointRestUnprojected
             | Self::AssemblyDesignJointUnprojected
             | Self::AssemblyRigidGroupMajorityAssumed
@@ -3663,7 +3696,6 @@ impl F3dLossCode {
             | Self::AssemblyJointStateNative
             | Self::AssemblyJointSuppressionConflict
             | Self::AssemblyJointMotionAssumedRigid
-            | Self::AssemblyJointSlideAxisAssumed
             | Self::AssemblyOperandPathPairsNative
             | Self::AssemblyOperandDescentUnresolved
             | Self::AssemblyJointSourceBindingAssumed
@@ -3674,6 +3706,7 @@ impl F3dLossCode {
             | Self::AssemblyAdditionalOwnerMotionAssumed
             | Self::AssemblyExtendedTailAssumed
             | Self::AssemblyExtendedTypedTailAssumed
+            | Self::AssemblyTailSlotUnverified
             | Self::AssemblyOperandNestedPathRetained
             | Self::AssemblyLocatorPrefixFrameAssumed
             | Self::AssemblyOperandPathWordAssumed
@@ -3943,6 +3976,8 @@ mod tests {
                 "assembly.operation-table-pose-disagrees",
                 "assembly.operation-table-pose-native",
                 "dimension.companion-untyped",
+                "dimension.paired-flag-assumed",
+                "dimension.companion-relation-assumed",
                 "body-reference.tail-untyped",
                 "body-recipe.serialization-form-assumed",
                 "placement.construction-untyped",
@@ -3967,6 +4002,7 @@ mod tests {
                 "sketch.fixed-point-assumed",
                 "sketch.curve-tail-marker-assumed",
                 "sketch.curve-tail-construction-assumed",
+                "sketch.typed-curve-tail-assumed",
                 "sketch.ellipse-construction-assumed",
                 "sketch.fixed-line-assumed",
                 "sketch.origin-assumed",
@@ -4031,8 +4067,8 @@ mod tests {
                 "assembly.joint-state-native",
                 "assembly.joint-suppression-conflict",
                 "assembly.joint-motion-assumed-rigid",
-                "assembly.joint-slide-axis-assumed",
                 "assembly.joint-angular-limits-native",
+                "assembly.joint-limits-unread",
                 "assembly.operand-path-pairs-native",
                 "assembly.root-path-identities-native",
                 "assembly.operand-descent-ambiguous",
@@ -4046,6 +4082,7 @@ mod tests {
                 "assembly.additional-owner-motion-assumed",
                 "assembly.extended-tail-assumed",
                 "assembly.extended-typed-tail-assumed",
+                "assembly.tail-slot-unverified",
                 "assembly.operand-nested-path-retained",
                 "assembly.operand-path-word-assumed",
                 "assembly.locator-prefix-frame-assumed",
@@ -4218,6 +4255,7 @@ mod tests {
                 "history.sketch-owner-assumed",
                 "history.member-component-unstated",
                 "feature.coordinate-system-construction-native",
+                "feature.coordinate-system-input-count-assumed",
                 "feature.coordinate-system-frame-unresolved",
                 "history.fillet-edge-inferred",
                 "history.edge-selection-inferred",
@@ -4420,10 +4458,9 @@ mod tests {
                 "feature.modify-unlisted-groups-assumed",
                 "feature.modify-table-assumed",
                 "feature.modify-state-assumed",
-                "feature.loft-reference-unresolved",
                 "feature.loft-settings-assumed",
                 "feature.loft-lists-unresolved",
-                "feature.loft-centerline-assumed",
+                "feature.loft-rail-role-assumed",
                 "feature.loft-section-ambiguous",
                 "feature.loft-section-unresolved",
                 "feature.loft-point-unresolved",

@@ -236,6 +236,36 @@ fn thin(thin: &Thin, source: &Source<'_>, context: &Context<'_, '_>) -> Reading<
 }
 
 /// A reading the decoder applies, and the loss code that names it.
+pub(super) fn mirror_plane_unresolved(
+    source: &Source<'_>,
+    operation: &FeatureOperation,
+) -> Option<String> {
+    let FeatureOperation::Pattern(pattern) = operation else {
+        return None;
+    };
+    let cadmpeg_ir::design::ops::shared::PatternLayout::Mirror(layout) = &pattern.layout else {
+        return None;
+    };
+    if layout.plane.resolved.is_some() {
+        return None;
+    }
+    let kinds = features::queries(source.record, "mirrorPlane")
+        .ok()?
+        .iter()
+        .map(|query| {
+            crate::reader::query::resolved(query)
+                .ok()
+                .and_then(|q| q["queryType"].as_str().map(str::to_owned))
+                .or_else(|| query["queryType"].as_str().map(str::to_owned))
+                .unwrap_or_else(|| "unknown".to_owned())
+        })
+        .collect::<Vec<_>>()
+        .join(", ");
+    Some(format!(
+        "mirrorPlane query kind {kinds} has no resolved frame; source picks retained"
+    ))
+}
+
 pub(super) type Assumption = (OnshapeLossCode, &'static str);
 
 /// The design operation of `source` and the assumption it states, or the

@@ -181,6 +181,12 @@ pub fn nurbs_surface_partials(
 const MAX_LOCAL_FOOT_STEPS: usize = 16;
 /// Model-space step tolerance for seeded NURBS surface foot convergence, mm.
 const LOCAL_FOOT_STEP_TOLERANCE_MM: f64 = 1.0e-13;
+/// Squared residual-to-tangent-scale ratio above which seeded NURBS surface
+/// foot projection switches to Hessian steps.
+const LOCAL_FOOT_OFF_SURFACE_RATIO_SQ: f64 = 1.0e-8;
+/// Model-space move magnitude below which seeded NURBS surface foot
+/// projection returns to first-order Gauss-Newton steps, mm.
+const LOCAL_FOOT_SETTLED_MOVE_MM: f64 = 1.0e-4;
 
 fn local_nurbs_surface_foot(
     ctx: &DecodeContext<'_>,
@@ -239,62 +245,141 @@ fn local_nurbs_surface_foot(
             project_axis(nurbs.v_periodic(), v_start, v_end, v),
         )
     };
-    let mut uv = project_uv(seed.u, seed.v);
-    let mut prev_dist_sq = f64::INFINITY;
-    let mut prev_grad_sq = f64::INFINITY;
-    for iter in 0..MAX_LOCAL_FOOT_STEPS {
+    let fetch_jet = |uv: (f64, f64), span_hint: &mut Option<[usize; 2]>| {
         let Some(jet) = cadmpeg_ir::eval::finite_or_refusal(
+            cadmpeg_ir::eval::nurbs_surface_foot_jet_with_hint(ctx, nurbs, uv.0, uv.1, span_hint),
+        )?
+        else {
+            return Ok::<_, CodecError>(None);
+        };
+        if let Some(second) = jet.second {
+            return Ok(Some((
+                jet.point.get(),
+                jet.du.get(),
+                jet.dv.get(),
+                Some(second.map(cadmpeg_ir::units::FiniteVector3::get)),
+            )));
+        }
+        // Recover exact second partials when the fast Hessian rejects on an
+        // off-surface or stalled step so strongly curved blends do not drop to
+        // Gauss-Newton and trigger global nearest-point search.
+        let Some(exact) = cadmpeg_ir::eval::finite_or_refusal(
             cadmpeg_ir::eval::nurbs_surface_second_partials_with_hint(
                 ctx, nurbs, uv.0, uv.1, span_hint,
             ),
         )?
         else {
-            return Ok(None);
+            return Ok(Some((jet.point.get(), jet.du.get(), jet.dv.get(), None)));
         };
-        let p = jet.point.get();
-        let du = jet.du.get();
-        let dv = jet.dv.get();
-        let normal = du.cross(dv);
-        let length = normal.norm();
+        Ok(Some((
+            exact.point.get(),
+            exact.du.get(),
+            exact.dv.get(),
+            Some([exact.duu.get(), exact.duv.get(), exact.dvv.get()]),
+        )))
+    };
+    let mut uv = project_uv(seed.u, seed.v);
+    let mut prev_dist_sq = f64::INFINITY;
+    let mut prev_grad_sq = f64::INFINITY;
+    let mut use_second = false;
+    let mut force_second = false;
+    let mut prev_move_norm = f64::INFINITY;
+    for iter in 0..MAX_LOCAL_FOOT_STEPS {
+        let near_settled = prev_move_norm < LOCAL_FOOT_SETTLED_MOVE_MM;
+        let want_second = use_second && (!near_settled || force_second);
+        force_second = false;
+        let (mut p, mut du, mut dv, mut second) = if want_second {
+            let Some(jet) = fetch_jet(uv, span_hint)? else {
+                return Ok(None);
+            };
+            jet
+        } else {
+            let Some(partials) = cadmpeg_ir::eval::finite_or_refusal(
+                cadmpeg_ir::eval::nurbs_surface_partials_with_hint(
+                    ctx, nurbs, uv.0, uv.1, span_hint,
+                ),
+            )?
+            else {
+                return Ok(None);
+            };
+            (
+                partials.point.get(),
+                partials.du.get(),
+                partials.dv.get(),
+                None,
+            )
+        };
+        let mut normal = du.cross(dv);
+        let mut length = normal.norm();
         if !(length > 0.0 && length.is_finite()) {
             return Ok(None);
         }
-        let r = p.vector_from(point);
-        let dist_sq = r.dot(r);
-        let gu = du.dot(r);
-        let gv = dv.dot(r);
-        let grad_sq = gu * gu + gv * gv;
+        let mut r = p.vector_from(point);
+        let mut dist_sq = r.dot(r);
+        let mut gu = du.dot(r);
+        let mut gv = dv.dot(r);
+        let mut grad_sq = gu * gu + gv * gv;
         if iter > 0 && dist_sq > prev_dist_sq * 1.01 + 1.0e-18 && grad_sq > prev_grad_sq * 16.0 {
             return Ok(None);
         }
-        prev_dist_sq = prev_dist_sq.min(dist_sq);
-        prev_grad_sq = grad_sq;
-        let duu = jet.duu.get();
-        let duv = jet.duv.get();
-        let dvv = jet.dvv.get();
-        let huu = du.dot(du) + r.dot(duu);
-        let huv = du.dot(dv) + r.dot(duv);
-        let hvv = dv.dot(dv) + r.dot(dvv);
-        let h_det = huu * hvv - huv * huv;
-        let (mut step_u, mut step_v) =
-            if huu > 0.0 && hvv > 0.0 && h_det.is_finite() && h_det > 1.0e-24 * (huu * hvv) {
-                (
-                    -(hvv * gu - huv * gv) / h_det,
-                    -(huu * gv - huv * gu) / h_det,
-                )
-            } else {
-                let juu = du.dot(du);
-                let juv = du.dot(dv);
-                let jvv = dv.dot(dv);
-                let j_det = juu * jvv - juv * juv;
-                if !(j_det > 0.0 && j_det.is_finite()) {
+        let mut juu = du.dot(du);
+        let mut juv = du.dot(dv);
+        let mut jvv = dv.dot(dv);
+        let off_surface = dist_sq > LOCAL_FOOT_OFF_SURFACE_RATIO_SQ * (juu + jvv);
+        let gn_stalled = iter > 0 && !want_second && grad_sq > 0.25 * prev_grad_sq;
+        if !want_second && (off_surface || gn_stalled) {
+            use_second = true;
+            if iter == 0 || gn_stalled {
+                let Some((jp, jdu, jdv, jsecond)) = fetch_jet(uv, span_hint)? else {
+                    return Ok(None);
+                };
+                p = jp;
+                du = jdu;
+                dv = jdv;
+                second = jsecond;
+                normal = du.cross(dv);
+                length = normal.norm();
+                if !(length > 0.0 && length.is_finite()) {
                     return Ok(None);
                 }
-                (
-                    -(jvv * gu - juv * gv) / j_det,
-                    -(juu * gv - juv * gu) / j_det,
-                )
-            };
+                r = p.vector_from(point);
+                dist_sq = r.dot(r);
+                gu = du.dot(r);
+                gv = dv.dot(r);
+                grad_sq = gu * gu + gv * gv;
+                juu = du.dot(du);
+                juv = du.dot(dv);
+                jvv = dv.dot(dv);
+                force_second = gn_stalled;
+            }
+        }
+        prev_dist_sq = prev_dist_sq.min(dist_sq);
+        prev_grad_sq = grad_sq;
+        let (huu, huv, hvv) = match second {
+            Some([duu, duv, dvv]) => (juu + r.dot(duu), juv + r.dot(duv), jvv + r.dot(dvv)),
+            None => (juu, juv, jvv),
+        };
+        let h_det = huu * hvv - huv * huv;
+        let (mut step_u, mut step_v) = if second.is_some()
+            && huu > 0.0
+            && hvv > 0.0
+            && h_det.is_finite()
+            && h_det > 1.0e-24 * (huu * hvv)
+        {
+            (
+                -(hvv * gu - huv * gv) / h_det,
+                -(huu * gv - huv * gu) / h_det,
+            )
+        } else {
+            let j_det = juu * jvv - juv * juv;
+            if !(j_det > 0.0 && j_det.is_finite()) {
+                return Ok(None);
+            }
+            (
+                -(jvv * gu - juv * gv) / j_det,
+                -(juu * gv - juv * gu) / j_det,
+            )
+        };
         if !(step_u.is_finite() && step_v.is_finite()) {
             return Ok(None);
         }
@@ -309,7 +394,7 @@ fn local_nurbs_surface_foot(
             step_v = 0.0;
         } else if clamped_u {
             step_u = 0.0;
-            let denom = if hvv > 0.0 { hvv } else { dv.dot(dv) };
+            let denom = if hvv > 0.0 { hvv } else { jvv };
             step_v = if denom > 0.0 && denom.is_finite() {
                 -gv / denom
             } else {
@@ -317,7 +402,7 @@ fn local_nurbs_surface_foot(
             };
         } else if clamped_v {
             step_v = 0.0;
-            let denom = if huu > 0.0 { huu } else { du.dot(du) };
+            let denom = if huu > 0.0 { huu } else { juu };
             step_u = if denom > 0.0 && denom.is_finite() {
                 -gu / denom
             } else {
@@ -343,6 +428,7 @@ fn local_nurbs_surface_foot(
                 cadmpeg_ir::math::Point2::new(uv.0, uv.1),
             )));
         }
+        prev_move_norm = move_norm;
         uv = next;
     }
     Ok(None)
@@ -545,9 +631,9 @@ fn analytic_first_partials(
             .iter()
             .fold(Vector3::new(0.0, 0.0, 0.0), |sum, (factor, vector)| {
                 Vector3::new(
-                    factor.mul_add(vector.x, sum.x),
-                    factor.mul_add(vector.y, sum.y),
-                    factor.mul_add(vector.z, sum.z),
+                    factor * vector.x + sum.x,
+                    factor * vector.y + sum.y,
+                    factor * vector.z + sum.z,
                 )
             })
     };
@@ -586,7 +672,7 @@ fn analytic_first_partials(
             let transverse = axis.cross(reference);
             let ratio = cone.ratio().get();
             let slope = cone.half_angle().get().tan();
-            let local = slope.mul_add(v, cone.radius().get());
+            let local = slope * v + cone.radius().get();
             let (sine, cosine) = u.sin_cos();
             (
                 cone.origin().get(),
@@ -645,7 +731,7 @@ fn analytic_first_partials(
             };
             let (u_sine, u_cosine) = u.sin_cos();
             let (v_sine, v_cosine) = v.sin_cos();
-            let ring = minor.mul_add(v_cosine, torus.major_radius().get());
+            let ring = minor * v_cosine + torus.major_radius().get();
             (
                 torus.center().get(),
                 combine(&[
@@ -700,6 +786,7 @@ pub(crate) enum HoistedFoot {
         vv: f64,
         determinant: f64,
         unit_normal: cadmpeg_ir::math::Vector3,
+        orthonormal: bool,
     },
     Cylinder {
         base: cadmpeg_ir::math::Point3,
@@ -707,6 +794,7 @@ pub(crate) enum HoistedFoot {
         reference: cadmpeg_ir::math::Vector3,
         transverse: cadmpeg_ir::math::Vector3,
         radius: f64,
+        orthonormal: bool,
     },
     Cone {
         base: cadmpeg_ir::math::Point3,
@@ -717,6 +805,9 @@ pub(crate) enum HoistedFoot {
         ratio: f64,
         slope: f64,
         init_tan: f64,
+        cos_alpha: f64,
+        sin_alpha: f64,
+        orthonormal: bool,
     },
     Sphere {
         base: cadmpeg_ir::math::Point3,
@@ -724,6 +815,7 @@ pub(crate) enum HoistedFoot {
         reference: cadmpeg_ir::math::Vector3,
         transverse: cadmpeg_ir::math::Vector3,
         radius: f64,
+        orthonormal: bool,
     },
     Torus {
         base: cadmpeg_ir::math::Point3,
@@ -733,7 +825,19 @@ pub(crate) enum HoistedFoot {
         major: f64,
         minor: f64,
         reversed: bool,
+        orthonormal: bool,
     },
+}
+
+fn is_orthonormal(
+    axis: cadmpeg_ir::math::Vector3,
+    reference: cadmpeg_ir::math::Vector3,
+    transverse: cadmpeg_ir::math::Vector3,
+) -> bool {
+    (axis.dot(axis) - 1.0).abs() <= 1.0e-13
+        && (reference.dot(reference) - 1.0).abs() <= 1.0e-13
+        && (transverse.dot(transverse) - 1.0).abs() <= 1.0e-13
+        && axis.dot(reference).abs() <= 1.0e-13
 }
 
 impl HoistedFoot {
@@ -770,6 +874,7 @@ impl HoistedFoot {
                     cross_normal.y / length,
                     cross_normal.z / length,
                 );
+                let orthonormal = is_orthonormal(unit_normal, u_axis, v_axis);
                 Some(Self::Plane {
                     base,
                     u_axis,
@@ -779,56 +884,72 @@ impl HoistedFoot {
                     vv,
                     determinant,
                     unit_normal,
+                    orthonormal,
                 })
             }
             S::Cylinder(cylinder) => {
                 let axis = *cylinder.frame().axis().as_raw();
                 let reference = *cylinder.frame().reference().as_raw();
+                let transverse = axis.cross(reference);
+                let orthonormal = is_orthonormal(axis, reference, transverse);
                 Some(Self::Cylinder {
                     base: cylinder.origin().get(),
                     axis,
                     reference,
-                    transverse: axis.cross(reference),
+                    transverse,
                     radius: cylinder.radius().get(),
+                    orthonormal,
                 })
             }
             S::Cone(cone) => {
                 let axis = *cone.frame().axis().as_raw();
                 let reference = *cone.frame().reference().as_raw();
+                let transverse = axis.cross(reference);
                 let half_angle = cone.half_angle().get();
+                let (sin_alpha, cos_alpha) = half_angle.sin_cos();
+                let orthonormal = is_orthonormal(axis, reference, transverse);
                 Some(Self::Cone {
                     base: cone.origin().get(),
                     axis,
                     reference,
-                    transverse: axis.cross(reference),
+                    transverse,
                     radius: cone.radius().get(),
                     ratio: cone.ratio().get(),
                     slope: half_angle.tan(),
                     init_tan: half_angle.portable_tan(),
+                    cos_alpha,
+                    sin_alpha,
+                    orthonormal,
                 })
             }
             S::Sphere(sphere) => {
                 let axis = *sphere.frame().axis().as_raw();
                 let reference = *sphere.frame().reference().as_raw();
+                let transverse = axis.cross(reference);
+                let orthonormal = is_orthonormal(axis, reference, transverse);
                 Some(Self::Sphere {
                     base: sphere.center().get(),
                     axis,
                     reference,
-                    transverse: axis.cross(reference),
+                    transverse,
                     radius: sphere.radius().get(),
+                    orthonormal,
                 })
             }
             S::Torus(torus) => {
                 let axis = *torus.frame().axis().as_raw();
                 let reference = *torus.frame().reference().as_raw();
+                let transverse = axis.cross(reference);
+                let orthonormal = is_orthonormal(axis, reference, transverse);
                 Some(Self::Torus {
                     base: torus.center().get(),
                     axis,
                     reference,
-                    transverse: axis.cross(reference),
+                    transverse,
                     major: torus.major_radius().get(),
                     minor: torus.minor_radius().get(),
                     reversed: torus.parameter_frame_reversed(),
+                    orthonormal,
                 })
             }
             _ => None,
@@ -867,19 +988,177 @@ impl HoistedFoot {
             }
             (sum.is_finite() && sum.abs() >= scale * f64::EPSILON).then_some(sum)
         }
+        let validate_foot = |foot: Point3, normal: Vector3| -> Option<(Point3, Vector3)> {
+            let foot = FinitePoint3::new(foot)?.get();
+            let normal = cadmpeg_ir::units::FiniteVector3::new(normal)?.get();
+            Some((foot, normal))
+        };
+        match *self {
+            Self::Plane {
+                base,
+                unit_normal,
+                orthonormal: true,
+                ..
+            } => {
+                let rel = point.vector_from(base);
+                let d = rel.dot(unit_normal);
+                let foot = Point3::new(
+                    point.x - d * unit_normal.x,
+                    point.y - d * unit_normal.y,
+                    point.z - d * unit_normal.z,
+                );
+                if let Some(valid) = validate_foot(foot, unit_normal) {
+                    return Some(valid);
+                }
+            }
+            Self::Cylinder {
+                base,
+                axis,
+                radius,
+                orthonormal: true,
+                ..
+            } if radius > 0.0 => {
+                let rel = point.vector_from(base);
+                let v = rel.dot(axis);
+                let radial =
+                    Vector3::new(rel.x - v * axis.x, rel.y - v * axis.y, rel.z - v * axis.z);
+                let r_sq = radial.dot(radial);
+                if r_sq.is_normal() {
+                    let r_len = r_sq.sqrt();
+                    let n = Vector3::new(radial.x / r_len, radial.y / r_len, radial.z / r_len);
+                    let delta = radius - r_len;
+                    let foot = Point3::new(
+                        point.x + delta * n.x,
+                        point.y + delta * n.y,
+                        point.z + delta * n.z,
+                    );
+                    if let Some(valid) = validate_foot(foot, n) {
+                        return Some(valid);
+                    }
+                }
+            }
+            Self::Sphere {
+                base,
+                radius,
+                orthonormal: true,
+                ..
+            } if radius > 0.0 => {
+                let rel = point.vector_from(base);
+                let d_sq = rel.dot(rel);
+                if d_sq.is_normal() {
+                    let d = d_sq.sqrt();
+                    let n = Vector3::new(rel.x / d, rel.y / d, rel.z / d);
+                    let delta = radius - d;
+                    let foot = Point3::new(
+                        point.x + delta * n.x,
+                        point.y + delta * n.y,
+                        point.z + delta * n.z,
+                    );
+                    if let Some(valid) = validate_foot(foot, n) {
+                        return Some(valid);
+                    }
+                }
+            }
+            Self::Torus {
+                base,
+                axis,
+                major,
+                minor,
+                reversed: false,
+                orthonormal: true,
+                ..
+            } if major >= minor.abs() && minor > 0.0 => {
+                let rel = point.vector_from(base);
+                let z = rel.dot(axis);
+                let radial =
+                    Vector3::new(rel.x - z * axis.x, rel.y - z * axis.y, rel.z - z * axis.z);
+                let r_sq = radial.dot(radial);
+                if r_sq.is_normal() {
+                    let r = r_sq.sqrt();
+                    let scale = major / r;
+                    let tube_center = Point3::new(
+                        base.x + scale * radial.x,
+                        base.y + scale * radial.y,
+                        base.z + scale * radial.z,
+                    );
+                    let to_p = point.vector_from(tube_center);
+                    let d_sq = to_p.dot(to_p);
+                    if d_sq.is_normal() {
+                        let d = d_sq.sqrt();
+                        let n = Vector3::new(to_p.x / d, to_p.y / d, to_p.z / d);
+                        let delta = minor - d;
+                        let foot = Point3::new(
+                            point.x + delta * n.x,
+                            point.y + delta * n.y,
+                            point.z + delta * n.z,
+                        );
+                        if let Some(valid) = validate_foot(foot, n) {
+                            return Some(valid);
+                        }
+                    }
+                }
+            }
+            Self::Cone {
+                base,
+                axis,
+                radius,
+                ratio,
+                cos_alpha,
+                sin_alpha,
+                orthonormal: true,
+                ..
+            } if ratio == 1.0 && cos_alpha > 0.0 => {
+                let rel = point.vector_from(base);
+                let axial = rel.dot(axis);
+                let radial = Vector3::new(
+                    rel.x - axial * axis.x,
+                    rel.y - axial * axis.y,
+                    rel.z - axial * axis.z,
+                );
+                let r_sq = radial.dot(radial);
+                if r_sq.is_normal() {
+                    let radius_len = r_sq.sqrt();
+                    let e_r = Vector3::new(
+                        radial.x / radius_len,
+                        radial.y / radius_len,
+                        radial.z / radius_len,
+                    );
+                    let dr = radius_len - radius;
+                    let along = dr * sin_alpha + axial * cos_alpha;
+                    let local = radius + along * sin_alpha;
+                    if local > 0.0 && local.is_finite() {
+                        let signed_dist = dr * cos_alpha - axial * sin_alpha;
+                        let normal = Vector3::new(
+                            e_r.x * cos_alpha - axis.x * sin_alpha,
+                            e_r.y * cos_alpha - axis.y * sin_alpha,
+                            e_r.z * cos_alpha - axis.z * sin_alpha,
+                        );
+                        let foot = Point3::new(
+                            point.x - signed_dist * normal.x,
+                            point.y - signed_dist * normal.y,
+                            point.z - signed_dist * normal.z,
+                        );
+                        if let Some(valid) = validate_foot(foot, normal) {
+                            return Some(valid);
+                        }
+                    }
+                }
+            }
+            _ => {}
+        }
         let tolerance = FOOT_STEP_TOLERANCE_MM.max(rounding_scale(point));
         let combine2 = |f0: f64, v0: Vector3, f1: f64, v1: Vector3| {
             Vector3::new(
-                f1.mul_add(v1.x, f0.mul_add(v0.x, 0.0)),
-                f1.mul_add(v1.y, f0.mul_add(v0.y, 0.0)),
-                f1.mul_add(v1.z, f0.mul_add(v0.z, 0.0)),
+                f0 * v0.x + f1 * v1.x,
+                f0 * v0.y + f1 * v1.y,
+                f0 * v0.z + f1 * v1.z,
             )
         };
         let combine3 = |f0: f64, v0: Vector3, f1: f64, v1: Vector3, f2: f64, v2: Vector3| {
             Vector3::new(
-                f2.mul_add(v2.x, f1.mul_add(v1.x, f0.mul_add(v0.x, 0.0))),
-                f2.mul_add(v2.y, f1.mul_add(v1.y, f0.mul_add(v0.y, 0.0))),
-                f2.mul_add(v2.z, f1.mul_add(v1.z, f0.mul_add(v0.z, 0.0))),
+                f0 * v0.x + f1 * v1.x + f2 * v2.x,
+                f0 * v0.y + f1 * v1.y + f2 * v2.y,
+                f0 * v0.z + f1 * v1.z + f2 * v2.z,
             )
         };
         let (mut u, mut v) = match *self {
@@ -892,6 +1171,7 @@ impl HoistedFoot {
                 vv,
                 determinant,
                 unit_normal,
+                ..
             } => {
                 let (mut u, mut v) = if let (Some(u), Some(v)) = (
                     plain_dot6(base, u_axis, point),
@@ -1099,7 +1379,7 @@ impl HoistedFoot {
                     slope,
                     ..
                 } => {
-                    let local = slope.mul_add(v, radius);
+                    let local = slope * v + radius;
                     let (sine, cosine) = u.sin_cos();
                     (
                         base,
@@ -1128,6 +1408,7 @@ impl HoistedFoot {
                     reference,
                     transverse,
                     radius,
+                    ..
                 } => {
                     let (u_sine, u_cosine) = u.sin_cos();
                     let (v_sine, v_cosine) = v.sin_cos();
@@ -1174,7 +1455,7 @@ impl HoistedFoot {
                     };
                     let (u_sine, u_cosine) = tu.sin_cos();
                     let (v_sine, v_cosine) = tv.sin_cos();
-                    let ring = minor.mul_add(v_cosine, major);
+                    let ring = minor * v_cosine + major;
                     (
                         base,
                         combine3(

@@ -34,8 +34,10 @@ use cadmpeg_ir::products::{Occurrence, ProductDefinition};
 use cadmpeg_ir::scalar::Fraction;
 use cadmpeg_ir::units::FinitePoint3;
 
+mod circular_spacing;
 mod named_delete_face;
 mod shell;
+mod split_compact_selection;
 mod split_sketch_tool;
 mod split_tool_resolution;
 mod stored_form;
@@ -388,6 +390,11 @@ impl Document {
         );
         index.body_tails = self.body_tails.clone();
         let mut read = Read::new(&index, &self.sketches, &ids, scope);
+        if !self.ir.design.containers.is_empty() {
+            read.order = Some(super::super::read::FeatureOrder::new(
+                &self.ir.design.containers,
+            ));
+        }
         read.tolerances = self.ir.tolerances;
         let mut features = [Feature {
             unstated: None,
@@ -1116,6 +1123,18 @@ fn unequal_decoded_wall_slots_project_without_a_symmetric_thickness() {
 }
 
 fn circular(symmetric: bool) -> DesignParameterScope {
+    circular_with(3, 1.5, Some((symmetric, vec![2])), false)
+}
+
+/// A circular pattern of `count` over `angle` radians; `payload` is the
+/// symmetric byte and suppressed keys of a payload that reads, `separator`
+/// the `u8 1` separator of a 130-byte axis record.
+pub(super) fn circular_with(
+    count: u32,
+    angle: f64,
+    payload: Option<(bool, Vec<u32>)>,
+    separator: bool,
+) -> DesignParameterScope {
     use crate::records::feature::patterns::{
         DesignCircularPatternAxis, DesignCircularPatternConstruction,
     };
@@ -1123,20 +1142,15 @@ fn circular(symmetric: bool) -> DesignParameterScope {
     let DesignScopePayloadMut::CPattern(slot) = scope.payload_mut() else {
         panic!("circular pattern scope")
     };
+    let (symmetric, suppressed) = payload.unzip();
     *slot = Some(DesignCircularPatternConstruction {
-        axis_separator_flag_offset: None,
-        symmetric: Some(Located {
-            value: symmetric,
-            offset: 0,
-        }),
-        suppressed: Some(Located {
-            value: vec![2],
-            offset: 0,
-        }),
-        count: std::num::NonZeroU32::new(3).unwrap(),
+        axis_separator_flag_offset: separator.then_some(0),
+        symmetric: symmetric.map(|value| Located { value, offset: 0 }),
+        suppressed: suppressed.map(|value| Located { value, offset: 0 }),
+        count: std::num::NonZeroU32::new(count).unwrap(),
         count_record_index: 11,
         count_offset: 0,
-        angle: cadmpeg_ir::scalar::PositiveAngle::new(1.5).unwrap(),
+        angle: cadmpeg_ir::scalar::PositiveAngle::new(angle).unwrap(),
         angle_record_index: 12,
         angle_offset: 0,
         axis: DesignCircularPatternAxis::Inline {
@@ -1233,10 +1247,16 @@ fn a_seed_record_of_a_listed_scope_seeds_that_feature() {
 
 #[test]
 fn mirror_states_its_plane_and_its_stitch_tolerance() {
-    use crate::records::feature::mirror::{DesignMirrorConstruction, DesignMirrorToleranceSource};
+    use crate::records::feature::mirror::{DesignMirrorConstruction, DesignMirrorStitchTolerance};
     let origin = FinitePoint3::new(Point3::new(1.0, 2.0, 3.0)).unwrap();
     let plane = work_plane(73);
-    for (by_datum, by_assumption) in [(false, false), (true, false), (false, true)] {
+    for (by_datum, by_assumption, owned) in [
+        (false, false, true),
+        (true, false, true),
+        (false, true, true),
+        (false, false, false),
+        (true, false, false),
+    ] {
         let mut scope = scope(DesignFeatureKind::Mirror);
         let DesignScopePayloadMut::Mirror(slot) = scope.payload_mut() else {
             panic!("mirror scope")
@@ -1244,9 +1264,11 @@ fn mirror_states_its_plane_and_its_stitch_tolerance() {
         *slot = Some(DesignMirrorConstruction {
             count_record_index: 11,
             count_offset: 0,
-            stitch_tolerance: cadmpeg_ir::scalar::PositiveReal::new(0.001).unwrap(),
-            stitch_tolerance_offset: 0,
-            tolerance_source: DesignMirrorToleranceSource::Owner { record_index: 12 },
+            stitch_tolerance: owned.then(|| DesignMirrorStitchTolerance {
+                value: cadmpeg_ir::scalar::PositiveReal::new(0.001).unwrap(),
+                offset: 0,
+                owner_record_index: 12,
+            }),
             seed_group_record_index: 20,
             plane_group_record_index: 30,
             seed_feature_scope_record_index: None,
@@ -1275,7 +1297,7 @@ fn mirror_states_its_plane_and_its_stitch_tolerance() {
         let stated = Document::new([scope, plane.clone()])
             .groups([group(0, 20, &[21], DesignOperandRole::BODIES_B)])
             .stated();
-        assert!(stated.complete());
+        assert_eq!(stated.complete(), owned);
         assert_eq!(
             stated.noted(F3dLossCode::FeatureMirrorPlaneWorkPlaneAssumed),
             by_assumption
@@ -1288,7 +1310,7 @@ fn mirror_states_its_plane_and_its_stitch_tolerance() {
         };
         assert_eq!(
             mirror.stitch_tolerance,
-            Length::new(0.01).map(Dimension::Literal)
+            Length::new(0.01).map(Dimension::Literal).filter(|_| owned)
         );
         let selection = reference(&mirror.plane.inputs[0]);
         let pick = &picks(selection)[0];
