@@ -1576,16 +1576,27 @@ Body records use a general region and shell to retain face and edge ownership.
 A vertex with no retained edge is a free vertex of its body shell. In a body
 that is not a `POINT` body, it also charges
 `onshape/history.evaluation-vertex-unowned`, with its native id as the subject.
-Each retained edge is a wire member of its body shell. Each retained face
+Each retained edge that no retained face loop uses is a wire member of its
+body shell. Each retained face
 names that shell. These ownership rules also apply to stored rollback states.
 Each stored vertex keeps its point in millimetres, and an edge keeps the end
 vertices that its record lists. An edge that lists no end vertices takes the
 `startPoint` and `endPoint` of its `geometry` as two vertices whose ids are the
 edge id with `/start` and `/end`; a closed circle whose two points are equal
 keeps no vertex. An edge on an open carrier that states neither is left out of
-the state. Face boundaries are partial. The reader reports
-`onshape/history.evaluation-boundary-partial` once per decode, with the subject
-`Part Studio rollback states`, when a state holds a body. Plane and
+the state. Stored face loops retain coedge order, repeated uses of an edge,
+and outer-loop roles. A loop with a missing edge or orientation stays out of
+that face's boundary; the other loops remain. The face is partial in that case,
+or when it has no nonempty stored loop. Boundary losses name each affected
+face or omitted edge and state the fields the exporter must store. Each body
+has a separate boundary loss for its general region and shell grouping;
+that loss does not mark retained face loops or edge endpoints incomplete.
+A loss with the same subject and text in several states is reported once.
+
+Coedges take `orientation` false as reversed and true as forward relative to
+the edge carrier. Uses of each edge form a radial ring in stored occurrence
+order. These readings charge `onshape/history.evaluation-coedge-sense-assumed`.
+Plane and
 cylinder surfaces and line and circle curves retain their analytic carriers in
 millimetres. Three readings are assumed. Each one charges its loss once per
 decode, with the subject `Part Studio rollback states`, when a state uses it:
