@@ -86,10 +86,27 @@ fn a_full_turn_with_a_read_payload_spaces_its_instances_by_the_turn_over_the_cou
     );
 }
 
-/// A full turn has no direction of travel to reverse: a 130-byte axis
-/// separator on it charges no assumption.
+/// A one-sided full turn with no suppressed instance and no axis separator
+/// charges no assumption.
 #[test]
-fn a_full_turn_with_a_read_payload_and_an_axis_separator_charges_no_assumption() {
+fn a_full_turn_without_a_separator_or_a_suppressed_instance_charges_no_assumption() {
+    let seeds = || [group(0, 100, &[101], DesignOperandRole::BODIES_B)];
+    let stated = Document::new([circular_with(
+        6,
+        std::f64::consts::TAU,
+        Some((false, Vec::new())),
+        false,
+    )])
+    .groups(seeds())
+    .stated();
+    assert!(!stated.noted(F3dLossCode::FeatureCircularPatternControlsAssumed));
+}
+
+/// The instance set of a full turn does not depend on the direction of
+/// travel (DR-327): a 130-byte axis separator on a full turn with no
+/// suppressed instance charges no assumption.
+#[test]
+fn a_full_turn_with_an_axis_separator_and_no_suppressed_instance_charges_no_assumption() {
     let seeds = || [group(0, 100, &[101], DesignOperandRole::BODIES_B)];
     let stated = Document::new([circular_with(
         6,
@@ -100,6 +117,29 @@ fn a_full_turn_with_a_read_payload_and_an_axis_separator_charges_no_assumption()
     .groups(seeds())
     .stated();
     assert!(!stated.noted(F3dLossCode::FeatureCircularPatternControlsAssumed));
+}
+
+/// The keys of suppressed instances name positions along the direction of
+/// travel, which a 130-byte axis separator may reverse (DR-327): a full turn
+/// with a separator and suppressed keys keeps the assumption with the
+/// separator wording.
+#[test]
+fn a_full_turn_with_an_axis_separator_and_suppressed_instances_keeps_the_assumption() {
+    let seeds = || [group(0, 100, &[101], DesignOperandRole::BODIES_B)];
+    let stated = Document::new([circular_with(
+        6,
+        std::f64::consts::TAU,
+        Some((false, vec![4, 6])),
+        true,
+    )])
+    .groups(seeds())
+    .stated();
+    assert!(noted_with(
+        &stated,
+        F3dLossCode::FeatureCircularPatternControlsAssumed,
+        "equal spacing and its separator byte is assumed not to reverse the direction of travel"
+    ));
+    assert!(stated.lost("a suppressed instance"));
 }
 
 /// `circular_suppressed_symmetric.f3d`: a symmetric run keeps the

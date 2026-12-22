@@ -258,9 +258,22 @@ pub(super) fn mirror(
     ))
 }
 
-/// Whether the read payload settles equal spacing: a one-sided full turn.
+/// Whether the axis separator byte decides placements: on a partial turn, or
+/// when the payload suppresses an instance (DR-327).
+fn separator_decides(stored: &DesignCircularPatternConstruction, full: bool) -> bool {
+    stored.axis_separator_flag_offset.is_some()
+        && (!full
+            || stored
+                .suppressed
+                .as_ref()
+                .is_some_and(|keys| !keys.value.is_empty()))
+}
+
+/// Whether the read payload settles equal spacing: a one-sided full turn
+/// whose placements do not depend on the axis separator byte.
 fn equal_spacing_stated(stored: &DesignCircularPatternConstruction, full: bool) -> bool {
-    full && stored.suppressed.is_some()
+    full && !separator_decides(stored, full)
+        && stored.suppressed.is_some()
         && stored.symmetric.as_ref().is_some_and(|value| !value.value)
 }
 
@@ -272,7 +285,7 @@ fn circle(
     const EPS_FULL_TURN: f64 = 1e-9;
     let angle = stored.angle.get();
     let full = (angle - std::f64::consts::TAU).abs() <= EPS_FULL_TURN;
-    let separator = !full && stored.axis_separator_flag_offset.is_some();
+    let separator = separator_decides(stored, full);
     if !equal_spacing_stated(stored, full) {
         let travel = if separator {
             " and its separator byte is assumed not to reverse the direction of travel"
