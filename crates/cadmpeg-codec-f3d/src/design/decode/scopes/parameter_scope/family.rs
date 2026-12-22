@@ -314,6 +314,7 @@ pub(super) fn paste_scope_prefix(
 const NATIVE_FAMILIES: &[(&str, &str)] = &[
     (super::super::position::TYPE_GUID, "Position"),
     (derived_base::TYPE_GUID, derived_base::FAMILY),
+    ("6050B41C-C7D0-49DF-B5B9-DEC19A6682D2", "Mesh"),
     ("BE693D4C-741E-4794-A93E-5BFED71E9E13", "MeshReduce"),
     ("828DDA62-2750-447D-8728-06C9B7C2B117", "MeshRemesh"),
     ("68691143-5EE3-428E-9CD3-F728E4718559", "MeshRepair"),

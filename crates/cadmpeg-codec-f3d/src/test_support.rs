@@ -31,6 +31,7 @@ pub(crate) mod configuration_table;
 pub(crate) mod cut_paste;
 pub(crate) mod design_facts;
 pub(crate) mod hem_fixture;
+pub(crate) mod inline_mesh_fixture;
 pub(crate) mod mesh_feature;
 pub(crate) mod operand_records;
 pub(crate) mod origin_types;
