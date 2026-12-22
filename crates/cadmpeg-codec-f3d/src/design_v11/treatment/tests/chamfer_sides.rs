@@ -10,12 +10,20 @@ struct Treated {
     slots: &'static [i64],
     plain_edge: bool,
     face_group: bool,
+    /// Whether the selection assumes what the records do not show.
+    inferred: bool,
+    /// The state that the slots name. State 4 is the state before the Chamfer.
+    state: i64,
+    entry_count: u32,
 }
 
 const ONE: Treated = Treated {
     slots: &[7],
     plain_edge: true,
     face_group: false,
+    inferred: false,
+    state: 4,
+    entry_count: 1,
 };
 
 const DISTANCES: [&str; 2] = ["Distance 1", "Distance 2"];
@@ -37,7 +45,9 @@ fn distance_angle() -> Value {
 /// A Chamfer of one set of `spec`, whose parameters have the source kinds
 /// `roles`.
 fn sided(treated: Treated, spec: &Value, roles: [&str; 2]) -> Stated {
-    let mut scope = chamfer_scope(&cadmpeg_core::json!([bevel(200, 100, spec)]));
+    let mut set = bevel(200, 100, spec);
+    set["entry_count"] = treated.entry_count.into();
+    let mut scope = chamfer_scope(&cadmpeg_core::json!([set]));
     scope
         .try_edit(|draft| {
             draft.previous_history_state_id = Some(4);
@@ -49,14 +59,14 @@ fn sided(treated: Treated, spec: &Value, roles: [&str; 2]) -> Stated {
     for edge in &mut edges {
         edge.plain_edge = treated.plain_edge;
     }
-    scope.input_states = vec![state(4, edges)];
+    scope.input_states = vec![state(treated.state, edges)];
     let mut edges = group(0, 100, &[101], EDGES);
     edges.selected = Some(DesignGroupSelection {
         entity: DesignGroupEntity::Edge,
-        state_id: 4,
+        state_id: treated.state,
         member_slots: vec![Some(7)],
         slots: treated.slots.to_vec(),
-        inferred: false,
+        inferred: treated.inferred,
         member_evidence: Vec::new(),
     });
     let faces = treated
@@ -162,6 +172,30 @@ fn the_reference_side_under_older_parameter_names_is_an_assumption() {
             chamfer(&stated).sets[0].flip,
             Some(Dimension::Literal(true)),
             "{roles:?}"
+        );
+    }
+}
+
+/// The side is shown only where the records show the one edge of the set in the
+/// state before the Chamfer.
+#[test]
+fn the_reference_side_of_an_edge_that_is_not_shown_is_an_assumption() {
+    for treated in [
+        Treated {
+            inferred: true,
+            ..ONE
+        },
+        Treated { state: 3, ..ONE },
+        Treated { slots: &[], ..ONE },
+        Treated {
+            entry_count: 2,
+            ..ONE
+        },
+    ] {
+        let stated = sided(treated, &two_distances(), DISTANCES);
+        assert!(
+            stated.noted(F3dLossCode::ChamferReferenceFaceAssumed),
+            "{treated:?}"
         );
     }
 }

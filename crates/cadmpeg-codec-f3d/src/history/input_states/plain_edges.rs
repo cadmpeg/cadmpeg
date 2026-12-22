@@ -5,7 +5,9 @@
 
 use std::collections::{HashMap, HashSet};
 
+use cadmpeg_core::decode::index_from_u32;
 use cadmpeg_ir::geometry::analytic::PlaneSurface;
+use cadmpeg_ir::geometry::nurbs::NurbsSurface;
 use cadmpeg_ir::math::{Point3, Vector3};
 
 use crate::history_records::{AsmHistoricalTopology, HistoricalFaceSurface};
@@ -55,6 +57,13 @@ impl Side {
 
     fn shares_plane(&self, other: &Self) -> bool {
         self.is_parallel_to(other) && self.height(other.origin).abs() <= EPS_IN_PLANE_MM
+    }
+
+    /// Whether all of `points` lie in the plane of the face.
+    fn holds(&self, points: &[Point3]) -> bool {
+        points
+            .iter()
+            .all(|point| self.height(*point).abs() <= EPS_IN_PLANE_MM)
     }
 
     /// Whether the corners `points` of a face lie behind this face or in its
@@ -108,6 +117,58 @@ impl PlaneOrder {
     }
 }
 
+/// The poles of each span of `surface` that can be flat. A span lies in a plane
+/// where all of its poles do.
+fn flat_spans(surface: &NurbsSurface) -> Vec<Vec<Point3>> {
+    let grid = surface.control_grid();
+    let [rows, columns] =
+        [surface.u_degree(), surface.v_degree()].map(|degree| index_from_u32(degree) + 1);
+    let Some(last) = surface.v_count().checked_sub(columns) else {
+        return Vec::new();
+    };
+    let mut spans = Vec::new();
+    for band in grid.windows(rows) {
+        for first in 0..=last {
+            let span = band
+                .iter()
+                .flat_map(|row| row.iter().skip(first).take(columns))
+                .map(|pole| pole.get())
+                .collect::<Vec<_>>();
+            if can_be_flat(&span) {
+                spans.push(span);
+            }
+        }
+    }
+    spans
+}
+
+/// Whether a plane can hold all of `points` within [`EPS_IN_PLANE_MM`]. The
+/// test admits every flat set and a few that are not flat.
+fn can_be_flat(points: &[Point3]) -> bool {
+    let Some(origin) = points.first() else {
+        return false;
+    };
+    let arms = points
+        .iter()
+        .map(|point| Vector3::new(point.x - origin.x, point.y - origin.y, point.z - origin.z))
+        .collect::<Vec<_>>();
+    let longer = |one: Vector3, other: Vector3| {
+        if other.norm() > one.norm() {
+            other
+        } else {
+            one
+        }
+    };
+    let none = Vector3::new(0.0, 0.0, 0.0);
+    let reach = arms.iter().copied().fold(none, longer);
+    let normal = arms.iter().map(|arm| reach.cross(*arm)).fold(none, longer);
+    // Two points in the plane differ by at most 2 e in height, so the triple
+    // product of three arms is at most 6 e times the square of the longest.
+    // The factor 8 leaves room for rounding.
+    let bound = 8.0 * EPS_IN_PLANE_MM * reach.dot(reach);
+    arms.iter().all(|arm| normal.dot(*arm).abs() <= bound)
+}
+
 /// The parts of one state that show which of its edges are plain.
 #[derive(Default)]
 pub(super) struct PlainEdges {
@@ -122,6 +183,8 @@ pub(super) struct PlainEdges {
     /// The faces that share their surface with no other face.
     alone: HashSet<i64>,
     planes: PlaneOrder,
+    /// The poles of the spans of the spline faces that can be flat.
+    flat_spans: Vec<Vec<Point3>>,
     /// Whether the surface of a face of the state is not known. Such a face can
     /// lie in any plane.
     has_unread_face: bool,
@@ -156,9 +219,18 @@ impl PlainEdges {
             .collect::<HashSet<_>>();
         index.has_unread_face = topology.faces.iter().any(|face| !sampled.contains(face));
         for sample in &topology.face_samples {
-            if let HistoricalFaceSurface::Plane(plane) = &sample.surface {
-                let side = Side::new(plane, sample.reversed);
-                index.sides.insert(sample.face, side);
+            match &sample.surface {
+                HistoricalFaceSurface::Plane(plane) => {
+                    let side = Side::new(plane, sample.reversed);
+                    index.sides.insert(sample.face, side);
+                }
+                HistoricalFaceSurface::Nurbs(surface) => {
+                    index.flat_spans.extend(flat_spans(surface));
+                }
+                HistoricalFaceSurface::Cylinder(_)
+                | HistoricalFaceSurface::Cone(_)
+                | HistoricalFaceSurface::Sphere(_)
+                | HistoricalFaceSurface::Torus(_) => {}
             }
         }
         index.planes = PlaneOrder::new(&index.sides);
@@ -232,13 +304,11 @@ impl PlainEdges {
             && self.is_alone_in_plane(*other, second)
     }
 
-    /// Whether no other plane face of the state lies in the plane of `side`, the
-    /// side of `face`.
+    /// Whether no other plane face and no flat span of a spline face of the state
+    /// lies in the plane of `side`, the side of `face`.
     fn is_alone_in_plane(&self, face: i64, side: &Side) -> bool {
-        !self
-            .planes
-            .near(side)
-            .any(|other| other != face && side.shares_plane(&self.sides[&other]))
+        let shares = |other| other != face && side.shares_plane(&self.sides[&other]);
+        !self.planes.near(side).any(shares) && !self.flat_spans.iter().any(|span| side.holds(span))
     }
 
     /// The ends of the boundary edges of `face`, where all of these edges are

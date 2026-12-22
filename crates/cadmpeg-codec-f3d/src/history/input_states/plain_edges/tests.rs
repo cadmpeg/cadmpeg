@@ -3,9 +3,10 @@
 use super::*;
 use crate::history_records::{
     AsmHistoricalCarrierBinding, AsmHistoricalCoedge, AsmHistoricalEdge, AsmHistoricalFaceSample,
-    AsmHistoricalPoint, AsmHistoricalRelation,
+    AsmHistoricalPoint, AsmHistoricalRelation, SharedHistoricalNurbsSurface,
 };
 use cadmpeg_ir::geometry::analytic::CylinderSurface;
+use cadmpeg_ir::geometry::nurbs::{NurbsPoleGrid, NurbsSurfaceAxis};
 
 /// A prism along y: the faces between the corners of an outline in the xz
 /// plane, in the order that keeps the material on the left of a walk seen
@@ -300,6 +301,76 @@ fn no_edge_is_plain_beside_a_face_of_an_unread_surface() {
         .collect::<Vec<_>>()
         .into();
     assert!(plain(&state, 4).is_empty());
+}
+
+/// A spline surface of degree one in both directions with the pole pairs `rows`
+/// and the knots `knots` across them.
+fn spline(rows: &[[[f64; 3]; 2]], knots: &[f64]) -> HistoricalFaceSurface {
+    let rows = rows
+        .iter()
+        .map(|pair| pair.map(Point3::from).to_vec())
+        .collect();
+    let surface = NurbsSurface::new(
+        NurbsSurfaceAxis::new(1, knots.to_vec(), false),
+        NurbsSurfaceAxis::new(1, vec![0.0, 0.0, 1.0, 1.0], false),
+        NurbsPoleGrid::Polynomial { rows },
+        false,
+    )
+    .unwrap();
+    HistoricalFaceSurface::Nurbs(SharedHistoricalNurbsSurface(std::sync::Arc::new(surface)))
+}
+
+const ONE_SPAN: [f64; 4] = [0.0, 0.0, 1.0, 1.0];
+
+/// A block with the spline face 99 of another body.
+fn block_beside(surface: HistoricalFaceSurface) -> AsmHistoricalTopology {
+    let mut topology = prism(&BLOCK);
+    topology.faces.push(99);
+    let mut samples = topology.face_samples.to_vec();
+    samples.push(AsmHistoricalFaceSample {
+        face: 99,
+        surface,
+        reversed: false,
+    });
+    topology.face_samples = samples.into();
+    topology
+}
+
+/// The top of the block is at z = 10. The second surface leaves that plane in
+/// its second span.
+#[test]
+fn an_edge_of_a_face_in_the_plane_of_a_flat_spline_face_is_not_plain() {
+    let low = [[60.0, 0.0, 10.0], [60.0, 30.0, 10.0]];
+    let far = [[80.0, 0.0, 10.0], [80.0, 30.0, 10.0]];
+    let risen = [[90.0, 0.0, 15.0], [90.0, 30.0, 15.0]];
+    let flat = block_beside(spline(&[low, far], &ONE_SPAN));
+    assert_eq!(plain(&flat, 4), [0, 1]);
+    let flat_part = block_beside(spline(&[low, far, risen], &[0.0, 0.0, 1.0, 2.0, 2.0]));
+    assert_eq!(plain(&flat_part, 4), [0, 1]);
+}
+
+#[test]
+fn a_spline_face_with_one_pole_off_the_plane_leaves_the_edges_plain() {
+    let low = [[60.0, 0.0, 10.0], [60.0, 30.0, 10.0]];
+    let bent = [[80.0, 0.0, 10.0], [80.0, 30.0, 11.0]];
+    let state = block_beside(spline(&[low, bent], &ONE_SPAN));
+    assert_eq!(plain(&state, 4), [0, 1, 2, 3]);
+}
+
+/// Each other face of the block has an edge on its top.
+#[test]
+fn an_edge_of_a_support_face_that_is_a_flat_spline_is_not_plain() {
+    let mut topology = prism(&BLOCK);
+    let mut samples = topology.face_samples.to_vec();
+    samples[2].surface = spline(
+        &[
+            [[40.0, 0.0, 10.0], [40.0, 30.0, 10.0]],
+            [[0.0, 0.0, 10.0], [0.0, 30.0, 10.0]],
+        ],
+        &ONE_SPAN,
+    );
+    topology.face_samples = samples.into();
+    assert!(plain(&topology, 4).is_empty());
 }
 
 /// A boundary edge on a curved face can leave the hull of its ends.

@@ -3715,7 +3715,7 @@ The bounded-face programs of these groups have 13, 23, and 12 nodes. The first t
 
 **Conflict.** None.
 
-**Note.** The decoder applies the rule of the single convex edge to these sets and reports `feature.chamfer-reference-face-assumed`. It reports the same code where the state before the feature does not show the two faces of the edge, where another face of any body lies in the plane of a support face, where a support face reaches past the plane of the other or has a boundary edge that no crossing plane makes, where the surface of any face of that state is not read, and where the shell is open. It applies the rule without this code where a flat spline face lies in the plane of a support face.
+**Note.** The decoder applies the rule of the single convex edge to these sets and reports `feature.chamfer-reference-face-assumed`. It reports the same code where the state before the feature does not show the two faces of the edge, where another face of any body lies in the plane of a support face, where a support face reaches past the plane of the other or has a boundary edge that no crossing plane makes, where the surface of any face of that state is not read, where the shell is open, and where the edge of the set is itself an assumption.
 
 ### DR-342. Chamfer recipes with conflicting transition selections
 

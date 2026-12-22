@@ -2061,22 +2061,24 @@ impl<'a> Read<'a> {
         Self::input(scope, state, DesignGroupEntity::Edge, slot)
     }
 
-    /// Whether `group` selects one edge, which is plain in the state before
-    /// the feature ([`DesignInputEntity::plain_edge`]).
+    /// Whether the records show without an assumption that `group` selects one
+    /// edge of the state before the feature, and that edge is plain
+    /// ([`DesignInputEntity::plain_edge`]).
     pub(super) fn one_plain_edge(
-        &self,
         scope: &'a DesignParameterScope,
         group: &DesignConstructionOperandGroup,
     ) -> bool {
-        let [member] = group.members() else {
+        let Some(selected) = &group.selected else {
             return false;
         };
-        let chained = group.selected.as_ref();
-        if chained.is_some_and(|selected| selected.slots.len() > 1) {
+        let ([_], [slot]) = (group.members(), selected.slots.as_slice()) else {
             return false;
-        }
-        self.edge(scope, member.value)
-            .is_some_and(|edge| edge.plain_edge)
+        };
+        selected.entity == DesignGroupEntity::Edge
+            && !selected.inferred
+            && scope.previous_history_state_id() == Some(selected.state_id)
+            && Self::input(scope, selected.state_id, selected.entity, *slot)
+                .is_some_and(|edge| edge.plain_edge)
     }
 
     /// The face slot that the face selection of the Hole `scope` at `record`

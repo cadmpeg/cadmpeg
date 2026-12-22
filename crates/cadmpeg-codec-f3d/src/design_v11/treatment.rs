@@ -17,6 +17,7 @@ use cadmpeg_ir::scalar::{
 };
 
 use super::body::{chained, ruled, Source, MM_PER_CM};
+use super::read::Read;
 use crate::design::treatment_sets::{self, Bevel, BevelSet, Law, Round, Scalar};
 use crate::loss::F3dLossCode;
 use crate::records::feature::chamfer_set::{DesignChamferCornerType, DesignChamferScope};
@@ -504,6 +505,7 @@ fn bevel_set(set: BevelSet<'_>, source: &mut Source<'_>) -> ChamferSet {
         chain,
         reversed,
         shared,
+        entry_count,
     } = set;
     let edges = edges(group, chain, source);
     let size = match bevel {
@@ -543,8 +545,9 @@ fn bevel_set(set: BevelSet<'_>, source: &mut Source<'_>) -> ChamferSet {
     };
     let settled = named
         && !shared
+        && entry_count == Some(1)
         && reversed.is_some()
-        && group.is_some_and(|group| source.read.one_plain_edge(source.scope, group));
+        && group.is_some_and(|group| Read::one_plain_edge(source.scope, group));
     if sided && !settled {
         source.assume(
             F3dLossCode::ChamferReferenceFaceAssumed,

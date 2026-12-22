@@ -367,6 +367,8 @@ pub(crate) struct BevelSet<'a> {
     pub(crate) reversed: Option<bool>,
     /// Whether one size is the size of an edge group and of face groups.
     pub(crate) shared: bool,
+    /// The number of edges that the prefix of the scope lists for the set.
+    pub(crate) entry_count: Option<u32>,
 }
 
 impl<'a> BevelSet<'a> {
@@ -377,6 +379,7 @@ impl<'a> BevelSet<'a> {
             chain: None,
             reversed: None,
             shared: false,
+            entry_count: None,
         }
     }
 }
@@ -467,6 +470,7 @@ fn listed<'a>(stored: &[DesignChamferSet], groups: &[&'a Group]) -> Vec<BevelSet
             chain: Some(set.tangent_chain),
             reversed: Some(set.distance_reversed),
             shared: false,
+            entry_count: Some(set.entry_count),
         };
         let faces = groups
             .iter()
