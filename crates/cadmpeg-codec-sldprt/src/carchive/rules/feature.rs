@@ -8681,7 +8681,7 @@ pub(crate) fn next_object_within(r: &Reader<'_>, from: usize, reach: usize) -> R
                 && !c.ends_with("Units_c")
                 && (!c.ends_with("Folder_c") || objat(r, body))
                 && (!MARKED_REFERENCES.contains(&&**c) || super::refs::marker_at(r, body))
-                && (!(c.ends_with("Parameter_c") || c.ends_with("Ref_w")) || objat(r, body))
+                && (!(c.ends_with("Parameter_c") || c.ends_with("Ref_w")) || pointer_at(r, body))
                 && (!matches!(&**c, "suObList" | "moOneContour_c") || list_body_at(r, body))
                 && (&**c != "moSketchRegion_c" || region_body_at(r, body))
         }) {
@@ -8696,6 +8696,12 @@ pub(crate) fn next_object_within(r: &Reader<'_>, from: usize, reach: usize) -> R
         j += 1;
     }
     Ok(None)
+}
+
+/// Whether an object pointer stands at `at`: an object, a null pointer, or a back-reference to an
+/// object whose class the walk read. A back-reference to an index of passed bytes is a value.
+fn pointer_at(r: &Reader<'_>, at: usize) -> bool {
+    objat(r, at) || r.zeros(at, 2) || super::sketch::back_ref_class(r, at).is_some()
 }
 
 /// Whether a `moSketchRegion_c` body stands at `at`: an object, or a back-reference to a sketch or

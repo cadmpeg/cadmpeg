@@ -87,6 +87,31 @@ fn a_scan_takes_a_reference_with_its_component_and_a_marked_face_reference() {
     assert_eq!(found, Ok(Some(4)));
 }
 
+#[test]
+fn a_scan_takes_a_reference_whose_component_is_null_or_an_object_read_before() {
+    // Objects 5 and 0x8abc are read; object 6 stands in bytes that a rule passed.
+    for (pointer, found) in [
+        (&[0, 0][..], Some(4)),
+        (&[5, 0], Some(4)),
+        (&[0xff, 0x7f, 0xbc, 0x8a, 0, 0], Some(4)),
+        (&[6, 0], None),
+        (&[0xff, 0x7f, 0xbd, 0x8a, 0, 0], None),
+    ] {
+        for class in ["moSolidRef_w", "moPlaneRef_w", "moLengthParameter_c"] {
+            let mut bytes = vec![0xee, 0xee, 0xee, 0xee, 0x51, 0x97];
+            bytes.extend(pointer);
+            bytes.extend([0xee; 16]);
+            let next = with_known(&bytes, &[(0x1751, class)], 13000, |r| {
+                for index in [5, 0x8abc] {
+                    r.objs.insert(index, "moCompFace_c".into());
+                }
+                next_object_within(r, 0, 16)
+            });
+            assert_eq!(next, Ok(found), "{class} {pointer:02x?}");
+        }
+    }
+}
+
 /// The head of a compressed body of `len` bytes after its two lengths.
 fn compressed_head(len: u32) -> Vec<u8> {
     let mut bytes = vec![0];
