@@ -20,7 +20,7 @@ const MOTION: u32 = 20;
 const CODES: [&[u32]; 6] = [&[0, 3], &[1, 4], &[2, 5], &[6], &[7], &[8]];
 
 /// One freedom, with values in radians or centimetres.
-#[derive(Clone, Copy, Default)]
+#[derive(Debug, Clone, Copy, Default)]
 struct Freedom {
     code: u32,
     /// The minimum, the maximum and the rest of an enabled range.
@@ -172,6 +172,14 @@ fn projected(freedoms: &[Freedom]) -> (JointMotion, Vec<AxisLimits>, Vec<LossNot
 /// The kind and the native options that the joint feature of `motion` states,
 /// with the losses.
 fn projected_from(motion: &DesignJointMotion) -> (JointKind, NativeOptions, Vec<LossNote>) {
+    projected_within(motion, None)
+}
+
+/// [`projected_from`] for a joint whose scope stores `limits`.
+fn projected_within(
+    motion: &DesignJointMotion,
+    limits: Option<ScopeLimits>,
+) -> (JointKind, NativeOptions, Vec<LossNote>) {
     let origin = |name: &str| {
         connector(
             Operand::occurrence(occurrence(name), format!("{name}-origin"), Vec::new()),
@@ -181,7 +189,7 @@ fn projected_from(motion: &DesignJointMotion) -> (JointKind, NativeOptions, Vec<
     let fixed = JointForm::Fixed {
         angle: finite(0.0),
         offset: [finite(0.0); 3],
-        limits: None,
+        limits,
     };
     let joint = joint("slots", SCOPE, fixed, [origin("a"), origin("b")]);
     let mut features = [unresolved("slots", &joint)];
@@ -364,6 +372,44 @@ fn a_joint_record_without_a_lane_charges_the_unread_range() {
             crate::test_support::loss_codes(&projected_from(motion).2),
             expected.into_iter().collect::<Vec<_>>()
         );
+    }
+}
+
+#[test]
+fn a_range_from_the_scope_is_not_unread_without_a_lane() {
+    let scope_limits = || {
+        Some(ScopeLimits {
+            kind: DesignAssemblyLimitKind::Angular,
+            minimum: finite(-0.5),
+            maximum: finite(1.25),
+        })
+    };
+    // The scope gives the range of the rotation, and none of the slide or of
+    // one of two freedoms.
+    for (freedoms, stated) in [
+        (vec![free(2)], true),
+        (vec![free(8)], false),
+        (vec![free(2), free(8)], false),
+    ] {
+        for lanes in [Vec::new(), vec![None; freedoms.len()]] {
+            let mut motions = motions(&freedoms);
+            let [motion] = motions.as_mut_slice() else {
+                panic!("one motion")
+            };
+            motion.lanes = lanes;
+            motion.limits = None;
+            let (kind, _, losses) = projected_within(motion, scope_limits());
+            let JointKind::Motion { limits, .. } = kind else {
+                panic!("a motion")
+            };
+            let unread = F3dLossCode::AssemblyJointLimitsUnread.kind();
+            assert_eq!(!limits.is_empty(), stated, "{freedoms:?}");
+            assert_eq!(
+                crate::test_support::loss_codes(&losses).contains(&unread),
+                !stated,
+                "{freedoms:?}"
+            );
+        }
     }
 }
 

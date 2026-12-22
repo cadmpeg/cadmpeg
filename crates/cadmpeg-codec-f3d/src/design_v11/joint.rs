@@ -455,7 +455,10 @@ pub(super) fn project(
         if ball && lanes.iter().flatten().any(DesignJointLimitLanes::is_set) {
             native_ranges.push(format!("{} (assembly joint {})", feature.id, joint.id));
         }
-        if source.motion.is_some_and(leaves_a_range_unread) {
+        if source
+            .motion
+            .is_some_and(|motion| leaves_a_range_unread(motion, &operation))
+        {
             unread_ranges.push(format!("{} (assembly joint {})", feature.id, joint.id));
         }
         if source.motion.is_some_and(has_two_maxima) {
@@ -1183,16 +1186,50 @@ fn offset(form: &JointForm) -> JointOffset {
     }
 }
 
-/// Whether a freedom of `motion` has no lane that gives its range: its lane is
-/// absent or refused, or the joint record opens no lane for several freedoms,
-/// or none for one.
-fn leaves_a_range_unread(motion: &DesignJointMotion) -> bool {
-    match (motion.freedoms.as_slice(), motion.lanes.as_slice()) {
-        ([], []) => false,
-        ([_], []) => motion.limits.is_none(),
-        (_, []) => true,
-        (_, lanes) => lanes.iter().any(Option::is_none),
-    }
+/// Whether a freedom of `motion` has no lane that gives its range, and
+/// `operation` states no range on its axis from another source.
+fn leaves_a_range_unread(motion: &DesignJointMotion, operation: &FeatureOperation) -> bool {
+    let limits = match operation {
+        FeatureOperation::Joint(design) => match &design.kind {
+            JointKind::Motion { limits, .. } => limits.as_slice(),
+            _ => &[],
+        },
+        _ => &[],
+    };
+    let stated = |code| {
+        limits
+            .iter()
+            .any(|entry| match (FreeAxis::of(code), entry) {
+                (
+                    Some(FreeAxis::Rotation(free)),
+                    AxisLimits::Rotation {
+                        axis,
+                        limits: Some(_),
+                        ..
+                    },
+                )
+                | (
+                    Some(FreeAxis::Translation(free)),
+                    AxisLimits::Translation {
+                        axis,
+                        limits: Some(_),
+                        ..
+                    },
+                ) => free == *axis,
+                _ => false,
+            })
+    };
+    // The limits after the first self-reference are those of a sole freedom.
+    let sole = motion.freedoms.len() == 1 && motion.limits.is_some();
+    motion
+        .freedoms
+        .iter()
+        .enumerate()
+        .filter(|(ordinal, _)| match motion.lanes.get(*ordinal) {
+            Some(lane) => lane.is_none(),
+            None => !sole,
+        })
+        .any(|(_, code)| !stated(code.value))
 }
 
 /// Whether one of the several freedoms of `motion` is a rotation with
