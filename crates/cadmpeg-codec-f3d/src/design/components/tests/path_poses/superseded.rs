@@ -205,7 +205,7 @@ fn a_root_contained_occurrence_ignores_the_pose_of_a_former_container() {
         let superseded = superseded_paths(&paths, &carriers, &components);
         assert_eq!(current_pose(&carriers[at], &superseded).is_some(), posed);
         let projection = project(&carriers, &components, &paths);
-        let id = instance(&carriers, &[SECOND_MODULE]);
+        let id = instance(&carriers, &[400]);
         let expected = if posed {
             millimetres(old_pose())
         } else {
