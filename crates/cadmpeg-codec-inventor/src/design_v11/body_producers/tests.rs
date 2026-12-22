@@ -224,7 +224,7 @@ fn split_surface_tool_uses_only_an_unambiguous_active_earlier_sheet() {
         let (mut ir, _) = part(Boolean::NewBody, join());
         let mut sheet = extrude(Boolean::NewBody);
         let FeatureOperation::Extrude(value) = &mut sheet else {
-            unreachable!()
+            panic!("extrusion fixture");
         };
         value.output.body = Some(BodyForm::Sheet);
         value.output.boolean = None;
