@@ -17,6 +17,7 @@ pub(crate) struct Line {
     /// The record that selects the sketch line.
     pub(crate) pick: u32,
     pub(crate) degrees: f64,
+    pub(crate) position: u32,
 }
 
 /// The bend-line records of a Fold.
@@ -56,11 +57,11 @@ pub(crate) fn f3d_with_fold(smbh: &[u8], lines: &[Line], links: Links) -> Vec<u8
     if links == Links::Shifted {
         owners.rotate_left(1);
     }
-    for (group, owner) in (1600..).step_by(10).zip(owners) {
+    for ((group, owner), line) in (1600..).step_by(10).zip(owners).zip(lines) {
         if links != Links::Missing {
             let mut link = vec![0; 10];
             link.extend_from_slice(&[1, 0]);
-            link.extend_from_slice(&1_u32.to_le_bytes());
+            link.extend_from_slice(&line.position.to_le_bytes());
             push_reference_u64(&mut link, u64::from(owner));
             push_reference_u64(&mut link, u64::from(group));
             records.append((BEND_LINE_GUID, 0), group + 8, &link, &[]);

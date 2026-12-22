@@ -49587,6 +49587,7 @@ offset = 23
 type = "u32"
 source = "spec"
 anchor = "the u32 position of the line in its bend"
+note = "0 is the start of the bend, 1 its center and 2 its end."
 
 [[record.field]]
 name = "angle_owner"

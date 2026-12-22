@@ -16,6 +16,7 @@ use crate::records::feature::sheet_metal::fold::{
 use crate::records::identity::Located;
 use cadmpeg_core::decode::{u64_from_index, DecodeContext, View};
 use cadmpeg_core::CodecError;
+use cadmpeg_ir::native::bytes::NativeBytes;
 
 const BEND_LINE_GUID: &str = "88277BC9-C80C-4758-9AD4-DE6CCBEA220A";
 const REFOLD_GUID: &str = "483D584F-29AA-46DA-ABA2-F139B0ED8100";
@@ -84,11 +85,23 @@ fn bend_line(
         if view.take(line_layout::CONTROL_BYTES - line_layout::ZERO_RUN)? != [0; 10] {
             return None;
         }
-        view.skip(line_layout::ANGLE_OWNER - line_layout::CONTROL_BYTES)?;
+        let control_offset = u64_from_index(view.position());
+        let control = view.take(line_layout::LINE_POSITION - line_layout::CONTROL_BYTES)?;
+        let control_bytes = Located {
+            value: NativeBytes::new(control.try_into().ok()?),
+            offset: control_offset,
+        };
+        let position_offset = u64_from_index(view.position());
+        let line_position = Located {
+            value: view.u32_le()?,
+            offset: position_offset,
+        };
         let angle_owner = local(&mut view, types, None)?;
         let line_group = local(&mut view, types, Some(SELECTION_GUID))?;
         view.is_empty().then_some(DesignBendLine {
             record,
+            control_bytes,
+            line_position,
             angle_owner,
             line_group,
         })
@@ -114,6 +127,11 @@ fn bend(
     };
     let unread = DesignBendLine {
         record: unread,
+        control_bytes: Located {
+            value: NativeBytes::new([0; 2]),
+            offset: 0,
+        },
+        line_position: unread,
         angle_owner: unread,
         line_group: unread,
     };

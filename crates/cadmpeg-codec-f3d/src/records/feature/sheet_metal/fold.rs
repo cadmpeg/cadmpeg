@@ -1,4 +1,5 @@
 use crate::records::identity::Located;
+use cadmpeg_ir::native::bytes::NativeBytes;
 use cadmpeg_ir::scalar::FiniteReal;
 use serde::{Deserialize, Serialize};
 
@@ -15,6 +16,10 @@ pub(crate) struct DesignBendOperation {
 pub(crate) struct DesignBendLine {
     /// The reference of the scope to the record.
     pub(crate) record: Located<u32>,
+    pub(crate) control_bytes: Located<NativeBytes<[u8; 2]>>,
+    /// Where the line stands in its bend: 0 at the start, 1 at the center, 2
+    /// at the end.
+    pub(crate) line_position: Located<u32>,
     pub(crate) angle_owner: Located<u32>,
     pub(crate) line_group: Located<u32>,
 }

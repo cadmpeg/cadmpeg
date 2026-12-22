@@ -7,13 +7,17 @@ use std::io::Cursor;
 use cadmpeg_ir::{Codec, DecodeOptions};
 use serde_json::Value;
 
+use crate::records::feature::scope::DesignParameterScope;
 use crate::test_support::design_facts::{feature, operation, picks, rows, scalar, wire};
+use crate::test_support::native_fixture::f3d_native;
 use crate::F3dCodec;
 
 const FORWARD: &[u8] = include_bytes!("../../../../corpus/f3d/fold_two_angles.f3d");
 const REVERSED: &[u8] = include_bytes!("../../../../corpus/f3d/fold_two_angles_rev.f3d");
 
 const EPS_FOLD: f64 = 1e-6;
+/// The stored position of a line at the center of its bend.
+const CENTER: u32 = 1;
 const ORDER_ASSUMED: &str = "feature.bend-line-owner-order-assumed";
 
 fn record<'a>(ir: &'a Value, arena: &str, id: &Value) -> &'a Value {
@@ -42,6 +46,19 @@ fn folds(bytes: &[u8]) -> Vec<(f64, f64)> {
         .expect("decode the corpus file");
     let mut codes = result.report().losses.iter().map(|loss| &loss.code);
     assert!(!codes.any(|code| code.to_string().ends_with(ORDER_ASSUMED)));
+    let native = f3d_native(result.ir());
+    let bend = native
+        .design_parameter_scopes
+        .iter()
+        .find_map(DesignParameterScope::bend_operation)
+        .expect("bend-line records");
+    let stored = bend.lines.iter().map(|line| {
+        (
+            line.control_bytes.value.into_inner(),
+            line.line_position.value,
+        )
+    });
+    assert!(stored.eq([([1, 0], CENTER); 2]));
     let ir = wire(result.ir());
     let options = &operation(feature(&ir, "Fold1"), "sheet_metal")["native_options"];
     let lines = picks(&options["f3d:bend_lines"]["value"]);

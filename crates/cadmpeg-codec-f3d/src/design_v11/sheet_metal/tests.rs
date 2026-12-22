@@ -1063,6 +1063,11 @@ fn two_line_bend(
         lines: links
             .map(|(line_group, angle_owner)| DesignBendLine {
                 record: at(line_group + 8),
+                control_bytes: Located {
+                    value: [1, 0].into(),
+                    offset: 0,
+                },
+                line_position: at(1),
                 angle_owner: at(angle_owner),
                 line_group: at(line_group),
             })

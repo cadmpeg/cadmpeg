@@ -12427,8 +12427,8 @@ pub(crate) mod sheet_metal_bend_line {
     pub(crate) const ZERO_RUN: usize = 11;
     /// Offset of `control_bytes` (`bytes[2]`). Spec §3.1.
     pub(crate) const CONTROL_BYTES: usize = 21;
-    /// Offset of `angle_owner` (`u8`). Spec §3.1.
-    pub(crate) const ANGLE_OWNER: usize = 27;
+    /// Offset of `line_position` (`u32`, little-endian). Spec §3.1.
+    pub(crate) const LINE_POSITION: usize = 23;
 }
 
 /// Byte offsets for the `sheet_metal_unfold_refold_group` record.

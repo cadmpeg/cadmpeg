@@ -14446,7 +14446,7 @@ Parsed by:
 | 0 | 11 | `indexed_header` | `bytes[11]` | little | spec | stores ten zero bytes after its indexed header, two control bytes |
 | 11 | 10 | `zero_run` | `bytes[10]` | little | spec | stores ten zero bytes after its indexed header, two control bytes |
 | 21 | 2 | `control_bytes` | `bytes[2]` | little | spec | two control bytes, the u32 position of the line in its bend |
-| 23 | 4 | `line_position` | `u32` | little | spec | the u32 position of the line in its bend |
+| 23 | 4 | `line_position` | `u32` | little | spec | 0 is the start of the bend, 1 its center and 2 its end. |
 | 27 | 1 | `angle_owner` | `u8` | little | spec | Presence byte of the angle-owner reference. The line-group reference follows it. A complete local reference occupies 11 or 51 bytes. |
 
 ## `sheet_metal_unfold_refold_group`
