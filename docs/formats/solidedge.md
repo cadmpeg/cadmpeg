@@ -1886,10 +1886,13 @@ conditions holds:
 The creator is the first active listed feature that can change a body. It is a
 protrusion, base tab or base contour flange. The feature name of a body entry
 is not the item name of a listed feature (§4.3) and does not find the creator. A
-protrusion or a pattern after the creator keeps one design body when its input
-state has one design body and no later active feature has an unread effect on
-bodies. A cut, hole or thin wall can divide a body, but one design body in the
-final state shows that it did not add a design body. In all other cases the
+protrusion, cut, hole, thin wall or pattern after the creator keeps one design
+body when its input state has one design body and no later active feature has an
+unread effect on bodies. A design body can have disconnected regions and has
+one body entry, so a cut that divides a body does not add a design body. When a
+later active feature has an unread effect, only the steps after that feature
+that cannot remove a body use the final state. A suppressed feature does not
+change the count, and its target is the design body at its position. In all other cases the
 target stays unread.
 
 ### 12.3 Body records of CLSID_JMPartOwner

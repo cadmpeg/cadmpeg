@@ -13,7 +13,7 @@ use crate::features::{feature_id, Kind, Listed};
 pub(crate) fn project(listed: &[Listed], ir: &mut CadIr) {
     let proved = proofs(listed);
     for (entry, single) in listed.iter().zip(proved) {
-        if !single || entry.suppressed != Some(false) {
+        if !single || entry.suppressed.is_none() {
             continue;
         }
         let Some(feature) = ir
@@ -67,7 +67,13 @@ fn proofs(listed: &[Listed]) -> Vec<bool> {
         let proved = single_body_before(&effects, Some(1));
         let mut changed = false;
         for (index, single) in proved.iter().enumerate() {
-            if *single && index >= known_from && effects[index] == BodyEffect::MayMergeOrRemove {
+            if *single
+                && index >= known_from
+                && matches!(
+                    effects[index],
+                    BodyEffect::MayMergeOrRemove | BodyEffect::MaySplit
+                )
+            {
                 effects[index] = BodyEffect::InPlace;
                 changed = true;
             }
@@ -151,6 +157,10 @@ mod tests {
         assert_eq!(super::proofs(&later), [false, true, false, false]);
         later[3].suppressed = Some(true);
         assert_eq!(super::proofs(&later), [false, true, true, true]);
+        let mut cuts = listed.clone();
+        cuts[1].kind = cuts[2].kind.clone();
+        cuts[3].kind = crate::features::Kind::Group;
+        assert_eq!(super::proofs(&cuts), [false, true, true, true]);
         let mut cut_first = listed;
         cut_first.swap(0, 2);
         assert_eq!(super::proofs(&cut_first), [false; 4]);
