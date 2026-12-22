@@ -392,7 +392,7 @@ The class-290 primary paired with class-261 uses the same six-byte fields on its
 
 **Question.** Which timeline item consumes the bodies that a `RemoveBody` scope selects when no timeline record lists the scope, and no item, or more than one item, names it?
 
-**Known.** `f3d.md` §3.1 "A `RemoveBody` scope that no timeline record lists" gives the owner of the scope: the one item whose primary record names it by a same-segment reference.
+**Known.** `f3d.md` §3.1 "The paired untyped Body-container membership" gives the owner of the scope: the one item whose primary record names it by a same-segment reference.
 
 **Need.** A save with an unlisted `RemoveBody` scope that no item or several items name, with the bodies that Fusion lists after each timeline item.
 
