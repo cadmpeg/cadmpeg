@@ -3,9 +3,8 @@
 
 use super::{
     admission, admit_derivative, model_surface_first_order_by_id,
-    model_surface_second_partials_by_id, pcurve_point_and_tangent, refusal_of,
-    unit_cross_direction, unit_direction, unit_vector_with_derivative, vector_sum,
-    EvaluationFailure, SurfaceFirstOrder,
+    model_surface_second_partials_by_id, pcurve_tangent, refusal_of, unit_cross_direction,
+    unit_direction, unit_vector_with_derivative, vector_sum, EvaluationFailure, SurfaceFirstOrder,
 };
 use crate::geometry::pcurve::PcurveGeometry;
 use crate::math::{Point3, Vector3};
@@ -83,20 +82,7 @@ pub(super) fn variable_blend_contact_track(
     let pcurve = side.pcurve.as_ref().ok_or(no_value)?;
     // A non-finite offset-pcurve point is evaluated on its support as a
     // finite one is.
-    let (point, uv_tangent) = match order {
-        TrackOrder::Point => (
-            crate::eval::decode::pcurve_uv(admission, pcurve, parameter),
-            Err(no_value),
-        ),
-        _ => {
-            let evaluated = pcurve_point_and_tangent(admission, pcurve, parameter);
-            (
-                evaluated.point,
-                evaluated.tangent.map_err(|failure| failure.map(|_| ())),
-            )
-        }
-    };
-    let uv = match point {
+    let uv = match crate::eval::decode::pcurve_uv(admission, pcurve, parameter) {
         Ok(uv) => uv.get(),
         Err(EvaluationFailure::NonFinite(uv)) => uv,
         Err(EvaluationFailure::NoValue) => return Err(no_value),
@@ -108,15 +94,18 @@ pub(super) fn variable_blend_contact_track(
     let support = model_surface_first_order_by_id(admission, index, surface, uv.u, uv.v)
         .map_err(|failure| failure.map(|_| ()))?;
 
+    // Even point-only requests must pay for derivatives in the original order.
+    let uv_tangent =
+        pcurve_tangent(admission, pcurve, parameter).map_err(|failure| failure.map(|_| ()));
     if let Some(refusal) = refusal_of(&uv_tangent) {
         return Err(refusal.into());
     }
     let normal_derivative = uv_tangent.and_then(|uv_tangent| {
+        let support = model_surface_second_partials_by_id(admission, index, surface, uv.u, uv.v)
+            .map_err(|failure| failure.map(|_| ()))?;
         if !matches!(order, TrackOrder::NormalDerivative) {
             return Err(no_value);
         }
-        let support = model_surface_second_partials_by_id(admission, index, surface, uv.u, uv.v)
-            .map_err(|failure| failure.map(|_| ()))?;
         let [du, dv, duu, duv, dvv] = FiniteVector3::raw_array([
             support.du,
             support.dv,

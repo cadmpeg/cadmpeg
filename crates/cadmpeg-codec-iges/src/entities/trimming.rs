@@ -595,9 +595,11 @@ impl PcurveCollection<'_, '_, '_> {
             .get(curve_id)
             .filter(|(collected_at, _)| depth <= *collected_at)
         {
-            // A repeated composite can double the pieces at each level.
-            self.ctx
-                .charge_entities(u64_from_index(pieces.len()), "iges_pcurve_pieces")?;
+            // Bound a single expansion without debiting repeated cache hits.
+            let count = u64_from_index(pieces.len());
+            if count > self.ctx.policy().limits.max_entities {
+                self.ctx.charge_entities(count, "iges_pcurve_pieces")?;
+            }
             return Ok(Some(pieces.clone()));
         }
         let curve = self

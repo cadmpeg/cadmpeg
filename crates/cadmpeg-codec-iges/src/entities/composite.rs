@@ -1389,8 +1389,12 @@ fn bounded_nurbs_for_id(
             .get(curve_id)
             .filter(|(flattened_at, _)| depth <= *flattened_at)
         {
-            // A repeated composite can double the poles at each level.
-            ctx.charge_entities(u64_from_index(nurbs.pole_count()), "iges_composite_flatten")?;
+            // Reuse does not admit entities. Still refuse a single expansion
+            // larger than the entire policy before cloning a doubling DAG.
+            let poles = u64_from_index(nurbs.pole_count());
+            if poles > ctx.policy().limits.max_entities {
+                ctx.charge_entities(poles, "iges_composite_flatten")?;
+            }
             return Ok(Some((nurbs.clone(), *range)));
         }
         let mut children = Vec::new();

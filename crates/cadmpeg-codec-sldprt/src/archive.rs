@@ -315,16 +315,27 @@ pub(crate) fn scan_class_index(
     features: &[u8],
     ctx: &DecodeContext<'_>,
 ) -> Result<ClassIndexScan, CodecError> {
-    scan_object_stream(&ObjectStream::new(payload, features, ctx), resolved_count)
+    scan_object_stream(
+        &ObjectStream::new(payload, features, ctx),
+        resolved_count,
+        false,
+    )
 }
 
 /// [`scan_class_index`] of an indexed stream.
 pub(crate) fn scan_object_stream(
     stream: &ObjectStream<'_, '_, '_>,
     resolved_count: u32,
+    count_fallback: bool,
 ) -> Result<ClassIndexScan, CodecError> {
-    let walker = walked(stream, Some(i64::from(resolved_count)))?;
+    let walk = || walked(stream, Some(i64::from(resolved_count)));
+    let (result, charges) = stream.ctx.record_trace(walk);
+    let walker = result?;
     if !walker.reaches(i64::from(resolved_count))? {
+        // The count-only fallback paid for a second walk, without reaches().
+        if count_fallback && !stream.ctx.accept_trace(&charges) {
+            walk()?;
+        }
         return Ok(ClassIndexScan::Ended {
             reached: walker.next,
             classes: walker.classes(),

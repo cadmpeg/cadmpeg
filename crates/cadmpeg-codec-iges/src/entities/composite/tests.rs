@@ -1303,6 +1303,8 @@ fn repeated_nested_composites_flatten_within_the_entity_budget() {
         .expect("the composite flattens");
     assert_eq!(nurbs.pole_count(), 2 * 64 + 1);
     assert_eq!(range, [0.0, 128.0]);
+    ctx.charge_entities(4096, "verify composite cache leaves entity budget intact")
+        .expect("cached poles are not additional entities");
 
     let arena = DecodeArena::new();
     let (ctx, _) = DecodeContext::from_root_bytes(&[0], &arena, &policy).unwrap();

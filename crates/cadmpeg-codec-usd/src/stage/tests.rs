@@ -152,6 +152,19 @@ fn a_variant_reached_by_two_arcs_counts_for_each() {
 }
 
 #[test]
+fn cyclic_inheritance_counts_variants_on_both_paths() {
+    let mut text = String::from("#usda 1.0\n");
+    for (name, parent) in [("B", "T"), ("T", "B")] {
+        writeln!(text, "class \"{name}\" (\n    inherits = </{parent}>\n)\n{{\n    variantSet \"v\" = {{\n        \"a\" {{\n        }}\n    }}\n}}").unwrap();
+    }
+    text.push_str("def \"A\" (\n    inherits = [</B>, </T>]\n)\n{\n}\n");
+    with_stage(&text, |stage| {
+        // Two variants per class, plus both two-class paths from A.
+        assert_eq!(stage.tally.unselected_variants, 8);
+    });
+}
+
+#[test]
 fn an_arc_cycle_and_a_missing_target_are_tallied() {
     let text = "#usda 1.0\ndef \"A\" (\n    references = </B>\n)\n{\n}\ndef \"B\" (\n    references = [</A>, </Missing>]\n)\n{\n}\n";
     with_stage(text, |stage| {

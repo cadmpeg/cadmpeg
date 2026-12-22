@@ -571,7 +571,7 @@ pub(crate) fn configuration_map(
         ExactMap::Read(map) | ExactMap::Seeded(map) => {
             Ok((crate::archive::ClassIndexMap::stated(map), true))
         }
-        ExactMap::None => match crate::archive::scan_object_stream(&stream, count)? {
+        ExactMap::None => match crate::archive::scan_object_stream(&stream, count, true)? {
             ClassIndexScan::Reconciled(map) => Ok((map, true)),
             ClassIndexScan::Ended { reached, classes } if reached == i64::from(count) => {
                 Ok((crate::archive::ClassIndexMap::stated(classes), false))

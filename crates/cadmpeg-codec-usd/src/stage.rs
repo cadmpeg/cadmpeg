@@ -598,6 +598,7 @@ struct Expansion<'l> {
     /// Each arc target already expanded, by its layer stack, its path, and
     /// whether it keeps targets outside its root.
     expanded: BTreeMap<(usize, String, bool), Expanded>,
+    cycle_cut: bool,
 }
 
 /// What the expansion of one arc target came to.
@@ -1105,6 +1106,7 @@ impl<'l> Composer<'_, '_, 'l, '_> {
             .any(|(visited_stack, visited)| *visited_stack == target_stack && visited == target)
         {
             self.tally.cycles.insert(stage_path.to_owned());
+            out.cycle_cut = true;
             return Ok(0);
         }
         // A site that a stronger arc added states no further opinion. An
@@ -1140,6 +1142,7 @@ impl<'l> Composer<'_, '_, 'l, '_> {
             return Ok(0);
         }
         let unselected = out.unselected;
+        let earlier_cut = std::mem::take(&mut out.cycle_cut);
         let mut depth = 0;
         stack.push((target_stack, target.to_owned()));
         for (layer, spec) in specs {
@@ -1165,6 +1168,12 @@ impl<'l> Composer<'_, '_, 'l, '_> {
             }
         }
         stack.pop();
+        // A cut truncates this subtree and every active ancestor. Its count
+        // and depth are not valid when reached from a different stack.
+        if out.cycle_cut {
+            return Ok(depth);
+        }
+        out.cycle_cut = earlier_cut;
         out.expanded.insert(
             arc_key,
             Expanded {
