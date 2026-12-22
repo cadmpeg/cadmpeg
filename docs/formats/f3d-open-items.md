@@ -196,6 +196,14 @@ This document uses ASD-STE100 Simplified Technical English. Record names, field 
 
 **Note.** DR-113 covers pose precedence and saved-state selection across other path forms. DR-523 covers the rollback marker.
 
+### DR-4344. Placements of a removed occurrence in streams that store paths in operation tables
+
+**Question.** In a stream with a serializer magic other than `1234`, does a `Remove` of an occurrence inside a component take the occurrence out of every placement of that component?
+
+**Known.** `f3d.md` §3.1 "**Removed occurrences.**" gives the record of the `Remove` and its state. In a stream with serializer magic `1234`, the `Remove` acts on every placement, and no operation table names the carrier. In another stream the operation table of the carrier ends on the `Remove`, and its path names one placement of the containing component. The decoder reads every stream as a stream with serializer magic `1234` and reports `assembly.removed-occurrence-suppressed`.
+
+**Need.** A design of an earlier serializer generation that places one component two times and removes an occurrence inside it, with the bodies that its stored preview shows.
+
 ### DR-463. Analytic sketch-curve tail flag frames
 
 **Question.** Which analytic sketch-curve tail frames carry the construction flag, and how does the type version select each frame?

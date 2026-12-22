@@ -8917,6 +8917,32 @@ pub(crate) mod copy_paste_identity_source_prefix {
     pub(crate) const IDENTITY_FLAG: usize = 61;
 }
 
+/// Byte offsets for the `paste_occurrence_relation` record.
+///
+/// Spec §3.1. Record length 87 B.
+pub(crate) mod paste_occurrence_relation {
+    /// Offset of `zero_run` (`bytes[10]`). Spec §3.1.
+    pub(crate) const ZERO_RUN: usize = 11;
+    /// Offset of `occurrence_reference` (`bytes[11]`). Spec §3.1.
+    pub(crate) const OCCURRENCE_REFERENCE: usize = 21;
+}
+
+/// Byte offsets for the `remove_instance_prefix` record.
+///
+/// Spec §3.1. Record length 135 B.
+pub(crate) mod remove_instance_prefix {
+    /// Offset of `source_relation_reference` (`bytes[11]`). Spec §3.1.
+    pub(crate) const SOURCE_RELATION_REFERENCE: usize = 33;
+    /// Offset of `occurrence_key` (`bytes[76]`). Spec §3.1.
+    pub(crate) const OCCURRENCE_KEY: usize = 44;
+    /// Offset of `zero_run_7` (`bytes[7]`). Spec §3.1.
+    pub(crate) const ZERO_RUN_7: usize = 120;
+    /// Offset of `history_state` (`u32`, little-endian). Spec §3.1.
+    pub(crate) const HISTORY_STATE: usize = 127;
+    /// Offset of `kind_length` (`u32`, little-endian). Spec §3.1.
+    pub(crate) const KIND_LENGTH: usize = 131;
+}
+
 /// Byte offsets for the `paste_context_owner_tail` record.
 ///
 /// Spec §3.1. Record length 52 B.

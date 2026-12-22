@@ -268,6 +268,8 @@ pub(crate) enum F3dLossCode {
     LocalOccurrenceEnvelopeSuperseded,
     /// A registered unnamed local occurrence has an unresolved envelope.
     LocalOccurrenceEnvelopeNative,
+    /// Occurrences that a Remove takes out of the design, stated as suppressed.
+    RemovedOccurrenceSuppressed,
     /// A hidden path retains carriers without neutral occurrence bindings.
     OccurrenceVisibilityNative,
     /// A component-path record with only local elements matches no admitted
@@ -1645,6 +1647,7 @@ impl F3dLossCode {
             Self::SavedFreeEdgeBodyUnowned => "assembly.saved-free-edge-body-unowned",
             Self::LocalOccurrenceEnvelopeNative => "assembly.local-occurrence-envelope-native",
             Self::OccurrenceVisibilityNative => "assembly.occurrence-visibility-native",
+            Self::RemovedOccurrenceSuppressed => "assembly.removed-occurrence-suppressed",
             Self::LocalComponentPathNative => "assembly.local-component-path-native",
             Self::LocalOccurrenceSourceUnregistered => {
                 "assembly.local-occurrence-source-unregistered"
@@ -2674,6 +2677,7 @@ impl F3dLossCode {
             | Self::ComponentInsertLegacyFrameAssumed
             | Self::SavedFreeEdgeBodyUnowned
             | Self::LocalOccurrenceSourceUnregistered
+            | Self::RemovedOccurrenceSuppressed
             | Self::LocalOccurrenceEnvelopeNative
             | Self::OccurrenceVisibilityNative
             | Self::LocalComponentPathNative
@@ -3787,6 +3791,7 @@ impl F3dLossCode {
             | Self::ComponentInsertLegacyFrameAssumed
             | Self::SavedFreeEdgeBodyUnowned
             | Self::LocalOccurrenceSourceUnregistered
+            | Self::RemovedOccurrenceSuppressed
             | Self::LocalOccurrenceTypeUnregistered
             | Self::LocalOccurrenceEnvelopeNative
             | Self::LocalComponentPathNative
@@ -4107,6 +4112,7 @@ mod tests {
                 "assembly.root-instance-definition-unbound",
                 "assembly.local-occurrence-envelope-superseded",
                 "assembly.local-occurrence-envelope-native",
+                "assembly.removed-occurrence-suppressed",
                 "assembly.occurrence-visibility-native",
                 "assembly.local-component-path-native",
                 "assembly.local-occurrence-type-unregistered",

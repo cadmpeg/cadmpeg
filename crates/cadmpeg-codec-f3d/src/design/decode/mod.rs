@@ -15,6 +15,7 @@ pub(crate) mod derived_base;
 pub(crate) mod dimension_frames;
 pub(crate) mod external_derive;
 pub(crate) mod hidden_occurrences;
+pub(crate) mod removed_occurrences;
 mod image;
 pub(crate) mod inline_mesh;
 pub(crate) mod joint_motion;

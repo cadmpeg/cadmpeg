@@ -2250,6 +2250,53 @@ pub(super) struct TailStateAt {
     pub(super) flags: usize,
 }
 
+/// The timeline state at the offsets `at` of the tail that starts at
+/// `kind_end`.
+fn tail_flags_at(
+    bytes: &[u8],
+    kind_end: usize,
+    at: TailStateAt,
+) -> Option<scope::DesignScopeTailFlags> {
+    let state = kind_end.checked_add(at.state)?;
+    let flags = kind_end.checked_add(at.flags)?;
+    let bit = |at: usize| match bytes.get(at)? {
+        0 => Some(false),
+        1 => Some(true),
+        _ => None,
+    };
+    let stored: [u8; 3] = bytes.get(state..state.checked_add(3)?)?.try_into().ok()?;
+    Some(scope::DesignScopeTailFlags {
+        suppression: [stored[0] != 0, stored[1] != 0],
+        unevaluated: stored[2] != 0,
+        wide_state: stored
+            .iter()
+            .any(|byte| *byte > 1)
+            .then_some(cadmpeg_ir::native::bytes::NativeBytes::new(stored)),
+        state_offset: u64_from_index(state),
+        no_result: bit(flags)?,
+        rolled_back: bit(flags.checked_add(1)?)?,
+        no_result_offset: u64_from_index(flags),
+        envelope_offset: None,
+    })
+}
+
+/// The timeline state of a feature item tail that starts at `kind_end` and
+/// ends at the paired header `paired_at`, in the plain or the typed form.
+pub(in crate::design::decode) fn item_tail_flags(
+    bytes: &[u8],
+    kind_end: usize,
+    paired_at: usize,
+) -> Option<scope::DesignScopeTailFlags> {
+    let at = plain_scope_tail(bytes, kind_end, paired_at, None)
+        .map(|tail| tail.state)
+        .or_else(|| {
+            let label = tail_label(bytes.get(..paired_at)?, kind_end)
+                .map_or(0, |(label, _)| label.encode_utf16().count());
+            typed_scope_tail(bytes, kind_end, paired_at, false, label)
+        })?;
+    tail_flags_at(bytes, kind_end, at)
+}
+
 /// The timeline state offsets of a typed-reference tail in the 196-byte form,
 /// or the Assemble form with one more typed reference.
 fn typed_scope_tail(
@@ -2681,29 +2728,7 @@ pub(in crate::design::decode) fn parse_parameter_scope_with_type_guid(
                     )
                 }),
         }
-        .and_then(|at| {
-            let state = kind_end.checked_add(at.state)?;
-            let flags = kind_end.checked_add(at.flags)?;
-            let bit = |at: usize| match bytes.get(at)? {
-                0 => Some(false),
-                1 => Some(true),
-                _ => None,
-            };
-            let stored: [u8; 3] = bytes.get(state..state.checked_add(3)?)?.try_into().ok()?;
-            Some(scope::DesignScopeTailFlags {
-                suppression: [stored[0] != 0, stored[1] != 0],
-                unevaluated: stored[2] != 0,
-                wide_state: stored
-                    .iter()
-                    .any(|byte| *byte > 1)
-                    .then_some(cadmpeg_ir::native::bytes::NativeBytes::new(stored)),
-                state_offset: u64_from_index(state),
-                no_result: bit(flags)?,
-                rolled_back: bit(flags.checked_add(1)?)?,
-                no_result_offset: u64_from_index(flags),
-                envelope_offset: None,
-            })
-        });
+        .and_then(|at| tail_flags_at(bytes, kind_end, at));
         let named_references = named
             .map(|named| named.references)
             .filter(|references| references.extra_bytes().is_some_and(|extra| extra > 0));

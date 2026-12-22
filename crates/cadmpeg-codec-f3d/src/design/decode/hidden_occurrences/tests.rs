@@ -10,7 +10,7 @@ use crate::records::feature::assembly_features::{
 };
 use crate::records::hidden_occurrences::{DesignHiddenOccurrence, HiddenPart};
 
-const STREAM: &str = "f3d:Design/BulkStream.dat";
+pub(crate) const STREAM: &str = "f3d:Design/BulkStream.dat";
 
 fn header(out: &mut Vec<u8>, record_index: u32) {
     out.extend_from_slice(&3u32.to_le_bytes());
@@ -104,7 +104,7 @@ fn guid(text: &str) -> crate::records::mesh::DesignRelaxedGuidText {
     text.to_owned().try_into().expect("GUID")
 }
 
-fn carrier(record_index: u32) -> DesignComponentOccurrence {
+pub(crate) fn carrier(record_index: u32) -> DesignComponentOccurrence {
     DesignComponentOccurrence::try_new(DesignComponentOccurrenceDraft {
         id: format!("{STREAM}:design-component-occurrence#{record_index}"),
         class_tag: crate::records::references::DesignClassTag::try_from("339".to_owned()).unwrap(),
@@ -134,14 +134,14 @@ fn occurrence_id(name: &str) -> OccurrenceId {
 }
 
 /// The occurrence each named nested occurrence sits in.
-fn parents(pairs: &[(&str, &str)]) -> std::collections::BTreeMap<OccurrenceId, OccurrenceId> {
+pub(crate) fn parents(pairs: &[(&str, &str)]) -> std::collections::BTreeMap<OccurrenceId, OccurrenceId> {
     pairs
         .iter()
         .map(|(child, parent)| (occurrence_id(child), occurrence_id(parent)))
         .collect()
 }
 
-fn occurrence(name: &str, carrier: &DesignComponentOccurrence) -> Occurrence {
+pub(crate) fn occurrence(name: &str, carrier: &DesignComponentOccurrence) -> Occurrence {
     Occurrence {
         id: occurrence_id(name),
         prototype: cadmpeg_ir::ids::ProductDefinitionId::mint("f3d:model:component#definition")
