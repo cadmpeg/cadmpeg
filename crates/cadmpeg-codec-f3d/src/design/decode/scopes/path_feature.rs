@@ -602,25 +602,26 @@ struct LoftEnd {
 }
 
 /// The end-condition block at `at`: the head, the angle reference, the
-/// condition word of a body form that has one, and the weight reference.
+/// condition word of a body form that has one, and the weight reference. A
+/// block with a reference that `members` does not list has no condition.
 fn loft_end_condition(
     bytes: &[u8],
     members: &[&u32],
     at: &mut usize,
     stated: bool,
 ) -> Option<LoftEnd> {
-    let owner = |at: &mut usize| -> Option<Option<u32>> {
+    let mut listed = true;
+    let mut owner = |at: &mut usize| -> Option<Option<u32>> {
         if bytes.get(*at)? == &0 {
             *at += 1;
             return Some(None);
         }
-        let reference = crate::bytes::take_reference(bytes, at)?;
-        Some(
-            reference
-                .local()
-                .and_then(|(target, _)| u32::try_from(target).ok())
-                .filter(|target| members.contains(&target)),
-        )
+        let target = crate::bytes::take_reference(bytes, at)?
+            .local()
+            .and_then(|(target, _)| u32::try_from(target).ok())
+            .filter(|target| members.contains(&target));
+        listed &= target.is_some();
+        Some(target)
     };
     let alignment = View::u32_le_at(bytes, at.checked_add(loft_body::THIRD_WORD)?)?;
     *at = at.checked_add(loft_body::LEN)?;
@@ -635,12 +636,14 @@ fn loft_end_condition(
     };
     let weight_owner = owner(at)?;
     Some(LoftEnd {
-        condition: word.map(|(value, offset)| path_features::DesignLoftEndCondition {
-            alignment,
-            value,
-            offset,
-            angle_owner,
-            weight_owner,
+        condition: word.filter(|_| listed).map(|(value, offset)| {
+            path_features::DesignLoftEndCondition {
+                alignment,
+                value,
+                offset,
+                angle_owner,
+                weight_owner,
+            }
         }),
     })
 }
@@ -1058,6 +1061,7 @@ pub(super) fn exact_path_feature_construction(
                                 .map(|(_, scalar)| scalar.value_offset)
                                 .collect(),
                             orientation: sweep_orientation(bytes, op_offset, 6),
+                            profile_scaling: sweep_profile_scaling(bytes, op_offset),
                             solid_flag: (compact || standard)
                                 .then(|| sweep_solid_flag_offset(scope_body, op_offset))
                                 .flatten()
@@ -1093,6 +1097,7 @@ pub(super) fn exact_path_feature_construction(
                                 .map(|(_, scalar)| scalar.value_offset)
                                 .collect(),
                             orientation: sweep_orientation(bytes, op_offset, 2),
+                            profile_scaling: None,
                             solid_flag: None,
                         },
                     ))
@@ -1117,6 +1122,34 @@ fn sweep_solid_flag_offset(bytes: &[u8], op_offset: usize) -> Option<usize> {
     .flatten()
 }
 
+/// Whether the six-lane Sweep scope whose result-operation u32 starts at
+/// `operation` names a guide-rail group.
+fn sweep_names_rail(bytes: &[u8], operation: usize) -> bool {
+    operation
+        .checked_add(six_lane_sweep::RAIL_REFERENCE)
+        .is_some_and(|at| crate::bytes::local_reference_target(bytes, at, false).is_some())
+}
+
+/// The profile scaling of a six-lane Sweep scope that names a guide rail.
+fn sweep_profile_scaling(
+    bytes: &[u8],
+    operation: usize,
+) -> Option<path_features::DesignSweepProfileScaling> {
+    use path_features::DesignSweepProfileScaling as Scaling;
+    sweep_solid_flag_offset(bytes, operation)?;
+    sweep_names_rail(bytes, operation).then_some(())?;
+    let flag = |field: usize| bytes.get(operation.checked_add(field)?).copied();
+    match (
+        flag(six_lane_sweep::RAIL_SCALING_FIRST)?,
+        flag(six_lane_sweep::RAIL_SCALING_SECOND)?,
+    ) {
+        (1, 1) => Some(Scaling::Scale),
+        (1, 0) => Some(Scaling::Stretch),
+        (0, 0) => Some(Scaling::None),
+        _ => None,
+    }
+}
+
 /// The section-orientation word in the body of a Sweep scope with `lanes`
 /// scalar lanes whose result-operation u32 starts at `operation`. The word is
 /// a known orientation, follows a marked reference and precedes a u32 one.
@@ -1125,25 +1158,35 @@ fn sweep_orientation(
     operation: usize,
     lanes: usize,
 ) -> Option<path_features::DesignSweepOrientation> {
-    let (orientation, follow, follow_value) = match lanes {
+    use path_features::DesignSweepOrientationKind as Kind;
+    let (follow, follow_value) = match lanes {
         6 => (
-            six_lane_sweep::ORIENTATION,
-            six_lane_sweep::ORIENTATION_FOLLOW,
+            six_lane_sweep::ORIENTATION_FOLLOW - six_lane_sweep::ORIENTATION,
             six_lane_sweep::ORIENTATION_FOLLOW_VALUE,
         ),
         2 => (
-            two_lane_sweep::ORIENTATION,
-            two_lane_sweep::ORIENTATION_FOLLOW,
+            two_lane_sweep::ORIENTATION_FOLLOW - two_lane_sweep::ORIENTATION,
             two_lane_sweep::ORIENTATION_FOLLOW_VALUE,
         ),
         _ => return None,
     };
-    let at = operation.checked_add(orientation)?;
-    let value = View::u32_le_at(bytes, at)?;
-    path_features::DesignSweepOrientationKind::from_stored(value)?;
-    (View::u32_le_at(bytes, operation.checked_add(follow)?) == Some(follow_value)
-        && bytes.get(at.checked_sub(2)?..at) == Some(&[0, 0]))
-    .then_some(())?;
+    let rail = lanes == 6
+        && sweep_solid_flag_offset(bytes, operation).is_some()
+        && sweep_names_rail(bytes, operation);
+    let read = |kind: Kind| {
+        let at = operation.checked_add(kind.offset_from_operation(lanes)?)?;
+        let value = View::u32_le_at(bytes, at)?;
+        (Kind::from_stored(value) == Some(kind)
+            && View::u32_le_at(bytes, at.checked_add(follow)?) == Some(follow_value)
+            && bytes.get(at.checked_sub(2)?..at) == Some(&[0, 0]))
+        .then_some((value, at))
+    };
+    let kinds = if rail {
+        [Kind::RailToPathEnd, Kind::RailFullExtent]
+    } else {
+        [Kind::Parallel, Kind::Perpendicular]
+    };
+    let (value, at) = kinds.into_iter().find_map(read)?;
     Some(path_features::DesignSweepOrientation {
         value,
         offset: u64::try_from(at).ok()?,

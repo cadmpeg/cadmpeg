@@ -353,32 +353,48 @@ fn an_end_condition_that_is_not_read_is_unstated_and_charged() {
 
 #[test]
 fn a_loft_states_its_tangent_edge_merge_flag() {
+    use crate::layout::{
+        compact_loft_operation_prefix as compact, standard_loft_operation_prefix as standard,
+    };
     use crate::records::feature::path_features::DesignStoredFlag;
-    for (value, expected) in [(0, Some(false)), (1, Some(true)), (7, None)] {
-        let mut document = guided_document(
-            &[99, 109],
-            &[],
-            None,
-            [Some(ended(0)); 2],
-            [
-                group(0, 100, &[101], PROFILE),
-                group(2, 110, &[111], PROFILE),
-                group(7, 140, &[141], BODIES),
-            ],
-        );
-        let DesignScopePayloadMut::Loft(Some(stored)) =
-            document.records.design_parameter_scopes[0].payload_mut()
-        else {
-            panic!("a loft scope")
-        };
-        stored.merge_flag = Some(DesignStoredFlag { value, offset: 28 });
-        let stated = document.stated();
-        assert_eq!(stated.complete(), expected.is_some());
-        assert_eq!(
-            loft(&stated).shape.merge_tangent_faces,
-            expected.map(Dimension::Literal)
-        );
-        assert!(!stated.noted(F3dLossCode::FeatureLoftMergeFlagAssumed));
+    for (operation, merge) in [
+        (compact::OPERATION, compact::MERGE_TANGENT_EDGES),
+        (standard::OPERATION, standard::MERGE_TANGENT_EDGES),
+    ] {
+        for (value, expected) in [(0, Some(false)), (1, Some(true)), (7, None)] {
+            let mut document = guided_document(
+                &[99, 109],
+                &[],
+                None,
+                [Some(ended(0)); 2],
+                [
+                    group(0, 100, &[101], PROFILE),
+                    group(2, 110, &[111], PROFILE),
+                    group(7, 140, &[141], BODIES),
+                ],
+            );
+            let scope = &mut document.records.design_parameter_scopes[0];
+            let start = scope.byte_offset();
+            let at = |offset: usize| start + u64::try_from(offset).unwrap();
+            let DesignScopePayloadMut::Loft(Some(stored)) = scope.payload_mut() else {
+                panic!("a loft scope")
+            };
+            stored.operation_offset = at(operation);
+            stored.merge_flag = Some(DesignStoredFlag {
+                value,
+                offset: at(merge),
+            });
+            let stated = document.stated();
+            assert_eq!(stated.complete(), expected.is_some());
+            assert_eq!(
+                stated.lost("the tangent-edge merge setting (DR-331)"),
+                expected.is_none()
+            );
+            assert_eq!(
+                loft(&stated).shape.merge_tangent_faces,
+                expected.map(Dimension::Literal)
+            );
+        }
     }
 }
 
@@ -408,45 +424,6 @@ fn a_three_flag_loft_leaves_its_merge_setting_unstated_and_charged() {
         let stated = document.stated();
         assert!(stated.lost("the tangent-edge merge setting (DR-331)"));
         assert_eq!(loft(&stated).shape.merge_tangent_faces, None);
-    }
-}
-
-#[test]
-fn the_tangent_edge_merge_flag_of_a_compact_loft_is_charged() {
-    use crate::layout::compact_loft_operation_prefix as compact;
-    use crate::records::feature::path_features::DesignStoredFlag;
-    for (value, expected) in [(0, Some(false)), (1, Some(true)), (7, None)] {
-        let mut document = guided_document(
-            &[99, 109],
-            &[],
-            None,
-            [Some(ended(0)); 2],
-            [
-                group(0, 100, &[101], PROFILE),
-                group(2, 110, &[111], PROFILE),
-                group(7, 140, &[141], BODIES),
-            ],
-        );
-        let scope = &mut document.records.design_parameter_scopes[0];
-        let start = scope.byte_offset();
-        let at = |offset: usize| start + u64::try_from(offset).unwrap();
-        let DesignScopePayloadMut::Loft(Some(stored)) = scope.payload_mut() else {
-            panic!("a loft scope")
-        };
-        stored.operation_offset = at(compact::OPERATION);
-        stored.merge_flag = Some(DesignStoredFlag {
-            value,
-            offset: at(compact::MERGE_TANGENT_EDGES),
-        });
-        let stated = document.stated();
-        assert_eq!(
-            stated.noted(F3dLossCode::FeatureLoftMergeFlagAssumed),
-            expected.is_some()
-        );
-        assert_eq!(
-            loft(&stated).shape.merge_tangent_faces,
-            expected.map(Dimension::Literal)
-        );
     }
 }
 

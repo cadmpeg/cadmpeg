@@ -90,19 +90,13 @@ pub(super) fn loft(
         }
         None => None,
     };
-    let scope_start = source.scope.byte_offset();
-    if stored.merge_flag.is_none() && !stored.has_four_flags(scope_start) {
+    if stored.merge_flag.is_none() && !stored.has_four_flags(source.scope.byte_offset()) {
         source.unstated(MERGE_SETTING);
     }
     let merge_tangent = stored.merge_flag.and_then(|flag| {
         let merge = flag.set();
         if merge.is_none() {
             source.unstated(MERGE_SETTING);
-        } else if stored.has_compact_prefix(scope_start) {
-            source.assume(
-                F3dLossCode::FeatureLoftMergeFlagAssumed,
-                "its compact scope prefix stores the tangent-edge merge flag before the result operation, as the standard prefix does (DR-331)",
-            );
         }
         merge
     });

@@ -359,13 +359,9 @@ fn finalize_result(
         Some(namespace) => namespace.arena_as_for_decode(ctx, "design_parameter_scopes")?,
         None => Vec::new(),
     };
-    body.losses.extend(crate::tree::own_once(
-        ctx,
-        &mut ir,
-        &mut joints,
-        &mut scopes,
-        &instance_scopes,
-    )?);
+    let crate::tree::Owned { losses, folded } =
+        crate::tree::own_once(ctx, &mut ir, &mut joints, &mut scopes, &instance_scopes)?;
+    body.losses.extend(losses);
     body.losses
         .extend(merge::charge_placement_bound_joints(&ir.model, &joints));
     body.losses
@@ -462,6 +458,7 @@ fn finalize_result(
             job_index: usize,
             ok: bool,
             head_consumed: std::collections::BTreeMap<(String, u64), cadmpeg_ir::ids::BodyId>,
+            restated: crate::design_v11::Restated,
             losses: Vec<cadmpeg_ir::report::loss::LossNote>,
             marks: Vec<crate::design_v11::exactness::Mark>,
         }
@@ -542,8 +539,13 @@ fn finalize_result(
                     owner.definition = owner
                         .definition
                         .map(|id| {
-                            cadmpeg_ir::ids::ProductDefinitionId::mint(map(id.as_str()))
-                                .map_err(CodecError::malformed)
+                            let id = merge::rescope(id.as_str(), key)
+                                .unwrap_or_else(|| id.as_str().to_owned());
+                            let id = folded.get(&id).unwrap_or(&id);
+                            cadmpeg_ir::ids::ProductDefinitionId::mint(
+                                members.map(id).unwrap_or_else(|| id.clone()),
+                            )
+                            .map_err(CodecError::malformed)
                         })
                         .transpose()?;
                     owner.container_owner = owner
@@ -569,6 +571,7 @@ fn finalize_result(
             }
         }
         let shared_ids = crate::design_v11::states::SharedDocumentIds::default();
+        let tails_index = crate::design_v11::StateTailsIndex::new(&records);
         let run_job = |run_ctx: &DecodeContext<'_>,
                        ir_ref: &cadmpeg_ir::CadIr,
                        job: &MemberHistoryJob,
@@ -583,7 +586,7 @@ fn finalize_result(
                         history_owners: &job.owners,
                         fidelity: &source_fidelity,
                     };
-                    let tails = crate::design_v11::state_tails(&records, Some(&job.scopes));
+                    let tails = tails_index.tails(&job.scopes);
                     crate::design_v11::states::prepare_projection_with_workers_and_ids(
                         run_ctx,
                         ir_ref,
@@ -618,6 +621,7 @@ fn finalize_result(
                         job_index,
                         ok: true,
                         head_consumed: projection.head_consumed,
+                        restated: projection.restated,
                         losses: job_losses,
                         marks: projection.marks,
                     });
@@ -631,6 +635,7 @@ fn finalize_result(
                         job_index,
                         ok: false,
                         head_consumed: std::collections::BTreeMap::new(),
+                        restated: crate::design_v11::Restated::default(),
                         losses: job_losses,
                         marks: Vec::new(),
                     });
@@ -640,37 +645,80 @@ fn finalize_result(
         };
         let mut committed = 0;
         if workers > 1 && jobs.len() > 1 {
-            let sizes: std::collections::HashMap<&str, u64> = session
+            const HEAVY_MEMBER_WORKING_BYTES: u64 = 8 << 20;
+            const LIGHT_WAVE_WORKING_BYTES: u64 = 24 << 20;
+            const LIGHT_WAVE_INFLIGHT_WEIGHT: u64 = 24 << 20;
+
+            let stored_sizes: std::collections::HashMap<&str, u64> = session
                 .scan
                 .entries
                 .iter()
                 .filter_map(|entry| Some((entry.name.as_str(), entry.storage.stored_size()?)))
                 .collect();
-            let wave_len = workers.min(6);
+            let job_weights: Vec<u64> = jobs
+                .iter()
+                .map(|job| {
+                    if let Some(archive::ClassifiedMember::Scanned {
+                        working_bytes: Some(bytes),
+                        ..
+                    }) = session.archive.members.get(job.path.as_str())
+                    {
+                        *bytes
+                    } else {
+                        stored_sizes
+                            .get(job.path.as_str())
+                            .copied()
+                            .and_then(|size| size.checked_mul(8))
+                            .unwrap_or(HEAVY_MEMBER_WORKING_BYTES)
+                    }
+                })
+                .collect();
+            let max_light_wave = workers.min(4);
             while committed < jobs.len() {
-                let wave_end = (committed + wave_len).min(jobs.len());
+                if job_weights[committed] >= HEAVY_MEMBER_WORKING_BYTES {
+                    let inner_workers = workers.min(8);
+                    let result = run_job(ctx, &ir, &jobs[committed], inner_workers)
+                        .map_err(|error| error.to_string());
+                    commit_one(&mut ir, committed, result)?;
+                    committed += 1;
+                    continue;
+                }
+                let mut wave_end = committed + 1;
+                let mut wave_bytes = job_weights[committed];
+                while wave_end < jobs.len() && wave_end - committed < max_light_wave {
+                    let w = job_weights[wave_end];
+                    let Some(next_bytes) = wave_bytes.checked_add(w) else {
+                        break;
+                    };
+                    if w >= HEAVY_MEMBER_WORKING_BYTES || next_bytes > LIGHT_WAVE_WORKING_BYTES {
+                        break;
+                    }
+                    wave_bytes = next_bytes;
+                    wave_end += 1;
+                }
                 let wave_count = wave_end - committed;
                 if wave_count < 2 {
-                    break;
+                    let inner_workers = workers.min(8);
+                    let result = run_job(ctx, &ir, &jobs[committed], inner_workers)
+                        .map_err(|error| error.to_string());
+                    commit_one(&mut ir, committed, result)?;
+                    committed += 1;
+                    continue;
                 }
-                let order: Vec<usize> = lpt_job_order(wave_count, |offset| {
-                    sizes
-                        .get(jobs[committed + offset].path.as_str())
-                        .copied()
-                        .unwrap_or(0)
-                })
-                .into_iter()
-                .map(|offset| committed + offset)
-                .collect();
-                let outer_workers = wave_count.min(6);
+                let order: Vec<usize> =
+                    lpt_job_order(wave_count, |offset| job_weights[committed + offset])
+                        .into_iter()
+                        .map(|offset| committed + offset)
+                        .collect();
+                let outer_workers = wave_count.min(max_light_wave);
                 let inner_workers = (workers / outer_workers).clamp(1, 4);
                 let forks = ctx.fork_each_with(
                     cadmpeg_core::decode::ForkOptions {
                         workers: outer_workers,
-                        max_inflight_weight: Some(128 << 20),
+                        max_inflight_weight: Some(LIGHT_WAVE_INFLIGHT_WEIGHT),
                     },
                     &order,
-                    |&idx| sizes.get(jobs[idx].path.as_str()).copied().unwrap_or(0),
+                    |&idx| job_weights[idx],
                     |local, &idx| {
                         let job = &jobs[idx];
                         let result = run_job(local, &ir, job, inner_workers);
@@ -748,6 +796,9 @@ fn finalize_result(
                     &mut body.losses,
                 )?
             };
+            member
+                .restated
+                .note(&mut body.losses, &mut projected.incomplete, &mut cleared);
             member.head_consumed.clear();
             cleared.extend(resolved);
         }

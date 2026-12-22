@@ -55,14 +55,26 @@ fn the_end_condition_after_the_section_list_is_that_of_the_first_section() {
 }
 
 #[test]
-fn an_end_condition_owner_outside_the_reference_table_is_not_an_owner() {
-    let members = vec![294, 297, 300, 305, 308, 312];
-    let loft = listed_loft(&padded(&DIRECTION_AT_THE_FIRST_SECTION), members);
-    let first = loft.first_condition.unwrap();
-    assert_eq!(
-        (first.value, first.angle_owner, first.weight_owner),
-        (3, Some(294), None)
-    );
+fn an_end_with_an_owner_outside_the_reference_table_has_no_condition() {
+    const FIRST_CONDITION_WORD: usize = 122;
+    for value in [3, 0, 4] {
+        let mut frame = DIRECTION_AT_THE_FIRST_SECTION;
+        assert_eq!(frame[FIRST_CONDITION_WORD], 3);
+        frame[FIRST_CONDITION_WORD] = value;
+        for (unlisted, stated) in [(None, true), (Some(291), false), (Some(294), false)] {
+            let members = [291, 294, 297, 300, 305, 308, 312]
+                .into_iter()
+                .filter(|member| Some(*member) != unlisted)
+                .collect();
+            let loft = listed_loft(&padded(&frame), members);
+            assert_eq!(loft.section_records, [296, 304]);
+            assert_eq!(
+                loft.first_condition.map(|first| first.value),
+                stated.then_some(u32::from(value))
+            );
+            assert_eq!(loft.last_condition.map(|last| last.value), Some(0));
+        }
+    }
 }
 
 #[test]
