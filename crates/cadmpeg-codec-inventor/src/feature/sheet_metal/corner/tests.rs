@@ -540,6 +540,7 @@ fn an_unchanged_corner_with_several_edges_charges_the_assumption() {
         "feature.corner-unchanged-edges-assumed"
     );
     assert!(loss.message.contains("2 attachment edges"));
+    assert!(loss.message.contains("leaves the body unchanged"));
 }
 
 #[test]

@@ -159,7 +159,7 @@ fn unchanged_edges_loss(
     let count = values.selection_sources.len();
     (count > 1).then(|| {
         InventorLossCode::FeatureCornerUnchangedEdgesAssumed.note(format!(
-            "Feature {} selects {count} attachment edges and reads as an unchanged corner because no generated name has its source; the pairing of the edges with bend regions is not stored in a known form.",
+            "Feature {} selects {count} attachment edges and no generated name has its source; the reading assumes that the corner leaves the body unchanged.",
             node.id
         ))
     })
