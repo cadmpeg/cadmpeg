@@ -9,6 +9,7 @@ use crate::test_support::empty_attribute_occurrences::{
 };
 
 const NEW_COMPONENT: &str = "54F9ACE8-B5B8-4A6E-B582-64F629511DE4";
+const PIN_LOSS: &str = "f3d/assembly.occurrence-pin-native";
 const PIN: &str = "21E03EC1-0E53-406D-A852-6D088D4D1E95";
 
 /// The stated grounding of the occurrence of each record 401 to 404, and the
@@ -61,7 +62,7 @@ fn an_occurrence_states_whether_it_is_grounded_to_its_parent() {
         for (record, grounded) in stated {
             assert_eq!(grounded, Some(to_parent.contains(&record)), "{record}");
         }
-        assert!(!losses.contains(&"assembly.occurrence-pin-native".to_owned()));
+        assert!(!losses.iter().any(|code| code == PIN_LOSS));
     }
 }
 
@@ -76,11 +77,5 @@ fn a_pin_leaves_the_other_occurrences_unstated() {
         stated,
         BTreeMap::from([(401, Some(true)), (402, None), (403, None), (404, None)])
     );
-    assert_eq!(
-        losses
-            .iter()
-            .filter(|code| *code == "assembly.occurrence-pin-native")
-            .count(),
-        1
-    );
+    assert_eq!(losses.iter().filter(|code| *code == PIN_LOSS).count(), 1);
 }
