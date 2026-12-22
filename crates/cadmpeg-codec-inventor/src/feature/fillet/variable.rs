@@ -235,7 +235,7 @@ mod tests {
         }
         bytes.push(0);
         parse(&bytes, |ctx, view| {
-            assert!(parse_station(ctx, view, 30).is_err())
+            assert!(parse_station(ctx, view, 30).is_err());
         });
     }
 }
