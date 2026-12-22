@@ -14,6 +14,25 @@ pub(crate) struct OwnedTestEntity {
     pub(crate) parameters: String,
 }
 
+impl OwnedTestEntity {
+    /// An entity from its type, form, label, status number and parameter record.
+    pub(crate) fn new(
+        entity_type: i64,
+        form: i64,
+        label: &str,
+        status: &'static str,
+        parameters: impl Into<String>,
+    ) -> Self {
+        Self {
+            entity_type,
+            form,
+            label: label.into(),
+            status,
+            parameters: parameters.into(),
+        }
+    }
+}
+
 struct DirectoryFields<'a> {
     colors: &'a [(u32, i64)],
     line_fonts: &'a [(u32, i64)],
@@ -105,6 +124,19 @@ pub(crate) fn owned_test_file_with_directory_fields(
         levels,
         line_weights,
         structures,
+    )
+}
+
+/// A file of one entity whose Directory Entry states a color, a line font, a
+/// level, a line weight and a structure.
+pub(crate) fn owned_test_file_with_every_display_field(entity: OwnedTestEntity) -> Vec<u8> {
+    owned_test_file_with_directory_fields(
+        &[entity],
+        &[(1, 9)],
+        &[(1, 7)],
+        &[(1, 4)],
+        &[(1, 3)],
+        &[(1, 8)],
     )
 }
 

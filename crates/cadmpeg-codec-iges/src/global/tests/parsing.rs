@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
+use crate::test_support::decode;
 use std::io::Cursor;
 
 use cadmpeg_core::CodecError;
@@ -218,9 +219,7 @@ fn global_hollerith_values_reject_non_printable_ascii() {
             .expect("sender product");
         bytes[product + 5] = byte;
 
-        let result = IgesCodec
-            .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
-            .unwrap();
+        let result = decode(bytes);
         assert!(!result
             .ir()
             .source

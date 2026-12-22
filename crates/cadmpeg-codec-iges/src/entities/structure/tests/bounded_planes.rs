@@ -2,6 +2,7 @@
 
 use crate::loss::IgesLossCode;
 use crate::test_support::decode;
+use crate::test_support::test_lookups::{face_by_id, first_coedge, first_loop, loop_role};
 use crate::test_support::test_owned::{
     owned_test_file_with_global_and_line_fonts, OwnedTestEntity,
 };
@@ -26,41 +27,16 @@ fn bounded_plane_builds_a_sheet_face_in_v4_and_v5() {
             result.report().dialects().unwrap().primary().declared()["effective_version"],
             expected_version
         );
-        let face = result
-            .ir()
-            .geometry
-            .faces
-            .iter()
-            .find(|face| face.id.as_str() == "iges:model:face#bounded-plane-D1")
-            .unwrap();
+        let face = face_by_id(result.ir(), "iges:model:face#bounded-plane-D1");
         assert_eq!(face.surface.as_str(), "iges:model:surface#D1");
         assert_eq!(face.loops.stated().count(), 1);
-        let loop_ = result
-            .ir()
-            .geometry
-            .loops
-            .iter()
-            .find(|loop_| Some(&loop_.id) == face.loops.stated().next())
-            .unwrap();
+        let loop_ = first_loop(result.ir(), face);
         assert_eq!(
-            result
-                .ir()
-                .geometry
-                .faces
-                .iter()
-                .find(|face| face.id == loop_.face)
-                .map(|face| face.loop_role(&loop_.id))
-                .unwrap_or_default(),
+            loop_role(result.ir(), loop_),
             cadmpeg_ir::topology::LoopBoundaryRole::Outer
         );
         assert_eq!(loop_.coedges().len(), 1);
-        let coedge = result
-            .ir()
-            .geometry
-            .coedges
-            .iter()
-            .find(|coedge| coedge.id == loop_.coedges()[0])
-            .unwrap();
+        let coedge = first_coedge(result.ir(), loop_);
         assert_eq!(coedge.edge.as_str(), "iges:model:edge#bounded-plane-D1");
         assert!(!has_entity_projection_loss(&result), "{expected_version}");
         let validation =
@@ -284,13 +260,13 @@ fn bounded_plane_accepts_a_simple_composite_line_boundary() {
 fn bounded_plane_requires_a_resolvable_boundary_pointer() {
     let result = decode(
         crate::test_support::test_owned::owned_test_file_with_global_and_line_fonts(
-            &[OwnedTestEntity {
-                entity_type: 108,
-                form: 1,
-                label: "PLANE".into(),
-                status: "00010000",
-                parameters: "108,0,0,1,0,99,0,0,0,0;".into(),
-            }],
+            &[OwnedTestEntity::new(
+                108,
+                1,
+                "PLANE",
+                "00010000",
+                "108,0,0,1,0,99,0,0,0,0;",
+            )],
             GLOBAL_V5_0,
             &[(1, 1)],
         ),
@@ -306,20 +282,8 @@ fn negative_bounded_plane_without_an_owner_is_not_invented_as_a_face() {
     let result = decode(
         crate::test_support::test_owned::owned_test_file_with_global_and_line_fonts(
             &[
-                OwnedTestEntity {
-                    entity_type: 108,
-                    form: -1,
-                    label: "NEGPLANE".into(),
-                    status: "00010000",
-                    parameters: "108,0,0,1,0,3,0,0,0,0;".into(),
-                },
-                OwnedTestEntity {
-                    entity_type: 100,
-                    form: 0,
-                    label: "BOUNDARY".into(),
-                    status: "00010000",
-                    parameters: "100,0,0,0,1,0,1,0;".into(),
-                },
+                OwnedTestEntity::new(108, -1, "NEGPLANE", "00010000", "108,0,0,1,0,3,0,0,0,0;"),
+                OwnedTestEntity::new(100, 0, "BOUNDARY", "00010000", "100,0,0,0,1,0,1,0;"),
             ],
             GLOBAL_V5_0,
             &[(1, 1), (3, 1)],

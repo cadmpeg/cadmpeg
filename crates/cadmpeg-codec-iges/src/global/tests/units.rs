@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
+use crate::test_support::decode;
 use std::io::Cursor;
 
 use cadmpeg_ir::codec::{Codec, DecodeOptions};
@@ -282,9 +283,7 @@ fn an_unknown_flag_three_unit_name_suppresses_geometry_and_charges_one_length_lo
 fn a_zero_model_scale_suppresses_geometry_and_charges_one_length_loss() {
     let bytes = point_file_with_field(12, "0.0");
 
-    let result = IgesCodec
-        .decode(&mut Cursor::new(bytes.clone()), &DecodeOptions::default())
-        .unwrap();
+    let result = decode(bytes.clone());
     assert!(result.ir().geometry.points.is_empty());
     assert_eq!(
         report_code_count(result.report(), IgesLossCode::GlobalLengthUnitUnresolved),

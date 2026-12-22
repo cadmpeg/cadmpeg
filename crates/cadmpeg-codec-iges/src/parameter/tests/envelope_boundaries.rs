@@ -4,8 +4,8 @@ use crate::parameter::{
     analyze_trailing_pointer_groups_for_global_table, entity_primary_end,
     entity_primary_end_with_records, ParameterRecord, Token, TokenValue,
 };
-use crate::test_support::directory_target;
 use crate::test_support::test_owned::{owned_test_file, OwnedTestEntity};
+use crate::test_support::{decode, directory_target};
 use crate::IgesCodec;
 use cadmpeg_ir::codec::DecodeOptions;
 use cadmpeg_ir::Codec;
@@ -130,18 +130,13 @@ fn fixed_envelope_entity_forms_have_registered_primary_boundaries() {
 
 #[test]
 fn blank_parameter_field_is_an_omitted_value() {
-    let result = IgesCodec
-        .decode(
-            &mut Cursor::new(owned_test_file(&[OwnedTestEntity {
-                entity_type: 116,
-                form: 0,
-                label: "BLANK".into(),
-                status: "00010000",
-                parameters: "116,1,2,3,   ;".into(),
-            }])),
-            &DecodeOptions::default(),
-        )
-        .unwrap();
+    let result = decode(owned_test_file(&[OwnedTestEntity::new(
+        116,
+        0,
+        "BLANK",
+        "00010000",
+        "116,1,2,3,   ;",
+    )]));
 
     assert_eq!(result.ir().geometry.points.len(), 1);
     let validation = cadmpeg_ir::validate_neutral(result.ir()).expect("validate the neutral model");

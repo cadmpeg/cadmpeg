@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
+use crate::test_support::decode;
 use std::io::Cursor;
 
 use cadmpeg_ir::codec::{Codec, DecodeOptions};
@@ -141,12 +142,7 @@ fn declared_versions_outside_the_verified_set_decode_with_a_dialect_loss() {
 
 #[test]
 fn a_verified_declared_version_charges_no_dialect_loss() {
-    let result = IgesCodec
-        .decode(
-            &mut Cursor::new(point_file_with_version_flag("11")),
-            &DecodeOptions::default(),
-        )
-        .unwrap();
+    let result = decode(point_file_with_version_flag("11"));
 
     let declared = &result.report().dialects().unwrap().primary().declared();
     assert_eq!(declared["effective_version"], "5.3");
@@ -282,9 +278,7 @@ fn the_4_0_string_contract_allows_ascii_control_bytes() {
         .expect("sender product");
     bytes[product + 2] = 0x01;
 
-    let result = IgesCodec
-        .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
-        .unwrap();
+    let result = decode(bytes);
 
     assert_eq!(
         result.ir().source.as_ref().unwrap().attributes["sender_product"],
@@ -582,12 +576,7 @@ fn the_4_0_missing_numeric_context_uses_reported_recovery_fallbacks() {
 
 #[test]
 fn an_absent_version_flag_reports_the_default_dialect() {
-    let result = IgesCodec
-        .decode(
-            &mut Cursor::new(point_file_with_field(22, "")),
-            &DecodeOptions::default(),
-        )
-        .unwrap();
+    let result = decode(point_file_with_field(22, ""));
 
     let declared = &result.report().dialects().unwrap().primary().declared();
     assert_eq!(declared["effective_version"], "2.0");

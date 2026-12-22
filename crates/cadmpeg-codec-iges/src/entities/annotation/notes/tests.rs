@@ -645,13 +645,7 @@ fn a_note_that_an_undecoded_drawing_lists_states_its_text_alone() {
     for (form, owner) in [(0, "404,0,1,1;"), (0, "404,,1,1;"), (1, "404,0,1,1;")] {
         let result = decoded(owned_test_file(&[
             note_entity(0, "00000100", &one_string("2.5", "18", "", 0, 0)),
-            OwnedTestEntity {
-                entity_type: 404,
-                form,
-                label: "DRAWING".into(),
-                status: "00000100",
-                parameters: owner.into(),
-            },
+            OwnedTestEntity::new(404, form, "DRAWING", "00000100", owner),
         ]));
         let [annotation] = annotations(&result) else {
             panic!("{owner}: one note: {:#?}", result.report().losses);
@@ -673,13 +667,7 @@ fn a_note_that_an_undecoded_drawing_lists_states_its_text_alone() {
 fn a_note_of_an_undecoded_flag_note_keeps_its_model_placement() {
     let result = decoded(owned_test_file(&[
         note_entity(0, "00000100", &one_string("2.5", "18", "", 0, 0)),
-        OwnedTestEntity {
-            entity_type: 208,
-            form: 0,
-            label: "FLAG".into(),
-            status: "00000100",
-            parameters: "208,0,0,0,0,1;".into(),
-        },
+        OwnedTestEntity::new(208, 0, "FLAG", "00000100", "208,0,0,0,0,1;"),
     ]));
     let [annotation] = annotations(&result) else {
         panic!("one note: {:#?}", result.report().losses);
@@ -695,13 +683,7 @@ fn a_note_of_an_undecoded_flag_note_keeps_its_model_placement() {
 fn a_drawing_view_count_that_does_not_read_lists_no_note() {
     let result = decoded(owned_test_file(&[
         note_entity(0, "00000100", &one_string("2.5", "18", "", 0, 0)),
-        OwnedTestEntity {
-            entity_type: 404,
-            form: 0,
-            label: "DRAWING".into(),
-            status: "00000100",
-            parameters: "404,-1,1,1;".into(),
-        },
+        OwnedTestEntity::new(404, 0, "DRAWING", "00000100", "404,-1,1,1;"),
     ]));
     let [annotation] = annotations(&result) else {
         panic!("one note: {:#?}", result.report().losses);
@@ -714,13 +696,7 @@ fn a_drawing_view_count_that_does_not_read_lists_no_note() {
 fn an_entity_of_a_form_no_pass_admits_owns_no_note() {
     let result = decoded(owned_test_file(&[
         note_entity(0, "00000100", &one_string("2.5", "18", "", 0, 0)),
-        OwnedTestEntity {
-            entity_type: 216,
-            form: 3,
-            label: "DIM".into(),
-            status: "00000100",
-            parameters: "216,1,0,0,0,0;".into(),
-        },
+        OwnedTestEntity::new(216, 3, "DIM", "00000100", "216,1,0,0,0,0;"),
     ]));
     let [annotation] = annotations(&result) else {
         panic!("one note: {:#?}", result.report().losses);

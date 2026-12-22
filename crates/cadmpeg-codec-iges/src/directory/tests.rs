@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use crate::directory::{Hierarchy, Subordinate, UseFlag};
+use crate::test_support::{assert_lossless, code_count, decode};
 use std::io::Cursor;
 
 use cadmpeg_ir::codec::{Codec, DecodeOptions};
@@ -80,25 +81,16 @@ fn early_dialects_left_pad_right_justified_status_numbers() {
 
 #[test]
 fn blank_directory_status_defaults_to_zero_fields() {
-    let result = IgesCodec
-        .decode(
-            &mut Cursor::new(owned_test_file(&[OwnedTestEntity {
-                entity_type: 116,
-                form: 0,
-                label: "BLANK".into(),
-                status: "        ",
-                parameters: "116,1,2,3,0;".into(),
-            }])),
-            &DecodeOptions::default(),
-        )
-        .unwrap();
+    let result = decode(owned_test_file(&[OwnedTestEntity::new(
+        116,
+        0,
+        "BLANK",
+        "        ",
+        "116,1,2,3,0;",
+    )]));
 
     assert_eq!(result.ir().geometry.points.len(), 1);
-    assert!(
-        result.report().losses.is_empty(),
-        "{:#?}",
-        result.report().losses
-    );
+    assert_lossless(&result);
     let validation = cadmpeg_ir::validate_neutral(result.ir()).expect("validate the neutral model");
     assert!(validation.is_ok(), "{validation:#?}");
 }
@@ -303,22 +295,16 @@ fn unreadable_directory_metadata_preserves_independent_point_geometry() {
 
 #[test]
 fn late_directory_status_padding_preserves_required_use_codes_with_a_loss() {
-    let bytes = owned_test_file(&[OwnedTestEntity {
-        entity_type: 116,
-        form: 0,
-        label: "POINT".into(),
-        status: "       0",
-        parameters: "116,1,2,3,0;".into(),
-    }]);
-    let result = IgesCodec
-        .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
-        .unwrap();
+    let bytes = owned_test_file(&[OwnedTestEntity::new(
+        116,
+        0,
+        "POINT",
+        "       0",
+        "116,1,2,3,0;",
+    )]);
+    let result = decode(bytes);
     assert_eq!(result.ir().geometry.points.len(), 1);
-    assert!(result
-        .report()
-        .losses
-        .iter()
-        .any(|loss| loss.code == IgesLossCode::DirectoryMetadataNoncanonical.kind()));
+    assert!(code_count(result.report(), IgesLossCode::DirectoryMetadataNoncanonical) > 0);
 }
 
 #[test]

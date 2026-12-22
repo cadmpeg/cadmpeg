@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
+use crate::test_support::{decode, reports_text, GLOBAL_V4_0, GLOBAL_V5_0};
 use std::io::Cursor;
 
 use cadmpeg_ir::codec::{Codec, DecodeOptions};
@@ -62,48 +63,23 @@ fn reference_designator_and_template_default_to_null_in_v4_and_v5() {
 
 #[test]
 fn v4_subfigure_definitions_require_line_font_and_independence() {
-    let global_v4 = b"1H,,1H;,7Hproduct,8Hpart.igs,7Hcadmpeg,3H0.1,32,38,6,308,15,0H,1.0,2,2HMM,1,1.0,13H260714.000000,0.001,1000.0,6Hauthor,3Horg,6,0;";
-    let global_v5 = b"1H,,1H;,7Hproduct,8Hpart.igs,7Hcadmpeg,3H0.1,32,38,6,308,15,0H,1.0,2,2HMM,1,1.0,13H260714.000000,0.001,1000.0,6Hauthor,3Horg,8,0,0H;";
     let entities = [
-        OwnedTestEntity {
-            entity_type: 320,
-            form: 0,
-            label: "NETWORK".into(),
-            status: "00010200",
-            parameters: "320,0,3HNET,0,1,,,0;".into(),
-        },
-        OwnedTestEntity {
-            entity_type: 420,
-            form: 0,
-            label: "INSTANCE".into(),
-            status: "00000000",
-            parameters: "420,1,0,0,0,1,,,1,,,0;".into(),
-        },
+        OwnedTestEntity::new(320, 0, "NETWORK", "00010200", "320,0,3HNET,0,1,,,0;"),
+        OwnedTestEntity::new(420, 0, "INSTANCE", "00000000", "420,1,0,0,0,1,,,1,,,0;"),
     ];
 
-    let v4 = IgesCodec
-        .decode(
-            &mut Cursor::new(owned_test_file_with_global_and_line_fonts(
-                &entities,
-                global_v4,
-                &[(1, 1)],
-            )),
-            &DecodeOptions::default(),
-        )
-        .unwrap();
-    assert!(v4.report().losses.iter().any(|loss| {
-        crate::test_support::reports(loss, IgesLossCode::EntityNotProjected)
-            && loss
-                .message
-                .contains("network definition fields or nesting depth is invalid")
-    }));
+    let v4 = decode(owned_test_file_with_global_and_line_fonts(
+        &entities,
+        GLOBAL_V4_0,
+        &[(1, 1)],
+    ));
+    assert!(reports_text(
+        v4.report(),
+        IgesLossCode::EntityNotProjected,
+        "network definition fields or nesting depth is invalid"
+    ));
 
-    let v5 = IgesCodec
-        .decode(
-            &mut Cursor::new(owned_test_file_with_global(&entities, global_v5)),
-            &DecodeOptions::default(),
-        )
-        .unwrap();
+    let v5 = decode(owned_test_file_with_global(&entities, GLOBAL_V5_0));
     assert!(!v5
         .report()
         .losses

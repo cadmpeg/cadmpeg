@@ -7,11 +7,22 @@ pub(crate) mod test_cards;
 pub(crate) mod test_closed_cylinder;
 pub(crate) mod test_curves_and_surfaces;
 pub(crate) mod test_drawing_and_trimming;
+pub(crate) mod test_lookups;
+pub(crate) mod test_neutral_topology;
 pub(crate) mod test_owned;
 pub(crate) mod test_procedural_surfaces;
 pub(crate) mod test_solids_and_structure;
 pub(crate) mod test_surface_fixtures;
 pub(crate) mod test_tabulated_surfaces;
+
+/// A Global section that declares version 4.0, in millimetres.
+pub(crate) const GLOBAL_V4_0: &[u8] = b"1H,,1H;,7Hproduct,8Hpart.igs,7Hcadmpeg,3H0.1,32,38,6,308,15,0H,1.0,2,2HMM,1,1.0,13H260714.000000,0.001,1000.0,6Hauthor,3Horg,6,0;";
+
+/// As [`GLOBAL_V4_0`], with a receiver product identifier.
+pub(crate) const GLOBAL_V4_0_NAMED_RECEIVER: &[u8] = b"1H,,1H;,7Hproduct,8Hpart.igs,7Hcadmpeg,3H0.1,32,38,6,308,15,7Hproduct,1.0,2,2HMM,1,1.0,13H260714.000000,0.001,1000.0,6Hauthor,3Horg,6,0;";
+
+/// A Global section that declares version 5.0, in millimetres.
+pub(crate) const GLOBAL_V5_0: &[u8] = b"1H,,1H;,7Hproduct,8Hpart.igs,7Hcadmpeg,3H0.1,32,38,6,308,15,0H,1.0,2,2HMM,1,1.0,13H260714.000000,0.001,1000.0,6Hauthor,3Horg,8,0,0H;";
 
 /// Asserts that `loss` is the give-up of `part`: the part of kind `part.0`
 /// of the record of Directory sequence `part.1`.
@@ -132,6 +143,105 @@ pub(crate) fn decode(bytes: Vec<u8>) -> cadmpeg_ir::codec::DecodeResult {
         .unwrap()
 }
 
+/// The records of the arena `name` in the IGES native namespace of `result`.
+#[track_caller]
+pub(crate) fn iges_arena<'a>(
+    result: &'a cadmpeg_ir::codec::DecodeResult,
+    name: &str,
+) -> &'a [cadmpeg_ir::native::NativeRecord] {
+    &result.ir().native.namespace_any("iges").unwrap().arenas()[name]
+}
+
+/// The NURBS carrier of the first surface of `result`.
+#[track_caller]
+pub(crate) fn first_nurbs_surface(
+    result: &cadmpeg_ir::codec::DecodeResult,
+) -> &cadmpeg_ir::geometry::nurbs::NurbsSurface {
+    let Some(cadmpeg_ir::geometry::SolvedSurfaceGeometry::Nurbs(surface)) =
+        result.ir().geometry.surfaces[0].geometry.solved()
+    else {
+        panic!("expected a NURBS surface carrier");
+    };
+    surface
+}
+
+/// The NURBS carrier of the first curve of `result`.
+#[track_caller]
+pub(crate) fn first_nurbs_curve(
+    result: &cadmpeg_ir::codec::DecodeResult,
+) -> &cadmpeg_ir::geometry::nurbs::NurbsCurve {
+    let Some(cadmpeg_ir::geometry::SolvedCurveGeometry::Nurbs(curve)) =
+        result.ir().geometry.curves[0].geometry.solved()
+    else {
+        panic!("expected a NURBS curve carrier");
+    };
+    curve
+}
+
+/// The point of `surface` at `(u, v)` under standard admission.
+pub(crate) fn nurbs_surface_at(
+    surface: &cadmpeg_ir::geometry::nurbs::NurbsSurface,
+    u: f64,
+    v: f64,
+) -> Result<cadmpeg_ir::math::Point3, cadmpeg_ir::eval::EvaluationFailure<cadmpeg_ir::math::Point3>>
+{
+    cadmpeg_ir::eval::decode::nurbs_surface_point(
+        cadmpeg_ir::eval::admission::EvaluationAdmission::Standard,
+        surface,
+        u,
+        v,
+    )
+    .map(cadmpeg_ir::units::FinitePoint3::get)
+}
+
+/// The point of `curve` at `parameter` under standard admission.
+pub(crate) fn nurbs_curve_at(
+    curve: &cadmpeg_ir::geometry::nurbs::NurbsCurve,
+    parameter: f64,
+) -> Result<cadmpeg_ir::math::Point3, cadmpeg_ir::eval::EvaluationFailure<cadmpeg_ir::math::Point3>>
+{
+    cadmpeg_ir::eval::decode::nurbs_curve_point_at(
+        cadmpeg_ir::eval::admission::EvaluationAdmission::Standard,
+        curve,
+        parameter,
+    )
+    .map(cadmpeg_ir::units::FinitePoint3::get)
+}
+
+/// The first record of `records` whose field `key` equals `value`.
+#[track_caller]
+pub(crate) fn record_where<'a, T>(
+    records: &'a [cadmpeg_ir::native::NativeRecord],
+    key: &str,
+    value: T,
+) -> &'a cadmpeg_ir::native::NativeRecord
+where
+    T: Copy + std::fmt::Debug,
+    serde_json::Value: PartialEq<T>,
+{
+    records
+        .iter()
+        .find(|record| record.fields().unwrap()[key] == value)
+        .unwrap_or_else(|| panic!("no record with {key} {value:?}"))
+}
+
+/// Asserts that the decode of `result` reported no loss.
+#[track_caller]
+pub(crate) fn assert_lossless(result: &cadmpeg_ir::codec::DecodeResult) {
+    assert!(
+        result.report().losses.is_empty(),
+        "{:#?}",
+        result.report().losses
+    );
+}
+
+/// Asserts that neutral validation of `ir` finds no fault.
+#[track_caller]
+pub(crate) fn assert_valid_model(ir: &cadmpeg_ir::CadIr) {
+    let validation = cadmpeg_ir::validate_neutral(ir).expect("validate the neutral model");
+    assert!(validation.is_ok(), "{:#?}", validation.findings);
+}
+
 /// The document that the written file `bytes` reads back as. The reader
 /// charges a loss of each code in `expected` and no other loss.
 pub(crate) fn decoded_with(bytes: &[u8], expected: &[&str]) -> cadmpeg_ir::CadIr {
@@ -166,7 +276,6 @@ pub(crate) fn detect_and_decode(bytes: Vec<u8>) -> cadmpeg_ir::codec::DecodeResu
         .expect("synthesized IGES stream should decode")
 }
 
-/// Count of report losses carrying one loss code.
 /// Whether `loss` reports the codec loss `code`: a loss of `code`, or the
 /// give-up that carries the text of a loss of `code`.
 pub(crate) fn reports(
@@ -190,6 +299,7 @@ pub(crate) fn reported_count(
         .count()
 }
 
+/// The number of losses of `report` that have exactly the code `code`.
 pub(crate) fn code_count(
     report: &cadmpeg_ir::report::decode::DecodeReport,
     code: crate::loss::IgesLossCode,
@@ -199,6 +309,53 @@ pub(crate) fn code_count(
         .iter()
         .filter(|loss| loss.code == code.kind())
         .count()
+}
+
+/// Whether a loss of `report` reports `code`, as [`reports`] decides it, with
+/// `text` in its message.
+pub(crate) fn reports_text(
+    report: &cadmpeg_ir::report::decode::DecodeReport,
+    code: crate::loss::IgesLossCode,
+    text: &str,
+) -> bool {
+    report
+        .losses
+        .iter()
+        .any(|loss| reports(loss, code) && loss.message.contains(text))
+}
+
+/// Whether a loss of exactly `code` has `text` in its message.
+pub(crate) fn code_has_text(
+    report: &cadmpeg_ir::report::decode::DecodeReport,
+    code: crate::loss::IgesLossCode,
+    text: &str,
+) -> bool {
+    report
+        .losses
+        .iter()
+        .any(|loss| loss.code == code.kind() && loss.message.contains(text))
+}
+
+/// Whether the message of any loss of `report` has `text`.
+pub(crate) fn mentions(report: &cadmpeg_ir::report::decode::DecodeReport, text: &str) -> bool {
+    report.losses.iter().any(|loss| loss.message.contains(text))
+}
+
+/// Asserts that each loss of `result` has exactly the code `code`.
+#[track_caller]
+pub(crate) fn assert_only_code(
+    result: &cadmpeg_ir::codec::DecodeResult,
+    code: crate::loss::IgesLossCode,
+) {
+    assert!(
+        result
+            .report()
+            .losses
+            .iter()
+            .all(|loss| loss.code == code.kind()),
+        "{:#?}",
+        result.report().losses
+    );
 }
 
 /// A Directory Entry whose fields are zero apart from the two named here.

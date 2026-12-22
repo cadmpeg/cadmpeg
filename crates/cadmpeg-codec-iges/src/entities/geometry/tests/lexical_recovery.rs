@@ -2,6 +2,7 @@
 //! Required geometry fields, optional claims and source point dependency.
 use crate::test_support::test_curves_and_surfaces::polynomial_nurbs_curve_file;
 use crate::test_support::test_owned::{owned_test_file_with_global, OwnedTestEntity};
+use crate::test_support::{decode, reports_text, GLOBAL_V4_0};
 use crate::{loss::IgesLossCode, IgesCodec};
 use cadmpeg_ir::codec::{Codec, DecodeFailure, DecodeOptions};
 use std::io::Cursor;
@@ -120,41 +121,23 @@ fn a_pinned_decode_admits_a_recovered_spline_claim() {
 
 #[test]
 fn unusable_metadata_use_flag_does_not_report_a_geometry_drop() {
-    let global = b"1H,,1H;,7Hproduct,8Hpart.igs,7Hcadmpeg,3H0.1,32,38,6,308,15,0H,1.0,2,2HMM,1,1.0,13H260714.000000,0.001,1000.0,6Hauthor,3Horg,6,0;";
     let bytes = owned_test_file_with_global(
         &[
-            OwnedTestEntity {
-                entity_type: 116,
-                form: 0,
-                label: "POINT".into(),
-                status: "00000000",
-                parameters: "116,1,2,3,0;".into(),
-            },
-            OwnedTestEntity {
-                entity_type: 314,
-                form: 0,
-                label: "COLOR".into(),
-                status: "00000600",
-                parameters: "314,100,0,0;".into(),
-            },
+            OwnedTestEntity::new(116, 0, "POINT", "00000000", "116,1,2,3,0;"),
+            OwnedTestEntity::new(314, 0, "COLOR", "00000600", "314,100,0,0;"),
         ],
-        global,
+        GLOBAL_V4_0,
     );
-    let result = IgesCodec
-        .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
-        .unwrap();
+    let result = decode(bytes);
     assert_eq!(result.ir().geometry.points.len(), 1);
     assert!(!result
         .report()
         .losses
         .iter()
         .any(|loss| crate::test_support::reports(loss, IgesLossCode::GeometryNotProjected)));
-    assert!(result
-        .report()
-        .losses
-        .iter()
-        .any(
-            |loss| crate::test_support::reports(loss, IgesLossCode::EntityNotProjected)
-                && loss.message.contains("Entity Use Flag 06 is outside")
-        ));
+    assert!(reports_text(
+        result.report(),
+        IgesLossCode::EntityNotProjected,
+        "Entity Use Flag 06 is outside"
+    ));
 }

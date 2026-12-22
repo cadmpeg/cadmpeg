@@ -1,5 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
+use crate::test_support::test_lookups::{first_loop, loop_role};
+use crate::test_support::test_neutral_topology::{add_curve, add_edge, x_axis_line};
+use crate::test_support::{assert_lossless, assert_valid_model, decode, mentions};
 use std::collections::BTreeMap;
 use std::io::Cursor;
 
@@ -7,10 +10,10 @@ use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy, ResourceDim
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::codec::{Codec, DecodeOptions};
 use cadmpeg_ir::eval::EvaluationFailure;
-use cadmpeg_ir::geometry::{Curve, CurveGeometry, SolvedCurveGeometry};
+use cadmpeg_ir::geometry::SolvedCurveGeometry;
 use cadmpeg_ir::ids::{CoedgeId, CurveId, EdgeId, LoopId, VertexId};
 use cadmpeg_ir::math::{Point3, Vector3};
-use cadmpeg_ir::topology::{Coedge, Edge, Sense};
+use cadmpeg_ir::topology::{Coedge, Sense};
 use cadmpeg_ir::CadIr;
 
 use crate::test_support::test_drawing_and_trimming::{
@@ -52,46 +55,21 @@ fn brep_surface_endpoint_keeps_evaluator_resource_refusal() {
 fn source_edge_selection_matches_the_edge_occurrence_endpoints() {
     let curve_id = CurveId::mint("test:model:curve#curve").expect("identity grammar");
     let mut ir = CadIr::empty();
-    ir.geometry.curves.push(Curve {
-        parameter_range: None,
-        id: curve_id.clone(),
-        geometry: CurveGeometry::Solved(SolvedCurveGeometry::Line(
-            cadmpeg_ir::geometry::analytic::LineCurve::try_new(
-                Point3::new(0.0, 0.0, 0.0),
-                Vector3::new(1.0, 0.0, 0.0),
-            )
-            .unwrap(),
-        )),
-        source_object: None,
-    });
-    ir.geometry.edges.extend([
-        Edge {
-            id: EdgeId::mint("test:model:edge#wrong-occurrence").expect("identity grammar"),
-            carrier: cadmpeg_ir::topology::EdgeCarrier::new(
-                Some(curve_id.clone()),
-                Some([10.0, 11.0]),
-            )
-            .unwrap(),
-            ends: Some(cadmpeg_ir::topology::EdgeEnds::new(
-                VertexId::mint("test:model:vertex#wrong-start").expect("identity grammar"),
-                VertexId::mint("test:model:vertex#wrong-end").expect("identity grammar"),
-            )),
-            tolerance: None,
-        },
-        Edge {
-            id: EdgeId::mint("test:model:edge#matching-occurrence").expect("identity grammar"),
-            carrier: cadmpeg_ir::topology::EdgeCarrier::new(
-                Some(curve_id.clone()),
-                Some([0.0, 2.0]),
-            )
-            .unwrap(),
-            ends: Some(cadmpeg_ir::topology::EdgeEnds::new(
-                VertexId::mint("test:model:vertex#matching-start").expect("identity grammar"),
-                VertexId::mint("test:model:vertex#matching-end").expect("identity grammar"),
-            )),
-            tolerance: None,
-        },
-    ]);
+    add_curve(&mut ir, &curve_id, x_axis_line());
+    add_edge(
+        &mut ir,
+        "wrong-occurrence",
+        &curve_id,
+        [10.0, 11.0],
+        ["wrong-start", "wrong-end"],
+    );
+    add_edge(
+        &mut ir,
+        "matching-occurrence",
+        &curve_id,
+        [0.0, 2.0],
+        ["matching-start", "matching-end"],
+    );
 
     let source_edge = crate::test_support::with_service_context(&[], |ctx| {
         super::source_edge_for_vertices(
@@ -115,10 +93,10 @@ fn source_edge_selection_matches_the_edge_occurrence_endpoints() {
 fn source_edge_selection_rejects_multiple_matching_occurrences() {
     let curve_id = CurveId::mint("test:model:curve#curve").expect("identity grammar");
     let mut ir = CadIr::empty();
-    ir.geometry.curves.push(Curve {
-        parameter_range: None,
-        id: curve_id.clone(),
-        geometry: CurveGeometry::Solved(SolvedCurveGeometry::Circle(
+    add_curve(
+        &mut ir,
+        &curve_id,
+        SolvedCurveGeometry::Circle(
             cadmpeg_ir::geometry::analytic::CircleCurve::try_new(
                 Point3::new(0.0, 0.0, 0.0),
                 Vector3::new(0.0, 0.0, 1.0),
@@ -126,37 +104,22 @@ fn source_edge_selection_rejects_multiple_matching_occurrences() {
                 1.0,
             )
             .unwrap(),
-        )),
-        source_object: None,
-    });
-    ir.geometry.edges.extend([
-        Edge {
-            id: EdgeId::mint("test:model:edge#first-occurrence").expect("identity grammar"),
-            carrier: cadmpeg_ir::topology::EdgeCarrier::new(
-                Some(curve_id.clone()),
-                Some([0.0, std::f64::consts::TAU]),
-            )
-            .unwrap(),
-            ends: Some(cadmpeg_ir::topology::EdgeEnds::new(
-                VertexId::mint("test:model:vertex#first-start").expect("identity grammar"),
-                VertexId::mint("test:model:vertex#first-end").expect("identity grammar"),
-            )),
-            tolerance: None,
-        },
-        Edge {
-            id: EdgeId::mint("test:model:edge#second-occurrence").expect("identity grammar"),
-            carrier: cadmpeg_ir::topology::EdgeCarrier::new(
-                Some(curve_id.clone()),
-                Some([std::f64::consts::TAU, 2.0 * std::f64::consts::TAU]),
-            )
-            .unwrap(),
-            ends: Some(cadmpeg_ir::topology::EdgeEnds::new(
-                VertexId::mint("test:model:vertex#second-start").expect("identity grammar"),
-                VertexId::mint("test:model:vertex#second-end").expect("identity grammar"),
-            )),
-            tolerance: None,
-        },
-    ]);
+        ),
+    );
+    add_edge(
+        &mut ir,
+        "first-occurrence",
+        &curve_id,
+        [0.0, std::f64::consts::TAU],
+        ["first-start", "first-end"],
+    );
+    add_edge(
+        &mut ir,
+        "second-occurrence",
+        &curve_id,
+        [std::f64::consts::TAU, 2.0 * std::f64::consts::TAU],
+        ["second-start", "second-end"],
+    );
 
     let result = crate::test_support::with_service_context(&[], |ctx| {
         super::source_edge_for_vertices(
@@ -179,12 +142,7 @@ fn source_edge_selection_rejects_multiple_matching_occurrences() {
 fn decode_brackets_explicit_edge_vertex_agreement_at_the_global_resolution() {
     for (end_x, decoded) in [("1.000999", true), ("1.001001", false)] {
         let edge = format!("110,0,0,0,{end_x},0,0;");
-        let result = IgesCodec
-            .decode(
-                &mut Cursor::new(explicit_multi_pcurve_loop_file_with_first_edge(&edge)),
-                &DecodeOptions::default(),
-            )
-            .unwrap();
+        let result = decode(explicit_multi_pcurve_loop_file_with_first_edge(&edge));
         assert_eq!(
             result
                 .ir()
@@ -196,15 +154,14 @@ fn decode_brackets_explicit_edge_vertex_agreement_at_the_global_resolution() {
             "{end_x}"
         );
         assert_eq!(
-            result.report().losses.iter().any(|loss| loss
-                .message
-                .contains("edge curve endpoints disagree with the vertex-list points")),
+            mentions(
+                result.report(),
+                "edge curve endpoints disagree with the vertex-list points"
+            ),
             !decoded,
             "{end_x}"
         );
-        let validation =
-            cadmpeg_ir::validate_neutral(result.ir()).expect("validate the neutral model");
-        assert!(validation.is_ok(), "{:#?}", validation.findings);
+        assert_valid_model(result.ir());
     }
 }
 
@@ -539,12 +496,7 @@ fn topology_that_needs_a_quarantined_edge_list_is_dropped_with_its_part() {
 
 #[test]
 fn decode_builds_shared_explicit_open_shell_topology() {
-    let result = IgesCodec
-        .decode(
-            &mut Cursor::new(explicit_open_shell_file()),
-            &DecodeOptions::default(),
-        )
-        .unwrap();
+    let result = decode(explicit_open_shell_file());
 
     let body = result
         .ir()
@@ -568,22 +520,9 @@ fn decode_builds_shared_explicit_open_shell_topology() {
         .collect::<Vec<_>>();
     assert_eq!(shell_faces.len(), 1);
     let face = shell_faces[0];
-    let loop_ = result
-        .ir()
-        .geometry
-        .loops
-        .iter()
-        .find(|loop_| Some(&loop_.id) == face.loops.stated().next())
-        .unwrap();
+    let loop_ = first_loop(result.ir(), face);
     assert_eq!(
-        result
-            .ir()
-            .geometry
-            .faces
-            .iter()
-            .find(|face| face.id == loop_.face)
-            .map(|face| face.loop_role(&loop_.id))
-            .unwrap_or_default(),
+        loop_role(result.ir(), loop_),
         cadmpeg_ir::topology::LoopBoundaryRole::Outer
     );
     assert_eq!(loop_.coedges().len(), 4);
@@ -606,13 +545,8 @@ fn decode_builds_shared_explicit_open_shell_topology() {
             .len(),
         4
     );
-    assert!(
-        result.report().losses.is_empty(),
-        "{:#?}",
-        result.report().losses
-    );
-    let validation = cadmpeg_ir::validate_neutral(result.ir()).expect("validate the neutral model");
-    assert!(validation.is_ok(), "{:#?}", validation.findings);
+    assert_lossless(&result);
+    assert_valid_model(result.ir());
 }
 
 #[test]

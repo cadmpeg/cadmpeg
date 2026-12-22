@@ -1,5 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 
+use crate::test_support::{
+    assert_lossless, decode, iges_arena, record_where, GLOBAL_V4_0, GLOBAL_V4_0_NAMED_RECEIVER,
+    GLOBAL_V5_0,
+};
 use std::io::Cursor;
 
 use cadmpeg_ir::codec::Codec;
@@ -57,20 +61,13 @@ fn decode_keeps_nonplane_single_parent_relations_native_and_transfers_the_bounde
 
 #[test]
 fn decode_preserves_legacy_dimensioned_geometry_roles_in_v4_and_v5_profiles() {
-    let global_v4 = b"1H,,1H;,7Hproduct,8Hpart.igs,7Hcadmpeg,3H0.1,32,38,6,308,15,0H,1.0,2,2HMM,1,1.0,13H260714.000000,0.001,1000.0,6Hauthor,3Horg,6,0;";
-    let global_v5 = b"1H,,1H;,7Hproduct,8Hpart.igs,7Hcadmpeg,3H0.1,32,38,6,308,15,0H,1.0,2,2HMM,1,1.0,13H260714.000000,0.001,1000.0,6Hauthor,3Horg,8,0,0H;";
-    for (version, global) in [("4.0", &global_v4[..]), ("5.0", &global_v5[..])] {
-        let result = IgesCodec
-            .decode(
-                &mut Cursor::new(bounded_associativity_forms_file_with_global(global)),
-                &DecodeOptions::default(),
-            )
-            .unwrap();
-        let association = result.ir().native.namespace_any("iges").unwrap().arenas()
-            ["associativities"]
-            .iter()
-            .find(|value| value.fields().unwrap()["kind"] == "dimensioned_geometry")
-            .expect("legacy dimensioned-geometry association");
+    for (version, global) in [("4.0", GLOBAL_V4_0), ("5.0", GLOBAL_V5_0)] {
+        let result = decode(bounded_associativity_forms_file_with_global(global));
+        let association = record_where(
+            iges_arena(&result, "associativities"),
+            "kind",
+            "dimensioned_geometry",
+        );
         assert_eq!(
             association.fields().unwrap()["dimension"],
             "iges:entity:directory#21"
@@ -260,19 +257,10 @@ fn decode_rejects_a_non_geometry_flow_join_target() {
 
 #[test]
 fn decode_preserves_legacy_signal_text_and_connect_associativities() {
-    let result = IgesCodec
-        .decode(
-            &mut Cursor::new(legacy_associativity_forms_file()),
-            &DecodeOptions::default(),
-        )
-        .unwrap();
-    let associativities =
-        &result.ir().native.namespace_any("iges").unwrap().arenas()["associativities"];
+    let result = decode(legacy_associativity_forms_file());
+    let associativities = iges_arena(&result, "associativities");
 
-    let signal = associativities
-        .iter()
-        .find(|value| value.fields().unwrap()["kind"] == "legacy_signal_string")
-        .unwrap();
+    let signal = record_where(associativities, "kind", "legacy_signal_string");
     assert_eq!(signal.fields().unwrap()["declared_signal_name_count"], 1);
     assert_eq!(signal.fields().unwrap()["declared_connection_count"], 1);
     assert_eq!(signal.fields().unwrap()["declared_schematic_count"], 1);
@@ -294,10 +282,7 @@ fn decode_preserves_legacy_signal_text_and_connect_associativities() {
         "iges:entity:directory#11"
     );
 
-    let text = associativities
-        .iter()
-        .find(|value| value.fields().unwrap()["kind"] == "legacy_text_node")
-        .unwrap();
+    let text = record_where(associativities, "kind", "legacy_text_node");
     assert_eq!(text.fields().unwrap()["declared_geometry_count"], 1);
     assert_eq!(text.fields().unwrap()["declared_text_description_count"], 1);
     assert_eq!(
@@ -316,10 +301,7 @@ fn decode_preserves_legacy_signal_text_and_connect_associativities() {
     assert_eq!(text.fields().unwrap()["mirror_flag"], 0);
     assert_eq!(text.fields().unwrap()["rotate_internal_flag"], 0);
 
-    let connect = associativities
-        .iter()
-        .find(|value| value.fields().unwrap()["kind"] == "legacy_connect_node")
-        .unwrap();
+    let connect = record_where(associativities, "kind", "legacy_connect_node");
     assert_eq!(connect.fields().unwrap()["declared_point_count"], 1);
     assert_eq!(connect.fields().unwrap()["declared_data_count"], 2);
     assert_eq!(
@@ -333,24 +315,15 @@ fn decode_preserves_legacy_signal_text_and_connect_associativities() {
     );
     assert_eq!(connect.fields().unwrap()["data"][1]["kind"], "integer");
     assert_eq!(connect.fields().unwrap()["data"][1]["value"], 42);
-    assert!(
-        result.report().losses.is_empty(),
-        "{:#?}",
-        result.report().losses
-    );
+    assert_lossless(&result);
 }
 
 #[test]
 fn decode_preserves_v4_legacy_signal_text_and_connect_associativities() {
-    const GLOBAL_V4: &[u8] = b"1H,,1H;,7Hproduct,8Hpart.igs,7Hcadmpeg,3H0.1,32,38,6,308,15,7Hproduct,1.0,2,2HMM,1,1.0,13H260714.000000,0.001,1000.0,6Hauthor,3Horg,6,0;";
-    let result = IgesCodec
-        .decode(
-            &mut Cursor::new(legacy_associativity_forms_file_with_global(GLOBAL_V4)),
-            &DecodeOptions::default(),
-        )
-        .unwrap();
-    let associativities =
-        &result.ir().native.namespace_any("iges").unwrap().arenas()["associativities"];
+    let result = decode(legacy_associativity_forms_file_with_global(
+        GLOBAL_V4_0_NAMED_RECEIVER,
+    ));
+    let associativities = iges_arena(&result, "associativities");
     for kind in [
         "legacy_signal_string",
         "legacy_text_node",

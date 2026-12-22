@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
+use crate::test_support::{assert_valid_model, code_count, decode, mentions, reports_text};
 use std::io::Cursor;
 
 use cadmpeg_core::decode::DecodeArena;
@@ -473,23 +474,19 @@ fn source_parameter_interval_must_reach_each_finite_support_bound() {
 
 #[test]
 fn decode_reports_an_out_of_domain_alternate_for_model_preferred_type_142() {
-    let result = IgesCodec
-        .decode(
-            &mut Cursor::new(subrange_nurbs_surface_boundary_file(2)),
-            &DecodeOptions::default(),
-        )
-        .unwrap();
+    let result = decode(subrange_nurbs_surface_boundary_file(2));
     assert!(result
         .ir()
         .geometry
         .faces
         .iter()
         .any(|face| face.id.as_str() == "iges:model:face#D9"));
-    assert!(result
-        .report()
-        .losses
-        .iter()
-        .any(|loss| { loss.code == IgesLossCode::BoundaryPcurveOutsideSupportDomain.kind() }));
+    assert!(
+        code_count(
+            result.report(),
+            IgesLossCode::BoundaryPcurveOutsideSupportDomain
+        ) > 0
+    );
     let coedge = result
         .ir()
         .geometry
@@ -502,12 +499,7 @@ fn decode_reports_an_out_of_domain_alternate_for_model_preferred_type_142() {
 
 #[test]
 fn decode_rejects_an_out_of_domain_parameter_preferred_type_142() {
-    let result = IgesCodec
-        .decode(
-            &mut Cursor::new(subrange_nurbs_surface_boundary_file(3)),
-            &DecodeOptions::default(),
-        )
-        .unwrap();
+    let result = decode(subrange_nurbs_surface_boundary_file(3));
     assert!(!result
         .ir()
         .geometry
@@ -521,12 +513,7 @@ fn decode_rejects_an_out_of_domain_parameter_preferred_type_142() {
 
 #[test]
 fn decode_admits_pcurve_whose_source_intervals_reach_support_bounds() {
-    let result = IgesCodec
-        .decode(
-            &mut Cursor::new(subrange_nurbs_surface_boundary_file_with_source_precision()),
-            &DecodeOptions::default(),
-        )
-        .unwrap();
+    let result = decode(subrange_nurbs_surface_boundary_file_with_source_precision());
 
     assert!(
         result
@@ -538,11 +525,13 @@ fn decode_admits_pcurve_whose_source_intervals_reach_support_bounds() {
         "losses={:#?}",
         result.report().losses
     );
-    assert!(!result
-        .report()
-        .losses
-        .iter()
-        .any(|loss| { loss.code == IgesLossCode::BoundaryPcurveOutsideSupportDomain.kind() }));
+    assert_eq!(
+        code_count(
+            result.report(),
+            IgesLossCode::BoundaryPcurveOutsideSupportDomain
+        ),
+        0
+    );
     let coedge = result
         .ir()
         .geometry
@@ -1054,15 +1043,11 @@ fn a_trimmed_cylinder_with_no_boundary_is_a_partial_face_with_no_loop() {
 
 #[test]
 fn decode_rejects_a_nonzero_implicit_outer_boundary_pointer() {
-    let result = IgesCodec
-        .decode(
-            &mut Cursor::new(parameter_domain_trimmed_surface_file("144,1,0,0,3;")),
-            &DecodeOptions::default(),
-        )
-        .unwrap();
-    assert!(result.report().losses.iter().any(|loss| loss
-        .message
-        .contains("outer-boundary pointer is neither zero nor omitted")));
+    let result = decode(parameter_domain_trimmed_surface_file("144,1,0,0,3;"));
+    assert!(mentions(
+        result.report(),
+        "outer-boundary pointer is neither zero nor omitted"
+    ));
 }
 
 #[test]
@@ -1194,16 +1179,11 @@ fn linear_boundary_relationship_rejects_a_self_intersecting_outer_boundary() {
 
 #[test]
 fn decode_rejects_a_linear_type_144_inner_boundary_outside_the_outer() {
-    let result = IgesCodec
-        .decode(
-            &mut Cursor::new(trimmed_plane_with_boundaries_and_inner(
-                "106,1,5,0,0,0,1,0,1,1,0,1,0,0;",
-                "106,1,5,0,0.75,0.25,1.25,0.25,1.25,0.75,0.75,0.75,0.75,0.25;",
-                "144,1,1,1,7,13;",
-            )),
-            &DecodeOptions::default(),
-        )
-        .unwrap();
+    let result = decode(trimmed_plane_with_boundaries_and_inner(
+        "106,1,5,0,0,0,1,0,1,1,0,1,0,0;",
+        "106,1,5,0,0.75,0.25,1.25,0.25,1.25,0.75,0.75,0.75,0.75,0.25;",
+        "144,1,1,1,7,13;",
+    ));
 
     assert!(!result
         .ir()
@@ -1211,25 +1191,19 @@ fn decode_rejects_a_linear_type_144_inner_boundary_outside_the_outer() {
         .faces
         .iter()
         .any(|face| face.id.as_str() == "iges:model:face#D15"));
-    assert!(result.report().losses.iter().any(|loss| {
-        crate::test_support::reports(loss, IgesLossCode::GeometryNotProjected)
-            && loss
-                .message
-                .contains("trimmed-surface boundary loops are not simple")
-    }));
+    assert!(reports_text(
+        result.report(),
+        IgesLossCode::GeometryNotProjected,
+        "trimmed-surface boundary loops are not simple"
+    ));
 }
 
 #[test]
 fn decode_rejects_a_trimmed_surface_pointer_to_a_non_type_142_entity() {
-    let result = IgesCodec
-        .decode(
-            &mut Cursor::new(trimmed_plane_with_boundaries(
-                "106,1,5,0,0,0,1,0,1,1,0,1,0,0;",
-                "144,1,1,1,5,13;",
-            )),
-            &DecodeOptions::default(),
-        )
-        .unwrap();
+    let result = decode(trimmed_plane_with_boundaries(
+        "106,1,5,0,0,0,1,0,1,1,0,1,0,0;",
+        "144,1,1,1,5,13;",
+    ));
     assert!(!result
         .ir()
         .geometry
@@ -1318,14 +1292,9 @@ fn decode_brackets_curve_on_surface_carrier_agreement_at_the_global_resolution()
         let shifted_one = 1.0 + shift.parse::<f64>().unwrap();
         let shifted_outer =
             format!("106,1,5,0,{shift},0,{shifted_one},0,{shifted_one},1,{shift},1,{shift},0;");
-        let result = IgesCodec
-            .decode(
-                &mut Cursor::new(trimmed_plane_with_inner_loop_and_outer_pcurve(
-                    &shifted_outer,
-                )),
-                &DecodeOptions::default(),
-            )
-            .unwrap();
+        let result = decode(trimmed_plane_with_inner_loop_and_outer_pcurve(
+            &shifted_outer,
+        ));
         assert_eq!(
             result
                 .ir()
@@ -1337,15 +1306,14 @@ fn decode_brackets_curve_on_surface_carrier_agreement_at_the_global_resolution()
             "{shift}"
         );
         assert_eq!(
-            result.report().losses.iter().any(|loss| loss
-                .message
-                .contains("carriers disagree beyond the minimum resolution")),
+            mentions(
+                result.report(),
+                "carriers disagree beyond the minimum resolution"
+            ),
             !decoded,
             "{shift}"
         );
-        let validation =
-            cadmpeg_ir::validate_neutral(result.ir()).expect("validate the neutral model");
-        assert!(validation.is_ok(), "{:#?}", validation.findings);
+        assert_valid_model(result.ir());
     }
 }
 
@@ -1486,12 +1454,7 @@ fn decode_retains_agreeing_pcurves_when_type_141_prefers_model_curves() {
 fn decode_brackets_type_141_pcurve_agreement_at_the_global_resolution() {
     for (shift, decoded) in [("0.000999", true), ("0.001001", false)] {
         let shifted = format!("126,1,1,1,0,1,0,0,0,1,1,1,1,{shift},0,0,1,1,0,0,1,0,0,1;");
-        let result = IgesCodec
-            .decode(
-                &mut Cursor::new(multi_pcurve_boundary_file_with_first_pcurve(&shifted)),
-                &DecodeOptions::default(),
-            )
-            .unwrap();
+        let result = decode(multi_pcurve_boundary_file_with_first_pcurve(&shifted));
         assert_eq!(
             result
                 .ir()
@@ -1503,15 +1466,14 @@ fn decode_brackets_type_141_pcurve_agreement_at_the_global_resolution() {
             "{shift}"
         );
         assert_eq!(
-            result.report().losses.iter().any(|loss| loss
-                .message
-                .contains("curve-on-surface carriers disagree beyond the minimum resolution")),
+            mentions(
+                result.report(),
+                "curve-on-surface carriers disagree beyond the minimum resolution"
+            ),
             !decoded,
             "{shift}"
         );
-        let validation =
-            cadmpeg_ir::validate_neutral(result.ir()).expect("validate the neutral model");
-        assert!(validation.is_ok(), "{:#?}", validation.findings);
+        assert_valid_model(result.ir());
     }
 }
 
@@ -1623,12 +1585,7 @@ fn decode_preserves_ordered_loop_pcurve_collection_and_isoparametric_flags() {
 fn decode_brackets_explicit_loop_pcurve_agreement_at_the_global_resolution() {
     for (shift, decoded) in [("0.000999", true), ("0.001001", false)] {
         let shifted = format!("126,1,1,1,0,1,0,0,0,1,1,1,1,{shift},0,0,0.5,0,0,0,1,0,0,1;");
-        let result = IgesCodec
-            .decode(
-                &mut Cursor::new(explicit_multi_pcurve_loop_file_with_first_pcurve(&shifted)),
-                &DecodeOptions::default(),
-            )
-            .unwrap();
+        let result = decode(explicit_multi_pcurve_loop_file_with_first_pcurve(&shifted));
         assert_eq!(
             result
                 .ir()
@@ -1640,15 +1597,14 @@ fn decode_brackets_explicit_loop_pcurve_agreement_at_the_global_resolution() {
             "{shift}"
         );
         assert_eq!(
-            result.report().losses.iter().any(|loss| loss
-                .message
-                .contains("loop edge-use pcurves disagree with the edge vertices")),
+            mentions(
+                result.report(),
+                "loop edge-use pcurves disagree with the edge vertices"
+            ),
             !decoded,
             "{shift}"
         );
-        let validation =
-            cadmpeg_ir::validate_neutral(result.ir()).expect("validate the neutral model");
-        assert!(validation.is_ok(), "{:#?}", validation.findings);
+        assert_valid_model(result.ir());
     }
 }
 

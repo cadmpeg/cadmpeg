@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
+use crate::test_support::{decode, iges_arena};
 use std::io::Cursor;
 
 use cadmpeg_ir::codec::{Codec, DecodeOptions};
@@ -207,19 +208,16 @@ fn decode_native_counted_lists_do_not_expose_partial_prefixes() {
 
 #[test]
 fn decode_type_406_form_11_does_not_expose_a_partial_independent_prefix() {
-    let bytes = owned_test_file(&[OwnedTestEntity {
-        entity_type: 406,
-        form: 11,
-        label: "TABLATE".into(),
-        status: "00000200",
-        parameters: "406,8,5,1,2,1,2,1,99,10;".into(),
-    }]);
-    let result = IgesCodec
-        .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
-        .unwrap();
-    let native = result.ir().native.namespace_any("iges").unwrap();
-    let entity = &native.arenas()["entities"][0];
-    let property = &native.arenas()["properties"][0];
+    let bytes = owned_test_file(&[OwnedTestEntity::new(
+        406,
+        11,
+        "TABLATE",
+        "00000200",
+        "406,8,5,1,2,1,2,1,99,10;",
+    )]);
+    let result = decode(bytes);
+    let entity = &iges_arena(&result, "entities")[0];
+    let property = &iges_arena(&result, "properties")[0];
 
     assert_eq!(
         crate::test_support::native_parameters(&result, entity)
@@ -241,18 +239,15 @@ fn decode_type_406_form_11_does_not_expose_a_partial_independent_prefix() {
 
 #[test]
 fn decode_type_406_form_11_does_not_expose_zero_count_independent_values() {
-    let bytes = owned_test_file(&[OwnedTestEntity {
-        entity_type: 406,
-        form: 11,
-        label: "ZCOUNT".into(),
-        status: "00000200",
-        parameters: "406,5,5,1,1,1,0,1,1,1,3;".into(),
-    }]);
-    let result = IgesCodec
-        .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
-        .unwrap();
-    let native = result.ir().native.namespace_any("iges").unwrap();
-    let property = &native.arenas()["properties"][0];
+    let bytes = owned_test_file(&[OwnedTestEntity::new(
+        406,
+        11,
+        "ZCOUNT",
+        "00000200",
+        "406,5,5,1,1,1,0,1,1,1,3;",
+    )]);
+    let result = decode(bytes);
+    let property = &iges_arena(&result, "properties")[0];
 
     assert_eq!(property.fields().unwrap()["declared_dependent_count"], 1);
     assert!(property.fields().unwrap()["independent_variables"]
@@ -268,27 +263,12 @@ fn decode_type_406_form_11_does_not_expose_zero_count_independent_values() {
 #[test]
 fn decode_definition_levels_stop_before_trailing_property_group() {
     let bytes = owned_test_file(&[
-        OwnedTestEntity {
-            entity_type: 406,
-            form: 1,
-            label: "LEVELS".into(),
-            status: "00000200",
-            parameters: "406,3,7,0,1,0,1,3;".into(),
-        },
-        OwnedTestEntity {
-            entity_type: 406,
-            form: 7,
-            label: "PROP".into(),
-            status: "00000200",
-            parameters: "406,1,1HX;".into(),
-        },
+        OwnedTestEntity::new(406, 1, "LEVELS", "00000200", "406,3,7,0,1,0,1,3;"),
+        OwnedTestEntity::new(406, 7, "PROP", "00000200", "406,1,1HX;"),
     ]);
-    let result = IgesCodec
-        .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
-        .unwrap();
-    let native = result.ir().native.namespace_any("iges").unwrap();
-    let entity = &native.arenas()["entities"][0];
-    let levels = &native.arenas()["definition_levels"][0];
+    let result = decode(bytes);
+    let entity = &iges_arena(&result, "entities")[0];
+    let levels = &iges_arena(&result, "definition_levels")[0];
 
     assert_eq!(
         entity.fields().unwrap()["property_links"][0],
@@ -304,27 +284,12 @@ fn decode_definition_levels_stop_before_trailing_property_group() {
 #[test]
 fn decode_label_display_defaulted_final_placement_rejects_trailing_property_group() {
     let bytes = owned_test_file(&[
-        OwnedTestEntity {
-            entity_type: 402,
-            form: 5,
-            label: "LABELS".into(),
-            status: "00000200",
-            parameters: "402,2,1,0,0,0,0,0,1,0,1,3;".into(),
-        },
-        OwnedTestEntity {
-            entity_type: 406,
-            form: 7,
-            label: "PROP".into(),
-            status: "00000200",
-            parameters: "406,1,1HX;".into(),
-        },
+        OwnedTestEntity::new(402, 5, "LABELS", "00000200", "402,2,1,0,0,0,0,0,1,0,1,3;"),
+        OwnedTestEntity::new(406, 7, "PROP", "00000200", "406,1,1HX;"),
     ]);
-    let result = IgesCodec
-        .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
-        .unwrap();
-    let native = result.ir().native.namespace_any("iges").unwrap();
-    let entity = &native.arenas()["entities"][0];
-    let associativity = &native.arenas()["associativities"][0];
+    let result = decode(bytes);
+    let entity = &iges_arena(&result, "entities")[0];
+    let associativity = &iges_arena(&result, "associativities")[0];
 
     assert!(entity.fields().unwrap()["property_links"][0].is_null());
     assert_eq!(associativity.fields().unwrap()["declared_count"], 2);
@@ -936,26 +901,11 @@ fn decode_text_score_forms_uses_counted_ranges_before_trailing_associations() {
 #[test]
 fn decode_recalculable_dimension_reads_a_defaulted_final_tuple() {
     let bytes = owned_test_file(&[
-        OwnedTestEntity {
-            entity_type: 202,
-            form: 0,
-            label: "DIM".into(),
-            status: "00000200",
-            parameters: "202,0,0,0,0,0,0,0,0,0;".into(),
-        },
-        OwnedTestEntity {
-            entity_type: 402,
-            form: 21,
-            label: "RECALC".into(),
-            status: "00000200",
-            parameters: "402,1,1,1,0,0.0,1,0,0.0;".into(),
-        },
+        OwnedTestEntity::new(202, 0, "DIM", "00000200", "202,0,0,0,0,0,0,0,0,0;"),
+        OwnedTestEntity::new(402, 21, "RECALC", "00000200", "402,1,1,1,0,0.0,1,0,0.0;"),
     ]);
-    let result = IgesCodec
-        .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
-        .unwrap();
-    let native = result.ir().native.namespace_any("iges").unwrap();
-    let associativity = &native.arenas()["associativities"][0];
+    let result = decode(bytes);
+    let associativity = &iges_arena(&result, "associativities")[0];
 
     assert_eq!(
         associativity.fields().unwrap()["declared_geometry_count"],
@@ -975,40 +925,31 @@ fn decode_recalculable_dimension_reads_a_defaulted_final_tuple() {
 #[test]
 fn decode_array_positions_stop_at_the_do_dont_flag() {
     let bytes = owned_test_file(&[
-        OwnedTestEntity {
-            entity_type: 116,
-            form: 0,
-            label: "BASE".into(),
-            status: "00000200",
-            parameters: "116,0,0,0;".into(),
-        },
-        OwnedTestEntity {
-            entity_type: 412,
-            form: 0,
-            label: "RECT".into(),
-            status: "00000200",
-            parameters: "412,1,1.0,0,0,0,2,2,1.0,1.0,0.0,2,0,1;".into(),
-        },
-        OwnedTestEntity {
-            entity_type: 414,
-            form: 0,
-            label: "CIRC".into(),
-            status: "00000200",
-            parameters: "414,1,4,0,0,0,1.0,0.0,90.0,2,0,1;".into(),
-        },
+        OwnedTestEntity::new(116, 0, "BASE", "00000200", "116,0,0,0;"),
+        OwnedTestEntity::new(
+            412,
+            0,
+            "RECT",
+            "00000200",
+            "412,1,1.0,0,0,0,2,2,1.0,1.0,0.0,2,0,1;",
+        ),
+        OwnedTestEntity::new(
+            414,
+            0,
+            "CIRC",
+            "00000200",
+            "414,1,4,0,0,0,1.0,0.0,90.0,2,0,1;",
+        ),
     ]);
-    let result = IgesCodec
-        .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
-        .unwrap();
+    let result = decode(bytes);
 
-    let native = result.ir().native.namespace_any("iges").unwrap();
-    let rectangular = &native.arenas()["rectangular_arrays"][0];
+    let rectangular = &iges_arena(&result, "rectangular_arrays")[0];
     assert!(rectangular.fields().unwrap()["positions"]
         .as_array()
         .unwrap()
         .is_empty());
 
-    let circular = &native.arenas()["circular_arrays"][0];
+    let circular = &iges_arena(&result, "circular_arrays")[0];
     assert!(circular.fields().unwrap()["positions"]
         .as_array()
         .unwrap()
