@@ -80,6 +80,7 @@ fn the_result_record_decodes_and_the_feature_record_is_retained() {
     let (ctx, _) = DecodeContext::from_root_bytes(&payload, &arena, &policy).unwrap();
     let decoded = transfer(
         &ctx,
+        cadmpeg_ir::codec::Codec::native_token(&crate::IronCadCodec),
         CadIr::empty(),
         bodies,
         super::Scene::default(),
@@ -124,6 +125,7 @@ fn given_up(payload: &[u8], bodies: Bodies, losses: Vec<LossNote>) -> (LossNote,
     let (ctx, _) = DecodeContext::from_root_bytes(payload, &arena, &policy).unwrap();
     let decoded = transfer(
         &ctx,
+        cadmpeg_ir::codec::Codec::native_token(&crate::IronCadCodec),
         CadIr::empty(),
         bodies,
         super::Scene::default(),
@@ -180,6 +182,7 @@ fn a_face_on_an_unrecognized_surface_record_is_charged() {
     let (ctx, _) = DecodeContext::from_root_bytes(&payload, &arena, &policy).unwrap();
     let decoded = transfer(
         &ctx,
+        cadmpeg_ir::codec::Codec::native_token(&crate::IronCadCodec),
         CadIr::empty(),
         bodies,
         super::Scene::default(),
@@ -217,6 +220,7 @@ fn assumed_helix_axes_are_charged() {
         let (ctx, _) = DecodeContext::from_root_bytes(&payload, &arena, &policy).unwrap();
         let decoded = transfer(
             &ctx,
+            cadmpeg_ir::codec::Codec::native_token(&crate::IronCadCodec),
             CadIr::empty(),
             bodies,
             super::Scene::default(),
@@ -348,6 +352,7 @@ fn a_face_whose_surface_names_no_record_is_given_up_in_its_result_record() {
     let (ctx, _) = DecodeContext::from_root_bytes(&payload, &arena, &policy).unwrap();
     let decoded = transfer(
         &ctx,
+        cadmpeg_ir::codec::Codec::native_token(&crate::IronCadCodec),
         CadIr::empty(),
         bodies,
         super::Scene::default(),
@@ -395,6 +400,7 @@ fn a_sole_result_record_gives_up_its_withheld_face_under_the_unqualified_id() {
     let (ctx, _) = DecodeContext::from_root_bytes(&payload, &arena, &policy).unwrap();
     let decoded = transfer(
         &ctx,
+        cadmpeg_ir::codec::Codec::native_token(&crate::IronCadCodec),
         CadIr::empty(),
         bodies,
         super::Scene::default(),
@@ -617,6 +623,7 @@ fn a_body_property_set_names_the_body_and_a_searched_matrix_is_charged() {
     let (ctx, _) = DecodeContext::from_root_bytes(&payload, &arena, &policy).unwrap();
     let decoded = transfer(
         &ctx,
+        cadmpeg_ir::codec::Codec::native_token(&crate::IronCadCodec),
         CadIr::empty(),
         bodies,
         scene,

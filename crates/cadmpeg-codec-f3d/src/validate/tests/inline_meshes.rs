@@ -12,7 +12,12 @@ fn findings(change: impl Fn(&mut F3dNative)) -> usize {
         let mut native = f3d_native(ir);
         assert_eq!(native.design_inline_meshes.len(), 1);
         change(&mut native);
-        let ctx = super::super::Ctx::new(ir, &native, service);
+        let ctx = super::super::Ctx::new(
+            ir,
+            &native,
+            service,
+            cadmpeg_ir::codec::Codec::native_token(&crate::F3dCodec),
+        );
         let mut findings = Vec::new();
         super::super::design_records::validate_inline_meshes(&ctx, &mut findings);
         findings.len()

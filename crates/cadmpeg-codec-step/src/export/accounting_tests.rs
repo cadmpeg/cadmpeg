@@ -24,7 +24,7 @@ fn pmi_dropped_by_schema_does_not_skip_later_losses() {
         .into_parts()
         .0;
     ir.native
-        .namespace_mut(cadmpeg_ir::codec_id!("f3d"))
+        .namespace_any_mut(cadmpeg_ir::codec_id!("f3d"))
         .arenas_mut()
         .insert(
             cadmpeg_core::nonblank_literal!("asm_histories"),

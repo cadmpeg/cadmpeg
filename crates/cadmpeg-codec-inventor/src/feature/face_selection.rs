@@ -1028,7 +1028,7 @@ pub(crate) fn assumption_losses(
         notes.push(crate::loss::InventorLossCode::FeatureFaceJoinRepeatedAttribute.note(format!("{repeated} face-selecting feature(s) select a face through a matching attribute that repeats on its owner; the selection assumes that the copies state one selection.")));
     }
     if modified > 0 {
-        notes.push(crate::loss::InventorLossCode::FeatureShellFaceStateAssumed.note(format!("{modified} Shell feature(s) remove a face through a selector with state 2; the selection assumes that the state does not change the matched face.")));
+        notes.push(crate::loss::InventorLossCode::FeatureShellFaceStateAssumed.note(format!("{modified} Shell feature(s) select a face through a selector with state 2; the selection assumes that the state does not change the matched face.")));
     }
     if unshared > 0 {
         notes.push(crate::loss::InventorLossCode::FeatureFaceJoinUnsharedFamily.note(format!("{unshared} face-selecting feature(s) select a face with a generated-name family that shares no feature with the selector; the selection assumes that another family of the face identifies it.")));

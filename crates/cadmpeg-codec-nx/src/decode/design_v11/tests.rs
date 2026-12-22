@@ -92,10 +92,18 @@ pub(super) fn project_history(ir: &mut CadIr, history: &History) -> Vec<LossNote
             .map(|id| json!({ "id": id }))
             .collect::<Vec<_>>();
         ir.native
-            .namespace_mut(cadmpeg_ir::codec_id!("nx"))
+            .namespace_any_mut(cadmpeg_ir::codec_id!("nx"))
             .set_arena(ctx, "history_records", &records)
             .expect("native records");
-        project(ctx, ir, &definition, history, &mut losses).expect("projection");
+        project(
+            ctx,
+            cadmpeg_ir::codec::Codec::native_token(&crate::NxCodec),
+            ir,
+            &definition,
+            history,
+            &mut losses,
+        )
+        .expect("projection");
     });
     losses
 }
@@ -135,7 +143,7 @@ fn segment_backed_input_without_operations_uses_expression_scope() {
     let mut ir = CadIr::empty();
     ir.geometry.bodies = vec![body("1")];
     crate::test_support::with_decode_context(|ctx| {
-        ir.native.namespace_mut(cadmpeg_ir::codec_id!("nx")).set_arena(ctx, "segment_body_bindings", &[json!({
+        ir.native.namespace_any_mut(cadmpeg_ir::codec_id!("nx")).set_arena(ctx, "segment_body_bindings", &[json!({
             "id": "nx:segment-body-bindings:binding#1", "stream_link": "nx:segment-stream-links:link#1", "stream_ordinal": 0,
             "stream_kind": "partition", "body_object_index": 1, "body_alias_object_index": 2,
             "stream_role": 19, "source_offset": 0
@@ -157,7 +165,7 @@ fn a_body_named_by_an_operation_is_not_unproduced() {
     let mut ir = CadIr::empty();
     ir.geometry.bodies = vec![body("1"), body("2")];
     crate::test_support::with_decode_context(|ctx| {
-        ir.native.namespace_mut(cadmpeg_ir::codec_id!("nx")).set_arena(ctx, "segment_body_bindings", &[json!({
+        ir.native.namespace_any_mut(cadmpeg_ir::codec_id!("nx")).set_arena(ctx, "segment_body_bindings", &[json!({
             "id": "nx:segment-body-bindings:binding#1", "stream_link": "nx:segment-stream-links:link#1", "stream_ordinal": 0,
             "stream_kind": "partition", "body_object_index": 1, "body_alias_object_index": 2,
             "stream_role": 19, "source_offset": 0
@@ -189,7 +197,7 @@ fn a_segment_named_by_a_body_write_use_is_not_unproduced() {
         let mut ir = CadIr::empty();
         ir.geometry.bodies = vec![body("1")];
         crate::test_support::with_decode_context(|ctx| {
-            let namespace = ir.native.namespace_mut(cadmpeg_ir::codec_id!("nx"));
+            let namespace = ir.native.namespace_any_mut(cadmpeg_ir::codec_id!("nx"));
             namespace.set_arena(ctx, "segment_body_bindings", &[json!({"id":"nx:segment-body-bindings:binding#1", "stream_link":"nx:segment-stream-links:link#1", "stream_ordinal":0, "stream_kind":"partition", "body_object_index":1, "body_alias_object_index":2, "stream_role":19, "source_offset":0})]).unwrap();
             namespace.set_arena(ctx, arena, &[use_record]).unwrap();
         });
@@ -225,7 +233,7 @@ pub(super) fn install_expressions(ir: &mut CadIr, rows: &[(&str, &str, &str, Opt
         })
         .collect::<Vec<_>>();
     ir.native
-        .namespace_mut(cadmpeg_ir::codec_id!("nx"))
+        .namespace_any_mut(cadmpeg_ir::codec_id!("nx"))
         .set_arena(&ctx, "expressions", &records)
         .unwrap();
 }
@@ -1227,7 +1235,7 @@ fn a_write_carries_the_owner_and_value_of_an_nx_expression() {
                 .is_some_and(|name| name.as_str() == "p103")
         })
         .expect("design parameter");
-    let expressions = &ir.native.namespace("nx").unwrap().arenas()["expressions"];
+    let expressions = &ir.native.namespace_any("nx").unwrap().arenas()["expressions"];
     let source = expressions
         .iter()
         .map(|record| json::to_value(record).unwrap())

@@ -11,6 +11,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use cadmpeg_core::decode::{u64_from_index, DecodeContext, ParseError, View};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::ids::OccurrenceId;
+use cadmpeg_ir::native::NativeToken;
 use cadmpeg_ir::report::loss::LossNote;
 
 use crate::container::ContainerScan;
@@ -207,6 +208,7 @@ fn read(
 
 pub(crate) fn collect(
     ctx: &DecodeContext<'_>,
+    token: NativeToken,
     scan: &ContainerScan<'_>,
     ir: &mut cadmpeg_ir::CadIr,
     losses: &mut Vec<LossNote>,
@@ -223,17 +225,18 @@ pub(crate) fn collect(
     }
     let present = !rows.is_empty();
     ir.native
-        .namespace_mut(cadmpeg_ir::codec_id!("f3d"))
+        .own_mut(token)
         .set_arena(ctx, "display_poses", &rows)?;
     Ok(present)
 }
 
 pub(crate) fn sources(
     ctx: &DecodeContext<'_>,
+    token: NativeToken,
     scan: &ContainerScan<'_>,
     ir: &cadmpeg_ir::CadIr,
 ) -> Result<Sources, CodecError> {
-    let Some(native) = ir.native.namespace("f3d") else {
+    let Some(native) = ir.native.own(token) else {
         return Ok(Sources::new());
     };
     let spaces = native.arena_as_for_decode(ctx, "design_component_naming_spaces")?;
@@ -275,12 +278,13 @@ pub(crate) fn sources(
 
 pub(crate) fn bind(
     ctx: &DecodeContext<'_>,
+    token: NativeToken,
     ir: &mut cadmpeg_ir::CadIr,
     sources: &Sources,
     instance_scopes: &BTreeMap<OccurrenceId, String>,
     losses: &mut Vec<LossNote>,
 ) -> Result<(), CodecError> {
-    let Some(native) = ir.native.namespace("f3d") else {
+    let Some(native) = ir.native.own(token) else {
         return Ok(());
     };
     let mut rows: Vec<DisplayPose> = native.arena_as_for_decode(ctx, "display_poses")?;
@@ -394,7 +398,7 @@ pub(crate) fn bind(
         losses.push(F3dLossCode::SceneOverrideAmbiguous.note(format!("{ambiguous} display override row(s) share their alternating record-index path with multiple neutral occurrences")));
     }
     ir.native
-        .namespace_mut(cadmpeg_ir::codec_id!("f3d"))
+        .own_mut(token)
         .set_arena(ctx, "display_poses", &rows)?;
     Ok(())
 }

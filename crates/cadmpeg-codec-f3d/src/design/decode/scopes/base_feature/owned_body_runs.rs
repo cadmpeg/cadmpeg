@@ -38,8 +38,8 @@ pub(super) fn decode(
     };
     let mut cursor = 0;
     let mut run = || -> Result<Option<Vec<DesignBaseFeatureEntry<u64>>>, CodecError> {
-        let mut entries = ctx.alloc_filled(
-            count.get(),
+        let mut entries = ctx.alloc_filled_bounded(
+            count,
             DesignBaseFeatureEntry {
                 value: 0,
                 offset: 0,

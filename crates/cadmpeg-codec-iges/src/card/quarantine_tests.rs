@@ -89,7 +89,7 @@ fn a_line_carrying_two_cards_divides_into_cards_with_one_framing_loss() {
 
     assert_eq!(decoded_position(&result), COORDINATES);
     assert_eq!(
-        result.ir().native.namespace("iges").unwrap().arenas()["cards"].len(),
+        result.ir().native.namespace_any("iges").unwrap().arenas()["cards"].len(),
         4
     );
     assert_eq!(framing_losses(result.report()), 1);
@@ -118,7 +118,7 @@ fn a_misnumbered_section_charges_one_framing_loss_and_keeps_positional_identity(
 
     let result = decode(bytes);
 
-    let native = result.ir().native.namespace("iges").unwrap();
+    let native = result.ir().native.namespace_any("iges").unwrap();
     assert_eq!(
         native.arenas()["entities"][0].id(),
         "iges:entity:directory#1"
