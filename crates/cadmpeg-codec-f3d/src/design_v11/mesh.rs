@@ -33,6 +33,9 @@ pub(super) fn mesh(
     if !stored.deviations.is_empty() {
         source.unstated("the nonstandard scope fields");
     }
+    if stored.output_geometry.is_none() && !matches!(stored.settings, DesignMeshSettings::Remove) {
+        source.unstated("the mesh that the operation makes");
+    }
     let kind = match stored.settings {
         DesignMeshSettings::Reduce {
             tolerance_owner,

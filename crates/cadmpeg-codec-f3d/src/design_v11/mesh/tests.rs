@@ -190,6 +190,31 @@ fn a_reverse_normals_and_a_remove_state_each_source_body() {
     }
 }
 
+/// A null output reference keeps the mesh geometry, which the operation does
+/// not state. A remove stores no geometry reference.
+#[test]
+fn an_operation_that_makes_no_mesh_is_reported() {
+    let without_output = |mut document: Document| {
+        let scope = &mut document.records.design_parameter_scopes[0];
+        scope.mesh_operation.as_mut().unwrap().output_geometry = None;
+        document.stated()
+    };
+    let smooth = DesignMeshSettings::Smooth {
+        smoothness_owner: None,
+    };
+    for operation in [
+        reduce(1),
+        document(smooth, &[BODY]),
+        document(DesignMeshSettings::ReverseNormals, &[BODY]),
+    ] {
+        assert!(!operation.stated().lost("the mesh that the operation makes"));
+        let stated = without_output(operation);
+        assert!(stated.marked && stated.lost("the mesh that the operation makes"));
+        assert_eq!(names(&feature(&stated).source), [i64::from(BODY)]);
+    }
+    assert!(without_output(document(DesignMeshSettings::Remove, &[BODY])).complete());
+}
+
 #[test]
 fn a_source_member_of_another_selection_form_keeps_the_feature_native() {
     let whole = document(DesignMeshSettings::Remove, &[BODY]).stated();
