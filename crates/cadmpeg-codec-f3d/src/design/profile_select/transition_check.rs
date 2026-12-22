@@ -4,18 +4,21 @@
 
 use super::own_rings::{self, Ring};
 use super::{
-    native_stream, DesignOperandRole, DesignParameterScope, ScopedExtrudeProfileResolution,
-    SketchCurveSelectionResolution,
+    native_stream, profile_curve_selection_candidates, DesignOperandRole, DesignParameterScope,
+    ScopedExtrudeProfileResolution, SketchCurveSelectionResolution,
 };
 use crate::design::geometry::{
-    boundary_use_samples_indexed, entities_share_carrier, point_in_polygon,
-    profile_loop_contains_points,
+    boundary_use_carrier_indexed, boundary_use_samples_indexed, entities_share_carrier,
+    point_in_polygon, profile_nesting, sketch_geometry_parameter_range, BoundaryCarrier,
 };
-use crate::design::profiles::{PlanarProfileRef, SketchProfileRegion};
-use crate::design::sketches::Sketch;
+use crate::design::profiles::{PlanarProfileRef, SketchProfileBoundaryUse, SketchProfileRegion};
+use crate::design::sketches::{Sketch, SketchGeometry};
+use crate::records::topology::construction::DesignConstructionOperandGroup;
 use crate::records::topology::sketch_profile::DesignSketchProfileOperand;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::ids::SketchEntityId;
+use cadmpeg_ir::design::ops::sketch::PlanarCurve;
+use cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange;
 use cadmpeg_ir::math::Point2;
 use std::collections::{HashMap, HashSet};
 
@@ -24,7 +27,7 @@ const CHORDS_PER_USE: u32 = 32;
 
 /// What the stored rings say about the regions of a transition.
 pub(super) enum Checked {
-    /// The regions are the ones that the rings state.
+    /// The regions cover the area that the rings state.
     Agrees,
     /// Nothing contradicts these regions, and not every ring closes.
     Assumed(PlanarProfileRef),
@@ -75,22 +78,30 @@ pub(super) fn of_extrude(
     }
 }
 
+/// The profile groups of `scope`.
+fn profile_groups<'a>(
+    scope: &'a DesignParameterScope,
+    selection: &SketchCurveSelectionResolution<'a>,
+) -> impl Iterator<Item = &'a DesignConstructionOperandGroup> {
+    selection.groups.iter().filter(move |group| {
+        native_stream(&group.id) == native_stream(&scope.id)
+            && group.scope_record_index == scope.record_index
+            && group.role() == DesignOperandRole::PROFILE
+    })
+}
+
 /// Whether a profile group of `scope` selects curves.
 fn names_curves(
     scope: &DesignParameterScope,
     selection: &SketchCurveSelectionResolution<'_>,
 ) -> bool {
-    let stream = native_stream(&scope.id);
-    selection.groups.iter().any(|group| {
-        native_stream(&group.id) == stream
-            && group.scope_record_index == scope.record_index
-            && group.role() == DesignOperandRole::PROFILE
-            && selection.profile_curves.iter().any(|curves| {
-                native_stream(&curves.id) == stream
-                    && curves.scope_record_index == group.scope_record_index
-                    && curves.group_record_index == group.record_index
-                    && !curves.groups.is_empty()
-            })
+    profile_groups(scope, selection).any(|group| {
+        selection.profile_curves.iter().any(|curves| {
+            native_stream(&curves.id) == native_stream(&group.id)
+                && curves.scope_record_index == group.scope_record_index
+                && curves.group_record_index == group.record_index
+                && !curves.groups.is_empty()
+        })
     })
 }
 
@@ -169,17 +180,20 @@ fn of_operand(
     Ok(Some(stored))
 }
 
-/// The stored rings of a profile group, when all of them close.
+/// The stored rings of a profile group.
 fn of_group(
     scope: &DesignParameterScope,
     sketch: &Sketch,
     selection: &SketchCurveSelectionResolution<'_>,
     resolution: ScopedExtrudeProfileResolution<'_>,
 ) -> Result<Option<Stored>, CodecError> {
-    let Some(PlanarProfileRef::SketchRegions {
+    let Some(own) = own_rings::of_extrude(scope, selection, resolution)? else {
+        return Ok(of_open_group(scope, sketch, selection));
+    };
+    let PlanarProfileRef::SketchRegions {
         sketch: owner,
         regions,
-    }) = own_rings::of_extrude(scope, selection, resolution)?
+    } = own
     else {
         return Ok(None);
     };
@@ -205,53 +219,66 @@ fn of_group(
     }))
 }
 
+/// The curves of a profile group whose rings do not all close.
+fn of_open_group(
+    scope: &DesignParameterScope,
+    sketch: &Sketch,
+    selection: &SketchCurveSelectionResolution<'_>,
+) -> Option<Stored> {
+    let mut groups = profile_groups(scope, selection);
+    let group = groups.next().filter(|_| groups.next().is_none())?;
+    let stream = native_stream(&group.id)?;
+    let (owner, entries) = profile_curve_selection_candidates(
+        group,
+        stream,
+        &selection.path_resolution(),
+        true,
+        true,
+    )?;
+    if owner != sketch.id {
+        return None;
+    }
+    let mut entries = entries.into_iter();
+    let mut stored = Stored {
+        outline: HashSet::new(),
+        named: HashSet::new(),
+        closed: Vec::new(),
+        complete: false,
+        absent: false,
+    };
+    for (ordinal, member) in group.members().iter().enumerate() {
+        let member = selection.profile_curves.iter().find(|curves| {
+            native_stream(&curves.id) == Some(stream)
+                && curves.scope_record_index == group.scope_record_index
+                && curves.group_record_index == group.record_index
+                && usize::try_from(curves.group_member_ordinal).ok() == Some(ordinal)
+                && curves.record_index == member.value
+        })?;
+        for group in &member.groups {
+            let first = group.region.iter().map(|ring| (true, ring));
+            let further = group.further.iter().flatten().map(|ring| (false, ring));
+            for (first, ring) in first.chain(further) {
+                for curves in entries.by_ref().take(ring.entries.len()) {
+                    stored.absent |= curves.is_empty();
+                    if let ([curve], true) = (curves.as_slice(), first) {
+                        stored.outline.insert(curve.clone());
+                    }
+                    stored.named.extend(curves);
+                }
+            }
+        }
+    }
+    Some(stored)
+}
+
 fn compare(
     shown: &PlanarProfileRef,
     stored: Stored,
     sketch: &Sketch,
     resolution: ScopedExtrudeProfileResolution<'_>,
 ) -> Result<Checked, CodecError> {
-    let regions = match shown {
-        PlanarProfileRef::SketchProfiles { profiles, .. } => profiles
-            .as_slice()
-            .iter()
-            .map(|index| SketchProfileRegion::loops(*index, Vec::new()).ok())
-            .collect::<Option<Vec<_>>>(),
-        PlanarProfileRef::SketchRegions { regions, .. } => Some(regions.as_slice().to_vec()),
-        _ => None,
-    };
-    let Some(mut regions) = regions else {
-        return Ok(Checked::Refused);
-    };
-    let holds_outline = {
-        let curves = regions
-            .iter()
-            .map(|region| region_curves(region, sketch))
-            .collect::<Option<Vec<_>>>();
-        curves.is_some_and(|curves| {
-            let held = curves.into_iter().flatten().collect::<HashSet<_>>();
-            stored
-                .outline
-                .iter()
-                .all(|curve| lies_on(curve, held.iter().copied(), resolution))
-        })
-    };
-    let adds_no_outline = outline_curves(&regions, sketch).is_some_and(|outline| {
-        outline
-            .into_iter()
-            .all(|curve| lies_on(curve, stored.named.iter(), resolution))
-    });
-    let mut lacking = Vec::new();
-    let mut undecided = false;
-    for region in &stored.closed {
-        match covers(&regions, region, sketch, resolution)? {
-            Some(true) => {}
-            Some(false) => lacking.push(region.clone()),
-            None => undecided = true,
-        }
-    }
     if stored.complete {
-        if holds_outline && adds_no_outline && lacking.is_empty() && !undecided {
+        if agrees(shown, &stored, sketch, resolution)? {
             return Ok(Checked::Agrees);
         }
         return Ok(
@@ -259,8 +286,19 @@ fn compare(
                 .map_or(Checked::Refused, Checked::Stored),
         );
     }
-    if !holds_outline || !(adds_no_outline || stored.absent) {
+    let Some(mut regions) = shown_regions(shown, |_| Some(Vec::new())) else {
         return Ok(Checked::Refused);
+    };
+    if !holds_outline(&regions, &stored, sketch, resolution)
+        || !(stored.absent || adds_no_outline(&regions, &stored, sketch, resolution))
+    {
+        return Ok(Checked::Refused);
+    }
+    let mut lacking = Vec::new();
+    for region in &stored.closed {
+        if covers(&regions, region, sketch, resolution)? == Some(false) {
+            lacking.push(region.clone());
+        }
     }
     if lacking.is_empty() {
         return Ok(Checked::Assumed(shown.clone()));
@@ -274,6 +312,96 @@ fn compare(
     regions.extend(lacking);
     Ok(PlanarProfileRef::sketch_regions(sketch.id.clone(), regions)
         .map_or(Checked::Refused, Checked::Assumed))
+}
+
+/// Whether `shown` covers the area of the `stored` rings, which all close.
+/// The same curves are around both, every stored region lies in a shown one,
+/// and both areas are equal. `false` when this cannot be measured.
+fn agrees(
+    shown: &PlanarProfileRef,
+    stored: &Stored,
+    sketch: &Sketch,
+    resolution: ScopedExtrudeProfileResolution<'_>,
+) -> Result<bool, CodecError> {
+    let nesting = if matches!(shown, PlanarProfileRef::SketchProfiles { .. }) {
+        profile_nesting(sketch, resolution.entities, resolution.linear_tolerance)
+    } else {
+        None
+    };
+    // The profile of a whole loop leaves out the loops directly inside it.
+    let regions = shown_regions(shown, |index| {
+        nesting
+            .as_ref()?
+            .get(usize::try_from(index).ok()?)?
+            .iter()
+            .map(|hole| u32::try_from(*hole).ok())
+            .collect()
+    });
+    let Some(regions) = regions else {
+        return Ok(false);
+    };
+    if !holds_outline(&regions, stored, sketch, resolution)
+        || !adds_no_outline(&regions, stored, sketch, resolution)
+        || !same_area(&regions, &stored.closed, sketch, resolution)
+    {
+        return Ok(false);
+    }
+    for region in &stored.closed {
+        if covers(&regions, region, sketch, resolution)? != Some(true) {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
+
+/// The regions of `shown`. `holes` gives the holes of a whole loop.
+fn shown_regions(
+    shown: &PlanarProfileRef,
+    holes: impl Fn(u32) -> Option<Vec<u32>>,
+) -> Option<Vec<SketchProfileRegion>> {
+    match shown {
+        PlanarProfileRef::SketchProfiles { profiles, .. } => profiles
+            .as_slice()
+            .iter()
+            .map(|index| SketchProfileRegion::loops(*index, holes(*index)?).ok())
+            .collect(),
+        PlanarProfileRef::SketchRegions { regions, .. } => Some(regions.as_slice().to_vec()),
+        _ => None,
+    }
+}
+
+/// Whether every held curve of the first stored regions is around `regions`.
+fn holds_outline(
+    regions: &[SketchProfileRegion],
+    stored: &Stored,
+    sketch: &Sketch,
+    resolution: ScopedExtrudeProfileResolution<'_>,
+) -> bool {
+    let curves = regions
+        .iter()
+        .map(|region| region_curves(region, sketch))
+        .collect::<Option<Vec<_>>>();
+    curves.is_some_and(|curves| {
+        let held = curves.into_iter().flatten().collect::<HashSet<_>>();
+        stored
+            .outline
+            .iter()
+            .all(|curve| lies_on(curve, held.iter().copied(), resolution))
+    })
+}
+
+/// Whether the stored rings name every curve around `regions`.
+fn adds_no_outline(
+    regions: &[SketchProfileRegion],
+    stored: &Stored,
+    sketch: &Sketch,
+    resolution: ScopedExtrudeProfileResolution<'_>,
+) -> bool {
+    outline_curves(regions, sketch).is_some_and(|outline| {
+        outline
+            .into_iter()
+            .all(|curve| lies_on(curve, stored.named.iter(), resolution))
+    })
 }
 
 /// The curves around `region`.
@@ -323,7 +451,7 @@ fn outline_curves<'a>(
     )
 }
 
-/// Whether `curve` is one of `others` or runs along one of them.
+/// Whether `curve` is one of `others` or lies on the line or circle of one.
 fn lies_on<'a>(
     curve: &SketchEntityId,
     others: impl Iterator<Item = &'a SketchEntityId> + Clone,
@@ -349,7 +477,8 @@ fn covers(
     sketch: &Sketch,
     resolution: ScopedExtrudeProfileResolution<'_>,
 ) -> Result<Option<bool>, CodecError> {
-    let Some(point) = polygons(region, resolution)?.and_then(|rings| inner_point(&rings)) else {
+    let Some(point) = polygons(region, sketch, resolution)?.and_then(|rings| inner_point(&rings))
+    else {
         return Ok(None);
     };
     for region in regions {
@@ -368,56 +497,69 @@ fn contains(
     sketch: &Sketch,
     resolution: ScopedExtrudeProfileResolution<'_>,
 ) -> Result<Option<bool>, CodecError> {
-    let SketchProfileRegion::Loops { loops } = region else {
-        return Ok(polygons(region, resolution)?.map(|rings| in_rings(point, &rings)));
-    };
-    let inside = |index: u32| -> Result<Option<bool>, CodecError> {
-        let Some(profile) = usize::try_from(index)
-            .ok()
-            .and_then(|index| sketch.profiles.get(index))
-        else {
-            return Ok(None);
-        };
-        let inside = profile_loop_contains_points(
-            profile,
-            resolution.entities,
-            &[point],
-            resolution.linear_tolerance,
-            resolution.profile_work,
-            resolution.ctx,
-        )?;
-        Ok(inside.and_then(|inside| inside.first().copied()))
-    };
-    match inside(loops.outer())? {
-        Some(true) => {}
-        other => return Ok(other),
-    }
-    for hole in loops.holes() {
-        match inside(*hole)? {
-            Some(false) => {}
-            Some(true) => return Ok(Some(false)),
-            None => return Ok(None),
-        }
-    }
-    Ok(Some(true))
+    Ok(polygons(region, sketch, resolution)?.map(|rings| in_rings(point, &rings)))
 }
 
-/// The rings of a trimmed region as polygons.
+/// The exterior ring of `region` and then its hole rings. `None` when a loop
+/// has a curve without a parameter range.
+fn boundary_rings(
+    region: &SketchProfileRegion,
+    sketch: &Sketch,
+    resolution: ScopedExtrudeProfileResolution<'_>,
+) -> Option<Vec<Vec<SketchProfileBoundaryUse>>> {
+    let whole_loop = |index: u32| {
+        sketch
+            .profiles
+            .get(usize::try_from(index).ok()?)?
+            .iter()
+            .map(|use_| {
+                let entity = resolution
+                    .profile_work
+                    .find_entity(resolution.entities, &use_.entity)?;
+                let range = match &entity.geometry {
+                    SketchGeometry::Curve(PlanarCurve::Circle { .. }) => {
+                        [0.0, std::f64::consts::TAU]
+                    }
+                    geometry => sketch_geometry_parameter_range(geometry)?,
+                };
+                Some(SketchProfileBoundaryUse {
+                    entity: use_.entity.clone(),
+                    parameter_range: DirectedParameterRange::new(range).ok()?,
+                    reversed: use_.reversed,
+                })
+            })
+            .collect::<Option<Vec<_>>>()
+    };
+    match region {
+        SketchProfileRegion::Loops { loops } => std::iter::once(loops.outer())
+            .chain(loops.holes().iter().copied())
+            .map(whole_loop)
+            .collect(),
+        SketchProfileRegion::Trimmed {
+            outer_boundary,
+            hole_boundaries,
+        } => Some(
+            std::iter::once(outer_boundary)
+                .chain(hole_boundaries)
+                .map(|ring| ring.iter().cloned().collect())
+                .collect(),
+        ),
+    }
+}
+
+/// The rings of `region` as polygons.
 fn polygons(
     region: &SketchProfileRegion,
+    sketch: &Sketch,
     resolution: ScopedExtrudeProfileResolution<'_>,
 ) -> Result<Option<Vec<Vec<Point2>>>, CodecError> {
-    let SketchProfileRegion::Trimmed {
-        outer_boundary,
-        hole_boundaries,
-    } = region
-    else {
+    let Some(boundary) = boundary_rings(region, sketch, resolution) else {
         return Ok(None);
     };
     let mut rings = Vec::new();
-    for ring in std::iter::once(outer_boundary).chain(hole_boundaries) {
+    for ring in &boundary {
         let mut polygon = Vec::new();
-        for use_ in ring.iter() {
+        for use_ in ring {
             let Some(mut points) = boundary_use_samples_indexed(
                 use_,
                 resolution.entities,
@@ -428,6 +570,9 @@ fn polygons(
             else {
                 return Ok(None);
             };
+            if use_.reversed {
+                points.reverse();
+            }
             // The next use starts at the last point.
             points.pop();
             polygon.extend(points);
@@ -435,6 +580,78 @@ fn polygons(
         rings.push(polygon);
     }
     Ok(Some(rings))
+}
+
+/// Whether `left` and `right` have the same area. A boundary that is off by
+/// the linear tolerance changes an area by its length times that tolerance.
+/// `false` when a boundary has another curve than a line or a circular arc.
+fn same_area(
+    left: &[SketchProfileRegion],
+    right: &[SketchProfileRegion],
+    sketch: &Sketch,
+    resolution: ScopedExtrudeProfileResolution<'_>,
+) -> bool {
+    let measure = |regions: &[SketchProfileRegion]| {
+        regions
+            .iter()
+            .try_fold((0.0, 0.0), |(area, length), region| {
+                let (own, around) = area_and_length(region, sketch, resolution)?;
+                Some((area + own, length + around))
+            })
+    };
+    let (Some((left, around_left)), Some((right, around_right))) = (measure(left), measure(right))
+    else {
+        return false;
+    };
+    (left - right).abs() <= resolution.linear_tolerance * (around_left + around_right)
+}
+
+/// The area of `region` and the length of its boundary.
+fn area_and_length(
+    region: &SketchProfileRegion,
+    sketch: &Sketch,
+    resolution: ScopedExtrudeProfileResolution<'_>,
+) -> Option<(f64, f64)> {
+    let mut area = 0.0;
+    let mut length = 0.0;
+    for (position, ring) in boundary_rings(region, sketch, resolution)?
+        .iter()
+        .enumerate()
+    {
+        let mut doubled = 0.0;
+        for use_ in ring {
+            let (swept, run) = match boundary_use_carrier_indexed(
+                use_,
+                resolution.entities,
+                resolution.profile_work,
+            )? {
+                BoundaryCarrier::Line { start, end } => (
+                    start.u * end.v - end.u * start.v,
+                    (end.u - start.u).hypot(end.v - start.v),
+                ),
+                BoundaryCarrier::Arc {
+                    center,
+                    radius,
+                    start,
+                    sweep,
+                } => {
+                    let end = start + sweep;
+                    (
+                        radius * radius * sweep
+                            + radius
+                                * (center.u * (end.sin() - start.sin())
+                                    - center.v * (end.cos() - start.cos())),
+                        radius * sweep.abs(),
+                    )
+                }
+            };
+            doubled += if use_.reversed { -swept } else { swept };
+            length += run;
+        }
+        let enclosed = 0.5 * doubled.abs();
+        area += if position == 0 { enclosed } else { -enclosed };
+    }
+    Some((area, length))
 }
 
 /// Whether `point` is inside an odd number of `rings`.

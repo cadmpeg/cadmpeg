@@ -6275,7 +6275,7 @@ fn analytic_segment_for_entity(
     }
 }
 
-fn sketch_geometry_parameter_range(
+pub(super) fn sketch_geometry_parameter_range(
     geometry: &crate::design::sketches::SketchGeometry,
 ) -> Option<[f64; 2]> {
     match geometry {

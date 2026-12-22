@@ -27,16 +27,20 @@ fn circle(index: usize) -> SketchEntityId {
     SketchEntityId::mint(format!("f3d:model:sketch-entity#{index}")).unwrap()
 }
 
-fn disc(index: usize) -> SketchProfileRegion {
-    SketchProfileRegion::trimmed(
+/// The disc of the circle `outer` without the discs of the circles `holes`.
+fn region(outer: usize, holes: &[usize]) -> SketchProfileRegion {
+    let ring = |index| {
         vec![SketchProfileBoundaryUse {
             entity: circle(index),
             parameter_range: DirectedParameterRange::new([0.0, std::f64::consts::TAU]).unwrap(),
             reversed: false,
-        }],
-        Vec::new(),
-    )
-    .unwrap()
+        }]
+    };
+    SketchProfileRegion::trimmed(ring(outer), holes.iter().copied().map(ring).collect()).unwrap()
+}
+
+fn disc(index: usize) -> SketchProfileRegion {
+    region(index, &[])
 }
 
 fn sketch_id() -> SketchId {
@@ -129,6 +133,77 @@ fn closed_rings_replace_other_regions() {
             panic!("the stored rings: {shown:?}");
         };
         assert_eq!(region_count(&profile), 2);
+    }
+}
+
+/// The stored ring of the large circle has the small circle as its hole.
+fn ring_with_hole() -> Stored {
+    Stored {
+        closed: vec![region(3, &[0])],
+        ..stored(&[3, 0], &[3, 0], &[], true)
+    }
+}
+
+/// Every curve around the shown regions is stored, and they also cover the
+/// hole of the stored region.
+#[test]
+fn closed_rings_replace_regions_that_cover_more() {
+    let whole = |outer, holes: &[u32]| SketchProfileRegion::loops(outer, holes.to_vec()).unwrap();
+    for shown in [
+        vec![whole(3, &[0]), whole(0, &[])],
+        vec![whole(3, &[]), whole(0, &[])],
+        vec![region(3, &[0]), disc(0)],
+    ] {
+        let shown = PlanarProfileRef::sketch_regions(sketch_id(), shown).unwrap();
+        let Checked::Stored(profile) = check(&shown, ring_with_hole()) else {
+            panic!("the stored ring: {shown:?}");
+        };
+        assert_eq!(region_count(&profile), 1);
+    }
+    assert!(matches!(
+        check(&loops(&[3, 0]), ring_with_hole()),
+        Checked::Stored(_)
+    ));
+}
+
+/// A selected loop of the Sketch leaves out the loops directly inside it.
+#[test]
+fn a_whole_loop_is_compared_without_the_loops_inside_it() {
+    assert!(matches!(
+        check(&loops(&[3]), ring_with_hole()),
+        Checked::Agrees
+    ));
+    assert!(matches!(
+        check(&loops(&[3]), stored(&[3], &[3], &[3], true)),
+        Checked::Stored(_)
+    ));
+}
+
+/// The large disc in four arcs. Arcs that run against their circle join in the
+/// direction of the ring.
+#[test]
+fn a_ring_with_a_reversed_curve_is_measured_along_the_ring() {
+    let half = |reversed: bool| {
+        let use_ = |from: f64, to: f64| SketchProfileBoundaryUse {
+            entity: circle(3),
+            parameter_range: DirectedParameterRange::new([from, to]).unwrap(),
+            reversed,
+        };
+        let quarter = std::f64::consts::FRAC_PI_2;
+        let mut ring = (0..4u32)
+            .map(|at| use_(quarter * f64::from(at), quarter * f64::from(at + 1)))
+            .collect::<Vec<_>>();
+        if reversed {
+            ring.reverse();
+        }
+        SketchProfileRegion::trimmed(ring, Vec::new()).unwrap()
+    };
+    for reversed in [false, true] {
+        let shown = PlanarProfileRef::sketch_regions(sketch_id(), vec![half(reversed)]).unwrap();
+        assert!(matches!(
+            check(&shown, stored(&[3], &[3], &[3], true)),
+            Checked::Agrees
+        ));
     }
 }
 
