@@ -183,6 +183,63 @@ fn version_4_table_can_store_a_cross_segment_reference_after_its_ordinals() {
     assert!(parse(&unmarked).is_none());
 }
 
+/// The table of the root instance: an empty path and no entries, with the
+/// path-ordinal field and a cross-segment reference in version 4.
+fn empty_frame(version: u32) -> Vec<u8> {
+    let mut body = 3_u32.to_le_bytes().to_vec();
+    body.extend(b"318");
+    body.extend(20_u64.to_le_bytes());
+    body.extend(0_u32.to_le_bytes());
+    body.extend(std::iter::repeat_n(0, if version == 0 { 2 } else { 6 }));
+    body.extend(0_u32.to_le_bytes());
+    body.extend(0_u32.to_le_bytes());
+    if version == 4 {
+        body.push(2);
+        body.extend(0_u32.to_le_bytes());
+        body.push(1);
+        body.extend(8_u64.to_le_bytes());
+        body.extend([0, 1]);
+        body.extend(1_u32.to_le_bytes());
+    }
+    body.extend(local_reference(3));
+    body.extend(u32::MAX.to_le_bytes());
+    body.extend(0_u32.to_le_bytes());
+    body
+}
+
+#[test]
+fn a_table_without_entries_states_no_pose_and_no_loss() {
+    let ctx = cadmpeg_core::decode::test_support::service_decode_context();
+    for version in 0..=4 {
+        let body = empty_frame(version);
+        let mut table = OperationTables::default();
+        register(
+            &ctx,
+            &mut table,
+            "Design/BulkStream.dat",
+            &body,
+            Some(version),
+        )
+        .unwrap();
+        assert!(table.poses.is_empty());
+        assert_eq!(table.native, 0, "version {version}");
+        assert!(parse(&body).is_none());
+        // A cursor that names an entry of an empty run stays native.
+        let mut named = body.clone();
+        let cursor_at = named.len() - 8;
+        named[cursor_at..cursor_at + 4].copy_from_slice(&0_u32.to_le_bytes());
+        register(
+            &ctx,
+            &mut table,
+            "Design/BulkStream.dat",
+            &named,
+            Some(version),
+        )
+        .unwrap();
+        assert_eq!(table.native, 1, "version {version}");
+    }
+}
+
 #[test]
 fn version_4_table_can_omit_the_path_ordinal_field() {
     let ctx = cadmpeg_core::decode::test_support::service_decode_context();

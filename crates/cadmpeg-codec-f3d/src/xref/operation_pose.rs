@@ -46,6 +46,9 @@ pub(super) struct DirectPose {
 enum ParsedTable {
     Pose(DirectPose),
     Removed,
+    /// A table with no entries, such as that of the root instance: it states
+    /// no pose.
+    Empty,
 }
 
 /// Grammar of an operation table between its name and its entry run.
@@ -87,7 +90,7 @@ const PATH_ORDINAL_FIELD: u8 = 2;
 pub(super) fn parse(body: &[u8]) -> Option<DirectPose> {
     match parse_table(body)? {
         ParsedTable::Pose(pose) => Some(pose),
-        ParsedTable::Removed => None,
+        ParsedTable::Removed | ParsedTable::Empty => None,
     }
 }
 
@@ -116,7 +119,7 @@ pub(crate) fn direct_table_targets<'a>(
         .into_iter()
         .filter_map(|(version, body)| match parse_version(body, version)? {
             ParsedTable::Pose(pose) => Some(pose),
-            ParsedTable::Removed => None,
+            ParsedTable::Removed | ParsedTable::Empty => None,
         })
         .map(|pose| pose.target_record_index)
         .collect()
@@ -126,15 +129,15 @@ struct TableHeader {
     path_record_indices: Vec<u64>,
     path_ordinal: Option<u32>,
     source_root_record_index: u64,
-    outer_record_index: Option<u64>,
-    target: u64,
     next_offset: usize,
 }
 
 pub(crate) fn path_record_indices(body: &[u8]) -> Option<Vec<u32>> {
     TableForm::of_version(4)
         .iter()
-        .find_map(|form| parse_header(body, *form))?
+        .find_map(|form| {
+            parse_header(body, *form).filter(|header| !header.path_record_indices.is_empty())
+        })?
         .path_record_indices
         .into_iter()
         .map(|index| u32::try_from(index).ok())
@@ -160,9 +163,6 @@ fn parse_header(body: &[u8], form: TableForm) -> Option<TableHeader> {
         take_owned_reference(body, &mut at)?;
     }
     let path_count = View::u32_le_at(body, at)?;
-    if path_count == 0 {
-        return None;
-    }
     at += 4;
     bounded_len(u64::from(path_count), 11, body.len().checked_sub(at)?)?;
     let mut path_record_indices = Vec::with_capacity(usize::try_from(path_count).ok()?);
@@ -177,8 +177,6 @@ fn parse_header(body: &[u8], form: TableForm) -> Option<TableHeader> {
         }
         path_record_indices.push(placement);
     }
-    let outer_record_index = (path_record_indices.len() >= 2).then(|| path_record_indices[0]);
-    let target = *path_record_indices.last()?;
     let mut path_ordinal = None;
     if form == TableForm::PathOrdinals {
         if body.get(at) != Some(&PATH_ORDINAL_FIELD) || View::u32_le_at(body, at + 1)? != path_count
@@ -212,8 +210,6 @@ fn parse_header(body: &[u8], form: TableForm) -> Option<TableHeader> {
         path_record_indices,
         path_ordinal,
         source_root_record_index,
-        outer_record_index,
-        target,
         next_offset: at,
     })
 }
@@ -223,16 +219,18 @@ fn parse_form(body: &[u8], form: TableForm) -> Option<ParsedTable> {
         path_record_indices,
         path_ordinal,
         source_root_record_index,
-        outer_record_index,
-        target,
         next_offset: mut at,
     } = parse_header(body, form)?;
     let cursor = View::u32_le_at(body, at)?;
     let count = View::u32_le_at(body, at + 4)?;
+    at += 8;
+    if (cursor, count) == (u32::MAX, 0) {
+        return (at == body.len()).then_some(ParsedTable::Empty);
+    }
+    let target_record_index = *path_record_indices.last()?;
     if count == 0 || cursor != count - 1 {
         return None;
     }
-    at += 8;
     bounded_len(u64::from(count), 14, body.len().checked_sub(at)?)?;
     let mut matrix = IDENTITY_ROWS;
     let mut removed = false;
@@ -263,11 +261,11 @@ fn parse_form(body: &[u8], form: TableForm) -> Option<ParsedTable> {
         ParsedTable::Removed
     } else {
         ParsedTable::Pose(DirectPose {
-            target_record_index: target,
-            path_record_indices,
+            target_record_index,
             matrix,
             source_root_record_index,
-            outer_record_index,
+            outer_record_index: (path_record_indices.len() >= 2).then(|| path_record_indices[0]),
+            path_record_indices,
             path_ordinal,
         })
     })
@@ -371,7 +369,7 @@ fn register(
     let parsed = version.and_then(|version| parse_version(body, version));
     let pose = match parsed {
         Some(ParsedTable::Pose(pose)) => pose,
-        Some(ParsedTable::Removed) => return Ok(()),
+        Some(ParsedTable::Removed | ParsedTable::Empty) => return Ok(()),
         None => {
             table.native += 1;
             return Ok(());
