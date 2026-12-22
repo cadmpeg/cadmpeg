@@ -659,6 +659,7 @@ fn selected_face(owner: i64, item: u32, surface: Surface) -> SelectedFace {
         unshared_family: false,
         form: SelectorForm::Naming,
         surface,
+        sample: None,
         state: 0,
         feature_sources: Vec::new(),
     }
@@ -1739,12 +1740,18 @@ fn a_state_two_selector_requires_an_owned_move_face_or_thicken_operand() {
         Kind::ThickenOffset,
     ] {
         assert!(state_admitted(kind, &face(0), 4), "{kind:?}");
+        assert_eq!(state_admitted(kind, &face(2), 4), kind != Kind::Thread);
         assert_eq!(
-            state_admitted(kind, &face(2), 4),
-            matches!(kind, Kind::MoveFace | Kind::Thicken | Kind::ThickenOffset)
+            state_admitted(kind, &face(2), 5),
+            kind == Kind::Shell,
+            "{kind:?}"
         );
-        assert!(!state_admitted(kind, &face(2), 5), "{kind:?}");
         assert!(!state_admitted(kind, &face(-1), 4), "{kind:?}");
+        let several = SelectedFace {
+            owners: vec![5, 6],
+            ..face(2)
+        };
+        assert!(!state_admitted(kind, &several, 4), "{kind:?}");
     }
 }
 

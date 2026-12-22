@@ -13,6 +13,8 @@ use cadmpeg_core::{
     decode::{unique_index, DecodeContext, View},
     CodecError,
 };
+use cadmpeg_ir::geometry::analytic::PlaneSurface;
+use cadmpeg_ir::geometry::{InlineSurface, SolvedSurfaceGeometry};
 use cadmpeg_ir::ids::HistoricalFaceId;
 
 use super::edge_selection::{generated_family, matched_qualified, source_names, values};
@@ -126,6 +128,9 @@ pub(in crate::feature) struct SelectedFace {
     pub(super) form: SelectorForm,
     /// Surface class of the owner.
     pub(super) surface: Surface,
+    /// Plane or circular cylinder of the owner, in millimetres. A plane has
+    /// the outward normal of the face.
+    pub(super) sample: Option<InlineSurface>,
     /// The stored `state` word of the selector.
     pub(super) state: i32,
     /// Source indexes that the `NMx_Brep_Feature_tag` and
@@ -376,6 +381,42 @@ fn classify_surface(face: &Record, by_index: &HashMap<i64, Option<&Record>>) -> 
     }
 }
 
+/// The plane or circular cylinder of a face revision, or `None` for another
+/// surface or an unread field.
+fn sample(face: &Record, by_index: &HashMap<i64, Option<&Record>>) -> Option<InlineSurface> {
+    match classify_surface(face, by_index) {
+        Surface::Plane => (),
+        Surface::Cone { sine, .. } if sine.abs() <= EPS_CYLINDER_SINE => (),
+        _ => return None,
+    }
+    let mut surface = surface_record(face, by_index)?.clone();
+    if super::edge_selection::history_section(&surface.name) {
+        if let Some(Token::Ident(kind)) = surface.tokens.first() {
+            surface.name = kind.clone();
+        }
+    }
+    let reversed = match face.chunk(8)? {
+        Token::True => true,
+        Token::False => false,
+        _ => return None,
+    };
+    let (geometry, inward) = cadmpeg_asm::brep::geometry::decode_surface(&surface)?;
+    match geometry {
+        SolvedSurfaceGeometry::Plane(plane) => {
+            let sign = if reversed ^ inward { -1.0 } else { 1.0 };
+            PlaneSurface::try_new(
+                *plane.origin().as_raw(),
+                *plane.frame().axis().as_raw() * sign,
+                *plane.frame().reference().as_raw(),
+            )
+            .ok()
+            .map(InlineSurface::Plane)
+        }
+        SolvedSurfaceGeometry::Cylinder(cylinder) => Some(InlineSurface::Cylinder(cylinder)),
+        _ => None,
+    }
+}
+
 /// Surface record kinds that a face revision can name.
 const SURFACE_KINDS: [&str; 5] = ["plane", "cone", "sphere", "torus", "spline"];
 
@@ -547,6 +588,7 @@ pub(super) fn selected(
                     SelectorForm::Naming
                 },
                 surface: classify_surface(first, &by_index),
+                sample: sample(first, &by_index),
                 state: selector.state,
                 feature_sources: tagged
                     .get(&ids[0])
@@ -832,6 +874,7 @@ pub(crate) fn project(
                         conflict |= kind == Kind::Thread
                             && !thread_surface_admitted(face.surface, diameter);
                         faces.push(InputFace {
+                            sample: face.sample.clone().filter(|_| kind == Kind::Shell),
                             id: face_id(token, selector)?,
                             selector,
                         });
@@ -870,10 +913,12 @@ pub(crate) fn project(
 /// Whether the selector state of a joined face admits the feature kind. A
 /// state-0 selector joins every kind. A state-2 selector joins schema-42 Move
 /// Face or either Thicken form through one owner with a feature tag for the
-/// selecting source and one matching attribute.
+/// selecting source and one matching attribute. A state-2 selector joins Shell
+/// through one owner, which `assumption_losses` names.
 fn state_admitted(kind: Kind, face: &SelectedFace, own_source: u32) -> bool {
     match face.state {
         0 => true,
+        NAMING_STATE_MODIFIED if kind == Kind::Shell => face.owners.len() == 1,
         NAMING_STATE_MODIFIED => {
             (matches!(kind, Kind::Thicken | Kind::ThickenOffset)
                 || (kind == Kind::MoveFace && face.schema == 42))
@@ -948,6 +993,14 @@ pub(crate) fn assumption_losses(
     let selecting = joined.len();
     let identical = count(&ids(|face| face.owners.len() > 1));
     let qualifier = count(&ids(|face| face.qualifier_assumed));
+    let modified_ids = ids(|face| face.state == NAMING_STATE_MODIFIED);
+    let modified = joined
+        .iter()
+        .filter(|(operation, faces)| {
+            matches!(operation, Operation::Shell { .. })
+                && faces.iter().any(|face| modified_ids.contains(&face.id))
+        })
+        .count();
     let thread_count = |flag: &dyn Fn(Surface, Option<f64>) -> bool| {
         joined
             .iter()
@@ -973,6 +1026,9 @@ pub(crate) fn assumption_losses(
     }
     if repeated > 0 {
         notes.push(crate::loss::InventorLossCode::FeatureFaceJoinRepeatedAttribute.note(format!("{repeated} face-selecting feature(s) select a face through a matching attribute that repeats on its owner; the selection assumes that the copies state one selection.")));
+    }
+    if modified > 0 {
+        notes.push(crate::loss::InventorLossCode::FeatureShellFaceStateAssumed.note(format!("{modified} Shell feature(s) remove a face through a selector with state 2; the selection assumes that the state does not change the matched face.")));
     }
     if unshared > 0 {
         notes.push(crate::loss::InventorLossCode::FeatureFaceJoinUnsharedFamily.note(format!("{unshared} face-selecting feature(s) select a face with a generated-name family that shares no feature with the selector; the selection assumes that another family of the face identifies it.")));
