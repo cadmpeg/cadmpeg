@@ -7,6 +7,8 @@
 //! does not state, stays unresolved and adds `feature.extent-unread`. Stored
 //! lengths are metres; the design states millimetres.
 
+mod open_side;
+
 use std::collections::BTreeMap;
 
 use cadmpeg_core::decode::View;
@@ -1004,8 +1006,19 @@ pub(crate) fn project(
                     geometry: &geometry,
                     stored: profiles.len(),
                 };
-                let (operation, profile_side_unread) =
+                let (mut operation, profile_side_unread) =
                     extrude(cluster, types, &object, end, cut, &run)?;
+                match open_side::read(ir, &run, cluster, types, &object, end) {
+                    Ok(options) => {
+                        if let FeatureOperation::Extrude(extrude) = &mut operation {
+                            extrude.native_options.extend(options);
+                        }
+                    }
+                    Err(reason) => losses.push(
+                        SolidEdgeLossCode::FeatureOpenProfileSideUnread
+                            .note(format!("feature object {:#x}: {reason}", object.id)),
+                    ),
+                }
                 if profile_side_unread {
                     losses.push(SolidEdgeLossCode::FeatureExtentUnread.note(format!(
                         "feature object {:#x}: the profile side does not read; the feature keeps its profiles and extent and leaves its members unstated",

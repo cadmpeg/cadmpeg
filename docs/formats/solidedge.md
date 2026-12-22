@@ -560,11 +560,28 @@ feature, value `2` sweeps towards the profile normal and value `1` away
 from it. Value `6` extends a cutout of kind `14` or `16` to both sides of the
 profile plane.
 
-The profile side is a `Double Value Object` of an extruded feature. Value `1`
-is the left side of the profile and value `2` is the right side. The slot
-names no object in the first feature of a document. For a closed profile,
-the profile side does not change the extent, the side or the geometry of
-the feature.
+The profile-side reference at name-end + 156, plus 20 bytes for each
+additional profile, names a `Double Value Object`. Its little-endian `f64`
+at object offset 8 is 1 for left and 2 for right. For an open chain of line
+members stored head to tail, left and right use each member's stored start
+to end, with the profile normal towards the viewer. The selected side is
+removed material for a cutout and added material for a protrusion. With two
+separate chains, the side applies to each chain; their selected regions
+intersect. Each `CLSID_JLine2d` stores its start as the two little-endian
+`f64` values at offsets 10 and 18 and its end at offsets 26 and 34. The
+profile normal is the three `f64` values at profile offset 50. Member-list
+order does not reverse a stored member. Within each chain, successive
+listed members must connect end to start. A chain that requires member
+reordering is not covered by this rule.
+
+The decoder states `solidedge:open-profile-side` as native text `left` or
+`right` on the typed extrusion. This rule applies only to line chains with
+consistent stored direction. An open profile with another curve type,
+inconsistent member directions, an unread slot or a value other than 1 or 2
+keeps its extent and gets `feature.open-profile-side-unread`, with the
+reason. No side is inferred from a face carrier. A closed profile states no
+open-profile side and gets no loss for that side.
+
 For a feature with several profiles, a null profile-side reference is read
 as no profile-side selection with `feature.profile-side-assumed`. A nonzero
 reference must name a readable `Double Value Object`. If it does not read,

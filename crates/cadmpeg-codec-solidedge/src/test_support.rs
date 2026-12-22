@@ -1002,6 +1002,17 @@ pub(crate) fn extent_document_with_streams(
     slots: Slots,
     streams: &[(&str, Vec<u8>)],
 ) -> Vec<u8> {
+    extent_document_with_profile_side(function, frame, members, slots, Slot::Empty, streams)
+}
+
+pub(crate) fn extent_document_with_profile_side(
+    function: &str,
+    frame: &ProfileFrame,
+    members: &[Member2d],
+    slots: Slots,
+    profile_side: Slot,
+    streams: &[(&str, Vec<u8>)],
+) -> Vec<u8> {
     let mut body = part_body_with_profile(function, 72, EXTENT_SET + 1);
     let end = body.len() - 72 - 4;
     body.resize(end + 216 + 4, 0);
@@ -1011,6 +1022,7 @@ pub(crate) fn extent_document_with_streams(
         (128, slots.side),
         (184, slots.third),
         (212, slots.angle),
+        (156, profile_side),
     ];
     for (index, (after, slot)) in table.into_iter().enumerate() {
         let id = SLOT_OBJECT + u32::try_from(index).unwrap();
