@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::*;
+use crate::records::feature::scope::DesignSplitScope;
 use crate::records::sketch_geometry::SketchCurveIdentity;
 use crate::test_support::origin_types::{component_row, origin_design_types};
 use cadmpeg_ir::design::container::{Container, OrderedKind};
@@ -153,15 +154,26 @@ fn compact_three_record_split_resolves_preceding_sketch_curve() {
     );
 }
 
+fn split_payload(scope: &mut DesignParameterScope) -> &mut DesignSplitScope {
+    let DesignScopePayloadMut::Split(split) = scope.payload_mut() else {
+        panic!("split scope")
+    };
+    split
+}
+
 /// `document`, whose first scope follows a state with the edge 31.
 fn after_edge(mut document: Document, interior: FinitePoint3) -> Document {
     let scope = &mut document.records.design_parameter_scopes[0];
+    // The extension of the fixture has no place in the frame, which an edit
+    // checks.
+    let extension = split_payload(scope).extend_tool.take();
     scope
         .try_edit(|draft| {
             draft.previous_history_state_id = Some(4);
             draft.layout_fixture_tail();
         })
         .unwrap();
+    split_payload(scope).extend_tool = extension;
     scope.input_states = vec![state(4, vec![edge_at(31, interior)])];
     document
 }
