@@ -582,7 +582,7 @@ fn sketch_records_use_the_primary_index_live_copy() {
 }
 
 #[test]
-fn every_two_opaque_byte_planar_tail_charges_its_marker_and_construction_readings() {
+fn every_two_opaque_byte_planar_tail_charges_its_marker_reading() {
     use crate::loss::F3dLossCode;
 
     let (bytes, meta, _, live_curve_at, _, _) = indexed_sketch_fixture();
