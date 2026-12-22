@@ -222,6 +222,7 @@ fn over_face(form: Form, normal: Vector3, reversed: bool) -> Document {
             ..Witness::default()
         },
         reversed,
+        between_planes: false,
     };
     document.records.design_parameter_scopes[0].input_states = vec![state(4, vec![face])];
     document
@@ -311,7 +312,6 @@ fn a_negative_distance_reverses_the_direction() {
 fn a_signed_distance_with_a_stored_reversal_states_no_direction() {
     let form = Form {
         reversed: true,
-        between_planes: false,
         ..DISTANCE
     };
     let stated = length(document(form), "AlongDistance", 8.0).stated();
