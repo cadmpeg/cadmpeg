@@ -5,7 +5,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::ids::{OccurrenceId, ProductDefinitionId};
+use cadmpeg_ir::ids::OccurrenceId;
 use cadmpeg_ir::native::NativeToken;
 use cadmpeg_ir::products::Occurrence;
 use cadmpeg_ir::report::loss::LossNote;
@@ -14,6 +14,7 @@ use cadmpeg_ir::CadIr;
 
 use super::operand_keys::OperandKeys;
 use super::{release_joint_placed, rigid_as_built_scope};
+use crate::loss::F3dLossCode;
 use crate::records::feature::assembly_features::DesignComponentOccurrence;
 use crate::records::feature::owner::DesignScopeOwner;
 use crate::records::feature::scope::DesignParameterScope;
@@ -34,7 +35,7 @@ const ZERO_GUID: &str = "00000000-0000-0000-0000-000000000000";
 /// non-identity `Occurrence.transform`) take precedence and act as anchors.
 ///
 /// A connector without an occurrence is an anchor at the pose of the component
-/// that owns the group ([`owner_placement`]).
+/// that owns the group ([`component_pose`]).
 ///
 /// Where the anchors disagree, the members that share a frame carry along each
 /// member outside it ([`majority_targets`]).
@@ -135,10 +136,12 @@ pub(crate) fn state_member_poses(
             .collect::<Vec<_>>();
         let owner_pose = match scope_owners.get(scope_id) {
             Some(DesignScopeOwner::Component(owner)) => {
-                match owner_placement(owner, &reached, &ir.model.occurrences, &parents) {
-                    OwnerPlacement::None => Some(identity),
-                    OwnerPlacement::Several => None,
-                    OwnerPlacement::One(occurrence) => compose_parent_world(
+                let mut placements = Vec::new();
+                for occurrence in &ir.model.occurrences {
+                    if occurrence.prototype != *owner {
+                        continue;
+                    }
+                    let Some(parent_world) = compose_parent_world(
                         &occurrence.id,
                         scope_member.as_deref(),
                         &parents,
@@ -146,19 +149,26 @@ pub(crate) fn state_member_poses(
                         &ir.model.occurrences,
                         instance_scopes,
                     )?
-                    .map(|world| world.compose(occurrence.transform.unwrap_or(identity)))
-                    .transpose()
-                    .map_err(|_| {
-                        CodecError::malformed("F3D rigid-group owner transform overflow")
-                    })?,
+                    else {
+                        continue;
+                    };
+                    let world = parent_world
+                        .compose(occurrence.transform.unwrap_or(identity))
+                        .map_err(|_| {
+                            CodecError::malformed("F3D rigid-group owner transform overflow")
+                        })?;
+                    placements.push((&occurrence.id, world));
                 }
+                component_pose(&placements, &reached, &parents)
             }
             Some(DesignScopeOwner::Document) | None => Some(identity),
         };
+        let mut unplaced_origin = false;
         let mut resolved = Vec::with_capacity(connectors.len());
         for (connector, occ_id) in connectors.iter().copied().zip(reached) {
             if is_owner_root_operand(connector) {
                 let Some(pose) = owner_pose else {
+                    unplaced_origin = true;
                     continue;
                 };
                 resolved.push(ResolvedMember {
@@ -207,6 +217,10 @@ pub(crate) fn state_member_poses(
                 anchor_explicit: has_explicit,
                 unplaced_identity: !has_explicit,
             });
+        }
+
+        if unplaced_origin {
+            charge_unplaced_origin(scope_id, losses);
         }
 
         let Some(group_frame) = agreed_group_frame(&resolved)? else {
@@ -293,7 +307,7 @@ pub(crate) fn state_member_poses(
     }
     for (scope_id, count) in assumed {
         losses.push(
-            crate::loss::F3dLossCode::AssemblyRigidGroupMajorityAssumed.note(format!(
+            F3dLossCode::AssemblyRigidGroupMajorityAssumed.note(format!(
                 "{scope_id}: {count} rigid-group member(s) store a pose outside the frame that the other members share; they are placed in the shared frame"
             )),
         );
@@ -486,47 +500,46 @@ fn places_linked_design(occurrence: &Occurrence) -> bool {
         || crate::ids::member_definition_key(occurrence.prototype.as_str()).is_some()
 }
 
-/// The occurrences that place the component that owns a group.
-enum OwnerPlacement<'a> {
-    None,
-    One(&'a Occurrence),
-    Several,
-}
-
-/// The occurrence of `owner` that holds the occurrences `reached` that the
-/// group connects, or the only occurrence of `owner` where it holds none.
-fn owner_placement<'a>(
-    owner: &ProductDefinitionId,
+/// The world pose of the component that owns a group: that of the placement
+/// that holds the occurrences `reached` that the group connects, or of the only
+/// placement where none holds any. A component without a placement stands at the
+/// origin. `None` where several placements remain.
+fn component_pose(
+    placements: &[(&OccurrenceId, Transform)],
     reached: &[Option<OccurrenceId>],
-    occurrences: &'a [Occurrence],
     parents: &BTreeMap<OccurrenceId, OccurrenceId>,
-) -> OwnerPlacement<'a> {
-    let placed = occurrences
-        .iter()
-        .filter(|occurrence| occurrence.prototype == *owner)
-        .collect::<Vec<_>>();
+) -> Option<Transform> {
     let holding = reached
         .iter()
         .flatten()
         .filter_map(|member| {
-            ancestors(member, parents).find_map(|id| {
-                placed
-                    .iter()
-                    .copied()
-                    .find(|occurrence| occurrence.id == *id)
-            })
+            ancestors(member, parents)
+                .find_map(|id| placements.iter().position(|(placed, _)| *placed == id))
         })
-        .map(|occurrence| (&occurrence.id, occurrence))
-        .collect::<BTreeMap<_, _>>();
-    let candidates = if holding.is_empty() {
-        placed
-    } else {
-        holding.into_values().collect()
-    };
-    match *candidates.as_slice() {
-        [] => OwnerPlacement::None,
-        [occurrence] => OwnerPlacement::One(occurrence),
-        _ => OwnerPlacement::Several,
+        .collect::<BTreeSet<_>>();
+    match (holding.len(), placements) {
+        (0, []) => Some(Transform::identity()),
+        (0, [(_, pose)]) => Some(*pose),
+        (1, _) => holding
+            .first()
+            .and_then(|&at| placements.get(at))
+            .map(|(_, pose)| *pose),
+        _ => None,
+    }
+}
+
+/// Charge the group of `scope_id` for its unplaced origin, once: the group of
+/// an archive member is read again after the member is merged, and its first
+/// loss then follows the label of the member.
+fn charge_unplaced_origin(scope_id: &str, losses: &mut Vec<LossNote>) {
+    let note = F3dLossCode::AssemblyRigidGroupOriginUnplaced.note(format!(
+        "Rigid group {scope_id} connects the origin of its component, which several occurrences place, and no single one of them holds other members of the group; the origin gives the other members no pose"
+    ));
+    if !losses
+        .iter()
+        .any(|loss| loss.code == note.code && loss.message.ends_with(&note.message))
+    {
+        losses.push(note);
     }
 }
 
