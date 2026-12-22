@@ -30,6 +30,7 @@ impl Inputs<'_> {
         let mut partial = false;
         let mut assumed = BTreeSet::new();
         let mut base: Option<(String, Resolved, Names)> = None;
+        let mut decoded_state: Option<Value> = None;
         let mut previous = json!({"kind":"start","value":id("container", "Part Studio")});
         for (ordinal, feature) in self.features.iter().enumerate() {
             let Some(native) = feature.get("featureId").and_then(Value::as_str) else {
@@ -102,6 +103,7 @@ impl Inputs<'_> {
                             "delta":{"records":delta,"removed":removed,"names":name_delta,"owners":owners,
                             "members":{},"instance_bodies":[],"poses":[]}}
                         });
+                        decoded_state = Some(previous.clone());
                         base = Some((evaluation_id, resolved, names));
                         ir.design.evaluations.push(
                             json::from_value(evaluation)
@@ -114,6 +116,12 @@ impl Inputs<'_> {
                         reason,
                     ),
                 }
+            }
+            if let Some((_, _, names)) = base
+                .as_ref()
+                .filter(|_| decoded_state.as_ref() == Some(&previous))
+            {
+                resolve_shell_faces(ir, &feature_id, names)?;
             }
             if changes_state {
                 previous = json!({"kind":"after","value":{"kind":"feature","value":feature_id}});
@@ -133,6 +141,46 @@ impl Inputs<'_> {
         }
         Ok(())
     }
+}
+
+fn resolve_shell_faces(ir: &mut CadIr, feature: &str, names: &Names) -> Result<(), CodecError> {
+    use cadmpeg_ir::design::feature::FeatureOperation;
+    use cadmpeg_ir::design::selection::{Anchor, Members, Picks};
+
+    let Some(feature) = ir
+        .design
+        .features
+        .iter_mut()
+        .find(|f| f.id.as_str() == feature)
+    else {
+        return Ok(());
+    };
+    let FeatureOperation::Shell(shell) = &mut feature.definition.operation else {
+        return Ok(());
+    };
+    if shell.removed.at != Anchor::Input {
+        return Ok(());
+    }
+    let Picks::Named(members) = &shell.removed.picks else {
+        return Ok(());
+    };
+    let mut picks = members.clone().into_vec();
+    for picked in &mut picks {
+        let Some(native) = &picked.native else {
+            continue;
+        };
+        let native = json::to_value(native).map_err(|e| CodecError::malformed(e.to_string()))?;
+        let matches: Vec<_> = names
+            .values()
+            .filter(|(entity, name)| entity["kind"] == "face" && name["native"] == native)
+            .collect();
+        if let [(entity, _)] = matches.as_slice() {
+            picked.resolved = Some(vec![json::from_value((*entity).clone())
+                .map_err(|e| CodecError::malformed(e.to_string()))?]);
+        }
+    }
+    shell.removed.picks = Picks::Named(Members::new(picks).map_err(CodecError::malformed)?);
+    Ok(())
 }
 
 fn records(
