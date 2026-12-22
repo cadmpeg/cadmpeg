@@ -190,9 +190,9 @@ fn ordinary_base_feature_envelopes_select_their_layout_before_stream_local_class
     }
 }
 
-/// Shortens the frame to the 76-byte scope tail, with the previous
-/// history-state identity `distance` bytes after the kind payload.
-fn shorten_tail(bytes: &mut Vec<u8>, scope: &mut DesignParameterScope, distance: u64) {
+/// Shortens the frame to the 76-byte scope tail, with the identity of the
+/// `previous` history state 30 bytes after the kind payload.
+fn shorten_tail(bytes: &mut Vec<u8>, scope: &mut DesignParameterScope, previous: Option<i64>) {
     let frame_length = bytes.len() - 1;
     bytes.truncate(frame_length);
     scope
@@ -201,8 +201,9 @@ fn shorten_tail(bytes: &mut Vec<u8>, scope: &mut DesignParameterScope, distance:
             draft.paired_byte_offset = u64_from_index(frame_length);
             draft.feature_ordinal_offset = draft.kind_offset + 24;
             draft.history_state_id = Some(5);
-            draft.previous_history_state_id = Some(4);
-            draft.previous_history_state_id_offset = Some(draft.feature_ordinal_offset + distance);
+            draft.previous_history_state_id = previous;
+            draft.previous_history_state_id_offset =
+                previous.map(|_| draft.feature_ordinal_offset + 30);
         })
         .unwrap();
 }
@@ -223,10 +224,10 @@ fn a_262_byte_envelope_reads_with_a_76_byte_scope_tail() {
         let (bytes, scope) = frame(count, 2, 1, classes);
         assert_eq!(decoded(&bytes, &scope), expected, "{classes:?}");
         let (mut short, mut short_scope) = (bytes.clone(), scope.clone());
-        shorten_tail(&mut short, &mut short_scope, 30);
+        shorten_tail(&mut short, &mut short_scope, Some(4));
         assert_eq!(decoded(&short, &short_scope), expected, "{classes:?}");
         let (mut other, mut other_scope) = (bytes, scope);
-        shorten_tail(&mut other, &mut other_scope, 31);
+        shorten_tail(&mut other, &mut other_scope, None);
         assert_eq!(decoded(&other, &other_scope), None, "{classes:?}");
     }
 }
@@ -234,7 +235,7 @@ fn a_262_byte_envelope_reads_with_a_76_byte_scope_tail() {
 #[test]
 fn the_261_byte_envelope_has_one_length() {
     let (mut bytes, mut scope) = frame(Count::Passive, 2, 1, ("290", "261"));
-    shorten_tail(&mut bytes, &mut scope, 30);
+    shorten_tail(&mut bytes, &mut scope, Some(4));
     assert_eq!(
         decoded(&bytes, &scope),
         Some((vec![[101, 201, 401]], 301, 2))

@@ -990,13 +990,13 @@ fn a_zero_body_frame_length_follows_the_length_of_its_kind_name() {
 
     let (mut bytes, mut scope) = zero_body_frame_with_kind(247, 157, 32, ("336", "260"));
     bytes[153..157].copy_from_slice(&7u32.to_le_bytes());
-    for (previous, expected) in [(201, Some((0, 77))), (202, None)] {
+    for (previous, expected) in [(Some(5), Some((0, 77))), (None, None)] {
         scope
             .try_edit(|draft| {
                 draft.feature_ordinal_offset = 171;
                 draft.history_state_id = Some(5);
-                draft.previous_history_state_id = Some(5);
-                draft.previous_history_state_id_offset = Some(previous);
+                draft.previous_history_state_id = previous;
+                draft.previous_history_state_id_offset = previous.map(|_| 201);
             })
             .unwrap();
         assert_eq!(zero_body_metadata(&bytes, &scope), expected);
