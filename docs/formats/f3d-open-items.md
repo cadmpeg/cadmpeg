@@ -2492,13 +2492,13 @@ The same two-edge ambiguity can remain after the candidate-boundary, deletion, a
 
 **Note.** Class tags are local to a stream, so a class value does not identify a frame layout.
 
-### DR-4238. Body display members of earlier record versions, and painted faces of a translucent body
+### DR-4238. Body display members outside type version `19`, and the opacity of coloured faces and transparent appearances
 
-**Question.** Do the display flag and the opacity of a body-presentation record of type versions `13` to `18` have the meaning that they have in version `19`, and does the opacity of a body apply to the faces that have an appearance of their own?
+**Question.** Do the display flag and the opacity of a body-presentation record of a type version other than `19` have the meaning that they have in version `19`? Does the opacity of a body apply to the faces that have an appearance of their own? How does the opacity combine with an appearance that is transparent itself?
 
-**Known.** `f3d.md` §3.1 "A body-presentation record of type" gives the members. Records of versions `13` to `18` store them at the same place, with a flag of `0` or `1` and an opacity from `0` to `1`. The decoder applies the version `19` meaning, multiplies the opacity into the colours of painted faces, and charges `appearance.body-display-assumed` for a body that a record of an earlier version hides or makes translucent, and for painted faces of a translucent body.
+**Known.** `f3d.md` §3.1 "A body-presentation record of type" gives the members and their meaning in version `19`. Records of versions `13` to `18` store members of the same form at the same place, with a flag of `0` or `1` and an opacity from `0` to `1`. The decoder applies the version `19` meaning from version `13` on. It multiplies the opacity into the alpha of the display colours of the body and of its painted faces. It charges `appearance.body-display-assumed` for a body that a record of versions `13` to `18` hides or makes translucent, and for painted faces of a translucent body. The native body-visibility record keeps the flag, the opacity, and the record version.
 
-**Need.** A design with a hidden body and a translucent body, saved by a Fusion version that writes a body-presentation record of versions `13` to `18`, with the display state of each body. A design with a painted face on a body of opacity `0.5`, with the display that Fusion shows on that face.
+**Need.** A design with a hidden body and a translucent body, saved by a Fusion version that writes a body-presentation record of versions `13` to `18`, with the display state of each body. The same design with a record of a version above `19`. A design with a painted face on a body of opacity `0.5`, and a design with a transparent appearance on a body of opacity `0.5`, each with the display that Fusion shows.
 
 ### DR-201. Byte after the hidden flag of a Combine browser node
 
