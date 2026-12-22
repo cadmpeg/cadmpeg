@@ -58,7 +58,8 @@ pub(crate) enum Termination {
         reference: FaceReference,
         /// The surface selection that holds the face.
         selection: Option<String>,
-        /// The face where only the archive walk read it.
+        /// The face that the archive walk read: a face of another document, or a face that the compact
+        /// scan does not reach.
         walked: Option<WalkedFace>,
         identity: String,
     },
@@ -759,13 +760,15 @@ fn end_specs(
                     }
                 }
             }
-            if candidates.is_empty() {
-                let mut ends = walked
-                    .ends(&lane.id)
-                    .iter()
-                    .filter(|walked| (start..end).contains(&walked.kind_at));
-                if let (Some(walked), None) = (ends.next(), ends.next()) {
+            let mut ends = walked
+                .ends(&lane.id)
+                .iter()
+                .filter(|walked| (start..end).contains(&walked.kind_at));
+            if let (Some(walked), None) = (ends.next(), ends.next()) {
+                if candidates.is_empty() {
                     candidates.extend(walked_end(lane, feature_id, lane_key, lane_index, walked));
+                } else if let [(vote, ..)] = candidates.as_mut_slice() {
+                    foreign_face(vote, lane_key, walked);
                 }
             }
             let grouped = (grouped_blind.get(feature_id.as_str()) == Some(&1)).then_some((
@@ -1076,7 +1079,7 @@ fn compact_termination_face_vote(
     lane_key: &str,
     offset: usize,
 ) -> Termination {
-    let reference = format!("sldprt:feature-input:single-face-ref:{lane_key}:{offset}");
+    let reference = single_face_reference(lane_key, offset);
     let selection = lane.surface_selections.iter().find(|selection| {
         selection.feature_ref == feature_ref
             && usize::try_from(selection.offset).ok() == Some(offset)
@@ -2056,6 +2059,41 @@ fn walked_end(
         outside: word(end_spec::BOOLEAN_WORD)? == 1,
     };
     Some((termination, Some(anchor), None))
+}
+
+/// Gives the face vote `vote` of the compact scan the face of another document that the archive
+/// walk read at the same reference. The surface selection of the reference holds the identity of
+/// that face, which names no face of this part.
+fn foreign_face(vote: &mut Termination, lane_key: &str, end: &WalkedEndSpec) {
+    let Some(WalkedEndTarget::Face {
+        marker,
+        list: Some(list),
+        foreign: Some(foreign),
+    }) = &end.target
+    else {
+        return;
+    };
+    let Termination::Face {
+        reference: FaceReference::Lane { reference, .. },
+        walked,
+        identity,
+        ..
+    } = vote
+    else {
+        return;
+    };
+    if *reference == single_face_reference(lane_key, *marker) {
+        *identity = format!("{:?}:{list:?}", Some(foreign));
+        *walked = Some(WalkedFace {
+            list: list.clone(),
+            foreign: Some(foreign.clone()),
+        });
+    }
+}
+
+/// The reference of the face reference whose marker stands at `marker` in the lane `lane_key`.
+fn single_face_reference(lane_key: &str, marker: usize) -> String {
+    format!("sldprt:feature-input:single-face-ref:{lane_key}:{marker}")
 }
 
 /// Mid-plane is one symmetric extent in either direction count; the stored
