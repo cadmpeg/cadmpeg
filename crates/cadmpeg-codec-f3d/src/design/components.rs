@@ -2039,7 +2039,7 @@ impl<'a> Projector<'a> {
             (self.derived.carrier_placements, F3dLossCode::FeatureDerivedInstanceCarrierPlacementAssumed,
              "occurrence placement(s) use the carrier matrix because the scope has no unique usable source matrix (DR-486)"),
             (self.derived.unplaced_copies, F3dLossCode::FeatureDerivedInstanceUnplacedSuppressed,
-             "occurrence carrier(s) are taken to be out of the product because their DerivedInstance scope stores an empty source placement run; their instances are stated as suppressed at the carrier matrix (DR-486)"),
+             "occurrence carrier(s) are out of the product because their DerivedInstance scope stores an empty source placement run; their instances are stated as suppressed at the carrier matrix"),
             (self.derived.scope_placements, F3dLossCode::FeatureDerivedInstanceScopePlacementAssumed,
              "occurrence placement(s) use the scope source matrix in place of a different carrier matrix; both values stay native (DR-486)"),
             (self.derived.context_transforms, F3dLossCode::FeatureDerivedInstanceContextTransformAssumed,

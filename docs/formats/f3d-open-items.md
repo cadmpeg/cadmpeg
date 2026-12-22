@@ -4108,15 +4108,15 @@ A compact Sketch-point termination of an Extrude is tracked in DR-480.
 
 ### DR-486. DerivedInstance source placement authority
 
-**Question.** Which placement has authority when a derived source matrix differs from its joined occurrence carrier? Does an empty source placement run state that the derived component has no occurrence in the product?
+**Question.** Which placement has authority when a derived source matrix differs from its joined occurrence carrier, or a nonempty source placement run omits that relation?
 
-**Known.** The source placement table stores marked relation references followed by an identity selector or sixteen finite scalars. A joined occurrence carrier independently stores its placement. Both representations remain in the native construction. A scope with an empty source placement run stores its primary relation, an empty auxiliary-pair run, and one ordered relation reference that joins a component occurrence carrier. A component mirror whose source component once contained other components stores one such scope for each contained component that an earlier `CutPaste` moved out of the source.
+**Known.** The source placement table stores marked relation references followed by an identity selector or sixteen finite scalars. A joined occurrence carrier independently stores its placement. Both representations remain in the native construction.
 
-**Need.** Paired saves that independently change the derived source placement and its occurrence carrier. A design with a component inside a second component, a move of the inner component to the root, and then a mirror of the outer component, beside the same design without the move. Compare the source placement runs of the `DerivedInstance` scopes with the occurrences of the mirrored components.
+**Need.** Paired saves that independently change the derived source placement and its occurrence carrier, including a nonempty source placement run that omits one relation.
 
 **Conflict.** Source and carrier matrices can differ.
 
-**Note.** A unique affine source placement supplies the neutral occurrence pose. Disagreement reports `feature.derived-instance-scope-placement-assumed`. A scope with an empty source placement run is assumed to leave its component out of the product: each instance of the joined carrier is stated as suppressed at the carrier pose, with `feature.derived-instance-unplaced-suppressed`; a second scope that places the carrier overrides it. In a nonempty run, an absent, conflicting or unusable source placement uses the carrier pose and reports `feature.derived-instance-carrier-placement-assumed`. A placement that exceeds finite millimetre coordinates remains native and reports `feature.derived-instance-placement-unrepresentable`. An independently bound finite current pose can supply its occurrence; unresolved occurrence membership remains in the neutral insertion.
+**Note.** A unique affine source placement supplies the neutral occurrence pose. Disagreement reports `feature.derived-instance-scope-placement-assumed`. In a nonempty run, an absent, conflicting or unusable source placement uses the carrier pose and reports `feature.derived-instance-carrier-placement-assumed`. A placement that exceeds finite millimetre coordinates remains native and reports `feature.derived-instance-placement-unrepresentable`. An independently bound finite current pose can supply its occurrence; unresolved occurrence membership remains in the neutral insertion.
 
 ### DR-487. DerivedInstance context transform and auxiliary fields
 
