@@ -5,12 +5,14 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use crate::history_records::HistoricalFaceSurface;
-use cadmpeg_core::decode::{u64_from_index, DecodeContext};
+use cadmpeg_core::decode::{u64_from_index, DecodeContext, WorkBudget};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::selection::Witness;
 use cadmpeg_ir::geometry::InlineSurface;
 use cadmpeg_ir::units::FinitePoint3;
 use cadmpeg_ir::units::UnitVector3;
+
+use plain_edges::PlainEdges;
 
 use super::binding_histories::{history_state_indexes, visit_states_oldest_first};
 use crate::history_records::states::{
@@ -38,6 +40,10 @@ pub(crate) struct Sources<'a> {
 }
 
 const MM_PER_CM: f64 = 10.0;
+
+/// Work units for the plain edges of all Chamfer inputs of a document. An edge
+/// past the limit is not shown as plain.
+const MAX_PLAIN_EDGE_WORK: usize = 1 << 24;
 
 /// Largest distance, in millimetres, between a Hole position and the plane of
 /// the face that the position selects.
@@ -89,18 +95,26 @@ pub(crate) fn bind(
                 continue;
             };
             let first = first == Some(state_id);
-            jobs.push((history, state, (position, state_id, first, entities)));
+            let beveled = scope.kind() == DesignFeatureKind::Chamfer;
+            let at = (history, state);
+            jobs.push((
+                history,
+                state,
+                (position, state_id, first, entities, beveled.then_some(at)),
+            ));
         }
     }
     for scope in scopes.iter_mut() {
         scope.input_states.clear();
     }
     let mut charged = Ok(());
+    let work = WorkBudget::new(MAX_PLAIN_EDGE_WORK);
+    let mut indexed: Option<((usize, usize), PlainEdges)> = None;
     visit_states_oldest_first(histories, jobs, |history, state, job| {
         if charged.is_err() {
             return;
         }
-        let (position, state_id, first, entities) = job;
+        let (position, state_id, first, entities, beveled) = job;
         let Some(topology) = history.topology(state) else {
             return;
         };
@@ -109,7 +123,18 @@ pub(crate) fn bind(
             && topology.faces.is_empty()
             && topology.edges.is_empty()
             && topology.vertices.is_empty();
-        let entities = held(&topology, &entities);
+        let mut entities = held(&topology, &entities);
+        if let Some(at) = beveled {
+            if indexed.as_ref().is_none_or(|(held, _)| *held != at) {
+                indexed = Some((at, PlainEdges::new(&topology, &work)));
+            }
+            if let Some((_, plain)) = &indexed {
+                for held in &mut entities {
+                    held.plain_edge =
+                        held.entity == DesignGroupEntity::Edge && plain.contains(held.slot, &work);
+                }
+            }
+        }
         charged = ctx.charge_entities(
             entities.iter().map(copied).sum(),
             "copy F3D input state entities",
@@ -453,13 +478,12 @@ fn held(
     let positions = rows(&topology.point_positions, |held| held.point, &points);
     let position =
         |vertex| FinitePoint3::new(positions.get(&carriers.get(vertex)?.carrier)?.position);
-    let plain = plain_edges::plain_edges(topology, &edges);
     let entity = |&(entity, slot): &(DesignGroupEntity, i64)| match entity {
         DesignGroupEntity::Edge => {
             let ends = ends.get(&slot).and_then(|ends| {
                 Some([position(&ends.start_vertex)?, position(&ends.end_vertex)?])
             });
-            edge(samples.get(&slot)?, ends, plain.contains(&slot))
+            edge(samples.get(&slot)?, ends)
         }
         DesignGroupEntity::Face => Some(face(faces.get(&slot)?)),
     };
@@ -503,7 +527,6 @@ fn face(sample: &AsmHistoricalFaceSample) -> DesignInputEntity {
 fn edge(
     sample: &AsmHistoricalEdgeSample,
     endpoints: Option<[FinitePoint3; 2]>,
-    plain: bool,
 ) -> Option<DesignInputEntity> {
     Some(DesignInputEntity {
         entity: DesignGroupEntity::Edge,
@@ -515,7 +538,7 @@ fn edge(
             ..Witness::default()
         },
         reversed: false,
-        plain_edge: plain,
+        plain_edge: false,
     })
 }
 

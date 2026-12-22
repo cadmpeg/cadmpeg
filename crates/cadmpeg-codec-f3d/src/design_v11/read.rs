@@ -2062,8 +2062,7 @@ impl<'a> Read<'a> {
     }
 
     /// Whether `group` selects one edge, which is plain in the state before
-    /// the feature: convex, between two plane faces that no other face shares
-    /// a plane with.
+    /// the feature ([`DesignInputEntity::plain_edge`]).
     pub(super) fn one_plain_edge(
         &self,
         scope: &'a DesignParameterScope,
