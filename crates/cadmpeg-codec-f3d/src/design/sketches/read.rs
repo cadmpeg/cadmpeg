@@ -11,7 +11,7 @@ use super::{
     Sketch, SketchConstraint, SketchEntity, SpatialSketch, SpatialSketchConstraint,
     SpatialSketchEntity,
 };
-use crate::design::dimensions::DimensionConstraintInputs;
+use crate::design::dimensions::{DimensionConstraintInputs, TypedFrameConflicts};
 use crate::design::features::Feature;
 use crate::design::sketch_project::SketchProjectInputs;
 use crate::design::sketch_project::{SpatialProfileSearch, SPATIAL_PROFILE_SEARCH_WORK};
@@ -154,8 +154,8 @@ pub(crate) fn read(
         &mut out.planar,
         &mut out.spatial,
     ));
-    let kept = constraints(ctx, sources, &mut out)?;
-    charge_kept_relations(&kept, losses);
+    let conflicts = constraints(ctx, sources, &mut out)?;
+    charge_typed_frame_conflicts(&conflicts, losses);
     let fixed = crate::design::constraints::spatial_fixed_point_constraints(
         sources.points,
         sources.relations,
@@ -206,34 +206,55 @@ pub(crate) fn read(
     Ok(out)
 }
 
-/// The most companion-relation notes one decode charges by frame; one further note
-/// counts the frames past this bound.
-const COMPANION_RELATION_NOTES: usize = 16;
+/// The most notes of one typed-frame loss code that one decode charges by frame;
+/// one further note counts the frames past this bound.
+const TYPED_FRAME_NOTES: usize = 16;
 
-/// Charge one loss for each typed-reference frame of `kept`, up to
-/// [`COMPANION_RELATION_NOTES`], and one loss that counts the rest.
-fn charge_kept_relations(kept: &[String], losses: &mut Vec<LossNote>) {
-    for frame in kept.iter().take(COMPANION_RELATION_NOTES) {
-        losses.push(crate::loss::F3dLossCode::DimensionCompanionRelationAssumed.note(format!(
-            "Typed-reference dimension frame {frame} states a relation other than the kept relation of its parameter; the companion relation is kept."
+/// Charge the assumption of each typed-reference frame of `conflicts`.
+fn charge_typed_frame_conflicts(conflicts: &TypedFrameConflicts, losses: &mut Vec<LossNote>) {
+    charge_frames(
+        &conflicts.kept,
+        crate::loss::F3dLossCode::DimensionCompanionRelationAssumed,
+        "a relation other than the kept relation of its parameter; the companion relation is kept",
+        losses,
+    );
+    charge_frames(
+        &conflicts.replaced,
+        crate::loss::F3dLossCode::DimensionFrameRelationAssumed,
+        "one relation of a parameter whose value several measures of its sketch equal; the relation of the frame is stated and the repeated companion relation is not",
+        losses,
+    );
+}
+
+/// Charge `code` for each of `frames`, up to [`TYPED_FRAME_NOTES`], and once
+/// for the count of the rest. `statement` tells what a frame states.
+fn charge_frames(
+    frames: &[String],
+    code: crate::loss::F3dLossCode,
+    statement: &str,
+    losses: &mut Vec<LossNote>,
+) {
+    for frame in frames.iter().take(TYPED_FRAME_NOTES) {
+        losses.push(code.note(format!(
+            "Typed-reference dimension frame {frame} states {statement}."
         )));
     }
-    let rest = kept.get(COMPANION_RELATION_NOTES..).map_or(0, <[_]>::len);
+    let rest = frames.get(TYPED_FRAME_NOTES..).map_or(0, <[_]>::len);
     if rest != 0 {
-        losses.push(crate::loss::F3dLossCode::DimensionCompanionRelationAssumed.note(format!(
-            "{rest} further typed-reference dimension frame(s) state a relation other than the kept relation of their parameter; the companion relation is kept."
+        losses.push(code.note(format!(
+            "{rest} further typed-reference dimension frame(s) each state {statement}."
         )));
     }
 }
 
 /// Read the relations and the dimensions of the sketches of `out`. Returns
-/// the typed-reference frames whose relation differs from the kept relation
-/// of their parameter.
+/// the typed-reference frames whose relation is not the companion relation of
+/// their parameter.
 fn constraints(
     ctx: &DecodeContext<'_>,
     sources: &Sources<'_>,
     out: &mut Sketches,
-) -> Result<Vec<String>, CodecError> {
+) -> Result<TypedFrameConflicts, CodecError> {
     let mut constraints = crate::design::constraints::project_sketch_constraints(
         ctx,
         sources.placements,
@@ -264,7 +285,7 @@ fn constraints(
         curves: sources.curves,
         entities: &out.entities,
     };
-    let (dimensions, kept) = crate::design::dimensions::project_dimension_constraints(
+    let (dimensions, conflicts) = crate::design::dimensions::project_dimension_constraints(
         &inputs,
         sources.presentation_frames,
         &out.spatial,
@@ -287,7 +308,7 @@ fn constraints(
     spatial.sort_by(|a, b| a.id.cmp(&b.id));
     out.constraints = constraints;
     out.spatial_constraints = spatial;
-    Ok(kept)
+    Ok(conflicts)
 }
 
 #[cfg(test)]

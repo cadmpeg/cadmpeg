@@ -228,33 +228,46 @@ pub(crate) fn container_only_dimension_companions<'a>(
 /// constraints. Solved linear measurements use the source kernel's absolute
 /// resolution. Two-locus dimensions have neutral semantics; aggregate and
 /// role-dependent forms remain explicit native constraints.
-/// Also returns the identities of the typed-reference frames whose relation
-/// differs from the kept relation of their parameter.
+/// Also returns the typed-reference frames whose relation is not the companion
+/// relation of their parameter.
 pub(crate) fn project_dimension_constraints(
     inputs: &DimensionConstraintInputs<'_>,
     presentation_frames: &[crate::records::dimensions::DesignDimensionPresentationFrame],
     spatial_sketches: &[crate::design::sketches::SpatialSketch],
     linear_tolerance: f64,
-) -> (Vec<crate::design::sketches::SketchConstraint>, Vec<String>) {
-    let (constraints, kept) =
+) -> (
+    Vec<crate::design::sketches::SketchConstraint>,
+    TypedFrameConflicts,
+) {
+    let (constraints, conflicts) =
         project_read_dimension_constraints(inputs, presentation_frames, linear_tolerance);
     (
         retain_planar_dimension_constraints(inputs.placements, spatial_sketches, constraints),
-        kept,
+        conflicts,
     )
 }
 
+/// The typed-reference dimension frames whose relation is not the companion
+/// relation of their parameter, by identity.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub(crate) struct TypedFrameConflicts {
+    /// The companion relation is kept.
+    pub(crate) kept: Vec<String>,
+    /// The relation of the frame replaces the companion relation.
+    pub(crate) replaced: Vec<String>,
+}
+
 /// Project the dimension constraints of `inputs`. The plain frames project as
-/// in a document whose typed-reference frames are not read. A typed frame then
-/// adds its constraint only for a parameter that has no constraint there or
-/// only native constraints, which its constraint replaces. Also returns the
-/// typed frames whose constraint differs from every kept constraint of its
-/// parameter.
+/// in a document whose typed-reference frames are not read. The constraints of
+/// the typed frames are then merged ([`merge_typed_frame_constraints`]).
 fn project_read_dimension_constraints(
     inputs: &DimensionConstraintInputs<'_>,
     presentation_frames: &[crate::records::dimensions::DesignDimensionPresentationFrame],
     linear_tolerance: f64,
-) -> (Vec<crate::design::sketches::SketchConstraint>, Vec<String>) {
+) -> (
+    Vec<crate::design::sketches::SketchConstraint>,
+    TypedFrameConflicts,
+) {
     let typed = inputs
         .annotation_frames
         .iter()
@@ -264,7 +277,7 @@ fn project_read_dimension_constraints(
     if typed.is_empty() {
         return (
             project_all_dimension_constraints(inputs, presentation_frames, linear_tolerance),
-            Vec::new(),
+            TypedFrameConflicts::default(),
         );
     }
     let plain_frames = inputs
@@ -282,28 +295,58 @@ fn project_read_dimension_constraints(
         linear_tolerance,
     );
     let read = project_all_dimension_constraints(inputs, presentation_frames, linear_tolerance);
-    merge_typed_frame_constraints(constraints, read, &typed)
+    let companions = inputs
+        .companions
+        .iter()
+        .map(DesignParameterCompanion::id)
+        .collect::<HashSet<_>>();
+    merge_typed_frame_constraints(constraints, read, &typed, &companions)
+}
+
+/// Whether the definition names each solved measure of a sketch that equals
+/// the value of its parameter, where a dimension measures one.
+fn is_repeated_measure(definition: &crate::design::sketches::SketchConstraintDefinition) -> bool {
+    use crate::design::sketches::SketchConstraintDefinition as Definition;
+
+    matches!(
+        definition,
+        Definition::RepeatedLength { .. }
+            | Definition::RepeatedDistance { .. }
+            | Definition::ParallelLineSetDistance { .. }
+    )
 }
 
 /// Add to `constraints` the constraint of each typed-reference frame of `typed`
 /// in `read` whose parameters have no constraint in `constraints` other than
-/// native ones, which it replaces. Typed constraints that share an identity
-/// and differ are not added. A kept constraint with no driving state takes
-/// the driving state that `read` gives its parameter. Also returns the typed
-/// frames whose constraint differs from every kept constraint of its
-/// parameter.
+/// native ones and repeated measures of the companions `companions`, which it
+/// replaces. Typed constraints that share an identity and differ are not
+/// added. A kept constraint with no driving state takes the driving state that
+/// `read` gives its parameter. Also returns the typed frames whose constraint
+/// differs from every kept constraint of its parameter, and those whose
+/// constraint replaces a repeated measure.
 fn merge_typed_frame_constraints(
     mut constraints: Vec<crate::design::sketches::SketchConstraint>,
     read: Vec<crate::design::sketches::SketchConstraint>,
     typed: &HashSet<&str>,
-) -> (Vec<crate::design::sketches::SketchConstraint>, Vec<String>) {
-    use crate::design::sketches::SketchConstraintDefinition as Definition;
+    companions: &HashSet<&str>,
+) -> (
+    Vec<crate::design::sketches::SketchConstraint>,
+    TypedFrameConflicts,
+) {
+    use crate::design::sketches::{SketchConstraint, SketchConstraintDefinition as Definition};
 
+    let repeated = |constraint: &SketchConstraint| {
+        is_repeated_measure(&constraint.definition)
+            && constraint
+                .native_ref
+                .as_deref()
+                .is_some_and(|native_ref| companions.contains(native_ref))
+    };
+    let yields = |constraint: &SketchConstraint| {
+        matches!(constraint.definition, Definition::Native { .. }) || repeated(constraint)
+    };
     let mut related = HashMap::<_, Vec<_>>::new();
-    for constraint in constraints
-        .iter()
-        .filter(|constraint| !matches!(constraint.definition, Definition::Native { .. }))
-    {
+    for constraint in constraints.iter().filter(|constraint| !yields(constraint)) {
         for parameter in constraint_parameters(&constraint.definition) {
             related
                 .entry(parameter.clone())
@@ -352,22 +395,36 @@ fn merge_typed_frame_constraints(
             .or_default()
             .push(constraint.definition.clone());
     }
+    let repeated_parameters = constraints
+        .iter()
+        .filter(|constraint| repeated(constraint))
+        .flat_map(|constraint| constraint_parameters(&constraint.definition))
+        .cloned()
+        .collect::<HashSet<_>>();
+    let mut replaced = BTreeSet::new();
     let mut seen = HashSet::new();
     added.retain(|constraint| {
-        definitions.get(&constraint.id).is_some_and(|all| {
+        let agrees = definitions.get(&constraint.id).is_some_and(|all| {
             all.iter()
                 .all(|definition| *definition == constraint.definition)
-        }) && seen.insert(constraint.id.clone())
+        });
+        if constraint_parameters(&constraint.definition)
+            .any(|parameter| repeated_parameters.contains(parameter))
+        {
+            let frames = if agrees { &mut replaced } else { &mut kept };
+            frames.extend(constraint.native_ref.clone());
+        }
+        agrees && seen.insert(constraint.id.clone())
     });
-    let replaced = added
+    let stated = added
         .iter()
         .flat_map(|constraint| constraint_parameters(&constraint.definition))
         .cloned()
         .collect::<HashSet<_>>();
     constraints.retain(|constraint| {
-        !matches!(constraint.definition, Definition::Native { .. })
+        !yields(constraint)
             || constraint_parameters(&constraint.definition)
-                .all(|parameter| !replaced.contains(parameter))
+                .all(|parameter| !stated.contains(parameter))
     });
     for constraint in constraints
         .iter_mut()
@@ -377,7 +434,13 @@ fn merge_typed_frame_constraints(
             .find_map(|parameter| driving.get(parameter).copied());
     }
     constraints.extend(added);
-    (constraints, kept.into_iter().collect())
+    (
+        constraints,
+        TypedFrameConflicts {
+            kept: kept.into_iter().collect(),
+            replaced: replaced.into_iter().collect(),
+        },
+    )
 }
 
 fn retain_planar_dimension_constraints(

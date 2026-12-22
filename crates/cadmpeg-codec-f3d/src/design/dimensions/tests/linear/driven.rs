@@ -2,6 +2,7 @@
 use super::super::project_dimension_constraints;
 use super::super::EPS_DIMENSION_PROJECTION_LINEAR;
 use super::{exact_pair, ExactPair};
+use crate::design::dimensions::TypedFrameConflicts;
 use crate::records::dimensions::{
     DesignDimensionAnnotationFrame, DesignDimensionPresentationFrame,
 };
@@ -14,7 +15,7 @@ fn styled(style: u8) -> Vec<u8> {
 }
 
 /// [`styled`], with the measured value `cm` in the linear measurement.
-fn measured(style: u8, cm: f64) -> Vec<u8> {
+pub(super) fn measured(style: u8, cm: f64) -> Vec<u8> {
     let mut bytes = vec![0; 129];
     bytes[97..105].copy_from_slice(&cm.to_le_bytes());
     bytes.push(style);
@@ -78,7 +79,10 @@ fn annotation_of(stream: &str, annotation_bytes: Vec<u8>) -> DesignDimensionAnno
 
 /// [`annotation_of`] with every reference spelled as a 51-byte typed local
 /// reference, and paired flag byte `0`.
-fn typed_annotation_of(stream: &str, annotation_bytes: Vec<u8>) -> DesignDimensionAnnotationFrame {
+pub(super) fn typed_annotation_of(
+    stream: &str,
+    annotation_bytes: Vec<u8>,
+) -> DesignDimensionAnnotationFrame {
     let owner_reference_at = 194 + u64_from_index(annotation_bytes.len()) + 1;
     let operand =
         |index: u32, at: u64| crate::records::dimensions::DesignDimensionAnnotationOperand {
@@ -415,7 +419,7 @@ fn a_typed_frame_gives_its_driven_style_to_the_kept_relation() {
     } = exact_pair();
     for (style, driving) in [(1, Some(false)), (0, None)] {
         let frame = typed_annotation_of(stream, measured(style, 0.2));
-        let (constraints, kept) = crate::design::dimensions::project_dimension_constraints(
+        let (constraints, conflicts) = crate::design::dimensions::project_dimension_constraints(
             &crate::design::dimensions::DimensionConstraintInputs {
                 placements: std::slice::from_ref(&placement),
                 parameters: std::slice::from_ref(&parameter),
@@ -434,7 +438,7 @@ fn a_typed_frame_gives_its_driven_style_to_the_kept_relation() {
             &[],
             EPS_DIMENSION_PROJECTION_LINEAR,
         );
-        assert!(kept.is_empty(), "style {style}: {kept:?}");
+        assert_eq!(conflicts, TypedFrameConflicts::default(), "style {style}");
         assert!(
             !constraints.is_empty()
                 && constraints

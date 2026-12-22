@@ -5,6 +5,7 @@ use std::collections::BTreeSet;
 use cadmpeg_ir::math::{Point3, Vector3};
 
 use super::{read, Sources};
+use crate::design::dimensions::TypedFrameConflicts;
 use crate::design::sketches::SketchConstraintDefinition;
 use crate::loss::F3dLossCode;
 use crate::records::references::DesignClassTag;
@@ -141,23 +142,42 @@ fn a_fixed_line_without_a_planar_entity_keeps_its_unprojected_loss() {
 }
 
 #[test]
-fn companion_relation_notes_name_each_frame_up_to_the_bound() {
-    let frames = (0..=super::COMPANION_RELATION_NOTES)
+fn typed_frame_notes_name_each_frame_up_to_the_bound() {
+    let all = (0..=super::TYPED_FRAME_NOTES)
         .map(|ordinal| format!("frame#{ordinal}"))
         .collect::<Vec<_>>();
-    let mut losses = Vec::new();
-    super::charge_kept_relations(&frames[..super::COMPANION_RELATION_NOTES], &mut losses);
-    assert_eq!(losses.len(), super::COMPANION_RELATION_NOTES);
-    assert!(losses.iter().zip(&frames).all(|(loss, frame)| loss.code
-        == F3dLossCode::DimensionCompanionRelationAssumed.kind()
-        && loss.message.contains(&format!("frame {frame} "))));
-    losses.clear();
-    super::charge_kept_relations(&frames, &mut losses);
-    assert_eq!(losses.len(), super::COMPANION_RELATION_NOTES + 1);
-    assert!(losses[super::COMPANION_RELATION_NOTES]
-        .message
-        .starts_with("1 further typed-reference dimension frame(s)"));
-    losses.clear();
-    super::charge_kept_relations(&[], &mut losses);
-    assert!(losses.is_empty());
+    let charge = |conflicts: &TypedFrameConflicts| {
+        let mut losses = Vec::new();
+        super::charge_typed_frame_conflicts(conflicts, &mut losses);
+        losses
+    };
+    let kept = |frames: &[String]| TypedFrameConflicts {
+        kept: frames.to_vec(),
+        replaced: Vec::new(),
+    };
+    let replaced = |frames: &[String]| TypedFrameConflicts {
+        kept: Vec::new(),
+        replaced: frames.to_vec(),
+    };
+    for (code, conflicts) in [
+        (
+            F3dLossCode::DimensionCompanionRelationAssumed,
+            &kept as &dyn Fn(&[String]) -> TypedFrameConflicts,
+        ),
+        (F3dLossCode::DimensionFrameRelationAssumed, &replaced),
+    ] {
+        let losses = charge(&conflicts(&all[..super::TYPED_FRAME_NOTES]));
+        assert_eq!(losses.len(), super::TYPED_FRAME_NOTES);
+        assert!(losses
+            .iter()
+            .zip(&all)
+            .all(|(loss, frame)| loss.code == code.kind()
+                && loss.message.contains(&format!("frame {frame} "))));
+        let losses = charge(&conflicts(&all));
+        assert_eq!(losses.len(), super::TYPED_FRAME_NOTES + 1);
+        assert!(losses[super::TYPED_FRAME_NOTES]
+            .message
+            .starts_with("1 further typed-reference dimension frame(s)"));
+    }
+    assert!(charge(&TypedFrameConflicts::default()).is_empty());
 }
