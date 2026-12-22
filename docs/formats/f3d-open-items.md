@@ -1577,6 +1577,14 @@ The first closing reference run identifies a direct contained child by its local
 
 **Note.** The zero-count path selects the current document root. Its identity GUIDs remain native.
 
+### DR-4277. Rigid as-built joint of a version-4 joint record
+
+**Question.** Which field tells a rigid `As-built` joint from a rigid group of two members when the joint record has type version 4?
+
+**Known.** `f3d.md` "Assembly operands" gives the kind code of the version-5 and version-6 joint records: `0` for a joint and `11` for a rigid group. A version-4 joint record stores the u32 joint ordinal before its six freedom slots, and a zero byte and the u32 member count after them. The decoder states a two-member scope without a known kind code as a rigid group and charges `assembly.rigid-group-assumed`.
+
+**Need.** Saves in the generation of the version-4 joint record of one rigid as-built joint and of one rigid group of the same two components.
+
 ### DR-110. Version-4 rigid-group member locators
 
 **Question.** What is the version-4 member-locator grammar, including construction-reference presence, transform form, and path-wrapper reference width?
