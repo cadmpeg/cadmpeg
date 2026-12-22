@@ -3,7 +3,9 @@
 //! names the group of its participant body.
 
 use super::streams_fixture::{
-    append_body_group, generated_design_bulkstream, generated_design_remove_body_metastream,
+    append_body_group, append_timeline, design_metastream_with_records,
+    generated_design_bulkstream, generated_design_types, GeneratedDesignMetastreamVariant,
+    TIMELINE_TYPE,
 };
 use super::zip_fixture::f3d_with_smbh_and_instance_properties_and_design_with_metastream;
 use super::{lp_utf16, push_reference_u64};
@@ -97,13 +99,16 @@ fn scope(travel: Travel) -> Vec<u8> {
     out
 }
 
-/// An archive whose one `Extrude` cuts with `travel`.
+/// An archive whose one timeline item is an `Extrude` that cuts with `travel`.
 pub(crate) fn f3d_with_cut(smbh: &[u8], travel: Travel) -> Vec<u8> {
     let (mut bulk, mut records) = generated_design_bulkstream();
     let offset = u64::try_from(bulk.len()).expect("scope offset");
     bulk.extend_from_slice(&scope(travel));
     records.push((u64::from(SCOPE), offset));
     append_body_group(&mut bulk, &mut records, SCOPE, PARTICIPANT_ROLE);
-    let metastream = generated_design_remove_body_metastream(&records);
+    let mut types = generated_design_types(GeneratedDesignMetastreamVariant::RemoveBody);
+    append_timeline(&mut bulk, &mut records, types.len(), u64::from(SCOPE));
+    types.push(TIMELINE_TYPE);
+    let metastream = design_metastream_with_records(&types, &records);
     f3d_with_smbh_and_instance_properties_and_design_with_metastream(smbh, &[], &bulk, &metastream)
 }

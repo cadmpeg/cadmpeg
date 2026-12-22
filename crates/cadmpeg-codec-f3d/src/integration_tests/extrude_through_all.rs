@@ -22,6 +22,11 @@ fn extrude(travel: Travel) -> Value {
         .decode(&mut Cursor::new(&bytes[..]), &DecodeOptions::default())
         .expect("decode the generated design");
     let ir = wire(result.ir());
+    assert!(
+        !rows(&ir["design"]["features"]).is_empty(),
+        "the generated design states no feature: {:#?}",
+        result.report().losses
+    );
     let mut extrudes = rows(&ir["design"]["features"])
         .iter()
         .map(|feature| &feature["definition"]["operation"])
