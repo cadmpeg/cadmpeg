@@ -1084,8 +1084,8 @@ impl Consumed {
     /// that `pairs` places with it, by key. Where `current` holds none of
     /// them, it takes the definition that `pairs` binds to its entity
     /// cluster where `defined` holds it, and else the owner `history` of the
-    /// current bodies of its history. A placed body with no such owner
-    /// becomes unowned.
+    /// current bodies of its history, or the one definition of the document.
+    /// A placed body with no such owner becomes unowned.
     fn own(
         &mut self,
         pairs: &BTreeMap<u64, HistoryPairOwner>,
@@ -1093,6 +1093,7 @@ impl Consumed {
         history: Option<&ProductDefinitionId>,
         current: &ResolvedStateView<'_>,
     ) {
+        let sole = defined.first().filter(|_| defined.len() == 1).copied();
         for key in self.placed.keys() {
             let pair = pairs.get(key);
             let mut found = pair
@@ -1108,7 +1109,10 @@ impl Consumed {
                     .and_then(|pair| pair.definition.as_ref())
                     .filter(|definition| defined.contains(definition))
                     .map(|definition| (definition, Rule::Cluster))
-                    .or(history.map(|owner| (owner, Rule::Assumed))),
+                    .or(history.map(|owner| (owner, Rule::Assumed)))
+                    .or(sole
+                        .filter(|_| pair.is_some())
+                        .map(|owner| (owner, Rule::Cluster))),
             };
             match owner {
                 Some((owner, rule)) => {
