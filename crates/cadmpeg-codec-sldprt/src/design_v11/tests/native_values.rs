@@ -339,6 +339,31 @@ fn light_type_tokens_leave_later_history_reachable() {
 }
 
 #[test]
+fn empty_tree_folders_are_no_design_features() {
+    let source = with_history(
+        sldprt_with_body(&triangle_body()),
+        br#"<Keywords Name="Part"><Feature Name="Lights and Cameras" Type="Lights and Cameras" id="2"/><Feature Name="Views" Type="Exploded Views" id="158"/><Feature Name="Later" Type="CustomNode" id="192"/></Keywords>"#,
+        &[],
+    );
+    let result = SldprtCodec
+        .decode(
+            &mut Cursor::new(native_envelope_fixture(&source)),
+            &DecodeOptions::default(),
+        )
+        .unwrap();
+    let names = result
+        .ir()
+        .design
+        .features
+        .iter()
+        .filter_map(|feature| feature.name.as_deref())
+        .collect::<Vec<_>>();
+    assert!(names.contains(&"Later"));
+    assert!(!names.contains(&"Lights and Cameras"));
+    assert!(!names.contains(&"Views"));
+}
+
+#[test]
 fn a_saved_body_is_a_linked_stored_feature() {
     let source = with_history(
         sldprt_with_body(&triangle_body()),
