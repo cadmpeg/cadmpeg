@@ -902,6 +902,12 @@ pub(crate) enum F3dLossCode {
     FeatureExtrudeTargetOptionAssumed,
     /// The through-all control reading assumes independent side taper laws (DR-1197).
     FeatureExtrudeThroughAllControlsAssumed,
+    /// A control field of a side whose value the specification does not settle is
+    /// assumed to keep the extent (DR-4208).
+    FeatureExtrudeSideControlAssumed,
+    /// Bytes that spell a shape target and a through-all side are read as the
+    /// through-all side (DR-4208A).
+    FeatureExtrudeShapeTargetOrdinalAssumed,
     FeatureExtrudeOpaqueDistanceWordAssumed,
     FeatureExtrudeStartFaceAbsentAssumed,
     /// An Extrude assumes the travel reading of its stored start-face offset.
@@ -2071,6 +2077,10 @@ impl F3dLossCode {
             Self::FeatureExtrudeThroughAllControlsAssumed => {
                 "feature.extrude-through-all-controls-assumed"
             }
+            Self::FeatureExtrudeSideControlAssumed => "feature.extrude-side-control-assumed",
+            Self::FeatureExtrudeShapeTargetOrdinalAssumed => {
+                "feature.extrude-shape-target-ordinal-assumed"
+            }
             Self::FeatureExtrudeOpaqueDistanceWordAssumed => {
                 "feature.extrude-opaque-distance-word-assumed"
             }
@@ -2970,6 +2980,8 @@ impl F3dLossCode {
             | Self::FeatureExtrudeFaceControlAssumed
             | Self::FeatureExtrudeTargetOptionAssumed
             | Self::FeatureExtrudeThroughAllControlsAssumed
+            | Self::FeatureExtrudeSideControlAssumed
+            | Self::FeatureExtrudeShapeTargetOrdinalAssumed
             | Self::FeatureExtrudeOpaqueDistanceWordAssumed
             | Self::FeatureExtrudeStartFaceAbsentAssumed
             | Self::FeatureExtrudeStartOffsetDirectionAssumed
@@ -3626,6 +3638,8 @@ impl F3dLossCode {
             | Self::FeatureExtrudeFaceControlAssumed
             | Self::FeatureExtrudeTargetOptionAssumed
             | Self::FeatureExtrudeThroughAllControlsAssumed
+            | Self::FeatureExtrudeSideControlAssumed
+            | Self::FeatureExtrudeShapeTargetOrdinalAssumed
             | Self::FeatureExtrudeOpaqueDistanceWordAssumed
             | Self::FeatureExtrudeStartFaceAbsentAssumed
             | Self::FeatureExtrudeStartOffsetDirectionAssumed
@@ -4461,6 +4475,8 @@ mod tests {
                 "feature.extrude-face-control-assumed",
                 "feature.extrude-target-option-assumed",
                 "feature.extrude-through-all-controls-assumed",
+                "feature.extrude-side-control-assumed",
+                "feature.extrude-shape-target-ordinal-assumed",
                 "feature.extrude-opaque-distance-word-assumed",
                 "feature.extrude-start-face-absent-assumed",
                 "feature.extrude-start-offset-direction-assumed",
