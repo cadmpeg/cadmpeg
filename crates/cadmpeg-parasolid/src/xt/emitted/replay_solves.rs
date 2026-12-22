@@ -2489,10 +2489,9 @@ impl HashMix {
     #[inline]
     fn write_u64(&mut self, value: u64) {
         std::hash::Hasher::write_u64(&mut self.fast, value);
+        let mixed = (self.alt ^ value).rotate_left(31);
         // wrapping-exception: 64-bit multiplicative hash mixing operates modulo 2^64
-        self.alt = (self.alt ^ value)
-            .rotate_left(31)
-            .wrapping_mul(Self::ALT_MULT);
+        self.alt = mixed.wrapping_mul(Self::ALT_MULT);
     }
 
     #[inline]
@@ -2533,9 +2532,10 @@ impl HashMix {
     }
 
     fn finish_u64_pair(self) -> [u64; 2] {
-        // wrapping-exception: 64-bit finalizer avalanche operates modulo 2^64
         let mut alt = self.alt;
+        // wrapping-exception: 64-bit finalizer avalanche operates modulo 2^64
         alt = (alt ^ (alt >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9_u64);
+        // wrapping-exception: 64-bit finalizer avalanche operates modulo 2^64
         alt = (alt ^ (alt >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb_u64);
         alt ^= alt >> 31;
         [std::hash::Hasher::finish(&self.fast), alt]

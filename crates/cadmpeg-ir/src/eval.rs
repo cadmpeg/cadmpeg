@@ -30,7 +30,6 @@ use crate::geometry::procedural_curves::ProceduralCurveDefinition;
 use crate::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
 use crate::geometry::sweep_surfaces::SweepSurfaceLayout;
 use crate::geometry::{CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry};
-use crate::math::solve::least_squares_step;
 use crate::math::sum::{scaled_ratio_products, ExactSignedSum};
 use crate::math::{product_quotient, scaled_sinh_cosh};
 use crate::math::{Point2, Point3, Vector3};
@@ -90,8 +89,8 @@ use analytic_partials::{analytic_surface_partials, analytic_surface_second_parti
 use basis::fill_bspline_basis;
 use depth::{ModelEvaluationDepthGuard, ModelEvaluationIdentity};
 use near_point::{
-    nurbs_surface_parameter_near_point_keeping, nurbs_surface_partials_paid,
-    nurbs_surface_point_paid_only, PaidLocal,
+    nurbs_surface_parameter_near_point_keeping, nurbs_surface_point_paid_only,
+    refine_nurbs_surface_parameters,
 };
 use polyline::{polyline_point, polyline_samples, polyline_tangent};
 use rational::{finite_lanes, Homogeneous};
@@ -769,111 +768,6 @@ fn split_rational_surface_patch(
             controls: second_controls,
         },
     ])
-}
-
-/// `known` is a paid evaluation that may be the one at the start.
-fn refine_nurbs_surface_parameters(
-    ctx: &DecodeContext<'_>,
-    surface: &NurbsSurface,
-    point: Point3,
-    start: FinitePoint2,
-    known: Option<PaidLocal>,
-    [u_domain, v_domain]: [ParameterInterval; 2],
-    budget: &WorkBudget,
-) -> Result<Option<(FinitePoint2, FinitePoint3)>, ResourceLimit> {
-    let distance = |position: Point3| position.distance(point);
-    let [start_u, start_v] = start.coordinates();
-    let mut parameters = FinitePoint2::from_coordinates(
-        u_domain.project_axis(surface.u_periodic(), ExtendedReal::from_finite(start_u)),
-        v_domain.project_axis(surface.v_periodic(), ExtendedReal::from_finite(start_v)),
-    );
-    let mut last_position: Option<FinitePoint3> = None;
-    let mut span_hint = known.and_then(|local| local.spans);
-    for _ in 0..32 {
-        let mut current_local = None;
-        let Some(partials) = finite_or_refusal(
-            crate::eval::admission::EvaluationAdmission::Decode(ctx).within_work_slice(
-                budget,
-                |admission| {
-                    let (partials, local) =
-                        nurbs_surface_partials_paid(admission, surface, parameters, &mut span_hint);
-                    current_local = local;
-                    partials
-                },
-            ),
-        )?
-        else {
-            return Ok(None);
-        };
-        let position = partials.point;
-        last_position = Some(position);
-        let residual = Vector3::new(
-            position.x - point.x,
-            position.y - point.y,
-            position.z - point.z,
-        );
-        let Some((step_u, step_v)) = least_squares_step(partials.du, partials.dv, residual) else {
-            break;
-        };
-        let current_distance = distance(position.get());
-        let [u, v] = parameters.coordinates();
-        let mut scale = FiniteReal::ONE;
-        let mut accepted = None;
-        for _ in 0..16 {
-            let candidate = FinitePoint2::from_coordinates(
-                u_domain.project_axis(
-                    surface.u_periodic(),
-                    ExtendedReal::stepped(u, scale, step_u),
-                ),
-                v_domain.project_axis(
-                    surface.v_periodic(),
-                    ExtendedReal::stepped(v, scale, step_v),
-                ),
-            );
-            let mut candidate_local = None;
-            let Some(candidate_position) = finite_or_refusal(
-                crate::eval::admission::EvaluationAdmission::Decode(ctx).within_work_slice(
-                    budget,
-                    |admission| {
-                        let (position, local) = nurbs_surface_point_paid_only(
-                            admission,
-                            surface,
-                            candidate,
-                            current_local.map(|l| l.paid),
-                            span_hint,
-                        )?;
-                        candidate_local = local;
-                        Ok(position)
-                    },
-                ),
-            )?
-            else {
-                return Ok(None);
-            };
-            if distance(candidate_position.get()) <= current_distance {
-                accepted = Some((candidate, candidate_position));
-                if let Some(spans) = candidate_local.and_then(|local| local.spans) {
-                    span_hint = Some(spans);
-                }
-                break;
-            }
-            scale = scale.halved();
-        }
-        let Some((candidate, candidate_position)) = accepted else {
-            break;
-        };
-        let (moved_u, moved_v) = (candidate.u - parameters.u, candidate.v - parameters.v);
-        parameters = candidate;
-        last_position = Some(candidate_position);
-        if moved_u.abs()
-            <= EPS_EVAL_REFINE_NURBS_SURFACE_PARAMETERS_E12 * (1.0 + parameters.u.abs())
-            && moved_v.abs()
-                <= EPS_EVAL_REFINE_NURBS_SURFACE_PARAMETERS_E12 * (1.0 + parameters.v.abs())
-        {
-            break;
-        }
-    }
-    Ok(last_position.map(|position| (parameters, position)))
 }
 
 fn nurbs_surface_evaluation_cost(surface: &NurbsSurface) -> Option<usize> {
