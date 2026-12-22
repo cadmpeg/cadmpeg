@@ -22,8 +22,12 @@ pub(super) fn validate_edge_identity_operands<'a>(
     let records_by_index = &ctx.records_by_index;
     let scopes_by_index = &ctx.scopes_by_index;
     let operand_groups_by_index = &ctx.operand_groups_by_index;
-    let mut expected_edge_identity_operands =
-        reload_native_arena(ctx.decode, ctx.ir, "design_edge_identity_operands")?;
+    let mut expected_edge_identity_operands = reload_native_arena(
+        ctx.decode,
+        ctx.token,
+        ctx.ir,
+        "design_edge_identity_operands",
+    )?;
     history::selection::bind_edge_identity_history(
         &mut expected_edge_identity_operands,
         &native.design_construction_operand_identities,
@@ -91,7 +95,8 @@ pub(super) fn validate_body_recipe_operands<'a>(
     let scopes_by_index = &ctx.scopes_by_index;
     let operand_groups_by_index = &ctx.operand_groups_by_index;
     let recipes_by_id = &ctx.recipes_by_id;
-    let mut expected_operands = reload_native_arena(decode, ctx.ir, "design_body_recipe_operands")?;
+    let mut expected_operands =
+        reload_native_arena(decode, ctx.token, ctx.ir, "design_body_recipe_operands")?;
     design::decode::operands::body_recipes::bind_body_recipe_operand_candidates(
         &mut expected_operands,
         &native.construction_recipes,

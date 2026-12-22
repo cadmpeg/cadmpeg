@@ -31,7 +31,7 @@ fn coil_decode_retains_both_boolean_polarities_and_four_selector_candidates() {
                 assert_eq!(losses[0].message, "Retained Inventor Coil natively: slot 3 Boolean construction role and polarity are unresolved.");
                 let properties = ir
                     .native
-                    .namespace("inventor")
+                    .namespace_any("inventor")
                     .expect("native namespace")
                     .arena_as::<Value>("pm_dc_feature_properties")
                     .expect("native properties");

@@ -9,6 +9,7 @@ use cadmpeg_core::decode::{
 };
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::codec::{DecodeFailure, DecodeResult, Decoded};
+use cadmpeg_ir::native::NativeToken;
 
 use super::archive::{self, ClassifiedMember};
 use crate::container::{ContainerScan, F3dContainerKind};
@@ -190,6 +191,7 @@ impl F3zDecodedMember {
 /// `Send + Sync`; each decode uses a new local arena and shares no mutable cache.
 pub struct F3zSession<'a> {
     pub(super) scan: ContainerScan<'a>,
+    pub(super) token: NativeToken,
     pub(super) archive: archive::ArchiveSession,
     pub(super) model_root: String,
     pub(super) omitted_drawing_root: Option<String>,
@@ -212,13 +214,18 @@ impl crate::F3dCodec {
         ctx: &DecodeContext<'a>,
         root: View<'a>,
     ) -> Result<F3zSession<'a>, CodecError> {
-        F3zSession::open_scanned(ctx, crate::f3z_observer::scan(ctx, root)?)
+        F3zSession::open_scanned(
+            ctx,
+            cadmpeg_ir::codec::Codec::native_token(self),
+            crate::f3z_observer::scan(ctx, root)?,
+        )
     }
 }
 
 impl<'a> F3zSession<'a> {
     pub(super) fn open_scanned(
         ctx: &DecodeContext<'a>,
+        token: NativeToken,
         scan: ContainerScan<'a>,
     ) -> Result<Self, CodecError> {
         if !matches!(scan.kind, F3dContainerKind::MultiDocument { .. }) {
@@ -276,6 +283,7 @@ impl<'a> F3zSession<'a> {
         members.sort_by(|a, b| (a.id != model_root, &a.id).cmp(&(b.id != model_root, &b.id)));
         Ok(Self {
             scan,
+            token,
             archive,
             model_root,
             omitted_drawing_root,
@@ -630,12 +638,19 @@ impl<'a> F3zSession<'a> {
                 };
                 let mut decoded = crate::decode::decode_archive_member(
                     local,
+                    self.token,
                     scan,
                     &self.archive.layers,
                     design,
                     native_compact,
                 )?;
-                crate::cam::project::scope(local, &mut decoded.ir, id, &mut decoded.body.losses)?;
+                crate::cam::project::scope(
+                    local,
+                    self.token,
+                    &mut decoded.ir,
+                    id,
+                    &mut decoded.body.losses,
+                )?;
                 let mut identity_changed = false;
                 for definition in &mut decoded.ir.model.product_definitions {
                     use cadmpeg_ir::products::Storage;
@@ -666,7 +681,13 @@ impl<'a> F3zSession<'a> {
                     }
                 }
                 if id == self.model_root {
-                    crate::scene::collect(local, scan, &mut decoded.ir, &mut decoded.body.losses)?;
+                    crate::scene::collect(
+                        local,
+                        self.token,
+                        scan,
+                        &mut decoded.ir,
+                        &mut decoded.body.losses,
+                    )?;
                 }
                 if identity_changed || id == self.model_root {
                     decoded.ir.finalize();

@@ -117,7 +117,7 @@ fn eight_digit_directory_status_supplies_four_two_digit_fields() {
             &DecodeOptions::default(),
         )
         .unwrap();
-    let entity = &result.ir().native.namespace("iges").unwrap().arenas()["entities"][0];
+    let entity = &result.ir().native.namespace_any("iges").unwrap().arenas()["entities"][0];
 
     assert_eq!(entity.fields().unwrap()["blank_status"], 1);
     assert_eq!(entity.fields().unwrap()["subordinate_status"], 2);
@@ -141,7 +141,7 @@ fn a_nonblank_space_in_the_status_number_quarantines_the_record() {
             )
             .unwrap();
 
-        let native = result.ir().native.namespace("iges").unwrap();
+        let native = result.ir().native.namespace_any("iges").unwrap();
         let losses = &result.report().losses;
         assert!(native.arenas()["entities"].is_empty(), "{status}");
         assert_eq!(
@@ -197,7 +197,7 @@ fn decode_treats_subordinate_switch_three_as_physically_dependent() {
             .and_then(|provenance| provenance.tag.as_deref()),
         Some("directory_entry:D1")
     );
-    let native = result.ir().native.namespace("iges").unwrap();
+    let native = result.ir().native.namespace_any("iges").unwrap();
     assert_eq!(native.arenas()["directions"].len(), 1);
     let direction_fields = native.arenas()["directions"][0].fields().unwrap();
     let components = direction_fields["components"].as_array().unwrap();
@@ -286,7 +286,7 @@ fn unreadable_directory_metadata_preserves_independent_point_geometry() {
             "{field}"
         );
         assert_eq!(
-            decoded.ir().native.namespace("iges").unwrap().arenas()["entities"][0]
+            decoded.ir().native.namespace_any("iges").unwrap().arenas()["entities"][0]
                 .fields()
                 .unwrap()[field],
             serde_json::Value::Null,

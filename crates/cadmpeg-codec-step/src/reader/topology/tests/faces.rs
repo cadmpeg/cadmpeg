@@ -752,7 +752,7 @@ fn duplicate_face_outer_bound_witnesses_recover_unspecified_loops_in_any_order()
         let unknowns = decoded
             .ir()
             .native
-            .namespace("step")
+            .namespace_any("step")
             .unwrap()
             .arena_as::<cadmpeg_ir::NativeUnknownRecord>("unknowns")
             .unwrap();

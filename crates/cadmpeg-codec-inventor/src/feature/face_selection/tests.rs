@@ -1842,37 +1842,34 @@ fn extrusion_face_items_join_only_admitted_sampled_naming_faces() {
             let ctx = context();
             let (mut inventory, mut feature) = fixture(&ctx, [&[41], &[43]]);
             let native = inventory.properties[1].id();
+            let end = Side {
+                termination: Termination::ToFace {
+                    native: native.clone(),
+                    source: super::super::operation::FaceSelection::Item,
+                },
+                draft: None,
+            };
+            let extent = if two_sides {
+                Extent::Two {
+                    first: Side {
+                        termination: Termination::ThroughAll,
+                        draft: None,
+                    },
+                    second: end,
+                }
+            } else {
+                Extent::One(end)
+            };
             feature.operation = Operation::Extrude {
                 profile_normal: None,
                 profile: ProfileRead::Native("profile".into()),
                 direction: cadmpeg_ir::units::UnitVector3::Z_AXIS,
                 origin: ExtrudeOrigin::ProfilePlane,
-                extent: Box::new(Extent::One(Side {
-                    termination: Termination::ToFace {
-                        native: native.clone(),
-                        source: super::super::operation::FaceSelection::Item,
-                    },
-                    draft: None,
-                })),
+                extent: Box::new(extent),
                 op: BodyBoolean::Cut,
                 solid,
                 bodies: BodyOperand::set(Vec::new()),
             };
-            if two_sides {
-                let Operation::Extrude { extent, .. } = &mut feature.operation else {
-                    unreachable!()
-                };
-                let Extent::One(end) = extent.as_ref() else {
-                    unreachable!()
-                };
-                *extent = Box::new(Extent::Two {
-                    first: Side {
-                        termination: Termination::ThroughAll,
-                        draft: None,
-                    },
-                    second: end.clone(),
-                });
-            }
             let token = inventory.features[0]
                 .identity
                 .segment_token
@@ -1904,7 +1901,7 @@ fn extrusion_face_items_join_only_admitted_sampled_naming_faces() {
                     face.surface = Surface::Other;
                     face.sample = None;
                 }
-                _ => unreachable!(),
+                _ => panic!("unknown case {case}"),
             }
             project(&ctx, std::slice::from_mut(&mut feature), &inventory).expect("project");
             let joined = feature.operation.all_faces();

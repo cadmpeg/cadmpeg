@@ -608,7 +608,13 @@ fn build_extent_extrusion(
             .expect("operation")
             .clone()
     });
-    let unresolved_face = |flag: usize, surface: usize, item: Option<usize>| -> bool {
+    // The decoder charges a face item that did not join after all the joins.
+    if projected.is_some() {
+        losses.extend(crate::feature::face_selection::native_losses(
+            &index.operations.borrow(),
+        ));
+    }
+    let unresolved_face = |flag: usize, surface: Option<usize>, item: Option<usize>| -> bool {
         let slots = feature.properties.references();
         if slots.get(flag).is_none_or(|slot| slot.index() == 0) {
             return false;
@@ -625,7 +631,7 @@ fn build_extent_extrusion(
                 .map(|property| &property.kind)
         };
         matches!(
-            kind(surface),
+            surface.and_then(kind),
             Some(PmDcFeaturePropertyKind::ParametricSurface { .. })
         ) || item.is_some_and(|item| {
             matches!(kind(item), Some(PmDcFeaturePropertyKind::FaceItem { .. }))
@@ -633,13 +639,14 @@ fn build_extent_extrusion(
     };
     // A form-25 plane is the stated extent. A parametric surface or a face
     // item still has no body-face identity.
-    let face_targets =
-        if output == Output::Solid && projected.is_some() && matches!(extent, 6 | 7 | 12) {
-            usize::from(unresolved_face(13, 18, Some(12)))
-                + usize::from(matches!(extent, 6 | 12) && unresolved_face(10, 17, None))
-        } else {
-            0
-        };
+    // Only a solid extrusion charges a parametric surface target.
+    let solid = output == Output::Solid;
+    let face_targets = if projected.is_some() && matches!(extent, 6 | 7 | 12) {
+        usize::from(unresolved_face(13, solid.then_some(18), Some(12)))
+            + usize::from(solid && matches!(extent, 6 | 12) && unresolved_face(10, Some(17), None))
+    } else {
+        0
+    };
     assert_eq!(
         losses
             .iter()
@@ -1906,6 +1913,7 @@ mod parametric_face;
 mod plane_controls;
 mod plane_side;
 mod surface;
+mod target_bodies;
 mod terminator;
 mod work_point;
 

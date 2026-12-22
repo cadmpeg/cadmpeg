@@ -2,6 +2,7 @@
 //! Rhino appearance, grouping, and lighting presentation records.
 
 use cadmpeg_ir::native::bytes::NativeBytes;
+use cadmpeg_ir::native::NativeToken;
 
 use crate::loss::Diagnostics;
 use std::collections::HashMap;
@@ -4563,6 +4564,7 @@ pub(crate) fn layer_record_key(layer: &settings::LayerRecord, unique_id: bool) -
 
 pub(crate) fn install(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
+    token: NativeToken,
     scan: &Scan<'_>,
     ir: &mut CadIr,
 ) -> Result<NativeInstall, CodecError> {
@@ -5245,7 +5247,7 @@ pub(crate) fn install(
         };
         group.links.sort();
     }
-    let namespace = ir.native.namespace_mut(cadmpeg_ir::codec_id!("rhino"));
+    let namespace = ir.native.own_mut(token);
     namespace.set_arena(ctx, "groups", &groups)?;
     namespace.set_arena(ctx, "materials", &materials)?;
     namespace.set_arena(ctx, "lights", &lights)?;

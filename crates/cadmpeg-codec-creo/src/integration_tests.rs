@@ -41,7 +41,7 @@ fn decode(bytes: Vec<u8>) -> EditableDecodeResult {
 fn assert_valid(result: &EditableDecodeResult) {
     let validation = cadmpeg_ir::validate_neutral(result.ir()).expect("validate the neutral model");
     assert!(validation.is_ok(), "{validation:#?}");
-    assert!(result.ir().native.namespace("creo").is_some());
+    assert!(result.ir().native.namespace_any("creo").is_some());
 }
 
 /// One decode of the part serves every check of its B-rep.
@@ -54,7 +54,7 @@ fn nist_ctc_01_brep_agrees_with_its_step_twin() {
         cadmpeg_ir::validate_neutral_with_source_fidelity(result.ir(), result.source_fidelity())
             .expect("validate the model and fidelity");
     assert!(fidelity.is_ok(), "{fidelity:#?}");
-    assert!(result.ir().native.namespace("creo").is_some());
+    assert!(result.ir().native.namespace_any("creo").is_some());
     nist_ctc_01_surface_frames_and_boundary_vertex_match_source(&result);
     nist_ctc_01_rounded_hexagon_has_oblique_cylinder_intersection(&result);
     nist_ctc_01_cylinder_intersections_have_surface_curves(&result);
@@ -582,7 +582,7 @@ fn featdefs_pipeline_retains_solver_relations_and_resolved_dimension_inputs() {
           \xf1\xf7\x6d\xe2\xf6\x09\x05\xe2",
     );
     let result = decode(build_prt("integration", &[("FeatDefs", payload)]));
-    let sketches = &result.ir().native.namespace("creo").unwrap().arenas()["sketches"];
+    let sketches = &result.ir().native.namespace_any("creo").unwrap().arenas()["sketches"];
     assert_eq!(sketches.len(), 1);
     let fields = sketches[0].fields().unwrap();
     let headers = fields["table_headers"].as_array().unwrap();
@@ -762,7 +762,7 @@ fn compact_rotation_cylinder_decode_and_validation_share_admission() {
             let native = result
                 .ir()
                 .native
-                .namespace("creo")
+                .namespace_any("creo")
                 .expect("retained native topology");
             let promoted = native
                 .arenas()
@@ -1054,7 +1054,11 @@ fn subunit_rotation_pipeline_uses_the_shared_frame_gate() {
             &[("ND:0:VisibGeom:0", payload), ("ND:0:ActDatums:0", active)],
         ));
         assert_valid(&result);
-        let native = result.ir().native.namespace("creo").expect("native Creo");
+        let native = result
+            .ir()
+            .native
+            .namespace_any("creo")
+            .expect("native Creo");
         let parameter = native.arenas()["surface_parameters"]
             .iter()
             .find(|record| record.id() == "creo:visibgeom:surface_parameter#7")
@@ -1331,7 +1335,11 @@ fn angular_wall_envelope_arbitrates_between_rotation_and_support_frame() {
                 // frame bytes stay in the native parameter body. The flat
                 // envelope still yields its axis-aligned plane; neither
                 // chart's reference direction is used.
-                let native = result.ir().native.namespace("creo").expect("native Creo");
+                let native = result
+                    .ir()
+                    .native
+                    .namespace_any("creo")
+                    .expect("native Creo");
                 let local_system = native.arenas()["plane_local_systems"]
                     .first()
                     .expect("retained local system");
@@ -1792,7 +1800,10 @@ fn nist_ctc_01_closed_solid_volume_accounts_for_native_blind_cut(result: &Editab
     };
     assert!(matches!(&body.kind, BodyKind::Solid));
 
-    let native = ir.native.namespace("creo").expect("native Creo records");
+    let native = ir
+        .native
+        .namespace_any("creo")
+        .expect("native Creo records");
     let surface_rows = native.arenas().get("surface_rows").expect("surface rows");
     let surface_parameters = native
         .arenas()
