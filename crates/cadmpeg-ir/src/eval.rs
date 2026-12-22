@@ -3715,6 +3715,22 @@ fn nurbs_curve_poles_derivative_unsettled(
         if let Some(tangent) = fast.tangent(scratch) {
             return Ok(tangent);
         }
+    } else if order == CurveDerivative::Second && fast_nurbs::enabled() {
+        if let Ok(deg) = usize::try_from(degree) {
+            if let Some((second, work)) = fast_nurbs::curve_second_derivative_fast(
+                deg,
+                knots,
+                poles.len(),
+                |index| poles.point_at(index),
+                |index| poles.weight_at(index),
+                t,
+                scratch.admission.counted_work().is_some(),
+            ) {
+                if pay_at_once(scratch, work).is_some() {
+                    return Ok(finite_vector(second));
+                }
+            }
+        }
     }
     let no_value = EvaluationFailure::NoValue;
     let non_finite = EvaluationFailure::NonFinite(());

@@ -1547,3 +1547,41 @@ fn bezier_span_fast_matches_exact_within_1e12() {
         }
     }
 }
+
+#[test]
+fn fast_curve_second_derivative_matches_exact_within_1e12() {
+    let mut random = Lcg(97);
+    let mut checked = 0;
+    for _ in 0..800 {
+        let curve = random_curve(&mut random, 2.0, 0.5);
+        let t = curve_parameter(&mut random, curve.knots());
+        let poles = curve.pole_rows();
+        let Some((fast, _)) = super::curve_second_derivative_fast(
+            usize::try_from(curve.degree()).unwrap(),
+            curve.knots(),
+            poles.count(),
+            |i| poles.point_at(i),
+            |i| poles.weight_at(i),
+            t,
+            true,
+        ) else {
+            continue;
+        };
+        let geometry =
+            crate::geometry::CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(curve.clone()));
+        EXACT_ONLY.set(true);
+        let exact =
+            crate::eval::curve_second_derivative(EvaluationAdmission::Standard, &geometry, t)
+                .expect("exact curve second derivative");
+        EXACT_ONLY.set(false);
+        let fast = fast.map(FiniteReal::get);
+        let exact = [exact.x, exact.y, exact.z];
+        let diff = relative(&[fast], &[exact], 0);
+        assert!(
+            diff <= EPS_FAST_RELATIVE,
+            "curve second derivative rel diff {diff}: fast={fast:?} exact={exact:?}"
+        );
+        checked += 1;
+    }
+    assert!(checked > 200, "checked={checked}");
+}

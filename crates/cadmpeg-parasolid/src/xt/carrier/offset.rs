@@ -97,7 +97,11 @@ pub(crate) fn saved_offset_carriers(
     // A fit depends only on the support, candidate, distance, and tolerance;
     // cap the cache so a large offset roster cannot turn this optimization
     // into unbounded model-sized storage.
-    let mut fit_cache = BTreeMap::<(&SurfaceId, &SurfaceId, u64, u64), Option<f64>>::new();
+    let mut fit_cache = std::collections::HashMap::<
+        (&SurfaceId, &SurfaceId, u64, u64),
+        Option<f64>,
+        cadmpeg_ir::index::FastBuildHasher,
+    >::with_hasher(cadmpeg_ir::index::FastBuildHasher::default());
     let mut samples = OffsetSamples::default();
     for offset in offsets
         .iter()

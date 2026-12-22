@@ -1698,9 +1698,8 @@ impl<const S: usize> Partials<S> {
     #[inline]
     fn of<const RATIONAL: bool, const ORDER: usize>(sums: &[Lanes; S]) -> Self {
         let weight = sums[POINT].sum[3];
-        let weights = sums.map(|lanes| lanes.sum[3]);
-        let weight_scales = sums.map(|lanes| lanes.magnitude[3]);
-        let unit = !RATIONAL && weight == 1.0 && weights[1..].iter().all(|&w| w == 0.0);
+        let w0_scale = sums[POINT].magnitude[3];
+        let unit = !RATIONAL && weight == 1.0 && sums[1..].iter().all(|lanes| lanes.sum[3] == 0.0);
         let mut values = [[0.0; 3]; S];
         let mut scales = [[0.0; 3]; S];
         // A partial is its numerator over the weight; its bound adds the
@@ -1708,51 +1707,58 @@ impl<const S: usize> Partials<S> {
         let mut quotient = |sum: usize, axis: usize, numerator: f64, scale: f64| {
             let value = if unit { numerator } else { numerator / weight };
             values[sum][axis] = value;
-            let bound = scale + value.abs() * weight_scales[POINT];
-            scales[sum][axis] = if unit { bound } else { bound / weight.abs() };
-            (value, scales[sum][axis])
+            let bound = scale + value.abs() * w0_scale;
+            let out_scale = if unit { bound } else { bound / weight.abs() };
+            scales[sum][axis] = out_scale;
+            (value, out_scale)
         };
         for axis in 0..3 {
-            let lanes = sums.map(|lanes| lanes.sum[axis]);
-            let magnitudes = sums.map(|lanes| lanes.magnitude[axis]);
-            let point = quotient(POINT, axis, lanes[POINT], magnitudes[POINT]);
+            let point = quotient(
+                POINT,
+                axis,
+                sums[POINT].sum[axis],
+                sums[POINT].magnitude[axis],
+            );
             if ORDER == 0 {
                 continue;
             }
+            let w_du = sums[DU].sum[3];
+            let ws_du = sums[DU].magnitude[3];
             let first_du = quotient(
                 DU,
                 axis,
-                lanes[DU] - weights[DU] * point.0,
-                magnitudes[DU] + weights[DU].abs() * point.1 + weight_scales[DU] * point.0.abs(),
+                sums[DU].sum[axis] - w_du * point.0,
+                sums[DU].magnitude[axis] + w_du.abs() * point.1 + ws_du * point.0.abs(),
             );
+            let w_dv = sums[DV].sum[3];
+            let ws_dv = sums[DV].magnitude[3];
             let first_dv = quotient(
                 DV,
                 axis,
-                lanes[DV] - weights[DV] * point.0,
-                magnitudes[DV] + weights[DV].abs() * point.1 + weight_scales[DV] * point.0.abs(),
+                sums[DV].sum[axis] - w_dv * point.0,
+                sums[DV].magnitude[axis] + w_dv.abs() * point.1 + ws_dv * point.0.abs(),
             );
             if ORDER == 1 {
                 continue;
             }
-            for (sum, left_weight, left, right_weight, right) in [
-                (DUU, DU, first_du, DU, first_du),
-                (DUV, DU, first_dv, DV, first_du),
-                (DVV, DV, first_dv, DV, first_dv),
+            for (sum, left_w, left_ws, left, right_w, right_ws, right) in [
+                (DUU, w_du, ws_du, first_du, w_du, ws_du, first_du),
+                (DUV, w_du, ws_du, first_dv, w_dv, ws_dv, first_du),
+                (DVV, w_dv, ws_dv, first_dv, w_dv, ws_dv, first_dv),
             ] {
+                let w_sum = sums[sum].sum[3];
+                let ws_sum = sums[sum].magnitude[3];
                 quotient(
                     sum,
                     axis,
-                    lanes[sum]
-                        - weights[sum] * point.0
-                        - weights[left_weight] * left.0
-                        - weights[right_weight] * right.0,
-                    magnitudes[sum]
-                        + weights[sum].abs() * point.1
-                        + weight_scales[sum] * point.0.abs()
-                        + weights[left_weight].abs() * left.1
-                        + weight_scales[left_weight] * left.0.abs()
-                        + weights[right_weight].abs() * right.1
-                        + weight_scales[right_weight] * right.0.abs(),
+                    sums[sum].sum[axis] - w_sum * point.0 - left_w * left.0 - right_w * right.0,
+                    sums[sum].magnitude[axis]
+                        + w_sum.abs() * point.1
+                        + ws_sum * point.0.abs()
+                        + left_w.abs() * left.1
+                        + left_ws * left.0.abs()
+                        + right_w.abs() * right.1
+                        + right_ws * right.0.abs(),
                 );
             }
         }
@@ -2242,6 +2248,158 @@ pub(super) struct CurveLanes {
     /// The tangent, with the work of the exact path's tangent evaluation,
     /// which forms the point again.
     pub(super) tangent: Option<([FiniteReal; 3], usize)>,
+}
+
+/// Second derivative of a possibly-rational B-spline curve at `t` in plain
+/// binary64, returning `None` when outside normal ranges or when the `2^-40`
+/// relative bound rejects the result (leaving it to the exact path).
+#[inline]
+pub(super) fn curve_second_derivative_fast(
+    degree: usize,
+    knots: &[f64],
+    count: usize,
+    pole: impl Fn(usize) -> Option<FinitePoint3>,
+    weight: impl Fn(usize) -> Option<f64>,
+    t: f64,
+    charged: bool,
+) -> Option<([FiniteReal; 3], usize)> {
+    if degree < CUBIC_SUPPORT {
+        curve_second_with_support::<CUBIC_SUPPORT>(degree, knots, count, pole, weight, t, charged)
+    } else {
+        curve_second_with_support::<INLINE_SUPPORT>(degree, knots, count, pole, weight, t, charged)
+    }
+}
+
+fn curve_second_with_support<const N: usize>(
+    degree: usize,
+    knots: &[f64],
+    count: usize,
+    pole: impl Fn(usize) -> Option<FinitePoint3>,
+    weight: impl Fn(usize) -> Option<f64>,
+    t: f64,
+    charged: bool,
+) -> Option<([FiniteReal; 3], usize)> {
+    let mut basis = AxisBasis::<N>::EMPTY;
+    basis.fill_fast::<2, false>(knots, degree, count, t, None, charged)?;
+    let support = degree + 1;
+    let mut points = [[0.0; 3]; N];
+    let mut weights = [1.0; N];
+    let mut admitted = true;
+    for local in 0..support {
+        let point = pole(basis.first() + local)?;
+        points[local] = [point.x, point.y, point.z];
+        admitted &= in_coord_range_or_zero(point.x)
+            & in_coord_range_or_zero(point.y)
+            & in_coord_range_or_zero(point.z);
+        let w = weight(basis.first() + local).unwrap_or(1.0);
+        admitted &= w > 0.0 && in_weight_range(w);
+        weights[local] = w;
+    }
+    if !admitted {
+        return None;
+    }
+    let reference = points[basis.largest()];
+    let mut sums = [Lanes::default(); 3];
+    for local in 0..support {
+        let w = weights[local];
+        let sx = (points[local][0] - reference[0]) * w;
+        let sy = (points[local][1] - reference[1]) * w;
+        let sz = (points[local][2] - reference[2]) * w;
+        let mx = sx.abs();
+        let my = sy.abs();
+        let mz = sz.abs();
+        for (level, sum) in sums.iter_mut().enumerate() {
+            let blend = basis.levels[level][local];
+            let ab = blend.abs();
+            sum.sum[0] += blend * sx;
+            sum.sum[1] += blend * sy;
+            sum.sum[2] += blend * sz;
+            sum.sum[3] += blend * w;
+            sum.magnitude[0] += ab * mx;
+            sum.magnitude[1] += ab * my;
+            sum.magnitude[2] += ab * mz;
+            sum.magnitude[3] += ab * w;
+        }
+    }
+    let w0 = sums[0].sum[3];
+    if !w0.is_normal() {
+        return None;
+    }
+    let ws0 = sums[0].magnitude[3];
+    let w1 = sums[1].sum[3];
+    let ws1 = sums[1].magnitude[3];
+    let w2 = sums[2].sum[3];
+    let ws2 = sums[2].magnitude[3];
+    let w0_abs = w0.abs();
+    let mut p_vals = [0.0; 3];
+    let mut p_scales = [0.0; 3];
+    let mut d1_vals = [0.0; 3];
+    let mut d1_scales = [0.0; 3];
+    let mut d2_vals = [0.0; 3];
+    let mut d2_scales = [0.0; 3];
+    for axis in 0..3 {
+        let p_val = sums[0].sum[axis] / w0;
+        let p_scale = (sums[0].magnitude[axis] + p_val.abs() * ws0) / w0_abs;
+        p_vals[axis] = reference[axis] + p_val;
+        p_scales[axis] = p_scale;
+
+        let d1_num = sums[1].sum[axis] - w1 * p_val;
+        let d1_val = d1_num / w0;
+        let d1_scale =
+            (sums[1].magnitude[axis] + w1.abs() * p_scale + ws1 * p_val.abs() + d1_val.abs() * ws0)
+                / w0_abs;
+        d1_vals[axis] = d1_val;
+        d1_scales[axis] = d1_scale;
+
+        let d2_num = sums[2].sum[axis] - w2 * p_val - w1 * d1_val - w1 * d1_val;
+        let d2_val = d2_num / w0;
+        let d2_scale = (sums[2].magnitude[axis]
+            + w2.abs() * p_scale
+            + ws2 * p_val.abs()
+            + w1.abs() * d1_scale
+            + ws1 * d1_val.abs()
+            + w1.abs() * d1_scale
+            + ws1 * d1_val.abs()
+            + d2_val.abs() * ws0)
+            / w0_abs;
+        d2_vals[axis] = d2_val;
+        d2_scales[axis] = d2_scale;
+    }
+    let acceptance = f64_from_index(2 * degree + 30)? * ACCEPTANCE_UNIT;
+    if !accepted(&[p_vals], &[p_scales], acceptance)
+        || !accepted(&[d1_vals], &[d1_scales], acceptance)
+        || !accepted(&[d2_vals], &[d2_scales], acceptance)
+    {
+        return None;
+    }
+    let second = FiniteReal::array(d2_vals)?;
+    let sized = if support > 2 { support } else { 0 };
+    let sum_work = |sum: usize, level: usize| {
+        if !charged || sized == 0 {
+            return 0;
+        }
+        let terms = (0..support).map(|local| {
+            (
+                [basis.levels[level][local], 1.0],
+                weights[local],
+                points[local],
+            )
+        });
+        sized * (5 + replays(&terms, &sums[sum].untranslated(reference)))
+    };
+    let work = if charged {
+        basis.value_work()
+            + basis.slope_work()
+            + sized
+            + basis.curvature_work()
+            + sized
+            + sum_work(0, 0)
+            + sum_work(1, 1)
+            + sum_work(2, 2)
+    } else {
+        0
+    };
+    Some((second, work))
 }
 
 /// Fast point-only evaluation for a [`crate::geometry::nurbs::NurbsCurve`],
