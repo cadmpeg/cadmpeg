@@ -105,6 +105,7 @@ pub(crate) fn project_local_components_with_types(
     let mut projector = Projector::new(sources);
     let mut types_by_stream = std::collections::HashMap::new();
     let mut qualifier_placed = BTreeSet::new();
+    let mut unplaced_copies = Vec::new();
     for scope in sources.scopes {
         let stream = crate::ids::native_stream(&scope.id).unwrap_or_default();
         let relation_only = scope.assembly_alignment().is_some_and(|alignment| {
@@ -194,7 +195,11 @@ pub(crate) fn project_local_components_with_types(
             )?;
         }
         if let Some(construction) = scope.derived_instance_construction() {
-            projector.place_derived(stream, construction)?;
+            if construction.places_no_source() {
+                unplaced_copies.push((stream, construction));
+            } else {
+                projector.place_derived(stream, construction)?;
+            }
         }
         let Some(
             crate::records::feature::patterns::DesignRectangularPatternInstances::Components {
@@ -216,6 +221,9 @@ pub(crate) fn project_local_components_with_types(
                 occurrence.instance.transform.value,
             )?;
         }
+    }
+    for (stream, construction) in unplaced_copies {
+        projector.place_derived(stream, construction)?;
     }
     projector.path_poses.operation_placed = projector
         .occurrences
@@ -451,6 +459,8 @@ enum ComponentIdentity<'a> {
 #[derive(Default)]
 struct DerivedProjectionLosses {
     carrier_placements: usize,
+    /// Carriers whose scope stores an empty source placement run.
+    unplaced_copies: usize,
     scope_placements: usize,
     context_transforms: usize,
     definitions: usize,
@@ -863,6 +873,7 @@ impl<'a> Projector<'a> {
         ) {
             self.derived.context_transforms += 1;
         }
+        let unplaced_copy = construction.places_no_source();
         for source in &construction.sources {
             let Some(carrier) = source
                 .relation
@@ -895,7 +906,11 @@ impl<'a> Projector<'a> {
                     value
                 }
                 _ if neutral_affine(carrier_transform).is_some() => {
-                    self.derived.carrier_placements += 1;
+                    if unplaced_copy {
+                        self.derived.unplaced_copies += 1;
+                    } else {
+                        self.derived.carrier_placements += 1;
+                    }
                     carrier_transform
                 }
                 _ => {
@@ -912,6 +927,11 @@ impl<'a> Projector<'a> {
                 &carrier.occurrence_guid,
                 transform,
             )?;
+            if unplaced_copy {
+                if let Some((placed, _)) = self.occurrences.get_mut(occurrence.as_str()) {
+                    placed.suppressed = Some(true);
+                }
+            }
         }
         Ok(())
     }
@@ -1074,7 +1094,10 @@ impl<'a> Projector<'a> {
                     }
                     operation_placements.insert(
                         carrier.id.as_str(),
-                        occurrence.transform.unwrap_or_default(),
+                        (
+                            occurrence.transform.unwrap_or_default(),
+                            occurrence.suppressed,
+                        ),
                     );
                 }
             }
@@ -1213,7 +1236,7 @@ impl<'a> Projector<'a> {
                         native_id.clone()
                     };
                     if nested {
-                        let transform = operation_placements
+                        let (transform, suppressed) = operation_placements
                             .get(carrier.id.as_str())
                             .copied()
                             .map_or_else(
@@ -1223,12 +1246,14 @@ impl<'a> Projector<'a> {
                                             .transform()
                                             .map_or(IDENTITY, |frame| frame.value.into()),
                                     )
+                                    .map(|transform| (transform, None))
                                 },
                                 Ok,
                             )?;
                         let definition = self.naming_space_definition(stream, target);
                         let mut occurrence =
                             Occurrence::new(id.clone(), definition, Some(transform));
+                        occurrence.suppressed = suppressed;
                         occurrence.native_ref = native_record_id(carrier.id.clone());
                         occurrence.name = carrier.instance_name().map(str::to_owned);
                         self.parents.insert(id.as_str().to_owned(), parent.clone());
@@ -2013,6 +2038,8 @@ impl<'a> Projector<'a> {
         for (count, code, message) in [
             (self.derived.carrier_placements, F3dLossCode::FeatureDerivedInstanceCarrierPlacementAssumed,
              "occurrence placement(s) use the carrier matrix because the scope has no unique usable source matrix (DR-486)"),
+            (self.derived.unplaced_copies, F3dLossCode::FeatureDerivedInstanceUnplacedSuppressed,
+             "occurrence carrier(s) are taken to be out of the product because their DerivedInstance scope stores an empty source placement run; their instances are stated as suppressed at the carrier matrix (DR-486)"),
             (self.derived.scope_placements, F3dLossCode::FeatureDerivedInstanceScopePlacementAssumed,
              "occurrence placement(s) use the scope source matrix in place of a different carrier matrix; both values stay native (DR-486)"),
             (self.derived.context_transforms, F3dLossCode::FeatureDerivedInstanceContextTransformAssumed,
@@ -3895,6 +3922,70 @@ mod tests {
             .find(|occurrence| occurrence.id == own)
             .unwrap();
         assert!((local.transform.unwrap().rows()[0][3] - 20.0).abs() < TOLERANCE);
+    }
+
+    fn derived_scope(
+        record: u32,
+        construction: DesignDerivedInstanceConstruction,
+    ) -> DesignParameterScope {
+        let mut scope = DesignParameterScope::empty(
+            &format!("{STREAM}:design-parameter-scope#{record}"),
+            crate::records::feature::scope::DesignFeatureKind::DerivedInstance,
+            record,
+        );
+        if let crate::records::feature::scope::DesignScopePayloadMut::DerivedInstance(slot) =
+            scope.payload_mut()
+        {
+            *slot = Some(construction);
+        }
+        scope
+    }
+
+    #[test]
+    fn an_empty_source_placement_run_suppresses_the_nested_copy() {
+        const UNPLACED: crate::loss::F3dLossCode =
+            crate::loss::F3dLossCode::FeatureDerivedInstanceUnplacedSuppressed;
+        let (carriers, components) = nested_fixture();
+        let mut empty = derived_construction(&carriers[2], 601, 600, super::IDENTITY);
+        empty.placements.clear();
+        let filled = derived_construction(&carriers[2], 611, 610, super::IDENTITY);
+        let own = crate::record_ids::neutral_component_occurrence_id(&carriers[2].occurrence_guid);
+        let bodies = BTreeSet::new();
+        for (scopes, suppressed) in [
+            (vec![derived_scope(600, empty.clone())], true),
+            (vec![derived_scope(610, filled.clone())], false),
+            (
+                vec![derived_scope(600, empty), derived_scope(610, filled)],
+                false,
+            ),
+        ] {
+            let projection = super::project_local_components(&super::LocalComponentSources {
+                hidden_bodies: None,
+                scopes: &scopes,
+                occurrences: &carriers,
+                paths: &[],
+                components: &components,
+                body_bindings: &[],
+                bodies: Some(&bodies),
+                limits: cadmpeg_core::decode::ResourceLimits::default(),
+            })
+            .unwrap();
+            assert_eq!(
+                projection
+                    .losses
+                    .iter()
+                    .any(|loss| loss.code == UNPLACED.kind()),
+                suppressed
+            );
+            let stated = crate::tree::stated(projection.into(), None);
+            assert!(stated.occurrences.iter().any(|copy| copy.id == own));
+            for occurrence in &stated.occurrences {
+                assert_eq!(
+                    occurrence.suppressed,
+                    (suppressed && occurrence.id == own).then_some(true)
+                );
+            }
+        }
     }
 
     #[test]
