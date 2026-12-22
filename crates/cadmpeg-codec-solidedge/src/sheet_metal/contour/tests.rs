@@ -314,3 +314,34 @@ fn contour_flange_one_sided_extent_follows_the_projection_side() {
         assert!((amount.get() - expected).abs() <= EPS_VALUE);
     }
 }
+
+#[test]
+fn contour_flange_uses_a_listed_standalone_profile() {
+    let bytes = crate::test_support::standalone_profiles::standalone_profile_with_function(
+        7,
+        8,
+        Some(("JMBaseContourFlangeFunction", 68)),
+    );
+    let result = SolidEdgeCodec
+        .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
+        .unwrap();
+    let feature = result
+        .ir()
+        .design
+        .features
+        .iter()
+        .find(|feature| {
+            matches!(
+                &feature.definition.operation,
+                FeatureOperation::Native { .. }
+            )
+        })
+        .unwrap();
+    let FeatureOperation::Native { native_options, .. } = &feature.definition.operation else {
+        panic!("expected contour flange options");
+    };
+    assert!(native_options.iter().any(|(key, value)| {
+        key.as_str() == "solidedge:profile" && matches!(value, NativeOption::OrderedSelection(_))
+    }));
+    assert_eq!(result.ir().design.sketches.len(), 1);
+}

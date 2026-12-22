@@ -9,6 +9,7 @@
 //! native options of the unresolved operation. Stored lengths are metres; the design
 //! states millimetres.
 
+use cadmpeg_core::decode::View;
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::FeatureOperation;
 use cadmpeg_ir::design::ops::shared::{Limit, Span};
@@ -22,7 +23,7 @@ use cadmpeg_ir::scalar::{FiniteReal, NonNegativeLength};
 use super::{features_of, millimetres, option_key};
 use crate::extents::{double_slot, is, measure_slot, profile_of, profile_selection};
 use crate::features::{feature_id, Listed};
-use crate::layout::contour_slots;
+use crate::layout::{contour_slots, hole_slots};
 use crate::loss::SolidEdgeLossCode;
 use crate::psm::{Cluster, TypeTable};
 
@@ -63,12 +64,12 @@ pub(crate) fn project(
     for (entry, object, end) in features_of(cluster, types, listed, FUNCTION) {
         let loss_start = losses.len();
         let id = feature_id(entry);
-        let sketch = ir
-            .design
-            .sketches
-            .iter()
-            .find(|sketch| sketch.owner == id)
-            .map(|sketch| sketch.id.clone());
+        let sketch = end
+            .checked_add(hole_slots::PROFILE)
+            .and_then(|at| View::u32_le_at(object.bytes, at))
+            .and_then(|profile| {
+                crate::sketches::stated_sketch(ir, &id, profile, "contour flange").ok()
+            });
         let profile = match sketch
             .and_then(|sketch| profile_of(ir, &sketch))
             .ok_or_else(|| "the profile is not a stated sketch".to_owned())
