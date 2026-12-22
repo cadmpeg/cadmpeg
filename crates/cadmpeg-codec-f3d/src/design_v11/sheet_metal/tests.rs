@@ -1472,11 +1472,56 @@ fn a_face_deduplicates_repeated_resolved_sketch_regions() {
     );
 }
 
-#[test]
-fn a_contour_flange_with_profile_entity_group_resolves_sketch_entities() {
+/// The selection at `record` of the curve `curve_id` of sketch 42.
+fn curve_selection(
+    ordinal: u32,
+    record: u32,
+    curve_id: u64,
+) -> crate::records::topology::entity_selection::DesignEntitySelectionOperand {
     use crate::records::topology::entity_selection::{
         DesignEntitySelectionOperand, DesignEntitySelectionOperandDraft, SelectionSerializationForm,
     };
+    DesignEntitySelectionOperand::try_new(DesignEntitySelectionOperandDraft {
+        id: format!("{STREAM}:entity#{record}"),
+        scope_record_index: SCOPE,
+        group_record_index: 100,
+        group_member_ordinal: ordinal,
+        record_index: record,
+        byte_offset: u64::from(record) * 100,
+        class_tag: "494".to_owned().try_into().unwrap(),
+        asset_id: "0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d"
+            .to_owned()
+            .try_into()
+            .unwrap(),
+        asset_id_offset: u64::from(record) * 100 + 20,
+        context_id: "1a2b3c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d"
+            .to_owned()
+            .try_into()
+            .unwrap(),
+        context_id_offset: u64::from(record) * 100 + 60,
+        serialization_form: SelectionSerializationForm::Zero,
+        identity_record_index: record + 3,
+        identity_record_offset: u64::from(record) * 100 + 100,
+        primary_identity: 42,
+        primary_identity_offset: u64::from(record) * 100 + 129,
+        secondary: Some(crate::records::identity::DesignSecondaryIdentity {
+            identity: Located {
+                value: curve_id,
+                offset: u64::from(record) * 100 + 137,
+            },
+            curve_identity: None,
+        }),
+        historical_edge_candidates: Vec::new(),
+        historical_face_candidates: Vec::new(),
+        resolved_edge_slot: None,
+        next_record_index: record + 4,
+        next_byte_offset: u64::from(record) * 100 + 145,
+    })
+    .unwrap()
+}
+
+#[test]
+fn a_contour_flange_with_profile_entity_group_resolves_sketch_entities() {
     let stored: DesignContourFlangeOperation = json::from_value(cadmpeg_core::json!({
         "operation": {"value": 3, "offset": 0},
         "carrier": {"value": 120, "offset": 0},
@@ -1489,47 +1534,8 @@ fn a_contour_flange_with_profile_entity_group_resolves_sketch_entities() {
     )])
     .groups([group(0, 100, &[101, 105], DesignOperandRole::PROFILE)]);
     let (mut document, _, entity_ids) = with_sketch_and_curves(base, &[100, 101]);
-    let operand = |ordinal: u32, record: u32, curve_id: u64| {
-        DesignEntitySelectionOperand::try_new(DesignEntitySelectionOperandDraft {
-            id: format!("{STREAM}:entity#{record}"),
-            scope_record_index: SCOPE,
-            group_record_index: 100,
-            group_member_ordinal: ordinal,
-            record_index: record,
-            byte_offset: u64::from(record) * 100,
-            class_tag: "494".to_owned().try_into().unwrap(),
-            asset_id: "0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d"
-                .to_owned()
-                .try_into()
-                .unwrap(),
-            asset_id_offset: u64::from(record) * 100 + 20,
-            context_id: "1a2b3c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d"
-                .to_owned()
-                .try_into()
-                .unwrap(),
-            context_id_offset: u64::from(record) * 100 + 60,
-            serialization_form: SelectionSerializationForm::Zero,
-            identity_record_index: record + 3,
-            identity_record_offset: u64::from(record) * 100 + 100,
-            primary_identity: 42,
-            primary_identity_offset: u64::from(record) * 100 + 129,
-            secondary: Some(crate::records::identity::DesignSecondaryIdentity {
-                identity: Located {
-                    value: curve_id,
-                    offset: u64::from(record) * 100 + 137,
-                },
-                curve_identity: None,
-            }),
-            historical_edge_candidates: Vec::new(),
-            historical_face_candidates: Vec::new(),
-            resolved_edge_slot: None,
-            next_record_index: record + 4,
-            next_byte_offset: u64::from(record) * 100 + 145,
-        })
-        .unwrap()
-    };
     document.records.design_entity_selection_operands =
-        vec![operand(0, 101, 100), operand(1, 105, 101)];
+        vec![curve_selection(0, 101, 100), curve_selection(1, 105, 101)];
     let stated = document.stated();
     let NativeOption::Selection(profile) =
         &sheet(&stated).native_options[&cadmpeg_ir::codec_name!("f3d:contour_flange_profile")]
@@ -1549,5 +1555,47 @@ fn a_contour_flange_with_profile_entity_group_resolves_sketch_entities() {
             &PickTarget::SketchEntity(entity_ids[0].clone()),
             &PickTarget::SketchEntity(entity_ids[1].clone()),
         ]
+    );
+}
+
+#[test]
+fn a_bend_line_carries_no_witness_of_an_edge_with_an_equal_identity() {
+    use crate::design_v11::body::tests::{edge_at, entity, state};
+    let mut bend = scope(DesignFeatureKind::Bend);
+    bend.try_edit(|draft| {
+        draft.previous_history_state_id = Some(4);
+        draft.layout_fixture_tail();
+    })
+    .unwrap();
+    let interior =
+        cadmpeg_ir::units::FinitePoint3::new(cadmpeg_ir::math::Point3::new(60.0, 20.0, 2.0))
+            .unwrap();
+    bend.input_states = vec![state(4, vec![edge_at(31, interior)])];
+    let base =
+        Document::new([bend]).groups([group(0, 100, &[101, 105], DesignOperandRole::ROLE_0X21)]);
+    let (mut document, _, entity_ids) = with_sketch_and_curves(base, &[100]);
+    let mut line = curve_selection(0, 101, 100);
+    line.resolved_edge_slot = Some(31);
+    let edge = entity(105, 42, Some(31));
+    document.records.design_entity_selection_operands = vec![line, edge];
+    let stated = document.stated();
+    let SheetMetalKind::Bend { line, .. } = &sheet(&stated).kind else {
+        panic!("expected a bend")
+    };
+    let Picks::Named(picks) = &line.picks else {
+        panic!("expected named picks")
+    };
+    let target = PickTarget::SketchEntity(entity_ids[0].clone());
+    let (lines, edges): (Vec<_>, Vec<_>) = picks
+        .as_slice()
+        .iter()
+        .partition(|pick| pick.target == target);
+    let ([line], [edge]) = (lines.as_slice(), edges.as_slice()) else {
+        panic!("expected one line and one edge")
+    };
+    assert_eq!(line.witness, None);
+    assert_eq!(
+        edge.witness.as_ref().and_then(|witness| witness.point),
+        Some(interior)
     );
 }

@@ -1059,8 +1059,14 @@ impl<'a> Read<'a> {
         let target = self
             .target(scope, record)
             .unwrap_or(PickTarget::Native { within: None });
+        // The identities of a sketch entity can equal those of an edge or a face
+        // of the input state, which the pick does not select.
+        let witness = match &target {
+            PickTarget::SketchEntity(_) => None,
+            _ => self.witness(scope, record),
+        };
         Picked {
-            witness: self.witness(scope, record),
+            witness,
             ..named(target, record)
         }
     }
