@@ -470,6 +470,7 @@ fn a_hole_starts_on_a_face_its_own_feature_makes_by_native_name() {
                 axis: along([0.0, 0.0, 1.0]),
             },
         ],
+        direction_from_axis: false,
         form: HoleForm::Simple,
         diameter: Some(positive(5.0)),
         depth: Some(depth(10.0)),
@@ -803,6 +804,7 @@ fn hole_direction_requires_agreement_of_all_placements() {
         let projected = project(Operation::Hole(Hole {
             entry: Some(generated(7)),
             placements,
+            direction_from_axis: false,
             form: HoleForm::Simple,
             diameter: Some(positive(5.0)),
             depth: Some(depth(10.0)),

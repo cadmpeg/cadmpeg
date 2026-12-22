@@ -126,7 +126,7 @@ fn hole_direction(placements: &[HolePlacement]) -> Option<cadmpeg_ir::units::Uni
         .then_some(direction)
 }
 
-/// Project hole positions and a common proven drilling direction.
+/// Project hole positions and a common drilling direction.
 pub(super) fn hole(
     value: &operation::Hole,
     holder: &FeatureId,

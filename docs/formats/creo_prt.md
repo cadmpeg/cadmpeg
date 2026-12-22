@@ -5133,8 +5133,9 @@ the neutral hole position, twice the square half-span is its diameter, and the
 four-entry form is a simple cylindrical hole.
 The termination plane is the flat blind bottom of that simple hole. The vector from the entry
 plane to the termination plane states the drilling sense. Design projection
-states one resolved direction when every placement has a proven drilling
-sense and all normalized directions agree. An unoriented axis or conflicting
+states one resolved direction when every placement has a drilling direction
+and all normalized directions agree. The direction of a compact simple hole is
+assumed, as stated with its table below. An unoriented axis or conflicting
 directions leave the common direction unread. The native bore-axis option
 retains each placement. Position and direction constructions retain unread
 inputs until the defining references are read. A hole with unread construction
@@ -5450,7 +5451,10 @@ states. In both forms, the ordered table identifiers equal the entry
 identifiers. This structure establishes the simple cylindrical form
 independently of whether the cylinder parameters are evaluable. A complete
 positional cylinder frame supplies the stored hole-axis position, axis, blind
-length, and diameter. The table does not identify a placement face.
+length, and diameter. The table does not identify a placement face, and no
+record read so far ties the stored axis sign to the drilling sense. The design
+projection states the stored axis as the drilling direction and records
+`feature.hole-direction-assumed`.
 
 A class-917 circular section sweep uses the same four-entry order: first cap
 plane, second cap plane, first cylinder use, and second cylinder use. The cap
