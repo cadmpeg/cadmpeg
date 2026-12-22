@@ -200,13 +200,13 @@ This document uses ASD-STE100 Simplified Technical English. Record names, field 
 
 **Question.** Which analytic sketch-curve tail frames carry the construction flag, and how does the type version select each frame?
 
-**Known.** `f3d.md` §3.1 "Immediately after the 96-byte analytic payload, a planar sketch-curve record stores" describes one tail frame. A two-reference tail can start after the references with three zero bytes, byte `1`, a variable Boolean byte, and five or six further bytes before a u32 `1`. Curves reported as unprofiled have that variable byte set. The current reader's guard does not admit these frames. The same tail form occurs on the two diagonals of a rectangle, on two diagonals and a divider whose two-reference tails store the variable Boolean byte set to one, and on the four curves of a rectangle that carry the same set byte. These curves participate in the current profile arrangement.
+**Known.** `f3d.md` §3.1 "Immediately after the 96-byte analytic payload, a planar sketch-curve record stores" describes one tail frame. A two-reference tail can start after the references with three zero bytes, byte `1`, a variable Boolean byte, and five or six further bytes before a u32 `1`. Curves reported as unprofiled have that variable byte set. The current reader's guard does not admit these frames. The same tail form occurs on the two diagonals of a rectangle, on two diagonals and a divider whose two-reference tails store the variable Boolean byte set to one, and on the four curves of a rectangle that carry the same set byte. These curves participate in the current profile arrangement. `f3d.md` §3.1 gives the inline-typed point references of a planar tail. After one to three such references, a tail stores pad bytes with the widths of the eleven-byte form, five after one reference and three after two or three, then nine bytes at the positions of its three opaque bytes, tail marker, u32 lane, and construction flag. Each pad byte and each opaque byte is `0` or `1`; after two references the third pad byte is `0`. The tail-marker byte and the flag byte are `0`. The u32 is `1`, `0x101`, or `0x201`, or `0` in the control-frame tail of `f3d.md` §3.1. Where an Extrude's stored region loop names lines that store `0` in the first pad byte, lines across that region store `1` there and are not named by the loop; the other tail bytes of these lines are equal. The third opaque byte is `0` or `1` independently of the first pad byte; whether it is the variable Boolean byte of the frame above is not established. The decoder reads the control-frame tail as construction geometry on line and arc records. It reads a line-record tail after exactly two inline-typed references at the positions of the eleven-byte form with three opaque bytes when these bytes take the values: first pad byte `0` or `1`, second and third pad bytes `0`, each opaque byte `0` or `1`, tail-marker byte `0`, u32 `1`, `0x101`, or `0x201`, and flag byte `0`. For u32 `1` it reads the curve as construction geometry for a first pad byte of `1` and as profile geometry for `0`; u32 `0x101` and `0x201` leave the construction state undecoded. It reads the zero byte in the tail-marker position as the tail marker and the zero third pad byte as a line that is not fixed. The opaque bytes carry no reading. Each stream with such tails charges `sketch.typed-curve-tail-assumed`. Tails after another number of inline-typed references, and such tails on arc records, are not read.
 
-**Need.** A type-version mapping and controlled construction/reference toggles that identify the Boolean byte and the complete tail boundary for each frame.
+**Need.** A type-version mapping and controlled construction/reference toggles that identify the Boolean byte and the complete tail boundary for each frame. For the inline-typed frame: saves in that container generation of a centre rectangle with its construction diagonals, of the same sketch with the diagonals set to profile geometry, and of one line toggled between construction and profile geometry, comparing the pad bytes and the nine bytes after the references.
 
 **Conflict.** The specified guard position differs from these stored tails.
 
-**Note.** The decoder retains each curve and applies the admitted construction-tail rule. Endpoint incidence and geometric closure remain independent of the unresolved Boolean.
+**Note.** The decoder retains each curve and applies the admitted construction-tail rule. Endpoint incidence and geometric closure remain independent of the tail bytes.
 
 ### DR-319. WorkAxis point-and-direction construction rules
 
@@ -1017,13 +1017,15 @@ option `2`, and side extents `[1, 0]`.
 
 **Need.** `Revolve` features with a sketch-line axis saved in a stream with serializer magic `1234`, before and after an edit of the axis selection and of the profile, with the form of each record compared.
 
-### DR-1042. The 76-byte item tail of a Revolve
+### DR-1042. The 76-byte item tail of a Revolve and the omitted Assemble tail slot
 
-**Question.** What selects the 76-byte item tail of a `Revolve` over the 77-byte item tail in a plain-reference stream?
+**Question.** What selects the 76-byte item tail of a `Revolve` over the 77-byte item tail in a plain-reference stream, and what selects the omitted slot of a version-3 `Assemble` tail?
 
 **Known.** `f3d.md` §3.1 "**Revolve item tail.**" gives the forms. The 76-byte tail stores the family ordinal at tail offset 0, the custom-label count at 8, the state bytes at 16, the tracked-results table at 19, the preceding history-state identity at 30, the evaluation epoch at 34, the evaluation duration at 38, the second evaluation epoch at 46, the item-tail companion at 50, the no-result flag at 61, the rolled-back flag at 62, the record-timestamp table at 63, and two zero bytes at 74. A plain-reference stream stores the 76-byte tail for its `Sketch`, `Extrude`, and `Revolve` items when its MetaStream header stores a serializer magic from `134223405` to `134223991`, and the 77-byte or the 87-byte tail when it stores serializer magic `134224396` or a larger value.
 
-**Need.** One design of a `Sketch`, an `Extrude`, and a `Revolve`, saved by builds that write the serializer magic values between `134223991` and `134224396`: the item tail of each scope compared.
+The version-3 `Assemble` scope (`f3d.md` §3.1, version-3 `Assemble` tail) has the same three forms of the slot after its first tail reference: the null slot (`S = 1`, 109-byte short closing tail), the omitted slot (`S = 0`, 108 bytes), and a reference to a record of type `074F9459-89C2-4B7D-8AB4-DCE67AE944FE`, type version `1` (119 bytes). The omitted slot occurs with plain and with typed references. The extended version-3 tail occurs with a positive additional-owner count `K` and with `K = 0`.
+
+**Need.** One design of a `Sketch`, an `Extrude`, and a `Revolve`, saved by builds that write the serializer magic values between `134223991` and `134224396`: the item tail of each scope compared. For `Assemble`: one design with a rigid joint between two components, saved by builds on each side of the serializer magic `134224396`, with the slot form of each version-3 `Assemble` scope and the stream's serializer magic compared.
 
 ### DR-1043. Scope frame of a one-sided Revolve with serializer magic 1234
 
@@ -2931,16 +2933,6 @@ DR-481 tracks a Chamfer group with two bounded-face members and a nonempty trans
 
 **Note.** The decoder validates `ordinal_prefix` as one byte (`0` or `1`, only when no GUID marker is present) or two bytes, keeps it in the native occurrence frame, and checks the one-byte value `1` during placement handling.
 
-### DR-268. Loft setting of the standard Loft scope marked reference
-
-**Question.** Which Loft setting selects a non-null marked reference at standard `Loft` scope offset 33?
-
-**Known.** `f3d.md` §3.1 "The compact fixed-prefix `Loft` scope has ten zero bytes" gives the reference syntax, and §3.1 "A `Loft` has at least two sections" makes the group that the target names a rail. In each scope with a non-null reference, the scope has one role-`0x0000000500000000` rail group and the target equals the record index of that group. Scopes with rail groups or a centerline group also store a null reference. The decoder keeps the target in the Loft construction, records `feature.loft-reference-unresolved`, and projects the Loft with ruled false and linearize false and with closed from its closed flag.
-
-**Need.** Saves of one railed `Loft` that change one rail or guide setting at a time, each recording byte 33 and the target, and a save whose target is not a record of the scope's reference table.
-
-**Conflict.** None.
-
 ### DR-294. Flag bytes of the three-flag Loft prefixes
 
 **Question.** Which Loft settings do the three flag bytes at offsets 21 through 23 of the three-flag compact `Loft` prefix and at offsets 25 through 27 of the three-flag standard `Loft` prefix select?
@@ -2963,17 +2955,15 @@ DR-481 tracks a Chamfer group with two bounded-face members and a nonempty trans
 
 **Conflict.** None.
 
-### DR-332. Centerline of a Loft rail list
+### DR-332. Role `0x7` of a Loft rail group
 
-**Question.** Does a rail list whose only entry is a role-`0x0000000700000000` group identify a centerline or one rail?
+**Question.** What does role `0x0000000700000000` of a Loft rail-list group state that role `0x0000000500000000` does not?
 
-**Known.** `f3d.md` §3.1 "A `Loft` has at least two sections" gives the rail list. A rail list with two or more entries can hold role-`0x0000000700000000` groups, and those groups are rails. When the rail list has one role-`0x0000000700000000` entry and the offset-33 reference is null, the decoder projects that entry as `LoftGuidance::Centerline` and records `feature.loft-centerline-assumed`.
+**Known.** `f3d.md` §3.1 "A `Loft` has at least two sections" gives the rail list and the centerline reference. A centerline group and a rail group with one sketch curve or one model edge have role `0x0000000500000000`. A rail list with two or more entries can hold role-`0x0000000700000000` groups, and those groups are rails. The decoder reads a sole rail-list entry of role `0x0000000700000000` as a rail and records `feature.loft-rail-role-assumed`.
 
-**Need.** One save of a centerline `Loft` and one save of a one-rail `Loft` whose rail is a model edge, each recording the rail list and the group roles.
+**Need.** A save of a `Loft` with a role-`0x0000000700000000` rail group. Candidates are a rail that is a chain of several edges or curves, and a rail picked before the sections. Each save records the rail list, the reference at offset 33, and the group roles.
 
-**Conflict.** The decoder assigns the centerline from the role of a sole rail-list entry, and role-`0x0000000700000000` entries of longer rail lists are rails.
-
-**Note.** None.
+**Conflict.** None.
 
 ### DR-313. Prologue flag byte of the Thicken scope frame
 
@@ -3417,13 +3407,13 @@ DR-481 tracks a Chamfer group with two bounded-face members and a nonempty trans
 
 ### DR-1030. Circular-pattern spacing control
 
-**Question.** Which bytes store the equal-spacing control of a circular pattern of features? Which bytes store the symmetric control in legacy circular-pattern records whose payload does not read?
+**Question.** Which spacing does a circular pattern over a partial turn or with symmetric byte `1` use, and which bytes store the spacing and symmetric controls of a circular pattern whose payload does not read?
 
-**Known.** `f3d.md` §3.1 "A Design circular-pattern scope stores one seed operand group" gives the Compute option and the symmetric byte of the circular payload. The payload of a circular pattern with a 220-byte axis frame does not read, and its distribution controls stay in native data. Their neutral definitions assume equal spacing: a full turn uses total angle divided by count; a partial turn uses total angle divided by count minus one and places the last instance at the total angle. A pattern of six over a full turn places its instances at 60 degree steps, and a pattern of four over a quarter turn places them at 30 degree steps with the last at the total angle; both store Compute option `2` and the symmetric byte `0`. Each circular projection reports `feature.circular-pattern-controls-assumed`, which names equal spacing and the unread spacing control, and also covers the separator byte of a partial-turn 130-byte axis record (assumed not to reverse travel direction, DR-327). A partial turn with an unread symmetric byte reports `feature.design-operand-omitted` for its distribution.
+**Known.** `f3d.md` §3.1 "A Design circular-pattern scope stores one seed operand group" gives the payload, its symmetric byte and Compute option, and the equal spacing of a one-sided full turn whose payload reads. A pattern of six over a full turn places its instances at 60 degree steps, and a pattern of four over a quarter turn places them at 30 degree steps with the last at the total angle; both store Compute option `2` and the symmetric byte `0`. A symmetric pattern of five over a quarter turn places its instances at 22.5 degree steps from −45 to +45 degrees. The payload of a circular pattern with a 220-byte axis frame does not read, and its distribution controls stay in native data. A partial turn, a symmetric run, a full turn whose 130-byte axis record has the separator byte and whose payload suppresses an instance, and every pattern whose payload does not read assume equal spacing (a partial turn: total angle divided by count minus one, the last instance at the total angle) and report `feature.circular-pattern-controls-assumed`. The note names equal spacing and, on a partial turn or a suppressed full turn with a 130-byte axis record, the separator byte, which is assumed not to reverse the direction of travel (DR-327): the suppressed keys name positions along that direction. A partial turn with an unread symmetric byte reports `feature.design-operand-omitted` for its distribution.
 
-**Need.** Saves with the equal-spacing control changed separately from the Compute option and the symmetric byte, over three instances on a partial turn with asymmetric seed geometry, with the stored result bodies. Saves of the legacy patterns with the symmetric control changed.
+**Need.** Saves of one-sided partial turns over three instances with asymmetric seed geometry and of symmetric runs with even and odd counts, with the stored result bodies, and saves of the patterns whose payload does not read, with the symmetric control and the instance angles changed separately.
 
-**Note.** The raw legacy distribution controls stay in the native payload.
+**Note.** The raw distribution controls of an unread payload stay in the native payload.
 
 ### DR-818. Targets of rectangular-pattern body references
 
@@ -4558,9 +4548,19 @@ In the leading-flag form, a placement set when the occurrence is created is its 
 
 **Known.** The extended scope stores a counted reference and a separate support placement target. The expanded form also stores a rigid matrix. The support frame composed on the left of this matrix agrees with the saved cylinder axis and transverse centre in resolved cases.
 
-**Need.** Controlled saves that vary the support frame, base centre, and selected construction independently.
+**Need.** Controlled saves that vary the support frame, base centre, and selected construction independently, and a cylinder whose support placement stores nonzero inferred-x and inferred-z fields.
 
-**Note.** The decoder uses the support frame directly for the compact form and composes it on the left of the local matrix for the expanded and typed forms. Both readings report `feature.cylinder-local-frame-assumed`. The native construction retains the counted reference and any local matrix.
+**Note.** The decoder uses the support frame directly for the compact form and composes it on the left of the local matrix for the expanded and typed forms. Both readings report `feature.cylinder-local-frame-assumed`. A support placement with a nonzero inferred-axis field supplies no frame, and the cylinder reports `feature.cylinder-placement-unbound`. The native construction retains the counted reference and any local matrix.
+
+### DR-4116. Cylinder references outside the five cylinder members
+
+**Question.** What do the ordered references outside the five cylinder members and the optional counted run of a matrix-form `CylinderPrimitive` name?
+
+**Known.** A seven-member table holds a two-member group, and the counted reference names its first member. An eight-member join table holds three references before the cylinder members, and its optional counted run names the first of them; its counted reference names a record outside the ordered table.
+
+**Need.** Controlled saves of a cylinder joined to one body, joined to two bodies, and cut from a body, with the target bodies read back.
+
+**Note.** The decoder reads the cylinder members, the counted reference and the matrix, and keeps the other references in the ordered reference table.
 
 ### DR-596. BoundaryFill cell geometry
 
@@ -4600,9 +4600,9 @@ In the leading-flag form, a placement set when the occurrence is created is its 
 
 **Need.** Controlled saves that vary the auxiliary references and settings while keeping the selected cells and tools fixed.
 
-### DR-819. Opaque word in a typed one-sided distance Extrude
+### DR-819. Opaque word in a one-sided distance Extrude
 
-**Question.** What does a nonzero opaque distance word encode in the direct typed-reference scope?
+**Question.** What does a nonzero opaque distance word encode?
 
 **Known.** Scopes with this word store a solid operation, a profile-plane start, and fixed distance and taper carriers. A Join transition inserts an end cap at the stored distance. A Cut transition opens the material between the start plane and the existing end cap within the stored travel.
 

@@ -64,10 +64,8 @@ pub(crate) fn frame(response: &mut Value, divider: bool) {
         {"entityType":"EDGE","historyType":"CREATION","queryType":"IMPRINT","operationId":[format!("{native}.imprint")],
         "derivedFrom":{"entityType":"EDGE","historyType":"CREATION","queryType":"SKETCH_ENTITY",
         "operationId":[format!("{native}.wireOp")],"sketchEntityId":"hole"}},-1]]}]});
-    response["features"][1]["parameters"][2]["queries"][0]["queryString"] = json!(format!(
-        "query=qCompressed(1.0,{},id);",
-        json::to_string(&format!("%{}", compact(&query))).unwrap()
-    ));
+    response["features"][1]["parameters"][2]["queries"][0]["queryString"] =
+        json!(query_string(&query));
 }
 
 pub(crate) fn arc_divider(response: &mut Value) {
@@ -90,4 +88,11 @@ pub(crate) fn coincident_dividers(response: &mut Value) {
     duplicate["geometry"]["pntY"] = json!(0.02);
     duplicate["geometry"]["dirY"] = json!(-1.0);
     entities.push(duplicate);
+}
+
+pub(crate) fn query_string(query: &Value) -> String {
+    format!(
+        "query=qCompressed(1.0,{},id);",
+        json::to_string(&format!("%{}", compact(query))).unwrap()
+    )
 }

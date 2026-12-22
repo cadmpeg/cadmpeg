@@ -9,18 +9,35 @@ use crate::records::FeatureHistory;
 
 /// The class of a mirrored part: a mirrored copy of another part's bodies.
 const MIRRORED_PART_CLASS: &str = "moMirrorStock_c";
+/// The class of a saved body: a copy of a body of another part.
+const SAVED_BODY_CLASS: &str = "moSavedExtBody_c";
 
-/// States each mirrored part as a stored copy that keeps its link to the source part.
+/// The loss and the unread link fields of a copy of a body of another part, by its `class`.
+fn link_unread(class: Option<&str>) -> Option<(SldprtLossCode, &'static str)> {
+    match class? {
+        MIRRORED_PART_CLASS => Some((
+            SldprtLossCode::FeatureMirroredPartLinkUnread,
+            "the source part, its configuration, the mirror plane and the placement of the \
+             mirrored copy",
+        )),
+        SAVED_BODY_CLASS => Some((
+            SldprtLossCode::FeatureSavedBodyLinkUnread,
+            "the source part, its configuration and the placement of the saved body",
+        )),
+        _ => None,
+    }
+}
+
+/// States each mirrored part and each saved body as a stored copy that keeps its link to the source part.
 pub(super) fn project(
     features: &mut [Feature],
     histories: &[FeatureHistory],
     losses: &mut Vec<LossNote>,
 ) {
-    for record in histories
-        .iter()
-        .flat_map(|history| &history.features)
-        .filter(|record| record.input_class.as_deref() == Some(MIRRORED_PART_CLASS))
-    {
+    for record in histories.iter().flat_map(|history| &history.features) {
+        let Some((code, unread)) = link_unread(record.input_class.as_deref()) else {
+            continue;
+        };
         let mut matching = features.iter_mut().filter(|feature| {
             feature.native_ref.as_ref().map(Identity::as_str) == Some(record.id.as_str())
         });
@@ -31,10 +48,9 @@ pub(super) fn project(
             continue;
         }
         if state(&mut feature.definition.operation) {
-            losses.push(SldprtLossCode::FeatureMirroredPartLinkUnread.note(format!(
-                "feature {}: the source part, its configuration, the mirror plane and the \
-                 placement of the mirrored copy are unread; current bodies and native values are \
-                 retained without a feature body binding.",
+            losses.push(code.note(format!(
+                "feature {}: {unread} are unread; current bodies and native values are retained \
+                 without a feature body binding.",
                 feature.id
             )));
         }
@@ -71,6 +87,20 @@ fn state(operation: &mut FeatureOperation) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn mirrored_parts_and_saved_bodies_charge_their_own_link_losses() {
+        assert_eq!(
+            link_unread(Some("moMirrorStock_c")).map(|(code, _)| code),
+            Some(SldprtLossCode::FeatureMirroredPartLinkUnread)
+        );
+        assert_eq!(
+            link_unread(Some("moSavedExtBody_c")).map(|(code, _)| code),
+            Some(SldprtLossCode::FeatureSavedBodyLinkUnread)
+        );
+        assert_eq!(link_unread(Some("moBaseBody_c")), None);
+        assert_eq!(link_unread(None), None);
+    }
 
     #[test]
     fn a_mirrored_part_is_a_linked_copy_that_keeps_its_options() {

@@ -21,6 +21,8 @@ use crate::classification::{classify, principal_plane_with_siblings, FeatureClas
 use crate::history::classify::principal_plane_in_history;
 use crate::records::{Feature, FeatureSource};
 
+use super::ops::source::SourceForm;
+
 /// The class of the native base body, whose stored geometry is the feature's
 /// definition.
 pub(super) const BASE_BODY_CLASS: &str = "moBaseBody_c";
@@ -54,6 +56,9 @@ pub(super) fn operation(
         Some(PLANAR_SURFACE_CLASS) => return unresolved(OperationFamily::Patch),
         Some(BODY_SPLIT_CLASS) => return unresolved(OperationFamily::Split),
         _ => {}
+    }
+    if let Some(family) = source_family(feature) {
+        return unresolved(family);
     }
     if let Some(plane) = principal_plane_with_siblings(feature, history)
         .or_else(|| principal_plane_in_history(feature, by_source, history))
@@ -162,6 +167,11 @@ fn native(feature: &Feature) -> FeatureOperation {
         native_options: NativeOptions::new(),
         source_settings: NativeOptions::new(),
     }
+}
+
+/// The family of a class whose record states a construction of the source's own (`ops::source`).
+fn source_family(feature: &Feature) -> Option<OperationFamily> {
+    SourceForm::of(feature).map(SourceForm::family)
 }
 
 /// The §6 operation family of a native feature class, or `None` for a class

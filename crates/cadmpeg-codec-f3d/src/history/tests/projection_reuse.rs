@@ -58,11 +58,13 @@ fn boundary(vertex: i64, edge: i64) -> AsmHistoricalTopology {
         face_loops: vec![AsmHistoricalRelation {
             owner_ref: 10,
             member_refs: vec![20],
-        }],
+        }]
+        .into(),
         loop_coedges: vec![AsmHistoricalRelation {
             owner_ref: 20,
             member_refs: vec![30],
-        }],
+        }]
+        .into(),
         coedge_topology: vec![AsmHistoricalCoedge {
             coedge: 30,
             owner_loop: 20,
@@ -70,12 +72,14 @@ fn boundary(vertex: i64, edge: i64) -> AsmHistoricalTopology {
             next: 30,
             previous: 30,
             radial_next: 30,
-        }],
+        }]
+        .into(),
         edge_vertices: vec![AsmHistoricalEdge {
             edge,
             start_vertex: vertex,
             end_vertex: vertex,
-        }],
+        }]
+        .into(),
         ..Default::default()
     }
 }
@@ -117,7 +121,8 @@ fn edge_boundary_queries_reuse_indexes_and_keep_snapshots_separate() {
 #[test]
 fn duplicate_boundary_incidence_keeps_aggregate_and_unique_query_semantics() {
     let mut topology = boundary(40, 50);
-    topology.face_loops.push(topology.face_loops[0].clone());
+    let first_face_loop = topology.face_loops[0].clone();
+    topology.face_loops.push(first_face_loop);
     let face = cadmpeg_ir::ids::FaceId::mint("f3d:brep:entity#10").unwrap();
     let mut cache = TopologyQueryCache::default();
     assert_eq!(face_boundary_edges(&[face], &topology, &mut cache), [50]);

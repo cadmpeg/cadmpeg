@@ -340,6 +340,14 @@ macro_rules! define_model_index {
                 self.procedural();
             }
 
+            /// Builds an identity universe large enough to be built in parallel,
+            /// ahead of queries from worker threads.
+            pub(crate) fn warm_identities(&self) {
+                if self.identity_slots() >= PARALLEL_UNIVERSE {
+                    self.identity_universe();
+                }
+            }
+
             /// Builds all independent geometry indexes in parallel on large documents.
             pub fn warm_geometry(&self) {
                 self.warm_geometry_with_workers(cadmpeg_core::parallelism::parallelism());
