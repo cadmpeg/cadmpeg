@@ -9,15 +9,17 @@ use cadmpeg_ir::design::construction::{
 };
 use cadmpeg_ir::design::ids::SketchId;
 use cadmpeg_ir::design::names::{NativeName, NativeNameValue, TopoName};
+use cadmpeg_ir::design::refs::ConfigurationRef;
 use cadmpeg_ir::design::selection::{
-    Anchor, MemberOrder, Members, NativeOwner, OrderedSelection, PickTarget, Picked, Picks,
-    Selection,
+    Anchor, DefinitionRef, MemberOrder, Members, NativeOwner, OccurrencePath, OrderedSelection,
+    PathStep, PickContext, PickTarget, Picked, Picks, Selection, StepRef,
 };
 
 use super::super::names::native;
 use super::super::read::selections::Stored;
 use super::super::sketch::pick;
 use super::Reader;
+use crate::carchive::reader::{ComponentPath, ForeignEntity};
 
 impl Reader<'_> {
     /// The picks of `edges`: each by the names of the two faces beside it and
@@ -69,6 +71,21 @@ impl Reader<'_> {
         Some(self.selection(picks))
     }
 
+    /// The pick of the vertex where the faces of the lists `faces` meet: by
+    /// their names, else by their lists alone.
+    pub(super) fn meeting<O: MemberOrder>(&mut self, faces: &[Vec<u32>]) -> Option<Selection<O>> {
+        let names = faces.iter().map(|list| self.name(list));
+        let target = names
+            .collect::<Option<BTreeSet<_>>>()
+            .map_or(PickTarget::Native { within: None }, |faces| {
+                PickTarget::Entity(TopoName::Meeting { faces, index: None })
+            });
+        let mut picked = pick(target);
+        picked.native = Some(native(&faces.concat()));
+        let picks = named(std::iter::once(Some(picked)))?;
+        Some(self.selection(picks))
+    }
+
     /// The selection of `picks`.
     pub(super) fn selection<O: MemberOrder>(&mut self, picks: Picks<O>) -> Selection<O> {
         self.native_picks(&picks);
@@ -79,14 +96,63 @@ impl Reader<'_> {
         }
     }
 
-    /// State that the decoder does not resolve a pick of `picks`, where one is
+    /// The pick of the face of `list` in another document of the assembly that the part is edited
+    /// in. The document is not read, so the pick keeps the stored identity of the face there.
+    pub(super) fn foreign(&mut self, list: &[u32], foreign: &ForeignEntity) -> Option<Picked> {
+        let target = foreign.target.as_deref()?;
+        let assembly = crate::assembly::native::external_definition(&target.assembly, None);
+        let path = |place: &ComponentPath| {
+            let steps = place.instances.iter().map(|instance| {
+                Some(PathStep {
+                    occurrence: StepRef::Native(NativeName {
+                        codec: cadmpeg_ir::codec_id!("sldprt"),
+                        value: NativeNameValue::Text(NonBlankString::new(instance.as_str())?),
+                    }),
+                    configuration: None,
+                })
+            });
+            steps.collect::<Option<Vec<_>>>().map(OccurrencePath)
+        };
+        let configuration = target
+            .configuration
+            .as_deref()
+            .and_then(NonBlankString::new)
+            .map(ConfigurationRef::Named);
+        let own = foreign
+            .own
+            .as_deref()
+            .filter(|own| own.assembly == target.assembly)
+            .and_then(path);
+        let mut picked = pick(PickTarget::Native { within: None });
+        picked.native = Some(native(list));
+        picked.context = Some(PickContext::InContext {
+            assembly: DefinitionRef {
+                definition: assembly.id.clone(),
+                configuration: configuration.clone(),
+            },
+            own,
+            target: Some(path(target)?),
+        });
+        let out = &mut self.out.foreign;
+        out.definitions.insert(assembly.id.clone(), assembly);
+        out.picked.push(self.feature.id.clone());
+        if configuration.is_some() {
+            out.configured.push(self.feature.id.clone());
+        }
+        Some(picked)
+    }
+
+    /// State that the decoder does not resolve a pick of `picks` in this part, where one is
     /// native.
     pub(super) fn native_picks<O: MemberOrder>(&mut self, picks: &Picks<O>) {
         let Picks::Named(picks) = picks else {
             return;
         };
-        let mut targets = picks.as_slice().iter().map(|pick| &pick.target);
-        if targets.any(|target| matches!(target, PickTarget::Native { .. }))
+        let mut own = picks
+            .as_slice()
+            .iter()
+            .filter(|pick| pick.context.is_none());
+        if own.any(|pick| matches!(pick.target, PickTarget::Native { .. }))
             && self.out.native.last() != Some(&self.feature.id)
         {
             self.out.native.push(self.feature.id.clone());
@@ -246,6 +312,11 @@ pub(super) fn coincident<K: ConstructionKind>(reference: OrderedSelection) -> Co
         relation: Relation::Coincident,
     };
     through(Some(role), reference)
+}
+
+/// The construction from `reference`, whose role the record does not state.
+pub(super) fn construction<K: ConstructionKind>(reference: OrderedSelection) -> Construction<K> {
+    through(None, reference)
 }
 
 /// The distinct picks of `picks`, in order.

@@ -172,7 +172,7 @@ pub(super) fn exact_surface_untrim_operation(
     );
     operation.padded = frame.padded;
     operation.loop_group_record_indices =
-        ctx.alloc_filled(count.get(), 0u32, "F3D untrim loop references")?;
+        ctx.alloc_filled_bounded(count, 0u32, "F3D untrim loop references")?;
     for (target, chunk) in operation
         .loop_group_record_indices
         .iter_mut()

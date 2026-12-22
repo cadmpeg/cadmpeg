@@ -422,103 +422,142 @@ fn precompute_touch_cache<'h>(
         return Some(FastMap::default());
     }
     let max_needed_rank = transitions.last().map_or(0, |&(pos, _, _)| pos);
-    if !history.has_checkpoints_through(max_needed_rank) {
-        history.warm_checkpoints_streaming(max_needed_rank, |_| {});
-    }
+    let spacing = crate::history_records::chain::checkpoint_spacing(state_slice.len()).max(1);
+    let needs_warm = !history.has_checkpoints_through(max_needed_rank);
+    let ready = (
+        std::sync::Mutex::new(if needs_warm { None } else { Some(usize::MAX) }),
+        std::sync::Condvar::new(),
+    );
     let chunk_count = workers.min(8).min(transitions.len() / 2).max(1);
     let chunk_len = transitions.len().div_ceil(chunk_count);
     let chunks: Vec<&[(usize, usize, usize)]> = transitions.chunks(chunk_len).collect();
-    let chunk_results = crate::scoped::ordered(chunks.len(), |chunk_idx| {
-        let local = WorkBudget::drawing_from(pool, limit);
-        let mut revisions: Option<Revisions<'h>> = None;
-        let mut prev_topo: Option<(usize, AsmHistoricalTopology)> = None;
-        let mut entries: Vec<(usize, bool, CachedStateTouch)> = Vec::new();
-        for &(pos, state_index, before_index) in chunks[chunk_idx] {
-            let before = &state_slice[before_index];
-            let state = &state_slice[state_index];
-            let Some(transition) = state.transition.as_ref() else {
-                continue;
-            };
-            let revs = revisions.get_or_insert_with(|| Revisions::new(history));
-            if attribute_only(before, state, &local, revs) {
-                continue;
-            }
-            let left_opt = match prev_topo.take() {
-                Some((prev_pos, mut topo))
-                    if prev_pos < pos && order.get(pos - 1) == Some(&before_index) =>
-                {
-                    let mut ok = true;
-                    for step_pos in (prev_pos + 1)..pos {
-                        let step_prev = order[step_pos - 1];
-                        let step_curr = order[step_pos];
-                        let step_state = &state_slice[step_curr];
-                        let Some(step_tr) = step_state.transition.as_ref() else {
-                            ok = false;
-                            break;
-                        };
-                        if step_tr.previous_state_id != Some(state_slice[step_prev].state_id)
-                            || step_tr.apply_topology_without_envelopes(&mut topo).is_err()
-                        {
-                            ok = false;
-                            break;
-                        }
-                    }
-                    if ok {
-                        Some(topo)
-                    } else {
-                        history.topology(before).map(|arc| (*arc).clone())
+    let chunk_results = crate::scoped::scope(|scope| {
+        let producer = needs_warm.then(|| {
+            scope.spawn(|| {
+                history.warm_checkpoints_streaming(max_needed_rank, |bucket| {
+                    let (lock, cvar) = &ready;
+                    let mut cur = lock
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner);
+                    *cur = Some(cur.map_or(bucket, |prev| prev.max(bucket)));
+                    cvar.notify_all();
+                });
+            })
+        });
+        let results = crate::scoped::ordered(chunks.len(), |chunk_idx| {
+            if let Some(&(first_pos, _, _)) = chunks[chunk_idx].first() {
+                let needed = if first_pos > 0 {
+                    (first_pos - 1) / spacing
+                } else {
+                    0
+                };
+                if needed > 0 {
+                    let (lock, cvar) = &ready;
+                    let mut cur = lock
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner);
+                    while cur.is_none_or(|b| b < needed) {
+                        cur = cvar
+                            .wait(cur)
+                            .unwrap_or_else(std::sync::PoisonError::into_inner);
                     }
                 }
-                _ => history.topology(before).map(|arc| (*arc).clone()),
-            };
-            let Some(left_topo) = left_opt else {
-                continue;
-            };
-            let mut right_topo = left_topo.clone();
-            if transition
-                .apply_topology_without_envelopes(&mut right_topo)
-                .is_err()
-            {
-                continue;
             }
-            for deleted in [false, true] {
-                let changed = super::body_closures::changed_topology_family_refs(
-                    &transition.topology,
-                    deleted,
-                );
-                let computed = if changed.is_empty() {
-                    CachedStateTouch::NoChange
-                } else {
-                    let target = if deleted { &left_topo } else { &right_topo };
-                    let Some(slots) = topology_slots(target) else {
-                        local.exhaust();
-                        return None;
-                    };
-                    if !local.charge_by(work_units(slots)) {
-                        return None;
-                    }
-                    let bodies = super::body_closures::bodies_touching(target, &[&changed])
-                        .and_then(|touched| touched.into_iter().next())
-                        .map(|bodies| {
-                            changed_bodies_with_topos(
-                                history,
-                                (before, state),
-                                (&left_topo, &right_topo),
-                                bodies,
-                                &local,
-                                revs,
-                            )
-                        });
-                    if local.exhausted() {
-                        return None;
-                    }
-                    CachedStateTouch::Touched(bodies)
+            let local = WorkBudget::drawing_from(pool, limit);
+            let mut revisions: Option<Revisions<'h>> = None;
+            let mut prev_topo: Option<(usize, AsmHistoricalTopology)> = None;
+            let mut entries: Vec<(usize, bool, CachedStateTouch)> = Vec::new();
+            for &(pos, state_index, before_index) in chunks[chunk_idx] {
+                let before = &state_slice[before_index];
+                let state = &state_slice[state_index];
+                let Some(transition) = state.transition.as_ref() else {
+                    continue;
                 };
-                entries.push((state_index, deleted, computed));
+                let revs = revisions.get_or_insert_with(|| Revisions::new(history));
+                if attribute_only(before, state, &local, revs) {
+                    continue;
+                }
+                let left_opt = match prev_topo.take() {
+                    Some((prev_pos, mut topo))
+                        if prev_pos < pos && order.get(pos - 1) == Some(&before_index) =>
+                    {
+                        let mut ok = true;
+                        for step_pos in (prev_pos + 1)..pos {
+                            let step_prev = order[step_pos - 1];
+                            let step_curr = order[step_pos];
+                            let step_state = &state_slice[step_curr];
+                            let Some(step_tr) = step_state.transition.as_ref() else {
+                                ok = false;
+                                break;
+                            };
+                            if step_tr.previous_state_id != Some(state_slice[step_prev].state_id)
+                                || step_tr.apply_topology_without_envelopes(&mut topo).is_err()
+                            {
+                                ok = false;
+                                break;
+                            }
+                        }
+                        if ok {
+                            Some(topo)
+                        } else {
+                            history.topology(before).map(|arc| (*arc).clone())
+                        }
+                    }
+                    _ => history.topology(before).map(|arc| (*arc).clone()),
+                };
+                let Some(left_topo) = left_opt else {
+                    continue;
+                };
+                let mut right_topo = left_topo.clone();
+                if transition
+                    .apply_topology_without_envelopes(&mut right_topo)
+                    .is_err()
+                {
+                    continue;
+                }
+                for deleted in [false, true] {
+                    let changed = super::body_closures::changed_topology_family_refs(
+                        &transition.topology,
+                        deleted,
+                    );
+                    let computed = if changed.is_empty() {
+                        CachedStateTouch::NoChange
+                    } else {
+                        let target = if deleted { &left_topo } else { &right_topo };
+                        let Some(slots) = topology_slots(target) else {
+                            local.exhaust();
+                            return None;
+                        };
+                        if !local.charge_by(work_units(slots)) {
+                            return None;
+                        }
+                        let bodies = super::body_closures::bodies_touching(target, &[&changed])
+                            .and_then(|touched| touched.into_iter().next())
+                            .map(|bodies| {
+                                changed_bodies_with_topos(
+                                    history,
+                                    (before, state),
+                                    (&left_topo, &right_topo),
+                                    bodies,
+                                    &local,
+                                    revs,
+                                )
+                            });
+                        if local.exhausted() {
+                            return None;
+                        }
+                        CachedStateTouch::Touched(bodies)
+                    };
+                    entries.push((state_index, deleted, computed));
+                }
+                prev_topo = Some((pos, right_topo));
             }
-            prev_topo = Some((pos, right_topo));
+            (!local.exhausted()).then_some(entries)
+        });
+        if let Some(handle) = producer {
+            drop(handle.join());
         }
-        (!local.exhausted()).then_some(entries)
+        results
     });
     if !chunk_results.iter().all(Option::is_some) {
         return None;
