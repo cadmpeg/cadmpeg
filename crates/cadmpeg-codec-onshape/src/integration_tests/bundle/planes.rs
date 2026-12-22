@@ -861,3 +861,41 @@ fn construction_plane_constraints_resolve_stored_entity_kinds() {
         crate::test_support::review::validate(crate::test_support::review::decode(&bytes));
     }
 }
+
+#[test]
+fn an_extrude_datum_bound_keeps_the_plane_feature_without_a_body_face() {
+    for height in [7.0, 11.0] {
+        let bytes = changed(&offset_bundle(false, "OFFSET"), |path, value| {
+            if !path.ends_with("features.json") {
+                return;
+            }
+            value["features"][0]["parameters"][2]["expression"] = json!(format!("{height} mm"));
+            let extrude = &mut value["features"][2];
+            extrude["featureId"] = json!("bounded");
+            let parameters = extrude["parameters"].as_array_mut().unwrap();
+            for parameter in parameters.iter_mut() {
+                if parameter["parameterId"] == "endBound" {
+                    parameter["value"] = json!("UP_TO_SURFACE");
+                }
+            }
+            parameters.push(json!({"parameterId":"endBoundEntityFace","queries":[{
+                "queryString":"query=dummyQuery(id+\"raised-datum.planeOp\",EntityType.FACE);",
+                "deterministicIds":["unlisted-plane-face"]
+            }]}));
+        });
+        let (model, report) = read(&bytes).unwrap();
+        assert_eq!(
+            design_kinds(&model),
+            ["datum", "sketch", "extrude"],
+            "{:?}",
+            report.losses()
+        );
+        let operation = review::design_operation(&model.ir, "bounded");
+        assert_eq!(operation["kind"], "extrude");
+        assert_eq!(
+            operation["value"]["span"]["end"]["value"]["target"]["picks"]["value"][0]["target"],
+            json!({"kind":"feature","value":"onshape:model:feature#raised-datum"})
+        );
+        assert_eq!(sketch_frame(&model)["origin"]["z"], height);
+    }
+}

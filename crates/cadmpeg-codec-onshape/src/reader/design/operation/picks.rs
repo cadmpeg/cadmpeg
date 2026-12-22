@@ -152,6 +152,19 @@ pub(super) fn selected_in<O: MemberOrder>(
     key: &'static str,
     state: Option<&InputState>,
 ) -> Reading<Selection<O>> {
+    if let Some(native) = features::datum_plane(source.record, key)? {
+        if source
+            .dependencies
+            .get(key)
+            .is_some_and(|producers| producers.get(&native) == Some(&native))
+        {
+            source.usage.account(&[key]);
+            let feature =
+                cadmpeg_ir::design::ids::FeatureId::mint(crate::reader::id("feature", &native))
+                    .map_err(|_| "invalid datum plane feature")?;
+            return Ok(selection(vec![pick(PickTarget::Feature(feature))])?);
+        }
+    }
     let ids = ids(source, key)?;
     if ids.is_empty() {
         return Err(Refusal::new(

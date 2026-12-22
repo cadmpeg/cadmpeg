@@ -395,10 +395,10 @@ fn sketch_entity_selection(
             let [operation] = rows(&query, "operationId")? else {
                 return Err("a sketch entity needs one source operation".into());
             };
-            let native = operation
+            let operation = operation
                 .as_str()
-                .and_then(|s| s.strip_suffix(".wireOp"))
                 .ok_or("the source sketch operation is not supported yet")?;
+            let native = operation.strip_suffix(".wireOp").unwrap_or(operation);
             let sketch = id("sketch", native);
             if !multiple_sketches
                 && selected
@@ -432,6 +432,30 @@ fn sketch_entity_selection(
     }
     Ok(selected.ok_or("the sketch selection is empty")?)
 }
+pub(super) fn datum_plane(feature: &Value, key: &str) -> Reading<Option<String>> {
+    let queries = queries(feature, key)?;
+    let [source] = queries else {
+        return Ok(None);
+    };
+    let leaves = super::query::resolved_leaves(source)?;
+    let [leaf] = leaves.as_slice() else {
+        return Ok(None);
+    };
+    if leaf.get("queryType").and_then(Value::as_str) != Some("DUMMY")
+        || leaf.get("entityType").and_then(Value::as_str) != Some("FACE")
+        || leaf.get("historyType").and_then(Value::as_str) != Some("CREATION")
+    {
+        return Ok(None);
+    }
+    let [operation] = rows(leaf, "operationId")? else {
+        return Ok(None);
+    };
+    Ok(operation
+        .as_str()
+        .and_then(|operation| operation.strip_suffix(".planeOp"))
+        .map(str::to_owned))
+}
+
 /// The selected sketch line of a revolve axis, a construction line or a line that a sketch
 /// mirror produced.
 pub(super) fn sketch_axis(feature: &Value, sketches: &[sketch::SolvedSketch]) -> Reading<Axis> {
@@ -678,6 +702,9 @@ pub(super) fn validate_dependencies(
                     "entities"
                 } || key == "endBoundEntityFace"
                     && value(source, "endBound") == Some("UP_TO_SURFACE")
+                    || key == "startOffsetEntity"
+                        && enabled(source, "startOffset")?
+                        && value(source, "startOffsetBound") == Some("ENTITY")
                     || key == "booleanScope" && value(source, "operationType") != Some("NEW")
             }
             Operation::Revolve => {
@@ -749,9 +776,15 @@ pub(super) fn validate_dependencies(
                             .as_str()
                             .ok_or("feature dependency operation is unresolved")?;
                         push_unique(&mut identities.operation_ids, full);
-                        let (native, _) = full
-                            .rsplit_once('.')
-                            .ok_or("feature dependency operation is unresolved")?;
+                        let native = if operand.get("queryType").and_then(Value::as_str)
+                            == Some("SKETCH_ENTITY")
+                        {
+                            full.strip_suffix(".wireOp").unwrap_or(full)
+                        } else {
+                            full.rsplit_once('.')
+                                .ok_or("feature dependency operation is unresolved")?
+                                .0
+                        };
                         push_unique(&mut explicit, native);
                     }
                 }
@@ -764,7 +797,8 @@ pub(super) fn validate_dependencies(
                 | (Operation::Hole, "scope") => Some(topology::OperandKind::Body),
                 (Operation::OffsetPlane, "entities")
                 | (Operation::Sketch, "sketchPlane")
-                | (Operation::Extrude { .. }, "endBoundEntityFace") => {
+                | (Operation::Extrude { .. }, "endBoundEntityFace")
+                | (Operation::Extrude { .. }, "startOffsetEntity") => {
                     Some(topology::OperandKind::Face)
                 }
                 (Operation::Fillet { .. } | Operation::Chamfer { .. }, "entities") => {
@@ -1220,6 +1254,12 @@ pub(super) fn map(
                     End::Blind
                 }
                 Some("THROUGH_ALL") => End::ThroughAll,
+                Some("UP_TO_SURFACE") if datum_plane(feature, "endBoundEntityFace")?.is_some() => {
+                    let native = datum_plane(feature, "endBoundEntityFace")?
+                        .ok_or("the datum bound has no source plane")?;
+                    history.plane(&native)?;
+                    End::Datum
+                }
                 Some("UP_TO_SURFACE") => {
                     let state = scoped.map_or_else(|| load(inputs, ordinal, feature), Ok)?;
                     let face = state.selection(

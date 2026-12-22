@@ -239,6 +239,13 @@ state. Result and later states take precedence over earlier states. A sketch
 entity match requires the exact stored entity ID. These cases do not prove
 an input edge identity; the native selection remains stored. Synthetic unit
 tests in `reader/topology/tests.rs` cover the five classifications.
+A plain `sketchEntityQuery(makeId(...), EntityType.EDGE, ...)` names the
+sketch feature and entity directly. The decoder resolves that line in the
+solved sketch, even when its deterministic ID is absent from body topology.
+The revolve axis keeps its sketch-entity input. A single `DUMMY` face query
+that names a resolved datum plane can supply an extrude bound or start
+reference. The design selection names that plane feature. Neither route
+selects an arbitrary edge or face from a neighbouring state.
 Tangent chains follow the response's
 vertex connectivity and edge tangents. A next-face termination requires a
 common first intersection across the complete selected profile.
