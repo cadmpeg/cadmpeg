@@ -939,8 +939,13 @@ fn a_boundary_gap_between_parallel_lines_closes_along_the_one_line_that_crosses_
 }
 
 fn walk_case(sketch: &[(&str, Value)]) -> (Mapping<bool>, Vec<Edge>) {
-    let mut edges = vec![walked("T", [4.0, 2.0], [0.0, 2.0])];
     let solved = trim_sketch(sketch);
+    let source = solved
+        .entities
+        .iter()
+        .find(|entity| entity.id.as_str() == id("entity", &format!("{NATIVE}/T")))
+        .unwrap();
+    let mut edges = vec![Edge::new(source.id.clone(), &source.wire(&solved.id)).unwrap()];
     let result = walk_boundary(
         &mut edges,
         &solved,
@@ -1029,4 +1034,94 @@ fn a_walk_that_a_closed_curve_crosses_stays_open() {
     let (result, edges) = walk_case(&sketch);
     assert!(!result.unwrap());
     assert_eq!(edges.len(), 1);
+}
+
+#[test]
+fn a_walk_splits_a_closing_line_at_the_listed_interval_endpoints() {
+    let sketch = vec![
+        ("A", line([-1.0, 0.0], [5.0, 0.0])),
+        ("B", line([4.0, 0.0], [4.0, 2.0])),
+        ("C", line([4.0, 2.0], [0.0, 2.0])),
+        ("D", line([0.0, 3.0], [0.0, -1.0])),
+    ];
+    let mut bottom = walked("A", [-1.0, 0.0], [5.0, 0.0]);
+    bottom.trim_line([1.0 / 6.0, 5.0 / 6.0]);
+    let mut edges = vec![
+        bottom,
+        walked("B", [4.0, 0.0], [4.0, 2.0]),
+        walked("C", [4.0, 2.0], [0.0, 2.0]),
+    ];
+    assert!(walk_boundary(
+        &mut edges,
+        &trim_sketch(&sketch),
+        &BTreeMap::new(),
+        &mut Recovery::default().budget
+    )
+    .unwrap());
+    assert_eq!(edges.len(), 4);
+    assert_eq!(edges[0].range, [1.0 / 6.0, 5.0 / 6.0]);
+    assert_eq!(edges[3].range, [0.25, 0.75]);
+    assert!(region(edges).unwrap().holes.is_empty());
+}
+
+#[test]
+fn an_interior_tree_attached_once_does_not_partition_the_walked_face() {
+    let mut sketch = walk_sketch();
+    sketch.push(("stem", line([2.0, 2.0], [2.0, 1.0])));
+    let (result, edges) = walk_case(&sketch);
+    assert!(result.unwrap());
+    assert!(region(edges).unwrap().holes.is_empty());
+}
+
+#[test]
+fn an_interior_line_attached_twice_partitions_the_walked_face() {
+    let mut sketch = walk_sketch();
+    sketch.push(("divider", line([2.0, 2.0], [2.0, 0.0])));
+    let (result, _) = walk_case(&sketch);
+    assert!(!result.unwrap());
+}
+
+#[test]
+fn an_interior_line_cycle_stays_unresolved() {
+    let mut sketch = walk_sketch();
+    sketch.extend([
+        ("P", line([1.0, 0.5], [3.0, 0.5])),
+        ("Q", line([3.0, 0.5], [2.0, 1.5])),
+        ("S", line([2.0, 1.5], [1.0, 0.5])),
+    ]);
+    let (result, _) = walk_case(&sketch);
+    assert!(!result.unwrap());
+}
+
+#[test]
+fn a_circle_through_split_vertices_partitions_the_walked_face() {
+    let mut sketch = walk_sketch();
+    sketch.extend([
+        (
+            "circle",
+            json!({"kind":"circle","center":{"u":2.0,"v":2.5},"radius":2.5}),
+        ),
+        ("west", line([-1.0, 1.0], [0.0, 1.0])),
+        ("east", line([5.0, 1.0], [4.0, 1.0])),
+        ("south", line([2.0, -1.0], [2.0, 0.0])),
+    ]);
+    let (result, edges) = walk_case(&sketch);
+    assert!(!result.unwrap());
+    assert_eq!(edges.len(), 1);
+}
+
+#[test]
+fn an_arc_between_two_points_of_the_listed_edge_decides_by_its_side() {
+    use std::f64::consts::{PI, TAU};
+    for (from, to, closes) in [(PI, TAU, false), (0.0, PI, true)] {
+        let mut sketch = walk_sketch();
+        sketch.push((
+            "arc",
+            json!({"kind":"arc","center":{"u":2.0,"v":2.0},"radius":1.0,
+                "start_angle":from,"end_angle":to}),
+        ));
+        let (result, edges) = walk_case(&sketch);
+        assert_eq!(result.unwrap(), closes);
+        assert_eq!(edges.len(), if closes { 4 } else { 1 });
+    }
 }

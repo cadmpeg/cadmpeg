@@ -175,75 +175,106 @@ pub(super) fn measured_until_weighted<'i, I: Sync, T: Send, C: Cut<I, T> + Clone
                     spent_work: 0,
                     uncompleted_in_frontier: 0,
                     active_workers: 0,
+                    peak_active: 0,
+                    rejoin: false,
                     heap: BinaryHeap::new(),
                     aborted: false,
                     results: std::iter::repeat_with(|| None).take(items.len()).collect(),
                 };
                 advance_frontier(&mut state, items.len(), face_limit, spare, &weights);
                 if state.enqueued_up_to >= MIN_PARALLEL_ITEMS {
+                    const REJOIN_LIMIT: usize = 8;
                     let checkpoint = ctx.checkpoint();
                     let frontier = Mutex::new(state);
                     let cvar = Condvar::new();
                     let helpers = workers.min(items.len()).max(1) - 1;
-                    let worker_loop = || loop {
-                        let idx = {
+                    let mut rejoins = 0_usize;
+                    loop {
+                        let worker_loop = || loop {
+                            let idx = {
+                                let mut state =
+                                    frontier.lock().unwrap_or_else(PoisonError::into_inner);
+                                loop {
+                                    if state.aborted || state.rejoin {
+                                        cvar.notify_all();
+                                        return;
+                                    }
+                                    if let Some((_, Reverse(idx))) = state.heap.pop() {
+                                        state.active_workers += 1;
+                                        state.peak_active =
+                                            state.peak_active.max(state.active_workers);
+                                        break idx;
+                                    }
+                                    if state.active_workers == 0 {
+                                        cvar.notify_all();
+                                        return;
+                                    }
+                                    state =
+                                        cvar.wait(state).unwrap_or_else(PoisonError::into_inner);
+                                }
+                            };
+                            let local_pass =
+                                PassAllowance::with_limits(remaining, face_limit, edge_limit);
+                            let arena = DecodeArena::new();
+                            let local_ctx = checkpoint.resume(&arena);
+                            let outcome = in_slice(&local_ctx, &local_pass, &items[idx]);
+                            let refused = local_ctx.resource_refusal().is_some();
+                            let trace = local_ctx.take_trace();
+                            let actual_work = local_pass.used();
                             let mut state = frontier.lock().unwrap_or_else(PoisonError::into_inner);
-                            loop {
-                                if state.aborted {
-                                    cvar.notify_all();
-                                    return;
+                            state.active_workers -= 1;
+                            state.uncompleted_in_frontier -= 1;
+                            match outcome {
+                                Ok((value, slice_exhausted)) if !refused => {
+                                    if let Some(next_spent) =
+                                        state.spent_work.checked_add(actual_work)
+                                    {
+                                        state.spent_work = next_spent;
+                                        state.results[idx] = Some(FrontierOutcome {
+                                            value,
+                                            slice_exhausted,
+                                            actual_work,
+                                            trace,
+                                        });
+                                        advance_frontier(
+                                            &mut state,
+                                            items.len(),
+                                            face_limit,
+                                            spare,
+                                            &weights,
+                                        );
+                                        if !state.aborted
+                                            && !state.rejoin
+                                            && rejoins < REJOIN_LIMIT
+                                            && state.peak_active < helpers + 1
+                                            && state.heap.len() > state.active_workers
+                                            && cadmpeg_core::parallelism::available_helpers() > 0
+                                        {
+                                            state.rejoin = true;
+                                        }
+                                    } else {
+                                        state.aborted = true;
+                                    }
                                 }
-                                if let Some((_, Reverse(idx))) = state.heap.pop() {
-                                    state.active_workers += 1;
-                                    break idx;
-                                }
-                                if state.active_workers == 0 {
-                                    cvar.notify_all();
-                                    return;
-                                }
-                                state = cvar.wait(state).unwrap_or_else(PoisonError::into_inner);
-                            }
-                        };
-                        let local_pass =
-                            PassAllowance::with_limits(remaining, face_limit, edge_limit);
-                        let arena = DecodeArena::new();
-                        let local_ctx = checkpoint.resume(&arena);
-                        let outcome = in_slice(&local_ctx, &local_pass, &items[idx]);
-                        let refused = local_ctx.resource_refusal().is_some();
-                        let trace = local_ctx.take_trace();
-                        let actual_work = local_pass.used();
-                        let mut state = frontier.lock().unwrap_or_else(PoisonError::into_inner);
-                        state.active_workers -= 1;
-                        state.uncompleted_in_frontier -= 1;
-                        match outcome {
-                            Ok((value, slice_exhausted)) if !refused => {
-                                if let Some(next_spent) = state.spent_work.checked_add(actual_work)
-                                {
-                                    state.spent_work = next_spent;
-                                    state.results[idx] = Some(FrontierOutcome {
-                                        value,
-                                        slice_exhausted,
-                                        actual_work,
-                                        trace,
-                                    });
-                                    advance_frontier(
-                                        &mut state,
-                                        items.len(),
-                                        face_limit,
-                                        spare,
-                                        &weights,
-                                    );
-                                } else {
+                                _ => {
                                     state.aborted = true;
                                 }
                             }
-                            _ => {
-                                state.aborted = true;
-                            }
+                            cvar.notify_all();
+                        };
+                        cadmpeg_core::parallelism::join_pool(helpers, &worker_loop, worker_loop);
+                        let mut state = frontier.lock().unwrap_or_else(PoisonError::into_inner);
+                        if !state.rejoin
+                            || state.aborted
+                            || state.heap.is_empty()
+                            || rejoins >= REJOIN_LIMIT
+                        {
+                            break;
                         }
-                        cvar.notify_all();
-                    };
-                    cadmpeg_core::parallelism::join_pool(helpers, &worker_loop, worker_loop);
+                        state.rejoin = false;
+                        state.peak_active = 0;
+                        rejoins += 1;
+                    }
                     let state = frontier
                         .into_inner()
                         .unwrap_or_else(PoisonError::into_inner);
@@ -261,47 +292,71 @@ pub(super) fn measured_until_weighted<'i, I: Sync, T: Send, C: Cut<I, T> + Clone
                     }
                 }
             }
-            if workers >= 2 && measured.len() < items.len() {
+            while workers >= 2 && measured.len() < items.len() {
                 let tail_remaining = pass.remaining();
-                if let Some(tail_spare) =
+                let Some(tail_spare) =
                     tail_remaining
                         .checked_sub(face_limit)
                         .filter(|&tail_spare| {
                             tail_spare > 0 && items.len() - measured.len() >= MIN_PARALLEL_ITEMS
                         })
-                {
-                    let tail_used = AtomicUsize::new(0);
-                    let forks = ctx.fork_each(workers, &items[measured.len()..], |ctx, item| {
-                        let local_pass =
-                            PassAllowance::with_limits(tail_remaining, face_limit, edge_limit);
-                        let (result, slice_exhausted) = in_slice(ctx, &local_pass, item).ok()?;
-                        let item_used = local_pass.used();
-                        let mut total = tail_used.load(Ordering::Relaxed);
-                        loop {
-                            let next = total
-                                .checked_add(item_used)
-                                .filter(|next| *next <= tail_spare)?;
-                            match tail_used.compare_exchange_weak(
-                                total,
-                                next,
-                                Ordering::Relaxed,
-                                Ordering::Relaxed,
-                            ) {
-                                Ok(_) => break,
-                                Err(actual) => total = actual,
-                            }
-                        }
-                        Some((result, slice_exhausted, item_used))
-                    });
-                    for forked in forks {
-                        if !ctx.commit_fork(&forked) {
-                            break;
-                        }
-                        let (result, slice_exhausted, item_used) = forked.value;
-                        // discarded-value: the forks left at least a full slice of the pass.
-                        let _ = pass.charge_committed(item_used);
-                        measured.push((result, slice_exhausted));
+                else {
+                    break;
+                };
+                let start = measured.len();
+                let wave_len = workers.min(items.len() - start);
+                let wave: Vec<(usize, &'i I)> =
+                    items[start..start + wave_len].iter().enumerate().collect();
+                let tail_used = AtomicUsize::new(0);
+                let abort_at = AtomicUsize::new(usize::MAX);
+                let forks = ctx.fork_each(workers, &wave, |ctx, &(idx, item)| {
+                    if idx >= abort_at.load(Ordering::Relaxed)
+                        || tail_used.load(Ordering::Relaxed) >= tail_spare
+                    {
+                        abort_at.fetch_min(idx, Ordering::Relaxed);
+                        return None;
                     }
+                    let local_pass =
+                        PassAllowance::with_limits(tail_remaining, face_limit, edge_limit);
+                    let Ok((result, slice_exhausted)) = in_slice(ctx, &local_pass, item) else {
+                        abort_at.fetch_min(idx, Ordering::Relaxed);
+                        return None;
+                    };
+                    let item_used = local_pass.used();
+                    let mut total = tail_used.load(Ordering::Relaxed);
+                    loop {
+                        let Some(next) = total
+                            .checked_add(item_used)
+                            .filter(|next| *next <= tail_spare)
+                        else {
+                            abort_at.fetch_min(idx, Ordering::Relaxed);
+                            return None;
+                        };
+                        match tail_used.compare_exchange_weak(
+                            total,
+                            next,
+                            Ordering::Relaxed,
+                            Ordering::Relaxed,
+                        ) {
+                            Ok(_) => break,
+                            Err(actual) => total = actual,
+                        }
+                    }
+                    Some((result, slice_exhausted, item_used))
+                });
+                let mut committed = 0_usize;
+                for forked in forks {
+                    if !ctx.commit_fork(&forked) {
+                        break;
+                    }
+                    let (result, slice_exhausted, item_used) = forked.value;
+                    // discarded-value: the forks left at least a full slice of the pass.
+                    let _ = pass.charge_committed(item_used);
+                    measured.push((result, slice_exhausted));
+                    committed += 1;
+                }
+                if committed < wave_len {
+                    break;
                 }
             }
         } else if C::ALWAYS_FULL {
@@ -397,6 +452,8 @@ struct FrontierState<T> {
     spent_work: usize,
     uncompleted_in_frontier: usize,
     active_workers: usize,
+    peak_active: usize,
+    rejoin: bool,
     heap: BinaryHeap<(u64, Reverse<usize>)>,
     aborted: bool,
     results: Vec<Option<FrontierOutcome<T>>>,
@@ -1106,6 +1163,58 @@ mod tests {
             assert_eq!(
                 suffix_par_used, suffix_ser_used,
                 "suffix used mismatch at workers={workers}"
+            );
+        }
+    }
+
+    #[test]
+    fn tail_wave_early_abort_matches_serial_and_caps_overshoot() {
+        use super::{measured_until_weighted, Every};
+
+        let items: Vec<(usize, u64)> = (0..64).map(|i| (i, 1)).collect();
+        let run = |workers: usize, allowance: usize| {
+            let started = AtomicUsize::new(0);
+            let ctx = service_context();
+            let pass = PassAllowance::with_limits(allowance, 100, 100);
+            let out = measured_until_weighted(
+                super::MeasureRun {
+                    ctx: &ctx,
+                    pass: &pass,
+                    kind: ItemKind::Face,
+                    workers,
+                },
+                &items,
+                |&(_, weight)| weight,
+                |_, slice, &(idx, _)| {
+                    started.fetch_add(1, Ordering::Relaxed);
+                    let cost = if idx == 6 { 95 } else { 20 };
+                    let _exhausted = slice.charge(cost).is_err();
+                    Ok((idx, slice.exhausted()))
+                },
+                Every,
+            )
+            .unwrap();
+            (out, pass.used(), started.load(Ordering::Relaxed))
+        };
+
+        // allowance = 280, face_limit = 100 -> tail_spare = 180.
+        // Frontier cannot seed MIN_PARALLEL_ITEMS (180 / 100 = 1), so execution
+        // enters the bounded tail-wave loop directly.
+        let (ser_out, ser_used, ser_started) = run(1, 280);
+        for workers in [2, 4, 16] {
+            let (par_out, par_used, par_started) = run(workers, 280);
+            assert_eq!(
+                par_out, ser_out,
+                "tail output mismatch at workers={workers}"
+            );
+            assert_eq!(
+                par_used, ser_used,
+                "tail used mismatch at workers={workers}"
+            );
+            // Bounded wave discards at most `workers` speculative executions beyond serial.
+            assert!(
+                par_started <= ser_started + workers,
+                "unbounded speculative fan-out at workers={workers}: started={par_started}, ser={ser_started}"
             );
         }
     }

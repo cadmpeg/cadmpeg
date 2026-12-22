@@ -34,7 +34,7 @@ fn a_native_kind_with_values_of_its_own_is_named() {
 }
 
 #[test]
-fn a_base_body_is_named() {
+fn a_base_body_is_an_imported_stored_feature() {
     let source = with_history(
         sldprt_with_body(&triangle_body()),
         br#"<Keywords Name="Part"><Feature Name="Imported1" id="11"/></Keywords>"#,
@@ -49,14 +49,23 @@ fn a_base_body_is_named() {
     let base = feature_named(result.ir(), "Imported1");
     assert!(matches!(
         base.definition.operation,
-        FeatureOperation::Native { .. }
+        FeatureOperation::Stored {
+            bodies: None,
+            origin: cadmpeg_ir::design::feature::StoredOrigin::Imported {},
+            ..
+        }
     ));
     let note = noted(
         &result.report().losses,
-        SldprtLossCode::FeatureNativeKindRetained,
+        SldprtLossCode::FeatureImportedOptionsUnread,
     );
     let message = &note.unwrap().message;
     assert!(message.contains(base.id.as_str()), "{message}");
+    assert!(noted(
+        &result.report().losses,
+        SldprtLossCode::FeatureNativeKindRetained
+    )
+    .is_none_or(|note| !note.message.contains(base.id.as_str())));
 }
 
 #[test]
@@ -126,7 +135,7 @@ fn incomplete_native_forms_have_distinct_losses() {
 }
 
 #[test]
-fn a_net_blend_keeps_its_native_form_and_names_unresolved_inputs() {
+fn a_net_blend_is_a_loft_and_names_unresolved_inputs() {
     let source = with_history(
         sldprt_with_body(&triangle_body()),
         br#"<Keywords Name="Part"><Feature Name="Boundary" id="11"/></Keywords>"#,
@@ -141,7 +150,7 @@ fn a_net_blend_keeps_its_native_form_and_names_unresolved_inputs() {
     let feature = feature_named(result.ir(), "Boundary");
     assert!(matches!(
         feature.definition.operation,
-        FeatureOperation::Native { .. }
+        FeatureOperation::Loft(_)
     ));
     let note = noted(
         &result.report().losses,
@@ -150,6 +159,8 @@ fn a_net_blend_keeps_its_native_form_and_names_unresolved_inputs() {
     .unwrap();
     assert!(note.message.contains(feature.id.as_str()));
     assert!(note.message.contains("are dropped"), "{}", note.message);
+    assert!(note.message.contains("as a loft"), "{}", note.message);
+    assert!(note.message.contains("EV-58"), "{}", note.message);
 }
 
 #[test]
@@ -183,7 +194,7 @@ fn a_classless_node_names_its_unresolved_role() {
 }
 
 #[test]
-fn net_blend_cells_reach_the_native_design_options() {
+fn net_blend_cells_reach_the_loft_native_options() {
     use crate::layout::feature_object_block_tail as tail;
     use cadmpeg_ir::design::options::NativeOption;
 
@@ -216,11 +227,10 @@ fn net_blend_cells_reach_the_native_design_options() {
         &payload,
     ));
     let ir = decode(&source);
-    let FeatureOperation::Native { native_options, .. } =
-        &feature_named(&ir, "Boundary").definition.operation
-    else {
-        panic!("native net blend");
+    let FeatureOperation::Loft(loft) = &feature_named(&ir, "Boundary").definition.operation else {
+        panic!("net blend loft");
     };
+    let native_options = &loft.native_options;
     assert!(
         matches!(&native_options["sldprt:NetBlendReferenceCell1"], NativeOption::Text(Dimension::Literal(value)) if value.as_str() == "1:17")
     );
@@ -326,4 +336,33 @@ fn light_type_tokens_leave_later_history_reachable() {
         )
         .is_some());
     }
+}
+
+#[test]
+fn a_saved_body_is_a_linked_stored_feature() {
+    let source = with_history(
+        sldprt_with_body(&triangle_body()),
+        br#"<Keywords Name="Part"><Feature Name="Stock1" id="11"/></Keywords>"#,
+        &[("moSavedExtBody_c", "Stock1", 11)],
+    );
+    let result = SldprtCodec
+        .decode(
+            &mut Cursor::new(native_envelope_fixture(&source)),
+            &DecodeOptions::default(),
+        )
+        .unwrap();
+    let saved = feature_named(result.ir(), "Stock1");
+    assert!(matches!(
+        saved.definition.operation,
+        FeatureOperation::Stored {
+            bodies: None,
+            origin: cadmpeg_ir::design::feature::StoredOrigin::Linked(_),
+            ..
+        }
+    ));
+    let note = noted(
+        &result.report().losses,
+        SldprtLossCode::FeatureSavedBodyLinkUnread,
+    );
+    assert!(note.unwrap().message.contains(saved.id.as_str()));
 }

@@ -7,6 +7,10 @@
 //! carries a unit, method, numeric error bound, and model uncertainty, or an
 //! unavailable status with a pinned reason code (see [`reason`]).
 //!
+//! [`body_boxes`] gives the box of each body of the current model, and
+//! [`state_body_boxes`] the box of each body of a resolved design state.
+//! [`state_document`] gives [`Measurer`] the other quantities of such a state.
+//!
 //! [`compare::compare`] compares two measured models without relying on entity
 //! IDs. [`check_findings`] and [`declared_findings`] supply bounded geometric
 //! checks for validation. Measurement acts as an oracle on decoded output; the
@@ -60,6 +64,7 @@ mod region;
 pub mod report;
 mod select;
 mod session;
+mod state;
 mod surface;
 mod tolerance;
 mod traversal;
@@ -97,6 +102,7 @@ pub use session::{
     body_boxes, check_findings, findings, Density, MeasureError, MeasureInput, MeasureOptions,
     Measurer,
 };
+pub use state::{state_body_boxes, state_document};
 
 /// Distinct bodies placed by active, non-suppressed root assembly instances.
 ///

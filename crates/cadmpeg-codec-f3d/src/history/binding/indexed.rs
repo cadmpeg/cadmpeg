@@ -917,7 +917,7 @@ mod tests {
             faces: vec![1],
             surfaces: vec![10, 10, 20],
             curves: vec![40, 40],
-            persistent_subentity_tags: vec![tag(0), tag(1)],
+            persistent_subentity_tags: vec![tag(0), tag(1)].into(),
             ..Default::default()
         };
         let mut indexed = IndexedTopology::from(newer.clone());
@@ -929,7 +929,7 @@ mod tests {
             older.surfaces.retain(|slot| *slot != 10);
             older.surfaces.insert(0, 10);
             older.curves.clear();
-            older.persistent_subentity_tags = vec![tag(2)];
+            older.persistent_subentity_tags = vec![tag(2)].into();
             let mut older_versions = newer_versions.clone();
             for slot in &keys {
                 older_versions.insert(*slot, *slot + state_id * 100);
@@ -1040,7 +1040,8 @@ mod tests {
             shell_faces: vec![AsmHistoricalRelation {
                 owner_ref: 3,
                 member_refs: vec![10, 1_000_000],
-            }],
+            }]
+            .into(),
             ..Default::default()
         };
         let mut ref_idx = IndexedTopology::from(initial.clone());
@@ -1059,7 +1060,8 @@ mod tests {
                     shell_faces: vec![AsmHistoricalRelation {
                         owner_ref: 3,
                         member_refs: vec![10],
-                    }],
+                    }]
+                    .into(),
                     ..Default::default()
                 },
                 vec![1, 3, 50],
@@ -1078,7 +1080,8 @@ mod tests {
                     shell_faces: vec![AsmHistoricalRelation {
                         owner_ref: 3,
                         member_refs: vec![10],
-                    }],
+                    }]
+                    .into(),
                     ..Default::default()
                 },
                 vec![1, 3, 50],
