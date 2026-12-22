@@ -67,12 +67,11 @@ fn full_slots() -> Vec<(usize, Slot)> {
 }
 
 fn options(result: &DecodeResult) -> &NativeOptions {
-    let FeatureOperation::Native { native_options, .. } =
-        &result.ir().design.features[0].definition.operation
-    else {
-        panic!("expected a native operation");
-    };
-    native_options
+    match &result.ir().design.features[0].definition.operation {
+        FeatureOperation::Native { native_options, .. } => native_options,
+        FeatureOperation::SheetMetal(sheet) => &sheet.native_options,
+        _ => panic!("expected contour flange"),
+    }
 }
 
 fn length(options: &NativeOptions, name: &str) -> Option<f64> {
@@ -247,4 +246,127 @@ fn unread_operands_mark_the_feature_incomplete() {
         Some(cadmpeg_ir::topology::Unstated::Members)
     );
     assert!(!result.report().losses.is_empty());
+}
+
+#[test]
+fn contour_flange_projects_typed_profile_bend_and_symmetric_extent() {
+    use cadmpeg_ir::design::ops::{
+        shared::Span,
+        sheet_metal::{RadiusSide, SheetMetalKind},
+    };
+    let mut slots = full_slots();
+    slots.retain(|(after, _)| *after != 180);
+    slots.push((180, Slot::Double(3.0)));
+    let result = decode(&open_profile(), &slots);
+    let FeatureOperation::SheetMetal(sheet) = &result.ir().design.features[0].definition.operation
+    else {
+        panic!("expected sheet metal");
+    };
+    let SheetMetalKind::ContourFlange {
+        bend,
+        extent:
+            Some(Span::Symmetric {
+                amount: Some(Dimension::Literal(amount)),
+                ..
+            }),
+        edges,
+        ..
+    } = &sheet.kind
+    else {
+        panic!("expected symmetric contour flange");
+    };
+    assert!(edges.is_none());
+    assert_eq!(bend.radius_side, Some(RadiusSide::Inside));
+    assert!((amount.get() - 40.0).abs() <= EPS_VALUE);
+    let Some(Dimension::Literal(radius)) = &bend.radius else {
+        panic!("expected radius");
+    };
+    assert!((radius.get() - 1.0).abs() <= EPS_VALUE);
+}
+
+#[test]
+fn contour_flange_one_sided_extent_follows_the_projection_side() {
+    use cadmpeg_ir::design::ops::{
+        shared::{Limit, Span},
+        sheet_metal::SheetMetalKind,
+    };
+    for side in [1.0, 2.0] {
+        let result = decode(&open_profile(), &slots_with_sides(1.0, side));
+        let FeatureOperation::SheetMetal(sheet) =
+            &result.ir().design.features[0].definition.operation
+        else {
+            panic!("expected sheet metal");
+        };
+        let SheetMetalKind::ContourFlange {
+            extent: Some(Span::Between { start, end }),
+            ..
+        } = &sheet.kind
+        else {
+            panic!("expected one-sided contour flange");
+        };
+        let (against, along) = (start.as_ref(), end.as_ref());
+        let (origin, stated) = if side == 1.0 {
+            (along, against)
+        } else {
+            (against, along)
+        };
+        assert!(matches!(origin, Limit::AtOrigin), "side {side}");
+        let Limit::Amount(Dimension::Literal(amount)) = stated else {
+            panic!("expected finite extent for side {side}");
+        };
+        assert!((amount.get() - 40.0).abs() <= EPS_VALUE);
+    }
+}
+
+#[test]
+fn contour_flange_validates_for_each_projection_side() {
+    for side in [1.0, 2.0, 3.0] {
+        let result = decode(&open_profile(), &slots_with_sides(1.0, side));
+        assert!(matches!(
+            result.ir().design.features[0].definition.operation,
+            FeatureOperation::SheetMetal(_)
+        ));
+        let mut ir = result.ir().clone();
+        ir.source = None;
+        let report = cadmpeg_ir::validate::validate_neutral(&ir).unwrap();
+        assert!(
+            report
+                .findings
+                .iter()
+                .all(|finding| finding.severity < cadmpeg_ir::report::Severity::Error),
+            "side {side}: {:?}",
+            report.findings
+        );
+    }
+}
+
+#[test]
+fn contour_flange_uses_a_listed_standalone_profile() {
+    let bytes = crate::test_support::standalone_profiles::standalone_profile_with_function(
+        7,
+        8,
+        Some(("JMBaseContourFlangeFunction", 68)),
+    );
+    let result = SolidEdgeCodec
+        .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
+        .unwrap();
+    let feature = result
+        .ir()
+        .design
+        .features
+        .iter()
+        .find(|feature| {
+            matches!(
+                &feature.definition.operation,
+                FeatureOperation::Native { .. }
+            )
+        })
+        .unwrap();
+    let FeatureOperation::Native { native_options, .. } = &feature.definition.operation else {
+        panic!("expected contour flange options");
+    };
+    assert!(native_options.iter().any(|(key, value)| {
+        key.as_str() == "solidedge:profile" && matches!(value, NativeOption::OrderedSelection(_))
+    }));
+    assert_eq!(result.ir().design.sketches.len(), 1);
 }

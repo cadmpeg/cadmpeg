@@ -164,6 +164,7 @@ fn measured_rendering(
     let mut rendered = Rendered {
         sha: cadmpeg_core::digest_stream::Sha256Stream::new(),
         spool,
+        batch: Vec::new(),
     };
     let mut measure = crate::bounds::Measure::new(&mut rendered);
     let written =
@@ -171,6 +172,7 @@ fn measured_rendering(
             ir.serialize_pretty_erased(serializer, admission)
         });
     let measured = measure.finish();
+    rendered.flush();
     (
         written.map(|()| Rendering(rendered.sha.finalize())),
         measured,
@@ -223,17 +225,61 @@ impl std::fmt::Debug for Rendering {
     }
 }
 
+/// Shared batch size sent once to both the digest thread and the spool writer.
+const SHARED_BATCH_BYTES: usize = 4 << 20;
+
+/// Capacity retained by a recycled chunk buffer.
+const POOLED_CHUNK_BYTES_LIMIT: usize = 4 << 20;
+
 /// A canonical JSON walk's destination: its SHA-256 and the caller's spool.
 struct Rendered<'s> {
     sha: cadmpeg_core::digest_stream::Sha256Stream,
     spool: Option<&'s dyn Spool>,
+    batch: Vec<u8>,
+}
+
+impl Rendered<'_> {
+    fn emit_shared(&mut self, spool: &dyn Spool, buf: Vec<u8>) {
+        if buf.is_empty() {
+            return;
+        }
+        let shared = std::sync::Arc::new(buf);
+        self.sha.update_shared(std::sync::Arc::clone(&shared));
+        spool.append_shared(shared);
+    }
+
+    fn flush(&mut self) {
+        if let Some(spool) = self.spool {
+            let full = std::mem::take(&mut self.batch);
+            self.emit_shared(spool, full);
+        }
+    }
 }
 
 impl crate::bounds::Sink for Rendered<'_> {
-    fn take(&mut self, bytes: &[u8]) {
-        self.sha.update(bytes);
-        if let Some(spool) = self.spool {
-            spool.append(bytes);
+    fn take(&mut self, mut bytes: &[u8]) {
+        let Some(spool) = self.spool else {
+            self.sha.update(bytes);
+            return;
+        };
+        if bytes.is_empty() {
+            return;
+        }
+        if self.batch.is_empty() && bytes.len() >= SHARED_BATCH_BYTES {
+            self.emit_shared(spool, bytes.to_vec());
+            return;
+        }
+        while !bytes.is_empty() {
+            if self.batch.capacity() == 0 {
+                self.batch.reserve_exact(SHARED_BATCH_BYTES);
+            }
+            let take = bytes.len().min(SHARED_BATCH_BYTES - self.batch.len());
+            self.batch.extend_from_slice(&bytes[..take]);
+            bytes = &bytes[take..];
+            if self.batch.len() == SHARED_BATCH_BYTES {
+                let full = std::mem::take(&mut self.batch);
+                self.emit_shared(spool, full);
+            }
         }
     }
 }
@@ -588,6 +634,7 @@ impl PrettyRecords<'_, '_> {
         }
         chunks.push(first..records.len());
         let workers = workers.min(chunks.len());
+        let pool = std::sync::Mutex::new(Vec::<String>::with_capacity(workers));
         let mut written = Ok(());
         cadmpeg_core::parallelism::stream(
             chunks.len(),
@@ -596,20 +643,40 @@ impl PrettyRecords<'_, '_> {
                 items: 4 * workers,
                 weight: WAITING_BYTES,
             },
-            |at| NativeChunk::format(&records[chunks[at].clone()]),
+            |at| {
+                let spare = pool
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .pop()
+                    .unwrap_or_default();
+                NativeChunk::format_into(&records[chunks[at].clone()], spare)
+            },
             |chunk| chunk.as_ref().map_or(0, |chunk| chunk.text.len()),
             |at, chunk| {
                 let records = &records[chunks[at].clone()];
                 written = match chunk {
-                    Some(chunk)
-                        if self.ctx.is_none_or(|ctx| {
+                    Some(chunk) => {
+                        let res = if self.ctx.is_none_or(|ctx| {
                             cadmpeg_core::decode::u64_from_index(chunk.nesting.levels)
                                 <= ctx.nesting_headroom()
-                        }) =>
-                    {
-                        chunk.write(&mut seq, self.ctx, records.len())
+                        }) {
+                            chunk.write(&mut seq, self.ctx, records.len())
+                        } else {
+                            serial(&mut seq, records)
+                        };
+                        let mut text = chunk.text;
+                        if text.capacity() <= POOLED_CHUNK_BYTES_LIMIT {
+                            let mut guard = pool
+                                .lock()
+                                .unwrap_or_else(std::sync::PoisonError::into_inner);
+                            if guard.len() < workers {
+                                text.clear();
+                                guard.push(text);
+                            }
+                        }
+                        res
                     }
-                    _ => serial(&mut seq, records),
+                    None => serial(&mut seq, records),
                 };
                 written.is_ok()
             },
@@ -632,7 +699,10 @@ struct NativeChunk {
 impl NativeChunk {
     /// The chunk of `records`; `None` where one of them nests too deep for
     /// [`DigestNativeRecord`] to write its stored text.
-    fn format<R: std::borrow::Borrow<NativeRecord>>(records: &[R]) -> Option<Self> {
+    fn format_into<R: std::borrow::Borrow<NativeRecord>>(
+        records: &[R],
+        mut text: String,
+    ) -> Option<Self> {
         if records.first()?.borrow().text_len() > LARGEST_CHUNK_RECORD {
             return None;
         }
@@ -640,7 +710,10 @@ impl NativeChunk {
             .iter()
             .map(|record| record.borrow().text_len() * 2 + 12)
             .sum();
-        let mut text = String::with_capacity(reserve);
+        text.clear();
+        if text.capacity() < reserve {
+            text.reserve(reserve - text.capacity());
+        }
         let mut nesting = Nesting {
             levels: 1,
             containers: 0,
