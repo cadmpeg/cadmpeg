@@ -4,6 +4,7 @@
 use super::EntityStatus;
 use cadmpeg_ir::geometry::Surface;
 use cadmpeg_ir::ids::SurfaceId;
+use cadmpeg_ir::native::NativeToken;
 use cadmpeg_ir::{CadIr, SourceGeometryRole, SourceObjectAssociation};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -13,7 +14,7 @@ pub(super) struct SourceOwnership<'ir> {
 }
 
 impl<'ir> SourceOwnership<'ir> {
-    pub(super) fn build(ir: &'ir CadIr) -> Self {
+    pub(super) fn build(token: NativeToken, ir: &'ir CadIr) -> Self {
         let mut owned_surfaces = BTreeSet::new();
         for face in &ir.geometry.faces {
             owned_surfaces.insert(&face.surface);
@@ -21,7 +22,7 @@ impl<'ir> SourceOwnership<'ir> {
         let mut statuses = BTreeMap::new();
         for record in ir
             .native
-            .namespace("iges")
+            .own(token)
             .into_iter()
             .filter_map(|namespace| namespace.arenas().get("entities"))
             .flatten()

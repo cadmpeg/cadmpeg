@@ -243,7 +243,7 @@ fn complete_codec_admits_provider_names_with_source_identity_encoding() {
     let providers = result
         .ir()
         .native
-        .namespace("fcstd")
+        .namespace_any("fcstd")
         .expect("native")
         .arena_as::<crate::native::GuiViewProviderRecord>("gui_view_providers")
         .expect("providers");
@@ -275,7 +275,7 @@ pub(crate) fn retains_ordered_document_level_gui_state() {
     let result = FcstdCodec
         .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
         .expect("GUI state");
-    let namespace = result.ir().native.namespace("fcstd").expect("native");
+    let namespace = result.ir().native.namespace_any("fcstd").expect("native");
     let documents = namespace
         .arena_as::<crate::native::GuiDocumentRecord>("gui_documents")
         .expect("GUI documents");
@@ -331,7 +331,7 @@ fn retains_missing_and_ambiguous_cameras_in_schema_one_gui_document() {
         let docs = recovered
             .ir()
             .native
-            .namespace("fcstd")
+            .namespace_any("fcstd")
             .unwrap()
             .arena_as::<crate::native::GuiDocumentRecord>("gui_documents")
             .unwrap();
@@ -360,7 +360,7 @@ fn a_foreign_gui_schema_uses_the_schema_one_vocabulary() {
     let docs = result
         .ir()
         .native
-        .namespace("fcstd")
+        .namespace_any("fcstd")
         .unwrap()
         .arena_as::<crate::native::GuiDocumentRecord>("gui_documents")
         .unwrap();
@@ -391,7 +391,7 @@ fn a_noncanonical_gui_schema_one_declaration_is_unverified() {
         )
         .expect("noncanonical GUI schema with schema-1 vocabulary");
 
-    let namespace = result.ir().native.namespace("fcstd").expect("native");
+    let namespace = result.ir().native.namespace_any("fcstd").expect("native");
     let documents = namespace
         .arena_as::<crate::native::GuiDocumentRecord>("gui_documents")
         .expect("GUI documents");
@@ -423,7 +423,7 @@ fn ambiguous_foreign_gui_cameras_retain_a_valid_native_and_presentation_graph() 
     let docs = result
         .ir()
         .native
-        .namespace("fcstd")
+        .namespace_any("fcstd")
         .unwrap()
         .arena_as::<crate::native::GuiDocumentRecord>("gui_documents")
         .unwrap();
@@ -493,7 +493,7 @@ fn retains_camera_settings_as_native_text() {
         let docs = recovered
             .ir()
             .native
-            .namespace("fcstd")
+            .namespace_any("fcstd")
             .unwrap()
             .arena_as::<crate::native::GuiDocumentRecord>("gui_documents")
             .unwrap();
@@ -519,7 +519,7 @@ fn retains_camera_descendant_values() {
     let docs = result
         .ir()
         .native
-        .namespace("fcstd")
+        .namespace_any("fcstd")
         .unwrap()
         .arena_as::<crate::native::GuiDocumentRecord>("gui_documents")
         .unwrap();
@@ -550,7 +550,7 @@ fn retains_duplicate_camera_settings_fields_as_text() {
         let docs = recovered
             .ir()
             .native
-            .namespace("fcstd")
+            .namespace_any("fcstd")
             .unwrap()
             .arena_as::<crate::native::GuiDocumentRecord>("gui_documents")
             .unwrap();
@@ -599,7 +599,7 @@ fn keeps_registered_non_presentation_properties_native() {
     let properties = result
         .ir()
         .native
-        .namespace("fcstd")
+        .namespace_any("fcstd")
         .expect("namespace")
         .arena_as::<crate::native::GuiPropertyRecord>("gui_properties")
         .expect("GUI properties");
@@ -814,7 +814,7 @@ Co 1001000 +2 0 *
         let properties = result
             .ir()
             .native
-            .namespace("fcstd")
+            .namespace_any("fcstd")
             .expect("namespace")
             .arena_as::<crate::native::GuiPropertyRecord>("gui_properties")
             .expect("GUI properties");
@@ -871,7 +871,7 @@ fn gui_property_counts_ignore_nested_extension_properties() {
     let native = result
         .ir()
         .native
-        .namespace("fcstd")
+        .namespace_any("fcstd")
         .expect("FCStd namespace");
     assert_eq!(
         native
@@ -1049,7 +1049,7 @@ fn accepts_and_validates_gui_custom_enumerations() {
     let properties = result
         .ir()
         .native
-        .namespace("fcstd")
+        .namespace_any("fcstd")
         .expect("namespace")
         .arena_as::<crate::native::GuiPropertyRecord>("gui_properties")
         .expect("GUI properties");
@@ -1108,7 +1108,11 @@ fn validates_sketcher_visual_layer_list_with_the_producer_type_token() {
             &DecodeOptions::default(),
         )
         .expect("Sketcher visual layers");
-    let namespace = result.ir().native.namespace("fcstd").expect("namespace");
+    let namespace = result
+        .ir()
+        .native
+        .namespace_any("fcstd")
+        .expect("namespace");
     let properties = namespace
         .arena_as::<crate::native::GuiPropertyRecord>("gui_properties")
         .expect("GUI properties");
@@ -1206,7 +1210,11 @@ fn validates_dynamic_gui_property_registry_and_side_lists() {
             &DecodeOptions::default(),
         )
         .expect("dynamic GUI registry");
-    let namespace = result.ir().native.namespace("fcstd").expect("namespace");
+    let namespace = result
+        .ir()
+        .native
+        .namespace_any("fcstd")
+        .expect("namespace");
     let properties = namespace
         .arena_as::<crate::native::GuiPropertyRecord>("gui_properties")
         .expect("GUI properties");
@@ -1614,7 +1622,11 @@ fn validates_the_complete_loaded_dynamic_gui_registry() {
             &DecodeOptions::default(),
         )
         .expect("complete dynamic GUI registry");
-    let namespace = result.ir().native.namespace("fcstd").expect("namespace");
+    let namespace = result
+        .ir()
+        .native
+        .namespace_any("fcstd")
+        .expect("namespace");
     let properties = namespace
         .arena_as::<crate::native::GuiPropertyRecord>("gui_properties")
         .expect("GUI properties");
@@ -1672,7 +1684,7 @@ fn retains_unregistered_gui_property_values_without_semantic_dispatch() {
     let properties = result
         .ir()
         .native
-        .namespace("fcstd")
+        .namespace_any("fcstd")
         .expect("namespace")
         .arena_as::<crate::native::GuiPropertyRecord>("gui_properties")
         .expect("GUI properties");
@@ -1703,7 +1715,11 @@ fn retains_unregistered_gui_side_entries_as_opaque_archive_members() {
             &DecodeOptions::default(),
         )
         .expect("unregistered GUI side entry");
-    let namespace = result.ir().native.namespace("fcstd").expect("namespace");
+    let namespace = result
+        .ir()
+        .native
+        .namespace_any("fcstd")
+        .expect("namespace");
     let properties = namespace
         .arena_as::<crate::native::GuiPropertyRecord>("gui_properties")
         .expect("GUI properties");
@@ -1753,7 +1769,11 @@ fn does_not_treat_gui_external_links_as_archive_members() {
             &DecodeOptions::default(),
         )
         .expect("external GUI link");
-    let namespace = result.ir().native.namespace("fcstd").expect("namespace");
+    let namespace = result
+        .ir()
+        .native
+        .namespace_any("fcstd")
+        .expect("namespace");
     let properties = namespace
         .arena_as::<crate::native::GuiPropertyRecord>("gui_properties")
         .expect("GUI properties");
@@ -1800,7 +1820,7 @@ fn a_blank_gui_property_name_is_retained_with_other_properties() {
     let properties = result
         .ir()
         .native
-        .namespace("fcstd")
+        .namespace_any("fcstd")
         .unwrap()
         .arena_as::<crate::native::GuiPropertyRecord>("gui_properties")
         .unwrap();

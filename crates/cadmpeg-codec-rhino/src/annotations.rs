@@ -4,6 +4,7 @@
 mod pmi;
 
 use cadmpeg_ir::native::bytes::NativeBytes;
+use cadmpeg_ir::native::NativeToken;
 
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::document::CadIr;
@@ -672,6 +673,7 @@ pub(crate) struct Installed {
 /// into the presentation it states.
 pub(crate) fn install(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
+    token: NativeToken,
     scan: &Scan<'_>,
     ir: &mut CadIr,
     layouts: &Layouts,
@@ -1041,7 +1043,7 @@ pub(crate) fn install(
             }
         }
     }
-    let namespace = ir.native.namespace_mut(cadmpeg_ir::codec_id!("rhino"));
+    let namespace = ir.native.own_mut(token);
     namespace.set_arena(ctx, "annotations", &annotations)?;
     namespace.set_arena(ctx, "text_dots", &dots)?;
     if !arrows.is_empty() {
@@ -1363,7 +1365,7 @@ mod tests {
                 .expect("annotation CADIR admission");
                 let namespace = ir
                     .native
-                    .namespace("rhino")
+                    .namespace_any("rhino")
                     .expect("Rhino native namespace");
                 let records = namespace.arenas().get(arena).map_or(&[][..], Vec::as_slice);
                 assert_eq!(
@@ -1510,13 +1512,14 @@ mod tests {
         let mut ir = CadIr::empty();
         let installed = install(
             &cadmpeg_core::decode::test_support::service_decode_context(),
+            cadmpeg_ir::codec::Codec::native_token(&crate::RhinoCodec),
             &scan,
             &mut ir,
             &crate::views::layouts::Layouts::without_pages(),
         )
         .expect("annotation installation");
 
-        let namespace = ir.native.namespace("rhino").expect("Rhino namespace");
+        let namespace = ir.native.namespace_any("rhino").expect("Rhino namespace");
         assert_eq!(namespace.arenas()["annotations"].len(), 4);
         let text = json::to_value(&namespace.arenas()["annotations"][0]).expect("text JSON");
         assert_eq!(text["kind"], "text");
@@ -1623,6 +1626,7 @@ mod tests {
         let mut ir = CadIr::empty();
         let installed = install(
             &cadmpeg_core::decode::test_support::service_decode_context(),
+            cadmpeg_ir::codec::Codec::native_token(&crate::RhinoCodec),
             &scan,
             &mut ir,
             &crate::views::layouts::Layouts::without_pages(),
@@ -1632,7 +1636,7 @@ mod tests {
 
         let record = &ir
             .native
-            .namespace("rhino")
+            .namespace_any("rhino")
             .expect("Rhino namespace")
             .arenas()["annotations"][0];
         assert_eq!(
@@ -1662,6 +1666,7 @@ mod tests {
         let mut ir = CadIr::empty();
         let installed = install(
             &cadmpeg_core::decode::test_support::service_decode_context(),
+            cadmpeg_ir::codec::Codec::native_token(&crate::RhinoCodec),
             &scan,
             &mut ir,
             &crate::views::layouts::Layouts::without_pages(),
@@ -1689,7 +1694,7 @@ mod tests {
         );
         assert!(ir
             .native
-            .namespace("rhino")
+            .namespace_any("rhino")
             .expect("Rhino namespace")
             .arenas()["annotations"]
             .is_empty());
@@ -1719,6 +1724,7 @@ mod tests {
         let mut ir = CadIr::empty();
         install(
             &cadmpeg_core::decode::test_support::service_decode_context(),
+            cadmpeg_ir::codec::Codec::native_token(&crate::RhinoCodec),
             &scan,
             &mut ir,
             &crate::views::layouts::Layouts::without_pages(),
@@ -1726,7 +1732,7 @@ mod tests {
         .expect("annotation installation");
         let records = &ir
             .native
-            .namespace("rhino")
+            .namespace_any("rhino")
             .expect("Rhino namespace")
             .arenas()["annotations"];
         let ids = records
@@ -1895,13 +1901,14 @@ mod tests {
         let mut ir = CadIr::empty();
         install(
             &cadmpeg_core::decode::test_support::service_decode_context(),
+            cadmpeg_ir::codec::Codec::native_token(&crate::RhinoCodec),
             &scan,
             &mut ir,
             &crate::views::layouts::Layouts::without_pages(),
         )
         .expect("annotation installation");
 
-        let namespace = ir.native.namespace("rhino").expect("Rhino namespace");
+        let namespace = ir.native.namespace_any("rhino").expect("Rhino namespace");
         assert_eq!(namespace.arenas()["text_dots"].len(), 1);
         assert_eq!(namespace.arenas()["annotation_arrows"].len(), 1);
         let dot = json::to_value(&namespace.arenas()["text_dots"][0]).expect("dot JSON");

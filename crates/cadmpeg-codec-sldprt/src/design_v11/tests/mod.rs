@@ -779,7 +779,7 @@ fn sketch_and_extrude() -> (
 ) {
     let (ir, read) = state_zero::read_fixture(10.0);
     let native = crate::test_support::native::load_under(
-        ir.native.namespace("sldprt").unwrap(),
+        ir.native.namespace_any("sldprt").unwrap(),
         cadmpeg_core::decode::ResourceLimits::default(),
         ir.tolerances.linear,
     )
@@ -813,7 +813,7 @@ fn sketch_and_extrude_from(
     );
     let (ir, read) = state_zero::read_fixture_for(ir);
     let native = crate::test_support::native::load_under(
-        ir.native.namespace("sldprt").unwrap(),
+        ir.native.namespace_any("sldprt").unwrap(),
         cadmpeg_core::decode::ResourceLimits::default(),
         ir.tolerances.linear,
     )
@@ -1743,7 +1743,7 @@ fn compatible_configuration_marks_fill_gaps_in_the_active_order() {
 fn a_folder_keeps_its_run_or_is_dropped_with_a_note() {
     let ir = part_with_history(BRACKET, BRACKET_CLASSES);
     let native = crate::test_support::native::load_under(
-        ir.native.namespace("sldprt").unwrap(),
+        ir.native.namespace_any("sldprt").unwrap(),
         cadmpeg_core::decode::ResourceLimits::default(),
         ir.tolerances.linear,
     )
@@ -1903,7 +1903,7 @@ fn a_configuration_whose_bodies_are_current_bodies_charges_a_loss() {
         .map(|body| body.id.clone())
         .collect::<Vec<_>>();
     let native = crate::test_support::native::load_under(
-        ir.native.namespace("sldprt").unwrap(),
+        ir.native.namespace_any("sldprt").unwrap(),
         cadmpeg_core::decode::ResourceLimits::default(),
         ir.tolerances.linear,
     )

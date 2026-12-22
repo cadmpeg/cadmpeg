@@ -560,7 +560,7 @@ fn a_state_without_a_body_of_the_result_key_stays_native_with_its_loss() {
     let mut model = state_model();
     model
         .native
-        .namespace_mut(cadmpeg_ir::codec_id!("inventor"))
+        .namespace_any_mut(cadmpeg_ir::codec_id!("inventor"))
         .arenas_mut()
         .remove("body_native_keys");
     let states = Fixed {

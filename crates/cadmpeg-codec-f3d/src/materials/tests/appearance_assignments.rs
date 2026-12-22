@@ -190,6 +190,32 @@ fn legacy_face_appearance_entry(
 }
 
 #[test]
+fn a_face_entry_with_the_default_colour_states_no_colour() {
+    let entry = |color| {
+        legacy_face_appearance_entry(
+            "9a771b97-502c-4105-8693-54105a75c1dc",
+            color,
+            "CEF84C94-608A-4128-B2CD-1226CEF305EA",
+            0,
+            None,
+            "Prism-093",
+        )
+    };
+    let color = |bytes: &[u8]| {
+        let assignments = crate::materials::face_appearance_assignments(bytes);
+        let [assignment] = assignments.as_slice() else {
+            panic!("one face entry")
+        };
+        assignment.color
+    };
+    assert_eq!(color(&entry([0.0, 0.0, 0.0, 1.0])), None);
+    assert_eq!(
+        color(&entry([0.0, 0.0, 0.5, 1.0])),
+        cadmpeg_ir::topology::Color::new(0.0, 0.0, 0.5, 1.0)
+    );
+}
+
+#[test]
 fn modern_face_appearance_assignment_uses_second_framed_lowercase_guid() {
     let unrelated_guid = "11111111-1111-1111-1111-111111111111";
     let first_guid = "22222222-2222-2222-2222-222222222222";

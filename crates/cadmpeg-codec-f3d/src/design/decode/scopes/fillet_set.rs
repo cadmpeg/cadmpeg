@@ -35,8 +35,8 @@ const COMPACT_FLAG_RUN_LEN: usize = 11;
 const PADDING_LEN: usize = 4;
 
 /// The fillet set list of `scope`, admitted when the prefix, every set frame,
-/// and every owner reference match their forms, and whether a compact padding
-/// byte of its flag run or of a set frame is nonzero.
+/// and every owner reference match their forms, and whether the third byte of
+/// its compact flag run is nonzero.
 pub(super) fn fillet_set_list(
     bytes: &[u8],
     records: &IndexedRecordOffsets,
@@ -67,7 +67,7 @@ pub(super) fn fillet_set_list(
     }
     cursor += 4;
     let rolling_ball = *frame.get(cursor)?;
-    let mut padding_holds_bytes = false;
+    let mut third_flag_is_set = false;
     let form = if matches!(rolling_ball, 0 | 1)
         && frame.get(cursor + 1..cursor + 1 + CURRENT_FLAG_RUN_TAIL.len())? == CURRENT_FLAG_RUN_TAIL
     {
@@ -77,10 +77,7 @@ pub(super) fn fillet_set_list(
         .get(cursor..cursor + COMPACT_FLAG_RUN_LEN)?
         .starts_with(&COMPACT_FLAG_RUN_HEAD)
     {
-        padding_holds_bytes = frame
-            .get(cursor + COMPACT_FLAG_RUN_HEAD.len()..cursor + COMPACT_FLAG_RUN_LEN)?
-            .iter()
-            .any(|byte| *byte != 0);
+        third_flag_is_set = *frame.get(cursor + COMPACT_FLAG_RUN_HEAD.len())? != 0;
         cursor += COMPACT_FLAG_RUN_LEN;
         DesignFilletSetListForm::Compact
     } else {
@@ -122,7 +119,6 @@ pub(super) fn fillet_set_list(
         {
             return None;
         }
-        padding_holds_bytes |= set_padding_holds_bytes(bytes, &set);
         sets.push(set);
         ordinals.push(ordinal);
     }
@@ -135,24 +131,8 @@ pub(super) fn fillet_set_list(
             rolling_ball_corner: rolling_ball == 1,
             sets,
         },
-        padding_holds_bytes,
+        third_flag_is_set,
     ))
-}
-
-/// Whether a padding field of the form of `set` holds a nonzero byte.
-fn set_padding_holds_bytes(bytes: &[u8], set: &DesignFilletSet) -> bool {
-    let Ok(start) = usize::try_from(set.byte_offset) else {
-        return false;
-    };
-    SET_FORMS
-        .iter()
-        .filter(|form| u64::try_from(form.len).ok() == Some(set.frame_length))
-        .flat_map(|form| form.padding)
-        .any(|at| {
-            bytes
-                .get(start + at..start + at + PADDING_LEN)
-                .is_some_and(|field| field.iter().any(|byte| *byte != 0))
-        })
 }
 
 /// `count` consecutive marked references from `cursor`, each distinct.
@@ -200,6 +180,7 @@ struct SetForm {
     law: (usize, LawRole),
     ordinal: usize,
     tangency_weight: usize,
+    /// Fields that the writer leaves unset.
     padding: &'static [usize],
 }
 
@@ -243,7 +224,8 @@ const SET_FORMS: [SetForm; 3] = [
 ];
 
 impl SetForm {
-    /// Whether every byte outside the named fields of `frame` is zero.
+    /// Whether every byte outside the named and unset fields of `frame` is
+    /// zero.
     fn unnamed_bytes_are_zero(&self, frame: &[u8]) -> bool {
         let fields = [
             (0, INDEXED_HEADER_LEN),

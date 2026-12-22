@@ -132,6 +132,7 @@ fn semantic_writer_patch_declines_edited_sketch_marker_local_id() {
     });
     assert!(crate::resolved_features::validate::validate_native(
         &cadmpeg_core::decode::test_support::service_decode_context(),
+        cadmpeg_ir::codec::Codec::native_token(&crate::SldprtCodec),
         decoded.ir()
     )
     .unwrap()
@@ -159,6 +160,7 @@ fn semantic_writer_patch_declines_edited_sketch_marker_object_index() {
     });
     assert!(crate::resolved_features::validate::validate_native(
         &cadmpeg_core::decode::test_support::service_decode_context(),
+        cadmpeg_ir::codec::Codec::native_token(&crate::SldprtCodec),
         decoded.ir()
     )
     .unwrap()
