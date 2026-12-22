@@ -6,40 +6,13 @@ use super::streams_fixture::{
     design_metastream_with_records, generated_design_bulkstream, generated_design_types,
     GeneratedDesignMetastreamVariant,
 };
+use super::timeline_fixture::{append_timeline, TIMELINE_TYPE};
 use super::zip_fixture::f3d_with_smbh_and_instance_properties_and_design_with_metastream;
-use super::{indexed_header, lp_ascii, lp_utf16, push_reference_u64};
+use super::{indexed_header, lp_utf16, push_reference_u64};
 
 const BASE_GUID: &str = "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee";
 /// The type of the paired header of a record.
 const PAIRED_GUID: &str = "CB844AB6-240D-4FC9-9C9F-3679DC896D6F";
-
-/// The type row of a feature timeline at record 35.
-const TIMELINE_TYPE: (&str, &str, u32, &str, &[u64]) = (
-    "2F4C1849-1A5A-4F6C-A086-8DD445CBF94B",
-    "98542EB9-A4F2-4137-A808-DBB5B3CD6159",
-    2,
-    "Fusion",
-    &[35],
-);
-
-/// Append the feature timeline of [`TIMELINE_TYPE`], whose one item is the
-/// scope at `item`. `type_ordinal` is the place of its row in the type table.
-fn append_timeline(
-    out: &mut Vec<u8>,
-    records: &mut Vec<(u64, u64)>,
-    type_ordinal: usize,
-    item: u64,
-) {
-    let offset = u64::try_from(out.len()).expect("synthetic timeline offset");
-    records.push((35, offset));
-    lp_ascii(out, &(256 + type_ordinal).to_string());
-    out.extend_from_slice(&35_u64.to_le_bytes());
-    lp_ascii(out, "Timeline");
-    out.extend_from_slice(&[0, 0]);
-    push_reference_u64(out, item);
-    out.extend_from_slice(&1_u32.to_le_bytes());
-    push_reference_u64(out, item);
-}
 
 /// The records of a generated design after the common ones, with the type row
 /// of each.
