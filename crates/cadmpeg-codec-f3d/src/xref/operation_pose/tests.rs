@@ -246,8 +246,8 @@ fn a_version_4_table_that_fits_neither_layout_stays_native() {
     let native = |body: &[u8]| {
         let mut table = OperationTables::default();
         register(&ctx, &mut table, "Design/BulkStream.dat", body, Some(4)).unwrap();
-        assert!(direct_table_targets([(4, body)]).is_empty());
-        (table.poses.len(), table.native) == (0, 1)
+        let untargeted = direct_table_targets([(4, body)]).is_empty();
+        (table.poses.len(), table.native, untargeted) == (0, 1, true)
     };
     for body in [
         frame(6, true),
