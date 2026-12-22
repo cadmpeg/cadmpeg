@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Read the values of a sheet-metal rule record.
 
-use crate::bytes::{lp_utf16_bounded, take_reference};
+use crate::bytes::{is_guid_hyphenated, lp_utf16_bounded, take_reference};
 use crate::layout::sheet_metal_bend_allowance as allowance_layout;
 use crate::layout::sheet_metal_rule_prefix as rule_layout;
 use crate::records::identity::Located;
+use crate::records::sheet_metal_settings::SETTINGS_GUID;
 use cadmpeg_core::decode::{u64_from_index, View};
 use cadmpeg_ir::scalar::{FiniteReal, NonNegativeReal, PositiveReal};
 use std::collections::HashMap;
@@ -47,7 +48,7 @@ pub(super) fn read<'a>(
         let count = view.u32_le()?;
         let count = view.counted(u64::from(count), 11)?;
         for _ in 0..count.get() {
-            reference(&mut view)?;
+            settings_reference(&mut view, types)?;
         }
     }
     // The three-bend corner shape opens the entries.
@@ -70,7 +71,7 @@ pub(super) fn read<'a>(
     view.u32_le()?;
     entry(&mut view)?;
     let (thickness, k_factor) = if version == 0 {
-        if text(&mut view)?.len() != UUID_LEN {
+        if !is_guid_hyphenated(&text(&mut view)?) {
             return None;
         }
         let k_factor = Located {
@@ -138,11 +139,27 @@ fn entry(view: &mut View<'_>) -> Option<Located<f64>> {
 }
 
 fn reference(view: &mut View<'_>) -> Option<u32> {
+    typed_reference(view).map(|(target, _)| target)
+}
+
+/// A local reference and the type GUID that it carries inline.
+fn typed_reference<'a>(view: &mut View<'a>) -> Option<(u32, Option<&'a str>)> {
     let mut width = 0;
-    let (target, _) = take_reference(view.unread(), &mut width)?.local()?;
+    let (target, inline) = take_reference(view.unread(), &mut width)?.into_local()?;
     let target = u32::try_from(target).ok()?;
     view.skip(width)?;
-    Some(target)
+    Some((target, inline))
+}
+
+/// A reference of the run of a version-0 rule. A type that the reference
+/// carries, or that is registered for its target, is the settings type.
+fn settings_reference(view: &mut View<'_>, types: &HashMap<u64, (&str, u32)>) -> Option<()> {
+    let (target, inline) = typed_reference(view)?;
+    let registered = types.get(&u64::from(target)).map(|(guid, _)| *guid);
+    let mut guids = inline.into_iter().chain(registered);
+    guids
+        .all(|guid| guid.eq_ignore_ascii_case(SETTINGS_GUID))
+        .then_some(())
 }
 
 /// An LP-UTF16 string, which can be empty.
