@@ -589,13 +589,14 @@ pub(crate) enum F3dLossCode {
     FeatureBaseFeatureSuffixRunOrderAssumed,
     /// A Base Feature whose only body entity suffix no body-map pair names takes the one body that the state after it adds.
     FeatureBaseFeatureStateBodyAssumed,
-    /// A compact Fillet flag run or set frame stores nonzero bytes in its padding positions, which are read as padding.
+    /// The third byte of a compact Fillet flag run is nonzero and is read as padding.
     FeatureFilletPaddingAssumed,
     /// Stored variable Fillet midpoint pairs are read in increasing edge position.
     FeatureFilletMidpointOrderAssumed,
     /// The support face of each offset of a two-offset Fillet set, and the byte that reverses them, are read under an assumption.
     FeatureFilletOffsetSideAssumed,
-    /// Equal-radius blend edges fill unresolved members in stable-slot order.
+    /// Equal-radius blend edges fill unresolved members in stable-slot order;
+    /// the endpoint clauses of the member recipes allow several orders.
     FeatureFilletMemberEdgeOrderAssumed,
     /// A Fillet set uses an inferred input assignment or retains an unresolved input.
     FeatureFilletSetInputUnresolved,
@@ -772,8 +773,9 @@ pub(crate) enum F3dLossCode {
     HistoricalEdgeSelectionInferred,
     /// A sweep path uses the unique wire edge named by its persistent references.
     HistoricalSweepWireReferenceAssumed,
-    /// A one-side edge recipe is read with its two values as zero-based
-    /// prefix-reference ordinals after the one-based readings select no edge.
+    /// The edge that the two values of a one-side edge recipe select as
+    /// zero-based prefix-reference ordinals does not match the face fan that
+    /// its clause stores.
     HistoricalEdgeOneSideBaseAssumed,
     /// A two-face treatment group takes the edges its transition deletes; the
     /// treated set is assumed to equal the deleted set.
