@@ -20,6 +20,7 @@ mod tests;
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::codec::{CodecBackend, DecodeFailure, DecodeResult};
+use cadmpeg_ir::native::NativeToken;
 use cadmpeg_ir::report::strictness::Strictness;
 
 pub(crate) struct RetainedArchive<'a> {
@@ -28,10 +29,14 @@ pub(crate) struct RetainedArchive<'a> {
 }
 
 impl<'a> RetainedArchive<'a> {
-    pub(crate) fn read(ctx: &DecodeContext<'a>, bytes: &'a [u8]) -> Result<Self, CodecError> {
+    pub(crate) fn read(
+        ctx: &DecodeContext<'a>,
+        token: NativeToken,
+        bytes: &'a [u8],
+    ) -> Result<Self, CodecError> {
         let root = ctx.open_input(bytes, "F3D retained source archive")?;
         let scan = crate::container::scan_for_write(ctx, root)?;
-        let decoded = match ctx.run_part(|| crate::f3z::decode_scanned(ctx, &scan))? {
+        let decoded = match ctx.run_part(|| crate::f3z::decode_scanned(ctx, token, &scan))? {
             Ok(decoded) => decoded,
             Err(error @ CodecError::ResourceLimit(_)) => {
                 return Err(CodecError::NotImplemented(format!(

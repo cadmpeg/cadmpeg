@@ -265,7 +265,7 @@ fn authored_design_history_keeps_sketches_constraints_and_operations() {
     let properties = decoded
         .ir()
         .native
-        .namespace("fcstd")
+        .namespace_any("fcstd")
         .unwrap()
         .arena_as::<crate::native::PropertyRecord>("properties")
         .unwrap();
@@ -464,7 +464,7 @@ fn authored_core_product_keeps_primitive_dimensions_and_results() {
     let properties = decoded
         .ir()
         .native
-        .namespace("fcstd")
+        .namespace_any("fcstd")
         .unwrap()
         .arena_as::<crate::native::PropertyRecord>("properties")
         .unwrap();

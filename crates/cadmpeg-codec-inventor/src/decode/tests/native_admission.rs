@@ -646,7 +646,13 @@ fn native_rse_projection_refuses_entity_limit_at_record_creation() {
                 && limit.operation == "admit Inventor native structural records"
     ));
     assert!(rse_native_projection::project(&setup_ctx, &container).is_ok());
-    assert!(decode_container(&setup_ctx, root, &container).is_ok());
+    assert!(decode_container(
+        &setup_ctx,
+        cadmpeg_ir::codec::Codec::native_token(&crate::InventorCodec),
+        root,
+        &container
+    )
+    .is_ok());
 }
 
 #[test]
@@ -686,7 +692,7 @@ fn empty_external_identity_does_not_fail_file_decode() {
     let namespace = decoded
         .ir()
         .native
-        .namespace("inventor")
+        .namespace_any("inventor")
         .expect("native namespace");
     let ufrx = UfrxRecord::read(&crate::native::test_ctx(), namespace)
         .expect("admitted UFRx arenas agree");
@@ -702,7 +708,7 @@ fn rejected_model_state_does_not_fail_decode() {
     let namespace = decoded
         .ir
         .native
-        .namespace("inventor")
+        .namespace_any("inventor")
         .expect("native namespace");
     let ufrx = UfrxRecord::read(&crate::native::test_ctx(), namespace)
         .expect("admitted UFRx arenas agree");
@@ -724,7 +730,7 @@ fn rejected_representation_does_not_fail_decode() {
     let namespace = decoded
         .ir
         .native
-        .namespace("inventor")
+        .namespace_any("inventor")
         .expect("native namespace");
     assert!(matches!(
         UfrxRecord::read(&crate::native::test_ctx(), namespace).expect("admitted UFRx arenas agree"),
@@ -741,7 +747,7 @@ fn rejected_embedded_reference_does_not_fail_decode() {
     let namespace = decoded
         .ir
         .native
-        .namespace("inventor")
+        .namespace_any("inventor")
         .expect("native namespace");
     let ufrx = UfrxRecord::read(&crate::native::test_ctx(), namespace)
         .expect("admitted UFRx arenas agree");
@@ -756,7 +762,7 @@ fn rejected_occurrence_does_not_fail_decode() {
     let namespace = decoded
         .ir
         .native
-        .namespace("inventor")
+        .namespace_any("inventor")
         .expect("native namespace");
     let ufrx = UfrxRecord::read(&crate::native::test_ctx(), namespace)
         .expect("admitted UFRx arenas agree");
@@ -788,12 +794,17 @@ fn nonfinite_assembly_placement_transform_is_rejected_at_parse() {
         0x09,
     ];
     table.records[0].payload = View::over_retained(&payload);
-    let decoded =
-        decode_container(&ctx, root, &container).expect("invalid placement must not fail decode");
+    let decoded = decode_container(
+        &ctx,
+        cadmpeg_ir::codec::Codec::native_token(&crate::InventorCodec),
+        root,
+        &container,
+    )
+    .expect("invalid placement must not fail decode");
     let namespace = decoded
         .ir
         .native
-        .namespace("inventor")
+        .namespace_any("inventor")
         .expect("native namespace");
     let issues = namespace
         .arena_as::<RecordIssue>("assembly_record_issues")
@@ -884,7 +895,10 @@ fn uppercase_placement_digest_becomes_an_issue() {
 }
 
 fn assert_ufrx_issue(ir: &cadmpeg_ir::document::CadIr, scope: &str, field: &str) {
-    let namespace = ir.native.namespace("inventor").expect("native namespace");
+    let namespace = ir
+        .native
+        .namespace_any("inventor")
+        .expect("native namespace");
     let issues = namespace
         .arena_as::<StructuralIssueRecord>("structural_issues")
         .expect("structural issues");
@@ -979,8 +993,13 @@ fn decode_ufrx(edit: impl FnOnce(&mut UfrxDocument<'_>)) -> Decoded {
     };
     edit(&mut document);
     container.ufrx = UfrxState::Parsed(Box::new(document));
-    let decoded = decode_container(&ctx, root, &container)
-        .expect("rejected native record must not fail decode");
+    let decoded = decode_container(
+        &ctx,
+        cadmpeg_ir::codec::Codec::native_token(&crate::InventorCodec),
+        root,
+        &container,
+    )
+    .expect("rejected native record must not fail decode");
     assert_eq!(
         decoded
             .body
@@ -1117,7 +1136,7 @@ fn malformed_optional_ufrx_is_a_warning_without_weakening_required_links() {
     let mut broken = decoded.ir().clone();
     broken
         .native
-        .namespace_mut(cadmpeg_ir::codec_id!("inventor"))
+        .namespace_any_mut(cadmpeg_ir::codec_id!("inventor"))
         .arenas_mut()
         .remove("segment_pairs");
     let findings = InventorCodec
@@ -1232,7 +1251,7 @@ fn property_section_in_an_unread_code_page_is_undecoded() {
     let sets = decoded
         .ir()
         .native
-        .namespace("inventor")
+        .namespace_any("inventor")
         .expect("Inventor namespace")
         .arena_as::<crate::native::PropertySetRecord>("property_sets")
         .expect("the readable property set");

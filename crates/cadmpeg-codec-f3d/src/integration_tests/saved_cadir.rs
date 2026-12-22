@@ -554,7 +554,10 @@ fn source_image_compaction_omits_redundant_arenas_and_provenance() {
             .is_some(),
         "source image must be retained"
     );
-    let namespace = ir.native.namespace("f3d").expect("f3d native namespace");
+    let namespace = ir
+        .native
+        .namespace_any("f3d")
+        .expect("f3d native namespace");
     for arena in namespace.arenas().keys() {
         assert!(
             !crate::native::F3dNative::is_never_linked_source_backed(arena.as_str()),
@@ -562,7 +565,11 @@ fn source_image_compaction_omits_redundant_arenas_and_provenance() {
         );
     }
     let full = crate::test_support::native_fixture::decode_full(&source);
-    let full_ns = full.ir().native.namespace("f3d").expect("full f3d native");
+    let full_ns = full
+        .ir()
+        .native
+        .namespace_any("f3d")
+        .expect("full f3d native");
     assert!(
         full_ns.arenas().contains_key("asm_history_records"),
         "full decode retains asm_history_records"
@@ -577,8 +584,13 @@ fn source_image_compaction_omits_redundant_arenas_and_provenance() {
     let neutral = cadmpeg_ir::validate_neutral(&ir).expect("validate neutral");
     assert!(neutral.is_ok(), "{neutral:#?}");
     crate::test_support::with_decode_context(|ctx| {
-        let findings = crate::validate::validate_native_with_source(ctx, &ir, Some(&fidelity))
-            .expect("validate native");
+        let findings = crate::validate::validate_native_with_source(
+            ctx,
+            cadmpeg_ir::codec::Codec::native_token(&crate::F3dCodec),
+            &ir,
+            Some(&fidelity),
+        )
+        .expect("validate native");
         assert!(
             findings
                 .iter()
@@ -622,6 +634,7 @@ fn compacted_saved_cadir_round_trips_neutral_edit_and_restores_native_arenas() {
     let target_restored = crate::test_support::with_decode_context(|ctx| {
         crate::writer::target::with_source_image_native(
             ctx,
+            cadmpeg_ir::codec::Codec::native_token(&crate::F3dCodec),
             cadmpeg_ir::codec::write::EncodeInput::new(&restored_ir, Some(&restored_fidelity)),
         )
     })

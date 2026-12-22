@@ -732,7 +732,7 @@ fn supported_decoded_geometry_can_be_edited_and_rewritten() {
         .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
         .expect("required invariant");
     let mut decoded = cadmpeg_test_support::EditableDecodeResult::from(decoded);
-    assert!(decoded.ir().native.namespace("rhino").is_some());
+    assert!(decoded.ir().native.namespace_any("rhino").is_some());
     decoded.ir_mut().geometry.points[0].set_position(
         cadmpeg_ir::units::FinitePoint3::new(Point3::new(4.0, 5.0, 6.0))
             .expect("a finite position is a point"),
@@ -781,7 +781,7 @@ fn unsupported_retained_native_records_are_omitted_and_named() {
     decoded
         .ir_mut()
         .native
-        .namespace_mut(cadmpeg_ir::codec_id!("rhino"))
+        .namespace_any_mut(cadmpeg_ir::codec_id!("rhino"))
         .arenas_mut()
         .entry(cadmpeg_core::nonblank_literal!("materials"))
         .or_default()

@@ -2275,6 +2275,7 @@ mod tests {
         let mut output = Vec::new();
         write_new(
             &cadmpeg_core::decode::test_support::service_decode_context(),
+            cadmpeg_ir::codec::Codec::native_token(&crate::F3dCodec),
             &target,
             MissingStateForm::GeometryTrue,
             &mut output,
@@ -2306,6 +2307,7 @@ mod tests {
         let mut valid_output = Vec::new();
         write_new(
             &cadmpeg_core::decode::test_support::service_decode_context(),
+            cadmpeg_ir::codec::Codec::native_token(&crate::F3dCodec),
             &target,
             MissingStateForm::GeometryTrue,
             &mut valid_output,
@@ -2347,6 +2349,7 @@ mod tests {
             let mut output = Vec::new();
             let generated = write_new(
                 &cadmpeg_core::decode::test_support::service_decode_context(),
+                cadmpeg_ir::codec::Codec::native_token(&crate::F3dCodec),
                 &target,
                 MissingStateForm::GeometryTrue,
                 &mut output,

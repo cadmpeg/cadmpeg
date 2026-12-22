@@ -2867,6 +2867,7 @@ pub(crate) fn project(
                                             ctx, feature, &index, inventory,
                                         )
                                     {
+                                        plate_refusals.insert(feature.id(), refusal);
                                         return Some(result);
                                     }
                                     if is_bent_plate(feature) {
@@ -5083,7 +5084,7 @@ fn project_shell(
     index: &ProjectionIndex<'_>,
 ) -> Option<Result<FeatureResult, CodecError>> {
     let slots = source.properties.references();
-    if slots.len() != 10 || slots.get(4)?.index() != 0 {
+    if !matches!(slots.len(), 10 | 11) || slots.get(4)?.index() != 0 {
         return None;
     }
     let faces = slot_property(source, 1, index)?;

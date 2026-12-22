@@ -66,6 +66,7 @@ impl JsonSchema for NonBlankString {
     fn json_schema(_: &mut schemars::SchemaGenerator) -> schemars::Schema {
         // Unicode White_Space matches char::is_whitespace; ECMAScript \s does not.
         schemars::json_schema!({
+            "description": "A source string that holds at least one non-whitespace character.",
             "type": "string",
             "pattern": r"[^\u0009-\u000d\u0020\u0085\u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000]"
         })

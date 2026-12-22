@@ -349,16 +349,17 @@ pub(crate) enum ReferenceSchemaPreamble {
 /// Item within a count-prefixed `0x3b` list.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) enum ListItem {
-    /// Referenced object ordinal.
+    /// Member entity.
     Reference {
-        /// Referenced ordinal.
+        /// Entity identity.
         value: u32,
-        /// Byte offset of the item within the payload.
+        /// Byte offset of the `0x81` tag, or of the entity token after a
+        /// nonzero persistent identity, within the payload.
         offset: usize,
     },
-    /// Untagged atom value.
+    /// Nonzero persistent identity of the member before it.
     Atom {
-        /// Decoded atom value.
+        /// Persistent identity.
         value: u32,
         /// Byte offset of the item within the payload.
         offset: usize,
@@ -421,10 +422,12 @@ pub(crate) enum PayloadField {
     },
     /// Count-prefixed `0x3b` list.
     List {
-        /// Count declared by the list header.
+        /// Count declared by the list header: the number of members plus one.
         declared_count: u32,
         /// Available decoded list items.
         items: Vec<ListItem>,
+        /// The final member has no persistent-identity token.
+        unclosed: bool,
         /// Byte offset within the payload.
         offset: usize,
     },
@@ -482,6 +485,8 @@ enum PayloadFieldWire {
     List {
         declared_count: u32,
         items: Vec<ListItem>,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        unclosed: bool,
         offset: usize,
     },
     Sentinel {
@@ -519,6 +524,8 @@ enum PayloadFieldWireRef<'a> {
     List {
         declared_count: u32,
         items: &'a [ListItem],
+        #[serde(skip_serializing_if = "std::ops::Not::not")]
+        unclosed: bool,
         offset: usize,
     },
     Sentinel {
@@ -564,10 +571,12 @@ impl Serialize for PayloadField {
             Self::List {
                 declared_count,
                 items,
+                unclosed,
                 offset,
             } => PayloadFieldWireRef::List {
                 declared_count: *declared_count,
                 items,
+                unclosed: *unclosed,
                 offset: *offset,
             },
             Self::Sentinel { offset } => PayloadFieldWireRef::Sentinel { offset: *offset },
@@ -602,10 +611,12 @@ impl From<PayloadField> for PayloadFieldWire {
             PayloadField::List {
                 declared_count,
                 items,
+                unclosed,
                 offset,
             } => Self::List {
                 declared_count,
                 items,
+                unclosed,
                 offset,
             },
             PayloadField::Sentinel { offset } => Self::Sentinel { offset },
@@ -650,10 +661,12 @@ impl TryFrom<PayloadFieldWire> for PayloadField {
             PayloadFieldWire::List {
                 declared_count,
                 items,
+                unclosed,
                 offset,
             } => Ok(Self::List {
                 declared_count,
                 items,
+                unclosed,
                 offset,
             }),
             PayloadFieldWire::Sentinel { offset } => Ok(Self::Sentinel { offset }),
@@ -1620,8 +1633,9 @@ fn decode_head(bytes: &[u8]) -> Vec<HeadToken> {
     let mut at = 1;
     while at < bytes.len() {
         let byte = bytes[at];
-        let names_owner = tokens.len() == 3 && matches!(tokens.get(1), Some(HeadToken::Separator));
-        let wide_reference = (byte == 0x80 && names_owner)
+        let names_entity =
+            matches!(tokens.len(), 3 | 4) && matches!(tokens.get(1), Some(HeadToken::Separator));
+        let wide_reference = (byte == 0x80 && names_entity)
             .then(|| View::u32_le_at(bytes, at + 1))
             .flatten();
         if byte == 0x01 {
@@ -1639,13 +1653,13 @@ fn decode_head(bytes: &[u8]) -> Vec<HeadToken> {
             at += 5;
         } else if (0xd1..=0xe4).contains(&byte) && at + 1 < bytes.len() {
             tokens.push(HeadToken::Reference(
-                u32::from(byte - 0xd1) * 256 + u32::from(bytes[at + 1]) + u32::from(!names_owner),
+                u32::from(byte - 0xd1) * 256 + u32::from(bytes[at + 1]) + u32::from(!names_entity),
             ));
             at += 2;
         } else if (0x80..=0xd0).contains(&byte) {
             tokens.push(
                 u32::from(byte - 0x80)
-                    .checked_sub(u32::from(names_owner))
+                    .checked_sub(u32::from(names_entity))
                     .map_or(HeadToken::Literal(byte), HeadToken::Reference),
             );
             at += 1;
@@ -1743,6 +1757,94 @@ fn is_final_terminator_run(bytes: &[u8], at: usize) -> bool {
     bytes.get(at) == Some(&0xfe) && bytes[at..].iter().all(|byte| *byte == 0xfe)
 }
 
+/// The list at `at` and the offset after it:
+/// `3B <members + 1> [81 (<entity> <persistent-id>){members}]`.
+///
+/// The persistent identity zero is the byte `81`, so the byte before the next
+/// entity is also the reference tag of that entity. A list of no members is
+/// its header.
+fn decode_list(bytes: &[u8], at: usize) -> Option<(PayloadField, usize)> {
+    let token = |at| int_token(bytes, at).filter(|(_, end)| *end < bytes.len());
+    let (members, header_end) = token(at + 1)?;
+    let declared_count = members.checked_add(1)?;
+    let mut items = Vec::new();
+    let mut unclosed = false;
+    let mut end = header_end;
+    if members != 0 {
+        if bytes.get(header_end) != Some(&0x81) {
+            return None;
+        }
+        end += 1;
+        let mut member_offset = header_end;
+        for member in 0..members {
+            let Some((value, after)) = token(end) else {
+                break;
+            };
+            items.push(ListItem::Reference {
+                value,
+                offset: member_offset,
+            });
+            end = after;
+            let Some((persistent_id, next)) = token(after) else {
+                unclosed = member + 1 == members;
+                break;
+            };
+            member_offset = if bytes[after] == 0x81 {
+                after
+            } else {
+                items.push(ListItem::Atom {
+                    value: persistent_id,
+                    offset: after,
+                });
+                next
+            };
+            end = next;
+        }
+    }
+    Some((
+        PayloadField::List {
+            declared_count,
+            items,
+            unclosed,
+            offset: at,
+        },
+        end,
+    ))
+}
+
+/// Entity identity and payload offset of each member of a list, or `None` for
+/// a list that ends before its declared member count.
+pub(crate) fn complete_list_members(
+    declared_count: u32,
+    items: &[ListItem],
+) -> Option<impl Iterator<Item = (u32, usize)> + Clone + '_> {
+    let members = items.iter().filter_map(|item| match item {
+        ListItem::Reference { value, offset } => Some((*value, *offset)),
+        ListItem::Atom { .. } => None,
+    });
+    let count = usize::try_from(declared_count.checked_sub(1)?).ok()?;
+    (members.clone().count() == count).then_some(members)
+}
+
+/// Integer token of a compact payload: `80 <u32le>` is the value itself, and
+/// the compact `81..D0` and paged `D1..E4 <low>` atoms store the value plus one.
+/// The escaped form must leave the payload's final byte.
+pub(crate) fn int_token(payload: &[u8], at: usize) -> Option<(u32, usize)> {
+    match *payload.get(at)? {
+        0x80 => {
+            let end = at.checked_add(5)?;
+            (end < payload.len()).then_some(())?;
+            Some((View::u32_le_at(payload, at + 1)?, end))
+        }
+        byte @ 0x81..=0xd0 => Some((u32::from(byte - 0x81), at + 1)),
+        byte @ 0xd1..=0xe4 => {
+            let low = *payload.get(at + 1)?;
+            Some((u32::from(byte - 0xd1) * 256 + u32::from(low), at + 2))
+        }
+        _ => None,
+    }
+}
+
 fn decode_payload(bytes: &[u8]) -> Option<ObjectPayload> {
     let mut fields = Vec::new();
     let mut at = 0;
@@ -1836,15 +1938,7 @@ fn decode_payload(bytes: &[u8]) -> Option<ObjectPayload> {
                 at += 1;
             }
             0x3b => {
-                if is_final_terminator_run(bytes, at + 1) {
-                    fields.push(PayloadField::Atom {
-                        value: 0x3b,
-                        offset,
-                    });
-                    at += 1;
-                    continue;
-                }
-                let Some((declared_count, advance)) = atom(bytes, at + 1) else {
+                let Some((list, end)) = decode_list(bytes, at) else {
                     fields.push(PayloadField::Atom {
                         value: 0x3b,
                         offset,
@@ -1852,53 +1946,8 @@ fn decode_payload(bytes: &[u8]) -> Option<ObjectPayload> {
                     at += 1;
                     continue;
                 };
-                at += 1 + advance;
-                let mut items = Vec::new();
-                for _ in 0..declared_count {
-                    if at >= bytes.len() || is_final_terminator_run(bytes, at) {
-                        break;
-                    }
-                    let item_offset = at;
-                    let tagged_reference = bytes[at] == 0x81;
-                    let tagged_atom = bytes[at] == 0x80;
-                    let fixed_reference = bytes[at] == 0x32;
-                    let fixed_atom = tagged_atom
-                        && at
-                            .checked_add(5)
-                            .is_some_and(|fixed_end| fixed_end < bytes.len());
-                    let value_at =
-                        at + usize::from(tagged_reference || (tagged_atom && !fixed_atom));
-                    if (tagged_reference || tagged_atom)
-                        && (value_at >= bytes.len() || is_final_terminator_run(bytes, value_at))
-                    {
-                        at = value_at;
-                        break;
-                    }
-                    let Some((value, consumed)) = (if tagged_reference {
-                        reference_value(bytes, value_at)
-                    } else {
-                        tagged_value(bytes, value_at)
-                    }) else {
-                        break;
-                    };
-                    items.push(if tagged_reference || fixed_reference {
-                        ListItem::Reference {
-                            value,
-                            offset: item_offset,
-                        }
-                    } else {
-                        ListItem::Atom {
-                            value,
-                            offset: item_offset,
-                        }
-                    });
-                    at = value_at + consumed;
-                }
-                fields.push(PayloadField::List {
-                    declared_count,
-                    items,
-                    offset,
-                });
+                fields.push(list);
+                at = end;
             }
             0x81 | 0x3a | 0x39 | 0x7a => {
                 let tag = bytes[at];
@@ -2028,7 +2077,7 @@ pub(crate) fn classify(fields: &[PayloadField]) -> PayloadSubtype {
         return PayloadSubtype::TripletChain;
     }
     if fields.iter().any(
-        |field| matches!(field, PayloadField::List { declared_count, .. } if *declared_count >= 3),
+        |field| matches!(field, PayloadField::List { declared_count, .. } if *declared_count > 3),
     ) {
         return PayloadSubtype::ListAggregator;
     }

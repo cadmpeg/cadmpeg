@@ -37,7 +37,7 @@ fn decode_persists_external_references_in_native_namespace() {
         decoded
             .ir()
             .native
-            .namespace("catia")
+            .namespace_any("catia")
             .expect("CATIA native namespace"),
     )
     .expect("load CATIA native namespace");
@@ -275,7 +275,7 @@ fn decode_retains_outer_object_graph_order_and_references() {
         decoded
             .ir()
             .native
-            .namespace("catia")
+            .namespace_any("catia")
             .expect("CATIA namespace"),
     )
     .expect("load CATIA native records");
@@ -482,7 +482,7 @@ fn decode_retains_catalog_schema_names_without_promoting_features() {
         decoded
             .ir()
             .native
-            .namespace("catia")
+            .namespace_any("catia")
             .expect("CATIA namespace"),
     )
     .expect("load CATIA native records");
@@ -508,7 +508,7 @@ fn decode_retains_value_blocks_at_their_schema_boundary() {
         decoded
             .ir()
             .native
-            .namespace("catia")
+            .namespace_any("catia")
             .expect("CATIA namespace"),
     )
     .expect("load CATIA native records");

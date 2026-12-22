@@ -13,6 +13,7 @@ use cadmpeg_ir::codec::{DecodeBody, Decoded};
 use cadmpeg_ir::document::SourceMeta;
 use cadmpeg_ir::hash::digest::Sha256Digest;
 use cadmpeg_ir::ids::{BodyId, OccurrenceId, ProductDefinitionId, UnknownId};
+use cadmpeg_ir::native::NativeToken;
 use cadmpeg_ir::products::{
     ExternalDocument, Occurrence, ProductDefinition, ProductDefinitionKind, Storage,
 };
@@ -40,7 +41,11 @@ use cadmpeg_ir::physics::{MassProperties, PhysicsTarget};
 use cadmpeg_ir::references::InstanceTarget;
 use cadmpeg_ir::scalar::PositiveReal;
 
-pub(crate) fn decode(ctx: &DecodeContext<'_>, root: View<'_>) -> Result<Decoded, CodecError> {
+pub(crate) fn decode(
+    ctx: &DecodeContext<'_>,
+    token: NativeToken,
+    root: View<'_>,
+) -> Result<Decoded, CodecError> {
     let snapshot = container::open(ctx, root)?;
     let mut layers = dialect::layers();
     let mut streams = container::Streams::default();
@@ -127,7 +132,7 @@ pub(crate) fn decode(ctx: &DecodeContext<'_>, root: View<'_>) -> Result<Decoded,
         optional_last(ctx, &snapshot, &mut decoded)?;
         return Ok(decoded);
     }
-    let mut decoded = transfer(ctx, ir, bodies, scene, losses, digest)?;
+    let mut decoded = transfer(ctx, token, ir, bodies, scene, losses, digest)?;
     optional_last(ctx, &snapshot, &mut decoded)?;
     Ok(decoded)
 }
@@ -192,6 +197,7 @@ enum PendingBody {
 /// retained kernel records into the document.
 fn transfer(
     ctx: &DecodeContext<'_>,
+    token: NativeToken,
     mut ir: CadIr,
     bodies: Bodies<'_>,
     scene: Scene,
@@ -215,7 +221,7 @@ fn transfer(
         undecoded_procedural_curve_edges: _,
         approximated_procedural_curve_edges: _,
     } = match brep {
-        Some(brep) => transfer_into_ir(ctx, &mut ir, cadmpeg_ir::codec_id!("ironcad"), brep)?.1,
+        Some(brep) => transfer_into_ir(ctx, &mut ir, token, brep)?.1,
         None => AsmTransferRemainder {
             unknowns: Vec::new(),
             stats: cadmpeg_asm::brep::stats::Stats::default(),

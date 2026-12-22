@@ -11,6 +11,7 @@ use cadmpeg_ir::geometry::{
 };
 use cadmpeg_ir::ids::{CurveId, SurfaceId};
 use cadmpeg_ir::math::{Point3, Vector3};
+use cadmpeg_ir::native::NativeToken;
 use cadmpeg_ir::tessellation::{
     ShadedVertex, Strip, Strips, Tessellation, TessellationId, TessellationLaneError,
     TessellationMesh,
@@ -53,6 +54,7 @@ pub(in super::super) struct BuiltIr {
 
 pub(in super::super) fn build_container_ir(
     ctx: &DecodeContext<'_>,
+    token: NativeToken,
     scan: &ContainerScan,
     classification: &crate::dialect::DialectClassification,
 ) -> Result<BuiltIr, CodecError> {
@@ -60,9 +62,9 @@ pub(in super::super) fn build_container_ir(
     let (meta, coverage) = source_meta(ctx, scan, classification, &mut transfer_losses)?;
     let mut ir = CadIr::decoded(meta);
     let mut annotations = AnnotationBuilder::new();
-    emit_legacy_arenas(ctx, scan, &mut ir, &mut annotations)?;
+    emit_legacy_arenas(ctx, token, scan, &mut ir, &mut annotations)?;
     let unknowns = preserve_passthrough_sections(ctx, scan, &mut annotations)?;
-    attach_expanded_sections(ctx, scan, &mut ir, &mut annotations)?;
+    attach_expanded_sections(ctx, token, scan, &mut ir, &mut annotations)?;
     Ok(BuiltIr {
         ir,
         annotations: annotations.build(),
@@ -618,6 +620,7 @@ fn transfer_placed_planes(
 /// Build source metadata, preserved geometry records, and transferred entities.
 pub(in super::super) fn build_ir(
     ctx: &DecodeContext<'_>,
+    token: NativeToken,
     scan: &ContainerScan,
     classification: &crate::dialect::DialectClassification,
 ) -> Result<BuiltIr, CodecError> {
@@ -634,11 +637,11 @@ pub(in super::super) fn build_ir(
     // stage of the decode reads them back, so a geometry decode omits them.
     let native_arenas = ctx.depth() >= DecodeDepth::Design;
     if native_arenas {
-        emit_legacy_arenas(ctx, scan, &mut ir, &mut annotations)?;
+        emit_legacy_arenas(ctx, token, scan, &mut ir, &mut annotations)?;
     }
     let unknowns = preserve_passthrough_sections(ctx, scan, &mut annotations)?;
     if native_arenas {
-        emit_reference_arenas(ctx, scan, &mut ir, &mut annotations)?;
+        emit_reference_arenas(ctx, token, scan, &mut ir, &mut annotations)?;
     }
     transfer_reference_lines(ctx, scan, &mut ir, &mut annotations, &mut source_carriers)?;
     transfer_reference_circles(ctx, scan, &mut ir, &mut annotations, &mut source_carriers)?;
@@ -689,10 +692,11 @@ pub(in super::super) fn build_ir(
         &mut source_carriers,
     )?;
     if native_arenas {
-        attach_expanded_sections(ctx, scan, &mut ir, &mut annotations)?;
+        attach_expanded_sections(ctx, token, scan, &mut ir, &mut annotations)?;
     }
     emit_geometry_arenas(
         ctx,
+        token,
         scan,
         &mut ir,
         &mut annotations,

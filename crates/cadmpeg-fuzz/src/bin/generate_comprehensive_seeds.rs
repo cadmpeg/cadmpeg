@@ -1087,7 +1087,7 @@ mod nx {
             let nx = result
                 .ir()
                 .native
-                .namespace("nx")
+                .namespace_any("nx")
                 .expect("the decode emits the nx namespace");
             let arena = |name: &str| nx.arenas().get(name).map_or(0, Vec::len);
             let references = nx

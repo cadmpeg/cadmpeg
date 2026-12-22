@@ -504,7 +504,7 @@ pub(crate) mod tests {
             let native = result
                 .ir()
                 .native
-                .namespace("fcstd")
+                .namespace_any("fcstd")
                 .unwrap()
                 .arena_as::<crate::native::joint::JointRecord>("joints")
                 .unwrap();
@@ -572,7 +572,7 @@ pub(crate) mod tests {
         let joints = result
             .ir()
             .native
-            .namespace("fcstd")
+            .namespace_any("fcstd")
             .expect("native")
             .arena_as::<crate::native::joint::JointRecord>("joints")
             .expect("joints");
@@ -810,7 +810,7 @@ pub(crate) mod tests {
             let joints = result
                 .ir()
                 .native
-                .namespace("fcstd")
+                .namespace_any("fcstd")
                 .expect("native")
                 .arena_as::<crate::native::joint::JointRecord>("joints")
                 .expect("joints");
@@ -825,7 +825,7 @@ pub(crate) mod tests {
             .expect("complete CADIR admission");
             let restored_joints = restored
                 .native
-                .namespace("fcstd")
+                .namespace_any("fcstd")
                 .expect("native")
                 .arena_as::<crate::native::joint::JointRecord>("joints")
                 .expect("joints");

@@ -623,7 +623,7 @@ Co 1001000 +2 0 *
     let namespace = result
         .ir()
         .native
-        .namespace("fcstd")
+        .namespace_any("fcstd")
         .expect("required invariant");
     let tables = namespace
         .arena_as::<crate::native::StringTableRecord>("string_tables")

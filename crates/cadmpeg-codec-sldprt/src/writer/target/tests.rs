@@ -36,7 +36,14 @@ fn stored_losses_name_the_records_that_differ_from_the_source() {
         limits: ResourceLimits::desktop(),
     };
     let ctx = DecodeContext::new(&arena, &policy, DecodeDepth::Design);
-    let losses = stored_losses(&ctx, &edited, &SourceInput::new(&image), "the test").unwrap();
+    let losses = stored_losses(
+        &ctx,
+        cadmpeg_ir::codec::Codec::native_token(&crate::SldprtCodec),
+        &edited,
+        &SourceInput::new(&image),
+        "the test",
+    )
+    .unwrap();
     assert!(
         losses.iter().any(|loss| loss.message.contains(&moved)),
         "{losses:?}"
@@ -50,7 +57,13 @@ fn stored_losses_name_the_records_that_differ_from_the_source() {
     };
     let ctx = DecodeContext::new(&arena, &policy, DecodeDepth::Design);
     assert!(matches!(
-        stored_losses(&ctx, &edited, &SourceInput::new(&image), "the test"),
+        stored_losses(
+            &ctx,
+            cadmpeg_ir::codec::Codec::native_token(&crate::SldprtCodec),
+            &edited,
+            &SourceInput::new(&image),
+            "the test"
+        ),
         Err(CodecError::ResourceLimit(_))
     ));
 }
@@ -76,11 +89,25 @@ fn a_synthesis_that_misses_the_source_dialect_runs_once_without_a_sidecar() {
         .unwrap();
     let ctx = service_decode_context();
     let ((_, expected), once) = charged_at(RecursionDepth, "IR neutral validation", || {
-        super::write_first(&ctx, input, &resolved, None).unwrap()
+        super::write_first(
+            &ctx,
+            cadmpeg_ir::codec::Codec::native_token(&crate::SldprtCodec),
+            input,
+            &resolved,
+            None,
+        )
+        .unwrap()
     });
     let ((written, bytes, declined), work) =
         charged_at(RecursionDepth, "IR neutral validation", || {
-            super::write(&ctx, input, &resolved, None).unwrap()
+            super::write(
+                &ctx,
+                cadmpeg_ir::codec::Codec::native_token(&crate::SldprtCodec),
+                input,
+                &resolved,
+                None,
+            )
+            .unwrap()
         });
     assert!(once > 0);
     assert_eq!(work, once);
@@ -111,12 +138,25 @@ fn a_retry_that_exhausts_the_stale_mark_budget_still_refuses() {
     let arena = DecodeArena::new();
     let mut policy = DecodePolicy::service();
     let ctx = DecodeContext::new(&arena, &policy, DecodeDepth::Design);
-    super::write_first(&ctx, input, &resolved, None).unwrap();
+    super::write_first(
+        &ctx,
+        cadmpeg_ir::codec::Codec::native_token(&crate::SldprtCodec),
+        input,
+        &resolved,
+        None,
+    )
+    .unwrap();
     let once = ctx.usage().decompressed;
     assert!(once > 0);
     policy.limits.max_decompressed_bytes_total = once;
     let ctx = DecodeContext::new(&arena, &policy, DecodeDepth::Design);
-    let Err(CodecError::ResourceLimit(limit)) = super::write(&ctx, input, &resolved, None) else {
+    let Err(CodecError::ResourceLimit(limit)) = super::write(
+        &ctx,
+        cadmpeg_ir::codec::Codec::native_token(&crate::SldprtCodec),
+        input,
+        &resolved,
+        None,
+    ) else {
         panic!("the retry must refuse at the stale mark");
     };
     assert_eq!(limit.used, once);
@@ -124,7 +164,16 @@ fn a_retry_that_exhausts_the_stale_mark_budget_still_refuses() {
     assert_eq!(ctx.resource_refusal(), Some(limit));
 
     let ctx = DecodeContext::new(&arena, &DecodePolicy::service(), DecodeDepth::Design);
-    let (_, trace) = ctx.record_trace(|| super::write(&ctx, input, &resolved, None).unwrap());
+    let (_, trace) = ctx.record_trace(|| {
+        super::write(
+            &ctx,
+            cadmpeg_ir::codec::Codec::native_token(&crate::SldprtCodec),
+            input,
+            &resolved,
+            None,
+        )
+        .unwrap()
+    });
     let replay = DecodeContext::new(&arena, &DecodePolicy::service(), DecodeDepth::Design);
     assert!(replay.accept_trace(&trace));
     assert_eq!(replay.usage().decompressed, 2 * once);
