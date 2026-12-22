@@ -895,6 +895,14 @@ pub(crate) fn project(
                 &sketches.records,
                 &sketches.entities,
             ));
+            if !stale {
+                states::between::apply_radius_laws(
+                    &mut timeline.features,
+                    &makers,
+                    &ir.geometry,
+                    &mut between.annotations,
+                )?;
+            }
             losses.extend(states::between::blend_edge_geometry_losses(
                 &timeline.features,
                 &between.blend_unavailable,

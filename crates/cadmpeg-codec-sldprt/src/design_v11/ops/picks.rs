@@ -71,6 +71,21 @@ impl Reader<'_> {
         Some(self.selection(picks))
     }
 
+    /// The pick of the vertex where the faces of the lists `faces` meet: by
+    /// their names, else by their lists alone.
+    pub(super) fn meeting<O: MemberOrder>(&mut self, faces: &[Vec<u32>]) -> Option<Selection<O>> {
+        let names = faces.iter().map(|list| self.name(list));
+        let target = names
+            .collect::<Option<BTreeSet<_>>>()
+            .map_or(PickTarget::Native { within: None }, |faces| {
+                PickTarget::Entity(TopoName::Meeting { faces, index: None })
+            });
+        let mut picked = pick(target);
+        picked.native = Some(native(&faces.concat()));
+        let picks = named(std::iter::once(Some(picked)))?;
+        Some(self.selection(picks))
+    }
+
     /// The selection of `picks`.
     pub(super) fn selection<O: MemberOrder>(&mut self, picks: Picks<O>) -> Selection<O> {
         self.native_picks(&picks);
