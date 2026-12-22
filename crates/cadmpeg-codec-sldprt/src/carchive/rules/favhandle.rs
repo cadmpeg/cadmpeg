@@ -408,7 +408,7 @@ pub(crate) fn favhandle(r: &mut Reader<'_>) -> Res<V> {
                 l = l2;
             }
         }
-        if matches!(r.ver, Some(10000 | 11000))
+        if matches!(r.ver, Some(10000 | 11000 | 12000))
             && fl & 0x8800 == 0x8800
             && r.zeros(r.p, FAV_VIEW_STRING_GAP)
             && favblock(r, r.p + l).is_none()

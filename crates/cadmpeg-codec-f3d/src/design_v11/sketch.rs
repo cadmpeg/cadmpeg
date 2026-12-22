@@ -522,6 +522,12 @@ impl Incidence {
                             .map(|resolved| resolved.member_record_index)
                             .or_else(|| {
                                 derivation
+                                    .sibling_candidates
+                                    .first()
+                                    .map(|candidate| candidate.member_record_index)
+                            })
+                            .or_else(|| {
+                                derivation
                                     .resolved_sketch_source
                                     .as_ref()
                                     .map(|resolved| resolved.member_record_index)
