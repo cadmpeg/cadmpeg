@@ -361,8 +361,11 @@ fn type_scalars_from_archive(
             false,
         ));
     };
-    let version =
-        crate::carchive::walk_version(crate::container::declared_sw_version(scan), config);
+    let version = crate::carchive::walk_version(
+        crate::container::declared_sw_version(scan),
+        config,
+        crate::container::storage_sw_version(scan),
+    );
     let (map, confirmed, count, compound) =
         if let Some(count) = crate::archive::resolved_count(resolved) {
             match crate::carchive::configuration_map(ctx, config, resolved, version)? {
