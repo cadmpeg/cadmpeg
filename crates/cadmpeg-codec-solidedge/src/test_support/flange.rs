@@ -85,8 +85,8 @@ pub(crate) struct FlangeSpec {
     pub(crate) edge_start: [f64; 3],
     pub(crate) edge_direction: [f64; 3],
     pub(crate) edge_length: f64,
-    /// Whether the edge proxy holds a second record, which does not read.
-    pub(crate) unread_edge_record: bool,
+    /// The number of further records in the edge proxy that do not read.
+    pub(crate) unread_edge_records: usize,
 }
 
 impl Default for FlangeSpec {
@@ -119,7 +119,7 @@ impl Default for FlangeSpec {
             edge_start: [0.04, 0.03, 0.001],
             edge_direction: [-1.0, 0.0, 0.0],
             edge_length: 0.04,
-            unread_edge_record: false,
+            unread_edge_records: 0,
         }
     }
 }
@@ -135,7 +135,7 @@ fn proxy_body(spec: &FlangeSpec) -> Vec<u8> {
     put_reals(&mut body, base, &spec.edge_start);
     put_reals(&mut body, base + 24, &spec.edge_direction);
     put_reals(&mut body, base + 56, &[spec.edge_length]);
-    if spec.unread_edge_record {
+    for _ in 0..spec.unread_edge_records {
         body.extend_from_slice(&tail);
         body.push(17);
         body.extend([0; 96]);
