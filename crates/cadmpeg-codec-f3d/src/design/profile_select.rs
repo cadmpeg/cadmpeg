@@ -602,6 +602,8 @@ fn bind_one_extrude_profile_selection_indexed(
         // A same-sketch profile group whose bind-time loss was deferred stays
         // unresolved unless its regions compose below.
         let mut unresolved_profile_group = false;
+        // Whether the profile holds the curves that replace the absent ones.
+        let mut absent_curves_read = false;
         let mut planar_source = None;
         let edit_result = (|| -> Result<(), CodecError> {
             'feature_edit: {
@@ -786,16 +788,17 @@ fn bind_one_extrude_profile_selection_indexed(
                         }
                     }
                     if matches!(&*profile, ProfileRef::Planar(PlanarProfileRef::Native(_))) {
-                        if let Some((selected, note)) = absent_curves::current_profile(
+                        if let Some(current) = absent_curves::current_profile(
                             feature_id,
                             scope,
                             absent_curves,
                             curve_resolution,
                             scoped_resolution,
                         )? {
-                            *profile = ProfileRef::Planar(selected);
-                            *inferred = true;
-                            losses.push(note);
+                            *profile = ProfileRef::Planar(current.selected);
+                            *inferred |= current.assumed.is_some();
+                            absent_curves_read = true;
+                            losses.extend(current.assumed);
                             break 'feature_edit;
                         }
                     }
@@ -1208,16 +1211,17 @@ fn bind_one_extrude_profile_selection_indexed(
                     }
                 }
                 if unresolved_region_operand.is_some() {
-                    if let Some((selected, note)) = absent_curves::current_profile(
+                    if let Some(current) = absent_curves::current_profile(
                         feature_id,
                         scope,
                         absent_curves,
                         curve_resolution,
                         scoped_resolution,
                     )? {
-                        *profile = ProfileRef::Planar(selected);
-                        *inferred = true;
-                        losses.push(note);
+                        *profile = ProfileRef::Planar(current.selected);
+                        *inferred |= current.assumed.is_some();
+                        absent_curves_read = true;
+                        losses.extend(current.assumed);
                         break 'feature_edit;
                     }
                 }
@@ -1544,20 +1548,22 @@ fn bind_one_extrude_profile_selection_indexed(
             );
         }
         if let Some(absent) = absent_curves.filter(|_| {
-            matches!(
-                &*profile,
-                ProfileRef::Planar(
-                    PlanarProfileRef::SketchRegions { .. }
-                        | PlanarProfileRef::SketchProfiles { .. }
+            !absent_curves_read
+                && matches!(
+                    &*profile,
+                    ProfileRef::Planar(
+                        PlanarProfileRef::SketchRegions { .. }
+                            | PlanarProfileRef::SketchProfiles { .. }
+                    )
                 )
-            ) && !losses[charged_from..].iter().any(|loss| {
-                [
-                    crate::loss::F3dLossCode::FeatureProfileRegionIdentitiesStale,
-                    crate::loss::F3dLossCode::FeatureProfileMemberReferenceLost,
-                ]
-                .iter()
-                .any(|code| loss.code == code.kind())
-            })
+                && !losses[charged_from..].iter().any(|loss| {
+                    [
+                        crate::loss::F3dLossCode::FeatureProfileRegionIdentitiesStale,
+                        crate::loss::F3dLossCode::FeatureProfileMemberReferenceLost,
+                    ]
+                    .iter()
+                    .any(|code| loss.code == code.kind())
+                })
         }) {
             *inferred = true;
             losses.push(

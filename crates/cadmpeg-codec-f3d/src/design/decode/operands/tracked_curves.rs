@@ -11,8 +11,8 @@ use cadmpeg_core::decode::{index_from_u64, View};
 use cadmpeg_core::CodecError;
 use std::collections::{BTreeMap, HashMap};
 
-/// A Sketch curve that gave an Extrude a side face in one of its
-/// computations.
+/// A Sketch curve of an exterior loop that gave an Extrude a side face in one
+/// of its computations.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct TrackedCurve {
     pub(crate) primary_id: u64,
@@ -100,8 +100,8 @@ impl<'a> Records<'a> {
     }
 
     /// The curves of the tracked-results table that the item tail at `tail`
-    /// names. An entry that tracks something else, or a run of coincident
-    /// curves as one side face, names no curve.
+    /// names. An entry that tracks something else, a run of coincident curves
+    /// as one side face, or a curve of a hole loop, names no curve.
     fn tracked_curves(&self, tail: u64) -> Option<Vec<TrackedCurve>> {
         let at = index_from_u64(tail)?;
         let mut tail = View::over_retained(self.bytes);
@@ -144,8 +144,9 @@ impl<'a> Records<'a> {
             return None;
         }
         let (primary_id, secondary_id) = (record.u64_le()?, record.u64_le()?);
-        // The sense and the two operands.
-        record.skip(12)?;
+        // The sense of a curve of an exterior loop, before two operands.
+        (record.u32_le()? == 1).then_some(())?;
+        record.skip(8)?;
         (record.u64_le()? == 0).then_some(())?;
         let mut end = || -> Option<Vec<u64>> {
             let count = record.u32_le()?;

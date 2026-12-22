@@ -190,6 +190,17 @@ fn an_entry_of_several_curves_names_no_curve() {
     assert_eq!(stream.tracked(), Some(expected().split_off(1)));
 }
 
+/// The ends of a curve of a hole loop follow the ring and state no start.
+#[test]
+fn an_entry_of_a_hole_loop_names_no_curve() {
+    let mut stream = two_curves(Form::default());
+    let first = usize::try_from(stream.meta.records[2].bulk_offset).unwrap();
+    let sense = first + 33 + 20;
+    assert_eq!(stream.bytes[sense..sense + 4], 1_u32.to_le_bytes());
+    stream.bytes[sense..sense + 4].copy_from_slice(&u32::MAX.to_le_bytes());
+    assert_eq!(stream.tracked(), Some(expected().split_off(1)));
+}
+
 /// The type GUID, its version, its base type and its module select a record.
 #[test]
 fn another_type_or_version_is_not_read() {

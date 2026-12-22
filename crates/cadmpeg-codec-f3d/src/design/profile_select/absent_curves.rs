@@ -51,6 +51,9 @@ struct StoredProfile<'a> {
     stream: &'a str,
     /// Entity suffix of the Sketch.
     owner: u32,
+    /// Whether the sketch-profile operand counts the regions. A profile group
+    /// states them otherwise.
+    counted: bool,
     regions: Vec<StoredRegion>,
 }
 
@@ -106,6 +109,7 @@ impl<'a> StoredProfile<'a> {
             return Some(Self {
                 stream,
                 owner: u32::try_from(operand.entity_id.suffix()).ok()?,
+                counted: true,
                 regions: selection
                     .selected_regions()
                     .iter()
@@ -161,6 +165,7 @@ impl<'a> StoredProfile<'a> {
         Some(Self {
             stream,
             owner: owner?,
+            counted: false,
             regions,
         })
     }
@@ -350,8 +355,8 @@ fn absent_runs(stored: &Loop, held: &HeldCurves<'_>, tracked: &[TrackedCurve]) -
 
 /// The held tracked curves that lead from `run.before` to `run.after`, each
 /// joined to the next at the ends that both state. A curve of `stored` is no
-/// candidate. The curves have to be the same in every result; the results then
-/// differ in the direction of a curve that meets one curve at both ends.
+/// candidate. The curves have to be the same in every result. The results then
+/// differ in direction, where a curve or the run meets one curve at both ends.
 fn chains(
     run: &Run,
     stored: &Loop,
@@ -405,7 +410,7 @@ fn chains(
     let names = |path: &[Entry]| {
         path.iter()
             .map(|entry| (entry.primary_id, entry.secondary_id))
-            .collect::<Vec<_>>()
+            .collect::<BTreeSet<_>>()
     };
     let first = names(found.first()?);
     found
@@ -414,25 +419,38 @@ fn chains(
         .then_some(found)
 }
 
+/// The readings of a stored loop.
+struct CurrentLoops {
+    loops: Vec<Loop>,
+    /// Whether the loop has no absent curve, or one run of them between two
+    /// different held curves with one list of tracked curves in its place.
+    settled: bool,
+}
+
 /// The loops that `stored` has with the tracked curves in place of its absent
 /// curves. A loop with no absent curve is its own result.
 fn current_loops(
     stored: &Loop,
     held: &HeldCurves<'_>,
     tracked: &[TrackedCurve],
-) -> Option<Vec<Loop>> {
+) -> Option<CurrentLoops> {
     if stored
         .entries
         .iter()
         .all(|entry| held.holds(entry.primary_id))
     {
-        return Some(vec![stored.clone()]);
+        return Some(CurrentLoops {
+            loops: vec![stored.clone()],
+            settled: true,
+        });
     }
     if !stored.outer {
         return None;
     }
     let mut current = vec![stored.clone()];
-    for run in absent_runs(stored, held, tracked)? {
+    let runs = absent_runs(stored, held, tracked)?;
+    let one_run = matches!(runs.as_slice(), [run] if run.before != run.after);
+    for run in runs {
         let chains = chains(&run, stored, held, tracked)?;
         current = current
             .iter()
@@ -449,7 +467,10 @@ fn current_loops(
             })
             .collect();
     }
-    Some(current)
+    Some(CurrentLoops {
+        settled: one_run && current.len() == 1,
+        loops: current,
+    })
 }
 
 /// The region that the curves of `loops` enclose by themselves.
@@ -564,16 +585,25 @@ fn whole_curve(ring: &[SketchProfileBoundaryUse]) -> Option<Vec<SketchProfileBou
     }])
 }
 
+/// A profile whose absent curves are replaced.
+pub(super) struct CurrentProfile {
+    pub(super) selected: PlanarProfileRef,
+    /// Names the replaced curves when the form of the selection leaves the
+    /// reading an assumption.
+    pub(super) assumed: Option<LossNote>,
+}
+
 /// The profile of `scope` with the curves that its table tracks in place of
-/// the stored curves that its Sketch lacks, and the loss that names them. `None` unless every loop with an absent curve has exactly
-/// one such reading and the curves of every region enclose one area.
+/// the stored curves that its Sketch lacks. `None` unless every loop with an
+/// absent curve has exactly one such reading and the curves of every region
+/// enclose one area.
 pub(super) fn current_profile(
     feature: &FeatureId,
     scope: &DesignParameterScope,
     absent: Option<&AbsentProfileCurves>,
     selection: &SketchCurveSelectionResolution<'_>,
     resolution: ScopedExtrudeProfileResolution<'_>,
-) -> Result<Option<(PlanarProfileRef, LossNote)>, CodecError> {
+) -> Result<Option<CurrentProfile>, CodecError> {
     let Some(absent) = absent else {
         return Ok(None);
     };
@@ -586,18 +616,25 @@ pub(super) fn current_profile(
     let mut regions = Vec::new();
     let mut lacking = absent.identities.clone();
     let mut current = BTreeSet::new();
+    let mut settled = stored.counted;
     for region in &stored.regions {
         let parts = if region.further.is_empty() {
             std::slice::from_ref(&region.first)
         } else {
             region.further.as_slice()
         };
+        settled &= region.further.is_empty();
         for part in parts {
             let mut readings = vec![Vec::new()];
             for stored in part {
-                let Some(loops) = current_loops(stored, &held, &absent.tracked) else {
+                let Some(CurrentLoops {
+                    loops,
+                    settled: one_list,
+                }) = current_loops(stored, &held, &absent.tracked)
+                else {
                     return Ok(None);
                 };
+                settled &= one_list;
                 for entry in &stored.entries {
                     lacking.remove(&entry.primary_id);
                 }
@@ -642,11 +679,16 @@ pub(super) fn current_profile(
     let Ok(profile) = PlanarProfileRef::sketch_regions(held.sketch.id.clone(), regions) else {
         return Ok(None);
     };
-    let note = F3dLossCode::FeatureProfileRegionIdentitiesStale.note(format!(
-        "Feature {feature} reads its profile with the tracked curves {current:?} in place of the curves {:?}, which its Sketch does not hold.",
-        absent.identities
-    ));
-    Ok(Some((profile, note)))
+    let assumed = (!settled).then(|| {
+        F3dLossCode::FeatureProfileRegionIdentitiesStale.note(format!(
+            "Feature {feature} reads its profile with the tracked curves {current:?} in place of the curves {:?}, which its Sketch does not hold.",
+            absent.identities
+        ))
+    });
+    Ok(Some(CurrentProfile {
+        selected: profile,
+        assumed,
+    }))
 }
 
 /// Whether `profile` states whole loops of the Sketch and a held curve that

@@ -90,6 +90,8 @@ struct Case<'a> {
     segments: &'a [Segment],
     /// The loops of one region, each with whether it is the exterior loop.
     loops: &'a [(bool, &'a [Stored])],
+    /// Whether the region has itself as its one further region.
+    further: bool,
     tracked: Vec<TrackedCurve>,
     /// The curves of the one Sketch loop.
     profile: &'a [u64],
@@ -103,6 +105,7 @@ impl Default for Case<'_> {
             form: Form::Nested,
             segments: &RECTANGLE,
             loops: &LEFT_REGION,
+            further: false,
             tracked: grown(),
             profile: &[BOTTOM, RIGHT, TOP, LEFT],
             group: false,
@@ -166,6 +169,20 @@ impl Bound {
                 stale
             })
             .collect()
+    }
+
+    fn assert_settled(&self) {
+        assert!(self.losses.is_empty(), "{:?}", self.losses);
+        assert!(!self.inferred);
+    }
+
+    /// One loss names the tracked and the lost curves.
+    fn assert_assumed(&self, tracked: &str, lost: &str) {
+        assert_eq!(self.codes(), [true]);
+        assert!(self.inferred);
+        let message = &self.losses[0].message;
+        assert!(message.contains(tracked), "{message}");
+        assert!(message.contains(lost), "{message}");
     }
 
     fn assert_native(&self) {
@@ -235,6 +252,11 @@ fn bind(case: Case<'_>) -> Bound {
             json!({"member_count_offset": 340, "members": members, "hole": !outer})
         })
         .collect::<Vec<_>>();
+    let atomic_regions = if case.further {
+        json!([{"region_ordinal": 0, "loop_count_offset": 500, "loops": regions}])
+    } else {
+        json!([])
+    };
     let operand: DesignSketchProfileOperand = json::from_value(json!({
         "scope_reference_ordinal": 0, "record_index": 10, "byte_offset": 10,
         "class_tag": "343", "asset_id": "01234567-89ab-cdef-0123-456789abcdef",
@@ -242,7 +264,7 @@ fn bind(case: Case<'_>) -> Bound {
         "entity_reference_offset": 100, "paired_class_tag": "265", "paired_byte_offset": 200,
         "region_selection": {
             "record_index": 13, "byte_offset": 300, "class_tag": "302", "region_count_offset": 336,
-            "regions": regions,
+            "regions": regions, "atomic_regions": atomic_regions,
             "companion_class_tag": "260", "companion_byte_offset": 700,
         }
     }))
@@ -393,10 +415,11 @@ fn a_tracked_curve_between_the_same_neighbours_replaces_a_lost_curve() {
             ..Case::default()
         });
         assert_eq!(bound.outline(), bound.curves(&WHOLE));
-        assert_eq!(bound.codes(), [true]);
-        assert!(bound.inferred);
-        assert!(bound.losses[0].message.contains("{106}"));
-        assert!(bound.losses[0].message.contains("{115}"));
+        if form == Form::Nested {
+            bound.assert_settled();
+        } else {
+            bound.assert_assumed("{106}", "{115}");
+        }
     }
 }
 
@@ -439,6 +462,7 @@ fn a_run_of_lost_curves_takes_the_run_of_tracked_curves() {
         ..Case::default()
     });
     assert_eq!(bound.outline(), bound.curves(&WHOLE));
+    bound.assert_settled();
 
     // Both curves of a join have to name each other.
     let bound = bind(Case {
@@ -447,6 +471,72 @@ fn a_run_of_lost_curves_takes_the_run_of_tracked_curves() {
         ..Case::default()
     });
     bound.assert_native();
+}
+
+/// The one held curve of the loop stands on both sides of the run. The table
+/// then gives the tracked run in two directions, and the loop has one.
+#[test]
+fn a_run_between_both_ends_of_one_curve_is_an_assumed_reading() {
+    let stored: [Stored; 3] = [
+        (BOTTOM, false, [1, 1]),
+        (DIVIDER, false, [1, 1]),
+        (SECOND, false, [1, 1]),
+    ];
+    let loops: [(bool, &[Stored]); 1] = [(true, &stored)];
+    let bound = bind(Case {
+        loops: &loops,
+        tracked: vec![
+            track(DIVIDER, BOTTOM, SECOND),
+            track(SECOND, DIVIDER, BOTTOM),
+            track(RIGHT, BOTTOM, TOP),
+            track(TOP, RIGHT, LEFT),
+            track(LEFT, TOP, BOTTOM),
+        ],
+        ..Case::default()
+    });
+    assert_eq!(bound.outline(), bound.curves(&WHOLE));
+    bound.assert_assumed("{106, 109, 112}", "{115, 118}");
+}
+
+/// Each lost curve has its own replacement between two held curves.
+#[test]
+fn two_separate_runs_are_an_assumed_reading() {
+    const CORNER: u64 = 205;
+    let mut segments = RECTANGLE.to_vec();
+    segments[3] = (LEFT, (-5.0, 5.0), (0.0, 0.0));
+    segments.push((CORNER, (0.0, 10.0), (-5.0, 5.0)));
+    let stored: [Stored; 5] = [
+        (BOTTOM, false, [1, 1]),
+        (DIVIDER, false, [1, 1]),
+        (TOP, false, [1, 1]),
+        (CORNER, false, [1, 1]),
+        (SECOND, false, [1, 1]),
+    ];
+    let loops: [(bool, &[Stored]); 1] = [(true, &stored)];
+    let bound = bind(Case {
+        segments: &segments,
+        loops: &loops,
+        tracked: vec![
+            track(DIVIDER, BOTTOM, TOP),
+            track(SECOND, CORNER, BOTTOM),
+            track(RIGHT, BOTTOM, TOP),
+            track(LEFT, CORNER, BOTTOM),
+        ],
+        ..Case::default()
+    });
+    let expected = [BOTTOM, RIGHT, TOP, CORNER, LEFT].map(|id| (id, false));
+    assert_eq!(bound.outline(), bound.curves(&expected));
+    bound.assert_assumed("{106, 112}", "{115, 118}");
+}
+
+#[test]
+fn a_region_with_a_further_region_is_an_assumed_reading() {
+    let bound = bind(Case {
+        further: true,
+        ..Case::default()
+    });
+    assert_eq!(bound.outline(), bound.curves(&WHOLE));
+    bound.assert_assumed("{106}", "{115}");
 }
 
 #[test]
