@@ -39,6 +39,7 @@ use super::direct_face::move_transform_prefix_losses;
 use super::direct_face::move_transform_references_loss;
 use super::draft::exact_draft_operation_with_owners;
 use super::emboss::exact_emboss_construction;
+use super::extrude::side_controls::exact_extrude_side_controls;
 use super::extrude::walls::exact_extrude_walls;
 use super::extrude::{
     exact_extrude_prologue_with_canonical_length, exact_typed_extrude_prologue, ExtrudeScopeSpan,
@@ -1024,10 +1025,10 @@ fn decode_header_chunk(
             let construction =
                 exact_fixed_fillet_parameters(bytes, records, &scope, parameters, parameter_owners);
             let sets = fillet_set_list(bytes, records, &scope, parameters, parameter_owners)
-                .map(|(sets, padding_holds_bytes)| {
-                    if padding_holds_bytes {
+                .map(|(sets, third_flag_is_set)| {
+                    if third_flag_is_set {
                         losses.push(crate::loss::F3dLossCode::FeatureFilletPaddingAssumed.note(format!(
-                            "Fillet {} stores nonzero bytes in the padding of its compact flag run or set frames; they are read as padding (DR-390).",
+                            "Fillet {} stores a nonzero third byte in its compact flag run; it is read as padding (DR-390).",
                             scope.id
                         )));
                     }
@@ -2822,6 +2823,9 @@ pub(in crate::design::decode) fn parse_parameter_scope_with_type_guid(
             .and_then(|prologue| {
                 exact_extrude_walls(bytes, prologue, *reference_count_at, reference_members)
             });
+        let extrude_side_controls = extrude_prologue.and_then(|prologue| {
+            exact_extrude_side_controls(bytes, prologue, typed_references, reference_members)
+        });
         let coil_discriminators = if family == Some(DesignFeatureFamily::Coil) {
             exact_coil_discriminators(bytes, start, paired_at, &kind, reference_members)
         } else {
@@ -2965,6 +2969,7 @@ pub(in crate::design::decode) fn parse_parameter_scope_with_type_guid(
             {
                 let construction = Some(scope::DesignExtrudeScope {
                     extrude_prologue: Some(prologue),
+                    extrude_side_controls,
                     extrude_walls,
                     ..scope::DesignExtrudeScope::default()
                 });
