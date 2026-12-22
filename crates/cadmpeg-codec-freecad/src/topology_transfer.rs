@@ -428,6 +428,7 @@ struct Builder<'a, 'c, 'r, 'p> {
     emitted_curves: HashSet<CurveId>,
     emitted_surfaces: HashSet<SurfaceId>,
     emitted_triangulations: HashSet<usize>,
+    /// The parameter range of each parameter curve that reached the model.
     pcurve_ranges: HashMap<PcurveRepresentation, Option<[FiniteReal; 2]>>,
     body_scope: Located,
     locations: Locations,
@@ -524,19 +525,19 @@ impl<'a, 'c, 'r, 'p> Builder<'a, 'c, 'r, 'p> {
                 continue;
             };
             for (representation_index, representation) in representations.iter().enumerate() {
-                let (primary, secondary, surface, parameter_range) = match representation {
+                let (curves, surface, parameter_range) = match representation {
                     TextEdgeRepresentation::Pcurve {
                         curve,
                         surface,
                         parameter_range,
                         ..
-                    } => (*curve, None, *surface, *parameter_range),
+                    } => (std::slice::from_ref(curve), *surface, *parameter_range),
                     TextEdgeRepresentation::PcurvePair {
                         curves,
                         surface,
                         parameter_range,
                         ..
-                    } => (curves[0], Some(curves[1]), *surface, *parameter_range),
+                    } => (curves.as_slice(), *surface, *parameter_range),
                     _ => continue,
                 };
                 let parameter_affine = self
@@ -544,80 +545,51 @@ impl<'a, 'c, 'r, 'p> Builder<'a, 'c, 'r, 'p> {
                     .surfaces
                     .get(surface - 1)
                     .map(|surface| surface_parameter_affine(face_support_surface(surface)));
-                let primary_read =
-                    match pcurve_geometry(self.ctx, &self.tables.curve2ds[primary - 1]) {
-                        Ok(geometry) => geometry,
-                        Err(PcurveGeometryError::Resource(error)) => return Err(error),
-                        Err(error) => {
-                            self.losses
-                                .push(pcurve_loss(&self.payload.id, primary, Some(&error)));
-                            continue;
-                        }
-                    };
-                if let Some(geometry) = &primary_read {
-                    self.pcurve_ranges.insert(
-                        (position + 1, representation_index, false),
-                        normalize_pcurve_parameter_range(geometry, Some(parameter_range)),
-                    );
-                }
-                let Some(primary_geometry) = primary_read
-                    .and_then(|geometry| transformed_pcurve_geometry(geometry, parameter_affine))
-                else {
-                    self.losses
-                        .push(pcurve_loss(&self.payload.id, primary, None));
-                    continue;
-                };
-                let primary_range =
-                    normalize_pcurve_parameter_range(&primary_geometry, Some(parameter_range));
-                ir.geometry.pcurves.push(Pcurve {
-                    id: self.pcurve_id(position + 1, representation_index, false)?,
-                    geometry: primary_geometry,
-                    metadata: PcurveMetadata::general(None, primary_range.map(Into::into), None),
-                });
-                if let Some(secondary) = secondary {
-                    let secondary_read =
-                        match pcurve_geometry(self.ctx, &self.tables.curve2ds[secondary - 1]) {
-                            Ok(geometry) => geometry,
-                            Err(PcurveGeometryError::Resource(error)) => return Err(error),
-                            Err(error) => {
-                                self.losses.push(pcurve_loss(
-                                    &self.payload.id,
-                                    secondary,
-                                    Some(&error),
-                                ));
-                                continue;
-                            }
-                        };
-                    if let Some(geometry) = &secondary_read {
-                        self.pcurve_ranges.insert(
-                            (position + 1, representation_index, true),
-                            normalize_pcurve_parameter_range(geometry, Some(parameter_range)),
-                        );
-                    }
-                    let Some(secondary_geometry) = secondary_read.and_then(|geometry| {
-                        transformed_pcurve_geometry(geometry, parameter_affine)
-                    }) else {
-                        self.losses
-                            .push(pcurve_loss(&self.payload.id, secondary, None));
-                        continue;
-                    };
-                    let secondary_range = normalize_pcurve_parameter_range(
-                        &secondary_geometry,
-                        Some(parameter_range),
-                    );
-                    ir.geometry.pcurves.push(Pcurve {
-                        id: self.pcurve_id(position + 1, representation_index, true)?,
-                        geometry: secondary_geometry,
-                        metadata: PcurveMetadata::general(
-                            None,
-                            secondary_range.map(Into::into),
-                            None,
-                        ),
-                    });
+                for (curve, secondary) in curves.iter().zip([false, true]) {
+                    self.emit_pcurve(
+                        ir,
+                        (position + 1, representation_index, secondary),
+                        *curve,
+                        parameter_affine,
+                        parameter_range,
+                    )?;
                 }
             }
         }
 
+        Ok(())
+    }
+
+    fn emit_pcurve(
+        &mut self,
+        ir: &mut CadIr,
+        representation: PcurveRepresentation,
+        curve: usize,
+        parameter_affine: Option<SurfaceParameterAffine>,
+        parameter_range: [FiniteReal; 2],
+    ) -> Result<(), CodecError> {
+        let geometry = match pcurve_geometry(self.ctx, &self.tables.curve2ds[curve - 1]) {
+            Ok(geometry) => geometry
+                .and_then(|geometry| transformed_pcurve_geometry(geometry, parameter_affine)),
+            Err(PcurveGeometryError::Resource(error)) => return Err(error),
+            Err(error) => {
+                self.losses
+                    .push(pcurve_loss(&self.payload.id, curve, Some(&error)));
+                return Ok(());
+            }
+        };
+        let Some(geometry) = geometry else {
+            self.losses.push(pcurve_loss(&self.payload.id, curve, None));
+            return Ok(());
+        };
+        let range = normalize_pcurve_parameter_range(&geometry, Some(parameter_range));
+        let (edge, index, secondary) = representation;
+        ir.geometry.pcurves.push(Pcurve {
+            id: self.pcurve_id(edge, index, secondary)?,
+            geometry,
+            metadata: PcurveMetadata::general(None, range.map(Into::into), None),
+        });
+        self.pcurve_ranges.insert(representation, range);
         Ok(())
     }
 
@@ -1937,48 +1909,15 @@ impl<'a, 'c, 'r, 'p> Builder<'a, 'c, 'r, 'p> {
             }
         };
         let reversed = is_reversed(edge_use.orientation);
-        let (curve_index, parameter_range, secondary) = match representation {
-            TextEdgeRepresentation::Pcurve {
-                curve,
-                parameter_range,
-                ..
-            } => (*curve, *parameter_range, false),
-            TextEdgeRepresentation::PcurvePair {
-                curves,
-                parameter_range,
-                ..
-            } => {
-                let secondary = reversed;
-                (
-                    if secondary { curves[1] } else { curves[0] },
-                    *parameter_range,
-                    secondary,
-                )
-            }
+        let secondary = match representation {
+            TextEdgeRepresentation::Pcurve { .. } => false,
+            TextEdgeRepresentation::PcurvePair { .. } => reversed,
             _ => return Ok(None),
         };
-        let emitted = self
-            .pcurve_ranges
-            .get(&(edge_use.shape, index, secondary))
-            .copied();
-        let parameter_range = if let Some(range) = emitted {
-            range
-        } else {
-            let read = match pcurve_geometry(self.ctx, &self.tables.curve2ds[curve_index - 1]) {
-                Ok(geometry) => geometry,
-                Err(PcurveGeometryError::Resource(error)) => return Err(error),
-                Err(error) => {
-                    self.losses
-                        .push(pcurve_loss(&self.payload.id, curve_index, Some(&error)));
-                    return Ok(None);
-                }
-            };
-            let Some(geometry) = read else {
-                self.losses
-                    .push(pcurve_loss(&self.payload.id, curve_index, None));
-                return Ok(None);
-            };
-            normalize_pcurve_parameter_range(&geometry, Some(parameter_range))
+        // A curve that did not reach the model has its loss from the emission.
+        let Some(&parameter_range) = self.pcurve_ranges.get(&(edge_use.shape, index, secondary))
+        else {
+            return Ok(None);
         };
         Ok(Some((
             self.pcurve_id(edge_use.shape, index, secondary)?,

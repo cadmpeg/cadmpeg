@@ -909,7 +909,13 @@ fn legacy_map_payload(
             let bytes = u64_from_index(additional)
                 .checked_mul(u64_from_index(std::mem::size_of::<Vec<ElementMappedName>>()))
                 .ok_or_else(|| CodecError::Malformed("legacy element map size overflows".into()))?;
-            ctx.retain_bytes(bytes, "retain FreeCAD legacy element names")?;
+            ctx.admit_optional(bytes, 0, "retain FreeCAD legacy element names")
+                .map_err(|limit| {
+                    CodecError::NotImplemented(format!(
+                        "legacy element map with an unmapped index range: {}",
+                        CodecError::from(limit)
+                    ))
+                })?;
             for _ in 0..additional {
                 names.push(Vec::new());
             }

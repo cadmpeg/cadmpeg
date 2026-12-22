@@ -526,31 +526,38 @@ fn rejects_legacy_element_count_and_side_entry_errors() {
 }
 
 #[test]
-fn legacy_index_gaps_are_charged_to_the_retained_budget() {
-    let parse_map = |record: &str| {
-        let property = test_property(
+fn a_legacy_index_gap_past_the_retained_budget_gives_up_its_map_alone() {
+    let property = |record: &str| {
+        test_property(
             "Part::PropertyPartShape",
             &format!(r#"<Property><Part/><ElementMap count="1">{record}</ElementMap></Property>"#),
-        );
-        let arena = DecodeArena::new();
-        let mut policy = DecodePolicy::service();
-        policy.limits.max_retained_bytes = 1 << 16;
-        let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).unwrap();
-        parse(
-            &ctx,
-            br#"<Document FileVersion="2"/>"#,
-            Some(2),
-            &[property],
-            &[],
-            &mut Vec::new(),
         )
-        .map(|(_, maps)| maps.len())
     };
-    assert_eq!(parse_map("Face3 stable 0").unwrap(), 1);
-    assert!(matches!(
-        parse_map("Face900000 stable 0"),
-        Err(CodecError::ResourceLimit(_))
-    ));
+    let gap = property("Face900000 stable 0");
+    let mut near = property("Face3 stable 0");
+    near.id.push_str("-near");
+    let arena = DecodeArena::new();
+    let mut policy = DecodePolicy::service();
+    policy.limits.max_retained_bytes = 1 << 16;
+    let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).unwrap();
+    let xml = ctx
+        .parse_xml(r#"<Document FileVersion="2"/>"#, "document")
+        .unwrap();
+    let mut given_up = Vec::new();
+    let (_, maps) = super::parse(
+        &ctx,
+        &xml,
+        Some(2),
+        &[gap, near.clone()],
+        &[],
+        &mut Vec::new(),
+        &mut given_up,
+    )
+    .unwrap();
+    assert_eq!(given_up.len(), 1);
+    assert_eq!(maps.len(), 1);
+    assert_eq!(maps[0].property, near.id);
+    ctx.retain_bytes(1, "later part of the document").unwrap();
 }
 
 #[test]
