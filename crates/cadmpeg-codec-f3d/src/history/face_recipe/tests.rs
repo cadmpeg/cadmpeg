@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 use super::{fan_matches, FaceRecipeIndex};
-use crate::history::edge_operand_history::{read_recipe_node, EdgeReading};
+use crate::design::edge_resolve::group_edges::{bind, BindInputs, GroupEdges};
+use crate::history::edge_operand_history::{
+    read_recipe_node, release_shared_node_edges, EdgeReading, FirstSide, NodeEdge,
+};
 use crate::history::topology_cache::TopologyQueryCache;
 use crate::history_records::{
     AsmHistoricalCoedge, AsmHistoricalEdge, AsmHistoricalRelation, AsmHistoricalTopology,
@@ -200,14 +203,20 @@ fn an_edge_recipe_binds_the_edge_of_operands_zero_and_one_by_its_end_fans() {
 
 /// An edge operand with `program` and the prefix references of [`operand`].
 fn edge_operand(program: &[i32]) -> DesignEdgeOperand {
+    edge_operand_at(20, program)
+}
+
+fn edge_operand_at(record: u32, program: &[i32]) -> DesignEdgeOperand {
     let mut edge: DesignEdgeOperand = json::from_value(cadmpeg_core::json!({
-        "id": "f3d:Design/BulkStream.dat:design-edge-operand#20", "scope_record_index": 10,
-        "scope_reference_ordinal": 0, "record_index": 20, "byte_offset": 0,
+        "id": format!("f3d:Design/BulkStream.dat:design-edge-operand#{record}"),
+        "scope_record_index": 10,
+        "scope_reference_ordinal": 0, "record_index": record, "byte_offset": 0,
         "class_tag": "361", "paired_byte_offset": 16, "paired_class_tag": "262",
-        "recipe_record_index": 23, "recipe_record_byte_offset": 32,
-        "recipe_id": "f3d:Design/BulkStream.dat:construction-recipe#23", "recipe_prefix_offset": 43,
+        "recipe_record_index": record + 3, "recipe_record_byte_offset": 32,
+        "recipe_id": format!("f3d:Design/BulkStream.dat:construction-recipe#{}", record + 3),
+        "recipe_prefix_offset": 43,
         "recipe_prefix_bytes": "", "recipe_references": [], "recipe_program_offset": 0,
-        "recipe_program": program, "next_record_index": 24, "next_byte_offset": 160
+        "recipe_program": program, "next_record_index": record + 4, "next_byte_offset": 160
     }))
     .unwrap();
     edge.recipe_references = operand().recipe_references;
@@ -270,6 +279,134 @@ fn a_recipe_node_with_a_name_without_a_face_is_an_assumption_unless_the_first_si
         let mut queries = TopologyQueryCache::default();
         let reading = read_recipe_node(&mut edge, EdgeReading::Plain, &topology, &mut queries);
         assert_eq!((edge.resolved_edge_slot, reading), (Some(10), expected));
+    }
+}
+
+/// Two members of one operation cannot select the same edge, so a member whose
+/// edge its node alone gives returns to its first side.
+#[test]
+fn a_node_edge_that_another_member_selects_returns_to_the_first_side() {
+    let program = edge_program(&[&[1, 0, 2], &[1, 3, 0]]);
+    let none = (None, EdgeReading::Plain);
+    let first = (Some(12), EdgeReading::Inferred);
+    // The edge of each member, and the first side of each edge of a node.
+    for (edges, first_sides, expected, notes) in [
+        (
+            [Some(10), Some(11), None],
+            [Some(none), Some(first), None],
+            [Some(10), Some(11), None],
+            vec![],
+        ),
+        (
+            [Some(10), Some(10), Some(11)],
+            [Some(none), Some(first), None],
+            [None, Some(12), Some(11)],
+            vec![(1, 12)],
+        ),
+        // The edge that one member returns to is the edge of another node.
+        (
+            [Some(12), Some(10), Some(10)],
+            [Some(none), Some(first), None],
+            [None, Some(12), Some(10)],
+            vec![(1, 12)],
+        ),
+        // The first sides of two members can select one edge.
+        (
+            [Some(10), Some(10), None],
+            [None, None, None],
+            [Some(10), Some(10), None],
+            vec![],
+        ),
+    ] {
+        let mut operands = [20, 30, 40].map(|record| edge_operand_at(record, &program));
+        for (operand, edge) in operands.iter_mut().zip(edges) {
+            operand.resolved_edge_slot = edge;
+        }
+        let node_edges = first_sides
+            .into_iter()
+            .enumerate()
+            .filter_map(|(position, first_side)| {
+                let (slot, reading) = first_side?;
+                Some(NodeEdge {
+                    position,
+                    state_id: 4,
+                    first_side: FirstSide { slot, reading },
+                })
+            })
+            .collect();
+        let mut inferred = Vec::new();
+        release_shared_node_edges(&mut operands, node_edges, &mut inferred);
+        assert_eq!(operands.map(|operand| operand.resolved_edge_slot), expected);
+        let inferred = inferred
+            .into_iter()
+            .map(|(position, reading, _, state, edge)| {
+                assert_eq!((reading, state), (EdgeReading::Inferred, 4));
+                (position, edge)
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(inferred, notes);
+    }
+}
+
+/// The members of a constant-radius group that the node does not resolve take
+/// the blend edges that are left, by their endpoint clauses.
+#[test]
+fn a_blend_group_orders_the_members_that_its_nodes_leave_open() {
+    let topology = topology();
+    let program = edge_program(&[&[1, 0, 2], &[1, 3, 0]]);
+    let group: crate::records::topology::construction::DesignConstructionOperandGroup =
+        json::from_value(cadmpeg_core::json!({
+            "id": "f3d:Design/BulkStream.dat:design-construction-operand-group#2",
+            "scope_record_index": 10, "scope_reference_ordinal": 0,
+            "record_index": 2, "byte_offset": 0, "class_tag": "300",
+            "members": [20, 30, 40], "member_offsets": [0, 11, 22],
+            "frame": {
+                "layout": "counted", "member_count_offset": 0,
+                "identity_record_index": 9, "identity_record_offset": 0,
+                "opaque_index": 1, "opaque_index_offset": 18,
+                "opaque_scalar": 1.0, "opaque_scalar_offset": 22, "variant": false
+            },
+            "role": 0x10_0000_0000u64, "role_offset": 0,
+            "paired_class_tag": "258", "paired_byte_offset": 0
+        }))
+        .unwrap();
+    // The node of the last member binds edge 10. The clauses of the others
+    // bind the given edges.
+    for (clauses, expected, assumed) in [
+        ([&[12, 15][..], &[12][..]], [15, 12, 10], false),
+        ([&[][..], &[12, 15][..]], [12, 15, 10], true),
+    ] {
+        let mut operands = [20, 30, 40].map(|record| edge_operand_at(record, &program));
+        for (operand, clause) in operands.iter_mut().zip(clauses) {
+            operand.clause_edge_slots = clause.to_vec();
+        }
+        operands[2].transition_deleted_edge_slots = vec![10, 12, 15];
+        let mut queries = TopologyQueryCache::default();
+        read_recipe_node(
+            &mut operands[2],
+            EdgeReading::Plain,
+            &topology,
+            &mut queries,
+        );
+        let mut groups = [group.clone()];
+        let mut losses = Vec::new();
+        bind(
+            &mut groups,
+            &BindInputs {
+                scopes: &[],
+                histories: &[],
+                scope_histories: &std::collections::HashMap::default(),
+                selected: &[(group.id.clone(), GroupEdges::state(4, [10, 12, 15]))].into(),
+                operands: &operands,
+                identities: &[],
+                equal_radius_blend_groups: &[group.id.clone()].into(),
+            },
+            &mut losses,
+        );
+        let selected = groups[0].selected.as_ref().unwrap();
+        assert_eq!(selected.member_slots, expected.map(Some));
+        assert_eq!(selected.inferred, assumed);
+        assert_eq!(losses.len(), usize::from(assumed));
     }
 }
 

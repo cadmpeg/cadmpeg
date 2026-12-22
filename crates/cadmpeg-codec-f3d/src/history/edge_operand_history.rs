@@ -55,6 +55,22 @@ pub(super) struct EdgeOperandBatch {
     first_error: Option<(usize, cadmpeg_core::CodecError)>,
     face_boundaries: FaceBoundaryArena,
     inferred: Vec<(usize, EdgeReading, String, i64, i64)>,
+    node_edges: Vec<NodeEdge>,
+}
+
+/// An operand whose edge its recipe node gives, in place of the edge and the
+/// reading of its first side.
+pub(super) struct NodeEdge {
+    pub(super) position: usize,
+    pub(super) state_id: i64,
+    pub(super) first_side: FirstSide,
+}
+
+/// The edge that the first side of an operand gives, and its reading.
+#[derive(Clone, Copy)]
+pub(super) struct FirstSide {
+    pub(super) slot: Option<i64>,
+    pub(super) reading: EdgeReading,
 }
 
 pub(super) struct EdgeOperandPlan<'a> {
@@ -323,9 +339,16 @@ impl EdgeOperandPlan<'_> {
                 &mut caches,
                 &mut batch.face_boundaries,
             ) {
-                Ok(EdgeReading::Plain) => {}
-                Ok(reading) => {
-                    if let Some(edge) = operand.resolved_edge_slot {
+                Ok((reading, first_side)) => {
+                    if operand.resolved_edge_slot != first_side.slot {
+                        batch.node_edges.push(NodeEdge {
+                            position,
+                            state_id: previous.state_id,
+                            first_side,
+                        });
+                    }
+                    let edge = operand.resolved_edge_slot;
+                    if let Some(edge) = edge.filter(|_| reading != EdgeReading::Plain) {
                         batch.inferred.push((
                             position,
                             reading,
@@ -355,9 +378,11 @@ impl EdgeOperandPlan<'_> {
         cadmpeg_core::CodecError,
     > {
         let mut face_boundaries = FaceBoundaryArena::default();
+        let mut node_edges = Vec::new();
         for batch in results {
             face_boundaries.absorb(batch.face_boundaries);
             self.inferred.extend(batch.inferred);
+            node_edges.extend(batch.node_edges);
             if let Some((position, error)) = batch.first_error {
                 keep_first_error(&mut self.first_error, position, error);
             }
@@ -365,6 +390,7 @@ impl EdgeOperandPlan<'_> {
         if let Some((_, error)) = self.first_error {
             return Err(error);
         }
+        release_shared_node_edges(operands, node_edges, &mut self.inferred);
         let scope_index = super::binding_histories::scope_index(scopes);
         bind_cross_history_pattern_direction_edges(
             operands,
@@ -515,7 +541,7 @@ pub(super) fn bind_historical_edge_operand<'a>(
     recipe_record_indices: &crate::history_records::fast_map::FastMap<&str, i32>,
     caches: &mut EdgeOperandCaches<'a>,
     face_boundaries: &mut FaceBoundaryArena,
-) -> Result<EdgeReading, cadmpeg_core::CodecError> {
+) -> Result<(EdgeReading, FirstSide), cadmpeg_core::CodecError> {
     let reading = bind_first_side_edge(
         operand,
         transition,
@@ -523,6 +549,10 @@ pub(super) fn bind_historical_edge_operand<'a>(
         caches,
         face_boundaries,
     )?;
+    let first_side = FirstSide {
+        slot: operand.resolved_edge_slot,
+        reading,
+    };
     let treatment = matches!(
         crate::design::design_feature_family(&transition.scope.kind()),
         Some(
@@ -530,7 +560,7 @@ pub(super) fn bind_historical_edge_operand<'a>(
                 | crate::design::DesignFeatureFamily::Chamfer
         )
     );
-    Ok(if treatment {
+    let reading = if treatment {
         read_recipe_node(
             operand,
             reading,
@@ -539,7 +569,75 @@ pub(super) fn bind_historical_edge_operand<'a>(
         )
     } else {
         reading
-    })
+    };
+    Ok((reading, first_side))
+}
+
+/// Whether another operand of its scope selects the edge of each of
+/// `node_edges`.
+fn shared_edges(
+    operands: &[crate::records::topology::edge_identity::DesignEdgeOperand],
+    node_edges: &[NodeEdge],
+) -> Vec<bool> {
+    let mut members = HashMap::<_, BTreeSet<u32>>::new();
+    for operand in operands {
+        if let Some(edge) = crate::design::edge_resolve::resolved_edge_operand(operand) {
+            let stream = crate::ids::native_stream(&operand.id);
+            members
+                .entry((stream, operand.scope_record_index, edge))
+                .or_default()
+                .insert(operand.record_index());
+        }
+    }
+    node_edges
+        .iter()
+        .map(|node| {
+            let operand = &operands[node.position];
+            let stream = crate::ids::native_stream(&operand.id);
+            operand.resolved_edge_slot.is_some_and(|edge| {
+                members
+                    .get(&(stream, operand.scope_record_index, edge))
+                    .is_some_and(|members| members.len() > 1)
+            })
+        })
+        .collect()
+}
+
+/// Gives each operand of `node_edges` back the edge of its first side while
+/// another operand of its scope selects the same edge: an operation treats an
+/// edge once, so one of the two names a like-named copy.
+pub(super) fn release_shared_node_edges(
+    operands: &mut [crate::records::topology::edge_identity::DesignEdgeOperand],
+    mut node_edges: Vec<NodeEdge>,
+    inferred: &mut Vec<(usize, EdgeReading, String, i64, i64)>,
+) {
+    while !node_edges.is_empty() {
+        let shared = shared_edges(operands, &node_edges);
+        if !shared.contains(&true) {
+            return;
+        }
+        let mut kept = Vec::new();
+        for (node, shared) in node_edges.into_iter().zip(shared) {
+            if !shared {
+                kept.push(node);
+                continue;
+            }
+            let FirstSide { slot, reading } = node.first_side;
+            let operand = &mut operands[node.position];
+            operand.resolved_edge_slot = slot;
+            inferred.retain(|(position, ..)| *position != node.position);
+            if let Some(edge) = slot.filter(|_| reading != EdgeReading::Plain) {
+                inferred.push((
+                    node.position,
+                    reading,
+                    operand.id.clone(),
+                    node.state_id,
+                    edge,
+                ));
+            }
+        }
+        node_edges = kept;
+    }
 }
 
 /// Binds the history candidates of `operand` and the edge that its first side
@@ -1003,7 +1101,9 @@ pub(super) fn read_recipe_node<'a>(
         .any(|reference| reference.candidate_faces.is_empty());
     match edges.as_slice() {
         [edge] if operand.transition_deleted_edge_slots.contains(edge) => {
-            match operand.resolved_edge_slot.replace(*edge) {
+            let first_side = crate::design::edge_resolve::resolved_edge_operand(operand);
+            operand.resolved_edge_slot = Some(*edge);
+            match first_side {
                 Some(first_side)
                     if first_side != *edge
                         && operand.transition_deleted_edge_slots.contains(&first_side) =>
@@ -1054,7 +1154,7 @@ pub(crate) fn node_over_first_side_note(
     first_side: i64,
 ) -> cadmpeg_ir::report::loss::LossNote {
     crate::loss::F3dLossCode::HistoricalEdgeSelectionRecipeNodeAssumed.note(format!(
-        "edge operand {operand} reads edge slot {edge} of history state {state} from its recipe as one face-recipe node, in place of edge slot {first_side} that the recipe's first side selects. The operation deletes both edges, so the reading assumes that the node names the selected edge (DR-4191)."
+        "edge operand {operand} reads edge slot {edge} of history state {state} from its recipe as one face-recipe node, in place of edge slot {first_side} that the first-side readings of the recipe select. The operation deletes both edges, so the reading assumes that the node names the selected edge (DR-4191)."
     ))
 }
 
