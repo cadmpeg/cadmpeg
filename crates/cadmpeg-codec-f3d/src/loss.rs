@@ -300,6 +300,9 @@ pub(crate) enum F3dLossCode {
     /// suppression, a lock, or a light bulb that is off, which the assembly
     /// joint does not state.
     AssemblyJointStateNative,
+    /// Occurrences without a stated grounding, because the design has a pin
+    /// feature whose occurrence stays native.
+    AssemblyOccurrencePinNative,
     /// A joint feature whose set tail state bytes or configured suppression
     /// disagree with the suppression byte of its motion record. The feature
     /// keeps the stated suppression.
@@ -1622,6 +1625,7 @@ impl F3dLossCode {
             Self::AssemblyRigidGroupMajorityAssumed => "assembly.rigid-group-majority-assumed",
             Self::AssemblyJointActivationAssumed => "assembly.joint-activation-assumed",
             Self::AssemblyJointStateNative => "assembly.joint-state-native",
+            Self::AssemblyOccurrencePinNative => "assembly.occurrence-pin-native",
             Self::AssemblyJointSuppressionConflict => "assembly.joint-suppression-conflict",
             Self::AssemblyJointMotionAssumedRigid => "assembly.joint-motion-assumed-rigid",
             Self::AssemblyJointSlideAxisAssumed => "assembly.joint-slide-axis-assumed",
@@ -2628,6 +2632,7 @@ impl F3dLossCode {
             | Self::AssemblyRigidGroupMajorityAssumed
             | Self::AssemblyJointActivationAssumed
             | Self::AssemblyJointStateNative
+            | Self::AssemblyOccurrencePinNative
             | Self::AssemblyJointSuppressionConflict
             | Self::AssemblyJointMotionAssumedRigid
             | Self::AssemblyJointSlideAxisAssumed
@@ -3664,6 +3669,7 @@ impl F3dLossCode {
             | Self::AssemblyRigidGroupMajorityAssumed
             | Self::AssemblyJointActivationAssumed
             | Self::AssemblyJointStateNative
+            | Self::AssemblyOccurrencePinNative
             | Self::AssemblyJointSuppressionConflict
             | Self::AssemblyJointMotionAssumedRigid
             | Self::AssemblyJointSlideAxisAssumed
@@ -4033,6 +4039,7 @@ mod tests {
                 "assembly.joint-activation-assumed",
                 "assembly.rigid-group-majority-assumed",
                 "assembly.joint-state-native",
+                "assembly.occurrence-pin-native",
                 "assembly.joint-suppression-conflict",
                 "assembly.joint-motion-assumed-rigid",
                 "assembly.joint-slide-axis-assumed",
