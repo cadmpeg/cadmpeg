@@ -787,8 +787,27 @@ pub(super) fn bind_historical_edge_operand<'a>(
         if operand.resolved_edge_slot.is_some() {
             return Ok(EdgeReading::OneSideZeroBased);
         }
+        operand.resolved_edge_slot = recipe_node_edge(operand, topology, topology_queries);
     }
     Ok(EdgeReading::Plain)
+}
+
+/// The one edge of `topology` that the recipe of `operand` binds as a
+/// face-recipe node and that the owning transition deletes.
+fn recipe_node_edge<'a>(
+    operand: &crate::records::topology::edge_identity::DesignEdgeOperand,
+    topology: &'a AsmHistoricalTopology,
+    topology_queries: &mut TopologyQueryCache<'a>,
+) -> Option<i64> {
+    let structure = operand.recipe_structure.as_ref()?;
+    let edges = topology_queries
+        .face_recipes
+        .get(topology, super::face_recipe::FaceRecipeIndex::new)
+        .recipe_edges(structure, &operand.recipe_references);
+    match edges.as_slice() {
+        [edge] if operand.transition_deleted_edge_slots.contains(edge) => Some(*edge),
+        _ => None,
+    }
 }
 
 /// The note for an edge operand whose edge the faces its recipe's first
