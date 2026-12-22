@@ -54,6 +54,7 @@ mod helix_axes;
 mod hidden_bodies;
 mod member_bindings;
 mod native_carry;
+mod occurrence_poses;
 mod revision_changes;
 mod suppressed_groups;
 mod tail_states;
@@ -686,6 +687,7 @@ struct Outcome {
     evaluations: Vec<Evaluation>,
     carried: Vec<UnknownRecord>,
     losses: Vec<LossNote>,
+    pose_gap: PoseGap,
     /// The decode context holds a resource refusal after the walk.
     refused: bool,
     /// The number of steps of each walk.
@@ -846,12 +848,14 @@ fn run_stopping(
     );
     losses.extend(marked(definition, &histories, &marks));
     let emitted = super::emitted_planned(&planned, &entries, &evaluations);
-    losses.extend(PoseGap::new(definition, &entries, &planned[..emitted]).loss(|_| false));
+    let pose_gap = PoseGap::new(definition, &entries, &planned[..emitted]);
+    losses.extend(pose_gap.loss(|_| false));
     losses.extend(holding(definition, &entries, &planned[..emitted]));
     Outcome {
         evaluations,
         carried,
         losses,
+        pose_gap,
         refused: ctx.resource_refusal().is_some(),
         steps,
     }

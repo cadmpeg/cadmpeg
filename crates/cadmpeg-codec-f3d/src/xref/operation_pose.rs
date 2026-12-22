@@ -308,6 +308,18 @@ impl PoseEntry {
     }
 }
 
+#[cfg(test)]
+impl PoseEntry {
+    /// The entry of an operation with the flag pair `01 00`.
+    pub(crate) fn of_operation(operation_record_index: u64, matrix: [[f64; 4]; 4]) -> Self {
+        Self {
+            operation_record_index,
+            flags: [1, 0],
+            matrix,
+        }
+    }
+}
+
 /// The poses that the operations of a design give one occurrence.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct PoseHistory {
