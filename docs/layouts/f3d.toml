@@ -31802,16 +31802,16 @@ name = "profile_loop_curve_entry"
 parsed_by = "crates/cadmpeg-codec-f3d/src/design/decode/operands.rs"
 kind = "byte"
 section = "3.1"
-anchor = "Each entry is u32 `2`, the u64 sketch-curve primary identity"
+anchor = "Each entry is u32 `0` or `2`, the u64 sketch-curve primary identity"
 size = 40
-note = "The entry kind is 2 with typed references, and 3 or 2 with compact references. The traversal flag is the first of the three operands; DR-124 tracks its reading in typed entries."
+note = "The entry kind is 0 or 2 with typed references, and 3 or 2 with compact references. The traversal flag is the first of the three operands; DR-124 tracks its reading in typed entries."
 
 [[record.field]]
 name = "kind"
 offset = 0
 type = "u32"
 source = "spec"
-anchor = "Each entry is u32 `2`, the u64 sketch-curve primary identity"
+anchor = "Each entry is u32 `0` or `2`, the u64 sketch-curve primary identity"
 
 [[record.field]]
 name = "primary_id"

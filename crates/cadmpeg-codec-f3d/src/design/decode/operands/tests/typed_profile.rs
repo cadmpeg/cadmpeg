@@ -212,6 +212,30 @@ fn typed_profile_selection_reads_owner_scope_and_curve_loops() {
 }
 
 #[test]
+fn typed_profile_selection_reads_entry_kinds_zero_and_two() {
+    let bytes = chain(true);
+    let selection = parse(&bytes).expect("typed profile selection");
+    let with_kind = |kind: u32| {
+        let mut bytes = bytes.clone();
+        for entry in selection
+            .regions()
+            .flatten()
+            .flat_map(|loop_| &loop_.entries)
+        {
+            let kind_at = usize::try_from(entry.primary_id_offset).unwrap() - 4;
+            bytes[kind_at..kind_at + 4].copy_from_slice(&kind.to_le_bytes());
+        }
+        parse(&bytes)
+    };
+    for kind in [0, 2] {
+        assert_eq!(with_kind(kind).as_ref(), Some(&selection));
+    }
+    for kind in [1, 3] {
+        assert_eq!(with_kind(kind), None);
+    }
+}
+
+#[test]
 fn typed_profile_selection_rejects_a_chain_without_the_scope_record_or_exact_end() {
     // A changed chain prefix no longer names the Sketch scope.
     let mut bytes = chain(false);
