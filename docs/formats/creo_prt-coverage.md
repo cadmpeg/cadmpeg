@@ -1065,6 +1065,12 @@ carrier from a surface evaluation refusal. The first case retains
 `geometry.sampled-pcurve-evaluation-unresolved`. Both retain the sampled path.
 Synthetic tests assert the distinct outcomes and losses.
 
+Positional pcurve endpoint paths and their analytic vertex-domain
+intersections agree at the stored positional sample precision of `1e-7`
+relative. Fitted analytic carrier intersections do not discard a stored
+endpoint within that precision of every incident analytic carrier. Synthetic
+tests cover positional path agreement and analytic-domain retention.
+
 
 ### Reviewed scalar productions
 

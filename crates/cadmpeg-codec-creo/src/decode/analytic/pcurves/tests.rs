@@ -1316,6 +1316,70 @@ fn pcurve_plane_carrier_status_requires_a_unique_join() {
 }
 
 #[test]
+fn positional_pcurve_endpoint_agreement_uses_stored_sample_precision() {
+    let mut scan = crate::test_support::empty_container_scan();
+    scan.curves
+        .topology_rows
+        .push(crate::curve::CurveTopologyRow {
+            id: 7,
+            type_byte: 0,
+            feature_id: 0,
+            directions: [0x01, 0xf6],
+            faces: [std::num::NonZeroU32::new(10), std::num::NonZeroU32::new(11)],
+            next_edges: [7, 7],
+            offset: 0,
+        });
+    scan.curves.pcurves.push(crate::curve::PcurveEndpoints {
+        curve_id: 7,
+        faces: [10, 11].map(std::num::NonZeroU32::new),
+        face_0_endpoints: [[0.0, 1.0], [0.0, 3.0]],
+        face_1_endpoints: [[1.0 + 5.0e-8, 0.0], [3.0 + 5.0e-8, 0.0]],
+        offset: 0,
+    });
+    let mut ir = CadIr::empty();
+    ir.geometry.surfaces.extend([
+        Surface {
+            id: SurfaceId::mint("creo:visibgeom:surface#10".to_string()).expect("identity grammar"),
+            geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
+                cadmpeg_ir::geometry::analytic::PlaneSurface::try_new(
+                    Point3::new(0.0, 0.0, 0.0),
+                    Vector3::new(0.0, 0.0, 1.0),
+                    Vector3::new(1.0, 0.0, 0.0),
+                )
+                .expect("valid PlaneSurface fixture"),
+            )),
+            source_object: None,
+        },
+        Surface {
+            id: SurfaceId::mint("creo:visibgeom:surface#11".to_string()).expect("identity grammar"),
+            geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
+                cadmpeg_ir::geometry::analytic::PlaneSurface::try_new(
+                    Point3::new(0.0, 0.0, 0.0),
+                    Vector3::new(1.0, 0.0, 0.0),
+                    Vector3::new(0.0, 1.0, 0.0),
+                )
+                .expect("valid PlaneSurface fixture"),
+            )),
+            source_object: None,
+        },
+    ]);
+    let (evidence, diagnostics) = crate::decode::with_service_context(|ctx| {
+        pcurve_edge_endpoint_evidence_with_diagnostics(
+            ctx,
+            &scan,
+            &ir,
+            &crate::decode::source_carriers::SourceUnitCarriers::default(),
+        )
+    })
+    .expect("resolve positional pcurve endpoints at stored precision");
+    assert_eq!(
+        evidence.get(&7).map(|value| value.points),
+        Some([[0.0, 1.0, 0.0], [0.0, 3.0, 0.0]])
+    );
+    assert_eq!(diagnostics.accepted_records, 1);
+}
+
+#[test]
 fn pcurve_carrier_join_keeps_one_valid_face_path() {
     let mut scan = crate::test_support::empty_container_scan();
     scan.curves

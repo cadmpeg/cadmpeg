@@ -3337,7 +3337,9 @@ different path that has a complete carrier proof. Every carrier-proven path
 for one curve must agree on the ordered model-space endpoint pair. A path that
 conflicts with an already solved endpoint vertex is not evidence. When the
 incident carriers do not provide a unique supported join, retain the complete
-face paths and require their mapped endpoint pairs to agree.
+face paths and require their mapped endpoint pairs to agree. Positional
+endpoint paths and analytic vertex-domain intersections agree at the stored
+positional sample precision of `1e-7` relative.
 
 ### 4.2 `fc` curve bodies
 

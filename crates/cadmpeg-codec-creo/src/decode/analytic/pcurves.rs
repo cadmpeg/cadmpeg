@@ -466,8 +466,12 @@ pub(in crate::decode) fn mapped_pcurve_endpoints(
         )
     })?;
     Ok(
-        pcurve_endpoint_evidence_from_mapped_with_tolerance(&mapped.mapped, false, EPS_AGREE)
-            .map(|evidence| evidence.points),
+        pcurve_endpoint_evidence_from_mapped_with_tolerance(
+            &mapped.mapped,
+            false,
+            EPS_CURVE_SAMPLE,
+        )
+        .map(|evidence| evidence.points),
     )
 }
 
@@ -1335,7 +1339,7 @@ pub(super) fn pcurve_edge_endpoint_evidence_with_carriers(
         {
             paths.push(path);
         }
-        process_paths(curve_id, faces, paths, false, false, EPS_AGREE)?;
+        process_paths(curve_id, faces, paths, false, false, EPS_CURVE_SAMPLE)?;
     }
     for pcurve in &scan.curves.two_chart_pcurves {
         let faces = pcurve.faces.map(NonZeroU32::new);
