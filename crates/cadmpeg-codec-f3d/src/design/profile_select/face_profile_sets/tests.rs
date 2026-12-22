@@ -11,8 +11,9 @@ use cadmpeg_ir::report::loss::LossNote;
 use crate::design::extrude_travel::{ExtrudeTravel, TravelEnd, TravelSides, TravelStart};
 use crate::history_records::{
     AsmDeltaState, AsmHistoricalCarrierBinding, AsmHistoricalCoedge, AsmHistoricalCurveAxis,
-    AsmHistoricalEdge, AsmHistoricalOptionalCarrierBinding, AsmHistoricalPlane, AsmHistoricalPoint,
-    AsmHistoricalRelation, AsmHistoricalTopology, AsmHistory,
+    AsmHistoricalEdge, AsmHistoricalFaceSense, AsmHistoricalOptionalCarrierBinding,
+    AsmHistoricalPlane, AsmHistoricalPoint, AsmHistoricalRelation, AsmHistoricalTopology,
+    AsmHistory,
 };
 use crate::loss::F3dLossCode;
 use crate::records::feature::extrude::DesignExtrudeOperation;
@@ -98,6 +99,7 @@ fn caps_within(
         resolved,
         changed: &changed,
         new_body: false,
+        reversed: true,
         tolerance: TOLERANCE,
         limits,
     })
@@ -122,6 +124,7 @@ fn caps_given(
         resolved: &[],
         changed,
         new_body,
+        reversed: true,
         tolerance: TOLERANCE,
         limits,
     })
@@ -144,6 +147,7 @@ fn caps_resolved(
         resolved,
         changed,
         new_body: false,
+        reversed: true,
         tolerance: TOLERANCE,
         limits: LIMITS,
     })
@@ -765,6 +769,74 @@ fn a_resolved_face_alone_lets_a_selection_be_the_profile() {
     );
 }
 
+/// Faces 1 and 2 over the unit square on the plane z = 0, as two bodies meet
+/// there: the outward normal of face 1 is +z and that of face 2 is -z.
+fn meeting_faces() -> AsmHistoricalTopology {
+    let mut topology = Faces::new()
+        .rectangle(1, (0.0, 0.0), (1.0, 1.0), 0.0)
+        .rectangle(2, (0.0, 0.0), (1.0, 1.0), 0.0)
+        .topology;
+    for (face, forward) in [(1, true), (2, false)] {
+        topology
+            .face_senses
+            .push(AsmHistoricalFaceSense { face, forward });
+    }
+    topology
+}
+
+#[test]
+fn of_two_faces_at_one_place_the_travel_takes_the_one_that_faces_its_profile_normal() {
+    let preceding = meeting_faces();
+    let mut unsensed = meeting_faces();
+    unsensed.face_senses.pop();
+    let mut alike = meeting_faces();
+    alike.face_senses[1].forward = true;
+    let below = capped(1.0);
+    let above = Faces::new()
+        .rectangle(10, (0.0, 0.0), (1.0, 1.0), 2.0)
+        .topology;
+    let selected = |face, turned| {
+        CapReading::Selected(
+            vec![face],
+            PassedOver {
+                turned: vec![turned],
+                ..PassedOver::default()
+            },
+        )
+    };
+    for (preceding, cap, reversed, changed, expected) in [
+        (&preceding, &below, true, vec![1], Some(selected(1, 2))),
+        (&preceding, &below, false, vec![2], Some(selected(2, 1))),
+        (&preceding, &above, false, vec![1], Some(selected(1, 2))),
+        (&preceding, &above, true, vec![2], Some(selected(2, 1))),
+        (&preceding, &above, false, vec![1, 2], Some(selected(1, 2))),
+        (&preceding, &above, false, vec![2], None),
+        (&unsensed, &above, false, vec![1], None),
+        (&alike, &above, false, vec![1], None),
+    ] {
+        let reading = cap_profile_faces(&CapSearch {
+            preceding,
+            topology: cap,
+            inserted: &[10],
+            length: 2.0,
+            members: 1,
+            resolved: &[],
+            changed: &changed.iter().copied().collect(),
+            new_body: false,
+            reversed,
+            tolerance: TOLERANCE,
+            limits: LIMITS,
+        });
+        match expected {
+            Some(expected) => assert_eq!(reading, expected, "changed {changed:?}"),
+            None => assert!(
+                matches!(reading, CapReading::Disputed(_)),
+                "changed {changed:?}: {reading:?}"
+            ),
+        }
+    }
+}
+
 #[test]
 fn coincident_readable_faces_double_the_area() {
     let preceding = Faces::new()
@@ -1352,6 +1424,31 @@ fn a_resolved_member_keeps_its_face_and_one_unresolved_member_states_only_the_in
 }
 
 #[test]
+fn a_profile_face_that_meets_another_body_charges_its_side() {
+    let mut current = capped(1.0);
+    current.faces.push(2);
+    current.faces.sort_unstable();
+    let history = crate::test_support::history::history(
+        "f3d:history".into(),
+        0,
+        None,
+        false,
+        vec![state(1, meeting_faces(), None), state(2, current, Some(1))],
+    );
+    let mut features = [extrude(blind())];
+    let losses = bind_in(&history, &mut features, &[operand(110, 0, vec![])]);
+    assert_eq!(profile_faces(&features[0]), Some(vec![1]));
+    assert_eq!(
+        loss_codes(&losses),
+        [
+            F3dLossCode::FeatureExtrudeProfileCapFacesInferred.kind(),
+            F3dLossCode::FeatureExtrudeProfileFaceSideAssumed.kind()
+        ]
+    );
+    assert!(losses[1].message.contains("faces [2]"));
+}
+
+#[test]
 fn a_profile_outside_a_blind_extent_stays_native() {
     let mut features = [extrude(TravelEnd::ThroughAll)];
     let losses = bind(
@@ -1661,6 +1758,7 @@ fn a_cap_selection_names_the_faces_it_passes_over() {
             resolved: &[],
             changed: &changed,
             new_body: false,
+            reversed: true,
             tolerance: TOLERANCE,
             limits: LIMITS,
         }),
@@ -1669,6 +1767,7 @@ fn a_cap_selection_names_the_faces_it_passes_over() {
             PassedOver {
                 outside: vec![3],
                 clear: Vec::new(),
+                turned: Vec::new(),
                 skipped: 0,
             }
         )
@@ -1755,6 +1854,7 @@ fn a_face_on_a_surface_without_geometry_rows_is_read_by_its_vertices() {
             resolved: &[],
             changed: &changed,
             new_body: false,
+            reversed: true,
             tolerance: TOLERANCE,
             limits: LIMITS,
         })
@@ -1767,6 +1867,7 @@ fn a_face_on_a_surface_without_geometry_rows_is_read_by_its_vertices() {
             PassedOver {
                 outside: Vec::new(),
                 clear: vec![3],
+                turned: Vec::new(),
                 skipped: 0,
             }
         )
