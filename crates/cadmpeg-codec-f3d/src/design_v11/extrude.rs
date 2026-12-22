@@ -291,7 +291,7 @@ pub(super) fn extrude(
     if draft.is_some()
         && !adds(prologue)
         && !(prologue.operation() == DesignExtrudeOperation::Cut
-            && stored.extrude_walls.is_none()
+            && !walled(stored.extrude_walls.as_ref(), source)
             && regions_without_holes(&profile))
     {
         losses.push(F3dLossCode::FeatureExtrudeToolTaperAssumed.note(format!(
@@ -334,8 +334,13 @@ pub(super) fn extrude(
     })))
 }
 
-/// The form of an extrusion's result. Owning a wall-thickness parameter makes
-/// the result a thin wall (§3.1).
+/// Whether the result is a thin wall: the extrusion owns a wall-thickness
+/// parameter or stores the thin flag (§3.1).
+fn walled(walls: Option<&DesignExtrudeWalls>, source: &Source<'_>) -> bool {
+    walls.is_some_and(|walls| walls.thin) || WALLS.iter().any(|role| !source.held(role).is_empty())
+}
+
+/// The form of an extrusion's result.
 fn walled_body(
     prologue: DesignExtrudePrologue,
     walls: Option<&DesignExtrudeWalls>,
@@ -345,8 +350,7 @@ fn walled_body(
     source: &mut Source<'_>,
 ) -> Option<BodyForm> {
     let solid = prologue.solid_operation();
-    let held = WALLS.iter().any(|role| !source.held(role).is_empty());
-    if !held && walls.is_none_or(|walls| !walls.thin) {
+    if !walled(walls, source) {
         return body_form(Some(solid));
     }
     let wall = walls
@@ -367,7 +371,7 @@ fn walled_body(
             );
         }
     }
-    (solid && held && walls.is_none()).then(|| {
+    (solid && walls.is_none()).then(|| {
         BodyForm::Thin(ThinWall::new(Thickness::Native(
             cadmpeg_core::nonblank_literal!("f3d:wall"),
         )))
