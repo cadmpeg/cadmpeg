@@ -3065,6 +3065,16 @@ DR-481 tracks a Chamfer group with two bounded-face members and a nonempty trans
 
 **Note.** The design feature keeps its native operation, and the decoder reports `feature.native-value-omitted`.
 
+### DR-474. Zero byte of a mesh reduction
+
+**Question.** What does the zero byte at offset 36 of a `MeshReduce` scope store?
+
+**Known.** `f3d.md` §3.1 "A `MeshReduce` scope stores the tolerance owner reference at offset 21" gives the fields around the byte, which follows the distribution selector. In a `MeshRemesh` scope, the preserve-boundaries Boolean follows the shape-preservation owner. The decoder reports another value of the byte as a nonstandard scope field with `feature.native-value-omitted`.
+
+**Need.** Reductions of a mesh with an open boundary that change one dialog option at a time.
+
+**Conflict.** None.
+
 ### DR-475. Section curves of a mesh section
 
 **Question.** Which records of the referenced `Sketch` scope store the section curves of a `MeshSection`?
