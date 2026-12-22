@@ -32,6 +32,7 @@ mod pcurves;
 mod ring_admission;
 mod round_trip;
 mod surface_curves;
+mod unnamed_colour_owner;
 mod unstated_partitions;
 mod vertex_loop;
 mod wide_pointers;
