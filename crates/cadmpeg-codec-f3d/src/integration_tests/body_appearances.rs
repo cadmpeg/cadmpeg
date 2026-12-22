@@ -6,10 +6,12 @@ use cadmpeg_ir::appearance::AppearanceTarget;
 use cadmpeg_test_support::EditableDecodeResult;
 
 use super::decode;
-use crate::records::presentation::BODY_PRESENTATION_TYPE_VERSION;
+use crate::records::presentation::{
+    APPEARANCE_LIBRARY_ID, BODY_PRESENTATION_TYPE_VERSION, PHYSICAL_MATERIAL_LIBRARY_ID,
+};
 use crate::test_support::appearance_fixture::{
-    f3d_with_appearance_record, f3d_with_material_appearance, f3d_with_painted_face,
-    MaterialAppearance, BODY_VISUAL, FEATURE_APPEARANCE,
+    f3d_with_appearance_record, f3d_with_body_libraries, f3d_with_material_appearance,
+    f3d_with_painted_face, MaterialAppearance, BODY_VISUAL, FEATURE_APPEARANCE,
 };
 use crate::test_support::smbh_geometry_fixture::synthetic_geometry_smbh;
 
@@ -73,10 +75,14 @@ fn count_losses(result: &EditableDecodeResult, code: &str) -> usize {
 /// whose record stores a visual token that the body does not state, and that
 /// of the losses for an assumed meaning of the record.
 fn material_appearance(stated: MaterialAppearance) -> (Vec<String>, usize, usize) {
-    let result = decode(f3d_with_material_appearance(
+    body_appearance(f3d_with_material_appearance(
         &synthetic_geometry_smbh(),
         stated,
-    ));
+    ))
+}
+
+fn body_appearance(bytes: Vec<u8>) -> (Vec<String>, usize, usize) {
+    let result = decode(bytes);
     let unread = count_losses(&result, "material.body-appearance-unread");
     let assumed = count_losses(&result, ASSUMED);
     let model = &result.ir().model;
@@ -110,5 +116,21 @@ fn an_unread_appearance_of_a_body_charges_a_loss() {
     for (names_body, asset) in [(false, true), (true, false)] {
         let stated = MaterialAppearance { names_body, asset };
         assert_eq!(material_appearance(stated), (Vec::new(), 1, 0));
+    }
+}
+
+/// The library of the physical material does not change what the library after
+/// the visual token states. A visual token of a user library is not read.
+#[test]
+fn a_body_reads_its_appearance_beside_a_material_of_a_user_library() {
+    const USER: &str = "9A127FB1-0000-4000-8000-000000000000";
+    let bound = vec![BODY_VISUAL.to_owned()];
+    for (physical, visual, expected) in [
+        (USER, APPEARANCE_LIBRARY_ID, (bound, 0, 0)),
+        (PHYSICAL_MATERIAL_LIBRARY_ID, USER, (Vec::new(), 1, 0)),
+        (USER, USER, (Vec::new(), 1, 0)),
+    ] {
+        let bytes = f3d_with_body_libraries(&synthetic_geometry_smbh(), physical, visual);
+        assert_eq!(body_appearance(bytes), expected, "{physical} {visual}");
     }
 }

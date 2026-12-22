@@ -1229,7 +1229,7 @@ pub(crate) fn bind_with_body_bindings<'a>(
     }
     if !stored_appearances.is_empty() {
         losses.push(F3dLossCode::BodyAppearanceUnread.note(format!(
-            "{} body or bodies state no appearance although their records store a visual token; the token names no decoded appearance, or the record does not name its body.",
+            "{} body or bodies state no appearance although their records store a visual token; the token names no decoded appearance, the library after it is not read, or the record does not name its body.",
             stored_appearances.len()
         )));
     }
@@ -2051,6 +2051,9 @@ fn collect_body_appearances(
             }
             out.set.extend(set);
             let Some((visual, library)) = stored_appearance(&record) else {
+                if stores_unread_token(&record) {
+                    out.stored.push(frame.entity_id);
+                }
                 continue;
             };
             out.stored.push(frame.entity_id);
@@ -2094,23 +2097,65 @@ fn body_record_appearances(
         .collect()
 }
 
+/// The index of the library identifier of the physical material: the one before
+/// the first physical-material token.
+fn named_physical_library(strings: &[(usize, String)]) -> Option<usize> {
+    let is_token = |value: &str| {
+        value
+            .strip_prefix("Prism")
+            .unwrap_or(value)
+            .strip_prefix("Material-")
+            .is_some_and(|number| {
+                !number.is_empty() && number.bytes().all(|byte| byte.is_ascii_digit())
+            })
+    };
+    strings
+        .windows(2)
+        .position(|pair| names_guid(&pair[0].1) && is_token(&pair[1].1))
+}
+
+fn names_guid(value: &str) -> bool {
+    crate::records::presentation::visual_token(value).is_some()
+}
+
+/// The index of the physical-material library identifier, with or without a
+/// physical-material token after it.
+fn physical_library(strings: &[(usize, String)]) -> Option<usize> {
+    named_physical_library(strings).or_else(|| {
+        strings.iter().position(|(_, value)| {
+            value == crate::records::presentation::PHYSICAL_MATERIAL_LIBRARY_ID
+        })
+    })
+}
+
 /// The index of the visual token of the body of one body-presentation record,
-/// and the library identifier after it, the last one of the record. The first
-/// physical-material library identifier follows the physical-material asset.
+/// and the library identifier after it, the last one of the record. It follows
+/// the library identifier of the physical material.
 fn stored_appearance(strings: &[(usize, String)]) -> Option<(usize, &str)> {
     use crate::records::presentation::{
         MODERN_APPEARANCE_LIBRARY_IDS, PHYSICAL_MATERIAL_LIBRARY_ID,
     };
-    let is_material = |value: &str| value == PHYSICAL_MATERIAL_LIBRARY_ID;
     let library = strings.iter().rposition(|(_, value)| {
-        is_material(value)
+        value == PHYSICAL_MATERIAL_LIBRARY_ID
             || value == APPEARANCE_LIBRARY_ID
             || value == MODERN_APPEARANCE_LIBRARY_IDS[0]
     })?;
-    strings[..library]
-        .iter()
-        .any(|(_, value)| is_material(value))
-        .then(|| (library - 1, strings[library].1.as_str()))
+    (library > physical_library(strings)?).then(|| (library - 1, strings[library].1.as_str()))
+}
+
+/// Whether a record in which [`stored_appearance`] finds no visual token stores
+/// one in a form that the decoder does not read: with the library identifier
+/// of a user library, or without a physical material.
+fn stores_unread_token(strings: &[(usize, String)]) -> bool {
+    match named_physical_library(strings) {
+        Some(library) => strings[library + 2..]
+            .iter()
+            .any(|(_, value)| names_guid(value)),
+        None => strings.windows(2).any(|pair| {
+            names_guid(&pair[0].1)
+                && pair[1].1 == crate::records::presentation::PHYSICAL_MATERIAL_LIBRARY_ID
+        }),
+    }
 }
 
 /// Each visual token that an appearance-library marker follows, with the index
@@ -2170,17 +2215,19 @@ pub(crate) fn browser_body_appearances(
 ///
 /// `visual_index` is the index of the visual token itself, which
 /// `marked_visual_tokens` proved is the string before the marker. The
-/// candidate window is the strings between the appearance marker and that
-/// token, so the token's own index bounds it and no index is derived twice.
+/// candidate window is the strings between the physical-material library
+/// identifier and that token, so the token's own index bounds it and no index
+/// is derived twice.
 fn body_node_candidate(
     strings: &[(usize, String)],
     visual_index: usize,
     nodes: &std::collections::HashMap<String, u64>,
 ) -> Option<u64> {
-    const APPEARANCE_MARKER: &str = "C1EEA57C-3F56-45FC-B8CB-A9EC46A9994C";
-    let marker = strings[..=visual_index]
+    let before = &strings[..=visual_index];
+    let marker = before
         .iter()
-        .rposition(|(_, value)| value == APPEARANCE_MARKER)?;
+        .rposition(|(_, value)| value == crate::records::presentation::PHYSICAL_MATERIAL_LIBRARY_ID)
+        .or_else(|| named_physical_library(before))?;
     // Include the three strings before the marker and every string after it.
     let mut first = None;
     for (_, (_, candidate)) in strings[..visual_index]

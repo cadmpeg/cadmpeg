@@ -110,6 +110,14 @@ This document uses ASD-STE100 Simplified Technical English. Record names, field 
 
 **Need.** The appearance of each body and its source, as Fusion shows them for a design with a body-presentation record of a type version below `19`, with one body that shows the appearance of its material and one body with an appearance set on it. The same for a face whose entry stores `(0, 0, 0, 1)`.
 
+### DR-4237B. Visual tokens of user libraries, and body-presentation records without a physical material
+
+**Question.** Which appearance does a body-presentation record select when a library id other than the appearance library id, the physical-material library id, and the pair `08861000-1D69-CF2A-C082-CBD98E7E5D7F`, `005E1000-55CE-AFB6-81A1-36E3EF077C5F` follows its last visual token, and is it set on the body or that of the material? What does the visual token of a record state when no physical-material asset GUID, library id, and token precede it?
+
+**Known.** `f3d.md` §3.1 "The named-owner form uses" gives the members. The decoder binds no appearance from either form and charges `material.body-appearance-unread` when the body then states none and the record stores a physical material or the physical-material library id.
+
+**Need.** A save of a body with an appearance of a user library, a save of a body with a material of a user library, and a save of a body that takes its appearance from such a material, each with the appearance and its source as Fusion shows them.
+
 ### DR-1014. Order of a body-override appearance and the body's material assignment
 
 **Question.** When a body has a material assignment that names one appearance and a body-override record that names a different appearance, which appearance does Fusion show on the body?
