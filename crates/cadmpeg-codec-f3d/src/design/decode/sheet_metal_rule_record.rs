@@ -6,7 +6,7 @@ use crate::layout::sheet_metal_bend_allowance as allowance_layout;
 use crate::layout::sheet_metal_rule_prefix as rule_layout;
 use crate::records::identity::Located;
 use cadmpeg_core::decode::{u64_from_index, View};
-use cadmpeg_ir::scalar::{FiniteReal, PositiveReal};
+use cadmpeg_ir::scalar::{FiniteReal, NonNegativeReal, PositiveReal};
 use std::collections::HashMap;
 
 /// The linear bend-allowance record that a version-1 rule names.
@@ -18,7 +18,8 @@ const UUID_LEN: usize = 36;
 /// The values of one rule record, lengths in centimetres.
 #[derive(Clone)]
 pub(super) struct RuleValues {
-    pub(super) bend_radius: Option<Located<PositiveReal>>,
+    /// The inside bend radius. A radius of 0 is a sharp bend.
+    pub(super) bend_radius: Option<Located<NonNegativeReal>>,
     pub(super) thickness: Option<Located<PositiveReal>>,
     pub(super) k_factor: Option<Located<FiniteReal>>,
     /// Whether the places of the bend radius and the K factor are taken from
@@ -55,7 +56,7 @@ pub(super) fn read<'a>(
     if version == 0 {
         zeros(&mut view, 1)?;
     }
-    let bend_radius = positive(entry(&mut view)?);
+    let bend_radius = nonnegative(entry(&mut view)?);
     entry(&mut view)?;
     entry(&mut view)?;
     view.u32_le()?;
@@ -109,6 +110,13 @@ fn zeros(view: &mut View<'_>, count: usize) -> Option<()> {
 fn positive(value: Located<f64>) -> Option<Located<PositiveReal>> {
     Some(Located {
         value: PositiveReal::new(value.value)?,
+        offset: value.offset,
+    })
+}
+
+fn nonnegative(value: Located<f64>) -> Option<Located<NonNegativeReal>> {
+    Some(Located {
+        value: NonNegativeReal::new(value.value)?,
         offset: value.offset,
     })
 }

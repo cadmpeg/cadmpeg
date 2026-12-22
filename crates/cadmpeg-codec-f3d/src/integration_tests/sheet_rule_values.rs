@@ -86,13 +86,29 @@ fn a_flange_leaves_its_bend_radius_to_its_rule() {
 #[test]
 fn a_flange_whose_rule_states_no_radius_assumes_the_sheet_thickness() {
     let unread = Rule {
-        bend_radius: 0.0,
+        bend_radius: -0.5,
         ..Rule::new(1)
     };
     let bytes = f3d_with_edge_flange(&synthetic_geometry_smbh(), unread);
     let (_, flange, codes) = sheet(&bytes);
     assert_literal(&flange["kind"]["value"]["bend"]["radius"], 1.25);
     assert!(charged(&codes, THICKNESS_READ_AS_RADIUS), "{codes:?}");
+}
+
+#[test]
+fn a_flange_leaves_a_sharp_bend_to_its_rule() {
+    let sharp = Rule {
+        bend_radius: 0.0,
+        ..Rule::new(1)
+    };
+    let bytes = f3d_with_edge_flange(&synthetic_geometry_smbh(), sharp);
+    let (ir, flange, codes) = sheet(&bytes);
+    assert!(
+        flange["kind"]["value"]["bend"]["radius"].is_null(),
+        "{flange}"
+    );
+    assert!(!charged(&codes, THICKNESS_READ_AS_RADIUS), "{codes:?}");
+    assert_literal(&rule(&ir)["bend"]["radius"], 0.0);
 }
 
 #[test]

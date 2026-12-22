@@ -28,6 +28,28 @@ fn a_rule_states_its_second_entry_as_radius_and_its_k_factor() {
 }
 
 #[test]
+fn a_rule_can_state_a_sharp_bend_and_a_zero_k_factor() {
+    for version in [0, 1] {
+        let zero = Rule {
+            bend_radius: 0.0,
+            k_factor: 0.0,
+            ..Rule::new(version)
+        };
+        let zero = values(zero, 0).unwrap();
+        assert_eq!(zero.bend_radius.unwrap().value.get(), 0.0);
+        assert_eq!(zero.k_factor.unwrap().value.get(), 0.0);
+        let unread = Rule {
+            bend_radius: -0.5,
+            thickness: 0.0,
+            ..Rule::new(version)
+        };
+        let unread = values(unread, 0).unwrap();
+        assert!(unread.bend_radius.is_none());
+        assert!(unread.thickness.is_none());
+    }
+}
+
+#[test]
 fn a_rule_without_a_finite_k_factor_keeps_its_lengths() {
     for version in [0, 1] {
         let values = values(

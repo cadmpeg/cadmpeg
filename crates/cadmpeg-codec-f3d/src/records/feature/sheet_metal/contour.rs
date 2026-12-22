@@ -2,7 +2,7 @@ use crate::layout::{
     sheet_metal_contour_expanded_prefix as expanded, sheet_metal_contour_short_prefix as short,
 };
 use crate::records::identity::Located;
-use cadmpeg_ir::scalar::{FiniteReal, PositiveReal};
+use cadmpeg_ir::scalar::{FiniteReal, NonNegativeReal, PositiveReal};
 use cadmpeg_ir::units::NonzeroVector3;
 use serde::{Deserialize, Serialize};
 
@@ -70,7 +70,7 @@ pub(crate) struct DesignContourRule {
         skip_serializing_if = "Option::is_none",
         deserialize_with = "deserialize_bend_radius"
     )]
-    pub(crate) bend_radius: Option<Located<PositiveReal>>,
+    pub(crate) bend_radius: Option<Located<NonNegativeReal>>,
     pub(crate) thickness: Located<PositiveReal>,
     #[serde(
         default,
@@ -82,7 +82,7 @@ pub(crate) struct DesignContourRule {
 
 cadmpeg_core::named_optional_field!(
     deserialize_bend_radius,
-    Located<PositiveReal>,
+    Located<NonNegativeReal>,
     "bend_radius"
 );
 cadmpeg_core::named_optional_field!(deserialize_k_factor, Located<FiniteReal>, "k_factor");

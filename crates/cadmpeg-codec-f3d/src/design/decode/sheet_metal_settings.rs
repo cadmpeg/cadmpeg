@@ -15,7 +15,7 @@ use crate::records::sheet_metal_settings::{
 use cadmpeg_core::container::{ContainerEntry, ContainerRole};
 use cadmpeg_core::decode::{u64_from_index, View};
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::scalar::{FiniteReal, PositiveReal};
+use cadmpeg_ir::scalar::{FiniteReal, NonNegativeReal, PositiveReal};
 use std::collections::{HashMap, HashSet};
 
 /// Settings also occur in the flat-pattern asset's Design segment. This does
@@ -192,7 +192,7 @@ fn local(view: &mut View<'_>) -> Result<Option<u64>, ()> {
 #[derive(Clone, Copy, Default)]
 struct Rule {
     thickness: Option<(PositiveReal, u64)>,
-    bend_radius: Option<Located<PositiveReal>>,
+    bend_radius: Option<Located<NonNegativeReal>>,
     k_factor: Option<Located<FiniteReal>>,
     assumed: bool,
 }
