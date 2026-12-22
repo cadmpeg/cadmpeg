@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Face boundary loops.
 
-use super::geom::{cross, dot, sub, Slot};
+use super::geom::{dot, sub, Slot};
 use super::mesh::{next_in_triangle, Mesh};
 use super::regions::Regions;
 use super::MeshBrepError;
+use cadmpeg_ir::math::array::cross;
 
 /// Boundary loops of one region, as ring-ordered half-edge lists.
 pub(super) struct RegionLoops {

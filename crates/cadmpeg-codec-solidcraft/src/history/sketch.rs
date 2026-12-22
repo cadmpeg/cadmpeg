@@ -11,6 +11,7 @@
 //! minor radius `r`, and a control spline is the clamped uniform B-spline
 //! of its `degree` over its points.
 
+use cadmpeg_ir::math::array::cross;
 use std::f64::consts::TAU;
 
 use cadmpeg_core::json;
@@ -36,14 +37,6 @@ pub(super) struct Frame {
     pub(super) x: V3,
     /// The sketch y axis.
     pub(super) y: V3,
-}
-
-pub(super) fn cross(a: V3, b: V3) -> V3 {
-    [
-        a[1] * b[2] - a[2] * b[1],
-        a[2] * b[0] - a[0] * b[2],
-        a[0] * b[1] - a[1] * b[0],
-    ]
 }
 
 pub(super) fn dot(a: V3, b: V3) -> f64 {

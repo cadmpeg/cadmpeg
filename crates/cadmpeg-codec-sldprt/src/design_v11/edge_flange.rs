@@ -12,6 +12,7 @@
 //! between the wall and the flange, and the final B-rep holds the flange's
 //! two bend faces over the whole edge.
 
+use cadmpeg_ir::math::array::cross;
 use std::collections::HashMap;
 
 use cadmpeg_core::text::NonBlankString;
@@ -257,7 +258,7 @@ fn polygon(
     let origin = [origin.x, origin.y, origin.z];
     let normal = sheet::unit([normal.x, normal.y, normal.z])?;
     let across = sheet::unit([across.x, across.y, across.z])?;
-    let up = sheet::cross(normal, across);
+    let up = cross(normal, across);
     let place = |u: f64, v: f64| {
         sheet::add(
             origin,

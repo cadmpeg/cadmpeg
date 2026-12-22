@@ -19,12 +19,13 @@ use cadmpeg_ir::design::selection::{
     Anchor, MemberOrder, Members, PickTarget, Picked, Picks, Selection,
 };
 use cadmpeg_ir::ids::{IdentityKey, OccurrenceId, ProductDefinitionId};
+use cadmpeg_ir::math::array::cross;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::scalar::{Angle, FiniteReal, Length, NonNegativeLength, PositiveLength};
 use cadmpeg_ir::units::{FinitePoint2, FinitePoint3, UnitVector3};
 use serde_json::Value;
 
-use super::sketch::{cross, Frame, V3};
+use super::sketch::{Frame, V3};
 
 macro_rules! minter {
     ($name:ident, $ty:ty, $kind:literal) => {

@@ -8,6 +8,7 @@
 //! the contact on the first support to the contact on the second, and cubic
 //! along the spine. Its oriented normal points away from the ball centre.
 
+use cadmpeg_ir::math::array::cross;
 use std::cell::OnceCell;
 use std::collections::BTreeMap;
 use std::f64::consts::{PI, TAU};
@@ -1279,14 +1280,6 @@ fn scale(vector: Vec3, factor: f64) -> Vec3 {
 
 fn dot(left: Vec3, right: Vec3) -> f64 {
     left[0] * right[0] + left[1] * right[1] + left[2] * right[2]
-}
-
-fn cross(left: Vec3, right: Vec3) -> Vec3 {
-    [
-        left[1] * right[2] - left[2] * right[1],
-        left[2] * right[0] - left[0] * right[2],
-        left[0] * right[1] - left[1] * right[0],
-    ]
 }
 
 fn norm(vector: Vec3) -> f64 {

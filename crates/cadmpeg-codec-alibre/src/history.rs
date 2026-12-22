@@ -5,6 +5,7 @@
 //! context, in state order. Lengths are millimetres and angles are radians,
 //! converted from the centimetre model unit of the stream.
 
+use cadmpeg_ir::math::array::cross;
 use std::collections::BTreeMap;
 
 use cadmpeg_core::CodecError;
@@ -37,14 +38,6 @@ pub(crate) struct Frame {
     pub(crate) x: Vec3,
     pub(crate) y: Vec3,
     pub(crate) z: Vec3,
-}
-
-fn cross(a: Vec3, b: Vec3) -> Vec3 {
-    [
-        a[1] * b[2] - a[2] * b[1],
-        a[2] * b[0] - a[0] * b[2],
-        a[0] * b[1] - a[1] * b[0],
-    ]
 }
 
 /// The unit of a quantity a parameter holds.

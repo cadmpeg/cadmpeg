@@ -12,12 +12,13 @@
 //! the domain normal.
 
 use cadmpeg_ir::disjoint_set;
+use cadmpeg_ir::math::array::cross;
 use std::collections::BTreeSet;
 
 use cadmpeg_core::decode::WorkBudget;
 use cadmpeg_core::CodecError;
 
-use super::eval::{cross, distance, dot, norm, scale, sub, NEAREST_POINT_WORK};
+use super::eval::{distance, dot, norm, scale, sub, NEAREST_POINT_WORK};
 use super::model::{CurveGeometry, ExactModel, Vec2, Vec3};
 use super::resolve::{
     closure_gap, coedge_geometry, domain_periods, domain_point, edges_along, encloses,

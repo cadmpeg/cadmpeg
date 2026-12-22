@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Half-edge pairing.
 
-use super::geom::{corner, cross, dot, norm, sub, Slot};
+use super::geom::{corner, dot, norm, sub, Slot};
 use super::mesh::Mesh;
 use super::{MeshBrepError, MIN_WEDGE_ANGLE_RAD};
+use cadmpeg_ir::math::array::cross;
 
 /// Twin table and edge statistics.
 pub(super) struct Adjacency {

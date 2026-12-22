@@ -17,6 +17,7 @@
 //! evaluating the model, so its joint stays in the retained document. A
 //! grounded occurrence is grounded in the design scope.
 
+use cadmpeg_ir::math::array::cross;
 use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::decode::u64_from_index;
@@ -41,7 +42,7 @@ use serde_json::{Map, Value};
 
 use super::make;
 use super::malformed;
-use super::sketch::{cross, dot, V3};
+use super::sketch::{dot, V3};
 use crate::loss::SolidcraftLossCode;
 
 /// How far from zero a frame axis may be and still be absent.

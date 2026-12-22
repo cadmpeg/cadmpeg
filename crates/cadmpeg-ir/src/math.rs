@@ -11,6 +11,7 @@ use crate::scalar::FiniteReal;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
+pub mod array;
 /// Scaled planar intersections and exact orientation signs.
 #[doc(hidden)]
 pub mod planar;

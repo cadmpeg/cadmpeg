@@ -9,6 +9,7 @@
 //! keeps its picks and their persistent names as its native selection, and a
 //! body operand keeps the body names.
 
+use cadmpeg_ir::math::array::cross;
 use std::collections::{BTreeMap, BTreeSet};
 use std::f64::consts::TAU;
 
@@ -383,7 +384,7 @@ impl Inputs<'_> {
             None | Some(Value::Null) => None,
             pull => {
                 let direction = unit(sketch::direction(pull)?)?;
-                let offset = sketch::cross(normal, direction);
+                let offset = cross(normal, direction);
                 // A pull off the plane normal has no neutral pull frame.
                 if sketch::dot(offset, offset).sqrt() > DRAFT_PULL_PARALLEL {
                     return None;
@@ -1028,13 +1029,11 @@ impl Inputs<'_> {
         let along = sketch::dot([1.0, 0.0, 0.0], axis);
         let x0 = unit([1.0 - axis[0] * along, -axis[1] * along, -axis[2] * along])
             .filter(|_| {
-                sketch::dot(
-                    sketch::cross(axis, [1.0, 0.0, 0.0]),
-                    sketch::cross(axis, [1.0, 0.0, 0.0]),
-                ) > COIL_AXIS_ALONG_X
+                sketch::dot(cross(axis, [1.0, 0.0, 0.0]), cross(axis, [1.0, 0.0, 0.0]))
+                    > COIL_AXIS_ALONG_X
             })
-            .or_else(|| unit(sketch::cross(axis, [0.0, 1.0, 0.0])))?;
-        let turned = sketch::cross(axis, x0);
+            .or_else(|| unit(cross(axis, [0.0, 1.0, 0.0])))?;
+        let turned = cross(axis, x0);
         let (sin, cos) = (start.portable_sin(), start.portable_cos());
         let radial = [
             x0[0] * cos + turned[0] * sin,

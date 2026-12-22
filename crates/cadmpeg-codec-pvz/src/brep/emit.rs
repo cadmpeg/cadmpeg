@@ -8,6 +8,7 @@
 //! follow that traversal.
 
 use cadmpeg_ir::disjoint_set;
+use cadmpeg_ir::math::array::cross;
 use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::decode::DecodeContext;
@@ -34,7 +35,7 @@ use cadmpeg_ir::topology::{
 use cadmpeg_ir::units::FinitePoint3;
 use cadmpeg_ir::Exactness;
 
-use super::eval::{cross, curve_interval, dot, nearest_distance, norm, scale};
+use super::eval::{curve_interval, dot, nearest_distance, norm, scale};
 use super::frames::{self, CarrierRefusal, CurveChart, SurfaceChart, UvMap, MILLIMETRES_PER_METRE};
 use super::model::{CurveGeometry, ExactModel, SurfaceGeometry, Vec2, Vec3};
 use super::resolve::{domain_point, PcurveSlot, ENDPOINT_TOLERANCE};

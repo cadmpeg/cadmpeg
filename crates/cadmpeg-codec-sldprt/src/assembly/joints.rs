@@ -10,6 +10,7 @@
 //! surface string that the mate stores for each face of two components, in the
 //! occurrence of its component, or else the stored component names.
 
+use cadmpeg_ir::math::array::cross;
 use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::text::NonBlankString;
@@ -334,14 +335,6 @@ fn operand<'t>(value: &V, tree: &'t Tree) -> Operand<'t> {
 fn normalised(vector: [f64; 3]) -> Option<[f64; 3]> {
     let length = (vector[0] * vector[0] + vector[1] * vector[1] + vector[2] * vector[2]).sqrt();
     (length > EPS_DIRECTION_LENGTH).then(|| vector.map(|value| value / length))
-}
-
-fn cross(a: [f64; 3], b: [f64; 3]) -> [f64; 3] {
-    [
-        a[1] * b[2] - a[2] * b[1],
-        a[2] * b[0] - a[0] * b[2],
-        a[0] * b[1] - a[1] * b[0],
-    ]
 }
 
 impl Operand<'_> {

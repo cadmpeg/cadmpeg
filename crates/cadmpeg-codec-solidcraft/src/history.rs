@@ -24,6 +24,7 @@ mod names;
 mod operations;
 mod sketch;
 
+use cadmpeg_ir::math::array::cross;
 use std::collections::{BTreeMap, BTreeSet};
 use std::f64::consts::{FRAC_PI_2, PI, TAU};
 
@@ -1299,7 +1300,7 @@ fn revolve(
         offset[1] - unit[1] * along,
         offset[2] - unit[2] * along,
     ];
-    let rotation = if dot(sketch::cross(unit, radial), frame.normal()) < 0.0 {
+    let rotation = if dot(cross(unit, radial), frame.normal()) < 0.0 {
         [-unit[0], -unit[1], -unit[2]]
     } else {
         unit

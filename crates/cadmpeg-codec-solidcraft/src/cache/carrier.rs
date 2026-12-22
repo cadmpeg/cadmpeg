@@ -16,6 +16,7 @@
 //! that form's (u, v): the face keeps its analytic carrier, its pcurves are
 //! omitted, and its sense compares the form's normal with the carrier's.
 
+use cadmpeg_ir::math::array::cross;
 use std::f64::consts::{FRAC_PI_2, TAU};
 
 use cadmpeg_ir::geometry::analytic::{
@@ -51,14 +52,6 @@ fn scale(a: V3, factor: f64) -> V3 {
 
 fn dot(a: V3, b: V3) -> f64 {
     a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
-}
-
-fn cross(a: V3, b: V3) -> V3 {
-    [
-        a[1] * b[2] - a[2] * b[1],
-        a[2] * b[0] - a[0] * b[2],
-        a[0] * b[1] - a[1] * b[0],
-    ]
 }
 
 fn norm(a: V3) -> f64 {

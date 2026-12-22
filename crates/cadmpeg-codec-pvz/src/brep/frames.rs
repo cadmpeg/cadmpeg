@@ -8,6 +8,7 @@
 //! through `M` exactly, because every pcurve type is closed under affine
 //! maps. The surface-type sections below derive `M` from §8.4 to §8.8.
 
+use cadmpeg_ir::math::array::cross;
 use std::f64::consts::{PI, TAU};
 
 use cadmpeg_ir::geometry::analytic::{
@@ -21,7 +22,7 @@ use cadmpeg_ir::geometry::pcurve::{HarmonicPcurve, LinePcurve, PcurveGeometry, P
 use cadmpeg_ir::geometry::{SolvedCurveGeometry, SolvedSurfaceGeometry};
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 
-use super::eval::{cross, dot, norm, scale, sub};
+use super::eval::{dot, norm, scale, sub};
 use super::model::{BsplineCurve, BsplineSurface, CurveGeometry, SurfaceGeometry, Vec2, Vec3};
 
 /// Neutral length unit per metre (§8.21).

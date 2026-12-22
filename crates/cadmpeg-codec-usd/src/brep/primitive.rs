@@ -8,6 +8,7 @@
 //! profile point off the axis a circle edge, and each face that is not a disc
 //! has a seam at `θ = 0`.
 
+use cadmpeg_ir::math::array::cross;
 use cadmpeg_ir::math::portable::Portable;
 use std::collections::BTreeMap;
 
@@ -46,14 +47,6 @@ pub(crate) enum Segment {
     Arc {
         center: f64,
     },
-}
-
-fn cross(a: [f64; 3], b: [f64; 3]) -> [f64; 3] {
-    [
-        a[1] * b[2] - a[2] * b[1],
-        a[2] * b[0] - a[0] * b[2],
-        a[0] * b[1] - a[1] * b[0],
-    ]
 }
 
 fn sub(a: [f64; 3], b: [f64; 3]) -> [f64; 3] {
