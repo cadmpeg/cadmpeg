@@ -17,7 +17,7 @@ use super::{
 use crate::geometry::nurbs::{NurbsPoleGrid, NurbsSurface};
 use crate::math::Point3;
 use crate::scalar::{FiniteReal, NonZeroReal};
-use crate::units::FinitePoint3;
+use crate::units::{FinitePoint3, FiniteVector3};
 
 /// A fast point needs only its mapped parameters to evaluate partials.
 /// Keep the homogeneous sum and bases only when the exact path formed them.
@@ -490,13 +490,29 @@ pub(super) fn nurbs_surface_first_order(
     u_at: f64,
     v_at: f64,
 ) -> Result<SurfaceFirstOrder, EvaluationFailure<Point3>> {
+    let mut span_hint = None;
+    nurbs_surface_first_order_with_hint(scratch, surface, u_at, v_at, &mut span_hint)
+}
+
+/// [`nurbs_surface_first_order`] reusing and updating a caller-supplied span
+/// hint for [`fast_nurbs`].
+pub(super) fn nurbs_surface_first_order_with_hint(
+    scratch: &decode::Scratch<'_, '_>,
+    surface: &NurbsSurface,
+    u_at: f64,
+    v_at: f64,
+    span_hint: &mut Option<[usize; 2]>,
+) -> Result<SurfaceFirstOrder, EvaluationFailure<Point3>> {
     scratch
         .admission
         .independent_cost(nurbs_surface_partials_evaluation_cost(surface))?;
     let result = nurbs_surface_parameters(surface, u_at, v_at).and_then(|at| {
         if fast_nurbs::enabled() {
             let charged = scratch.admission.counted_work().is_some();
-            if let Some(lanes) = fast_nurbs::surface_first_lanes(surface, at, charged) {
+            if let Some(lanes) =
+                fast_nurbs::surface_first_lanes_hinted(surface, at, *span_hint, charged)
+            {
+                *span_hint = Some(lanes.spans);
                 let point = finite_point(lanes.point);
                 if let Some((first, work)) = lanes.first {
                     if pay_at_once(scratch, lanes.point_work + work).is_some() {
@@ -515,6 +531,76 @@ pub(super) fn nurbs_surface_first_order(
             }
         }
         nurbs_surface_local_exact(scratch, surface, at).map(|local| local.first_order(scratch))
+    });
+    scratch.settle(result)
+}
+
+/// A NURBS surface's point, first partials (with full `2^-40` fast acceptance
+/// or exact fallback), and optional approximate binary64 second partials for
+/// Newton Hessian formation without calling [`exact_second_with_bases`].
+pub(super) fn nurbs_surface_foot_jet_with_hint(
+    scratch: &decode::Scratch<'_, '_>,
+    surface: &NurbsSurface,
+    u_at: f64,
+    v_at: f64,
+    span_hint: &mut Option<[usize; 2]>,
+) -> Result<super::SurfaceFootJet<FinitePoint3, FiniteVector3>, EvaluationFailure<Point3>> {
+    scratch
+        .admission
+        .independent_cost(nurbs_surface_partials_evaluation_cost(surface))?;
+    let result = nurbs_surface_parameters(surface, u_at, v_at).and_then(|at| {
+        if fast_nurbs::enabled() {
+            let charged = scratch.admission.counted_work().is_some();
+            if let Some(lanes) =
+                fast_nurbs::surface_foot_jet_lanes_hinted(surface, at, *span_hint, charged)
+            {
+                *span_hint = Some(lanes.spans);
+                let point = finite_point(lanes.point);
+                if let Some((first, first_work)) = lanes.first {
+                    if let Some((second, second_work)) = lanes.second {
+                        if pay_at_once(scratch, lanes.point_work + first_work + second_work)
+                            .is_some()
+                        {
+                            let [du, dv] = first.map(finite_vector);
+                            return Ok(super::SurfaceFootJet {
+                                point,
+                                du,
+                                dv,
+                                second: Some(second.map(finite_vector)),
+                            });
+                        }
+                    } else if pay_at_once(scratch, lanes.point_work + first_work).is_some() {
+                        let [du, dv] = first.map(finite_vector);
+                        return Ok(super::SurfaceFootJet {
+                            point,
+                            du,
+                            dv,
+                            second: None,
+                        });
+                    }
+                }
+                if pay_at_once(scratch, lanes.point_work).is_some() {
+                    let order = fast_nurbs_local(surface, at, lanes.spans, lanes.point, None)
+                        .first_order_exact(scratch);
+                    let partials = order.partials()?;
+                    return Ok(super::SurfaceFootJet {
+                        point: partials.point,
+                        du: partials.du,
+                        dv: partials.dv,
+                        second: None,
+                    });
+                }
+            }
+        }
+        let partials = nurbs_surface_local_exact(scratch, surface, at)?
+            .first_order(scratch)
+            .partials()?;
+        Ok(super::SurfaceFootJet {
+            point: partials.point,
+            du: partials.du,
+            dv: partials.dv,
+            second: None,
+        })
     });
     scratch.settle(result)
 }
