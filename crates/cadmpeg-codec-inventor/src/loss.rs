@@ -1447,6 +1447,8 @@ mod tests {
                 "feature.split-face-controls-assumed",
                 "feature.body-selection-native",
                 "feature.work-plane-frame-native",
+                "feature.flat-pattern-fixed-face-unstated",
+                "feature.flat-pattern-definition-assumed",
                 "feature.work-axis-span-native",
                 "feature.work-point-origin-native",
                 "feature.work-frame-axes-native",
