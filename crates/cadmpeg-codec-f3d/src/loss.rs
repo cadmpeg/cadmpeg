@@ -503,8 +503,8 @@ pub(crate) enum F3dLossCode {
     /// the one body that the transition into the state of its creating scope
     /// inserts.
     FeatureBodyTailSlotAssumed,
-    /// The design link of a body operand selects a body, its face clauses
-    /// agree on another one, and no body browser node confirms the link.
+    /// The design link and the agreeing face clauses of a body operand name
+    /// two bodies, and no body browser node names the selected one.
     FeatureBodyDesignLinkAssumed,
     /// A native operation value cannot be stated in the design layer.
     FeatureNativeValueOmitted,

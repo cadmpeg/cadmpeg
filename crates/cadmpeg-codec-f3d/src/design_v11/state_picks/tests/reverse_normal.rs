@@ -7,17 +7,17 @@ fn reverse_normal_body_pick(
     entering_slot: Option<i64>,
     existing: Option<BodyId>,
 ) -> (cadmpeg_ir::design::selection::Picked, Vec<Mark>) {
-    let (pick, marks, losses) = reverse_normal_body_case(entering_slot, existing, &[1]);
+    let (pick, marks, losses) = reverse_normal_body_case(entering_slot, existing, None);
     assert!(losses.is_empty(), "{losses:?}");
     (pick, marks)
 }
 
-/// The pick of a body operand that selects body 1 and whose one face clause
-/// reaches the bodies `clause`.
+/// The pick of a body operand that selects body 1 and whose other identity
+/// names the body `disputed`.
 fn reverse_normal_body_case(
     entering_slot: Option<i64>,
     existing: Option<BodyId>,
-    clause: &[i64],
+    disputed: Option<i64>,
 ) -> (
     cadmpeg_ir::design::selection::Picked,
     Vec<Mark>,
@@ -66,9 +66,7 @@ fn reverse_normal_body_case(
     let mut records = Records::default();
     records.design_parameter_scopes.push(scope);
     let mut operand = body_recipe(101, 0, Some(1));
-    for reference in operand.reference_bindings_mut() {
-        *reference.preceding_body_slots = clause.to_vec();
-    }
+    operand.disputed_body_slot = disputed;
     records.design_body_recipe_operands.push(operand);
     let mut marks = Vec::new();
     let mut losses = Vec::new();
@@ -120,8 +118,8 @@ fn reverse_normal_binds_body_recipe_to_entering_body() {
 }
 
 #[test]
-fn a_design_link_against_agreeing_face_clauses_is_reported() {
-    let (pick, marks, losses) = reverse_normal_body_case(Some(1), None, &[2]);
+fn a_body_that_the_link_and_the_clauses_dispute_is_reported() {
+    let (pick, marks, losses) = reverse_normal_body_case(Some(1), None, Some(2));
     assert_eq!(
         pick.resolved,
         Some(vec![EntityRef::Body(
@@ -133,11 +131,6 @@ fn a_design_link_against_agreeing_face_clauses_is_reported() {
         panic!("one loss: {losses:?}")
     };
     assert_eq!(loss.code, F3dLossCode::FeatureBodyDesignLinkAssumed.kind());
-
-    // Clauses that reach both bodies agree on no other body.
-    let (_, marks, losses) = reverse_normal_body_case(Some(1), None, &[1, 2]);
-    assert_eq!(marks[0].exactness, Exactness::Derived);
-    assert!(losses.is_empty(), "{losses:?}");
 }
 
 #[test]

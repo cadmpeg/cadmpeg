@@ -44,6 +44,7 @@ pub(crate) fn bind_body_recipe_operand_history_candidates(
         operand.resolved_face_slot = None;
         operand.resolved_body_state_id = None;
         operand.resolved_body_slot = None;
+        operand.disputed_body_slot = None;
         operand.resolved_body_face_slots.clear();
     }
     let workers = cadmpeg_core::parallelism();
@@ -152,15 +153,24 @@ pub(crate) fn bind_body_recipe_operand_history_candidates(
                     // The candidate faces are faces of the final model. A join
                     // gives a face of its target the tags of its tool, so the
                     // face clauses of a tool can all reach the target.
-                    if operand.resolved_body_slot.is_none()
-                        || names_last_clause(&operand, &recipes_by_id)
-                    {
-                        if let Some(body) =
-                            design_linked_body_slot_indexed(&operand, &recipes_by_id, &design_links)
-                        {
+                    let clauses = operand.resolved_body_slot;
+                    let linked =
+                        design_linked_body_slot_indexed(&operand, &recipes_by_id, &design_links);
+                    if let Some(body) = linked {
+                        if clauses.is_none() || names_last_clause(&operand, &recipes_by_id) {
                             operand.resolved_body_slot = Some(body);
                         }
                     }
+                    operand.disputed_body_slot = match (clauses, linked) {
+                        (Some(clauses), Some(linked)) if clauses != linked => {
+                            Some(if operand.resolved_body_slot == Some(linked) {
+                                clauses
+                            } else {
+                                linked
+                            })
+                        }
+                        _ => None,
+                    };
                     // A body operand of this B-rep selects the only body of a state
                     // that holds one body.
                     if operand.resolved_body_slot.is_none() {
@@ -361,37 +371,28 @@ fn resolve_body_recipe_operand_preceding_body(
             operand.resolved_face_slot = stable_ref(face.as_str());
         }
     }
-    if let Some(body) = clauses_body(operand) {
-        operand.resolved_body_slot = Some(body);
-    }
-}
-
-/// The one body of the preceding state that every face clause of `operand`
-/// with a face in that state reaches.
-pub(crate) fn clauses_body(
-    operand: &crate::records::topology::body_recipe::DesignBodyRecipeOperand,
-) -> Option<i64> {
     if operand.references().iter().any(|reference| {
         !reference.preceding_candidate_faces.is_empty() && reference.preceding_body_slots.is_empty()
     }) {
-        return None;
+        return;
     }
     let mut populated = operand
         .references()
         .iter()
         .filter(|reference| !reference.preceding_body_slots.is_empty());
-    let mut intersection = populated
-        .next()?
-        .preceding_body_slots
-        .iter()
-        .copied()
-        .collect::<BTreeSet<_>>();
+    let Some(first) = populated.next() else {
+        return;
+    };
+    let mut intersection = BTreeSet::new();
+    for body in &first.preceding_body_slots {
+        intersection.insert(*body);
+    }
     for reference in populated {
         intersection.retain(|body| reference.preceding_body_slots.contains(body));
     }
-    (intersection.len() == 1)
-        .then(|| intersection.into_iter().next())
-        .flatten()
+    if intersection.len() == 1 {
+        operand.resolved_body_slot = intersection.into_iter().next();
+    }
 }
 
 /// The state pair of a body recipe operand, and whether the BREP of its

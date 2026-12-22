@@ -1053,7 +1053,7 @@ The version-3 `Assemble` scope (`f3d.md` §3.1, version-3 `Assemble` tail) has t
 
 **Conflict.** None.
 
-**Note.** A member without a browser node that confirms the link reports `feature.body-design-link-assumed`.
+**Note.** A selection between two different bodies, with no browser node that names the selected one, reports `feature.body-design-link-assumed`.
 
 ### DR-1045. Clauses and body recipe of a body that other features changed
 

@@ -267,7 +267,7 @@ fn resolve_inner(
             slots: &slots,
             tails: &tails,
             assumed_tail: std::cell::Cell::new(false),
-            assumed_link: std::cell::Cell::new(false),
+            assumed_body: std::cell::Cell::new(false),
             prefix: &prefix,
             brep_source,
             feature: &feature.id,
@@ -314,9 +314,9 @@ fn resolve_inner(
                 feature.id
             )));
         }
-        if walker.assumed_link.get() {
+        if walker.assumed_body.get() {
             losses.push(F3dLossCode::FeatureBodyDesignLinkAssumed.note(format!(
-                "feature {}: the design link of a body operand is assumed to name its body; the face clauses of the operand agree on another body, and no body browser node confirms the link",
+                "feature {}: the design link and the face clauses of a body operand name two different bodies; the pick is assumed to select one of them, and no body browser node names that body",
                 feature.id
             )));
         }
@@ -821,9 +821,9 @@ struct BodyRecipeSlots {
 struct OperandSlots<'a> {
     datum_face_candidates: HashMap<OperandKey<'a>, Option<Vec<i64>>>,
     bodies: HashMap<OperandKey<'a>, Option<BodyRecipeSlots>>,
-    /// Every body operand whose face clauses agree on a body other than the
-    /// one that its design link selects.
-    links_over_clauses: HashSet<OperandKey<'a>>,
+    /// Every body operand whose design link and agreeing face clauses name two
+    /// bodies.
+    disputed_bodies: HashSet<OperandKey<'a>>,
     faces: HashMap<OperandKey<'a>, Option<(Vec<i64>, bool)>>,
     edges: HashMap<OperandKey<'a>, Option<(Vec<i64>, bool)>>,
     edge_sources: HashMap<OperandKey<'a>, Option<&'a str>>,
@@ -953,15 +953,10 @@ impl<'a> OperandSlots<'a> {
                 }),
         );
 
-        let links_over_clauses = records
+        let disputed_bodies = records
             .design_body_recipe_operands
             .iter()
-            .filter(|operand| {
-                let clauses = crate::history::body_recipe_operands::clauses_body(operand);
-                operand.resolved_body_slot.is_some()
-                    && clauses.is_some()
-                    && clauses != operand.resolved_body_slot
-            })
+            .filter(|operand| operand.disputed_body_slot.is_some())
             .filter_map(|operand| {
                 let stream = native_stream(&operand.id)?;
                 Some((stream, operand.scope_record_index, operand.record_index()))
@@ -1314,7 +1309,7 @@ impl<'a> OperandSlots<'a> {
         Self {
             datum_face_candidates,
             bodies,
-            links_over_clauses,
+            disputed_bodies,
             faces,
             edges,
             edge_sources,
@@ -3559,9 +3554,9 @@ struct FeatureWalker<'a, 'b> {
     tails: &'a TailBodies<'a>,
     /// Whether a tail node bound through an assumed slot.
     assumed_tail: std::cell::Cell<bool>,
-    /// Whether a design link selected a body against the face clauses of its
-    /// operand with no browser node that names the same body.
-    assumed_link: std::cell::Cell<bool>,
+    /// Whether a pick took one of the two bodies that the design link and the
+    /// face clauses of its operand name, with no browser node that names it.
+    assumed_body: std::cell::Cell<bool>,
     prefix: &'a str,
     brep_source: Option<&'a str>,
     feature: &'a FeatureId,
@@ -3857,7 +3852,7 @@ impl FeatureWalker<'_, '_> {
                 self.assumed_datum.set(true);
             }
         }
-        let link_confirmed = tail.zip(tail_key).is_some_and(|(tail, key)| {
+        let body_confirmed = tail.zip(tail_key).is_some_and(|(tail, key)| {
             historical_brep_source(&tail.history) == self.brep_source
                 && self
                     .slots
@@ -3866,13 +3861,13 @@ impl FeatureWalker<'_, '_> {
                     .and_then(Option::as_ref)
                     .is_some_and(|recipe| recipe.body == Some(tail.slot))
         });
-        let link_assumed = kind == EntityKind::Body
-            && !link_confirmed
-            && tail_key.is_some_and(|key| self.slots.links_over_clauses.contains(&key));
-        if link_assumed {
-            self.assumed_link.set(true);
+        let body_assumed = kind == EntityKind::Body
+            && !body_confirmed
+            && tail_key.is_some_and(|key| self.slots.disputed_bodies.contains(&key));
+        if body_assumed {
+            self.assumed_body.set(true);
         }
-        let exactness = if inferred || link_assumed || self.datum_element {
+        let exactness = if inferred || body_assumed || self.datum_element {
             Exactness::Inferred
         } else {
             Exactness::Derived
