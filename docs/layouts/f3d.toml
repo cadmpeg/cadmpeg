@@ -6538,63 +6538,6 @@ source = "spec"
 anchor = "a u32 method selector at offset 47"
 
 [[record]]
-name = "mesh_remesh_scope_fields"
-kind = "byte"
-section = "3.1"
-anchor = "A `MeshRemesh` scope stores two zero bytes at offset 21"
-size = 54
-note = "Offsets are those of the form with a non-null shape-preservation reference."
-
-[[record.gap]]
-offset = 0
-size = 21
-note = "Mesh operation scope prefix."
-
-[[record.field]]
-name = "zero_run_2"
-offset = 21
-type = "bytes[2]"
-source = "spec"
-anchor = "A `MeshRemesh` scope stores two zero bytes at offset 21"
-
-[[record.field]]
-name = "distribution"
-offset = 23
-type = "u32"
-source = "spec"
-anchor = "a u32 distribution selector at offset 23"
-
-[[record.field]]
-name = "shape_preservation_owner"
-offset = 27
-type = "bytes[11]"
-source = "spec"
-anchor = "the shape-preservation owner reference at offset 27"
-
-[[record.field]]
-name = "zero_byte"
-offset = 38
-type = "u8"
-value = 0
-source = "spec"
-anchor = "a zero byte at offset 38"
-
-[[record.field]]
-name = "edge_length_owner"
-offset = 39
-type = "bytes[11]"
-source = "spec"
-anchor = "the edge-length owner reference at offset 39"
-
-[[record.field]]
-name = "one_word"
-offset = 50
-type = "u32"
-value = 1
-source = "spec"
-anchor = "a u32 `1` at offset 50"
-
-[[record]]
 name = "mesh_section_scope_fields"
 kind = "byte"
 section = "3.1"
@@ -46563,6 +46506,168 @@ offset = 184
 type = "bytes[11]"
 source = "spec"
 anchor = "The compact spacing direction form is a 195-byte frame."
+
+[[record]]
+name = "rectangular_pattern_typed_compact_spacing_direction_record"
+parsed_by = "crates/cadmpeg-codec-f3d/src/design/decode/scopes/pattern.rs"
+kind = "byte"
+section = "Assembly operands"
+anchor = "The typed compact spacing direction form is a 395-byte frame."
+size = 395
+
+[[record.field]]
+name = "indexed_header"
+offset = 0
+type = "bytes[11]"
+source = "spec"
+anchor = "The typed compact spacing direction form is a 395-byte frame."
+
+[[record.field]]
+name = "zero_run_10"
+offset = 11
+type = "bytes[10]"
+source = "spec"
+anchor = "The typed compact spacing direction form is a 395-byte frame."
+
+[[record.field]]
+name = "selection_kind"
+offset = 21
+type = "u32"
+source = "spec"
+anchor = "The typed compact spacing direction form is a 395-byte frame."
+
+[[record.field]]
+name = "origin"
+offset = 25
+type = "f64[3]"
+source = "spec"
+anchor = "The typed compact spacing direction form is a 395-byte frame."
+
+[[record.field]]
+name = "displacement"
+offset = 49
+type = "f64[3]"
+source = "spec"
+anchor = "The typed compact spacing direction form is a 395-byte frame."
+
+[[record.field]]
+name = "zero_run_16"
+offset = 73
+type = "bytes[16]"
+source = "spec"
+anchor = "The typed compact spacing direction form is a 395-byte frame."
+
+[[record.field]]
+name = "entity_kind"
+offset = 89
+type = "u32"
+source = "spec"
+anchor = "The typed compact spacing direction form is a 395-byte frame."
+
+[[record.field]]
+name = "selection_count"
+offset = 93
+type = "u32"
+source = "spec"
+anchor = "The typed compact spacing direction form is a 395-byte frame."
+
+[[record.field]]
+name = "selection_reference"
+offset = 97
+type = "bytes[51]"
+source = "spec"
+anchor = "The typed compact spacing direction form is a 395-byte frame."
+
+[[record.field]]
+name = "zero_run_2"
+offset = 148
+type = "bytes[2]"
+source = "spec"
+anchor = "The typed compact spacing direction form is a 395-byte frame."
+
+[[record.field]]
+name = "auxiliary_count"
+offset = 150
+type = "u32"
+source = "spec"
+anchor = "The typed compact spacing direction form is a 395-byte frame."
+
+[[record.field]]
+name = "auxiliary_reference"
+offset = 154
+type = "bytes[51]"
+source = "spec"
+anchor = "The typed compact spacing direction form is a 395-byte frame."
+
+[[record.field]]
+name = "role"
+offset = 205
+type = "u64"
+source = "spec"
+anchor = "The typed compact spacing direction form is a 395-byte frame."
+
+[[record.field]]
+name = "zero_run_after_role"
+offset = 213
+type = "bytes[10]"
+source = "spec"
+anchor = "The typed compact spacing direction form is a 395-byte frame."
+
+[[record.field]]
+name = "opaque_index"
+offset = 223
+type = "u32"
+source = "spec"
+anchor = "The typed compact spacing direction form is a 395-byte frame."
+
+[[record.field]]
+name = "opaque_scalar"
+offset = 227
+type = "f64"
+source = "spec"
+anchor = "The typed compact spacing direction form is a 395-byte frame."
+
+[[record.field]]
+name = "opaque_index_repeat"
+offset = 235
+type = "u32"
+source = "spec"
+anchor = "The typed compact spacing direction form is a 395-byte frame."
+
+[[record.field]]
+name = "index_plus_two_reference"
+offset = 239
+type = "bytes[51]"
+source = "spec"
+anchor = "The typed compact spacing direction form is a 395-byte frame."
+
+[[record.field]]
+name = "separator_zero_run"
+offset = 290
+type = "bytes[2]"
+source = "spec"
+anchor = "The typed compact spacing direction form is a 395-byte frame."
+
+[[record.field]]
+name = "index_plus_one_reference"
+offset = 292
+type = "bytes[51]"
+source = "spec"
+anchor = "The typed compact spacing direction form is a 395-byte frame."
+
+[[record.field]]
+name = "scope_separator"
+offset = 343
+type = "u8"
+source = "spec"
+anchor = "The typed compact spacing direction form is a 395-byte frame."
+
+[[record.field]]
+name = "scope_reference"
+offset = 344
+type = "bytes[51]"
+source = "spec"
+anchor = "The typed compact spacing direction form is a 395-byte frame."
 
 [[record]]
 name = "rectangular_pattern_compact_extent_direction_record"

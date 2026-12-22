@@ -382,6 +382,12 @@ pub(crate) enum F3dLossCode {
     /// No complete transition interval shows that a `SurfaceDeleteFace`
     /// deletes the faces that its member selects.
     FeatureSurfaceDeleteFaceUnconfirmed,
+    /// A `DeleteFace` member selects the one of its candidate faces that the
+    /// operation deletes, and drops the candidates that it keeps.
+    FeatureDeleteFaceKeptCandidateDropped,
+    /// No complete transition interval shows that a `DeleteFace` deletes the
+    /// faces that its member selects.
+    FeatureDeleteFaceUnconfirmed,
     /// An Extrude termination selects the sole changed predecessor of its first reference.
     FeatureExtrudeTerminationChangedSupportAssumed,
     /// An Extrude start or termination face recipe binds several faces, and
@@ -555,6 +561,12 @@ pub(crate) enum F3dLossCode {
     /// faces of its role-0x4 body as candidates is read with that operand as
     /// no extent face.
     HoleThroughAllBodyFaceAssumed,
+    /// The members of the role-0x8 body group of a Hole are read as its
+    /// participant bodies.
+    HoleParticipantBodiesAssumed,
+    /// A participant body of a Hole is read as a whole body, and the type table
+    /// registers no record for it.
+    HoleParticipantBodyUnverified,
     /// A Hole with extent control 1 and a saved depth is read as Through All
     /// although its face operands are not only start faces.
     HoleThroughAllAssumed,
@@ -637,6 +649,14 @@ pub(crate) enum F3dLossCode {
     MaterialDistanceUnitUntyped,
     /// A face material GUID names distinct visual tokens without a selection rule.
     FaceAppearanceAmbiguous,
+    /// Face assignments name visual tokens that no decoded appearance has.
+    FaceAppearanceUnresolved,
+    /// Bodies whose records store a visual token state no appearance.
+    BodyAppearanceUnread,
+    /// Body-presentation records of a type version without a settled meaning are read as the others.
+    BodyPresentationVersionAssumed,
+    /// Bodies take their appearance from the record of another body that names them.
+    BodyAppearanceOwnerAssumed,
     /// Parameter expression symbols name same-stream parameters without an edge.
     ParameterExpressionUnbound,
     /// The design omits parameters of a document without a design scope of its own.
@@ -1708,6 +1728,10 @@ impl F3dLossCode {
                 "feature.surface-delete-face-first-operand-assumed"
             }
             Self::FeatureSurfaceDeleteFaceUnconfirmed => "feature.surface-delete-face-unconfirmed",
+            Self::FeatureDeleteFaceKeptCandidateDropped => {
+                "feature.delete-face-kept-candidate-dropped"
+            }
+            Self::FeatureDeleteFaceUnconfirmed => "feature.delete-face-unconfirmed",
             Self::FeatureFaceRecipePriorFeatureAssumed => {
                 "feature.face-recipe-prior-feature-assumed"
             }
@@ -1868,6 +1892,8 @@ impl F3dLossCode {
             Self::HoleParametersIndependentAssumed => "feature.hole-parameters-independent-assumed",
             Self::HoleExtentLeadingWordAssumed => "feature.hole-extent-leading-word-assumed",
             Self::HoleThroughAllBodyFaceAssumed => "feature.hole-through-all-body-face-assumed",
+            Self::HoleParticipantBodiesAssumed => "feature.hole-participant-bodies-assumed",
+            Self::HoleParticipantBodyUnverified => "feature.hole-participant-body-unverified",
             Self::HoleThroughAllAssumed => "feature.hole-through-all-assumed",
             Self::HoleTerminationUnresolved => "feature.hole-termination-unresolved",
             Self::HoleStartFaceAssumed => "feature.hole-start-face-assumed",
@@ -1899,6 +1925,10 @@ impl F3dLossCode {
             Self::ParameterUnitUntyped => "parameter.unit-untyped",
             Self::MaterialDistanceUnitUntyped => "material.distance-unit-untyped",
             Self::FaceAppearanceAmbiguous => "material.face-appearance-ambiguous",
+            Self::FaceAppearanceUnresolved => "material.face-appearance-unresolved",
+            Self::BodyAppearanceUnread => "material.body-appearance-unread",
+            Self::BodyPresentationVersionAssumed => "material.body-presentation-version-assumed",
+            Self::BodyAppearanceOwnerAssumed => "material.body-appearance-owner-assumed",
             Self::ParameterExpressionUnbound => "parameter.expression-unbound",
             Self::ParameterReferencedDesignUnscoped => "parameter.referenced-design-unscoped",
             Self::ParameterOwnerOutsideTimeline => "parameter.owner-outside-timeline",
@@ -2533,6 +2563,8 @@ impl F3dLossCode {
             | Self::FeatureFaceRecipeDesignReferenceStaleAssumed
             | Self::FeatureSurfaceDeleteFaceFirstOperandAssumed
             | Self::FeatureSurfaceDeleteFaceUnconfirmed
+            | Self::FeatureDeleteFaceKeptCandidateDropped
+            | Self::FeatureDeleteFaceUnconfirmed
             | Self::FeatureDatumReferencedFaceAssumed
             | Self::FeatureDatumRecipeAssumed
             | Self::FeatureDatumElementUnresolved
@@ -2793,6 +2825,8 @@ impl F3dLossCode {
             | Self::HoleParametersIndependentAssumed
             | Self::HoleExtentLeadingWordAssumed
             | Self::HoleThroughAllBodyFaceAssumed
+            | Self::HoleParticipantBodiesAssumed
+            | Self::HoleParticipantBodyUnverified
             | Self::HoleThroughAllAssumed
             | Self::HoleStartFaceAssumed
             | Self::HoleTappedDiameterStored
@@ -2838,6 +2872,10 @@ impl F3dLossCode {
             | Self::ParameterUnitUntyped
             | Self::MaterialDistanceUnitUntyped
             | Self::FaceAppearanceAmbiguous
+            | Self::FaceAppearanceUnresolved
+            | Self::BodyAppearanceUnread
+            | Self::BodyPresentationVersionAssumed
+            | Self::BodyAppearanceOwnerAssumed
             | Self::BodyOverridePrecedenceAssumed
             | Self::BodyOverrideSuperseded
             | Self::ParameterExpressionUnbound
@@ -3380,6 +3418,8 @@ impl F3dLossCode {
             | Self::FeatureFaceRecipeDesignReferenceStaleAssumed
             | Self::FeatureSurfaceDeleteFaceFirstOperandAssumed
             | Self::FeatureSurfaceDeleteFaceUnconfirmed
+            | Self::FeatureDeleteFaceKeptCandidateDropped
+            | Self::FeatureDeleteFaceUnconfirmed
             | Self::FeatureDatumReferencedFaceAssumed
             | Self::FeatureDatumRecipeAssumed
             | Self::FeatureDatumElementUnresolved
@@ -3457,6 +3497,8 @@ impl F3dLossCode {
             | Self::HoleParametersIndependentAssumed
             | Self::HoleExtentLeadingWordAssumed
             | Self::HoleThroughAllBodyFaceAssumed
+            | Self::HoleParticipantBodiesAssumed
+            | Self::HoleParticipantBodyUnverified
             | Self::HoleThroughAllAssumed
             | Self::HoleStartFaceAssumed
             | Self::HoleTappedDiameterStored
@@ -3789,6 +3831,10 @@ impl F3dLossCode {
             | Self::HistoryOnlyBodyOmitted => LossTaxonomy::FeatureHistoryRetained,
             Self::MaterialDistanceUnitUntyped => LossTaxonomy::MaterialNotTransferred,
             Self::FaceAppearanceAmbiguous
+            | Self::FaceAppearanceUnresolved
+            | Self::BodyAppearanceUnread
+            | Self::BodyPresentationVersionAssumed
+            | Self::BodyAppearanceOwnerAssumed
             | Self::BodyOverridePrecedenceAssumed
             | Self::BodyOverrideSuperseded => LossTaxonomy::AppearanceReduced,
             Self::XrefOwnerUnresolved
@@ -4172,6 +4218,8 @@ mod tests {
                 "feature.face-recipe-design-reference-stale-assumed",
                 "feature.surface-delete-face-first-operand-assumed",
                 "feature.surface-delete-face-unconfirmed",
+                "feature.delete-face-kept-candidate-dropped",
+                "feature.delete-face-unconfirmed",
                 "feature.extrude-termination-changed-support-assumed",
                 "feature.extrude-face-recipe-every-name-assumed",
                 "feature.extrude-limit-face-unresolved",
@@ -4259,6 +4307,8 @@ mod tests {
                 "feature.hole-parameters-independent-assumed",
                 "feature.hole-extent-leading-word-assumed",
                 "feature.hole-through-all-body-face-assumed",
+                "feature.hole-participant-bodies-assumed",
+                "feature.hole-participant-body-unverified",
                 "feature.hole-through-all-assumed",
                 "feature.hole-termination-unresolved",
                 "feature.hole-start-face-assumed",
@@ -4298,6 +4348,10 @@ mod tests {
                 "parameter.unit-untyped",
                 "material.distance-unit-untyped",
                 "material.face-appearance-ambiguous",
+                "material.face-appearance-unresolved",
+                "material.body-appearance-unread",
+                "material.body-presentation-version-assumed",
+                "material.body-appearance-owner-assumed",
                 "parameter.expression-unbound",
                 "parameter.referenced-design-unscoped",
                 "parameter.owner-outside-timeline",

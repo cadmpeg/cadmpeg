@@ -229,7 +229,7 @@ fn records(
             let edge_id = id("edge", edge_native);
             let curve_id = id("curve", text(edge, "id")?);
             let curve = edge.get("curve").unwrap_or(&Value::Null);
-            let geometry = retained_carrier(curve, false, report, assumed);
+            let geometry = retained_carrier(curve, edge_native, false, report, assumed);
             let ends = match optional_rows(edge, "vertices")?
                 .iter()
                 .map(Value::as_str)
@@ -337,7 +337,7 @@ fn records(
             let surface = face.get("surface").unwrap_or(&Value::Null);
             add(
                 &mut topology.surfaces,
-                json!({"id":surface_id,"geometry":retained_carrier(surface, true, report, assumed)}),
+                json!({"id":surface_id,"geometry":retained_carrier(surface, face_native, true, report, assumed)}),
             )?;
             let loops = boundaries::face_loops(face, &mut topology, &edges, report, assumed)?;
             add(
@@ -381,14 +381,19 @@ fn carrier(
 ) -> Result<Value, String> {
     let point = |key| {
         vector(
-            row.get(key).ok_or("rollback carrier point is missing")?,
+            row.get(key).ok_or_else(|| {
+                format!("rollback carrier point {key} is missing; the exporter must store {key}")
+            })?,
             1000.0,
         )
     };
     let direction = |key| {
         unit(vector(
-            row.get(key)
-                .ok_or("rollback carrier direction is missing")?,
+            row.get(key).ok_or_else(|| {
+                format!(
+                    "rollback carrier direction {key} is missing; the exporter must store {key}"
+                )
+            })?,
             1.0,
         )?)
     };
@@ -432,13 +437,33 @@ fn carrier(
             };
             json!({"kind":"circle","center":xyz(point("origin")?),"axis":xyz(axis),"ref_direction":xyz(reference(axis)?),"radius":crate::reader::number(row,"radius")?*1000.0})
         }
-        _ => return Err("rollback carrier type is not supported".into()),
+        (false, "ELLIPSE") => {
+            let ellipse = json!({"kind":"ellipse","center":xyz(point("origin")?),
+                "axis":xyz(direction("normal")?),
+                "major_direction":xyz(direction("majorAxis")?),
+                "major_radius":crate::reader::number(row,"majorRadius")?*1000.0,
+                "minor_radius":crate::reader::number(row,"minorRadius")?*1000.0});
+            let validated: cadmpeg_ir::geometry::CurveGeometry =
+                json::from_value(json!({"kind":"solved","value":ellipse}))
+                    .map_err(|e| e.to_string())?;
+            json::to_value(validated)
+                .map_err(|e| e.to_string())?
+                .get("value")
+                .cloned()
+                .ok_or("validated ellipse has no solved carrier")?
+        }
+        _ => {
+            return Err(format!(
+                "rollback carrier type {kind} is not supported; the exporter must store a supported analytic carrier or a complete spline definition"
+            ));
+        }
     };
     Ok(json!({"kind":"solved","value":geometry}))
 }
 
 fn retained_carrier(
     row: &Value,
+    native: &str,
     surface: bool,
     report: &mut crate::reader::Report,
     assumed: &mut BTreeSet<OnshapeLossCode>,
@@ -449,11 +474,7 @@ fn retained_carrier(
         assumed.append(&mut found);
     }
     result.unwrap_or_else(|reason| {
-        report.push_coded(
-            "rollback carrier",
-            OnshapeLossCode::EvaluationUnresolved,
-            reason,
-        );
+        report.push_coded(native, OnshapeLossCode::EvaluationUnresolved, reason);
         json!({"kind":"solved","value":{"kind":"unknown"}})
     })
 }
@@ -577,5 +598,32 @@ fn record_kind(arena: &str) -> &str {
         "bodies" => "body",
         "vertices" => "vertex",
         other => other.strip_suffix('s').unwrap_or(other),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn ellipse_carrier_keeps_the_stored_frame_and_radii() {
+        let row = json!({"type":"ELLIPSE",
+            "origin":{"x":0.003,"y":0.0,"z":0.0},
+            "normal":{"x":0.0,"y":0.0,"z":1.0},
+            "majorAxis":{"x":1.0,"y":0.0,"z":0.0},
+            "majorRadius":0.004,"minorRadius":0.002});
+        let mut assumed = BTreeSet::new();
+        let result = carrier(&row, false, &mut assumed).unwrap();
+        let validated: cadmpeg_ir::geometry::CurveGeometry =
+            json::from_value(result.clone()).unwrap();
+        assert_eq!(json::to_value(validated).unwrap(), result);
+        assert_eq!(result["value"]["center"]["x"], 3.0);
+        assert_eq!(result["value"]["major_radius"], 4.0);
+        assert_eq!(result["value"]["minor_radius"], 2.0);
+        assert_eq!(result["value"]["major_direction"]["x"], 1.0);
+        assert!(assumed.is_empty());
+        let mut invalid = row;
+        invalid["minorRadius"] = json!(-0.002);
+        assert!(carrier(&invalid, false, &mut assumed).is_err());
     }
 }
