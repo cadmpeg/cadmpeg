@@ -640,7 +640,7 @@ fn visual_preset_fallback_requires_one_record() {
             .unwrap(),
             Some("Prism-017"),
         ),
-        Err(cadmpeg_core::CodecError::Malformed(_))
+        Ok(None)
     ));
 }
 

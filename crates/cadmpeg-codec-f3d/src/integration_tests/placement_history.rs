@@ -338,16 +338,15 @@ fn history_only_body_map_pair_leaves_the_current_model_and_reports_its_loss() {
         );
         let result = super::decode(bytes);
         assert_eq!(result.ir().geometry.bodies.len(), bodies, "{hidden}");
-        let omitted = result
-            .report()
-            .losses
-            .iter()
-            .filter(|loss| loss.code == F3dLossCode::HistoryOnlyBodyOmitted.kind())
-            .collect::<Vec<_>>();
-        assert_eq!(omitted.len(), usize::from(bodies == 0), "{hidden}");
-        assert!(omitted.iter().all(|loss| loss
-            .message
-            .contains("its appearance, physical material, and display name")));
+        assert_eq!(
+            result
+                .report()
+                .losses
+                .iter()
+                .any(|loss| loss.code == F3dLossCode::HistoryOnlyBodyOmitted.kind()),
+            bodies == 0,
+            "{hidden}"
+        );
         assert!(!result.report().losses.iter().any(
             |loss| bodies == 0 && loss.code == F3dLossCode::DesignBodyBindingUnresolved.kind()
         ));

@@ -1117,7 +1117,7 @@ fn report_design_projection_gaps(
             &mut report.losses,
             F3dLossCode::HistoryOnlyBodyOmitted,
             format_args!(
-                "{} Design body-map pair(s) name a body outside the current model: every Body container omits its entity and its browser node is hidden. The body stays in the named BREP blob and in the native body map, and does not reach `geometry.bodies`; its appearance, physical material, and display name stay in its native records.",
+                "{} Design body-map pair(s) name a body outside the current model: every Body container omits its entity and its browser node is hidden. The body stays in the named BREP blob and in the native body map, and does not reach `geometry.bodies`.",
                 gaps.history_only_body_bindings
             ),
         );
@@ -2395,9 +2395,13 @@ impl<'a> F3dDecodeSession<'a> {
                         scan,
                         assets,
                         &prereqs.design_material_assignments,
-                        &[],
+                        &prereqs.design_body_bindings,
                     )?,
-                    None => materials::decode(self.ctx, scan)?,
+                    None => materials::decode_with_body_bindings(
+                        self.ctx,
+                        scan,
+                        &prereqs.design_body_bindings,
+                    )?,
                 };
                 if decoded_materials.untyped_distance_properties != 0 {
                     self.untyped.insert(cadmpeg_core::decode::ArenaClass::Model);

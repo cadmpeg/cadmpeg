@@ -2,7 +2,6 @@
 //! Decode Fusion `.protein` appearance assets and bind them to B-rep bodies.
 //!
 //! Material and appearance semantics are defined in [spec §3.2](https://github.com/cadmpeg/cadmpeg/blob/main/docs/formats/f3d.md#32-materials).
-//! [`decode`] reads appearance records without resolving body bindings.
 //! [`decode_with_body_bindings`] joins Protein assets, Design assignments, ACT
 //! channels, and blob-qualified Design body-map bindings through the
 //! design-entity join backbone in
@@ -772,19 +771,6 @@ struct ScannedDesignBulkStream {
     presentations: Vec<BodyPresentation>,
 }
 
-/// Decode `.protein` assets and Design and ACT assignments without resolved
-/// Design body-map bindings.
-///
-/// The [spec §3.2](https://github.com/cadmpeg/cadmpeg/blob/main/docs/formats/f3d.md#32-materials)
-/// Design body-map join is skipped. Use [`decode_with_body_bindings`] when the
-/// resolved map pairs are available.
-pub(crate) fn decode<'a>(
-    ctx: &DecodeContext<'a>,
-    scan: &ContainerScan<'a>,
-) -> Result<DecodedMaterials, CodecError> {
-    decode_with_body_bindings(ctx, scan, &[])
-}
-
 /// Decoded `.protein` appearance assets and ACT/face lookup tables, ready to
 /// join against design assignments and body bindings.
 #[derive(Default)]
@@ -1069,8 +1055,10 @@ pub(crate) fn bind_with_body_bindings<'a>(
         bulkstreams,
     } = assets;
     let mut index = AppearanceIndex::new(&appearances);
+    let mut ambiguous_presets = 0_usize;
     for assignment in assignments {
         if index.assignment(&appearances, assignment)?.is_none() {
+            ambiguous_presets += usize::from(index.preset_is_ambiguous(assignment));
             appearances.push(Appearance {
                 id: crate::ids::appearance_id(assignment.visual_guid.identity_key()),
                 name: (assignment
@@ -1125,6 +1113,11 @@ pub(crate) fn bind_with_body_bindings<'a>(
     let body_overrides =
         decode_body_appearance_overrides(ctx, &bulkstreams, &body_maps, &body_index)?;
     let mut losses = Vec::new();
+    if ambiguous_presets != 0 {
+        losses.push(F3dLossCode::BodyAppearanceUnread.note(format!(
+            "{ambiguous_presets} visual token(s) of material assignments have no decoded appearance record, and more than one record has the preset name of the assignment; each appearance is stated without colour and properties."
+        )));
+    }
     let (physical_materials, mass_properties) = resolve_body_physical_materials(
         &bulkstreams,
         &body_maps,
@@ -2453,10 +2446,24 @@ impl AppearanceIndex {
         if exact.is_some() {
             return Ok(exact);
         }
-        let Some(name) = fallback_name else {
-            return Ok(None);
-        };
-        unique_appearance(appearances, self.names.get(name), "visual preset")
+        Ok(
+            match fallback_name
+                .and_then(|name| self.names.get(name))
+                .map_or(&[][..], Vec::as_slice)
+            {
+                [position] => appearances.get(*position),
+                _ => None,
+            },
+        )
+    }
+
+    /// Whether more than one appearance has the preset name of `assignment`.
+    fn preset_is_ambiguous(&self, assignment: &DesignMaterialAssignment) -> bool {
+        assignment
+            .visual_preset
+            .as_ref()
+            .and_then(|preset| self.names.get(&preset.value))
+            .is_some_and(|positions| positions.len() > 1)
     }
 }
 
@@ -3061,6 +3068,10 @@ fn resolve_body_physical_materials(
                 u64_from_index(map_pair.entity_suffix_offset()),
             )?;
             if binding.is_some_and(|binding| binding.history_only) {
+                losses.push(F3dLossCode::HistoryOnlyBodyOmitted.note(format!(
+                    "Body-presentation owner {owner_id} (ASM body key {}) presents a body outside the current model; its appearance, physical material, and display name stay unbound.",
+                    map_pair.asm_key
+                )));
                 continue;
             }
             let Some(body) = binding.and_then(|binding| binding.body.clone()) else {

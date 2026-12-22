@@ -432,6 +432,9 @@ struct RgbaBodyMaps<'a> {
     snapshot: Option<&'a [(u64, u64)]>,
     /// The bodies of a Base Feature that stores the result-run flag `1`.
     edited_base_feature: Option<[u32; 2]>,
+    /// A body with a hidden browser node, and the bodies that the one Body
+    /// container of the stream lists.
+    hidden: Option<(u64, &'a [u64])>,
 }
 
 fn synthetic_rgba_f3d(
@@ -444,6 +447,7 @@ fn synthetic_rgba_f3d(
             modern: Some(body_map_pairs),
             snapshot: None,
             edited_base_feature: None,
+            hidden: None,
         },
         owners,
         protein_zip,
@@ -474,7 +478,7 @@ fn synthetic_rgba_f3d_with_maps(
         BODY_PRESENTATION_TYPE_VERSION, BODY_SCENE_NODE_TYPE_GUID, BODY_SCENE_NODE_TYPE_VERSION,
         BREP_CONTAINER_TYPE_GUID, BREP_CONTAINER_TYPE_VERSION, PHYSICAL_MATERIAL_LIBRARY_ID,
     };
-    use crate::test_support::{lp_ascii, lp_utf16, push_reference_u64};
+    use crate::test_support::{indexed_header, lp_ascii, lp_utf16, push_reference_u64};
 
     let mut bulk = Vec::new();
     let mut records = Vec::new();
@@ -542,6 +546,7 @@ fn synthetic_rgba_f3d_with_maps(
     }
 
     let mut scope_entities = Vec::new();
+    let mut metadata_entities = Vec::new();
     if let Some(bodies) = maps.edited_base_feature {
         scope_entities.push(1_400_u64);
         records.push((1_400_u64, u64::try_from(bulk.len()).unwrap()));
@@ -550,6 +555,47 @@ fn synthetic_rgba_f3d_with_maps(
                 "262", 1_400, bodies,
             ),
         );
+        // The one member of the reference table of the scope.
+        metadata_entities.push(342_u64);
+        records.push((342, u64::try_from(bulk.len()).unwrap()));
+        indexed_header(&mut bulk, *b"265", 342);
+        bulk.extend_from_slice(&[0; 10]);
+    }
+
+    let mut node_entities = Vec::new();
+    let mut component_entities = Vec::new();
+    if let Some((body, listed)) = maps.hidden {
+        node_entities.push(100_u64);
+        records.push((100, u64::try_from(bulk.len()).unwrap()));
+        indexed_header(&mut bulk, *b"263", 100);
+        bulk.extend_from_slice(&[0; 10]);
+        lp_utf16(&mut bulk, "11111111-2222-8333-A444-000000000100");
+        bulk.extend_from_slice(&[1, 1, 1]);
+        bulk.extend_from_slice(&body.to_le_bytes());
+        // A listed body without an owner spec stores no presentation fields.
+        for body in listed {
+            if !owner_entities.contains(body) {
+                owner_entities.push(*body);
+                records.push((*body, u64::try_from(bulk.len()).unwrap()));
+                lp_ascii(&mut bulk, "256");
+                bulk.extend_from_slice(&body.to_le_bytes());
+                bulk.extend_from_slice(&[0; 6]);
+            }
+        }
+        component_entities.push(40_u64);
+        records.push((7, u64::try_from(bulk.len()).unwrap()));
+        indexed_header(&mut bulk, *b"258", 7);
+        bulk.extend_from_slice(&u32::try_from(listed.len()).unwrap().to_le_bytes());
+        for (target, guid) in listed
+            .iter()
+            .map(|body| (*body, BODY_PRESENTATION_TYPE_GUID))
+            .chain([(40, crate::records::body_ownership::COMPONENT_GUID)])
+        {
+            bulk.push(1);
+            bulk.extend_from_slice(&target.to_le_bytes());
+            lp_ascii(&mut bulk, guid);
+            bulk.extend_from_slice(&[0, 0]);
+        }
     }
 
     let meta = crate::test_support::streams_fixture::design_metastream_with_records(
@@ -568,13 +614,17 @@ fn synthetic_rgba_f3d_with_maps(
                 DESIGN_MODULE_BODY,
                 &modern_entities,
             ),
-            (
-                BREP_CONTAINER_TYPE_GUID,
-                "",
-                BREP_CONTAINER_TYPE_VERSION,
-                "",
-                &[7],
-            ),
+            if maps.hidden.is_some() {
+                crate::test_support::component_body_fixture::container_type(&[7])
+            } else {
+                (
+                    BREP_CONTAINER_TYPE_GUID,
+                    "",
+                    BREP_CONTAINER_TYPE_VERSION,
+                    "",
+                    &[7],
+                )
+            },
             (
                 BODY_SCENE_NODE_TYPE_GUID,
                 "",
@@ -602,6 +652,27 @@ fn synthetic_rgba_f3d_with_maps(
                 0,
                 "",
                 &scope_entities,
+            ),
+            (
+                crate::records::presentation::BROWSER_NODE_TYPE_GUID,
+                crate::records::presentation::BROWSER_NODE_BASE_TYPE_GUID,
+                crate::records::presentation::BROWSER_NODE_TYPE_VERSION,
+                "Fusion",
+                &node_entities,
+            ),
+            (
+                crate::records::body_ownership::COMPONENT_GUID,
+                crate::records::body_ownership::CONTAINER_BASE_GUID,
+                1,
+                DESIGN_MODULE_BODY,
+                &component_entities,
+            ),
+            (
+                "11111111-2222-3333-4444-666666666666",
+                "",
+                0,
+                "",
+                &metadata_entities,
             ),
         ],
         &records,
@@ -748,6 +819,7 @@ fn rgba_body_presentation_owners_bind_two_bodies_appearances_and_physical_materi
         modern: Some(&[(42, 985), (43, 987)]),
         snapshot: None,
         edited_base_feature: None,
+        hidden: None,
     });
 }
 
@@ -757,6 +829,7 @@ fn presentation_owners_bind_through_the_snapshot_maps_of_a_stream_without_a_mode
         modern: None,
         snapshot: Some(&[(42, 985), (43, 987)]),
         edited_base_feature: None,
+        hidden: None,
     });
 }
 
@@ -766,6 +839,7 @@ fn presentation_owners_bind_through_the_snapshot_maps_of_an_edited_base_feature(
         modern: Some(&[]),
         snapshot: Some(&[(42, 985), (43, 987)]),
         edited_base_feature: Some([985, 987]),
+        hidden: None,
     });
 }
 
@@ -775,6 +849,7 @@ fn a_snapshot_map_beside_a_modern_map_joins_no_presentation_owner() {
         modern: Some(&[(42, 987)]),
         snapshot: Some(&[(42, 985)]),
         edited_base_feature: None,
+        hidden: None,
     });
     assert_binds_nothing(&result);
     assert_eq!(owner_losses(&result), 1);
@@ -786,6 +861,7 @@ fn a_suffix_in_two_snapshot_pairs_binds_nothing_and_keeps_the_bodies() {
         modern: None,
         snapshot: Some(&[(42, 985), (43, 985)]),
         edited_base_feature: None,
+        hidden: None,
     });
     assert_eq!(result.ir().geometry.bodies.len(), 2);
     assert_binds_nothing(&result);
@@ -793,29 +869,144 @@ fn a_suffix_in_two_snapshot_pairs_binds_nothing_and_keeps_the_bodies() {
 }
 
 #[test]
-fn an_owner_of_a_history_only_pair_is_resolved_and_binds_nothing() {
+fn an_owner_of_a_history_only_pair_is_reported_as_outside_the_model_at_each_depth() {
+    use cadmpeg_core::decode::DecodeDepth;
+
+    // One pair of two, and the only pair.
+    for (pairs, listed, bodies) in [
+        (&[(42, 985), (43, 987)][..], &[987_u64][..], 1),
+        (&[(42, 985)][..], &[][..], 0),
+    ] {
+        let archive = one_rgba_owner_archive(&RgbaBodyMaps {
+            modern: Some(pairs),
+            snapshot: None,
+            edited_base_feature: None,
+            hidden: Some((985, listed)),
+        });
+        for depth in [DecodeDepth::Geometry, DecodeDepth::Design] {
+            let result = crate::test_support::archive_session::decode(
+                &mut Cursor::new(archive.clone()),
+                &DecodeOptions {
+                    demand: depth.into(),
+                    ..DecodeOptions::default()
+                },
+            )
+            .unwrap();
+            assert_eq!(result.ir().geometry.bodies.len(), bodies, "{depth:?}");
+            assert_binds_nothing(&result);
+            assert_eq!(owner_losses(&result), 0, "{depth:?}");
+            let named = result
+                .report()
+                .losses
+                .iter()
+                .filter(|loss| {
+                    loss.code == F3dLossCode::HistoryOnlyBodyOmitted.kind()
+                        && loss.message.contains("Body-presentation owner")
+                        && loss.message.contains("ASM body key 42")
+                })
+                .count();
+            assert_eq!(named, 1, "{depth:?} {:#?}", result.report().losses);
+        }
+    }
+}
+
+#[test]
+fn an_owner_of_a_pair_without_a_body_stays_unresolved() {
     let archive = one_rgba_owner_archive(&RgbaBodyMaps {
-        modern: Some(&[(42, 985)]),
+        modern: Some(&[(44, 985)]),
         snapshot: None,
         edited_base_feature: None,
+        hidden: None,
     });
-    let decoded = crate::test_support::native_fixture::decode_full(&archive);
-    let live = f3d_native(decoded.ir()).design_body_bindings.clone();
-    assert_eq!(live.len(), 1);
-    for (history_only, losses) in [(true, 0), (false, 1)] {
-        let mut bindings = live.clone();
-        bindings[0].body = None;
-        bindings[0].history_only = history_only;
-        with_scan(&archive, |scan| {
-            let ctx = cadmpeg_core::decode::test_support::service_decode_context();
-            let materials =
-                crate::materials::decode_with_body_bindings(&ctx, scan, &bindings).unwrap();
-            assert!(materials.bindings.is_empty());
-            assert!(materials.physical_materials.is_empty());
-            assert!(materials.mass_properties.is_empty());
-            assert_eq!(materials.losses.len(), losses, "{history_only}");
-        });
+    for depth in [
+        cadmpeg_core::decode::DecodeDepth::Geometry,
+        cadmpeg_core::decode::DecodeDepth::Design,
+    ] {
+        let result = crate::test_support::archive_session::decode(
+            &mut Cursor::new(archive.clone()),
+            &DecodeOptions {
+                demand: depth.into(),
+                ..DecodeOptions::default()
+            },
+        )
+        .unwrap();
+        assert_binds_nothing(&result);
+        assert_eq!(
+            owner_losses(&result),
+            1,
+            "{depth:?} {:#?}",
+            result.report().losses
+        );
     }
+}
+
+#[test]
+fn a_preset_of_two_records_selects_neither_and_keeps_the_visual_token() {
+    let visual = "11111111-2222-3333-4444-555555555531";
+    let protein = synthetic_rgba_protein_zip(
+        &[
+            (
+                "11111111-2222-3333-4444-555555555532",
+                "Prism-018",
+                [0.2, 0.4, 0.6, 1.0],
+            ),
+            (
+                "11111111-2222-3333-4444-555555555533",
+                "Prism-018",
+                [0.8, 0.3, 0.1, 1.0],
+            ),
+        ],
+        &[],
+    );
+    let archive = synthetic_rgba_f3d_with_maps(
+        &RgbaBodyMaps {
+            modern: None,
+            snapshot: Some(&[(42, 985)]),
+            edited_base_feature: None,
+            hidden: None,
+        },
+        &[RgbaOwnerSpec {
+            entity: 985,
+            rgba: [0.2, 0.4, 0.6, 1.0],
+            phys_guid: "22222222-2222-3333-4444-555555555531",
+            phys_token: "PrismMaterial-018",
+            body_name: "Plate",
+            visual_guid: visual,
+        }],
+        &protein,
+    );
+    let decoded = crate::test_support::native_fixture::decode_full(&archive);
+    let bindings = f3d_native(decoded.ir()).design_body_bindings.clone();
+    with_scan(&archive, |scan| {
+        let ctx = cadmpeg_core::decode::test_support::service_decode_context();
+        let assets = crate::materials::decode_assets(&ctx, scan).unwrap();
+        let mut assignments = assets.design_assignments().unwrap();
+        assert_eq!(assignments.len(), 1);
+        assignments[0].visual_preset = Some(crate::records::identity::RecordedValue {
+            value: "Prism-018".to_owned(),
+            offset: 0,
+        });
+        let materials =
+            crate::materials::bind_with_body_bindings(&ctx, scan, assets, &assignments, &bindings)
+                .unwrap();
+        assert_eq!(materials.bindings.len(), 1);
+        let bound = materials
+            .appearances
+            .iter()
+            .find(|appearance| appearance.id == materials.bindings[0].appearance)
+            .unwrap();
+        assert_eq!(bound.visual_guid.as_deref(), Some(visual));
+        assert_eq!(bound.base_color, None);
+        assert_eq!(
+            materials
+                .losses
+                .iter()
+                .filter(|loss| loss.code == F3dLossCode::BodyAppearanceUnread.kind()
+                    && loss.message.contains("preset name"))
+                .count(),
+            1
+        );
+    });
 }
 
 type Decoded = cadmpeg_ir::codec::DecodeResult;
