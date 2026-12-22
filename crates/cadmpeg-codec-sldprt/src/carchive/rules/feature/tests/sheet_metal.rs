@@ -79,3 +79,31 @@ fn an_object_after_a_display_object_does_not_hide_the_display_object() {
     first.extend(DISPLAY_TAG.to_le_bytes());
     assert_eq!(absent(&stream(0, &first)), Ok(false));
 }
+
+#[test]
+fn sheet_metal_2027_strings_follow_an_additional_zero_word() {
+    for (version, extra) in [(19000, false), (20000, false), (20000, true)] {
+        for flag in [0_u32, 1] {
+            let mut bytes = Vec::new();
+            bytes.extend(flag.to_le_bytes());
+            bytes.extend(0_u32.to_le_bytes());
+            if extra {
+                bytes.extend(0_u32.to_le_bytes());
+            }
+            for _ in 0..4 {
+                bytes.extend([0xff, 0xfe, 0xff, 0]);
+            }
+            let arena = DecodeArena::new();
+            let (ctx, _root) =
+                DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::desktop())
+                    .expect("context");
+            let mut reader = Reader::new(&ctx, &bytes, 0, HashMap::new(), 0, Some(version));
+            super::super::sheet_metal_flags(&mut reader).expect("flag words");
+            assert_eq!(reader.p, if extra { 12 } else { 8 });
+            for _ in 0..4 {
+                assert_eq!(reader.cstring().expect("string"), "");
+            }
+            assert_eq!(reader.p, bytes.len());
+        }
+    }
+}

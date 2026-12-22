@@ -209,6 +209,25 @@ fn role_values<'a>(nodes: &Nodes<'a>) -> BTreeMap<u32, Vec<Node<'a>>> {
     roles
 }
 
+/// The stored bodies that the feature projections read.
+#[derive(Default)]
+pub(crate) struct StoredBodies {
+    /// Body role identifiers mapped to their partition-scoped IR identities.
+    pub(crate) keys: BTreeMap<u32, BodyId>,
+    /// The document stores one body, in one region, and it is not a
+    /// construction body.
+    pub(crate) sole: bool,
+}
+
+/// Whether a body of the partition has the construction role.
+pub(crate) fn has_construction_body(records: &PrimaryRecords<'_>) -> bool {
+    let nodes: Nodes<'_> = records.nodes().map(|node| (node.index(), node)).collect();
+    let roles = role_values(&nodes);
+    nodes.values().any(|node| {
+        node.kind() == kind::BODY && body_role(&roles, node.index()) == Some(ROLE_CONSTRUCTION)
+    })
+}
+
 /// Body role identifiers mapped to their partition-scoped IR identities.
 pub(crate) fn body_keys(records: &PrimaryRecords<'_>, stream: u32) -> BTreeMap<u32, BodyId> {
     let nodes: Nodes<'_> = records.nodes().map(|node| (node.index(), node)).collect();
@@ -222,6 +241,19 @@ pub(crate) fn body_keys(records: &PrimaryRecords<'_>, stream: u32) -> BTreeMap<u
                 body_id(stream, node.index()),
             ))
         })
+        .collect()
+}
+
+/// The bodies of the partition that have the design role.
+pub(crate) fn design_bodies(records: &PrimaryRecords<'_>, stream: u32) -> Vec<BodyId> {
+    let nodes: Nodes<'_> = records.nodes().map(|node| (node.index(), node)).collect();
+    let roles = role_values(&nodes);
+    nodes
+        .values()
+        .filter(|node| {
+            node.kind() == kind::BODY && body_role(&roles, node.index()) == Some(ROLE_DESIGN)
+        })
+        .map(|node| body_id(stream, node.index()))
         .collect()
 }
 

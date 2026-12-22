@@ -2347,11 +2347,21 @@ fn retain_unresolved_appearance(
         target: AppearanceTarget::Unresolved.into(),
         appearance: appearance_id,
         precedence: None,
-        source_entity_id: Some(unresolved.identity.clone()),
+        source_entity_id: Some(unresolved_source_entity(unresolved)),
         visible: None,
         channels: unresolved_binding_channels(unresolved),
         native_ref: None,
     });
+}
+
+/// The source identity of the owner of `unresolved`. An owner that the file
+/// leaves unnamed is identified by its class and the offset of its record.
+fn unresolved_source_entity(unresolved: &crate::appearance::UnresolvedAppearanceBinding) -> String {
+    if unresolved.identity.trim().is_empty() {
+        format!("{}@{}", unresolved.owner_class, unresolved.source_offset)
+    } else {
+        unresolved.identity.clone()
+    }
 }
 
 fn unresolved_binding_channels(
