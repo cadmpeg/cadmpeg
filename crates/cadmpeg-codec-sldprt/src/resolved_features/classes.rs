@@ -14,9 +14,6 @@ use std::collections::{HashMap, HashSet};
 
 use crate::records::{Feature, FeatureHistory, ObjectId};
 
-/// The map index that a class tag holds beside its class bit.
-const CLASS_INDEX_MASK: u16 = 0x7fff;
-
 /// Recognize the source-less legacy plane/origin/sketch/extrusion prefix.
 ///
 /// `classes` are the classes bound so far to `records`.
@@ -120,24 +117,21 @@ pub(crate) fn walked_object_classes(
 ) -> HashMap<u32, String> {
     let mut classes = HashMap::<u32, Option<&str>>::new();
     for lane in lanes {
-        let Some(known) = exact.known_tags(&lane.id) else {
-            continue;
-        };
         let stop = exact.walk_stop(&lane.id).map(|stop| stop.at);
         for name in &lane.names {
             let class = usize::try_from(name.offset)
                 .ok()
                 .filter(|&offset| stop.is_none_or(|stop| offset < stop))
-                .and_then(|offset| repeated_class_token(&lane.native_payload, offset))
-                .filter(|token| is_class_token(*token))
-                .and_then(|token| known.get(&(token & CLASS_INDEX_MASK)));
+                .and_then(|offset| {
+                    exact.class_of_tag_before(&lane.id, &lane.native_payload, offset)
+                });
             let (Some(object), Some(class)) = (name.object_id.and_then(ObjectId::value), class)
             else {
                 continue;
             };
             classes
                 .entry(object)
-                .and_modify(|held| *held = held.filter(|held| *held == class.as_str()))
+                .and_modify(|held| *held = held.filter(|held| *held == class))
                 .or_insert(Some(class));
         }
     }
@@ -1560,5 +1554,42 @@ mod idless_history_binding_tests {
             .features
             .iter()
             .all(|feature| { feature.input_class.as_deref() == Some("moCosmeticThread_c") }));
+    }
+
+    #[test]
+    fn an_object_takes_the_walked_class_of_a_short_or_a_long_class_tag() {
+        use super::super::profiles::ExactProfiles;
+        use super::walked_object_classes;
+
+        let (_, mut lane) = extrusion_profile_pair(false, 200);
+        let mut payload = vec![0; 32];
+        // Object 41: the tag of class 0x24. Object 42: the long tag of class 0xe266. Object 43: a
+        // long back-reference, which names no class.
+        payload[8..10].copy_from_slice(&[0x24, 0x80]);
+        payload[14..20].copy_from_slice(&[0xff, 0x7f, 0x66, 0xe2, 0, 0x80]);
+        payload[24..30].copy_from_slice(&[0xff, 0x7f, 0x66, 0xe2, 0, 0]);
+        lane.native_payload = payload.into();
+        for (name, offset) in lane.names.iter_mut().zip([10, 20, 30]) {
+            name.offset = offset;
+        }
+        let mut exact = ExactProfiles::default();
+        exact.insert_face_details(
+            &lane.id,
+            Vec::new(),
+            HashMap::new(),
+            HashMap::from([(0x24, "moProfileFeature_c".to_owned())]),
+        );
+        exact.insert_long_tags(
+            &lane.id,
+            HashMap::from([(0xe266, "moMirrorSolid_c".to_owned())]),
+        );
+        let classes = walked_object_classes(&[lane], &exact);
+        assert_eq!(
+            classes,
+            HashMap::from([
+                (41, "moProfileFeature_c".to_owned()),
+                (42, "moMirrorSolid_c".to_owned()),
+            ])
+        );
     }
 }

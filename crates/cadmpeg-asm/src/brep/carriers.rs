@@ -83,6 +83,30 @@ impl<'t> StreamCarriers<'t> {
         self.pcurves.keep(table);
         self.tables.set(table + 1);
     }
+
+    /// Drops all cached carriers so cold decodes do not retain a full second
+    /// copy of decoded NURBS payloads across subsequent steps.
+    pub fn clear(&self) {
+        self.procedural_surfaces.clear();
+        self.surface_caches.clear();
+        self.untyped_surface_caches.clear();
+        self.procedural_curves.clear();
+        self.cacheless_curves.clear();
+        self.isolines.clear();
+        self.pcurves.clear();
+    }
+
+    /// Number of carrier entries currently cached.
+    #[must_use]
+    pub fn cached_count(&self) -> usize {
+        self.procedural_surfaces.len()
+            + self.surface_caches.len()
+            + self.untyped_surface_caches.len()
+            + self.procedural_curves.len()
+            + self.cacheless_curves.len()
+            + self.isolines.len()
+            + self.pcurves.len()
+    }
 }
 
 /// The carrier decodes of one decode of a record table, under the subtype
@@ -249,6 +273,14 @@ impl<T> Default for Decoded<T> {
 impl<T> Decoded<T> {
     fn keep(&self, table: u64) {
         self.0.borrow_mut().retain(|_, kept| kept.table == table);
+    }
+
+    fn clear(&self) {
+        *self.0.borrow_mut() = super::FastMap::default();
+    }
+
+    fn len(&self) -> usize {
+        self.0.borrow().len()
     }
 }
 

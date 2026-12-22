@@ -69,6 +69,12 @@ impl Row {
         }
     }
 
+    /// The row with `value` where the source row states no value.
+    pub(super) fn with_value(mut self, value: Option<f64>) -> Self {
+        self.value = self.value.or(value);
+        self
+    }
+
     pub(super) fn with_pre_timeline(mut self) -> Self {
         self.timeline = None;
         self

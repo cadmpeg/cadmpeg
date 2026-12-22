@@ -1416,3 +1416,238 @@ fn parallel_vertex_range_nurbs_matches_serial_and_nurbs_vertex_range_ref() {
         );
     });
 }
+
+#[test]
+fn curve_sense_follows_trimmed_curve_basis_chain() {
+    use crate::test_support::xt_nodes::XtNodes;
+    use crate::xt::layout_profile::ParasolidFixedLayout;
+    use crate::xt::topology::Graph;
+    use cadmpeg_ir::topology::Sense;
+    use std::collections::BTreeSet;
+
+    let trim_pts = [[1.0, 0.0, 0.0], [1.0, 0.0, 0.0]];
+    let trim_params = [0.0, std::f64::consts::TAU];
+    let mut nodes = XtNodes::new();
+    // Base circles: forward (10) and reversed (11).
+    nodes
+        .circle(10, [0.0, 0.0, 0.0], [0.0, 0.0, 1.0], [1.0, 0.0, 0.0], 1.0)
+        .sense(true)
+        .circle(11, [0.0, 0.0, 0.0], [0.0, 0.0, 1.0], [1.0, 0.0, 0.0], 1.0)
+        .sense(false)
+        // Single-hop trimmed curves over forward and reversed circles.
+        .trimmed_curve(20, 11, trim_pts, trim_params)
+        .sense(true)
+        .trimmed_curve(21, 11, trim_pts, trim_params)
+        .sense(false)
+        .trimmed_curve(22, 10, trim_pts, trim_params)
+        .sense(true)
+        .trimmed_curve(23, 10, trim_pts, trim_params)
+        .sense(false)
+        // Multi-hop even: (+) -> (-) -> (-) -> (+) => Forward.
+        .trimmed_curve(30, 10, trim_pts, trim_params)
+        .sense(false)
+        .trimmed_curve(31, 30, trim_pts, trim_params)
+        .sense(false)
+        .trimmed_curve(32, 31, trim_pts, trim_params)
+        .sense(true)
+        // Multi-hop odd: (+) -> (-) -> (-) -> (-) => Reversed.
+        .trimmed_curve(40, 11, trim_pts, trim_params)
+        .sense(false)
+        .trimmed_curve(41, 40, trim_pts, trim_params)
+        .sense(false)
+        .trimmed_curve(42, 41, trim_pts, trim_params)
+        .sense(true)
+        // Multi-hop odd with leading minus: (-) -> (+) -> (-) -> (-) => Reversed.
+        .trimmed_curve(50, 11, trim_pts, trim_params)
+        .sense(false)
+        .trimmed_curve(51, 50, trim_pts, trim_params)
+        .sense(true)
+        .trimmed_curve(52, 51, trim_pts, trim_params)
+        .sense(false);
+
+    let stream = nodes.plain_nodes();
+    let graph = Graph::parse(&stream, &ParasolidFixedLayout);
+    let reversed_curves = BTreeSet::new();
+
+    assert_eq!(
+        super::curve_sense(&graph, &reversed_curves, 20),
+        Some(Sense::Reversed)
+    );
+    assert_eq!(
+        super::curve_sense(&graph, &reversed_curves, 21),
+        Some(Sense::Forward)
+    );
+    assert_eq!(
+        super::curve_sense(&graph, &reversed_curves, 22),
+        Some(Sense::Forward)
+    );
+    assert_eq!(
+        super::curve_sense(&graph, &reversed_curves, 23),
+        Some(Sense::Reversed)
+    );
+    assert_eq!(
+        super::curve_sense(&graph, &reversed_curves, 32),
+        Some(Sense::Forward)
+    );
+    assert_eq!(
+        super::curve_sense(&graph, &reversed_curves, 42),
+        Some(Sense::Reversed)
+    );
+    assert_eq!(
+        super::curve_sense(&graph, &reversed_curves, 52),
+        Some(Sense::Reversed)
+    );
+}
+
+#[test]
+fn curve_sense_terminates_on_cyclic_and_dangling_trimmed_curves() {
+    use crate::test_support::xt_nodes::XtNodes;
+    use crate::xt::layout_profile::ParasolidFixedLayout;
+    use crate::xt::topology::Graph;
+    use cadmpeg_ir::topology::Sense;
+    use std::collections::BTreeSet;
+
+    let trim_pts = [[0.0, 0.0, 0.0], [1.0, 0.0, 0.0]];
+    let mut nodes = XtNodes::new();
+    nodes
+        // Self-cycle with '-' sense.
+        .trimmed_curve(10, 10, trim_pts, [0.0, 1.0])
+        .sense(false)
+        // Two-node cycle: 20(+) -> 21(-) -> 20.
+        .trimmed_curve(20, 21, trim_pts, [0.0, 1.0])
+        .sense(true)
+        .trimmed_curve(21, 20, trim_pts, [0.0, 1.0])
+        .sense(false)
+        // Dangling basis (999 absent).
+        .trimmed_curve(30, 999, trim_pts, [0.0, 1.0])
+        .sense(false)
+        // Null basis (1).
+        .trimmed_curve(31, 1, trim_pts, [0.0, 1.0])
+        .sense(true);
+
+    let stream = nodes.plain_nodes();
+    let graph = Graph::parse(&stream, &ParasolidFixedLayout);
+    let reversed_curves = BTreeSet::new();
+
+    assert_eq!(
+        super::curve_sense(&graph, &reversed_curves, 10),
+        Some(Sense::Reversed)
+    );
+    assert_eq!(
+        super::curve_sense(&graph, &reversed_curves, 20),
+        Some(Sense::Reversed)
+    );
+    assert_eq!(
+        super::curve_sense(&graph, &reversed_curves, 30),
+        Some(Sense::Reversed)
+    );
+    assert_eq!(
+        super::curve_sense(&graph, &reversed_curves, 31),
+        Some(Sense::Forward)
+    );
+    assert_eq!(super::curve_sense(&graph, &reversed_curves, 999), None);
+}
+
+#[test]
+fn curve_sense_preserves_non_trimmed_curves_and_reversed_basis_fallback() {
+    use crate::test_support::xt_nodes::XtNodes;
+    use crate::xt::layout_profile::ParasolidFixedLayout;
+    use crate::xt::topology::Graph;
+    use cadmpeg_ir::topology::Sense;
+    use std::collections::BTreeSet;
+
+    let mut nodes = XtNodes::new();
+    nodes
+        .line(10, [0.0, 0.0, 0.0], [1.0, 0.0, 0.0])
+        .sense(false)
+        .circle(11, [0.0, 0.0, 0.0], [0.0, 0.0, 1.0], [1.0, 0.0, 0.0], 1.0)
+        .sense(true)
+        .ellipse(
+            12,
+            [0.0, 0.0, 0.0],
+            [0.0, 0.0, 1.0],
+            [1.0, 0.0, 0.0],
+            2.0,
+            1.0,
+        )
+        .sense(false)
+        .nurbs_curve(
+            14,
+            15,
+            1,
+            &[[0.0, 0.0, 0.0], [1.0, 0.0, 0.0]],
+            &[0.0, 1.0],
+            &[2, 2],
+        )
+        .sp_curve(16, 1, 14)
+        .sense(false)
+        // Trimmed curves over a non-graph carrier recorded in `reversed_curves`.
+        .trimmed_curve(20, 50, [[0.0; 3], [1.0, 0.0, 0.0]], [0.0, 1.0])
+        .sense(true)
+        .trimmed_curve(21, 50, [[0.0; 3], [1.0, 0.0, 0.0]], [0.0, 1.0])
+        .sense(false);
+
+    // 6-reference INTERSECTION record (type 38) with sense '-'.
+    let mut reversed_intersection = [0_u8; 31];
+    reversed_intersection[1] = 38;
+    reversed_intersection[2..4].copy_from_slice(&13_u16.to_be_bytes());
+    for offset in [8, 10, 12, 14, 16, 19, 21, 23, 25, 27, 29] {
+        reversed_intersection[offset..offset + 2].copy_from_slice(&1_u16.to_be_bytes());
+    }
+    reversed_intersection[18] = b'-';
+    nodes.raw(&reversed_intersection);
+
+    let mut reversed_bcurve = [0_u8; 23];
+    reversed_bcurve[1] = 134;
+    reversed_bcurve[2..4].copy_from_slice(&19_u16.to_be_bytes());
+    for offset in [8, 10, 12, 14, 16, 19, 21] {
+        reversed_bcurve[offset..offset + 2].copy_from_slice(&1_u16.to_be_bytes());
+    }
+    reversed_bcurve[18] = b'-';
+    nodes.raw(&reversed_bcurve);
+
+    let stream = nodes.plain_nodes();
+    let graph = Graph::parse(&stream, &ParasolidFixedLayout);
+    let reversed_curves = BTreeSet::from([50_u32]);
+
+    assert_eq!(
+        super::curve_sense(&graph, &reversed_curves, 10),
+        Some(Sense::Reversed)
+    );
+    assert_eq!(
+        super::curve_sense(&graph, &reversed_curves, 11),
+        Some(Sense::Forward)
+    );
+    assert_eq!(
+        super::curve_sense(&graph, &reversed_curves, 12),
+        Some(Sense::Reversed)
+    );
+    assert_eq!(
+        super::curve_sense(&graph, &reversed_curves, 13),
+        Some(Sense::Reversed)
+    );
+    assert_eq!(
+        super::curve_sense(&graph, &reversed_curves, 14),
+        Some(Sense::Forward)
+    );
+    assert_eq!(
+        super::curve_sense(&graph, &reversed_curves, 19),
+        Some(Sense::Reversed)
+    );
+    assert_eq!(
+        super::curve_sense(&graph, &reversed_curves, 16),
+        Some(Sense::Reversed)
+    );
+    assert_eq!(
+        super::curve_sense(&graph, &reversed_curves, 20),
+        Some(Sense::Reversed)
+    );
+    assert_eq!(
+        super::curve_sense(&graph, &reversed_curves, 21),
+        Some(Sense::Forward)
+    );
+    assert_eq!(
+        super::curve_sense(&graph, &reversed_curves, 50),
+        Some(Sense::Reversed)
+    );
+}

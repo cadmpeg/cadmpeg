@@ -1784,6 +1784,11 @@ pub(crate) fn enrich_history_sketch_block_references(
         for (feature_index, sources) in indexed {
             candidates.entry(feature_index).or_insert(sources);
         }
+        for (feature_index, source) in definitions_by_type_token(&history.features) {
+            candidates
+                .entry(feature_index)
+                .or_insert_with(|| vec![source]);
+        }
         for (feature_index, mut sources) in candidates {
             sources.sort_unstable_by(Ord::cmp);
             sources.dedup();
@@ -1867,6 +1872,26 @@ fn sketch_block_definition_index(payload: &[u8], name: &FeatureInputName) -> Opt
         .checked_add(name.value.encode_utf16().count().checked_mul(2)?)?;
     View::u16_le_at(payload, name_end.checked_add(instance_tail::DEFINITION)?)
         .filter(|index| (1..0x7fff).contains(index))
+}
+
+/// The definition that the type token of each block instance names, by the instance's place in
+/// `features`: the token is the definition's name and `-`, and one definition has that name.
+fn definitions_by_type_token(features: &[crate::records::Feature]) -> Vec<(usize, u32)> {
+    let of_kind = |kind: NativeClassKind| {
+        features.iter().enumerate().filter(move |(_, feature)| {
+            native_object_class(feature.input_class.as_deref().unwrap_or_default()) == kind
+        })
+    };
+    of_kind(NativeClassKind::SketchBlockInstance)
+        .filter_map(|(index, instance)| {
+            let name = instance.kind.strip_suffix('-')?;
+            let mut named = of_kind(NativeClassKind::SketchBlockDefinition)
+                .filter(|(_, definition)| definition.name == name);
+            let (_, definition) = named.next()?;
+            let source = definition.source_value()?;
+            named.next().is_none().then_some((index, source))
+        })
+        .collect()
 }
 
 /// The definition that each index of `indices` names, among `definitions`, the definitions written
