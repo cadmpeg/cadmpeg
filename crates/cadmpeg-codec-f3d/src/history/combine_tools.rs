@@ -9,12 +9,16 @@ use super::{finalized_documents, projection_was_finalized};
 use crate::history_records::fast_map::FastMap;
 use crate::history_records::AsmHistory;
 use crate::ids::document_prefix;
+use crate::loss::F3dLossCode;
+use crate::records::feature::assembly_features::DesignComponentOccurrence;
 use crate::records::feature::scope::DesignParameterScope;
 use crate::records::recipes::{
     ConstructionRecipe, ConstructionRecipeKind, DesignComponentNamingSpace,
 };
 use crate::records::topology::body_recipe::{DesignBodyRecipeOperand, DesignComponentBody};
+use cadmpeg_ir::products::Occurrence;
 use cadmpeg_ir::report::loss::LossNote;
+use std::collections::BTreeSet;
 
 /// Take from each `Combine` tool the body slot that the tool cannot select.
 ///
@@ -118,6 +122,48 @@ pub(crate) fn bind_combine_tools(
         operand.component_body = body;
     }
     losses
+}
+
+/// The loss of each tool whose bound body belongs to a component that the
+/// design places several times. The context of the tool names the component,
+/// and the pick states the body without the occurrence.
+pub(crate) fn tool_occurrence_losses(
+    operands: &[DesignBodyRecipeOperand],
+    naming_spaces: &[DesignComponentNamingSpace],
+    carriers: &[DesignComponentOccurrence],
+    occurrences: &[Occurrence],
+) -> Vec<LossNote> {
+    operands
+        .iter()
+        .filter(|operand| operand.component_body.is_some())
+        .filter(|operand| {
+            component(operand, naming_spaces).is_some_and(|component| {
+                let stream = crate::ids::native_stream(&operand.id);
+                let placed = carriers
+                    .iter()
+                    .filter(|carrier| {
+                        carrier.component_record_index == component.record_index
+                            && crate::ids::native_stream(&carrier.id) == stream
+                    })
+                    .map(|carrier| carrier.id.as_str())
+                    .collect::<BTreeSet<_>>();
+                // An occurrence below a component that is placed several times
+                // has one carrier and several expanded instances.
+                let instances = occurrences
+                    .iter()
+                    .filter_map(|occurrence| occurrence.native_ref.as_ref())
+                    .filter(|native| placed.contains(native.as_str()))
+                    .count();
+                placed.len().max(instances) > 1
+            })
+        })
+        .map(|operand| {
+            F3dLossCode::FeatureOccurrencePathUnresolved.note(format!(
+                "Combine tool {}: the design places the component of the tool several times; the pick states the body, and the occurrence that supplies it is not decoded",
+                operand.id
+            ))
+        })
+        .collect()
 }
 
 /// The component that the context of a body operand names.

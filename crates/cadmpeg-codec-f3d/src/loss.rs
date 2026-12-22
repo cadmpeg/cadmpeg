@@ -230,7 +230,8 @@ pub(crate) enum F3dLossCode {
     LocalOccurrenceOwnerCycle,
     /// Repeated local instance trees exceed the decode limits.
     LocalOccurrenceExpansionLimit,
-    /// A component feature names no unique expanded occurrence.
+    /// A component feature, or a `Combine` tool of another component than its
+    /// target, names no unique expanded occurrence.
     FeatureOccurrencePathUnresolved,
     /// A sketch collection owner does not bind one component definition.
     SketchOwnerUnresolved,

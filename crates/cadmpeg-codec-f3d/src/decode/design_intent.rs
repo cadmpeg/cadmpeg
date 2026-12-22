@@ -1853,6 +1853,12 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
         &mut design.design_parameter_scopes,
         &occurrence_paths,
     );
+    losses.extend(crate::history::combine_tools::tool_occurrence_losses(
+        &design.design_body_recipe_operands,
+        &prereqs.design_component_naming_spaces,
+        &prereqs.design_component_occurrences,
+        products.occurrences,
+    ));
     losses.extend(crate::design::components::placed::read(
         &mut design.design_parameter_scopes,
         &timeline_scopes,

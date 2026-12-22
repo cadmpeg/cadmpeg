@@ -1,8 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use super::bind_combine_tools;
+use super::{bind_combine_tools, tool_occurrence_losses};
 use crate::history_records::{
     AsmDeltaState, AsmHistoricalBodyDesignLink, AsmHistoricalTopology, AsmHistory,
+};
+use crate::records::feature::assembly_features::{
+    DesignComponentOccurrence, DesignComponentOccurrenceDraft, DesignComponentOccurrencePlacement,
 };
 use crate::records::feature::combine::{
     BooleanKind, DesignCombineBodySelection, DesignCombineDestination, DesignCombineForm,
@@ -385,4 +388,71 @@ fn a_tool_selects_the_body_of_the_component_in_its_own_document() {
             [Some(5), Some(6)]
         );
     }
+}
+
+/// The first occurrence `record` of the component `component` in `stream`.
+fn carrier(stream: &str, record: u32, component: u64) -> DesignComponentOccurrence {
+    DesignComponentOccurrence::try_new(DesignComponentOccurrenceDraft {
+        id: format!("{stream}:design-component-occurrence#{record}"),
+        class_tag: "256".to_owned().try_into().unwrap(),
+        record_index: record,
+        byte_offset: u64::from(record),
+        component_record_index: component,
+        component_guid: "11111111-2222-4333-8444-555555555555"
+            .to_owned()
+            .try_into()
+            .unwrap(),
+        occurrence_guid: format!("{record:08}-bbbb-4ccc-8ddd-eeeeeeeeeeee")
+            .try_into()
+            .unwrap(),
+        placement: DesignComponentOccurrencePlacement::Base,
+        owner_entity: 0,
+    })
+    .unwrap()
+}
+
+/// `count` expanded instances of `carrier`.
+fn instances(
+    carrier: &DesignComponentOccurrence,
+    count: usize,
+) -> Vec<cadmpeg_ir::products::Occurrence> {
+    (0..count)
+        .map(|index| {
+            let mut occurrence = cadmpeg_ir::products::Occurrence::new(
+                cadmpeg_ir::ids::OccurrenceId::mint(format!("f3d:model:occurrence#{index}"))
+                    .unwrap(),
+                cadmpeg_ir::ids::ProductDefinitionId::mint("f3d:model:component#30").unwrap(),
+                Some(cadmpeg_ir::transform::Transform::identity()),
+            );
+            occurrence.native_ref = cadmpeg_ir::native::native_record_id(carrier.id.clone());
+            occurrence
+        })
+        .collect()
+}
+
+#[test]
+fn a_tool_of_a_component_that_is_placed_several_times_is_charged() {
+    let charged = |tool_links: Links<'_>, carriers: &[DesignComponentOccurrence], count| {
+        let spaces = components();
+        let operands = bound(CONTEXTS[1], 1, 7, tool_links, &spaces);
+        let occurrences = instances(&carriers[0], count);
+        tool_occurrence_losses(&operands, &spaces, carriers, &occurrences)
+            .into_iter()
+            .map(|loss| loss.code)
+            .collect::<Vec<_>>()
+    };
+    let expected = [crate::loss::F3dLossCode::FeatureOccurrencePathUnresolved.kind()];
+    let links: Links<'_> = &[(5, "1092", 7)];
+    let one = [carrier(STREAM, 400, 30)];
+    assert!(charged(links, &one, 1).is_empty());
+    assert_eq!(charged(links, &one, 2), expected);
+    let twice = [carrier(STREAM, 400, 30), carrier(STREAM, 401, 30)];
+    assert_eq!(charged(links, &twice, 1), expected);
+    let others = [
+        carrier(STREAM, 400, 30),
+        carrier(STREAM, 401, 10),
+        carrier("f3d:Other/BulkStream.dat", 402, 30),
+    ];
+    assert!(charged(links, &others, 1).is_empty());
+    assert!(charged(&[], &twice, 2).is_empty());
 }
