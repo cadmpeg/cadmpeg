@@ -1558,44 +1558,79 @@ fn a_contour_flange_with_profile_entity_group_resolves_sketch_entities() {
     );
 }
 
+/// Put a point of a spatial sketch in the place of the one planar line of
+/// `sketches`, with the same native record.
+fn move_to_spatial_sketch(sketches: &mut crate::design_v11::sketch::Sketches) -> PickTarget {
+    use cadmpeg_ir::design::ids::{SpatialSketchEntityId, SpatialSketchId};
+    use cadmpeg_ir::design::ops::sketch::{EntityDefinition, SketchEntity, SpatialCurve};
+    let id = SpatialSketchEntityId::mint("synthetic:test:spatial-entity#line").unwrap();
+    let entity = sketches.entities.remove(0);
+    let point = cadmpeg_ir::math::Point3::new(0.0, 0.0, 0.0);
+    let point = cadmpeg_ir::units::FinitePoint3::new(point).unwrap();
+    sketches.spatial_entities.push(SketchEntity {
+        id: id.clone(),
+        sketch: SpatialSketchId::mint("synthetic:test:spatial-sketch#one").unwrap(),
+        definition: EntityDefinition::Free(SpatialCurve::Point(point)),
+        roles: Vec::new(),
+        construction: None,
+        centerline: None,
+        native: None,
+        native_options: NativeOptions::new(),
+        source_settings: NativeOptions::new(),
+        native_ref: entity.native_ref,
+    });
+    PickTarget::SpatialSketchEntity(id)
+}
+
 #[test]
 fn a_bend_line_carries_no_witness_of_an_edge_with_an_equal_identity() {
     use crate::design_v11::body::tests::{edge_at, entity, state};
-    let mut bend = scope(DesignFeatureKind::Bend);
-    bend.try_edit(|draft| {
-        draft.previous_history_state_id = Some(4);
-        draft.layout_fixture_tail();
-    })
-    .unwrap();
     let interior =
         cadmpeg_ir::units::FinitePoint3::new(cadmpeg_ir::math::Point3::new(60.0, 20.0, 2.0))
             .unwrap();
-    bend.input_states = vec![state(4, vec![edge_at(31, interior)])];
-    let base =
-        Document::new([bend]).groups([group(0, 100, &[101, 105], DesignOperandRole::ROLE_0X21)]);
-    let (mut document, _, entity_ids) = with_sketch_and_curves(base, &[100]);
-    let mut line = curve_selection(0, 101, 100);
-    line.resolved_edge_slot = Some(31);
-    let edge = entity(105, 42, Some(31));
-    document.records.design_entity_selection_operands = vec![line, edge];
-    let stated = document.stated();
-    let SheetMetalKind::Bend { line, .. } = &sheet(&stated).kind else {
-        panic!("expected a bend")
-    };
-    let Picks::Named(picks) = &line.picks else {
-        panic!("expected named picks")
-    };
-    let target = PickTarget::SketchEntity(entity_ids[0].clone());
-    let (lines, edges): (Vec<_>, Vec<_>) = picks
-        .as_slice()
-        .iter()
-        .partition(|pick| pick.target == target);
-    let ([line], [edge]) = (lines.as_slice(), edges.as_slice()) else {
-        panic!("expected one line and one edge")
-    };
-    assert_eq!(line.witness, None);
-    assert_eq!(
-        edge.witness.as_ref().and_then(|witness| witness.point),
-        Some(interior)
-    );
+    for spatial in [false, true] {
+        let mut bend = scope(DesignFeatureKind::Bend);
+        bend.try_edit(|draft| {
+            draft.previous_history_state_id = Some(4);
+            draft.layout_fixture_tail();
+        })
+        .unwrap();
+        bend.input_states = vec![state(4, vec![edge_at(31, interior)])];
+        let base = Document::new([bend]).groups([group(
+            0,
+            100,
+            &[101, 105],
+            DesignOperandRole::ROLE_0X21,
+        )]);
+        let (mut document, _, entity_ids) = with_sketch_and_curves(base, &[100]);
+        let target = if spatial {
+            move_to_spatial_sketch(&mut document.sketches)
+        } else {
+            PickTarget::SketchEntity(entity_ids[0].clone())
+        };
+        let mut line = curve_selection(0, 101, 100);
+        line.resolved_edge_slot = Some(31);
+        let edge = entity(105, 42, Some(31));
+        document.records.design_entity_selection_operands = vec![line, edge];
+        let stated = document.stated();
+        assert!(!stated.noted(F3dLossCode::FeatureSelectionSketchOrBodyAssumed));
+        let SheetMetalKind::Bend { line, .. } = &sheet(&stated).kind else {
+            panic!("expected a bend")
+        };
+        let Picks::Named(picks) = &line.picks else {
+            panic!("expected named picks")
+        };
+        let (lines, edges): (Vec<_>, Vec<_>) = picks
+            .as_slice()
+            .iter()
+            .partition(|pick| pick.target == target);
+        let ([line], [edge]) = (lines.as_slice(), edges.as_slice()) else {
+            panic!("expected one line and one edge")
+        };
+        assert_eq!(line.witness, None);
+        assert_eq!(
+            edge.witness.as_ref().and_then(|witness| witness.point),
+            Some(interior)
+        );
+    }
 }

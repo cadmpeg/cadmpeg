@@ -1059,16 +1059,45 @@ impl<'a> Read<'a> {
         let target = self
             .target(scope, record)
             .unwrap_or(PickTarget::Native { within: None });
-        // The identities of a sketch entity can equal those of an edge or a face
-        // of the input state, which the pick does not select.
-        let witness = match &target {
-            PickTarget::SketchEntity(_) => None,
-            _ => self.witness(scope, record),
+        // The sketch and the curve of a selection are numbers of Design records.
+        // The history numbers its entities on its own, so an edge or a face with
+        // one of these numbers has no relation to the curve.
+        let witness = if is_sketch_entity(&target) && !self.is_one_number(scope, record) {
+            None
+        } else {
+            self.witness(scope, record)
         };
         Picked {
             witness,
             ..named(target, record)
         }
+    }
+
+    /// Whether the operand of `scope` at `record` stores one number alone.
+    fn is_one_number(&self, scope: &'a DesignParameterScope, record: u32) -> bool {
+        self.entity(scope, record)
+            .is_some_and(DesignEntitySelectionOperand::is_compact_three_record)
+    }
+
+    /// The operands of `scope` whose one number names a sketch curve and an
+    /// edge or a face of the state before the feature.
+    pub(super) fn sketch_or_body_operands(&self, scope: &'a DesignParameterScope) -> BTreeSet<u32> {
+        let members = self.groups(scope).iter().flat_map(|group| group.members());
+        let members = members.map(|member| member.value);
+        members
+            .chain(scope.reference_members().values().copied())
+            .filter(|record| {
+                self.is_one_number(scope, *record)
+                    && native_stream(&scope.id).is_some_and(|stream| {
+                        let key = (stream, scope.record_index, *record);
+                        self.index.edges.contains_key(&key)
+                            || self.index.group_faces.contains_key(&key)
+                    })
+                    && self
+                        .target(scope, *record)
+                        .is_some_and(|target| is_sketch_entity(&target))
+            })
+            .collect()
     }
 
     /// The anchor of the state whose identity is `state` in the history that
@@ -2301,6 +2330,13 @@ fn principal(entity: OriginEntity) -> PickTarget {
         },
         container: None,
     }
+}
+
+fn is_sketch_entity(target: &PickTarget) -> bool {
+    matches!(
+        target,
+        PickTarget::SketchEntity(_) | PickTarget::SpatialSketchEntity(_)
+    )
 }
 
 pub(super) fn named(target: PickTarget, record: impl Into<i64>) -> Picked {

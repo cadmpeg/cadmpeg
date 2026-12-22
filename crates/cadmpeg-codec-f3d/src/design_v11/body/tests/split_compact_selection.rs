@@ -9,7 +9,7 @@ use cadmpeg_ir::design::ops::sketch::{EntityDefinition, PlanarCurve, SketchEntit
 use cadmpeg_ir::design::refs::Member;
 use cadmpeg_ir::design::selection::PrincipalEntity;
 use cadmpeg_ir::math::Point2;
-use cadmpeg_ir::units::FinitePoint2;
+use cadmpeg_ir::units::{FinitePoint2, FinitePoint3};
 
 fn compact_entity(record: u32, primary_identity: u64) -> DesignEntitySelectionOperand {
     DesignEntitySelectionOperand::try_new(DesignEntitySelectionOperandDraft {
@@ -151,6 +151,51 @@ fn compact_three_record_split_resolves_preceding_sketch_curve() {
             ProjectionDirection::SketchNormal
         )))
     );
+}
+
+/// `document`, whose first scope follows a state with the edge 31.
+fn after_edge(mut document: Document, interior: FinitePoint3) -> Document {
+    let scope = &mut document.records.design_parameter_scopes[0];
+    scope
+        .try_edit(|draft| {
+            draft.previous_history_state_id = Some(4);
+            draft.layout_fixture_tail();
+        })
+        .unwrap();
+    scope.input_states = vec![state(4, vec![edge_at(31, interior)])];
+    document
+}
+
+#[test]
+fn a_number_of_a_curve_and_an_edge_is_read_as_the_curve_under_a_loss() {
+    let interior = FinitePoint3::new(cadmpeg_ir::math::Point3::new(60.0, 20.0, 2.0)).unwrap();
+    for edge in [None, Some(31)] {
+        let mut document = after_edge(curve_doc(true, false), interior);
+        document.records.design_entity_selection_operands[0].resolved_edge_slot = edge;
+        let stated = document.stated();
+        assert_eq!(
+            stated.noted(F3dLossCode::FeatureSelectionSketchOrBodyAssumed),
+            edge.is_some()
+        );
+        let FeatureOperation::Split(split) = stated.operation else {
+            panic!("expected split");
+        };
+        let SplitMode::ByTools {
+            tools: SplitTool::Geometry { tools, .. },
+            ..
+        } = split.mode
+        else {
+            panic!("expected geometry split");
+        };
+        let [pick] = picks(&tools) else {
+            panic!("expected one tool")
+        };
+        assert!(matches!(pick.target, PickTarget::SketchEntity(_)));
+        assert_eq!(
+            pick.witness.as_ref().and_then(|witness| witness.point),
+            edge.map(|_| interior)
+        );
+    }
 }
 
 #[test]
