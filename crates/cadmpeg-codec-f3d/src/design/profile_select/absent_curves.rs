@@ -662,7 +662,7 @@ pub(super) fn current_profile(
                 readings = readings
                     .iter()
                     .flat_map(|reading: &Vec<Loop>| {
-                        loops.iter().map(|current| {
+                        loops.iter().map(move |current| {
                             let mut reading = reading.clone();
                             reading.push(current.clone());
                             reading

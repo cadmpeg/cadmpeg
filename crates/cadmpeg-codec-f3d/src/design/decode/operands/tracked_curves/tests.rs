@@ -68,9 +68,12 @@ impl Stream {
     }
 }
 
+/// The identity pairs of a curve record and the primary identities at each end.
+type Curve<'a> = (&'a [(u64, u64)], [&'a [u64]; 2]);
+
 /// An item tail at offset zero, its table, and per curve an entry record and a
 /// curve record. A curve record holds the listed identity pairs.
-fn stream(form: Form, curves: &[(&[(u64, u64)], [&[u64]; 2])]) -> Stream {
+fn stream(form: Form, curves: &[Curve<'_>]) -> Stream {
     let mut stream = Stream {
         bytes: Vec::new(),
         meta: MetaStream {
@@ -113,7 +116,7 @@ fn stream(form: Form, curves: &[(&[(u64, u64)], [&[u64]; 2])]) -> Stream {
         for word in [1, 0, u32::try_from(identities.len()).unwrap()] {
             stream.bytes.extend_from_slice(&word.to_le_bytes());
         }
-        for (primary, secondary) in identities {
+        for (primary, secondary) in *identities {
             stream.bytes.extend_from_slice(&3_u32.to_le_bytes());
             stream.bytes.extend_from_slice(&primary.to_le_bytes());
             stream.bytes.extend_from_slice(&secondary.to_le_bytes());
@@ -124,7 +127,7 @@ fn stream(form: Form, curves: &[(&[(u64, u64)], [&[u64]; 2])]) -> Stream {
         for end in ends {
             let count = u32::try_from(end.len()).unwrap();
             stream.bytes.extend_from_slice(&count.to_le_bytes());
-            for identity in end {
+            for identity in *end {
                 stream.bytes.extend_from_slice(&identity.to_le_bytes());
             }
         }
