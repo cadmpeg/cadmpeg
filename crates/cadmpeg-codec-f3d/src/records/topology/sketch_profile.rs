@@ -426,7 +426,7 @@ pub(crate) struct DesignSelectedRegion<'a> {
     /// The region's own loops.
     pub(crate) own: Vec<&'a DesignSketchProfileRegion>,
     /// The loops of each of its atomic regions.
-    atomic: Vec<Vec<&'a DesignSketchProfileRegion>>,
+    pub(crate) atomic: Vec<Vec<&'a DesignSketchProfileRegion>>,
 }
 
 impl<'a> DesignSelectedRegion<'a> {

@@ -7,10 +7,12 @@ use super::{
     SketchCurveSelectionResolution,
 };
 use crate::design::profiles::{PlanarProfileRef, SketchProfileBoundaryUse, SketchProfileRegion};
-use crate::design::sketches::{Sketch, SketchEntityUse};
+use crate::design::sketches::{Sketch, SketchEntity, SketchEntityUse};
 use crate::records::sketch_geometry::SketchCurveIdentity;
 use crate::records::topology::construction::DesignConstructionOperandGroup;
-use crate::records::topology::sketch_profile::DesignSketchProfileOperand;
+use crate::records::topology::sketch_profile::{
+    DesignSketchProfileOperand, DesignSketchProfileRegion,
+};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::ids::SketchEntityId;
 use cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange;
@@ -18,7 +20,7 @@ use std::collections::{BTreeSet, HashSet};
 
 /// The curves of one stored loop, each with its traversal and its piece
 /// ordinal and piece count.
-type Ring = Vec<(SketchEntityUse, [u32; 2])>;
+pub(super) type Ring = Vec<(SketchEntityUse, [u32; 2])>;
 
 /// Read the rings of the one profile that `scope` stores.
 pub(super) fn of_extrude(
@@ -33,16 +35,7 @@ pub(super) fn of_extrude(
         .extrude_profile()
         .filter(|operand| operand.planar_region_selection().is_some())
     {
-        // The operand states the whole profile when no group holds another
-        // member.
-        let mut roots = selection.groups.iter().filter(|group| {
-            native_stream(&group.id) == Some(stream)
-                && group.scope_record_index == scope.record_index
-                && group.role() == DesignOperandRole::PROFILE
-        });
-        if roots.any(
-            |group| !matches!(group.members(), [member] if member.value == operand.record_index),
-        ) {
+        if !operand_is_whole(scope, operand, selection) {
             return Ok(None);
         }
         let mut placements = selection.placements.iter().filter(|placement| {
@@ -74,6 +67,24 @@ pub(super) fn of_extrude(
     resolve_group(group, &selection.path_resolution(), resolution)
 }
 
+/// Whether `operand` states the whole profile of `scope`: no profile group
+/// holds another member.
+pub(super) fn operand_is_whole(
+    scope: &DesignParameterScope,
+    operand: &DesignSketchProfileOperand,
+    selection: &SketchCurveSelectionResolution<'_>,
+) -> bool {
+    selection
+        .groups
+        .iter()
+        .filter(|group| {
+            native_stream(&group.id) == native_stream(&scope.id)
+                && group.scope_record_index == scope.record_index
+                && group.role() == DesignOperandRole::PROFILE
+        })
+        .all(|group| matches!(group.members(), [member] if member.value == operand.record_index))
+}
+
 /// Read the rings of a sketch-profile operand's nested region selection.
 fn resolve_operand(
     stream: &str,
@@ -94,43 +105,50 @@ fn resolve_operand(
             return Ok(None);
         };
         for loops in parts {
-            let mut exterior = None;
-            let mut holes = Vec::new();
-            for stored_loop in loops {
-                let mut ring = Ring::new();
-                for member in &stored_loop.members {
-                    let Some(entity) = sketch_profile_member_entity(
-                        stream,
-                        owner,
-                        member,
-                        sketch,
-                        curves,
-                        resolution.entities,
-                    ) else {
-                        return Ok(None);
-                    };
-                    ring.push((
-                        SketchEntityUse {
-                            entity: entity.clone(),
-                            reversed: member.incidence_flag,
-                        },
-                        member.incidence_values.map(u32::from),
-                    ));
-                }
-                if stored_loop.hole {
-                    holes.push(ring);
-                } else if exterior.replace(ring).is_some() {
-                    return Ok(None);
-                }
-            }
-            let Some(exterior) = exterior else {
+            let Some(rings) =
+                operand_region(stream, owner, &loops, sketch, curves, resolution.entities)
+            else {
                 return Ok(None);
             };
-            holes.insert(0, exterior);
-            regions.push(holes);
+            regions.push(rings);
         }
     }
     resolve(&regions, sketch, resolution)
+}
+
+/// The exterior ring and then the hole rings of one region of an operand.
+/// `None` when a member names no single curve of the Sketch.
+pub(super) fn operand_region(
+    stream: &str,
+    owner: u32,
+    loops: &[&DesignSketchProfileRegion],
+    sketch: &Sketch,
+    curves: &[SketchCurveIdentity],
+    entities: &[SketchEntity],
+) -> Option<Vec<Ring>> {
+    let mut exterior = None;
+    let mut rings = Vec::new();
+    for stored_loop in loops {
+        let mut ring = Ring::new();
+        for member in &stored_loop.members {
+            let entity =
+                sketch_profile_member_entity(stream, owner, member, sketch, curves, entities)?;
+            ring.push((
+                SketchEntityUse {
+                    entity: entity.clone(),
+                    reversed: member.incidence_flag,
+                },
+                member.incidence_values.map(u32::from),
+            ));
+        }
+        if stored_loop.hole {
+            rings.push(ring);
+        } else if exterior.replace(ring).is_some() {
+            return None;
+        }
+    }
+    rings.insert(0, exterior?);
+    Some(rings)
 }
 
 /// Read the rings of the profile curve selections of `group`.
@@ -229,68 +247,9 @@ fn resolve(
     sketch: &Sketch,
     resolution: ScopedExtrudeProfileResolution<'_>,
 ) -> Result<Option<PlanarProfileRef>, CodecError> {
-    let ScopedExtrudeProfileResolution {
-        entities,
-        linear_tolerance: tolerance,
-        profile_work: work,
-        ctx,
-        ..
-    } = resolution;
     let mut regions = Vec::new();
     for rings in stored {
-        let own = entities
-            .iter()
-            .filter(|entity| {
-                entity.sketch == sketch.id
-                    && rings
-                        .iter()
-                        .flatten()
-                        .any(|(use_, _)| &use_.entity == entity.id())
-            })
-            .cloned()
-            .collect::<Vec<_>>();
-        if own.iter().any(|entity| entity.construction) {
-            return Ok(None);
-        }
-        let Some(selected) = crate::design::geometry::arrangement_regions_of_own_rings(
-            sketch, &own, rings, tolerance, work, ctx,
-        )?
-        else {
-            return Ok(None);
-        };
-        if selected.crossing_runs_assumed()
-            || selected.assumptions.coincident
-            || selected.assumptions.island_absence
-            || selected.assumptions.coincident_circle_piece
-        {
-            return Ok(None);
-        }
-        let [SketchProfileRegion::Trimmed {
-            outer_boundary,
-            hole_boundaries,
-        }] = selected.regions.as_slice()
-        else {
-            return Ok(None);
-        };
-        let Some(outer) = whole_curve_joined(outer_boundary) else {
-            return Ok(None);
-        };
-        let Some(holes) = hole_boundaries
-            .iter()
-            .map(|hole| whole_curve_joined(hole))
-            .collect::<Option<Vec<_>>>()
-        else {
-            return Ok(None);
-        };
-        // A piece whose ends lie between two cuts of the complete Sketch has
-        // no neutral fragment.
-        if work
-            .trimmed_sketch_region(sketch, entities, &outer, &holes, tolerance)
-            .is_none()
-        {
-            return Ok(None);
-        }
-        let Ok(region) = SketchProfileRegion::trimmed(outer, holes) else {
+        let Some(region) = region(rings, sketch, resolution)? else {
             return Ok(None);
         };
         if !regions.contains(&region) {
@@ -298,6 +257,75 @@ fn resolve(
         }
     }
     Ok(PlanarProfileRef::sketch_regions(sketch.id.clone(), regions).ok())
+}
+
+/// The area that `rings` enclose, the exterior ring first. `None` when their
+/// curves do not close them with the stored pieces.
+pub(super) fn region(
+    rings: &[Ring],
+    sketch: &Sketch,
+    resolution: ScopedExtrudeProfileResolution<'_>,
+) -> Result<Option<SketchProfileRegion>, CodecError> {
+    let ScopedExtrudeProfileResolution {
+        entities,
+        linear_tolerance: tolerance,
+        profile_work: work,
+        ctx,
+        ..
+    } = resolution;
+    let own = entities
+        .iter()
+        .filter(|entity| {
+            entity.sketch == sketch.id
+                && rings
+                    .iter()
+                    .flatten()
+                    .any(|(use_, _)| &use_.entity == entity.id())
+        })
+        .cloned()
+        .collect::<Vec<_>>();
+    if own.iter().any(|entity| entity.construction) {
+        return Ok(None);
+    }
+    let Some(selected) = crate::design::geometry::arrangement_regions_of_own_rings(
+        sketch, &own, rings, tolerance, work, ctx,
+    )?
+    else {
+        return Ok(None);
+    };
+    if selected.crossing_runs_assumed()
+        || selected.assumptions.coincident
+        || selected.assumptions.island_absence
+        || selected.assumptions.coincident_circle_piece
+    {
+        return Ok(None);
+    }
+    let [SketchProfileRegion::Trimmed {
+        outer_boundary,
+        hole_boundaries,
+    }] = selected.regions.as_slice()
+    else {
+        return Ok(None);
+    };
+    let Some(outer) = whole_curve_joined(outer_boundary) else {
+        return Ok(None);
+    };
+    let Some(holes) = hole_boundaries
+        .iter()
+        .map(|hole| whole_curve_joined(hole))
+        .collect::<Option<Vec<_>>>()
+    else {
+        return Ok(None);
+    };
+    // A piece whose ends lie between two cuts of the complete Sketch has
+    // no neutral fragment.
+    if work
+        .trimmed_sketch_region(sketch, entities, &outer, &holes, tolerance)
+        .is_none()
+    {
+        return Ok(None);
+    }
+    Ok(SketchProfileRegion::trimmed(outer, holes).ok())
 }
 
 /// `ring`, with one use of the whole curve when one closed curve makes the
