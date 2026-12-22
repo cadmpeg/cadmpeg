@@ -30,6 +30,7 @@ impl Inputs<'_> {
         let mut partial = false;
         let mut assumed = BTreeSet::new();
         let mut base: Option<(String, Resolved, Names)> = None;
+        let mut decoded_state: Option<Value> = None;
         let mut previous = json!({"kind":"start","value":id("container", "Part Studio")});
         for (ordinal, feature) in self.features.iter().enumerate() {
             let Some(native) = feature.get("featureId").and_then(Value::as_str) else {
@@ -102,7 +103,7 @@ impl Inputs<'_> {
                             "delta":{"records":delta,"removed":removed,"names":name_delta,"owners":owners,
                             "members":{},"instance_bodies":[],"poses":[]}}
                         });
-                        resolve_shell_faces(ir, &feature_id, &names)?;
+                        decoded_state = Some(previous.clone());
                         base = Some((evaluation_id, resolved, names));
                         ir.design.evaluations.push(
                             json::from_value(evaluation)
@@ -115,6 +116,12 @@ impl Inputs<'_> {
                         reason,
                     ),
                 }
+            }
+            if let Some((_, _, names)) = base
+                .as_ref()
+                .filter(|_| decoded_state.as_ref() == Some(&previous))
+            {
+                resolve_shell_faces(ir, &feature_id, names)?;
             }
             if changes_state {
                 previous = json!({"kind":"after","value":{"kind":"feature","value":feature_id}});

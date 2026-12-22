@@ -2,6 +2,7 @@
 //! Face-removal shell features map to the typed Shell operation.
 use crate::test_support::{fixture, review};
 use cadmpeg_core::json;
+use cadmpeg_core::serde_erase::json;
 use serde_json::Value;
 
 fn shell_bundle(edit: impl Fn(&mut Vec<Value>)) -> Vec<u8> {
@@ -156,4 +157,56 @@ fn a_shell_does_not_resolve_faces_from_an_unreadable_input_evaluation() {
     assert!(losses(&result)
         .iter()
         .any(|code| code == "onshape/history.evaluation-unresolved"));
+}
+
+#[test]
+fn a_shell_resolves_faces_from_a_state_first_stored_at_an_earlier_sketch() {
+    let bytes = review::members(&shell_bundle(|_| {}), |members| {
+        let studio = "partstudios/studio/";
+        let read = |members: &std::collections::BTreeMap<String, Vec<u8>>, name: &str| -> Value {
+            json::from_slice(&members[&format!("{studio}{name}")]).unwrap()
+        };
+        let mut features = read(members, "features.json");
+        let mut sketch = features["features"][0].clone();
+        sketch["featureId"] = json!("Spare sketch");
+        sketch["name"] = json!("Spare sketch");
+        features["features"]
+            .as_array_mut()
+            .unwrap()
+            .insert(2, sketch);
+        features["rollbackIndex"] = json!(4);
+        let input = read(members, "bodydetails/2.json");
+        for (name, value) in [
+            ("features.json", features),
+            ("bodydetails/3.json", input),
+            ("bodydetails/index.json", json!([2, 3])),
+        ] {
+            members.insert(format!("{studio}{name}"), json::to_vec(&value).unwrap());
+        }
+    });
+    let result = review::decode(&bytes);
+    let holder = result
+        .ir()
+        .design
+        .evaluations
+        .iter()
+        .find(|evaluation| {
+            evaluation.content.as_ref().is_some_and(|content| {
+                let faces = &content.delta.records.faces;
+                faces
+                    .iter()
+                    .any(|face| face.id.as_str() == "onshape:model:face#opening")
+            })
+        })
+        .expect("the stored input face has an evaluation");
+    assert!(
+        holder.id.as_str().ends_with('2'),
+        "the sketch stores the state first: {}",
+        holder.id.as_str()
+    );
+    let operation = review::design_operation(result.ir(), "Corner round");
+    assert_eq!(
+        operation["value"]["removed"]["picks"]["value"][0]["resolved"],
+        json!([{"kind": "face", "value": "onshape:model:face#opening"}])
+    );
 }
