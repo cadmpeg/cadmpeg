@@ -905,7 +905,10 @@ fn layout_depth_dimension_travel(
 /// The start point, the end point and the direction that a length dimension
 /// writes after its value at `value`, in model coordinates, where its point
 /// frame is written.
-fn dimension_points(payload: &[u8], value: usize) -> Option<([f64; 3], [f64; 3], [f64; 3])> {
+pub(super) fn dimension_points(
+    payload: &[u8],
+    value: usize,
+) -> Option<([f64; 3], [f64; 3], [f64; 3])> {
     [DEPTH_DIMENSION_TRAVEL, DEPTH_DIMENSION_TRAVEL_EXTRA_ZERO]
         .iter()
         .find_map(|layout| layout_dimension_points(payload, value, layout))

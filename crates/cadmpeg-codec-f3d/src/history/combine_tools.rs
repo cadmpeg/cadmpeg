@@ -4,10 +4,11 @@
 
 use super::body_recipe_operands::body_link_length_assumed;
 use super::face_resolution::historical_brep_source;
-use super::projection_was_finalized;
 use super::selection::history_of_blob;
+use super::{finalized_documents, projection_was_finalized};
 use crate::history_records::fast_map::FastMap;
 use crate::history_records::AsmHistory;
+use crate::ids::document_prefix;
 use crate::records::feature::scope::DesignParameterScope;
 use crate::records::recipes::{
     ConstructionRecipe, ConstructionRecipeKind, DesignComponentNamingSpace,
@@ -21,7 +22,8 @@ use cadmpeg_ir::report::loss::LossNote;
 /// tool of another component than the target selects no slot of the history of
 /// the `Combine`; it selects the body of the one history of its component
 /// whose last design link the recipe of the tool stores. No tool selects the
-/// slot of the target.
+/// slot of the target. The records can hold several documents of an archive;
+/// a tool selects bodies of its own document.
 pub(crate) fn bind_combine_tools(
     operands: &mut [DesignBodyRecipeOperand],
     recipes: &[ConstructionRecipe],
@@ -33,8 +35,12 @@ pub(crate) fn bind_combine_tools(
     if projection_was_finalized(histories) {
         return losses;
     }
+    let finalized = finalized_documents(histories);
+    let is_finalized = |id: &str| finalized.contains(document_prefix(id));
     for operand in operands.iter_mut() {
-        operand.component_body = None;
+        if !is_finalized(&operand.id) {
+            operand.component_body = None;
+        }
     }
     let mut positions = FastMap::default();
     for (position, operand) in operands.iter().enumerate() {
@@ -50,6 +56,9 @@ pub(crate) fn bind_combine_tools(
     let mut links = FastMap::default();
     let mut separated = Vec::new();
     for scope in scopes {
+        if is_finalized(&scope.id) {
+            continue;
+        }
         let Some(combine) = scope.combine_operation() else {
             continue;
         };
@@ -76,7 +85,7 @@ pub(crate) fn bind_combine_tools(
             });
             if let Some(other) = other {
                 let body = recipe_design_link(operand, recipes).and_then(|link| {
-                    let history = other.history(histories)?;
+                    let history = other.history(document_prefix(&operand.id), histories)?;
                     let (slot, length_assumed) = links
                         .entry(history.id.as_str())
                         .or_insert_with(|| last_design_links(history))
@@ -118,13 +127,15 @@ struct OperandComponent<'a> {
 }
 
 impl OperandComponent<'_> {
-    /// The history of the component, when it has exactly one.
-    fn history<'h>(&self, histories: &'h [AsmHistory]) -> Option<&'h AsmHistory> {
+    /// The history of the component in the document with the prefix
+    /// `document`, when it has exactly one.
+    fn history<'h>(&self, document: &str, histories: &'h [AsmHistory]) -> Option<&'h AsmHistory> {
         let [blob] = self.blob_names else {
             return None;
         };
         let mut matching = histories
             .iter()
+            .filter(|history| document_prefix(&history.id) == document)
             .filter(|history| history_of_blob(history, blob));
         let history = matching.next()?;
         matching.next().is_none().then_some(history)

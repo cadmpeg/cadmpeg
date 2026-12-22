@@ -316,3 +316,73 @@ fn a_context_that_no_definition_stores_leaves_the_slot_of_the_tool() {
     let [_, tool] = bound(CONTEXTS[1], 1, 7, &[(5, "1092", 7)], &spaces);
     assert_eq!(tool.resolved_body_slot, None);
 }
+
+/// `id` in the archive member with the document prefix `part@`.
+fn in_part(id: &str) -> String {
+    crate::ids::qualify(id, "part").expect("a scoped identity")
+}
+
+/// The tools of one `Combine` in the root document and in the member `part`.
+/// Both documents name the same component histories `a` and `b`, and `slot` is
+/// the body of `b` that the recipe of the tool stores in each. The histories
+/// of `part` have released their projection rows when `finalized` is set.
+fn bound_in_two_documents(slots: [i64; 2], finalized: bool) -> [DesignBodyRecipeOperand; 2] {
+    let mut histories = Vec::new();
+    let mut operands = Vec::new();
+    let mut recipes = Vec::new();
+    let mut scopes = Vec::new();
+    let mut spaces = Vec::new();
+    for (part, slot) in slots.into_iter().enumerate() {
+        let id = |id: String| if part == 1 { in_part(&id) } else { id };
+        let links: Links<'_> = &[(slot, "1092", 7)];
+        for (source, states) in [
+            ("a", [(2, &[(1, "301", 7)][..]), (1, &[(1, "301", 7)][..])]),
+            ("b", [(7, links), (6, links)]),
+        ] {
+            let mut history = history(source, &states);
+            history.id = id(history.id);
+            histories.push(history);
+        }
+        for mut operand in [
+            operand(TARGET, 1, CONTEXTS[0], 1),
+            operand(TOOL, 3, CONTEXTS[1], 1),
+        ] {
+            operand.id = id(operand.id);
+            operand.recipe_id = format!("{part}-{}", operand.recipe_id);
+            operands.push(operand);
+        }
+        for mut recipe in [recipe(TARGET, "301", 7), recipe(TOOL, "1092", 7)] {
+            recipe.id = format!("{part}-{}", recipe.id);
+            recipes.push(recipe);
+        }
+        let mut scope = combine();
+        scope.id = id(scope.id);
+        scopes.push(scope);
+        for mut space in components() {
+            space.id = id(space.id);
+            spaces.push(space);
+        }
+    }
+    if finalized {
+        crate::history::discard_projection_caches(&mut histories[2..]);
+        operands[3].resolved_body_slot = None;
+        operands[3].component_body = Some(DesignComponentBody {
+            brep_source: "b.smbh".into(),
+            slot: slots[1],
+        });
+    }
+    bind_combine_tools(&mut operands, &recipes, &scopes, &spaces, &histories);
+    let [_, root, _, part] = <[_; 4]>::try_from(operands).expect("two tools and two targets");
+    [root, part]
+}
+
+#[test]
+fn a_tool_selects_the_body_of_the_component_in_its_own_document() {
+    for finalized in [false, true] {
+        let tools = bound_in_two_documents([5, 6], finalized);
+        assert_eq!(
+            tools.map(|tool| tool.component_body.map(|body| body.slot)),
+            [Some(5), Some(6)]
+        );
+    }
+}

@@ -8,6 +8,9 @@ use std::io::Cursor;
 use cadmpeg_ir::{Codec, DecodeOptions};
 use serde_json::Value;
 
+use crate::test_support::assembly_fixture::{f3d_without_brep, f3z_archive, XREF_ROLE};
+use crate::test_support::history::linked_state;
+use crate::test_support::native_fixture::{decode_full, update_f3d_native};
 use crate::F3dCodec;
 
 /// The native operation of the one Combine scope of a corpus file and the
@@ -131,6 +134,60 @@ fn a_companion_consumes_the_tool_from_another_component() {
     let tools = tool_nodes(&operation);
     assert_eq!(tools.len(), 2);
     assert_eq!(records(&operation["consumed_body_nodes"]), tools[1..]);
+}
+
+#[test]
+fn a_tool_of_another_component_is_valid_beside_a_document_that_keeps_its_history_rows() {
+    let part = include_bytes!("../../../../corpus/f3d/combine_cross_component.f3d");
+    let root = f3d_without_brep("assembly-design", "root.f3d", &[("part.f3d", XREF_ROLE)]);
+    let archive = f3z_archive("root.f3d", &[("root.f3d", &root), ("part.f3d", part)]);
+    let mut ir = decode_full(&archive).ir().clone();
+    update_f3d_native(&mut ir, |native| {
+        assert!(crate::history::projection_was_finalized(
+            &native.asm_histories
+        ));
+        let tool = native
+            .design_body_recipe_operands
+            .iter()
+            .find(|operand| operand.component_body.is_some())
+            .expect("a tool of another component");
+        assert_ne!(crate::ids::document_prefix(&tool.id), "");
+        let other = "f3d:other@Design/Breps.BlobParts/BREP.other.smbh";
+        let states = [linked_state(2, Some(1)), linked_state(1, None)]
+            .into_iter()
+            .map(|mut state| {
+                state.0.id = format!("{other}:asm-delta-state#{}", state.0.state_id);
+                state.0.parent = format!("{other}:asm-history#0");
+                state
+            })
+            .collect();
+        native
+            .asm_histories
+            .push(crate::test_support::history::history(
+                format!("{other}:asm-history#0"),
+                0,
+                None,
+                false,
+                states,
+            ));
+        assert!(!crate::history::projection_was_finalized(
+            &native.asm_histories
+        ));
+    });
+    let findings = crate::test_support::with_decode_context(|ctx| {
+        crate::validate::validate_native(ctx, &ir).expect("validate the native namespace")
+    });
+    let invalid = findings
+        .iter()
+        .filter(|finding| {
+            [
+                "Fusion Design body recipe operand has an invalid nested frame",
+                "Fusion native namespace does not match the expected arena shape",
+            ]
+            .contains(&finding.message.as_str())
+        })
+        .collect::<Vec<_>>();
+    assert!(invalid.is_empty(), "{invalid:#?}");
 }
 
 #[test]
