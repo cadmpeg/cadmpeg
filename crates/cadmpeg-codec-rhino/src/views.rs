@@ -2,6 +2,7 @@
 //! Saved and active Rhino view presentation records.
 
 use cadmpeg_ir::native::bytes::NativeBytes;
+use cadmpeg_ir::native::NativeToken;
 
 use crate::loss::Diagnostics;
 use cadmpeg_core::CodecError;
@@ -1720,9 +1721,10 @@ impl ViewTables {
     pub(crate) fn store(
         &self,
         ctx: &cadmpeg_core::decode::DecodeContext<'_>,
+        token: NativeToken,
         ir: &mut CadIr,
     ) -> Result<(), CodecError> {
-        let namespace = ir.native.namespace_mut(cadmpeg_ir::codec_id!("rhino"));
+        let namespace = ir.native.own_mut(token);
         namespace.set_arena(ctx, "views", &self.views)?;
         namespace.set_arena(ctx, "construction_planes", &self.cplanes)?;
         Ok(())
@@ -2003,7 +2005,7 @@ mod tests {
         assert!(charge.message.contains(&format!(" record={stub}: ")));
         let unknowns = &ir
             .native
-            .namespace("rhino")
+            .namespace_any("rhino")
             .expect("Rhino namespace")
             .arenas()["unknowns"];
         assert_eq!(unknowns.len(), 1);

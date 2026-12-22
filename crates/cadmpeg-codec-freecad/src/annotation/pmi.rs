@@ -12,7 +12,6 @@ use std::ops::ControlFlow;
 use cadmpeg_core::decode::{DecodeContext, View};
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::annotations::FieldName;
 use cadmpeg_ir::assets::{Asset, AssetId};
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::names::{NativeName, NativeNameValue};
@@ -174,7 +173,10 @@ pub(crate) fn transfer(
     for annotation in &stated.annotations {
         if let PmiDefinition::Dimension(dimension) = &annotation.definition {
             if dimension.nominal.is_some() {
-                builder.derived_field(&annotation.id, FieldName::from_static("definition.nominal"));
+                builder.derived_field(
+                    &annotation.id,
+                    cadmpeg_ir::field_name!("definition.nominal"),
+                );
             }
         }
     }

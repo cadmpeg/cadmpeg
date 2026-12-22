@@ -70,7 +70,7 @@ fn annotation_keys_and_field_paths_are_checked() {
 fn native_topology_link_must_resolve() {
     let mut ir = unit_cube().expect("valid unit cube fixture");
     ir.native
-        .namespace_mut(crate::codec_id!("f3d"))
+        .namespace_any_mut(crate::codec_id!("f3d"))
         .arenas_mut()
         .insert(
             cadmpeg_core::nonblank_literal!("sketch_curve_links"),
@@ -183,7 +183,7 @@ fn native_annotation_paths_report_only_unresolvable_paths() {
     let id = "test:native:record#payload";
     let mut ir = crate::CadIr::empty();
     ir.native
-        .namespace_mut(crate::codec_id!("test"))
+        .namespace_any_mut(crate::codec_id!("test"))
         .arenas_mut()
         .insert(
             cadmpeg_core::nonblank_literal!("records"),
@@ -244,7 +244,7 @@ fn many_native_annotation_paths_parse_their_record_once() {
     let id = "test:native:record#wide";
     let mut ir = crate::CadIr::empty();
     ir.native
-        .namespace_mut(crate::codec_id!("test"))
+        .namespace_any_mut(crate::codec_id!("test"))
         .arenas_mut()
         .insert(
             cadmpeg_core::nonblank_literal!("records"),

@@ -18,7 +18,7 @@ fn a_rolled_back_attachment_names_each_record_it_added_and_no_record_it_kept() {
     crate::test_support::with_decode_context(|ctx| {
         let mut ir = CadIr::empty();
         ir.native
-            .namespace_mut(cadmpeg_ir::codec_id!("nx"))
+            .namespace_any_mut(cadmpeg_ir::codec_id!("nx"))
             .set_arena(
                 ctx,
                 "kept",
@@ -30,7 +30,7 @@ fn a_rolled_back_attachment_names_each_record_it_added_and_no_record_it_kept() {
         let snapshot = AttachSnapshot::capture(&mut ir, &annotations, &unknowns, &[]);
 
         ir.native
-            .namespace_mut(cadmpeg_ir::codec_id!("nx"))
+            .namespace_any_mut(cadmpeg_ir::codec_id!("nx"))
             .set_arena(
                 ctx,
                 "added",
@@ -40,7 +40,11 @@ fn a_rolled_back_attachment_names_each_record_it_added_and_no_record_it_kept() {
         unknowns.push(unknown("nx:container:added#0"));
 
         assert_eq!(
-            snapshot.attached_records(&mut ir, &unknowns),
+            snapshot.attached_records(
+                cadmpeg_ir::codec::Codec::native_token(&crate::NxCodec),
+                &mut ir,
+                &unknowns
+            ),
             BTreeSet::from([
                 "nx:container:added#0".to_owned(),
                 "nx:native:added#0".to_owned(),

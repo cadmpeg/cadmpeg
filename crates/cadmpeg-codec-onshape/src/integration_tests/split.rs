@@ -199,37 +199,39 @@ fn pattern_refusal_controls() {
 }
 
 #[test]
-fn a_circular_part_add_pattern_with_an_empty_merge_scope_keeps_its_instances_separate() {
-    for (default_scope, scope, expected) in [
-        (Some(false), json!([]), "pattern"),
-        (Some(true), json!([]), "unresolved"),
-        (None, json!([]), "unresolved"),
-        (
-            Some(false),
-            json!([{"deterministicIds":["opening"]}]),
-            "unresolved",
-        ),
-    ] {
-        let mut parameters = pattern();
-        set(&mut parameters, "operationType", &json!("ADD"));
-        match default_scope {
-            Some(stored) => set(&mut parameters, "defaultScope", &json!(stored)),
-            None => parameters
+fn part_add_patterns_with_an_empty_merge_scope_keep_their_instances_separate() {
+    for kind in ["linearPattern", "circularPattern"] {
+        for (default_scope, scope, expected) in [
+            (Some(false), json!([]), "pattern"),
+            (Some(true), json!([]), "unresolved"),
+            (None, json!([]), "unresolved"),
+            (
+                Some(false),
+                json!([{"deterministicIds":["opening"]}]),
+                "unresolved",
+            ),
+        ] {
+            let mut parameters = pattern();
+            set(&mut parameters, "operationType", &json!("ADD"));
+            match default_scope {
+                Some(stored) => set(&mut parameters, "defaultScope", &json!(stored)),
+                None => parameters
+                    .as_array_mut()
+                    .unwrap()
+                    .retain(|row| row["parameterId"] != "defaultScope"),
+            }
+            parameters
                 .as_array_mut()
                 .unwrap()
-                .retain(|row| row["parameterId"] != "defaultScope"),
-        }
-        parameters
-            .as_array_mut()
-            .unwrap()
-            .push(json!({"parameterId":"booleanScope","queries":scope}));
-        let result = review::decode(&bundle("circularPattern", &parameters));
-        let operation = review::design_operation(result.ir(), "Corner round");
-        assert_eq!(operation["kind"], expected, "{default_scope:?}");
-        if expected == "pattern" {
-            assert_eq!(operation["value"]["seeds"]["kind"], "bodies");
-            assert_eq!(operation["value"]["seeds"]["join"], false);
-            review::validate(result);
+                .push(json!({"parameterId":"booleanScope","queries":scope}));
+            let result = review::decode(&bundle(kind, &parameters));
+            let operation = review::design_operation(result.ir(), "Corner round");
+            assert_eq!(operation["kind"], expected, "{default_scope:?}");
+            if expected == "pattern" {
+                assert_eq!(operation["value"]["seeds"]["kind"], "bodies");
+                assert_eq!(operation["value"]["seeds"]["join"], false);
+                review::validate(result);
+            }
         }
     }
 }
@@ -1055,6 +1057,52 @@ fn a_revolve_axis_on_a_cylindrical_face_keeps_its_dependency_and_no_fallback_los
         result.report().losses
     );
     review::validate(result);
+}
+
+#[test]
+fn linear_patterns_use_default_plane_normals_for_each_seed_form() {
+    for kind in ["PART", "FEATURE", "FACE"] {
+        for (plane, expected) in [
+            ("Top", json!({"x":0.0,"y":0.0,"z":1.0})),
+            ("Front", json!({"x":0.0,"y":-1.0,"z":0.0})),
+            ("Right", json!({"x":1.0,"y":0.0,"z":0.0})),
+        ] {
+            let mut parameters = pattern();
+            set(&mut parameters, "patternType", &json!(kind));
+            if kind == "FEATURE" {
+                set(&mut parameters, "fullFeaturePattern", &json!(true));
+            }
+            set(&mut parameters, "hasSecondDir", &json!(true));
+            set(&mut parameters, "oppositeDirectionTwo", &json!(true));
+            for key in ["directionOne", "directionTwo"] {
+                parameters.as_array_mut().unwrap().push(json!({
+                    "parameterId":key,
+                    "queries":[{"deterministicIds":["synthetic-plane"],"queryString":format!(
+                        "query=dummyQuery(id+\"{plane}.planeOp\",EntityType.FACE);"
+                    )}]
+                }));
+            }
+            parameters.as_array_mut().unwrap().extend([
+                json!({"parameterId":"instanceFunction","featureIds":["Plate"]}),
+                json!({"parameterId":"distanceTwo","expression":"16 mm"}),
+                json!({"parameterId":"instanceCountTwo","expression":"2"}),
+            ]);
+            let result = review::decode(&bundle("linearPattern", &parameters));
+            let op = review::design_operation(result.ir(), "Corner round");
+            assert_eq!(op["kind"], "pattern", "{kind} {plane}");
+            assert!(!result
+                .report()
+                .losses
+                .iter()
+                .any(|loss| loss.message.contains("fullFeaturePattern")));
+            for run in ["first", "second"] {
+                let direction = &op["value"]["layout"]["value"][run]["direction"];
+                assert_eq!(direction["resolved"], expected);
+                assert_eq!(direction["inputs"][0]["reversed"], run == "second");
+            }
+            review::validate(result);
+        }
+    }
 }
 
 fn input_face_split(target: &str, tool: &Value) -> Vec<u8> {

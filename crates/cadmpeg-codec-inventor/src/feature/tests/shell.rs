@@ -183,7 +183,7 @@ fn shell_rejects_local_selections_bad_thickness_and_extended_slots_before_entity
         (&[0][..], &[][..], 2.0, 10),
         (&[20][..], &[][..], 0.0, 10),
         (&[20][..], &[][..], -1.0, 10),
-        (&[20][..], &[][..], 2.0, 11),
+        (&[20][..], &[][..], 2.0, 12),
     ] {
         assert!(generated_shell(faces, additional, thickness, slots, policy).is_none());
     }
@@ -360,4 +360,19 @@ fn shell_projects_override_parameters_from_the_active_list() {
         assert_eq!(overrides.len(), usize::try_from(count).expect("test count"));
         assert!(overrides.iter().all(|(_, value, _)| value.get() == 2.0));
     }
+}
+
+#[test]
+fn shell_extended_vector_preserves_native_input_faces_and_thickness() {
+    let (operation, _) = generated_shell(&[20], &[], 2.0, 11, DecodePolicy::service())
+        .expect("extended Shell candidate")
+        .expect("extended Shell projection");
+    let Operation::Shell {
+        removed, thickness, ..
+    } = operation
+    else {
+        panic!("Shell operation");
+    };
+    assert!(matches!(removed, FaceRead::Native(_)));
+    assert_eq!(thickness.get(), 2.0);
 }

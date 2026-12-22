@@ -23,7 +23,11 @@ use cadmpeg_ir::Codec;
 use std::io::Cursor;
 
 fn emitted_label(ir: &CadIr, entity_type: i64) -> String {
-    let record = ir.native.namespace("iges").expect("IGES native").arenas()["entities"]
+    let record = ir
+        .native
+        .namespace_any("iges")
+        .expect("IGES native")
+        .arenas()["entities"]
         .iter()
         .find(|record| {
             record.field("entity_type").and_then(|value| value.as_i64()) == Some(entity_type)
@@ -554,6 +558,7 @@ fn encode_type_186_uses_ordered_region_shell_roles() {
     .unwrap();
     let entities = crate::writer::brep_entities(
         &ctx,
+        cadmpeg_ir::codec::Codec::native_token(&crate::IgesCodec),
         topology,
         &ignored,
         &mut std::collections::BTreeMap::new(),
@@ -638,7 +643,7 @@ fn type_126_claims_follow_the_written_minimum_resolution() {
             resolution,
             "{name}: Global minimum resolution"
         );
-        let entity = decoded.ir().native.namespace("iges").unwrap().arenas()["entities"]
+        let entity = decoded.ir().native.namespace_any("iges").unwrap().arenas()["entities"]
             .iter()
             .find(|record| {
                 record.field("entity_type").and_then(|value| value.as_i64()) == Some(126)
@@ -725,7 +730,7 @@ fn assert_type_128_properties(
         resolution,
         "{name}: Global minimum resolution"
     );
-    let entity = decoded.ir().native.namespace("iges").unwrap().arenas()["entities"]
+    let entity = decoded.ir().native.namespace_any("iges").unwrap().arenas()["entities"]
         .iter()
         .find(|record| record.field("entity_type").and_then(|value| value.as_i64()) == Some(128))
         .unwrap_or_else(|| panic!("{name}: missing Type 128 entity"));
@@ -1194,7 +1199,7 @@ fn encode_nurbs_declares_actual_planarity_and_closedness() {
         let decoded = IgesCodec
             .decode(&mut Cursor::new(written), &DecodeOptions::default())
             .unwrap_or_else(|error| panic!("{name}: {error}"));
-        let entity = decoded.ir().native.namespace("iges").unwrap().arenas()["entities"]
+        let entity = decoded.ir().native.namespace_any("iges").unwrap().arenas()["entities"]
             .iter()
             .find(|record| {
                 record.field("entity_type").and_then(|value| value.as_i64()) == Some(126)
@@ -1307,7 +1312,10 @@ fn a_face_name_that_no_name_property_encodes_is_charged() {
 
 /// The trimmed Directory labels of the Type 510 entities of `ir`.
 fn face_labels(ir: &CadIr) -> Vec<String> {
-    ir.native.namespace("iges").expect("IGES native").arenas()["entities"]
+    ir.native
+        .namespace_any("iges")
+        .expect("IGES native")
+        .arenas()["entities"]
         .iter()
         .filter(|record| record.field("entity_type").and_then(|value| value.as_i64()) == Some(510))
         .map(|record| {

@@ -589,6 +589,12 @@ pub(super) fn project(
                 exactness,
             };
             marks.extend(selected.marks.into_iter().chain(marked).map(mark));
+            for record in read.design_or_body_operands(scope) {
+                source.assume(
+                    F3dLossCode::FeatureSelectionSketchOrBodyAssumed,
+                    format!("the one number of the selection at record {record} names a design object and an edge or a face of the state before the feature; it is read as the design object (DR-4274)"),
+                );
+            }
             losses.append(&mut source.assumed);
             if !selected.native.is_empty() {
                 native.insert(feature.id.clone());
@@ -722,6 +728,7 @@ fn operation(
         DesignScopePayload::Native(_) if scope.kind_name() == "CutPaste" => {
             super::place::place(source)
         }
+        DesignScopePayload::Native(_) if scope.stores_inline_mesh() => stored::inline_mesh(source),
         DesignScopePayload::BaseFeature(stored) => stored::base(stored.as_ref(), source),
         DesignScopePayload::BaseMeshFeature => stored::meshes(source),
         DesignScopePayload::Form => stored::form(source),

@@ -64,7 +64,7 @@ fn derived_identity_and_reflection_retain_exact_native_source_and_stored_result(
         ] {
             assert!(native_options.contains_key(key), "missing {key}");
         }
-        let namespace = ir.native.namespace("inventor").expect("namespace");
+        let namespace = ir.native.namespace_any("inventor").expect("namespace");
         let features: Vec<crate::feature::PmDcFeature> = namespace
             .arena_as("pm_dc_features")
             .expect("native features");
@@ -112,7 +112,7 @@ fn derived_identity_and_reflection_retain_exact_native_source_and_stored_result(
             .any(|reference| reference.record_ordinal() == Some(12)));
         let transforms: Vec<serde_json::Value> = ir
             .native
-            .namespace("inventor")
+            .namespace_any("inventor")
             .expect("namespace")
             .arena_as("pm_dc_transforms")
             .expect("transforms");
@@ -205,7 +205,7 @@ fn derived_keeps_translated_source_placement_without_changing_stored_result_geom
         let (ir, _, _) = decoded(&design, &base).into_parts();
         let transforms: Vec<serde_json::Value> = ir
             .native
-            .namespace("inventor")
+            .namespace_any("inventor")
             .expect("namespace")
             .arena_as("pm_dc_transforms")
             .expect("source transforms");

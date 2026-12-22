@@ -621,11 +621,55 @@ fn a_partition_face_with_a_stored_tolerance_decodes() {
     assert!(cadmpeg_ir::validate_neutral(decoded.ir()).unwrap().is_ok());
 }
 
+/// A `Config-<configuration>-FeatureBodies/LocalBodies` block using the chained
+/// entry framing (spec §3.3), with `(feature_name, in_partition_flag, stream)`.
+fn chained_local_bodies_block(configuration: usize, entries: &[(&str, u32, Vec<u8>)]) -> Vec<u8> {
+    use std::io::Write;
+    let mut payload = u32::try_from(entries.len()).unwrap().to_le_bytes().to_vec();
+    for (feature, flag, stream) in entries {
+        let name: Vec<u16> = feature.encode_utf16().collect();
+        payload.extend([0xff, 0xfe, 0xff, u8::try_from(name.len()).unwrap()]);
+        payload.extend(name.iter().flat_map(|unit| unit.to_le_bytes()));
+        payload.extend(flag.to_le_bytes());
+        payload.push(0);
+        let mut encoder =
+            flate2::write::ZlibEncoder::new(Vec::new(), flate2::Compression::default());
+        encoder.write_all(stream).unwrap();
+        let compressed = encoder.finish().unwrap();
+        let mut chain = crate::layout::zlb_wrapper_header::MAGIC_VALUE.to_vec();
+        chain.extend(u32::try_from(stream.len()).unwrap().to_le_bytes());
+        chain.extend(u32::try_from(compressed.len()).unwrap().to_le_bytes());
+        chain.extend(&compressed);
+        chain.extend([0; 8]);
+        let chain_len = u32::try_from(chain.len()).unwrap();
+        payload.extend((chain_len + 5).to_le_bytes());
+        payload.push(0);
+        payload.extend(chain_len.to_le_bytes());
+        payload.extend(chain);
+    }
+    make_block(
+        0x46,
+        &format!("Config-{configuration}-FeatureBodies/LocalBodies"),
+        &payload,
+    )
+}
+
+fn plain_imported_stream(body: &[u8]) -> Vec<u8> {
+    parasolid_with_body(
+        ": TRANSMIT FILE created by modeller version 3500125",
+        "SCH_SW_33103_11000",
+        body,
+    )
+}
+
 #[test]
 fn a_partition_with_geometry_keeps_its_own_bodies() {
     let mut source = sldprt_with_body(&triangle_body());
     let alone = decode(source.clone());
-    source.extend(local_bodies_block(0, &[triangle_body()]));
+    source.extend(chained_local_bodies_block(
+        0,
+        &[("Imported1", 1, plain_imported_stream(&triangle_body()))],
+    ));
 
     let decoded = decode(source);
 
@@ -638,6 +682,173 @@ fn a_partition_with_geometry_keeps_its_own_bodies() {
         alone.ir().geometry.faces.len()
     );
     assert!(untaken_imported_bodies(&decoded).is_empty());
+}
+
+#[test]
+fn a_partition_with_geometry_merges_untouched_imported_bodies() {
+    let mut source = sldprt_with_body(&triangle_body());
+    source.extend(chained_local_bodies_block(
+        0,
+        &[("Imported1", 0, plain_imported_stream(&triangle_body()))],
+    ));
+
+    let decoded = decode(source);
+
+    assert!(decoded.report().geometry_transferred());
+    assert!(untaken_imported_bodies(&decoded).is_empty());
+    assert_eq!(decoded.ir().geometry.bodies.len(), 2);
+    assert_eq!(decoded.ir().geometry.faces.len(), 2);
+    let ids: std::collections::BTreeSet<_> = decoded
+        .ir()
+        .geometry
+        .bodies
+        .iter()
+        .map(|body| body.id.as_str())
+        .collect();
+    assert_eq!(ids.len(), 2);
+    assert!(cadmpeg_ir::validate_neutral(decoded.ir())
+        .expect("validate the neutral model")
+        .is_ok());
+}
+
+#[test]
+fn a_partition_with_mixed_imported_bodies_merges_only_untouched_ones() {
+    let mut source = sldprt_with_body(&triangle_body());
+    source.extend(chained_local_bodies_block(
+        0,
+        &[
+            ("Imported3", 1, plain_imported_stream(&triangle_body())),
+            ("Imported2", 0, plain_imported_stream(&triangle_body())),
+            ("Imported1", 0, plain_imported_stream(&triangle_body())),
+        ],
+    ));
+
+    let decoded = decode(source);
+
+    assert!(decoded.report().geometry_transferred());
+    assert!(untaken_imported_bodies(&decoded).is_empty());
+    assert_eq!(decoded.ir().geometry.bodies.len(), 3);
+    assert_eq!(decoded.ir().geometry.faces.len(), 3);
+    assert!(cadmpeg_ir::validate_neutral(decoded.ir())
+        .expect("validate the neutral model")
+        .is_ok());
+}
+
+#[test]
+fn a_partition_with_unknown_local_body_flag_reports_loss_without_merging() {
+    let mut source = sldprt_with_body(&triangle_body());
+    source.extend(chained_local_bodies_block(
+        0,
+        &[("Imported1", 2, plain_imported_stream(&triangle_body()))],
+    ));
+
+    let decoded = decode(source);
+
+    assert_eq!(decoded.ir().geometry.bodies.len(), 1);
+    assert_eq!(
+        untaken_imported_bodies(&decoded),
+        [(
+            "geometry.imported-bodies-not-transferred",
+            "configuration index 0: 1 imported body stream(s) of its Config-0-FeatureBodies \
+             carry an unrecognized entry flag or offset alongside a populated partition and are \
+             not decoded."
+        )]
+    );
+}
+
+#[test]
+fn an_alternate_partition_with_geometry_merges_its_untouched_imported_bodies() {
+    let mut source = outer_header();
+    source.extend(make_block(
+        0x21,
+        "Contents/Config-0-Partition",
+        &parasolid_with_body("partition body", "SCH_SW_33103_11000", &triangle_body()),
+    ));
+    source.extend(make_block(
+        0x21,
+        "Contents/Config-1-Partition",
+        &parasolid_with_body("partition body", "SCH_SW_33103_11000", &triangle_body()),
+    ));
+    source.extend(chained_local_bodies_block(
+        1,
+        &[
+            ("Imported1", 0, plain_imported_stream(&triangle_body())),
+            ("Imported2", 1, plain_imported_stream(&triangle_body())),
+        ],
+    ));
+
+    let decoded = decode(source);
+
+    assert!(untaken_imported_bodies(&decoded).is_empty());
+    assert_eq!(decoded.ir().geometry.bodies.len(), 3);
+    let ids: std::collections::BTreeSet<_> = decoded
+        .ir()
+        .geometry
+        .bodies
+        .iter()
+        .map(|body| body.id.as_str())
+        .collect();
+    assert_eq!(ids.len(), 3);
+    assert!(ids.iter().any(|id| id.contains('+')));
+    assert!(cadmpeg_ir::validate_neutral(decoded.ir())
+        .expect("validate the neutral model")
+        .is_ok());
+}
+
+#[test]
+fn an_unreadable_untouched_imported_body_is_given_up_without_losing_partition_geometry() {
+    let mut source = sldprt_with_body(&triangle_body());
+    let mut bad_block = chained_local_bodies_block(
+        0,
+        &[("Imported1", 0, plain_imported_stream(&triangle_body()))],
+    );
+    *bad_block.last_mut().unwrap() ^= 0xff;
+    source.extend(bad_block);
+
+    let decoded = decode(source);
+
+    assert!(decoded.report().geometry_transferred());
+    assert_eq!(decoded.ir().geometry.bodies.len(), 1);
+    assert!(!decoded.report().losses.is_empty());
+}
+
+#[test]
+fn local_bodies_entry_flags_accepts_extended_names_and_rejects_malformed_framing() {
+    use super::super::local_bodies_entry_flags;
+    let mut payload = 1u32.to_le_bytes().to_vec();
+    let long_name = "I".repeat(260);
+    let units: Vec<u16> = long_name.encode_utf16().collect();
+    payload.extend([0xff, 0xfe, 0xff, 0xff]);
+    payload.extend(u16::try_from(units.len()).unwrap().to_le_bytes());
+    payload.extend(units.iter().flat_map(|unit| unit.to_le_bytes()));
+    payload.extend(0u32.to_le_bytes()); // flag
+    payload.push(0); // pad
+    let chain = vec![0xaa; 12];
+    payload.extend(u32::try_from(chain.len() + 5).unwrap().to_le_bytes()); // span
+    payload.push(0); // zero
+    let chain_offset = payload.len();
+    payload.extend(u32::try_from(chain.len()).unwrap().to_le_bytes()); // chain_len
+    payload.extend(&chain);
+
+    assert_eq!(
+        local_bodies_entry_flags(&payload),
+        Some(std::collections::BTreeMap::from([(chain_offset, 0)]))
+    );
+
+    // Trailing byte rejects the framing.
+    let mut trailing = payload.clone();
+    trailing.push(0);
+    assert_eq!(local_bodies_entry_flags(&trailing), None);
+
+    // Non-zero pad byte rejects the framing.
+    let mut bad_pad = payload.clone();
+    bad_pad[chain_offset - 6] = 1;
+    assert_eq!(local_bodies_entry_flags(&bad_pad), None);
+
+    // Mismatched section span rejects the framing.
+    let mut bad_span = payload;
+    bad_span[chain_offset - 5] ^= 1;
+    assert_eq!(local_bodies_entry_flags(&bad_span), None);
 }
 
 /// One block with an empty partition/deltas model, named `section`.

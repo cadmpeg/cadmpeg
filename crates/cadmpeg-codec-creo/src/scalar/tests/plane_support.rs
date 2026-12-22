@@ -632,6 +632,40 @@ fn plane_support_slot_six_decodes_paired_positive_component() {
 }
 
 #[test]
+fn plane_statelane_reads_constant_replacements_at_each_width() {
+    use crate::scalar::{decode_stateful_scalar_run, ScalarCache, StatefulScalarKind};
+
+    let cache = ScalarCache::default();
+    for (body, bits) in [
+        (&[0x00, 0x0c, 0x80][..], 0x3fb9_9999_9999_9980_u64),
+        (&[0x01, 0x0c, 0x02, 0x00][..], 0x3fb9_9999_9999_0200),
+        (&[0x02, 0x0f, 0x00, 0x00, 0x01][..], 0x3ff0_0000_0000_0001),
+        (&[0x00, 0x10, 0x00][..], 0xbff0_0000_0000_0000),
+    ] {
+        let (value, repeat, end) =
+            decode_stateful_scalar_run(body, 0, None, &cache, StatefulScalarKind::Plane)
+                .expect("complete constant replacement");
+        assert_eq!((value.to_bits(), repeat, end), (bits, 1, body.len()));
+    }
+    for structural in [&[0x00, 0x0c, 0x98][..], &[0x00, 0x0c, 0x9a][..]] {
+        assert!(
+            decode_stateful_scalar_run(structural, 0, None, &cache, StatefulScalarKind::Plane)
+                .is_none()
+        );
+    }
+    for incomplete in [
+        &[0x00, 0x0c][..],
+        &[0x01, 0x0c, 0x02][..],
+        &[0x03, 0x0c, 0x02, 0x00, 0x00][..],
+    ] {
+        assert!(
+            decode_stateful_scalar_run(incomplete, 0, None, &cache, StatefulScalarKind::Plane)
+                .is_none()
+        );
+    }
+}
+
+#[test]
 fn subunit_rotation_keeps_literal_components_and_rejects_incomplete_origins() {
     let mut body = vec![0x0f, 0x18, 0x19, 0x80, 0, 0, 0, 0, 0, 0, 0x18, 0x10, 0x18];
     body.extend([0x19, 0x80, 0, 0, 0, 0, 0, 0, 0x18, 0x10]);

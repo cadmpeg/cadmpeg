@@ -455,6 +455,9 @@ pub(super) fn selected(
             source_names(record, &fields, schema),
             generated_family(record, &fields),
         ) {
+            if !face_name_family(family) {
+                continue;
+            }
             generated
                 .entry(owner)
                 .or_default()
@@ -563,6 +566,18 @@ pub(super) fn selected(
         .into_iter()
         .filter_map(|(source, face)| Some((source, face?)))
         .collect()
+}
+
+/// Whether a face join reads the sources of a generated-name family. The
+/// feature tag and split tags only supply the corner name inventory.
+fn face_name_family(family: &str) -> bool {
+    !matches!(
+        family,
+        "INV_NMX_FEATURE_TAG"
+            | "INV_NMX_SPLIT_VERTEX_TAG"
+            | "INV_NMX_SPLIT_EDGE_TAG"
+            | "INV_NMX_SPLIT_FACE_TAG"
+    )
 }
 
 /// The owner and the feature source indexes of an `NMx_Brep_Feature_tag` or
