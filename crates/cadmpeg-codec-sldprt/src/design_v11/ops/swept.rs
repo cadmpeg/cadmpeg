@@ -124,14 +124,14 @@ impl Reader<'_> {
             }),
             None if adds && !self.body => Some(self.first_body()),
             None => {
-                self.unread("how the result combines with the bodies");
+                self.unread(UNREAD_BOOLEAN);
                 None
             }
         }
     }
 
     fn first_body(&mut self) -> Boolean {
-        self.inferred("definition.operation.value.output.boolean");
+        self.inferred(BOOLEAN_FIELD);
         Boolean::NewBody
     }
 
@@ -157,6 +157,12 @@ impl Reader<'_> {
         Some(profile.picks)
     }
 }
+
+/// The Boolean operation of a feature, from the feature.
+pub(in crate::design_v11) const BOOLEAN_FIELD: &str = "definition.operation.value.output.boolean";
+
+/// The operand that the output of a result of unread Boolean operation lacks.
+pub(in crate::design_v11) const UNREAD_BOOLEAN: &str = "how the result combines with the bodies";
 
 /// What the check of the profile sketches of a family finds.
 #[derive(Default)]
@@ -316,7 +322,7 @@ pub(super) fn sweep(mut reader: Reader<'_>) -> FeatureOperation {
     {
         let feature = reader.feature.id.clone();
         reader.out.sweep_merges.push(feature);
-        reader.inferred("definition.operation.value.output.boolean");
+        reader.inferred(BOOLEAN_FIELD);
     }
     FeatureOperation::Sweep(Box::new(Sweep {
         section,
