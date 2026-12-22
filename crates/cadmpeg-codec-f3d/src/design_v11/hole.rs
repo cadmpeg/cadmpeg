@@ -119,7 +119,7 @@ pub(super) fn hole(stored: &DesignHoleScope, source: &mut Source<'_>) -> Option<
         extent,
         standard,
         thread: None,
-        targets: Some(Targets::unread(Anchor::Input)),
+        targets: Some(targets(source)),
         series: Vec::new(),
         native_options,
         source_settings: NativeOptions::new(),
@@ -140,6 +140,20 @@ pub(super) fn hole(stored: &DesignHoleScope, source: &mut Source<'_>) -> Option<
         tapped_bore(&hole, source);
     }
     Some(FeatureOperation::Hole(Box::new(hole)))
+}
+
+/// The participant bodies of the hole.
+fn targets(source: &mut Source<'_>) -> Targets {
+    const BODIES: &str = "the target bodies";
+    match source.group(DesignOperandRole::BODIES_A) {
+        Some(group) if !group.members().is_empty() => {
+            Targets::Selected(source.members(Some(group), BODIES))
+        }
+        _ => {
+            source.unread.push(BODIES);
+            Targets::unread(Anchor::Input)
+        }
+    }
 }
 
 /// The tap type of a tapped hole.

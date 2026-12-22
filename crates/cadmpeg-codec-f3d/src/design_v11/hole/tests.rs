@@ -120,6 +120,7 @@ fn document(extent: DesignHoleExtent) -> Document {
     let mut document = Document::new([hole_scope(extent)]);
     document.records.design_face_operands.push(face());
     document
+        .groups([group(1, 80, &[81], DesignOperandRole::BODIES_A)])
         .parameter("HoleDiameter", LENGTH, number(4.0))
         .parameter("HoleDepth", LENGTH, number(10.0))
         .parameter("TipAngle", ANGLE, number(std::f64::consts::PI))
@@ -164,7 +165,35 @@ fn a_simple_hole_states_its_point_travel_diameter_and_depth() {
     assert!(matches!(bore.diameter, Some(Dimension::Parameter(_))));
     assert_eq!(bore.head, Some(HoleHead::Plain));
     assert_eq!(bore.bottom, Some(HoleBottom::Flat));
-    assert_eq!(held.targets, Some(Targets::unread(Anchor::Input)));
+    let Some(Targets::Selected(targets)) = &held.targets else {
+        panic!("expected selected bodies")
+    };
+    assert_eq!(targets.at, Anchor::Input);
+    assert_eq!(names(targets), [81]);
+}
+
+#[test]
+fn a_hole_names_every_member_of_its_body_group_as_a_target() {
+    let targets = |members: Option<&[u32]>| {
+        let mut document = Document::new([hole_scope(extent())])
+            .parameter("HoleDiameter", LENGTH, number(4.0))
+            .parameter("HoleDepth", LENGTH, number(10.0))
+            .parameter("TipAngle", ANGLE, number(std::f64::consts::PI));
+        document.records.design_face_operands.push(face());
+        if let Some(members) = members {
+            document = document.groups([group(1, 80, members, DesignOperandRole::BODIES_A)]);
+        }
+        let stated = document.stated();
+        (
+            hole(&stated).targets.clone(),
+            stated.lost("the target bodies"),
+        )
+    };
+    let (Some(Targets::Selected(two)), false) = targets(Some(&[81, 91])) else {
+        panic!("expected two bodies")
+    };
+    assert_eq!(names(&two), [81, 91]);
+    assert_eq!(targets(None), (Some(Targets::unread(Anchor::Input)), true));
 }
 
 /// The Design type table of the stream.
@@ -220,6 +249,7 @@ fn plane_point_document(
         .design_types
         .push(crate::test_support::origin_types::component_row(META, [1]));
     document
+        .groups([group(1, 80, &[81], DesignOperandRole::BODIES_A)])
         .parameter("HoleDiameter", LENGTH, number(4.0))
         .parameter("HoleDepth", LENGTH, number(10.0))
         .parameter("TipAngle", ANGLE, number(std::f64::consts::PI))
@@ -1229,6 +1259,7 @@ fn a_blind_pointed_hole_measures_its_depth_to_the_shoulder() {
     let mut document = Document::new([hole_scope(extent())]);
     document.records.design_face_operands.push(face());
     let stated = document
+        .groups([group(1, 80, &[81], DesignOperandRole::BODIES_A)])
         .parameter("HoleDiameter", LENGTH, number(4.0))
         .parameter("HoleDepth", LENGTH, number(10.0))
         .parameter("TipAngle", ANGLE, number(118f64.to_radians()))

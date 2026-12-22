@@ -2308,6 +2308,8 @@ A blind `Hole` has exactly one positive `HoleDepth`, one positive `HoleDiameter`
 
 A Through All `Hole` can also store one role-`0x0000000500000000` construction group whose sole member is a whole-body recipe operand. The direct face operand at the indexed record that immediately follows this operand can have a `bounded_face` recipe without references, alternate selector faces, resolved faces, or first-reference support contexts, with empty candidate, unreferenced candidate, preceding candidate and changed candidate face lanes and no support contexts. This operand is not a start-face operand, and the Hole is Through All when the start-face operands without it define Through All. The same operand can instead have face lanes that name the faces of the role-`0x0000000400000000` body; DR-467 gives that form and its reading. An operand in a group, with another recipe kind, a reference, an alternate selector face, a resolved face, a first-reference support context, or other face lanes keeps every face operand in the start-face test. So do a role-`0x0000000500000000` group with more than one member and a member that is no whole-body recipe operand.
 
+The sole role-`0x0000000400000000` construction group of a `Hole` scope names the participant bodies of the hole. Each member is a whole-body recipe operand and names one body of the input state.
+
 A `Hole` scope's point-and-direction carrier is the indexed record whose type-table entry is `F2A7590D-6654-4674-B393-A2AEF4FEC48A` at version 4. Its base level is:
 
 ```
