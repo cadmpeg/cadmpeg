@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Component-path world poses applied to expanded nested occurrences.
 
+mod superseded;
+
 use cadmpeg_core::serde_erase::json;
 use std::collections::{BTreeMap, BTreeSet};
 use std::mem::size_of;

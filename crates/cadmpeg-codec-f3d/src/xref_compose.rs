@@ -381,13 +381,14 @@ pub(crate) mod operation_pose {
                 "design_component_naming_spaces",
             )
             .collect::<Result<Vec<_>, _>>()?;
-        let roots = crate::design::decode::components::decode_local_components(scan, &spaces)?
-            .into_iter()
+        let components = crate::design::decode::components::decode_local_components(scan, &spaces)?;
+        let roots = components
+            .iter()
             .filter_map(|(stream, components)| {
                 components
                     .root_component
                     .filter(|root| components.roots.contains_key(root))
-                    .map(|root| (stream, root))
+                    .map(|root| (stream.clone(), root))
             })
             .collect();
         bind_source_roots(&mut table, &roots, losses);
@@ -409,6 +410,14 @@ pub(crate) mod operation_pose {
                 "design_component_occurrences",
             )
             .collect::<Result<Vec<_>, _>>()?;
+        let paths = ns
+            .arena_iter_as_for_decode::<crate::records::component_path::DesignComponentPath>(
+                ctx,
+                "design_component_paths",
+            )
+            .collect::<Result<Vec<_>, _>>()?;
+        let superseded =
+            crate::design::components::paths::superseded_paths(&paths, &locals, &components);
         let mut occ_records = BTreeMap::<&str, (&str, u64)>::new();
         for r in &xrefs {
             if let Some(source) = &r.placement_source {
@@ -504,7 +513,7 @@ pub(crate) mod operation_pose {
                 continue;
             };
             matched.insert((stream.to_owned(), u64::from(r.record_index)));
-            if r.current_pose.is_some() {
+            if crate::design::components::paths::current_pose(&r, &superseded).is_some() {
                 if selection
                     .by_target
                     .contains_key(&(stream.to_owned(), u64::from(r.record_index)))
