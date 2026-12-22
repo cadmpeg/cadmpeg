@@ -636,24 +636,30 @@ feature.
 
 A profile is open when a curve end does not meet another curve end. Points,
 full circles and closed loops that touch do not make a profile open. For an
-open profile, the member with the lowest object key sets the chain walk.
-If another member joins its stored start, the walk goes towards that start.
-Otherwise the walk goes towards its stored end. Value `1` selects the left
-of this walk, with the profile normal towards the viewer; value `2` selects
-the right. A cutout removes the selected side. A protrusion adds that side.
-This rule applies to lines, arcs and clamped splines. An arc travels from its
-stored start angle to its stored end angle in its stored direction. A clamped
-spline travels from its first pole to its last pole.
+open profile, the direction that left and right refer to is not settled
+(DR-4247). The decoder assumes these rules and charges
+`feature.open-profile-side-assumed` for each side that it states:
+
+- The member with the lowest object key sets the chain walk. If another member
+  joins its stored start, the walk goes towards that start. Otherwise the walk
+  goes towards its stored end.
+- Value `1` selects the left of this walk, with the profile normal towards the
+  viewer. Value `2` selects the right.
+- The selected side is the material that a cutout removes and that a protrusion
+  adds.
+- The same walk applies to lines, arcs and clamped splines. An arc travels from
+  its stored start angle to its stored end angle in its stored direction. A
+  clamped spline travels from its first pole to its last pole.
 
 The decoder states `solidedge:open-profile-side` as native text `left` or
 `right` relative to the first curve of the chain in the sketch, in the
 direction that the sketch states for it. A sketch arc runs counterclockwise,
 so a clockwise stored arc reverses the statement. The decoder keeps the
 member order. Reversed directions and unordered members are permitted.
-Each separate chain determines its side independently. The decoder states a
-side only when all open chains give the same result, and charges
-`feature.open-profile-side-assumed` for several chains, because their material
-region remains open (DR-4247).
+The decoder determines the side of each separate chain independently and
+states a side only when all open chains give the same result. For several
+chains it charges `feature.open-profile-side-assumed` a second time, because
+their material region is a further assumption (DR-4247).
 
 For an open profile, a branch in an open chain, an unread member, an unclamped
 spline end, conflicting chain sides, an unread slot or a value other than `1`

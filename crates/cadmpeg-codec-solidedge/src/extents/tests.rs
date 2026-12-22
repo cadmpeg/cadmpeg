@@ -979,7 +979,7 @@ fn open_profile_side_survives_on_the_typed_extrusion() {
         Member2d::Line([0., 0.01, 0.01, 0.01]),
     ];
     for function in [CUTOUT, EXTRUDE] {
-        for (members, assumed) in [(&line, false), (&ell, false), (&two, true)] {
+        for (members, losses) in [(&line, 1), (&ell, 1), (&two, 2)] {
             for (value, token) in [(1., "left"), (2., "right")] {
                 let result = decode(crate::test_support::extent_document_with_profile_side(
                     function,
@@ -1003,10 +1003,9 @@ fn open_profile_side_survives_on_the_typed_extrusion() {
                     panic!("expected side text");
                 };
                 assert_eq!(side.as_str(), token);
-                assert!(!codes(&result).contains(&"feature.open-profile-side-unread".to_owned()));
                 assert_eq!(
-                    codes(&result).contains(&"feature.open-profile-side-assumed".to_owned()),
-                    assumed
+                    side_losses(&result),
+                    vec!["feature.open-profile-side-assumed"; losses]
                 );
             }
         }
@@ -1098,9 +1097,7 @@ fn the_member_created_first_sets_the_side_of_an_open_chain() {
     let reordered = open_cut(999, &[second, first], Slot::Double(1.));
     assert_eq!(open_side_of(&reordered).as_deref(), Some("right"));
     for result in [ordered, reordered] {
-        assert!(!codes(&result)
-            .iter()
-            .any(|code| code.starts_with("feature.open-profile-side")));
+        assert_eq!(side_losses(&result), ["feature.open-profile-side-assumed"]);
     }
 }
 
@@ -1130,9 +1127,7 @@ fn a_curve_in_an_open_chain_follows_its_stored_travel() {
     ] {
         let result = open_cut(200, &members, Slot::Double(1.));
         assert_eq!(open_side_of(&result).as_deref(), Some(side));
-        assert!(!codes(&result)
-            .iter()
-            .any(|code| code.starts_with("feature.open-profile-side")));
+        assert_eq!(side_losses(&result), ["feature.open-profile-side-assumed"]);
     }
     let unclamped = Member2d::Spline(&RISE, &UNCLAMPED);
     let result = open_cut(200, &[line, unclamped], Slot::Double(1.));
@@ -1148,7 +1143,17 @@ fn several_open_chains_state_one_side_as_an_assumption() {
     ];
     let result = open_cut(200, &chains, Slot::Double(1.));
     assert_eq!(open_side_of(&result).as_deref(), Some("left"));
-    assert!(codes(&result).contains(&"feature.open-profile-side-assumed".to_owned()));
+    assert_eq!(
+        side_losses(&result),
+        ["feature.open-profile-side-assumed"; 2]
+    );
+}
+
+fn side_losses(result: &DecodeResult) -> Vec<String> {
+    codes(result)
+        .into_iter()
+        .filter(|code| code.starts_with("feature.open-profile-side"))
+        .collect()
 }
 
 fn open_cut(first_member: u32, members: &[Member2d], side: Slot) -> DecodeResult {
