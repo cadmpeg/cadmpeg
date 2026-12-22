@@ -1371,15 +1371,15 @@ In a design with three solid bodies, records 193 to 200 are the further design b
 
 **Note.** Unresolved source selections report `design.sketch-derivation-source-native`. Undecoded derivation records and result entries without a decoded sketch entity report `sketch.derivation-undecoded` and keep the sketch records as free entities.
 
-### DR-4065A. Zero-based prefix-reference reading of one-sided edge recipes
+### DR-4065A. One-clause edge recipe whose selected edge is open or has a face outside its references
 
-**Question.** Which field or record version selects zero-based rather than one-based prefix-reference ordinals in a one-sided edge recipe?
+**Question.** Which edge does a one-clause edge recipe select when its clause does not bind the one transition-deleted edge that both named faces bound?
 
-**Known.** A one-sided edge recipe stores two ordinal values that name prefix references of its edge operand. When one-based first-side readings select no edge of the preceding history state, the decoder re-reads both values as zero-based prefix-reference ordinals and charges `feature.edge-recipe-one-side-zero-based-assumed`.
+**Known.** `f3d.md` §3.1 "The fields of an edge-recipe program after the sentinel" gives the binding of a one-clause recipe to a closed edge. A one-clause recipe can store the fan `[0, 1]` while the one transition-deleted edge between the two named faces has two distinct end vertices, and a third face meets both of them. A recipe with the counted prelude `[0, -1, 2, 1, -1, 2, -1]` can store the one clause `[1, 2]`. Prefix reference zero then binds no preceding face, the closed edge that the transition deletes bounds the face of reference two, and its other face is not a face of reference one.
 
-**Need.** Paired saves of a constant-radius Fillet or Chamfer that produce a one-sided edge recipe whose ordinals resolve only under zero-based indexing, compared with a one-sided recipe using one-based ordinals in the same design generation.
+**Need.** Saves of a constant-radius Fillet on one closed edge, before and after an edit upstream that splits the edge at a second vertex, and a save whose edge recipe stores the counted prelude, with the face tags of the preceding state compared with the prefix references.
 
-**Note.** The decoder retains the assumed edge-slot binding with `feature.edge-recipe-one-side-zero-based-assumed`.
+**Note.** The decoder keeps the edge that both named faces bound and reports `feature.edge-recipe-one-side-zero-based-assumed`.
 
 ### DR-4065B. Construction flag of spatial sketch entities
 
@@ -1453,11 +1453,11 @@ In a design with three solid bodies, records 193 to 200 are the further design b
 
 ### DR-4065I. Member ordering of constant-radius `Fillet` edges read from output-state blends
 
-**Question.** Which stored field orders the members of a constant-radius `Fillet` construction-operand group when its edges are recovered from output-state blends?
+**Question.** Which stored field tells apart the members of a constant-radius `Fillet` construction-operand group whose recipes bind the same edges?
 
-**Known.** When individual members of a constant-radius `Fillet` group do not bind uniquely before the transition, the decoder collects matching blend edges from the output state at that radius and assigns unresolved members in increasing stable-slot order.
+**Known.** `f3d.md` §3.1 "For a constant-radius Fillet group whose output-state blends" assigns the edges when the endpoint clauses of the member recipes allow one assignment. The persistent names of one prefix reference can bind several faces, such as the faces of each pattern instance. Several members then bind the same set of edges. Two such members can store identical recipe programs. Others differ in the cyclic order of the ordinals in their clauses, or in the prefix references that the third ordinals name.
 
-**Need.** Controlled saves of a constant-radius `Fillet` selecting three edges in two distinct pick orders, comparing the construction-operand group member order and output-state blend slots.
+**Need.** Saves of a constant-radius `Fillet` on two edges that are mirror images of each other between the same two faces, and on one edge of each instance of a pattern, each in two pick orders. Compare the clause order and topology entries of each member with the edge that it treats.
 
 **Note.** Assumed slot-order assignments report `feature.fillet-member-edge-order-assumed`.
 
@@ -2186,7 +2186,7 @@ Bounded-face Chamfer members are tracked in DR-481.
 
 **Question.** Do the flag bytes of the chordal, compact, and 107-byte asymmetric fillet set forms encode tangent chain, do the chordal and compact forms store curvature continuity, and what do the set marker byte, the `00 01` tail of the current flag run, and the compact flag-run form encode?
 
-**Known.** `f3d.md` §3.1 "A parameter-owned `Fillet` scope names its fillet sets in a prefix" gives their positions and admitted values. The decoder stores the flag of every set form that has one, the 107-byte asymmetric form included, as the set's `tangent_chain`, reads curvature continuity in the constant form only, and stores `rolling_ball_corner = true` for the compact flag run, whose first byte is `01`. The decoder admits the compact run `01 01`; a compact frame can store `01 00` in its place. Compact frames store zero bytes, 16-byte-aligned addresses, UTF-16 text fragments, or unrelated f32 values in the nine bytes after the compact run's `01 01` and in the four bytes at compact set offsets `+70` and `+89`. The decoder reads these bytes as padding and reports `feature.fillet-padding-assumed` when one of them is nonzero.
+**Known.** `f3d.md` §3.1 "A parameter-owned `Fillet` scope names its fillet sets in a prefix" gives their positions and admitted values. The decoder stores the flag of every set form that has one, the 107-byte asymmetric form included, as the set's `tangent_chain`, reads curvature continuity in the constant form only, and stores `rolling_ball_corner = true` for the compact flag run, whose first byte is `01`. The decoder admits the compact run `01 01`; a compact frame can store `01 00` in its place. The byte after the compact run's `01 01` is zero. The decoder reads a nonzero value there as padding and reports `feature.fillet-padding-assumed`.
 
 **Need.** Chordal, compact, and weighted two-offset Fillet saves with tangent chain off, with curvature continuity, and with setback corners.
 
@@ -2450,7 +2450,7 @@ The same two-edge ambiguity can remain after the candidate-boundary, deletion, a
 
 **Need.** The selector rule for several remaining edges and for first-side lanes with disjoint edge sets, the face-binding rule for disjoint persistent names, and an independent one-side Chamfer design that distinguishes the selected edge from collateral deletion. Controlled recipe changes that preserve the prefix references and vary the selected fragment must distinguish the candidate rules. For paired members with the same two remaining edges, identify the fragment selector. Confirm the roles of the third and fourth prefix lanes in independent designs that distinguish selected-edge identity from neighboring-face context.
 
-**Conflict.** None.
+**Conflict.** The clauses of a two-clause recipe also fit the endpoint-clause rule of `f3d.md` §3.1 "The fields of an edge-recipe program after the sentinel": as zero-based ordinals, each clause lists the faces around one end vertex of the selected edge, and ordinals zero and one name the two faces of the edge. A first clause `[0, 1, 2]` in any order gives the same two faces under both readings, because its one-based nonzero ordinals are one and two. A first clause that names reference three, such as `[0, 1, 3]`, gives different faces.
 
 **Note.** An unresolved member retains the native group. A singleton without the deletion proof and a disjoint-name reading report `history.edge-selection-inferred`. A non-unique or incomplete reference proof reports `feature.design-operand-native`. A Chamfer operand can have two common preceding edges of which the transition deletes one, or deletes both. A Fillet operand can name three faces whose edge-set intersection in the preceding state is empty. These cases require the recipe selector proof. A deletion filter changes the cardinality of an ambiguous intersection. On two-sided primary-side edge recipes, the decoder also resolves a unique transition-deleted changed edge slot shared by the primary side, optionally narrowed by selector incidence or clause-triplet edges.
 
