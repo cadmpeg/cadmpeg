@@ -427,6 +427,8 @@ pub(crate) enum InventorLossCode {
     /// A loft section keeps a non-free condition native; the condition meaning
     /// is unresolved (DE-54).
     FeatureLoftSectionConditionNative,
+    /// An interior loft section condition 1 is read as free interpolation (DE-54).
+    FeatureLoftInteriorConditionFreeAssumed,
     /// A typed sweep retains unread section and path selections and unresolved
     /// construction controls.
     FeatureSweepDefinitionPartial,
@@ -899,6 +901,9 @@ impl InventorLossCode {
             Self::FeatureLoftPointMapPairingUnresolved => {
                 "feature.loft-point-map-pairing-unresolved"
             }
+            Self::FeatureLoftInteriorConditionFreeAssumed => {
+                "feature.loft-interior-condition-free-assumed"
+            }
             Self::FeatureLoftSectionConditionNative => "feature.loft-section-condition-native",
             Self::FeatureSweepDefinitionPartial => "feature.sweep-definition-partial",
             Self::FeatureSweepGuideRailNative => "feature.sweep-guide-rail-native",
@@ -1188,6 +1193,7 @@ impl InventorLossCode {
             | Self::FeatureLoftClosedLoopAssumed
             | Self::FeatureLoftPointMapNative
             | Self::FeatureLoftPointMapPairingUnresolved
+            | Self::FeatureLoftInteriorConditionFreeAssumed
             | Self::FeatureLoftSectionConditionNative
             | Self::FeatureSweepDefinitionPartial
             | Self::FeatureSweepGuideRailNative
@@ -1466,6 +1472,7 @@ mod tests {
                 "feature.loft-point-map-native",
                 "feature.loft-point-map-pairing-unresolved",
                 "feature.loft-section-condition-native",
+                "feature.loft-interior-condition-free-assumed",
                 "feature.sweep-definition-partial",
                 "feature.sweep-guide-rail-native",
                 "feature.sweep-guide-rail-effect-unresolved",
