@@ -284,6 +284,29 @@ pub(crate) trait StepCompactor: Sync {
 /// states as the walk reads them.
 pub(crate) trait Sink {
     fn revisions(&mut self, _state: i64, _revisions: Revisions) {}
+    /// Whether the sink accepts [`Self::state_with_delta`] for `want` (instead
+    /// of needing [`Self::revisions`] before [`Self::state`]).
+    fn accepts_delta(&self, _want: &Want) -> bool {
+        false
+    }
+    /// Whether the sink also requires full [`Revisions`] for `want` to be
+    /// saved for a subsequent non-delta target.
+    fn must_save_revisions(&self, _want: &Want) -> bool {
+        true
+    }
+    /// Takes the wanted state `want` together with the exact slot-revision
+    /// delta from the previous wanted state.
+    fn state_with_delta(
+        &mut self,
+        want: &Want,
+        records: Result<StateRecords, String>,
+        _changed: &Slots,
+        after: &cadmpeg_asm::history::SlotVersions,
+        _active_count: i64,
+    ) {
+        self.revisions(want.state, Revisions::from_slot_versions(after));
+        self.state(want, records);
+    }
     /// Takes the records of the head that the current bodies reach, and
     /// their sequence number.
     fn head(&mut self, records: Topology, sequence: u64);
@@ -487,7 +510,13 @@ impl StateReader {
             );
         }
         let wanted_states: FastSet<i64> = wanted.iter().map(|want| want.state).collect();
+        let mut state_want_counts: FastMap<i64, usize> = FastMap::default();
+        for want in wanted {
+            *state_want_counts.entry(want.state).or_default() += 1;
+        }
         let mut revisions = FastSet::default();
+        let mut before_revs: FastMap<i64, Option<i64>> = FastMap::default();
+        let mut have_revs_anchor = false;
         let mut head = None::<Result<(i64, Head), String>>;
         let mut stopped = None::<String>;
         let mut failure = None::<CodecError>;
@@ -499,7 +528,22 @@ impl StateReader {
             active_count,
             &archived_ids,
         );
-        while let Some(index) = walker.next_step() {
+        loop {
+            if have_revs_anchor {
+                if let Some(later) = undone {
+                    let prev_versions = walker.versions();
+                    for change in &states[later].changes {
+                        if let Some(slot) = change.new_ref().or_else(|| change.old_ref()) {
+                            before_revs
+                                .entry(slot)
+                                .or_insert_with(|| prev_versions.get(slot));
+                        }
+                    }
+                }
+            }
+            let Some(index) = walker.next_step() else {
+                break;
+            };
             if failure.is_some() || (head.is_some() && sink.done()) {
                 break;
             }
@@ -509,7 +553,47 @@ impl StateReader {
                 decoder.table.borrow_mut().undo(&states[later]);
             }
             let state_id = states[index].state_id;
-            if (head.is_none() || wanted_states.contains(&state_id))
+            let state_wants: Vec<&Want> = wants_at(wanted, state_id).collect();
+            let single_delta_want = if head.is_some()
+                && have_revs_anchor
+                && !revisions.contains(&state_id)
+                && state_want_counts.get(&state_id).copied().unwrap_or(0) == 1
+                && state_wants.len() == 1
+            {
+                let only = state_wants[0];
+                let at_head = held.projected()
+                    && head
+                        .as_ref()
+                        .and_then(|res| res.as_ref().ok())
+                        .is_some_and(|(head_id, _)| state_id == *head_id);
+                (!at_head && sink.accepts_delta(only)).then_some(only)
+            } else {
+                None
+            };
+            let mut delta_changed: Option<Slots> = None;
+            if let Some(only) = single_delta_want {
+                if !self.work.charge_by(versions.len()) {
+                    let reason = "the state revision work bound is reached".to_owned();
+                    stopped = Some(reason.clone());
+                    sink.state(only, Err(reason));
+                    before_revs.clear();
+                    have_revs_anchor = false;
+                    continue;
+                }
+                if sink.must_save_revisions(only) {
+                    revisions.insert(state_id);
+                    sink.revisions(state_id, Revisions::from_slot_versions(versions));
+                }
+                let mut changed = Slots::default();
+                for (slot, before_rev) in before_revs.drain() {
+                    if let Some(after_rev) = versions.get(slot) {
+                        if Some(after_rev) != before_rev {
+                            changed.insert(slot);
+                        }
+                    }
+                }
+                delta_changed = Some(changed);
+            } else if (head.is_none() || wanted_states.contains(&state_id))
                 && !revisions.contains(&state_id)
             {
                 if !self.work.charge_by(versions.len()) {
@@ -518,14 +602,18 @@ impl StateReader {
                         head = Some(Err(reason));
                     } else {
                         stopped = Some(reason.clone());
-                        for want in wants_at(wanted, state_id) {
+                        for want in &state_wants {
                             sink.state(want, Err(reason.clone()));
                         }
                     }
+                    before_revs.clear();
+                    have_revs_anchor = false;
                     continue;
                 }
                 revisions.insert(state_id);
                 sink.revisions(state_id, Revisions::from_slot_versions(versions));
+                before_revs.clear();
+                have_revs_anchor = true;
             }
             if head.is_none() {
                 match task(ctx, "its head", |ctx| {
@@ -559,8 +647,9 @@ impl StateReader {
                 .iter()
                 .any(|key| found.consumed.contains_key(key));
             let plain = at_head && !(keeps_unnamed || keeps_unconsumed);
-            for want in
-                wants_at(wanted, state_id).filter(|want| !(plain && want.consumed.is_empty()))
+            for want in state_wants
+                .into_iter()
+                .filter(|want| !(plain && want.consumed.is_empty()))
             {
                 if let Some(reason) = &stopped {
                     sink.state(want, Err(reason.clone()));
@@ -595,7 +684,11 @@ impl StateReader {
                             (Err(reason), true) => unread = Some(reason.clone()),
                             (Ok(_), _) => {}
                         }
-                        sink.state(want, records);
+                        if let Some(changed) = delta_changed.take() {
+                            sink.state_with_delta(want, records, &changed, versions, active_count);
+                        } else {
+                            sink.state(want, records);
+                        }
                     }
                     Err(error) => {
                         failure = Some(error);
@@ -718,7 +811,7 @@ impl StateReader {
         let head_decoder = factory.make(&self.work, 0, head_unit_workers);
         let wave_width = workers.max(2);
         let seg_min = 16;
-        let seg_size = wanted.len().div_ceil(wave_width).max(seg_min);
+        let seg_size = wanted.len().div_ceil(wave_width).clamp(seg_min, 48);
         let wanted_states: FastSet<i64> = wanted.iter().map(|want| want.state).collect();
         let mut state_want_counts: FastMap<i64, usize> = FastMap::default();
         for want in wanted {
@@ -2055,12 +2148,14 @@ impl Ambiguous {
 
 fn parallel_wave_plan(active_count: i64, max_workers: usize) -> (usize, Option<usize>) {
     let active_records = usize::try_from(active_count).ok();
-    let mem_budget: usize = 256 << 20;
+    let mem_budget: usize = 720 << 20;
     let wave_width =
         active_records
-            .and_then(|n| n.checked_mul(4096))
+            .and_then(|n| n.checked_mul(768))
             .map_or(1, |est_worker_bytes| {
-                let wave_cap = if active_records.is_some_and(|n| n > 10_000) {
+                let wave_cap = if active_records.is_some_and(|n| n > 100_000) {
+                    max_workers.min(4)
+                } else if active_records.is_some_and(|n| n > 10_000) {
                     max_workers.min(8)
                 } else {
                     max_workers
@@ -2077,12 +2172,15 @@ mod wave_plan_tests {
 
     #[test]
     fn large_active_histories_respect_memory_budget() {
-        let (w200, _) = parallel_wave_plan(200_000, 16);
-        assert_eq!(w200, 0);
+        let (w1m, _) = parallel_wave_plan(1_000_000, 16);
+        assert_eq!(w1m, 0);
 
-        let (w50, min50) = parallel_wave_plan(50_000, 16);
-        assert_eq!(w50, 1);
-        assert_eq!(min50, Some(24));
+        let (w300, _) = parallel_wave_plan(300_000, 16);
+        assert_eq!(w300, 3);
+
+        let (w200, min200) = parallel_wave_plan(200_000, 16);
+        assert_eq!(w200, 4);
+        assert_eq!(min200, Some(24));
 
         let (w1, _) = parallel_wave_plan(10_000, 1);
         assert_eq!(w1, 1);
