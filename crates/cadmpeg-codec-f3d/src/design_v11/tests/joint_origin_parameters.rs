@@ -16,9 +16,9 @@ use crate::records::parameters::{
 use crate::records::sketch_placement::SketchPlacementMatrix;
 
 const JOINT: u32 = 10;
-const ORIGIN: u32 = 20;
+pub(in crate::design_v11) const ORIGIN: u32 = 20;
 
-fn joint() -> DesignParameterScope {
+pub(in crate::design_v11) fn joint() -> DesignParameterScope {
     let frames = [ORIGIN, 30].map(|reference_record_index| DesignAssemblyOperandFrame {
         reference_record_index,
         reference_offset: 0,
@@ -43,6 +43,17 @@ fn owned(
     list: u32,
     ordinal: u32,
 ) -> (DesignParameter, DesignParameterOwner) {
+    zero(record, role, "0.00 mm", list, ordinal)
+}
+
+/// As [`owned`], with the value zero of `expression`.
+pub(in crate::design_v11) fn zero(
+    record: u32,
+    role: &str,
+    expression: &str,
+    list: u32,
+    ordinal: u32,
+) -> (DesignParameter, DesignParameterOwner) {
     let parameter = DesignParameter::try_from(DesignParameterDraft {
         id: format!("{STREAM}:design-parameter#{record}"),
         byte_offset: 0,
@@ -50,7 +61,7 @@ fn owned(
         record_index: record,
         source_ordinal: record,
         source: DesignParameterSource::new(role.into(), Some(record + 1), None).unwrap(),
-        expression: "0.00 mm".into(),
+        expression: expression.into(),
         expression_offset: 40,
         source_kind_offset: 60,
         unit: None,

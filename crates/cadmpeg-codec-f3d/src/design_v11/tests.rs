@@ -1809,7 +1809,7 @@ fn an_owned_parameter_is_placed_by_its_owner_record() {
 }
 
 mod definition_incomplete;
-mod joint_origin_parameters;
+pub(super) mod joint_origin_parameters;
 mod member_component;
 mod parameter_display;
 mod parameter_only;
