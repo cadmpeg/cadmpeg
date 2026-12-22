@@ -687,7 +687,7 @@ option `2`, and side extents `[1, 0]`.
 
 **Conflict.** None.
 
-**Note.** The decoder reads the second entry of a version-0 rule as its inside bend radius and the f64 before its material name as its K factor, with `feature.sheet-metal-rule-values-assumed`. It retains the other rule controls in the source record and reports `feature.sheet-metal-rule-controls-native`.
+**Note.** The decoder reads the second entry of a version-0 rule as its inside bend radius and the f64 before its material name as its K factor, with `feature.sheet-metal-rule-values-assumed`. It retains the other rule controls, and every value of a rule of another version than 0 and 1, in the source record and reports `feature.sheet-metal-rule-controls-native`.
 
 ### DR-94. Freedom entry word `1`
 

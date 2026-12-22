@@ -70,8 +70,12 @@ pub(super) fn rules(
             let thickness = rule_thickness(settings);
             let radius = rule_bend_radius(settings);
             let mut retained = Vec::new();
-            if settings.rule_thickness.is_some() && thickness.is_none() {
-                retained.push("its thickness, which no length represents");
+            if thickness.is_none() {
+                retained.push(if settings.rule_thickness.is_some() {
+                    "its thickness, which no length represents"
+                } else {
+                    "its thickness"
+                });
             }
             if radius.is_none() {
                 retained.push("its bend radius");

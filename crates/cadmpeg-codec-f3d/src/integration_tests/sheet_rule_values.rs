@@ -14,6 +14,7 @@ use crate::test_support::smbh_geometry_fixture::synthetic_geometry_smbh;
 use crate::F3dCodec;
 
 const THICKNESS_READ_AS_RADIUS: &str = "feature.edge-flange-stored-radius-inside-assumed";
+const CONTROLS_NATIVE: &str = "feature.sheet-metal-rule-controls-native";
 const VALUES_ASSUMED: &str = "feature.sheet-metal-rule-values-assumed";
 
 /// The design of `bytes`, its one sheet-metal operation, and the codes of its
@@ -93,6 +94,28 @@ fn a_flange_whose_rule_states_no_radius_assumes_the_sheet_thickness() {
     let (_, flange, codes) = sheet(&bytes);
     assert_literal(&flange["kind"]["value"]["bend"]["radius"], 1.25);
     assert!(charged(&codes, THICKNESS_READ_AS_RADIUS), "{codes:?}");
+}
+
+#[test]
+fn a_rule_of_an_unknown_version_keeps_its_values_in_the_source_record() {
+    let bytes = f3d_with_edge_flange(&synthetic_geometry_smbh(), Rule::new(2));
+    let (ir, flange, codes) = sheet(&bytes);
+    let rule = rule(&ir);
+    assert_eq!(flange["kind"]["value"]["rule"], rule["id"]);
+    assert!(rule["thickness"].is_null(), "{rule}");
+    assert!(rule["bend"]["radius"].is_null(), "{rule}");
+    assert!(rule["allowance"].is_null(), "{rule}");
+    assert!(charged(&codes, THICKNESS_READ_AS_RADIUS), "{codes:?}");
+    let result = F3dCodec
+        .decode(&mut Cursor::new(&bytes[..]), &DecodeOptions::default())
+        .expect("decode the generated design");
+    let mut losses = result.report().losses.iter();
+    assert!(losses.any(|loss| {
+        loss.code.to_string().ends_with(CONTROLS_NATIVE)
+            && loss
+                .message
+                .contains("retains its thickness, its bend radius")
+    }));
 }
 
 #[test]
