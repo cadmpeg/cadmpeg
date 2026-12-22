@@ -190,7 +190,7 @@ fn lane(
     count: u32,
     size: usize,
 ) -> Option<(std::ops::Range<usize>, usize)> {
-    if count == 0 || count % 3 != 0 {
+    if count == 0 || !count.is_multiple_of(3) {
         return None;
     }
     let count = bounded_len(u64::from(count), size, bytes.len().checked_sub(start)?)?;

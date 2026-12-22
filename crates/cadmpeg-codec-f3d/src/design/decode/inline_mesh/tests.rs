@@ -70,6 +70,6 @@ fn a_mesh_record_whose_lanes_disagree_is_refused() {
         assert_eq!(mesh(&whole[..len]), None, "{len} bytes");
     }
     let mut huge = whole;
-    huge[109..113].copy_from_slice(&(u32::MAX - u32::MAX % 3).to_le_bytes());
+    huge[109..113].copy_from_slice(&u32::MAX.to_le_bytes());
     assert_eq!(mesh(&huge), None);
 }
