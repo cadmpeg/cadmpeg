@@ -108,7 +108,7 @@ pub(super) fn native_arena<T: serde::de::DeserializeOwned>(
     arena: &str,
 ) -> Vec<T> {
     ir.native
-        .namespace("fcstd")
+        .namespace_any("fcstd")
         .expect("namespace")
         .arena_as::<T>(arena)
         .expect("typed arena")
@@ -120,7 +120,7 @@ pub(super) fn replace_arena<T: serde::Serialize>(
     records: &[T],
 ) {
     ir.native
-        .namespace_mut(cadmpeg_ir::codec_id!("fcstd"))
+        .namespace_any_mut(cadmpeg_ir::codec_id!("fcstd"))
         .set_arena(
             &cadmpeg_core::decode::test_support::service_decode_context(),
             arena,
@@ -569,7 +569,7 @@ fn writes_typed_property_edits_and_preserves_other_entries() {
     let source_entries = decoded
         .ir()
         .native
-        .namespace("fcstd")
+        .namespace_any("fcstd")
         .expect("namespace")
         .arena_as::<crate::native::EntryRecord>("entries")
         .expect("entries");
@@ -597,7 +597,7 @@ fn writes_typed_property_edits_and_preserves_other_entries() {
     let output_namespace = round_trip
         .ir()
         .native
-        .namespace("fcstd")
+        .namespace_any("fcstd")
         .expect("namespace");
     let output_properties = output_namespace
         .arena_as::<crate::native::PropertyRecord>("properties")
@@ -645,7 +645,7 @@ fn mutation_rejects_link_carrier_edits_without_changing_the_graph() {
     let before = decoded
         .ir()
         .native
-        .namespace("fcstd")
+        .namespace_any("fcstd")
         .expect("namespace")
         .arena_as::<crate::native::PropertyRecord>("properties")
         .expect("properties")
@@ -668,7 +668,7 @@ fn mutation_rejects_link_carrier_edits_without_changing_the_graph() {
     assert!(error.to_string().contains("graph-aware serializer"));
     let after = edited
         .native
-        .namespace("fcstd")
+        .namespace_any("fcstd")
         .expect("namespace")
         .arena_as::<crate::native::PropertyRecord>("properties")
         .expect("properties")
@@ -695,7 +695,9 @@ fn a_link_value_edit_without_its_link_is_left_as_stored() {
         )
         .expect("decode link carrier");
     let mut edited = decoded.ir().clone();
-    let namespace = edited.native.namespace_mut(cadmpeg_ir::codec_id!("fcstd"));
+    let namespace = edited
+        .native
+        .namespace_any_mut(cadmpeg_ir::codec_id!("fcstd"));
     let mut properties = namespace
         .arena_as::<crate::native::PropertyRecord>("properties")
         .expect("properties");
@@ -766,9 +768,14 @@ fn seekable_encoder_matches_the_write_only_fallback() {
         &policy,
         cadmpeg_core::decode::DecodeDepth::Design,
     );
-    let resolution = retained_baseline(&ctx, decoded.ir(), source_dialect)
-        .expect("the retained Document.xml reads")
-        .expect("the decoded schema-4 baseline is preserved");
+    let resolution = retained_baseline(
+        &ctx,
+        cadmpeg_ir::codec::Codec::native_token(&crate::FcstdCodec),
+        decoded.ir(),
+        source_dialect,
+    )
+    .expect("the retained Document.xml reads")
+    .expect("the decoded schema-4 baseline is preserved");
     crate::writer::write_seekable(&ctx, &mut streamed, &resolution).expect("seekable writer");
 
     assert_eq!(streamed.into_inner(), staged);
@@ -1004,7 +1011,7 @@ fn typed_input_edits_persist_owner_recompute_state_without_touching_outputs_or_n
                 .expect("edit Length");
             let objects = ir
                 .native
-                .namespace("fcstd")
+                .namespace_any("fcstd")
                 .expect("namespace")
                 .arena_as::<crate::native::ObjectRecord>("objects")
                 .expect("objects");
@@ -1023,7 +1030,7 @@ fn typed_input_edits_persist_owner_recompute_state_without_touching_outputs_or_n
             let objects = output
                 .ir()
                 .native
-                .namespace("fcstd")
+                .namespace_any("fcstd")
                 .expect("namespace")
                 .arena_as::<crate::native::ObjectRecord>("objects")
                 .expect("objects");
@@ -1092,7 +1099,7 @@ fn checked_native_input_record_edits_also_schedule_owner_recomputation() {
         )
         .expect("Box");
     let mut ir = decoded.ir().clone();
-    let namespace = ir.native.namespace_mut(cadmpeg_ir::codec_id!("fcstd"));
+    let namespace = ir.native.namespace_any_mut(cadmpeg_ir::codec_id!("fcstd"));
     let mut properties = namespace
         .arena_as::<crate::native::PropertyRecord>("properties")
         .expect("properties");
@@ -1117,7 +1124,7 @@ fn checked_native_input_record_edits_also_schedule_owner_recomputation() {
     let objects = output
         .ir()
         .native
-        .namespace("fcstd")
+        .namespace_any("fcstd")
         .expect("namespace")
         .arena_as::<crate::native::ObjectRecord>("objects")
         .expect("objects");

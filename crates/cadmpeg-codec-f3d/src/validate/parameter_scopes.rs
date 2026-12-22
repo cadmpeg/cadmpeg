@@ -2618,6 +2618,7 @@ pub(super) fn validate_parameter_scopes(
             && combine_link
             && thread_link
             && joint_origin_link
+            && design::assembly::joint_code_holds(scope)
             && work_point_link
             && work_plane_link
             && super::sketch_scope::placement_link(ctx, scope)

@@ -105,7 +105,7 @@ fn body_configuration_table_is_retained_native_and_reported() {
             .is_none_or(|name| name.as_str() != "Configuration.Enum")));
         let properties = ir
             .native
-            .namespace("fcstd")
+            .namespace_any("fcstd")
             .unwrap()
             .arena_as::<crate::native::PropertyRecord>("properties")
             .unwrap();
@@ -194,7 +194,7 @@ fn body_names_remain_reachable_through_current_states_after_cadir_write() {
     let (written, _) = cadir_round_trip(&ir);
     let objects = written
         .native
-        .namespace("fcstd")
+        .namespace_any("fcstd")
         .expect("native namespace")
         .arena_as::<crate::native::ObjectRecord>("objects")
         .expect("objects");
@@ -270,7 +270,7 @@ fn constraint_source_is_reachable_from_the_sketch_feature_after_cadir_write() {
         .expect("sketch feature");
     let native = round_trip
         .native
-        .namespace("fcstd")
+        .namespace_any("fcstd")
         .expect("native namespace");
     let properties = native
         .arena_as::<crate::native::PropertyRecord>("properties")

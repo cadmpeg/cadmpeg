@@ -41,7 +41,7 @@ fn sketch_bindings_preserve_roster_occurrences_groups_children_and_tail() {
         .sketch_membership
         .as_ref()
         .expect("counted roster");
-    assert_eq!(membership.declared_count, 4);
+    assert_eq!(membership.declared_count, 5);
     assert_eq!(membership.list_payload_offset, 0);
     assert_eq!(
         membership
@@ -83,7 +83,7 @@ fn sketch_bindings_require_complete_initial_reference_list() {
     for list in [
         vec![0xfe],
         vec![0x3b, 0x84, 0x81, 0x83, 0xfe],
-        vec![0x3b, 0x81, 0x80, 0x82, 0xfe],
+        vec![0x3b, 0x82, 0x80, 0x82, 0xfe],
         vec![0x81, 0x84, 0x3b, 0x81, 0x81, 0x83, 0xfe],
     ] {
         let native = CatiaNative::decode(&sketch_bindings_source(
@@ -92,7 +92,7 @@ fn sketch_bindings_require_complete_initial_reference_list() {
         assert!(group(&native, 1).sketch_membership.is_none(), "{list:?}");
     }
     let native = CatiaNative::decode(&sketch_bindings_source(
-        &[0x3b, 0x80, 0xfe],
+        &[0x3b, 0x81, 0xfe],
         &value,
         false,
         false,
@@ -102,7 +102,7 @@ fn sketch_bindings_require_complete_initial_reference_list() {
         .sketch_membership
         .as_ref()
         .expect("complete empty roster");
-    assert_eq!(membership.declared_count, 0);
+    assert_eq!(membership.declared_count, 1);
     assert!(membership.items.is_empty());
 }
 

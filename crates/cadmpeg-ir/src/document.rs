@@ -2716,6 +2716,7 @@ impl JsonSchema for IrVersion {
 #[cfg(feature = "schema")]
 fn ir_version_schema(_: &mut schemars::SchemaGenerator) -> schemars::Schema {
     schemars::json_schema!({
+        "description": "The current IR wire version.",
         "type": "string",
         "const": IR_VERSION
     })
@@ -2838,30 +2839,42 @@ impl fmt::Display for ScopeViolation {
     }
 }
 
+/// A CAD document in the neutral intermediate representation.
 #[derive(Serialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 struct CadIrWriteWire<'a> {
+    /// The IR wire version of the document.
     ir_version: IrVersion,
+    /// Whether the document is a closed fragment of a larger document.
     fragment: bool,
     /// The classes the document holds.
     scope: ContentScope,
     /// The products the decode skipped.
     #[serde(skip_serializing_if = "Option::is_none")]
     omitted: Option<&'a Omissions>,
+    /// Source-container metadata.
     #[serde(skip_serializing_if = "Option::is_none")]
     source: Option<&'a SourceMeta>,
+    /// The units of every quantity in the document.
     units: CanonicalUnitsWire,
+    /// Document-wide tolerances.
     tolerances: &'a Tolerances,
+    /// The axis that points up in the source document, when the source states one.
     #[serde(skip_serializing_if = "Option::is_none")]
     up_axis: Option<UpAxis>,
+    /// The current geometry.
     #[serde(serialize_with = "Topology::serialize_direct")]
     geometry: &'a Topology,
+    /// Product structure, presentation, physics, assets, drawings, and PMI.
     #[serde(serialize_with = "Model::serialize_direct")]
     model: &'a Model,
+    /// The design layer.
     #[cfg_attr(feature = "schema", schemars(with = "Design"))]
     design: DesignWrite<'a>,
+    /// The manufacturing process.
     #[cfg_attr(feature = "schema", schemars(with = "Process"))]
     process: ProcessWrite<'a>,
+    /// Per-format native namespaces, each an arena map.
     #[cfg_attr(feature = "schema", schemars(with = "Native"))]
     native: NativeWrite<'a>,
 }
@@ -3237,7 +3250,7 @@ impl CadIr {
     ) -> impl Iterator<Item = Result<NativeUnknownRecord, crate::native::NativeConvertError>> + 'a
     {
         self.native
-            .namespace(format)
+            .namespace_any(format)
             .into_iter()
             .flat_map(|namespace| namespace.arena_iter_as("unknowns"))
     }
@@ -3293,7 +3306,7 @@ impl CadIr {
         }
 
         self.native
-            .namespace_mut(codec)
+            .namespace_any_mut(codec)
             .arenas_mut()
             .insert(cadmpeg_core::nonblank_literal!("unknowns"), records);
         Ok(())

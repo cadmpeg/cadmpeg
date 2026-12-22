@@ -959,9 +959,17 @@ fn layout_object_body(pattern: &PatternSpec<'_>) -> Vec<u8> {
 /// the references collection listing every reference, the references, one
 /// site, the pattern object and its copy objects.
 pub(crate) fn assembly_pattern_document(spec: &AssemblyPatternSpec<'_>) -> Vec<u8> {
+    assembly_pattern_document_named(spec, |name| name)
+}
+
+/// [`assembly_pattern_document`] whose type table renames each class.
+pub(crate) fn assembly_pattern_document_named(
+    spec: &AssemblyPatternSpec<'_>,
+    rename: fn(&'static str) -> &'static str,
+) -> Vec<u8> {
     let first = u32::try_from(pattern_class_names().len()).unwrap();
     let form = |offset: u32| u16::try_from(first + offset).unwrap();
-    let mut names: Vec<&str> = pattern_class_names().to_vec();
+    let mut names: Vec<&'static str> = pattern_class_names().to_vec();
     names.extend([
         "References Collection Object",
         "CLSID_JAsmReference",
@@ -969,6 +977,7 @@ pub(crate) fn assembly_pattern_document(spec: &AssemblyPatternSpec<'_>) -> Vec<u
         "CLSID_JAsmPattern",
         "CLSID_JAsmPatternOcc",
     ]);
+    let names: Vec<&str> = names.into_iter().map(rename).collect();
     let listed: Vec<u32> = spec
         .references
         .iter()

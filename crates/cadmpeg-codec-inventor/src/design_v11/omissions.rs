@@ -8,6 +8,7 @@ use cadmpeg_ir::design::feature::FeatureOperation;
 use cadmpeg_ir::design::names::TopoName;
 use cadmpeg_ir::design::refs::{EntityRef, Evaluated, Member, Position};
 use cadmpeg_ir::ids::BodyId;
+use cadmpeg_ir::native::NativeToken;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::CadIr;
 
@@ -80,10 +81,10 @@ fn sole_asm_keys(body_keys: &[BodyNativeKey]) -> HashMap<&str, u64> {
 
 /// Report read output bodies that no design record states.
 pub(crate) fn charge(
+    token: NativeToken,
     ir: &CadIr,
     reads: Reads<'_>,
-    results: &[FeatureResult],
-    bodies: &HashMap<String, BodyId>,
+    (results, bodies): (&[FeatureResult], &HashMap<String, BodyId>),
     held_bodies: &[HeldBody],
     keys: ResultKeys<'_>,
     losses: &mut Vec<LossNote>,
@@ -144,7 +145,7 @@ pub(crate) fn charge(
         .collect::<HashMap<_, _>>();
     let properties = ir
         .native
-        .namespace("inventor")
+        .own(token)
         .and_then(|namespace| namespace.arenas().get("pm_dc_feature_properties"))
         .into_iter()
         .flatten()

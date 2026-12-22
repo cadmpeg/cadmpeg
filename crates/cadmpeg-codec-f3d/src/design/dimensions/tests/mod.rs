@@ -15,6 +15,7 @@ mod offset_group_frame;
 mod owner_scoped;
 mod recipe;
 mod relations;
+mod sketch_relation_bounds;
 
 const EPS_DIMENSION_PROJECTION_LINEAR: f64 = 1.0e-6;
 

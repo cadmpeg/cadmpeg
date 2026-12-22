@@ -116,7 +116,7 @@ fn registered_material_userdata_future_payload_is_retained_by_table_owner() {
     let result = decode(bytes);
 
     assert_eq!(result.ir().geometry.points.len(), 1);
-    let materials = &result.ir().native.namespace("rhino").unwrap().arenas()["materials"];
+    let materials = &result.ir().native.namespace_any("rhino").unwrap().arenas()["materials"];
     assert_eq!(materials.len(), 1);
     assert_eq!(
         materials[0]
@@ -151,7 +151,7 @@ fn a_given_up_material_keeps_no_userdata_loss_beside_its_charge() {
     let result = decode(bytes);
     let losses = &result.report().losses;
     assert!(
-        result.ir().native.namespace("rhino").unwrap().arenas()["materials"].is_empty(),
+        result.ir().native.namespace_any("rhino").unwrap().arenas()["materials"].is_empty(),
         "{losses:#?}"
     );
     let charges = losses

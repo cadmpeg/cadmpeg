@@ -58,7 +58,7 @@ fn authored_drawing_keeps_page_view_dimension_and_note() {
     let entries = decoded
         .ir()
         .native
-        .namespace("fcstd")
+        .namespace_any("fcstd")
         .unwrap()
         .arena_as::<crate::native::EntryRecord>("entries")
         .unwrap();
@@ -151,7 +151,7 @@ fn authored_drawing_keeps_page_view_dimension_and_note() {
     let properties = decoded
         .ir()
         .native
-        .namespace("fcstd")
+        .namespace_any("fcstd")
         .unwrap()
         .arena_as::<crate::native::PropertyRecord>("properties")
         .unwrap();

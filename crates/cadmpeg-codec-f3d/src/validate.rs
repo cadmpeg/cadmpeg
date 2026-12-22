@@ -14,6 +14,7 @@ use assembly::{validate_component_occurrences, validate_joint_activations};
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::document::CadIr;
+use cadmpeg_ir::native::NativeToken;
 use cadmpeg_ir::report::check::{Check, Finding};
 use cadmpeg_ir::report::Severity;
 use construction_operands::{
@@ -22,7 +23,8 @@ use construction_operands::{
 };
 use design_records::{
     validate_act, validate_body_bindings, validate_body_bounds, validate_configurations,
-    validate_design_intent_failures, validate_feature_timelines, validate_mesh_features,
+    validate_design_intent_failures, validate_feature_timelines, validate_inline_meshes,
+    validate_mesh_features,
 };
 use dimensions::{
     validate_dimension_annotation_frames, validate_dimension_companion_recipes,
@@ -110,10 +112,11 @@ fn native_edge_recipe_faces(native: &native::F3dNative) -> history::edge_recipe_
 
 fn reload_native_arena<T: serde::de::DeserializeOwned>(
     decode: &DecodeContext<'_>,
+    token: NativeToken,
     ir: &CadIr,
     name: &str,
 ) -> Result<Vec<T>, CodecError> {
-    let Some(namespace) = ir.native.namespace("f3d") else {
+    let Some(namespace) = ir.native.own(token) else {
         return Ok(Vec::new());
     };
     if !ir.fragment {
@@ -141,6 +144,7 @@ fn reload_native_arena<T: serde::de::DeserializeOwned>(
 /// borrows it for the duration of a [`validate_native`] call.
 struct Ctx<'a, 'd> {
     decode: &'a DecodeContext<'d>,
+    token: NativeToken,
     indexes: std::sync::Arc<Indexes<'a>>,
 }
 
@@ -235,7 +239,12 @@ impl<'a, 'd> Ctx<'a, 'd> {
     /// Build every shared index over `native` up front. All builds are pure and
     /// emit no findings, so their eager construction does not affect the
     /// observable finding order.
-    fn new(ir: &'a CadIr, native: &'a native::F3dNative, decode: &'a DecodeContext<'d>) -> Self {
+    fn new(
+        ir: &'a CadIr,
+        native: &'a native::F3dNative,
+        decode: &'a DecodeContext<'d>,
+        token: NativeToken,
+    ) -> Self {
         let records_by_index = native
             .design_record_headers
             .iter()
@@ -347,6 +356,7 @@ impl<'a, 'd> Ctx<'a, 'd> {
             .collect::<std::collections::HashMap<_, _>>();
         Ctx {
             decode,
+            token,
             indexes: std::sync::Arc::new(Indexes {
                 recipe_tags: crate::design::decode::dimension_frames::RecipeTags::new(
                     &native.persistent_subentity_tags,
@@ -422,7 +432,12 @@ pub(crate) fn validate_native(
     decode: &DecodeContext<'_>,
     ir: &CadIr,
 ) -> Result<Vec<Finding>, CodecError> {
-    validate_native_with_source(decode, ir, None)
+    validate_native_with_source(
+        decode,
+        cadmpeg_ir::codec::Codec::native_token(&crate::F3dCodec),
+        ir,
+        None,
+    )
 }
 
 /// Validate the `f3d` native namespace of `ir` against its decoded IR.
@@ -430,10 +445,11 @@ pub(crate) fn validate_native(
 /// only when `source` actually retains inline source-image bytes.
 pub(crate) fn validate_native_with_source(
     decode: &DecodeContext<'_>,
+    token: NativeToken,
     ir: &CadIr,
     source: Option<&cadmpeg_ir::SourceFidelity>,
 ) -> Result<Vec<Finding>, CodecError> {
-    let Some(namespace) = ir.native.namespace("f3d") else {
+    let Some(namespace) = ir.native.own(token) else {
         return Ok(Vec::new());
     };
     let may_omit_arenas =
@@ -460,7 +476,7 @@ pub(crate) fn validate_native_with_source(
             }]);
         }
     };
-    let mut findings = validate_loaded(decode, ir, &native, compacted_with_source)?;
+    let mut findings = validate_loaded(decode, token, ir, &native, compacted_with_source)?;
     findings.extend(skipped.into_iter().map(|reason| Finding {
         rule: cadmpeg_ir::rule_name!("f3d/validate.skipped-native-arena-row"),
         check: Check::FragmentSkipped,
@@ -474,12 +490,13 @@ pub(crate) fn validate_native_with_source(
 
 fn validate_loaded(
     decode: &DecodeContext<'_>,
+    token: NativeToken,
     ir: &CadIr,
     native: &native::F3dNative,
     compacted_with_source: bool,
 ) -> Result<Vec<Finding>, CodecError> {
     type Group<'a> = &'a (dyn Fn(&Ctx, &mut Vec<Finding>) -> Result<(), CodecError> + Sync);
-    let ctx = Ctx::new(ir, native, decode);
+    let ctx = Ctx::new(ir, native, decode, token);
     let mut findings = if compacted_with_source {
         Vec::new()
     } else {
@@ -516,7 +533,7 @@ fn validate_loaded(
     let mut expected_face_operands = if compacted_with_source {
         Vec::new()
     } else if ir.fragment {
-        reload_native_arena(decode, ir, "design_face_operands")?
+        reload_native_arena(decode, token, ir, "design_face_operands")?
     } else {
         native.design_face_operands.clone()
     };
@@ -590,6 +607,7 @@ fn validate_loaded(
             images::validate_canvas_images(ctx, findings);
             images::validate_decal_images(ctx, findings);
             validate_mesh_features(ctx, findings);
+            validate_inline_meshes(ctx, findings);
             Ok(())
         },
         &|ctx, findings| {
@@ -763,6 +781,7 @@ fn validate_loaded(
         let results = decode.fork_each(workers, &groups, |local, group| {
             let ctx = Ctx {
                 decode: local,
+                token,
                 indexes: std::sync::Arc::clone(indexes),
             };
             let mut findings = Vec::new();

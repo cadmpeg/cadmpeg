@@ -270,7 +270,7 @@ fn a_blank_source_entity_id_is_a_warning() {
 #[test]
 fn a_binding_native_ref_resolves() {
     let mut ir = unit_cube().unwrap();
-    ir.native.namespace_mut(crate::codec_id!("native"));
+    ir.native.namespace_any_mut(crate::codec_id!("native"));
     ir.model.appearances.push(appearance());
     let mut assigned = binding(AppearanceTarget::Body(ir.geometry.bodies[0].id.clone()));
     assigned.native_ref = Some(crate::ids::Identity::new("test:native:missing#2").unwrap());

@@ -154,7 +154,7 @@ fn array_restore_uses_expansion_mode_and_element_objects() {
             let records = decoded
                 .ir()
                 .native
-                .namespace("fcstd")
+                .namespace_any("fcstd")
                 .unwrap()
                 .arena_as::<native::ProductNodeRecord>("product_nodes")
                 .unwrap();
@@ -389,7 +389,7 @@ fn element_list_membership_controls_link_element_occurrence_roots() {
                         .unwrap();
                     assert!(owner_id(decoded.ir(), &member.id).ends_with("#document:root"));
                 }
-                let namespace = decoded.ir().native.namespace("fcstd").unwrap();
+                let namespace = decoded.ir().native.namespace_any("fcstd").unwrap();
                 let records = namespace
                     .arena_as::<native::ProductNodeRecord>("product_nodes")
                     .unwrap();
@@ -613,7 +613,7 @@ fn link_restore_migrates_uniform_scale_vector_from_scalar_scale() {
             let properties = decoded
                 .ir()
                 .native
-                .namespace("fcstd")
+                .namespace_any("fcstd")
                 .unwrap()
                 .arena_as::<native::PropertyRecord>("properties")
                 .unwrap();

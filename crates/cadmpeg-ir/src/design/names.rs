@@ -178,7 +178,11 @@ impl JsonSchema for Base64Bytes {
     }
 
     fn json_schema(_: &mut schemars::SchemaGenerator) -> schemars::Schema {
-        schemars::json_schema!({ "type": "string", "contentEncoding": "base64" })
+        schemars::json_schema!({
+            "description": "A byte string, written in RFC 4648 base64.",
+            "type": "string",
+            "contentEncoding": "base64"
+        })
     }
 }
 

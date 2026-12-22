@@ -1225,7 +1225,7 @@ pub(crate) fn assert_part_given_up<'a>(
         .expect("the charge names its stub");
     let unknowns = &ir
         .native
-        .namespace("rhino")
+        .namespace_any("rhino")
         .expect("Rhino namespace")
         .arenas()["unknowns"];
     let record = unknowns

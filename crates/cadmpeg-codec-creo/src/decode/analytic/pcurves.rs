@@ -1681,7 +1681,7 @@ pub(in crate::decode) fn linear_pcurve_carrier(
             )))
         }
         SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(cylinder_surface))
-            if start[1] == end[1] =>
+            if constant(start[1], end[1]) =>
         {
             let origin = cylinder_surface.origin().get();
             let axis = cylinder_surface.frame().axis().as_raw();
