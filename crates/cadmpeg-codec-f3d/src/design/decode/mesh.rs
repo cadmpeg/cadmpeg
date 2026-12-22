@@ -1858,25 +1858,28 @@ fn mesh_operation_relation(
     Ok(Some(relation))
 }
 
-/// The operation scope that made each mesh geometry state, by the GUID record
-/// of the state. Of the Fusion records, only such a scope names two states: the
-/// state that it makes, then the state that it takes.
-fn mesh_geometry_scopes(
+/// The Fusion scopes that name mesh geometry states, by the GUID record of the
+/// state.
+#[derive(Default)]
+struct MeshStateScopes {
+    /// The operation scope that made the state.
+    made: HashMap<u32, u32>,
+    /// The first scope that names the state and whose effect on it is not
+    /// settled.
+    unsettled: HashMap<u32, u32>,
+}
+
+/// A scope of [`MESH_STATE_SCOPE_TYPE_GUIDS`] names the state that it makes,
+/// then the state that it takes. The effect of a face-group scope, and of any
+/// other record that names two states, is not settled.
+fn mesh_state_scopes(
     bytes: &[u8],
     primary_frames: &[DesignPrimaryFrame<'_>],
     guids: &HashMap<u32, MeshGuidRecord>,
-) -> HashMap<u32, u32> {
-    let mut scopes = HashMap::new();
+) -> MeshStateScopes {
+    let mut scopes = MeshStateScopes::default();
     for frame in primary_frames {
-        if frame.design_type.module != FUSION_MODULE
-            || !MESH_STATE_SCOPE_TYPE_GUIDS.iter().any(|type_guid| {
-                frame
-                    .design_type
-                    .type_guid
-                    .as_str()
-                    .eq_ignore_ascii_case(type_guid)
-            })
-        {
+        if frame.design_type.module != FUSION_MODULE {
             continue;
         }
         let Some(record) = bytes.get(frame.start..frame.end) else {
@@ -1885,14 +1888,30 @@ fn mesh_geometry_scopes(
         let Ok(scope) = u32::try_from(frame.entity_id) else {
             continue;
         };
-        let mut states = (0..record.len())
+        let states = (0..record.len())
             .filter_map(|at| exact_local_record_index(record, at))
-            .filter(|index| guids.contains_key(index));
-        let Some(made) = states.next() else {
+            .filter(|index| guids.contains_key(index))
+            .collect::<Vec<_>>();
+        let Some(first) = states.first().copied() else {
             continue;
         };
-        if states.any(|taken| taken != made) {
-            scopes.insert(made, scope);
+        let several = states.iter().any(|state| *state != first);
+        let type_guid = frame.design_type.type_guid.as_str();
+        if MESH_STATE_SCOPE_TYPE_GUIDS
+            .iter()
+            .any(|listed| type_guid.eq_ignore_ascii_case(listed))
+        {
+            if several {
+                scopes.made.insert(first, scope);
+            }
+        } else if several
+            || crate::records::feature::mesh_face_groups::SCOPE_TYPES
+                .iter()
+                .any(|(listed, _, _)| type_guid.eq_ignore_ascii_case(listed))
+        {
+            for state in states {
+                scopes.unsettled.entry(state).or_insert(scope);
+            }
         }
     }
     scopes
@@ -1942,8 +1961,7 @@ struct MeshBodyParts<'a> {
     body_states: HashMap<u32, DesignMeshSceneState>,
     scene_auxiliary_frames: HashMap<u32, TypedPrimaryFrame<'a>>,
     body_owner_frames: HashMap<u32, TypedPrimaryFrame<'a>>,
-    /// The operation scope that made each geometry state, by GUID record.
-    geometry_scopes: HashMap<u32, u32>,
+    state_scopes: MeshStateScopes,
 }
 
 impl MeshBodyParts<'_> {
@@ -2023,8 +2041,14 @@ impl MeshBodyParts<'_> {
         Ok(DesignMeshBody {
             scope_record_index: body.scope_record_index,
             scope_body_ordinal,
+            unsettled_scope_record_index: self
+                .state_scopes
+                .unsettled
+                .get(&body.guid_record_index)
+                .copied(),
             geometry_scope_record_index: self
-                .geometry_scopes
+                .state_scopes
+                .made
                 .get(&body.guid_record_index)
                 .copied()
                 .filter(|scope| *scope > body.placement.record().record_index()),
@@ -2443,7 +2467,7 @@ where
             "mesh-operation-member",
         )?,
     };
-    let geometry_scopes = mesh_geometry_scopes(bytes, primary_frames, &guids);
+    let state_scopes = mesh_state_scopes(bytes, primary_frames, &guids);
     let mut leftovers = MeshLeftovers::unowned(&bodies, &wrappers, &scopes);
     let mut current_guids = HashSet::new();
     let mut operation_guids = HashSet::new();
@@ -2457,7 +2481,7 @@ where
         body_states,
         scene_auxiliary_frames,
         body_owner_frames,
-        geometry_scopes,
+        state_scopes,
     };
     let mut features = Vec::new();
     let mut failures = Vec::new();
