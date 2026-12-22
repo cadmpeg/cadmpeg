@@ -174,6 +174,7 @@ type TopologyChunk<J> = Vec<(usize, usize, J)>;
 
 struct PlannedTopologyChunks<J> {
     chunks: Vec<TopologyChunk<J>>,
+    chunk_buckets: Vec<usize>,
     checkpoint_warm: FastMap<usize, usize>,
     max_history_len: usize,
 }
@@ -202,6 +203,7 @@ fn plan_topology_chunks<J>(
     ranked.sort_by_key(|&(h, pos, state_index, _)| (h, pos.is_none(), pos, state_index));
 
     let mut chunks: Vec<TopologyChunk<J>> = Vec::new();
+    let mut chunk_buckets: Vec<usize> = Vec::new();
     let mut checkpoint_warm: FastMap<usize, usize> = FastMap::default();
     let mut current_key: Option<(usize, usize)> = None;
     let mut max_history_len = 0usize;
@@ -227,6 +229,7 @@ fn plan_topology_chunks<J>(
         };
         if current_key != Some((h, bucket)) {
             chunks.push(Vec::new());
+            chunk_buckets.push(bucket);
             current_key = Some((h, bucket));
         }
         if let Some(chunk) = chunks.last_mut() {
@@ -235,24 +238,45 @@ fn plan_topology_chunks<J>(
     }
     PlannedTopologyChunks {
         chunks,
+        chunk_buckets,
         checkpoint_warm,
         max_history_len,
     }
 }
 
-fn warm_history_checkpoints(all: &[AsmHistory], checkpoint_warm: FastMap<usize, usize>) {
-    for (h, max_rank) in checkpoint_warm {
-        if let Some(history) = all.get(h) {
-            let history_len = history.states().len();
-            if history_len > crate::history_records::archive::KEEP_MATERIALIZED_MAX_STATES {
-                let spacing = crate::history_records::chain::checkpoint_spacing(history_len);
-                let ckpt_rank = (max_rank / spacing) * spacing;
-                if let Some(order) = history.states_oldest_first() {
-                    if let Some(&idx) = order.get(ckpt_rank) {
-                        drop(history.topology(&history.states()[idx]));
-                    }
-                }
+fn histories_needing_warm(
+    all: &[AsmHistory],
+    checkpoint_warm: &FastMap<usize, usize>,
+) -> Vec<(usize, usize)> {
+    checkpoint_warm
+        .iter()
+        .filter_map(|(&h, &max_rank)| {
+            let history = all.get(h)?;
+            if history.states().len()
+                <= crate::history_records::archive::KEEP_MATERIALIZED_MAX_STATES
+            {
+                return None;
             }
+            if history.has_checkpoints_through(max_rank) {
+                return None;
+            }
+            Some((h, max_rank))
+        })
+        .collect()
+}
+
+fn warm_history_checkpoints(all: &[AsmHistory], checkpoint_warm: &FastMap<usize, usize>) {
+    let to_warm = histories_needing_warm(all, checkpoint_warm);
+    if to_warm.len() > 1 {
+        crate::scoped::ordered(to_warm.len(), |i| {
+            let (h, max_rank) = to_warm[i];
+            if let Some(history) = all.get(h) {
+                history.warm_checkpoints_streaming(max_rank, |_| {});
+            }
+        });
+    } else if let Some(&(h, max_rank)) = to_warm.first() {
+        if let Some(history) = all.get(h) {
+            history.warm_checkpoints_streaming(max_rank, |_| {});
         }
     }
 }
@@ -277,11 +301,12 @@ pub(super) fn visit_histories_with_topology<J: Send, R: Send + Default>(
         if independent && workers > 1 && jobs.len() > 1 {
             let PlannedTopologyChunks {
                 chunks,
+                chunk_buckets,
                 checkpoint_warm,
                 max_history_len,
             } = plan_topology_chunks(all, jobs);
             if chunks.len() > 1 {
-                warm_history_checkpoints(all, checkpoint_warm);
+                let to_warm = histories_needing_warm(all, &checkpoint_warm);
                 let chunk_count = chunks.len();
                 let chunk_workers = if max_history_len > 128 {
                     workers.min(8)
@@ -289,64 +314,147 @@ pub(super) fn visit_histories_with_topology<J: Send, R: Send + Default>(
                     workers
                 }
                 .min(chunk_count);
-                let chunks = chunks
-                    .into_iter()
-                    .map(std::sync::Mutex::new)
-                    .collect::<Vec<_>>();
-                let next_chunk = std::sync::atomic::AtomicUsize::new(0);
-                let results = crate::scoped::ordered(chunk_workers, |_| {
-                    let mut out = Vec::new();
-                    loop {
-                        let i = next_chunk.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-                        if i >= chunk_count {
-                            break;
-                        }
-                        let chunk = std::mem::take(
-                            &mut *chunks[i]
-                                .lock()
-                                .unwrap_or_else(std::sync::PoisonError::into_inner),
-                        );
-                        let mut result = R::default();
-                        let Some(&(h, _, _)) = chunk.first() else {
-                            out.push((i, result));
-                            continue;
-                        };
-                        let Some(history) = all.get(h) else {
-                            out.push((i, result));
-                            continue;
-                        };
-                        let mut groups: Vec<(usize, Vec<J>)> = Vec::new();
-                        for (_, state_index, job) in chunk {
-                            if let Some((last_state, group)) = groups.last_mut() {
-                                if *last_state == state_index {
-                                    group.push(job);
-                                    continue;
-                                }
+                let pipeline_single = to_warm.len() == 1 && chunk_workers >= 2;
+                let warm_single = if pipeline_single {
+                    Some(to_warm[0])
+                } else {
+                    if !to_warm.is_empty() {
+                        warm_history_checkpoints(all, &checkpoint_warm);
+                    }
+                    None
+                };
+                let run_chunk = |chunk: TopologyChunk<J>| -> R {
+                    let mut result = R::default();
+                    let Some(&(h, _, _)) = chunk.first() else {
+                        return result;
+                    };
+                    let Some(history) = all.get(h) else {
+                        return result;
+                    };
+                    let mut groups: Vec<(usize, Vec<J>)> = Vec::new();
+                    for (_, state_index, job) in chunk {
+                        if let Some((last_state, group)) = groups.last_mut() {
+                            if *last_state == state_index {
+                                group.push(job);
+                                continue;
                             }
-                            groups.push((state_index, vec![job]));
                         }
-                        let state_indices: Vec<usize> = groups.iter().map(|(s, _)| *s).collect();
-                        let mut group_iter = groups.into_iter();
-                        let mut next_group = group_iter.next();
-                        history.visit_chunk_topologies(&state_indices, |state_index, topology| {
-                            while let Some((gs, _)) = &next_group {
-                                if *gs == state_index {
-                                    break;
-                                }
-                                next_group = group_iter.next();
+                        groups.push((state_index, vec![job]));
+                    }
+                    let state_indices: Vec<usize> = groups.iter().map(|(s, _)| *s).collect();
+                    let mut group_iter = groups.into_iter();
+                    let mut next_group = group_iter.next();
+                    history.visit_chunk_topologies(&state_indices, |state_index, topology| {
+                        while let Some((gs, _)) = &next_group {
+                            if *gs == state_index {
+                                break;
                             }
-                            if let Some((gs, group)) = next_group.take() {
-                                if gs == state_index {
-                                    visit(all, h, state_index, topology, group, &mut result);
-                                }
-                                next_group = group_iter.next();
+                            next_group = group_iter.next();
+                        }
+                        if let Some((gs, group)) = next_group.take() {
+                            if gs == state_index {
+                                visit(all, h, state_index, topology, group, &mut result);
+                            }
+                            next_group = group_iter.next();
+                        }
+                    });
+                    result
+                };
+                let mut ordered: Vec<(usize, R)> = if let Some((warm_h, max_rank)) = warm_single {
+                    let state = std::sync::Mutex::new((
+                        0usize,
+                        chunks
+                            .into_iter()
+                            .zip(chunk_buckets)
+                            .enumerate()
+                            .map(|(i, (chunk, bucket))| (i, bucket, Some(chunk)))
+                            .collect::<Vec<_>>(),
+                    ));
+                    let cvar = std::sync::Condvar::new();
+                    let consumer_count = chunk_workers.saturating_sub(1).max(1);
+                    crate::scoped::scope(|scope| {
+                        let producer = scope.spawn(|| {
+                            if let Some(history) = all.get(warm_h) {
+                                history.warm_checkpoints_streaming(max_rank, |bucket| {
+                                    let mut guard = state
+                                        .lock()
+                                        .unwrap_or_else(std::sync::PoisonError::into_inner);
+                                    if bucket > guard.0 {
+                                        guard.0 = bucket;
+                                        cvar.notify_all();
+                                    }
+                                });
+                            } else {
+                                let mut guard = state
+                                    .lock()
+                                    .unwrap_or_else(std::sync::PoisonError::into_inner);
+                                guard.0 = usize::MAX;
+                                cvar.notify_all();
                             }
                         });
-                        out.push((i, result));
-                    }
-                    out
-                });
-                let mut ordered: Vec<(usize, R)> = results.into_iter().flatten().collect();
+                        let results = crate::scoped::ordered(consumer_count, |_| {
+                            let mut out = Vec::new();
+                            loop {
+                                let next = {
+                                    let mut guard = state
+                                        .lock()
+                                        .unwrap_or_else(std::sync::PoisonError::into_inner);
+                                    loop {
+                                        let ready = guard.0;
+                                        if let Some(slot) =
+                                            guard.1.iter_mut().find(|(_, bucket, chunk)| {
+                                                chunk.is_some()
+                                                    && (ready == usize::MAX || *bucket <= ready)
+                                            })
+                                        {
+                                            let i = slot.0;
+                                            let chunk = slot.2.take();
+                                            break chunk.map(|c| (i, c));
+                                        }
+                                        if ready == usize::MAX
+                                            || guard.1.iter().all(|(_, _, c)| c.is_none())
+                                        {
+                                            break None;
+                                        }
+                                        guard = cvar
+                                            .wait(guard)
+                                            .unwrap_or_else(std::sync::PoisonError::into_inner);
+                                    }
+                                };
+                                let Some((i, chunk)) = next else {
+                                    break;
+                                };
+                                out.push((i, run_chunk(chunk)));
+                            }
+                            out
+                        });
+                        drop(producer.join());
+                        results.into_iter().flatten().collect()
+                    })
+                } else {
+                    let chunks = chunks
+                        .into_iter()
+                        .map(std::sync::Mutex::new)
+                        .collect::<Vec<_>>();
+                    let next_chunk = std::sync::atomic::AtomicUsize::new(0);
+                    let results = crate::scoped::ordered(chunk_workers, |_| {
+                        let mut out = Vec::new();
+                        loop {
+                            let i = next_chunk.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                            if i >= chunk_count {
+                                break;
+                            }
+                            let chunk = std::mem::take(
+                                &mut *chunks[i]
+                                    .lock()
+                                    .unwrap_or_else(std::sync::PoisonError::into_inner),
+                            );
+                            out.push((i, run_chunk(chunk)));
+                        }
+                        out
+                    });
+                    results.into_iter().flatten().collect()
+                };
                 ordered.sort_unstable_by_key(|(i, _)| *i);
                 return ordered.into_iter().map(|(_, r)| r).collect();
             }
@@ -440,9 +548,10 @@ pub(super) fn visit_histories_with_topology_ctx<J: Sync, R: Send + Default>(
             chunks,
             checkpoint_warm,
             max_history_len,
+            ..
         } = plan_topology_chunks(histories, jobs);
         if chunks.len() > 1 {
-            warm_history_checkpoints(histories, checkpoint_warm);
+            warm_history_checkpoints(histories, &checkpoint_warm);
             let chunk_workers = if max_history_len > 128 {
                 workers.min(8)
             } else {
