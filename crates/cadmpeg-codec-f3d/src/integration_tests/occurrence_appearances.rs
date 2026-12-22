@@ -91,6 +91,9 @@ fn an_occurrence_appearance_applies_to_its_instance() {
         let result = design(None, &[Record::set(&[401, 402], RED).stored(stored)]);
         assert_eq!(bound(&result), [at(&["401", "402"], RED)]);
         assert_eq!(result.ir().geometry.bodies[0].color, None);
+        let shared = crate::loss::F3dLossCode::InstanceReferenceShared.kind();
+        let losses = &result.report().losses;
+        assert!(losses.iter().all(|loss| loss.code != shared));
         assert_eq!(native_losses(&result), 0);
     }
 }

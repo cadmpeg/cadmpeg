@@ -197,239 +197,179 @@ fn read_record(record: &[u8], placements: &HashSet<u64>) -> Option<Statement> {
     Some(Statement::Set(occurrences, visual))
 }
 
-/// The product structure of a document, by identity.
-struct Structure<'a> {
-    definitions: HashMap<&'a ProductDefinitionId, &'a ProductDefinition>,
-    occurrences: HashMap<&'a OccurrenceId, &'a Occurrence>,
-    owners: HashMap<&'a OccurrenceId, &'a ProductDefinitionId>,
-    placed: HashMap<&'a ProductDefinitionId, Vec<&'a OccurrenceId>>,
+/// The occurrence appearances by the path they name.
+#[derive(Default)]
+struct Named<'a> {
+    paths: HashMap<(&'a str, Vec<u32>), usize>,
+    /// The members of each path in ascending order.
+    members: HashMap<(&'a str, Vec<u32>), usize>,
 }
 
-impl<'a> Structure<'a> {
-    fn new(definitions: &'a [ProductDefinition], occurrences: &'a [Occurrence]) -> Self {
-        let mut placed = HashMap::<_, Vec<_>>::new();
-        for occurrence in occurrences {
-            placed
-                .entry(&occurrence.prototype)
-                .or_default()
-                .push(&occurrence.id);
-        }
-        Self {
-            definitions: definitions
-                .iter()
-                .map(|definition| (&definition.id, definition))
-                .collect(),
-            occurrences: occurrences
-                .iter()
-                .map(|occurrence| (&occurrence.id, occurrence))
-                .collect(),
-            owners: definitions
-                .iter()
-                .flat_map(|definition| {
-                    definition
-                        .occurrences
-                        .iter()
-                        .map(move |occurrence| (occurrence, &definition.id))
-                })
-                .collect(),
-            placed,
-        }
-    }
-
-    /// The definition that `occurrence` places.
-    fn prototype(&self, occurrence: &OccurrenceId) -> Option<&'a ProductDefinition> {
-        let occurrence = self.occurrences.get(occurrence)?;
-        self.definitions.get(&occurrence.prototype).copied()
-    }
-
-    /// The number of instances of `definition` in the document. `counts`
-    /// holds the definitions already counted.
-    fn instances(
-        &self,
-        ctx: &DecodeContext<'_>,
-        definition: &'a ProductDefinitionId,
-        counts: &mut HashMap<&'a ProductDefinitionId, usize>,
-    ) -> Result<usize, CodecError> {
-        if let Some(count) = counts.get(definition) {
-            return Ok(*count);
-        }
-        let _depth = ctx.enter_nested("count F3D component instances")?;
-        counts.insert(definition, 0);
-        let mut count = 0_usize;
-        let placed = self.placed.get(definition).map_or(&[][..], Vec::as_slice);
-        for occurrence in placed {
-            count = count.saturating_add(match self.owners.get(occurrence) {
-                Some(&owner) => self.instances(ctx, owner, counts)?,
-                None => 1,
-            });
-        }
-        if placed.is_empty() {
-            count = 1;
-        }
-        counts.insert(definition, count);
-        Ok(count)
-    }
-
-    /// Whether each occurrence of `path` sits in the component that the one
-    /// before it places.
-    fn is_path(&self, path: &[&'a OccurrenceId]) -> bool {
-        path.windows(2).all(|pair| {
-            self.prototype(pair[0])
-                .is_some_and(|definition| definition.occurrences.contains(pair[1]))
-        })
-    }
-
-    /// The path that `members` form, outermost first, where they form one.
-    fn ordered(&self, mut members: Vec<&'a OccurrenceId>) -> Option<Vec<&'a OccurrenceId>> {
-        let mut path = Vec::<&OccurrenceId>::new();
-        while !members.is_empty() {
-            // The next step is the one member that no other member contains.
-            let contained = |member: &OccurrenceId| {
-                let owner = self.owners.get(member).copied();
-                members.iter().any(|other| {
-                    self.prototype(other)
-                        .is_some_and(|definition| Some(&definition.id) == owner)
-                })
+impl<'a> Named<'a> {
+    /// The first record of `set` for each path, and the later records that
+    /// repeat its appearance.
+    fn new(set: &'a [OccurrenceAppearance]) -> (Self, BTreeSet<usize>) {
+        let mut named = Self::default();
+        let mut repeats = BTreeSet::new();
+        for (record, appearance) in set.iter().enumerate() {
+            let (map, path) = match &appearance.occurrences {
+                NamedOccurrences::Path(path) => (&mut named.paths, path.clone()),
+                NamedOccurrences::Members(members) => (&mut named.members, ascending(members)),
             };
-            let outer = (0..members.len())
-                .filter(|position| !contained(members[*position]))
-                .collect::<Vec<_>>();
-            let [position] = outer.as_slice() else {
-                return None;
-            };
-            path.push(members.remove(*position));
+            let first = *map
+                .entry((appearance.stream.as_str(), path))
+                .or_insert(record);
+            if first != record && set[first].visual.matches(&appearance.visual) {
+                repeats.insert(record);
+            }
         }
-        self.is_path(&path).then_some(path)
+        (named, repeats)
+    }
+
+    fn at(&self, stream: &'a str, path: &[u32]) -> Option<usize> {
+        self.paths
+            .get(&(stream, path.to_vec()))
+            .or_else(|| self.members.get(&(stream, ascending(path))))
+            .copied()
     }
 }
 
-/// The appearance that one body instance shows.
-struct Shown {
-    /// Length of the occurrence path of the record.
-    depth: usize,
-    record: usize,
-    appearance: AppearanceId,
+fn ascending(members: &[u32]) -> Vec<u32> {
+    let mut members = members.to_vec();
+    members.sort_unstable();
+    members
+}
+
+/// The instance that `occurrence` is in the expanded tree: the occurrences
+/// from the root component to it, outermost first.
+fn instance<'a>(
+    occurrence: &'a Occurrence,
+    by_id: &HashMap<&OccurrenceId, &'a Occurrence>,
+    parents: &BTreeMap<OccurrenceId, OccurrenceId>,
+) -> Vec<&'a Occurrence> {
+    let mut path = Vec::new();
+    let mut next = Some(occurrence);
+    while let Some(current) = next {
+        if !crate::tree::is_root_component_occurrence(current) {
+            path.push(current);
+        }
+        next = (path.len() <= by_id.len())
+            .then(|| parents.get(&current.id))
+            .flatten()
+            .and_then(|parent| by_id.get(parent).copied());
+    }
+    path.reverse();
+    path
 }
 
 /// Bind each occurrence appearance to the body instances that show it: those
 /// inside the occurrence whose body has no appearance of its own, and whose
 /// path holds no nearer occurrence with an appearance. Where every instance of
 /// a body shows one appearance, the body takes one binding without a path.
-/// `carriers` gives the stream and record index of each native occurrence
-/// record.
+///
+/// The occurrences of `ir` are the expanded instances, whose `parents` name
+/// the instance each one sits in. `carriers` gives the stream and the record
+/// index of each native occurrence record.
 ///
 /// Returns the number of records whose appearance some instance does not take
 /// for a cause other than a nearer appearance.
 pub(crate) fn bind(
     ctx: &DecodeContext<'_>,
     ir: &mut CadIr,
+    parents: &BTreeMap<OccurrenceId, OccurrenceId>,
     carriers: &HashMap<&str, (&str, u32)>,
     appearances: &OccurrenceAppearances,
 ) -> Result<usize, CodecError> {
-    let mut native = appearances.unread;
     if appearances.set.is_empty() {
-        return Ok(native);
+        return Ok(appearances.unread);
     }
-    let structure = Structure::new(&ir.model.product_definitions, &ir.model.occurrences);
-    let mut by_record = HashMap::<(&str, u32), Vec<&OccurrenceId>>::new();
-    for occurrence in &ir.model.occurrences {
-        let carrier = occurrence
-            .native_ref
-            .as_ref()
-            .and_then(|native| carriers.get(native.as_str()));
-        if let Some(carrier) = carrier {
-            by_record.entry(*carrier).or_default().push(&occurrence.id);
-        }
-    }
+    let (named, repeats) = Named::new(&appearances.set);
     let index = AppearanceIndex::new(&ir.model.appearances);
-    let mut counts = HashMap::new();
-    let mut shown = BTreeMap::<(&BodyId, Vec<&OccurrenceId>), Shown>::new();
-    for (record, set) in appearances.set.iter().enumerate() {
-        let (NamedOccurrences::Path(named) | NamedOccurrences::Members(named)) = &set.occurrences;
-        let resolved = named
+    let assets = appearances
+        .set
+        .iter()
+        .map(|set| {
+            let appearance = index.visual_token(&ir.model.appearances, &set.visual, None)?;
+            Ok(appearance.map(|appearance| appearance.id.clone()))
+        })
+        .collect::<Result<Vec<Option<AppearanceId>>, CodecError>>()?;
+    let by_id = ir
+        .model
+        .occurrences
+        .iter()
+        .map(|occurrence| (&occurrence.id, occurrence))
+        .collect::<HashMap<_, _>>();
+    let definitions = ir
+        .model
+        .product_definitions
+        .iter()
+        .map(|definition| (&definition.id, definition))
+        .collect::<HashMap<&ProductDefinitionId, &ProductDefinition>>();
+
+    // The records whose occurrence holds a body, and those whose occurrence
+    // holds a component of another document.
+    let mut populated = BTreeSet::new();
+    let mut external = BTreeSet::new();
+    let mut instances = HashMap::<&BodyId, usize>::new();
+    let mut by_body = BTreeMap::<&BodyId, Vec<(Vec<&OccurrenceId>, usize, AppearanceId)>>::new();
+    for occurrence in &ir.model.occurrences {
+        let Some(definition) = definitions.get(&occurrence.prototype) else {
+            continue;
+        };
+        for body in &definition.bodies {
+            *instances.entry(body).or_default() += 1;
+        }
+        let path = instance(occurrence, &by_id, parents);
+        let keys = path
             .iter()
-            .map(|record| {
-                match by_record
-                    .get(&(set.stream.as_str(), *record))
-                    .map(Vec::as_slice)
-                {
-                    Some([occurrence]) => Some(*occurrence),
-                    _ => None,
-                }
+            .map(|occurrence| {
+                let native = occurrence.native_ref.as_ref()?;
+                carriers.get(native.as_str()).copied()
             })
             .collect::<Option<Vec<_>>>();
-        let path = resolved.and_then(|path| match &set.occurrences {
-            NamedOccurrences::Path(_) => structure.is_path(&path).then_some(path),
-            NamedOccurrences::Members(_) => structure.ordered(path),
-        });
-        let appearance = index.visual_token(&ir.model.appearances, &set.visual, None)?;
-        let (Some(path), Some(appearance)) = (path, appearance) else {
-            native += 1;
+        let Some(keys) = keys else {
             continue;
         };
-        // The path starts in a definition with one instance, the root.
-        let from_root = match path
-            .first()
-            .and_then(|occurrence| structure.owners.get(occurrence))
-        {
-            Some(&owner) => structure.instances(ctx, owner, &mut counts)? == 1,
-            None => false,
-        };
-        if !from_root {
-            native += 1;
+        let Some(&(stream, _)) = keys.first() else {
             continue;
+        };
+        let records = keys.iter().map(|(_, record)| *record).collect::<Vec<_>>();
+        // The records at or above the instance, nearest first.
+        let above = (1..=records.len())
+            .rev()
+            .filter_map(|length| named.at(stream, &records[..length]))
+            .collect::<Vec<_>>();
+        if !definition.bodies.is_empty() {
+            populated.extend(above.iter().copied());
         }
-        let depth = path.len();
-        let mut whole = true;
-        let mut stated = false;
-        let mut open = vec![path];
-        while let Some(path) = open.pop() {
-            ctx.charge_entities(1, "place F3D occurrence appearances")?;
-            let Some(definition) = path.last().and_then(|last| structure.prototype(last)) else {
-                whole = false;
-                continue;
-            };
-            // The bodies of an external component are in another document.
-            whole &= !matches!(definition.storage, Storage::External(_));
-            for body in &definition.bodies {
-                stated = true;
-                if appearances.own.contains(body) {
-                    continue;
-                }
-                ctx.charge_entities(1, "place F3D occurrence appearances")?;
-                let entry = shown.entry((body, path.clone()));
-                let held = entry.or_insert_with(|| Shown {
-                    depth,
-                    record,
-                    appearance: appearance.id.clone(),
-                });
-                // Two records with one path contradict each other.
-                whole &= held.depth != depth || held.appearance == appearance.id;
-                if held.depth < depth {
-                    *held = Shown {
-                        depth,
-                        record,
-                        appearance: appearance.id.clone(),
-                    };
-                }
-            }
-            if path.len() > ir.model.occurrences.len() {
-                whole = false;
+        let Some(&nearest) = above.first() else {
+            continue;
+        };
+        if matches!(definition.storage, Storage::External(_)) {
+            external.insert(nearest);
+        }
+        let Some(appearance) = &assets[nearest] else {
+            continue;
+        };
+        for body in &definition.bodies {
+            if appearances.own.contains(body) {
                 continue;
             }
-            for occurrence in &definition.occurrences {
-                let mut inner = path.clone();
-                inner.push(occurrence);
-                open.push(inner);
-            }
+            ctx.charge_entities(1, "bind F3D occurrence appearances")?;
+            by_body.entry(body).or_default().push((
+                path.iter().map(|occurrence| &occurrence.id).collect(),
+                nearest,
+                appearance.clone(),
+            ));
         }
-        native += usize::from(!whole || !stated);
     }
+    let unbound = (0..appearances.set.len())
+        .filter(|record| !repeats.contains(record))
+        .filter(|record| {
+            assets[*record].is_none() || !populated.contains(record) || external.contains(record)
+        })
+        .count();
 
-    let mut by_body = BTreeMap::<&BodyId, Vec<(Vec<&OccurrenceId>, Shown)>>::new();
-    for ((body, path), shown) in shown {
-        by_body.entry(body).or_default().push((path, shown));
-    }
     let base_colors = ir
         .model
         .appearances
@@ -438,50 +378,35 @@ pub(crate) fn bind(
         .collect::<HashMap<_, _>>();
     let mut whole_bodies = BTreeMap::new();
     let mut bindings = Vec::new();
-    for (body, instances) in by_body {
-        let definition = instances
-            .first()
-            .and_then(|(path, _)| path.last())
-            .and_then(|last| structure.prototype(last));
-        let total = match definition {
-            Some(definition) => structure.instances(ctx, &definition.id, &mut counts)?,
-            None => 0,
-        };
-        let [(_, first), rest @ ..] = instances.as_slice() else {
+    for (body, shown) in by_body {
+        let [(_, _, first), rest @ ..] = shown.as_slice() else {
             continue;
         };
-        let uniform = instances.len() == total
-            && rest
-                .iter()
-                .all(|(_, shown)| shown.appearance == first.appearance);
+        let uniform = instances.get(body) == Some(&shown.len())
+            && rest.iter().all(|(_, _, appearance)| appearance == first);
         if uniform {
-            whole_bodies.insert(body.clone(), first.appearance.clone());
+            whole_bodies.insert(body.clone(), first.clone());
         }
-        for (path, shown) in instances {
-            let set = &appearances.set[shown.record];
-            let path = (!uniform).then_some(path);
+        let stated = if uniform { 1 } else { shown.len() };
+        for (path, record, appearance) in shown.into_iter().take(stated) {
+            let set = &appearances.set[record];
+            let path = if uniform { Vec::new() } else { path };
+            let id =
+                crate::ids::occurrence_appearance_binding_id(&set.stream, set.entity, body, &path);
             bindings.push(AppearanceBinding {
-                id: crate::ids::occurrence_appearance_binding_id(
-                    &set.stream,
-                    set.entity,
-                    body,
-                    path.as_deref().unwrap_or_default(),
-                ),
+                id,
                 target: InstanceTarget {
                     entity: AppearanceTarget::Body(body.clone()),
-                    path: path.as_ref().map(|path| occurrence_path(path)),
+                    path: (!uniform).then(|| occurrence_path(&path)),
                     state: None,
                 },
-                appearance: shown.appearance,
-                precedence: path.is_some().then_some(AppearancePrecedence::Nearest),
+                appearance,
+                precedence: (!uniform).then_some(AppearancePrecedence::Nearest),
                 source_entity_id: None,
                 visible: None,
                 channels: BTreeMap::new(),
                 native_ref: None,
             });
-            if uniform {
-                break;
-            }
         }
     }
 
@@ -510,7 +435,7 @@ pub(crate) fn bind(
         }
     }
     ir.model.appearance_bindings.extend(bindings);
-    Ok(native)
+    Ok(appearances.unread + unbound)
 }
 
 fn occurrence_path(path: &[&OccurrenceId]) -> OccurrencePath {

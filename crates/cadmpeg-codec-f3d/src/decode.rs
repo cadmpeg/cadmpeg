@@ -2529,6 +2529,7 @@ impl<'a> F3dDecodeSession<'a> {
         let native_appearances = materials::occurrences::bind(
             self.ctx,
             &mut self.ir,
+            &parents,
             &crate::design::decode::hidden_occurrences::carrier_records(
                 &prereqs.design_component_occurrences,
                 prereqs
