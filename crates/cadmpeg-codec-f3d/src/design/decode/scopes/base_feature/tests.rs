@@ -978,6 +978,18 @@ fn short_tail_zero_body_frame_requires_its_kind_and_previous_state_offsets() {
 }
 
 #[test]
+fn a_zero_body_frame_length_follows_the_length_of_its_kind_name() {
+    // A kind name of seven code units shortens the 258-byte frame by ten bytes.
+    let (mut bytes, mut scope) = zero_body_frame_with_kind(248, 157, 32, ("336", "260"));
+    assert_eq!(zero_body_metadata(&bytes, &scope), None);
+    bytes[153..157].copy_from_slice(&7u32.to_le_bytes());
+    scope
+        .try_edit(|draft| draft.feature_ordinal_offset = 171)
+        .unwrap();
+    assert_eq!(zero_body_metadata(&bytes, &scope), Some((0, 77)));
+}
+
+#[test]
 fn wide_zero_body_frame_reads_its_metadata_at_offset_37() {
     let (bytes, scope) = zero_body_frame(262, 36, ("284", "259"));
     assert_eq!(zero_body_metadata(&bytes, &scope), Some((0, 77)));
@@ -1077,6 +1089,25 @@ fn repeats_body_suffixes(bytes: &[u8], scope: &DesignParameterScope) -> Option<b
             } => repeats_body_suffixes,
             _ => panic!("ordinary frame reads result bodies"),
         })
+}
+
+#[test]
+fn an_ordinary_frame_with_a_zero_body_count_states_an_empty_result_set() {
+    let (bytes, scope) = ordinary_frame(&[], &[], &[], 0);
+    assert_eq!(zero_body_metadata(&bytes, &scope), Some((0, 206)));
+    // The body count, the repeated count, the result count, and the padding
+    // before the scope tail.
+    for (offset, value) in [(20, 2), (35, 1), (55, 1), (60, 1)] {
+        let mut changed = bytes.clone();
+        changed[offset] = value;
+        assert_eq!(zero_body_metadata(&changed, &scope), None, "byte {offset}");
+    }
+    // The suffix form with a zero count is the same frame.
+    let (suffix, suffix_scope) = suffix_frame(&[], &[], 0);
+    assert_eq!(zero_body_metadata(&suffix, &suffix_scope), Some((0, 215)));
+    let mut other_metadata = bytes;
+    other_metadata[41] ^= 1;
+    assert_eq!(zero_body_metadata(&other_metadata, &scope), None);
 }
 
 #[test]
@@ -1288,11 +1319,7 @@ fn a_suffix_result_body_frame_reads_its_body_and_result_runs() {
 
 #[test]
 fn a_suffix_result_body_frame_refuses_a_broken_run() {
-    for (entities, repeated) in [
-        (&[218][..], &[300][..]),
-        (&[0][..], &[0][..]),
-        (&[][..], &[][..]),
-    ] {
+    for (entities, repeated) in [(&[218][..], &[300][..]), (&[0][..], &[0][..])] {
         let (bytes, scope) = suffix_frame(entities, repeated, 1);
         assert!(
             exact_base_feature_construction(&bytes, &scope)

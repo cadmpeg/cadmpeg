@@ -189,3 +189,30 @@ fn ordinary_base_feature_envelopes_select_their_layout_before_stream_local_class
         }
     }
 }
+
+#[test]
+fn a_compact_envelope_reads_with_a_76_byte_scope_tail() {
+    let (mut bytes, mut scope) = frame(Count::Passive, 2, 1, ("325", "258"));
+    let frame_length = bytes.len() - 1;
+    bytes.truncate(frame_length);
+    let short = |scope: &mut DesignParameterScope, previous: bool| {
+        scope
+            .try_edit(|draft| {
+                draft.frame_length = u64_from_index(frame_length);
+                draft.paired_byte_offset = u64_from_index(frame_length);
+                draft.feature_ordinal_offset = draft.kind_offset + 24;
+                draft.history_state_id = Some(5);
+                draft.previous_history_state_id = previous.then_some(4);
+                draft.previous_history_state_id_offset =
+                    previous.then_some(draft.feature_ordinal_offset + 30);
+            })
+            .unwrap();
+    };
+    short(&mut scope, false);
+    assert_eq!(decoded(&bytes, &scope), None);
+    short(&mut scope, true);
+    assert_eq!(
+        decoded(&bytes, &scope),
+        Some((vec![[101, 201, 401]], 301, 2))
+    );
+}
