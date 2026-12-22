@@ -37,7 +37,9 @@ use cadmpeg_protein::{
 };
 
 use crate::bytes::zero_fill_to;
-use crate::bytes::{is_guid_prefix, lp_utf16_bounded, skip_lp_u32_bytes, take_lp_utf8};
+use crate::bytes::{
+    is_guid_prefix, local_reference_target, lp_utf16_bounded, skip_lp_u32_bytes, take_lp_utf8,
+};
 use crate::container::ContainerScan;
 use crate::loss::F3dLossCode;
 use crate::records::presentation::{
@@ -1858,8 +1860,7 @@ fn normalized_legacy_face_color(bytes: &[u8], offset: usize) -> Option<Color> {
 fn legacy_face_selector_kind(carrier: Option<&[u8]>) -> Option<u8> {
     let carrier = carrier?;
     (carrier.len() == 12
-        && carrier.get(0..2) == Some(&[1, 1])
-        && carrier.get(2..11) == Some(&[0; 9])
+        && local_reference_target(carrier, 0, false).is_some_and(|target| target != 0)
         && matches!(carrier[11], 0 | 1))
     .then(|| carrier[11])
 }
@@ -1988,8 +1989,8 @@ fn is_face_to_visual_gap(gap: Option<&[u8]>) -> bool {
         gap.len() == 28
             && gap.get(0..12) == Some(&[0; 12])
             && gap.get(12..16) == Some(&1_f32.to_le_bytes())
-            && gap.get(16..18) == Some(&[1, 1])
-            && gap.get(18..28) == Some(&[0; 10])
+            && local_reference_target(gap, 16, false).is_some_and(|target| target != 0)
+            && gap.get(27) == Some(&0)
     })
 }
 
