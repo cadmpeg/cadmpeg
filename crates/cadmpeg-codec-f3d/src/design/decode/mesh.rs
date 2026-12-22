@@ -2014,6 +2014,30 @@ impl MeshBodyParts<'_> {
     }
 }
 
+/// The losses of the mesh bodies and texture tables that no joined mesh
+/// collection takes, each kind in ascending record order.
+fn mesh_leftover_losses(
+    mut bodies: Vec<u32>,
+    mut texture_tables: Vec<u32>,
+) -> Vec<cadmpeg_ir::report::loss::LossNote> {
+    bodies.sort_unstable();
+    texture_tables.sort_unstable();
+    let mut losses = bodies
+        .into_iter()
+        .map(|index| {
+            crate::loss::F3dLossCode::MeshRecordUnjoined.note(format!(
+                "mesh body {index} is in no mesh collection, so the design states no mesh for it"
+            ))
+        })
+        .collect::<Vec<_>>();
+    if !texture_tables.is_empty() {
+        losses.push(crate::loss::F3dLossCode::MeshRecordUnjoined.note(format!(
+            "mesh texture tables {texture_tables:?} belong to no joined mesh collection"
+        )));
+    }
+    losses
+}
+
 fn mesh_collection_indices(collections: &[MeshCollectionRecord]) -> HashSet<u32> {
     let mut indices = HashSet::new();
     for collection in collections {
@@ -2533,20 +2557,10 @@ where
             "a {kind} record does not parse and stays in the native stream: {error}"
         )));
     }
-    let mut unlisted = bodies.into_keys().collect::<Vec<_>>();
-    unlisted.sort_unstable();
-    for index in unlisted {
-        losses.push(crate::loss::F3dLossCode::MeshRecordUnjoined.note(format!(
-            "mesh body {index} is in no mesh collection, so the design states no mesh for it"
-        )));
-    }
-    if !texture_tables.is_empty() {
-        let mut tables = texture_tables.into_keys().collect::<Vec<_>>();
-        tables.sort_unstable();
-        losses.push(crate::loss::F3dLossCode::MeshRecordUnjoined.note(format!(
-            "mesh texture tables {tables:?} belong to no joined mesh collection"
-        )));
-    }
+    losses.extend(mesh_leftover_losses(
+        bodies.into_keys().collect(),
+        texture_tables.into_keys().collect(),
+    ));
     let mut unnamed = parts
         .guids
         .iter()

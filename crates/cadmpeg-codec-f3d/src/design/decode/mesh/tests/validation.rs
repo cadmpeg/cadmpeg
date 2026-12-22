@@ -116,3 +116,27 @@ fn validation_accepts_a_collection_with_an_unjoined_body() {
     assert_eq!(feature.unjoined_bodies().len(), 1);
     assert!(invalid_mesh_features(&graph, None).is_empty());
 }
+
+#[test]
+fn mesh_leftovers_are_listed_in_ascending_order() {
+    let messages = |bodies: &[u32], texture_tables: &[u32]| {
+        super::super::mesh_leftover_losses(bodies.to_vec(), texture_tables.to_vec())
+            .into_iter()
+            .map(|note| note.message)
+            .collect::<Vec<_>>()
+    };
+    assert!(messages(&[], &[]).is_empty());
+    let expected = [
+        "mesh body 7 is in no mesh collection, so the design states no mesh for it",
+        "mesh body 212 is in no mesh collection, so the design states no mesh for it",
+        "mesh body 357 is in no mesh collection, so the design states no mesh for it",
+        "mesh texture tables [211, 356] belong to no joined mesh collection",
+    ];
+    for (bodies, texture_tables) in [
+        ([357, 7, 212], [356, 211]),
+        ([212, 357, 7], [211, 356]),
+        ([7, 212, 357], [356, 211]),
+    ] {
+        assert_eq!(messages(&bodies, &texture_tables), expected);
+    }
+}
