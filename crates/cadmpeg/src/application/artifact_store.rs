@@ -991,6 +991,84 @@ pub(super) fn persist_decode_sidecar(
     Ok(SidecarPersistOutcome::Wrote(path))
 }
 
+/// Pipelines writes to a temporary file through [`SpoolWriter`] so buffered
+/// filesystem I/O overlaps parallel JSON rendering.
+struct PipelinedFileWriter {
+    writer: Option<SpoolWriter>,
+    buf: Vec<u8>,
+}
+
+impl PipelinedFileWriter {
+    fn start(file: tempfile::NamedTempFile) -> io::Result<Self> {
+        let writer = SpoolWriter::start(file)?;
+        Ok(Self {
+            writer: Some(writer),
+            buf: Vec::with_capacity(SPOOL_CHUNK_BYTES),
+        })
+    }
+
+    fn flush_chunk(&mut self) -> io::Result<()> {
+        if self.buf.is_empty() {
+            return Ok(());
+        }
+        let Some(writer) = self.writer.as_mut() else {
+            return Err(io::Error::other("spool writer closed"));
+        };
+        let next = writer
+            .recycle
+            .try_recv()
+            .unwrap_or_else(|_| Vec::with_capacity(SPOOL_CHUNK_BYTES));
+        let full = std::mem::replace(&mut self.buf, next);
+        if writer
+            .tx
+            .as_ref()
+            .is_none_or(|tx| tx.send(SpoolChunk::Owned(full)).is_err())
+        {
+            let err = writer
+                .finish()
+                .err()
+                .unwrap_or_else(|| io::Error::other("spool writer closed"));
+            self.writer = None;
+            return Err(err);
+        }
+        Ok(())
+    }
+
+    fn finish(mut self) -> io::Result<tempfile::NamedTempFile> {
+        if !self.buf.is_empty() {
+            self.flush_chunk()?;
+        }
+        let Some(mut writer) = self.writer.take() else {
+            return Err(io::Error::other("spool writer closed"));
+        };
+        writer.finish()
+    }
+}
+
+impl Write for PipelinedFileWriter {
+    fn write(&mut self, mut bytes: &[u8]) -> io::Result<usize> {
+        let total = bytes.len();
+        while !bytes.is_empty() {
+            let space = SPOOL_CHUNK_BYTES.saturating_sub(self.buf.len());
+            if space == 0 {
+                self.flush_chunk()?;
+                continue;
+            }
+            let take = bytes.len().min(space);
+            self.buf.extend_from_slice(&bytes[..take]);
+            bytes = &bytes[take..];
+            if self.buf.len() >= SPOOL_CHUNK_BYTES {
+                self.flush_chunk()?;
+            }
+        }
+        Ok(total)
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        self.flush_chunk()
+    }
+}
+
 /// Writes atomically to `path` the sidecar that binds `report` and
 /// `fidelity`, with `annotations` in place of its own, to the CADIR file
 /// `cadir_path` whose SHA-256 is `cadir_sha256`.
@@ -1011,16 +1089,29 @@ fn write_decode_sidecar<R: serde::Serialize + ?Sized>(
     let parent = parent_dir(path);
     let temporary = tempfile::NamedTempFile::new_in(parent)
         .with_context(|| format!("creating temporary output in {}", parent.display()))?;
-    let mut writer = BufWriter::with_capacity(2 << 20, temporary);
-    DecodeSidecar::write_bound(&mut writer, cadir_sha256, report, fidelity, annotations)
-        .with_context(|| format!("writing decode sidecar {}", path.display()))?;
-    writer
-        .write_all(b"\n")
-        .with_context(|| format!("writing decode sidecar {}", path.display()))?;
-    let temporary = writer
-        .into_inner()
-        .map_err(io::IntoInnerError::into_error)
-        .with_context(|| format!("flushing decode sidecar {}", path.display()))?;
+    let temporary = if cadmpeg_core::parallelism() > 1 {
+        let mut writer = PipelinedFileWriter::start(temporary)
+            .with_context(|| format!("starting sidecar writer for {}", path.display()))?;
+        DecodeSidecar::write_bound(&mut writer, cadir_sha256, report, fidelity, annotations)
+            .with_context(|| format!("writing decode sidecar {}", path.display()))?;
+        writer
+            .write_all(b"\n")
+            .with_context(|| format!("writing decode sidecar {}", path.display()))?;
+        writer
+            .finish()
+            .with_context(|| format!("flushing decode sidecar {}", path.display()))?
+    } else {
+        let mut writer = BufWriter::with_capacity(2 << 20, temporary);
+        DecodeSidecar::write_bound(&mut writer, cadir_sha256, report, fidelity, annotations)
+            .with_context(|| format!("writing decode sidecar {}", path.display()))?;
+        writer
+            .write_all(b"\n")
+            .with_context(|| format!("writing decode sidecar {}", path.display()))?;
+        writer
+            .into_inner()
+            .map_err(io::IntoInnerError::into_error)
+            .with_context(|| format!("flushing decode sidecar {}", path.display()))?
+    };
     temporary
         .persist(path)
         .map_err(|error| error.error)
