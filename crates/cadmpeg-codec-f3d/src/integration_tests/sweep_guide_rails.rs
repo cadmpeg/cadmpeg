@@ -94,7 +94,7 @@ fn sweep(settings: Settings) -> (Value, Vec<String>) {
         .next()
         .unwrap_or_else(|| panic!("a sweep: {} {losses:#?}", ir["design"]["features"]));
     assert!(sweeps.next().is_none(), "one sweep");
-    let messages = losses.iter().map(|loss| loss.message.to_string());
+    let messages = losses.iter().map(|loss| loss.message.clone());
     (sweep["value"].clone(), messages.collect())
 }
 

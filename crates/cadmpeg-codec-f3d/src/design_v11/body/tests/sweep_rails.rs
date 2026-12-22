@@ -58,7 +58,7 @@ fn a_guide_rail_sweep_states_its_scaling_or_charges_it() {
         };
         *slot = Some(DesignSweepScope {
             construction: Some(DesignSweepConstruction {
-                operation: DesignExtrudeOperation::NewBody,
+                operation: DesignExtrudeOperation::Join,
                 operation_offset: 0,
                 values: crate::test_support::reals([1.0, 0.0, 1.0, 0.0, 0.0, taper]).to_vec(),
                 record_indexes: (30..36).collect(),
