@@ -271,7 +271,7 @@ fn bounded_arc_must_bulge_outside_and_follow_its_source_interval() {
             source_carriers: &carriers,
         };
         assert_eq!(
-            outer_region(&lp, &plane, points.to_vec(), &world, evidence, false).is_some(),
+            outer_region(&lp, &plane, &points, &world, evidence).is_some(),
             valid
         );
     }
@@ -287,6 +287,177 @@ fn disjoint_regions_require_simple_boundaries() {
     assert!(!simple_polygon(&crossed));
     assert!(!simple_polygon(&touching));
     assert!(!simple_polygon(&reversed_edge));
+}
+
+#[test]
+fn major_arc_outer_cycle_contains_a_hole_outside_its_chord_polygon() {
+    fn line_curve(id: u32, start: [f64; 3], end: [f64; 3]) -> Curve {
+        let direction = Point3::from(end)
+            .vector_from(Point3::from(start))
+            .unit()
+            .expect("direction");
+        Curve {
+            id: CurveId::compose(&crate::identity::VISIBGEOM_CURVE, id),
+            geometry: CurveGeometry::Solved(SolvedCurveGeometry::Line(
+                LineCurve::try_new(Point3::from(start), direction).expect("line"),
+            )),
+            parameter_range: None,
+            source_object: None,
+        }
+    }
+
+    fn circle_curve(
+        id: u32,
+        center: [f64; 3],
+        reference: [f64; 3],
+        radius: f64,
+        range: [f64; 2],
+    ) -> Curve {
+        Curve {
+            id: CurveId::compose(&crate::identity::VISIBGEOM_CURVE, id),
+            geometry: CurveGeometry::Solved(SolvedCurveGeometry::Circle(
+                CircleCurve::try_new(
+                    Point3::from(center),
+                    Vector3::new(0.0, 0.0, 1.0),
+                    Vector3::from(reference),
+                    radius,
+                )
+                .expect("circle"),
+            )),
+            parameter_range: IncreasingParameterInterval::new(range),
+            source_object: None,
+        }
+    }
+
+    let groups = |hole_center: [f64; 2], hole_radius: f64| {
+        let high = 5.0 * 3.0_f64.sqrt();
+        let outer_points = [
+            [5.0, high, 0.0],
+            [5.0, 11.0, 0.0],
+            [-5.0, 11.0, 0.0],
+            [-5.0, high, 0.0],
+        ];
+        let mut curves = Vec::new();
+        let mut bindings = Vec::new();
+        let mut vertices = BTreeMap::new();
+        for (index, point) in outer_points.iter().enumerate() {
+            let vertex = u32::try_from(index).expect("index") + 1;
+            vertices.insert(vertex, *point);
+            if index < 3 {
+                let id = vertex;
+                curves.push(line_curve(id, *point, outer_points[index + 1]));
+                bindings.push(crate::topology::HalfEdgeVertexIncidence {
+                    half_edge: HalfEdgeId {
+                        curve_id: id,
+                        side: crate::topology::Side::Zero,
+                    },
+                    start_vertex_id: NonZeroU32::new(vertex).expect("vertex"),
+                    end_vertex_id: NonZeroU32::new(vertex + 1),
+                });
+            }
+        }
+        let end = outer_points[3];
+        curves.push(circle_curve(
+            4,
+            [0.0, 0.0, 0.0],
+            [end[0] / 10.0, end[1] / 10.0, 0.0],
+            10.0,
+            [0.0, 5.0 * std::f64::consts::PI / 3.0],
+        ));
+        bindings.push(crate::topology::HalfEdgeVertexIncidence {
+            half_edge: HalfEdgeId {
+                curve_id: 4,
+                side: crate::topology::Side::Zero,
+            },
+            start_vertex_id: NonZeroU32::new(4).expect("vertex"),
+            end_vertex_id: NonZeroU32::new(1),
+        });
+        vertices.insert(5, [hole_center[0] + hole_radius, hole_center[1], 0.0]);
+        vertices.insert(6, [hole_center[0] - hole_radius, hole_center[1], 0.0]);
+        curves.push(circle_curve(
+            5,
+            [hole_center[0], hole_center[1], 0.0],
+            [1.0, 0.0, 0.0],
+            hole_radius,
+            [0.0, std::f64::consts::PI],
+        ));
+        curves.push(circle_curve(
+            6,
+            [hole_center[0], hole_center[1], 0.0],
+            [-1.0, 0.0, 0.0],
+            hole_radius,
+            [0.0, std::f64::consts::PI],
+        ));
+        for (curve_id, start, end) in [(5, 5, 6), (6, 6, 5)] {
+            bindings.push(crate::topology::HalfEdgeVertexIncidence {
+                half_edge: HalfEdgeId {
+                    curve_id,
+                    side: crate::topology::Side::Zero,
+                },
+                start_vertex_id: NonZeroU32::new(start).expect("vertex"),
+                end_vertex_id: NonZeroU32::new(end),
+            });
+        }
+        let half_edge = |curve_id| HalfEdgeId {
+            curve_id,
+            side: crate::topology::Side::Zero,
+        };
+        let loops = [
+            crate::test_support::closed_loop(NonZeroU32::new(1), (1..=4).map(half_edge).collect()),
+            crate::test_support::closed_loop(NonZeroU32::new(1), (5..=6).map(half_edge).collect()),
+        ];
+        let incidence = bindings
+            .iter()
+            .map(|binding| (binding.half_edge, binding))
+            .collect();
+        let surface = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
+            PlaneSurface::try_new(
+                Point3::new(0.0, 0.0, 0.0),
+                Vector3::new(0.0, 0.0, 1.0),
+                Vector3::new(1.0, 0.0, 0.0),
+            )
+            .expect("plane"),
+        ));
+        let arena = cadmpeg_core::decode::DecodeArena::new();
+        let policy = cadmpeg_core::decode::DecodePolicy::default();
+        let (ctx, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes(&[], &arena, &policy)
+            .expect("context");
+        let nonlinear = BTreeSet::from([4, 5, 6]);
+        let carriers = crate::decode::source_carriers::SourceUnitCarriers::default();
+        let groups = partition(
+            &ctx,
+            &loops.iter().collect::<Vec<_>>(),
+            (1, &surface),
+            &incidence,
+            &vertices,
+            &NativePcurveCandidates::new(),
+            NativeCurveEvidence {
+                typed_nonlinear_curve_ids: &nonlinear,
+                model_curves: &curves,
+                curve_positions: &crate::decode::uniqueness::NumberedIdentityPositions::new(
+                    curves.iter().map(|curve| curve.id.as_str()),
+                    "creo:visibgeom:curve#",
+                ),
+                source_carriers: &carriers,
+            },
+        )
+        .expect("partition operation");
+        groups.map(|groups| {
+            groups
+                .into_iter()
+                .map(|group| {
+                    group
+                        .into_iter()
+                        .map(|lp| lp.half_edges()[0].curve_id)
+                        .collect::<Vec<_>>()
+                })
+                .collect::<Vec<_>>()
+        })
+    };
+
+    assert_eq!(groups([0.0, 0.0], 1.0), Some(vec![vec![1, 5]]));
+    assert_eq!(groups([0.0, 12.0], 1.0), None);
+    assert_eq!(groups([0.0, 0.0], 10.5), None);
 }
 
 #[test]
