@@ -1158,6 +1158,9 @@ fn mark_current(entries: &mut [Entry<'_>], heads: &[Option<i64>], others: &[usiz
 /// How a body of a state takes an owner that the file does not state for it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 enum Rule {
+    /// The owner proven by the body's `BodyPresentation` terminal Body-container
+    /// back-reference chain.
+    Container,
     /// The owner that its entity cluster gives it, as for a live body with no
     /// Body-container owner.
     Cluster,
@@ -1229,14 +1232,20 @@ impl Consumed {
                 .filter_map(|body| current.owners().get(body))
                 .collect::<BTreeSet<_>>()
                 .into_iter();
-            let owner = match (found.next(), found.next()) {
-                (Some(owner), None) => Some((owner, Rule::Cluster)),
-                (Some(_), Some(_)) => None,
-                (None, _) => pair
-                    .and_then(|pair| pair.definition.as_ref())
-                    .filter(|definition| defined.contains(definition))
-                    .map(|definition| (definition, Rule::Cluster))
-                    .or(history.map(|owner| (owner, Rule::Assumed))),
+            let owner = match pair
+                .and_then(|pair| pair.container_owner.as_ref())
+                .filter(|definition| defined.contains(definition))
+            {
+                Some(owner) => Some((owner, Rule::Container)),
+                None => match (found.next(), found.next()) {
+                    (Some(owner), None) => Some((owner, Rule::Cluster)),
+                    (Some(_), Some(_)) => None,
+                    (None, _) => pair
+                        .and_then(|pair| pair.definition.as_ref())
+                        .filter(|definition| defined.contains(definition))
+                        .map(|definition| (definition, Rule::Cluster))
+                        .or(history.map(|owner| (owner, Rule::Assumed))),
+                },
             };
             match owner {
                 Some((owner, rule)) => {
@@ -1714,16 +1723,17 @@ fn marked(
 ) -> Vec<LossNote> {
     marks
         .iter()
-        .map(|((history, rule, owner), bodies)| {
+        .filter_map(|((history, rule, owner), bodies)| {
             let stream = histories[*history].blob.stream;
             let bodies = join(bodies.iter().map(BodyId::as_str));
             match rule {
-                Rule::Cluster => F3dLossCode::ComponentBodyOwnerFallback.note(format!(
+                Rule::Container => None,
+                Rule::Cluster => Some(F3dLossCode::ComponentBodyOwnerFallback.note(format!(
                     "scope {definition}: the states after its timeline items give the consumed bodies {bodies} of {stream} the owner {owner} that their entity cluster places them in, because their body-map pairs state no Body-container component owner."
-                )),
-                Rule::Assumed => F3dLossCode::HistoryStateOwnerAssumed.note(format!(
+                ))),
+                Rule::Assumed => Some(F3dLossCode::HistoryStateOwnerAssumed.note(format!(
                     "scope {definition}: the states after its timeline items give the bodies {bodies} of {stream} the owner {owner} of the current bodies of that history; the file states no owner for them."
-                )),
+                ))),
             }
         })
         .collect()
@@ -2169,7 +2179,14 @@ impl<'r> Reader<'r, '_> {
             .map(|_| Consumed::default())
             .collect::<Vec<_>>();
         let mut keyed = vec![
-            BTreeMap::<u64, (BTreeSet<BodyId>, BTreeSet<&ProductDefinitionId>)>::new();
+            BTreeMap::<
+                u64,
+                (
+                    BTreeSet<BodyId>,
+                    BTreeSet<&ProductDefinitionId>,
+                    BTreeSet<&ProductDefinitionId>,
+                ),
+            >::new();
             histories.len()
         ];
         let positions = self
@@ -2204,6 +2221,7 @@ impl<'r> Reader<'r, '_> {
             if let Some(pair) = self.pairs.get(binding.id().as_str()) {
                 entry.0.extend(pair.peers.iter().cloned());
                 entry.1.extend(&pair.definition);
+                entry.2.extend(&pair.container_owner);
             }
             let consumer = binding
                 .consumers
@@ -2226,14 +2244,19 @@ impl<'r> Reader<'r, '_> {
         for ((consumed, keyed), history) in out.iter_mut().zip(keyed).zip(owners) {
             let pairs = keyed
                 .into_iter()
-                .map(|(key, (peers, definitions))| {
+                .map(|(key, (peers, definitions, container_owners))| {
                     let mut definitions = definitions.into_iter();
                     let definition = definitions.next().filter(|_| definitions.next().is_none());
+                    let mut container_owners = container_owners.into_iter();
+                    let container_owner = container_owners
+                        .next()
+                        .filter(|_| container_owners.next().is_none());
                     (
                         key,
                         HistoryPairOwner {
                             peers,
                             definition: definition.cloned(),
+                            container_owner: container_owner.cloned(),
                         },
                     )
                 })
@@ -2678,7 +2701,7 @@ impl<'r> Reader<'r, '_> {
                     let owner = if chain.held[at].contains(body) {
                         current.owners().get(body).map(|owner| (owner, None))
                     } else if let Some((owner, rule)) = consumed[at].get(body) {
-                        Some((owner, Some(*rule)))
+                        Some((owner, (*rule != Rule::Container).then_some(*rule)))
                     } else {
                         chain.owners[at]
                             .as_ref()
