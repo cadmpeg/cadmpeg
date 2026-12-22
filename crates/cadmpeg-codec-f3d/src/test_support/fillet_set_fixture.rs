@@ -2,8 +2,9 @@
 //! A generated design with one parameter-owned `Fillet` scope.
 
 use super::streams_fixture::{
-    append_companion, append_owner, design_metastream_with_records, generated_design_bulkstream,
-    generated_design_types, GeneratedDesignMetastreamVariant,
+    append_companion, append_owner, append_timeline, design_metastream_with_records,
+    generated_design_bulkstream, generated_design_types, GeneratedDesignMetastreamVariant,
+    TIMELINE_TYPE,
 };
 use super::zip_fixture::f3d_with_smbh_and_instance_properties_and_design_with_metastream;
 use super::{indexed_header, lp_utf16, push_reference_u64};
@@ -271,7 +272,7 @@ fn scope(count: u32, references: &[u64]) -> Vec<u8> {
     out
 }
 
-/// An archive whose one `Fillet` has `sets`.
+/// An archive whose one timeline item is a `Fillet` with `sets`.
 pub(crate) fn f3d_with_fillet(smbh: &[u8], sets: &[Set]) -> Vec<u8> {
     let (bytes, records) = generated_design_bulkstream();
     let mut types: Vec<(&str, &str, u32, &str, &[u64])> =
@@ -295,6 +296,13 @@ pub(crate) fn f3d_with_fillet(smbh: &[u8], sets: &[Set]) -> Vec<u8> {
     for (guid, entities) in TYPES.into_iter().zip(&stream.entities) {
         types.push((guid, BASE_TYPE, 1, "Fusion", entities));
     }
+    append_timeline(
+        &mut stream.bytes,
+        &mut stream.records,
+        types.len(),
+        u64::from(SCOPE),
+    );
+    types.push(TIMELINE_TYPE);
     let metastream = design_metastream_with_records(&types, &stream.records);
     f3d_with_smbh_and_instance_properties_and_design_with_metastream(
         smbh,
