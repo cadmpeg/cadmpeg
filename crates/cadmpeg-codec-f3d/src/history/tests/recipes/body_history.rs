@@ -345,6 +345,23 @@ fn disputed_case(
     last_clause: u64,
     edit: impl FnOnce(&mut AsmHistoricalTopology),
 ) -> (Option<i64>, Option<i64>) {
+    let (slot, disputed, _) = charged_case(design_id, selector, links, clauses, last_clause, edit);
+    (slot, disputed)
+}
+
+/// `disputed_case` with the codes of the losses that the binding charges.
+fn charged_case(
+    design_id: &str,
+    selector: u32,
+    links: &[(i64, i64)],
+    clauses: &[&[&str]],
+    last_clause: u64,
+    edit: impl FnOnce(&mut AsmHistoricalTopology),
+) -> (
+    Option<i64>,
+    Option<i64>,
+    Vec<cadmpeg_ir::report::loss::LossKind>,
+) {
     const CLAUSE_BYTES: u64 = 12;
     let relation = |owner_ref, member_refs| AsmHistoricalRelation {
         owner_ref,
@@ -408,6 +425,7 @@ fn disputed_case(
                     body,
                     design_id: "308".into(),
                     design_reference,
+                    length_assumed: false,
                 },
             )
             .collect(),
@@ -442,7 +460,7 @@ fn disputed_case(
         recipe_index: 0,
         record_index: None,
     };
-    bind_body_recipe_operand_history_candidates(
+    let losses = bind_body_recipe_operand_history_candidates(
         &mut operands,
         std::slice::from_ref(&recipe),
         std::slice::from_ref(&scope),
@@ -452,7 +470,42 @@ fn disputed_case(
     (
         operands[0].resolved_body_slot,
         operands[0].disputed_body_slot,
+        losses.into_iter().map(|loss| loss.code).collect(),
     )
+}
+
+#[test]
+fn a_body_operand_that_only_a_link_of_another_stated_length_names_is_charged() {
+    let assume = |topology: &mut AsmHistoricalTopology| {
+        topology.body_design_links = topology
+            .body_design_links
+            .iter()
+            .cloned()
+            .map(|mut link| {
+                link.length_assumed = true;
+                link
+            })
+            .collect();
+    };
+    let links = [(7, 5), (8, 6)];
+    let both = clause_faces(true);
+    assert_eq!(
+        charged_case("308", 5, &links, &[both], 301, assume),
+        (
+            Some(7),
+            None,
+            vec![crate::loss::F3dLossCode::BodyLinkLengthAssumed.kind()]
+        )
+    );
+    assert_eq!(
+        charged_case("308", 5, &links, &[both], 301, |_| {}),
+        (Some(7), None, Vec::new())
+    );
+    let own_face: &[&str] = &["f3d:brep:entity#70"];
+    assert_eq!(
+        charged_case("308", 5, &links, &[own_face], 301, assume),
+        (Some(7), None, Vec::new())
+    );
 }
 
 #[test]

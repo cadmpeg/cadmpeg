@@ -544,9 +544,19 @@
           },
           {
             "id": "f3d:design:persistent-design-link#19:1",
+            "design_id": "900",
+            "design_reference": 42,
+            "ordinal": 1,
+            "target": {
+              "kind": "body",
+              "value": "f3d:brep:entity#1"
+            }
+          },
+          {
+            "id": "f3d:design:persistent-design-link#19:2",
             "design_id": "322",
             "design_reference": 7,
-            "ordinal": 1,
+            "ordinal": 2,
             "target": {
               "kind": "body",
               "value": "f3d:brep:entity#1"
@@ -626,6 +636,18 @@
     },
     "coverage": {},
     "losses": [
+      {
+        "code": {
+          "kind": "namespaced",
+          "value": {
+            "namespace": "f3d",
+            "code": "geometry.body-link-length-assumed",
+            "kind": "decode_diagnostic"
+          }
+        },
+        "severity": "warning",
+        "message": "1 body group(s) of the solved bodies state a length other than the length of their Design id; each is assumed to link that Design entity."
+      },
       {
         "code": {
           "kind": "namespaced",

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use super::{persistent_design_links, persistent_subentity_tags, Brep};
+use super::{body_link_groups, persistent_design_links, persistent_subentity_tags, Brep};
 use crate::records::recipes::CreationTimestamp;
 use crate::records::sketch_links::{PersistentDesignLink, PersistentSubentityTag, SketchCurveLink};
 use cadmpeg_asm::brep::annotations::AnnotationRecord;
@@ -150,7 +150,7 @@ fn generic_tag_payload_binds_legacy_body_design_links() {
 }
 
 #[test]
-fn a_body_group_links_a_design_id_of_the_length_that_it_states() {
+fn a_body_group_links_its_design_id_and_tells_whether_it_states_its_length() {
     for (version, terminators) in [(2, 1), (3, 2)] {
         let groups = [
             (3, "301", 1),
@@ -177,13 +177,24 @@ fn a_body_group_links_a_design_id_of_the_length_that_it_states() {
                 })
                 .collect(),
         );
-        let links = persistent_design_links(&attribute).unwrap();
+        let read = body_link_groups(&attribute).unwrap();
         assert_eq!(
-            links
-                .iter()
-                .map(|link| (link.ordinal, link.design_id.as_str(), link.design_reference))
+            read.iter()
+                .map(|group| (
+                    group.link.ordinal,
+                    group.link.design_id.as_str(),
+                    group.link.design_reference,
+                    group.states_length
+                ))
                 .collect::<Vec<_>>(),
-            [(0, "301", 1), (1, "1092", 7), (2, "12345", 27), (3, "9", 2)]
+            [
+                (0, "301", 1, true),
+                (1, "1092", 7, true),
+                (2, "900", 42, false),
+                (3, "1096", 5, false),
+                (4, "12345", 27, true),
+                (5, "9", 2, true)
+            ]
         );
     }
 }
