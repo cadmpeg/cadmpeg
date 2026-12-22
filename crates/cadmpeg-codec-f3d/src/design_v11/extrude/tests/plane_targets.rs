@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::*;
+use cadmpeg_ir::design::construction::ScalarDimension;
 
 /// An extrusion of the sketch on the xy plane to `offset` mm past the work
 /// plane at (5, 0, 0) whose z axis is `normal` and whose y axis is +Y.
