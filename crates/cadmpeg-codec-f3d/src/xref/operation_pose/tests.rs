@@ -241,6 +241,48 @@ fn a_table_without_entries_states_no_pose_and_no_loss() {
 }
 
 #[test]
+fn a_table_that_names_an_occurrence_and_has_no_entries_stays_native() {
+    let ctx = cadmpeg_core::decode::test_support::service_decode_context();
+    let entryless = |body: Vec<u8>, component_at: usize| {
+        let mut body = body;
+        body.truncate(component_at + local_reference(3).len());
+        body.extend(u32::MAX.to_le_bytes());
+        body.extend(0_u32.to_le_bytes());
+        body
+    };
+    let one = local_reference(10).len();
+    for (version, body, component_at) in [
+        (0, frame(2, true), 15 + 4 + 2 + 4 + 4 + one),
+        (1, frame(6, true), 15 + 4 + 6 + 4 + 4 + one),
+        (4, frame(6, true), 15 + 4 + 6 + 4 + 4 + one),
+        (
+            4,
+            path_ordinal_frame(&[12, 10], 2, &[1, 2]),
+            15 + 4 + 6 + 4 + 4 + 2 * one + 5 + 8,
+        ),
+    ] {
+        let read = |body: &[u8]| {
+            let mut table = OperationTables::default();
+            register(
+                &ctx,
+                &mut table,
+                "Design/BulkStream.dat",
+                body,
+                Some(version),
+            )
+            .unwrap();
+            (table.poses.len(), table.native)
+        };
+        assert_eq!(read(&body), (1, 0), "version {version}");
+        assert_eq!(
+            read(&entryless(body, component_at)),
+            (0, 1),
+            "version {version}"
+        );
+    }
+}
+
+#[test]
 fn a_version_4_table_that_fits_neither_layout_stays_native() {
     let ctx = cadmpeg_core::decode::test_support::service_decode_context();
     let native = |body: &[u8]| {
@@ -583,8 +625,8 @@ fn operation_pose_updates_every_instance_of_one_definition() {
 }
 
 #[test]
-fn applied_version_4_table_charges_the_path_ordinal_loss() {
-    for (path_ordinal, charged) in [(None, false), (Some(7), true)] {
+fn an_applied_table_with_a_one_reference_path_charges_no_frame_loss() {
+    for path_ordinal in [None, Some(7)] {
         let (mut ir, mut poses) = model();
         for pose in poses.values_mut() {
             pose.path_ordinal = path_ordinal;
@@ -592,11 +634,13 @@ fn applied_version_4_table_charges_the_path_ordinal_loss() {
         let mut losses = Vec::new();
         let ctx = cadmpeg_core::decode::test_support::service_decode_context();
         project(&ctx, &mut ir, &poses, &BTreeSet::new(), &mut losses).unwrap();
-        assert_eq!(
+        assert!(losses
+            .iter()
+            .any(|loss| loss.code == F3dLossCode::OperationPoseApplied.kind()));
+        assert!(
             losses
                 .iter()
-                .any(|loss| loss.code == F3dLossCode::OperationPosePathOrdinalAssumed.kind()),
-            charged,
+                .all(|loss| loss.code != F3dLossCode::OperationPosePathOrdinalAssumed.kind()),
             "{path_ordinal:?}"
         );
     }
@@ -1100,8 +1144,12 @@ fn version_0_to_3_multi_reference_paths_pose_occurrences_and_drop_removed_tails(
         .unwrap()
         .clone();
     let poses = BTreeMap::from([(inner_reference.id, pose)]);
-    project(&ctx, &mut ir, &poses, &BTreeSet::new(), &mut Vec::new()).unwrap();
+    let mut losses = Vec::new();
+    project(&ctx, &mut ir, &poses, &BTreeSet::new(), &mut losses).unwrap();
     assert!((ir.model.occurrences[0].transform.unwrap().rows()[0][3] - 25.0).abs() < 1e-9);
+    assert!(losses
+        .iter()
+        .any(|loss| loss.code == F3dLossCode::OperationPosePathOrdinalAssumed.kind()));
 }
 
 /// A version-4 table with an empty path, the path-ordinal marker `marker`

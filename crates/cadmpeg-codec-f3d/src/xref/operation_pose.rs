@@ -48,8 +48,8 @@ pub(super) struct DirectPose {
 enum ParsedTable {
     Pose(DirectPose),
     Removed,
-    /// A table with no entries, such as that of the root instance: it states
-    /// no pose.
+    /// A table with no path and no entries, such as that of the root instance: it
+    /// states no pose.
     Empty,
 }
 
@@ -233,7 +233,11 @@ fn parse_form(body: &[u8], form: TableForm) -> Option<ParsedTable> {
     let header = parse_header(body, form)?;
     let (cursor, entries) = parse_entries(body, header.next_offset)?;
     let Some(last) = entries.last() else {
-        return Some(ParsedTable::Empty);
+        // A table that names an occurrence and has no entry for it stays native.
+        return header
+            .path_record_indices
+            .is_empty()
+            .then_some(ParsedTable::Empty);
     };
     let target_record_index = *header.path_record_indices.last()?;
     if cursor != entries.len().checked_sub(1) {
@@ -454,8 +458,28 @@ pub(crate) fn read(
 }
 
 /// The pose histories of each Design stream of `scan`, by native scope, with
-/// the local occurrences of `ir` that they can name.
+/// the local occurrences of `ir` that they can name. None are given where a
+/// record index that they need is malformed, or where they do not fit the
+/// resource limits that `ctx` has left: the states then hold the current poses.
 pub(crate) fn histories(
+    ctx: &DecodeContext<'_>,
+    scan: &crate::container::ContainerScan<'_>,
+    ir: &cadmpeg_ir::CadIr,
+) -> Result<BTreeMap<String, StreamPoseHistories>, CodecError> {
+    let arena = cadmpeg_core::decode::DecodeArena::new();
+    let local = ctx.checkpoint().resume(&arena);
+    match read_histories(&local, scan, ir) {
+        Err(error @ CodecError::Io(_)) => Err(error),
+        Ok(streams)
+            if local.resource_refusal().is_none() && ctx.accept_trace(&local.take_trace()) =>
+        {
+            Ok(streams)
+        }
+        Ok(_) | Err(_) => Ok(BTreeMap::new()),
+    }
+}
+
+fn read_histories(
     ctx: &DecodeContext<'_>,
     scan: &crate::container::ContainerScan<'_>,
     ir: &cadmpeg_ir::CadIr,

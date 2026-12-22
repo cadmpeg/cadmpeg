@@ -97,7 +97,7 @@ pub(crate) enum F3dLossCode {
     SceneOverrideUnbound,
     /// A direct operation-table pose is applied uniformly to its definition.
     OperationPoseApplied,
-    /// A version-four operation table is applied with its path-ordinal value read as leaving the pose unchanged.
+    /// The pose of an operation table with a path of several occurrences is taken to stand in the frame of the outer occurrence.
     OperationPosePathOrdinalAssumed,
     /// A version-two or version-three operation table is applied with the pose semantics of version one.
     OperationPoseVersionAssumed,

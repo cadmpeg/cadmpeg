@@ -630,3 +630,55 @@ fn a_body_that_moves_to_a_new_component_changes_its_owner_at_its_item() {
         BTreeMap::from([(2, (1, 0, 1)), (4, (2, 0, 2)), (5, (1, 1, 2))])
     );
 }
+
+/// The save `bytes` with the offsets of the first two entries of the ACT
+/// secondary record index exchanged, so that they do not increase.
+fn with_unordered_act_index(bytes: &[u8]) -> Vec<u8> {
+    use std::io::{Read, Write};
+    const ACT_META: &str = "FusionAssetName[Active]/FusionACTSegmentType1/MetaStream.dat";
+    let mut archive = zip::ZipArchive::new(Cursor::new(bytes)).unwrap();
+    let mut out = zip::ZipWriter::new(Cursor::new(Vec::new()));
+    let options = crate::zip_write::file_options(zip::CompressionMethod::Stored);
+    for ordinal in 0..archive.len() {
+        let mut entry = archive.by_index(ordinal).unwrap();
+        let name = entry.name().unwrap().to_string();
+        let mut payload = Vec::new();
+        entry.read_to_end(&mut payload).unwrap();
+        if name == ACT_META {
+            let meta = crate::metastream::parse(&payload, &name).unwrap();
+            let [first, second, ..] = meta.secondary_records.as_slice() else {
+                panic!("two secondary records");
+            };
+            let index = |offsets: [u64; 2]| {
+                [first.entity_id, offsets[0], second.entity_id, offsets[1]]
+                    .map(u64::to_le_bytes)
+                    .concat()
+            };
+            let stored = index([first.bulk_offset, second.bulk_offset]);
+            let at = payload
+                .windows(stored.len())
+                .position(|window| window == stored)
+                .expect("the secondary index");
+            payload[at..at + stored.len()]
+                .copy_from_slice(&index([second.bulk_offset, first.bulk_offset]));
+        }
+        out.start_file(name.as_str(), options).unwrap();
+        out.write_all(&payload).unwrap();
+    }
+    out.finish().unwrap().into_inner()
+}
+
+#[test]
+fn a_malformed_act_index_leaves_the_current_poses_and_their_loss() {
+    let bytes = with_unordered_act_index(save!("occurrence_states_one_move"));
+    let result = F3dCodec
+        .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
+        .expect("the decode finishes");
+    assert!(charges(&result, F3dLossCode::HistoryStatePosesAssumed));
+    let evaluations = &result.ir().design.evaluations;
+    assert!(!evaluations.is_empty());
+    assert!(evaluations
+        .iter()
+        .filter_map(|evaluation| evaluation.content.as_ref())
+        .all(|content| content.delta.poses.is_empty()));
+}

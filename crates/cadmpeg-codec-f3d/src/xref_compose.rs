@@ -951,17 +951,17 @@ pub(crate) mod operation_pose {
                 }
             }
         }
-        let path_ordinals = applied
+        let nested_paths = applied
             .iter()
             .filter(|key| {
                 poses
                     .get(*key)
-                    .is_some_and(|pose| pose.path_ordinal.is_some())
+                    .is_some_and(|pose| pose.path_record_indices.len() >= 2)
             })
             .count();
-        if path_ordinals != 0 {
+        if nested_paths != 0 {
             losses.push(F3dLossCode::OperationPosePathOrdinalAssumed.note(format!(
-                "{path_ordinals} occurrence definition(s) take the pose of a version-four operation table; the path-ordinal value of the table is assumed to leave that pose unchanged (DR-1253)."
+                "{nested_paths} occurrence definition(s) take the pose of an operation table with a path of several occurrences; the pose is assumed to stand in the frame of the outer occurrence (DR-1253)."
             )));
         }
         let assumed_versions = applied

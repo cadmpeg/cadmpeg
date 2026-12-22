@@ -38,8 +38,8 @@
 //! evaluation holds the state that each history has at it, and a loss
 //! names it. The evaluations before it hold the poses that the operation
 //! tables state (`state_poses`); where the tables do not state the change of
-//! the item, they take the current poses and membership, and a loss names
-//! them. Another item that stores no state id
+//! the item, they take the current membership and the current pose of each
+//! occurrence that no table states, and a loss names them. Another item that stores no state id
 //! holds members and poses that the walk does not read: it has no
 //! evaluation, and a loss names it. An item that stores no scope tail, or
 //! a `RemoveBody` whose tail stores no state id,
@@ -1443,7 +1443,8 @@ fn placed(
 
 /// The loss of the evaluations of `emitted` that lie before an item of
 /// `entries` that moves, creates, or re-owns occurrences and whose change
-/// `poses` does not read, if any: they take the current poses and occurrence membership.
+/// `poses` does not read, if any: they take the current membership, and the
+/// current pose of each occurrence that `poses` has no poses of.
 fn poses_assumed(
     definition: &ProductDefinitionId,
     entries: &[Entry<'_>],
@@ -1472,7 +1473,7 @@ fn poses_assumed(
         .map(|entry| entry.feature.as_str())
         .collect::<BTreeSet<_>>();
     Some(F3dLossCode::HistoryStatePosesAssumed.note(format!(
-        "scope {definition}: the states after features {} take the current occurrence poses and membership: features {} after them move, create, or re-own occurrences, and the decoder reads no earlier pose or membership.",
+        "scope {definition}: the states after features {} take the current membership, and the current pose of each occurrence whose earlier poses no operation table states: features {} after them move, create, or re-own occurrences, and the decoder does not read all that they change.",
         join(features),
         join(after)
     )))

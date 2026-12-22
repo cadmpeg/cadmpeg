@@ -46,7 +46,7 @@ fn a_joint_with_no_state_id_holds_the_state_of_the_item_before_it() {
     assert_eq!(poses.code, F3dLossCode::HistoryStatePosesAssumed.kind());
     assert!(
         poses.message.contains(&format!(
-            "the states after features {} take the current occurrence poses",
+            "the states after features {} take the current membership",
             feature_id("a")
         )) && poses
             .message
@@ -125,7 +125,7 @@ fn a_move_with_no_state_id_holds_the_state_of_the_item_before_it() {
     assert_eq!(poses.code, F3dLossCode::HistoryStatePosesAssumed.kind());
     assert!(
         poses.message.contains(&format!(
-            "the states after features {} take the current occurrence poses",
+            "the states after features {} take the current membership",
             feature_id("a")
         )) && poses
             .message
