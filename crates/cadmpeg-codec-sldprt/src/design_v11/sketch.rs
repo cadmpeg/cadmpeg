@@ -861,6 +861,7 @@ fn block_instances(records: &Records<'_>, out: &mut Sketches) {
             source_settings: NativeOptions::new(),
             native_ref: native_record_id(instance.native_ref.clone()),
         });
+        out.block_instances.insert(instance.id.clone(), id.clone());
         if let (Some(point), Ok(point_id)) = (
             point,
             SketchEntityId::mint(format!("sldprt:model:sketch-entity#block-insertion:{key}")),
@@ -2563,12 +2564,18 @@ mod tests {
             )
             .with_projection_instance(Some(read.nodes[2].id.as_str().to_owned())),
         );
+        assert!(
+            out.block_instances.contains_key(&read.nodes[2].id),
+            "the sketch states the unplaced instance"
+        );
         out.entities.clear();
+        out.block_instances.clear();
         block_instances(&Records::of(&read), &mut out);
         assert!(
             out.entities.is_empty(),
             "an incomplete binding keeps the instance native"
         );
+        assert!(out.block_instances.is_empty());
         let definition_id = SketchEntityId::mint("synthetic:test:entity#definition").unwrap();
         let copy_id = read.sketch_entities[0].id().clone();
         let source = "synthetic:native:curve#one".to_owned();
@@ -2609,6 +2616,10 @@ mod tests {
             ),
         ];
         block_instances(&Records::of(&read), &mut out);
+        assert!(
+            out.block_instances.contains_key(&read.nodes[2].id),
+            "the sketch states the instance, so the feature leaves the timeline"
+        );
         let EntityDefinition::Defined {
             form,
             solved: Some(curve),

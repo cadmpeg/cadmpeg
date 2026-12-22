@@ -643,6 +643,20 @@ pub(crate) fn project(
     losses.extend(typed.operations);
     for feature in &read.nodes {
         if typed.sketches.block_instances.contains_key(&feature.id) {
+            if matches!(
+                feature.role,
+                crate::design_read::nodes::Role::Instance {
+                    placement: None,
+                    ..
+                }
+            ) {
+                losses.push(
+                    SldprtLossCode::DesignSketchBlockInstanceNative.note(format!(
+                        "{}: the sketch states the block instance, and its placement is unread.",
+                        feature.id
+                    )),
+                );
+            }
             continue;
         }
         if let crate::design_read::nodes::Role::Instance {
