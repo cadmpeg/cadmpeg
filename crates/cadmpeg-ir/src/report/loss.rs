@@ -650,6 +650,13 @@ pub struct LossNote {
         deserialize_with = "deserialize_count"
     )]
     pub count: Option<u64>,
+    /// The id of the document entity the loss is about, when one is known.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_entity"
+    )]
+    pub entity: Option<String>,
     /// The ids of the give-up this note charges or notes, which the decode
     /// wrapper reads (CADIR §3.3). The wire form leaves them out.
     #[serde(skip)]
@@ -667,6 +674,7 @@ impl LossNote {
             message: message.into(),
             provenance: None,
             count: None,
+            entity: None,
             give_up: None,
         }
     }
@@ -691,12 +699,20 @@ impl LossNote {
         self.count = Some(count);
         self
     }
+
+    /// Names the document entity this note is about by its id.
+    #[must_use]
+    pub fn with_entity(mut self, entity: impl Into<String>) -> Self {
+        self.entity = Some(entity.into());
+        self
+    }
 }
 
 // Each optional key below names itself in whatever it refuses.
 cadmpeg_core::named_optional_field!(deserialize_strict_floor, Severity, "strict_floor");
 cadmpeg_core::named_optional_field!(deserialize_provenance, SourceProvenance, "provenance");
 cadmpeg_core::named_optional_field!(deserialize_count, u64, "count");
+cadmpeg_core::named_optional_field!(deserialize_entity, String, "entity");
 
 #[cfg(test)]
 mod tests;
