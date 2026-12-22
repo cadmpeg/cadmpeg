@@ -1857,11 +1857,13 @@ fn incomplete_reference_after_a_fixed_width_field_keeps_the_payload() {
 #[test]
 fn every_complete_reference_form_follows_a_field_key() {
     use super::PayloadField;
-    let cases: [(&[u8], u32); 4] = [
+    let cases: [(&[u8], u32); 6] = [
         (&[0x86], 5),
         (&[0x80, 5, 0, 0, 0], 5),
         (&[0xd9, 0x3e], 2110),
         (&[0x81, 0xd9, 0x3e], 2110),
+        (&[0x81, 0x80, 5, 0, 0, 0], 5),
+        (&[0x81, 0x32, 5, 0, 0, 0], 5),
     ];
     for (reference, value) in cases {
         let mut bytes = vec![0x32, 6, 0, 0, 0];
@@ -1881,6 +1883,10 @@ fn every_complete_reference_form_follows_a_field_key() {
             "{reference:02x?}"
         );
     }
+    // A fixed-width token that leaves no terminator does not follow a key.
+    let truncated = decode_payload(&[0x32, 6, 0, 0, 0, 0x81, 0x32, 5, 0, 0, 0xfe]).unwrap();
+    let is_key = |field: &PayloadField| matches!(field, PayloadField::Scalar { .. });
+    assert!(!truncated.fields.iter().any(is_key));
 }
 
 #[test]
@@ -1957,12 +1963,13 @@ fn positional_tokens_restore_the_atom_after_a_field_key() {
     use super::PayloadField;
     let atom = |value| PayloadField::Atom { value, offset: 5 };
     let reference = |value| PayloadField::Reference { value, offset: 5 };
-    let cases: [(&[u8], PayloadField); 5] = [
+    let cases: [(&[u8], PayloadField); 6] = [
         (&[0x86], atom(6)),
         (&[0xd9, 0x3e], atom(2111)),
         (&[0x80, 6, 0, 0, 0], atom(6)),
         (&[0x81, 0x86], reference(5)),
         (&[0x81, 0xd9, 0x3e], reference(2110)),
+        (&[0x81, 0x32, 5, 0, 0, 0], reference(5)),
     ];
     for (token, expected) in cases {
         let mut bytes = vec![0x32, 7, 0, 0, 0];
