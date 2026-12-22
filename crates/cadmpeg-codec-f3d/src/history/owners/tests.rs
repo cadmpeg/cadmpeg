@@ -37,6 +37,8 @@ struct Document {
     sketches: Sketches,
     listed: BTreeMap<SketchId, ProductDefinitionId>,
     implicit_roots: BTreeSet<ProductDefinitionId>,
+    /// The component record of each joint, by scope id.
+    joints: HashMap<String, Option<u32>>,
 }
 
 impl Document {
@@ -65,6 +67,7 @@ impl Document {
             sketches: Sketches::default(),
             listed: BTreeMap::new(),
             implicit_roots: BTreeSet::new(),
+            joints: HashMap::new(),
         }
     }
 
@@ -164,6 +167,7 @@ impl Document {
             bodies: &[],
             listed: &self.listed,
             implicit_roots: &self.implicit_roots,
+            joints: &self.joints,
         };
         let native = &self.native;
         let parameters = crate::design::parameters::read(
@@ -257,6 +261,39 @@ fn a_feature_before_every_naming_space_has_no_owner() {
     let (owned, losses) = document.read();
     assert!(owned[0].owner.is_none());
     assert!(losses.is_empty());
+}
+
+/// A joint stored after the second component belongs to the component that its
+/// owner collection names, and to none where it names none.
+#[test]
+fn a_joint_belongs_to_the_component_of_its_owner_collection() {
+    for kind in [DesignFeatureKind::Assemble, DesignFeatureKind::AsBuilt] {
+        for (component, owner) in [(Some(10), Some(0)), (Some(30), Some(1)), (None, None)] {
+            let mut document = Document::new([(5, kind.clone()), (40, kind.clone())]);
+            for record in [5, 40] {
+                let id = document.scope(record).id.clone();
+                document.joints.insert(id, component);
+                assert_eq!(document.owner(record), owner, "{record} {component:?}");
+            }
+            let (_, losses) = document.read();
+            assert_eq!(losses.len(), if component.is_some() { 0 } else { 2 });
+            assert!(losses
+                .iter()
+                .all(|loss| loss.code == F3dLossCode::AssemblyJointOwnerUnread.kind()));
+        }
+    }
+}
+
+/// In a stream of one component, a joint without a read owner collection
+/// belongs to that component.
+#[test]
+fn a_joint_of_a_sole_component_belongs_to_it() {
+    let mut document = Document::new([(40, DesignFeatureKind::Assemble)]);
+    document.native.design_component_naming_spaces.remove(0);
+    let id = document.scope(40).id.clone();
+    document.joints.insert(id, None);
+    assert_eq!(document.owner(40), Some(1));
+    assert!(document.read().1.is_empty());
 }
 
 #[test]

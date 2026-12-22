@@ -61332,7 +61332,7 @@ kind = "byte"
 section = "3.1"
 anchor = "The typed context owner tail"
 size = 172
-parsed_by = "crates/cadmpeg-codec-f3d/src/design/decode/scopes/occurrence_transfer.rs"
+parsed_by = "crates/cadmpeg-codec-f3d/src/design/decode/scopes/component_context.rs"
 
 [[record.field]]
 name = "collection_reference"

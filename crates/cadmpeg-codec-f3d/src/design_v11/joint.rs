@@ -201,20 +201,27 @@ impl<'a> Places<'a> {
     }
 
     /// The path from `owner` to the occurrence that a rigid-group connector
-    /// names; empty where it names the root of `owner`. The walk goes down
+    /// names; that to `home` where it names a root, which is empty where `home`
+    /// is `owner`. The walk goes down
     /// through the definition each occurrence places, so the stored keys pick
     /// the placement of a definition that several occurrences place. `None`
     /// where a key names no single child.
     fn member_path(
         &self,
         connector: &Connector,
+        home: &ProductDefinitionId,
         owner: &ProductDefinitionId,
     ) -> Option<OccurrencePath> {
         let operand = &connector.operand;
         let (start, below) = match &operand.container {
             OperandContainer::Root => {
-                return (operand.object == ZERO_GUID && operand.subelements.is_empty())
-                    .then(|| OccurrencePath(Vec::new()));
+                if operand.object != ZERO_GUID || !operand.subelements.is_empty() {
+                    return None;
+                }
+                return self
+                    .placement(home, owner)
+                    .ok()
+                    .map(|path| path.unwrap_or(OccurrencePath(Vec::new())));
             }
             OperandContainer::Occurrence {
                 occurrence,
@@ -339,11 +346,11 @@ impl<'a> Inputs<'a> {
 /// feature that does not restate keeps its operation, and a loss names it. A
 /// rigid group states every joint of its scope.
 ///
-/// A feature keeps its component. Where the connector paths do not start at
-/// a component other than the scope's definition and do start at the
-/// scope's definition, a joint's picks reach their occurrences through the
-/// scope's definition; a rigid group's member paths start at the scope's
-/// definition, and the group gives up its component.
+/// A joint keeps its component. Where the component has no path to each
+/// occurrence that a connector names and the scope's definition has one, the
+/// picks reach their occurrences through the scope's definition. A rigid group
+/// whose component has no such path gives it up, with a loss: its member paths
+/// start at the scope's definition.
 pub(super) fn project(
     features: &mut [Feature],
     owner: &ProductDefinitionId,
@@ -370,6 +377,7 @@ pub(super) fn project(
     let mut rigid_groups = Vec::new();
     let mut native_ranges = Vec::new();
     let mut unread_ranges = Vec::new();
+    let mut omitted = Vec::new();
     for feature in features.iter_mut() {
         if !matches!(
             feature.definition.operation,
@@ -398,26 +406,23 @@ pub(super) fn project(
             }
             continue;
         };
+        let component = feature.component.clone();
         let site = |at, context_owner| Site {
             owner: at,
             context_owner,
-            scope: owner,
+            home: component.as_ref().unwrap_or(owner),
             definitions: &definitions,
             coupled: &coupled,
             inputs,
         };
         let source = inputs.source(joint);
-        let component = feature.component.clone();
-        // The naming space that holds a scope in the rigid-group layout can be
-        // that of a part, which does not list the joint or the group.
-        let unlisted = source.group || source.rigid.is_some();
         let (site, cleared) = match &component {
             Some(component)
                 if component != owner
                     && !site(component, None).roots(joint)
-                    && (unlisted || site(owner, None).roots(joint)) =>
+                    && (source.group || site(owner, None).roots(joint)) =>
             {
-                if unlisted {
+                if source.group {
                     (site(owner, None), true)
                 } else {
                     (site(owner, Some(component)), false)
@@ -434,6 +439,7 @@ pub(super) fn project(
             }
         };
         if cleared {
+            omitted.push(feature.id.to_string());
             feature.component = None;
         }
         if matches!(&operation, FeatureOperation::Joint(design) if !design.connectors.iter().all(framed))
@@ -499,6 +505,13 @@ pub(super) fn project(
             "{} Fusion feature(s) of more than two members are stated as rigid groups: the kind code of their joint record is not the code of a rigid group and stays native: {}",
             rigid_groups.len(),
             rigid_groups.join(", ")
+        )));
+    }
+    if !omitted.is_empty() {
+        losses.push(F3dLossCode::AssemblyRigidGroupComponentOmitted.note(format!(
+            "{} Fusion rigid group(s) leave out the component that owns them, because it has no path to each of their members: {}",
+            omitted.len(),
+            omitted.join(", ")
         )));
     }
     if !native_ranges.is_empty() {
@@ -618,8 +631,9 @@ struct Site<'s, 'a> {
     owner: &'s ProductDefinitionId,
     /// The feature's definition when its paths start in an assembly.
     context_owner: Option<&'s ProductDefinitionId>,
-    /// The scope's definition: the document root a `Root` operand names.
-    scope: &'s ProductDefinitionId,
+    /// The definition a `Root` operand names: the feature's component, or the
+    /// scope's definition where the feature has none.
+    home: &'s ProductDefinitionId,
     /// The definition of each feature of the scope, by feature id.
     definitions: &'s HashMap<String, ProductDefinitionId>,
     /// The feature of the scope that binds each joint.
@@ -705,7 +719,7 @@ impl<'a> Site<'_, 'a> {
 
     /// Whether the definition at `owner` has a path to each occurrence that
     /// the connectors `joint` places name, and to the definition of each
-    /// `Root` operand a joint picks.
+    /// `Root` operand a joint picks, except the feature's own definition.
     fn roots(&self, joint: &ScopeJoint) -> bool {
         let group = self.inputs.source(joint).group;
         self.placed(joint).into_iter().all(|(_, connector)| {
@@ -713,9 +727,11 @@ impl<'a> Site<'_, 'a> {
             let member_root = connector.member_root.as_ref().filter(|_| !group);
             match (&operand.container, member_root) {
                 (OperandContainer::Root, _) | (_, Some(_)) => {
-                    let root = member_root.unwrap_or(self.scope);
+                    let root = member_root.unwrap_or(self.home);
                     let home = self.datum(operand, root).map_or(root, |(_, home)| home);
-                    group || self.inputs.places.placement(home, self.owner).is_ok()
+                    group
+                        || home == self.home
+                        || self.inputs.places.placement(home, self.owner).is_ok()
                 }
                 (OperandContainer::Occurrence { .. }, None) => self
                     .inputs
@@ -851,8 +867,8 @@ impl<'a> Site<'_, 'a> {
     /// operand at `frame`. The frame is in the coordinates of the document at
     /// the end of the operand's path; an occurrence path that goes below the
     /// occurrences the document holds ends in their native keys. A `Root`
-    /// operand lies in the document root, or in its datum feature's own
-    /// definition, and its pick reaches that definition from `owner`. An
+    /// operand lies in `home`, or in its datum feature's own definition, and
+    /// its pick reaches that definition from `owner`. An
     /// external document's placement is not one occurrence's, so its frame
     /// states no resolved value.
     fn connector(&self, connector: &Connector, frame: Transform) -> Option<JointConnector> {
@@ -869,7 +885,7 @@ impl<'a> Site<'_, 'a> {
         let member_root = connector.member_root.as_ref();
         let (pick, after, resolved) = match (&operand.container, member_root) {
             (OperandContainer::Root, _) | (_, Some(_)) => {
-                let root = member_root.unwrap_or(self.scope);
+                let root = member_root.unwrap_or(self.home);
                 let datum = self.datum(operand, root);
                 let (target, native) = match datum {
                     Some((object, _)) => (
@@ -950,7 +966,10 @@ impl<'a> Site<'_, 'a> {
                 seen.insert(ordinal);
                 ordinal
             };
-            let member = self.inputs.places.member_path(connector, self.owner);
+            let member = self
+                .inputs
+                .places
+                .member_path(connector, self.home, self.owner);
             let named = match &member {
                 Some(path) => steps(path),
                 None => {

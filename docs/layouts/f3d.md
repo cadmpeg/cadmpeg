@@ -17552,7 +17552,7 @@ Parsed by:
 Spec §3.1 · layout: byte offsets · size: 172 B
 
 Parsed by:
-- `crates/cadmpeg-codec-f3d/src/design/decode/scopes/occurrence_transfer.rs`
+- `crates/cadmpeg-codec-f3d/src/design/decode/scopes/component_context.rs`
 
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |

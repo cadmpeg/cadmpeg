@@ -86,7 +86,7 @@ pub(crate) struct Operand {
 /// The document or the occurrence that holds an operand's object.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum OperandContainer {
-    /// The document root.
+    /// The definition that owns the joint.
     Root,
     /// An occurrence, and the final identity segments of the occurrences
     /// nested below it, outermost first.

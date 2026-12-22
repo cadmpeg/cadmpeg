@@ -14,7 +14,9 @@ use cadmpeg_ir::{
     report::loss::LossNote,
 };
 
-use crate::design::decode::{components::decode_local_components, sketch_owners};
+use crate::design::decode::{
+    components::decode_local_components, scopes::component_context, sketch_owners,
+};
 use crate::design::features;
 use crate::design::parameters::Parameter;
 use crate::design::sketches::Sketches;
@@ -61,6 +63,9 @@ struct Sources<'a> {
     /// The definition whose collection lists a sketch.
     listed: &'a BTreeMap<SketchId, ProductDefinitionId>,
     implicit_roots: &'a BTreeSet<ProductDefinitionId>,
+    /// The component record that owns each joint and rigid group, by scope id;
+    /// `None` where the scope names none.
+    joints: &'a HashMap<String, Option<u32>>,
 }
 
 /// State on each scope of `native` the definition that owns its feature, and
@@ -103,12 +108,18 @@ pub(crate) fn attach(
         },
         losses,
     )?;
+    let joints = component_context::joint_components(
+        scan,
+        &native.design_parameter_scopes,
+        &native.design_types,
+    )?;
     let sources = Sources {
         sketches,
         definitions: &ir.model.product_definitions,
         bodies: &ir.geometry.bodies,
         listed: &listed,
         implicit_roots: &implicit_roots,
+        joints: &joints,
     };
     let owned = read(native, &sources, parameters, losses)?;
     state(&owned, &mut native.design_parameter_scopes);
@@ -420,9 +431,9 @@ fn read(
 ///
 /// An input moves only when it produces no body and every feature that
 /// consumes it already belongs to the new definition. The captured bodies of a
-/// base feature keep their component, and so does a sketch that a collection of
-/// another definition lists: the explicit collection reference outranks
-/// consumption.
+/// base feature keep their component, and so do a joint, a rigid group, and a
+/// sketch that a collection of another definition lists: the explicit
+/// collection reference outranks consumption.
 fn follow_consumed_inputs(
     features: &mut [Owned],
     native: &F3dNative,
@@ -447,6 +458,7 @@ fn follow_consumed_inputs(
                 || !row.outputs.is_empty()
                 || scope.kind() == DesignFeatureKind::BaseFeature
                 || crate::records::feature::derived_base::is_derived_base(scope)
+                || component_context::is_joint(scope)
             {
                 continue;
             }
@@ -463,6 +475,22 @@ fn follow_consumed_inputs(
     }
 }
 
+/// Whether the naming spaces in the stream of the scope `id` are those of one
+/// component.
+fn sole_component(native: &F3dNative, id: &str) -> bool {
+    let mut components = native
+        .design_component_naming_spaces
+        .iter()
+        .filter(|space| native_stream(&space.id) == native_stream(id))
+        .map(|space| space.component_record_index);
+    components
+        .next()
+        .is_some_and(|first| components.all(|component| component == first))
+}
+
+/// The definition that owns the record `record_index` named `id`: for a joint
+/// or a rigid group, that of the component whose owner collection lists it, and
+/// for another record, that of the last component stored before it.
 fn resolve(
     native: &F3dNative,
     sources: &Sources<'_>,
@@ -475,6 +503,20 @@ fn resolve(
         record_index,
         &native.design_component_naming_spaces,
     );
+    let namespace = match (sources.joints.get(id), namespace) {
+        (Some(Some(component)), Some(ComponentHistoryNamespace::Component(_)) | None) => {
+            Some(ComponentHistoryNamespace::Component(u64::from(*component)))
+        }
+        (Some(None), Some(ComponentHistoryNamespace::Component(_)) | None)
+            if !sole_component(native, id) =>
+        {
+            losses.push(F3dLossCode::AssemblyJointOwnerUnread.note(format!(
+                "Scope {id} names no owner collection of one component; its feature leaves the component out."
+            )));
+            return None;
+        }
+        (_, namespace) => namespace,
+    };
     let mut candidates = BTreeSet::new();
     match namespace {
         Some(ComponentHistoryNamespace::Component(record)) => {
