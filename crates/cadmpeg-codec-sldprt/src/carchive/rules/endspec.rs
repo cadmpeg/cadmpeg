@@ -117,6 +117,17 @@ const UPTOFACE_PREFIX: [u8; 3] = [0, 0, 1];
 /// A flag byte that can precede that lead instead.
 const UPTOFACE_FLAG: [u8; 1] = [1];
 
+/// Where the words after an up-to-face block's surface body target end: at the end's display
+/// objects or its from-end specification, with no `ff` byte before them.
+fn surface_target_end(r: &Reader<'_>) -> Option<usize> {
+    (r.p..r.p + UPTOFACE_OFFSET_REACH)
+        .find(|&q| {
+            isclass(r, q, super::feature::dimension::DISPLAY).unwrap_or(false)
+                || isclass(r, q, &["moFromEndSpec_c"]).unwrap_or(false)
+        })
+        .filter(|&q| !r.slice(r.p, q - r.p).contains(&0xff))
+}
+
 /// An extrusion direction's up-to-face block: the face reference, its
 /// reference block, four f64, u32 `0`, two u32 and a 71-byte tail.
 pub(crate) fn uptoface(reader: &mut Reader<'_>) -> Res<()> {
@@ -135,11 +146,9 @@ pub(crate) fn uptoface(reader: &mut Reader<'_>) -> Res<()> {
     }
     refblock(reader)?;
     if target.obj_class() == Some("moConstSurfRef_w") {
-        if let Some(q) = (reader.p..reader.p + UPTOFACE_OFFSET_REACH)
-            .find(|&q| isclass(reader, q, super::feature::dimension::DISPLAY).unwrap_or(false))
-            .filter(|&q| !reader.slice(reader.p, q - reader.p).contains(&0xff))
-        {
-            // A surface body target: words without `ff` bytes up to the display objects.
+        if let Some(q) = surface_target_end(reader) {
+            // A surface body target: words without `ff` bytes up to the display objects or the
+            // from-end specification.
             reader.p = q;
             return Ok(());
         }

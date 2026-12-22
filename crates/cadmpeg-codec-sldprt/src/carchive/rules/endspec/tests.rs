@@ -214,3 +214,24 @@ fn a_later_up_to_surface_end_does_not_take_the_short_tail() {
     let (bytes, tail, _) = surface_end(0, 1, 4);
     assert_eq!(read_endspec(&bytes, 10000), (Ok(()), tail + SURFACE_TAIL));
 }
+
+#[test]
+fn a_surface_target_ends_at_the_display_objects_or_the_from_end_specification() {
+    let read = |bytes: &[u8]| {
+        let arena = DecodeArena::new();
+        let (ctx, _root) = DecodeContext::from_root_bytes(bytes, &arena, &DecodePolicy::desktop())
+            .expect("context");
+        let reader = Reader::new(&ctx, bytes, 0, HashMap::new(), 0, Some(13000));
+        super::surface_target_end(&reader)
+    };
+    let words = [&[0_u8; 20][..], &[1, 0, 0, 0], &[0; 30]].concat();
+    let display = declaration("moDisplayDistanceDim_c");
+    let from = declaration("moFromEndSpec_c");
+    let offset = [&words[..], &from, &5_u32.to_le_bytes(), &display].concat();
+    assert_eq!(read(&offset), Some(words.len()));
+    let direct = [&words[..], &display].concat();
+    assert_eq!(read(&direct), Some(words.len()));
+    let mut marked = direct;
+    marked[30] = 0xff;
+    assert_eq!(read(&marked), None);
+}

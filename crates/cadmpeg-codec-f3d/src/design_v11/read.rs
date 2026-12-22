@@ -107,11 +107,13 @@ pub(super) struct Index<'a> {
     scalar_owners: HashMap<OperandKey<'a>, Option<&'a DesignParameterOwner>>,
     pub(super) placements: &'a [DesignPlacementConstruction],
     sketch_placements: HashMap<(&'a str, u64), Option<&'a DesignSketchPlacement>>,
+    sketch_placements_by_scope: HashMap<(&'a str, u32), Option<&'a DesignSketchPlacement>>,
     curves: HashMap<(&'a str, u32, u64), Vec<&'a SketchCurveIdentity>>,
     curves_by_record: HashMap<(&'a str, u32), Option<&'a SketchCurveIdentity>>,
     points: HashMap<(&'a str, u64, u64), Option<&'a SketchPoint>>,
     origins: HashMap<&'a str, HashMap<u64, OriginEntity>>,
     component_origins: HashMap<&'a str, HashMap<String, HashMap<u64, OriginEntity>>>,
+    root_component_uuids: HashMap<&'a str, String>,
     trim_cells: HashMap<(&'a str, u32), Option<&'a DesignSurfaceTrimOperation>>,
     settings: HashMap<(&'a str, u64), Option<&'a DesignSheetMetalSettings>>,
     threads: HashMap<(&'a str, u32), Vec<(&'a DesignParameterScope, &'a DesignThreadConstruction)>>,
@@ -566,6 +568,14 @@ impl<'a> Index<'a> {
                     ))
                 },
             )),
+            sketch_placements_by_scope: unique(records.design_sketch_placements.iter().filter_map(
+                |placement| {
+                    Some((
+                        (native_stream(&placement.id)?, placement.scope_record_index?),
+                        placement,
+                    ))
+                },
+            )),
             curves: by_owner,
             curves_by_record: by_record,
             points: unique(records.sketch_points.iter().filter_map(|point| {
@@ -589,21 +599,39 @@ impl<'a> Index<'a> {
                     .map(|stream| (stream, sole_origin(&records.design_types, stream)))
                     .collect()
             },
-            component_origins: records
-                .design_parameter_scopes
-                .iter()
-                .filter_map(|scope| native_stream(&scope.id))
-                .collect::<BTreeSet<_>>()
-                .into_iter()
-                .map(|stream| {
-                    (
+            component_origins: {
+                let mut map = HashMap::new();
+                for stream in records
+                    .design_parameter_scopes
+                    .iter()
+                    .filter_map(|scope| native_stream(&scope.id))
+                    .collect::<BTreeSet<_>>()
+                {
+                    map.insert(
                         stream,
                         component_origins(
                             &records.design_types,
                             stream,
                             &records.design_component_naming_spaces,
                         ),
-                    )
+                    );
+                }
+                map
+            },
+            root_component_uuids: records
+                .design_parameter_scopes
+                .iter()
+                .filter_map(|scope| native_stream(&scope.id))
+                .collect::<BTreeSet<_>>()
+                .into_iter()
+                .filter_map(|stream| {
+                    let root_uuid = records
+                        .design_component_naming_spaces
+                        .iter()
+                        .filter(|space| native_stream(&space.id) == Some(stream))
+                        .min_by_key(|space| space.component_record_index)
+                        .map(|space| space.context_uuid.as_str().to_ascii_lowercase())?;
+                    Some((stream, root_uuid))
                 })
                 .collect(),
             trim_cells: unique(
@@ -1576,6 +1604,42 @@ impl<'a> Read<'a> {
         self.sketch_entities.get(id)?.clone()
     }
 
+    /// The planar or spatial sketch curve entity named by
+    /// `(sketch_placement_record, curve_identity)` in `scope`'s stream, when
+    /// unique and its owning sketch strictly precedes `holder`.
+    pub(super) fn sketch_curve_target(
+        &self,
+        scope: &'a DesignParameterScope,
+        sketch_placement_record: u64,
+        curve_identity: u64,
+        holder: &FeatureId,
+    ) -> Option<PickTarget> {
+        let stream = native_stream(&scope.id)?;
+        let owner = u32::try_from(sketch_placement_record).ok()?;
+        let placement = (*self
+            .index
+            .sketch_placements
+            .get(&(stream, sketch_placement_record))?)?;
+        if let (Some(order), Some(sketch_scope_index)) =
+            (self.order.as_ref(), placement.scope_record_index)
+        {
+            let sketch_scope = self.scope(scope, sketch_scope_index)?;
+            let sketch_feature = crate::record_ids::neutral_feature_id(sketch_scope);
+            if !order.precedes(&sketch_feature, holder) {
+                return None;
+            }
+        }
+        let [curve] = self
+            .index
+            .curves
+            .get(&(stream, owner, curve_identity))?
+            .as_slice()
+        else {
+            return None;
+        };
+        self.sketch_entity(&curve.id)
+    }
+
     /// The free and derived planar curves of the sketch entities `ids`, in
     /// order, or `None` when an entity is absent or is another kind of entity.
     pub(super) fn planar_curves(&self, ids: &[&SketchEntityId]) -> Option<Vec<&'a PlanarCurve>> {
@@ -1771,6 +1835,24 @@ impl<'a> Read<'a> {
             .copied()
     }
 
+    /// The origin entity of the stream's root component (smallest
+    /// `component_record_index` in `design_component_naming_spaces`) whose
+    /// entity identity is `identity` in a multi-component stream.
+    pub(super) fn root_origin_entity(
+        &self,
+        scope: &DesignParameterScope,
+        identity: u64,
+    ) -> Option<OriginEntity> {
+        let stream = native_stream(&scope.id)?;
+        let root_uuid = self.index.root_component_uuids.get(stream)?;
+        self.index
+            .component_origins
+            .get(stream)?
+            .get(root_uuid)?
+            .get(&identity)
+            .copied()
+    }
+
     /// The axis number, `0` for X, `1` for Y, and `2` for Z, of the origin
     /// axis whose entity identity is `identity` in the stream of `scope`.
     pub(super) fn origin_axis(&self, scope: &DesignParameterScope, identity: u64) -> Option<usize> {
@@ -1810,6 +1892,32 @@ impl<'a> Read<'a> {
             .scope(scope, record)
             .filter(|plane| plane.kind() == DesignFeatureKind::WorkPlane)?;
         self.datum(plane)
+    }
+
+    /// The sketch id, feature id, and resolved frame of the planar sketch
+    /// whose scope record in `scope`'s stream is `sketch_scope_record`.
+    pub(super) fn sketch_for_scope(
+        &self,
+        scope: &'a DesignParameterScope,
+        sketch_scope_record: u32,
+    ) -> Option<(
+        SketchId,
+        FeatureId,
+        cadmpeg_ir::design::construction::FrameValue,
+    )> {
+        let stream = native_stream(&scope.id)?;
+        let placement = (*self
+            .index
+            .sketch_placements_by_scope
+            .get(&(stream, sketch_scope_record))?)?;
+        let sketch_scope = self.scope(scope, sketch_scope_record)?;
+        let sketch_id = crate::record_ids::neutral_sketch_id(placement);
+        if !self.sketches.contains(&sketch_id) {
+            return None;
+        }
+        let frame = self.sketch_planes.get(&sketch_id)?.clone()?;
+        let feature_id = crate::record_ids::neutral_feature_id(sketch_scope);
+        Some((sketch_id, feature_id, frame))
     }
 
     /// The plane of the Sketch that the primary identity of `selection` names,

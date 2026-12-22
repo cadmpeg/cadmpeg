@@ -62,7 +62,7 @@ use super::transforms::{
 use super::typed_relations::{
     current_undetailed_bounded_curve_is_line, marker_curve_endpoint_markers,
 };
-use super::SKETCH_POINT_TOLERANCE;
+use super::{is_class_token, SKETCH_POINT_TOLERANCE};
 use crate::classification::{native_object_class, NativeClassKind};
 use crate::design_read::nodes::{Node, Profile, Role};
 use crate::design_read::relations::SketchConstraint;
@@ -124,6 +124,12 @@ impl NodePositions {
 /// Bit 15 of a class tag, set over the class's map index.
 const CLASS_TAG_BIT: u16 = 0x8000;
 
+/// The word that opens a long class tag, before a u32.
+const LONG_TAG_WORD: u16 = 0x7fff;
+
+/// The bit of that u32 that a class tag sets beside its class's map index.
+const LONG_CLASS_TAG_BIT: u32 = 0x8000_0000;
+
 /// The profile bodies and proved feature inputs of each lane (§2.3).
 #[derive(Debug, Clone, Default)]
 pub(crate) struct ExactProfiles {
@@ -134,6 +140,8 @@ pub(crate) struct ExactProfiles {
     face_refs: HashMap<String, Vec<crate::carchive::reader::WalkedFaceReference>>,
     plane_face_refs: HashMap<String, HashMap<usize, Vec<usize>>>,
     known_tags: HashMap<String, HashMap<u16, String>>,
+    /// The classes that only a long class tag states, by map index.
+    long_tags: HashMap<String, HashMap<u32, String>>,
     /// Where the walk of each lane stopped; a lane whose walk reached the
     /// end of its stream has no entry.
     stops: HashMap<String, crate::carchive::WalkStop>,
@@ -181,6 +189,37 @@ impl ExactProfiles {
         self.plane_face_refs
             .insert(lane.to_owned(), plane_face_refs);
         self.known_tags.insert(lane.to_owned(), known_tags);
+    }
+
+    /// Keep the classes that only a long class tag states in the lane `lane`.
+    pub(crate) fn insert_long_tags(&mut self, lane: &str, long_tags: HashMap<u32, String>) {
+        self.long_tags.insert(lane.to_owned(), long_tags);
+    }
+
+    /// The class that the walk of the lane `lane` gives the class tag that ends at `end` of
+    /// `payload`: a u16 with bit 15 set, or u16 `0x7fff` and a u32 with bit 31 set.
+    pub(crate) fn class_of_tag_before(
+        &self,
+        lane: &str,
+        payload: &[u8],
+        end: usize,
+    ) -> Option<&str> {
+        let long = end
+            .checked_sub(6)
+            .filter(|&at| View::u16_le_at(payload, at) == Some(LONG_TAG_WORD))
+            .and_then(|at| View::u32_le_at(payload, at + 2))
+            .filter(|index| index & LONG_CLASS_TAG_BIT != 0)
+            .and_then(|index| {
+                self.long_tags
+                    .get(lane)?
+                    .get(&(index & !LONG_CLASS_TAG_BIT))
+            });
+        if let Some(class) = long {
+            return Some(class);
+        }
+        let token = View::u16_le_at(payload, end.checked_sub(2)?)?;
+        let index = is_class_token(token).then_some(token & !CLASS_TAG_BIT)?;
+        self.known_tags.get(lane)?.get(&index).map(String::as_str)
     }
 
     /// Keep the hole wizard body scopes the walk of the lane `lane` read.

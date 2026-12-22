@@ -97,3 +97,29 @@ fn a_two_handle_axis_block_can_hold_eight_zero_bytes_after_its_version() {
     );
     assert_eq!(reader.p, end);
 }
+
+#[test]
+fn an_axis_can_follow_the_last_four_zero_bytes_of_a_two_value_handle_block() {
+    let mut bytes = M12345[..8].to_vec();
+    bytes.extend([0; 4]);
+    bytes.extend(11000_u32.to_le_bytes());
+    bytes.extend([0; 12]);
+    let start = bytes.len();
+    bytes.extend([0; 4]);
+    for value in [0.0755_f64, -0.05, 0.0213, 0.06, 0.0, 0.0, 1.0] {
+        bytes.extend(value.to_le_bytes());
+    }
+    bytes.push(0);
+    let end = bytes.len();
+    bytes.extend([0, 0, 0]);
+    let read = |bytes: &[u8]| {
+        let arena = DecodeArena::new();
+        let (ctx, _root) =
+            DecodeContext::from_root_bytes(bytes, &arena, &DecodePolicy::desktop()).unwrap();
+        let mut reader = Reader::new(&ctx, bytes, start, HashMap::new(), 0, Some(11000));
+        axistail(&mut reader).map(|_| reader.p)
+    };
+    assert_eq!(read(&bytes), Ok(end));
+    bytes[8] = 1;
+    assert!(read(&bytes).is_err());
+}
