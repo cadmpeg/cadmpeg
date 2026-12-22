@@ -1491,6 +1491,8 @@ fn parse_dimension_null_locus_pair(
     .ok()
 }
 
+/// Whether the frames of the next dimension can stand directly after
+/// `parameter`: it has the null owner, or its owner record is not stored.
 pub(crate) fn annotation_can_follow_parameter(
     parameter: &DesignParameter,
     owners: &[DesignParameterOwner],
@@ -1499,13 +1501,12 @@ pub(crate) fn annotation_can_follow_parameter(
     let Some(stream) = native_stream(&parameter.id) else {
         return false;
     };
-    parameter.kind() == DesignParameterKind::User
-        || parameter.owner_record_index().is_some_and(|index| {
-            !stored_records.contains(&(stream, index))
-                && !owners.iter().any(|owner| {
-                    native_stream(owner.id()) == Some(stream) && owner.record_index() == index
-                })
-        })
+    parameter.owner_record_index().is_none_or(|index| {
+        !stored_records.contains(&(stream, index))
+            && !owners.iter().any(|owner| {
+                native_stream(owner.id()) == Some(stream) && owner.record_index() == index
+            })
+    })
 }
 
 /// Decode paired `EntityGenesis` dimensional frames carrying annotation data
