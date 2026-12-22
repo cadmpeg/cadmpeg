@@ -465,7 +465,7 @@ fn finalize_result(
                         root_body_slots: root.map(|(_, walk)| &walk.body_slots),
                         root_body_tails: root
                             .map_or(&[][..], |(_, walk)| walk.body_tails.as_slice()),
-                        pre_compact_dropped: None,
+                        pre_compact: None,
                     },
                     losses,
                 )?;
@@ -524,6 +524,7 @@ fn finalize_result(
             .map(|namespace| crate::design_v11::records::Records::load(ctx, namespace))
             .transpose()?
             .unwrap_or_default();
+        crate::design_v11::drop_pre_state_records(&mut records);
         if compact {
             crate::decode::compact_source_backed_native_except(
                 &mut ir,

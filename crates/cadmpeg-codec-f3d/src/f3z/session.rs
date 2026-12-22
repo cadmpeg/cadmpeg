@@ -111,13 +111,12 @@ pub(super) struct StreamingMemberPool<'a> {
     state: Mutex<PoolState>,
     cvar: Condvar,
     order: &'a [String],
-    root_dfs_len: usize,
     pos_by_path: HashMap<&'a str, usize>,
     weights: &'a [u64],
 }
 
 impl<'a> StreamingMemberPool<'a> {
-    pub(super) fn new(order: &'a [String], root_dfs_len: usize, weights: &'a [u64]) -> Self {
+    pub(super) fn new(order: &'a [String], _root_dfs_len: usize, weights: &'a [u64]) -> Self {
         let pos_by_path = order
             .iter()
             .enumerate()
@@ -136,7 +135,6 @@ impl<'a> StreamingMemberPool<'a> {
             }),
             cvar: Condvar::new(),
             order,
-            root_dfs_len,
             pos_by_path,
             weights,
         }
@@ -236,24 +234,6 @@ impl<'a> StreamingMemberPool<'a> {
             .state
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        if req_pos < self.root_dfs_len {
-            let mut evicted = false;
-            while let Some((&first_pos, _)) = state.ready.first_key_value() {
-                if first_pos < req_pos && first_pos < self.root_dfs_len {
-                    if let Some((_, (_, weight))) = state.ready.pop_first() {
-                        if let Some(next_bytes) = state.ready_bytes.checked_sub(weight) {
-                            state.ready_bytes = next_bytes;
-                        }
-                        evicted = true;
-                    }
-                } else {
-                    break;
-                }
-            }
-            if evicted {
-                self.cvar.notify_all();
-            }
-        }
         loop {
             if let Some((member, weight)) = state.ready.remove(&req_pos) {
                 if let Some(next_bytes) = state.ready_bytes.checked_sub(weight) {

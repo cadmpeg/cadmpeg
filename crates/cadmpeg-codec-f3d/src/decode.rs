@@ -2925,13 +2925,15 @@ pub(crate) fn finish_standalone(
         body_tails,
         histories,
     } = prepared;
-    let mut pre_compact_dropped = Vec::new();
-    let mut decoded = project_document(
+    let pre_compact = |ir: &mut CadIr| {
+        compact_root_source_backed_except(ir, &["asm_delta_states", "design_parameter_scopes"])
+    };
+    let (mut decoded, pre_compact_dropped) = project_document(
         ctx,
         decoded,
         body_tails,
         crate::design_v11::states::HistorySource::Standalone(&histories),
-        Some(&mut pre_compact_dropped),
+        Some(pre_compact),
     )?;
     drop(histories);
     decoded.clear_projection_inputs();
@@ -2962,7 +2964,7 @@ pub(crate) fn decode_scanned_single(
         body_tails.as_deref().unwrap_or(&[]),
         Some(&decoded.scope_histories),
     );
-    let mut decoded = project_document(
+    let (mut decoded, _) = project_document(
         ctx,
         decoded,
         body_tails,
@@ -3064,8 +3066,8 @@ fn project_document(
     mut decoded: AuthoredDecoded,
     body_tails: ProjectionTails,
     histories: crate::design_v11::states::HistorySource<'_>,
-    pre_compact_dropped: Option<&mut Vec<String>>,
-) -> Result<AuthoredDecoded, CodecError> {
+    pre_compact: Option<fn(&mut CadIr) -> Vec<String>>,
+) -> Result<(AuthoredDecoded, Vec<String>), CodecError> {
     let depth = decoded.body.transfer.depth();
     let mut projected = crate::design_v11::Projected::default();
     let sources = crate::design_v11::Sources {
@@ -3097,7 +3099,7 @@ fn project_document(
                     walk: Some(&walk),
                     retain_member_scopes: false,
                     member_scope_histories: None,
-                    pre_compact_dropped,
+                    pre_compact,
                     ..Default::default()
                 },
                 losses,
@@ -3131,7 +3133,7 @@ fn project_document(
     )?;
     release_projection_inputs(ctx, &mut decoded.ir);
     decoded.ir.finalize();
-    Ok(decoded)
+    Ok((decoded, projected.pre_compact_dropped))
 }
 
 /// Decode one already-scanned F3Z member under archive-owned identity. With

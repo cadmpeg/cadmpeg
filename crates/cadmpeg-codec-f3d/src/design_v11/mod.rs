@@ -147,10 +147,10 @@ pub(crate) struct Reads<'a> {
     /// Whether the projection keeps the stored state of each scope of a
     /// placed member for the caller to walk.
     pub(crate) retain_member_scopes: bool,
-    /// When present, unlinked root-scope source-backed native records outside
-    /// `asm_delta_states` and `design_parameter_scopes` are removed before
-    /// `states::project`, appending their ids here for provenance cleanup.
-    pub(crate) pre_compact_dropped: Option<&'a mut Vec<String>>,
+    /// When present, invoked immediately before `states::project` so callers
+    /// can compact unlinked root-scope source-backed native records outside
+    /// `asm_delta_states` and `design_parameter_scopes`.
+    pub(crate) pre_compact: Option<fn(&mut CadIr) -> Vec<String>>,
 }
 
 /// What the projection states beside the design.
@@ -163,6 +163,7 @@ pub(crate) struct Projected {
     pub(crate) marks: Vec<exactness::Mark>,
     pub(crate) member_scopes: Vec<(String, states::Scope)>,
     pub(crate) bound_move_faces: BTreeSet<FeatureId>,
+    pub(crate) pre_compact_dropped: Vec<String>,
     /// Whether the source holds stored states that the walk skipped because
     /// the decode's demand does not read them.
     pub(crate) states_omitted: bool,
@@ -234,7 +235,7 @@ pub(crate) fn project_with_states(
         member_scope_histories,
         root_body_slots,
         root_body_tails,
-        pre_compact_dropped,
+        pre_compact,
     } = reads;
     let (src_records, src_sketches, src_parameters, src_body_tails) = match document {
         Some(sources) => (
@@ -888,6 +889,7 @@ pub(crate) fn project_with_states(
         );
     }
     let mut carried = Vec::new();
+    let mut pre_compact_dropped = Vec::new();
     let mut projected_ends = 0;
     let mut states_omitted = false;
     match (root, walk) {
@@ -897,11 +899,8 @@ pub(crate) fn project_with_states(
         (Some(root), Some(walk)) => {
             drop(tails);
             drop_pre_state_records(records);
-            if let Some(dropped) = pre_compact_dropped {
-                dropped.extend(crate::decode::compact_root_source_backed_except(
-                    ir,
-                    &["asm_delta_states", "design_parameter_scopes"],
-                ));
+            if let Some(compact) = pre_compact {
+                pre_compact_dropped = compact(ir);
             }
             let mut tails = state_tails(records, Some(walk.scope_histories));
             if let Some(histories) = member_scope_histories {
@@ -964,6 +963,7 @@ pub(crate) fn project_with_states(
     Ok(Projected {
         line_endpoints: projected_ends,
         carried,
+        pre_compact_dropped,
         marks,
         member_scopes,
         bound_move_faces,
@@ -977,7 +977,7 @@ pub(crate) fn project_with_states(
 /// Releases `Records` arenas that neither `states::project`,
 /// `state_picks::resolve`, `restate_incomplete`, nor
 /// `extrude::resolve_symmetric_measures` read.
-fn drop_pre_state_records(records: &mut Records) {
+pub(crate) fn drop_pre_state_records(records: &mut Records) {
     records.design_new_components = Vec::new();
     records.design_timeline_groups = Vec::new();
     records.design_types = Vec::new();
