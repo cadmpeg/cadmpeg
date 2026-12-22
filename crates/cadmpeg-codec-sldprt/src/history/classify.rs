@@ -7,6 +7,7 @@ use crate::classification::{
 };
 use crate::records::{Feature, FeatureContent};
 use cadmpeg_ir::design::options::BooleanOp;
+use std::cell::OnceCell;
 use std::collections::HashMap;
 
 use crate::history::literals::parse_dimension_length_mm;
@@ -74,23 +75,49 @@ impl<'a> HistoryMetadata<'a> {
     }
 }
 
+#[cfg(test)]
 pub(crate) fn feature_tree_node_role(
     feature: &Feature,
     history_features: &[Feature],
 ) -> Option<TreeNodeRole> {
-    reserved_feature_tree_node_role(feature, history_features)
-        .or_else(|| native_object_class(feature.input_class.as_deref()?).tree_node())
-        .or_else(|| scene_type_role(feature))
-        .or_else(|| equation_container_role(feature))
-        .or_else(|| cut_list_quantity_role(feature, history_features))
-        .or_else(|| mate_reference_role(feature, history_features))
+    HistoryRoles::new(history_features).role(feature)
+}
+
+pub(crate) struct HistoryRoles<'a> {
+    features: &'a [Feature],
+    layout: OnceCell<Option<FeatureManagerLayout>>,
+}
+
+impl<'a> HistoryRoles<'a> {
+    pub(crate) fn new(features: &'a [Feature]) -> Self {
+        Self {
+            features,
+            layout: OnceCell::new(),
+        }
+    }
+
+    pub(crate) fn role(&self, feature: &Feature) -> Option<TreeNodeRole> {
+        let history_features = self.features;
+        reserved_feature_tree_node_role(feature, self)
+            .or_else(|| native_object_class(feature.input_class.as_deref()?).tree_node())
+            .or_else(|| scene_type_role(feature))
+            .or_else(|| materials_type_role(feature))
+            .or_else(|| equation_container_role(feature))
+            .or_else(|| cut_list_quantity_role(feature, history_features))
+            .or_else(|| mate_reference_role(feature, history_features))
+    }
+
+    pub(crate) fn scene_role_is_assumed(&self, feature: &Feature) -> bool {
+        scene_type_role(feature).is_some()
+            && reserved_feature_tree_node_role(feature, self).is_none()
+    }
 }
 
 /// Whether only the type token of `feature` gives it a light role: no reserved
 /// source id and no bound class states one.
+#[cfg(test)]
 pub(crate) fn scene_role_is_assumed(feature: &Feature, history_features: &[Feature]) -> bool {
-    scene_type_role(feature).is_some()
-        && reserved_feature_tree_node_role(feature, history_features).is_none()
+    HistoryRoles::new(history_features).scene_role_is_assumed(feature)
 }
 
 /// The light role that the type token of a classless, empty record names.
@@ -108,6 +135,17 @@ fn scene_type_role(feature: &Feature) -> Option<TreeNodeRole> {
         "Spot" | "SpotLight" => Some(TreeNodeRole::SpotLight),
         _ => None,
     }
+}
+
+/// Keywords type token of the materials node; the source writes it in every display language.
+const MATERIALS_TOKEN: &str = "SOLIDWORKS Materials";
+
+/// The materials role of a classless, empty record of the materials type token.
+fn materials_type_role(feature: &Feature) -> Option<TreeNodeRole> {
+    (classless_builtin_node(feature)
+        && feature.xml_tag.eq_ignore_ascii_case("Feature")
+        && feature.kind == MATERIALS_TOKEN)
+        .then_some(TreeNodeRole::Materials)
 }
 
 /// Keywords element of the count that a cut-list item holds.
@@ -187,12 +225,15 @@ fn equation_container_role(feature: &Feature) -> Option<TreeNodeRole> {
 
 fn reserved_feature_tree_node_role(
     feature: &Feature,
-    history_features: &[Feature],
+    roles: &HistoryRoles<'_>,
 ) -> Option<TreeNodeRole> {
     if !classless_builtin_node(feature) {
         return None;
     }
-    let layout = feature_manager_layout(history_features)?;
+    let history_features = roles.features;
+    let layout = (*roles
+        .layout
+        .get_or_init(|| feature_manager_layout(history_features)))?;
     let source = feature.source_id?.value();
     match (layout, feature.xml_tag.as_str(), source) {
         (FeatureManagerLayout::Current, tag, Some(1)) if tag.eq_ignore_ascii_case("Feature") => {
@@ -369,7 +410,8 @@ fn feature_manager_layout(features: &[Feature]) -> Option<FeatureManagerLayout> 
         (4, "moRefPlane_c"),
         (5, "moRefPlane_c"),
         (6, "moOriginProfileFeature_c"),
-    ]) && matches_builtin_sources(&[2, 7, 8])
+    ]) && (matches_builtin_sources(&[2, 7, 8])
+        || matches_roster(&[(9, "moSurfaceBodyFolder_c"), (10, "moSolidBodyFolder_c")]))
         && !legacy;
     let lights_at_six = default_frame && matches_builtin_sources(&[6, 7, 8]);
     let folders_at_seven = default_frame

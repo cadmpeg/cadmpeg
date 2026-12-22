@@ -137,6 +137,12 @@ pub(crate) struct Reads<'a> {
     pub(crate) walk: Option<&'a Walk<'a>>,
     /// Scope histories of archive members, with archive-qualified identities.
     pub(crate) member_scope_histories: Option<&'a HashMap<String, String>>,
+    /// Indexed body slots of the root document when projecting a merged archive
+    /// whose native `asm_histories` arena omits per-state transitions.
+    pub(crate) root_body_slots: Option<&'a records::BodySlotIndex>,
+    /// Decoded whole-body reference tails of the root document when projecting
+    /// a merged archive.
+    pub(crate) root_body_tails: &'a [crate::design::decode::body_reference_tails::TailBodyNodes],
     /// Whether the projection keeps the stored state of each scope of a
     /// placed member for the caller to walk.
     pub(crate) retain_member_scopes: bool,
@@ -169,6 +175,7 @@ pub(crate) struct Projected {
 /// remove them from `native_incomplete`. A feature in `incomplete` stays
 /// incomplete.
 pub(crate) use body::restate_split_tool_faces;
+pub(crate) use sketch::restate_derivation_sources as restate_sketch_derivation_sources;
 pub(crate) fn restate_incomplete(
     records: &Records,
     design: &cadmpeg_ir::document::Design,
@@ -220,6 +227,8 @@ pub(crate) fn project_with_states(
         walk,
         retain_member_scopes,
         member_scope_histories,
+        root_body_slots,
+        root_body_tails,
     } = reads;
     let (src_records, src_sketches, src_parameters, src_body_tails) = match document {
         Some(sources) => (
@@ -242,6 +251,9 @@ pub(crate) fn project_with_states(
         (Some(records), _) => records,
         (None, Some(namespace)) => {
             merged = Records::load(ctx, namespace)?;
+            if let Some(slots) = root_body_slots {
+                merged.body_slots.merge_mapped(slots, str::to_owned);
+            }
             &mut merged
         }
         (None, None) => return Ok(Projected::default()),
@@ -587,6 +599,8 @@ pub(crate) fn project_with_states(
     // A merged native namespace has no single archive that supplies `records`.
     if let Some(body_tails) = src_body_tails {
         index.body_tails = body_tails?;
+    } else if !root_body_tails.is_empty() {
+        index.body_tails = root_body_tails.to_vec();
     }
     let body_tails = index.body_tails.clone();
     let inserted = merged_document.then(|| combine_tools::Inserted {
@@ -889,7 +903,7 @@ pub(crate) fn project_with_states(
             let projection = states::project(ctx, ir, records, walk, &root, &tails, losses)?;
             (carried, projected_ends) = (projection.carried, projection.projected_ends);
             marks.extend(projection.marks);
-            let cleared = state_picks::resolve(
+            let cleared = state_picks::resolve_with_head_consumed(
                 ir,
                 records,
                 &root.definition,
@@ -898,6 +912,7 @@ pub(crate) fn project_with_states(
                     body_tails: &body_tails,
                     bound_move_faces: &bound_move_faces,
                 },
+                &projection.head_consumed,
                 &mut marks,
                 losses,
             )?;
@@ -909,6 +924,7 @@ pub(crate) fn project_with_states(
                 losses,
             );
             body::restate_split_tool_faces(&ir.design, losses);
+            sketch::restate_derivation_sources(&ir.design, losses);
             extrude::resolve_symmetric_measures(
                 ir,
                 records,
@@ -964,7 +980,6 @@ fn drop_pre_state_records(records: &mut Records) {
     records.sketch_texts = Vec::new();
     records.sketch_surfaces = Vec::new();
     records.sketch_relations = Vec::new();
-    records.sketch_derivations = Vec::new();
     records.design_parameter_companions = Vec::new();
     records.design_dimension_locus_groups = Vec::new();
     records.design_dimension_recipe_records = Vec::new();

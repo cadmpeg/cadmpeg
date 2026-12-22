@@ -388,69 +388,69 @@ pub(crate) struct AsmHistoricalTopology {
     pub(crate) points: Vec<i64>,
     pub(crate) surfaces: Vec<i64>,
     /// Characteristic radii of analytic or constant-radius blend carriers.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub(crate) surface_radii: Vec<AsmHistoricalSurfaceRadius>,
+    #[serde(default, skip_serializing_if = "SharedVec::is_empty")]
+    pub(crate) surface_radii: SharedVec<AsmHistoricalSurfaceRadius>,
     /// Exact right-circular cylinder carriers in this historical state.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub(crate) surface_cylinders: Vec<AsmHistoricalCylinder>,
+    #[serde(default, skip_serializing_if = "SharedVec::is_empty")]
+    pub(crate) surface_cylinders: SharedVec<AsmHistoricalCylinder>,
     /// Exact plane carriers in this historical state.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub(crate) surface_planes: Vec<AsmHistoricalPlane>,
+    #[serde(default, skip_serializing_if = "SharedVec::is_empty")]
+    pub(crate) surface_planes: SharedVec<AsmHistoricalPlane>,
     /// Exact circular cone carriers in this historical state.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub(crate) surface_cones: Vec<AsmHistoricalCone>,
+    #[serde(default, skip_serializing_if = "SharedVec::is_empty")]
+    pub(crate) surface_cones: SharedVec<AsmHistoricalCone>,
     /// Model-space axes of axis-bearing analytic surface carriers in this state.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub(crate) surface_axes: Vec<AsmHistoricalSurfaceAxis>,
+    #[serde(default, skip_serializing_if = "SharedVec::is_empty")]
+    pub(crate) surface_axes: SharedVec<AsmHistoricalSurfaceAxis>,
     pub(crate) curves: Vec<i64>,
     /// Model-space axes of axis-bearing curve carriers in this state.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub(crate) curve_axes: Vec<AsmHistoricalCurveAxis>,
+    #[serde(default, skip_serializing_if = "SharedVec::is_empty")]
+    pub(crate) curve_axes: SharedVec<AsmHistoricalCurveAxis>,
     pub(crate) pcurves: Vec<i64>,
     /// Persistent tag groups attached to face and edge revisions in this state.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub(crate) persistent_subentity_tags: Vec<AsmHistoricalPersistentSubentityTag>,
+    #[serde(default, skip_serializing_if = "SharedVec::is_empty")]
+    pub(crate) persistent_subentity_tags: SharedVec<AsmHistoricalPersistentSubentityTag>,
     /// The last persistent design link of each body in this state.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub(crate) body_design_links: Vec<AsmHistoricalBodyDesignLink>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub(crate) body_regions: Vec<AsmHistoricalRelation>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub(crate) region_shells: Vec<AsmHistoricalRelation>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub(crate) shell_faces: Vec<AsmHistoricalRelation>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub(crate) shell_wire_edges: Vec<AsmHistoricalRelation>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub(crate) shell_free_vertices: Vec<AsmHistoricalRelation>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub(crate) face_loops: Vec<AsmHistoricalRelation>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub(crate) loop_coedges: Vec<AsmHistoricalRelation>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub(crate) coedge_topology: Vec<AsmHistoricalCoedge>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub(crate) edge_vertices: Vec<AsmHistoricalEdge>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub(crate) face_surfaces: Vec<AsmHistoricalCarrierBinding>,
+    #[serde(default, skip_serializing_if = "SharedVec::is_empty")]
+    pub(crate) body_design_links: SharedVec<AsmHistoricalBodyDesignLink>,
+    #[serde(default, skip_serializing_if = "SharedVec::is_empty")]
+    pub(crate) body_regions: SharedVec<AsmHistoricalRelation>,
+    #[serde(default, skip_serializing_if = "SharedVec::is_empty")]
+    pub(crate) region_shells: SharedVec<AsmHistoricalRelation>,
+    #[serde(default, skip_serializing_if = "SharedVec::is_empty")]
+    pub(crate) shell_faces: SharedVec<AsmHistoricalRelation>,
+    #[serde(default, skip_serializing_if = "SharedVec::is_empty")]
+    pub(crate) shell_wire_edges: SharedVec<AsmHistoricalRelation>,
+    #[serde(default, skip_serializing_if = "SharedVec::is_empty")]
+    pub(crate) shell_free_vertices: SharedVec<AsmHistoricalRelation>,
+    #[serde(default, skip_serializing_if = "SharedVec::is_empty")]
+    pub(crate) face_loops: SharedVec<AsmHistoricalRelation>,
+    #[serde(default, skip_serializing_if = "SharedVec::is_empty")]
+    pub(crate) loop_coedges: SharedVec<AsmHistoricalRelation>,
+    #[serde(default, skip_serializing_if = "SharedVec::is_empty")]
+    pub(crate) coedge_topology: SharedVec<AsmHistoricalCoedge>,
+    #[serde(default, skip_serializing_if = "SharedVec::is_empty")]
+    pub(crate) edge_vertices: SharedVec<AsmHistoricalEdge>,
+    #[serde(default, skip_serializing_if = "SharedVec::is_empty")]
+    pub(crate) face_surfaces: SharedVec<AsmHistoricalCarrierBinding>,
     /// Whether each face's normal agrees with its surface carrier's normal.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub(crate) face_senses: Vec<AsmHistoricalFaceSense>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub(crate) edge_curves: Vec<AsmHistoricalOptionalCarrierBinding>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub(crate) coedge_pcurves: Vec<AsmHistoricalOptionalCarrierBinding>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub(crate) vertex_points: Vec<AsmHistoricalCarrierBinding>,
+    #[serde(default, skip_serializing_if = "SharedVec::is_empty")]
+    pub(crate) face_senses: SharedVec<AsmHistoricalFaceSense>,
+    #[serde(default, skip_serializing_if = "SharedVec::is_empty")]
+    pub(crate) edge_curves: SharedVec<AsmHistoricalOptionalCarrierBinding>,
+    #[serde(default, skip_serializing_if = "SharedVec::is_empty")]
+    pub(crate) coedge_pcurves: SharedVec<AsmHistoricalOptionalCarrierBinding>,
+    #[serde(default, skip_serializing_if = "SharedVec::is_empty")]
+    pub(crate) vertex_points: SharedVec<AsmHistoricalCarrierBinding>,
     /// Model-space values of the point carriers in this historical state.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub(crate) point_positions: Vec<AsmHistoricalPoint>,
+    #[serde(default, skip_serializing_if = "SharedVec::is_empty")]
+    pub(crate) point_positions: SharedVec<AsmHistoricalPoint>,
     /// Model-space samples of the bounded curve carriers of edges in this state.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub(crate) edge_samples: Vec<AsmHistoricalEdgeSample>,
+    #[serde(default, skip_serializing_if = "SharedVec::is_empty")]
+    pub(crate) edge_samples: SharedVec<AsmHistoricalEdgeSample>,
     /// Model-space carrier surfaces of faces in this state.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub(crate) face_samples: Vec<AsmHistoricalFaceSample>,
+    #[serde(default, skip_serializing_if = "SharedVec::is_empty")]
+    pub(crate) face_samples: SharedVec<AsmHistoricalFaceSample>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -461,68 +461,261 @@ pub(crate) struct AsmHistoricalEnvelope {
     pub(crate) high: Point3,
 }
 
-/// Reference-counted envelope list shared across historical snapshots.
-#[derive(Debug, Clone)]
-pub(crate) struct SharedEnvelopeVec(std::sync::Arc<Vec<AsmHistoricalEnvelope>>);
+const SORTED_UNKNOWN: u8 = 0;
+const SORTED_NO: u8 = 1;
+const SORTED_YES: u8 = 2;
 
-impl Default for SharedEnvelopeVec {
+pub(crate) trait PrimaryKey {
+    fn primary_key(&self) -> i64;
+}
+
+impl PrimaryKey for AsmHistoricalCurveAxis {
+    #[inline]
+    fn primary_key(&self) -> i64 {
+        self.curve
+    }
+}
+
+impl PrimaryKey for AsmHistoricalCylinder {
+    #[inline]
+    fn primary_key(&self) -> i64 {
+        self.surface
+    }
+}
+
+impl PrimaryKey for AsmHistoricalPlane {
+    #[inline]
+    fn primary_key(&self) -> i64 {
+        self.surface
+    }
+}
+
+impl PrimaryKey for AsmHistoricalPoint {
+    #[inline]
+    fn primary_key(&self) -> i64 {
+        self.point
+    }
+}
+
+impl PrimaryKey for AsmHistoricalEdgeSample {
+    #[inline]
+    fn primary_key(&self) -> i64 {
+        self.edge
+    }
+}
+
+impl PrimaryKey for AsmHistoricalRelation {
+    #[inline]
+    fn primary_key(&self) -> i64 {
+        self.owner_ref
+    }
+}
+
+impl PrimaryKey for AsmHistoricalCoedge {
+    #[inline]
+    fn primary_key(&self) -> i64 {
+        self.coedge
+    }
+}
+
+impl PrimaryKey for AsmHistoricalEdge {
+    #[inline]
+    fn primary_key(&self) -> i64 {
+        self.edge
+    }
+}
+
+impl PrimaryKey for AsmHistoricalCarrierBinding {
+    #[inline]
+    fn primary_key(&self) -> i64 {
+        self.entity
+    }
+}
+
+impl PrimaryKey for AsmHistoricalOptionalCarrierBinding {
+    #[inline]
+    fn primary_key(&self) -> i64 {
+        self.entity
+    }
+}
+
+struct SharedVecInner<T> {
+    data: Vec<T>,
+    sorted: std::sync::atomic::AtomicU8,
+}
+
+impl<T: std::fmt::Debug> std::fmt::Debug for SharedVecInner<T> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        self.data.fmt(f)
+    }
+}
+
+impl<T: Clone> Clone for SharedVecInner<T> {
+    fn clone(&self) -> Self {
+        Self {
+            data: self.data.clone(),
+            sorted: std::sync::atomic::AtomicU8::new(
+                self.sorted.load(std::sync::atomic::Ordering::Relaxed),
+            ),
+        }
+    }
+}
+
+/// Reference-counted copy-on-write list shared across historical snapshots.
+#[derive(Debug)]
+pub(crate) struct SharedVec<T>(std::sync::Arc<SharedVecInner<T>>);
+
+impl<T> SharedVec<T> {
+    #[inline]
+    fn new_inner(data: Vec<T>) -> Self {
+        Self(std::sync::Arc::new(SharedVecInner {
+            data,
+            sorted: std::sync::atomic::AtomicU8::new(SORTED_UNKNOWN),
+        }))
+    }
+}
+
+impl<T> Clone for SharedVec<T> {
+    fn clone(&self) -> Self {
+        Self(std::sync::Arc::clone(&self.0))
+    }
+}
+
+impl<T> Default for SharedVec<T> {
     fn default() -> Self {
-        Self(std::sync::Arc::new(Vec::new()))
+        Self::new_inner(Vec::new())
     }
 }
 
-impl std::ops::Deref for SharedEnvelopeVec {
-    type Target = Vec<AsmHistoricalEnvelope>;
+impl<T: PartialEq> PartialEq for SharedVec<T> {
+    fn eq(&self, other: &Self) -> bool {
+        std::sync::Arc::ptr_eq(&self.0, &other.0) || self.0.data == other.0.data
+    }
+}
 
+impl<T: Eq> Eq for SharedVec<T> {}
+
+impl<T: PartialEq> PartialEq<Vec<T>> for SharedVec<T> {
+    fn eq(&self, other: &Vec<T>) -> bool {
+        self.0.data.as_slice() == other.as_slice()
+    }
+}
+
+impl<T: PartialEq> PartialEq<SharedVec<T>> for Vec<T> {
+    fn eq(&self, other: &SharedVec<T>) -> bool {
+        self.as_slice() == other.0.data.as_slice()
+    }
+}
+
+impl<T: PartialEq> PartialEq<[T]> for SharedVec<T> {
+    fn eq(&self, other: &[T]) -> bool {
+        self.0.data.as_slice() == other
+    }
+}
+
+impl<T> SharedVec<T> {
+    #[inline]
+    pub(crate) fn is_empty(&self) -> bool {
+        self.0.data.is_empty()
+    }
+}
+
+impl<T: PrimaryKey> SharedVec<T> {
+    #[inline]
+    pub(crate) fn is_sorted_by_primary_key(&self) -> bool {
+        match self.0.sorted.load(std::sync::atomic::Ordering::Relaxed) {
+            SORTED_YES => true,
+            SORTED_NO => false,
+            _ => {
+                let sorted = self.0.data.is_sorted_by_key(PrimaryKey::primary_key);
+                self.0.sorted.store(
+                    if sorted { SORTED_YES } else { SORTED_NO },
+                    std::sync::atomic::Ordering::Relaxed,
+                );
+                sorted
+            }
+        }
+    }
+}
+
+impl<T> std::ops::Deref for SharedVec<T> {
+    type Target = Vec<T>;
+
+    #[inline]
     fn deref(&self) -> &Self::Target {
-        &self.0
+        &self.0.data
     }
 }
 
-impl std::ops::DerefMut for SharedEnvelopeVec {
+impl<T: Clone> std::ops::DerefMut for SharedVec<T> {
+    #[inline]
     fn deref_mut(&mut self) -> &mut Self::Target {
-        std::sync::Arc::make_mut(&mut self.0)
+        let inner = std::sync::Arc::make_mut(&mut self.0);
+        inner
+            .sorted
+            .store(SORTED_UNKNOWN, std::sync::atomic::Ordering::Relaxed);
+        &mut inner.data
     }
 }
 
-impl From<Vec<AsmHistoricalEnvelope>> for SharedEnvelopeVec {
-    fn from(rows: Vec<AsmHistoricalEnvelope>) -> Self {
-        Self(std::sync::Arc::new(rows))
+impl<T> From<Vec<T>> for SharedVec<T> {
+    fn from(rows: Vec<T>) -> Self {
+        Self::new_inner(rows)
     }
 }
 
-impl IntoIterator for SharedEnvelopeVec {
-    type Item = AsmHistoricalEnvelope;
-    type IntoIter = std::vec::IntoIter<AsmHistoricalEnvelope>;
+impl<T: Clone> IntoIterator for SharedVec<T> {
+    type Item = T;
+    type IntoIter = std::vec::IntoIter<T>;
 
     fn into_iter(self) -> Self::IntoIter {
-        std::sync::Arc::unwrap_or_clone(self.0).into_iter()
+        std::sync::Arc::unwrap_or_clone(self.0).data.into_iter()
     }
 }
 
-impl FromIterator<AsmHistoricalEnvelope> for SharedEnvelopeVec {
-    fn from_iter<T: IntoIterator<Item = AsmHistoricalEnvelope>>(rows: T) -> Self {
-        Self(std::sync::Arc::new(rows.into_iter().collect()))
+impl<'a, T> IntoIterator for &'a SharedVec<T> {
+    type Item = &'a T;
+    type IntoIter = std::slice::Iter<'a, T>;
+
+    fn into_iter(self) -> Self::IntoIter {
+        self.0.data.iter()
     }
 }
 
-impl Serialize for SharedEnvelopeVec {
+impl<'a, T: Clone> IntoIterator for &'a mut SharedVec<T> {
+    type Item = &'a mut T;
+    type IntoIter = std::slice::IterMut<'a, T>;
+
+    fn into_iter(self) -> Self::IntoIter {
+        let inner = std::sync::Arc::make_mut(&mut self.0);
+        inner
+            .sorted
+            .store(SORTED_UNKNOWN, std::sync::atomic::Ordering::Relaxed);
+        inner.data.iter_mut()
+    }
+}
+
+impl<T> FromIterator<T> for SharedVec<T> {
+    fn from_iter<I: IntoIterator<Item = T>>(rows: I) -> Self {
+        Self::new_inner(rows.into_iter().collect())
+    }
+}
+
+impl<T: Serialize> Serialize for SharedVec<T> {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        self.0.as_ref().serialize(serializer)
+        self.0.data.serialize(serializer)
     }
 }
 
-impl<'de> Deserialize<'de> for SharedEnvelopeVec {
+impl<'de, T: Deserialize<'de>> Deserialize<'de> for SharedVec<T> {
     fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        Vec::<AsmHistoricalEnvelope>::deserialize(deserializer)
-            .map(std::sync::Arc::new)
-            .map(Self)
+        Vec::<T>::deserialize(deserializer).map(Self::new_inner)
     }
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(transparent)]
-pub(crate) struct AsmHistoricalEnvelopeCache<T = SharedEnvelopeVec>(T);
+pub(crate) struct AsmHistoricalEnvelopeCache<T = SharedVec<AsmHistoricalEnvelope>>(T);
 
 impl<T> PartialEq for AsmHistoricalEnvelopeCache<T> {
     fn eq(&self, _: &Self) -> bool {
@@ -1914,9 +2107,9 @@ pub(crate) enum AsmTransitionError {
     Allocation,
 }
 
-pub(crate) use chain::{
-    AsmStateSnapshot, CachedRecordArchive, FamilySlots, HeldTopologies, MaterializedTopologies,
-};
+#[cfg(test)]
+pub(crate) use chain::AsmStateSnapshot;
+pub(crate) use chain::{CachedRecordArchive, FamilySlots, HeldTopologies, MaterializedTopologies};
 pub(crate) mod archive;
 pub(crate) mod chain;
 pub(crate) mod fast_map;

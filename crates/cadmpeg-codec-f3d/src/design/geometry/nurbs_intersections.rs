@@ -160,7 +160,10 @@ impl NurbsSpans {
     pub(super) fn eval_point(&self, t: f64) -> Option<Point2> {
         let [d_lo, d_hi] = self.domain;
         let t = t.clamp(d_lo, d_hi);
-        for entry in &self.spans {
+        if let Some(entry) = self
+            .spans
+            .get(self.spans.partition_point(|entry| entry.span.domain[1] < t))
+        {
             let [a, b] = entry.span.domain;
             if t >= a && t <= b {
                 let alpha = if b > a { (t - a) / (b - a) } else { 0.0 };
@@ -600,7 +603,8 @@ fn stay_in_analytic_band(
 }
 
 fn eval_trimmed_spans(spans: &[([f64; 2], Vec<[f64; 3]>)], t: f64) -> Option<Point2> {
-    for ([a, b], controls) in spans {
+    if let Some(([a, b], controls)) = spans.get(spans.partition_point(|(domain, _)| domain[1] < t))
+    {
         if t >= *a && t <= *b {
             let alpha = if *b > *a { (t - *a) / (*b - *a) } else { 0.0 };
             return bezier_eval_point(controls, alpha);

@@ -171,8 +171,8 @@ fn stated_direction(
                 ReadProfile::Sketch(id) => stating
                     .context
                     .sketches
-                    .iter()
-                    .find(|sketch| sketch.id == *id)
+                    .get(id.as_str())
+                    .copied()
                     .and_then(|sketch| match &sketch.plane {
                         SketchPlane::Placed(frame) => {
                             frame.resolved.as_ref().map(|frame| frame.z_axis)

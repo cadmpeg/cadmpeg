@@ -186,35 +186,56 @@ impl Faces {
     /// or through other edges: `parts` holds the joints that the taken edges
     /// connect.
     fn met_inside(&self, curves: &BTreeSet<usize>, parts: &Sets) -> bool {
-        let around = self.around();
-        let mut by_part = BTreeMap::<usize, Vec<BTreeSet<usize>>>::new();
+        let mut by_part = BTreeMap::<usize, Vec<_>>::new();
         for edges in self.loops(curves) {
-            let Some(first) = edges.first() else {
-                continue;
-            };
-            let mut outside = vec![false; around.len()];
-            outside[0] = true;
-            let mut open = VecDeque::from([0]);
-            while let Some(face) = open.pop_front() {
-                for (edge, other) in &around[face] {
-                    if !outside[*other] && !edges.contains(edge) {
-                        outside[*other] = true;
-                        open.push_back(*other);
+            if let Some(&first) = edges.first() {
+                by_part
+                    .entry(parts.of(self.edges[first].joints[0]))
+                    .or_default()
+                    .push(edges);
+            }
+        }
+        by_part.retain(|_, loops| loops.len() > 1);
+        if by_part.is_empty() {
+            return false;
+        }
+        let around = self.around();
+        let mut blocked = vec![0; self.edges.len()];
+        let mut outside = vec![0; around.len()];
+        let mut open = VecDeque::new();
+        let mut epoch = 0;
+        for loops in by_part.into_values() {
+            let mut interiors = Vec::<BTreeSet<usize>>::new();
+            for edges in loops {
+                epoch += 1;
+                for &edge in &edges {
+                    blocked[edge] = epoch;
+                }
+                outside[0] = epoch;
+                open.push_back(0);
+                while let Some(face) = open.pop_front() {
+                    for (edge, other) in &around[face] {
+                        if outside[*other] != epoch && blocked[*edge] != epoch {
+                            outside[*other] = epoch;
+                            open.push_back(*other);
+                        }
                     }
                 }
-            }
-            by_part
-                .entry(parts.of(self.edges[*first].joints[0]))
-                .or_default()
-                .push((0..outside.len()).filter(|face| !outside[*face]).collect());
-        }
-        by_part.values().any(|loops| {
-            loops.iter().any(|inner| {
-                loops
+                let inside: BTreeSet<_> = outside
                     .iter()
-                    .any(|outer| inner.len() < outer.len() && inner.is_subset(outer))
-            })
-        })
+                    .enumerate()
+                    .filter_map(|(face, &seen)| (seen != epoch).then_some(face))
+                    .collect();
+                if interiors.iter().any(|prior| {
+                    (prior.len() < inside.len() && prior.is_subset(&inside))
+                        || (inside.len() < prior.len() && inside.is_subset(prior))
+                }) {
+                    return true;
+                }
+                interiors.push(inside);
+            }
+        }
+        false
     }
 
     /// The regions that the loops of `curves` bound, nested alternately, each
@@ -290,6 +311,30 @@ impl Faces {
 
 /// Disjoint sets of positions.
 struct Sets(Vec<usize>);
+
+#[test]
+fn disjoint_single_loop_parts_do_not_need_face_masks() {
+    let count = 4096;
+    let faces = Faces {
+        bounded: (0..count)
+            .map(|_| Face {
+                outer: Vec::new(),
+                holes: Vec::new(),
+                pinched: false,
+                open: BTreeSet::new(),
+            })
+            .collect(),
+        edges: (0..count)
+            .map(|i| Border {
+                sides: [None, Some(i)],
+                joints: [i, i],
+            })
+            .collect(),
+        pieces: (0..count).map(|i| vec![Some(i)]).collect(),
+        ends: (0..count).map(|i| [i, i]).collect(),
+    };
+    assert!(!faces.met_inside(&(0..count).collect(), &Sets::new(count)));
+}
 
 impl Sets {
     fn new(count: usize) -> Self {
@@ -827,13 +872,13 @@ impl Arrangement {
             }
         }
         // The face that holds a point, of the faces not in the part `but`.
+        let mut order: Vec<_> = (0..outer.len()).collect();
+        order.sort_by(|&a, &b| outer[a].doubled_area.total_cmp(&outer[b].doubled_area));
         let holder = |at: Point2, but: Option<usize>| {
-            outer
+            order
                 .iter()
-                .enumerate()
-                .filter(|(_, holder)| Some(part(holder)) != but && graph.encloses(holder, at))
-                .min_by(|left, right| left.1.doubled_area.total_cmp(&right.1.doubled_area))
-                .map(|(face, _)| face)
+                .copied()
+                .find(|&i| Some(part(outer[i])) != but && graph.encloses(outer[i], at))
         };
         for walk in walks.iter().filter(|walk| walk.doubled_area <= 0.0) {
             let at = graph

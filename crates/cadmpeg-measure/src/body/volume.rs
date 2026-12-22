@@ -548,10 +548,10 @@ impl VolumeInput<'_> {
         (magnitude, numeric + model, Errors::new(numeric, model))
     }
 
-    fn closure_quantity(&self, reading: BodyReading) -> Quantity<Scalar> {
-        match self.sum(reading) {
+    fn closure_quantity(&self, result: &Result<Sum, Missing>) -> Quantity<Scalar> {
+        match result {
             Ok(sum) => {
-                let (magnitude, _, errors) = self.closure(&sum);
+                let (magnitude, _, errors) = self.closure(sum);
                 measured(
                     Scalar::new(magnitude),
                     Unit::SquareMillimeter,
@@ -674,21 +674,30 @@ impl VolumeInput<'_> {
     fn candidates(
         &self,
         reason: UnavailableReason,
+        sums: [&Result<Sum, Missing>; 2],
     ) -> (Vec<Candidate<Scalar>>, Vec<Candidate<Point>>) {
-        let mut readings = vec![BodyReading::FaceSense, BodyReading::LoopWinding];
-        if reason == UnavailableReason::VolumeOrientationUnverified {
-            readings.push(BodyReading::Complement);
-        }
+        let complement = (reason == UnavailableReason::VolumeOrientationUnverified)
+            .then(|| self.sum(BodyReading::Complement));
+        let readings = [
+            (BodyReading::FaceSense, sums[0]),
+            (BodyReading::LoopWinding, sums[1]),
+        ]
+        .into_iter()
+        .chain(
+            complement
+                .as_ref()
+                .map(|sum| (BodyReading::Complement, sum)),
+        );
         let mut volumes = Vec::new();
         let mut centroids = Vec::new();
-        for reading in readings {
-            let Ok(sum) = self.sum(reading) else {
+        for (reading, result) in readings {
+            let Ok(sum) = result else {
                 continue;
             };
-            if let Quantity::Measured(volume) = self.volume_quantity(&sum) {
+            if let Quantity::Measured(volume) = self.volume_quantity(sum) {
                 volumes.push(volume.into_candidate(reading.reading()));
             }
-            if let Quantity::Measured(centroid) = self.centroid_quantity(&sum) {
+            if let Quantity::Measured(centroid) = self.centroid_quantity(sum) {
                 centroids.push(centroid.into_candidate(reading.reading()));
             }
         }
@@ -698,7 +707,9 @@ impl VolumeInput<'_> {
     /// The body's volume, centroid, area centroid and orientation facts.
     pub(super) fn measure(&self) -> VolumeFacts {
         let in_use = self.sum(BodyReading::FaceSense);
-        let orientation = self.orientation();
+        let winding = self.sum(BodyReading::LoopWinding);
+        let sums = [&in_use, &winding];
+        let orientation = self.orientation(sums);
         let area_centroid = self.area_centroid();
         match self.failure(&in_use) {
             None => {
@@ -709,6 +720,7 @@ impl VolumeInput<'_> {
                         None,
                         orientation,
                         area_centroid,
+                        sums,
                     );
                 };
                 let shell_volumes = sum
@@ -742,6 +754,7 @@ impl VolumeInput<'_> {
                 failure.category,
                 orientation,
                 area_centroid,
+                sums,
             ),
         }
     }
@@ -753,8 +766,9 @@ impl VolumeInput<'_> {
         category: Option<Category>,
         orientation: BodyOrientation,
         area_centroid: Option<Quantity<Point>>,
+        sums: [&Result<Sum, Missing>; 2],
     ) -> VolumeFacts {
-        let (volumes, centroids) = self.candidates(reason);
+        let (volumes, centroids) = self.candidates(reason, sums);
         let mass = self.unavailable_mass(reason, &message, category);
         let (volume, centroid) = match category {
             Some(category) => (
@@ -914,7 +928,7 @@ impl VolumeInput<'_> {
         ))
     }
 
-    fn orientation(&self) -> BodyOrientation {
+    fn orientation(&self, sums: [&Result<Sum, Missing>; 2]) -> BodyOrientation {
         let mut orientation = BodyOrientation {
             consistent: Some(true),
             inconsistent: Vec::new(),
@@ -960,8 +974,8 @@ impl VolumeInput<'_> {
         };
         if !self.members.is_empty() {
             orientation.closure_flux = Some(ClosureFlux {
-                face_sense: self.closure_quantity(BodyReading::FaceSense),
-                loop_winding: self.closure_quantity(BodyReading::LoopWinding),
+                face_sense: self.closure_quantity(sums[0]),
+                loop_winding: self.closure_quantity(sums[1]),
             });
         }
         orientation

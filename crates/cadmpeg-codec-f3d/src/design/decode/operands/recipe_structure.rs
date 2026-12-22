@@ -2,7 +2,6 @@
 //! Edge, surface patch, and face recipe structure.
 
 use super::FaceRecipeProgramKind;
-use crate::records::topology::edge_identity::DesignEdgeOperand;
 use crate::records::topology::edge_recipe::{
     DesignTopologyRecipeEntry, DesignTopologyRecipeSide, DesignTopologyRecipeTriplet,
 };
@@ -22,37 +21,6 @@ pub(crate) fn edge_recipe_structure(
     program: &[i32],
 ) -> Result<Option<crate::records::topology::edge_recipe::DesignEdgeRecipeStructure>, CodecError> {
     edge_recipe_structure_within(ctx, &WorkBudget::new(RECIPE_SIDE_SEARCH_WORK), program)
-}
-
-/// Count the recipe programs whose side-sequence search stops at
-/// [`RECIPE_SIDE_SEARCH_WORK`]. Their recipe structures stay unresolved.
-pub(crate) fn recipe_side_searches_exhausted(
-    ctx: &DecodeContext<'_>,
-    edge_operands: &[DesignEdgeOperand],
-    face_operands: &[crate::records::topology::face::DesignFaceOperand],
-) -> Result<usize, CodecError> {
-    let mut exhausted = 0;
-    for operand in edge_operands
-        .iter()
-        .filter(|operand| operand.recipe_structure.is_none())
-    {
-        let budget = WorkBudget::new(RECIPE_SIDE_SEARCH_WORK);
-        edge_recipe_structure_within(ctx, &budget, &operand.recipe_program)?;
-        exhausted += usize::from(budget.exhausted());
-    }
-    for node in face_operands
-        .iter()
-        .flat_map(|operand| &operand.recipe_nodes)
-        .filter(|node| node.recipe_structure.is_none())
-    {
-        let Some(tail) = node.program.get(3..) else {
-            continue;
-        };
-        let budget = WorkBudget::new(RECIPE_SIDE_SEARCH_WORK);
-        face_recipe_structure_within(ctx, &budget, tail)?;
-        exhausted += usize::from(budget.exhausted());
-    }
-    Ok(exhausted)
 }
 
 /// Decode the edge-recipe structure within `budget`. A search that exhausts
@@ -526,11 +494,26 @@ pub(crate) fn face_recipe_structure_within(
     Ok(structure.filter(|_| !budget.exhausted()))
 }
 
+pub(crate) fn scan_face_recipe_node(
+    ctx: &DecodeContext<'_>,
+    program: &[i32],
+    exhausted: &mut u32,
+) -> Result<Option<crate::records::topology::face::DesignFaceRecipeStructure>, CodecError> {
+    let Some(tail) = program.get(3..) else {
+        return Ok(None);
+    };
+    let budget = WorkBudget::new(RECIPE_SIDE_SEARCH_WORK);
+    let structure = face_recipe_structure_within(ctx, &budget, tail)?;
+    *exhausted += u32::from(budget.exhausted());
+    Ok(structure)
+}
+
 pub(super) fn face_recipe_nodes(
     ctx: &DecodeContext<'_>,
     recipe_program: &[i32],
     recipe_program_at: usize,
     program_kind: FaceRecipeProgramKind,
+    exhausted: &mut u32,
 ) -> Result<Option<Vec<crate::records::topology::face::DesignFaceRecipeNode>>, CodecError> {
     let mut recipe_node_indices = Vec::new();
     for (index, values) in recipe_program.windows(3).enumerate() {
@@ -571,10 +554,7 @@ pub(super) fn face_recipe_nodes(
         else {
             return Ok(None);
         };
-        let recipe_structure = match program.get(3..) {
-            Some(tail) => face_recipe_structure(ctx, tail)?,
-            None => None,
-        };
+        let recipe_structure = scan_face_recipe_node(ctx, program, exhausted)?;
         let program = program.to_vec();
         recipe_nodes.push(crate::records::topology::face::DesignFaceRecipeNode {
             byte_offset,

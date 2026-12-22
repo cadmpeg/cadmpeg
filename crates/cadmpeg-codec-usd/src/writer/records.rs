@@ -734,6 +734,7 @@ struct Exporter<'t, 'ir> {
     brep: Brep,
     vertices: BTreeMap<VertexId, usize>,
     edges: BTreeMap<EdgeId, usize>,
+    coedge_counts: std::cell::OnceCell<BTreeMap<EdgeId, u8>>,
     /// The IR parameter range of each written edge with a curve record,
     /// from the IR edge or derived from its vertices, and of each point edge
     /// whose IR edge states one.
@@ -791,6 +792,7 @@ impl<'t, 'ir> Exporter<'t, 'ir> {
             },
             vertices: BTreeMap::new(),
             edges: BTreeMap::new(),
+            coedge_counts: std::cell::OnceCell::new(),
             edge_ranges: BTreeMap::new(),
             curves: BTreeMap::new(),
             surfaces: BTreeMap::new(),
@@ -1058,14 +1060,19 @@ impl<'t, 'ir> Exporter<'t, 'ir> {
                 dot(gap, gap).sqrt() <= reach
             });
         let alone = || {
-            self.ir
-                .geometry
-                .coedges
-                .iter()
-                .filter(|other| other.edge == coedge.edge)
-                .take(2)
-                .count()
-                == 1
+            self.coedge_counts
+                .get_or_init(|| {
+                    let mut counts = BTreeMap::new();
+                    for c in &self.ir.geometry.coedges {
+                        counts
+                            .entry(c.edge.clone())
+                            .and_modify(|n| *n = 2)
+                            .or_insert(1);
+                    }
+                    counts
+                })
+                .get(&coedge.edge)
+                == Some(&1)
         };
         (at_singular_point && alone()).then_some(vertices[0])
     }
@@ -1284,16 +1291,16 @@ impl<'t, 'ir> Exporter<'t, 'ir> {
             match solved {
                 SolvedSurfaceGeometry::Plane(_) => return None,
                 SolvedSurfaceGeometry::Cylinder(_) | SolvedSurfaceGeometry::Sphere(_) => {
-                    return Some(DerivedUse::Guide)
+                    return Some(DerivedUse::Guide);
                 }
                 SolvedSurfaceGeometry::Cone(cone) => {
                     return (cone.ratio().get() == 1.0
                         && cone.half_angle().get().abs() < std::f64::consts::FRAC_PI_2)
-                        .then_some(DerivedUse::Guide)
+                        .then_some(DerivedUse::Guide);
                 }
                 SolvedSurfaceGeometry::Torus(torus) => {
                     return (torus.major_radius().get() > torus.minor_radius().get().abs())
-                        .then_some(DerivedUse::Guide)
+                        .then_some(DerivedUse::Guide);
                 }
                 SolvedSurfaceGeometry::Nurbs(nurbs) => {
                     if let cadmpeg_ir::geometry::nurbs::NurbsPoleGrid::Rational { rows } =
@@ -1350,6 +1357,12 @@ impl<'t, 'ir> Exporter<'t, 'ir> {
                 .push(format!("{face_id}: {refusal}"));
         }
         let mesh = tessellated.as_ref().and_then(|result| result.as_ref().ok());
+        let mut traces = BTreeMap::new();
+        if let Some(mesh) = mesh {
+            for t in &mesh.coedges {
+                traces.entry(&t.coedge).or_insert(t);
+            }
+        }
         let mut loops = Vec::new();
         for loop_id in face.loops.boundary().into_iter().flatten() {
             let Some(loop_) = self.index.loops(loop_id.as_str(), StandardIndex) else {
@@ -1386,9 +1399,7 @@ impl<'t, 'ir> Exporter<'t, 'ir> {
                         let Some(edge) = self.edge(&coedge.edge) else {
                             continue;
                         };
-                        let trace = mesh.as_ref().and_then(|mesh| {
-                            mesh.coedges.iter().find(|trace| &trace.coedge == coedge_id)
-                        });
+                        let trace = traces.get(coedge_id).copied();
                         // A pcurve that the tessellator found off its edge is
                         // replaced by the traced one.
                         let trusted = trace.is_none_or(|trace| trace.from_pcurve);

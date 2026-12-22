@@ -873,12 +873,17 @@ impl CadIr {
             ($($field:ident $arm:ident),*) => {$(
                 held.extend(state.$field.iter().map(ArenaRecord::record_identity));
                 topology.extend(self.geometry.$field.iter().map(ArenaRecord::record_identity));
-                for records in deltas.clone() {
-                    topology.extend(records.$field.iter().map(ArenaRecord::record_identity));
-                }
             )*};
         }
         topology_arenas!(ids);
+        for records in deltas {
+            macro_rules! delta_ids {
+                ($($field:ident $arm:ident),*) => {$(
+                    topology.extend(records.$field.iter().map(ArenaRecord::record_identity));
+                )*};
+            }
+            topology_arenas!(delta_ids);
+        }
         let index = crate::index::ModelIndex::build(self);
         let mut open = BTreeSet::new();
         macro_rules! scan {

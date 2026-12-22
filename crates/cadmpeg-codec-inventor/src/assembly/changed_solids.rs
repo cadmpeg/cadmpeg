@@ -632,20 +632,19 @@ pub(crate) fn emit(
     // Group the joined solids by occurrence path; each path shows its bodies
     // in place of its prototype's bodies.
     let mut entries: Vec<(u32, Vec<BodyId>)> = Vec::new();
+    let mut positions = std::collections::HashMap::new();
+    let mut seen = std::collections::HashSet::new();
     for solid in &joined.solids {
         let Some(body) = bodies.get(&u64::from(solid.entity_id)) else {
             continue;
         };
-        match entries
-            .iter_mut()
-            .find(|(occurrence, _)| *occurrence == solid.path[0])
-        {
-            Some((_, bodies)) => {
-                if !bodies.contains(body) {
-                    bodies.push(body.clone());
-                }
-            }
-            None => entries.push((solid.path[0], vec![body.clone()])),
+        let occurrence = solid.path[0];
+        if seen.insert((occurrence, body)) {
+            let at = *positions.entry(occurrence).or_insert_with(|| {
+                entries.push((occurrence, Vec::new()));
+                entries.len() - 1
+            });
+            entries[at].1.push(body.clone());
         }
     }
     let Some(root_index) = root_index else {

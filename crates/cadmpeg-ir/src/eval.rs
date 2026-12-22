@@ -524,15 +524,20 @@ pub fn nurbs_surface_parameter_segment_chord_bound_with_budget(
         let [last_u, last_v] = last.coordinates();
         let mut splits = vec![0.0, 1.0];
 
-        for patch in &patches {
-            let [u_lower, u_upper] = patch.u_domain.finite_endpoints();
-            let [v_lower, v_upper] = patch.v_domain.finite_endpoints();
-            for (boundary, start, end) in [
-                (u_lower, first_u, last_u),
-                (u_upper, first_u, last_u),
-                (v_lower, first_v, last_v),
-                (v_upper, first_v, last_v),
-            ] {
+        let Some(first_patch) = patches.first() else {
+            return Ok(None);
+        };
+        let columns =
+            patches.partition_point(|patch| patch.u_domain.lower() == first_patch.u_domain.lower());
+        let u = patches
+            .iter()
+            .step_by(columns)
+            .map(|patch| (patch.u_domain.finite_endpoints(), first_u, last_u));
+        let v = patches[..columns]
+            .iter()
+            .map(|patch| (patch.v_domain.finite_endpoints(), first_v, last_v));
+        for (boundaries, start, end) in u.chain(v) {
+            for boundary in boundaries {
                 if start.get().min(end.get()) < boundary.get()
                     && boundary.get() < start.get().max(end.get())
                 {
@@ -565,7 +570,10 @@ pub fn nurbs_surface_parameter_segment_chord_bound_with_budget(
                 return Ok(None);
             };
 
-            let Some(patch) = patches.iter().find(|patch| {
+            let row = patches.partition_point(|patch| patch.u_domain.upper() < midpoint.u);
+            let column =
+                patches[..columns].partition_point(|patch| patch.v_domain.upper() < midpoint.v);
+            let Some(patch) = patches[row..].get(column).filter(|patch| {
                 patch.u_domain.lower() <= midpoint.u
                     && midpoint.u <= patch.u_domain.upper()
                     && patch.v_domain.lower() <= midpoint.v
@@ -6103,9 +6111,12 @@ fn rolling_ball_jet_transverse_point(
         return Err(no_value);
     }
     let span = stations
-        .windows(2)
-        .position(|pair| t >= pair[0].knot.get() && t <= pair[1].knot.get())
-        .ok_or(no_value)?;
+        .partition_point(|station| station.knot.get() < t)
+        .max(1)
+        - 1;
+    if span + 1 >= stations.len() {
+        return Err(no_value);
+    }
     let interval =
         IncreasingParameterInterval::between(stations[span].knot, stations[span + 1].knot)
             .ok_or(no_value)?;
@@ -7814,12 +7825,18 @@ fn cacheless_constant_rolling_ball_section(
     }
     let first = variable_blend_contact_track(admission, index, &native.sides[0], v)?;
     let second = variable_blend_contact_track(admission, index, &native.sides[1], v)?;
-    let center = model_curve_point_by_id(admission, index, &native.slice, v)
-        .map_err(|failure| failure.map(|_| ()))?;
-    let center_tangent = model_curve_differential_by_id(admission, index, &native.slice, v)
-        .map_err(|failure| failure.map(|_| ()))
-        .and_then(|differential| differential.tangent)
-        .map(FiniteVector3::get);
+    let (center, center_tangent) =
+        match model_curve_differential_by_id(admission, index, &native.slice, v) {
+            Ok(differential) => (
+                differential.point,
+                differential.tangent.map(FiniteVector3::get),
+            ),
+            Err(failure) => (
+                model_curve_point_by_id(admission, index, &native.slice, v)
+                    .map_err(|failure| failure.map(|_| ()))?,
+                Err(failure.map(|_| ())),
+            ),
+        };
     if let Some(refusal) = refusal_of(&center_tangent) {
         return Err(refusal.into());
     }

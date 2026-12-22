@@ -1029,9 +1029,7 @@ pub(crate) fn project(
             && matches!(&entity.definition, cadmpeg_ir::design::ops::sketch::EntityDefinition::Defined { form, .. }
                 if matches!(form.as_ref(), cadmpeg_ir::design::ops::sketch::EntityForm::BlockInstance(block) if block.angle.is_some() && block.scale.is_some()))
     }).filter_map(|entity| entity.native_ref.as_ref().map(cadmpeg_ir::ids::Identity::as_str)).collect();
-    if let Some(scan) = scan {
-        imported::project(&mut features, histories, scan, &bodies, losses);
-    }
+    imported::project(&mut features, histories, losses);
     mirrored::project(&mut features, histories, losses);
     sheet_native::project(&mut features, histories, losses);
     native_values::project(
@@ -1250,10 +1248,9 @@ pub(crate) fn state_current_model(
     let listed = tree::has_members(histories);
     let mut timeline = tree::Timeline::default();
     for history in histories {
+        let roles = crate::history::classify::HistoryRoles::new(&history.features);
         for feature in &history.features {
-            if crate::history::classify::feature_tree_node_role(feature, &history.features)
-                == Some(crate::classification::TreeNodeRole::Equations)
-            {
+            if roles.role(feature) == Some(crate::classification::TreeNodeRole::Equations) {
                 timeline.equation_records.insert(feature.id.clone());
             }
         }

@@ -123,16 +123,18 @@ pub(super) fn drop_unused_surfaces(
                 .map(|(face, index)| (Some(face), resolved_surface(nodes, stream, index), false)),
         )
         .collect();
+    let mut remaining = ir
+        .geometry
+        .surfaces
+        .iter()
+        .enumerate()
+        .map(|(i, row)| (row.id.clone(), i))
+        .collect::<std::collections::BTreeMap<_, _>>();
     while let Some((face, surface, support)) = unused.pop() {
         if named.contains(&surface) {
             continue;
         }
-        let Some(slot) = ir
-            .geometry
-            .surfaces
-            .iter()
-            .position(|record| record.id == surface)
-        else {
+        let Some(&slot) = remaining.get(&surface) else {
             continue;
         };
         if support
@@ -143,7 +145,8 @@ pub(super) fn drop_unused_surfaces(
         {
             continue;
         }
-        let record = ir.geometry.surfaces.remove(slot);
+        remaining.remove(&surface);
+        let record = &ir.geometry.surfaces[slot];
         losses.push(match face {
             Some(face) => dropped_with(&surface, &face),
             None => SolidEdgeLossCode::IntersectionSupportDropped.note(format!(
@@ -178,6 +181,9 @@ pub(super) fn drop_unused_surfaces(
             losses.push(dropped_with(curve, &surface));
         }
     }
+    ir.geometry
+        .surfaces
+        .retain(|row| remaining.contains_key(&row.id));
 }
 
 pub(super) fn construction_surface(

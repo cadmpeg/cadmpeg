@@ -565,6 +565,7 @@ fn serialize_features(
     assembly: &AssemblyPlan,
     body_components: &mut BTreeMap<String, u64>,
 ) -> Result<SerializedFeatures, CodecError> {
+    let sketches = super::sketch::SketchSource::new(ir);
     let total_features = lowered.features.len();
     let numbers = if lowered.features.iter().skip(write.start).any(|item| {
         matches!(&item.feature.definition.operation, FeatureOperation::Primitive(p) if matches!(p.shape, PrimitiveShape::Box { .. }))
@@ -592,7 +593,7 @@ fn serialize_features(
             if let FeatureOperation::Sketch(sketch) = &item.feature.definition.operation {
                 let name = item.feature.name.as_deref().unwrap_or("Sketch");
                 let (record, entities) = super::sketch::record(
-                    ir,
+                    &sketches,
                     sketch,
                     item.id,
                     name,
@@ -1760,6 +1761,7 @@ fn build_document(
                 );
             let reason = native_err.to_string();
             let mut result = None;
+            let template = std::cell::OnceCell::new();
             'cuts: for cut in failed_at.get()..lowered.features.len() {
                 if lowered.features[cut].rolled_back {
                     break;
@@ -1791,31 +1793,24 @@ fn build_document(
                     .into_iter()
                     .chain(use_current.then_some(&ir.geometry))
                 {
-                    let boundary = super::import::boundary_ir(ir, topology, scope);
                     let names: Vec<_> = (1..=topology.bodies.len())
                         .map(|i| format!("Body{i}"))
                         .collect();
-                    let Ok((import, blob)) = super::import::record(
-                        &boundary,
-                        encoding,
-                        1,
-                        "Import1",
-                        &names,
-                        step_exporter,
-                    ) else {
-                        continue;
+                    let Ok(base) = template.get_or_init(|| super::lower::lower(ir)) else {
+                        break 'cuts;
                     };
-                    let Ok(mut trial) = super::lower::lower(ir) else {
-                        continue;
-                    };
-                    let parameters = std::mem::take(&mut trial.lineage.parameters);
-                    let losses = std::mem::take(&mut trial.lineage.losses);
-                    trial.lineage = super::lower::Lineage {
-                        parameters,
-                        losses,
-                        body_counter: cadmpeg_core::decode::u64_from_index(names.len()),
-                        active_bodies: names.clone(),
-                        ..Default::default()
+                    let mut trial = super::lower::LoweredDesign {
+                        scope: base.scope.clone(),
+                        configuration: base.configuration.clone(),
+                        parameters: base.parameters.clone(),
+                        features: base.features.clone(),
+                        lineage: super::lower::Lineage {
+                            parameters: base.lineage.parameters.clone(),
+                            losses: base.lineage.losses.clone(),
+                            body_counter: cadmpeg_core::decode::u64_from_index(names.len()),
+                            active_bodies: names.clone(),
+                            ..Default::default()
+                        },
                     };
                     for (body, name) in topology.bodies.iter().zip(&names) {
                         trial.lineage.body_ids.insert(body.id.clone(), name.clone());
@@ -1837,6 +1832,17 @@ fn build_document(
                     if let Ok(downstream) =
                         serialize_features(ir, &mut trial, &write, &assembly, &mut body_components)
                     {
+                        let boundary = super::import::boundary_ir(ir, topology, scope);
+                        let Ok((import, blob)) = super::import::record(
+                            &boundary,
+                            encoding,
+                            1,
+                            "Import1",
+                            &names,
+                            step_exporter,
+                        ) else {
+                            continue;
+                        };
                         let Some(import_name) = record_name(&import) else {
                             continue;
                         };

@@ -417,6 +417,9 @@ fn finalize_result(
                         walk,
                         retain_member_scopes: true,
                         member_scope_histories: Some(&member_scope_histories),
+                        root_body_slots: root.map(|(_, walk)| &walk.body_slots),
+                        root_body_tails: root
+                            .map_or(&[][..], |(_, walk)| walk.body_tails.as_slice()),
                     },
                     losses,
                 )?;
@@ -460,6 +463,7 @@ fn finalize_result(
             scope_index: usize,
             scopes: std::collections::HashMap<String, String>,
             owners: std::collections::HashMap<String, crate::design::components::HistoryPairOwner>,
+            body_tails: Vec<crate::design::decode::body_reference_tails::TailBodyNodes>,
         }
         let mut records = ir
             .native
@@ -468,6 +472,9 @@ fn finalize_result(
             .transpose()?
             .unwrap_or_default();
         records.body_states.clone_from(&root.body_states);
+        records
+            .body_slots
+            .merge_mapped(&root.body_slots, str::to_owned);
         for (prefix, scope) in &projected.member_scopes {
             if !histories
                 .keys()
@@ -495,6 +502,18 @@ fn finalize_result(
             records
                 .body_states
                 .extend(member.body_states.iter().map(|id| map(id)));
+            records
+                .body_slots
+                .merge_mapped(&member.body_slots, |id| map(id));
+            let body_tails: Vec<_> = member
+                .body_tails
+                .iter()
+                .map(|tail| {
+                    let mut cloned = tail.clone();
+                    cloned.tail_id = map(&tail.tail_id);
+                    cloned
+                })
+                .collect();
             let scopes: std::collections::HashMap<String, String> = member
                 .scope_histories
                 .iter()
@@ -530,6 +549,7 @@ fn finalize_result(
                         scope_index,
                         scopes: scopes.clone(),
                         owners: owners.clone(),
+                        body_tails: body_tails.clone(),
                     });
                 }
             }
@@ -582,25 +602,26 @@ fn finalize_result(
                     projected.marks.extend(projection.marks);
                     let pick_inputs = crate::design_v11::state_picks::Inputs {
                         scope_histories: &job.scopes,
-                        body_tails: &[],
+                        body_tails: &job.body_tails,
                         bound_move_faces: &projected.bound_move_faces,
                     };
                     let resolved = if let Some(base) = shared_picks_base.as_ref() {
-                        crate::design_v11::state_picks::resolve_with_base(
+                        crate::design_v11::state_picks::resolve_with_base_and_head_consumed(
                             ir_mut,
                             base,
                             &records,
                             &scope.definition,
-                            &pick_inputs,
+                            (&pick_inputs, &projection.head_consumed),
                             &mut projected.marks,
                             &mut body.losses,
                         )?
                     } else {
-                        crate::design_v11::state_picks::resolve(
+                        crate::design_v11::state_picks::resolve_with_head_consumed(
                             ir_mut,
                             &records,
                             &scope.definition,
                             &pick_inputs,
+                            &projection.head_consumed,
                             &mut projected.marks,
                             &mut body.losses,
                         )?
@@ -670,6 +691,7 @@ fn finalize_result(
             &mut body.losses,
         );
         crate::design_v11::restate_split_tool_faces(&ir.design, &mut body.losses);
+        crate::design_v11::restate_sketch_derivation_sources(&ir.design, &mut body.losses);
     }
     if projected.modeling_history_omitted {
         body.omit(Product::ModelingHistory);

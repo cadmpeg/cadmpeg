@@ -85,6 +85,29 @@ pub(crate) fn spatial_sketches(
     });
     let mut sketches = Vec::new();
     let mut entities = Vec::new();
+    let spatial_inputs = lanes
+        .iter()
+        .map(|lane| {
+            let mut scalars = HashMap::<_, Vec<_>>::new();
+            for scalar in &lane.scalars {
+                if let Some(owner) = scalar.feature_ref.as_deref() {
+                    scalars.entry(owner).or_default().push(scalar.offset);
+                }
+            }
+            for offsets in scalars.values_mut() {
+                offsets.sort_unstable();
+            }
+            let mut markers = HashMap::<_, Vec<_>>::new();
+            for marker in &lane.sketch_entities {
+                if let (Some(owner), Some(_)) =
+                    (marker.feature_ref.as_deref(), marker.object_index())
+                {
+                    markers.entry(owner).or_default().push(marker);
+                }
+            }
+            (spatial_relation_manager_ranges(lane), scalars, markers)
+        })
+        .collect::<Vec<_>>();
     for node in nodes {
         let declared_spatial = match node.role {
             Role::SpatialSketch(_) => true,
@@ -97,23 +120,21 @@ pub(crate) fn spatial_sketches(
         };
         let mut point_candidates = Vec::new();
         for (lane_index, (lane, objects)) in lanes.iter().zip(&lane_objects).enumerate() {
+            let (ranges, scalars, markers) = &spatial_inputs[lane_index];
+            let Some(owned) = markers.get(native_ref) else {
+                continue;
+            };
             let mut relation_ranges = Vec::new();
-            for (start, end) in spatial_relation_manager_ranges(lane) {
-                if lane.scalars.iter().any(|scalar| {
-                    scalar.feature_ref.as_deref() == Some(native_ref)
-                        && scalar.offset > start
-                        && scalar.offset < end
-                }) {
-                    relation_ranges.push((start, end));
+            if let Some(offsets) = scalars.get(native_ref) {
+                for &(start, end) in ranges {
+                    let first = offsets.partition_point(|offset| *offset <= start);
+                    if offsets.get(first).is_some_and(|offset| *offset < end) {
+                        relation_ranges.push((start, end));
+                    }
                 }
             }
             let mut points = Vec::new();
-            for marker in &lane.sketch_entities {
-                if marker.feature_ref.as_deref() != Some(native_ref)
-                    || marker.object_index().is_none()
-                {
-                    continue;
-                }
+            for &marker in owned {
                 let Ok(offset) = usize::try_from(marker.offset()) else {
                     continue;
                 };

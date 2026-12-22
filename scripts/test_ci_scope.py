@@ -96,20 +96,49 @@ def cross_crate_reads(test: unittest.TestCase) -> tuple[set, set]:
     return embedded, runtime
 
 
+def ci_job(name: str) -> tuple[str, str]:
+    """Return a CI job's body and its condition."""
+    workflow = (ROOT / '.github/workflows/ci.yml').read_text()
+    body = re.search(rf'^  {re.escape(name)}:\n(?P<body>.*?)(?=^  [a-z][a-z0-9-]*:\n|\Z)',
+                     workflow, re.MULTILINE | re.DOTALL).group('body')
+    return body, re.search(r'^    if: (.*)$', body, re.MULTILINE).group(1)
+
+
 class ScopeTests(unittest.TestCase):
     def test_rust_gates_cancel_with_the_workflow_and_fail_closed(self):
-        workflow = (ROOT / '.github/workflows/ci.yml').read_text()
-        for job in ('static', 'lint', 'test', 'features', 'fuzz', 'msrv', 'wasm32', 'cross-platform', 'audit'):
+        for job in ('static', 'lint', 'test-shards', 'features', 'fuzz', 'msrv', 'wasm32', 'cross-platform',
+                    'audit'):
             with self.subTest(job=job):
-                match = re.search(rf'^  {re.escape(job)}:\n(?P<body>.*?)(?=^  [a-z][a-z-]*:\n|\Z)',
-                                  workflow, re.MULTILINE | re.DOTALL)
-                self.assertIsNotNone(match)
-                body = match.group('body')
-                condition = re.search(r'^    if: (.*)$', body, re.MULTILINE).group(1)
+                body, condition = ci_job(job)
                 self.assertIn('!cancelled()', condition)
                 self.assertNotIn('always()', condition)
                 self.assertIn("needs.changes.result != 'success'", condition)
                 self.assertIn('test "${{ needs.changes.result }}" = success', body)
+
+    def test_required_test_check_runs_whenever_a_shard_should_have_run(self):
+        _, shards = ci_job('test-shards')
+        body, required = ci_job('test')
+        self.assertIn('    name: test (stable)\n', body)
+        # `!cancelled()` would skip the check, and a skipped required check passes.
+        self.assertTrue(required.startswith('${{ always() && '), required)
+        selected = shards.partition("needs.changes.result != 'cancelled' && ")[2]
+        self.assertEqual(required.removeprefix('${{ always() && '), selected)
+        self.assertIn('test "${{ needs.changes.result }} ${{ needs.test-shards.result }}" = "success success"',
+                      body)
+
+    def test_one_codec_splits_the_stable_tests(self):
+        for codec in ('f3d', 'sldprt', 'creo', 'solidcraft'):
+            with self.subTest(codec=codec):
+                scope = select(ROOT, [f'crates/cadmpeg-codec-{codec}/src/lib.rs'])
+                self.assertEqual(scope['codec_scope'], [codec])
+                self.assertEqual(scope['test_shards'], ['codec', 'CLI'])
+        for paths in (['crates/cadmpeg-codec-step/src/lib.rs'],
+                      ['crates/cadmpeg-codec-f3d/src/lib.rs', 'crates/cadmpeg-codec-creo/src/lib.rs'],
+                      ['crates/cadmpeg-codec-f3d/src/lib.rs', 'crates/cadmpeg/src/main.rs'],
+                      ['crates/cadmpeg-ir/src/lib.rs'],
+                      ['.github/workflows/ci.yml']):
+            with self.subTest(paths=paths):
+                self.assertEqual(select(ROOT, paths)['test_shards'], ['workspace'])
 
     def test_cargo_command_preserves_arguments(self):
         self.assertEqual(command(['test', '--doc'], ['cadmpeg-core', 'cadmpeg-ir']),

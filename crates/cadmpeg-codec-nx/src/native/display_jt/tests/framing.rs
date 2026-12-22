@@ -25,9 +25,16 @@ fn display_jt_inflate_propagates_expansion_limit() {
             let root = cadmpeg_core::decode::View::over_retained(&compressed);
 
             assert_eq!(
-                super::super::inflate_display_jt(ctx, root)
-                    .unwrap()
-                    .unwrap(),
+                super::super::inflate_display_jt(
+                    &mut super::super::DisplayJtInflations::new(),
+                    0,
+                    ctx,
+                    root
+                )
+                .unwrap()
+                .unwrap()
+                .bytes
+                .as_slice(),
                 expanded
             );
 
@@ -40,7 +47,14 @@ fn display_jt_inflate_propagates_expansion_limit() {
                 |ctx| {
                     let root = cadmpeg_core::decode::View::over_retained(&compressed);
 
-                    let error = super::super::inflate_display_jt(ctx, root).unwrap_err();
+                    let error = super::super::inflate_display_jt(
+                        &mut super::super::DisplayJtInflations::new(),
+                        0,
+                        ctx,
+                        root,
+                    )
+                    .err()
+                    .expect("expansion must be refused");
                     assert!(
                         matches!(error, cadmpeg_core::CodecError::ResourceLimit(limit)
         if limit.dimension == ResourceDimension::DecompressedBytes)
@@ -118,9 +132,13 @@ fn jt_compressed_sequence_decodes_one_element_and_sequence() {
         &data,
         |_| {},
         |ctx| {
-            let (elements, sequences) =
-                super::super::display_jt_compressed_element_sequences(ctx, &container, &[segment])
-                    .unwrap();
+            let (elements, sequences) = super::super::display_jt_compressed_element_sequences(
+                &mut super::super::DisplayJtInflations::default(),
+                ctx,
+                &container,
+                &[segment],
+            )
+            .unwrap();
             assert_eq!((elements.len(), sequences.len()), (1, 1));
         },
     );

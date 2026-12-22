@@ -57,6 +57,13 @@ fn profile_sign(
             .taken_in(&revolve.profile, sketch)
             .map_err(refuse)?
     };
+    let entities: std::collections::BTreeMap<_, _> = ir
+        .design
+        .sketch_entities
+        .iter()
+        .rev()
+        .map(|e| (&e.id, e))
+        .collect();
     for index in taken.into_iter().flatten() {
         let face = faces
             .faces()
@@ -66,11 +73,9 @@ fn profile_sign(
             if usage.fragment.is_some() {
                 continue;
             }
-            let entity = ir
-                .design
-                .sketch_entities
-                .iter()
-                .find(|e| e.id == usage.entity)
+            let entity = entities
+                .get(&usage.entity)
+                .copied()
                 .ok_or_else(|| refuse("profile entity is missing"))?;
             let geometry = match &entity.definition {
                 EntityDefinition::Free(curve) => Some(curve),

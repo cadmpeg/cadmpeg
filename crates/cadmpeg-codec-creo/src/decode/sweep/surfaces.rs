@@ -1248,12 +1248,25 @@ fn paired_points(
             };
             *output = [mapped.get().x, mapped.get().y, mapped.get().z];
         }
-        if !points_agree(pair[0], pair[1]) {
+        if !angular_sample_points_agree(pair[0], pair[1]) {
             return Ok(None);
         }
         *point = pair[0];
     }
     Ok(Some(points))
+}
+
+const EPS_ANGULAR_SAMPLE_POINT: f64 = 1.0e-5;
+
+fn angular_sample_points_agree(left: [f64; 3], right: [f64; 3]) -> bool {
+    let scale = left
+        .into_iter()
+        .chain(right)
+        .map(f64::abs)
+        .fold(1., f64::max);
+    left.into_iter().zip(right).all(|(a, b)| {
+        a.is_finite() && b.is_finite() && (a - b).abs() <= EPS_ANGULAR_SAMPLE_POINT * scale
+    })
 }
 
 fn admit_angular_chart_pair(
@@ -1281,6 +1294,88 @@ fn admit_angular_chart_pair(
     Ok(admitted)
 }
 
+fn angular_point_on_carrier(
+    point: [f64; 3],
+    carrier: crate::decode::analytic::equations::CarrierEquation,
+) -> bool {
+    use crate::decode::analytic::equations::CarrierEquation;
+    let tolerance = EPS_ANGULAR_SAMPLE_POINT;
+    let dot = |left: [f64; 3], right: [f64; 3]| {
+        left[0] * right[0] + left[1] * right[1] + left[2] * right[2]
+    };
+    let normalize = |vector: [f64; 3]| {
+        let magnitude = dot(vector, vector).sqrt();
+        (magnitude > 1.0e-15).then(|| vector.map(|value| value / magnitude))
+    };
+    let cross = |left: [f64; 3], right: [f64; 3]| {
+        [
+            left[1] * right[2] - left[2] * right[1],
+            left[2] * right[0] - left[0] * right[2],
+            left[0] * right[1] - left[1] * right[0],
+        ]
+    };
+    match carrier {
+        CarrierEquation::Plane(plane) => {
+            let residual = dot(plane.normal, point) - dot(plane.normal, plane.origin);
+            residual.abs()
+                <= tolerance
+                    * plane
+                        .origin
+                        .into_iter()
+                        .chain(point)
+                        .map(f64::abs)
+                        .fold(1.0, f64::max)
+        }
+        CarrierEquation::Cylinder(cylinder) => {
+            let Some(axis) = normalize(cylinder.axis) else {
+                return false;
+            };
+            let relative: [f64; 3] =
+                std::array::from_fn(|index| point[index] - cylinder.origin[index]);
+            let axial = dot(relative, axis);
+            let radial: [f64; 3] =
+                std::array::from_fn(|index| relative[index] - axial * axis[index]);
+            (radial[0].hypot(radial[1]).hypot(radial[2]) - cylinder.radius).abs()
+                <= tolerance * cylinder.radius.max(1.0)
+        }
+        CarrierEquation::Cone(cone) => {
+            let (Some(axis), Some(x_axis)) =
+                (normalize(cone.axis()), normalize(cone.ref_direction()))
+            else {
+                return false;
+            };
+            let y_axis = cross(axis, x_axis);
+            let relative: [f64; 3] =
+                std::array::from_fn(|index| point[index] - cone.origin()[index]);
+            let axial = dot(relative, axis);
+            let radius = cone.radius() + axial * cone.half_angle().tan();
+            let radial_x = dot(relative, x_axis);
+            let radial_y = dot(relative, y_axis) / cone.ratio();
+            (radial_x.hypot(radial_y) - radius.abs()).abs() <= tolerance * radius.abs().max(1.0)
+        }
+        CarrierEquation::Sphere(sphere) => {
+            let relative: [f64; 3] =
+                std::array::from_fn(|index| point[index] - sphere.center[index]);
+            (relative[0].hypot(relative[1]).hypot(relative[2]) - sphere.radius).abs()
+                <= tolerance * sphere.radius.max(1.0)
+        }
+        CarrierEquation::Torus(torus) => {
+            let Some(axis) = normalize(torus.axis) else {
+                return false;
+            };
+            let relative: [f64; 3] =
+                std::array::from_fn(|index| point[index] - torus.center[index]);
+            let axial = dot(relative, axis);
+            let radial: [f64; 3] =
+                std::array::from_fn(|index| relative[index] - axial * axis[index]);
+            let tube_distance =
+                (radial[0].hypot(radial[1]).hypot(radial[2]) - torus.major_radius).hypot(axial);
+            (tube_distance - torus.minor_radius).abs()
+                <= tolerance * torus.minor_radius.max(torus.major_radius).max(1.0)
+        }
+    }
+}
+
 fn endpoints_on_incident_carriers(
     points: [[f64; 3]; 2],
     carriers: &[Vec<crate::decode::analytic::equations::CarrierEquation>; 2],
@@ -1288,7 +1383,7 @@ fn endpoints_on_incident_carriers(
     points.into_iter().zip(carriers).all(|(point, incident)| {
         incident
             .iter()
-            .all(|carrier| crate::decode::analytic::planes::point_on_carrier(point, *carrier))
+            .all(|carrier| angular_point_on_carrier(point, *carrier))
     })
 }
 

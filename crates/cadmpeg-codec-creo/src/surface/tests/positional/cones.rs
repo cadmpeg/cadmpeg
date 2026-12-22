@@ -104,6 +104,53 @@ fn positional_cone_frame_requires_complete_support_apex_and_angle() {
 }
 
 #[test]
+fn named_cone_prototype_matrix_and_half_angle_define_apex_cone() {
+    let extent = crate::surface::arrays::DimensionedScalars::extent(4, 3).expect("4x3 extent");
+    let values = vec![
+        Some(1.0),
+        Some(0.0),
+        Some(0.0),
+        Some(0.0),
+        Some(1.0),
+        Some(0.0),
+        Some(0.0),
+        Some(0.0),
+        Some(1.0),
+        Some(0.0),
+        Some(0.0),
+        Some(0.0),
+    ];
+    let array = crate::surface::arrays::DimensionedScalars::from_values(extent, values)
+        .expect("complete local system");
+    let prototype = SurfacePrototypeRecord {
+        family: SurfacePrototypeFamily::Cone,
+        parameters: vec![
+            SurfaceNamedParameter {
+                name: "local_sys".to_string(),
+                value: SurfaceNamedValue::ScalarArray(array),
+                body: vec![0xf9, 0x04, 0x03],
+                offset: 0,
+                value_offset: 0,
+            },
+            SurfaceNamedParameter {
+                name: "half_angle".to_string(),
+                value: SurfaceNamedValue::ScalarSequence(vec![1.0]),
+                body: Vec::new(),
+                offset: 0,
+                value_offset: 0,
+            },
+        ],
+        offset: 0,
+    };
+
+    let frame = prototype_cone_frame(&prototype).expect("matrix cone frame");
+    assert_eq!(frame.frame().origin(), [0.0, 0.0, 0.0]);
+    assert_eq!(frame.frame().axis(), [0.0, 0.0, 1.0]);
+    assert_eq!(frame.frame().ref_direction(), [1.0, 0.0, 0.0]);
+    assert!((frame.half_angle.get().get() - 1.0).abs() < 1.0e-12);
+}
+
+#[test]
 fn positional_cone_frame_decodes_complete_planar_envelopes() {
     let unreferenced = [
         21, 70, 34, 171, 89, 29, 204, 62, 140, 24, 70, 28, 153, 105, 188, 41, 208, 189, 71, 27,

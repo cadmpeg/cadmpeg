@@ -175,6 +175,11 @@ fn triangle_group_state_error(
     states: &super::design::states::States<'_>,
     evaluation: &str,
 ) -> Option<&'static str> {
+    let covered = mesh
+        .of
+        .faces()
+        .iter()
+        .collect::<std::collections::HashSet<_>>();
     for face in mesh
         .triangle_groups()
         .iter()
@@ -191,7 +196,7 @@ fn triangle_group_state_error(
         {
             return Some("has a triangle group face outside the tessellation body");
         }
-        if !mesh.of.faces().is_empty() && !mesh.of.faces().contains(face) {
+        if !covered.is_empty() && !covered.contains(face) {
             return Some("has a triangle group face outside the tessellation faces");
         }
     }
@@ -258,6 +263,11 @@ fn triangle_group_face_error(
     mesh: &crate::tessellation::Tessellation,
     face_bodies: &std::collections::BTreeMap<&str, &str>,
 ) -> Option<&'static str> {
+    let covered = mesh
+        .of
+        .faces()
+        .iter()
+        .collect::<std::collections::HashSet<_>>();
     for face in mesh
         .triangle_groups()
         .iter()
@@ -269,7 +279,7 @@ fn triangle_group_face_error(
         if face_bodies.get(face.as_str()) != Some(&body.as_str()) {
             return Some("has a triangle group face outside the tessellation body");
         }
-        if !mesh.of.faces().is_empty() && !mesh.of.faces().contains(face) {
+        if !covered.is_empty() && !covered.contains(face) {
             return Some("has a triangle group face outside the tessellation faces");
         }
     }

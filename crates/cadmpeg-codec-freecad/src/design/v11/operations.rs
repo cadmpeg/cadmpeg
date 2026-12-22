@@ -140,17 +140,27 @@ fn picked(
     }
 }
 
+pub(super) type Parameters<'a> = BTreeMap<(&'a FeatureId, &'a str), Vec<&'a DesignParameter>>;
+pub(super) fn index(parameters: &[DesignParameter]) -> Parameters<'_> {
+    let mut result = Parameters::new();
+    for p in parameters {
+        if let (Some(ParameterOwner::Feature(owner)), Some(name)) = (&p.owner, &p.name) {
+            result.entry((owner, name.as_str())).or_default().push(p);
+        }
+    }
+    result
+}
 fn dimension<T>(
     feature: &FeatureId,
-    parameters: &[DesignParameter],
+    parameters: &Parameters<'_>,
     name: &str,
     value: T,
     number: f64,
 ) -> Dimension<T> {
-    let parameter = parameters.iter().find(|p| {
-        matches!(&p.owner, Some(ParameterOwner::Feature(owner)) if owner == feature)
-            && p.name.as_ref().is_some_and(|n| n.as_str() == name)
-    });
+    let parameter = parameters
+        .get(&(feature, name))
+        .and_then(|items| items.first())
+        .copied();
     match parameter.and_then(|p| match p.value {
         Some(ParameterValue::Number(n)) => Some((p, n.get())),
         Some(ParameterValue::Integer(n)) => i32::try_from(n).ok().map(|n| (p, f64::from(n))),
@@ -164,25 +174,24 @@ fn dimension<T>(
 
 fn flag(
     feature: &FeatureId,
-    parameters: &[DesignParameter],
+    parameters: &Parameters<'_>,
     name: &str,
     value: bool,
 ) -> Dimension<bool> {
     parameters
-        .iter()
-        .find(|p| {
-            matches!(&p.owner, Some(ParameterOwner::Feature(owner)) if owner == feature)
-                && p.name.as_ref().is_some_and(|n| n.as_str() == name)
-                && matches!(p.value, Some(ParameterValue::Boolean(v)) if v == value)
-        })
+        .get(&(feature, name))
+        .into_iter()
+        .flatten()
+        .copied()
+        .find(|p| matches!(p.value, Some(ParameterValue::Boolean(v)) if v == value))
         .map_or(Dimension::Literal(value), |p| {
             Dimension::Parameter(p.id.clone())
         })
 }
 
 pub(super) struct Context<'a> {
-    pub(super) parameters: &'a [DesignParameter],
-    pub(super) sketches: &'a [Sketch],
+    pub(super) parameters: &'a Parameters<'a>,
+    pub(super) sketches: BTreeMap<&'a str, &'a Sketch>,
     pub(super) source: &'a super::Source<'a>,
     /// The objects of the design features, by feature.
     pub(super) features: &'a BTreeMap<&'a FeatureId, &'a ReadFeature>,
@@ -290,10 +299,11 @@ impl Stating<'_> {
 
     /// The parameter that the feature owns under `name`.
     fn parameter(&self, name: &str) -> Option<&DesignParameter> {
-        self.context.parameters.iter().find(|parameter| {
-            matches!(&parameter.owner, Some(ParameterOwner::Feature(owner)) if owner == self.feature)
-                && parameter.name.as_ref().is_some_and(|held| held.as_str() == name)
-        })
+        self.context
+            .parameters
+            .get(&(self.feature, name))?
+            .first()
+            .copied()
     }
 
     /// The placement that the object stores. The identity where it stores
@@ -347,9 +357,7 @@ impl Stating<'_> {
     /// the link names.
     fn profile(&self, profile: &ReadProfile) -> (OrderedSelection, bool) {
         match profile {
-            ReadProfile::Sketch(id)
-                if self.context.sketches.iter().any(|sketch| sketch.id == *id) =>
-            {
+            ReadProfile::Sketch(id) if self.context.sketches.contains_key(id.as_str()) => {
                 (picked(PickTarget::Sketch(id.clone()), &self.anchor), false)
             }
             ReadProfile::Feature(id) => {
@@ -553,8 +561,7 @@ impl Stating<'_> {
         let result = self.result(target.feature())?;
         Some(match target {
             ReadTarget::Sketch { sketch, .. } => {
-                let held = |held: &Sketch| held.id == *sketch;
-                if !self.context.sketches.iter().any(held) {
+                if !self.context.sketches.contains_key(sketch.as_str()) {
                     return None;
                 }
                 PickTarget::Sketch(sketch.clone())
@@ -572,7 +579,7 @@ impl Stating<'_> {
     fn subelement_pick(&self, link: &ReadLink, target: &ReadTarget, name: &str) -> Option<Picked> {
         match target {
             ReadTarget::Sketch { sketch, .. }
-                if self.context.sketches.iter().any(|held| held.id == *sketch) =>
+                if self.context.sketches.contains_key(sketch.as_str()) =>
             {
                 let entity = match name {
                     "H_Axis" => Some(PrincipalEntity::XAxis),

@@ -18,6 +18,9 @@ const BASE_FLANGE_CLASS: &str = "moSMBaseFlange_c";
 /// The type token of a base flange that the source adds to an existing sheet.
 const TAB_TOKEN: &str = "Tab";
 
+/// The classes of a flat pattern: a body's and the template's.
+const FLAT_PATTERN_CLASSES: [&str; 2] = ["moFlatPattern_c", "moTemplateFlatPattern_c"];
+
 /// The source kind name of a sheet-metal class whose operands no stored file settles.
 fn class_kind(class: &str) -> Option<&'static str> {
     Some(match class {
@@ -49,7 +52,8 @@ fn flatten_prefix(kind: &str) -> Option<&str> {
 
 /// The source kind name of `record`, a sheet-metal record of `history`. A record whose class is
 /// unbound takes the kind of a classed record of the same history: a body record shares the type
-/// token of a `moSheetMetal_c` record, a flattened bend the token prefix of a `moUiBend_c`
+/// token of a `moSheetMetal_c` record, a flat pattern the type token that only
+/// `moFlatPattern_c` and `moTemplateFlatPattern_c` records of the history bear, a flattened bend the token prefix of a `moUiBend_c`
 /// record, and a record of the type token `Tab` in a history with a `moSMBaseFlange_c` record is
 /// a base flange added to an existing sheet.
 fn kind_of(record: &records::Feature, history: &FeatureHistory) -> Option<&'static str> {
@@ -64,6 +68,16 @@ fn kind_of(record: &records::Feature, history: &FeatureHistory) -> Option<&'stat
     };
     if classed(BODY_CLASS).any(|other| other.kind == record.kind) {
         return Some("sheet_metal");
+    }
+    let mut same_token = history
+        .features
+        .iter()
+        .filter(|other| other.kind == record.kind)
+        .filter_map(|other| other.input_class.as_deref())
+        .peekable();
+    if same_token.peek().is_some() && same_token.all(|class| FLAT_PATTERN_CLASSES.contains(&class))
+    {
+        return Some("flat_pattern");
     }
     if record.kind == TAB_TOKEN && classed(BASE_FLANGE_CLASS).next().is_some() {
         return Some("base_flange");
@@ -207,6 +221,25 @@ mod tests {
             ..history
         };
         assert_eq!(kind_of(&alone.features[0], &alone), None);
+    }
+
+    #[test]
+    fn a_classless_record_is_a_flat_pattern_where_only_flat_pattern_classes_bear_its_token() {
+        let kinds = |classes: &[&str]| {
+            let mut features = vec![record(1, "Localized", None)];
+            features.extend(
+                (2_u32..)
+                    .zip(classes)
+                    .map(|(id, class)| record(id, "Localized", Some(class))),
+            );
+            let history = history(features);
+            kind_of(&history.features[0], &history)
+        };
+        let flat = Some("flat_pattern");
+        assert_eq!(kinds(&["moFlatPattern_c", "moTemplateFlatPattern_c"]), flat);
+        assert_eq!(kinds(&["moTemplateFlatPattern_c"]), flat);
+        assert_eq!(kinds(&["moFlatPattern_c", "moRefPlane_c"]), None);
+        assert_eq!(kinds(&[]), None);
     }
 
     #[test]

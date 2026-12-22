@@ -80,11 +80,13 @@ fn spatial_transition_does_not_select_a_translated_equal_length_profile() {
         face_loops: vec![AsmHistoricalRelation {
             owner_ref: 1,
             member_refs: vec![10],
-        }],
+        }]
+        .into(),
         loop_coedges: vec![AsmHistoricalRelation {
             owner_ref: 10,
             member_refs: vec![20, 21, 22],
-        }],
+        }]
+        .into(),
         coedge_topology: [(20, 30, 21, 22), (21, 31, 22, 20), (22, 32, 20, 21)]
             .into_iter()
             .map(|(coedge, edge, next, previous)| AsmHistoricalCoedge {

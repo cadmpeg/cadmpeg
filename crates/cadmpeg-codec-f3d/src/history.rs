@@ -47,6 +47,7 @@ pub(crate) mod owners;
 mod profile_face_groups;
 pub(crate) mod scope_graph;
 pub(crate) mod scope_histories;
+pub(crate) mod sketch_derivations;
 pub(crate) mod stored_states;
 pub(crate) mod swept_selections;
 pub(crate) mod topology_rows;
@@ -406,6 +407,7 @@ fn decode_unbound(
     stream: &str,
     width: RefWidth,
     history_boundary: usize,
+    workers: usize,
 ) -> Result<
     Option<(
         Vec<DeltaStateView<'static>>,
@@ -414,15 +416,8 @@ fn decode_unbound(
     CodecError,
 > {
     let framing = HistoryFraming::scan_from(bytes, stream, history_boundary);
-    let mut read = compact::read_states_compact(
-        ctx,
-        bytes,
-        stream,
-        width,
-        &framing,
-        (cadmpeg_core::parallelism() / 2).max(1),
-        false,
-    )?;
+    let mut read =
+        compact::read_states_compact(ctx, bytes, stream, width, &framing, workers.max(1), false)?;
     if read.views.is_empty() {
         return Ok(None);
     }

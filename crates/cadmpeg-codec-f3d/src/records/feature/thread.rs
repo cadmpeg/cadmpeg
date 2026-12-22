@@ -146,11 +146,23 @@ impl DesignThreadForm {
                 Some((0, 1))
             }
             Self::Standard | Self::StandardExtended => {
+                let mut locals = std::collections::HashMap::new();
+                for owner in owners {
+                    if crate::ids::native_stream(owner.id()) == crate::ids::native_stream(&scope.id)
+                        && owner.scope_record_index() == scope.record_index
+                    {
+                        locals
+                            .entry(owner.record_index())
+                            .and_modify(|slot| *slot = None)
+                            .or_insert(Some(owner.local_ordinal()));
+                    }
+                }
                 let ordinal_of = |local_ordinal: u32| {
-                    let mut ordinals = (0..count).filter(|ordinal| {
-                        thread_owner_at(scope, owners, *ordinal)
-                            .is_some_and(|owner| owner.local_ordinal() == local_ordinal)
-                    });
+                    let mut ordinals = scope.reference_members().values().enumerate().filter_map(
+                        |(ordinal, index)| {
+                            (locals.get(index) == Some(&Some(local_ordinal))).then_some(ordinal)
+                        },
+                    );
                     let ordinal = ordinals.next()?;
                     ordinals.next().is_none().then_some(ordinal)
                 };
@@ -638,7 +650,9 @@ impl TryFrom<DesignThreadConstructionWire> for DesignThreadConstruction {
                 DesignThreadForm::CompactOwnersTrailing
             }
             _ => {
-                return Err("trailing_reference_record_index is only valid for compact form".into())
+                return Err(
+                    "trailing_reference_record_index is only valid for compact form".into(),
+                );
             }
         };
         Ok(Self {

@@ -64,11 +64,11 @@ pub(super) fn exact_solid_primitive(
     parameters: &[DesignParameter],
 ) -> Option<DesignSolidPrimitive> {
     let start = usize::try_from(scope.byte_offset()).ok()?;
-    let cylinder_prologue = if scope.kind_name() == "CylinderPrimitive" {
-        cylinder::read_extended_prologue(bytes, scope, start)
-    } else {
-        None
-    };
+    // A frame that the shifted reader accepts keeps the shifted reading.
+    let cylinder_prologue = (scope.kind_name() == "CylinderPrimitive"
+        && exact_shifted_cylinder_primitive_prologue(bytes, scope, start).is_none())
+    .then(|| cylinder::read_extended_prologue(bytes, scope, start))
+    .flatten();
     let mut box_members_end = None;
     let (operation, operation_offset, frame_transform) = match scope.kind_name() {
         "SpherePrimitive" | "TorusPrimitive" => {
@@ -216,7 +216,8 @@ pub(super) fn exact_solid_primitive(
             if scope.frame_length() < 78 || scope.reference_members().len() < 5 {
                 return None;
             }
-            let (owners, by_kind) = box_owners(scope, parameter_owners, parameters)?;
+            let (owners, by_kind) =
+                primitive_owners(scope, parameter_owners, parameters, BOX_PARAMETER_KINDS)?;
             if let Some(end) = box_members_end {
                 let members: Vec<u32> = scope.reference_members().values().copied().collect();
                 let held = members.get(end.checked_sub(6)?..end.checked_sub(1)?)?;
@@ -266,11 +267,12 @@ pub(super) fn exact_solid_primitive(
             if scope.frame_length() < 78 || scope.reference_members().len() < 2 {
                 return None;
             }
-            let [Some(height), Some(diameter)] =
-                exact_owned_primitive_parameters::<2>(scope, parameter_owners)?
-            else {
-                return None;
-            };
+            let ([height, diameter], _) = primitive_owners(
+                scope,
+                parameter_owners,
+                parameters,
+                CYLINDER_PARAMETER_KINDS,
+            )?;
             let height_value = NonZeroReal::new(height.evaluated_value().get())?;
             if height_value.get() < 0.0 && cylinder_prologue.is_none() {
                 return None;
@@ -777,16 +779,21 @@ const BOX_PARAMETER_KINDS: [&str; 5] = [
     "OffsetDistanceY",
 ];
 
-/// The five box owners in the order of the box fields: by the source kind of
-/// the parameter that each owner holds, else by local ordinal; and whether
-/// the source kinds place them.
-fn box_owners<'a>(
+/// The source kinds of the two cylinder parameters, in the order of the
+/// cylinder fields.
+const CYLINDER_PARAMETER_KINDS: [&str; 2] = ["Height", "Diameter"];
+
+/// The primitive owners in the order of `kinds`: by the source kind of the
+/// parameter that each owner holds, else by local ordinal; and whether the
+/// source kinds place them.
+fn primitive_owners<'a, const N: usize>(
     scope: &DesignParameterScope,
     parameter_owners: &'a [DesignParameterOwner],
     parameters: &[DesignParameter],
-) -> Option<([&'a DesignParameterOwner; 5], bool)> {
+    kinds: [&str; N],
+) -> Option<([&'a DesignParameterOwner; N], bool)> {
     let stream = native_stream(&scope.id)?;
-    let mut by_kind = [None; 5];
+    let mut by_kind = [None; N];
     for owner in scope_owners(scope, parameter_owners, stream) {
         let mut held = parameters.iter().filter(|parameter| {
             parameter.owner_record_index() == Some(owner.record_index())
@@ -796,27 +803,36 @@ fn box_owners<'a>(
             .next()
             .filter(|_| held.next().is_none())
             .and_then(|parameter| {
-                BOX_PARAMETER_KINDS
+                kinds
                     .iter()
                     .position(|kind| *kind == parameter.source_kind_str())
             });
         let Some(slot) = kind.and_then(|kind| by_kind.get_mut(kind)) else {
-            by_kind = [None; 5];
+            by_kind = [None; N];
             break;
         };
         if slot.replace(owner).is_some() {
             return None;
         }
     }
-    if let [Some(length), Some(width), Some(height), Some(offset_x), Some(offset_y)] = by_kind {
-        return Some(([length, width, height, offset_x, offset_y], true));
+    if let Some(owners) = all_some(by_kind) {
+        return Some((owners, true));
     }
-    let [Some(length), Some(width), Some(height), Some(offset_x), Some(offset_y)] =
-        exact_owned_primitive_parameters::<5>(scope, parameter_owners)?
-    else {
-        return None;
-    };
-    Some(([length, width, height, offset_x, offset_y], false))
+    Some((
+        all_some(exact_owned_primitive_parameters::<N>(
+            scope,
+            parameter_owners,
+        )?)?,
+        false,
+    ))
+}
+
+fn all_some<T: Copy, const N: usize>(values: [Option<T>; N]) -> Option<[T; N]> {
+    let mut all = [(*values.first()?)?; N];
+    for (slot, value) in all.iter_mut().zip(values) {
+        *slot = value?;
+    }
+    Some(all)
 }
 
 /// The owners that `scope` lists and that name it as their scope.

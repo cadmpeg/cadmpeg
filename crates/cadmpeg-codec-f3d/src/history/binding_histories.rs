@@ -188,7 +188,6 @@ pub(super) fn visit_histories_with_topology<J: Send, R: Send + Default>(
     let workers = cadmpeg_core::parallelism();
     if let BindingHistories::Shared(all) = histories {
         if independent && workers > 1 && jobs.len() > 1 {
-            const CHUNK_SPACING: usize = 32;
             let mut orders = FastMap::default();
             let mut ranked = jobs
                 .drain(..)
@@ -211,18 +210,21 @@ pub(super) fn visit_histories_with_topology<J: Send, R: Send + Default>(
             let mut chunks: Vec<Vec<(usize, usize, J)>> = Vec::new();
             let mut checkpoint_warm: FastMap<usize, usize> = FastMap::default();
             let mut current_key: Option<(usize, usize)> = None;
+            let mut max_history_len = 0usize;
             for (h, pos, state_index, job) in ranked {
+                let history_len = all.get(h).map_or(0, |hist| hist.states().len());
+                max_history_len = max_history_len.max(history_len);
+                let spacing = crate::history_records::chain::checkpoint_spacing(history_len);
                 let bucket = match pos {
                     Some(rank) => {
-                        let history_len = all.get(h).map_or(0, |hist| hist.states().len());
-                        if history_len > CHUNK_SPACING {
+                        if history_len > spacing {
                             if rank > 0 {
                                 checkpoint_warm
                                     .entry(h)
                                     .and_modify(|max_rank| *max_rank = (*max_rank).max(rank))
                                     .or_insert(rank);
                             }
-                            rank / CHUNK_SPACING
+                            rank / spacing
                         } else {
                             0
                         }
@@ -240,10 +242,13 @@ pub(super) fn visit_histories_with_topology<J: Send, R: Send + Default>(
             if chunks.len() > 1 {
                 for (h, max_rank) in checkpoint_warm {
                     if let Some(history) = all.get(h) {
-                        if history.states().len()
+                        let history_len = history.states().len();
+                        if history_len
                             > crate::history_records::archive::KEEP_MATERIALIZED_MAX_STATES
                         {
-                            let ckpt_rank = (max_rank / CHUNK_SPACING) * CHUNK_SPACING;
+                            let spacing =
+                                crate::history_records::chain::checkpoint_spacing(history_len);
+                            let ckpt_rank = (max_rank / spacing) * spacing;
                             if let Some(order) = history.states_oldest_first() {
                                 if let Some(&idx) = order.get(ckpt_rank) {
                                     drop(history.topology(&history.states()[idx]));
@@ -252,52 +257,73 @@ pub(super) fn visit_histories_with_topology<J: Send, R: Send + Default>(
                         }
                     }
                 }
+                let chunk_count = chunks.len();
+                let chunk_workers = if max_history_len > 128 {
+                    workers.min(8)
+                } else {
+                    workers
+                }
+                .min(chunk_count);
                 let chunks = chunks
                     .into_iter()
                     .map(std::sync::Mutex::new)
                     .collect::<Vec<_>>();
-                return crate::scoped::ordered(chunks.len(), |i| {
-                    let chunk = std::mem::take(
-                        &mut *chunks[i]
-                            .lock()
-                            .unwrap_or_else(std::sync::PoisonError::into_inner),
-                    );
-                    let mut result = R::default();
-                    let Some(&(h, _, _)) = chunk.first() else {
-                        return result;
-                    };
-                    let Some(history) = all.get(h) else {
-                        return result;
-                    };
-                    let mut groups: Vec<(usize, Vec<J>)> = Vec::new();
-                    for (_, state_index, job) in chunk {
-                        if let Some((last_state, group)) = groups.last_mut() {
-                            if *last_state == state_index {
-                                group.push(job);
-                                continue;
-                            }
+                let next_chunk = std::sync::atomic::AtomicUsize::new(0);
+                let results = crate::scoped::ordered(chunk_workers, |_| {
+                    let mut out = Vec::new();
+                    loop {
+                        let i = next_chunk.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                        if i >= chunk_count {
+                            break;
                         }
-                        groups.push((state_index, vec![job]));
+                        let chunk = std::mem::take(
+                            &mut *chunks[i]
+                                .lock()
+                                .unwrap_or_else(std::sync::PoisonError::into_inner),
+                        );
+                        let mut result = R::default();
+                        let Some(&(h, _, _)) = chunk.first() else {
+                            out.push((i, result));
+                            continue;
+                        };
+                        let Some(history) = all.get(h) else {
+                            out.push((i, result));
+                            continue;
+                        };
+                        let mut groups: Vec<(usize, Vec<J>)> = Vec::new();
+                        for (_, state_index, job) in chunk {
+                            if let Some((last_state, group)) = groups.last_mut() {
+                                if *last_state == state_index {
+                                    group.push(job);
+                                    continue;
+                                }
+                            }
+                            groups.push((state_index, vec![job]));
+                        }
+                        let state_indices: Vec<usize> = groups.iter().map(|(s, _)| *s).collect();
+                        let mut group_iter = groups.into_iter();
+                        let mut next_group = group_iter.next();
+                        history.visit_chunk_topologies(&state_indices, |state_index, topology| {
+                            while let Some((gs, _)) = &next_group {
+                                if *gs == state_index {
+                                    break;
+                                }
+                                next_group = group_iter.next();
+                            }
+                            if let Some((gs, group)) = next_group.take() {
+                                if gs == state_index {
+                                    visit(all, h, state_index, topology, group, &mut result);
+                                }
+                                next_group = group_iter.next();
+                            }
+                        });
+                        out.push((i, result));
                     }
-                    let state_indices: Vec<usize> = groups.iter().map(|(s, _)| *s).collect();
-                    let mut group_iter = groups.into_iter();
-                    let mut next_group = group_iter.next();
-                    history.visit_chunk_topologies(&state_indices, |state_index, topology| {
-                        while let Some((gs, _)) = &next_group {
-                            if *gs == state_index {
-                                break;
-                            }
-                            next_group = group_iter.next();
-                        }
-                        if let Some((gs, group)) = next_group.take() {
-                            if gs == state_index {
-                                visit(all, h, state_index, topology, group, &mut result);
-                            }
-                            next_group = group_iter.next();
-                        }
-                    });
-                    result
+                    out
                 });
+                let mut ordered: Vec<(usize, R)> = results.into_iter().flatten().collect();
+                ordered.sort_unstable_by_key(|(i, _)| *i);
+                return ordered.into_iter().map(|(_, r)| r).collect();
             }
             jobs = chunks.into_iter().flatten().collect();
         }
@@ -392,6 +418,248 @@ pub(super) fn history_state_indexes(
         .iter()
         .position(|item| std::ptr::eq(item, state))?;
     Some((history_index, state_index))
+}
+
+pub(crate) struct RelatedHistoryInputs<'a> {
+    pub(crate) edge_identities:
+        &'a mut [crate::records::topology::edge_identity::DesignEdgeIdentityOperand],
+    pub(crate) edge_operands:
+        &'a mut [crate::records::topology::edge_identity::DesignEdgeOperand],
+    pub(crate) vertex_operands:
+        &'a mut [crate::records::feature::work_geometry::DesignEdgeTreatmentVertexOperand],
+    pub(crate) face_operands: &'a mut [crate::records::topology::face::DesignFaceOperand],
+    pub(crate) scopes: &'a [crate::records::feature::scope::DesignParameterScope],
+    pub(crate) operand_groups:
+        &'a [crate::records::topology::construction::DesignConstructionOperandGroup],
+    pub(crate) recipes: &'a [crate::records::recipes::ConstructionRecipe],
+    pub(crate) histories: &'a [AsmHistory],
+    pub(crate) scope_histories: &'a std::collections::HashMap<String, String>,
+    pub(crate) lineage_scopes: &'a std::collections::HashSet<String>,
+}
+
+pub(crate) struct RelatedHistoryOutputs {
+    pub(crate) edge_operands: Result<
+        (
+            Vec<crate::records::topology::historical_context::AsmFaceBoundary>,
+            Vec<cadmpeg_ir::report::loss::LossNote>,
+        ),
+        cadmpeg_core::CodecError,
+    >,
+    pub(crate) vertex_operands: Result<(), cadmpeg_core::CodecError>,
+    pub(crate) face_losses:
+        Result<Vec<cadmpeg_ir::report::loss::LossNote>, cadmpeg_core::CodecError>,
+}
+
+/// Run edge-identity, edge-operand, treatment-vertex, and face-operand
+/// history binding over a single shared [`visit_histories_with_topology`]
+/// sweep, sharing materialized previous topologies and stepped direct
+/// transitions across all four job kinds.
+pub(crate) fn bind_related_history_sweep(
+    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
+    inputs: RelatedHistoryInputs<'_>,
+) -> RelatedHistoryOutputs {
+    enum FusedJob<'a> {
+        EdgeId(super::selection::EdgeIdentityJob<'a>),
+        EdgeOp(super::edge_operand_history::EdgeOperandJob<'a>),
+        Vertex(super::vertex_recipes::VertexHistoryJob<'a>),
+        FaceOp(super::face_operand_history::FaceOperandJob<'a>),
+    }
+
+    #[derive(Default)]
+    struct FusedBatch {
+        edge_id: Vec<super::selection::EdgeIdentityUpdate>,
+        edge_op: super::edge_operand_history::EdgeOperandBatch,
+        vertex_error: Option<(usize, cadmpeg_core::CodecError)>,
+        face_op: super::face_operand_history::FaceOperandBatch,
+    }
+
+    let RelatedHistoryInputs {
+        edge_identities,
+        edge_operands,
+        vertex_operands,
+        face_operands,
+        scopes,
+        operand_groups,
+        recipes,
+        histories,
+        scope_histories,
+        lineage_scopes,
+    } = inputs;
+
+    let edge_id_prep = super::selection::prepare_edge_identity_history(
+        edge_identities,
+        scopes,
+        histories,
+        scope_histories,
+        lineage_scopes,
+    );
+    let edge_op_prep = super::edge_operand_history::prepare_edge_operand_history(
+        edge_operands,
+        scopes,
+        recipes,
+        histories,
+        scope_histories,
+    );
+    let vertex_jobs = super::vertex_recipes::prepare_edge_treatment_vertex_history(
+        vertex_operands,
+        scopes,
+        histories,
+        scope_histories,
+    );
+    let face_op_prep = super::face_operand_history::prepare_face_operand_history(
+        face_operands,
+        scopes,
+        operand_groups,
+        recipes,
+        histories,
+        scope_histories,
+    );
+
+    let (edge_id_plan, edge_id_jobs) = match edge_id_prep {
+        Some((plan, jobs)) => (Some(plan), jobs),
+        None => (None, Vec::new()),
+    };
+    let (edge_op_plan, edge_op_jobs, edge_op_setup_error) = match edge_op_prep {
+        Ok(Some((plan, jobs))) => (Some(plan), jobs, None),
+        Ok(None) => (None, Vec::new(), None),
+        Err(error) => (None, Vec::new(), Some(error)),
+    };
+    let (face_op_plan, face_op_jobs) = match face_op_prep {
+        Some((plan, jobs)) => (Some(plan), jobs),
+        None => (None, Vec::new()),
+    };
+
+    let independent = edge_op_plan.as_ref().is_none_or(|plan| plan.independent)
+        && face_op_plan.as_ref().is_none_or(|plan| plan.independent);
+
+    let mut fused_jobs = Vec::with_capacity(
+        edge_id_jobs.len() + edge_op_jobs.len() + vertex_jobs.len() + face_op_jobs.len(),
+    );
+    for (h, s, job) in edge_id_jobs {
+        fused_jobs.push((h, s, FusedJob::EdgeId(job)));
+    }
+    for (h, s, job) in edge_op_jobs {
+        fused_jobs.push((h, s, FusedJob::EdgeOp(job)));
+    }
+    for (h, s, job) in vertex_jobs {
+        fused_jobs.push((h, s, FusedJob::Vertex(job)));
+    }
+    for (h, s, job) in face_op_jobs {
+        fused_jobs.push((h, s, FusedJob::FaceOp(job)));
+    }
+
+    let batches = visit_histories_with_topology(
+        BindingHistories::Shared(histories),
+        fused_jobs,
+        independent,
+        |all, history_index, previous_index, topology, group, out: &mut FusedBatch| {
+            let mut edge_id_group = Vec::new();
+            let mut edge_op_group = Vec::new();
+            let mut vertex_group = Vec::new();
+            let mut face_op_group = Vec::new();
+            for item in group {
+                match item {
+                    FusedJob::EdgeId(job) => edge_id_group.push(job),
+                    FusedJob::EdgeOp(job) => edge_op_group.push(job),
+                    FusedJob::Vertex(job) => vertex_group.push(job),
+                    FusedJob::FaceOp(job) => face_op_group.push(job),
+                }
+            }
+            let mut stepped_by_state = FastMap::default();
+            if !edge_id_group.is_empty() {
+                if let Some(plan) = edge_id_plan.as_ref() {
+                    plan.visit(
+                        all,
+                        (history_index, previous_index),
+                        topology,
+                        edge_id_group,
+                        &mut stepped_by_state,
+                        &mut out.edge_id,
+                    );
+                }
+            }
+            if !edge_op_group.is_empty() {
+                if let Some(plan) = edge_op_plan.as_ref() {
+                    plan.visit(
+                        all,
+                        (history_index, previous_index),
+                        topology,
+                        edge_op_group,
+                        &mut stepped_by_state,
+                        &mut out.edge_op,
+                    );
+                }
+            }
+            drop(stepped_by_state);
+            if !vertex_group.is_empty() {
+                super::vertex_recipes::visit_edge_treatment_vertex_group(
+                    topology,
+                    vertex_group,
+                    &mut out.vertex_error,
+                );
+            }
+            if !face_op_group.is_empty() {
+                if let Some(plan) = face_op_plan.as_ref() {
+                    plan.visit(
+                        all,
+                        history_index,
+                        previous_index,
+                        topology,
+                        face_op_group,
+                        &mut out.face_op,
+                    );
+                }
+            }
+        },
+    );
+    drop(edge_id_plan);
+
+    let mut edge_id_batches = Vec::with_capacity(batches.len());
+    let mut edge_op_batches = Vec::with_capacity(batches.len());
+    let mut vertex_error = None;
+    let mut face_op_batches = Vec::with_capacity(batches.len());
+    for batch in batches {
+        if !batch.edge_id.is_empty() {
+            edge_id_batches.push(batch.edge_id);
+        }
+        edge_op_batches.push(batch.edge_op);
+        if let Some((pos, err)) = batch.vertex_error {
+            super::edge_operand_history::keep_first_error(&mut vertex_error, pos, err);
+        }
+        face_op_batches.push(batch.face_op);
+    }
+
+    super::selection::apply_edge_identity_updates(edge_identities, edge_id_batches);
+
+    let edge_operands_out = match (edge_op_setup_error, edge_op_plan) {
+        (Some(error), _) => Err(error),
+        (None, Some(plan)) => plan.finish(
+            edge_op_batches,
+            edge_operands,
+            scopes,
+            histories,
+            scope_histories,
+        ),
+        (None, None) => Ok((Vec::new(), Vec::new())),
+    };
+    let vertex_operands_out = vertex_error.map_or(Ok(()), |(_, err)| Err(err));
+    let face_losses_out = match face_op_plan {
+        Some(plan) => plan.finish(
+            ctx,
+            face_op_batches,
+            face_operands,
+            scopes,
+            histories,
+            scope_histories,
+        ),
+        None => Ok(Vec::new()),
+    };
+
+    RelatedHistoryOutputs {
+        edge_operands: edge_operands_out,
+        vertex_operands: vertex_operands_out,
+        face_losses: face_losses_out,
+    }
 }
 
 #[cfg(test)]

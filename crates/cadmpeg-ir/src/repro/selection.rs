@@ -184,28 +184,17 @@ pub fn select(
         .collect();
     streams.extend(companions);
     let mut native_bytes = 0usize;
+    let mut row_count = selected.entity_count();
     for (codec, namespace) in &document.native.0 {
         for (arena, records) in namespace.arenas() {
             let mut rows = Vec::new();
             for record in records.iter().filter(|record| {
-                streams.iter().any(|scope| {
-                    record
-                        .id()
-                        .strip_prefix(scope)
-                        .is_some_and(|tail| tail.starts_with(':'))
-                })
+                let id = record.id();
+                id.match_indices(':')
+                    .nth(1)
+                    .is_some_and(|(end, _)| streams.contains(&id[..end]))
             }) {
-                if selected.entity_count()
-                    + selected
-                        .native
-                        .0
-                        .values()
-                        .flat_map(|ns| ns.arenas().values())
-                        .map(Vec::len)
-                        .sum::<usize>()
-                    + rows.len()
-                    >= options.max_rows
-                {
+                if row_count >= options.max_rows {
                     return Ok(None);
                 }
                 let Some(bytes) = native_bytes
@@ -215,6 +204,7 @@ pub fn select(
                     return Ok(None);
                 };
                 native_bytes = bytes;
+                row_count += 1;
                 rows.push(record.clone());
             }
             if !rows.is_empty() {

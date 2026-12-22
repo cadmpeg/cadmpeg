@@ -134,13 +134,7 @@ fn inputs(
     } else {
         format!("{shader}/")
     };
-    let property = |name: &str| {
-        appearance
-            .properties
-            .iter()
-            .find(|(key, _)| key.as_str() == name)
-            .map(|(_, value)| value.get())
-    };
+    let property = |name: &str| appearance.properties.get(name).map(|value| value.get());
     let mut out: Vec<Input> = Vec::new();
     let mut names: BTreeSet<String> = BTreeSet::new();
     // The shader's own inputs, as written.

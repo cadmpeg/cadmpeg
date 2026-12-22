@@ -39,8 +39,9 @@ pub(super) fn project(
     losses: &mut Vec<LossNote>,
 ) {
     for history in histories {
+        let roles = crate::history::classify::HistoryRoles::new(&history.features);
         for record in &history.features {
-            if crate::history::classify::scene_role_is_assumed(record, &history.features) {
+            if roles.scene_role_is_assumed(record) {
                 losses.push(SldprtLossCode::FeatureSceneRoleAssumed.note(format!(
                     "record {}: history type {:?} is read as a non-geometric light; its native record is retained.",
                     record.id, record.kind
@@ -76,6 +77,7 @@ pub(super) fn project(
             feature.definition.operation,
             FeatureOperation::Stored { .. } | FeatureOperation::SheetMetal(_)
         );
+        let lofted = matches!(feature.definition.operation, FeatureOperation::Loft(_));
         let native_options = match &mut feature.definition.operation {
             FeatureOperation::Native { native_options, .. }
             | FeatureOperation::Stored { native_options, .. } => native_options,
@@ -89,6 +91,7 @@ pub(super) fn project(
             {
                 &mut sheet.native_options
             }
+            FeatureOperation::Loft(loft) => &mut loft.native_options,
             _ => continue,
         };
         let record = feature
@@ -98,6 +101,9 @@ pub(super) fn project(
         let Some(Some(record)) = record else {
             continue;
         };
+        if lofted && record.input_class.as_deref() != Some("moNetBlend_c") {
+            continue;
+        }
         if record.input_class.as_deref() == Some("moNetBlend_c") {
             let kept = record
                 .properties
@@ -109,7 +115,7 @@ pub(super) fn project(
                 "net blend reference cells and controls were not found and are dropped"
             };
             losses.push(SldprtLossCode::FeatureNetBlendInputsUnresolved.note(format!(
-                "feature {}: {cells}; contact, direction and synchronization inputs are unresolved.", feature.id
+                "feature {}: {cells}; contact, direction and synchronization inputs are unresolved; the decoder reads the boundary feature as a loft (sldprt-open-items.md EV-58).", feature.id
             )));
         } else if record.input_class.is_none()
             && record.xml_tag.eq_ignore_ascii_case("Feature")

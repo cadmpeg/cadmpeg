@@ -311,11 +311,11 @@ pub(crate) struct FeatureOperation<R: RecipeForm = RecipeResolution> {
 
 impl FeatureOperationState {
     /// Project one selected source state onto the current-state operation.
-    fn project(self) -> FeatureOperation {
+    fn project(&self) -> FeatureOperation {
         FeatureOperation {
             feature_id: self.feature_id,
-            kind: self.kind,
-            name: self.name,
+            kind: self.kind.clone(),
+            name: self.name.clone(),
             recipe: self.recipe.into(),
             display_state_conflict: self.display_state_conflict,
             depdb: self.depdb,
@@ -709,11 +709,11 @@ pub(crate) fn operation_states(payload: &[u8]) -> Vec<FeatureOperationState> {
 
 /// Decode one unambiguous or consensus operation projection per feature identifier.
 pub(crate) fn operations(payload: &[u8]) -> Vec<FeatureOperation> {
-    project_states(operation_states(payload))
+    project_states(&operation_states(payload))
 }
 
-pub(crate) fn project_states(states: Vec<FeatureOperationState>) -> Vec<FeatureOperation> {
-    let mut by_feature = BTreeMap::<u32, Vec<FeatureOperationState>>::new();
+pub(crate) fn project_states(states: &[FeatureOperationState]) -> Vec<FeatureOperation> {
+    let mut by_feature = BTreeMap::<u32, Vec<&FeatureOperationState>>::new();
     for state in states {
         by_feature.entry(state.feature_id).or_default().push(state);
     }

@@ -330,8 +330,7 @@ impl<'ir> Measurer<'ir> {
         if sampled.is_empty() {
             return self.measure_rows(ctx, selection, rows, reads);
         }
-        let mut owners = Owners::new(self.input.ir);
-        owners.sampled = Some(&sampled);
+        let owners = self.owners.with_samples(&sampled);
         let prepared = Measurer {
             input: self.input,
             options: self.options.clone(),
@@ -470,8 +469,9 @@ impl<'ir> Measurer<'ir> {
         let mut face_rows: BTreeSet<&'ir str> = BTreeSet::new();
         if face_level {
             let all = selection.all_faces || selection.faces.is_empty();
+            let selected_ids: BTreeSet<_> = selection.faces.iter().collect();
             for face in &geometry.faces {
-                let selected = all || selection.faces.contains(&face.id);
+                let selected = all || selected_ids.contains(&face.id);
                 if selected && in_scope(self.owners.face_body(face)) {
                     face_rows.insert(face.id.as_str());
                 }
@@ -480,8 +480,9 @@ impl<'ir> Measurer<'ir> {
         let mut edge_rows: BTreeSet<&'ir str> = BTreeSet::new();
         if edge_level {
             let all = selection.all_edges || selection.edges.is_empty();
+            let selected_ids: BTreeSet<_> = selection.edges.iter().collect();
             for edge in &geometry.edges {
-                let selected = all || selection.edges.contains(&edge.id);
+                let selected = all || selected_ids.contains(&edge.id);
                 if selected && in_scope(self.owners.edge_body(edge.id.as_str())) {
                     edge_rows.insert(edge.id.as_str());
                 }
@@ -738,6 +739,11 @@ impl<'ir> Measurer<'ir> {
         };
 
         let all_edges = selection.all_edges || selection.edges.is_empty();
+        let selected_edges: BTreeSet<_> = selection
+            .edges
+            .iter()
+            .map(cadmpeg_ir::ids::EdgeId::as_str)
+            .collect();
         let selected_surfaces: BTreeSet<&str> = selection
             .surfaces
             .iter()
@@ -779,12 +785,7 @@ impl<'ir> Measurer<'ir> {
                         self.owners
                             .body_edges(body_id)
                             .filter(|id| {
-                                edge_rows.contains(id)
-                                    || (all_edges
-                                        || selection
-                                            .edges
-                                            .iter()
-                                            .any(|selected| selected.as_str() == *id))
+                                edge_rows.contains(id) || all_edges || selected_edges.contains(id)
                             })
                             .collect()
                     } else {
@@ -928,7 +929,7 @@ impl<'ir> Measurer<'ir> {
             let unused = SurfaceInput {
                 owners: &self.owners,
                 fidelity: self.input.fidelity,
-                faces: &self.input.ir.geometry.faces,
+
                 scope: Some(&empty_scope),
                 transform: &|body: &str| empty_composed.get(body).copied().flatten(),
                 placement: &|body: Option<&str>| {
@@ -987,7 +988,6 @@ impl<'ir> Measurer<'ir> {
             edge_body_override,
             reads,
         } = input;
-        let geometry = &self.input.ir.geometry;
         let placement_of = |body: Option<&str>| -> Outcome<Placement> {
             body.and_then(|body| placements.get(body))
                 .cloned()
@@ -997,7 +997,7 @@ impl<'ir> Measurer<'ir> {
         let surfaces = SurfaceInput {
             owners: &self.owners,
             fidelity: self.input.fidelity,
-            faces: &geometry.faces,
+
             scope: surface_scope,
             transform: &|body: &str| composed.get(body).copied().flatten(),
             placement: &placement_of,
@@ -1454,13 +1454,17 @@ impl<'ir> Measurer<'ir> {
                 });
             }
             if let Some(scope) = &scope {
-                let used = self.input.ir.geometry.faces.iter().any(|face| {
-                    face.surface == *surface
-                        && self
-                            .owners
+                let used = self
+                    .owners
+                    .surface_faces
+                    .get(surface.as_str())
+                    .into_iter()
+                    .flatten()
+                    .any(|face| {
+                        self.owners
                             .face_body(face)
                             .is_some_and(|body| scope.contains(body))
-                });
+                    });
                 if !used {
                     return Err(outside(surface.as_str()));
                 }
