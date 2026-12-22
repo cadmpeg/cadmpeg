@@ -315,27 +315,17 @@ pub(crate) fn scan_class_index(
     features: &[u8],
     ctx: &DecodeContext<'_>,
 ) -> Result<ClassIndexScan, CodecError> {
-    scan_object_stream(
-        &ObjectStream::new(payload, features, ctx),
-        resolved_count,
-        false,
-    )
+    scan_object_stream(&ObjectStream::new(payload, features, ctx), resolved_count)
 }
 
 /// [`scan_class_index`] of an indexed stream.
 pub(crate) fn scan_object_stream(
     stream: &ObjectStream<'_, '_, '_>,
     resolved_count: u32,
-    count_fallback: bool,
 ) -> Result<ClassIndexScan, CodecError> {
-    let walk = || walked(stream, Some(i64::from(resolved_count)));
-    let (result, charges) = stream.ctx.record_trace(walk);
-    let walker = result?;
-    if !walker.reaches(i64::from(resolved_count))? {
-        // The count-only fallback paid for a second walk, without reaches().
-        if count_fallback && !stream.ctx.accept_trace(&charges) {
-            walk()?;
-        }
+    let bound = i64::from(resolved_count);
+    let walker = walked(stream, Some(bound))?;
+    if !walker.reaches(bound)? {
         return Ok(ClassIndexScan::Ended {
             reached: walker.next,
             classes: walker.classes(),
@@ -345,26 +335,6 @@ pub(crate) fn scan_object_stream(
         classes: walker.classes(),
         assumptions: walker.assumptions,
     }))
-}
-
-/// The class map of a configuration object stream whose walk ends at
-/// `resolved_count`, also when it places two classes closer than
-/// [`DECLARATION_INDICES`]. `None` when the walk ends at another count.
-#[cfg(test)]
-pub(crate) fn count_matched_class_index_map(
-    payload: &[u8],
-    resolved_count: u32,
-    features: &[u8],
-    ctx: &DecodeContext<'_>,
-) -> Result<Option<std::collections::BTreeMap<u32, String>>, CodecError> {
-    Ok(
-        match scan_class_index(payload, resolved_count, features, ctx)? {
-            ClassIndexScan::Reconciled(map) => Some(map.classes),
-            ClassIndexScan::Ended { reached, classes } => {
-                (reached == i64::from(resolved_count)).then_some(classes)
-            }
-        },
-    )
 }
 
 /// Walks `stream` from its first map index. When the name tags do not give

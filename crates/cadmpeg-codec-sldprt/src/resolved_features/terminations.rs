@@ -5,6 +5,7 @@ use super::component_paths::{
     is_dissected_profile_feature, is_profile_feature_object,
 };
 use super::extrusion_start::WalkedStartTags;
+use super::feature_sources::FeatureIndex;
 use super::is_class_token;
 use super::parameters::value_only_scalar_offset;
 use super::scalars::FeatureObjectNames;
@@ -1568,7 +1569,7 @@ pub(crate) struct CombinePath {
 pub(crate) fn combine_path(
     path: &str,
     consumer: &crate::records::Feature,
-    histories: &[crate::records::FeatureHistory],
+    features: &FeatureIndex<'_>,
     lanes: &[FeatureInputLane],
 ) -> Option<CombinePath> {
     let (prefix, offset) = path.rsplit_once(':')?;
@@ -1581,27 +1582,20 @@ pub(crate) fn combine_path(
             == lane_key
     })?;
     let components = compact_body_component_path_at(&lane.native_payload, offset)?;
-    let records = histories
-        .iter()
-        .flat_map(|history| &history.features)
-        .collect::<Vec<_>>();
-    let producer = component_path_terminal_feature(&components, records.iter().copied())?;
+    let producer = component_path_terminal_feature(&components, features)?;
     let precedes = |native: &str| {
-        records
-            .iter()
-            .copied()
-            .find(|record| record.id == native)
-            .is_some_and(|record| component_feature_precedes(record.into(), consumer.into()))
+        features
+            .first_by_id(native)
+            .is_some_and(|record| component_feature_precedes(record, consumer.into()))
     };
     if !precedes(&producer) {
         return None;
     }
     let mut dependencies = Vec::new();
     for component in &components {
-        if let Some(record) = component_path_terminal_feature(
-            std::slice::from_ref(component),
-            records.iter().copied(),
-        ) {
+        if let Some(record) =
+            component_path_terminal_feature(std::slice::from_ref(component), features)
+        {
             if precedes(&record) && !dependencies.contains(&record) {
                 dependencies.push(record);
             }
@@ -1637,6 +1631,7 @@ pub(crate) fn sweep_reference_paths(
         .iter()
         .flat_map(|history| &history.features)
         .collect::<Vec<_>>();
+    let features = FeatureIndex::new(history_features.iter().copied());
     let mut votes = HashMap::<String, Vec<Option<SweepReferencePath>>>::new();
     for lane in lanes {
         let mut classes = lane
@@ -1713,32 +1708,18 @@ pub(crate) fn sweep_reference_paths(
                         let Some(Some(components)) = candidates.pop() else {
                             return None;
                         };
-                        let mut records = Vec::new();
-                        let terminal = component_path_terminal_feature(
-                            &components,
-                            history_features.iter().copied(),
-                        );
-                        if let Some(producer) = terminal
-                            .as_deref()
-                            .and_then(|id| history_features.iter().copied().find(|f| f.id == id))
-                        {
-                            if component_feature_precedes(producer.into(), (*feature).into()) {
-                                for id in component_path_features(
-                                    &components,
-                                    history_features.iter().copied(),
-                                ) {
-                                    let Some(source) =
-                                        history_features.iter().copied().find(|f| f.id == id)
-                                    else {
-                                        continue;
-                                    };
-                                    if component_feature_precedes(source.into(), (*feature).into())
-                                    {
-                                        records.push(id);
-                                    }
-                                }
-                            }
-                        }
+                        let precedes = |id: &String| {
+                            features.first_by_id(id).is_some_and(|source| {
+                                component_feature_precedes(source, (*feature).into())
+                            })
+                        };
+                        let records = component_path_terminal_feature(&components, &features)
+                            .filter(precedes)
+                            .map(|_| component_path_features(&components, &features))
+                            .unwrap_or_default()
+                            .into_iter()
+                            .filter(precedes)
+                            .collect();
                         let native = format!(
                             "sldprt:feature-input:component-reference-curve:{lane_key}:{wrapper}"
                         );

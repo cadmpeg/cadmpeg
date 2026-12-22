@@ -18,7 +18,7 @@ use cadmpeg_ir::design::units::UnitSymbol;
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::Length;
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::collections::{HashMap, HashSet};
 
 /// A plane's origin, normal and u axis.
 pub(crate) type PlaneFrame = (Point3, Vector3, Vector3);
@@ -604,71 +604,45 @@ impl<'a> Nodes<'a> {
             .collect::<HashMap<_, _>>();
         let mut dependents = self.dependents();
         let mut unbound = self.unbound();
-        let mut fresh = frames.keys().copied().collect::<Vec<_>>();
-        let mut ready = fresh
-            .iter()
-            .filter_map(|index| dependents.get(index))
-            .flatten()
-            .copied()
-            .collect::<BTreeSet<_>>();
-        // A pass places planes in index order: a plane placed on an earlier
-        // one joins the pass, and any other joins the next.
-        loop {
-            let mut next = BTreeSet::new();
-            while let Some(index) = ready.pop_first() {
-                let Some((distance, Some(Reference::Node(reference)))) = self.0[index].offset
-                else {
-                    continue;
-                };
-                if frames.contains_key(&index) {
-                    continue;
-                }
-                let Some(&(origin, normal, u_axis)) = frames.get(&reference) else {
-                    continue;
-                };
-                let distance = self.0[index].side((origin, normal), distance, &mut report);
-                self.set_distance(index, distance);
-                let along = distance.get() / normal.norm();
-                frames.insert(index, (moved(origin, normal, along), normal, u_axis));
-                fresh.push(index);
-                for &dependent in dependents.get(&index).into_iter().flatten() {
-                    if dependent > index {
-                        ready.insert(dependent);
-                    } else {
-                        next.insert(dependent);
+        let mut placed = (0..self.0.len())
+            .filter(|index| frames.contains_key(index))
+            .collect::<Vec<_>>();
+        // A plane is bound only against every plane that can be placed without
+        // it, so the binding does not depend on the listing order.
+        while !placed.is_empty() {
+            let mut next = 0;
+            while let Some(&reference) = placed.get(next) {
+                next += 1;
+                for &index in dependents.get(&reference).into_iter().flatten() {
+                    if self.place(index, reference, &mut frames, &mut report) {
+                        placed.push(index);
                     }
                 }
             }
-            let mut fresh_by_history = HashMap::<usize, Vec<usize>>::new();
-            for index in fresh.drain(..) {
-                fresh_by_history
+            let mut candidates = HashMap::<usize, Vec<usize>>::new();
+            for index in placed.drain(..) {
+                candidates
                     .entry(self.0[index].history)
                     .or_default()
                     .push(index);
             }
-            let mut waiting = Vec::new();
-            for mut plane in unbound {
-                let candidates = fresh_by_history.get(&self.0[plane.index].history);
-                for &candidate in candidates.into_iter().flatten() {
-                    if let Some(distance) = self.binding_distance(&plane, candidate, &frames) {
+            unbound.retain_mut(|plane| {
+                let history = self.0[plane.index].history;
+                for &candidate in candidates.get(&history).into_iter().flatten() {
+                    if let Some(distance) = self.binding_distance(plane, candidate, &frames) {
                         plane.admit(root(candidate, &aliases), candidate, distance);
                     }
                 }
                 let Some((reference, distance)) = plane.binding() else {
-                    waiting.push(plane);
-                    continue;
+                    return true;
                 };
                 self.0[plane.index].offset = Some((distance, Some(Reference::Node(reference))));
                 dependents.entry(reference).or_default().push(plane.index);
-                if frames.contains_key(&reference) {
-                    next.insert(plane.index);
+                if self.place(plane.index, reference, &mut frames, &mut report) {
+                    placed.push(plane.index);
                 }
-            }
-            unbound = waiting;
-            if next.is_empty() {
-                break;
-            }
-            ready = next;
+                false
+            });
         }
         for index in 0..self.0.len() {
             let Some((distance, reference)) = &self.0[index].offset else {
@@ -785,10 +759,30 @@ impl<'a> Nodes<'a> {
             .then(|| plane.distance.copysign(signed))
     }
 
-    fn set_distance(&mut self, index: usize, stated: Length) {
+    /// Places the offset plane `index` from the plane `reference` that it
+    /// names, on the side its stored records state. False when it has a frame
+    /// already or `reference` has none.
+    fn place(
+        &mut self,
+        index: usize,
+        reference: usize,
+        frames: &mut HashMap<usize, PlaneFrame>,
+        report: &mut OffsetSideReport,
+    ) -> bool {
+        let (false, Some(&(origin, normal, u_axis)), Some((stated, _))) = (
+            frames.contains_key(&index),
+            frames.get(&reference),
+            &self.0[index].offset,
+        ) else {
+            return false;
+        };
+        let sided = self.0[index].side((origin, normal), *stated, report);
         if let Some((distance, _)) = &mut self.0[index].offset {
-            *distance = stated;
+            *distance = sided;
         }
+        let along = sided.get() / normal.norm();
+        frames.insert(index, (moved(origin, normal, along), normal, u_axis));
+        true
     }
 
     /// The offset of each offset plane, by record id.

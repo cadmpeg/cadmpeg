@@ -330,8 +330,9 @@ fn convex_polygon_ear_search_preserves_area() {
             Point2::new(angle.cos(), angle.sin())
         })
         .collect::<Vec<_>>();
+    let boundary = TrimPolygon::new(polygon.clone());
     let triangles = super::super::triangulate_polygon(
-        &polygon,
+        &boundary,
         super::EPS_DISPLAY_QUANTIZATION,
         &WorkBudget::new(usize::MAX),
     )
@@ -341,10 +342,9 @@ fn convex_polygon_ear_search_preserves_area() {
         .iter()
         .map(|triangle| super::super::signed_area_twice(triangle[0], triangle[1], triangle[2]))
         .sum::<f64>();
-    let expected =
-        super::super::simple_polygon_area_twice(&polygon, super::EPS_DISPLAY_QUANTIZATION)
-            .unwrap()
-            .get();
+    let expected = cadmpeg_ir::math::planar::polygon_area_twice(&polygon)
+        .unwrap()
+        .get();
     assert!((area - expected).abs() <= EPS_AREA_SUM);
 }
 
@@ -383,16 +383,25 @@ fn planar_boundary_pairs_detect_outside_and_shared_edge() {
         Point2::new(0.0, 2.0),
     ];
     let shared_edge = [polygon[0], polygon[1], Point2::new(10.0, 10.0)];
-    assert!(!super::super::polygon_inside_polygon(
-        &TrimPolygon::new(polygon.clone()),
-        &TrimPolygon::new(outside.to_vec()),
-        super::EPS_DISPLAY_QUANTIZATION,
-    ));
-    assert!(super::super::polygons_overlap(
-        &TrimPolygon::new(polygon),
-        &TrimPolygon::new(shared_edge.to_vec()),
-        super::EPS_DISPLAY_QUANTIZATION,
-    ));
+    let work = WorkBudget::new(usize::MAX);
+    assert_eq!(
+        super::super::polygon_inside_polygon(
+            &TrimPolygon::new(polygon.clone()),
+            &TrimPolygon::new(outside.to_vec()),
+            super::EPS_DISPLAY_QUANTIZATION,
+            &work,
+        ),
+        Some(false)
+    );
+    assert_eq!(
+        super::super::polygons_overlap(
+            &TrimPolygon::new(polygon),
+            &TrimPolygon::new(shared_edge.to_vec()),
+            super::EPS_DISPLAY_QUANTIZATION,
+            &work,
+        ),
+        Some(true)
+    );
 }
 
 #[test]
@@ -405,13 +414,15 @@ fn disjoint_planar_boundaries_do_not_overlap() {
             })
             .collect::<Vec<_>>()
     };
-    let first = polygon(0.0);
-    let second = polygon(4.0);
-    assert!(!super::super::polygons_overlap(
-        &TrimPolygon::new(first),
-        &TrimPolygon::new(second),
-        super::EPS_DISPLAY_QUANTIZATION
-    ));
+    assert_eq!(
+        super::super::polygons_overlap(
+            &TrimPolygon::new(polygon(0.0)),
+            &TrimPolygon::new(polygon(4.0)),
+            super::EPS_DISPLAY_QUANTIZATION,
+            &WorkBudget::new(1),
+        ),
+        Some(false)
+    );
 }
 
 #[test]
@@ -424,11 +435,14 @@ fn convex_outer_box_proves_inner_boundary_containment() {
             })
             .collect::<Vec<_>>()
     };
-    let inner = polygon(1.0);
-    let outer = polygon(4.0);
-    assert!(super::super::polygon_inside_polygon(
-        &TrimPolygon::new(inner),
-        &TrimPolygon::new(outer),
-        super::EPS_DISPLAY_QUANTIZATION
-    ));
+    let inside = |limit: usize| {
+        super::super::polygon_inside_polygon(
+            &TrimPolygon::new(polygon(1.0)),
+            &TrimPolygon::new(polygon(4.0)),
+            super::EPS_DISPLAY_QUANTIZATION,
+            &WorkBudget::new(limit),
+        )
+    };
+    assert_eq!(inside(4096), Some(true));
+    assert_eq!(inside(1), None);
 }

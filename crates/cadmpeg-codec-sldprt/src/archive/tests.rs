@@ -338,23 +338,6 @@ fn a_map_with_two_classes_one_index_apart_does_not_reconcile() {
 }
 
 #[test]
-fn a_count_matched_map_needs_the_resolved_count() {
-    let config = crate::test_support::carchive::config_object_stream();
-    let arena = cadmpeg_core::decode::DecodeArena::new();
-    let (ctx, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes(
-        &config,
-        &arena,
-        &cadmpeg_core::decode::DecodePolicy::default(),
-    )
-    .expect("context");
-    let matched = super::count_matched_class_index_map(&config, 9, &[], &ctx).expect("walk");
-    assert!(matched.is_some_and(|map| map.values().any(|name| name == "moLengthParameter_c")));
-    assert!(super::count_matched_class_index_map(&config, 10, &[], &ctx)
-        .expect("walk")
-        .is_none());
-}
-
-#[test]
 fn a_seeded_walk_takes_the_seed_counter_and_map() {
     let ctx = test_context();
     let payload = vec![0x11; 16];

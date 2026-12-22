@@ -144,11 +144,10 @@ pub(super) fn linked_midpoint_operands(
 }
 
 pub(super) fn relation_operand_loci(
-    ctx: &DecodeContext<'_>,
     relation: &SketchInputEntity,
     markers_by_id: &HashMap<&str, &SketchInputEntity>,
     loci_by_marker: &HashMap<String, Vec<SketchLocus>>,
-) -> Result<Option<Vec<SketchLocus>>, cadmpeg_core::CodecError> {
+) -> Option<Vec<SketchLocus>> {
     let owners = relation_owner_markers(relation, markers_by_id);
     let mut loci = Vec::new();
     for marker in relation
@@ -158,15 +157,13 @@ pub(super) fn relation_operand_loci(
         .map(|link| link.entity_ref.as_str())
         .chain(owners.iter().map(|owner| owner.id()))
     {
-        let Some(locus) = marker_point_locus(ctx, marker, markers_by_id, loci_by_marker)? else {
-            return Ok(None);
-        };
+        let locus = marker_point_locus(marker, markers_by_id, loci_by_marker)?;
         if loci.contains(&locus) {
             continue;
         }
         loci.push(locus);
     }
-    Ok((!loci.is_empty()).then_some(loci))
+    (!loci.is_empty()).then_some(loci)
 }
 
 pub(super) fn linked_single_entities(
@@ -471,12 +468,11 @@ pub(super) fn typed_relation_definition_with_profile_axis(
             ))
         ) {
             if let Some(locus) = qualified_or_linked_point_locus(
-                ctx,
                 marker,
                 markers_by_id,
                 loci_by_marker,
                 sketch_entities,
-            )? {
+            ) {
                 return Ok(Some(locus));
             }
         }
@@ -501,7 +497,7 @@ pub(super) fn typed_relation_definition_with_profile_axis(
                 sketch_entities,
             )
         } else {
-            marker_point_locus(ctx, marker, markers_by_id, loci_by_marker)
+            Ok(marker_point_locus(marker, markers_by_id, loci_by_marker))
         }
     };
     let curve = |index: usize| -> Result<Option<SketchEntityId>, cadmpeg_core::CodecError> {
@@ -1113,7 +1109,6 @@ pub(super) fn typed_relation_definition_with_profile_axis(
                             relation_line_point_marker(relation, 1, markers_by_id)
                         {
                             resolved_or_none!(unique_marker_line_distance_entity(
-                                ctx,
                                 marker.id(),
                                 SketchRelationEntities {
                                     sketch,
@@ -1123,7 +1118,7 @@ pub(super) fn typed_relation_definition_with_profile_axis(
                                 parameter,
                                 markers_by_id,
                                 loci_by_marker
-                            )?)
+                            ))
                         } else {
                             resolved_or_none!(unique_profile_line_distance_entity(
                                 sketch,
@@ -1138,7 +1133,6 @@ pub(super) fn typed_relation_definition_with_profile_axis(
                         if let Some(marker) = relation_line_point_marker(relation, 0, markers_by_id)
                         {
                             resolved_or_none!(unique_marker_line_distance_entity(
-                                ctx,
                                 marker.id(),
                                 SketchRelationEntities {
                                     sketch,
@@ -1148,7 +1142,7 @@ pub(super) fn typed_relation_definition_with_profile_axis(
                                 parameter,
                                 markers_by_id,
                                 loci_by_marker
-                            )?)
+                            ))
                         } else {
                             resolved_or_none!(unique_profile_line_distance_entity(
                                 sketch,
@@ -1923,14 +1917,13 @@ fn unique_profile_line_distance_entity(
 }
 
 fn unique_marker_line_distance_entity(
-    ctx: &DecodeContext<'_>,
     marker: &str,
     profile: SketchRelationEntities<'_>,
     known: &SketchEntityId,
     parameter: &crate::design_read::parameters::Parameter,
     markers_by_id: &HashMap<&str, &SketchInputEntity>,
     loci_by_marker: &HashMap<String, Vec<SketchLocus>>,
-) -> Result<Option<SketchEntityId>, cadmpeg_core::CodecError> {
+) -> Option<SketchEntityId> {
     let SketchRelationEntities {
         sketch,
         sketch_entities,
@@ -1939,27 +1932,18 @@ fn unique_marker_line_distance_entity(
     let Some(crate::design_read::parameters::ParameterValue::Length(distance)) =
         parameter.value.as_ref()
     else {
-        return Ok(None);
+        return None;
     };
-    let Some(marker_locus) = marker_point_locus(ctx, marker, markers_by_id, loci_by_marker)? else {
-        return Ok(None);
-    };
-    let Some(marker_point) = profile_locus_point(&marker_locus, sketch_entities) else {
-        return Ok(None);
-    };
-    Ok(unique_profile_matched_entity(
-        sketch,
-        known,
-        sketch_entities,
-        |known, candidate| {
-            matches!(
-                candidate.geometry.definition(),
-                SketchGeometryDefinition::Line { .. }
-            ) && sketch_entity_contains_point(candidate, marker_point)
-                && line_line_distance(known, candidate)
-                    .is_some_and(|measured| same_dimension_length(measured, distance.get()))
-        },
-    ))
+    let marker_locus = marker_point_locus(marker, markers_by_id, loci_by_marker)?;
+    let marker_point = profile_locus_point(&marker_locus, sketch_entities)?;
+    unique_profile_matched_entity(sketch, known, sketch_entities, |known, candidate| {
+        matches!(
+            candidate.geometry.definition(),
+            SketchGeometryDefinition::Line { .. }
+        ) && sketch_entity_contains_point(candidate, marker_point)
+            && line_line_distance(known, candidate)
+                .is_some_and(|measured| same_dimension_length(measured, distance.get()))
+    })
 }
 
 fn unique_profile_line_distance_pair(
@@ -2694,7 +2678,7 @@ fn dynamic_marker_point_candidates(
         });
     }
     let mut candidates = Vec::new();
-    if let Some(locus) = marker_point_locus(ctx, marker, markers_by_id, loci_by_marker)? {
+    if let Some(locus) = marker_point_locus(marker, markers_by_id, loci_by_marker) {
         if let Some(entity) = find_profile_entity(sketch_entities, locus_entity(&locus)) {
             if entity.sketch == *sketch && profile_locus_point(&locus, sketch_entities).is_some() {
                 candidates.push(locus);
@@ -2754,7 +2738,7 @@ fn dynamic_marker_point_locus(
         } else {
             None
         }),
-        Some(_) | None => marker_point_locus(ctx, marker, markers_by_id, loci_by_marker),
+        Some(_) | None => Ok(marker_point_locus(marker, markers_by_id, loci_by_marker)),
     }
 }
 
@@ -2778,7 +2762,7 @@ fn dynamic_marker_center_candidates(
             continue;
         }
         has_arc_marker = true;
-        let Some(locus) = marker_point_locus(ctx, marker_id, markers_by_id, loci_by_marker)? else {
+        let Some(locus) = marker_point_locus(marker_id, markers_by_id, loci_by_marker) else {
             continue;
         };
         let Some(entity) = find_profile_entity(sketch_entities, locus_entity(&locus)) else {
@@ -3484,29 +3468,25 @@ fn qualified_point_loci<'a>(
 }
 
 pub(super) fn marker_point_locus(
-    ctx: &DecodeContext<'_>,
     marker_id: &str,
     markers_by_id: &HashMap<&str, &SketchInputEntity>,
     loci_by_marker: &HashMap<String, Vec<SketchLocus>>,
-) -> Result<Option<SketchLocus>, cadmpeg_core::CodecError> {
+) -> Option<SketchLocus> {
     if let Some(loci) = qualified_point_loci(marker_id, loci_by_marker) {
         if let Some(locus) = unique_locus(loci) {
-            return Ok(Some(locus));
+            return Some(locus);
         }
     }
-    resolved_marker_locus(ctx, marker_id, markers_by_id, loci_by_marker)
+    resolved_marker_locus(marker_id, markers_by_id, loci_by_marker)
 }
 
 fn qualified_or_linked_point_locus(
-    ctx: &DecodeContext<'_>,
     marker_id: &str,
     markers_by_id: &HashMap<&str, &SketchInputEntity>,
     loci_by_marker: &HashMap<String, Vec<SketchLocus>>,
     sketch_entities: &[SketchEntity],
-) -> Result<Option<SketchLocus>, cadmpeg_core::CodecError> {
-    let Some(marker) = markers_by_id.get(marker_id) else {
-        return Ok(None);
-    };
+) -> Option<SketchLocus> {
+    let marker = markers_by_id.get(marker_id)?;
     if matches!(
         marker.kind(),
         SketchInputKind::LineOrCircle | SketchInputKind::Arc
@@ -3526,7 +3506,7 @@ fn qualified_or_linked_point_locus(
                 continue;
             }
             let Some(locus) =
-                resolved_marker_locus(ctx, &link.entity_ref, markers_by_id, loci_by_marker)?
+                resolved_marker_locus(&link.entity_ref, markers_by_id, loci_by_marker)
             else {
                 continue;
             };
@@ -3545,23 +3525,19 @@ fn qualified_or_linked_point_locus(
             selected = Some(locus);
         }
         if selected.is_some() && !ambiguous {
-            return Ok(selected);
+            return selected;
         }
     }
     if let Some(loci) = qualified_point_loci(marker_id, loci_by_marker) {
-        return Ok(unique_locus(loci));
+        return unique_locus(loci);
     }
-    let Some(locus) = marker_point_locus(ctx, marker_id, markers_by_id, loci_by_marker)? else {
-        return Ok(None);
-    };
-    let Some(entity) = find_profile_entity(sketch_entities, locus_entity(&locus)) else {
-        return Ok(None);
-    };
-    Ok(matches!(
+    let locus = marker_point_locus(marker_id, markers_by_id, loci_by_marker)?;
+    let entity = find_profile_entity(sketch_entities, locus_entity(&locus))?;
+    matches!(
         entity.geometry.definition(),
         SketchGeometryDefinition::Point { .. }
     )
-    .then_some(locus))
+    .then_some(locus)
 }
 
 #[cfg(test)]
@@ -3569,143 +3545,133 @@ pub(super) fn qualified_point_marker_key(marker_id: &str) -> String {
     format!("{marker_id}:qualified-point")
 }
 
-fn resolved_marker_locus<'a>(
-    ctx: &DecodeContext<'_>,
-    marker_id: &'a str,
-    markers_by_id: &HashMap<&str, &'a SketchInputEntity>,
+fn resolved_marker_locus(
+    marker_id: &str,
+    markers_by_id: &HashMap<&str, &SketchInputEntity>,
     loci_by_marker: &HashMap<String, Vec<SketchLocus>>,
-) -> Result<Option<SketchLocus>, cadmpeg_core::CodecError> {
-    let mut search = LinkedLocusSearch {
-        ctx,
-        markers_by_id,
-        loci_by_marker,
-        active: HashMap::new(),
-        resolved: HashMap::new(),
-    };
-    let locus = match search.linked_loci(marker_id) {
-        LinkedLoci::Agree(locus) => locus,
-        LinkedLoci::Differ => search.resolve(marker_id)?.locus,
-    };
-    Ok(locus.map(|locus| {
-        super::transforms::SketchLocusRole::of_locus(locus).copy_locus(locus_entity(locus))
-    }))
+) -> Option<SketchLocus> {
+    let locus = linked_locus(marker_id, markers_by_id, loci_by_marker)?;
+    Some(super::transforms::SketchLocusRole::of_locus(locus).copy_locus(locus_entity(locus)))
 }
 
 /// The loci that the links of a marker lead to.
+#[derive(Clone, Copy)]
 enum LinkedLoci<'loci> {
-    /// Every one of them is this locus, or there is none.
-    Agree(Option<&'loci SketchLocus>),
-    /// Two of them differ, so the marker's own links decide.
+    None,
+    One(&'loci SketchLocus),
     Differ,
 }
 
-/// The locus a marker reaches over its links.
-struct ReachedLocus<'loci> {
-    locus: Option<&'loci SketchLocus>,
-    /// The depth of the shallowest marker above this one on the active path at
-    /// which a cycle cut the search. Such a locus holds only on that path.
-    cut: Option<usize>,
-}
-
-struct LinkedLocusSearch<'a, 'loci, 's, 'ctx> {
-    ctx: &'s DecodeContext<'ctx>,
-    markers_by_id: &'s HashMap<&'s str, &'a SketchInputEntity>,
-    loci_by_marker: &'loci HashMap<String, Vec<SketchLocus>>,
-    /// The depth of each marker on the path being searched.
-    active: HashMap<&'a str, usize>,
-    /// The loci of markers on no cycle, which hold on every path.
-    resolved: HashMap<&'a str, Option<&'loci SketchLocus>>,
-}
-
-impl<'a, 'loci> LinkedLocusSearch<'a, 'loci, '_, '_> {
-    /// The markers that the locus of `marker_id` can come from.
-    fn followed_links(&self, marker_id: &'a str) -> Vec<&'a str> {
-        let Some(&marker) = self.markers_by_id.get(marker_id) else {
-            return Vec::new();
+impl LinkedLoci<'_> {
+    fn admit(&mut self, other: Self) {
+        *self = match (*self, other) {
+            (Self::None, loci) | (loci, Self::None) => loci,
+            (Self::One(first), Self::One(second)) if first == second => Self::One(first),
+            _ => Self::Differ,
         };
-        marker
-            .links()
-            .iter()
+    }
+}
+
+/// A marker on the path of [`linked_locus`].
+struct LinkedMarker<'a, 'loci> {
+    marker_id: &'a str,
+    links: std::vec::IntoIter<&'a str>,
+    /// The order in which the walk entered the marker.
+    place: usize,
+    /// The lowest place of the markers that it is known to reach.
+    lowest: usize,
+    loci: LinkedLoci<'loci>,
+}
+
+/// The locus of `marker_id`: its own when it has one, else the only locus that
+/// its links lead to. Markers that lead to each other share the loci that the
+/// links out of their cycle lead to. A marker whose links lead to two loci has
+/// none, and adds none to the markers that link to it.
+fn linked_locus<'a, 'loci>(
+    marker_id: &'a str,
+    markers_by_id: &HashMap<&str, &'a SketchInputEntity>,
+    loci_by_marker: &'loci HashMap<String, Vec<SketchLocus>>,
+) -> Option<&'loci SketchLocus> {
+    let own = |marker_id: &str| match loci_by_marker.get(marker_id).map(Vec::as_slice) {
+        Some([locus]) => Some(locus),
+        _ => None,
+    };
+    let enter = |marker_id: &'a str, place: usize| {
+        let links = markers_by_id
+            .get(marker_id)
+            .into_iter()
+            .flat_map(|marker| marker.links())
             .map(|link| link.entity_ref.as_str())
             .filter(|linked| {
-                *linked != marker_id
-                    && !matches!(
-                        self.markers_by_id.get(linked).map(|marker| marker.kind()),
-                        Some(SketchInputKind::Relation(_))
-                    )
+                !matches!(
+                    markers_by_id.get(linked).map(|marker| marker.kind()),
+                    Some(SketchInputKind::Relation(_))
+                )
             })
-            .collect()
+            .collect::<Vec<_>>();
+        LinkedMarker {
+            marker_id,
+            links: links.into_iter(),
+            place,
+            lowest: place,
+            loci: LinkedLoci::None,
+        }
+    };
+    if let Some(locus) = own(marker_id) {
+        return Some(locus);
     }
-
-    fn linked_loci(&self, marker_id: &'a str) -> LinkedLoci<'loci> {
-        let mut found: Option<&'loci SketchLocus> = None;
-        let mut seen = HashSet::from([marker_id]);
-        let mut pending = vec![marker_id];
-        while let Some(marker_id) = pending.pop() {
-            if let Some([locus]) = self.loci_by_marker.get(marker_id).map(Vec::as_slice) {
-                if found.is_some_and(|found| found != locus) {
-                    return LinkedLoci::Differ;
+    let mut places = HashMap::from([(marker_id, 0)]);
+    let mut settled = HashMap::new();
+    // The markers entered and not settled, in the order of their places.
+    let mut unsettled = vec![marker_id];
+    let mut path = vec![enter(marker_id, 0)];
+    while let Some(marker) = path.last_mut() {
+        if let Some(linked) = marker.links.next() {
+            let known = own(linked)
+                .map(LinkedLoci::One)
+                .or_else(|| settled.get(linked).copied());
+            if let Some(loci) = known {
+                marker.loci.admit(loci);
+            } else if let Some(&place) = places.get(linked) {
+                marker.lowest = marker.lowest.min(place);
+            } else {
+                let place = places.len();
+                places.insert(linked, place);
+                unsettled.push(linked);
+                path.push(enter(linked, place));
+            }
+            continue;
+        }
+        let Some(done) = path.pop() else {
+            break;
+        };
+        let mut loci = done.loci;
+        if done.lowest == done.place {
+            // The markers entered since then lead to each other.
+            if matches!(loci, LinkedLoci::Differ) {
+                loci = LinkedLoci::None;
+            }
+            while let Some(member) = unsettled.pop() {
+                settled.insert(member, loci);
+                if member == done.marker_id {
+                    break;
                 }
-                found = Some(locus);
-                continue;
             }
-            for linked in self.followed_links(marker_id) {
-                if seen.insert(linked) {
-                    pending.push(linked);
+        }
+        match path.last_mut() {
+            Some(parent) => {
+                parent.lowest = parent.lowest.min(done.lowest);
+                parent.loci.admit(loci);
+            }
+            None => {
+                return match loci {
+                    LinkedLoci::One(locus) => Some(locus),
+                    LinkedLoci::None | LinkedLoci::Differ => None,
                 }
             }
         }
-        LinkedLoci::Agree(found)
     }
-
-    fn resolve(
-        &mut self,
-        marker_id: &'a str,
-    ) -> Result<ReachedLocus<'loci>, cadmpeg_core::CodecError> {
-        const OPERATION: &str = "resolve SLDPRT linked point locus";
-        let ctx = self.ctx;
-        let _nesting = ctx.enter_nested(OPERATION)?;
-        if let Some([locus]) = self.loci_by_marker.get(marker_id).map(Vec::as_slice) {
-            return Ok(ReachedLocus {
-                locus: Some(locus),
-                cut: None,
-            });
-        }
-        if let Some(&locus) = self.resolved.get(marker_id) {
-            return Ok(ReachedLocus { locus, cut: None });
-        }
-        if let Some(&depth) = self.active.get(marker_id) {
-            return Ok(ReachedLocus {
-                locus: None,
-                cut: Some(depth),
-            });
-        }
-        let depth = self.active.len();
-        self.active.insert(marker_id, depth);
-        let mut selected: Option<&'loci SketchLocus> = None;
-        let mut ambiguous = false;
-        let mut cut: Option<usize> = None;
-        for linked in self.followed_links(marker_id) {
-            let reached = self.resolve(linked)?;
-            cut = cut.into_iter().chain(reached.cut).min();
-            let Some(locus) = reached.locus else {
-                continue;
-            };
-            if selected.is_some_and(|selected| selected != locus) {
-                ambiguous = true;
-            }
-            selected = Some(locus);
-        }
-        self.active.remove(marker_id);
-        let locus = selected.filter(|_| !ambiguous);
-        if cut.is_none() {
-            self.resolved.insert(marker_id, locus);
-        }
-        Ok(ReachedLocus {
-            locus,
-            cut: cut.filter(|&cut| cut < depth),
-        })
-    }
+    None
 }
 
 fn unique_locus(loci: &[SketchLocus]) -> Option<SketchLocus> {
@@ -3795,13 +3761,12 @@ pub(super) fn single_marker_line_entity(
         return Ok(None);
     };
     let fallback = || {
-        unique_line_containing_marker_point(
-            ctx,
+        Ok(unique_line_containing_marker_point(
             marker_id,
             markers_by_id,
             loci_by_marker,
             sketch_entities,
-        )
+        ))
     };
     let mut links = [None, None];
     let mut other = false;
@@ -3827,12 +3792,12 @@ pub(super) fn single_marker_line_entity(
         return fallback();
     }
     let Some(first_locus) =
-        marker_point_locus(ctx, &first_link.entity_ref, markers_by_id, loci_by_marker)?
+        marker_point_locus(&first_link.entity_ref, markers_by_id, loci_by_marker)
     else {
         return fallback();
     };
     let Some(second_locus) =
-        marker_point_locus(ctx, &second_link.entity_ref, markers_by_id, loci_by_marker)?
+        marker_point_locus(&second_link.entity_ref, markers_by_id, loci_by_marker)
     else {
         return fallback();
     };
@@ -3864,35 +3829,22 @@ pub(super) fn single_marker_line_entity(
 }
 
 fn unique_line_containing_marker_point(
-    ctx: &DecodeContext<'_>,
     marker_id: &str,
     markers_by_id: &HashMap<&str, &SketchInputEntity>,
     loci_by_marker: &HashMap<String, Vec<SketchLocus>>,
     sketch_entities: &[SketchEntity],
-) -> Result<Option<SketchEntityId>, cadmpeg_core::CodecError> {
-    let Some(marker) = markers_by_id.get(marker_id) else {
-        return Ok(None);
-    };
+) -> Option<SketchEntityId> {
+    let marker = markers_by_id.get(marker_id)?;
     if !matches!(
         marker.kind(),
         SketchInputKind::Point | SketchInputKind::ConstrainedPoint
     ) {
-        return Ok(None);
+        return None;
     }
-    let Some(locus) = marker_point_locus(ctx, marker_id, markers_by_id, loci_by_marker)? else {
-        return Ok(None);
-    };
-    let Some(point) = profile_locus_point(&locus, sketch_entities) else {
-        return Ok(None);
-    };
-    let Some(entity) = find_profile_entity(sketch_entities, locus_entity(&locus)) else {
-        return Ok(None);
-    };
-    Ok(unique_profile_line_through_points(
-        &entity.sketch,
-        sketch_entities,
-        &[point],
-    ))
+    let locus = marker_point_locus(marker_id, markers_by_id, loci_by_marker)?;
+    let point = profile_locus_point(&locus, sketch_entities)?;
+    let entity = find_profile_entity(sketch_entities, locus_entity(&locus))?;
+    unique_profile_line_through_points(&entity.sketch, sketch_entities, &[point])
 }
 
 fn unique_profile_line_through_points(

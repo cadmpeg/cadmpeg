@@ -36,7 +36,7 @@ impl Reader<'_> {
         let resolved = crate::resolved_features::terminations::combine_path(
             path,
             self.record,
-            self.context.read.histories,
+            &self.context.read.features,
             self.context.read.lanes,
         );
         let picked = resolved

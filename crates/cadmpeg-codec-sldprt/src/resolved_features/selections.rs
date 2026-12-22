@@ -8,7 +8,7 @@ use super::endpoints::{
     legacy_wide_profile_roster_curve, marker_profile_curve_role,
     wide_indexed_curve_endpoint_indices,
 };
-use super::feature_sources::{lane_added_source, FeatureSources};
+use super::feature_sources::FeatureIndex;
 use super::markers::{
     linked_profile_point, marker_coordinates, marker_is_geometry_locus, marker_native_code,
 };
@@ -33,6 +33,7 @@ use crate::records::{
 use cadmpeg_core::decode::{bounded_len, DecodeContext, View};
 use cadmpeg_core::CodecError;
 use std::{
+    cell::LazyCell,
     collections::{hash_map::DefaultHasher, HashMap, HashSet},
     hash::{Hash, Hasher},
     ops::Range,
@@ -308,9 +309,9 @@ pub(super) fn compact_edge_selections(
     histories: &[crate::records::FeatureHistory],
     lane: &FeatureInputLane,
 ) -> Result<Vec<FeatureInputEdgeSelection>, CodecError> {
-    let history_features = history_features_with_object_sources(histories, lane);
-    let selection_features = FeatureSources::new(&history_features);
-    let mut owner_features = None;
+    let features = LazyCell::new(|| {
+        FeatureIndex::for_lane(histories.iter().flat_map(|history| &history.features), lane)
+    });
     let objects = selection_objects(histories, lane);
     let lane_key = lane
         .id
@@ -369,9 +370,7 @@ pub(super) fn compact_edge_selections(
         selections.extend(interval);
         selections.sort_unstable_by_key(|left| left.0);
         selections.dedup_by_key(|selection| selection.0);
-        let owner_features = owner_features
-            .get_or_insert_with(|| edge_owners::OwnerFeatures::new(&selection_features));
-        let consumer_source = unique_consumer_source(owner_features, &feature.id);
+        let consumer_source = unique_consumer_source(&features, &feature.id);
         let mut feature_selections = Vec::new();
         for (offset, local_edge_ids) in selections {
             let listed = compact_component_reference_list_at(&lane.native_payload, offset);
@@ -398,11 +397,11 @@ pub(super) fn compact_edge_selections(
                 .components(&lane.native_payload, offset)
                 .unwrap_or_default();
             let terminal_feature_ref =
-                edge_owners::resolve_path(&path, &components, owner_features, &feature.id)
+                edge_owners::resolve_path(&path, &components, &features, &feature.id)
                     .into_feature();
             let producer_feature_refs = compact_edge_producer_features(
                 &components,
-                owner_features,
+                &features,
                 &feature.id,
                 terminal_feature_ref.as_deref(),
             );
@@ -436,10 +435,7 @@ pub(super) fn compact_edge_selections(
 
 /// The native object id of the feature `consumer`, where no other feature of
 /// `features` carries it.
-fn unique_consumer_source(
-    features: &edge_owners::OwnerFeatures<'_>,
-    consumer: &str,
-) -> Option<u32> {
+fn unique_consumer_source(features: &FeatureIndex<'_>, consumer: &str) -> Option<u32> {
     let source = features.first_by_id(consumer)?.source_value()?;
     features.unique_by_source(source).map(|_| source)
 }
@@ -544,8 +540,9 @@ pub(super) fn compact_surface_selections(
     histories: &[crate::records::FeatureHistory],
     lane: &FeatureInputLane,
 ) -> Result<Vec<FeatureInputSurfaceSelection>, CodecError> {
-    let history_features = history_features_with_object_sources(histories, lane);
-    let selection_features = FeatureSources::new(&history_features);
+    let features = LazyCell::new(|| {
+        FeatureIndex::for_lane(histories.iter().flat_map(|history| &history.features), lane)
+    });
     let mut classes = lane
         .classes
         .iter()
@@ -808,12 +805,12 @@ pub(super) fn compact_surface_selections(
                 &lane.native_payload,
                 offset,
                 &components,
-                &selection_features,
+                &features,
             );
             let producer_feature_refs = surface_selection_producer_features(
                 &components,
                 terminal_feature_ref.as_deref(),
-                &selection_features,
+                &features,
             );
             let id = format!("sldprt:feature-input:surface-selection#{lane_key}:{offset}");
             let parent = lane.id.clone();
@@ -1284,56 +1281,6 @@ fn compact_surface_selection_candidates_for_class(
         }
     }
     candidates
-}
-
-fn history_features_with_object_sources(
-    histories: &[crate::records::FeatureHistory],
-    lane: &FeatureInputLane,
-) -> Vec<crate::records::Feature> {
-    let mut features: Vec<_> = histories
-        .iter()
-        .flat_map(|history| &history.features)
-        .cloned()
-        .collect();
-    enrich_feature_object_sources(&mut features, std::slice::from_ref(lane));
-    features
-}
-
-/// Bind flat idless history records to identities from unique feature-input
-/// object names without changing records that already carry source identity.
-pub(crate) fn enrich_feature_object_sources(
-    features: &mut [crate::records::Feature],
-    lanes: &[FeatureInputLane],
-) {
-    let lane_names = lanes
-        .iter()
-        .map(|lane| FeatureObjectNames::new(&lane.names))
-        .collect::<Vec<_>>();
-    for feature in features {
-        if feature.source_id.is_some() {
-            continue;
-        }
-        let mut source = None;
-        let mut ambiguous = false;
-        for names in &lane_names {
-            let Some(candidate) = lane_added_source(feature, names) else {
-                continue;
-            };
-            match source {
-                Some(previous) if previous != candidate => {
-                    ambiguous = true;
-                    break;
-                }
-                None => source = Some(candidate),
-                _ => {}
-            }
-        }
-        if !ambiguous {
-            if let Some(source) = source {
-                feature.source_id = Some(source);
-            }
-        }
-    }
 }
 
 fn cosmetic_thread_cylinder_references(
@@ -3176,26 +3123,11 @@ fn unique_candidate<T: PartialEq>(candidates: impl IntoIterator<Item = T>) -> Op
     }
 }
 
-#[cfg(test)]
-pub(crate) fn compact_edge_owner_feature_at(
-    ctx: &DecodeContext<'_>,
-    payload: &[u8],
-    marker: usize,
-    components: &[FeatureInputComponentPathEntry],
-    features: &edge_owners::OwnerFeatures<'_>,
-    consumer_ref: &str,
-) -> Result<Option<String>, CodecError> {
-    Ok(
-        edge_owners::resolve(ctx, payload, marker, components, features, consumer_ref)?
-            .into_feature(),
-    )
-}
-
 /// The features that a path of an edge selection takes as inputs, with the
 /// owner of its terminal edge last where the path does not name it.
 pub(crate) fn compact_edge_producer_features(
     components: &[FeatureInputComponentPathEntry],
-    features: &edge_owners::OwnerFeatures<'_>,
+    features: &FeatureIndex<'_>,
     consumer_ref: &str,
     owner: Option<&str>,
 ) -> Vec<String> {
@@ -3212,27 +3144,12 @@ pub(crate) fn surface_selection_terminal_feature_at(
     payload: &[u8],
     marker: usize,
     components: &[FeatureInputComponentPathEntry],
-    features: &FeatureSources<'_>,
+    features: &FeatureIndex<'_>,
 ) -> Option<String> {
-    if let Some(source) = compact_single_face_reference_record_at(payload, marker)
-        .and_then(|ComponentPathReference(_, source)| source)
-    {
-        let mut found = None;
-        for feature in features.iter() {
-            if feature.source_value() != Some(source) {
-                continue;
-            }
-            if found.is_some() {
-                found = None;
-                break;
-            }
-            found = Some(feature);
-        }
-        if let Some(feature) = found {
-            return Some(feature.feature.id.clone());
-        }
-    }
-    component_path_terminal_feature(components, features.iter())
+    compact_single_face_reference_record_at(payload, marker)
+        .and_then(|ComponentPathReference(_, source)| features.unique_by_source(source?))
+        .map(|owner| owner.feature.id.clone())
+        .or_else(|| component_path_terminal_feature(components, features))
 }
 
 fn compact_homogeneous_edge_ids(
