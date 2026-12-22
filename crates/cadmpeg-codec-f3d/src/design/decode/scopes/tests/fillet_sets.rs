@@ -820,6 +820,9 @@ fn asymmetric_fillet_set_requires_two_offset_owners_and_the_prefix_word() {
 
 const WEIGHT: u32 = 320;
 
+/// The source kind of the parameter of each owner.
+type OwnerKinds<'a> = &'a [(u32, &'a str)];
+
 /// A set frame of the current form: the six flags, the nullable chord,
 /// offset and radius owners, and the owner runs of a variable law.
 #[derive(Clone, Copy)]
@@ -875,7 +878,7 @@ impl Current<'_> {
     /// source kind of the parameter of each owner.
     fn read(
         &self,
-        kinds: &[(u32, &str)],
+        kinds: OwnerKinds<'_>,
     ) -> Option<crate::records::feature::fillet_set::DesignFilletSet> {
         let (mut bytes, scope) = stream(&Fixture::default());
         let set_at = usize::try_from(scope.frame_length()).unwrap() + header(b"257", SCOPE).len();
@@ -947,7 +950,7 @@ fn a_two_offset_set_reads_its_offsets_and_flags() {
 #[test]
 fn each_law_refuses_the_flags_and_the_members_of_another_law() {
     const POSITION: u32 = 306;
-    let laws: [(&str, Current<'_>, &[(u32, &str)]); 4] = [
+    let laws: [(&str, Current<'_>, OwnerKinds<'_>); 4] = [
         (
             "constant",
             Current {
