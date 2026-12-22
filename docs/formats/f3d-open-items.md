@@ -4786,18 +4786,6 @@ In the leading-flag form, a placement set when the occurrence is created is its 
 
 **Note.** The decoder reads the flagged payload with the `{T: 3}` layout, retains the flag on the native split-stream record, and reports `mesh.component-flag-uninterpreted`.
 
-### DR-1029. Version-3 settings reference prefix
-
-**Question.** What does the leading reference of the version-3 sheet-metal settings frame name, and what control does it supply?
-
-**Known.** `f3d.md` §3.1 gives the frame. The reference is a present local reference that resolves in the same primary record index.
-
-**Need.** Controlled saves must vary the record that the reference names. Their typed links and final sheet geometry must establish its target type and role.
-
-**Conflict.** None.
-
-**Note.** The native settings record keeps the reference; the decoder does not read it as a control. The edge-flange radius derivation uses only frames with mask zero.
-
 ### DR-889. Extrude selection members in sketch text
 
 **Question.** Which glyph region of a sketch text does each Extrude selection member name?

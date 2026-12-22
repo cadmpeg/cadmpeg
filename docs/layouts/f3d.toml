@@ -28231,7 +28231,7 @@ kind = "byte"
 section = "3.1"
 anchor = "The common sheet-metal settings carrier"
 size = 14
-note = "Offsets are relative to the end of the variable-length primary indexed header. Versioned optional references follow this prefix."
+note = "Offsets are relative to the end of the variable-length primary indexed header. In versions 1 and 2 the optional references follow this prefix. Version 3 stores its optional references between the zero bytes and the mask."
 
 [[record.gap]]
 offset = 0
@@ -28243,34 +28243,7 @@ name = "override_mask"
 offset = 10
 type = "u32"
 source = "spec"
-anchor = "ten zero bytes and a u32 override mask"
-
-[[record]]
-name = "sheet_metal_settings_leading_prefix"
-kind = "byte"
-section = "3.1"
-anchor = "stores the leading-reference form"
-size = 33
-note = "Offsets are relative to the end of the variable-length primary indexed header. The rule reference follows this prefix."
-
-[[record.gap]]
-offset = 0
-size = 10
-note = "Ten zero bytes precede the leading reference."
-
-[[record.field]]
-name = "leading_reference"
-offset = 10
-type = "bytes[11]"
-source = "spec"
-anchor = "a present local reference where the mask-and-slots form stores its mask"
-
-[[record.field]]
-name = "zero_run_12"
-offset = 21
-type = "bytes[12]"
-source = "spec"
-anchor = "twelve zero bytes. The rule reference follows"
+anchor = "Version 2 then stores the u32 override mask"
 
 [[record]]
 name = "sheet_metal_bend_radius_override_prefix"

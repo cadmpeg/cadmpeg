@@ -141,14 +141,22 @@ fn settings_rule_checks_versioned_optional_slots_and_owner_boundary() {
 }
 
 #[test]
-fn settings_rule_recovers_unique_typed_target_with_present_inputs() {
+fn settings_rule_scans_a_version_three_frame_that_stores_its_mask_first() {
     for typed_references in [false, true] {
-        for ambiguous in [false, true] {
+        for (mask_first, ambiguous) in [(false, false), (false, true), (true, false), (true, true)]
+        {
             let mut bytes = Vec::new();
             indexed_header(&mut bytes, *b"000", 30);
             bytes.extend([0; 10]);
+            if mask_first {
+                bytes.extend(4_u32.to_le_bytes());
+            }
+            bytes.push(0);
             reference(&mut bytes, 70, typed_references.then_some(WRAPPER_GUID));
-            bytes.extend([0; 12]);
+            bytes.extend([0; 7]);
+            if !mask_first {
+                bytes.extend(4_u32.to_le_bytes());
+            }
             reference(&mut bytes, 60, typed_references.then_some(RULE_GUID));
             if ambiguous {
                 reference(&mut bytes, 61, typed_references.then_some(RULE_GUID));
@@ -172,7 +180,7 @@ fn settings_rule_recovers_unique_typed_target_with_present_inputs() {
             let records = IndexedRecordOffsets::build(&bytes);
             assert_eq!(
                 settings_rule(&bytes, &records, &types, 30, 80, UNFOLD_GUID),
-                if ambiguous { None } else { Some((60, true)) }
+                (!ambiguous).then_some((60, mask_first))
             );
             assert_eq!(
                 settings_rule(&bytes, &records, &types, 30, 81, UNFOLD_GUID),
@@ -214,7 +222,12 @@ fn linked_settings_rule_takes_the_decoded_record_for_the_owning_scope() {
         json::from_value(cadmpeg_core::json!({
             "id": format!("f3d:{stream}/BulkStream.dat:design-sheet-metal-settings#20"),
             "record_index": 30, "byte_offset": 20, "paired_byte_offset": 100,
-            "inputs": {"version": "v3_leading_reference", "first": 55, "rule_reference_tail": "0000"},
+            "mask": 0,
+            "inputs": {
+                "version": "v3",
+                "slots": [55, null, null, null, null, null, null, null, null],
+                "rule_reference_tail": "0000",
+            },
             "rule_record_index": 60, "presentation_record_index": 31,
             "owner_record_index": owner, "context_record_index": 32,
         }))
