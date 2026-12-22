@@ -68,9 +68,11 @@ fn geometry_at(bytes: &[u8]) -> Option<usize> {
     geometry_records(bytes).next()
 }
 
-/// Whether a proxy selects more than one entity.
-pub(crate) fn selects_several(bytes: &[u8]) -> bool {
-    geometry_records(bytes).nth(1).is_some()
+/// Whether an edge proxy selects more than one edge. A repeated record selects
+/// its edge once.
+pub(crate) fn selects_several_edges(proxy: &Object<'_>) -> bool {
+    let (picks, unread) = edge_picks(proxy);
+    picks.iter().chain(&unread).nth(1).is_some()
 }
 
 /// Three consecutive finite `f64` at `at`, in metres.
@@ -265,6 +267,34 @@ pub(crate) fn face_selection<O: MemberOrder>(proxy: &Object<'_>) -> (Selection<O
 /// unread when none reads. When only some read, each other record is a pick
 /// named by its object and its index in the proxy.
 pub(crate) fn edge_selection<O: MemberOrder>(proxy: &Object<'_>) -> (Selection<O>, bool) {
+    let (mut picks, mut unread) = edge_picks(proxy);
+    let complete = unread.is_empty();
+    if !picks.is_empty() {
+        picks.append(&mut unread);
+    }
+    selection(picks, complete)
+}
+
+/// The edge selection of a flange or hem, and whether each record reads. A
+/// proxy without a readable record is an error.
+pub(crate) fn sheet_edges<O: MemberOrder>(
+    proxy: &Object<'_>,
+) -> Result<(Selection<O>, bool), String> {
+    let (selection, stated) = edge_selection(proxy);
+    if matches!(selection.picks, Picks::Named(_)) {
+        Ok((selection, stated))
+    } else {
+        Err("the edge object does not store a straight edge".to_owned())
+    }
+}
+
+/// The reason that a flange or hem states for [`sheet_edges`] with an unread
+/// record.
+pub(crate) const UNREAD_EDGE_RECORD: &str = "a record of the edge object does not read";
+
+/// The distinct edges of the records that read, and one named pick for each
+/// other record.
+fn edge_picks(proxy: &Object<'_>) -> (Vec<Picked>, Vec<Picked>) {
     let mut picks: Vec<Picked> = Vec::new();
     let mut unread: Vec<Picked> = Vec::new();
     for (index, at) in (0_i64..).zip(geometry_records(proxy.bytes)) {
@@ -284,11 +314,7 @@ pub(crate) fn edge_selection<O: MemberOrder>(proxy: &Object<'_>) -> (Selection<O
             )),
         }
     }
-    let complete = unread.is_empty();
-    if !picks.is_empty() {
-        picks.append(&mut unread);
-    }
-    selection(picks, complete)
+    (picks, unread)
 }
 
 fn native_pick(native: Option<NativeName>, witness: Option<Witness>) -> Picked {

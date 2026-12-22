@@ -47,7 +47,7 @@ use crate::layout::{
     chamfer_slots, hole_2d, hole_prop_data, hole_slots, hole_thread, thin_wall_slots,
 };
 use crate::loss::SolidEdgeLossCode;
-use crate::proxy::{edge_line, edge_selection, selects_several, vertex_point};
+use crate::proxy::{edge_line, edge_selection, selects_several_edges, vertex_point};
 use crate::psm::{Cluster, Object, TypeTable};
 use crate::sketches::{profile_members, sketch_id, HOLE_2D_CLASS, PROFILE_AFTER_NAME_SHORT};
 
@@ -299,7 +299,7 @@ fn variable_size(
     vertices_at: usize,
 ) -> Result<FilletSize, String> {
     let edge = proxy_at(cluster, types, object, end, ROUND_PROXY_AFTER_NAME, "edge")?;
-    if selects_several(edge.bytes) {
+    if selects_several_edges(&edge) {
         return Err("a variable-radius set selects several edges".to_owned());
     }
     let line = edge_line(edge.bytes)

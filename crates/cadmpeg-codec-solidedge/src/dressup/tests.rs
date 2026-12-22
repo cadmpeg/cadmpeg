@@ -456,19 +456,20 @@ fn round_with_two_sets() {
 /// A variable-radius round on the edge from `start` along +x of `length`,
 /// whose vertices are `vertices` with the radii `radii`.
 fn variable_round(vertices: [[f64; 3]; 2], radii: [f64; 2], length: f64) -> DecodeResult {
-    let start = [-0.02, -0.015, 0.02];
+    let edge = Dress::Edge {
+        start: [-0.02, -0.015, 0.02],
+        direction: [1.0, 0.0, 0.0],
+        length,
+    };
+    variable_round_on(edge, vertices, radii)
+}
+
+fn variable_round_on(edge: Dress, vertices: [[f64; 3]; 2], radii: [f64; 2]) -> DecodeResult {
     decode(dressup_document(
         ROUND,
         None,
         &[
-            (
-                72,
-                Dress::Edge {
-                    start,
-                    direction: [1.0, 0.0, 0.0],
-                    length,
-                },
-            ),
+            (72, edge),
             (104, Dress::Value(Slot::Double(2.0))),
             (168, Dress::Vertex(vertices[0])),
             (188, Dress::Vertex(vertices[1])),
@@ -515,6 +516,25 @@ fn variable_radius_round_states_a_station_at_each_vertex() {
     assert_eq!(found.len(), 2);
     assert!(near(found[0].0, 0.0) && near(found[0].1, 2.0));
     assert!(near(found[1].0, 1.0) && near(found[1].1, 4.0));
+}
+
+#[test]
+fn a_variable_radius_round_reads_a_repeated_edge_record_once() {
+    const EDGE: ([f64; 3], [f64; 3], f64) = ([-0.02, -0.015, 0.02], [1.0, 0.0, 0.0], 0.04);
+    const OTHER: ([f64; 3], [f64; 3], f64) = ([0.02, -0.015, 0.02], [0.0, 1.0, 0.0], 0.03);
+    let round = |edges| {
+        variable_round_on(
+            Dress::Edges(edges),
+            [[-0.02, -0.015, 0.02], [0.02, -0.015, 0.02]],
+            [0.002, 0.004],
+        )
+    };
+    let repeated = round(&[EDGE, EDGE]);
+    assert_eq!(stations(&repeated).len(), 2);
+    assert!(!codes(&repeated).contains(&"feature.dressup-unread".to_owned()));
+    let several = round(&[EDGE, OTHER]);
+    assert!(unresolved(&several, OperationFamily::Fillet));
+    assert!(codes(&several).contains(&"feature.dressup-unread".to_owned()));
 }
 
 #[test]

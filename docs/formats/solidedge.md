@@ -918,7 +918,8 @@ edge. A record that repeats an earlier record states its edge once. When some
 records do not read, the decoder states the edges that read. Each other record
 is a pick without geometry, named by the object identifier of the proxy and the
 zero-based index of the record, and the feature charges
-`feature.selection-unread`.
+`feature.selection-unread`. A flange or a hem charges
+`sheet-metal.flange-field-unread` or `sheet-metal.hem-field-unread` instead.
 
 The fields at record offsets 1, 25 and 49 have the same positions as
 the center, normal and radius vector of the arc record in §15.6. The arc
