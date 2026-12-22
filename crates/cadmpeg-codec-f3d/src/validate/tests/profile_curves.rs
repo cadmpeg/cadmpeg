@@ -30,6 +30,7 @@ fn typed_profile_validator_checks_region_offsets_and_exterior_cardinality() {
                             primary_id_offset: 188,
                             secondary_id: 0,
                             entry_fields: [1, 1, 1],
+                            assumed_kind: None,
                         }],
                     },
                     DesignProfileCurveLoop {
@@ -39,6 +40,7 @@ fn typed_profile_validator_checks_region_offsets_and_exterior_cardinality() {
                             primary_id_offset: 233,
                             secondary_id: 0,
                             entry_fields: [1, 1, 1],
+                            assumed_kind: None,
                         }],
                     },
                 ],
