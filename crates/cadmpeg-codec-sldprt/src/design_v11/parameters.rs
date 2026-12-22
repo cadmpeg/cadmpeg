@@ -2532,5 +2532,6 @@ impl Aliases {
     }
 }
 
+mod repeats;
 #[cfg(test)]
 mod tests;

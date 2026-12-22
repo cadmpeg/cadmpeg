@@ -411,8 +411,10 @@ pub(crate) fn project(
     let mut folders_dropped = order::regeneration_order(&mut timeline, &[], orders());
     let mut entries = parameters::Entries::new(histories, parameter_histories, &timeline)?;
     losses.extend(entries.outside(&read.parameters));
+    let mut decoded = parameters::Decoded::new(&read.parameters, lanes, configuration_maps);
+    decoded.repeat_dimensions(histories);
     let mut readings = parameters::Readings::new(
-        parameters::Decoded::new(&read.parameters, lanes, configuration_maps),
+        decoded,
         length,
         length_places,
         equations::stored_values(&managers, active, &timeline.features, |feature, name| {
