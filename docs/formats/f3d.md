@@ -2204,7 +2204,7 @@ In version 1, the second entry is the inside bend radius of the rule, the third 
 
 In version 0, an LP-UTF16 UUID, a finite f64, an LP-UTF16 material name, an entry, an LP-UTF16 rule name, the thickness entry and one local reference follow the sixth entry.
 
-The inside bend radius of an `EdgeFlange` is its `BendRadius` parameter when the scope owns one, and the inside bend radius of its rule otherwise. The sheet-thickness copy of a version-7 scope is independent of both.
+The inside bend radius of an `EdgeFlange` is its `BendRadius` parameter when the scope owns one, and the inside bend radius of its rule otherwise. The same holds for a version-7 `ContourFlange` scope. Its settings record names the rule. Optional slot 1 of that record names the `BendRadius` override bundle, and the slot is absent when the scope owns no `BendRadius` parameter. The sheet-thickness copy of a version-7 scope is independent of both.
 
 The construction groups of a `Bend` scope carry roles `0x10` and `0x21`. A `Bend` scope owns one `BendAngle` parameter for each angular input. Its evaluated angle uses radians and retains its sign. An explicit radius override has source kind `BendRadius`; its evaluated length uses centimetres. The ordered scope references carry the construction groups, selection operands, and parameter owners. The parameter owner retains the association between a value and the scope reference table.
 
