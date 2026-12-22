@@ -288,14 +288,11 @@ impl Parser<'_> {
             if self.history.unresolved.contains(&name) {
                 return Err(format!("variable #{name} has an unresolved latest binding").into());
             }
-            let mut found = self
+            let param = self
                 .history
                 .variables()
-                .filter(|parameter| parameter.name == name);
-            let param = found.next().ok_or_else(|| Refusal::form("the variable is not defined before this feature; forward references are not supported yet"))?;
-            if found.next().is_some() {
-                return Err(Refusal::form("variable reassignment is not supported yet"));
-            }
+                .find(|parameter| parameter.name == name)
+                .ok_or_else(|| Refusal::form("the variable is not defined before this feature; forward references are not supported yet"))?;
             let value = param.value.ok_or_else(refused)?;
             if self.display_unit.is_none() {
                 self.display_unit = History::display_unit(param).map(str::to_owned);

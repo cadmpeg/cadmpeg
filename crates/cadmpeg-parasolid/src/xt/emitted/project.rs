@@ -554,7 +554,13 @@ pub(crate) fn nurbs_parameter_at_point(
     nurbs: &cadmpeg_ir::geometry::nurbs::NurbsCurve,
     target: cadmpeg_ir::math::Point3,
 ) -> Result<InverseResolution<f64>, cadmpeg_core::CodecError> {
-    super::inverse_cache::curve(nurbs, target, || {
+    let key = || {
+        let mut key = super::replay_solves::CompactInputKey::default();
+        key.add([target.x.to_bits(), target.y.to_bits(), target.z.to_bits()].into_iter())?;
+        key.nurbs_curve(nurbs)?;
+        Some(key)
+    };
+    super::inverse_cache::curve(key, || {
         nurbs_parameter_at_point_with(ctx, nurbs, target, true)
     })
 }

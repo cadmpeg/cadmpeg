@@ -58,7 +58,10 @@ pub(crate) fn saved_offset_carriers(
     surfaces_by_xmt: &BTreeMap<u32, SurfaceId>,
     tolerance: PositiveLength,
     geometry_budget: &GeometryWorkBudget<'_>,
+    solves: Option<&crate::xt::emitted::replay_solves::ReplaySolves>,
 ) -> Result<BTreeMap<u32, (SurfaceId, f64)>, CodecError> {
+    use crate::xt::emitted::replay_solves::{CompactInputKey, SurfaceDigestScope};
+    let _digest_scope = SurfaceDigestScope::for_surfaces(&ir.geometry.surfaces);
     let mut face_surfaces = BTreeSet::new();
     for xmt in graph
         .of_kind(NodeKind::Face)
@@ -94,7 +97,11 @@ pub(crate) fn saved_offset_carriers(
     // A fit depends only on the support, candidate, distance, and tolerance;
     // cap the cache so a large offset roster cannot turn this optimization
     // into unbounded model-sized storage.
-    let mut fit_cache = BTreeMap::<(&SurfaceId, &SurfaceId, u64, u64), Option<f64>>::new();
+    let mut fit_cache = std::collections::HashMap::<
+        (&SurfaceId, &SurfaceId, u64, u64),
+        Option<f64>,
+        cadmpeg_ir::index::FastBuildHasher,
+    >::with_hasher(cadmpeg_ir::index::FastBuildHasher::default());
     let mut samples = OffsetSamples::default();
     for offset in offsets
         .iter()
@@ -115,23 +122,43 @@ pub(crate) fn saved_offset_carriers(
             if *candidate_id == support_id {
                 continue;
             }
-            let key = (
-                support_id,
-                *candidate_id,
-                offset.state.distance().get().to_bits(),
-                tolerance.get().to_bits(),
-            );
+            let distance_bits = offset.state.distance().get().to_bits();
+            let tolerance_bits = tolerance.get().to_bits();
+            let key = (support_id, *candidate_id, distance_bits, tolerance_bits);
             let fit = if let Some(fit) = fit_cache.get(&key).copied() {
                 fit
             } else {
-                let fit = certified_offset_cache_fit_with_budget(
-                    (support_id, support),
-                    (candidate_id, candidate),
-                    offset.state.distance().get(),
-                    NonNegativeLength::from(tolerance),
-                    &mut samples,
-                    geometry_budget,
-                )?;
+                let shared_key = solves
+                    .filter(|_| !geometry_budget.exhausted())
+                    .and_then(|_| {
+                        let mut shared_key = CompactInputKey::default();
+                        shared_key.add([distance_bits, tolerance_bits].into_iter())?;
+                        shared_key.surface_geometry(support)?;
+                        shared_key.surface_geometry(candidate)?;
+                        Some(shared_key)
+                    });
+                let shared_hit = solves
+                    .zip(shared_key.as_ref())
+                    .and_then(|(solves, k)| solves.offset_fit_get(k));
+                let fit = if let Some(crate::xt::emitted::replay_solves::MemoHit(hit)) = shared_hit
+                {
+                    hit.map(f64::from_bits)
+                } else {
+                    let fit = certified_offset_cache_fit_with_budget(
+                        (support_id, support),
+                        (candidate_id, candidate),
+                        offset.state.distance().get(),
+                        NonNegativeLength::from(tolerance),
+                        &mut samples,
+                        geometry_budget,
+                    )?;
+                    if !geometry_budget.exhausted() {
+                        if let (Some(solves), Some(k)) = (solves, shared_key) {
+                            solves.offset_fit_insert(k, fit.map(f64::to_bits));
+                        }
+                    }
+                    fit
+                };
                 if fit_cache.len() < MAX_OFFSET_FIT_CACHE_ENTRIES {
                     fit_cache.insert(key, fit);
                 }

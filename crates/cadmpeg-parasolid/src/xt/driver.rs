@@ -1029,6 +1029,7 @@ fn decode_stream(
         &carriers.surfaces_by_xmt,
         state.ir.tolerances.linear,
         &budgets.adaptive_geometry_budget,
+        pass.host.hooks.replay_solves(),
     )?;
     let mut pending_offsets: Vec<(usize, OffsetSurface)> = pass
         .view
