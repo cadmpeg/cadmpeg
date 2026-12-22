@@ -453,7 +453,7 @@ fields. Use separate views with repeated geometry to compare ownership routes.
 
 **Need.** Save a part template and change only one of the six settings per copy. Compare the settings stream and neutral document metadata to confirm the enum values and whether secondary/tertiary settings affect stored numeric values.
 
-### DR-3813. Open-profile curves and inconsistent member directions
+### DR-4247. Open-profile curves and inconsistent member directions
 
 **Question.** Which direction selects the material side when an open chain
 contains arcs or members whose stored directions do not connect head to tail?
