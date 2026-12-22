@@ -195,6 +195,28 @@ impl<'ctx, 'arena> Scratch<'ctx, 'arena> {
         self.admit(self.admission.enter(&self.independent_depth))
     }
 
+    pub(super) fn enter_leaf(&self, leaf: bool) -> Option<LeafDepthGuard<'_>> {
+        if self.refusal.get().is_some() {
+            return None;
+        }
+        if leaf && !super::charges_each_step() {
+            if let Some(ctx) = self.admission.nesting_context() {
+                if ctx.nesting_headroom() > 0 {
+                    return Some(LeafDepthGuard::Skipped);
+                }
+            }
+        }
+        self.enter().map(LeafDepthGuard::Entered)
+    }
+}
+
+pub(super) enum LeafDepthGuard<'a> {
+    Skipped,
+    #[allow(dead_code)]
+    Entered(EvaluationDepthGuard<'a>),
+}
+
+impl Scratch<'_, '_> {
     /// Finishes an evaluation: a recorded resource refusal, or one the
     /// evaluation reports, is the outer error. An exhausted work slice stays
     /// the inner [`EvaluationFailure::WorkExhausted`].
