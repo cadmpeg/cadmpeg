@@ -42,7 +42,6 @@ use crate::design::face_resolve::{
     extrude_profile_group_operand_indices, extrude_profile_group_roots,
 };
 use crate::design::geometry::{point_in_polygon, point_segment_distance};
-use crate::history::extrude_start_offset::historical_outward;
 use crate::history_records::{AsmHistoricalPlane, AsmHistoricalTopology, AsmHistory};
 use crate::ids::native_stream;
 use crate::loss::F3dLossCode;
@@ -762,7 +761,8 @@ fn cap_profile_faces(search: &CapSearch<'_>) -> CapReading {
                 let Some(facing) = selected
                     .iter()
                     .map(|face| {
-                        historical_outward(preceding, *face)
+                        preceding
+                            .outward_normal(*face)
                             .map(|outward| outward.dot(frame.normal()) * along > 0.0)
                     })
                     .collect::<Option<Vec<bool>>>()
