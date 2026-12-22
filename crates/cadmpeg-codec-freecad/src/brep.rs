@@ -5764,8 +5764,14 @@ fn append_text_curve(
             basis,
         } => {
             let basis_id: CurveId = model_identity("curve", id.as_str(), "basis")?;
+            // A trimmed curve keeps its basis's parameter, so a trim of a trim is a trim of
+            // the curve under both.
+            let mut basis = basis.curve();
+            while let TextCurve::Trimmed { basis: inner, .. } = basis {
+                basis = inner.curve();
+            }
             let basis_index =
-                append_text_curve(ctx, basis.curve(), basis_id.clone(), association, transfer)?;
+                append_text_curve(ctx, basis, basis_id.clone(), association, transfer)?;
             let parameter_range = transfer.curves[basis_index]
                 .geometry
                 .solved()
