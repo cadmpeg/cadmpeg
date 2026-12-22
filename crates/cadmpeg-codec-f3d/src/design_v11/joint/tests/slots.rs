@@ -364,6 +364,42 @@ fn a_range_with_two_maxima_charges_that_the_joint_record_gives_it() {
     );
 }
 
+/// The first motion record of a revolute joint agrees with the joint record,
+/// and that of another occurrence does not.
+#[test]
+fn a_sole_rotation_charges_the_other_maximum_of_another_occurrence() {
+    let mut motions = motions(&[LIMITED_ROTATION]);
+    let [motion] = motions.as_mut_slice() else {
+        panic!("one motion")
+    };
+    let mut instance = crate::records::feature::joint_motion::DesignJointInstance {
+        motion_record_index: MOTION + 1,
+        motion_byte_offset: 0,
+        entry_words: motion.entry_words.clone(),
+    };
+    for (maximum, expected) in [
+        (Some(1.25), None),
+        (None, None),
+        (Some(1.0), Some(F3dLossCode::AssemblyJointLimitsAssumed)),
+    ] {
+        instance.entry_words[0].maximum = maximum;
+        motion.instances = vec![instance.clone()];
+        let (kind, _, losses) = projected_from(motion);
+        let JointKind::Motion { limits, .. } = kind else {
+            panic!("a motion")
+        };
+        assert_eq!(limits, [rotation(FrameAxis::Z, -0.5, 1.25, 0.25)]);
+        assert_eq!(
+            crate::test_support::loss_codes(&losses),
+            expected
+                .into_iter()
+                .map(F3dLossCode::kind)
+                .collect::<Vec<_>>(),
+            "{maximum:?}"
+        );
+    }
+}
+
 #[test]
 fn a_joint_record_without_a_lane_charges_the_unread_range() {
     for (freedoms, keeps_limits, unread) in [

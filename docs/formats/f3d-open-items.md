@@ -689,7 +689,7 @@ option `2`, and side extents `[1, 0]`.
 
 **Need.** Saves of one joint that is moved by a drag, by a drive command, and by a contact, compared at the word.
 
-**Note.** Where the two maxima of a rotation differ, the decoder states the range of the lane for a joint with several freedoms and charges `assembly.joint-limits-assumed`. For a revolute joint it keeps both limits as native options and charges `assembly.joint-angular-limits-native`.
+**Note.** Where the two maxima of a rotation differ, the decoder states the range of the lane for a joint with several freedoms and charges `assembly.joint-limits-assumed`. For a revolute joint whose first motion record stores the other maximum, it keeps both limits as native options and charges `assembly.joint-angular-limits-native`. Where only the motion record of another occurrence stores the other maximum, it states the range of the lane and charges `assembly.joint-limits-assumed`. An occurrence whose first f64 is π does not count as a second maximum.
 
 ### DR-95. Rectangular-pattern direction selection kind `16` and the reference at offset 138
 

@@ -42,8 +42,8 @@ use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::units::FinitePoint3;
 use cadmpeg_ir::units::UnitVector3;
 
-use crate::design::assembly::conflicting_rotation_lane;
 use crate::design::assembly::operand_keys::OperandKeys;
+use crate::design::assembly::{conflicting_rotation_lane, conflicting_rotation_limits};
 use crate::loss::F3dLossCode;
 use crate::records::feature::assembly::{
     DesignAssemblyLimitKind, DesignJointFrameSense, DesignQualifiedAssemblyOperand,
@@ -1232,28 +1232,45 @@ fn leaves_a_range_unread(motion: &DesignJointMotion, operation: &FeatureOperatio
         .any(|(_, code)| !stated(code.value))
 }
 
-/// Whether one of the several freedoms of `motion` is a rotation with
-/// different maxima in the joint record and the motion record of one of its
-/// occurrences. The range of one freedom alone then stays native.
+/// The limit lane of the one freedom of `motion`.
+fn sole_lane(motion: &DesignJointMotion) -> Option<&DesignJointLimitLanes> {
+    match motion.lanes.as_slice() {
+        [] => motion.limits.as_ref(),
+        [lane] => lane.as_ref(),
+        _ => None,
+    }
+}
+
+/// Whether a freedom of `motion` is a rotation whose range is stated from the
+/// joint record, and the motion record of one of its occurrences stores another
+/// maximum. The range of a sole rotation stays native where the first motion
+/// record stores it.
 fn has_two_maxima(motion: &DesignJointMotion) -> bool {
-    motion.freedoms.len() > 1
-        && std::iter::once(&motion.entry_words)
-            .chain(
-                motion
-                    .instances
-                    .iter()
-                    .map(|instance| &instance.entry_words),
-            )
-            .any(|entry_words| {
-                motion
-                    .freedoms
-                    .iter()
-                    .zip(entry_words)
-                    .zip(&motion.lanes)
-                    .any(|((code, entry), lanes)| {
-                        conflicting_rotation_lane(code.value, Some(entry), lanes.as_ref())
-                    })
-            })
+    if conflicting_rotation_limits(motion) {
+        return false;
+    }
+    let lanes = if motion.freedoms.len() == 1 {
+        vec![sole_lane(motion)]
+    } else {
+        motion.lanes.iter().map(Option::as_ref).collect()
+    };
+    std::iter::once(&motion.entry_words)
+        .chain(
+            motion
+                .instances
+                .iter()
+                .map(|instance| &instance.entry_words),
+        )
+        .any(|entry_words| {
+            motion
+                .freedoms
+                .iter()
+                .zip(entry_words)
+                .zip(&lanes)
+                .any(|((code, entry), lanes)| {
+                    conflicting_rotation_lane(code.value, Some(entry), *lanes)
+                })
+        })
 }
 
 /// Whether an expression drives a freedom of `motion`, in one of its
@@ -1323,16 +1340,11 @@ fn limits(
                 Freedom::Translation(axis) => Some(FreeAxis::Translation(*axis)),
                 _ => None,
             };
-            let lanes = match motion.lanes.as_slice() {
-                [] => motion.limits.as_ref(),
-                [lane] => lane.as_ref(),
-                _ => None,
-            };
-            if let Some(lanes) = lanes {
+            if let Some(lanes) = sole_lane(motion) {
                 entries.extend(lane_limits(
                     axis,
                     lanes,
-                    crate::design::assembly::conflicting_rotation_limits(motion),
+                    conflicting_rotation_limits(motion),
                     "",
                     native_options,
                     source_settings,
