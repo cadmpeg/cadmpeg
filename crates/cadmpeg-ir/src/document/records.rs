@@ -54,6 +54,9 @@ const CHUNKS_PER_WORKER: usize = 8;
 /// The most bytes of rendered text that wait for the walk.
 const WAITING_BYTES: usize = 32 << 20;
 
+/// Maximum capacity retained by a recycled chunk buffer.
+const MAX_POOLED_CHUNK_BYTES: usize = 4 << 20;
+
 pub(crate) trait RecordWeight {
     const HEAVY: bool;
 
@@ -234,6 +237,8 @@ where
     let level = walk.level();
     let floats = walk.floats();
     let chunks = build_chunks(records, workers, cfg, weight_of);
+    let pool_cap = workers.min(chunks.len());
+    let pool = std::sync::Mutex::new(Vec::<Vec<u8>>::with_capacity(pool_cap));
     let mut written = Ok(());
     stream(
         chunks.len(),
@@ -242,10 +247,29 @@ where
             items: 4 * workers,
             weight: WAITING_BYTES,
         },
-        |at| render(&records[chunks[at].clone()], level, floats),
+        |at| {
+            let spare = pool
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .pop()
+                .unwrap_or_default();
+            render(&records[chunks[at].clone()], level, floats, spare)
+        },
         |rendered| rendered.as_ref().map_or(0, |rendered| rendered.text.len()),
         |at, rendered| {
-            written = write(seq, walk, &records[chunks[at].clone()], rendered);
+            let (res, recycled) = write(seq, walk, &records[chunks[at].clone()], rendered);
+            written = res;
+            if let Some(mut buf) = recycled {
+                if buf.capacity() <= MAX_POOLED_CHUNK_BYTES {
+                    let mut guard = pool
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner);
+                    if guard.len() < pool_cap {
+                        buf.clear();
+                        guard.push(buf);
+                    }
+                }
+            }
             written.is_ok()
         },
     );
@@ -339,9 +363,14 @@ struct Rendered {
 /// Renders `records` as the elements of an array written at `level`,
 /// separated as the walk separates them. `None` where a record does not
 /// render, or notes an expression past its bound.
-fn render<T: Serialize>(records: &[T], level: usize, floats: JsonFloats) -> Option<Rendered> {
+fn render<T: Serialize>(
+    records: &[T],
+    level: usize,
+    floats: JsonFloats,
+    mut text: Vec<u8>,
+) -> Option<Rendered> {
     crate::bounds::take_expression_past();
-    let mut text = Vec::new();
+    text.clear();
     let mut batch = PrettyBatch::new(floats);
     let mut nesting = 0;
     for (at, record) in records.iter().enumerate() {
@@ -364,13 +393,14 @@ fn render<T: Serialize>(records: &[T], level: usize, floats: JsonFloats) -> Opti
 }
 
 /// Writes one chunk: its rendered text where the walk admits its depth, and
-/// its records one by one otherwise.
+/// its records one by one otherwise. Returns the chunk's backing buffer for
+/// recycling when present.
 fn write<Q: SerializeSeq, T: Serialize>(
     seq: &mut Q,
     walk: &CurrentWalkView,
     records: &[T],
     rendered: Option<Rendered>,
-) -> Result<(), Q::Error> {
+) -> (Result<(), Q::Error>, Option<Vec<u8>>) {
     match rendered {
         // Raw text enters two levels (its struct and its string); a record
         // that nests less is written by the walk.
@@ -379,10 +409,13 @@ fn write<Q: SerializeSeq, T: Serialize>(
             crate::bounds::note_records(rendered.text.len(), rendered.nesting, records.len());
             let written = seq.serialize_element(&crate::hash::RawJsonChunk(&rendered.text));
             crate::bounds::clear_balanced();
-            written
+            (written, Some(rendered.text.into_bytes()))
         }
-        _ => records
-            .iter()
-            .try_for_each(|record| seq.serialize_element(record)),
+        other => (
+            records
+                .iter()
+                .try_for_each(|record| seq.serialize_element(record)),
+            other.map(|r| r.text.into_bytes()),
+        ),
     }
 }
