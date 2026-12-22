@@ -21,13 +21,15 @@ fn plane_face(forward: bool) -> AsmHistoricalTopology {
         face_surfaces: vec![AsmHistoricalCarrierBinding {
             entity: 7,
             carrier: 70,
-        }],
+        }]
+        .into(),
         surface_planes: vec![AsmHistoricalPlane {
             surface: 70,
             origin: Point3::new(0.0, 0.0, 3.0),
             normal: Vector3::new(0.0, 0.0, 1.0),
-        }],
-        face_senses: vec![AsmHistoricalFaceSense { face: 7, forward }],
+        }]
+        .into(),
+        face_senses: vec![AsmHistoricalFaceSense { face: 7, forward }].into(),
         ..AsmHistoricalTopology::default()
     }
 }

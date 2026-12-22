@@ -27,14 +27,15 @@ fn topology(extra_face: bool) -> AsmHistoricalTopology {
         bodies: vec![1, 2],
         regions: vec![3, 4],
         shells: vec![5, 6],
-        body_regions: vec![relation(1, vec![3]), relation(2, vec![4])],
-        region_shells: vec![relation(3, vec![5]), relation(4, vec![6])],
+        body_regions: vec![relation(1, vec![3]), relation(2, vec![4])].into(),
+        region_shells: vec![relation(3, vec![5]), relation(4, vec![6])].into(),
         shell_faces: vec![
             relation(5, if extra_face { vec![10, 11] } else { vec![10] }),
             relation(6, vec![20]),
-        ],
-        shell_wire_edges: vec![relation(5, Vec::new()), relation(6, Vec::new())],
-        shell_free_vertices: vec![relation(5, Vec::new()), relation(6, Vec::new())],
+        ]
+        .into(),
+        shell_wire_edges: vec![relation(5, Vec::new()), relation(6, Vec::new())].into(),
+        shell_free_vertices: vec![relation(5, Vec::new()), relation(6, Vec::new())].into(),
         face_loops: faces
             .iter()
             .map(|&face| relation(face, Vec::new()))

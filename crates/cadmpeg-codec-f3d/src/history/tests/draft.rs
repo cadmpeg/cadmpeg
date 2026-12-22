@@ -82,11 +82,13 @@ fn face_transition_requires_one_changed_surface_geometry() {
                 entity: 11,
                 carrier: 101,
             },
-        ],
+        ]
+        .into(),
         surface_planes: vec![
             plane(100, Vector3::new(0.0, 0.0, 1.0)),
             plane(101, Vector3::new(0.0, 0.0, 1.0)),
-        ],
+        ]
+        .into(),
         ..AsmHistoricalTopology::default()
     };
     let result = AsmHistoricalTopology {
@@ -100,11 +102,13 @@ fn face_transition_requires_one_changed_surface_geometry() {
                 entity: 11,
                 carrier: 201,
             },
-        ],
+        ]
+        .into(),
         surface_planes: vec![
             plane(200, Vector3::new(0.0, -0.1, 0.995)),
             plane(201, Vector3::new(0.0, 0.0, 1.0)),
-        ],
+        ]
+        .into(),
         ..AsmHistoricalTopology::default()
     };
 
