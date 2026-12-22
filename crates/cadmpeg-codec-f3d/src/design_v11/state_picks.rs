@@ -267,6 +267,7 @@ fn resolve_inner(
             slots: &slots,
             tails: &tails,
             assumed_tail: std::cell::Cell::new(false),
+            assumed_link: std::cell::Cell::new(false),
             prefix: &prefix,
             brep_source,
             feature: &feature.id,
@@ -310,6 +311,12 @@ fn resolve_inner(
         if walker.assumed_tail.get() {
             losses.push(F3dLossCode::FeatureBodyTailSlotAssumed.note(format!(
                 "feature {}: a body browser node of its whole-body reference tail is assumed to name the one body that the transition into the state of its creating scope inserts; when the consuming state is unavailable or belongs to a new component, the pick is assumed to read that body after its creating scope",
+                feature.id
+            )));
+        }
+        if walker.assumed_link.get() {
+            losses.push(F3dLossCode::FeatureBodyDesignLinkAssumed.note(format!(
+                "feature {}: the design link of a body operand is assumed to name its body; the face clauses of the operand agree on another body, and no body browser node confirms the link",
                 feature.id
             )));
         }
@@ -814,6 +821,9 @@ struct BodyRecipeSlots {
 struct OperandSlots<'a> {
     datum_face_candidates: HashMap<OperandKey<'a>, Option<Vec<i64>>>,
     bodies: HashMap<OperandKey<'a>, Option<BodyRecipeSlots>>,
+    /// Every body operand whose face clauses agree on a body other than the
+    /// one that its design link selects.
+    links_over_clauses: HashSet<OperandKey<'a>>,
     faces: HashMap<OperandKey<'a>, Option<(Vec<i64>, bool)>>,
     edges: HashMap<OperandKey<'a>, Option<(Vec<i64>, bool)>>,
     edge_sources: HashMap<OperandKey<'a>, Option<&'a str>>,
@@ -942,6 +952,21 @@ impl<'a> OperandSlots<'a> {
                     ))
                 }),
         );
+
+        let links_over_clauses = records
+            .design_body_recipe_operands
+            .iter()
+            .filter(|operand| {
+                let clauses = crate::history::body_recipe_operands::clauses_body(operand);
+                operand.resolved_body_slot.is_some()
+                    && clauses.is_some()
+                    && clauses != operand.resolved_body_slot
+            })
+            .filter_map(|operand| {
+                let stream = native_stream(&operand.id)?;
+                Some((stream, operand.scope_record_index, operand.record_index()))
+            })
+            .collect();
 
         let mut faces: HashMap<OperandKey<'a>, Option<(Vec<i64>, bool)>> =
             unique(records.design_face_operands.iter().filter_map(|operand| {
@@ -1289,6 +1314,7 @@ impl<'a> OperandSlots<'a> {
         Self {
             datum_face_candidates,
             bodies,
+            links_over_clauses,
             faces,
             edges,
             edge_sources,
@@ -3533,6 +3559,9 @@ struct FeatureWalker<'a, 'b> {
     tails: &'a TailBodies<'a>,
     /// Whether a tail node bound through an assumed slot.
     assumed_tail: std::cell::Cell<bool>,
+    /// Whether a design link selected a body against the face clauses of its
+    /// operand with no browser node that names the same body.
+    assumed_link: std::cell::Cell<bool>,
     prefix: &'a str,
     brep_source: Option<&'a str>,
     feature: &'a FeatureId,
@@ -3828,7 +3857,20 @@ impl FeatureWalker<'_, '_> {
                 self.assumed_datum.set(true);
             }
         }
-        let exactness = if inferred || self.datum_element {
+        let link_assumed = kind == EntityKind::Body
+            && tail_key.is_some_and(|key| {
+                self.slots.links_over_clauses.contains(&key)
+                    && !tail.is_some_and(|tail| {
+                        historical_brep_source(&tail.history) == self.brep_source
+                            && self.slots.bodies.get(&key).is_some_and(|recipe| {
+                                recipe.is_some_and(|recipe| recipe.body == Some(tail.slot))
+                            })
+                    })
+            });
+        if link_assumed {
+            self.assumed_link.set(true);
+        }
+        let exactness = if inferred || link_assumed || self.datum_element {
             Exactness::Inferred
         } else {
             Exactness::Derived

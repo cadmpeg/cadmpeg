@@ -361,28 +361,37 @@ fn resolve_body_recipe_operand_preceding_body(
             operand.resolved_face_slot = stable_ref(face.as_str());
         }
     }
+    if let Some(body) = clauses_body(operand) {
+        operand.resolved_body_slot = Some(body);
+    }
+}
+
+/// The one body of the preceding state that every face clause of `operand`
+/// with a face in that state reaches.
+pub(crate) fn clauses_body(
+    operand: &crate::records::topology::body_recipe::DesignBodyRecipeOperand,
+) -> Option<i64> {
     if operand.references().iter().any(|reference| {
         !reference.preceding_candidate_faces.is_empty() && reference.preceding_body_slots.is_empty()
     }) {
-        return;
+        return None;
     }
     let mut populated = operand
         .references()
         .iter()
         .filter(|reference| !reference.preceding_body_slots.is_empty());
-    let Some(first) = populated.next() else {
-        return;
-    };
-    let mut intersection = BTreeSet::new();
-    for body in &first.preceding_body_slots {
-        intersection.insert(*body);
-    }
+    let mut intersection = populated
+        .next()?
+        .preceding_body_slots
+        .iter()
+        .copied()
+        .collect::<BTreeSet<_>>();
     for reference in populated {
         intersection.retain(|body| reference.preceding_body_slots.contains(body));
     }
-    if intersection.len() == 1 {
-        operand.resolved_body_slot = intersection.into_iter().next();
-    }
+    (intersection.len() == 1)
+        .then(|| intersection.into_iter().next())
+        .flatten()
 }
 
 /// The state pair of a body recipe operand, and whether the BREP of its
