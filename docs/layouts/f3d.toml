@@ -48773,7 +48773,7 @@ source = "spec"
 anchor = "The extended version-three tail adds a nonnull reference"
 
 [[record.field]]
-name = "second_flag"
+name = "rolled_back"
 offset = 73
 type = "u8"
 source = "spec"
@@ -48875,7 +48875,7 @@ source = "spec"
 anchor = "The typed-reference extended tail has four 51-byte references"
 
 [[record.field]]
-name = "second_flag"
+name = "rolled_back"
 offset = 193
 type = "u8"
 source = "spec"

@@ -2701,9 +2701,11 @@ nonnull reference, an optional zero separator of length `S` (`0` or `1`), the
 previous history word, a u32 word, a finite f64, an independent u32 word, a
 nonnull reference, two flag bytes, a nonnull reference, and either two zero
 bytes or a closing reference to the scope itself and one zero byte (`C = 1`).
-The first flag byte is the no-result flag `s0` of the feature item tail. The
-second flag byte is at the position of the rolled-back flag `s1` of that tail;
-its meaning in a joint scope is open (DR-249). Each flag byte is `0` or `1`. In
+The first flag byte is the no-result flag `s0` of the feature item tail. In
+scope version 3, the second flag byte is the rolled-back flag `s1` of that tail:
+`1` marks a joint after the saved rollback marker, with the first flag byte `0`
+or `1`. In scope versions 4 and 5, the second flag byte is at the same position
+of the tail; its meaning is open (DR-249). Each flag byte is `0` or `1`. In
 scope versions 3 and 5, a scope of a suppressed joint can store the state bytes
 `01 01 00` with the flag bytes `01 00`. In scope version 3, it can also store
 the state bytes `00 01 00` with the same flag bytes. It keeps its connectors, locators and alignment owners.
