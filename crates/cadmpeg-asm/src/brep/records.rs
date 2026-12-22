@@ -318,12 +318,18 @@ impl FaceSidedness {
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct FaceSidednessWire {
+    /// Globally unique deterministic identifier for this native record.
     #[cfg_attr(feature = "schema", schemars(with = "cadmpeg_ir::ids::Identity"))]
     id: String,
+    /// Solved B-rep face carrying the fields.
     face: FaceId,
+    /// Source SAB record index.
     record_index: u32,
+    /// Sense token stored in the native face record before carrier normalization.
     native_sense: cadmpeg_ir::topology::Sense,
+    /// Face sense relative to the normalized surface carrier.
     normalized_sense: cadmpeg_ir::topology::Sense,
+    /// Conditional containment direction; absence denotes a single-sided face.
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",

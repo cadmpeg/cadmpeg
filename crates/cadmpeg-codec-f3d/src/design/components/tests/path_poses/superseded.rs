@@ -8,6 +8,7 @@ use super::*;
 const MODULE: u64 = 100;
 const CHILD: u64 = 200;
 const UNKNOWN: u64 = 999;
+const ROOT_INSTANCES: [u64; 2] = [30, 31];
 
 fn old_pose() -> [[f64; 4]; 4] {
     pose(EYE, [2.0, 3.0, 4.0])
@@ -112,6 +113,72 @@ fn a_chain_that_cannot_be_followed_leaves_the_listed_elements_to_decide() {
             &projection,
             F3dLossCode::LocalOccurrencePathPoseSuperseded
         ));
+    }
+}
+
+fn with_root_instances(
+    mut components: BTreeMap<String, StreamComponents>,
+) -> BTreeMap<String, StreamComponents> {
+    components.get_mut(STREAM).unwrap().root_instances = ROOT_INSTANCES.into();
+    components
+}
+
+#[test]
+fn a_root_instance_in_front_of_the_chain_does_not_hide_a_former_container() {
+    let (carriers, components) = fixture(1);
+    let components = with_root_instances(components);
+    let [root, other_root] = ROOT_INSTANCES;
+    let id = leaf(&carriers);
+    let stored = world(&project(&carriers, &components, &[]), &id);
+    for (chain, superseded) in [
+        (&[root, MODULE, SUB_MODULE, LEAF][..], false),
+        (&[root, LEAF][..], true),
+        (&[root, SUB_MODULE, LEAF][..], true),
+        (&[root, other_root, MODULE, CHILD, LEAF][..], true),
+        (&[MODULE, root, LEAF][..], false),
+        (&[root][..], false),
+    ] {
+        let path = chained(900, LEAF, chain, old_pose());
+        let projection = project(&carriers, &components, &[path]);
+        let expected = if superseded {
+            stored
+        } else {
+            millimetres(old_pose())
+        };
+        assert_close(world(&projection, &id), expected);
+        assert_eq!(
+            has(&projection, F3dLossCode::LocalOccurrencePathPoseSuperseded),
+            superseded
+        );
+    }
+}
+
+#[test]
+fn a_root_instance_in_front_of_the_chain_leaves_the_outer_instance_selected() {
+    let (carriers, components) = fixture(2);
+    let components = with_root_instances(components);
+    let paths =
+        [(900, MODULE, old_pose()), (901, 400, new_pose())].map(|(record, module, rows)| {
+            chained(
+                record,
+                LEAF,
+                &[ROOT_INSTANCES[0], module, SUB_MODULE, LEAF],
+                rows,
+            )
+        });
+    let projection = project(&carriers, &components, &paths);
+    for (module, expected) in [(100, old_pose()), (400, new_pose())] {
+        assert_close(
+            world(&projection, &instance(&carriers, &[module, 500, 600])),
+            millimetres(expected),
+        );
+    }
+    for code in [
+        F3dLossCode::LocalOccurrencePathPoseInferred,
+        F3dLossCode::LocalOccurrencePathPoseUnresolved,
+        F3dLossCode::LocalOccurrencePathPoseSuperseded,
+    ] {
+        assert!(!has(&projection, code));
     }
 }
 

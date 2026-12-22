@@ -618,9 +618,14 @@ struct PathInstance {
     ancestors: Vec<u64>,
 }
 
-struct ClosingOccurrencePath<'a> {
-    references: cadmpeg_core::decode::View<'a>,
-    count: usize,
+impl PathInstance {
+    /// Whether `chain`, outermost first, is the containing chain of this
+    /// instance, closed by the instance itself.
+    fn closes(&self, chain: &[u64]) -> bool {
+        chain.split_last().is_some_and(|(target, containers)| {
+            *target == self.record && containers.iter().eq(self.ancestors.iter().rev())
+        })
+    }
 }
 
 /// Read one same-segment reference of a component path or its occurrence
@@ -652,7 +657,8 @@ fn local_path_reference(view: &mut cadmpeg_core::decode::View<'_>) -> Option<u64
 /// Bytes of the inline type GUID of a typed same-segment reference.
 const TYPED_PATH_REFERENCE_GUID_BYTES: usize = 36;
 
-fn closing_occurrence_path(path: &DesignComponentPath) -> Option<ClosingOccurrencePath<'_>> {
+/// The references of the closing run of `path`, in stored order.
+fn closing_references(path: &DesignComponentPath) -> Option<Vec<u64>> {
     use crate::layout::indexed_design_record_header as header;
     use crate::layout::local_component_occurrence_prefix as occurrence;
     use cadmpeg_core::decode::View;
@@ -701,37 +707,9 @@ fn closing_occurrence_path(path: &DesignComponentPath) -> Option<ClosingOccurren
     let count = frame
         .counted(u64::from(count), LOCAL_REFERENCE_BYTES)?
         .get();
-    let start = frame.position();
-    let mut walk = frame;
-    for _ in 0..count {
-        local_path_reference(&mut walk)?;
-    }
-    let references = frame.child(start, walk.position())?;
-    Some(ClosingOccurrencePath { references, count })
-}
-
-impl ClosingOccurrencePath<'_> {
-    /// The records of the chain, outermost first.
-    fn records(&self) -> Option<Vec<u64>> {
-        let mut references = self.references;
-        (0..self.count)
-            .map(|_| local_path_reference(&mut references))
-            .collect()
-    }
-
-    fn names(&self, instance: &PathInstance) -> bool {
-        if instance.ancestors.len().checked_add(1) != Some(self.count) {
-            return false;
-        }
-        let mut references = self.references;
-        instance
-            .ancestors
-            .iter()
-            .rev()
-            .copied()
-            .chain(std::iter::once(instance.record))
-            .all(|record| local_path_reference(&mut references) == Some(record))
-    }
+    (0..count)
+        .map(|_| local_path_reference(&mut frame))
+        .collect()
 }
 
 impl<'a> Projector<'a> {
@@ -1429,22 +1407,22 @@ impl<'a> Projector<'a> {
                 .copied()
                 .filter(|record| record != target)
                 .collect::<BTreeSet<_>>();
-            let closing = closing_occurrence_path(path).filter(|closing| {
-                instances.iter().any(|instance| {
-                    instance.stream == stream
-                        && instance.record == *target
-                        && closing.names(instance)
-                })
-            });
+            let closing = root_instances
+                .and_then(|roots| paths::occurrence_chain(path, roots))
+                .filter(|chain| {
+                    instances.iter().any(|instance| {
+                        instance.stream == stream
+                            && instance.record == *target
+                            && instance.closes(chain)
+                    })
+                });
             let matching = instances
                 .iter()
                 .enumerate()
                 .filter(|(_, instance)| {
                     instance.stream == stream
                         && instance.record == *target
-                        && closing
-                            .as_ref()
-                            .is_none_or(|closing| closing.names(instance))
+                        && closing.as_ref().is_none_or(|chain| instance.closes(chain))
                         && instance.ancestors.len() >= named.len()
                         && instance.ancestors[..named.len()]
                             .iter()

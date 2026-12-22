@@ -840,6 +840,7 @@ impl ChannelAddressing {
     }
 }
 
+/// One indexed triangle mesh decoded from a source display or facet stream.
 #[derive(Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
@@ -890,6 +891,7 @@ struct TessellationWire {
     channels: Vec<TessellationChannel>,
 }
 
+/// One descriptor from the source tessellation table.
 #[derive(Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]

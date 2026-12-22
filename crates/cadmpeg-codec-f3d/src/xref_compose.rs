@@ -363,13 +363,19 @@ pub(crate) mod operation_pose {
     impl PathRecords {
         fn new(
             paths: &[crate::records::component_path::DesignComponentPath],
+            components: &BTreeMap<String, crate::design::decode::components::StreamComponents>,
         ) -> Result<Self, CodecError> {
             let mut by_chain: BTreeMap<(String, Vec<u64>), Vec<Transform>> = BTreeMap::new();
             for path in paths {
-                let (Some(stream), Some(chain)) = (
-                    crate::ids::native_stream(&path.id),
-                    crate::design::components::paths::occurrence_chain(path),
-                ) else {
+                let Some(stream) = crate::ids::native_stream(&path.id) else {
+                    continue;
+                };
+                let Some(chain) = components.get(stream).and_then(|components| {
+                    crate::design::components::paths::occurrence_chain(
+                        path,
+                        &components.root_instances,
+                    )
+                }) else {
                     continue;
                 };
                 let pose = path
@@ -526,7 +532,7 @@ pub(crate) mod operation_pose {
             .map(|(i, o)| (o.id.as_str(), i))
             .collect();
         let mut instance_paths: BTreeMap<&str, BTreeSet<Vec<u64>>> = BTreeMap::new();
-        let mut path_records = PathRecords::new(&paths)?;
+        let mut path_records = PathRecords::new(&paths, components)?;
         for o in &ir.model.occurrences {
             let Some(ref_id) = o.native_ref.as_ref().map(cadmpeg_ir::ids::Identity::as_str) else {
                 continue;

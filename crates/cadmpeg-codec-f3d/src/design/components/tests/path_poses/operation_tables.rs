@@ -9,6 +9,7 @@ use crate::xref_compose::operation_pose::{project_protected, select_tables};
 
 const MODULE: u64 = 100;
 const UNKNOWN: u64 = 999;
+const ROOT_INSTANCE: u64 = 30;
 const LEAF_CHAIN: [u64; 3] = [MODULE, SUB_MODULE, LEAF];
 
 fn recorded() -> [[f64; 4]; 4] {
@@ -142,6 +143,17 @@ fn the_record_of_the_present_chain_decides_against_the_operation_table() {
     assert!(decided.notes(F3dLossCode::OperationPoseApplied).is_empty());
     assert_eq!(decided.applied, 0);
     assert_eq!(decided.protected, BTreeSet::from([leaf.clone()]));
+
+    let mut rooted = components.clone();
+    rooted.get_mut(STREAM).unwrap().root_instances = [ROOT_INSTANCE].into();
+    let behind_root = [leaf_path(
+        900,
+        &[ROOT_INSTANCE, MODULE, SUB_MODULE, LEAF],
+        recorded(),
+    )];
+    let decided = decide(&carriers, &rooted, &behind_root, &[(&LEAF_CHAIN, tabled())]);
+    assert_close(decided.world(&leaf), millimetres(recorded()));
+    assert_eq!(decided.notes(F3dLossCode::OperationPoseNative).len(), 1);
 
     let agreeing = decide(&carriers, &components, &paths, &[(&LEAF_CHAIN, recorded())]);
     assert_close(agreeing.world(&leaf), millimetres(recorded()));
