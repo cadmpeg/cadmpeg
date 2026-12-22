@@ -768,7 +768,7 @@ fn operation(
         DesignScopePayload::PathPattern(stored) => {
             super::pattern_layouts::path(stored.as_ref(), source)
         }
-        DesignScopePayload::JointOrigin(stored) => {
+        DesignScopePayload::JointOrigin(stored) | DesignScopePayload::CoordinateSystem(stored) => {
             super::datum::joint_origin(stored.as_ref(), source, losses)
         }
         DesignScopePayload::SurfacePatch(_) => Some(super::patch::patch(ctx, source)?),

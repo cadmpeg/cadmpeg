@@ -116,6 +116,10 @@ const FAMILIES: &[(&str, DesignFeatureKind)] = &[
         DesignFeatureKind::JointOrigin,
     ),
     (
+        "4AE62DA3-1846-4C99-8B7F-41F09A397353",
+        DesignFeatureKind::CoordinateSystem,
+    ),
+    (
         "B6678572-C095-4DD1-9348-614677DD0B4A",
         DesignFeatureKind::Loft,
     ),
