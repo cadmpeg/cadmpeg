@@ -125,7 +125,20 @@ impl WalkStepCompactor for StepCompactor<'_> {
                     notes: std::mem::take(&mut curr.notes),
                     helix_axes_assumed: curr.helix_axes_assumed,
                 };
-                let target = target_from(self.names, &curr.records, Some(source));
+                let target = if self.names.is_empty() {
+                    target_from(self.names, &curr.records, Some(source))
+                } else {
+                    Target {
+                        bodies: curr
+                            .records
+                            .bodies
+                            .iter()
+                            .map(|body| body.id.clone())
+                            .collect(),
+                        named: HashSet::new(),
+                        source: Some(source),
+                    }
+                };
                 let payload: CompactStepPayload = (Box::new(delta), target, revision_charge);
                 let boxed: Box<dyn std::any::Any + Send> = Box::new(payload);
                 Ok(boxed)
@@ -224,6 +237,8 @@ pub(crate) struct Stepper<'c, 'r> {
     space: &'c str,
     /// The target that the last step reaches, and its records.
     previous: (Option<Want>, Held),
+    /// Named entity ids present in the previous target, updated incrementally.
+    previous_named: Option<HashSet<String>>,
     /// The wanted states read and not yet stepped into.
     pending: BTreeMap<Want, Result<StateRecords, String>>,
     first: Target,
@@ -243,6 +258,84 @@ impl Sink for Stepper<'_, '_> {
         }
     }
 
+    fn accepts_delta(&self, want: &Want) -> bool {
+        !self.stopped()
+            && self.targets.first().and_then(Option::as_ref) != Some(want)
+            && self
+                .targets
+                .get(self.changes.len() + 1)
+                .and_then(Option::as_ref)
+                == Some(want)
+            && !self.pending.contains_key(want)
+    }
+
+    fn must_save_revisions(&self, want: &Want) -> bool {
+        if self.uses.get(want).copied().unwrap_or(0) != 1 {
+            return true;
+        }
+        let head = self.targets.first().and_then(Option::as_ref);
+        match self.targets.get(self.changes.len() + 2) {
+            None => false,
+            Some(Some(next)) => {
+                head == Some(next)
+                    || self.uses.get(next).copied().unwrap_or(0) != 1
+                    || self
+                        .targets
+                        .iter()
+                        .skip(1)
+                        .flatten()
+                        .filter(|other| other.state == next.state)
+                        .count()
+                        != 1
+            }
+            Some(None) => true,
+        }
+    }
+
+    fn state_with_delta(
+        &mut self,
+        want: &Want,
+        records: Result<StateRecords, String>,
+        changed: &Slots,
+        after: &cadmpeg_asm::history::SlotVersions,
+        active_count: i64,
+    ) {
+        let head = self.targets.first().and_then(Option::as_ref);
+        if head.map(|head| head.state) != Some(want.state) {
+            self.settled = true;
+        }
+        if !self.uses.contains_key(want) || self.stopped() {
+            return;
+        }
+        if self
+            .targets
+            .get(self.changes.len() + 1)
+            .and_then(Option::as_ref)
+            != Some(want)
+            || self.pending.contains_key(want)
+        {
+            self.revisions(want.state, Revisions::from_slot_versions(after));
+            self.state(want, records);
+            return;
+        }
+        let revisions = RevisionDiff::from_delta(changed, after, active_count);
+        let next = match records {
+            Ok(state) => Held::State(Box::new(state)),
+            Err(reason) => {
+                self.changes.push(Change::Failed(reason));
+                return;
+            }
+        };
+        if !self.revision_work.charge_by(after.len()) {
+            self.changes.push(Change::Failed(
+                "the state revision comparison work bound is reached".to_owned(),
+            ));
+            return;
+        }
+        self.advance_one(Some(want.clone()), next, Some(&revisions));
+        self.advance();
+    }
+
     fn head(&mut self, records: Topology, sequence: u64) {
         self.head_sequence = sequence;
         self.differs = !super::ids(&records)
@@ -251,6 +344,7 @@ impl Sink for Stepper<'_, '_> {
         self.versions = Versions::new(&records, self.current);
         self.previous.1 = Held::Head;
         self.first = self.target(&records, None);
+        self.previous_named = Some(self.first.named.clone());
         self.head_records = records;
     }
 
@@ -388,8 +482,14 @@ impl Sink for Stepper<'_, '_> {
         let change = match step.outcome {
             Ok(payload) => match payload.downcast::<CompactStepPayload>() {
                 Ok(boxed) => {
-                    let (delta, target, revision_charge) = *boxed;
+                    let (delta, mut target, revision_charge) = *boxed;
                     if self.revision_work.charge_by(revision_charge) {
+                        if !self.names.is_empty() {
+                            if let Some(prev_named) = self.previous_named.as_ref() {
+                                target.named = apply_named_delta(prev_named, self.names, &delta);
+                            }
+                            self.previous_named = Some(target.named.clone());
+                        }
                         if let Some(uses) = self.uses.get_mut(want) {
                             if let Some(left) = uses.checked_sub(1) {
                                 *uses = left;
@@ -473,6 +573,7 @@ impl<'c, 'r> Stepper<'c, 'r> {
             differs: false,
             space,
             previous: (first, Held::Empty),
+            previous_named: None,
             pending: BTreeMap::new(),
             first: Target::default(),
             changes: Vec::new(),
@@ -539,17 +640,12 @@ impl<'c, 'r> Stepper<'c, 'r> {
     }
 
     fn advance(&mut self) {
-        let head = self
-            .targets
-            .first()
-            .and_then(Option::as_ref)
-            .map(|want| want.state);
         while let Some(target) = self.targets.get(self.changes.len() + 1) {
             if self.stopped() {
                 return;
             }
             let target = target.clone();
-            let mut next = match &target {
+            let next = match &target {
                 None => Held::Empty,
                 Some(want) if self.targets.first().and_then(Option::as_ref) == Some(want) => {
                     if self.unnamed {
@@ -572,6 +668,22 @@ impl<'c, 'r> Stepper<'c, 'r> {
                     Some(Ok(records)) => Held::State(Box::new(records)),
                 },
             };
+            self.advance_one(target, next, None);
+        }
+    }
+
+    fn advance_one(
+        &mut self,
+        target: Option<Want>,
+        mut next: Held,
+        direct_revisions: Option<&RevisionDiff<'_>>,
+    ) {
+        let head = self
+            .targets
+            .first()
+            .and_then(Option::as_ref)
+            .map(|want| want.state);
+        {
             let prior = match (&self.previous.1, &mut next) {
                 (Held::Released(sequence), Held::State(state)) => {
                     match (state.prior.take(), &mut state.dirty) {
@@ -595,21 +707,28 @@ impl<'c, 'r> Stepper<'c, 'r> {
                 .unwrap_or_else(|| self.records(&self.previous.1));
             let mut delta = StateDelta::default();
             let dirty = self.dirty(&self.previous.1, &next);
-            let revisions = RevisionDiff::between(
-                self.previous
-                    .0
-                    .as_ref()
-                    .and_then(|want| self.revisions.get(&want.state)),
-                target
-                    .as_ref()
-                    .and_then(|want| self.revisions.get(&want.state)),
-                head.and_then(|head| self.revisions.get(&head)),
-                &self.revision_work,
-            );
+            let computed_revisions;
+            let revisions = match direct_revisions {
+                Some(revs) => Ok(revs),
+                None => {
+                    computed_revisions = RevisionDiff::between(
+                        self.previous
+                            .0
+                            .as_ref()
+                            .and_then(|want| self.revisions.get(&want.state)),
+                        target
+                            .as_ref()
+                            .and_then(|want| self.revisions.get(&want.state)),
+                        head.and_then(|head| self.revisions.get(&head)),
+                        &self.revision_work,
+                    );
+                    computed_revisions.as_ref().map_err(Clone::clone)
+                }
+            };
             let stepped = revisions
                 .as_ref()
                 .map_err(Clone::clone)
-                .and_then(|revisions| {
+                .and_then(|&revisions| {
                     step_with_revisions(
                         before,
                         self.records(&next),
@@ -629,7 +748,7 @@ impl<'c, 'r> Stepper<'c, 'r> {
                 let whole = revisions
                     .as_ref()
                     .map_err(Clone::clone)
-                    .and_then(|revisions| {
+                    .and_then(|&revisions| {
                         step_with_revisions(
                             self.released
                                 .as_ref()
@@ -658,7 +777,42 @@ impl<'c, 'r> Stepper<'c, 'r> {
                         (Some(want), Held::State(state)) => Some(self.source(want, state)),
                         _ => None,
                     };
-                    Change::Stepped(Box::new(delta), self.target(self.records(&next), source))
+                    let target_out = if self.names.is_empty() {
+                        Target {
+                            bodies: self
+                                .records(&next)
+                                .bodies
+                                .iter()
+                                .map(|body| body.id.clone())
+                                .collect(),
+                            named: HashSet::new(),
+                            source,
+                        }
+                    } else if let Some(prev_named) = self.previous_named.as_ref() {
+                        let named = apply_named_delta(prev_named, self.names, &delta);
+                        #[cfg(test)]
+                        assert_eq!(
+                            named,
+                            target_from(self.names, self.records(&next), None).named,
+                            "incremental Target.named differs from full scan"
+                        );
+                        self.previous_named = Some(named.clone());
+                        Target {
+                            bodies: self
+                                .records(&next)
+                                .bodies
+                                .iter()
+                                .map(|body| body.id.clone())
+                                .collect(),
+                            named,
+                            source,
+                        }
+                    } else {
+                        let out = self.target(self.records(&next), source);
+                        self.previous_named = Some(out.named.clone());
+                        out
+                    };
+                    Change::Stepped(Box::new(delta), target_out)
                 }
                 Err(reason) => Change::Failed(reason),
             };
@@ -759,6 +913,40 @@ impl<'c, 'r> Stepper<'c, 'r> {
     fn target(&self, records: &Topology, source: Option<Source>) -> Target {
         target_from(self.names, records, source)
     }
+}
+
+fn record_ref_id(reference: &RecordRef) -> &str {
+    macro_rules! id_of {
+        ($($field:ident $arm:ident),*) => {
+            match reference {
+                $(RecordRef::$arm(id) => id.as_str(),)*
+            }
+        };
+    }
+    topology_arenas!(id_of)
+}
+
+fn apply_named_delta(
+    prev_named: &HashSet<String>,
+    names: &HashSet<&str>,
+    delta: &StateDelta,
+) -> HashSet<String> {
+    let mut named = prev_named.clone();
+    for removed in &delta.removed {
+        named.remove(record_ref_id(removed));
+    }
+    macro_rules! insert_added {
+        ($($field:ident $arm:ident),*) => {$(
+            for record in &delta.records.$field {
+                let id = record.record_identity();
+                if names.contains(id) && !named.contains(id) {
+                    named.insert(id.to_owned());
+                }
+            }
+        )*};
+    }
+    topology_arenas!(insert_added);
+    named
 }
 
 fn target_from(names: &HashSet<&str>, records: &Topology, source: Option<Source>) -> Target {
@@ -1109,6 +1297,12 @@ fn owners_of<'t, P: ArenaRecord, R: ArenaRecord>(
         }
         owners
     };
+    if procedurals
+        .iter()
+        .all(|procedural| stated.get(procedural.record_identity()) == Some(&true))
+    {
+        return Ok(Vec::new());
+    }
     let mut owners = HashMap::<&str, Option<&'t R>>::new();
     for record in after {
         if let Some(construction) = construction(record) {

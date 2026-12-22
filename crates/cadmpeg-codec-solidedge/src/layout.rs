@@ -1691,6 +1691,8 @@ pub(crate) mod hem_slots {
 /// Offsets are relative to the end of the function name.
 /// ```
 pub(crate) mod contour_slots {
+    /// Offset of `profile` (`u32`, little-endian). Spec §15.5.
+    pub(crate) const PROFILE: usize = 68;
     /// Offset of `thickness_side` (`u32`, little-endian). Spec §15.5.
     pub(crate) const THICKNESS_SIDE: usize = 124;
     /// Offset of `kind` (`u32`, little-endian). Spec §15.5.

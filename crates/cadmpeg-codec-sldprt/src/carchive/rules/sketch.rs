@@ -6501,6 +6501,8 @@ pub(crate) fn comprefplane(r: &mut Reader<'_>) -> Res<V> {
             r.layout_assumptions
                 .push(PLANE_VALUE_TAIL_ASSUMED.to_owned());
             r.skip(value_tail::LEN);
+        } else if let Some(end) = context_frame_tail_end(r, r.p) {
+            r.p = end;
         } else {
             return Err(bad(format!("box plane tail at +{}", r.p)));
         }
@@ -6839,6 +6841,53 @@ fn plane_flag_value_tail(r: &Reader<'_>, at: usize) -> Option<usize> {
                     .map(|t| word + 4 + t)
             })
         })
+}
+
+/// The zero bytes before the second frame of an in-context box plane's tail.
+const CONTEXT_FRAME_LEAD: usize = 31;
+/// The zero bytes between that frame's lead byte `1` and its flag byte.
+const CONTEXT_FRAME_GAP: usize = 15;
+/// The most zero bytes after the trailer's last u32 before the next object.
+const CONTEXT_FRAME_TAIL_ZEROS: usize = 12;
+
+/// Where an in-context box plane's tail ends: 31 zero bytes, byte `1`, fifteen zero bytes, a frame
+/// (a flag byte, twelve f64 or three, f64 `1`), three zero bytes, a u32 kind, i32 `-1`, u32 `0`
+/// and an identifier, then u16 `1` before a contour chooser, or u32 `0` or `1` and zero bytes
+/// before the next object.
+fn context_frame_tail_end(r: &Reader<'_>, at: usize) -> Option<usize> {
+    let flag_at = at + CONTEXT_FRAME_LEAD + 1 + CONTEXT_FRAME_GAP;
+    if !(r.zeros(at, CONTEXT_FRAME_LEAD)
+        && r.byte(at + CONTEXT_FRAME_LEAD).ok()? == 1
+        && r.zeros(at + CONTEXT_FRAME_LEAD + 1, CONTEXT_FRAME_GAP))
+    {
+        return None;
+    }
+    let flag = r.byte(flag_at).ok()?;
+    if flag > 1 {
+        return None;
+    }
+    let scale = flag_at + 1 + 8 * if flag == 1 { 12 } else { 3 };
+    if r.pf64(scale).ok()? != 1.0 {
+        return None;
+    }
+    let words = scale + 8 + 3;
+    if !(r.zeros(scale + 8, 3)
+        && r.pu32(words).ok()? <= 8
+        && r.ffs(words + 4, 4)
+        && r.zeros(words + 8, 4))
+    {
+        return None;
+    }
+    let after = words + 16;
+    if r.eq(after, &[1, 0]) && objat(r, after + 2) {
+        return Some(after + 2);
+    }
+    if r.pu32(after).ok()? > 1 {
+        return None;
+    }
+    (0..=CONTEXT_FRAME_TAIL_ZEROS)
+        .find(|&z| r.zeros(after + 4, z) && objat(r, after + 4 + z))
+        .map(|z| after + 4 + z)
 }
 
 /// Whether the tag at `at` reads as a `moContextChainComponent_c` only because its first byte is a

@@ -1029,9 +1029,7 @@ pub(crate) fn project(
             && matches!(&entity.definition, cadmpeg_ir::design::ops::sketch::EntityDefinition::Defined { form, .. }
                 if matches!(form.as_ref(), cadmpeg_ir::design::ops::sketch::EntityForm::BlockInstance(block) if block.angle.is_some() && block.scale.is_some()))
     }).filter_map(|entity| entity.native_ref.as_ref().map(cadmpeg_ir::ids::Identity::as_str)).collect();
-    if let Some(scan) = scan {
-        imported::project(&mut features, histories, scan, &bodies, losses);
-    }
+    imported::project(&mut features, histories, losses);
     mirrored::project(&mut features, histories, losses);
     sheet_native::project(&mut features, histories, losses);
     native_values::project(
@@ -1040,9 +1038,10 @@ pub(crate) fn project(
         histories,
         parameter_histories,
         &entries,
-        &native_values::BlockInstances {
-            stated: stated_instances,
-            complete: complete_instances,
+        &native_values::Stated {
+            instances: stated_instances,
+            complete_instances,
+            rules: &sheet_metal_rules,
         },
         losses,
     );

@@ -2370,9 +2370,10 @@ Every literal replaces the preceding value. Repeats carry across domain-bound
 and corner-coordinate boundaries but cannot exceed the complete declared
 extent. Explicit scalars use the signed first-coordinate lane, including
 positive `2d`, negative `46`, and the positive DICT exponent lattice at every
-slot. When that lane does not consume the ten slots, the angular-stream scalar
-production of §4.1.1 supplies them, including constant-replacement heads and
-counted `e7` repeats. The leading-compact and structural-prefix terminal nine-slot frames retain the
+slot. The ten-slot angular-stream scalar production of §4.1.1 is read
+first when it consumes the complete envelope, including constant-replacement
+heads and counted `e7` repeats; otherwise the stateful production supplies the
+ten slots. The leading-compact and structural-prefix terminal nine-slot frames retain the
 surface-row literal grammar and its compact positive-half literal. Their
 structural prefixes are not scalar values. In the two corner triples of the
 structural-prefix terminal frame, the eight-byte world-coordinate forms take
@@ -3175,7 +3176,7 @@ that in the legacy two-chart production a second-coordinate
 `3f c2 <tail6>`, or `3f ca <tail6>`. Seven-byte DICT prefixes `4b..df` except
 `a4` use the DICT table of §2.3 in these scalar streams; a legacy two-chart production's
 `53 <tail6>` in the first chart's first coordinate reconstructs
-`3f c5 <tail6>`. In these bodies and in the legacy and
+`3f c5 <tail6>`. In the angular stream, these bodies, and the legacy and
 angular two-chart productions, `41 <tail7>` gives `bf <tail7>`, and
 `58 <tail6>`, `59 <tail6>`, and `5a <tail6>` give `3f cc <tail6>`,
 `3f cd <tail6>`, and `3f cf <tail6>` in every chart-coordinate slot.

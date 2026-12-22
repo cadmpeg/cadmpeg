@@ -68,7 +68,7 @@ fn project(fixture: &MoveFaceFixture) -> Projection {
             .collect::<Vec<_>>();
         let headers = decode_related_record_headers(scan, &indices).unwrap();
         let groups =
-            decode_construction_operand_groups(scan, &mut decoded.scopes, &headers).unwrap();
+            decode_construction_operand_groups(scan, &mut decoded.scopes, &headers, &[]).unwrap();
         let timelines = crate::design::test_support::synthetic_feature_timelines(&decoded.scopes);
         let mut ir = cadmpeg_ir::CadIr::empty();
         {
