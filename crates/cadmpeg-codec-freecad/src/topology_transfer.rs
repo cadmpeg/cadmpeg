@@ -3190,4 +3190,7 @@ mod located_geometry_tests;
 mod pcurve_selection_tests;
 
 #[cfg(test)]
+mod trimmed_curve_tests;
+
+#[cfg(test)]
 mod trimmed_support_tests;
