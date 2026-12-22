@@ -48,6 +48,7 @@ fn an_admitted_suppressed_group_scope_keeps_the_preceding_evaluation() {
             pairs: &pairs,
             bindings: &[],
             body_states: &BTreeSet::new(),
+            digests: crate::design_v11::states::DigestCache::default(),
             losses: &mut losses,
             head_consumed: &mut head_consumed,
         };
