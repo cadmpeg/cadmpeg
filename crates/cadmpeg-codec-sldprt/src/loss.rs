@@ -278,6 +278,9 @@ pub(crate) enum SldprtLossCode {
     FeatureImportedHeadLayoutAssumed,
     FeatureImportedTailUnread,
     FeatureImportedOptionsUnread,
+    /// A reference surface whose type token is not the imported-surface token is read as an
+    /// imported surface.
+    FeatureImportedSurfaceAssumed,
     /// A mirrored part's source part, configuration, mirror plane and placement are unread.
     FeatureMirroredPartLinkUnread,
     /// A saved body's source part, configuration and placement are unread.
@@ -1223,6 +1226,7 @@ impl SldprtLossCode {
             Self::FeatureImportedHeadLayoutAssumed => "feature.imported-head-layout-assumed",
             Self::FeatureImportedTailUnread => "feature.imported-tail-unread",
             Self::FeatureImportedOptionsUnread => "feature.imported-options-unread",
+            Self::FeatureImportedSurfaceAssumed => "feature.imported-surface-assumed",
             Self::FeatureMirroredPartLinkUnread => "feature.mirrored-part-link-unread",
             Self::FeatureSavedBodyLinkUnread => "feature.saved-body-link-unread",
             Self::FeatureImportedHeadLaneDisagreement => "feature.imported-head-lane-disagreement",
@@ -1677,6 +1681,7 @@ impl SldprtLossCode {
             | Self::FeatureImportedHeadLayoutAssumed
             | Self::FeatureImportedTailUnread
             | Self::FeatureImportedOptionsUnread
+            | Self::FeatureImportedSurfaceAssumed
             | Self::FeatureMirroredPartLinkUnread
             | Self::FeatureSavedBodyLinkUnread
             | Self::FeatureImportedHeadLaneDisagreement
@@ -2245,6 +2250,7 @@ impl SldprtLossCode {
             | Self::FeatureImportedHeadLayoutAssumed
             | Self::FeatureImportedTailUnread
             | Self::FeatureImportedOptionsUnread
+            | Self::FeatureImportedSurfaceAssumed
             | Self::FeatureMirroredPartLinkUnread
             | Self::FeatureSavedBodyLinkUnread
             | Self::FeatureImportedHeadLaneDisagreement
@@ -2562,6 +2568,7 @@ mod tests {
                 "feature.imported-head-layout-assumed",
                 "feature.imported-tail-unread",
                 "feature.imported-options-unread",
+                "feature.imported-surface-assumed",
                 "feature.mirrored-part-link-unread",
                 "feature.saved-body-link-unread",
                 "feature.imported-head-lane-disagreement",
