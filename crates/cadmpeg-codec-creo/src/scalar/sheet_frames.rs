@@ -12,11 +12,7 @@ struct DirectionSlots {
     group_count: usize,
 }
 
-fn direction_slots(
-    body: &[u8],
-    cache: &ScalarCache,
-    require_axis_column: bool,
-) -> Option<DirectionSlots> {
+fn direction_slots(body: &[u8], cache: &ScalarCache) -> Option<DirectionSlots> {
     let mut values = [0.0; 12];
     let mut cursor = 0;
     let mut slot = 0usize;
@@ -27,23 +23,12 @@ fn direction_slots(
     while slot < 9 {
         view.seek(cursor)?;
         let tag = view.u8()?;
-        if !require_axis_column && tag == 0x28 {
-            return None;
-        }
-        let (value, count, end) = if tag == 0x41 {
-            let mut image = [0; 8];
-            image[0] = 0xbf;
-            image[1..].copy_from_slice(body.get(cursor + 1..cursor + 8)?);
-            // endian-exception: reconstructed-scalar
-            (f64::from_be_bytes(image), 1, cursor + 8)
-        } else {
-            sweep::run(
-                body,
-                cursor,
-                slot.checked_sub(1).map(|index| values[index]),
-                cache,
-            )?
-        };
+        let (value, count, end) = sweep::run(
+            body,
+            cursor,
+            slot.checked_sub(1).map(|index| values[index]),
+            cache,
+        )?;
         let next = slot.checked_add(count)?;
         (next <= 9).then_some(())?;
         let group = if tag == 0x41 {
@@ -81,7 +66,7 @@ fn directions(
         cursor,
         sign_groups,
         group_count,
-    } = direction_slots(body, cache, require_axis_column)?;
+    } = direction_slots(body, cache)?;
     let axis_column = |values: &[f64; 12]| {
         (0..3).any(|column| {
             [0usize, 2].into_iter().any(|axis| {
@@ -167,7 +152,7 @@ pub(crate) fn plane_rotation_candidates(
         cursor,
         sign_groups,
         group_count,
-    } = direction_slots(body, cache, false)?;
+    } = direction_slots(body, cache)?;
     let mut frames = Vec::new();
     let mut end = None;
     for mask in 0usize..(1usize.checked_shl(u32::try_from(group_count).ok()?)?) {
@@ -213,7 +198,7 @@ pub(crate) fn plane_with_envelope(
         cursor,
         sign_groups,
         group_count,
-    } = direction_slots(body, cache, false)?;
+    } = direction_slots(body, cache)?;
     let mut selected: Option<FiniteVector<12>> = None;
     for mask in 0usize..(1usize.checked_shl(u32::try_from(group_count).ok()?)?) {
         let mut candidate = values;
@@ -413,6 +398,50 @@ mod tests {
             frame.get(),
             [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0]
         );
+    }
+
+    #[test]
+    fn envelope_admits_an_angular_rotation_with_full_width_28_directions() {
+        fn scalar(bytes: &mut Vec<u8>, value: f64) {
+            if value == 0.0 {
+                bytes.push(0x18);
+                return;
+            }
+            if value == 1.0 {
+                bytes.push(0x0f);
+                return;
+            }
+            if value == -1.0 {
+                bytes.push(0x10);
+                return;
+            }
+            let raw = value.to_be_bytes();
+            match raw[0] {
+                0x3f => bytes.push(0x28),
+                0xbf => bytes.push(0x41),
+                0x40 => bytes.push(0x2d),
+                _ => panic!("test scalar {value} has no compact form"),
+            }
+            bytes.extend_from_slice(&raw[1..]);
+        }
+        let mut body = Vec::new();
+        for value in [0.8, -0.6, 0.0, 0.6, 0.8, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0] {
+            scalar(&mut body, value);
+        }
+        let mut envelope = Vec::new();
+        for value in [-1.0, -1.0, 1.0, 1.0, -1.4, -1.4, 0.0, 1.4, 1.4, 0.0] {
+            scalar(&mut envelope, value);
+        }
+        let envelope = super::envelope(&envelope, &ScalarCache::default()).expect("envelope");
+        let Some(EnvelopeRotation::Unique(frame)) =
+            plane_with_envelope(&body, &ScalarCache::default(), &envelope)
+        else {
+            panic!("rotation with 28 direction literals must be admitted");
+        };
+        let (_, normal) = rotation_plane_axes(frame.as_raw()).expect("right-handed rotation");
+        assert!((normal[0]).abs() < 1.0e-12);
+        assert!((normal[1]).abs() < 1.0e-12);
+        assert!((normal[2] - 1.0).abs() < 1.0e-12);
     }
 
     #[test]

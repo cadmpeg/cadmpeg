@@ -750,7 +750,7 @@ A `CLSID_JMPartReference` names a `CLSID_JSite` with the `u32` at object offset 
 
 Read the double objects as in §6.1. Read the first three as x, y and z scale factors under `feature.part-copy-assumed`. Keep each readable factor as a native option. Equal positive factors also state `Link.scale`; unequal factors have no uniform scale. Keep the fourth double as `copy_double_4`, with no semantic assumption.
 
-If the first slot names a `CLSID_JMPartReference`, state `FeatureOperation::Stored` with `StoredOrigin::Linked`. Otherwise keep the native operation. The linked source picks, placement, associativity, mirror controls and separate result body are unread. Set `bodies` to `None` and mark the feature `unstated`. Never assign the final part body to this feature. Charge `feature.part-copy-unread` for the absent operands, including an unread document path or numeric slot. Omit a value that does not read. DR-1017 lists the saves needed to resolve these operands.
+If the first slot names a `CLSID_JMPartReference`, state `FeatureOperation::Stored` with `StoredOrigin::Linked`. Otherwise keep the native operation. The linked source picks, placement, associativity and mirror controls are unread. Mark the feature `unstated`. The document stores each body in its final state only. State the body in `bodies` when all of these conditions hold: the part copy is not suppressed, it is the only unsuppressed feature that can change body state, no feature is rolled back, and the root product definition has one body with the design role (§12.1). Otherwise the result body is unresolved. Charge `feature.part-copy-unread` for an unresolved result body and for the absent operands, including an unread document path or numeric slot. Omit a value that does not read. DR-1017 lists the saves needed to resolve these operands.
 
 ## 7. Holes, rounds, chamfers and thin walls
 
@@ -1554,6 +1554,9 @@ more ASCII decimal digits. Its paired delta stream has the path
 case. No other path is a primary partition: a stream below a deeper storage,
 a leaf with a non-digit in the index, and a leaf with another extension are
 not. Each stream has its own transmit header and node-index space.
+A document without a primary partition reports `body.decode-pending` and
+states that no saved body geometry is available. The absence of that stream
+does not prove that the design has no features.
 
 `JSitesList` also names document sites. Site storages use the name pattern
 `JSite<n>`. Assembly sites carry reference and physical-property streams,
@@ -2623,8 +2626,15 @@ and the projection side are independent: each of the four combinations of
 thickness side `1` or `2` with projection side `1` or `2` is stored, and
 projection side `3` is stored with either thickness side.
 
-The decoder states the fields of this table as native options. A field that
-does not read adds `sheet-metal.contour-flange-unread`, which names it.
+The decoder states a readable profile, inside bend radius and finite extent as
+a typed contour flange. The extent amount is always positive.
+Projection side `1` puts it at the start of the span, against the profile
+normal, side `2` at the end, along the normal, and side `3` gives a symmetric
+total amount.
+The stored scalar fields also remain native options. Thickness side, neutral
+factor, relief and width semantics remain incomplete and retain
+`sheet-metal.contour-flange-unread`. A field that does not read adds the same
+loss code and names the field.
 
 ### 15.6 Unfold and refold
 

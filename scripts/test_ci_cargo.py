@@ -110,6 +110,50 @@ class CommandTests(unittest.TestCase):
             self.assertEqual(len(Path(f"{tmp}/units.tsv").read_text().splitlines()), 3)
 
 
+class ShardTests(unittest.TestCase):
+    def build(self, shard: str) -> tuple[list[str], dict[str, str]]:
+        """Return the build command and environment of one shard of a Fusion change."""
+        env = {'CI_PACKAGES': '["cadmpeg","cadmpeg-codec-f3d","cadmpeg-registry"]', 'CI_FULL': 'false',
+               'CI_CODEC_FEATURES': '["f3d"]', 'CI_RUNNER_RAM_GIB': '15', 'CI_TEST_SHARD': shard}
+        with patch.dict(os.environ, env), patch('sys.argv', ['ci_cargo.py', 'run-tests']), \
+                patch('scripts.ci_cargo.run_tests', return_value=0) as run_tests:
+            self.assertEqual(ci_cargo.main(), 0)
+        return run_tests.call_args.args
+
+    def test_the_codec_shard_builds_only_the_harness_the_cli_shard_leaves_empty(self):
+        workspace, workspace_env = self.build('workspace')
+        self.assertNotIn('CI_RUSTC_EMPTY_HARNESS', workspace_env)
+        cli, cli_env = self.build('CLI')
+        self.assertEqual(cli, workspace)
+        self.assertEqual(cli_env['CI_RUSTC_EMPTY_HARNESS'], 'cadmpeg_codec_f3d')
+        codec, codec_env = self.build('codec')
+        self.assertNotIn('CI_RUSTC_EMPTY_HARNESS', codec_env)
+        self.assertEqual(codec, ['cargo', 'test', '-q', '-p', 'cadmpeg', '-p', 'cadmpeg-codec-f3d',
+                                 '--no-default-features', '--features', 'cadmpeg/f3d', '--no-run', '--lib'])
+
+    def test_a_shard_needs_exactly_one_codec(self):
+        for codecs in ('[]', '["f3d","step"]'):
+            env = {'CI_PACKAGES': '["cadmpeg"]', 'CI_CODEC_FEATURES': codecs, 'CI_TEST_SHARD': 'CLI'}
+            with self.subTest(codecs=codecs), patch.dict(os.environ, env), \
+                    patch('sys.argv', ['ci_cargo.py', 'run-tests']), self.assertRaises(ValueError):
+                ci_cargo.main()
+
+    def test_only_the_named_harness_compiles_from_an_empty_source(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            env = dict(os.environ, CI_RUSTC_LOCK_FILE=f'{tmp}/budget', CI_RUSTC_MEMORY_GIB='12',
+                       CI_RUSTC_EMPTY_HARNESS='cadmpeg_codec_f3d')
+
+            def compiled_source(crate: str, *flags: str) -> str:
+                echo = [sys.executable, '-c', 'import sys; print(sys.argv[3])']
+                return subprocess.run([sys.executable, str(low_ram_rustc_wrapper()), *echo, '--crate-name',
+                                       crate, 'src/lib.rs', *flags],
+                                      env=env, capture_output=True, text=True, check=True).stdout.strip()
+
+            self.assertEqual(compiled_source('cadmpeg_codec_f3d', '--test'), os.devnull)
+            self.assertEqual(compiled_source('cadmpeg_codec_f3d'), 'src/lib.rs')
+            self.assertEqual(compiled_source('cadmpeg_registry', '--test'), 'src/lib.rs')
+
+
 class TestBinaryTests(unittest.TestCase):
     def test_package_names_come_from_both_id_forms(self):
         self.assertEqual(package_name('path+file:///w/crates/cadmpeg-ir#0.6.12'), 'cadmpeg-ir')
@@ -154,6 +198,11 @@ class RunTests(unittest.TestCase):
         })
         self.assertEqual(status, 0)
         self.assertEqual([(binary.name, binary.tests) for binary in planned], [('big', 3), ('small', 1)])
+
+    def test_a_build_without_a_test_fails_the_run(self):
+        status, output, _ = self.plan_and_run({'crate': []})
+        self.assertEqual(status, 1)
+        self.assertIn('No built binary has a test.', output)
 
     def test_slow_tests_are_listed_with_their_times(self):
         status, output, _ = self.plan_and_run({'crate': ['a::passes', 'a::slow']})

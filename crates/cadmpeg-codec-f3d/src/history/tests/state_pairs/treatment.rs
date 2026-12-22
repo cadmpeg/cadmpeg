@@ -28,9 +28,9 @@ fn treatment_radius_candidates_require_a_new_radius_carrier_and_deleted_support_
     let preceding = AsmHistoricalTopology {
         faces: vec![10, 11],
         surfaces: vec![100, 101],
-        face_loops: vec![relation(10, vec![110]), relation(11, vec![111])],
-        loop_coedges: vec![relation(110, vec![1100]), relation(111, vec![1110])],
-        coedge_topology: vec![coedge(1100, 110, 17), coedge(1110, 111, 17)],
+        face_loops: vec![relation(10, vec![110]), relation(11, vec![111])].into(),
+        loop_coedges: vec![relation(110, vec![1100]), relation(111, vec![1110])].into(),
+        coedge_topology: vec![coedge(1100, 110, 17), coedge(1110, 111, 17)].into(),
         face_surfaces: vec![
             AsmHistoricalCarrierBinding {
                 entity: 10,
@@ -40,7 +40,8 @@ fn treatment_radius_candidates_require_a_new_radius_carrier_and_deleted_support_
                 entity: 11,
                 carrier: 101,
             },
-        ],
+        ]
+        .into(),
         ..AsmHistoricalTopology::default()
     };
     let result = AsmHistoricalTopology {
@@ -49,23 +50,27 @@ fn treatment_radius_candidates_require_a_new_radius_carrier_and_deleted_support_
         surface_radii: vec![AsmHistoricalSurfaceRadius {
             surface: 200,
             radius: 3.0,
-        }],
+        }]
+        .into(),
         face_loops: vec![
             relation(10, vec![210]),
             relation(11, vec![211]),
             relation(20, vec![220]),
-        ],
+        ]
+        .into(),
         loop_coedges: vec![
             relation(210, vec![2100]),
             relation(211, vec![2110]),
             relation(220, vec![2200, 2201]),
-        ],
+        ]
+        .into(),
         coedge_topology: vec![
             coedge(2100, 210, 30),
             coedge(2110, 211, 31),
             coedge(2200, 220, 30),
             coedge(2201, 220, 31),
-        ],
+        ]
+        .into(),
         face_surfaces: vec![
             AsmHistoricalCarrierBinding {
                 entity: 10,
@@ -79,7 +84,8 @@ fn treatment_radius_candidates_require_a_new_radius_carrier_and_deleted_support_
                 entity: 20,
                 carrier: 200,
             },
-        ],
+        ]
+        .into(),
         ..AsmHistoricalTopology::default()
     };
     let arena = cadmpeg_core::decode::DecodeArena::new();

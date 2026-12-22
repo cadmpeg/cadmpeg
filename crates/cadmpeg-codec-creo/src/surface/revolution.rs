@@ -34,37 +34,73 @@ impl Admission {
 }
 
 fn envelope(body: &[u8], cache: &scalar::ScalarCache) -> Option<Envelope> {
-    let mut values = [0.0; 10];
-    let mut cursor = 0;
-    let mut slot = 0usize;
-    let mut parameter_literal = false;
-    while slot < values.len() {
-        let decoded = if slot == 0 || slot == 2 {
-            revolution_frames::parameter_literal(body, cursor).map(|(value, end)| (value, 1, end))
-        } else {
-            None
-        };
-        parameter_literal |= decoded.is_some();
-        let (value, count, end) = decoded.or_else(|| {
-            revolution_frames::run(body, cursor, slot.checked_sub(1).map(|i| values[i]), cache)
-        })?;
-        let next = slot.checked_add(count)?;
-        values.get_mut(slot..next)?.fill(value);
-        cursor = end;
-        slot = next;
+    fn decode(
+        body: &[u8],
+        cache: &scalar::ScalarCache,
+        rotation_lane: bool,
+    ) -> Option<(Envelope, bool)> {
+        let mut values = [0.0; 10];
+        let mut cursor = 0;
+        let mut slot = 0usize;
+        let mut parameter_literal = false;
+        let mut quarter_turn = false;
+        while slot < values.len() {
+            if slot == 2 && body.get(cursor) == Some(&0x12) {
+                quarter_turn = values[0] == 0.0;
+            }
+            let decoded = if slot == 0 || slot == 2 {
+                revolution_frames::parameter_literal(body, cursor)
+                    .map(|(value, end)| (value, 1, end))
+            } else {
+                None
+            };
+            parameter_literal |= decoded.is_some();
+            let (value, count, end) = decoded.or_else(|| {
+                if rotation_lane {
+                    revolution_frames::run_rotation(
+                        body,
+                        cursor,
+                        slot.checked_sub(1).map(|i| values[i]),
+                        cache,
+                    )
+                } else {
+                    revolution_frames::run(
+                        body,
+                        cursor,
+                        slot.checked_sub(1).map(|i| values[i]),
+                        cache,
+                    )
+                }
+            })?;
+            let next = slot.checked_add(count)?;
+            values.get_mut(slot..next)?.fill(value);
+            cursor = end;
+            slot = next;
+        }
+        if body.get(cursor) == Some(&psb::token::ENTITY_REF) {
+            cursor = psb::reference_id(body, cursor + 1).ok()?.1;
+        }
+        Some((
+            Envelope {
+                bounds: [[values[0], values[2]], [values[1], values[3]]],
+                corners: [
+                    [values[4], values[5], values[6]],
+                    [values[7], values[8], values[9]],
+                ],
+                end: cursor,
+                parameter_literal,
+            },
+            quarter_turn,
+        ))
     }
-    if body.get(cursor) == Some(&psb::token::ENTITY_REF) {
-        cursor = psb::reference_id(body, cursor + 1).ok()?.1;
+    // The quarter-turn positional cylinder keeps the signed first-coordinate
+    // lane; every other bounded rotation envelope uses the rotation lane.
+    if let Some((envelope, true)) = decode(body, cache, false) {
+        return Some(envelope);
     }
-    Some(Envelope {
-        bounds: [[values[0], values[2]], [values[1], values[3]]],
-        corners: [
-            [values[4], values[5], values[6]],
-            [values[7], values[8], values[9]],
-        ],
-        end: cursor,
-        parameter_literal,
-    })
+    decode(body, cache, true)
+        .map(|(envelope, _)| envelope)
+        .or_else(|| decode(body, cache, false).map(|(envelope, _)| envelope))
 }
 
 fn angular_interval_valid(bounds: [f64; 2]) -> bool {
@@ -564,6 +600,49 @@ mod tests {
             assert!((actual - expected).abs() < 1.0e-12);
         }
         assert!(inline_cone_body(&cone_body(-8.0), &cache).is_none());
+    }
+
+    #[test]
+    fn bounded_cylinder_reads_negative_41_corner_and_entity_reference() {
+        let mut body = vec![0x18, 0x18, 0x12, 0x0f];
+        body.extend_from_slice(&[0x10, 0x10, 0x41, 0xd0, 0, 0, 0, 0, 0, 0]);
+        body.extend_from_slice(&[0x18, 0x18, 0x28, 0xe8, 0, 0, 0, 0, 0, 0]);
+        body.extend_from_slice(&[0xf7, 0x19, 0xe3]);
+        body.extend_from_slice(&[0x18, 0xe4, 0x10, 0xe4, 0x18, 0xe5, 0x0f, 0x18]);
+        body.extend_from_slice(&[0x18, 0x18, 0x41, 0xd0, 0, 0, 0, 0, 0, 0]);
+        body.extend_from_slice(&[0x0f, 0xe3]);
+        let cache = scalar::ScalarCache::default();
+        let layout =
+            super::super::cylinder_frame_readers::compact_rotation_cylinder_body(&body, &cache)
+                .expect("bounded rotation matrix cylinder");
+        let Some(InlineSurfaceCarrier::Cylinder { frame, .. }) = layout.carrier else {
+            panic!("bounded rotation cylinder carrier");
+        };
+        for (actual, expected) in frame.frame().origin().into_iter().zip([0.0, 0.0, -0.25]) {
+            assert!((actual - expected).abs() < 1.0e-12);
+        }
+        for (actual, expected) in frame.frame().axis().into_iter().zip([-1.0, 0.0, 0.0]) {
+            assert!((actual - expected).abs() < 1.0e-12);
+        }
+    }
+
+    #[test]
+    fn quarter_turn_envelope_reads_41_as_positive() {
+        let mut body = vec![0x18, 0x18, 0x12, 0x0f];
+        body.extend_from_slice(&[0x18, 0x18, 0x41, 0xd0, 0, 0, 0, 0, 0, 0]);
+        body.extend_from_slice(&[0x0f, 0x0f, 0x28, 0xf4, 0, 0, 0, 0, 0, 0]);
+        body.extend_from_slice(&[0xf7, 0x19, 0xe3]);
+        body.extend_from_slice(&[0x0f, 0x18, 0xe5, 0x0f, 0x18, 0xe5, 0x0f]);
+        body.extend_from_slice(&[0x18, 0x18, 0x28, 0xd0, 0, 0, 0, 0, 0, 0]);
+        body.extend_from_slice(&[0x0f, 0xe3]);
+        let cache = scalar::ScalarCache::default();
+        let layout = inline_body(&body, &cache).expect("quarter-turn cylinder");
+        let Some(InlineSurfaceCarrier::Cylinder { frame, .. }) = layout.carrier else {
+            panic!("quarter-turn cylinder carrier");
+        };
+        for (actual, expected) in frame.frame().origin().into_iter().zip([0.0, 0.0, 0.25]) {
+            assert!((actual - expected).abs() < 1.0e-12);
+        }
     }
 
     #[test]
