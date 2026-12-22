@@ -564,6 +564,8 @@ fn type_scalars_from_archive(
         std::mem::take(&mut walk.plane_face_refs),
         std::mem::take(&mut walk.known_tags),
     );
+    exact.insert_end_specs(&lane.id, std::mem::take(&mut walk.end_specs));
+    exact.insert_long_tags(&lane.id, std::mem::take(&mut walk.long_tags));
     exact.insert_walk_stop(&lane.id, walk.stop());
     if walk.status == crate::carchive::Status::End {
         exact.insert(&lane.id, std::mem::take(&mut walk.sketch_profiles));
@@ -772,6 +774,37 @@ fn scalar_archive_classes(walk: &crate::carchive::Walk) -> HashMap<u64, ArchiveP
             ))
         })
         .collect()
+}
+
+/// The class of each object that a `Config-N` stream declares under a name, by object identifier.
+/// An identifier that two streams give different classes has none.
+pub(crate) fn configuration_object_classes(
+    ctx: &DecodeContext<'_>,
+    scan: &ContainerScan,
+) -> Result<HashMap<u32, String>, cadmpeg_core::CodecError> {
+    let mut classes = HashMap::<u32, Option<String>>::new();
+    for source in scan.sections() {
+        if !source.name().is_some_and(legacy_feature_input_section) {
+            continue;
+        }
+        let parent = format!("sldprt:feature-input:config-objects#{}", source.ordinal());
+        let declarations = super::names::class_declarations(source.payload(), &parent)?;
+        let names = super::names::object_names(ctx, source.payload(), &parent)?;
+        for (object, class) in super::classes::declared_objects(&declarations, &names) {
+            classes
+                .entry(object)
+                .and_modify(|held| {
+                    if held.as_deref() != Some(class) {
+                        *held = None;
+                    }
+                })
+                .or_insert_with(|| Some(class.to_owned()));
+        }
+    }
+    Ok(classes
+        .into_iter()
+        .filter_map(|(object, class)| Some((object, class?)))
+        .collect())
 }
 
 pub(crate) fn supplemental_config_lanes(

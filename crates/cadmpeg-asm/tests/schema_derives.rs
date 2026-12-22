@@ -5,8 +5,17 @@ use std::collections::BTreeSet;
 
 use cadmpeg_asm::brep::records::WireMembers;
 use cadmpeg_asm::brep::AsmBrep;
+use cadmpeg_core::schema_docs::check_descriptions;
 use cadmpeg_core::serde_erase::json;
 use cadmpeg_ir::ids::{EdgeId, VertexId};
+
+#[test]
+fn every_part_of_the_asm_schemas_has_a_description() {
+    let schema = json::to_value(schemars::schema_for!(AsmBrep)).unwrap();
+    assert_eq!(check_descriptions(&schema), [""; 0]);
+    let schema = json::to_value(schemars::schema_for!(WireMembers)).unwrap();
+    assert_eq!(check_descriptions(&schema), [""; 0]);
+}
 
 #[test]
 fn every_asm_brep_schema_position_has_one_spelling() {

@@ -80,6 +80,9 @@ pub(super) fn record_invalid_code(arena: &Arena) -> ExportLossCode {
 /// Each procedural construction of `geometry` without one owning carrier:
 /// no carrier, or more than one, names it.
 fn unowned_constructions(geometry: &Topology) -> Vec<Seed> {
+    if geometry.procedural_surfaces.is_empty() && geometry.procedural_curves.is_empty() {
+        return Vec::new();
+    }
     let seed = |field: &'static str, id: &str| Seed {
         arena: Arena::Home {
             home: "geometry",
@@ -87,39 +90,56 @@ fn unowned_constructions(geometry: &Topology) -> Vec<Seed> {
         },
         id: id.to_owned(),
     };
-    let surfaces = crate::hash::procedural_owners(geometry.surfaces.iter().filter_map(|carrier| {
-        carrier
-            .geometry
-            .procedural_construction()
-            .map(|construction| (construction.as_str(), &carrier.id))
-    }));
-    let curves = crate::hash::procedural_owners(geometry.curves.iter().filter_map(|carrier| {
-        carrier
-            .geometry
-            .procedural_construction()
-            .map(|construction| (construction.as_str(), &carrier.id))
-    }));
-    let surfaces = geometry
-        .procedural_surfaces
-        .iter()
-        .filter(|construction| surfaces.get(construction.id.as_str()).is_none())
-        .map(|construction| seed("procedural_surfaces", construction.id.as_str()));
-    let curves = geometry
-        .procedural_curves
-        .iter()
-        .filter(|construction| curves.get(construction.id.as_str()).is_none())
-        .map(|construction| seed("procedural_curves", construction.id.as_str()));
-    surfaces.chain(curves).collect()
+    let mut unowned = Vec::new();
+    if !geometry.procedural_surfaces.is_empty() {
+        let surfaces =
+            crate::hash::procedural_owners(geometry.surfaces.iter().filter_map(|carrier| {
+                carrier
+                    .geometry
+                    .procedural_construction()
+                    .map(|construction| (construction.as_str(), &carrier.id))
+            }));
+        unowned.extend(
+            geometry
+                .procedural_surfaces
+                .iter()
+                .filter(|construction| surfaces.get(construction.id.as_str()).is_none())
+                .map(|construction| seed("procedural_surfaces", construction.id.as_str())),
+        );
+    }
+    if !geometry.procedural_curves.is_empty() {
+        let curves = crate::hash::procedural_owners(geometry.curves.iter().filter_map(|carrier| {
+            carrier
+                .geometry
+                .procedural_construction()
+                .map(|construction| (construction.as_str(), &carrier.id))
+        }));
+        unowned.extend(
+            geometry
+                .procedural_curves
+                .iter()
+                .filter(|construction| curves.get(construction.id.as_str()).is_none())
+                .map(|construction| seed("procedural_curves", construction.id.as_str())),
+        );
+    }
+    unowned
 }
 
 /// Whether a procedural construction of `ir`, of its geometry or of the
 /// delta of one of its stored states, has no one owning carrier.
 fn holds_unowned_constructions(ir: &CadIr) -> bool {
-    std::iter::once(&ir.geometry)
+    if !unowned_constructions(&ir.geometry).is_empty() {
+        return true;
+    }
+    ir.design
+        .evaluations
+        .iter()
+        .filter_map(|evaluation| evaluation.content.as_ref().map(|c| &c.delta.records))
         .chain(
-            stored_deltas(ir)
-                .into_iter()
-                .map(|(_, delta)| &delta.records),
+            ir.process
+                .states
+                .iter()
+                .filter_map(|stored| stored.content.as_ref().map(|c| &c.delta.records)),
         )
         .any(|geometry| !unowned_constructions(geometry).is_empty())
 }

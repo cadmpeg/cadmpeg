@@ -154,7 +154,7 @@ fn apply_gives_a_followed_source_a_definition_and_links_the_derive_scope() {
     let ctx = service_decode_context();
     let mut ir = cadmpeg_ir::CadIr::empty();
     ir.native
-        .namespace_mut(cadmpeg_ir::codec_id!("f3d"))
+        .namespace_any_mut(cadmpeg_ir::codec_id!("f3d"))
         .set_arena(
             &ctx,
             "design_parameter_scopes",
@@ -198,7 +198,15 @@ fn apply_gives_a_followed_source_a_definition_and_links_the_derive_scope() {
     let mut losses = vec![F3dLossCode::FeatureDesignOperandOmitted
         .note(format!("derived base {SCOPE} has no source"))];
     let mut notes = Vec::new();
-    apply(&ctx, &mut ir, &followed, &mut losses, &mut notes).unwrap();
+    apply(
+        &ctx,
+        cadmpeg_ir::codec::Codec::native_token(&crate::F3dCodec),
+        &mut ir,
+        &followed,
+        &mut losses,
+        &mut notes,
+    )
+    .unwrap();
 
     assert_eq!(ir.model.product_definitions.len(), 1);
     let definition = ir.model.product_definitions[0].id.clone();

@@ -220,6 +220,31 @@ Unstated regions:
 - `98..127` (29 B): §5.1 states no field between the local x axis and the profile-2d identifier.
 - `131..292` (161 B): §5.1 states no field between the profile-2d identifier and the plane reference.
 
+## `profile_extended`
+
+Spec §5.1 · layout: byte offsets · size: 312 B
+
+The frame fields are shared with the profile record. The member and plane references have the extended offsets.
+
+Parsed by:
+- `crates/cadmpeg-codec-solidedge/src/sketches.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 26 | 24 | `origin` | `f64[3]` | little | spec | \| 26 \| three `f64`: origin in model space \| |
+| 50 | 24 | `normal` | `f64[3]` | little | spec | \| 50 \| three `f64`: vector `A`, the plane normal \| |
+| 74 | 24 | `x_axis` | `f64[3]` | little | spec | \| 74 \| three `f64`: vector `B`, the local x axis \| |
+| 148 | 4 | `profile_2d` | `u32` | little | spec | \| 148 \| `u32` identifier of the `CLSID_JProfile2d` object \| |
+| 300 | 4 | `plane_marker_a` | `u32` | little | spec | \| 300 \| `u32` `0x10`, `u32` `0x80000000`, `u32` identifier of the plane \| · value `16` |
+| 304 | 4 | `plane_marker_b` | `u32` | little | spec | \| 300 \| `u32` `0x10`, `u32` `0x80000000`, `u32` identifier of the plane \| · value `2147483648` |
+| 308 | 4 | `plane` | `u32` | little | spec | \| 300 \| `u32` `0x10`, `u32` `0x80000000`, `u32` identifier of the plane \| |
+
+Unstated regions:
+
+- `0..26` (26 B): §5.1 states no field before the origin.
+- `98..148` (50 B): §5.1 states no field between the local x axis and the profile-2d identifier.
+- `152..300` (148 B): §5.1 states no field between the profile-2d identifier and the plane reference.
+
 ## `profile_2d`
 
 Spec §5.1 · layout: byte offsets · size: 16 B
@@ -283,13 +308,13 @@ Parsed by:
 | 10 | 8 | `center_x` | `f64` | little | spec | object offsets 10, 18 and 26 are the centre x, y and the radius. |
 | 18 | 8 | `center_y` | `f64` | little | spec | object offsets 10, 18 and 26 are the centre x, y and the radius. |
 | 26 | 8 | `radius` | `f64` | little | spec | object offsets 10, 18 and 26 are the centre x, y and the radius. |
+| 34 | 1 | `direction` | `u8` | little | spec | The byte at offset 34 is the direction in |
 | 35 | 8 | `start_angle` | `f64` | little | spec | offsets 35 and 43 are the start and end angles, measured from the local x |
 | 43 | 8 | `end_angle` | `f64` | little | spec | offsets 35 and 43 are the start and end angles, measured from the local x |
 
 Unstated regions:
 
 - `0..10` (10 B): §5.2 states no field before the centre x.
-- `34..35` (1 B): §5.2 states no field between the radius and the start angle.
 
 ## `double_value`
 
@@ -2277,6 +2302,7 @@ Parsed by:
 
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 68 | 4 | `profile` | `u32` | little | spec | \| 68 \| the `CLSID_JProfile` open profile (§5.3) \| |
 | 124 | 4 | `thickness_side` | `u32` | little | spec | \| 124 \| `Double Value Object` thickness side \| |
 | 152 | 4 | `kind` | `u32` | little | spec | \| 152 \| `Double Value Object` extent kind, `13` for a finite extent (§6.2) \| |
 | 180 | 4 | `projection_side` | `u32` | little | spec | \| 180 \| `Double Value Object` projection side \| |
@@ -2286,7 +2312,8 @@ Parsed by:
 
 Unstated regions:
 
-- `0..124` (124 B): Other feature fields.
+- `0..68` (68 B): Other feature fields.
+- `72..124` (52 B): Other feature fields.
 - `128..152` (24 B): Other feature fields.
 - `156..180` (24 B): Other feature fields.
 - `184..208` (24 B): Other feature fields.
@@ -2370,7 +2397,7 @@ Parsed by:
 
 Spec §15.6 · layout: byte offsets · size: 97 B
 
-Offsets are relative to the kind byte.
+Offsets are relative to the kind byte. Topology proxy geometry in section 7.6 uses the same vector offsets and arc end-angle offset.
 
 Parsed by:
 - `crates/cadmpeg-codec-solidedge/src/sheet_metal/unfold/bends.rs`
@@ -2740,6 +2767,76 @@ Parsed by:
 | 0 | 4 | `occurrence` | `u32` | little | spec | An entry of the second list is the `u32` identifier |
 | 4 | 104 | `placement` | `f64[13]` | little | spec | the 13 `f64` words of the placement |
 | 108 | 3 | `trailing` | `bytes[3]` | little | spec | and 3 bytes |
+
+## `feature_predecessor`
+
+Spec §4.2 · layout: byte offsets · size: 44 B
+
+Parsed by:
+- `crates/cadmpeg-codec-solidedge/src/features.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 40 | 4 | `previous` | `u32` | little | spec | function-name end + 40 |
+
+Unstated regions:
+
+- `0..40` (40 B): Offsets start after the counted function name.
+
+## `part_owner_rollback`
+
+Spec §4.3 · layout: byte offsets · size: 72 B
+
+Parsed by:
+- `crates/cadmpeg-codec-solidedge/src/features.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 60 | 4 | `marker` | `u32` | little | spec | 60, 64 and 68 are `16`, `0x80000000` |
+| 64 | 4 | `flags` | `u32` | little | spec | 60, 64 and 68 are `16`, `0x80000000` |
+| 68 | 4 | `last_feature` | `u32` | little | spec | 60, 64 and 68 are `16`, `0x80000000` |
+
+Unstated regions:
+
+- `0..60` (60 B): Offsets start after the zero byte of the function name.
+
+## `dimension_legacy_325`
+
+Spec §7.1 · layout: byte offsets · size: 150 B
+
+Parsed by:
+- `crates/cadmpeg-codec-solidedge/src/dimension.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 92 | 4 | `marker` | `u32` | little | spec | The 325-byte · value `1` |
+| 96 | 4 | `target` | `u32` | little | spec | The 325-byte |
+| 138 | 4 | `target_repeat` | `u32` | little | spec | The 325-byte |
+| 142 | 8 | `value` | `f64` | little | spec | The 325-byte |
+
+Unstated regions:
+
+- `0..92` (92 B): Fields before the marker are not read.
+- `100..138` (38 B): Fields between the target references are not read.
+
+## `dimension_legacy_289`
+
+Spec §7.1 · layout: byte offsets · size: 138 B
+
+Parsed by:
+- `crates/cadmpeg-codec-solidedge/src/dimension.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 88 | 4 | `marker` | `u32` | little | spec | The 289-byte · value `1` |
+| 92 | 4 | `target` | `u32` | little | spec | The 289-byte |
+| 126 | 4 | `target_repeat` | `u32` | little | spec | The 289-byte |
+| 130 | 8 | `value` | `f64` | little | spec | The 289-byte |
+
+Unstated regions:
+
+- `0..88` (88 B): Fields before the marker are not read.
+- `96..126` (30 B): Fields between the target references are not read.
 
 ## Not tabulated
 

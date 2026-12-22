@@ -103,6 +103,7 @@ fn the_patch_reads_the_archive_in_the_write_session() {
         let ctx = DecodeContext::for_loaded_input(&arena, &policy, length).expect("admitted");
         crate::writer::patch::write_semantic(
             &ctx,
+            cadmpeg_ir::codec::Codec::native_token(&crate::F3dCodec),
             &edited,
             &source,
             &mut Vec::new(),

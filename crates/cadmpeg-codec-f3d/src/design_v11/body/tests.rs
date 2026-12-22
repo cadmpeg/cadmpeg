@@ -34,12 +34,14 @@ use cadmpeg_ir::products::{Occurrence, ProductDefinition};
 use cadmpeg_ir::scalar::Fraction;
 use cadmpeg_ir::units::FinitePoint3;
 
+mod circular_spacing;
 mod named_delete_face;
 mod shell;
 mod split_compact_selection;
 mod split_sketch_tool;
 mod split_tool_resolution;
 mod stored_form;
+mod sweep_rails;
 
 pub(in crate::design_v11) const STREAM: &str = "f3d:Design/BulkStream.dat";
 pub(in crate::design_v11) const SCOPE: u32 = 10;
@@ -1122,6 +1124,18 @@ fn unequal_decoded_wall_slots_project_without_a_symmetric_thickness() {
 }
 
 fn circular(symmetric: bool) -> DesignParameterScope {
+    circular_with(3, 1.5, Some((symmetric, vec![2])), false)
+}
+
+/// A circular pattern of `count` over `angle` radians; `payload` is the
+/// symmetric byte and suppressed keys of a payload that reads, `separator`
+/// the `u8 1` separator of a 130-byte axis record.
+pub(super) fn circular_with(
+    count: u32,
+    angle: f64,
+    payload: Option<(bool, Vec<u32>)>,
+    separator: bool,
+) -> DesignParameterScope {
     use crate::records::feature::patterns::{
         DesignCircularPatternAxis, DesignCircularPatternConstruction,
     };
@@ -1129,20 +1143,15 @@ fn circular(symmetric: bool) -> DesignParameterScope {
     let DesignScopePayloadMut::CPattern(slot) = scope.payload_mut() else {
         panic!("circular pattern scope")
     };
+    let (symmetric, suppressed) = payload.unzip();
     *slot = Some(DesignCircularPatternConstruction {
-        axis_separator_flag_offset: None,
-        symmetric: Some(Located {
-            value: symmetric,
-            offset: 0,
-        }),
-        suppressed: Some(Located {
-            value: vec![2],
-            offset: 0,
-        }),
-        count: std::num::NonZeroU32::new(3).unwrap(),
+        axis_separator_flag_offset: separator.then_some(0),
+        symmetric: symmetric.map(|value| Located { value, offset: 0 }),
+        suppressed: suppressed.map(|value| Located { value, offset: 0 }),
+        count: std::num::NonZeroU32::new(count).unwrap(),
         count_record_index: 11,
         count_offset: 0,
-        angle: cadmpeg_ir::scalar::PositiveAngle::new(1.5).unwrap(),
+        angle: cadmpeg_ir::scalar::PositiveAngle::new(angle).unwrap(),
         angle_record_index: 12,
         angle_offset: 0,
         axis: DesignCircularPatternAxis::Inline {
@@ -1480,6 +1489,7 @@ fn sweep_names_its_section_and_path_and_marks_the_unread_orientation() {
         };
         *slot = Some(DesignSweepScope {
             construction: Some(DesignSweepConstruction {
+                profile_scaling: None,
                 operation: DesignExtrudeOperation::Join,
                 operation_offset: 0,
                 values: crate::test_support::reals([1.0, 0.0, 1.0, 0.0, 0.5, 0.0]).to_vec(),
@@ -1669,7 +1679,7 @@ fn sweep_states_its_stored_section_orientation() {
     for (stored, expected) in [
         (Some(1), Some(SweepOrientation::Fixed)),
         (Some(2), Some(SweepOrientation::FollowPath)),
-        (Some(3), None),
+        (Some(5), None),
         (None, None),
     ] {
         let mut scope = scope(DesignFeatureKind::Sweep);
@@ -1678,6 +1688,7 @@ fn sweep_states_its_stored_section_orientation() {
         };
         *slot = Some(DesignSweepScope {
             construction: Some(DesignSweepConstruction {
+                profile_scaling: None,
                 operation: DesignExtrudeOperation::Join,
                 operation_offset: 0,
                 values: crate::test_support::reals([1.0, 0.0, 1.0, 1.0, 0.0, 0.0]).to_vec(),

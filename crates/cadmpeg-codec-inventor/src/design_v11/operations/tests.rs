@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 mod sheet_metal;
+mod variable_fillet;
 
 use crate::feature::node::{Node, NodeKind, Nodes};
 use cadmpeg_core::decode::{DecodeArena, DecodePolicy};

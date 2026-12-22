@@ -94,6 +94,8 @@ pub(super) fn unit(unit: &str) -> Option<(f64, Dimension, &'static str)> {
     })
 }
 
+/// The stored value of a quantity row. A row with an expression stores `0.0`
+/// as a placeholder, which is not a value.
 pub(super) fn stored(parameter: &Value, dimension: Dimension) -> Option<f64> {
     let factor = if matches!(dimension, Dimension::Scalar | Dimension::Count) {
         1.0
@@ -104,7 +106,15 @@ pub(super) fn stored(parameter: &Value, dimension: Dimension) -> Option<f64> {
         }
         factor
     };
-    let value = number(parameter, "value").ok()? * factor;
+    let value = number(parameter, "value").ok()?;
+    let expressed = parameter
+        .get("expression")
+        .and_then(Value::as_str)
+        .is_some_and(|expression| !expression.trim().is_empty());
+    if expressed && value == 0.0 {
+        return None;
+    }
+    let value = value * factor;
     value.is_finite().then_some(value)
 }
 
@@ -278,14 +288,11 @@ impl Parser<'_> {
             if self.history.unresolved.contains(&name) {
                 return Err(format!("variable #{name} has an unresolved latest binding").into());
             }
-            let mut found = self
+            let param = self
                 .history
                 .variables()
-                .filter(|parameter| parameter.name == name);
-            let param = found.next().ok_or_else(|| Refusal::form("the variable is not defined before this feature; forward references are not supported yet"))?;
-            if found.next().is_some() {
-                return Err(Refusal::form("variable reassignment is not supported yet"));
-            }
+                .find(|parameter| parameter.name == name)
+                .ok_or_else(|| Refusal::form("the variable is not defined before this feature; forward references are not supported yet"))?;
             let value = param.value.ok_or_else(refused)?;
             if self.display_unit.is_none() {
                 self.display_unit = History::display_unit(param).map(str::to_owned);

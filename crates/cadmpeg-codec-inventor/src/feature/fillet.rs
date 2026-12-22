@@ -12,8 +12,15 @@ use cadmpeg_ir::scalar::{Length, PositiveLength};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum NativeReason {
+    VariableSets,
+    VariableSet,
+    VariableControl,
+    VariableControls,
+    VariableEmptyEdge,
     StationCount,
     StationPoint,
+    StationRadius,
+    StationEdge,
     ChainOrder,
     Slots,
     Law,
@@ -32,13 +39,27 @@ pub(crate) enum NativeReason {
 impl NativeReason {
     pub(crate) fn note(self) -> cadmpeg_ir::report::loss::LossNote {
         let reason = match self {
+            Self::VariableSets => {
+                "slot 1 variable-radius set collection is unresolved or empty".into()
+            }
+            Self::VariableSet => "variable-radius set record is unresolved".into(),
+            Self::VariableControl => "variable-radius set control is unresolved or true".into(),
+            Self::VariableControls => {
+                "variable-radius explicit-selection controls are unresolved".into()
+            }
+            Self::VariableEmptyEdge => "variable-radius set edge item selects no edge".into(),
+            Self::StationRadius => {
+                "variable-radius station radius is unresolved, negative, or zero at every station"
+                    .into()
+            }
+            Self::StationEdge => {
+                "variable-radius station names an edge item outside its set".into()
+            }
             Self::StationCount => {
                 "variable-radius station list count is invalid or has fewer than two stations"
                     .into()
             }
-            Self::StationPoint => {
-                "variable-radius station point is unresolved or off the picked edge".into()
-            }
+            Self::StationPoint => "variable-radius station point is unresolved".into(),
             Self::ChainOrder => {
                 "variable-radius set has several edges without proven chain order".into()
             }

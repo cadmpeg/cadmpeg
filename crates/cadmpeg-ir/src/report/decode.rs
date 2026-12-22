@@ -102,6 +102,7 @@ impl DecodeTransfer {
     }
 }
 
+/// Transfer status and loss details from a successful decode.
 #[derive(Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]

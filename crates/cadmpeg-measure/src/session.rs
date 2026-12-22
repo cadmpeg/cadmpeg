@@ -1855,15 +1855,44 @@ fn try_face_weight(owners: &Owners<'_>, face: &Face) -> Option<u64> {
     };
     match &surface.geometry {
         SurfaceGeometry::Procedural { construction, .. } => {
-            let is_canal = owners
+            let base = match owners
                 .procedural_surface(construction.as_str())
-                .is_some_and(|procedural| {
-                    matches!(
-                        procedural.definition(),
-                        ProceduralSurfaceDefinition::Blend(blend) if blend.native().is_none()
-                    )
-                });
-            let base = if is_canal { 1_000_000_u64 } else { 500_000_u64 };
+                .map(cadmpeg_ir::geometry::ProceduralSurface::definition)
+            {
+                Some(ProceduralSurfaceDefinition::Blend(blend)) if blend.native().is_none() => {
+                    let mut heavy_supports = 0_usize;
+                    for support in blend.supports().iter().flatten() {
+                        let is_heavy = match owners
+                            .surface(support.surface.as_str())
+                            .map(|s| &s.geometry)
+                        {
+                            Some(SurfaceGeometry::Procedural { .. }) => true,
+                            Some(SurfaceGeometry::Solved(solved)) => {
+                                let mut s = solved;
+                                let mut depth = 0_usize;
+                                while let SolvedSurfaceGeometry::Transformed(placed) = s {
+                                    depth += 1;
+                                    if depth > 64 {
+                                        break;
+                                    }
+                                    s = placed.basis();
+                                }
+                                matches!(s, SolvedSurfaceGeometry::Nurbs(_))
+                            }
+                            None => false,
+                        };
+                        if is_heavy {
+                            heavy_supports += 1;
+                        }
+                    }
+                    match heavy_supports {
+                        2 => 4_000_000_u64,
+                        1 => 2_000_000_u64,
+                        _ => 500_000_u64,
+                    }
+                }
+                _ => 500_000_u64,
+            };
             base.checked_add(loop_coedge_count)?.checked_mul(inv_factor)
         }
         SurfaceGeometry::Solved(solved) => {

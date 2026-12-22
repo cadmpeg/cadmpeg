@@ -84,6 +84,8 @@ pub(crate) struct LoadedDocument {
     pub(crate) read_report: Option<DecodeReport>,
     /// The rendering of `ir` that its decode left in the load's spool.
     pub(crate) rendering: Option<Rendering>,
+    /// Whether the decode already proved `ir` within canonical bounds.
+    pub(crate) bounds_clean: bool,
     /// The change a command made to `ir` after the load.
     edit: Option<DocumentEdit>,
 }
@@ -129,6 +131,7 @@ impl LoadedDocument {
             stale_sidecar: None,
             read_report: None,
             rendering: None,
+            bounds_clean: false,
             edit: None,
         }
     }
@@ -153,6 +156,7 @@ impl LoadedDocument {
     /// Creates a document from a native decode result.
     pub(crate) fn decoded(result: DecodeResult, selection: Selection, input_bytes: u64) -> Self {
         let rendering = result.rendering().cloned();
+        let bounds_clean = result.bounds_clean();
         let (ir, report, fidelity) = result.into_parts();
         Self {
             ir,
@@ -165,6 +169,7 @@ impl LoadedDocument {
             stale_sidecar: None,
             read_report: None,
             rendering,
+            bounds_clean,
             edit: None,
         }
     }
@@ -186,6 +191,7 @@ impl LoadedDocument {
             stale_sidecar: None,
             read_report: None,
             rendering: None,
+            bounds_clean: false,
             edit: None,
         }
     }
@@ -236,6 +242,7 @@ impl LoadedDocument {
     pub(crate) fn replace_edited(&mut self, ir: CadIr, edit: DocumentEdit) {
         self.ir = ir;
         self.rendering = None;
+        self.bounds_clean = false;
         self.edit = Some(edit);
     }
 
@@ -284,7 +291,14 @@ impl LoadedDocument {
 
     /// Returns source fidelity, when this document has decoded origin.
     pub(crate) const fn fidelity(&self) -> Option<&SourceFidelity> {
-        match &self.origin {
+        self.origin.fidelity()
+    }
+}
+
+impl LoadOrigin {
+    /// Returns source fidelity, when this origin carries it.
+    pub(crate) const fn fidelity(&self) -> Option<&SourceFidelity> {
+        match self {
             LoadOrigin::Neutral => None,
             LoadOrigin::Decoded { fidelity, .. }
             | LoadOrigin::Restored { fidelity, .. }

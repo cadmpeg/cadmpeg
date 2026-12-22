@@ -1211,8 +1211,12 @@ fn geometry_decode_does_not_clear_attribute_degradation() {
     };
     object.attributes = AttributeState::Degraded;
     crate::decode::with_expand(&scan, |expand| {
-        let mut context =
-            crate::decode::DecodeContext::new(&scan, expand).expect("test transaction");
+        let mut context = crate::decode::DecodeContext::new(
+            cadmpeg_ir::codec::Codec::native_token(&crate::RhinoCodec),
+            &scan,
+            expand,
+        )
+        .expect("test transaction");
         assert!(context.mark_decoded(0));
         let result =
             crate::decode::seal_for_test(context.commit().expect("test decode commit"), false);

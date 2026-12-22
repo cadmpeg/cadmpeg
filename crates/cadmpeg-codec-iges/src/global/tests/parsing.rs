@@ -478,7 +478,7 @@ fn empty_global_record_retains_independent_directory_and_source() {
         loss.code == IgesLossCode::GlobalNoncanonicalFraming.kind()
             && loss.message.contains("default comma and semicolon grammar")
     }));
-    let namespace = recovered.ir().native.namespace("iges").unwrap();
+    let namespace = recovered.ir().native.namespace_any("iges").unwrap();
     assert_eq!(namespace.arenas()["entities"].len(), 1);
     assert_eq!(
         recovered.ir().source.as_ref().unwrap().attributes["parameter_delimiter"],

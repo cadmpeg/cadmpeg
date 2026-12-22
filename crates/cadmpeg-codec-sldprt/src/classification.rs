@@ -221,6 +221,7 @@ pub(crate) enum TreeNodeRole {
     Markups,
     MateReferences,
     Materials,
+    Measurements,
     ModelOrigin,
     Notes,
     PointLight,
@@ -261,13 +262,17 @@ pub(crate) fn native_object_class(name: &str) -> NativeClassKind {
         "moHelix_c" => NativeClassKind::Helix,
         "moSweepThread_c" => NativeClassKind::Operation(FeatureClass::Thread),
         "moHoleWzd_c" => NativeClassKind::HoleWizard,
-        "moRevolution_c" | "moRevCut_c" => NativeClassKind::Revolution,
+        "moRevolution_c" | "moRevCut_c" | "moRevolutionThin_c" | "moRevCutThin_c" => {
+            NativeClassKind::Revolution
+        }
         "moRevolvRefSurf_c" => NativeClassKind::SurfaceRevolution,
         "moLPattern_c" => NativeClassKind::LinearPattern,
         "moCirPattern_c" => NativeClassKind::CircularPattern,
         "moCurvePattern_c" => NativeClassKind::CurvePattern,
         "moMirrorPattern_c" | "moMirrorSolid_c" => NativeClassKind::MirrorPattern,
         "moAPattern_c" => NativeClassKind::Operation(FeatureClass::Pattern),
+        "moSketchPattern_c" => NativeClassKind::Operation(FeatureClass::Pattern),
+        "moMoldShutOffSrf_c" => NativeClassKind::Operation(FeatureClass::FilledSurface),
         "moCompositeCurve_c" => NativeClassKind::Operation(FeatureClass::CompositeCurve),
         "moCombineBodies_c" => NativeClassKind::Combine,
         "moDeleteBody_c" => NativeClassKind::DeleteBody,
@@ -280,7 +285,10 @@ pub(crate) fn native_object_class(name: &str) -> NativeClassKind {
         "moSewRefSurface_c" => NativeClassKind::Operation(FeatureClass::KnitSurface),
         "moFillRefSurface_c" => NativeClassKind::Operation(FeatureClass::FilledSurface),
         "moTrimRefSurface_c" => NativeClassKind::Operation(FeatureClass::TrimSurface),
-        "moExtendRefSurface_c" => NativeClassKind::Operation(FeatureClass::ExtendSurface),
+        "moExtendRefSurface_c" | "moUnTrimRefSurf_c" => {
+            NativeClassKind::Operation(FeatureClass::ExtendSurface)
+        }
+        "moBending_c" => NativeClassKind::Operation(FeatureClass::Flex),
         "moRuledSrfFromEdge_c" => NativeClassKind::Operation(FeatureClass::RuledSurface),
         "moSurfCut_c" => NativeClassKind::Operation(FeatureClass::CutWithSurface),
         "moSculpt_c" => NativeClassKind::Operation(FeatureClass::Intersect),
@@ -315,20 +323,31 @@ pub(crate) fn native_object_class(name: &str) -> NativeClassKind {
         "moInkMarkupFolder_c" | "moInkMarkupView_c" => {
             NativeClassKind::TreeNode(TreeNodeRole::Markups)
         }
-        "moMateReferenceGroupFolder_c" => NativeClassKind::TreeNode(TreeNodeRole::MateReferences),
+        "moMateReferenceGroupFolder_c"
+        | "moPosGroupFolder_c"
+        | "moMateCoincident"
+        | "moMateConcentric"
+        | "moMateParallel"
+        | "moMatePerpendicular"
+        | "moMateTangent"
+        | "moMateDistanceDim_c"
+        | "moMatePlanarAngleDim_c" => NativeClassKind::TreeNode(TreeNodeRole::MateReferences),
         "moMaterialFolder_c" => NativeClassKind::TreeNode(TreeNodeRole::Materials),
         "moNotesAreaFtrFolder_c" => NativeClassKind::TreeNode(TreeNodeRole::Notes),
         "moSelectionSetFolder_c" => NativeClassKind::TreeNode(TreeNodeRole::SelectionSets),
-        "moSensorFolder_c" => NativeClassKind::TreeNode(TreeNodeRole::Sensors),
-        "moSolidBodyFolder_c" | "moFeatSolidBodyFolder_c" | "moFeatGraphicsBodyFolder_c" => {
-            NativeClassKind::TreeNode(TreeNodeRole::SolidBodies)
-        }
-        "moSurfaceBodyFolder_c" | "moFeatSurfaceBodyFolder_c" => {
+        "moMeasurementFolder_c" => NativeClassKind::TreeNode(TreeNodeRole::Measurements),
+        "moSensorFolder_c" | "moSensor_c" => NativeClassKind::TreeNode(TreeNodeRole::Sensors),
+        "moSolidBodyFolder_c"
+        | "moFeatSolidBodyFolder_c"
+        | "moFeatGraphicsBodyFolder_c"
+        | "moMeshBodyFeatureFolder_c" => NativeClassKind::TreeNode(TreeNodeRole::SolidBodies),
+        "moSurfaceBodyFolder_c" | "moFeatSurfaceBodyFolder_c" | "moMoldSrfBodyFolder_c" => {
             NativeClassKind::TreeNode(TreeNodeRole::SurfaceBodies)
         }
         "moTableFolder_c"
         | "moConfigTableFolder_c"
         | "moConfigTableFeature_c"
+        | "moDesignTableFeature_c"
         | "moNativeConfigurationTableFeature_c" => NativeClassKind::TreeNode(TreeNodeRole::Tables),
         "moAmbientLight_c" => NativeClassKind::TreeNode(TreeNodeRole::AmbientLight),
         "moDirectionLight_c" => NativeClassKind::TreeNode(TreeNodeRole::DirectionalLight),
@@ -662,6 +681,8 @@ mod tests {
             ("moRefAxis_c", FeatureClass::ReferenceAxis),
             ("moMirrorPattern_c", FeatureClass::Pattern),
             ("moMirrorSolid_c", FeatureClass::Pattern),
+            ("moUnTrimRefSurf_c", FeatureClass::ExtendSurface),
+            ("moBending_c", FeatureClass::Flex),
             ("moDome_c", FeatureClass::Dome),
             ("moRib_c", FeatureClass::Rib),
             ("moBlendRefSurface_c", FeatureClass::Loft),
@@ -676,6 +697,8 @@ mod tests {
             ("moSculpt_c", FeatureClass::Intersect),
             ("moRevolvRefSurf_c", FeatureClass::Revolve),
             ("moAPattern_c", FeatureClass::Pattern),
+            ("moSketchPattern_c", FeatureClass::Pattern),
+            ("moMoldShutOffSrf_c", FeatureClass::FilledSurface),
             ("moCompositeCurve_c", FeatureClass::CompositeCurve),
             ("moReplaceFace_c", FeatureClass::ReplaceFace),
         ] {
@@ -839,6 +862,8 @@ mod tests {
             ("moDetailFolder_c", TreeNodeRole::Details),
             ("moDirectionLight_c", TreeNodeRole::DirectionalLight),
             ("moEnvFolder_c", TreeNodeRole::LightsAndCameras),
+            ("moSensor_c", TreeNodeRole::Sensors),
+            ("moSensorFolder_c", TreeNodeRole::Sensors),
             ("moFtrFolder_c", TreeNodeRole::FeatureFolder),
             ("moFoldUpDownSketchFolder_c", TreeNodeRole::FeatureFolder),
             ("moRefPlaneFtrFolder_c", TreeNodeRole::FeatureFolder),
@@ -854,8 +879,15 @@ mod tests {
             ("moTableFolder_c", TreeNodeRole::Tables),
             ("moConfigTableFolder_c", TreeNodeRole::Tables),
             ("moConfigTableFeature_c", TreeNodeRole::Tables),
+            ("moDesignTableFeature_c", TreeNodeRole::Tables),
+            ("moMeasurementFolder_c", TreeNodeRole::Measurements),
+            ("moMoldSrfBodyFolder_c", TreeNodeRole::SurfaceBodies),
+            ("moPosGroupFolder_c", TreeNodeRole::MateReferences),
             ("moNativeConfigurationTableFeature_c", TreeNodeRole::Tables),
             ("moMateReferenceGroupFolder_c", TreeNodeRole::MateReferences),
+            ("moMateCoincident", TreeNodeRole::MateReferences),
+            ("moMateConcentric", TreeNodeRole::MateReferences),
+            ("moMeshBodyFeatureFolder_c", TreeNodeRole::SolidBodies),
             ("moLiveSectionFolder_c", TreeNodeRole::LiveSections),
             ("moInkMarkupView_c", TreeNodeRole::Markups),
         ] {

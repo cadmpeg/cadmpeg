@@ -203,8 +203,15 @@ fn fillet_first_refusal_and_loss_cover_each_operand_check() {
             }
             NativeReason::Radius => radius = 0.0,
             NativeReason::Result
+            | NativeReason::VariableSets
+            | NativeReason::VariableSet
+            | NativeReason::VariableControl
+            | NativeReason::VariableControls
+            | NativeReason::VariableEmptyEdge
             | NativeReason::StationCount
             | NativeReason::StationPoint
+            | NativeReason::StationRadius
+            | NativeReason::StationEdge
             | NativeReason::ChainOrder => panic!("unexpected branch"),
         }
         assert_eq!(
@@ -222,15 +229,28 @@ fn fillet_first_refusal_and_loss_cover_each_operand_check() {
     }
     assert!(NativeReason::Result.note().message.contains("result-body"));
     let messages = [
+        NativeReason::VariableSets,
+        NativeReason::VariableSet,
+        NativeReason::VariableControl,
+        NativeReason::VariableControls,
+        NativeReason::VariableEmptyEdge,
         NativeReason::StationCount,
         NativeReason::StationPoint,
+        NativeReason::StationRadius,
+        NativeReason::StationEdge,
         NativeReason::ChainOrder,
     ]
     .map(|reason| reason.note().message);
     assert!(messages
         .iter()
-        .all(|message| message.contains("station") || message.contains("edge")));
-    assert!(messages[0] != messages[1] && messages[1] != messages[2]);
+        .all(|message| message.contains("variable-radius")));
+    assert_eq!(
+        messages
+            .iter()
+            .collect::<std::collections::BTreeSet<_>>()
+            .len(),
+        messages.len()
+    );
 }
 
 #[test]

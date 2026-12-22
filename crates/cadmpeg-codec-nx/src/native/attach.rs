@@ -6,7 +6,7 @@ use cadmpeg_parasolid::xt::grouping::group_pairs;
 
 use crate::loss::NxLossCode;
 use cadmpeg_ir::annotations::StreamHandle;
-use cadmpeg_ir::native::native_record_id;
+use cadmpeg_ir::native::{native_record_id, NativeToken};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::units::Tolerances;
 use cadmpeg_ir::unknown::part::{dropped_with, Cause, DecodeParts, GivenUpPart, Part};
@@ -224,19 +224,19 @@ fn attach_indexed_om_unknowns(
 
 pub(super) fn attach(
     ctx: &DecodeContext<'_>,
+    token: NativeToken,
     ir: &mut CadIr,
-    model: &crate::native::model::NativeModel,
-    scan: &Scan,
+    (model, scan): (&crate::native::model::NativeModel, &Scan),
     annotations: &mut AnnotationBuilder,
     unknowns: &mut Vec<UnknownRecord>,
     losses: &mut Vec<LossNote>,
 ) -> Result<(History, Option<GivenUpPart>), CodecError> {
     let snapshot = AttachSnapshot::capture(ir, annotations, unknowns, losses);
-    match attach_records(ctx, ir, model, scan, annotations, unknowns, losses) {
+    match attach_records(ctx, token, ir, (model, scan), annotations, unknowns, losses) {
         Ok(history) => Ok((history, None)),
         Err(error @ CodecError::ResourceLimit(_)) => Err(error),
         Err(error) => {
-            let attached = snapshot.attached_records(ir, unknowns);
+            let attached = snapshot.attached_records(token, ir, unknowns);
             snapshot.restore(ir, annotations, unknowns, losses);
             let bytes: &[u8] = &scan.container.data;
             let part = Part::at(
@@ -362,16 +362,21 @@ impl AttachSnapshot {
 
     /// The ids of the document, native and retained records that the
     /// attachment added since the capture.
-    fn attached_records(&self, ir: &mut CadIr, unknowns: &[UnknownRecord]) -> BTreeSet<String> {
+    fn attached_records(
+        &self,
+        token: NativeToken,
+        ir: &mut CadIr,
+        unknowns: &[UnknownRecord],
+    ) -> BTreeSet<String> {
         fn document_ids(ir: &CadIr) -> BTreeSet<String> {
             cadmpeg_ir::index::ModelIndex::new_model_only(ir)
                 .identities(cadmpeg_ir::index::StandardIndex)
                 .map(ToOwned::to_owned)
                 .collect()
         }
-        fn native_ids(ir: &CadIr) -> impl Iterator<Item = &str> {
+        fn native_ids(token: NativeToken, ir: &CadIr) -> impl Iterator<Item = &str> {
             ir.native
-                .namespace("nx")
+                .own(token)
                 .into_iter()
                 .flat_map(|namespace| namespace.arenas().values().flatten())
                 .map(cadmpeg_ir::native::NativeRecord::id)
@@ -381,10 +386,10 @@ impl AttachSnapshot {
         geometry.put(&mut ir.geometry);
         let before = document_ids(&self.document);
         let (kept, added) = unknowns.split_at(self.unknowns.min(unknowns.len()));
-        let held = native_ids(&self.document)
+        let held = native_ids(token, &self.document)
             .chain(kept.iter().map(|unknown| unknown.id().as_str()))
             .collect::<BTreeSet<_>>();
-        let mut attached = native_ids(ir)
+        let mut attached = native_ids(token, ir)
             .chain(added.iter().map(|unknown| unknown.id().as_str()))
             .filter(|id| !held.contains(id))
             .map(ToOwned::to_owned)
@@ -414,9 +419,9 @@ impl AttachSnapshot {
 
 fn attach_records(
     ctx: &DecodeContext<'_>,
+    token: NativeToken,
     ir: &mut CadIr,
-    model: &crate::native::model::NativeModel,
-    scan: &Scan,
+    (model, scan): (&crate::native::model::NativeModel, &Scan),
     annotations: &mut AnnotationBuilder,
     unknowns: &mut Vec<UnknownRecord>,
     losses: &mut Vec<LossNote>,
@@ -529,7 +534,7 @@ fn attach_records(
     )?;
     expressions::note_expression_parameters(&model.om.expressions, annotations);
     attach_feature_operations(ctx, ir, &mut history, model, annotations, losses)?;
-    let namespace = ir.native.namespace_mut(cadmpeg_ir::codec_id!("nx"));
+    let namespace = ir.native.own_mut(token);
     NATIVE_CATALOGUE
         .emit_all(ctx, model, namespace)
         .map_err(CodecError::from)?;

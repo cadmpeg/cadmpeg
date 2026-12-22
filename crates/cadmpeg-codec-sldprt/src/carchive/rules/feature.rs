@@ -410,6 +410,12 @@ fn sheet_metal_flags(r: &mut Reader<'_>) -> Res<()> {
         return Err(bad("sheet metal flag words"));
     }
     r.skip(sheet_flags::LEN);
+    if ver_or(r, 0) >= 20000
+        && r.zeros(r.p, std::mem::size_of::<u32>())
+        && r.eq(r.p + std::mem::size_of::<u32>(), &FFFEFF)
+    {
+        r.skip(std::mem::size_of::<u32>());
+    }
     Ok(())
 }
 
@@ -932,9 +938,11 @@ fn corner_feature_tail(reader: &mut Reader<'_>, label: &str) -> Res<()> {
         at + relief_tail::ZEROS_END,
         relief_tail::LEN - relief_tail::ZEROS_END,
     ) && objat(reader, at + relief_tail::CLASS_TAG)
-        && reader
+        && (reader
             .pu16(at + relief_tail::CLASS_TAG + U16_LEN)
-            .is_ok_and(|word| word < RELIEF_OBJECT_WORD_FLOOR);
+            .is_ok_and(|word| word < RELIEF_OBJECT_WORD_FLOOR)
+            // A mark record opens with an identifier of any size.
+            || isclass(reader, at + relief_tail::CLASS_TAG, PMARK)?);
     if !fixed {
         return Err(bad(format!("{label} tail")));
     }
@@ -1326,8 +1334,8 @@ pub(crate) const EXTRUDE: &[&str] = &[
     "moCut_c",
 ];
 
-/// The extrusions and revolves whose one profile feature among their block's
-/// children is their profile.
+/// The extrusions, revolves and helices whose one profile feature among their
+/// block's children is their profile. For a helix it is the sketch of its circle.
 pub(crate) const PROFILE_OWNERS: &[&str] = &[
     "moExtrusion_c",
     "moExtruThin_c",
@@ -1335,6 +1343,7 @@ pub(crate) const PROFILE_OWNERS: &[&str] = &[
     "moCut_c",
     "moRevolution_c",
     "moRevCut_c",
+    "moHelix_c",
 ];
 
 /// Three i32 -12345.
@@ -4613,8 +4622,11 @@ pub(crate) fn extrusion(reader: &mut Reader<'_>, class: &str) -> Res<V> {
         // An up-to-face end that names its face by GUID: the face, u16 `0`,
         // the GUID and zero bytes before the end specification.
         reader.ptr(None)?;
-        reader.expect_zeros(2, "up-to-face GUID u16 0")?;
-        reader.cstring()?;
+        if !after_guid(reader) {
+            // A face can read the u16 and the GUID as its own end.
+            reader.expect_zeros(2, "up-to-face GUID u16 0")?;
+            reader.cstring()?;
+        }
         let run = zrun_object(reader, reader.p)?;
         if !isclass(reader, reader.p + run, &["moEndSpec_c"])? {
             return Err(bad(format!(
@@ -4998,6 +5010,11 @@ fn pmark_range(r: &mut Reader<'_>, big_x: u32, f: u32, b: u32) -> Res<V> {
     }) {
         // Zero bytes, the version and u32 `0` before the next object.
         r.skip(z + 8);
+    } else if !r.zeros(r.p, 2) && objat(r, r.p) {
+        // The next object follows at once.
+    } else if r.zeros(r.p, 2) && !r.zeros(r.p, 6) && objat(r, r.p + 2) {
+        // u16 `0` before the next object.
+        r.skip(2);
     } else if ver_or(r, 99999) >= 13000 {
         r.expect_zeros(6, "pmark range 6 zero")?;
     }
@@ -5232,6 +5249,17 @@ fn inplace_pmark(r: &mut Reader<'_>) -> Res<V> {
     pmark_zero(r, 0)
 }
 
+/// The characters of a GUID `CString`.
+const GUID_CHARS: u8 = 36;
+
+/// Whether the bytes just before the reader's position are a GUID `CString`.
+fn after_guid(r: &Reader<'_>) -> bool {
+    let len = FFFEFF.len() + 1 + 2 * usize::from(GUID_CHARS);
+    r.p.checked_sub(len).is_some_and(|start| {
+        r.eq(start, &FFFEFF) && r.byte(start + FFFEFF.len()).is_ok_and(|n| n == GUID_CHARS)
+    })
+}
+
 /// `moPMarkRecord_c`'s zero form (flag 0).
 fn pmark_zero(r: &mut Reader<'_>, big_x: u32) -> Res<V> {
     let z12 = r.slice(r.p, 12);
@@ -5284,13 +5312,24 @@ fn pmark_zero(r: &mut Reader<'_>, big_x: u32) -> Res<V> {
     }
     let obj_kind: &str = if r.pu16(r.p)? & 0x8000 != 0 {
         let mut obj = r.ptr(None)?;
-        r.u16()?;
+        // A face can read the u16 and the GUID after it as its own end.
+        while after_guid(r) && objat(r, r.p) {
+            obj = r.ptr(None)?;
+        }
+        if !after_guid(r) {
+            r.u16()?;
+        }
         while r.eq(r.p, &FFFEFF)
             && r.pu16(r.p + 4 + 2 * usize::from(r.byte(r.p + 3)?))? & 0x8000 != 0
         {
             r.cstring()?;
             obj = r.ptr(None)?;
-            r.u16()?;
+            while after_guid(r) && objat(r, r.p) {
+                obj = r.ptr(None)?;
+            }
+            if !after_guid(r) {
+                r.u16()?;
+            }
         }
         if r.eq(r.p, &FFFEFF) {
             r.cstring()?;
@@ -5445,6 +5484,10 @@ fn pmark_faces(r: &mut Reader<'_>) -> Res<()> {
     }
     for _ in 0..faces {
         r.ptr(None)?;
+        if after_guid(r) {
+            // The face read the u16 and the `CString` as its own end.
+            continue;
+        }
         r.u16()?;
         if r.eq(r.p, &FFFEFF) {
             r.cstring()?;
@@ -7032,6 +7075,10 @@ pub(crate) fn shell(r: &mut Reader<'_>) -> Res<V> {
     let n = feature(r, "moShell_c")?;
     r.skip(58);
     r.ptr(Some(PMARK))?;
+    if isclass(r, r.p, SUOBLIST)? && !empty_list_at(r, r.p) {
+        // The face list stands after the mark record: the block's objects are read in turn.
+        return Err(bad("shell: face list after the mark record"));
+    }
     let Some(thickness) = next_named_head(r, r.p, SHELL_TAIL_MAX) else {
         return Err(bad("shell tail: no thickness"));
     };
@@ -7058,6 +7105,18 @@ pub(crate) fn shell(r: &mut Reader<'_>) -> Res<V> {
     r.ptr(Some(SUOBLIST))?;
     r.expect_bytes(&[0, 0], "shell list zero")?;
     Ok(n)
+}
+
+/// Whether the `suObList` tag or declaration at `at` opens a list of no objects.
+fn empty_list_at(r: &Reader<'_>, at: usize) -> bool {
+    let body = if r.eq(at, &[0xff, 0xff]) {
+        at + 6 + SUOBLIST[0].len()
+    } else if r.eq(at, &LONG_REF_MARK) {
+        at + LONG_REF_MARK.len() + 4
+    } else {
+        at + 2
+    };
+    r.zeros(body, 2)
 }
 
 /// `moSolidToSheetMetal_c`, `moCosmeticThread_c`: the feature, then a block
@@ -7850,6 +7909,16 @@ pub(crate) fn uintarray(r: &mut Reader<'_>) -> Res<V> {
     Ok(list(u32s(r, n)?))
 }
 
+/// `su_CWordArray`: a little-endian u16 count and that many u16.
+pub(crate) fn wordarray(r: &mut Reader<'_>) -> Res<V> {
+    let count = r.u16()?;
+    let mut words = Vec::new();
+    for _ in 0..count {
+        words.push(V::from(r.u16()?));
+    }
+    Ok(list(words))
+}
+
 /// A mirrored body's identifiers: a little-endian u32 count and that many
 /// u32, then three little-endian u32, the first i32 `-1` or an identifier.
 fn mirror_body_ids(r: &mut Reader<'_>) -> Res<V> {
@@ -8352,6 +8421,7 @@ const FRAMED_IDENTITY_OWNERS: &[&str] = &[
     "moSculpt_c",
     "moExtendRefSurface_c",
     "moTrimRefSurface_c",
+    "moUnTrimRefSurf_c",
     "moSplit_c",
     "moDelFace_c",
     "moSewRefSurface_c",
@@ -8517,20 +8587,25 @@ fn framed_id_map_end(r: &Reader<'_>) -> Option<usize> {
     })
 }
 
-/// The start of a compressed body that holds the next object found within
-/// `reach`: that object is bytes of the body.
+/// The start of a compressed body that holds the next object found within `reach`: that object is
+/// bytes of the body. Where no object stands within `reach`, the start of the first compressed
+/// body there.
 fn blob_around_next(r: &Reader<'_>, reach: usize) -> Res<Option<usize>> {
-    let Some(next) = next_object_within(r, r.p, reach)? else {
-        return Ok(None);
-    };
-    Ok((r.p..next).find(|&q| {
+    let next = next_object_within(r, r.p, reach)?;
+    let end = next.unwrap_or(r.p + reach).min(r.len());
+    Ok((r.p..end).find(|&q| {
         isblob(r, q).unwrap_or(false)
             && r.byte(q + BLOB_ZLIB_HEADER_AT)
                 .is_ok_and(|b| b == ZLIB_HEADER)
-            && r.pu32(q + 6)
-                .ok()
-                .and_then(|b| usize::try_from(b).ok())
-                .is_some_and(|b| q + 6 + b > next)
+            && next.map_or_else(
+                || r.eq(q + 10, &BLOB_MARK),
+                |next| {
+                    r.pu32(q + 6)
+                        .ok()
+                        .and_then(|b| usize::try_from(b).ok())
+                        .is_some_and(|b| q + 6 + b > next)
+                },
+            )
     }))
 }
 
@@ -8556,6 +8631,15 @@ const BEND_VIEW_REACH: usize = 600;
 pub(crate) fn next_object_tag(r: &Reader<'_>, from: usize) -> Res<Option<usize>> {
     next_object_within(r, from, BEND_VIEW_REACH)
 }
+
+/// The reference classes whose body holds the identity marker at a fixed offset.
+const MARKED_REFERENCES: &[&str] = &[
+    "moFaceRef_c",
+    "moEdgeRef_c",
+    "moLoopRef_c",
+    "moSilhEdgeRef_c",
+    "moSilhVertexRef_c",
+];
 
 /// Classes whose body opens with an object (a component, or a plane's or an atom's name).
 const COMPONENT_BODIES: &[&str] = &[
@@ -8595,8 +8679,11 @@ pub(crate) fn next_object_within(r: &Reader<'_>, from: usize, reach: usize) -> R
                 && (!sketch_dimension_class(c) || r.zeros(body, 4))
                 && (!c.ends_with("IdRep_c") || id_rep_body_at(r, body))
                 && (!COMPONENT_BODIES.contains(&&**c) || objat(r, body))
+                && !c.ends_with("Units_c")
                 && (!c.ends_with("Folder_c") || objat(r, body))
-                && (&**c != "suObList" || list_body_at(r, body))
+                && (!MARKED_REFERENCES.contains(&&**c) || super::refs::marker_at(r, body))
+                && (!(c.ends_with("Parameter_c") || c.ends_with("Ref_w")) || pointer_at(r, body))
+                && (!matches!(&**c, "suObList" | "moOneContour_c") || list_body_at(r, body))
                 && (&**c != "moSketchRegion_c" || region_body_at(r, body))
         }) {
             return Ok(Some(j));
@@ -8610,6 +8697,12 @@ pub(crate) fn next_object_within(r: &Reader<'_>, from: usize, reach: usize) -> R
         j += 1;
     }
     Ok(None)
+}
+
+/// Whether an object pointer stands at `at`: an object, a null pointer, or a back-reference to an
+/// object whose class the walk read. A back-reference to an index of passed bytes is a value.
+fn pointer_at(r: &Reader<'_>, at: usize) -> bool {
+    objat(r, at) || r.zeros(at, 2) || super::sketch::back_ref_class(r, at).is_some()
 }
 
 /// Whether a `moSketchRegion_c` body stands at `at`: an object, or a back-reference to a sketch or
@@ -8861,7 +8954,12 @@ pub(crate) fn compbody(r: &mut Reader<'_>) -> Res<V> {
     let Some(k) = k else {
         return Err(bad("component body: no compressed body"));
     };
-    r.jump(k)?;
+    if component.obj_class() == Some("moContextUnitComponent_c") {
+        // The component transforms are values: a word of an f64 opens no object.
+        r.p = k;
+    } else {
+        r.jump(k)?;
+    }
     sketch::blob(r)?;
     Ok(V::map([("gap", len_v(k - q)?)]))
 }

@@ -79,6 +79,8 @@ pub(crate) mod composite;
 
 const EPS_FEATURE_PROJECT_HOLE_E10: f64 = 1.0e-10;
 
+/// Label class name of a flat-pattern definition.
+pub(crate) const FLAT_PATTERN_DEFINITION_KIND: &str = "FlatPatternDefinition";
 pub(crate) const FEATURE_TYPE: [u8; 16] = [
     0x91, 0x4d, 0x87, 0x90, 0xd0, 0x11, 0xf8, 0xd1, 0x00, 0x08, 0xca, 0xbc, 0x06, 0x63, 0xdc, 0x09,
 ];
@@ -2250,7 +2252,7 @@ const NATIVE_CLASSES: &[([u8; 16], &str)] = &[
             0xaa, 0xf2, 0x10, 0x93, 0xd3, 0x44, 0x20, 0x9a, 0x04, 0xcc, 0x79, 0x96, 0x56, 0xcd,
             0x7e, 0x09,
         ],
-        "FlatPatternDefinition",
+        FLAT_PATTERN_DEFINITION_KIND,
     ),
     (
         [
@@ -2894,6 +2896,7 @@ pub(crate) fn project(
                                             ctx, feature, &index, inventory,
                                         )
                                     {
+                                        plate_refusals.insert(feature.id(), refusal);
                                         return Some(result);
                                     }
                                     if is_bent_plate(feature) {
@@ -3041,7 +3044,7 @@ pub(crate) fn project(
                         {
                             fillet::variable::read(feature, &index)
                                 .err()
-                                .unwrap_or(fillet::NativeReason::StationPoint)
+                                .unwrap_or(fillet::NativeReason::Result)
                         } else {
                             fillet::operands(feature, corner, property, |reference| {
                                 length_reference(
@@ -5028,50 +5031,46 @@ fn project_fillet(
     label: &PmDcFeatureLabel,
     index: &ProjectionIndex<'_>,
 ) -> Option<Result<FeatureResult, CodecError>> {
-    if source
+    let sets = if source
         .properties
         .references()
         .get(1)
         .is_some_and(|r| r.index() != 0)
     {
-        let sets = fillet::variable::read(source, index).ok()?;
-        let result = versioned_result(ctx, source, ResultSlots::FILLET, index)?;
-        if result.is_ok() {
-            index.note_operation(&source.id(), Operation::Fillet { sets });
-        }
-        return Some(result);
-    }
-    let operands = fillet::operands(
-        source,
-        label.class_id() == CORNER_ROUND_CLASS_ID,
-        |reference| {
-            resolve_property(
-                source.identity.segment_token.as_str(),
-                reference.index(),
-                index,
-            )
-        },
-        |reference| {
-            length_reference(
-                source.identity.segment_token.as_str(),
-                reference.index(),
-                index,
-            )
-        },
-    )
-    .ok()?;
-    let sets = operands
-        .into_iter()
-        .map(|operand| FilletSet {
-            edges: if operand.direct {
-                edge_selection::resolve(operand.collection, index)
-            } else {
-                EdgeRead::Native(operand.set.id())
+        fillet::variable::read(source, index).ok()?
+    } else {
+        let operands = fillet::operands(
+            source,
+            label.class_id() == CORNER_ROUND_CLASS_ID,
+            |reference| {
+                resolve_property(
+                    source.identity.segment_token.as_str(),
+                    reference.index(),
+                    index,
+                )
             },
-            radius: operand.radius,
-            stations: Vec::new(),
-        })
-        .collect::<Vec<_>>();
+            |reference| {
+                length_reference(
+                    source.identity.segment_token.as_str(),
+                    reference.index(),
+                    index,
+                )
+            },
+        )
+        .ok()?;
+        operands
+            .into_iter()
+            .map(|operand| FilletSet {
+                edges: if operand.direct {
+                    edge_selection::resolve(operand.collection, index)
+                } else {
+                    EdgeRead::Native(operand.set.id())
+                },
+                radius: operand.radius,
+                stations: Vec::new(),
+            })
+            .collect()
+    };
     let operation = Operation::Fillet { sets };
     let result = match versioned_result(ctx, source, ResultSlots::FILLET, index)? {
         Ok(value) => value,

@@ -1348,13 +1348,7 @@ pub(crate) fn emit_topology(
             .curve
             .filter(|target| u32::from(*target) > 1)
             .map(u32::from)
-            .and_then(|target| {
-                curve_sense(graph, target).or_else(|| {
-                    reversed_curves
-                        .contains(&target)
-                        .then_some(cadmpeg_ir::topology::Sense::Reversed)
-                })
-            })
+            .and_then(|target| curve_sense(graph, reversed_curves, target))
             != Some(cadmpeg_ir::topology::Sense::Reversed);
         let (mut start, mut end) =
             if (fin_fields.sense == cadmpeg_ir::topology::Sense::Forward) == curve_forward {
@@ -3615,21 +3609,61 @@ impl CurvePointCache {
     }
 }
 
-/// Sense of a curve carrier's common header relative to its parameterization.
-fn curve_sense(graph: &Graph, xmt: u32) -> Option<cadmpeg_ir::topology::Sense> {
-    [
-        NodeKind::Line,
-        NodeKind::Circle,
-        NodeKind::Ellipse,
-        NodeKind::Intersection,
-        NodeKind::BCurve,
-        NodeKind::TrimmedCurve,
-        NodeKind::SpCurve,
-    ]
-    .into_iter()
-    .find_map(|kind| graph.get(kind, xmt))
-    .and_then(Node::common_header)
-    .map(|(sense, _)| sense)
+/// Sense of a curve carrier relative to its parameterization.
+///
+/// A `TRIMMED_CURVE` applies its sense after that of its basis curve, so each
+/// `-` in the chain of basis curves reverses the direction once
+/// (`parasolid.md` §6.4).
+fn curve_sense(
+    graph: &Graph,
+    reversed_curves: &BTreeSet<u32>,
+    mut xmt: u32,
+) -> Option<cadmpeg_ir::topology::Sense> {
+    let mut reverse = false;
+    let mut seen = BTreeSet::new();
+    let mut saw_any = false;
+    while seen.insert(xmt) {
+        let node = [
+            NodeKind::Line,
+            NodeKind::Circle,
+            NodeKind::Ellipse,
+            NodeKind::Intersection,
+            NodeKind::BCurve,
+            NodeKind::TrimmedCurve,
+            NodeKind::SpCurve,
+        ]
+        .into_iter()
+        .find_map(|kind| graph.get(kind, xmt));
+        let Some(node) = node else {
+            if reversed_curves.contains(&xmt) {
+                saw_any = true;
+                reverse = !reverse;
+            }
+            break;
+        };
+        let Some((sense, _)) = node.common_header() else {
+            break;
+        };
+        saw_any = true;
+        if sense == cadmpeg_ir::topology::Sense::Reversed {
+            reverse = !reverse;
+        }
+        if node.kind() != NodeKind::TrimmedCurve {
+            break;
+        }
+        let Some([basis]) = node.compact_tail_references::<1>() else {
+            break;
+        };
+        if basis <= 1 {
+            break;
+        }
+        xmt = basis;
+    }
+    saw_any.then_some(if reverse {
+        cadmpeg_ir::topology::Sense::Reversed
+    } else {
+        cadmpeg_ir::topology::Sense::Forward
+    })
 }
 
 /// Distance in millimetres within which a vertex lies at a sphere pole: the

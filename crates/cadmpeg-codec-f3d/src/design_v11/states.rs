@@ -64,6 +64,7 @@
 //! decode, the scope states no evaluation and a loss names it.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::hash::BuildHasher;
 
 use cadmpeg_core::decode::{
     u64_from_index, AtomicWorkPool, DecodeArena, DecodeContext, ForkOptions, WorkBudget,
@@ -85,7 +86,7 @@ use cadmpeg_ir::geometry::{
     SurfaceGeometry,
 };
 use cadmpeg_ir::ids::{BodyId, Identity, ProductDefinitionId, UnknownId};
-use cadmpeg_ir::native::native_record_id;
+use cadmpeg_ir::native::{native_record_id, NativeToken};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::schema::{ArenaRecord, EntitySchema};
 use cadmpeg_ir::unknown::UnknownRecord;
@@ -127,6 +128,7 @@ macro_rules! topology_arenas {
 
 pub(crate) mod steps;
 
+use super::stored::consumed;
 use steps::{Change, Current, Source, StepStop, Stepper, Steps, Target};
 
 /// The root scope whose stored states are read.
@@ -140,6 +142,25 @@ pub(crate) struct Scope {
     pub(super) members: Vec<Member>,
     /// The stream and scope record of the item of each feature.
     pub(super) items: BTreeMap<FeatureId, (String, u64)>,
+}
+
+#[cfg(test)]
+impl Scope {
+    /// The scope of `definition` with the timeline `members`, whose current
+    /// state is after the last member and holds no body.
+    pub(super) fn of_items(
+        definition: ProductDefinitionId,
+        members: Vec<Member>,
+        items: BTreeMap<FeatureId, (String, u64)>,
+    ) -> Self {
+        Self {
+            definition,
+            at: Position::After(members.last().expect("a member").clone()),
+            bodies: BTreeSet::new(),
+            members,
+            items,
+        }
+    }
 }
 
 /// The state fields of the scope tail of one timeline item.
@@ -163,6 +184,8 @@ pub(crate) struct Projection {
     pub(crate) projected_ends: usize,
     pub(crate) marks: Vec<super::exactness::Mark>,
     pub(crate) head_consumed: BTreeMap<(String, u64), BodyId>,
+    /// The Base Features whose bodies the stored states give.
+    pub(crate) restated: consumed::Restated,
 }
 
 pub(crate) struct PreparedScopeProjection {
@@ -171,6 +194,7 @@ pub(crate) struct PreparedScopeProjection {
     projected_ends: usize,
     losses: Vec<LossNote>,
     head_consumed: BTreeMap<(String, u64), BodyId>,
+    pairs: consumed::PairBodies,
 }
 
 pub(crate) enum PreparedScope {
@@ -180,31 +204,137 @@ pub(crate) enum PreparedScope {
 
 pub(crate) fn prepare_projection(
     ctx: &DecodeContext<'_>,
+    token: NativeToken,
     ir: &CadIr,
     records: &Records,
     walk: &Inputs<'_>,
     scope: &Scope,
     tails: &Tails<'_>,
 ) -> Result<PreparedScope, CodecError> {
-    prepare_projection_with_workers(
+    prepare_projection_with_workers_and_ids(
         ctx,
         ir,
         records,
         walk,
         scope,
         tails,
-        cadmpeg_core::parallelism(),
+        (cadmpeg_core::parallelism(), &SharedDocumentIds::new(token)),
     )
 }
 
-pub(crate) fn prepare_projection_with_workers(
+/// Compact byte-packed exact string set with no lifetime link to the source
+/// [`CadIr`], built lazily once across concurrent projection waves.
+struct PackedIdSet {
+    bytes: Vec<u8>,
+    starts: Vec<usize>,
+    slots: Vec<usize>,
+    hasher: cadmpeg_ir::index::FastBuildHasher,
+}
+
+impl PackedIdSet {
+    fn from_iter<'a>(ids: impl IntoIterator<Item = &'a str>) -> Self {
+        let mut bytes = Vec::new();
+        let mut starts = vec![0usize];
+        let mut count = 0usize;
+        for id in ids {
+            bytes.extend_from_slice(id.as_bytes());
+            starts.push(bytes.len());
+            count += 1;
+        }
+        let cap = count
+            .checked_mul(2)
+            .and_then(usize::checked_next_power_of_two)
+            .map_or(16, |n| n.max(16));
+        let mut slots: Vec<usize> = std::iter::repeat_n(0usize, cap).collect();
+        let mask = cap - 1;
+        let hasher = cadmpeg_ir::index::FastBuildHasher::default();
+        for idx in 0..count {
+            let entry = &bytes[starts[idx]..starts[idx + 1]];
+            let Some(mut slot) = Self::slot_index(hasher.hash_one(entry), mask) else {
+                continue;
+            };
+            loop {
+                let stored = slots[slot];
+                if stored == 0 {
+                    slots[slot] = idx + 1;
+                    break;
+                }
+                let prev = stored - 1;
+                if &bytes[starts[prev]..starts[prev + 1]] == entry {
+                    break;
+                }
+                slot = (slot + 1) & mask;
+            }
+        }
+        Self {
+            bytes,
+            starts,
+            slots,
+            hasher,
+        }
+    }
+
+    fn slot_index(hash: u64, mask: usize) -> Option<usize> {
+        let masked = hash & u64::try_from(mask).ok()?;
+        usize::try_from(masked).ok()
+    }
+
+    fn contains(&self, key: &str) -> bool {
+        let Some(mask) = self.slots.len().checked_sub(1) else {
+            return false;
+        };
+        let needle = key.as_bytes();
+        let Some(mut slot) = Self::slot_index(self.hasher.hash_one(needle), mask) else {
+            return false;
+        };
+        loop {
+            let stored = self.slots[slot];
+            if stored == 0 {
+                return false;
+            }
+            let idx = stored - 1;
+            if &self.bytes[self.starts[idx]..self.starts[idx + 1]] == needle {
+                return true;
+            }
+            slot = (slot + 1) & mask;
+        }
+    }
+}
+
+/// Shared lazy id sets for the document's native unknown records and geometry
+/// records so concurrent projection workers index the document at most once.
+pub(crate) struct SharedDocumentIds {
+    token: NativeToken,
+    native: std::sync::OnceLock<PackedIdSet>,
+    document: std::sync::OnceLock<PackedIdSet>,
+}
+
+impl SharedDocumentIds {
+    pub(crate) fn new(token: NativeToken) -> Self {
+        Self {
+            token,
+            native: std::sync::OnceLock::new(),
+            document: std::sync::OnceLock::new(),
+        }
+    }
+
+    fn native(&self, ir: &CadIr) -> &PackedIdSet {
+        self.native.get_or_init(|| native_ids(self.token, ir))
+    }
+
+    fn document(&self, ir: &CadIr) -> &PackedIdSet {
+        self.document.get_or_init(|| geometry_id_set(&ir.geometry))
+    }
+}
+
+pub(crate) fn prepare_projection_with_workers_and_ids(
     ctx: &DecodeContext<'_>,
     ir: &CadIr,
     records: &Records,
     walk: &Inputs<'_>,
     scope: &Scope,
     tails: &Tails<'_>,
-    workers: usize,
+    (workers, shared_ids): (usize, &SharedDocumentIds),
 ) -> Result<PreparedScope, CodecError> {
     let arena = DecodeArena::new();
     let local = ctx.checkpoint().resume(&arena);
@@ -223,12 +353,23 @@ pub(crate) fn prepare_projection_with_workers(
         pairs: walk.history_owners,
         bindings: &records.design_body_bindings,
         body_states: &records.body_states,
+        shared_ids,
         digests: DigestCache::default(),
         losses: &mut found,
         head_consumed: &mut head_consumed,
     };
     let read = reader.read(walk.histories, &mut evaluations, &mut carried);
     let projected_ends = reader.projected_ends;
+    let mut pairs = consumed::PairBodies::new();
+    for binding in &records.design_body_bindings {
+        let body = binding.body.as_ref().or_else(|| {
+            let key = (binding.blob_name().to_owned(), binding.asm_body_key);
+            head_consumed.get(&key).filter(|_| binding.history_only)
+        });
+        if let (Some(body), Some(stream)) = (body, crate::ids::native_stream(binding.id())) {
+            consumed::pair(&mut pairs, stream, binding.entity_suffix, body);
+        }
+    }
     let read = match read {
         Ok(Ok(())) => current_base(&local, ir, scope, &mut evaluations).map(|()| Ok(())),
         other => other,
@@ -249,6 +390,7 @@ pub(crate) fn prepare_projection_with_workers(
             projected_ends,
             losses: found,
             head_consumed,
+            pairs,
         }),
         Err(reason) => PreparedScope::Unread(F3dLossCode::HistoryStatesUnread.note(format!(
             "scope {}: the states after its timeline items are not stated: {reason}.",
@@ -271,9 +413,11 @@ pub(crate) fn commit_projection(
             projected_ends,
             losses: found,
             head_consumed,
+            pairs,
         }) => {
             losses.extend(found);
             ir.design.evaluations.extend(evaluations);
+            let restated = consumed::restate(ctx, ir, scope, &pairs, losses)?;
             let mut marks = Vec::new();
             super::input_faces::resolve(ctx, ir, scope, &mut marks, losses)?;
             Ok(Projection {
@@ -281,6 +425,7 @@ pub(crate) fn commit_projection(
                 projected_ends,
                 marks,
                 head_consumed,
+                restated,
             })
         }
         PreparedScope::Unread(loss) => {
@@ -348,14 +493,14 @@ fn current_base(
 /// scope.
 pub(crate) fn project(
     ctx: &DecodeContext<'_>,
+    token: NativeToken,
     ir: &mut CadIr,
-    records: &Records,
-    walk: &Inputs<'_>,
+    (records, walk): (&Records, &Inputs<'_>),
     scope: &Scope,
     tails: &Tails<'_>,
     losses: &mut Vec<LossNote>,
 ) -> Result<Projection, CodecError> {
-    let prepared = prepare_projection(ctx, ir, records, walk, scope, tails)?;
+    let prepared = prepare_projection(ctx, token, ir, records, walk, scope, tails)?;
     commit_projection(ctx, ir, scope, prepared, losses)
 }
 
@@ -407,6 +552,9 @@ pub(super) enum Role {
     /// Nothing: a joint origin, a grounding, a rigid group, a motion link, a
     /// reference image, or a decal.
     Inert,
+    /// Nothing where the item stores no state id, and what that state changes
+    /// where it stores one: a coordinate system.
+    Frame,
     /// The poses, existence, or owners of occurrences: a joint, an insert,
     /// a new component, a paste, a component transfer, a capture position,
     /// or a component pattern or mirror. Its ASM history state is null.
@@ -421,6 +569,16 @@ pub(super) enum Role {
 }
 
 impl Role {
+    /// The role of an item whose scope tail stores a state id when `stored`
+    /// holds.
+    fn settled(self, stored: bool) -> Self {
+        match self {
+            Role::Frame if stored => Role::Geometry,
+            Role::Frame => Role::Inert,
+            _ => self,
+        }
+    }
+
     /// An item of this role whose state lies at `kind` moves, creates, or
     /// re-owns occurrences, and stores no history state of that change.
     fn moves(self, kind: &Kind) -> bool {
@@ -452,6 +610,7 @@ fn role(operation: &FeatureOperation) -> Role {
         },
         FeatureOperation::Native { kind, .. } => match kind.as_str().strip_prefix("f3d:") {
             Some("Ground" | "MotionLink" | "Canvas") => Role::Inert,
+            Some("CoordinateSystem") => Role::Frame,
             Some(
                 "NewComponent"
                 | "Paste"
@@ -1038,6 +1197,9 @@ fn mark_current(entries: &mut [Entry<'_>], heads: &[Option<i64>], others: &[usiz
 /// How a body of a state takes an owner that the file does not state for it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 enum Rule {
+    /// The owner proven by the body's `BodyPresentation` terminal Body-container
+    /// back-reference chain.
+    Container,
     /// The owner that its entity cluster gives it, as for a live body with no
     /// Body-container owner.
     Cluster,
@@ -1109,14 +1271,20 @@ impl Consumed {
                 .filter_map(|body| current.owners().get(body))
                 .collect::<BTreeSet<_>>()
                 .into_iter();
-            let owner = match (found.next(), found.next()) {
-                (Some(owner), None) => Some((owner, Rule::Cluster)),
-                (Some(_), Some(_)) => None,
-                (None, _) => pair
-                    .and_then(|pair| pair.definition.as_ref())
-                    .filter(|definition| defined.contains(definition))
-                    .map(|definition| (definition, Rule::Cluster))
-                    .or(history.map(|owner| (owner, Rule::Assumed))),
+            let owner = match pair
+                .and_then(|pair| pair.container_owner.as_ref())
+                .filter(|definition| defined.contains(definition))
+            {
+                Some(owner) => Some((owner, Rule::Container)),
+                None => match (found.next(), found.next()) {
+                    (Some(owner), None) => Some((owner, Rule::Cluster)),
+                    (Some(_), Some(_)) => None,
+                    (None, _) => pair
+                        .and_then(|pair| pair.definition.as_ref())
+                        .filter(|definition| defined.contains(definition))
+                        .map(|definition| (definition, Rule::Cluster))
+                        .or(history.map(|owner| (owner, Rule::Assumed))),
+                },
             };
             match owner {
                 Some((owner, rule)) => {
@@ -1594,16 +1762,17 @@ fn marked(
 ) -> Vec<LossNote> {
     marks
         .iter()
-        .map(|((history, rule, owner), bodies)| {
+        .filter_map(|((history, rule, owner), bodies)| {
             let stream = histories[*history].blob.stream;
             let bodies = join(bodies.iter().map(BodyId::as_str));
             match rule {
-                Rule::Cluster => F3dLossCode::ComponentBodyOwnerFallback.note(format!(
+                Rule::Container => None,
+                Rule::Cluster => Some(F3dLossCode::ComponentBodyOwnerFallback.note(format!(
                     "scope {definition}: the states after its timeline items give the consumed bodies {bodies} of {stream} the owner {owner} that their entity cluster places them in, because their body-map pairs state no Body-container component owner."
-                )),
-                Rule::Assumed => F3dLossCode::HistoryStateOwnerAssumed.note(format!(
+                ))),
+                Rule::Assumed => Some(F3dLossCode::HistoryStateOwnerAssumed.note(format!(
                     "scope {definition}: the states after its timeline items give the bodies {bodies} of {stream} the owner {owner} of the current bodies of that history; the file states no owner for them."
-                )),
+                ))),
             }
         })
         .collect()
@@ -1780,6 +1949,7 @@ struct Reader<'r, 'c> {
     bindings: &'r [DesignBodyBinding],
     /// The native ids of the states that hold a body.
     body_states: &'r BTreeSet<String>,
+    shared_ids: &'r SharedDocumentIds,
     digests: DigestCache,
     losses: &'r mut Vec<LossNote>,
     /// Unique `(blob_name, asm_body_key)` to qualified `BodyId` resolved from
@@ -2002,6 +2172,8 @@ impl<'r> Reader<'r, '_> {
         };
         let (stateless, role) = eligibility(self.ir, feature, configuration)?;
         let tail = self.tails.get(&(stream.as_str(), *record)).copied();
+        let role = role.settled(tail.is_some_and(|tail| tail.state.is_some()));
+        let stateless = stateless || role == Role::Inert;
         let deleted_in = tail
             .filter(|tail| role == Role::Delete && tail.state.is_none())
             .and_then(|tail| scope_history(histories, &tail, 0..histories.len()));
@@ -2048,7 +2220,14 @@ impl<'r> Reader<'r, '_> {
             .map(|_| Consumed::default())
             .collect::<Vec<_>>();
         let mut keyed = vec![
-            BTreeMap::<u64, (BTreeSet<BodyId>, BTreeSet<&ProductDefinitionId>)>::new();
+            BTreeMap::<
+                u64,
+                (
+                    BTreeSet<BodyId>,
+                    BTreeSet<&ProductDefinitionId>,
+                    BTreeSet<&ProductDefinitionId>,
+                ),
+            >::new();
             histories.len()
         ];
         let positions = self
@@ -2083,6 +2262,7 @@ impl<'r> Reader<'r, '_> {
             if let Some(pair) = self.pairs.get(binding.id().as_str()) {
                 entry.0.extend(pair.peers.iter().cloned());
                 entry.1.extend(&pair.definition);
+                entry.2.extend(&pair.container_owner);
             }
             let consumer = binding
                 .consumers
@@ -2105,14 +2285,19 @@ impl<'r> Reader<'r, '_> {
         for ((consumed, keyed), history) in out.iter_mut().zip(keyed).zip(owners) {
             let pairs = keyed
                 .into_iter()
-                .map(|(key, (peers, definitions))| {
+                .map(|(key, (peers, definitions, container_owners))| {
                     let mut definitions = definitions.into_iter();
                     let definition = definitions.next().filter(|_| definitions.next().is_none());
+                    let mut container_owners = container_owners.into_iter();
+                    let container_owner = container_owners
+                        .next()
+                        .filter(|_| container_owners.next().is_none());
                     (
                         key,
                         HistoryPairOwner {
                             peers,
                             definition: definition.cloned(),
+                            container_owner: container_owner.cloned(),
                         },
                     )
                 })
@@ -2134,6 +2319,8 @@ impl<'r> Reader<'r, '_> {
         current: &ResolvedStateView<'_>,
     ) -> Result<Vec<Result<Walk, String>>, CodecError> {
         const WINDOW: u64 = 64 << 20;
+        const NORMAL_WINDOW: u64 = 16 << 20;
+        const HEAVY_BYTES: usize = 4 << 20;
         struct Attempt {
             walk: Result<Walk, String>,
             items: Vec<usize>,
@@ -2161,7 +2348,7 @@ impl<'r> Reader<'r, '_> {
             .map(EntityRef::id)
             .collect::<HashSet<_>>();
         let records = Current::new(current.records());
-        let native = std::sync::OnceLock::new();
+        let shared_ids = self.shared_ids;
         let ir = self.ir;
         let fidelity = self.fidelity;
         let digests = &self.digests;
@@ -2213,7 +2400,7 @@ impl<'r> Reader<'r, '_> {
                 ctx,
                 ir,
                 fidelity,
-                native: &native,
+                shared_ids,
                 carried: HashMap::new(),
                 digests: digests.clone(),
             }));
@@ -2265,16 +2452,16 @@ impl<'r> Reader<'r, '_> {
                 }
             }
             let outer_workers = self.workers;
-            let heavy_inner_workers = (outer_workers / 2).max(1);
             let active_outer = AtomicUsize::new(0);
             let indices = (0..parallel).collect::<Vec<_>>();
-            let options = ForkOptions {
+            let mut options = ForkOptions {
                 workers,
-                max_inflight_weight: Some(WINDOW),
+                max_inflight_weight: Some(NORMAL_WINDOW),
             }
-            .with_heavy_weight(8 << 20);
+            .with_heavy_weight(u64_from_index(HEAVY_BYTES));
+            options.max_heavy_concurrent = 1;
             let mut wave_ends = vec![workers.min(parallel)];
-            let step = (4 * workers).clamp(16, 64);
+            let step = (2 * workers).clamp(16, 32);
             let mut next = workers;
             while next < parallel {
                 next = (next + step).min(parallel);
@@ -2304,8 +2491,8 @@ impl<'r> Reader<'r, '_> {
                         );
                         let revision = Rc::new(WorkBudget::drawing_from(&revision_pool, revisions));
                         let active = active_outer.load(Relaxed).max(1);
-                        let item_workers = if histories[index].blob.len() > (8 << 20) {
-                            heavy_inner_workers
+                        let item_workers = if histories[index].blob.len() >= HEAVY_BYTES {
+                            outer_workers
                         } else if active < outer_workers && end - start < outer_workers {
                             (outer_workers / active).clamp(1, 4)
                         } else {
@@ -2344,7 +2531,7 @@ impl<'r> Reader<'r, '_> {
                     if attempt.cancelled
                         || attempt.items != reach.targets(head.as_ref(), wants, index, projected).1
                     {
-                        let fallback_workers = if histories[index].blob.len() > (8 << 20) {
+                        let fallback_workers = if histories[index].blob.len() >= HEAVY_BYTES {
                             self.workers
                         } else {
                             1
@@ -2462,7 +2649,7 @@ impl<'r> Reader<'r, '_> {
             .map(|(body, owner)| (body.clone(), owner.clone()))
             .collect::<BTreeMap<_, _>>();
         let mut named = current.names().keys().cloned().collect::<BTreeSet<_>>();
-        let mut carrying = Carrying::new(self.ir, carried, self.digests.clone());
+        let mut carrying = Carrying::new(self.ir, carried, self.shared_ids, self.digests.clone());
         let limit = self.ctx.policy().limits.max_state_chain_depth;
         let mut depth = 0_u64;
         let mut base = StateBase::Current(scope.at.clone());
@@ -2557,7 +2744,7 @@ impl<'r> Reader<'r, '_> {
                     let owner = if chain.held[at].contains(body) {
                         current.owners().get(body).map(|owner| (owner, None))
                     } else if let Some((owner, rule)) = consumed[at].get(body) {
-                        Some((owner, Some(*rule)))
+                        Some((owner, (*rule != Rule::Container).then_some(*rule)))
                     } else {
                         chain.owners[at]
                             .as_ref()
@@ -2798,7 +2985,7 @@ impl<'r> Reader<'r, '_> {
         let mut additions = Vec::new();
         let mut rewrites = FastMap::<String, UnknownId>::default();
         let ir = carrying.ir;
-        let native = carrying.native.get_or_insert_with(|| native_ids(ir));
+        let native = carrying.shared_ids.native(ir);
         let positions = &carrying.positions;
         let carried = &*carrying.carried;
         let digests = &mut carrying.digests;
@@ -2826,7 +3013,7 @@ impl<'r> Reader<'r, '_> {
                 CarryChoice::Conflict(reason) => return Ok(Err(reason)),
             };
             for link in record.links() {
-                let document = carrying.document.get_or_insert_with(|| ids(&ir.geometry));
+                let document = carrying.shared_ids.document(ir);
                 if !(document.contains(link.as_str())
                     || native.contains(link.as_str())
                     || self.fidelity.retained_record(link).is_some())
@@ -2897,13 +3084,17 @@ struct Carrying<'r, 'c> {
     carried: &'c mut Vec<UnknownRecord>,
     /// The position in `carried` of the first record with each id.
     positions: HashMap<String, usize>,
-    native: Option<HashSet<&'r str>>,
-    document: Option<BTreeSet<&'r str>>,
+    shared_ids: &'r SharedDocumentIds,
     digests: DigestCache,
 }
 
 impl<'r, 'c> Carrying<'r, 'c> {
-    fn new(ir: &'r CadIr, carried: &'c mut Vec<UnknownRecord>, digests: DigestCache) -> Self {
+    fn new(
+        ir: &'r CadIr,
+        carried: &'c mut Vec<UnknownRecord>,
+        shared_ids: &'r SharedDocumentIds,
+        digests: DigestCache,
+    ) -> Self {
         let mut positions = HashMap::new();
         for (at, unknown) in carried.iter().enumerate() {
             positions
@@ -2914,22 +3105,34 @@ impl<'r, 'c> Carrying<'r, 'c> {
             ir,
             carried,
             positions,
-            native: None,
-            document: None,
+            shared_ids,
             digests,
         }
     }
 }
 
 /// The ids of the document's native unknown records.
-fn native_ids(ir: &CadIr) -> HashSet<&str> {
-    ir.native
-        .namespace("f3d")
-        .and_then(|namespace| namespace.arenas().get("unknowns"))
-        .into_iter()
-        .flatten()
-        .map(cadmpeg_ir::native::NativeRecord::id)
-        .collect()
+fn native_ids(token: NativeToken, ir: &CadIr) -> PackedIdSet {
+    PackedIdSet::from_iter(
+        ir.native
+            .own(token)
+            .and_then(|namespace| namespace.arenas().get("unknowns"))
+            .into_iter()
+            .flatten()
+            .map(cadmpeg_ir::native::NativeRecord::id),
+    )
+}
+
+/// The record ids of `topology` packed for shared membership checks.
+fn geometry_id_set(topology: &Topology) -> PackedIdSet {
+    let mut ids = Vec::new();
+    macro_rules! collect {
+        ($($field:ident $arm:ident),*) => {
+            $(ids.extend(topology.$field.iter().map(ArenaRecord::record_identity));)*
+        };
+    }
+    topology_arenas!(collect);
+    PackedIdSet::from_iter(ids)
 }
 
 const DIGEST_CACHE_MAX_BYTES: usize = 64 * 1024;
@@ -3143,7 +3346,7 @@ struct CarryStop<'r, 'c, 'task> {
     ctx: &'task DecodeContext<'c>,
     ir: &'r CadIr,
     fidelity: &'r SourceFidelity,
-    native: &'r std::sync::OnceLock<HashSet<&'r str>>,
+    shared_ids: &'r SharedDocumentIds,
     /// The first record with each id that an earlier step carries.
     carried: HashMap<String, UnknownRecord>,
     digests: DigestCache,
@@ -3169,11 +3372,7 @@ impl StepStop for CarryStop<'_, '_, '_> {
                 unknown,
                 self.fidelity,
                 &mut self.digests,
-                |key| {
-                    self.native
-                        .get_or_init(|| native_ids(self.ir))
-                        .contains(key)
-                },
+                |key| self.shared_ids.native(self.ir).contains(key),
                 |key| self.carried.get(key),
             ) {
                 CarryChoice::Reuse => {}

@@ -18,6 +18,7 @@ use cadmpeg_ir::geometry::nurbs::{NurbsPoleGrid, NurbsSurface, NurbsSurfaceAxis,
 use cadmpeg_ir::geometry::{
     CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry,
 };
+use cadmpeg_ir::index::FastBuildHasher;
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::scalar::NonZeroReal;
 
@@ -120,10 +121,12 @@ type ExactSpineEntry = ((usize, usize), Option<Arc<ExactSpine>>);
 /// spline.
 type ExactTrackEntry = ((usize, usize, usize), Option<Arc<ExactSpine>>);
 
-/// Seeded `(u, v)` parameter for a NURBS support surface in [`BlendGeometry`].
+/// Seeded `(u, v)` parameter and span hint for a NURBS support surface in
+/// [`BlendGeometry`].
 type NurbsSeedEntry = (
     *const cadmpeg_ir::geometry::nurbs::NurbsSurface,
     cadmpeg_ir::math::Point2,
+    Option<[usize; 2]>,
 );
 
 /// A constant-radius rolling ball: its spine, the candidate support
@@ -217,6 +220,71 @@ impl SpinePolyline {
             start.z + (end.z - start.z) * fraction,
         ))
     }
+
+    /// Closed-form piecewise-linear projection of `point` onto the polyline
+    /// (restricted to `window` when provided), using squared distance with
+    /// zero binary searches or `portable_hypot`.
+    fn nearest_parameter_in(&self, point: Point3, window: Option<[f64; 2]>) -> Option<(f64, f64)> {
+        if self.points.len() < 2 || self.parameters.len() != self.points.len() {
+            return None;
+        }
+        let mut best_dist_sq = f64::INFINITY;
+        let mut best_param = *self.parameters.first()?;
+        for index in 0..(self.points.len() - 1) {
+            let from = self.parameters[index];
+            let to = self.parameters[index + 1];
+            let (t_lo, t_hi, span) = if let Some([w_lo, w_hi]) = window {
+                if to < w_lo || from > w_hi {
+                    continue;
+                }
+                let span = to - from;
+                if span > 0.0 && span.is_finite() {
+                    (
+                        ((w_lo - from) / span).clamp(0.0, 1.0),
+                        ((w_hi - from) / span).clamp(0.0, 1.0),
+                        span,
+                    )
+                } else {
+                    (0.0, 0.0, span)
+                }
+            } else {
+                (0.0, 1.0, to - from)
+            };
+            let start = self.points[index];
+            let end = self.points[index + 1];
+            let dx = end.x - start.x;
+            let dy = end.y - start.y;
+            let dz = end.z - start.z;
+            let len_sq = dx * dx + dy * dy + dz * dz;
+            let frac = if span > 0.0 && span.is_finite() && len_sq > 0.0 && len_sq.is_finite() {
+                let proj =
+                    (point.x - start.x) * dx + (point.y - start.y) * dy + (point.z - start.z) * dz;
+                (proj / len_sq).clamp(t_lo, t_hi)
+            } else {
+                t_lo
+            };
+            let cx = start.x + dx * frac - point.x;
+            let cy = start.y + dy * frac - point.y;
+            let cz = start.z + dz * frac - point.z;
+            let dist_sq = cx * cx + cy * cy + cz * cz;
+            if dist_sq < best_dist_sq {
+                best_dist_sq = dist_sq;
+                best_param = if span > 0.0 && span.is_finite() {
+                    from + span * frac
+                } else {
+                    from
+                };
+            }
+        }
+        best_dist_sq
+            .is_finite()
+            .then_some((best_param, best_dist_sq))
+    }
+
+    fn nearest_parameter(&self, point: Point3) -> Option<f64> {
+        self.nearest_parameter_in(point, None)
+            .map(|(param, _)| param)
+    }
 }
 
 /// One exact ball center at a spine parameter, with the derivative of the
@@ -263,8 +331,8 @@ pub(crate) struct SolvedSpines {
 
 #[derive(Default)]
 struct HeldSpines {
-    spines: HashMap<CompactInputKey, Arc<SolvedSpine>>,
-    running: HashMap<CompactInputKey, Arc<SpineFlight>>,
+    spines: HashMap<CompactInputKey, Arc<SolvedSpine>, FastBuildHasher>,
+    running: HashMap<CompactInputKey, Arc<SpineFlight>, FastBuildHasher>,
     bytes: u64,
 }
 
@@ -1009,9 +1077,6 @@ impl<'a, 'ctx> BlendGeometry<'a, 'ctx> {
                 let window = (upper - lower) * LOCAL_SEARCH_FRACTION;
                 let w_lo = (seed - window).max(lower);
                 let w_hi = (seed + window).min(upper);
-                let found = self.golden([w_lo, w_hi], point)?;
-                // The seam of a closed spine has two parameters, so a window
-                // past either end continues from the other end.
                 let beyond = (seed + window - upper, lower + window - seed);
                 let wrapped = if !closed_nurbs(nurbs) {
                     None
@@ -1022,17 +1087,36 @@ impl<'a, 'ctx> BlendGeometry<'a, 'ctx> {
                 } else {
                     None
                 };
-                let gap = |s: f64| Some(self.spine_point(s)?.distance(point));
-                let local_best = match wrapped {
-                    Some(range) => {
-                        let across = self.golden(range, point)?;
-                        if gap(across)? < gap(found)? {
-                            across
-                        } else {
-                            found
+                let local_best = if let Some(polyline) = &self.polyline {
+                    let (found, found_sq) =
+                        polyline.nearest_parameter_in(point, Some([w_lo, w_hi]))?;
+                    match wrapped {
+                        Some(range) => {
+                            let (across, across_sq) =
+                                polyline.nearest_parameter_in(point, Some(range))?;
+                            if across_sq < found_sq {
+                                across
+                            } else {
+                                found
+                            }
                         }
+                        None => found,
                     }
-                    None => found,
+                } else {
+                    let found = self.golden([w_lo, w_hi], point)?;
+                    match wrapped {
+                        Some(range) => {
+                            let across = self.golden(range, point)?;
+                            if self.spine_dist_sq(across, point)?
+                                < self.spine_dist_sq(found, point)?
+                            {
+                                across
+                            } else {
+                                found
+                            }
+                        }
+                        None => found,
+                    }
                 };
                 let wall_tol = WINDOW_BOUNDARY_FRACTION * (upper - lower).max(1.0);
                 let hit_left_wall = w_lo > lower && (local_best - w_lo).abs() <= wall_tol;
@@ -1049,34 +1133,67 @@ impl<'a, 'ctx> BlendGeometry<'a, 'ctx> {
         Some(parameter)
     }
 
-    /// The spine parameter in `[a, b]` nearest `point`, by sampling and then
-    /// golden-section search.
-    fn golden(&self, [a, b]: [f64; 2], point: Point3) -> Option<f64> {
-        let step = (b - a) / f64_from_index(LOCAL_SPINE_SAMPLES)?;
-        let mut best = (f64::INFINITY, a);
+    /// The spine parameter in `[low, high]` nearest `point`, by sampling and
+    /// then golden-section search.
+    fn golden(&self, [low, high]: [f64; 2], point: Point3) -> Option<f64> {
+        let step = (high - low) / f64_from_index(LOCAL_SPINE_SAMPLES)?;
+        let mut best = (f64::INFINITY, low);
         for index in 0..=LOCAL_SPINE_SAMPLES {
-            let s = a + step * f64_from_index(index)?;
-            let gap = self.spine_point(s)?.distance(point);
-            if gap < best.0 {
-                best = (gap, s);
+            let param = low + step * f64_from_index(index)?;
+            let gap_sq = self.spine_dist_sq(param, point)?;
+            if gap_sq < best.0 {
+                best = (gap_sq, param);
             }
         }
-        self.refine_nearest([(best.1 - step).max(a), (best.1 + step).min(b)], point)
+        self.refine_nearest([(best.1 - step).max(low), (best.1 + step).min(high)], point)
     }
 
-    /// The spine parameter in `[a, b]` nearest `point` by golden-section search.
-    fn refine_nearest(&self, [mut a, mut b]: [f64; 2], point: Point3) -> Option<f64> {
+    #[inline]
+    fn spine_dist_sq(&self, param: f64, point: Point3) -> Option<f64> {
+        let on_spine = self.spine_point(param)?;
+        let dx = on_spine.x - point.x;
+        let dy = on_spine.y - point.y;
+        let dz = on_spine.z - point.z;
+        Some(dx * dx + dy * dy + dz * dz)
+    }
+
+    /// The spine parameter in `[low, high]` nearest `point` by golden-section
+    /// search, reusing the surviving interior probe across iterations.
+    fn refine_nearest(&self, [mut low, mut high]: [f64; 2], point: Point3) -> Option<f64> {
         let ratio = (5.0_f64.sqrt() - 1.0) / 2.0;
+        let mut kept_left: Option<(u64, f64)> = None;
+        let mut kept_right: Option<(u64, f64)> = None;
         for _ in 0..SPINE_SECTION_STEPS {
-            let left = b - ratio * (b - a);
-            let right = a + ratio * (b - a);
-            if self.spine_point(left)?.distance(point) <= self.spine_point(right)?.distance(point) {
-                b = right;
+            let width = high - low;
+            if width <= 1.0e-13 * (1.0 + low.abs().max(high.abs())) {
+                break;
+            }
+            let left = high - ratio * width;
+            let right = low + ratio * width;
+            if left == low && right == high {
+                break;
+            }
+            let left_bits = left.to_bits();
+            let right_bits = right.to_bits();
+            let left_sq = match kept_left {
+                Some((bits, value)) if bits == left_bits => value,
+                _ => self.spine_dist_sq(left, point)?,
+            };
+            let right_sq = match kept_right {
+                Some((bits, value)) if bits == right_bits => value,
+                _ => self.spine_dist_sq(right, point)?,
+            };
+            if left_sq <= right_sq {
+                high = right;
+                kept_right = Some((left_bits, left_sq));
+                kept_left = None;
             } else {
-                a = left;
+                low = left;
+                kept_left = Some((right_bits, right_sq));
+                kept_right = None;
             }
         }
-        Some(a.midpoint(b))
+        Some(low.midpoint(high))
     }
 
     /// The parameter where `curve` is nearest `point`, by Newton steps on
@@ -1421,20 +1538,29 @@ impl<'a, 'ctx> BlendGeometry<'a, 'ctx> {
             return None;
         };
         let key = std::ptr::from_ref(nurbs);
-        let seed = self
+        let (seed, mut span_hint) = self
             .nurbs_seeds
             .borrow()
             .iter()
-            .find(|(ptr, _)| std::ptr::eq(*ptr, key))
-            .map(|&(_, uv)| uv);
-        let (foot, normal, uv) = self.held(super::evaluate::nurbs_surface_foot_seeded(
-            self.ctx, surface, point, seed,
-        ))?;
+            .find(|(ptr, _, _)| std::ptr::eq(*ptr, key))
+            .map_or((None, None), |&(_, uv, hint)| (Some(uv), hint));
+        let (foot, normal, uv) =
+            self.held(super::evaluate::nurbs_surface_foot_seeded_hinted_mode(
+                self.ctx,
+                surface,
+                point,
+                seed,
+                &mut span_hint,
+                true,
+            ))?;
         let mut seeds = self.nurbs_seeds.borrow_mut();
-        if let Some((_, slot)) = seeds.iter_mut().find(|(ptr, _)| std::ptr::eq(*ptr, key)) {
+        if let Some((_, slot, hint_slot)) =
+            seeds.iter_mut().find(|(ptr, _, _)| std::ptr::eq(*ptr, key))
+        {
             *slot = uv;
+            *hint_slot = span_hint;
         } else {
-            seeds.push((key, uv));
+            seeds.push((key, uv, span_hint));
         }
         Some((foot, normal))
     }
@@ -1670,6 +1796,9 @@ impl<'a, 'ctx> BlendGeometry<'a, 'ctx> {
                 Some(near(y.atan2(x)))
             }
             CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(nurbs)) => {
+                if let Some(polyline) = &self.polyline {
+                    return polyline.nearest_parameter(point);
+                }
                 let [lower, upper] =
                     cadmpeg_ir::eval::nurbs_curve_parameter_domain(nurbs)?.endpoints();
                 let mut breaks: Vec<f64> = nurbs.knots().as_slice().to_vec();
@@ -1679,15 +1808,20 @@ impl<'a, 'ctx> BlendGeometry<'a, 'ctx> {
                 for pair in breaks.windows(2) {
                     let step = (pair[1] - pair[0]) / f64_from_index(SPINE_SAMPLES)?;
                     for index in 0..=SPINE_SAMPLES {
-                        let s = pair[0] + step * f64_from_index(index)?;
-                        let gap = self.spine_point(s)?.distance(point);
-                        if gap < best.0 {
-                            best = (gap, s, (s - step).max(lower), (s + step).min(upper));
+                        let param = pair[0] + step * f64_from_index(index)?;
+                        let gap_sq = self.spine_dist_sq(param, point)?;
+                        if gap_sq < best.0 {
+                            best = (
+                                gap_sq,
+                                param,
+                                (param - step).max(lower),
+                                (param + step).min(upper),
+                            );
                         }
                     }
                 }
-                let (_, _, a, b) = best;
-                self.refine_nearest([a, b], point)
+                let (_, _, low, high) = best;
+                self.refine_nearest([low, high], point)
             }
             _ => None,
         }

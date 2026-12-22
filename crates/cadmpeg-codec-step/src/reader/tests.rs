@@ -281,6 +281,7 @@ fn byte_accounting_reports_an_unrecognized_suffix() {
         &[],
         super::DecodeMode::Decode(Packaging::Bare),
         &ctx,
+        cadmpeg_ir::codec::Codec::native_token(&crate::StepCodec::default()),
         cadmpeg_ir::hash::digest::Sha256Digest::digest(&extended),
     )
     .expect("synthesized unknown record conversion")
@@ -372,8 +373,13 @@ fn semantic_decode_admits_ir_entities_at_stage_boundaries() {
         let (ctx, _) =
             cadmpeg_core::decode::DecodeContext::from_root_bytes(source, &arena, &policy)
                 .expect("root fits the test policy");
-        let error = crate::reader::decode(source, &ctx, Packaging::Bare)
-            .expect_err("a model entity must be admitted before the next semantic stage");
+        let error = crate::reader::decode(
+            source,
+            &ctx,
+            cadmpeg_ir::codec::Codec::native_token(&crate::StepCodec::default()),
+            Packaging::Bare,
+        )
+        .expect_err("a model entity must be admitted before the next semantic stage");
         let cadmpeg_core::CodecError::ResourceLimit(limit) = error else {
             continue;
         };

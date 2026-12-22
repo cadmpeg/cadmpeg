@@ -395,3 +395,55 @@ fn annotation_frame_empty_metadata_validates_wire_offsets_and_operand_shape() {
     ambiguous.operands[0].geometry_record_index = NonZeroU32::new(10);
     assert!(Frame::try_new(ambiguous).is_err());
 }
+
+/// The draft of `draft` with every reference spelled as a 51-byte typed
+/// local reference.
+fn typed_draft(base: u64) -> Draft {
+    let mut typed = draft(base);
+    for (ordinal, operand) in typed.operands.iter_mut().enumerate() {
+        operand.geometry_reference_offset = base + 25 + u64_from_index(ordinal) * 55;
+        operand.role_offset = base + 75 + u64_from_index(ordinal) * 55;
+    }
+    typed.annotation_byte_offset = base + 301;
+    typed.governing_owner_reference_offset = base + 304;
+    for (ordinal, member) in typed.return_members.iter_mut().enumerate() {
+        member.offset = base + 359 + u64_from_index(ordinal) * 51;
+    }
+    typed.frame_length = 600;
+    typed.paired_byte_offset = base + 600;
+    typed.owner_reference_offset = base + 620;
+    typed
+}
+
+#[test]
+fn a_typed_annotation_frame_keeps_its_paired_flag_and_typed_offsets() {
+    let typed = typed_draft(100);
+    let frame = Frame::try_new_typed(typed.clone(), 1)
+        .map_err(|error| error.to_string())
+        .unwrap();
+    assert_eq!(frame.typed_paired_flag(), Some(1));
+    assert_eq!(frame.clone().into_draft(), typed);
+    let wire = json::to_value(&frame).unwrap();
+    assert_eq!(wire["typed_paired_flag"], cadmpeg_core::json!(1));
+    assert_eq!(json::from_value::<Frame>(wire.clone()).unwrap(), frame);
+    let owned = super::DesignDimensionAnnotationFrameWire::from(frame.clone());
+    assert_eq!(json::to_vec(&frame).unwrap(), json::to_vec(&owned).unwrap());
+    let mut flagless = wire;
+    flagless
+        .as_object_mut()
+        .unwrap()
+        .remove("typed_paired_flag");
+    assert!(json::from_value::<Frame>(flagless).is_err());
+}
+
+#[test]
+fn a_typed_annotation_frame_refuses_a_flag_above_one_and_plain_offsets() {
+    assert!(Frame::try_new_typed(typed_draft(100), 2).is_err());
+    assert!(Frame::try_new(typed_draft(100)).is_err());
+    let plain = Frame::try_new(draft(100))
+        .map_err(|error| error.to_string())
+        .unwrap();
+    let mut mixed = json::to_value(&plain).unwrap();
+    mixed["typed_paired_flag"] = cadmpeg_core::json!(0);
+    assert!(json::from_value::<Frame>(mixed).is_err());
+}
