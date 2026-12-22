@@ -2989,10 +2989,7 @@ pub(crate) fn decode_stateful_scalar_run(
         _ => {
             let dict = matches!(
                 kind,
-                StatefulScalarKind::Pcurve
-                    | StatefulScalarKind::LegacyTwoChart
-                    | StatefulScalarKind::Plane
-                    | StatefulScalarKind::CylinderRotation
+                StatefulScalarKind::Pcurve | StatefulScalarKind::LegacyTwoChart
             )
             .then(|| {
                 let head = dict_head(*body.get(cursor)?)?;
