@@ -158,7 +158,16 @@ pub(crate) struct DesignSheetMetalSettingsWire {
     pub(crate) rule_values_assumed: bool,
 }
 
+/// The mask bit and the optional slot of a feature's own bend radius.
+const BEND_RADIUS_MASK: u32 = 4;
+const BEND_RADIUS_SLOT: usize = 1;
+
 impl DesignSheetMetalSettings {
+    /// Whether the feature overrides the bend radius of its rule.
+    pub(crate) fn overrides_bend_radius(&self) -> bool {
+        let bundle = self.inputs.slots().get(BEND_RADIUS_SLOT);
+        self.mask & BEND_RADIUS_MASK != 0 || bundle.is_some_and(Option::is_some)
+    }
     pub(crate) fn id(&self) -> &str {
         self.id.text()
     }

@@ -703,20 +703,23 @@ pub(super) fn edge_flange(
             None
         }
     };
-    let ruled = source
-        .read
-        .settings(source.scope, stored.settings)
-        .is_some_and(|settings| {
-            rule_bend_radius(settings).is_some()
-                && source.read.rule(source.scope, settings).is_some()
-        });
+    let settings = source.read.settings(source.scope, stored.settings);
+    let ruled = settings.is_some_and(|settings| {
+        rule_bend_radius(settings).is_some() && source.read.rule(source.scope, settings).is_some()
+    });
+    let overridden = settings.is_some_and(DesignSheetMetalSettings::overrides_bend_radius);
     let other_scalar = stored
         .thickness_copy
         .filter(|copy| !is_rule_thickness(*copy, stored.settings, source));
     let resolved = matches!(stored.frame,
         Frame::Classed(stored) if stored.resolved_bend_radius.is_some());
     let rule = rule(stored.settings, source);
-    let radius = match bend_radius(stored.radius, ruled && !resolved, source) {
+    let (stored_radius, ruled) = match (resolved, overridden) {
+        (true, _) => (stored.radius, false),
+        (false, true) => (None, false),
+        (false, false) => (stored.radius, ruled),
+    };
+    let radius = match bend_radius(stored_radius, ruled, source) {
         Ok(radius) => radius,
         Err(radius) => {
             native_options.insert(
