@@ -1,0 +1,198 @@
+// SPDX-License-Identifier: Apache-2.0
+//! Generated designs whose Design stream stores appearance records beside the
+//! body-presentation record of the generated body.
+
+use super::protein_fixture::generated_instance_properties_for;
+use super::streams_fixture::{
+    design_metastream_with_records, generated_design_bulkstream, generated_design_types,
+    GeneratedDesignMetastreamVariant,
+};
+use super::zip_fixture::f3d_with_smbh_and_instance_properties_and_design_with_metastream;
+use super::{lp_ascii, lp_utf16};
+use crate::records::presentation::{
+    APPEARANCE_LIBRARY_ID, BODY_PRESENTATION_BASE_TYPE_GUID, BODY_PRESENTATION_TYPE_GUID,
+    BODY_PRESENTATION_TYPE_VERSION, PHYSICAL_MATERIAL_LIBRARY_ID,
+};
+
+/// The generated body and the browser-node GUID that names it.
+const BODY: u64 = 985;
+const NODE_GUID: &str = "ABCD0000-1111-8222-A333-444444444444";
+/// The visual token of the generated body-presentation record.
+pub(crate) const BODY_VISUAL: &str = "11111111-2222-3333-4444-555555555555";
+const FACE_GUID: &str = "9a771b97-502c-4105-8693-54105a75c1dc";
+
+const APPEARANCE_RECORD: u64 = 1985;
+const MATERIAL_RECORD: u64 = 1986;
+
+/// The type registration of an appearance record.
+#[derive(Clone, Copy)]
+pub(crate) struct RecordType {
+    pub(crate) guid: &'static str,
+    pub(crate) base: &'static str,
+    pub(crate) version: u32,
+}
+
+/// An earlier version of the body-presentation record.
+pub(crate) const EARLIER_BODY_PRESENTATION: RecordType = RecordType {
+    guid: BODY_PRESENTATION_TYPE_GUID,
+    base: BODY_PRESENTATION_BASE_TYPE_GUID,
+    version: BODY_PRESENTATION_TYPE_VERSION - 1,
+};
+
+/// The record that sets an appearance on a feature.
+pub(crate) const FEATURE_APPEARANCE: RecordType = RecordType {
+    guid: "BFB592FE-03DD-4DAA-A4AC-14D02ABB672A",
+    base: "5662F619-2281-4AD9-93DC-1FCFDA1062E7",
+    version: 0,
+};
+
+/// A generated Design stream with its type rows and primary record index.
+struct Design {
+    bulk: Vec<u8>,
+    records: Vec<(u64, u64)>,
+    types: Vec<(&'static str, &'static str, u32, &'static str, &'static [u64])>,
+}
+
+impl Design {
+    fn generated() -> Self {
+        let (bulk, records) = generated_design_bulkstream();
+        Self {
+            bulk,
+            records,
+            types: generated_design_types(GeneratedDesignMetastreamVariant::Base),
+        }
+    }
+
+    /// Insert `bytes` at `at`, and move the records that start there or later.
+    fn insert(&mut self, at: usize, bytes: &[u8]) {
+        self.bulk.splice(at..at, bytes.iter().copied());
+        let added = u64::try_from(bytes.len()).expect("inserted length");
+        for (_, offset) in &mut self.records {
+            if usize::try_from(*offset).expect("record offset") >= at {
+                *offset += added;
+            }
+        }
+    }
+
+    /// Register `entity` as a record of `of`, and return its indexed header.
+    fn register(&mut self, of: RecordType, entity: u64, entities: &'static [u64]) -> Vec<u8> {
+        let mut header = Vec::new();
+        lp_ascii(&mut header, &(256 + self.types.len()).to_string());
+        header.extend_from_slice(&entity.to_le_bytes());
+        self.types
+            .push((of.guid, of.base, of.version, "Body", entities));
+        header
+    }
+
+    fn body_record(&self) -> (usize, usize) {
+        let ordinal = self
+            .records
+            .iter()
+            .position(|(entity, _)| *entity == BODY)
+            .expect("the generated body record");
+        let start = usize::try_from(self.records[ordinal].1).expect("record offset");
+        (ordinal, start)
+    }
+
+    fn archive(&self, smbh: &[u8], visuals: &[&str]) -> Vec<u8> {
+        let properties = visuals
+            .iter()
+            .map(|visual| generated_instance_properties_for(visual))
+            .collect::<Vec<_>>();
+        f3d_with_smbh_and_instance_properties_and_design_with_metastream(
+            smbh,
+            &properties,
+            &self.bulk,
+            &design_metastream_with_records(&self.types, &self.records),
+        )
+    }
+}
+
+/// One legacy face entry, which names `visual` and stores the default colour.
+fn face_entry(visual: &str) -> Vec<u8> {
+    let mut entry = Vec::new();
+    lp_utf16(&mut entry, FACE_GUID);
+    for component in [0.0_f32, 0.0, 0.0, 1.0] {
+        entry.extend_from_slice(&component.to_le_bytes());
+    }
+    entry.extend_from_slice(&[1, 1]);
+    entry.extend_from_slice(&[0; 10]);
+    lp_utf16(&mut entry, visual);
+    lp_utf16(&mut entry, APPEARANCE_LIBRARY_ID);
+    entry.extend_from_slice(&0_u32.to_le_bytes());
+    lp_utf16(&mut entry, "Prism-093");
+    entry.extend_from_slice(&0.0_f32.to_le_bytes());
+    entry.extend_from_slice(&1.0_f32.to_le_bytes());
+    entry
+}
+
+/// An archive whose body-presentation record holds one face entry with
+/// `face_visual`. A material record with the browser-node GUID of the body
+/// precedes the body record, as in a design with one component.
+pub(crate) fn f3d_with_painted_face(smbh: &[u8], face_visual: &str) -> Vec<u8> {
+    let mut design = Design::generated();
+    let (_, start) = design.body_record();
+    let mut entity_id = Vec::new();
+    lp_utf16(&mut entity_id, "0_985");
+    let header_end = design.bulk[start..]
+        .windows(entity_id.len())
+        .position(|window| window == entity_id)
+        .expect("the entity id of the body record")
+        + start
+        + entity_id.len();
+    let mut entries = 1_u32.to_le_bytes().to_vec();
+    entries.extend(face_entry(face_visual));
+    design.insert(header_end, &entries);
+
+    let (ordinal, start) = design.body_record();
+    let mut material = design.register(
+        RecordType {
+            guid: "55555555-6666-7777-8888-999999999999",
+            base: "",
+            version: 1,
+        },
+        MATERIAL_RECORD,
+        &[MATERIAL_RECORD],
+    );
+    for value in [
+        BODY_VISUAL,
+        PHYSICAL_MATERIAL_LIBRARY_ID,
+        "PrismMaterial-018",
+        NODE_GUID,
+    ] {
+        lp_utf16(&mut material, value);
+    }
+    design.insert(start, &material);
+    design.records.insert(
+        ordinal,
+        (
+            MATERIAL_RECORD,
+            u64::try_from(start).expect("record offset"),
+        ),
+    );
+    design.archive(smbh, &[BODY_VISUAL, face_visual])
+}
+
+/// An archive with a further record of type `of`, which stores `visual` after
+/// the browser-node GUID of the body.
+pub(crate) fn f3d_with_appearance_record(smbh: &[u8], of: RecordType, visual: &str) -> Vec<u8> {
+    let mut design = Design::generated();
+    let start = u64::try_from(design.bulk.len()).expect("record offset");
+    let mut record = design.register(of, APPEARANCE_RECORD, &[APPEARANCE_RECORD]);
+    for value in [
+        "e966e81d-2581-4d41-821d-839938974425",
+        NODE_GUID,
+        "DE897CF7-F483-4D31-A2D8-41671FE36D3D",
+        PHYSICAL_MATERIAL_LIBRARY_ID,
+        "PrismMaterial-018",
+        "ba2d3026-32c4-4584-b0e1-a738e387fa35",
+        visual,
+        APPEARANCE_LIBRARY_ID,
+        "Prism-090",
+    ] {
+        lp_utf16(&mut record, value);
+    }
+    design.bulk.extend(record);
+    design.records.push((APPEARANCE_RECORD, start));
+    design.archive(smbh, &[BODY_VISUAL, visual])
+}

@@ -11,6 +11,7 @@ mod body_reference_tails;
 mod cam;
 mod cc0_controller;
 mod component_insert_moved;
+mod body_appearances;
 mod configuration_parameters;
 pub(crate) mod configuration_wire;
 mod definition_incomplete;

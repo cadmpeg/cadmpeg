@@ -50,6 +50,9 @@ use cadmpeg_ir::unknown::part::{Cause, DecodeParts, GivenUpPart, Part};
 /// the null GUID names neither.
 const NO_ASSET_LIB_ID: &str = "00000000-0000-0000-0000-000000000000";
 
+/// The type of a record that sets an appearance on a component or occurrence.
+const OCCURRENCE_APPEARANCE_TYPE_GUID: &str = "10506394-5BEB-4090-9B33-CF4AC5EBF26D";
+
 /// The library identifier an `InstanceProperties` record stores, when it names
 /// a library.
 fn library_id(asset_lib_id: &str) -> Option<String> {
@@ -1205,7 +1208,7 @@ fn scan_one_design_bulkstream(
         return Ok(None);
     };
     let body_map = crate::design::decode::body::body_bindings(bytes, &metadata)?;
-    let raw_browser_appearances = collect_browser_body_appearances(bytes);
+    let raw_browser_appearances = collect_body_appearances(bytes, &metadata)?;
     let presentations = crate::design::decode::presentation::scan_body_presentations(
         scan,
         stream_name,
@@ -1702,10 +1705,17 @@ fn legacy_face_appearance_assignments(
         out.push(FaceAppearanceAssignment {
             face_guid,
             visual_guid: visual,
-            color: Some(color),
+            color: stated_face_color(color),
         });
     }
     out
+}
+
+/// The colour that a face entry states. An entry whose components are the
+/// default `(0, 0, 0, 1)` states none, and its face takes the colour of its
+/// appearance.
+fn stated_face_color(color: Color) -> Option<Color> {
+    ([color.r(), color.g(), color.b()] != [0.0; 3]).then_some(color)
 }
 
 /// Decode the normalized RGBA carrier of a legacy face assignment.
@@ -1869,36 +1879,81 @@ fn is_lowercase_guid(value: &str) -> bool {
             .all(|byte| !byte.is_ascii_uppercase())
 }
 
-/// Decode legacy body-presentation records that identify their body through a
-/// browser-node GUID rather than a typed body owner.
+/// The appearances of the body-presentation and occurrence-appearance records
+/// of one Design `BulkStream`, each with the entity suffix of its body.
 ///
-/// The terminating visual marker is shared with face-presentation records.
-/// A record is body-owned only when exactly one GUID in its bounded prefix
-/// resolves through a browser-node record to one Design entity suffix.
-fn collect_browser_body_appearances(bytes: &[u8]) -> Vec<(u64, DesignVisualToken)> {
+/// The appearance records of faces and features store the same library marker
+/// after a visual token and name no body, so only the two record types here
+/// are read.
+fn collect_body_appearances(
+    bytes: &[u8],
+    metadata: &crate::metastream::MetaStream,
+) -> Result<Vec<(u64, DesignVisualToken)>, CodecError> {
+    let entities = |guid: &str| {
+        metadata
+            .types
+            .iter()
+            .filter(|row| row.type_guid.as_str().eq_ignore_ascii_case(guid))
+            .flat_map(|row| row.entities.values().copied())
+            .collect::<std::collections::HashSet<u64>>()
+    };
+    let bodies = entities(crate::records::presentation::BODY_PRESENTATION_TYPE_GUID);
+    let occurrences = entities(OCCURRENCE_APPEARANCE_TYPE_GUID);
+    if bodies.is_empty() && occurrences.is_empty() {
+        return Ok(Vec::new());
+    }
     let nodes = crate::design::decode::body::scanned_browser_node_entities(bytes);
-    let strings = lp_utf16_strings(bytes);
+    let mut stream_strings = None;
     let mut out = Vec::new();
-    for (index, (_, marker)) in strings.iter().enumerate() {
-        // The visual token is the string before the marker, so a marker at the
-        // first string names none. The token's index is the proof the
-        // candidate window needs, so it is carried rather than derived again.
-        let Some(visual_index) = index.checked_sub(1) else {
-            continue;
-        };
-        if marker != APPEARANCE_LIBRARY_ID {
-            continue;
-        }
-        let visual = &strings[visual_index].1;
-        let visual_text = visual.to_owned();
-        let Ok(visual) = DesignVisualToken::try_from(visual_text) else {
-            continue;
-        };
-        if let Some(entity_suffix) = body_node_candidate(&strings, visual_index, &nodes) {
-            out.push((entity_suffix, visual));
+    for frame in crate::metastream::primary_record_frames(metadata, bytes.len())? {
+        if bodies.contains(&frame.entity_id) {
+            out.extend(body_record_appearances(
+                &bytes[frame.start..frame.end],
+                &nodes,
+            ));
+        } else if occurrences.contains(&frame.entity_id) {
+            let strings = stream_strings.get_or_insert_with(|| lp_utf16_strings(bytes));
+            out.extend(marked_visual_tokens(strings).filter_map(|(index, visual)| {
+                (frame.start..frame.end)
+                    .contains(&strings[index].0)
+                    .then(|| body_node_candidate(strings, index, &nodes))
+                    .flatten()
+                    .map(|entity| (entity, visual))
+            }));
         }
     }
-    out
+    Ok(out)
+}
+
+/// The appearances that one body-presentation record states for its body
+/// through a browser-node GUID. The face entries of a record precede its
+/// physical-material library identifier, so no candidate window reaches them.
+fn body_record_appearances(
+    record: &[u8],
+    nodes: &std::collections::HashMap<String, u64>,
+) -> Vec<(u64, DesignVisualToken)> {
+    let strings = lp_utf16_strings(record);
+    marked_visual_tokens(&strings)
+        .filter_map(|(index, visual)| {
+            body_node_candidate(&strings, index, nodes).map(|entity| (entity, visual))
+        })
+        .collect()
+}
+
+/// Each visual token that an appearance-library marker follows, with the index
+/// of the token among `strings`.
+fn marked_visual_tokens(
+    strings: &[(usize, String)],
+) -> impl Iterator<Item = (usize, DesignVisualToken)> + '_ {
+    strings
+        .windows(2)
+        .enumerate()
+        .filter(|(_, pair)| pair[1].1 == APPEARANCE_LIBRARY_ID)
+        .filter_map(|(index, pair)| {
+            DesignVisualToken::try_from(pair[0].1.clone())
+                .ok()
+                .map(|visual| (index, visual))
+        })
 }
 
 fn dedup_browser_body_appearances(
@@ -1931,13 +1986,14 @@ pub(crate) fn browser_body_appearances(
     ctx: &DecodeContext<'_>,
     bytes: &[u8],
 ) -> Result<Vec<(u64, DesignVisualToken)>, CodecError> {
-    dedup_browser_body_appearances(ctx, collect_browser_body_appearances(bytes))
+    let nodes = crate::design::decode::body::scanned_browser_node_entities(bytes);
+    dedup_browser_body_appearances(ctx, body_record_appearances(bytes, &nodes))
 }
 
 /// The browser-node entity the strings before one visual token name.
 ///
 /// `visual_index` is the index of the visual token itself, which
-/// `browser_body_appearances` proved is the string before the marker. The
+/// `marked_visual_tokens` proved is the string before the marker. The
 /// candidate window is the strings between the appearance marker and that
 /// token, so the token's own index bounds it and no index is derived twice.
 fn body_node_candidate(
