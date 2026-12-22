@@ -621,7 +621,7 @@ fn semantic_writer_emits_type122_for_cacheless_hyperbola_extrusion() {
             round_trip
                 .ir()
                 .native
-                .namespace("iges")
+                .namespace_any("iges")
                 .and_then(|namespace| namespace.arenas().get("entities"))
                 .is_some_and(|entities| {
                     entities.iter().any(|entity| {

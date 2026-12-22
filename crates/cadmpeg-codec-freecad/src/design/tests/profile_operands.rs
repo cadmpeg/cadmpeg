@@ -114,7 +114,7 @@ fn profile_features_require_emitted_wire_outputs_and_preceding_dependencies() {
         .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
         .expect("authored operation fixture");
     let ir = decoded.ir();
-    let native = ir.native.namespace("fcstd").unwrap();
+    let native = ir.native.namespace_any("fcstd").unwrap();
     let objects = native.arena_as::<ObjectRecord>("objects").unwrap();
     let properties = native.arena_as::<PropertyRecord>("properties").unwrap();
     let payloads = crate::test_support::shape_payloads(ir)

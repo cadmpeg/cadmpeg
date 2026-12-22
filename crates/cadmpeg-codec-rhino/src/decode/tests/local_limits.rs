@@ -39,7 +39,12 @@ fn top_level_objects_do_not_count_toward_the_instance_entity_limit() {
     set_test_units(&mut scan, 1.0);
     let decode = |limits| {
         with_expand(&scan, |expand| {
-            let mut context = DecodeContext::new(&scan, expand).expect("transaction");
+            let mut context = DecodeContext::new(
+                cadmpeg_ir::codec::Codec::native_token(&crate::RhinoCodec),
+                &scan,
+                expand,
+            )
+            .expect("transaction");
             context.set_expansion_limits(limits);
             context
                 .decode_geometry()
@@ -70,7 +75,12 @@ fn point_commit_skips_the_instance_member_at_the_local_entity_limit() {
     let mut scan = scan_with_objects(&[object]);
     set_test_units(&mut scan, 1.0);
     with_expand(&scan, |expand| {
-        let mut context = DecodeContext::new(&scan, expand).expect("transaction");
+        let mut context = DecodeContext::new(
+            cadmpeg_ir::codec::Codec::native_token(&crate::RhinoCodec),
+            &scan,
+            expand,
+        )
+        .expect("transaction");
         context.set_expansion_limits([16, 16, 4]);
         select_instance_member(&mut context);
         context
@@ -91,7 +101,12 @@ fn point_commit_skips_the_instance_member_at_the_local_entity_limit() {
 fn instance_member_candidate_is_rejected_at_the_local_entity_limit() {
     let scan = scan_with_objects(&[]);
     with_expand(&scan, |expand| {
-        let mut context = DecodeContext::new(&scan, expand).expect("transaction");
+        let mut context = DecodeContext::new(
+            cadmpeg_ir::codec::Codec::native_token(&crate::RhinoCodec),
+            &scan,
+            expand,
+        )
+        .expect("transaction");
         context.set_expansion_limits([16, 16, 0]);
         select_instance_member(&mut context);
         let error = context
@@ -128,7 +143,12 @@ fn brep_commit_skips_the_instance_member_at_the_local_entity_limit() {
     let mut scan = scan_with_objects(&[object]);
     set_test_units(&mut scan, 1.0);
     with_expand(&scan, |expand| {
-        let mut context = DecodeContext::new(&scan, expand).expect("transaction");
+        let mut context = DecodeContext::new(
+            cadmpeg_ir::codec::Codec::native_token(&crate::RhinoCodec),
+            &scan,
+            expand,
+        )
+        .expect("transaction");
         context.set_expansion_limits([16, 16, 0]);
         select_instance_member(&mut context);
         context
@@ -184,7 +204,12 @@ fn point_cloud_commit_skips_the_instance_member_at_the_local_entity_limit() {
         POINT_CLASS,
     )]);
     with_expand(&scan, |expand| {
-        let mut context = DecodeContext::new(&scan, expand).expect("transaction");
+        let mut context = DecodeContext::new(
+            cadmpeg_ir::codec::Codec::native_token(&crate::RhinoCodec),
+            &scan,
+            expand,
+        )
+        .expect("transaction");
         context.set_expansion_limits([16, 16, 6]);
         select_instance_member(&mut context);
         let point =

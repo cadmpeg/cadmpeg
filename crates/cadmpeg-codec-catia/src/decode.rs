@@ -18,6 +18,7 @@ use cadmpeg_ir::codec::DecodeBody;
 use cadmpeg_ir::codec::Decoded;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::hash::digest::Sha256Digest;
+use cadmpeg_ir::native::NativeToken;
 use cadmpeg_ir::unknown::part::GivenUpPart;
 use cadmpeg_ir::unknown::UnknownRecord;
 use cadmpeg_ir::{Annotations, SourceFidelity};
@@ -57,7 +58,11 @@ fn schema_configuration_row_chain_coverage(native: &CatiaNative) -> (usize, usiz
 /// exhausting the table yields the metadata-only fallback. A standard result
 /// with no faces, edges, or surfaces can be merged with a wire result. The
 /// standard points remain unlinked to the wire edges.
-pub(crate) fn decode(ctx: &DecodeContext<'_>, root: View<'_>) -> Result<Decoded, CodecError> {
+pub(crate) fn decode(
+    ctx: &DecodeContext<'_>,
+    token: NativeToken,
+    root: View<'_>,
+) -> Result<Decoded, CodecError> {
     // The sink outlives every route exit: a route that answers `None` after a
     // refusal has already stated the refusal here, and `finish_decode` drains
     // the sink into the report before its first fallible step and again after
@@ -65,7 +70,7 @@ pub(crate) fn decode(ctx: &DecodeContext<'_>, root: View<'_>) -> Result<Decoded,
     // fall-through to the next route and to the metadata fallback is stated in
     // the report by name.
     let mut refusal = crate::nurbs::LaneRefusals::new();
-    decode_over_routes(ctx, root, families::ROUTES, &mut refusal)
+    decode_over_routes(ctx, token, root, families::ROUTES, &mut refusal)
 }
 
 struct MergeIdentityCollector<'a, 'b, 'c> {
@@ -245,6 +250,7 @@ fn merge_standard_with_wire(
 /// behaviour it states: the production call passes [`families::ROUTES`].
 fn decode_over_routes(
     ctx: &DecodeContext<'_>,
+    token: NativeToken,
     root: View<'_>,
     routes: &[families::Route],
     refusal: &mut crate::nurbs::LaneRefusals,
@@ -295,6 +301,7 @@ fn decode_over_routes(
         if let Some(out) = output {
             return finish_decode(
                 ctx,
+                token,
                 crate::decode::FinishDecodeInputs {
                     scan: &scan,
                     matched: &matched,
@@ -331,6 +338,7 @@ fn decode_over_routes(
     let report = build_container_report(&scan);
     finish_decode(
         ctx,
+        token,
         crate::decode::FinishDecodeInputs {
             scan: &scan,
             matched: &matched,
@@ -417,6 +425,7 @@ struct FinishDecodeInputs<'input0, 'input1, 'input2, 'input3> {
 
 fn finish_decode(
     ctx: &DecodeContext<'_>,
+    token: NativeToken,
     inputs: FinishDecodeInputs<'_, '_, '_, '_>,
 ) -> Result<Decoded, CodecError> {
     let FinishDecodeInputs {
@@ -3972,15 +3981,11 @@ fn finish_decode(
         }
     }
     let omitted = if ctx.depth() >= cadmpeg_core::decode::DecodeDepth::Design {
-        native.store_owned(ctx, ir.native.namespace_mut(cadmpeg_ir::codec_id!("catia")))?;
+        native.store_owned(ctx, ir.native.own_mut(token))?;
         None
     } else {
         let referenced = referenced_native_records(&ir);
-        let (stored, held) = native.store_referenced(
-            ctx,
-            ir.native.namespace_mut(cadmpeg_ir::codec_id!("catia")),
-            &referenced,
-        )?;
+        let (stored, held) = native.store_referenced(ctx, ir.native.own_mut(token), &referenced)?;
         Some(format!(
             "a geometry-depth decode stores {stored} of the {held} `native.catia` records it \
              read: the records that the model names"

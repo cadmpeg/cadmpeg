@@ -691,7 +691,7 @@ fn native_records_are_charged_by_id_and_given_up_stubs_are_not() {
     };
     let arenas = ir
         .native
-        .namespace_mut(cadmpeg_ir::codec_id!("sat"))
+        .namespace_any_mut(cadmpeg_ir::codec_id!("sat"))
         .arenas_mut();
     arenas.insert(
         cadmpeg_core::nonblank_literal!("entities"),

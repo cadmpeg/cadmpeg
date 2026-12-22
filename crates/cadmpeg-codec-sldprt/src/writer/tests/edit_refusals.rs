@@ -147,7 +147,7 @@ fn a_declined_history_write_charges_each_native_arena_by_count() {
         .iter()
         .filter(|loss| loss.code.local_code() == "native.records-omitted")
         .collect::<Vec<_>>();
-    let namespace = decoded.ir().native.namespace("sldprt").unwrap();
+    let namespace = decoded.ir().native.namespace_any("sldprt").unwrap();
     let mut charged_arenas = 0;
     for (arena, records) in namespace.arenas() {
         let place = format!("of `sldprt` arena `{arena}`");

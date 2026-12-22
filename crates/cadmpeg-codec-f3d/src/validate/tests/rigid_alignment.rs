@@ -251,7 +251,12 @@ fn rigid_group_locator_version_mismatch_reports_a_scope_finding() {
         crate::test_support::with_decode_context(|decode| {
             let ir = cadmpeg_ir::examples::unit_cube().unwrap();
             let findings = |native: &crate::native::F3dNative| {
-                let ctx = crate::validate::Ctx::new(&ir, native, decode);
+                let ctx = crate::validate::Ctx::new(
+                    &ir,
+                    native,
+                    decode,
+                    cadmpeg_ir::codec::Codec::native_token(&crate::F3dCodec),
+                );
                 let mut findings = Vec::new();
                 crate::validate::parameter_scopes::validate_parameter_scopes(&ctx, &mut findings)
                     .unwrap();

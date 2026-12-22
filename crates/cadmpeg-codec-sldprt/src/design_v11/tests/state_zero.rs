@@ -64,7 +64,7 @@ pub(crate) fn read_fixture_for(ir: CadIr) -> (CadIr, DesignRead) {
     use cadmpeg_ir::scalar::Length;
 
     let native = crate::test_support::native::load_under(
-        ir.native.namespace("sldprt").unwrap(),
+        ir.native.namespace_any("sldprt").unwrap(),
         cadmpeg_core::decode::ResourceLimits::default(),
         ir.tolerances.linear,
     )
@@ -281,7 +281,7 @@ fn project_read_with_loss(
     outside: &HashSet<SketchEntityId>,
 ) -> (Extrude, super::super::typed::Typed<'static>) {
     let native = crate::test_support::native::load_under(
-        ir.native.namespace("sldprt").unwrap(),
+        ir.native.namespace_any("sldprt").unwrap(),
         cadmpeg_core::decode::ResourceLimits::default(),
         ir.tolerances.linear,
     )
