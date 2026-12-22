@@ -161,7 +161,8 @@ fn settings_reference(view: &mut View<'_>, types: &HashMap<u64, (&str, u32)>) ->
 
 /// An LP-UTF16 string, which can be empty.
 fn text(view: &mut View<'_>) -> Option<String> {
-    let (text, width) = lp_utf16_bounded(view.unread(), 0, 0..=128)?;
+    let unread = view.unread();
+    let (text, width) = lp_utf16_bounded(unread, 0, 0..=unread.len() / 2)?;
     view.skip(width)?;
     Some(text)
 }
