@@ -462,28 +462,20 @@ fields. Use separate views with repeated geometry to compare ownership routes.
 
 ### DR-4247. Material side of an open profile
 
-**Question.** Which direction do left and right refer to for an open profile?
-Is the selected side the removed material of a cutout and the added material
-of a protrusion? With separate chains in one profile, do the selected regions
-intersect? Which direction applies when a chain contains arcs, or members
-whose stored directions or list order do not connect head to tail? What does
-an empty profile-side reference select for an open protrusion?
+**Question.** Which material region does the side select for several separate
+open chains in one profile? What does an empty profile-side reference select
+for an open protrusion?
 
-**Known.** The slot, its class and its values are in section 6.2. A closed
-profile needs no material side. The decoder assumes the stored start to end of
-line members for chains that connect head to tail in member-list order, and
-charges `feature.open-profile-side-assumed`. It leaves other open profiles
-without a side and charges `feature.open-profile-side-unread` with the reason.
+**Known.** The profile-side slot names a Double Value Object. Values `1` and
+`2` select left and right of the chain walk. The lowest object key sets the
+walk: a member joined at its stored start reverses that walk. This applies
+to lines, arcs and clamped splines. The side is removed material for a cutout
+and added material for a protrusion. The decoder expresses the side along
+the first written member. It refuses conflicting results between chains, and
+charges `feature.open-profile-side-assumed` when several chains agree.
 
-**Need.** Save a body with an open line cutout and a copy with only the
-material side changed. Repeat with an arc, a connected line and arc, two
-separate chains, reversed member direction, reversed member order and
-reversed profile normal.
-Compare arc endpoints with cylindrical trimmed walls and establish the
-traversal direction about the profile normal. For chains that require
-member reversal, compare profile, group and constraint order and orientation
-fields. Require one direction rule that explains every matched trimmed
-wall. A plane or cylinder carrier alone does not prove a wall match.
-Save an open protrusion with an empty side reference and a copy with an
-explicit side. Compare the side reference, dependent records and trimmed
-walls to establish the meaning of the empty reference.
+**Need.** Save a body with two separate open chains. Change only the side.
+Repeat with matching and opposing chain directions. Compare trimmed walls
+and the selected material regions. Save an open protrusion with an empty
+side reference and a copy with an explicit side. Compare the side reference,
+dependent records and trimmed walls.
