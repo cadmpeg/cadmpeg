@@ -79,12 +79,12 @@ pub(crate) fn decode_inline_meshes(
             ) else {
                 continue;
             };
-            ctx.retain_bytes(u64_from_index(window.len()), "retain an F3D inline mesh")?;
             let Some(geometry) = mesh(window).filter(|geometry| {
                 stored.get(&u64::from(geometry.scope_record_index)) == Some(&record_index)
             }) else {
                 continue;
             };
+            ctx.retain_bytes(u64_from_index(window.len()), "retain an F3D inline mesh")?;
             let byte_offset = u64_from_index(frame.start);
             let stream = crate::ids::native_scope(&entry.name);
             out.push((

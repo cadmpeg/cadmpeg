@@ -3419,7 +3419,7 @@ fn decode_scanned_document<'a>(
 
 /// Projected mesh geometry and the Design records that own it.
 struct MeshProjection {
-    /// Number of joined mesh-body containers.
+    /// Number of projected mesh bodies, from containers and Design streams.
     count: usize,
     /// Number of decoded mesh geometry containers that no Design mesh body joins.
     unjoined: usize,
@@ -3600,6 +3600,14 @@ fn project_inline_meshes(
             F3dLossCode::MeshInlineFrameAssumed,
             format_args!(
                 "mesh {}: its vertices are read in the frame of the design",
+                record.id
+            ),
+        );
+        push_loss_vec(
+            &mut report.losses,
+            F3dLossCode::MeshInlineCurrentAssumed,
+            format_args!(
+                "mesh {}: it is stated as a mesh of the current model; the decoder does not read whether its scope is suppressed or rolled back, or whether a later item changes or removes it (DR-4169)",
                 record.id
             ),
         );

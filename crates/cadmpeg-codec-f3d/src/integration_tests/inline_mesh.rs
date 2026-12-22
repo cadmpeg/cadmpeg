@@ -28,13 +28,21 @@ fn feature(result: &DecodeResult) -> Value {
     feature.clone()
 }
 
-fn assumed_frames(result: &DecodeResult) -> usize {
-    result
-        .report()
-        .losses
-        .iter()
-        .filter(|loss| loss.code == F3dLossCode::MeshInlineFrameAssumed.kind())
-        .count()
+/// How many losses of `result` name each assumption on a mesh of a Design
+/// stream: its frame, and that it is current.
+fn assumptions(result: &DecodeResult) -> [usize; 2] {
+    [
+        F3dLossCode::MeshInlineFrameAssumed,
+        F3dLossCode::MeshInlineCurrentAssumed,
+    ]
+    .map(|code| {
+        result
+            .report()
+            .losses
+            .iter()
+            .filter(|loss| loss.code == code.kind())
+            .count()
+    })
 }
 
 #[test]
@@ -63,7 +71,7 @@ fn a_mesh_scope_contributes_the_triangles_of_its_design_stream() {
         cadmpeg_core::json!([mesh.id.as_str()]),
         "{operation}"
     );
-    assert_eq!(assumed_frames(&result), 1);
+    assert_eq!(assumptions(&result), [1, 1]);
 }
 
 #[test]
@@ -73,6 +81,6 @@ fn a_mesh_scope_that_does_not_name_the_mesh_record_keeps_its_native_feature() {
         assert!(result.ir().model.tessellations.is_empty());
         let operation = &feature(&result)["definition"]["operation"];
         assert_ne!(operation["kind"], "stored", "{operation}");
-        assert_eq!(assumed_frames(&result), 0);
+        assert_eq!(assumptions(&result), [0, 0]);
     }
 }

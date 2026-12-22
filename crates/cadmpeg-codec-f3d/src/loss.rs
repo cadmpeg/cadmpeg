@@ -1167,6 +1167,8 @@ pub(crate) enum F3dLossCode {
     /// The vertices of a mesh stored in a Design stream read in the design
     /// frame.
     MeshInlineFrameAssumed,
+    /// A mesh stored in a Design stream stated as a mesh of the current model.
+    MeshInlineCurrentAssumed,
     /// The meshes stored in the Design streams could not be decoded.
     MeshInlineUndecoded,
     /// Mesh attribute channels have no settled stored-element layout.
@@ -2277,6 +2279,7 @@ impl F3dLossCode {
             Self::MeshContainerUndecoded => "mesh.container-undecoded",
             Self::MeshContainerMissing => "mesh.container-missing",
             Self::MeshInlineFrameAssumed => "mesh.inline-frame-assumed",
+            Self::MeshInlineCurrentAssumed => "mesh.inline-current-assumed",
             Self::MeshInlineUndecoded => "mesh.inline-undecoded",
             Self::MeshAttributeNotTransferred => "mesh.attribute-not-transferred",
             Self::MeshGuidBytesUninterpreted => "mesh.guid-bytes-uninterpreted",
@@ -2456,6 +2459,7 @@ impl F3dLossCode {
             Self::SettingsUpAxisRecordZeroAssumed => Severity::Warning,
             Self::BendStationaryRoleAssumed
             | Self::MeshInlineFrameAssumed
+            | Self::MeshInlineCurrentAssumed
             | Self::FilletCachedParameterAssumed
             | Self::FilletParameterUnitAssumed
             | Self::UnfoldSelectionSlotsAssumed
@@ -3156,6 +3160,7 @@ impl F3dLossCode {
             Self::SettingsUpAxisRecordZeroAssumed => LossTaxonomy::DecodeDiagnostic,
             Self::BendStationaryRoleAssumed
             | Self::MeshInlineFrameAssumed
+            | Self::MeshInlineCurrentAssumed
             | Self::FilletCachedParameterAssumed
             | Self::FilletParameterUnitAssumed
             | Self::UnfoldSelectionSlotsAssumed
@@ -4492,6 +4497,7 @@ mod tests {
                 "mesh.container-undecoded",
                 "mesh.container-missing",
                 "mesh.inline-frame-assumed",
+                "mesh.inline-current-assumed",
                 "mesh.inline-undecoded",
                 "mesh.attribute-not-transferred",
                 "mesh.guid-bytes-uninterpreted",
