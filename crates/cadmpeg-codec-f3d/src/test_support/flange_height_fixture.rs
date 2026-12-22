@@ -24,6 +24,8 @@ pub(crate) struct Wall {
     pub(crate) object_offset: Option<f64>,
     /// Whether the frame leaves out the target group of `object_offset`.
     pub(crate) without_target: bool,
+    /// Whether the offset owner holds a parameter of another role.
+    pub(crate) other_offset_role: bool,
     pub(crate) flipped: bool,
 }
 
@@ -91,7 +93,12 @@ pub(crate) fn f3d_with_flange_wall(smbh: &[u8], wall: Wall) -> Vec<u8> {
     let height = length("FlangeHeight", wall.height);
     append_parameter(&mut records, SCOPE, HEIGHT_OWNER, 0, height);
     if let Some(offset) = wall.object_offset {
-        let offset = length("ToObjectOffset", offset);
+        let role = if wall.other_offset_role {
+            "BendRadius"
+        } else {
+            "ToObjectOffset"
+        };
+        let offset = length(role, offset);
         append_parameter(&mut records, SCOPE, OFFSET_OWNER, 1, offset);
         append_group(&mut records, SCOPE, TARGET_GROUP, OBJECT_ROLE, TARGET);
         records.append((SELECTION_GUID, 3), TARGET, &[0; 10], &[]);

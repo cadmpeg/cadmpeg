@@ -28,7 +28,7 @@ use cadmpeg_ir::Exactness;
 
 use super::body::{Source, MM_PER_CM};
 use super::records::Records;
-use super::{read, selections};
+use super::{pattern, read, selections};
 use crate::ids::native_stream;
 use crate::loss::F3dLossCode;
 use crate::records::feature::sheet_metal::contour::DesignContourFlangeOperation;
@@ -432,6 +432,17 @@ impl<'a> EdgeFlange<'a> {
             }
         }
         if let Some((target_group, offset_owner)) = self.height_target {
+            let other_group = source
+                .read
+                .group_at(source.scope, target_group)
+                .is_some_and(|group| group.role() != DesignOperandRole::ROLE_0X21);
+            let other_owner = source
+                .owner(offset_owner, &ValueKind::Quantity(Quantity::LENGTH))
+                .is_some_and(|parameter| !pattern::has_role(parameter, TO_OBJECT_OFFSET));
+            if other_group || other_owner {
+                source.unstated("the height");
+                return None;
+            }
             let target = source.listed([target_group], "the target of the height");
             let offset = height_offset(offset_owner, source);
             return Some(FlangeHeight::UpTo { target, offset });
