@@ -117,7 +117,8 @@ fn a_visibility_edit_writes_the_display_flag() {
         plan_inherited_write(&ir, &fidelity, &mut written).expect("write the edited visibility");
         let written = decode(written);
         assert_eq!(visible(&written), Some(edited));
-        let [visibility] = f3d_native(written.ir()).body_visibilities.as_slice() else {
+        let native = f3d_native(written.ir());
+        let [visibility] = native.body_visibilities.as_slice() else {
             panic!("one body visibility")
         };
         assert!(visibility.visible);
