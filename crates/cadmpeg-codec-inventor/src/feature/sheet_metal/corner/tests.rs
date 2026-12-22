@@ -477,8 +477,12 @@ fn attached_bend(plate: cadmpeg_ir::design::ids::FeatureId, edges: usize) -> Ope
 /// The feature ids of native corners at `records`, and what their projection
 /// adds and charges.
 fn project_native(records: &[u32]) -> (Vec<String>, usize, Operations, Vec<LossNote>) {
-    let (ids, added, options, operations, losses) =
-        project_corners(records, &fixture().2, Default::default(), None);
+    let (ids, added, options, operations, losses) = project_corners(
+        records,
+        &fixture().2,
+        crate::feature::edge_selection::EdgeInventory::default(),
+        None,
+    );
     assert_eq!(options.len(), records.len());
     for facts in options.values() {
         assert!(facts.contains_key(&cadmpeg_ir::codec_name!("inventor:corner_owning_flange")));
@@ -575,7 +579,10 @@ fn project_treatment(
     (corner, codes)
 }
 
-const ASSUMED_TREATMENTS: [(bool, (i16, u16), (i16, u16)); 3] = [
+/// Control, relief form, and secondary form.
+type Treatment = (bool, (i16, u16), (i16, u16));
+
+const ASSUMED_TREATMENTS: [Treatment; 3] = [
     (true, (501, 7), (501, 301)),
     (false, (501, 102), (501, 303)),
     (true, (501, 7), (501, 303)),

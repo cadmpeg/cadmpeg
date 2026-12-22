@@ -134,7 +134,7 @@ pub(crate) fn read<'a>(
 fn assumed_treatment(values: &Operands) -> bool {
     matches!(
         (values.control, values.relief_form, values.secondary_form),
-        (true, (501, 7), (501, 301) | (501, 303)) | (false, (501, 102), (501, 303))
+        (true, (501, 7), (501, 301 | 303)) | (false, (501, 102), (501, 303))
     )
 }
 
