@@ -139,6 +139,7 @@ pub(crate) struct ExactProfiles {
     pub(crate) texts: HashMap<String, Vec<crate::carchive::reader::WalkedText>>,
     face_refs: HashMap<String, Vec<crate::carchive::reader::WalkedFaceReference>>,
     plane_face_refs: HashMap<String, HashMap<usize, Vec<usize>>>,
+    end_specs: HashMap<String, Vec<crate::carchive::reader::WalkedEndSpec>>,
     known_tags: HashMap<String, HashMap<u16, String>>,
     /// The classes that only a long class tag states, by map index.
     long_tags: HashMap<String, HashMap<u32, String>>,
@@ -189,6 +190,22 @@ impl ExactProfiles {
         self.plane_face_refs
             .insert(lane.to_owned(), plane_face_refs);
         self.known_tags.insert(lane.to_owned(), known_tags);
+    }
+
+    /// Keep the `moEndSpec_c` objects the walk of the lane `lane` read, in stream order.
+    pub(crate) fn insert_end_specs(
+        &mut self,
+        lane: &str,
+        specs: Vec<crate::carchive::reader::WalkedEndSpec>,
+    ) {
+        self.end_specs.insert(lane.to_owned(), specs);
+    }
+
+    /// The `moEndSpec_c` objects that the walk of each lane read, by lane id.
+    pub(crate) fn end_specs(
+        &self,
+    ) -> &HashMap<String, Vec<crate::carchive::reader::WalkedEndSpec>> {
+        &self.end_specs
     }
 
     /// Keep the classes that only a long class tag states in the lane `lane`.

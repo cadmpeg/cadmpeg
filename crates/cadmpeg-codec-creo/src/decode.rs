@@ -10,6 +10,7 @@
 use cadmpeg_core::decode::{ArenaClass, DecodeContext, View};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::codec::Decoded;
+use cadmpeg_ir::native::NativeToken;
 use cadmpeg_ir::unknown::part::{Cause, DecodeParts, GivenUpPart, Part};
 
 use crate::container;
@@ -60,7 +61,11 @@ pub(crate) fn with_service_context<T>(run: impl FnOnce(&DecodeContext<'_>) -> T)
 /// The stream is read from its beginning. When the context requests only the
 /// container, the returned IR contains source metadata and preserved geometry
 /// sections but no transferred entities.
-pub(crate) fn decode(ctx: &DecodeContext<'_>, root: View<'_>) -> Result<Decoded, CodecError> {
+pub(crate) fn decode(
+    ctx: &DecodeContext<'_>,
+    token: NativeToken,
+    root: View<'_>,
+) -> Result<Decoded, CodecError> {
     let mut scan = container::scan_bytes(ctx, root.window())?;
     surfaces::cap_envelopes::withhold_unresolved_cap_envelopes(ctx, &mut scan)?;
     surfaces::cone_origins::withhold_unresolved_cone_origins(ctx, &mut scan)?;
@@ -81,9 +86,9 @@ pub(crate) fn decode(ctx: &DecodeContext<'_>, root: View<'_>) -> Result<Decoded,
         transfer_losses,
         given_up,
     } = if ctx.container_only() {
-        build_container_ir(ctx, &scan, &classification)?
+        build_container_ir(ctx, token, &scan, &classification)?
     } else {
-        build_ir(ctx, &scan, &classification)?
+        build_ir(ctx, token, &scan, &classification)?
     };
     let mut body = build_report(
         &scan,

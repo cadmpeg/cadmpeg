@@ -16,7 +16,9 @@ use super::{
 use crate::design::decode::scopes::extrude::{
     is_class_296_legacy_one_sided_distance_layout, is_class_296_legacy_one_sided_to_face_layout,
     is_class_296_one_sided_to_face_layout, is_class_296_symmetric_distance_layout,
-    is_class_296_two_sided_to_faces_layout, through_all,
+    is_class_296_two_sided_to_faces_layout,
+    side_controls::{extrude_side_controls_admitted, shape_target_ordinal_admitted},
+    through_all,
 };
 use crate::design::decode::scopes::legacy_class_397::Class397SymmetricFrame;
 use crate::design::decode::scopes::legacy_class_415;
@@ -41,6 +43,35 @@ use cadmpeg_core::CodecError;
 use cadmpeg_ir::report::check::{Check, Finding};
 use cadmpeg_ir::report::Severity;
 use std::collections::{HashMap, HashSet};
+
+/// Whether the ordinal before a shape target stands five bytes before the
+/// first-side extent and names the one role-`0x05` group of `scope` in
+/// `groups` at its place in the reference table.
+pub(super) fn shape_target_ordinal_valid<'a>(
+    scope: &DesignParameterScope,
+    target: records::feature::extrude::DesignExtrudeTargetOrdinal,
+    first_side_extent_offset: u64,
+    groups: impl Iterator<Item = &'a records::topology::construction::DesignConstructionOperandGroup>,
+) -> bool {
+    let named = usize::try_from(target.scope_reference_ordinal)
+        .ok()
+        .and_then(|ordinal| scope.reference_members().values().nth(ordinal).copied());
+    let Some(record_index) = named else {
+        return false;
+    };
+    let mut groups = groups.filter(|group| {
+        design_stream(&group.id) == design_stream(&scope.id)
+            && group.scope_record_index == scope.record_index
+            && group.record_index == record_index
+            && group.scope_reference_ordinal == target.scope_reference_ordinal
+            && group.role() == DesignOperandRole::ROLE_0X5
+            && group.extrude_role().is_none()
+    });
+    shape_target_ordinal_admitted(target.scope_reference_ordinal)
+        && target.scope_reference_ordinal_offset.checked_add(5) == Some(first_side_extent_offset)
+        && groups.next().is_some()
+        && groups.next().is_none()
+}
 
 /// Validate feature parameter scopes and their paired feature-operation frames.
 /// The links resolve into design-intent records, so a document without them
@@ -1819,7 +1850,7 @@ pub(super) fn validate_parameter_scopes(
                 start,
                 ..
             }) => {
-                let typed_references = scope_has_typed_references(scope);
+                let typed_references = scope.has_typed_references();
                 let prefix_valid = reference.map_or(
                     direct_extrude_operation_valid(
                         scope.byte_offset(),
@@ -1867,26 +1898,12 @@ pub(super) fn validate_parameter_scopes(
                     },
                 );
                 let target_ordinal_valid = first_side_target_ordinal.is_none_or(|target| {
-                    usize::try_from(target.scope_reference_ordinal)
-                        .ok()
-                        .and_then(|ordinal| {
-                            scope.reference_members().values().nth(ordinal).copied()
-                        })
-                        .is_some_and(|record_index| {
-                            let mut groups = scope_groups.clone().filter(|group| {
-                                design_stream(&group.id) == native_stream
-                                    && group.scope_record_index == scope.record_index
-                                    && group.record_index == record_index
-                                    && group.scope_reference_ordinal
-                                        == target.scope_reference_ordinal
-                                    && group.role() == DesignOperandRole::ROLE_0X5
-                                    && group.extrude_role().is_none()
-                            });
-                            target.scope_reference_ordinal_offset.checked_add(5)
-                                == Some(side_extent_discriminator_offsets[0])
-                                && groups.next().is_some()
-                                && groups.next().is_none()
-                        })
+                    shape_target_ordinal_valid(
+                        scope,
+                        target,
+                        side_extent_discriminator_offsets[0],
+                        scope_groups.clone(),
+                    )
                 });
                 let target_prefix_length = if first_side_target_ordinal.is_some() {
                     5
@@ -2618,9 +2635,19 @@ pub(super) fn validate_parameter_scopes(
             && combine_link
             && thread_link
             && joint_origin_link
+            && design::assembly::joint_code_holds(scope)
             && work_point_link
             && work_plane_link
             && super::sketch_scope::placement_link(ctx, scope)
+            && scope.extrude_side_controls().is_none_or(|controls| {
+                scope.extrude_prologue().is_some_and(|prologue| {
+                    extrude_side_controls_admitted(
+                        controls,
+                        prologue,
+                        scope.reference_members().len(),
+                    )
+                })
+            })
             && unique_index;
         if !valid {
             push_constant_finding(
@@ -2721,19 +2748,6 @@ pub(super) fn act_link_is_document_root(
         })
     };
     !component_entities(STANDARD_ROOT_COMPONENT_ENTITY) && component_entities(tracked)
-}
-
-/// Whether a scope stores 51-byte typed reference-table entries: the last
-/// entry's target is followed by the 7-byte entry tail and the kind string.
-pub(super) fn scope_has_typed_references(
-    scope: &records::feature::scope::DesignParameterScope,
-) -> bool {
-    scope
-        .reference_members()
-        .offsets()
-        .last()
-        .and_then(|last| scope.kind_offset().checked_sub(*last))
-        == Some(u64_from_index(crate::bytes::TYPED_LOCAL_REFERENCE_LEN) + 7)
 }
 
 /// Whether a reference-aware Extrude scope without a prologue reference

@@ -173,7 +173,7 @@ fn unit_scale_admission_preserves_redundant_bits_and_rejects_invalid_custom_scal
                     if !container_only {
                         for ir in [result.ir(), &reread] {
                             let native =
-                                json::to_value(ir.native.namespace("rhino").unwrap()).unwrap();
+                                json::to_value(ir.native.namespace_any("rhino").unwrap()).unwrap();
                             let definitions = native["product_definitions"].as_array().unwrap();
                             assert_eq!(definitions.len(), 1 + usize::from(admitted));
                             if admitted {
@@ -247,7 +247,8 @@ fn legacy_units_are_replaced_by_the_complete_unit_detail() {
                 );
                 let reread = CadIr::from_json(&json::to_string(result.ir()).unwrap()).unwrap();
                 if !container_only {
-                    let native = json::to_value(reread.native.namespace("rhino").unwrap()).unwrap();
+                    let native =
+                        json::to_value(reread.native.namespace_any("rhino").unwrap()).unwrap();
                     assert_eq!(native["product_definitions"].as_array().unwrap().len(), 1);
                     assert_eq!(native["product_definitions"][0]["unit_system"], 2);
                     assert_eq!(native["product_definitions"][0]["meters_per_unit"], 0.001);

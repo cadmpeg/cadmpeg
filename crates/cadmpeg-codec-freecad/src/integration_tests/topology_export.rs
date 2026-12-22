@@ -67,7 +67,7 @@ fn topology_export_round_trips_two_bodies_assembly_and_colors() {
     assembly.occurrences.push(occurrence_id);
     ir.model.product_definitions.extend([prototype, assembly]);
     ir.model.occurrences.push(occurrence);
-    assert!(ir.native.namespace("fcstd").is_none());
+    assert!(ir.native.namespace_any("fcstd").is_none());
     let mut bytes = Vec::new();
     FcstdCodec
         .plan(EncodeInput::new(&ir, None))

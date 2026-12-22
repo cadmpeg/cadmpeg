@@ -544,6 +544,35 @@ pub(crate) struct WalkedFaceReference {
     pub(crate) hops: Vec<WalkedFaceHop>,
 }
 
+/// One `moEndSpec_c` object read inside an archive walk.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct WalkedEndSpec {
+    /// Where its sixteen header bytes start: the direction count, the Boolean word and the
+    /// reversal word.
+    pub(crate) header: usize,
+    /// Where the u32 end type stands. A second end after a direction's end states its own.
+    pub(crate) kind_at: usize,
+    /// Stream position immediately after the object.
+    pub(crate) end: usize,
+    /// What the end stops at, where it stops at one face or vertex.
+    pub(crate) target: Option<WalkedEndTarget>,
+}
+
+/// The target of an end spec. A `foreign` target is an entity of another document of the
+/// assembly that the part is edited in, so its identities name no feature of this part.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum WalkedEndTarget {
+    /// One face: the offset of its reference's 16-byte marker, and the `FACE_ID_2001` list of the
+    /// reference's first hop.
+    Face {
+        marker: usize,
+        list: Option<Vec<u32>>,
+        foreign: bool,
+    },
+    /// A vertex; `at` is the tag position of its reference.
+    Vertex { at: usize, foreign: bool },
+}
+
 /// A sketch's profile body: the compressed body of its `sgSketch` tail.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct ProfileBody {
@@ -634,6 +663,8 @@ pub(crate) struct Reader<'b> {
     pub(crate) plane_objects: SharedMap<HashMap<usize, PlaneObject>>,
     /// Every `moFaceRef_c` object read, in stream order.
     pub(crate) face_refs: Vec<WalkedFaceReference>,
+    /// Every `moEndSpec_c` object read, in stream order.
+    pub(crate) end_specs: Vec<WalkedEndSpec>,
     /// Indices into `face_refs` associated with each `moCompRefPlane_c` tag
     /// position, including targets reached via `Ptr::Ref`.
     pub(crate) plane_face_refs: SharedMap<HashMap<usize, Vec<usize>>>,
@@ -807,6 +838,7 @@ pub(crate) struct Snapshot {
     sketch_planes: usize,
     plane_objects: SharedMap<HashMap<usize, PlaneObject>>,
     face_refs: usize,
+    end_specs: usize,
     plane_face_refs: SharedMap<HashMap<usize, Vec<usize>>>,
     scoped_face_refs: SharedMap<HashMap<usize, Vec<usize>>>,
     id_reps: SharedMap<HashMap<usize, WalkedFaceHop>>,
@@ -866,6 +898,7 @@ impl<'b> Reader<'b> {
             sketch_planes: Vec::new(),
             plane_objects: SharedMap::default(),
             face_refs: Vec::new(),
+            end_specs: Vec::new(),
             plane_face_refs: SharedMap::default(),
             scoped_face_refs: SharedMap::default(),
             id_reps: SharedMap::default(),
@@ -974,6 +1007,7 @@ impl<'b> Reader<'b> {
             sketch_planes: self.sketch_planes.len(),
             plane_objects: self.plane_objects.clone(),
             face_refs: self.face_refs.len(),
+            end_specs: self.end_specs.len(),
             plane_face_refs: self.plane_face_refs.clone(),
             scoped_face_refs: self.scoped_face_refs.clone(),
             id_reps: self.id_reps.clone(),
@@ -1022,6 +1056,7 @@ impl<'b> Reader<'b> {
         self.sketch_planes.truncate(snapshot.sketch_planes);
         self.plane_objects = snapshot.plane_objects;
         self.face_refs.truncate(snapshot.face_refs);
+        self.end_specs.truncate(snapshot.end_specs);
         self.plane_face_refs = snapshot.plane_face_refs;
         self.scoped_face_refs = snapshot.scoped_face_refs;
         self.id_reps = snapshot.id_reps;

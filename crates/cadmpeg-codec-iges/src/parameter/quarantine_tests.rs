@@ -90,7 +90,7 @@ fn set_second_card_field(bytes: &[u8], field: usize, value: [u8; 8]) -> Vec<u8> 
 fn an_unreadable_literal_retains_the_other_fields_and_refuses_required_geometry() {
     let bytes = point_file("116,1,2,3x4,0;");
     let result = decode(bytes.clone());
-    let native = result.ir().native.namespace("iges").unwrap();
+    let native = result.ir().native.namespace_any("iges").unwrap();
     let entity = &native.arenas()["entities"][0];
     assert!(!entity.fields().unwrap()["parameter_bytes"]
         .as_str()
@@ -166,7 +166,7 @@ fn a_non_null_entity_declaring_zero_cards_gets_a_zero_card_quarantine_record() {
 
     let result = decode(bytes);
 
-    let native = result.ir().native.namespace("iges").unwrap();
+    let native = result.ir().native.namespace_any("iges").unwrap();
     assert_eq!(native.arenas()["entities"].len(), 2);
     assert_eq!(result.ir().geometry.points.len(), 1);
     assert!(quarantined(&result, 3, ParameterDefect::DeclaredCountZero).is_empty());
@@ -366,7 +366,7 @@ fn two_declared_ranges_claiming_one_card_quarantine_both_records() {
 
     let result = decode(bytes);
 
-    let native = result.ir().native.namespace("iges").unwrap();
+    let native = result.ir().native.namespace_any("iges").unwrap();
     assert_eq!(native.arenas()["entities"].len(), 2);
     assert!(result.ir().geometry.points.is_empty());
     for sequence in [1, 3] {
