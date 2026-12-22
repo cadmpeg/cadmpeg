@@ -6037,10 +6037,12 @@ mod detached_legacy_sketch_tests {
             sketch_entities: Vec::new(),
         };
         let walked = |at, size, on_path| WalkedText {
+            outline: Default::default(),
             at,
             content: "Label A".to_owned(),
             position: [0.01, -0.02, 0.0],
             format: Some(WalkedCharFormat {
+                outline: Default::default(),
                 at: 0,
                 font: "Font A".to_owned(),
                 size,

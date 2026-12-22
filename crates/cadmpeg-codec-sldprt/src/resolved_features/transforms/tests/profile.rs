@@ -782,6 +782,7 @@ fn marker_backed_sketch_projects_endpoint_backed_lines_and_minor_arcs() {
     exact.texts.insert(
         "lane".to_owned(),
         vec![crate::carchive::reader::WalkedText {
+            outline: Default::default(),
             at: 101,
             content: "Label A".to_owned(),
             position: [0.001, 0.002, 0.003],

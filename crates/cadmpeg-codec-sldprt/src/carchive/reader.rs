@@ -469,9 +469,19 @@ pub(crate) struct PlaneObject {
     pub(crate) feature: Option<u32>,
 }
 
+/// Counted glyph data in a character format. Coordinates are in native metres.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub(crate) struct GlyphOutline {
+    pub(crate) loop_segment_counts: Vec<u32>,
+    pub(crate) segment_kinds: Vec<u32>,
+    pub(crate) segment_point_counts: Vec<u32>,
+    pub(crate) points: Vec<[f64; 3]>,
+}
+
 /// A `moDimText_c` object the walk read to its end (§2.3).
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct WalkedText {
+    pub(crate) outline: Arc<GlyphOutline>,
     /// Where its tag starts.
     pub(crate) at: usize,
     /// The text.
@@ -490,6 +500,7 @@ pub(crate) struct WalkedText {
 /// A `utCharFormat_c` object the walk read (§2.3).
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct WalkedCharFormat {
+    pub(crate) outline: Arc<GlyphOutline>,
     /// Where its tag starts.
     pub(crate) at: usize,
     /// The font.

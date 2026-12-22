@@ -243,6 +243,7 @@ fn a_text_writes_a_baseline_normal_per_character() {
     assert_eq!(
         reader.texts,
         [WalkedText {
+            outline: Default::default(),
             at: 0,
             content: "AB".to_owned(),
             position: [1.0, 2.0, 0.0],
@@ -306,10 +307,12 @@ fn a_text_records_its_font_cap_height_and_position() {
     assert_eq!(
         reader.texts,
         [WalkedText {
+            outline: Default::default(),
             at: 0,
             content: "AB".to_owned(),
             position: [0.01, -0.02, 0.0],
             format: Some(WalkedCharFormat {
+                outline: Default::default(),
                 at: 36,
                 font: "Font A".to_owned(),
                 size: TextSize::CapHeight(0.004),
@@ -955,4 +958,44 @@ fn a_polygon_reads_a_placeholder_handle_from_7000_with_its_zero_bytes() {
     let mut reader = Reader::new(&ctx, &bytes, 0, HashMap::new(), 0, Some(7000));
     super::super::rules::sketch::polygon(&mut reader, 7).expect("polygon entry");
     assert_eq!(reader.p, bytes.len());
+}
+
+#[test]
+fn a_character_format_keeps_counted_outline_segments_and_points() {
+    let arena = DecodeArena::new();
+    let (ctx, _root) =
+        DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::desktop()).expect("context");
+    let mut bytes = Vec::new();
+    put_cstring(&mut bytes, "Font A");
+    put_f64s(&mut bytes, &[0.004, 0.0, 0.0, 0.001, 1.0, 0.0, 0.0, 1.0]);
+    put_u32(&mut bytes, 0);
+    put_f64s(&mut bytes, &[0.02, 0.005, 0.0, 1.0]);
+    for value in [1, 2, 1, 2, 2, 4] {
+        put_u32(&mut bytes, value);
+    }
+    let points = [
+        [0.0, 0.0, 0.0],
+        [0.001, 0.0, 0.0],
+        [0.001, 0.0, 0.0],
+        [0.001, 0.001, 0.0],
+        [0.0, 0.001, 0.0],
+        [0.0, 0.0, 0.0],
+    ];
+    for point in points {
+        put_f64s(&mut bytes, &point);
+    }
+    let mut reader = reader_over(&ctx, &bytes);
+    super::super::rules::sketch::charformat(&mut reader).expect("counted outline");
+    assert_eq!(reader.p, bytes.len());
+    assert_eq!(
+        reader.char_formats[0].outline.as_ref(),
+        &crate::carchive::reader::GlyphOutline {
+            loop_segment_counts: vec![2],
+            segment_kinds: vec![1, 2],
+            segment_point_counts: vec![2, 4],
+            points: points.to_vec(),
+        }
+    );
+    let mut truncated = reader_over(&ctx, &bytes[..bytes.len() - 8]);
+    assert!(super::super::rules::sketch::charformat(&mut truncated).is_err());
 }
