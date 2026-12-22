@@ -503,20 +503,24 @@ fn divide_loop_regions(
     }))
 }
 
-/// The profile that the stored rings of the Extrude of `scope` state.
+/// The profile that the stored rings of the Extrude of `scope` state. The
+/// reading has a work budget of its own, so it leaves the budget that the
+/// profiles of the design share unchanged.
 fn own_ring_profile(
     scope: &DesignParameterScope,
     selection: &SketchCurveSelectionResolution<'_>,
     resolution: &ExtrudeProfileResolution<'_>,
 ) -> Result<Option<crate::design::profiles::PlanarProfileRef>, CodecError> {
-    let scoped = resolution.scoped(histories_for_scope(
-        &scope.id,
-        resolution.scope_histories,
-        resolution.histories,
-    ));
-    let assumed_before = scoped.profile_work.assumed_flags();
+    let work = resolution.profile_work.with_isolated_flags();
+    let histories =
+        histories_for_scope(&scope.id, resolution.scope_histories, resolution.histories);
+    let scoped = ExtrudeProfileResolution {
+        profile_work: &work,
+        ..*resolution
+    }
+    .scoped(histories);
     let own = own_rings::of_extrude(scope, selection, scoped)?;
-    scoped.profile_work.set_assumed_flags(assumed_before);
+    resolution.profile_work.note_skips_of(&work);
     Ok(own)
 }
 
