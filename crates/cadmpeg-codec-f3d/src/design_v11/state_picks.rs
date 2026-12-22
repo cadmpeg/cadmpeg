@@ -3857,16 +3857,18 @@ impl FeatureWalker<'_, '_> {
                 self.assumed_datum.set(true);
             }
         }
+        let link_confirmed = tail.zip(tail_key).is_some_and(|(tail, key)| {
+            historical_brep_source(&tail.history) == self.brep_source
+                && self
+                    .slots
+                    .bodies
+                    .get(&key)
+                    .and_then(Option::as_ref)
+                    .is_some_and(|recipe| recipe.body == Some(tail.slot))
+        });
         let link_assumed = kind == EntityKind::Body
-            && tail_key.is_some_and(|key| {
-                self.slots.links_over_clauses.contains(&key)
-                    && !tail.is_some_and(|tail| {
-                        historical_brep_source(&tail.history) == self.brep_source
-                            && self.slots.bodies.get(&key).is_some_and(|recipe| {
-                                recipe.is_some_and(|recipe| recipe.body == Some(tail.slot))
-                            })
-                    })
-            });
+            && !link_confirmed
+            && tail_key.is_some_and(|key| self.slots.links_over_clauses.contains(&key));
         if link_assumed {
             self.assumed_link.set(true);
         }
