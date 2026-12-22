@@ -11,6 +11,7 @@ use crate::records::feature::scope::{
     DesignExtrudeScope, DesignParameterScope, DesignScopePayload,
 };
 use crate::records::topology::construction::DesignConstructionOperandRole;
+use crate::records::topology::entity_selection::DesignProfileRegionGroup;
 use crate::records::topology::extrude_selection::{
     DesignExtrudeSelectionGroupWire, DesignExtrudeSelectionMemberDraft,
 };
@@ -85,6 +86,14 @@ struct Bound {
 }
 
 impl Bound {
+    fn regions(&self) -> &[SketchProfileRegion] {
+        let ProfileRef::Planar(PlanarProfileRef::SketchRegions { regions, .. }) = &self.profile
+        else {
+            panic!("regions: {:?} {:?}", self.profile, self.losses);
+        };
+        regions.as_slice()
+    }
+
     fn holds(&self, code: F3dLossCode) -> bool {
         self.losses.iter().any(|loss| loss.code == code.kind())
     }
@@ -252,8 +261,8 @@ fn bind_form(
     }
 }
 
-/// The profile group of the scope and its one curve selection, with one region
-/// of the loops `stored`.
+/// The profile group of the scope and its one curve selection of the regions
+/// `stored`.
 fn profile_group(
     stored: Stored<'_>,
 ) -> (DesignConstructionOperandGroup, DesignProfileCurveSelection) {
@@ -263,27 +272,37 @@ fn profile_group(
         .unwrap();
     group.operand_role = DesignConstructionOperandRole::Other(DesignOperandRole::PROFILE);
     let mut selection = selection(10, 0, 0, true);
-    let mut offset = 588;
-    selection.groups[0].region = stored
-        .iter()
-        .map(|(_, hole, members)| {
-            let entries = members
+    let mut offset = 580;
+    selection.groups = stored
+        .chunk_by(|left, right| left.0 == right.0)
+        .map(|loops| {
+            offset += 8;
+            let region = loops
                 .iter()
-                .map(|(id, [piece, pieces])| {
-                    let entry = DesignProfileCurveEntry {
-                        primary_id: *id,
-                        primary_id_offset: offset,
-                        secondary_id: secondary(*id),
-                        entry_fields: [0, *piece, *pieces],
-                    };
-                    offset += 40;
-                    entry
+                .map(|(_, hole, members)| {
+                    let entries = members
+                        .iter()
+                        .map(|(id, [piece, pieces])| {
+                            let entry = DesignProfileCurveEntry {
+                                primary_id: *id,
+                                primary_id_offset: offset,
+                                secondary_id: secondary(*id),
+                                entry_fields: [0, *piece, *pieces],
+                            };
+                            offset += 40;
+                            entry
+                        })
+                        .collect();
+                    offset += 5;
+                    DesignProfileCurveLoop {
+                        entries,
+                        outer: !hole,
+                    }
                 })
                 .collect();
-            offset += 5;
-            DesignProfileCurveLoop {
-                entries,
-                outer: !hole,
+            DesignProfileRegionGroup {
+                region,
+                further: Vec::new(),
             }
         })
         .collect();
@@ -373,11 +392,10 @@ fn a_closed_ring_replaces_the_whole_loop_of_the_transition() {
 #[test]
 fn a_whole_loop_that_no_stored_curve_contradicts_is_an_assumption() {
     let bound = bind(&RECTANGLE, &LEFT_PART);
-    let ProfileRef::Planar(PlanarProfileRef::SketchProfiles { profiles, .. }) = &bound.profile
-    else {
-        panic!("the loop of the Sketch: {:?}", bound.losses);
-    };
-    assert_eq!(profiles.as_ref(), [0]);
+    assert_eq!(
+        bound.regions(),
+        [SketchProfileRegion::loops(0, Vec::new()).unwrap()]
+    );
     assert!(bound.holds(F3dLossCode::FeatureProfileTransitionRegionAssumed));
     assert!(bound.inferred);
 }
@@ -398,17 +416,15 @@ fn a_whole_loop_without_a_stored_curve_stays_native_with_a_loss() {
     assert!(bound.holds(F3dLossCode::FeatureProfileRegionUnresolved));
 }
 
-/// Two stored regions are the rectangle without the square, and a line of no
-/// ring divides that area. The transition shows the loops of both, so it also
-/// covers the square, and every curve around it is stored.
-#[test]
-fn closed_rings_replace_a_transition_that_also_covers_their_hole() {
+/// Bind two stored regions that are both the rectangle without the square. A
+/// line of no ring divides that area. The selection group names `picks`.
+fn bind_with_hole(picks: &[u64]) -> Bound {
     let mut segments = RECTANGLE.to_vec();
     segments.extend(SQUARE);
     segments.push((UNLISTED, (0.0, 5.0), (20.0, 5.0)));
     let outer = RECTANGLE.map(|(id, ..)| (id, [1, 1]));
     let hole = SQUARE.map(|(id, ..)| (id, [1, 1]));
-    let bound = bind_form(
+    bind_form(
         Form::Counted,
         &segments,
         &[&RECTANGLE, &SQUARE],
@@ -418,16 +434,20 @@ fn closed_rings_replace_a_transition_that_also_covers_their_hole() {
             (1, false, &outer),
             (1, true, &hole),
         ],
-        &[BOTTOM, SQUARE[0].0],
-    );
-    let ProfileRef::Planar(PlanarProfileRef::SketchRegions { regions, .. }) = &bound.profile else {
-        panic!("regions: {:?} {:?}", bound.profile, bound.losses);
-    };
+        picks,
+    )
+}
+
+/// The transition shows both loops, so it also covers the square, and every
+/// curve around it is stored.
+#[test]
+fn closed_rings_replace_a_transition_that_also_covers_their_hole() {
+    let bound = bind_with_hole(&[BOTTOM, SQUARE[0].0]);
     let [SketchProfileRegion::Trimmed {
         hole_boundaries, ..
-    }] = regions.as_slice()
+    }] = bound.regions()
     else {
-        panic!("one trimmed region: {regions:?}");
+        panic!("one trimmed region: {:?}", bound.profile);
     };
     assert_eq!(hole_boundaries.len(), 1);
     assert!(bound.losses.is_empty(), "{:?}", bound.losses);
@@ -443,10 +463,10 @@ fn the_open_rings_of_a_profile_group_can_contradict_a_whole_loop() {
         &[(0, false, &LEFT_PART)],
         &[],
     );
-    assert!(matches!(
-        &bound.profile,
-        ProfileRef::Planar(PlanarProfileRef::SketchProfiles { .. })
-    ));
+    assert_eq!(
+        bound.regions(),
+        [SketchProfileRegion::loops(0, Vec::new()).unwrap()]
+    );
     assert!(bound.holds(F3dLossCode::FeatureProfileTransitionRegionAssumed));
 
     let mut segments = RECTANGLE.to_vec();
@@ -468,4 +488,46 @@ fn the_open_rings_of_a_profile_group_can_contradict_a_whole_loop() {
     ));
     assert!(!bound.holds(F3dLossCode::FeatureProfileTransitionRegionAssumed));
     assert!(bound.holds(F3dLossCode::FeatureProfileRegionUnresolved));
+}
+
+/// The transition shows the rectangle. The profile states the square as its
+/// hole, because an index of a loop states no hole.
+#[test]
+fn a_whole_loop_that_agrees_with_closed_rings_states_their_hole() {
+    let bound = bind_with_hole(&[BOTTOM]);
+    assert_eq!(
+        bound.regions(),
+        [SketchProfileRegion::loops(0, vec![1]).unwrap()]
+    );
+    assert!(bound.losses.is_empty(), "{:?}", bound.losses);
+}
+
+/// One stored region lost a curve and the transition shows it. The other one
+/// closes and is not shown.
+#[test]
+fn a_closed_region_that_is_not_shown_joins_an_open_one() {
+    let mut segments = RECTANGLE.to_vec();
+    segments.extend(SQUARE.map(|(id, start, end)| {
+        let right = |(u, v): (f64, f64)| (u + 30.0, v);
+        (id, right(start), right(end))
+    }));
+    // A line across the square leaves it no face of the Sketch.
+    segments.push((UNLISTED, (38.0, 5.0), (42.0, 5.0)));
+    let square = SQUARE.map(|(id, ..)| (id, [1, 1]));
+    for form in [Form::Counted, Form::Group] {
+        let bound = bind_form(
+            form,
+            &segments,
+            &[&RECTANGLE],
+            &[(0, false, &LEFT_PART), (1, false, &square)],
+            &[],
+        );
+        let [SketchProfileRegion::Loops { .. }, SketchProfileRegion::Trimmed { outer_boundary, .. }] =
+            bound.regions()
+        else {
+            panic!("the loop and the square: {:?}", bound.profile);
+        };
+        assert_eq!(outer_boundary.as_slice().len(), 4);
+        assert!(bound.holds(F3dLossCode::FeatureProfileTransitionRegionAssumed));
+    }
 }

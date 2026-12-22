@@ -120,8 +120,10 @@ fn region_count(profile: &PlanarProfileRef) -> usize {
 
 #[test]
 fn regions_that_equal_the_closed_rings_agree() {
+    let shown = [1, 2].map(|index| SketchProfileRegion::loops(index, Vec::new()).unwrap());
+    let shown = PlanarProfileRef::sketch_regions(sketch_id(), shown.to_vec()).unwrap();
     let whole = stored(&[1, 2], &[1, 2], &[1, 2], true);
-    assert!(matches!(check(&loops(&[1, 2]), whole), Checked::Agrees));
+    assert!(matches!(check(&shown, whole), Checked::Agrees));
 }
 
 /// The transition shows one part of the profile, or one more.
@@ -166,17 +168,39 @@ fn closed_rings_replace_regions_that_cover_more() {
     ));
 }
 
-/// A selected loop of the Sketch leaves out the loops directly inside it.
+/// The regions of selected loops state each hole that the stored rings name.
 #[test]
-fn a_whole_loop_is_compared_without_the_loops_inside_it() {
-    assert!(matches!(
-        check(&loops(&[3]), ring_with_hole()),
-        Checked::Agrees
-    ));
-    assert!(matches!(
-        check(&loops(&[3]), stored(&[3], &[3], &[3], true)),
-        Checked::Stored(_)
-    ));
+fn a_whole_loop_leaves_out_the_stored_loops_inside_it() {
+    for (rings, holes) in [
+        (ring_with_hole(), vec![0]),
+        (stored(&[3], &[3], &[3], true), Vec::new()),
+    ] {
+        let Checked::Stored(profile) = check(&loops(&[3]), rings) else {
+            panic!("the stored rings");
+        };
+        let whole = SketchProfileRegion::loops(3, holes).unwrap();
+        assert_eq!(
+            profile,
+            PlanarProfileRef::sketch_regions(sketch_id(), vec![whole]).unwrap()
+        );
+    }
+}
+
+/// A lost curve of a stored ring can be the hole.
+#[test]
+fn a_whole_loop_leaves_out_its_loops_when_a_stored_curve_is_lost() {
+    let rings = Stored {
+        absent: true,
+        ..stored(&[3], &[3], &[], false)
+    };
+    let Checked::Assumed(profile) = check(&loops(&[3]), rings) else {
+        panic!("an assumption");
+    };
+    let whole = SketchProfileRegion::loops(3, vec![0]).unwrap();
+    assert_eq!(
+        profile,
+        PlanarProfileRef::sketch_regions(sketch_id(), vec![whole]).unwrap()
+    );
 }
 
 /// The large disc in four arcs. Arcs that run against their circle join in the
@@ -216,13 +240,16 @@ fn regions_that_no_open_ring_contradicts_are_assumed() {
 }
 
 /// A part whose rings close belongs to the profile, also when the transition
-/// does not show it.
+/// does not show it. The part can be a first region.
 #[test]
 fn a_closed_part_that_the_transition_does_not_show_is_added() {
-    let Checked::Assumed(profile) = check(&loops(&[1]), stored(&[1], &[1, 2], &[2], false)) else {
-        panic!("an assumption");
-    };
-    assert_eq!(region_count(&profile), 2);
+    for outline in [&[1][..], &[1, 2]] {
+        let rings = stored(outline, &[1, 2], &[2], false);
+        let Checked::Assumed(profile) = check(&loops(&[1]), rings) else {
+            panic!("an assumption: {outline:?}");
+        };
+        assert_eq!(region_count(&profile), 2);
+    }
 }
 
 #[test]

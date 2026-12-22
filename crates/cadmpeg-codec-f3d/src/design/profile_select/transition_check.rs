@@ -12,7 +12,7 @@ use crate::design::geometry::{
     point_in_polygon, profile_nesting, sketch_geometry_parameter_range, BoundaryCarrier,
 };
 use crate::design::profiles::{PlanarProfileRef, SketchProfileBoundaryUse, SketchProfileRegion};
-use crate::design::sketches::{Sketch, SketchGeometry};
+use crate::design::sketches::{Sketch, SketchEntityUse, SketchGeometry};
 use crate::records::topology::construction::DesignConstructionOperandGroup;
 use crate::records::topology::sketch_profile::DesignSketchProfileOperand;
 use cadmpeg_core::CodecError;
@@ -27,11 +27,11 @@ const CHORDS_PER_USE: u32 = 32;
 
 /// What the stored rings say about the regions of a transition.
 pub(super) enum Checked {
-    /// The regions cover the area that the rings state.
+    /// The regions are parts of the Sketch that cover the area of the rings.
     Agrees,
     /// Nothing contradicts these regions, and not every ring closes.
     Assumed(PlanarProfileRef),
-    /// Every ring closes, and the rings state these other regions.
+    /// Every ring closes, and the rings state these regions.
     Stored(PlanarProfileRef),
     /// The regions contradict the rings, and not every ring closes.
     Refused,
@@ -188,7 +188,7 @@ fn of_group(
     resolution: ScopedExtrudeProfileResolution<'_>,
 ) -> Result<Option<Stored>, CodecError> {
     let Some(own) = own_rings::of_extrude(scope, selection, resolution)? else {
-        return Ok(of_open_group(scope, sketch, selection));
+        return of_open_group(scope, sketch, selection, resolution);
     };
     let PlanarProfileRef::SketchRegions {
         sketch: owner,
@@ -219,25 +219,25 @@ fn of_group(
     }))
 }
 
-/// The curves of a profile group whose rings do not all close.
+/// The curves of a profile group whose rings do not all close, and the regions
+/// whose rings do.
 fn of_open_group(
     scope: &DesignParameterScope,
     sketch: &Sketch,
     selection: &SketchCurveSelectionResolution<'_>,
-) -> Option<Stored> {
+    resolution: ScopedExtrudeProfileResolution<'_>,
+) -> Result<Option<Stored>, CodecError> {
     let mut groups = profile_groups(scope, selection);
-    let group = groups.next().filter(|_| groups.next().is_none())?;
-    let stream = native_stream(&group.id)?;
-    let (owner, entries) = profile_curve_selection_candidates(
-        group,
-        stream,
-        &selection.path_resolution(),
-        true,
-        true,
-    )?;
-    if owner != sketch.id {
-        return None;
-    }
+    let (Some(group), None) = (groups.next(), groups.next()) else {
+        return Ok(None);
+    };
+    let stream = native_stream(&group.id);
+    let candidates = stream.and_then(|stream| {
+        profile_curve_selection_candidates(group, stream, &selection.path_resolution(), true, true)
+    });
+    let Some((owner, entries)) = candidates.filter(|(owner, _)| *owner == sketch.id) else {
+        return Ok(None);
+    };
     let mut entries = entries.into_iter();
     let mut stored = Stored {
         outline: HashSet::new(),
@@ -247,28 +247,65 @@ fn of_open_group(
         absent: false,
     };
     for (ordinal, member) in group.members().iter().enumerate() {
-        let member = selection.profile_curves.iter().find(|curves| {
-            native_stream(&curves.id) == Some(stream)
+        let Some(member) = selection.profile_curves.iter().find(|curves| {
+            native_stream(&curves.id) == stream
                 && curves.scope_record_index == group.scope_record_index
                 && curves.group_record_index == group.record_index
                 && usize::try_from(curves.group_member_ordinal).ok() == Some(ordinal)
                 && curves.record_index == member.value
-        })?;
+        }) else {
+            return Ok(None);
+        };
         for group in &member.groups {
-            let first = group.region.iter().map(|ring| (true, ring));
-            let further = group.further.iter().flatten().map(|ring| (false, ring));
-            for (first, ring) in first.chain(further) {
-                for curves in entries.by_ref().take(ring.entries.len()) {
-                    stored.absent |= curves.is_empty();
-                    if let ([curve], true) = (curves.as_slice(), first) {
-                        stored.outline.insert(curve.clone());
+            let parts = std::iter::once(&group.region).chain(&group.further);
+            for (position, loops) in parts.enumerate() {
+                let first = position == 0;
+                let mut exterior = Vec::new();
+                let mut holes = Vec::new();
+                let mut held = true;
+                for stored_loop in loops {
+                    let mut ring = Ring::new();
+                    for (entry, curves) in stored_loop.entries.iter().zip(entries.by_ref()) {
+                        stored.absent |= curves.is_empty();
+                        if let ([direction @ (0 | 1), piece, pieces], [curve]) =
+                            (entry.entry_fields, curves.as_slice())
+                        {
+                            ring.push((
+                                SketchEntityUse {
+                                    entity: curve.clone(),
+                                    reversed: direction == 1,
+                                },
+                                [piece, pieces],
+                            ));
+                        } else {
+                            held = false;
+                        }
+                        if let ([curve], true) = (curves.as_slice(), first) {
+                            stored.outline.insert(curve.clone());
+                        }
+                        stored.named.extend(curves);
                     }
-                    stored.named.extend(curves);
+                    if stored_loop.outer {
+                        exterior.push(ring);
+                    } else {
+                        holes.push(ring);
+                    }
+                }
+                // The further regions compose the first one.
+                let composed = first && !group.further.is_empty();
+                if composed || !held || exterior.len() != 1 {
+                    continue;
+                }
+                exterior.append(&mut holes);
+                if let Some(region) = own_rings::region(&exterior, sketch, resolution)? {
+                    if !stored.closed.contains(&region) {
+                        stored.closed.push(region);
+                    }
                 }
             }
         }
     }
-    Some(stored)
+    Ok(Some(stored))
 }
 
 fn compare(
@@ -277,31 +314,29 @@ fn compare(
     sketch: &Sketch,
     resolution: ScopedExtrudeProfileResolution<'_>,
 ) -> Result<Checked, CodecError> {
+    let regions = shown_regions(shown, &stored, sketch, resolution);
     if stored.complete {
-        if agrees(shown, &stored, sketch, resolution)? {
+        let agreeing = match regions {
+            Some(regions) if agrees(&regions, &stored, sketch, resolution)? => regions,
+            _ => stored.closed,
+        };
+        if matches!(shown, PlanarProfileRef::SketchRegions { regions, .. } if regions.as_slice() == agreeing)
+        {
             return Ok(Checked::Agrees);
         }
         return Ok(
-            PlanarProfileRef::sketch_regions(sketch.id.clone(), stored.closed)
+            PlanarProfileRef::sketch_regions(sketch.id.clone(), agreeing)
                 .map_or(Checked::Refused, Checked::Stored),
         );
     }
-    let Some(mut regions) = shown_regions(shown, |_| Some(Vec::new())) else {
+    let Some(mut regions) = regions else {
         return Ok(Checked::Refused);
     };
-    if !holds_outline(&regions, &stored, sketch, resolution)
-        || !(stored.absent || adds_no_outline(&regions, &stored, sketch, resolution))
-    {
-        return Ok(Checked::Refused);
-    }
     let mut lacking = Vec::new();
     for region in &stored.closed {
         if covers(&regions, region, sketch, resolution)? == Some(false) {
             lacking.push(region.clone());
         }
-    }
-    if lacking.is_empty() {
-        return Ok(Checked::Assumed(shown.clone()));
     }
     // A region inside a stored part that the regions lack divides that part.
     for region in &regions {
@@ -310,64 +345,75 @@ fn compare(
         }
     }
     regions.extend(lacking);
+    if !holds_outline(&regions, &stored, sketch, resolution)
+        || !(stored.absent || adds_no_outline(&regions, &stored, sketch, resolution))
+    {
+        return Ok(Checked::Refused);
+    }
     Ok(PlanarProfileRef::sketch_regions(sketch.id.clone(), regions)
         .map_or(Checked::Refused, Checked::Assumed))
 }
 
-/// Whether `shown` covers the area of the `stored` rings, which all close.
+/// Whether `regions` cover the area of the `stored` rings, which all close.
 /// The same curves are around both, every stored region lies in a shown one,
 /// and both areas are equal. `false` when this cannot be measured.
 fn agrees(
-    shown: &PlanarProfileRef,
+    regions: &[SketchProfileRegion],
     stored: &Stored,
     sketch: &Sketch,
     resolution: ScopedExtrudeProfileResolution<'_>,
 ) -> Result<bool, CodecError> {
-    let nesting = if matches!(shown, PlanarProfileRef::SketchProfiles { .. }) {
-        profile_nesting(sketch, resolution.entities, resolution.linear_tolerance)
-    } else {
-        None
-    };
-    // The profile of a whole loop leaves out the loops directly inside it.
-    let regions = shown_regions(shown, |index| {
-        nesting
-            .as_ref()?
-            .get(usize::try_from(index).ok()?)?
-            .iter()
-            .map(|hole| u32::try_from(*hole).ok())
-            .collect()
-    });
-    let Some(regions) = regions else {
-        return Ok(false);
-    };
-    if !holds_outline(&regions, stored, sketch, resolution)
-        || !adds_no_outline(&regions, stored, sketch, resolution)
-        || !same_area(&regions, &stored.closed, sketch, resolution)
+    if !holds_outline(regions, stored, sketch, resolution)
+        || !adds_no_outline(regions, stored, sketch, resolution)
+        || !same_area(regions, &stored.closed, sketch, resolution)
     {
         return Ok(false);
     }
     for region in &stored.closed {
-        if covers(&regions, region, sketch, resolution)? != Some(true) {
+        if covers(regions, region, sketch, resolution)? != Some(true) {
             return Ok(false);
         }
     }
     Ok(true)
 }
 
-/// The regions of `shown`. `holes` gives the holes of a whole loop.
+/// The regions of `shown`. A selected loop leaves out a loop directly inside
+/// it that the `stored` rings name. A stored curve that the Sketch lost can
+/// stand for each such loop, which is then left out too.
 fn shown_regions(
     shown: &PlanarProfileRef,
-    holes: impl Fn(u32) -> Option<Vec<u32>>,
+    stored: &Stored,
+    sketch: &Sketch,
+    resolution: ScopedExtrudeProfileResolution<'_>,
 ) -> Option<Vec<SketchProfileRegion>> {
-    match shown {
-        PlanarProfileRef::SketchProfiles { profiles, .. } => profiles
-            .as_slice()
-            .iter()
-            .map(|index| SketchProfileRegion::loops(*index, holes(*index)?).ok())
-            .collect(),
-        PlanarProfileRef::SketchRegions { regions, .. } => Some(regions.as_slice().to_vec()),
-        _ => None,
-    }
+    let profiles = match shown {
+        PlanarProfileRef::SketchProfiles { profiles, .. } => profiles,
+        PlanarProfileRef::SketchRegions { regions, .. } => {
+            return Some(regions.as_slice().to_vec())
+        }
+        _ => return None,
+    };
+    let nesting = profile_nesting(sketch, resolution.entities, resolution.linear_tolerance)?;
+    let left_out = |hole: usize| {
+        stored.absent
+            || sketch
+                .profiles
+                .get(hole)
+                .is_some_and(|uses| uses.iter().all(|use_| stored.named.contains(&use_.entity)))
+    };
+    profiles
+        .as_slice()
+        .iter()
+        .map(|index| {
+            let holes = nesting
+                .get(usize::try_from(*index).ok()?)?
+                .iter()
+                .filter(|hole| left_out(**hole))
+                .map(|hole| u32::try_from(*hole).ok())
+                .collect::<Option<Vec<_>>>()?;
+            SketchProfileRegion::loops(*index, holes).ok()
+        })
+        .collect()
 }
 
 /// Whether every held curve of the first stored regions is around `regions`.
