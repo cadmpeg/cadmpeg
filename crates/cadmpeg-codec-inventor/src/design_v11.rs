@@ -167,6 +167,21 @@ pub(crate) fn unproduced_bodies(ir: &CadIr) -> usize {
         .sum()
 }
 
+/// The members of an ordered container before its rollback.
+fn members_before_rollback<'a>(
+    members: &'a [Member],
+    rollback: Option<&Rollback>,
+) -> Result<&'a [Member], CodecError> {
+    let end = match rollback {
+        None | Some(Rollback::End) => members.len(),
+        Some(Rollback::Before(member)) => members
+            .iter()
+            .position(|candidate| candidate == member)
+            .ok_or_else(|| CodecError::malformed("Inventor v11 rollback names no member"))?,
+    };
+    Ok(&members[..end])
+}
+
 /// Whether a member before the rollback of `timeline` can change a state
 /// (§5.4), so that the member produces the timeline's current bodies (§5.5).
 pub(crate) fn timeline_produces(ir: &CadIr, timeline: &Container) -> Result<bool, CodecError> {
@@ -176,14 +191,7 @@ pub(crate) fn timeline_produces(ir: &CadIr, timeline: &Container) -> Result<bool
     else {
         return Ok(false);
     };
-    let end = match rollback {
-        None | Some(Rollback::End) => members.len(),
-        Some(Rollback::Before(member)) => members
-            .iter()
-            .position(|candidate| candidate == member)
-            .ok_or_else(|| CodecError::malformed("Inventor v11 rollback names no member"))?,
-    };
-    for member in &members[..end] {
+    for member in members_before_rollback(members, rollback.as_ref())? {
         let Member::Feature(id) = member else {
             continue;
         };

@@ -4,6 +4,7 @@ use crate::feature::node::{Node, NodeKind, Nodes};
 use crate::test_support::root_part_ir;
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
 use cadmpeg_core::text::NonBlankString;
+use cadmpeg_ir::design::container::Rollback;
 use cadmpeg_ir::design::ops::swept::Extrude;
 use cadmpeg_ir::design::options::{BooleanOp, SolidOutput};
 use cadmpeg_ir::design::selection::{Anchor, Picks, Selection};
@@ -128,6 +129,39 @@ fn suppressed_ambiguous_and_multiple_results_remain_native() {
     results[0].bodies.pop();
     results.push(result("first", "w1"));
     assert_eq!(producer(&ir, &results, &consumer, "w1"), None);
+}
+
+#[test]
+fn a_feature_after_the_rollback_is_not_a_producer() {
+    let (mut ir, _) = part(Boolean::NewBody, join());
+    let results = [result("first", "w1"), result("second", "w1")];
+    let [first, second] = [0, 1].map(|index| ir.design.features[index].id.clone());
+    for (rollback, expected) in [
+        (Rollback::End, Some(first.clone())),
+        (
+            Rollback::Before(Member::Feature(second.clone())),
+            Some(first.clone()),
+        ),
+        (Rollback::Before(Member::Feature(first.clone())), None),
+    ] {
+        for container in &mut ir.design.containers {
+            if let Container::Ordered { rollback: end, .. } = container {
+                *end = Some(rollback.clone());
+            }
+        }
+        assert_eq!(
+            producer(&ir, &results, &second, "w1"),
+            expected,
+            "{rollback:?}"
+        );
+        let mut projected = ir.clone();
+        project(&mut projected, &results).expect("project");
+        assert_eq!(
+            format!("{:?}", projected.design.features[1]).contains("FeatureResult"),
+            expected.is_some(),
+            "{rollback:?}"
+        );
+    }
 }
 
 #[test]

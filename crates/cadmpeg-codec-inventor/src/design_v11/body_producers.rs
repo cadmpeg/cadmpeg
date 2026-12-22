@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Persistent body operands joined to their first stored result.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::container::Container;
@@ -32,23 +32,32 @@ fn boolean(operation: &FeatureOperation) -> Option<&Boolean> {
 struct Timeline<'a> {
     /// The timeline and position of each feature, or none when it is held more than once.
     place: BTreeMap<&'a FeatureId, Option<(usize, usize)>>,
-    /// The features that create a new body, and whether each is active.
+    /// The features that create a new body, and whether each is active: not
+    /// suppressed, and before the rollback of its container.
     new_bodies: BTreeMap<&'a FeatureId, bool>,
 }
 
 impl<'a> Timeline<'a> {
-    fn new(ir: &'a CadIr) -> Self {
+    fn new(ir: &'a CadIr) -> Result<Self, CodecError> {
         let mut place = BTreeMap::new();
-        for (container, members) in ir
+        let mut reached = BTreeSet::new();
+        for (container, (members, rollback)) in ir
             .design
             .containers
             .iter()
             .filter_map(|container| match container {
-                Container::Ordered { members, .. } => Some(members),
+                Container::Ordered {
+                    members, rollback, ..
+                } => Some((members, rollback.as_ref())),
                 _ => None,
             })
             .enumerate()
         {
+            for member in super::members_before_rollback(members, rollback)? {
+                if let Member::Feature(id) = member {
+                    reached.insert(id);
+                }
+            }
             for (position, member) in members.iter().enumerate() {
                 if let Member::Feature(id) = member {
                     place
@@ -69,11 +78,12 @@ impl<'a> Timeline<'a> {
                 )
             })
             .map(|feature| {
-                let active = matches!(feature.suppressed, None | Some(Dimension::Literal(false)));
+                let active = matches!(feature.suppressed, None | Some(Dimension::Literal(false)))
+                    && reached.contains(&feature.id);
                 (&feature.id, active)
             })
             .collect();
-        Self { place, new_bodies }
+        Ok(Self { place, new_bodies })
     }
 
     fn position(&self, feature: &FeatureId) -> Option<(usize, usize)> {
@@ -124,12 +134,13 @@ fn producer(
     consumer: &FeatureId,
     wrapper: &str,
 ) -> Option<FeatureId> {
-    Timeline::new(ir).producer(listings(results).get(wrapper)?, consumer)
+    let timeline = Timeline::new(ir).expect("timeline");
+    timeline.producer(listings(results).get(wrapper)?, consumer)
 }
 
 pub(crate) fn project(ir: &mut CadIr, results: &[FeatureResult]) -> Result<(), CodecError> {
     let mut claims = BTreeMap::new();
-    let timeline = Timeline::new(ir);
+    let timeline = Timeline::new(ir)?;
     for (wrapper, listing) in listings(results) {
         for feature in &ir.design.features {
             if let Some(id) = timeline.producer(&listing, &feature.id) {
