@@ -676,6 +676,17 @@ fn assert_two_rgba_owners_bind(maps: &RgbaBodyMaps<'_>) {
     );
 
     let result = crate::test_support::native_fixture::decode_full(&f3d);
+    let validation = cadmpeg_ir::validate_neutral(result.ir()).unwrap();
+    assert!(validation.is_ok(), "{validation:#?}");
+    let native = crate::test_support::with_decode_context(|ctx| {
+        crate::validate::validate_native(ctx, result.ir()).expect("validate the native namespace")
+    });
+    assert!(
+        !native
+            .iter()
+            .any(|finding| finding.severity == cadmpeg_ir::report::Severity::Error),
+        "{native:#?}"
+    );
     assert_eq!(owner_losses(&result), 0);
     let model = &result.ir().model;
     assert_eq!(result.ir().geometry.bodies.len(), 2);
