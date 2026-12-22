@@ -356,7 +356,7 @@ fn decode_stream(
         let entries = entries
             .into_iter()
             .filter(|entry| {
-                !searched || !entry.locked.value && !(full && entry.word.maximum.is_some())
+                !searched || !(entry.locked.value || full && entry.word.maximum.is_some())
             })
             .collect::<FreedomEntries>();
         if searched && entries.is_empty() {
