@@ -1032,7 +1032,7 @@ fn formula_candidate_entity_limit_refuses_before_first_candidate() {
 fn standalone_definition_chain_does_not_charge_a_parameter_entity() {
     let bytes = crate::test_support::test_formula::standard_catpart_with_definition_chain_type(
         "Boolean",
-        &[0x84, 0x88, 0x82, 0x32, 4, 0, 0, 0, 0x81],
+        &[0x84, 0x88, 0x82, 0x32, 5, 0, 0, 0, 0x81],
     );
     let native = crate::native::CatiaNative::decode(&bytes);
     assert!(native
@@ -1428,7 +1428,7 @@ fn decode_rejects_a_formula_with_ambiguous_input_binding() {
 fn explicitly_consumed_boolean_chain_does_not_name_a_parameter() {
     let bytes = crate::test_support::test_formula::standard_catpart_with_definition_chain_type(
         "Boolean",
-        &[0x84, 0x88, 0x82, 0x32, 4, 0, 0, 0, 0x81],
+        &[0x84, 0x88, 0x82, 0x32, 5, 0, 0, 0, 0x81],
     );
     let native = crate::native::CatiaNative::decode(&bytes);
     let entity = native

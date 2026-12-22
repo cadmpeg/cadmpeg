@@ -606,8 +606,9 @@ fn read_compact_class_selector(bytes: &[u8], pos: usize) -> Option<(usize, usize
     None
 }
 
-/// Read a `7C07`/`7C0B` value-block catalog selector:
+/// Read a `7C0B` value-block catalog selector:
 /// `0x32 <zero_based:u32le>` (per spec §7.4) or compact `0x34..=0x7F` (`byte - 0x34`).
+/// A `7C07` payload shares only the compact form.
 fn read_value_selector(bytes: &[u8], pos: usize) -> Option<(usize, usize)> {
     let lead = *bytes.get(pos)?;
     if lead == 0x32 {
@@ -887,6 +888,14 @@ fn next_7c07_token(bytes: &[u8], at: usize) -> Option<(ValueToken, usize)> {
     }
     if (0xd1..=0xe4).contains(&lead) && at + 2 <= bytes.len() {
         return Some((ValueToken::Other, at + 2));
+    }
+    if lead == 0x32 {
+        if let Some(one_based) = View::u32_le_at(bytes, at + 1) {
+            let token = one_based.checked_sub(1).map_or(ValueToken::Other, |index| {
+                ValueToken::Selector(index_from_u32(index))
+            });
+            return Some((token, at + 5));
+        }
     }
     if let Some((idx, next)) = read_value_selector(bytes, at) {
         return Some((ValueToken::Selector(idx), next));
@@ -1438,7 +1447,7 @@ mod tests {
     }
 
     #[test]
-    fn compact_7c05_wide_selector_is_one_based_while_7c07_wide_selector_is_zero_based() {
+    fn compact_7c05_and_7c07_wide_selectors_are_one_based() {
         let catalog_entries = [
             "CATCatalogManager",
             "catalogManager",
@@ -1456,12 +1465,12 @@ mod tests {
         def_body.push(0xea);
         def_body.extend(1_u32.to_le_bytes());
 
-        // 7C07 value payload uses zero-based wide selector: 5 = MMAlias (idx 5), 6 = WideNamedBody (idx 6)
+        // 7C07 value payload uses one-based wide selector: 6 = MMAlias (idx 5), 7 = WideNamedBody (idx 6)
         let mut val_body = vec![0x32];
-        val_body.extend(5_u32.to_le_bytes());
+        val_body.extend(6_u32.to_le_bytes());
         val_body.push(0x37);
         val_body.push(0x32);
-        val_body.extend(6_u32.to_le_bytes());
+        val_body.extend(7_u32.to_le_bytes());
         val_body.extend([0xfe, 0xfe]);
 
         let mut prt = build_7c05_entity_raw(&def_body, &val_body);
@@ -1533,12 +1542,18 @@ mod tests {
         val_body.extend([0x3f, 0x37, 0x41]);
         // Real alias encoded with wide selector even though compact fits:
         val_body.push(0x32);
-        val_body.extend(11_u32.to_le_bytes());
+        val_body.extend(12_u32.to_le_bytes());
         val_body.push(0x37);
         val_body.push(0x42);
         val_body.extend([0xfe, 0xfe]);
 
         assert_eq!(extract_mm_alias(&val_body, 11, 20), Some(14));
+
+        // A stored zero names no entry, and its four bytes stay one token.
+        assert_eq!(
+            extract_mm_alias(&[0x32, 0, 0, 0, 0, 0x3f, 0x37, 0x42], 11, 20),
+            Some(14)
+        );
     }
 
     #[test]

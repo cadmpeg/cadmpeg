@@ -30,6 +30,7 @@ use super::{read, selections};
 use crate::design::feature_project::hole::{
     hole_start_faces_only, HOLE_TAP_CLEARANCE, HOLE_TAP_SIMPLE,
 };
+use crate::design::feature_project::reverse_normal::{foreign_bodies, unverified_bodies};
 use crate::history::body_closures::stable_ref;
 use crate::loss::F3dLossCode;
 use crate::records::feature::hole::{DesignHoleConstruction, DesignHoleScope};
@@ -119,7 +120,7 @@ pub(super) fn hole(stored: &DesignHoleScope, source: &mut Source<'_>) -> Option<
         extent,
         standard,
         thread: None,
-        targets: Some(Targets::unread(Anchor::Input)),
+        targets: Some(targets(source)),
         series: Vec::new(),
         native_options,
         source_settings: NativeOptions::new(),
@@ -140,6 +141,45 @@ pub(super) fn hole(stored: &DesignHoleScope, source: &mut Source<'_>) -> Option<
         tapped_bore(&hole, source);
     }
     Some(FeatureOperation::Hole(Box::new(hole)))
+}
+
+/// The participant bodies of the hole: the whole bodies of its one group of
+/// role `0x4` or, as an assumption, `0x8`.
+fn targets(source: &mut Source<'_>) -> Targets {
+    const BODIES: &str = "the target bodies";
+    let (read, scope) = (source.read, source.scope);
+    let types = read.index.design_types;
+    let mut groups = read.groups(scope).iter().copied().filter(|group| {
+        matches!(
+            group.role(),
+            DesignOperandRole::BODIES_A | DesignOperandRole::BODIES_B
+        )
+    });
+    let group = groups.next().filter(|group| {
+        groups.next().is_none()
+            && !group.members().is_empty()
+            && foreign_bodies(scope, group, types).is_empty()
+    });
+    let Some(group) = group else {
+        source.unread.push(BODIES);
+        return Targets::unread(Anchor::Input);
+    };
+    let unverified = unverified_bodies(scope, group, types);
+    if !unverified.is_empty() {
+        source.assume(
+            F3dLossCode::HoleParticipantBodyUnverified,
+            format_args!(
+                "the participant group members {unverified:?} are read as whole bodies, and the type table registers no record for them"
+            ),
+        );
+    }
+    if group.role() == DesignOperandRole::BODIES_B {
+        source.assume(
+            F3dLossCode::HoleParticipantBodiesAssumed,
+            "the members of its role-0x8 body group are read as its participant bodies (DR-4207)",
+        );
+    }
+    Targets::Selected(source.members(Some(group), BODIES))
 }
 
 /// The tap type of a tapped hole.
