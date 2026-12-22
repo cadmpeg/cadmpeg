@@ -247,3 +247,94 @@ fn trailing_current_and_unresolved_inert_items_emit_no_evaluation() {
     };
     assert_eq!([&b.of, &a.of], [&after("b"), &after("a")]);
 }
+
+#[test]
+fn coordinate_system_forwards_only_the_preceding_stored_state() {
+    let mut design = design(&["a", "frame", "b"], "b", Vec::new());
+    set_op(&mut design, "frame", native_inert("CoordinateSystem", None));
+    let (stored, reads) = two_state_fixture();
+    let outcome = run(
+        &design,
+        vec![bound(0, 1, None), Kind::NoState, bound(0, 2, Some(1))],
+        &stored,
+        &reads,
+        &[Consumed::default()],
+        &no_fidelity(),
+    );
+    assert!(outcome.losses.is_empty(), "{:#?}", outcome.losses);
+    let [frame, a] = outcome.evaluations.as_slice() else {
+        panic!("expected frame and a: {:#?}", outcome.evaluations);
+    };
+    assert_eq!(frame.of, after("frame"));
+    assert_eq!(content(frame).1.records.points, vec![point("p", 1.0)]);
+    assert_eq!(content(a).0, &StateBase::Evaluation(frame.id.clone()));
+    assert!(content(a).1.records.points.is_empty());
+    assert!(content(a).1.removed.is_empty());
+    assert!(frame.native_ref.is_none());
+}
+
+#[test]
+fn coordinate_system_bound_to_the_preceding_state_keeps_its_evaluation() {
+    let mut design = design(&["a", "frame", "b"], "b", Vec::new());
+    set_op(&mut design, "frame", native_inert("CoordinateSystem", None));
+    let (stored, reads) = two_state_fixture();
+    let outcome = run(
+        &design,
+        vec![
+            bound(0, 1, None),
+            bound(0, 1, Some(1)),
+            bound(0, 2, Some(1)),
+        ],
+        &stored,
+        &reads,
+        &[Consumed::default()],
+        &no_fidelity(),
+    );
+    assert!(outcome.losses.is_empty(), "{:#?}", outcome.losses);
+    let [frame, a] = outcome.evaluations.as_slice() else {
+        panic!("expected frame and a: {:#?}", outcome.evaluations);
+    };
+    assert_eq!([&frame.of, &a.of], [&after("frame"), &after("a")]);
+    assert_eq!(content(frame).1.records.points, vec![point("p", 1.0)]);
+    assert_eq!(content(a).0, &StateBase::Evaluation(frame.id.clone()));
+    assert!(content(a).1.records.points.is_empty());
+    assert!(frame.native_ref.is_some());
+}
+
+#[test]
+fn coordinate_system_bound_to_a_distinct_state_keeps_the_delta_of_that_state() {
+    let stored = vec![Stored {
+        name: "BREP.x",
+        states: &[1, 2, 3],
+    }];
+    let reads = vec![Ok(read(
+        3,
+        points(vec![point("p", 3.0)]),
+        vec![
+            (want(2, &[]), Ok(records(points(vec![point("p", 2.0)])))),
+            (want(1, &[]), Ok(records(points(vec![point("p", 1.0)])))),
+        ],
+    ))];
+    let mut design = design(&["a", "frame", "b"], "b", Vec::new());
+    set_op(&mut design, "frame", native_inert("CoordinateSystem", None));
+    let outcome = run(
+        &design,
+        vec![
+            bound(0, 1, None),
+            bound(0, 2, Some(1)),
+            bound(0, 3, Some(2)),
+        ],
+        &stored,
+        &reads,
+        &[Consumed::default()],
+        &no_fidelity(),
+    );
+    assert!(outcome.losses.is_empty(), "{:#?}", outcome.losses);
+    let [frame, a] = outcome.evaluations.as_slice() else {
+        panic!("expected frame and a: {:#?}", outcome.evaluations);
+    };
+    assert_eq!([&frame.of, &a.of], [&after("frame"), &after("a")]);
+    assert_eq!(content(frame).1.records.points, vec![point("p", 2.0)]);
+    assert_eq!(content(a).1.records.points, vec![point("p", 1.0)]);
+    assert!(frame.native_ref.is_some() && a.native_ref.is_some());
+}

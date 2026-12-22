@@ -469,6 +469,7 @@ pub(crate) mod manifest_fixture;
 pub(crate) mod protein_fixture;
 
 pub(crate) mod empty_attribute_occurrences;
+pub(crate) mod scope_stream;
 pub(crate) mod streams_fixture;
 
 pub(crate) mod timeline_fixture;
@@ -494,6 +495,7 @@ pub(crate) mod step_conversion;
 pub(crate) mod body_reference_tail_fixture;
 
 pub(crate) mod placement_construction;
+pub(crate) mod placement_frame_fixture;
 
 pub(crate) mod pipe;
 

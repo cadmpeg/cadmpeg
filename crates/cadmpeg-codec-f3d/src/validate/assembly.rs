@@ -815,10 +815,9 @@ pub(super) fn valid_component_pattern_occurrences(
         })
 }
 
-/// A joint motion's activation bytes belong to a record of one to three
-/// word-`3` freedom entries and sit where its layout places them: the lock
-/// byte inside the first entry, and the suppression and light-bulb bytes in
-/// one suffix after the last entry.
+/// A joint motion's activation bytes sit where its layout places them: the
+/// lock byte before the first freedom code, and the suppression and light-bulb
+/// bytes after the last entry. A motion without freedoms stores no lock.
 pub(super) fn joint_activation_offsets_hold(
     motion: &records::feature::joint_motion::DesignJointMotion,
 ) -> bool {
@@ -826,25 +825,36 @@ pub(super) fn joint_activation_offsets_hold(
     let Some(activation) = motion.activation else {
         return true;
     };
-    if !motion.entry_words.is_empty() || motion.freedoms.len() > 3 {
-        return false;
-    }
-    let (Some(first), Some(last)) = (motion.freedoms.first(), motion.freedoms.last()) else {
-        return false;
-    };
     let lock_to_code = u64_from_index(entry::CODE - entry::LOCKED);
     let suppressed_to_light_bulb = u64_from_index(suffix::LIGHT_BULB - suffix::SUPPRESSED);
     let code_to_entry_end = u64_from_index(entry::LEN - entry::CODE);
-    activation.locked.offset.checked_add(lock_to_code) == Some(first.offset)
+    let entries_hold = match (
+        activation.locked,
+        motion.freedoms.first(),
+        motion.freedoms.last(),
+    ) {
+        (None, None, None) => true,
+        // The expression of a driven entry stands between the lock byte and
+        // the code.
+        (Some(locked), Some(first), Some(last)) => {
+            locked
+                .offset
+                .checked_add(lock_to_code)
+                .is_some_and(|code| code <= first.offset)
+                && last
+                    .offset
+                    .checked_add(code_to_entry_end)
+                    .is_some_and(|entries_end| entries_end <= activation.suppressed.offset)
+        }
+        _ => false,
+    };
+    entries_hold
+        && motion.freedoms.len() <= 3
         && activation
             .suppressed
             .offset
             .checked_add(suppressed_to_light_bulb)
             == Some(activation.light_bulb.offset)
-        && last
-            .offset
-            .checked_add(code_to_entry_end)
-            .is_some_and(|entries_end| entries_end <= activation.suppressed.offset)
 }
 
 /// Validate the activation offsets of each joint motion.
