@@ -12,7 +12,8 @@ fn pair(peers: &[&str], definition: Option<&ProductDefinitionId>) -> HistoryPair
     HistoryPairOwner {
         peers: peers.iter().map(|name| body(name, None).id).collect(),
         definition: definition.cloned(),
-        root: false,
+        container_owner: None,
+        root_component: None,
     }
 }
 
@@ -191,9 +192,11 @@ fn history_only(key: u64) -> crate::records::bodies::DesignBodyBinding {
     .expect("a wire-valid history-only pair")
 }
 
-/// Where no current body gives an owner, the scope's root definition owns only
-/// the bodies of the root component; a body of a component keeps that
-/// component, and one of a component that the model does not hold has no owner.
+/// The scope's root definition owns the consumed bodies of a root component
+/// that the model does not hold, whether the container or the entity cluster
+/// names it, also where the current bodies of the history have another owner.
+/// A body of a component keeps that component, and one of a component that the
+/// model does not hold takes the owner of the current bodies, if any.
 #[test]
 fn only_the_consumed_bodies_of_the_root_component_take_the_root_definition() {
     let mut design = design(&["a", "tessellate"], "tessellate", Vec::new());
@@ -201,31 +204,60 @@ fn only_the_consumed_bodies_of_the_root_component_take_the_root_definition() {
         ProductDefinitionId::mint(format!("test:design:definition#{name}")).expect("identity")
     };
     let part = id("part");
+    let root_component = id("root-component");
+    let absent = id("absent");
     for held in [&design.scope.definition, &part] {
         let definition = ProductDefinition::new(held.clone(), Storage::Embedded);
         design.ir.model.product_definitions.push(definition);
     }
-    let current = design
-        .ir
-        .resolved_current_state(&design.scope.definition, &design.scope.at)
-        .expect("the current state");
-    let bindings = [1, 2, 3].map(history_only);
+    let bindings = [1, 2, 3, 4, 5].map(history_only);
     let pairs = [
-        (Some(&id("root-component")), true),
-        (Some(&part), false),
-        (Some(&id("absent")), false),
+        (Some(&root_component), None),
+        (Some(&part), None),
+        (Some(&absent), None),
+        (Some(&part), Some(&root_component)),
+        (Some(&part), Some(&absent)),
     ]
     .into_iter()
     .zip(&bindings)
-    .map(|((definition, root), binding)| {
+    .map(|((definition, container_owner), binding)| {
         let owner = HistoryPairOwner {
-            root,
+            container_owner: container_owner.cloned(),
+            root_component: Some(root_component.clone()),
             ..pair(&[], definition)
         };
         (binding.id().clone(), owner)
     })
     .collect::<std::collections::HashMap<_, _>>();
-    let history = History {
+    let root = design.scope.definition.clone();
+    let mut stated = BTreeMap::from([
+        (1, (root.clone(), Rule::Cluster)),
+        (2, (part.clone(), Rule::Cluster)),
+        (4, (root, Rule::Container)),
+        (5, (part.clone(), Rule::Cluster)),
+    ]);
+    let alone = consumed_of(&design, &pairs, &bindings, None);
+    assert_eq!(alone.owners, stated);
+    assert_eq!(alone.unowned, BTreeSet::from([3]));
+    stated.insert(3, (part.clone(), Rule::Assumed));
+    let beside = consumed_of(&design, &pairs, &bindings, Some(part));
+    assert_eq!(beside.owners, stated);
+    assert!(beside.unowned.is_empty());
+}
+
+/// The consumed bodies of the one history `BREP.x` whose current bodies have
+/// the owner `history`.
+fn consumed_of(
+    design: &Design,
+    pairs: &std::collections::HashMap<String, HistoryPairOwner>,
+    bindings: &[crate::records::bodies::DesignBodyBinding],
+    history: Option<ProductDefinitionId>,
+) -> Consumed {
+    let current = design
+        .ir
+        .resolved_current_state(&design.scope.definition, &design.scope.at)
+        .expect("the current state");
+    let history_blob = History {
         blob: HistoryBlob {
             stream: "BREP.x",
             width: RefWidth::Eight,
@@ -237,6 +269,7 @@ fn only_the_consumed_bodies_of_the_root_component_take_the_root_definition() {
         space: "f3d:brep:".to_owned(),
         states: BTreeMap::new(),
     };
+    let shared_ids = SharedDocumentIds::default();
     let consumed = crate::test_support::with_decode_policy(&DecodePolicy::desktop(), |ctx| {
         let reader = Reader {
             workers: 1,
@@ -246,24 +279,18 @@ fn only_the_consumed_bodies_of_the_root_component_take_the_root_definition() {
             fidelity: &no_fidelity(),
             scope: &design.scope,
             tails: &Tails::new(),
-            pairs: &pairs,
-            bindings: &bindings,
+            pairs,
+            bindings,
             body_states: &BTreeSet::new(),
+            shared_ids: &shared_ids,
+            digests: crate::design_v11::states::DigestCache::default(),
             losses: &mut Vec::new(),
+            head_consumed: &mut BTreeMap::new(),
         };
-        reader.consumed(&[history], &[None], &current)
+        reader.consumed(&[history_blob], &[history], &current)
     });
-    let [consumed] = consumed.as_slice() else {
-        panic!("one history")
-    };
-    assert_eq!(
-        consumed.owners,
-        BTreeMap::from([
-            (1, (design.scope.definition.clone(), Rule::Cluster)),
-            (2, (part, Rule::Cluster)),
-        ])
-    );
-    assert_eq!(consumed.unowned, BTreeSet::from([3]));
+    let [consumed] = consumed.try_into().ok().expect("one history");
+    consumed
 }
 
 #[test]
@@ -322,4 +349,87 @@ fn a_head_reads_its_keys_as_ordinals_when_one_pair_of_its_blob_does() {
     consumed.pair(3, "f3d:c".into(), false);
     assert!(consumed.ordinal_keys);
     assert_eq!(consumed.pairs.len(), 3);
+}
+
+#[test]
+fn a_consumed_body_prefers_its_proven_container_owner_without_a_fallback_loss() {
+    let mut design = design(
+        &["a", "combine", "c"],
+        "c",
+        vec![body("1", None), body("2", None)],
+    );
+    let part = ProductDefinitionId::mint("test:design:definition#part").expect("identity grammar");
+    let other =
+        ProductDefinitionId::mint("test:design:definition#other").expect("identity grammar");
+    let mut definition = ProductDefinition::new(part.clone(), Storage::Embedded);
+    definition.bodies = vec![body("2", None).id];
+    design.ir.model.product_definitions.push(definition);
+    let mut other_def = ProductDefinition::new(other.clone(), Storage::Embedded);
+    other_def.bodies = vec![body("1", None).id];
+    design.ir.model.product_definitions.push(other_def);
+    let current = design
+        .ir
+        .resolved_current_state(&design.scope.definition, &design.scope.at)
+        .expect("the current state");
+    let mut consumed = Consumed {
+        placed: BTreeMap::from([(77, Some(1))]),
+        ..Consumed::default()
+    };
+    consumed.own(
+        &BTreeMap::from([(
+            77,
+            HistoryPairOwner {
+                peers: vec![body("2", None).id].into_iter().collect(),
+                definition: Some(part.clone()),
+                container_owner: Some(other.clone()),
+                root_component: None,
+            },
+        )]),
+        &BTreeSet::from([&part, &other]),
+        None,
+        &current,
+    );
+    assert_eq!(
+        consumed.owners,
+        BTreeMap::from([(77, (other.clone(), Rule::Container))])
+    );
+    let head = Topology {
+        bodies: vec![body("1", None), body("2", None)],
+        ..Topology::default()
+    };
+    let mut stored = read(
+        3,
+        head.clone(),
+        vec![
+            (want(2, &[]), Ok(records(head.clone()))),
+            (
+                want(1, &[77]),
+                Ok(records(Topology {
+                    bodies: vec![body("1", None), body("2", None), body("tool", None)],
+                    ..Topology::default()
+                })),
+            ),
+        ],
+    );
+    stored.read.head_consumed = BTreeMap::from([(77, body("tool", None).id)]);
+    let outcome = run(
+        &design,
+        vec![
+            bound(0, 1, None),
+            bound(0, 2, Some(1)),
+            bound(0, 3, Some(2)),
+        ],
+        &[Stored {
+            name: "BREP.x",
+            states: &[1, 2, 3],
+        }],
+        &[Ok(stored)],
+        &[consumed],
+        &no_fidelity(),
+    );
+    assert!(
+        outcome.losses.is_empty(),
+        "unexpected losses: {:?}",
+        outcome.losses
+    );
 }

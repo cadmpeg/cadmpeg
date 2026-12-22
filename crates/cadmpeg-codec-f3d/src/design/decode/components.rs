@@ -837,14 +837,22 @@ fn parse_attributed_component_occurrence_frame(
                 1 => (DesignOccurrenceAttributeValue::Bool(true), after_kind + 1),
                 _ => return None,
             },
-            "IntrinsicMetaTypeHString" | "IntrinsicMetaTypeIString" => {
+            "IntrinsicMetaTypeHString" => {
+                let (text, after_text) =
+                    lp_ascii_filtered_view(frame, after_kind, 0..=frame.len(), |byte| {
+                        byte.is_ascii_graphic() || *byte == b' '
+                    })?;
+                (
+                    DesignOccurrenceAttributeValue::Text(text.to_owned()),
+                    after_text,
+                )
+            }
+            "IntrinsicMetaTypeIString" => {
                 let (text, after_text) = lp_utf16_bounded(frame, after_kind, 0..=frame.len() / 2)?;
-                let value = if kind == "IntrinsicMetaTypeIString" {
-                    DesignOccurrenceAttributeValue::InternedText(text)
-                } else {
-                    DesignOccurrenceAttributeValue::Text(text)
-                };
-                (value, after_text)
+                (
+                    DesignOccurrenceAttributeValue::InternedText(text),
+                    after_text,
+                )
             }
             _ => return None,
         };
@@ -854,14 +862,19 @@ fn parse_attributed_component_occurrence_frame(
         };
         at = after_value;
     }
-    let (property_names, persistent_key) = if let Some((names, key, end)) = (!unmarked)
-        .then(|| occurrence_property_prelude(ctx, frame, at, record_index, component))
-        .flatten()
+    let (property_names, property_map_record_index, persistent_key) = if let Some(prelude) =
+        (!unmarked)
+            .then(|| occurrence_property_prelude(ctx, frame, at, record_index, component))
+            .flatten()
     {
-        at = end;
-        (names, Some(key))
+        at = prelude.end;
+        (
+            prelude.names,
+            prelude.map_record_index,
+            Some(prelude.persistent_key),
+        )
     } else {
-        (Vec::new(), None)
+        (Vec::new(), None, None)
     };
     let ordinal_prefix = match ordinal_prefix_bytes {
         1 => match frame.get(at)? {
@@ -896,7 +909,11 @@ fn parse_attributed_component_occurrence_frame(
         + source_transform.as_ref().map_or(0, |_| MATRIX_BYTES);
     let (component_guid, after_component) = lp_utf16_bounded(frame, component_guid_at, 36..=36)?;
     let occurrence_key_at = after_component;
-    let (occurrence_key, after_key) = lp_utf16_bounded(frame, occurrence_key_at, 1..=36)?;
+    let (occurrence_key, after_key) = lp_utf16_bounded(
+        frame,
+        occurrence_key_at,
+        1..=crate::records::mesh::OCCURRENCE_KEY_UNIT_LIMIT,
+    )?;
     let mut key_end = after_key;
     let (key_record_index, key_segment_index) =
         match crate::bytes::take_owned_reference(frame, &mut key_end)? {
@@ -975,6 +992,7 @@ fn parse_attributed_component_occurrence_frame(
             attributes,
             property_names,
             persistent_key,
+            property_map_record_index,
             guid_marker,
             source_transform,
             ordinal_prefix,
@@ -1132,13 +1150,22 @@ fn leading_flag_component_occurrence(
     Some(occurrence)
 }
 
+/// The object prelude of an attributed occurrence frame.
+struct PropertyPrelude {
+    names: Vec<String>,
+    /// The record that maps the names to GUIDs, when the prelude names one.
+    map_record_index: Option<u64>,
+    persistent_key: String,
+    end: usize,
+}
+
 fn occurrence_property_prelude(
     ctx: &DecodeContext<'_>,
     frame: &[u8],
     at: usize,
     record_index: u32,
     component: (u64, Option<&str>),
-) -> Option<(Vec<String>, String, usize)> {
+) -> Option<PropertyPrelude> {
     if frame.get(at) != Some(&0) {
         return None;
     }
@@ -1161,17 +1188,26 @@ fn occurrence_property_prelude(
         return None;
     }
     at += 1;
-    if crate::bytes::take_reference(frame, &mut at)?.local()? != (u64::from(record_index), None)
-        || frame.get(at) != Some(&0)
-    {
+    if crate::bytes::take_reference(frame, &mut at)?.local()? != (u64::from(record_index), None) {
         return None;
     }
-    at += 1;
+    let map_record_index = match crate::bytes::take_owned_reference(frame, &mut at)? {
+        crate::bytes::Reference::Null => None,
+        reference => match reference.into_local()? {
+            (target, None) if target != 0 => Some(target),
+            _ => return None,
+        },
+    };
     if component_reference(frame, &mut at)? != component {
         return None;
     }
     let (key, end) = lp_utf16_bounded(frame, at, 1..=64)?;
-    Some((names, key, end))
+    Some(PropertyPrelude {
+        names,
+        map_record_index,
+        persistent_key: key,
+        end,
+    })
 }
 
 fn has_empty_attributes(frame: &[u8]) -> bool {
@@ -1629,6 +1665,15 @@ pub(crate) struct StreamComponents {
 }
 
 impl StreamComponents {
+    /// The definition of the root component: the one that the root instance
+    /// places, or the only one of a stream whose root instance names none.
+    pub(crate) fn root_definition(&self) -> Option<&ComponentDefinition> {
+        match self.root_component {
+            Some(record) => self.roots.get(&record),
+            None => self.roots.values().next().filter(|_| self.roots.len() == 1),
+        }
+    }
+
     pub(crate) fn cluster_owner(&self, entity: u64) -> Option<&ComponentDefinition> {
         let start = self
             .root_entities

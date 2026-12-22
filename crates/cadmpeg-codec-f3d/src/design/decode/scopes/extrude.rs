@@ -369,6 +369,9 @@ pub(super) fn exact_extrude_prologue_with_canonical_length(
     })
     .or_else(|| exact_legacy_distance_extrude_prologue(bytes, start, reference_count_at))
     .or_else(|| exact_slotted_extrude_prologue(bytes, start, reference_count_at, reference_members))
+    .or_else(|| {
+        exact_opaque_distance_extrude_prologue(bytes, start, reference_count_at, reference_members)
+    })
 }
 
 pub(super) fn extrude_prologue_loss(
@@ -387,8 +390,12 @@ pub(super) fn extrude_prologue_loss(
             reference_members,
             PrologueForm {
                 legacy_class_415_symmetric_distance: false,
-                typed,
-                any_direction: !typed,
+                spelling: if typed {
+                    PrologueSpelling::Typed
+                } else {
+                    PrologueSpelling::PlainAnyDirection
+                },
+                opaque_distance_word: true,
             },
             &mut failure,
         );
@@ -1210,8 +1217,8 @@ fn exact_current_extrude_prologue(
         reference_members,
         PrologueForm {
             legacy_class_415_symmetric_distance,
-            typed: false,
-            any_direction: false,
+            spelling: PrologueSpelling::Plain,
+            opaque_distance_word: false,
         },
         &mut "prologue layout",
     )
@@ -1232,11 +1239,55 @@ fn exact_slotted_extrude_prologue(
         reference_members,
         PrologueForm {
             legacy_class_415_symmetric_distance: false,
-            typed: false,
-            any_direction: true,
+            spelling: PrologueSpelling::PlainAnyDirection,
+            opaque_distance_word: false,
         },
         &mut "prologue layout",
     )
+}
+
+/// The current Extrude prologue of a solid one-sided distance that holds an
+/// opaque word in its target-option field. Every other form is tried first. An
+/// operation at offset 23 also starts the frame whose side extents are
+/// adjacent, which stores another field there, so that offset takes no word.
+fn exact_opaque_distance_extrude_prologue(
+    bytes: &[u8],
+    start: usize,
+    reference_count_at: usize,
+    reference_members: &[u32],
+) -> Option<DesignExtrudePrologue> {
+    [PrologueSpelling::Plain, PrologueSpelling::PlainAnyDirection]
+        .into_iter()
+        .find_map(|spelling| {
+            exact_current_extrude_prologue_with(
+                bytes,
+                start,
+                reference_count_at,
+                reference_members,
+                PrologueForm {
+                    legacy_class_415_symmetric_distance: false,
+                    spelling,
+                    opaque_distance_word: true,
+                },
+                &mut "prologue layout",
+            )
+        })
+}
+
+/// Whether an Extrude whose operation starts `operation` bytes into its scope
+/// can hold an opaque word in its target-option field.
+pub(crate) fn admits_opaque_distance_word(
+    operation: usize,
+    direction_face_extend: [u32; 2],
+    side_extents: [u32; 2],
+    solid: bool,
+    start: DesignExtrudeStart,
+) -> bool {
+    operation != offset_23_extrude_prologue::OPERATION
+        && direction_face_extend == [1, 2]
+        && side_extents == [1, 0]
+        && solid
+        && start == DesignExtrudeStart::ProfilePlane
 }
 
 /// The Extrude prologue of a typed-reference scope, which has only the
@@ -1254,19 +1305,32 @@ pub(super) fn exact_typed_extrude_prologue(
         reference_members,
         PrologueForm {
             legacy_class_415_symmetric_distance: false,
-            typed: true,
-            any_direction: false,
+            spelling: PrologueSpelling::Typed,
+            opaque_distance_word: true,
         },
         &mut "prologue layout",
     )
+}
+
+/// How the prologue spells its references, and the travel directions that the
+/// compact and shifted operation offsets take.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum PrologueSpelling {
+    /// Eleven-byte references, with one direction at those offsets.
+    Plain,
+    /// Eleven-byte references, with any direction at those offsets.
+    PlainAnyDirection,
+    /// 51-byte typed references.
+    Typed,
 }
 
 /// The prologue spelling and admission scope that one parse attempt accepts.
 #[derive(Clone, Copy)]
 struct PrologueForm {
     legacy_class_415_symmetric_distance: bool,
-    typed: bool,
-    any_direction: bool,
+    spelling: PrologueSpelling,
+    /// Whether a solid one-sided distance can hold any target-option word.
+    opaque_distance_word: bool,
 }
 
 /// The current Extrude prologue in one reference spelling. The typed form
@@ -1284,9 +1348,11 @@ fn exact_current_extrude_prologue_with(
 
     let PrologueForm {
         legacy_class_415_symmetric_distance,
-        typed,
-        any_direction,
+        spelling,
+        opaque_distance_word: admits_opaque_word,
     } = form;
+    let typed = spelling == PrologueSpelling::Typed;
+    let any_direction = spelling == PrologueSpelling::PlainAnyDirection;
 
     if legacy_class_415_symmetric_distance
         && (View::u32_le_at(bytes, start.checked_add(class_415::PREFIX_CONSTANT)?)? != 1
@@ -1737,12 +1803,18 @@ fn exact_current_extrude_prologue_with(
             (1, Some(tail)) => (Some(tail), None),
             (1, None) if mixed_to_face_control.is_some() => (None, None),
             (word, None)
-                if typed
-                    && operation_offset == start.checked_add(typed_prologue::OPERATION)?
-                    && direction_face_extend_values == [1, 2]
-                    && side_extent_discriminators == [1, 0]
-                    && solid_operation
-                    && start_support == DesignExtrudeStart::ProfilePlane =>
+                if admits_opaque_word
+                    && operation_offset
+                        .checked_sub(start)
+                        .is_some_and(|operation| {
+                            admits_opaque_distance_word(
+                                operation,
+                                direction_face_extend_values,
+                                side_extent_discriminators,
+                                solid_operation,
+                                start_support,
+                            )
+                        }) =>
             {
                 (
                     None,

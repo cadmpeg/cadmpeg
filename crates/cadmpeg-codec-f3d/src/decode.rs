@@ -209,7 +209,23 @@ fn unresolved_dimension_companion_count(
             pair.governing_companion_record_index,
         ));
     }
-    for frame in sources.annotation_frames {
+    let related = sketches
+        .constraints
+        .iter()
+        .map(|constraint| constraint.native_ref.as_deref())
+        .chain(
+            sketches
+                .spatial_constraints
+                .iter()
+                .map(|constraint| constraint.native_ref.as_deref()),
+        )
+        .flatten()
+        .collect::<HashSet<_>>();
+    for frame in sources
+        .annotation_frames
+        .iter()
+        .filter(|frame| frame.typed_paired_flag().is_none() || related.contains(frame.id.as_str()))
+    {
         insert_typed((
             crate::ids::native_stream(&frame.id).unwrap_or(crate::ids::DEFAULT_STREAM),
             frame.governing_companion_record_index,
@@ -2488,6 +2504,19 @@ impl<'a> F3dDecodeSession<'a> {
             },
             external,
         );
+        let history_back_owners =
+            crate::design::decode::component_bodies::history_back_reference_owners(
+                self.ctx,
+                self.scan,
+                &prereqs.design_body_bindings,
+            )?;
+        crate::design::components::attach_history_container_owners(
+            &mut self.history_owners,
+            &prereqs.design_body_bindings,
+            &history_back_owners,
+            &local_components,
+            &self.ir.model.product_definitions,
+        );
         self.report.losses.extend(external_losses);
         let has_assembly = self.ir.model.product_definitions.len() > 1
             || self.ir.model.occurrences.len() > 1
@@ -3079,6 +3108,7 @@ fn project_document(
                     walk: Some(&walk),
                     retain_member_scopes: false,
                     member_scope_histories: None,
+                    ..Default::default()
                 },
                 losses,
             )?;
@@ -4348,7 +4378,7 @@ pub(crate) struct AuthoredDecoded {
     pub(crate) history_owners:
         std::collections::HashMap<String, crate::design::components::HistoryPairOwner>,
     pub(crate) sketches: crate::design::sketches::Sketches,
-    tail_nodes: Option<Vec<crate::design::decode::body_reference_tails::TailBodyNodes>>,
+    pub(crate) tail_nodes: Option<Vec<crate::design::decode::body_reference_tails::TailBodyNodes>>,
     /// The stored records that the design reads.
     pub(crate) records: crate::design_v11::records::Records,
     /// The joints of the assembly scopes, in order of their ids.

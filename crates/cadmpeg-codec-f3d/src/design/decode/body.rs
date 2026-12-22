@@ -1305,6 +1305,11 @@ pub(crate) fn decode_design_body_bindings(
                 let history_only = memberships.complete
                     && owner.is_none()
                     && (consumers.is_some() || (hidden && cluster_owner.is_none()));
+                let effective_owner = match owner {
+                    Some(owner) => Some(owner),
+                    None if !history_only => memberships.back_owners.get(&binding.entity_suffix),
+                    None => None,
+                };
                 let body = if history_only {
                     None
                 } else {
@@ -1332,10 +1337,10 @@ pub(crate) fn decode_design_body_bindings(
                         blob_name: record.blob_name.clone(),
                         blob_name_offset: u64_from_index(record.blob_name_offset),
                         body: body.cloned(),
-                        component_owner: owner
+                        component_owner: effective_owner
                             .and_then(super::component_bodies::OwnerResolution::admitted)
                             .cloned(),
-                        component_owner_unresolved: owner
+                        component_owner_unresolved: effective_owner
                             .is_some_and(|owner| owner.admitted().is_none()),
                         history_only,
                         selector_ordinal,

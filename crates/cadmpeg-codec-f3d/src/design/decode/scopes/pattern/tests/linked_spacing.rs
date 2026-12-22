@@ -19,7 +19,7 @@ fn linked_spacing_direction_keeps_its_displacement_and_adjacent_distance_form() 
     assert_eq!(bytes.len(), 227);
     let direction = super::super::exact_rectangular_pattern_direction(&bytes, 0, 216, 20, 23, 10)
         .expect("linked spacing direction");
-    assert_eq!(direction.distance_type, 7);
+    assert_eq!(direction.entity_kind, 7);
     assert_eq!(direction.selection_record_index, 23);
     assert_eq!(direction.origin_offset, 25);
     assert_eq!(direction.displacement_offset, 49);
@@ -77,7 +77,7 @@ fn compact_unflagged_extent_direction_keeps_the_unit_axis() {
     bytes.remove(170);
     let direction = super::super::exact_rectangular_pattern_direction(&bytes, 0, 195, 20, 23, 10)
         .expect("unflagged compact extent");
-    assert_eq!(direction.distance_type, 8);
+    assert_eq!(direction.entity_kind, 8);
     assert_eq!(
         *direction.direction().unwrap().as_raw(),
         cadmpeg_ir::math::Vector3::new(0.0, 0.0, 1.0)
@@ -97,7 +97,7 @@ fn linked_extent_direction_reads_both_selection_kinds_and_the_unflagged_tail() {
             super::super::exact_rectangular_pattern_direction(bytes, 0, 215, 20, 23, 10)
         };
         let direction = parse(&bytes).expect("linked extent direction");
-        assert_eq!(direction.distance_type, 8);
+        assert_eq!(direction.entity_kind, 8);
         assert_eq!(
             *direction.direction().unwrap().as_raw(),
             cadmpeg_ir::math::Vector3::new(-1.0, 0.0, 0.0)

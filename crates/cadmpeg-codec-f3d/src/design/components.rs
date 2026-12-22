@@ -2187,10 +2187,26 @@ pub(crate) struct HistoryPairOwner {
     pub(crate) peers: BTreeSet<BodyId>,
     /// The definition of the naming space bound to its entity cluster.
     pub(crate) definition: Option<ProductDefinitionId>,
-    /// Whether that naming space is the one of the document's root component:
-    /// the component that the root instance places, or the only one of the
-    /// stream.
-    pub(crate) root: bool,
+    /// The definition proven by the body's `BodyPresentation` terminal
+    /// Body-container back-reference chain, when admitted.
+    pub(crate) container_owner: Option<ProductDefinitionId>,
+    /// The definition of the root component of the pair's document. The model
+    /// states a root component that holds no current body as the root
+    /// definition of its scope.
+    pub(crate) root_component: Option<ProductDefinitionId>,
+}
+
+/// The definition of the root component of the document of `components`, when
+/// one Design stream holds its components.
+fn document_root_component(
+    components: &BTreeMap<String, StreamComponents>,
+) -> Option<ProductDefinitionId> {
+    let mut streams = components
+        .values()
+        .filter(|components| !components.roots.is_empty());
+    let stream = streams.next().filter(|_| streams.next().is_none())?;
+    let root = stream.root_definition()?;
+    Some(crate::record_ids::neutral_component_id(&root.context_uuid))
 }
 
 /// The owner of each history-only pair of `bindings`, by pair id. A
@@ -2230,6 +2246,7 @@ pub(crate) fn history_pair_owners(
         };
         Some((stream.to_owned(), placement))
     };
+    let root_component = document_root_component(components);
     let mut live = std::collections::HashMap::<_, BTreeSet<BodyId>>::new();
     for binding in bindings.iter().filter(|binding| !binding.history_only) {
         let Some(body) = binding
@@ -2248,29 +2265,88 @@ pub(crate) fn history_pair_owners(
         .filter(|binding| binding.history_only)
         .filter_map(|binding| {
             let placement = place(binding)?;
-            let cluster = cluster(&placement.0, binding.entity_suffix);
-            let root = cluster.is_some_and(|cluster| {
-                components.get(&placement.0).is_some_and(|components| {
-                    components.roots.len() == 1
-                        || components
-                            .root_component
-                            .and_then(|record| components.roots.get(&record))
-                            .is_some_and(|root| root.root_entity == cluster.root_entity)
-                })
-            });
-            let definition =
-                cluster.map(|root| crate::record_ids::neutral_component_id(&root.context_uuid));
+            let definition = cluster(&placement.0, binding.entity_suffix)
+                .map(|root| crate::record_ids::neutral_component_id(&root.context_uuid));
             let peers = live.get(&placement).cloned().unwrap_or_default();
             Some((
                 binding.id().clone(),
                 HistoryPairOwner {
                     peers,
                     definition,
-                    root,
+                    container_owner: None,
+                    root_component: root_component.clone(),
                 },
             ))
         })
         .collect()
+}
+
+/// Attach proven Body-container component owners to `history_only` entries in
+/// `history_owners` without altering `DesignBodyBinding` invariants.
+pub(crate) fn attach_history_container_owners(
+    history_owners: &mut std::collections::HashMap<String, HistoryPairOwner>,
+    bindings: &[DesignBodyBinding],
+    back_owners: &BTreeMap<(String, u64), u64>,
+    components: &BTreeMap<String, StreamComponents>,
+    definitions: &[ProductDefinition],
+) {
+    if back_owners.is_empty() {
+        return;
+    }
+    let defined: BTreeSet<&ProductDefinitionId> = definitions
+        .iter()
+        .map(|definition| &definition.id)
+        .collect();
+    let document_root =
+        cadmpeg_ir::ids::ProductDefinitionId::mint("f3d:model:product-definition#root").ok();
+    let root_component = document_root_component(components);
+    let single_document_root = document_root
+        .as_ref()
+        .is_some_and(|root| defined.is_empty() || (defined.len() == 1 && defined.contains(root)));
+    for binding in bindings.iter().filter(|binding| binding.history_only) {
+        let Some(stream) = crate::ids::native_stream(binding.id()) else {
+            continue;
+        };
+        let Some(&component_id) = back_owners.get(&(stream.to_owned(), binding.entity_suffix))
+        else {
+            continue;
+        };
+        let owner = match components.get(stream) {
+            Some(stream_components) => {
+                let root_match = stream_components.roots.get(&component_id).or_else(|| {
+                    let mut matches = stream_components
+                        .roots
+                        .values()
+                        .filter(|root| root.root_entity == component_id);
+                    let first = matches.next()?;
+                    matches.next().is_none().then_some(first)
+                });
+                match root_match {
+                    Some(root) => {
+                        let id = crate::record_ids::neutral_component_id(&root.context_uuid);
+                        if defined.contains(&id) || root_component.as_ref() == Some(&id) {
+                            Some(id)
+                        } else if single_document_root
+                            && stream_components.root_definition() == Some(root)
+                        {
+                            document_root.clone()
+                        } else {
+                            None
+                        }
+                    }
+                    None if stream_components.roots.is_empty() && single_document_root => {
+                        document_root.clone()
+                    }
+                    None => None,
+                }
+            }
+            None if single_document_root => document_root.clone(),
+            None => None,
+        };
+        if let (Some(owner), Some(entry)) = (owner, history_owners.get_mut(binding.id().as_str())) {
+            entry.container_owner = Some(owner);
+        }
+    }
 }
 
 /// A Fusion component, which holds bodies and occurrences alike and has no

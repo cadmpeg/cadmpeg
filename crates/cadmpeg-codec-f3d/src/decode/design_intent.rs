@@ -987,6 +987,7 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
         given_up: related_given_up,
         mut scope_histories,
         scope_history_losses,
+        shell_wall_selections,
     } = extend_related_design_records(
         ctx,
         scan,
@@ -1135,6 +1136,14 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
         .try_into()
         .map_err(|error: String| CodecError::malformed(format_args!("{error}")))?;
     design.design_dimension_annotation_frames = annotations?;
+    let typed_frames =
+        frames::typed::decode_typed_dimension_frames(&dimension_inputs, headers, &mut losses)?;
+    design
+        .design_dimension_annotation_frames
+        .extend(typed_frames);
+    design
+        .design_dimension_annotation_frames
+        .sort_by(|a, b| a.id.cmp(&b.id));
     design.design_dimension_presentation_frames = presentations?;
     design.design_dimension_locus_groups = groups?;
     design.design_dimension_null_locus_pairs =
@@ -1525,12 +1534,10 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
         &mut losses,
     );
     losses.extend(std::mem::take(&mut bound_outputs.losses));
-    let shell_losses = crate::history::shell_walls::losses(
-        &design.design_parameter_scopes,
+    let shell_losses = crate::history::shell_walls::losses_from_selections(
+        &shell_wall_selections,
         &design.design_construction_operand_groups,
         &design.design_face_operands,
-        &scope_histories,
-        &design.asm_histories,
     );
     design.body_history_tails = body_tails;
     let (sketches, unprofiled, sketch_losses) = sketch_result?;
@@ -1961,6 +1968,8 @@ struct RelatedDesignOutcome {
     scope_histories: HashMap<String, String>,
     /// Losses collected while binding `scope_histories`.
     scope_history_losses: Vec<LossNote>,
+    /// Shell wall selections computed once and reused for recipe-vs-wall losses.
+    shell_wall_selections: Vec<crate::history::shell_walls::ShellWallSelection>,
 }
 
 /// Bind each `WorkPoint` input to its carrier, then the persistent subentity
@@ -2238,6 +2247,7 @@ fn extend_related_design_records(
             scan,
             &mut design.design_parameter_scopes,
             &design.design_record_headers,
+            &prereqs.design_types,
         )?;
     crate::design::decode::scopes::pipe::bind_constructions(
         scan,
@@ -2728,39 +2738,13 @@ fn extend_related_design_records(
         &design.asm_histories,
         &scope_histories,
     );
-    let (edge_operand_res, treatment_vertex_res, face_res) = crate::scoped::scope(|scope| {
-        let edge_identities = &mut design.design_edge_identity_operands;
-        let construction_identities = &design.design_construction_operand_identities;
+    let (vertex_setup_res, face_setup_res) = crate::scoped::scope(|scope| {
         let scopes = &design.design_parameter_scopes;
         let groups = &design.design_construction_operand_groups;
         let headers = &design.design_record_headers;
-        let histories = &design.asm_histories;
-        let scope_histories_ref = &scope_histories;
-        let lineage_scopes_ref = &lineage_scopes;
-        let edge_operands = &mut design.design_edge_operands;
         let recipes = &prereqs.construction_recipes;
         let design_types = &prereqs.design_types;
         let subentity_tags = geometry.persistent_subentity_tags;
-
-        let h_edge_id = scope.spawn(move || {
-            crate::history::selection::bind_edge_identity_history(
-                edge_identities,
-                construction_identities,
-                scopes,
-                crate::history::binding_histories::BindingHistories::Shared(histories),
-                scope_histories_ref,
-                lineage_scopes_ref,
-            );
-        });
-        let h_edge_op = scope.spawn(move || {
-            crate::history::edge_operand_history::bind_edge_operand_history_candidates_with_notes(
-                edge_operands,
-                scopes,
-                recipes,
-                crate::history::binding_histories::BindingHistories::Shared(histories),
-                scope_histories_ref,
-            )
-        });
         let h_vertex = scope.spawn(move || -> Result<_, CodecError> {
             let mut vertex_operands =
                 crate::design::decode::operands::edge_operands::decode_edge_treatment_vertex_operands(
@@ -2770,15 +2754,9 @@ fn extend_related_design_records(
                 &mut vertex_operands,
                 subentity_tags,
             );
-            crate::history::vertex_recipes::bind_edge_treatment_vertex_history(
-                &mut vertex_operands,
-                scopes,
-                histories,
-                scope_histories_ref,
-            )?;
             Ok(vertex_operands)
         });
-        let face_res = (|| -> Result<_, CodecError> {
+        let face_setup_res = (|| -> Result<_, CodecError> {
             let (mut face_operands, face_operand_losses) =
                 crate::design::decode::operands::face_operands::decode_face_operands(
                     ctx,
@@ -2794,33 +2772,37 @@ fn extend_related_design_records(
                 recipes,
                 subentity_tags,
             );
-            let face_history_losses =
-                crate::history::face_operand_history::bind_face_operand_history_candidates(
-                    ctx,
-                    &mut face_operands,
-                    scopes,
-                    groups,
-                    recipes,
-                    crate::history::binding_histories::BindingHistories::Shared(histories),
-                    scope_histories_ref,
-                )?;
-            Ok((face_operands, face_operand_losses, face_history_losses))
+            Ok((face_operands, face_operand_losses))
         })();
-        drop(h_edge_id.join());
-        let edge_operand_res = h_edge_op
-            .join()
-            .unwrap_or_else(|_| Err(CodecError::malformed("edge operand history binding failed")));
-        let treatment_vertex_res = h_vertex.join().unwrap_or_else(|_| {
+        let vertex_setup_res = h_vertex.join().unwrap_or_else(|_| {
             Err(CodecError::malformed(
-                "edge treatment vertex history binding failed",
+                "edge treatment vertex operand decode failed",
             ))
         });
-        (edge_operand_res, treatment_vertex_res, face_res)
+        (vertex_setup_res, face_setup_res)
     });
-    let (face_boundaries, edge_selection_notes) = edge_operand_res?;
+    let mut vertex_operands = vertex_setup_res?;
+    let (mut face_operands, face_operand_losses) = face_setup_res?;
+    let swept = crate::history::binding_histories::bind_related_history_sweep(
+        ctx,
+        crate::history::binding_histories::RelatedHistoryInputs {
+            edge_identities: &mut design.design_edge_identity_operands,
+            edge_operands: &mut design.design_edge_operands,
+            vertex_operands: &mut vertex_operands,
+            face_operands: &mut face_operands,
+            scopes: &design.design_parameter_scopes,
+            operand_groups: &design.design_construction_operand_groups,
+            recipes: &prereqs.construction_recipes,
+            histories: &design.asm_histories,
+            scope_histories: &scope_histories,
+            lineage_scopes: &lineage_scopes,
+        },
+    );
+    let (face_boundaries, edge_selection_notes) = swept.edge_operands?;
     design.asm_face_boundaries = face_boundaries;
-    design.design_edge_treatment_vertex_operands = treatment_vertex_res?;
-    let (face_operands, face_operand_losses, face_history_losses) = face_res?;
+    swept.vertex_operands?;
+    design.design_edge_treatment_vertex_operands = vertex_operands;
+    let face_history_losses = swept.face_losses?;
     crate::history::sketch_derivations::resolve_sketch_derivation_sources(
         ctx,
         scan,
@@ -2839,7 +2821,7 @@ fn extend_related_design_records(
     design.design_face_operands = face_operands;
     profile_losses.extend(face_operand_losses);
     profile_losses.extend(face_history_losses);
-    crate::history::shell_walls::bind_shell_wall_selections(
+    let shell_wall_selections = crate::history::shell_walls::bind_shell_wall_selections(
         &design.design_parameter_scopes,
         &mut design.design_construction_operand_groups,
         &design.design_face_operands,
@@ -2941,5 +2923,6 @@ fn extend_related_design_records(
         given_up,
         scope_histories,
         scope_history_losses,
+        shell_wall_selections,
     })
 }
