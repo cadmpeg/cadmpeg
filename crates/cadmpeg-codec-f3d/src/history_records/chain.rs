@@ -111,7 +111,9 @@ const RETAINED_CHECKPOINTS: usize = 8;
 const RETAINED_ENVELOPE_CHECKPOINTS: usize = 4;
 
 pub(crate) fn checkpoint_spacing(states_len: usize) -> usize {
-    (states_len / RETAINED_CHECKPOINTS).clamp(CHECKPOINT_SPACING, 128)
+    states_len
+        .div_ceil(RETAINED_CHECKPOINTS)
+        .clamp(CHECKPOINT_SPACING, 128)
 }
 
 /// The materialized member states. A state stays materialized while a caller

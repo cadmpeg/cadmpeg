@@ -2,6 +2,8 @@
 
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::{FeatureOperation as Operation, TimelineMarker};
+use cadmpeg_ir::design::ops::shared::PatternLayout;
+use cadmpeg_ir::design::options::{BodyForm, Boolean};
 use cadmpeg_ir::design::selection::Picks;
 
 use super::super::dressup::{dressed, unread};
@@ -90,4 +92,42 @@ fn a_modeled_thread_changes_the_body_that_the_next_feature_reads() {
 
     assert_eq!(loft_after("moCosmeticThread_c"), Some(Boolean::NewBody));
     assert_ne!(loft_after("moSweepThread_c"), Some(Boolean::NewBody));
+}
+
+/// States the operation of a feature of `class` with no operand records, and checks that the loss
+/// names its unread operands.
+fn stated(class: &str) -> Operation {
+    let mut operation = None;
+    dressed(
+        ("Feature", class),
+        &[],
+        |_| Vec::new(),
+        |feature, _, typed| {
+            unread(feature, typed);
+            operation = Some(feature.definition.operation.clone());
+        },
+    );
+    operation.expect("the feature is checked")
+}
+
+#[test]
+fn a_surface_revolve_makes_a_sheet_body_of_its_own() {
+    let Operation::Revolve(revolve) = stated("moRevolvRefSurf_c") else {
+        panic!("expected revolve")
+    };
+    assert_eq!(revolve.output.body, Some(BodyForm::Sheet));
+    assert_eq!(revolve.output.boolean, Some(Boolean::NewBody));
+}
+
+#[test]
+fn a_fill_pattern_a_face_replacement_and_a_composite_curve_state_their_operation() {
+    let Operation::Pattern(pattern) = stated("moAPattern_c") else {
+        panic!("expected pattern")
+    };
+    assert!(matches!(pattern.layout, PatternLayout::Native(_)));
+    assert!(matches!(
+        stated("moReplaceFace_c"),
+        Operation::ReplaceFaces(_)
+    ));
+    assert!(matches!(stated("moCompositeCurve_c"), Operation::Curve(_)));
 }

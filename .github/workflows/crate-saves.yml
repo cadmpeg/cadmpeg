@@ -1,0 +1,94 @@
+name: Crate saves
+
+# Builds the workspace crates below a codec, for the test jobs in ci.yml that
+# reuse them. It is a separate workflow so that a save does not wait behind the
+# running CI run of `main`, and a failed save does not fail one.
+on:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+# A push waits for the running save, and replaces a push that already waits.
+concurrency: crate-saves
+
+env:
+  CARGO_TERM_COLOR: always
+  # The values of ci.yml. Cargo builds other units under other values.
+  CARGO_INCREMENTAL: 0
+  CARGO_PROFILE_DEV_DEBUG: 0
+  CARGO_PROFILE_TEST_DEBUG: 0
+
+jobs:
+  save:
+    name: save the crates below the codecs
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    outputs:
+      key: ${{ steps.crates.outputs.key }}
+      found: ${{ steps.found.outputs.cache-hit }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7.0.1
+
+      - name: Key the crates
+        id: crates
+        env:
+          # The runner image's own Cargo. Most pushes find their save and end
+          # here, without an install of the pinned toolchain.
+          RUSTUP_TOOLCHAIN: stable
+        run: python3 scripts/ci_crate_reuse.py key >> "$GITHUB_OUTPUT"
+
+      - name: Look for the save
+        id: found
+        uses: actions/cache/restore@v6
+        with:
+          path: |
+            target/debug/.fingerprint
+            target/debug/build
+            target/debug/deps
+          key: ${{ steps.crates.outputs.key }}
+          lookup-only: true
+
+      - name: Install pinned toolchain
+        if: steps.found.outputs.cache-hit != 'true'
+        uses: ./.github/actions/pinned-rust
+
+      - name: Match cargo's job count to the runner
+        if: steps.found.outputs.cache-hit != 'true'
+        uses: ./.github/actions/cargo-job-count
+
+      - name: Build the crates
+        if: steps.found.outputs.cache-hit != 'true'
+        run: python3 scripts/ci_crate_reuse.py build
+
+      - name: Save the crates
+        if: steps.found.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6
+        with:
+          path: |
+            target/debug/.fingerprint
+            target/debug/build
+            target/debug/deps
+          key: ${{ steps.crates.outputs.key }}
+
+  delete:
+    name: delete the older saves
+    # `actions: write` can also start a release. The job that builds third-party
+    # code therefore does not have it.
+    needs: save
+    if: needs.save.outputs.found != 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: write
+    steps:
+      - name: Delete the older saves
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          KEY: ${{ needs.save.outputs.key }}
+        run: |
+          gh cache list --ref "$GITHUB_REF" --key crates- --json id,key \
+            --jq '.[] | select(.key != env.KEY) | .id' | xargs -r -n1 gh cache delete

@@ -22,9 +22,9 @@ import tomllib
 # These tools are covered by the complete Python suite and static CI checks.
 # New tools remain unclassified until their build inputs have been reviewed.
 PYTHON_ONLY = {
-    'check-codec-facade.py', 'check-deny-census.py', 'check-dialect-support.py',
-    'check-dialects.py', 'check-doc-anchors.py', 'check-fmt.py', 'check-fuzz-seeds.py',
-    'check-resource-caps.py',
+    'check-codec-facade.py', 'check-corpus-budget.py', 'check-deny-census.py',
+    'check-dialect-support.py', 'check-dialects.py', 'check-doc-anchors.py',
+    'check-fmt.py', 'check-fuzz-seeds.py', 'check-resource-caps.py',
     'check-source-policy.py', 'check-rust-policy.py', 'cut_release.py',
     'dialect_support_data.py', 'name-validation-rules.py', 'release-notes.py',
     'render-format-support.py', 'generate-annex-a.py',
