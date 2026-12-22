@@ -339,6 +339,9 @@ pub(crate) struct BrepFacts {
     pub(crate) history_boundary: Option<usize>,
     /// Pre-decoded header-only history index computed during container scan.
     pub(crate) cached_history_header: Option<CachedHistoryHeader>,
+    /// True when the scan deferred inflating and inspecting this BREP entry
+    /// until model selection chooses it.
+    pub(crate) lazy: bool,
 }
 
 /// The manifest-level kind of a scanned Fusion archive.
@@ -1196,6 +1199,7 @@ fn stored_payload<'a>(
 
 enum Payload<'a> {
     Discard,
+    LazyBrep,
     Stored(&'a [u8]),
     Expanded(Box<[u8]>),
     DeferredHistory { solved: Box<[u8]>, len: usize },
@@ -1229,6 +1233,10 @@ fn scan_in<'a, 'h: 'a>(
     let mut given_up = Vec::new();
     let mut stored_ranges = BTreeMap::new();
 
+    let wants_history = ctx.wants(cadmpeg_core::decode::Product::ModelingHistory)
+        || ctx.wants(cadmpeg_core::decode::Product::StoredStates)
+        || ctx.wants_native("f3d");
+    let lazy_breps = buffers.is_some() && !defer_members && !wants_history;
     let geometry = buffers.is_some()
         && !defer_members
         && ctx.depth() == cadmpeg_core::decode::DecodeDepth::Geometry
@@ -1272,9 +1280,15 @@ fn scan_in<'a, 'h: 'a>(
                         stored_payload(source_image, file).ok()?;
                         return Some((local.take_trace(), Payload::Discard, None));
                     }
+                    let is_brep_role =
+                        matches!(role, ContainerRole::BrepSmbh | ContainerRole::BrepSmb);
+                    if lazy_breps && is_brep_role {
+                        stored_payload(source_image, file).ok()?;
+                        return Some((local.take_trace(), Payload::LazyBrep, None));
+                    }
                     let view = archive.open(local, &file.name).ok()?;
-                    let cache_history_header = scope == ScanScope::Full && !geometry;
-                    let framing = matches!(role, ContainerRole::BrepSmbh | ContainerRole::BrepSmb)
+                    let cache_history_header = scope == ScanScope::Full && wants_history;
+                    let framing = is_brep_role
                         .then(|| inspect_brep_with_header(view.window(), cache_history_header));
                     let payload = if scan_only(role, &file.name) {
                         Payload::Discard
@@ -1346,12 +1360,28 @@ fn scan_in<'a, 'h: 'a>(
             });
             let mut framing = None;
             let mut solved = None;
+            let mut lazy_brep = false;
             let opened = if let (Some((payload, facts)), Some(buffers)) =
                 (staged, buffers.as_deref_mut())
             {
                 framing = facts;
                 let bytes = match payload {
                     Payload::Discard => None,
+                    Payload::LazyBrep => {
+                        lazy_brep = true;
+                        let len = usize::try_from(uncompressed_size).unwrap_or(0);
+                        buffers.breps.insert(
+                            name.clone(),
+                            BrepSource::deferred(
+                                Arc::clone(&archive),
+                                name.clone(),
+                                checkpoint.clone(),
+                                len,
+                            ),
+                        );
+                        deferred_breps.insert(name.clone(), checkpoint.clone());
+                        None
+                    }
                     Payload::Stored(bytes) => {
                         if is_brep {
                             buffers
@@ -1403,6 +1433,11 @@ fn scan_in<'a, 'h: 'a>(
                 ctx.run_part(|| {
                     if skip(role, &name) {
                         stored_payload(source_image, file).map(|_| None)
+                    } else if lazy_breps && is_brep {
+                        stored_payload(source_image, file).map(|_| {
+                            lazy_brep = true;
+                            None
+                        })
                     } else if geometry
                         && is_brep
                         && compression != cadmpeg_container::ZipCompression::Stored
@@ -1430,7 +1465,8 @@ fn scan_in<'a, 'h: 'a>(
                                 let view = ctx.with_arena(&temporary, |local| {
                                     archive.open(local, &file.name)
                                 })?;
-                                let cache_history_header = scope == ScanScope::Full && !geometry;
+                                let cache_history_header =
+                                    scope == ScanScope::Full && wants_history;
                                 let facts =
                                     inspect_brep_with_header(view.window(), cache_history_header);
                                 if facts.has_history() {
@@ -1481,7 +1517,7 @@ fn scan_in<'a, 'h: 'a>(
             let view = match opened {
                 Ok(view) => {
                     if deferred {
-                        deferred_members.insert(name.clone(), checkpoint);
+                        deferred_members.insert(name.clone(), checkpoint.clone());
                     } else if discard {
                         scanned_names.push(name.clone());
                     }
@@ -1601,11 +1637,38 @@ fn scan_in<'a, 'h: 'a>(
                     empty_history,
                     history_boundary,
                     cached_history_header,
+                    lazy: false,
                 });
                 if let (Some(bytes), Some(buffers)) = (solved, buffers.as_deref_mut()) {
                     scanned_names.push(name.clone());
                     buffers.solved.insert(name.clone(), bytes);
                 }
+            } else if lazy_brep {
+                if !deferred_breps.contains_key(&name) {
+                    let len = usize::try_from(uncompressed_size).unwrap_or(0);
+                    if let Some(buffers) = buffers.as_deref_mut() {
+                        buffers.breps.insert(
+                            name.clone(),
+                            BrepSource::deferred(
+                                Arc::clone(&archive),
+                                name.clone(),
+                                checkpoint.clone(),
+                                len,
+                            ),
+                        );
+                    }
+                    deferred_breps.insert(name.clone(), checkpoint.clone());
+                }
+                breps.push(BrepFacts {
+                    name: name.clone(),
+                    uncompressed_len: uncompressed_size,
+                    kernel: None,
+                    sha256: Sha256Digest::from_bytes([0; 32]),
+                    empty_history: false,
+                    history_boundary: None,
+                    cached_history_header: None,
+                    lazy: true,
+                });
             }
 
             let declared_storage = if file.encrypted {

@@ -1450,6 +1450,7 @@ fn try_decode_text_model(
                 sha256: cadmpeg_ir::hash::digest::Sha256Digest::digest(bytes),
                 history_boundary: None,
                 cached_history_header: None,
+                lazy: false,
             },
             decoded,
         ));
@@ -2940,7 +2941,12 @@ pub(crate) fn finish_standalone(
     )?;
     drop(histories);
     decoded.clear_projection_inputs();
-    decoded.retain_image(source_image)?;
+    if ctx.wants_native("f3d")
+        || ctx.wants(Product::ModelingHistory)
+        || ctx.wants(Product::StoredStates)
+    {
+        decoded.retain_image(source_image)?;
+    }
     compact_source_backed_native(&mut decoded.ir, &mut decoded.source_fidelity);
     Ok(decoded.into_decoded())
 }
@@ -3312,6 +3318,7 @@ fn decode_scanned_document<'a>(
     let mut brep_given_up = Vec::new();
     if !model_breps.is_empty() {
         let mut primary_model_brep = None;
+        let mut primary_kernel: Option<crate::container::KernelFraming> = None;
         let qualify_ids = model_selection.blob_names.len() > 1;
         let mut brep = Brep::default();
         let mut body_visibilities = Vec::new();
@@ -3372,7 +3379,10 @@ fn decode_scanned_document<'a>(
                                 reserve_remaining_brep_capacities(&mut brep, &totals);
                             }
                         }
-                        primary_model_brep.get_or_insert(candidate);
+                        if primary_model_brep.is_none() {
+                            primary_model_brep = Some(candidate);
+                            primary_kernel = stream.resolved_kernel;
+                        }
                         body_visibilities.extend(stream.visibilities);
                         brep.append(part);
                         decoded_brep_count += 1;
@@ -3383,10 +3393,16 @@ fn decode_scanned_document<'a>(
         )?;
         drop(selected);
         if let Some(primary_model_brep) = primary_model_brep {
+            let resolved_primary = primary_kernel.map(|kernel| {
+                let mut facts = primary_model_brep.clone();
+                facts.kernel = Some(kernel);
+                facts
+            });
+            let primary_ref = resolved_primary.as_ref().unwrap_or(primary_model_brep);
             let (session, path) = F3dDecodeSession::from_geometry(
                 ctx,
                 scan,
-                primary_model_brep,
+                primary_ref,
                 brep,
                 body_visibilities,
                 model_breps.len() - decoded_brep_count,
@@ -4479,10 +4495,16 @@ fn decode_result(
         cam::capture(ctx, scan, &mut ir)?;
     }
     report.losses.extend(saved_free_edge_bodies_loss(&ir));
-    let mut source_fidelity = cadmpeg_ir::SourceFidelity::with_annotations(
-        retained.annotations,
-        cadmpeg_ir::hash::digest::Sha256Digest::digest(scan.source_image),
-    );
+    let decode_digest = if ctx.wants_native("f3d")
+        || ctx.wants(Product::ModelingHistory)
+        || ctx.wants(Product::StoredStates)
+    {
+        cadmpeg_ir::hash::digest::Sha256Digest::digest(scan.source_image)
+    } else {
+        cadmpeg_ir::hash::digest::Sha256Digest::from_bytes([0; 32])
+    };
+    let mut source_fidelity =
+        cadmpeg_ir::SourceFidelity::with_annotations(retained.annotations, decode_digest);
     source_fidelity.attach_native_unknown_records(&mut ir, "f3d", retained.unknowns, ctx)?;
     // `header_losses` reported the losses of the scan's parts.
     commit_parts(
@@ -5751,6 +5773,7 @@ struct ModelStream {
     given_up: Vec<GivenUpPart>,
     part: Option<Brep>,
     visibilities: Vec<crate::records::bodies::BodyVisibility>,
+    resolved_kernel: Option<crate::container::KernelFraming>,
 }
 
 #[cfg_attr(test, derive(Default))]
@@ -5940,14 +5963,15 @@ impl SelectedBreps {
             only_history_bodies,
             ..
         } = self;
-        let Some(mut part) = try_decode_brep(
+        let (decoded_part, resolved_kernel) = try_decode_brep(
             ctx,
             scan,
             candidate,
             self.solved.get(&candidate.name).map(AsRef::as_ref),
-        )?
-        else {
-            let (cause, reason) = match candidate.kernel {
+        )?;
+        let Some(mut part) = decoded_part else {
+            let kernel = resolved_kernel.as_ref().or(candidate.kernel.as_ref());
+            let (cause, reason) = match kernel {
                 Some(crate::container::KernelFraming::Asm { .. }) => (
                     Cause::Unreadable,
                     "F3D BREP entry: its ASM record stream does not frame",
@@ -5978,6 +6002,7 @@ impl SelectedBreps {
                 given_up: given_up.into_iter().collect(),
                 part: None,
                 visibilities: Vec::new(),
+                resolved_kernel,
             });
         };
         let blob_name = candidate.name.rsplit('/').next().unwrap_or(&candidate.name);
@@ -6037,6 +6062,7 @@ impl SelectedBreps {
                 given_up,
                 part: None,
                 visibilities,
+                resolved_kernel,
             });
         }
         let mut body_selectors = match selected_body_keys.get(blob_name) {
@@ -6097,6 +6123,7 @@ impl SelectedBreps {
             given_up,
             part: Some(part),
             visibilities,
+            resolved_kernel,
         })
     }
 }
@@ -6109,13 +6136,64 @@ fn try_decode_brep(
     scan: &ContainerScan,
     brep_entry: &BrepFacts,
     solved: Option<&[u8]>,
-) -> Result<Option<Brep>, CodecError> {
+) -> Result<(Option<Brep>, Option<crate::container::KernelFraming>), CodecError> {
+    if brep_entry.lazy {
+        return scan.with_entry_bytes(&brep_entry.name, |bytes| {
+            let kernel = if asm_header::has_asm_magic(bytes) {
+                asm_header::parse(bytes).map(|header| crate::container::KernelFraming::Asm {
+                    solved_record_limit: asm_header::solved_record_limit_with_header(
+                        bytes, &header,
+                    ),
+                    header,
+                })
+            } else {
+                cadmpeg_asm::acis_header::parse(bytes).map(crate::container::KernelFraming::Acis)
+            };
+            let Some(crate::container::KernelFraming::Asm {
+                header,
+                solved_record_limit,
+            }) = kernel.as_ref()
+            else {
+                return Ok((None, kernel));
+            };
+            let Some(start) = asm_header::record_stream_start(bytes) else {
+                return Ok((None, kernel));
+            };
+            let framed = sab::frame_for_header(
+                ctx,
+                bytes,
+                start,
+                solved_record_limit.unwrap_or(bytes.len()),
+                header.width,
+                &header.metadata,
+                solved_record_limit.is_none(),
+            );
+            let records = match framed {
+                Ok(r) if !r.is_empty() => r,
+                Err(cadmpeg_asm::stream_error::StreamFailure::Resource(error)) => {
+                    return Err(error.into());
+                }
+                Err(cadmpeg_asm::stream_error::StreamFailure::Operation(error)) => {
+                    return Err(error.into_codec_error());
+                }
+                _ => return Ok((None, kernel)),
+            };
+            let decoded = brep::decode(
+                ctx,
+                &records,
+                bytes,
+                &brep_entry.name,
+                crate::ids::ID_FORMAT,
+            )?;
+            Ok((Some(decoded), kernel))
+        });
+    }
     let Some(crate::container::KernelFraming::Asm {
         header,
         solved_record_limit,
     }) = &brep_entry.kernel
     else {
-        return Ok(None);
+        return Ok((None, None));
     };
     let width = header.width;
 
@@ -6124,7 +6202,7 @@ fn try_decode_brep(
         None => scan.entry_bytes(&brep_entry.name)?,
     };
     let Some(start) = asm_header::record_stream_start(bytes) else {
-        return Ok(None);
+        return Ok((None, None));
     };
     // A stream without a delta-state boundary is history-less: its final
     // `End-of-ASM-data` record ends at EOF without the `0x11` terminator, so
@@ -6144,7 +6222,7 @@ fn try_decode_brep(
         Err(cadmpeg_asm::stream_error::StreamFailure::Operation(error)) => {
             return Err(error.into_codec_error());
         }
-        _ => return Ok(None),
+        _ => return Ok((None, None)),
     };
 
     brep::decode(
@@ -6154,7 +6232,7 @@ fn try_decode_brep(
         &brep_entry.name,
         crate::ids::ID_FORMAT,
     )
-    .map(Some)
+    .map(|decoded| (Some(decoded), None))
 }
 
 /// Assemble the IR document from the decoded B-rep graph.

@@ -442,6 +442,7 @@ fn decoded_text_brep_facts_keep_text_dialects_and_exclude_binary_routes() {
             .contains_key(cadmpeg_asm::dialect::DECLARED_REFERENCE_WIDTH));
         assert!(crate::decode::try_decode_brep(&ctx, &scan, &facts, None)
             .unwrap()
+            .0
             .is_none());
         scan.breps.push(facts);
         assert_eq!(crate::container::history_breps(&scan).count(), 0);
