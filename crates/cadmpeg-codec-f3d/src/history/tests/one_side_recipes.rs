@@ -92,7 +92,7 @@ fn bind(
     let (operand, notes) = bind_recipe(
         kind,
         &program,
-        &[("first", &[50]), ("second", &[50])],
+        &[&[("first", &[50])], &[("second", &[50])]],
         before,
         after,
     );
@@ -101,13 +101,16 @@ fn bind(
     (operand.resolved_edge_slot, notes)
 }
 
-/// The operand of a recipe `program` over one prefix reference for each
-/// `(token, Design references)` pair of `names`, read across the transition
-/// from `before` to `after`, and the notes of the reading.
+/// The names of one prefix reference, each a token and its Design references.
+pub(super) type Names<'a> = &'a [(&'a str, &'a [i64])];
+
+/// The operand of a recipe `program` over the prefix references
+/// `references`, read across the transition from `before` to `after`, and the
+/// notes of the reading.
 pub(super) fn bind_recipe(
     kind: DesignFeatureKind,
     program: &[i32],
-    names: &[(&str, &[i64])],
+    references: &[Names<'_>],
     before: AsmHistoricalTopology,
     after: AsmHistoricalTopology,
 ) -> (DesignEdgeOperand, Vec<String>) {
@@ -121,17 +124,22 @@ pub(super) fn bind_recipe(
             draft.layout_fixture_tail();
         })
         .unwrap();
-    let references = names
+    let references = references
         .iter()
         .enumerate()
-        .flat_map(|(ordinal, (token, design_references))| {
-            design_references.iter().map(move |design_reference| {
-                cadmpeg_core::json!({
-                    "selector": 1, "selector_offset": 0, "token": token, "token_offset": 0,
-                    "design_reference": design_reference, "design_reference_offset": 0,
-                    "operand_offset": ordinal + 1
+        .flat_map(|(operand, names)| {
+            names
+                .iter()
+                .enumerate()
+                .flat_map(move |(name, (token, design_references))| {
+                    design_references.iter().map(move |design_reference| {
+                        cadmpeg_core::json!({
+                            "selector": 1, "selector_offset": name, "token": token,
+                            "token_offset": name, "design_reference": design_reference,
+                            "design_reference_offset": 0, "operand_offset": operand + 1
+                        })
+                    })
                 })
-            })
         })
         .collect::<Vec<_>>();
     let mut operand: DesignEdgeOperand = json::from_value(cadmpeg_core::json!({

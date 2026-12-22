@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Edges that the two endpoint clauses of a `Fillet` or `Chamfer` recipe bind.
 
-use super::one_side_recipes::bind_recipe;
+use super::one_side_recipes::{bind_recipe, Names};
 use crate::history_records::{
     AsmHistoricalCoedge, AsmHistoricalEdge, AsmHistoricalPersistentSubentityTag,
     AsmHistoricalRelation, AsmHistoricalTopology,
@@ -148,7 +148,7 @@ const PLAIN: [i32; 7] = [-1, -1, 2, 0, -1, 1, -1];
 /// recipe over `references` across a transition that deletes `deleted`.
 fn read(
     program: &[i32],
-    references: &[(&str, &[i64])],
+    references: &[Names<'_>],
     names: &[(i64, &str, &[i64])],
     deleted: &[i64],
 ) -> (Vec<i64>, Option<i64>, Vec<String>) {
@@ -175,11 +175,11 @@ fn selects(edge: i64) -> (Vec<i64>, Option<i64>, Vec<String>) {
 
 /// The top face, the front face, the end faces and the notch walls, each with
 /// a prefix reference of its own.
-const REFERENCES: [(&str, &[i64]); 4] = [
-    ("top", &[50]),
-    ("front", &[50]),
-    ("end", &[50]),
-    ("wall", &[50]),
+const REFERENCES: [Names<'static>; 4] = [
+    &[("top", &[50])],
+    &[("front", &[50])],
+    &[("end", &[50])],
+    &[("wall", &[50])],
 ];
 const NAMES: [(i64, &str, &[i64]); 6] = [
     (TOP, "top", &[50]),
@@ -233,7 +233,7 @@ fn clauses_that_two_edges_match_leave_the_operand_unresolved() {
         "end" | "wall" => (face, "side", references),
         _ => (face, token, references),
     };
-    let references: [(&str, &[i64]); 3] = [("top", &[50]), ("front", &[50]), ("side", &[50])];
+    let references: [Names<'_>; 3] = [&[("top", &[50])], &[("front", &[50])], &[("side", &[50])]];
     assert_eq!(
         read(
             &program(&PLAIN, [&[0, 2, 1], &[1, 2, 0]]),
@@ -247,7 +247,11 @@ fn clauses_that_two_edges_match_leave_the_operand_unresolved() {
 
 #[test]
 fn faces_that_carry_every_design_reference_of_a_name_take_precedence() {
-    let references: [(&str, &[i64]); 3] = [("top", &[50]), ("front", &[50]), ("side", &[50, 60])];
+    let references: [Names<'_>; 3] = [
+        &[("top", &[50])],
+        &[("front", &[50])],
+        &[("side", &[50, 60])],
+    ];
     let program = program(&PLAIN, [&[0, 2, 1], &[1, 2, 0]]);
     let names = |walls: [&'static [i64]; 2]| -> [(i64, &'static str, &'static [i64]); 6] {
         [
@@ -280,7 +284,7 @@ fn faces_that_carry_every_design_reference_of_a_name_take_precedence() {
 
 #[test]
 fn a_recipe_with_a_reference_to_the_edge_counts_its_faces_after_it() {
-    let mut references = vec![("edge", &[50][..])];
+    let mut references: Vec<Names<'_>> = vec![&[("edge", &[50])]];
     references.extend(REFERENCES);
     assert_eq!(
         read(
@@ -302,4 +306,26 @@ fn clauses_bind_no_edge_whose_end_has_a_face_without_the_name() {
         &[LEFT, RIGHT],
     );
     assert_eq!(clause_edges, Vec::<i64>::new());
+}
+
+#[test]
+fn the_faces_of_any_name_of_a_reference_apply_last() {
+    // Another face carries both names of the third reference. No clause names
+    // that face, and each end of the edge has a face that carries one name.
+    let references: [Names<'_>; 3] = [
+        &[("top", &[50])],
+        &[("front", &[50])],
+        &[("end", &[50]), ("wall", &[50])],
+    ];
+    let mut names = NAMES.to_vec();
+    names.extend([(29, "end", &[50][..]), (29, "wall", &[50][..])]);
+    assert_eq!(
+        read(
+            &program(&PLAIN, [&[0, 2, 1], &[1, 2, 0]]),
+            &references,
+            &names,
+            &[TOP_END, LEFT],
+        ),
+        selects(LEFT)
+    );
 }

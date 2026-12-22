@@ -123,6 +123,52 @@ fn members_by_owner<'a>(
     }
 }
 
+/// The vertices at which each edge of a loop meets the next edge. That is one
+/// vertex, except in a loop of two edges between two vertices: its first edge
+/// gives both and its second edge gives none.
+///
+/// Two consecutive edges that share both vertices, such as the two uses of an
+/// edge that ends inside the face, meet at the end that the loop reaches by
+/// the first of them.
+fn loop_corner_vertices(
+    edges: &[i64],
+    endpoints: &HashMap<i64, Option<[i64; 2]>>,
+) -> Option<Vec<Vec<i64>>> {
+    let ends = edges
+        .iter()
+        .map(|edge| *endpoints.get(edge)?)
+        .collect::<Option<Vec<_>>>()?;
+    let count = ends.len();
+    let mut vertices = Vec::with_capacity(count);
+    for (ordinal, ends_here) in ends.iter().enumerate() {
+        let next = ends[(ordinal + 1) % count];
+        let shared = ends_here
+            .iter()
+            .copied()
+            .filter(|vertex| next.contains(vertex))
+            .collect::<BTreeSet<_>>();
+        vertices.push(match (shared.len(), count) {
+            (0, _) => return None,
+            (2, 2) if ordinal == 1 => return Some(vec![shared.into_iter().collect(), Vec::new()]),
+            (1, _) => shared.into_iter().collect(),
+            _ => Vec::new(),
+        });
+    }
+    let first = vertices
+        .iter()
+        .position(|shared: &Vec<i64>| !shared.is_empty())?;
+    for ordinal in (first + 1..first + count).map(|ordinal| ordinal % count) {
+        if vertices[ordinal].is_empty() {
+            let reached = vertices[(ordinal + count - 1) % count][0];
+            let vertex = ends[ordinal]
+                .into_iter()
+                .find(|vertex| *vertex != reached)?;
+            vertices[ordinal].push(vertex);
+        }
+    }
+    Some(vertices)
+}
+
 impl FaceRecipeIndex {
     pub(super) fn new(topology: &AsmHistoricalTopology) -> Self {
         let endpoints = super::topology_cache::endpoint_index(topology);
@@ -169,32 +215,20 @@ impl FaceRecipeIndex {
                     }
                     edges.push(row.edge);
                 }
-                for (ordinal, &edge) in edges.iter().enumerate() {
+                let Some(vertices) = loop_corner_vertices(&edges, &endpoints) else {
+                    return false;
+                };
+                for (ordinal, vertices) in vertices.into_iter().enumerate() {
+                    let edge = edges[ordinal];
                     let next = edges[(ordinal + 1) % edges.len()];
-                    let (Some(Some(left)), Some(Some(right))) =
-                        (endpoints.get(&edge), endpoints.get(&next))
-                    else {
-                        return false;
-                    };
-                    let shared: BTreeSet<_> = left
-                        .iter()
-                        .filter(|vertex| right.contains(vertex))
-                        .copied()
-                        .collect();
-                    let shared: Vec<_> = shared.into_iter().collect();
-                    let vertices = match shared.as_slice() {
-                        [vertex] => std::slice::from_ref(vertex),
-                        [_, _] if edges.len() == 2 && ordinal == 0 => shared.as_slice(),
-                        [_, _] if edges.len() == 2 => continue,
-                        _ => return false,
-                    };
-                    for &vertex in vertices {
+                    let ordered = edge != next && vertices.len() == 1;
+                    for vertex in vertices {
                         face_corners.push((
                             vertex,
                             Corner {
                                 face,
                                 edges: [edge, next],
-                                ordered: edges.len() > 2 && edge != next,
+                                ordered,
                             },
                         ));
                     }
@@ -274,17 +308,47 @@ impl FaceRecipeIndex {
         }
     }
 
-    /// The face fan at the one vertex of a closed edge: the two faces that
-    /// the edge bounds, when no other edge meets that vertex.
+    /// The faces around the one vertex of the closed `edge`: the corners of
+    /// one side of the edge, then those of the other side, each against the
+    /// coedges of the loops. A seam edge of a face that meets the vertex gives
+    /// that face two corners.
     fn closed_edge_fan(&self, edge: i64, vertex: i64) -> Option<Vec<i64>> {
         let corners = self.corners.get(&vertex)?;
-        let [first, second] = corners.as_slice() else {
+        if !self.corners_cover_vertex_edges(vertex, corners)
+            || corners
+                .iter()
+                .any(|corner| !corner.ordered && corner.edges[0] != corner.edges[1])
+        {
             return None;
+        }
+        let leaving_by = |edge: i64| {
+            corners
+                .iter()
+                .enumerate()
+                .filter(move |(_, corner)| corner.edges[1] == edge)
+                .map(|(index, _)| index)
         };
-        (first.edges == [edge, edge]
-            && second.edges == [edge, edge]
-            && self.corners_cover_vertex_edges(vertex, corners))
-        .then(|| vec![first.face, second.face])
+        let mut faces = Vec::new();
+        let mut visited = HashSet::new();
+        for start in leaving_by(edge) {
+            let mut index = start;
+            loop {
+                if !visited.insert(index) {
+                    return None;
+                }
+                faces.push(corners[index].face);
+                let arriving = corners[index].edges[0];
+                if arriving == edge {
+                    break;
+                }
+                let mut following = leaving_by(arriving);
+                index = following.next()?;
+                if following.next().is_some() {
+                    return None;
+                }
+            }
+        }
+        (leaving_by(edge).count() == 2 && visited.len() == corners.len()).then_some(faces)
     }
 
     fn branching_fan_matches(
