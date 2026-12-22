@@ -2100,7 +2100,7 @@ A resolved Sweep path retains its native operand seed. The input-state binding a
 
 Sweep scopes also carry a role-`0x0000004300000000` group followed by a path group, or a profile-carrier group followed by path and face groups without a separate profile-selection group. The compact Sweep prefix also occurs with a zero byte at the marker position in the [compact Sweep prologue](../layouts/f3d.md#compact_sweep_prologue), while the preceding u32 word is `1`.
 
-A Sweep scope body stores the section orientation as a u32 at 128 bytes after the result-operation u32 of a six-lane Sweep scope, and at 88 bytes after it in the compact two-lane Sweep scope. A u32 `1` follows the orientation u32, and the two bytes before the orientation u32 are zero. The [six-lane Sweep controls](../layouts/f3d.md#six_lane_sweep_controls) and the [two-lane Sweep controls](../layouts/f3d.md#two_lane_sweep_controls) give the offsets. Orientation `1` is Parallel: the section keeps the orientation of its start plane along the path. Orientation `2` is Perpendicular: the section stays perpendicular to the path tangent. The orientation, TwistAngle and TaperAngle are stored independently of each other. A path group stores the members of the path selection after tangent-chain expansion, and no record stores the chain selection setting. A path group member can be an edge-recipe operand that selects one edge of the preceding history topology.
+A Sweep scope body stores the section orientation as a u32 at 128 bytes after the result-operation u32 of a six-lane Sweep scope, and at 88 bytes after it in the compact two-lane Sweep scope. A u32 `1` follows the orientation u32, and the two bytes before the orientation u32 are zero. The [six-lane Sweep controls](../layouts/f3d.md#six_lane_sweep_controls) and the [two-lane Sweep controls](../layouts/f3d.md#two_lane_sweep_controls) give the offsets. Orientation `1` is Parallel: the section keeps the orientation of its start plane along the path. Orientation `2` is Perpendicular: the section stays perpendicular to the path tangent. In a six-lane Sweep scope whose lead flag, lead word and zero pair hold, both values belong to a Sweep without a guide rail, and a nullable reference at 94 bytes after the result-operation u32 names the guide-rail group. A non-null reference is ten bytes longer than a null one, so the orientation u32 is then at 138. The bytes at 12 and 13 then give the profile scaling: `1` and `1` are the Scale option, which scales the section in both of its directions, `1` and `0` are the Stretch option, which scales it toward the rail, and `0` and `0` are the option without scaling. Any other byte pair leaves the scaling unread. Such a Sweep with a guide rail stays perpendicular to the path. It stores orientation `3` when the rail ends at the plane normal to the end of the path, and `4` when the rail has its own full extent. Where TaperAngle is zero, the design operation states Scale and Stretch as the native scalings `f3d:sweep_rail_scale` and `f3d:sweep_rail_stretch`; a nonzero TaperAngle takes the place of the scaling. It states orientation `4` as the native option `f3d:sweep_rail_full_extent`. The turn of the section about the path is open in [DR-4231](f3d-open-items.md#dr-4231-turn-of-a-sweep-section-with-a-guide-rail). The orientation, TwistAngle and TaperAngle are stored independently of each other. A path group stores the members of the path selection after tangent-chain expansion, and no record stores the chain selection setting. A path group member can be an edge-recipe operand that selects one edge of the preceding history topology.
 
 After complete native admission, remaining Sweep definitions project as partial neutral Sweeps. Independently readable owner-local scalar lanes retain their values, including zero twist and taper. Missing or ambiguous values and selections remain unresolved. A `sweep:source` property retains the original scope candidates, construction groups, parameter owners, ordered parameter records, prefix bytes and bounded referenced record fragments. It also retains the source operation when the neutral result mode cannot carry it. Result-mode inference requires complete output binding and homogeneous known output kinds; a missing operation does not become new-body. A profile carrier without an exact neutral region binding retains its own indexed-header identity instead of selecting the whole Sketch. The assumptions and unresolved controls are recorded in [DR-620 and DR-621](f3d-open-items.md#dr-620-partial-sweep-sections-and-controls).
 
@@ -3252,17 +3252,16 @@ occurrence records of type `CE2913AA-CFE0-4F04-9102-24424ED3BCFA` version 2.
 Each freedom entry stores the lock byte at entry offset 4: `1` locks the
 joint and `0` leaves it free. Entry offsets count from the u32 slot count. Every entry
 of one motion record stores the same lock byte. Entry offset 21 stores the u32
-freedom code when the expression is empty. A motion record outside the compact As-built form that names its
-joint at offset 24, where the joint's `Assemble` scope follows the joint
-record, ends with a 64-byte suffix when each of its entries stores word `3`. Suffix offset 0 stores the
+freedom code when the expression is empty. A version-3 motion record
+stores its state directly after the six slots. State offset 0 stores the
 suppression byte: `1` suppresses the joint and `0` keeps it active. The
 suppression byte gives the suppression of the joint's `Assemble` feature where
-its scope tail and the active row state none. Offset 1
-stores the joint type: `1` revolute, `2` slider, `3` cylindrical, `4`
-pin-slot, `5` planar, and `6` ball. A revolute or slider record stores one
-freedom entry, a cylindrical or pin-slot record two, and a planar or ball
-record three. Offsets 2 through 4 store zero bytes. Offset 5 stores the
-light-bulb byte: `1` shows the joint and `0` hides it.
+its scope tail does not mark the feature suppressed and the active row states
+none. The timeline item of the joint has a separate suppression in the scope
+tail: an item can be suppressed while this byte is `0`, and the byte can be `1`
+while the item is active. Offset 1 stores the u32 joint ordinal. Offset 5
+stores the light-bulb byte: `1` shows the joint and `0` hides it. A rigid joint
+stores this state after six empty slots, and it stores no lock byte.
 
 The class-363 carrier subform uses the operand-frame reference as its locator.
 The class-363 frame is 389 bytes and has a paired class-264 header. Its rigid

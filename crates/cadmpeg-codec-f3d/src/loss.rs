@@ -310,9 +310,8 @@ pub(crate) enum F3dLossCode {
     /// suppression, a lock, or a light bulb that is off, which the assembly
     /// joint does not state.
     AssemblyJointStateNative,
-    /// A joint feature whose set tail state bytes or configured suppression
-    /// disagree with the suppression byte of its motion record. The feature
-    /// keeps the stated suppression.
+    /// A joint feature that its configuration states as active and whose motion
+    /// record suppresses the joint. The feature keeps the configured state.
     AssemblyJointSuppressionConflict,
     /// Design joints stated rigid where the motion record of their scope is
     /// unread: two motion records bind the scope, or the scope binds none
@@ -526,6 +525,9 @@ pub(crate) enum F3dLossCode {
     /// An affected body slot has no unique active body in the selected BREP.
     FeatureOutputBodyUnbound,
     FeatureSweepResultModeInferred,
+    /// The section of a Sweep with a guide rail is assumed to keep the stated
+    /// orientation, without a turn toward the rail.
+    FeatureSweepRailTurnAssumed,
     FeaturePipePathParameterizationAssumed,
     SurfacePatchInteriorConstraintAssumed,
     SurfacePatchUnnamedGroupsAssumedInactive,
@@ -1799,6 +1801,7 @@ impl F3dLossCode {
             Self::FeatureOutputStateChainUnbound => "feature.output-state-chain-unbound",
             Self::FeatureOutputBodyUnbound => "feature.output-body-unbound",
             Self::FeatureSweepResultModeInferred => "feature.sweep-result-mode-inferred",
+            Self::FeatureSweepRailTurnAssumed => "feature.sweep-rail-turn-assumed",
             Self::FeaturePipePathParameterizationAssumed => {
                 "feature.pipe-path-parameterization-assumed"
             }
@@ -2747,6 +2750,7 @@ impl F3dLossCode {
             | Self::FeatureExtrudePrologueUnparsed
             | Self::FeatureRectangularPatternDirectionRecordDisagrees
             | Self::FeatureSweepResultModeInferred
+            | Self::FeatureSweepRailTurnAssumed
             | Self::FeaturePipePathParameterizationAssumed
             | Self::SurfacePatchInteriorConstraintAssumed
             | Self::SurfacePatchUnnamedGroupsAssumedInactive
@@ -3387,6 +3391,7 @@ impl F3dLossCode {
             | Self::FeatureExtrudePrologueUnparsed
             | Self::FeatureRectangularPatternDirectionRecordDisagrees
             | Self::FeatureSweepResultModeInferred
+            | Self::FeatureSweepRailTurnAssumed
             | Self::FeaturePipePathParameterizationAssumed
             | Self::SurfacePatchInteriorConstraintAssumed
             | Self::SurfacePatchUnnamedGroupsAssumedInactive
@@ -4199,6 +4204,7 @@ mod tests {
                 "feature.output-state-chain-unbound",
                 "feature.output-body-unbound",
                 "feature.sweep-result-mode-inferred",
+                "feature.sweep-rail-turn-assumed",
                 "feature.pipe-path-parameterization-assumed",
                 "feature.surface-patch-interior-constraint-assumed",
                 "feature.surface-patch-unnamed-groups-assumed-inactive",
