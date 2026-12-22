@@ -76,6 +76,10 @@ const SETTLED: f64 = f64::from_bits((1023 - 20) << 52);
 /// `2^-40` relative bound.
 const ACCEPTANCE_UNIT: f64 = f64::from_bits((1023 - 13) << 52);
 
+/// Factor relaxing the `2^-40` relative bound to `2^-13` (~`1.2e-4`) for
+/// rational second partials used only to form a Newton Hessian.
+const SECOND_SANITY_FACTOR: f64 = f64::from_bits((1023 - 27) << 52);
+
 /// The point of a surface evaluation, its first partials along `u` and `v`
 /// and its second partials along `uu`, `uv` and `vv`, as indices into the
 /// sums of one contraction.
@@ -2019,8 +2023,10 @@ fn grid_lanes_with<
     };
     let second = match (ORDER >= 2, &first) {
         (true, Some(_)) => {
-            let accepted = if RELAXED_SECOND {
+            let accepted = if RELAXED_SECOND && !RATIONAL {
                 partials.accepted_relaxed([DUU, DUV, DVV])
+            } else if RELAXED_SECOND {
+                partials.accepted([DUU, DUV, DVV], acceptance * SECOND_SANITY_FACTOR)
             } else {
                 partials.accepted([DUU, DUV, DVV], acceptance)
             };
