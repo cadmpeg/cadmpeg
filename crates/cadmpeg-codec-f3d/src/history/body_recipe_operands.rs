@@ -152,10 +152,14 @@ pub(crate) fn bind_body_recipe_operand_history_candidates(
                     // The candidate faces are faces of the final model. A join
                     // gives a face of its target the tags of its tool, so the
                     // face clauses of a tool can all reach the target.
-                    if let Some(body) =
-                        design_linked_body_slot_indexed(&operand, &recipes_by_id, &design_links)
+                    if operand.resolved_body_slot.is_none()
+                        || names_last_clause(&operand, &recipes_by_id)
                     {
-                        operand.resolved_body_slot = Some(body);
+                        if let Some(body) =
+                            design_linked_body_slot_indexed(&operand, &recipes_by_id, &design_links)
+                        {
+                            operand.resolved_body_slot = Some(body);
+                        }
                     }
                     // A body operand of this B-rep selects the only body of a state
                     // that holds one body.
@@ -290,6 +294,22 @@ fn build_design_link_index(topology: &AsmHistoricalTopology) -> FastMap<(&str, i
             .or_insert(Some(link.body));
     }
     index
+}
+
+/// Whether the recipe of `operand` stores the Design id of its last face
+/// clause, the last feature that made the body.
+fn names_last_clause(
+    operand: &crate::records::topology::body_recipe::DesignBodyRecipeOperand,
+    recipes_by_id: &FastMap<&str, Option<&crate::records::recipes::ConstructionRecipe>>,
+) -> bool {
+    let design = recipes_by_id
+        .get(operand.recipe_id.as_str())
+        .copied()
+        .flatten()
+        .and_then(|recipe| recipe.design.as_ref());
+    design
+        .zip(operand.references().last())
+        .is_some_and(|(design, clause)| design.id.value == clause.design_reference.to_string())
 }
 
 fn design_linked_body_slot_indexed(
