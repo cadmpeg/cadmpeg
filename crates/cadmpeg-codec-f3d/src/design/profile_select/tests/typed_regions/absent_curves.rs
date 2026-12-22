@@ -86,6 +86,8 @@ enum Form {
     Nested,
     /// A profile curve selection of the profile group.
     CurveSelection,
+    /// The same selection of an Extrude whose profile is the whole Sketch.
+    WholeSketch,
 }
 
 struct Case<'a> {
@@ -330,6 +332,7 @@ fn bind(case: Case<'_>) -> Bound {
             let native = PlanarProfileRef::Native(group.id.clone());
             (vec![group], native)
         }
+        Form::WholeSketch => (vec![group], PlanarProfileRef::Sketch(sketch_id.clone())),
     };
     let selection_groups = if case.group {
         vec![DesignExtrudeSelectionGroup::try_from(selection_group(7)).unwrap()]
@@ -359,10 +362,10 @@ fn bind(case: Case<'_>) -> Bound {
                 curve_resolution: &SketchCurveSelectionResolution {
                     groups: &groups,
                     operands: &[],
-                    profile_curves: if case.form == Form::CurveSelection {
-                        &selections
-                    } else {
+                    profile_curves: if case.form == Form::Nested {
                         &[]
+                    } else {
+                        &selections
                     },
                     placements: &placements,
                     curve_identities: &curves,
@@ -718,4 +721,20 @@ fn a_neighbour_that_shares_its_primary_identity_is_an_assumed_reading() {
             bound.assert_settled();
         }
     }
+}
+
+#[test]
+fn a_profile_of_the_whole_sketch_names_the_lost_curve() {
+    let bound = bind(Case {
+        form: Form::WholeSketch,
+        tracked: Vec::new(),
+        ..Case::default()
+    });
+    assert!(matches!(
+        &bound.profile,
+        ProfileRef::Planar(PlanarProfileRef::Sketch(_))
+    ));
+    assert_eq!(bound.codes(), [true]);
+    assert!(bound.inferred);
+    assert!(bound.losses[0].message.contains("{115}"));
 }
