@@ -2182,15 +2182,15 @@ Bounded-face Chamfer members are tracked in DR-481.
 
 **Conflict.** None.
 
-### DR-4212. Fillet set records without an edge law
+### DR-4212. Fillet sets of faces, rules, and full rounds
 
-**Question.** What do the fields of the 87-byte Fillet set records store, and which record does a full round store?
+**Question.** Which stored relation names the faces of a Fillet set with a null edge-group reference, and what do the fields of the rule and full-round set records store?
 
-**Known.** `f3d.md` §3.1 "A parameter-owned `Fillet` scope names its fillet sets in a prefix" gives the prefix and the sets of selected edges. The set of a selected face is an 87-byte record without the six flag bytes of the current form. It stores marked references at offsets 23, 53, and 72, and a u32 at offset 68 that is `1` in the second set of a list; its other bytes are zero. A prefix with the compatibility word `1` can name another 87-byte record: the byte at offset 27 is `1`, two marked references start at offsets 52 and 63, the u32 at offset 74 is `2`, and the u32 at offset 83 is `2` for all rounds and `3` for all rounds and fillets.
+**Known.** `f3d.md` §3.1 "A parameter-owned `Fillet` scope names its fillet sets in a prefix" gives the prefix, the group count, and the current set form with its nullable edge-group reference. A constant set of selected faces is the 87-byte current form: the constant-radius flag at offset 23, the tangent-chain flag at offset 26, a null edge-group reference at offset 29, the `Radius` owner reference at offset 53, the set ordinal at offset 68, and the `TangencyWeight` owner reference at offset 72. A list of one edge set and one face set has group count `1`. A rule Fillet has compatibility word `1` and one 87-byte set record: the byte at offset 27 is `1`, marked references start at offsets 52 and 63, the u32 at offset 74 is `1` for a rule between two face selections and `2` for the other rules, and the u32 at offset 83 is `1` for fillets, `2` for rounds, and `3` for both. A full round has compatibility word `2` and one 77-byte set record, whose marked reference at offset 51 names its group. The other bytes of these records are zero.
 
-**Need.** Fillets of one face, of all rounds, of all rounds and fillets, and a full round, each saved with one setting changed.
+**Need.** A Fillet of one selected face, with the record that names the face. A rule Fillet with tangent chain and with curvature continuity, and a full round with each of its settings changed.
 
-**Note.** The decoder admits a set list only when it reads every set. A list with one of these records stays native with `feature.fillet-set-list-native`, and the design layer pairs the parameters with the groups by order.
+**Note.** The decoder admits a set list only when each set names an edge group and has one of the forms of `f3d.md`. Another list stays native with `feature.fillet-set-list-native`, and the design layer pairs the parameters with the groups by order.
 
 ### DR-4212A. Flags of chordal and variable Fillet sets
 
