@@ -5,9 +5,9 @@ use crate::classification::TreeNodeRole;
 use crate::history::classify::{
     feature_tree_node_role, principal_plane_in_history, scene_role_is_assumed,
 };
-use crate::history::enrich_scene_classes;
 use crate::history::project::neutral_feature_id;
 use crate::history::tests::{feature, feature_input_lane};
+use crate::history::{enrich_design_classes, enrich_scene_classes, DesignClasses};
 use crate::records::{Feature, FeatureContent, FeatureHistory, ObjectId};
 use crate::resolved_features::hole_profile::hole_sketch_construction;
 use std::collections::{BTreeMap, HashMap};
@@ -54,6 +54,104 @@ fn scene_class_binds_only_its_explicit_source_identifier() {
     );
     assert_eq!(histories[0].features[1].input_class, None);
     assert_eq!(histories[0].features[2].input_class, None);
+}
+#[test]
+fn design_classes_bind_by_object_and_then_by_a_classed_sibling() {
+    let record = |ordinal: u32, source: &str, kind: &str, class: Option<&str>| {
+        let mut record = feature(kind, Some(source), ordinal);
+        record.kind = kind.into();
+        record.input_class = class.map(str::to_owned);
+        record
+    };
+    let mut fillet = record(3, "13", "Fillet", None);
+    fillet
+        .parameters
+        .insert(cadmpeg_core::nonblank_literal!("D1"), "2".into());
+    let mut histories = vec![FeatureHistory {
+        id: "history".into(),
+        part_name: None,
+        properties: BTreeMap::new(),
+        content: Vec::new(),
+        configurations: Vec::new(),
+        features: vec![
+            record(0, "10", "Bound", Some("moExtrusion_c")),
+            record(1, "11", "Walked", None),
+            record(2, "12", "Fillet", None),
+            fillet,
+            record(4, "14", "Mixed", Some("moFlatPattern_c")),
+            record(5, "15", "Mixed", Some("moTemplateFlatPattern_c")),
+            record(6, "16", "Mixed", None),
+        ],
+    }];
+    let classes = |entries: &[(u32, &str)]| {
+        entries
+            .iter()
+            .map(|(source, class)| (*source, (*class).to_owned()))
+            .collect::<HashMap<_, _>>()
+    };
+    let mut design = DesignClasses {
+        scene: HashMap::new(),
+        walked: classes(&[(10, "moRefPlane_c"), (11, "moMacroFeature_c")]),
+        configured: HashMap::new(),
+    };
+    assert!(design.leave_unclassed(&histories));
+    design.configured = classes(&[(11, "moRefAxis_c"), (12, "Fillet_c")]);
+
+    enrich_design_classes(&mut histories, &design);
+
+    let bound = histories[0]
+        .features
+        .iter()
+        .map(|feature| feature.input_class.as_deref())
+        .collect::<Vec<_>>();
+    assert_eq!(
+        bound,
+        [
+            Some("moExtrusion_c"),
+            Some("moMacroFeature_c"),
+            Some("Fillet_c"),
+            Some("Fillet_c"),
+            Some("moFlatPattern_c"),
+            Some("moTemplateFlatPattern_c"),
+            None,
+        ]
+    );
+}
+/// A `Config-N` class of a record's own object goes before the class of a sibling of its type
+/// token, so a sibling that has a class does not keep the streams from being read.
+#[test]
+fn a_configured_class_goes_before_the_class_of_a_sibling() {
+    let record = |ordinal: u32, source: &str| {
+        let mut record = feature("cut", Some(source), ordinal);
+        record.kind = "BossExtrude".into();
+        record
+    };
+    let mut histories = vec![FeatureHistory {
+        id: "history".into(),
+        part_name: None,
+        properties: BTreeMap::new(),
+        content: Vec::new(),
+        configurations: Vec::new(),
+        features: vec![record(0, "10"), record(1, "11")],
+    }];
+    let mut design = DesignClasses {
+        scene: HashMap::new(),
+        walked: HashMap::from([(10, "moCut_c".to_owned())]),
+        configured: HashMap::new(),
+    };
+    assert!(design.leave_unclassed(&histories));
+    design.configured = HashMap::from([(11, "moExtrusion_c".to_owned())]);
+
+    enrich_design_classes(&mut histories, &design);
+
+    assert_eq!(
+        histories[0].features[0].input_class.as_deref(),
+        Some("moCut_c")
+    );
+    assert_eq!(
+        histories[0].features[1].input_class.as_deref(),
+        Some("moExtrusion_c")
+    );
 }
 #[test]
 fn structurally_stable_feature_manager_nodes_use_source_identity() {
@@ -246,19 +344,18 @@ fn structurally_stable_feature_manager_nodes_use_source_identity() {
     views.name.clear();
     let mut sheet_root = feature("node", Some("-1"), 0);
     sheet_root.name.clear();
-    for (node, role) in [
-        (&early_lights, TreeNodeRole::LightsAndCameras),
-        (&views, TreeNodeRole::ExplodedViews),
-        (&sheet_root, TreeNodeRole::SheetMetal),
-    ] {
-        assert_eq!(
-            feature_tree_node_role(node, &roster_from(node, &body_folders, &[])),
-            Some(role)
-        );
-        assert_eq!(
-            feature_tree_node_role(node, &roster_from(node, &origin_at_six, &[])),
-            None
-        );
+    let role = |node: &Feature, roster: &[(&str, &str)]| {
+        feature_tree_node_role(node, &roster_from(node, roster, &[]))
+    };
+    assert_eq!(
+        role(&early_lights, &body_folders),
+        Some(TreeNodeRole::LightsAndCameras)
+    );
+    assert_eq!(role(&early_lights, &origin_at_six), None);
+    // The unnamed nodes need no layout.
+    for roster in [&body_folders[..], &origin_at_six, &[]] {
+        assert_eq!(role(&views, roster), Some(TreeNodeRole::ExplodedViews));
+        assert_eq!(role(&sheet_root, roster), Some(TreeNodeRole::SheetMetal));
     }
 
     let ambiguous = feature("node", Some("99"), 0);
@@ -448,6 +545,107 @@ fn block_instance_history(source: &str) -> Vec<FeatureHistory> {
         configurations: Vec::new(),
         features: vec![instance],
     }]
+}
+
+/// The definitions that block instances 27 and 28 bind, where instances 25 and 26 hold the
+/// definitions 650 and 700 in place and the others write `indices`. `cut` bytes are missing from
+/// the end of the stream.
+fn indexed_definitions(indices: [u16; 2], cut: usize) -> [Option<String>; 2] {
+    let instance = "moSketchBlockInst_c";
+    let definition = "moSketchBlockDef_c";
+    let objects = [
+        (25, instance, 0xffff),
+        (650, definition, 0),
+        (26, instance, 0xffff),
+        (700, definition, 0),
+        (27, instance, indices[0]),
+        (28, instance, indices[1]),
+    ];
+    let mut lane = feature_input_lane("lane", None);
+    let mut payload = Vec::new();
+    let mut features = Vec::new();
+    for (ordinal, (source, class, word)) in (0_u32..).zip(objects) {
+        let name = format!("Object{source}");
+        lane.names.push(crate::records::FeatureInputName {
+            id: format!("name-{ordinal}"),
+            parent: "lane".into(),
+            ordinal,
+            offset: u64::try_from(payload.len()).unwrap(),
+            object_id: ObjectId::from_value(source),
+            value: name.clone(),
+        });
+        payload.extend([0x04, 0x80, 0xff, 0xfe, 0xff]);
+        payload.push(u8::try_from(name.len()).unwrap());
+        payload.extend(name.encode_utf16().flat_map(u16::to_le_bytes));
+        payload.extend([0; 28]);
+        payload.extend(u16::to_le_bytes(word));
+        let mut record = feature(&name, Some(&source.to_string()), ordinal);
+        record.input_class = Some(class.into());
+        features.push(record);
+    }
+    payload.truncate(payload.len() - cut);
+    lane.native_payload = payload.into();
+    let mut histories = vec![FeatureHistory {
+        id: "history".into(),
+        part_name: None,
+        properties: BTreeMap::new(),
+        content: Vec::new(),
+        configurations: Vec::new(),
+        features,
+    }];
+    crate::resolved_features::reference_geometry::enrich_history_sketch_block_references(
+        &mut histories,
+        &[lane],
+        &[],
+    );
+    [4, 5].map(|at: usize| {
+        histories[0].features[at]
+            .properties
+            .get("BlockDefinition")
+            .cloned()
+    })
+}
+
+#[test]
+fn a_repeated_block_instance_binds_the_definition_that_its_index_names() {
+    let bound = |indices, cut| indexed_definitions(indices, cut);
+    let named = |source: &str| Some(source.to_owned());
+    assert_eq!(bound([0x20, 0x15], 0), [named("700"), named("650")]);
+    assert_eq!(bound([0x15, 0x20], 0), [named("650"), named("700")]);
+    // With one index left, neither of the two definitions is established.
+    for unread in [0, 0x7fff] {
+        assert_eq!(bound([0x20, unread], 0), [None, None], "{unread:#x}");
+    }
+    assert_eq!(bound([0x20, 0x15], 1), [None, None]);
+}
+
+#[test]
+fn a_block_instance_origin_can_hold_a_rounded_third_component() {
+    const IDENTITY: [f64; 9] = [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0];
+    for (height, placed) in [
+        (4.5e-17_f64, true),
+        (1.0e-12, true),
+        (1.1e-12, false),
+        (-1.1e-12, false),
+    ] {
+        let mut payload = block_instance_payload(25, 1, 0, IDENTITY);
+        payload[8 + 160..8 + 168].copy_from_slice(&height.to_le_bytes());
+        let mut lane = feature_input_lane("lane", None);
+        lane.native_payload = payload.into();
+        let mut histories = block_instance_history("25");
+        crate::resolved_features::reference_geometry::enrich_history_sketch_block_references(
+            &mut histories,
+            std::slice::from_ref(&lane),
+            &[],
+        );
+        assert_eq!(
+            histories[0].features[0]
+                .properties
+                .contains_key("BlockAxes"),
+            placed,
+            "{height}"
+        );
+    }
 }
 
 #[test]
@@ -825,13 +1023,24 @@ fn scene_type_roles_require_empty_classless_records_and_ignore_names() {
 }
 
 #[test]
-fn the_materials_token_names_an_empty_classless_record_the_materials_node() {
-    let mut node = feature("5052-H32", Some("11"), 0);
-    node.kind = "SOLIDWORKS Materials".into();
-    assert_eq!(
-        feature_tree_node_role(&node, &[]),
-        Some(TreeNodeRole::Materials)
-    );
-    node.text = Some("steel".into());
-    assert_eq!(feature_tree_node_role(&node, &[]), None);
+fn a_folder_token_names_an_empty_classless_record_that_folder() {
+    for (name, kind, role) in [
+        ("5052-H32", "SOLIDWORKS Materials", TreeNodeRole::Materials),
+        (
+            "Lights and Cameras",
+            "Lights and Cameras",
+            TreeNodeRole::LightsAndCameras,
+        ),
+        ("", "Exploded Views", TreeNodeRole::ExplodedViews),
+    ] {
+        let mut node = feature(name, Some("158"), 0);
+        node.kind = kind.into();
+        assert_eq!(feature_tree_node_role(&node, &[]), Some(role), "{kind}");
+        assert!(!scene_role_is_assumed(&node, &[]), "{kind}");
+        node.text = Some("operand".into());
+        assert_eq!(feature_tree_node_role(&node, &[]), None, "{kind}");
+        node.text = None;
+        node.input_class = Some("moExtrusion_c".into());
+        assert_eq!(feature_tree_node_role(&node, &[]), None, "{kind}");
+    }
 }

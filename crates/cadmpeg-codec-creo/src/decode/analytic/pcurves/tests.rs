@@ -618,7 +618,7 @@ fn sampled_carrier_evaluation_refusal_has_a_distinct_loss() {
             [[0.0, 0.0], [1.0, 0.0]],
         )?
         .expect("line on a plane");
-        super::sampled_pcurve_carrier_matches(ctx, &unknown, &carrier, &samples, 0)
+        super::sampled_pcurve_carrier_matches(ctx, &unknown, &carrier, &samples, 0, 1.0e-7)
     })
     .expect("evaluation refusal retains the samples");
     assert_eq!(outcome, super::SampledCarrierMatch::Unevaluable);

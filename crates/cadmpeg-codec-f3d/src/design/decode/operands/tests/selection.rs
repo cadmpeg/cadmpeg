@@ -1619,3 +1619,91 @@ fn sketch_profile_region_member_accepts_kind_two_and_rejects_other_kinds() {
         );
     }
 }
+
+#[test]
+fn compact_three_record_entity_selection_parses_round_trips_and_rejects_bad_tail() {
+    let mut bytes = Vec::new();
+    indexed_header(&mut bytes, *b"267", 100);
+    bytes.extend_from_slice(&[0; 10]);
+    bytes.push(1);
+    bytes.extend_from_slice(&102u32.to_le_bytes());
+    bytes.extend_from_slice(&[0; 6]);
+    bytes.extend_from_slice(&1u32.to_le_bytes());
+    lp_utf16(&mut bytes, "0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d");
+    lp_utf16(&mut bytes, "1b2c3d4e-5f6a-4b7c-8d9e-0f1a2b3c4d5e");
+    bytes.extend_from_slice(&2u32.to_le_bytes());
+    bytes.extend_from_slice(&0u32.to_le_bytes());
+    bytes.extend_from_slice(&1u32.to_le_bytes());
+    bytes.extend_from_slice(&[0; 11]);
+    indexed_header(&mut bytes, *b"262", 100);
+    bytes.extend_from_slice(&[0; 10]);
+    indexed_header(&mut bytes, *b"328", 101);
+    bytes.extend_from_slice(&[0; 8]);
+    let identity_at = bytes.len();
+    indexed_header(&mut bytes, *b"300", 102);
+    bytes.extend_from_slice(&[0; 10]);
+    bytes.extend_from_slice(&7050u64.to_le_bytes());
+    let next_at = bytes.len();
+    indexed_header(&mut bytes, *b"267", 103);
+
+    let group: DesignConstructionOperandGroup = json::from_value(cadmpeg_core::json!({
+        "id": "f3d:Design/BulkStream.dat:group#99",
+        "scope_record_index": 10,
+        "scope_reference_ordinal": 0,
+        "record_index": 99,
+        "byte_offset": 1000,
+        "class_tag": "291",
+        "members": [100],
+        "member_offsets": [1026],
+        "frame": {
+            "member_count_offset": 1021,
+            "opaque_index": 1,
+            "opaque_index_offset": 1072,
+            "opaque_scalar": 0.0,
+            "opaque_scalar_offset": 1076,
+            "variant": false
+        },
+        "role": DesignOperandRole::ROLE_0X21.raw(),
+        "role_offset": 1054,
+        "paired_class_tag": "256",
+        "paired_byte_offset": 1125
+    }))
+    .unwrap();
+    let header = DesignRecordHeader {
+        id: "f3d:Design/BulkStream.dat:record#100".into(),
+        byte_offset: 0,
+        class_tag: "267".to_owned().try_into().unwrap(),
+        record_index: 100,
+    };
+    let operand =
+        parse_entity_selection_operand(&bytes, &group, 0, &header).expect("compact 3-record");
+    assert!(operand.is_compact_three_record());
+    assert_eq!(operand.compact_identity(), Some(7050));
+    assert_eq!(operand.primary_identity, 7050);
+    assert_eq!(operand.secondary(), None);
+    assert_eq!(operand.next_record_index(), 103);
+    assert_eq!(operand.next_byte_offset(), u64_from_index(next_at));
+    assert_eq!(
+        operand.clone().into_draft().identity_record_offset,
+        u64_from_index(identity_at)
+    );
+    let wire = json::to_vec(&operand).unwrap();
+    let restored: crate::records::topology::entity_selection::DesignEntitySelectionOperand =
+        json::from_slice(&wire).unwrap();
+    assert_eq!(restored, operand);
+
+    // Reject a non-zero byte in the identity zero prefix.
+    let mut bad_zero = bytes.clone();
+    bad_zero[identity_at + 11] = 1;
+    assert!(parse_entity_selection_operand(&bad_zero, &group, 0, &header).is_none());
+
+    // Reject a wrong successor record index.
+    let mut bad_next = bytes[..next_at].to_vec();
+    indexed_header(&mut bad_next, *b"267", 104);
+    assert!(parse_entity_selection_operand(&bad_next, &group, 0, &header).is_none());
+
+    // Reject a nested pointer that disagrees with record_index + 2.
+    let mut bad_ref = bytes;
+    bad_ref[22..26].copy_from_slice(&103u32.to_le_bytes());
+    assert!(parse_entity_selection_operand(&bad_ref, &group, 0, &header).is_none());
+}

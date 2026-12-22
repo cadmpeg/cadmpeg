@@ -331,6 +331,29 @@ jobs:
       - name: Match cargo's job count to the runner
         uses: ./.github/actions/cargo-job-count
 
+      - name: Key the crates below the codec
+        # A one-codec pull request reuses the crates that crate-saves.yml built
+        # on `main` from the same files. Without such a save the job compiles
+        # them. `main` and the nightly run always do.
+        id: crates
+        if: github.event_name == 'pull_request' && matrix.shard != 'workspace'
+        run: python3 scripts/ci_crate_reuse.py key >> "$GITHUB_OUTPUT"
+
+      - name: Restore the crates below the codec
+        id: saved
+        if: steps.crates.outputs.key
+        uses: actions/cache/restore@v6
+        with:
+          path: |
+            target/debug/.fingerprint
+            target/debug/build
+            target/debug/deps
+          key: ${{ steps.crates.outputs.key }}
+
+      - name: Mark the files of the restored crates as unchanged
+        if: steps.saved.outputs.cache-hit == 'true'
+        run: python3 scripts/ci_crate_reuse.py restore
+
       - name: Fetch external Fusion history fixtures
         # The Fusion codec's unit tests read them.
         if: matrix.shard != 'CLI'

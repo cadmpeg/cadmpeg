@@ -10,6 +10,52 @@ use std::io::{Cursor, Write};
 
 pub(crate) const BULK: &str = "FusionAssetName[Active]/Design1/BulkStream.dat";
 const META: &str = "FusionAssetName[Active]/Design1/MetaStream.dat";
+const OTHER_META: &str = "FusionAssetName[Active]/Design2/MetaStream.dat";
+
+/// Offset of the paired header in the Hole point-data frame.
+const HOLE_POINT_DATA_PAIRED: usize = 197;
+
+const POINT_DATA_FRAME: [&str; 13] = [
+    "0300000032393963010000000000000000000000000000000000000000000000",
+    "000000000000000000000000000000000040000000000000f83f000000000000",
+    "00400a000000000000000000f0bf000000000000f0bf000000000000f0bf0100",
+    "0000015f01000000000000000000000100000001820100000000000000000000",
+    "0000040000000000000000000000000004010000601b5d4a0279fb3e04010000",
+    "0165010000000000000000010000016401000000000000000000015701000000",
+    "000000000003000000323538630100000000000000000000011b000000000000",
+    "0000000300000032393164010000000000000000000000000000000001010100",
+    "0000015f010000000000000000f48c2a91286006000163010000000000000000",
+    "108d2a9128600600000000000000000003000000333938650100000000000000",
+    "0000000001000000000000000000000000030000003330376601000000000000",
+    "0000000000010000000001670100000000000000000003000000333937670100",
+    "00000000000000000000001a010000000000007600000000000000",
+];
+
+/// A Hole point-data record (class tag 299) with its point and direction
+/// lanes, its paired header, and the records that follow it, as a version-3
+/// point-data record stores them, under record index `index`.
+pub(crate) fn hole_point_data_frame(index: u32) -> Vec<u8> {
+    let hex = POINT_DATA_FRAME.concat();
+    let mut frame = (0..hex.len())
+        .step_by(2)
+        .map(|at| u8::from_str_radix(&hex[at..at + 2], 16).unwrap())
+        .collect::<Vec<_>>();
+    for at in [7, HOLE_POINT_DATA_PAIRED + 7] {
+        frame[at..at + 4].copy_from_slice(&index.to_le_bytes());
+    }
+    frame
+}
+
+/// Where the type row of the appended Hole point-data record sits.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) enum PointDataRow {
+    /// In the type table of the scope's own Design stream.
+    InStream,
+    /// In no type table.
+    Absent,
+    /// In the type table of another Design stream.
+    OtherStream,
+}
 
 /// Source-layout perturbations that keep the native relation intact or
 /// break it on purpose.
@@ -23,6 +69,9 @@ pub(crate) struct Layout {
     pub(crate) extra_reference: bool,
     /// The type version of a feature timeline whose one item is the Pipe.
     pub(crate) timeline: Option<u32>,
+    /// Append a reference to a Hole point-data record, index 700, with its
+    /// type row where the value says.
+    pub(crate) hole_point_data: Option<PointDataRow>,
 }
 
 #[derive(Clone)]
@@ -83,6 +132,7 @@ impl Default for Config {
 pub(crate) struct Fixture {
     pub(crate) bulk: Vec<u8>,
     pub(crate) meta: Vec<u8>,
+    pub(crate) other_meta: Option<Vec<u8>>,
     pub(crate) records: Vec<(u64, u64)>,
     pub(crate) secondary: Vec<(u64, u64)>,
     pub(crate) lane_starts: [usize; 4],
@@ -117,6 +167,9 @@ impl Fixture {
         }
         if config.layout.extra_reference {
             refs.push(10);
+        }
+        if config.layout.hole_point_data.is_some() {
+            refs.push(700);
         }
         if config.layout.shift_lanes {
             refs.rotate_left(4);
@@ -244,6 +297,12 @@ impl Fixture {
             secondary.push((510, u64_from_index(bulk.len())));
             header(&mut bulk, tags[1], 510);
         }
+        if config.layout.hole_point_data.is_some() {
+            let start = bulk.len();
+            records.push((700, u64_from_index(start)));
+            bulk.extend(hole_point_data_frame(700));
+            secondary.push((700, u64_from_index(start + HOLE_POINT_DATA_PAIRED)));
+        }
         if config.layout.timeline.is_some() {
             records.push((600, u64_from_index(bulk.len())));
             header(&mut bulk, 265, 600);
@@ -257,11 +316,14 @@ impl Fixture {
             .iter()
             .map(|(id, _, _)| u64::from(*id))
             .collect::<Vec<_>>();
-        let point_ids = if config.point_version.is_some() {
+        let mut point_ids = if config.point_version.is_some() {
             vec![500]
         } else {
             Vec::new()
         };
+        if config.layout.hole_point_data == Some(PointDataRow::InStream) {
+            point_ids.push(700);
+        }
         let selection_ids = if config.point_version.is_some() {
             vec![510]
         } else {
@@ -341,9 +403,17 @@ impl Fixture {
             secondary_bytes.extend_from_slice(&offset.to_le_bytes());
         }
         meta.splice(at..at + 4, secondary_bytes);
+        let other_meta =
+            (config.layout.hole_point_data == Some(PointDataRow::OtherStream)).then(|| {
+                super::streams_fixture::design_metastream_with_records(
+                    &[(pipe::POINT_GUID, pipe::GROUP_GUID, 3, "Fusion", &[700][..])],
+                    &[],
+                )
+            });
         Self {
             bulk,
             meta,
+            other_meta,
             records,
             secondary,
             lane_starts,
@@ -359,6 +429,10 @@ impl Fixture {
         zip.write_all(&self.bulk).unwrap();
         zip.start_file(META, stored).unwrap();
         zip.write_all(&self.meta).unwrap();
+        if let Some(other_meta) = &self.other_meta {
+            zip.start_file(OTHER_META, stored).unwrap();
+            zip.write_all(other_meta).unwrap();
+        }
         zip.finish().unwrap().into_inner()
     }
 
@@ -410,6 +484,7 @@ impl Fixture {
                     scan,
                     &mut native.design_parameter_scopes,
                     &native.design_record_headers,
+                    &native.design_types,
                 )?;
             crate::design::decode::scopes::pipe::bind_constructions(
                 scan,

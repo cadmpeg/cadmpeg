@@ -49,6 +49,10 @@ fn bounded_rotation_reads_angular_literals_in_angular_slots() {
         assert!((actual - expected).abs() < 1.0e-12);
     }
     assert_eq!(consumed, body.len());
+    body.extend_from_slice(&[0xf7, 0x17]);
+    let (_, _, consumed) = super::bounded_rotation_envelope(&body, &scalar::ScalarCache::default())
+        .expect("bounded rotation envelope with entity reference");
+    assert_eq!(consumed, body.len());
 }
 
 #[test]

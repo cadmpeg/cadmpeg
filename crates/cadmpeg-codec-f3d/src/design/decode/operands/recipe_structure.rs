@@ -323,28 +323,56 @@ pub(super) fn complete_recipe_payload_prefix(budget: &WorkBudget, prefix: &[i32]
     false
 }
 
-pub(super) fn complete_face_recipe_payload_prefix(prefix: &[i32]) -> bool {
-    if prefix == [0] {
-        return true;
+/// Return every byte-valid face-recipe payload prefix end offset in
+/// `remaining`, scanning strictly left-to-right so dead tails never incur
+/// quadratic work.
+fn face_recipe_payload_prefix_ends(budget: &WorkBudget, remaining: &[i32]) -> Vec<usize> {
+    let Some(&first) = remaining.first() else {
+        return Vec::new();
+    };
+    if first == 0 {
+        if !budget.charge() {
+            return Vec::new();
+        }
+        return (remaining.len() > 1).then_some(1).into_iter().collect();
     }
-    let mut remaining = prefix;
-    let mut field_count = 0;
-    while !remaining.is_empty() {
-        let Some(delimiter_at) = remaining.iter().position(|word| *word == -1) else {
-            return false;
+    if first < 0 {
+        return Vec::new();
+    }
+    let mut ends = Vec::new();
+    let mut pos = 0usize;
+    while pos < remaining.len() {
+        let Some(&field_first) = remaining.get(pos) else {
+            break;
         };
-        let field = &remaining[..delimiter_at];
-        if field.is_empty() || field[0] <= 0 || field.iter().any(|word| *word < 0) {
-            return false;
+        if field_first <= 0 {
+            break;
         }
-        remaining = &remaining[delimiter_at + 1..];
-        if !matches!(remaining.get(..3), Some([0, 0, -1])) {
-            return false;
+        if !budget.charge() {
+            return Vec::new();
         }
-        remaining = &remaining[3..];
-        field_count += 1;
+        let mut cursor = pos + 1;
+        while let Some(&word) = remaining.get(cursor) {
+            if !budget.charge() {
+                return Vec::new();
+            }
+            if word < 0 {
+                break;
+            }
+            cursor += 1;
+        }
+        let Some(next) = cursor.checked_add(4) else {
+            break;
+        };
+        if remaining.get(cursor..next) != Some(&[-1, 0, 0, -1]) {
+            break;
+        }
+        pos = next;
+        if pos < remaining.len() {
+            ends.push(pos);
+        }
     }
-    field_count > 0
+    ends
 }
 
 pub(super) fn edge_recipe_counted_side_candidates<'w>(
@@ -391,19 +419,17 @@ pub(super) fn edge_recipe_counted_side_candidates<'w>(
         remaining = tail;
     }
     let mut candidates = Vec::new();
-    for entry_count_at in 0..remaining.len() {
-        // The prefix check scans `entry_count_at` words.
-        if !budget.charge_by(entry_count_at + 1) {
-            return Vec::new();
-        }
-        let prefix = &remaining[..entry_count_at];
-        let complete_prefix = match grammar {
-            RecipeSideGrammar::Edge => complete_recipe_payload_prefix(budget, prefix),
-            RecipeSideGrammar::Face => complete_face_recipe_payload_prefix(prefix),
-        };
-        if !complete_prefix {
-            continue;
-        }
+    let entry_count_positions = match grammar {
+        RecipeSideGrammar::Face => face_recipe_payload_prefix_ends(budget, remaining),
+        RecipeSideGrammar::Edge => (0..remaining.len())
+            .filter(|&entry_count_at| {
+                // The prefix check scans `entry_count_at` words.
+                budget.charge_by(entry_count_at + 1)
+                    && complete_recipe_payload_prefix(budget, &remaining[..entry_count_at])
+            })
+            .collect(),
+    };
+    for entry_count_at in entry_count_positions {
         let candidate = (|| {
             let payload_entry_count = u32::try_from(*remaining.get(entry_count_at)?).ok()?;
             if grammar == RecipeSideGrammar::Face && entry_count_at != 1 && payload_entry_count == 0
