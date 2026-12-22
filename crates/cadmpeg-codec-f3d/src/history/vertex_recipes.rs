@@ -157,17 +157,24 @@ pub(crate) fn bind_vertex_recipe_history(
     Ok(losses)
 }
 
-/// Resolve edge-treatment corner recipes in their bound feature-input state.
-pub(crate) fn bind_edge_treatment_vertex_history(
-    operands: &mut [crate::records::feature::work_geometry::DesignEdgeTreatmentVertexOperand],
+pub(super) struct VertexHistoryJob<'a> {
+    position: usize,
+    previous_state_id: i64,
+    operand: &'a mut crate::records::feature::work_geometry::DesignEdgeTreatmentVertexOperand,
+}
+
+pub(super) fn prepare_edge_treatment_vertex_history<'a>(
+    operands: &'a mut [crate::records::feature::work_geometry::DesignEdgeTreatmentVertexOperand],
     scopes: &[crate::records::feature::scope::DesignParameterScope],
     histories: &[AsmHistory],
     scope_histories: &HashMap<String, String>,
-) -> Result<(), cadmpeg_core::CodecError> {
-    let held = crate::history_records::HeldTopologies::new(histories);
-    let mut topology_queries = TopologyQueryCache::default();
-    let mut recipe_topologies = RecipeTopologyCache::default();
-    for operand in operands {
+) -> Vec<(usize, usize, VertexHistoryJob<'a>)> {
+    let mut history_indices = HashMap::new();
+    for (index, history) in histories.iter().enumerate() {
+        history_indices.insert(std::ptr::from_ref::<AsmHistory>(history), index);
+    }
+    let mut jobs = Vec::new();
+    for (position, operand) in operands.iter_mut().enumerate() {
         operand.recipe.resolution = None;
         let stream = crate::ids::native_stream(&operand.id);
         let mut matching_scopes = scopes.iter().filter(|scope| {
@@ -195,15 +202,57 @@ pub(crate) fn bind_edge_treatment_vertex_history(
         ) else {
             continue;
         };
-        let Some(topology) = held.topology(history, previous) else {
+        let Some(&history_index) = history_indices.get(&std::ptr::from_ref::<AsmHistory>(history))
+        else {
             continue;
         };
+        let Some(previous_index) = history
+            .states()
+            .iter()
+            .position(|state| std::ptr::eq(state, previous))
+        else {
+            continue;
+        };
+        jobs.push((
+            history_index,
+            previous_index,
+            VertexHistoryJob {
+                position,
+                previous_state_id,
+                operand,
+            },
+        ));
+    }
+    jobs
+}
+
+pub(super) fn visit_edge_treatment_vertex_group(
+    topology: &AsmHistoricalTopology,
+    group: Vec<VertexHistoryJob<'_>>,
+    first_error: &mut Option<(usize, cadmpeg_core::CodecError)>,
+) {
+    let mut topology_queries = TopologyQueryCache::default();
+    let mut recipe_topologies = RecipeTopologyCache::default();
+    for VertexHistoryJob {
+        position,
+        previous_state_id,
+        operand,
+    } in group
+    {
+        let mut failed = false;
         for reference in &mut operand.recipe.recipe_references {
-            bind_historical_recipe_reference_candidates(
+            if let Err(error) = bind_historical_recipe_reference_candidates(
                 reference,
                 topology,
                 &mut recipe_topologies,
-            )?;
+            ) {
+                super::edge_operand_history::keep_first_error(first_error, position, error);
+                failed = true;
+                break;
+            }
+        }
+        if failed {
+            continue;
         }
         let Some(vertex) =
             recipe_reference_common_vertex(&operand.recipe, topology, &mut topology_queries)
@@ -215,6 +264,31 @@ pub(crate) fn bind_edge_treatment_vertex_history(
                 previous_state_id,
                 vertex,
             );
+    }
+}
+
+/// Resolve edge-treatment corner recipes in their bound feature-input state.
+pub(crate) fn bind_edge_treatment_vertex_history(
+    operands: &mut [crate::records::feature::work_geometry::DesignEdgeTreatmentVertexOperand],
+    scopes: &[crate::records::feature::scope::DesignParameterScope],
+    histories: &[AsmHistory],
+    scope_histories: &HashMap<String, String>,
+) -> Result<(), cadmpeg_core::CodecError> {
+    let jobs = prepare_edge_treatment_vertex_history(operands, scopes, histories, scope_histories);
+    let results = super::binding_histories::visit_histories_with_topology(
+        super::binding_histories::BindingHistories::Shared(histories),
+        jobs,
+        true,
+        |_histories, _history_index, _previous_index, topology, group, first_error| {
+            visit_edge_treatment_vertex_group(topology, group, first_error);
+        },
+    );
+    let mut first_error = None;
+    for error in results.into_iter().flatten() {
+        super::edge_operand_history::keep_first_error(&mut first_error, error.0, error.1);
+    }
+    if let Some((_, error)) = first_error {
+        return Err(error);
     }
     Ok(())
 }

@@ -24,12 +24,21 @@ fn lofted(
     rails: &[u32],
     groups: impl IntoIterator<Item = DesignConstructionOperandGroup>,
 ) -> Stated {
+    guided(records, rails, None, groups)
+}
+
+fn guided(
+    records: &[u32],
+    rails: &[u32],
+    centerline: Option<u64>,
+    groups: impl IntoIterator<Item = DesignConstructionOperandGroup>,
+) -> Stated {
     let mut scope = scope(DesignFeatureKind::Loft);
     if let DesignScopePayloadMut::Loft(slot) = scope.payload_mut() {
         *slot = Some(DesignLoftConstruction {
             operation: DesignExtrudeOperation::Join,
             operation_offset: 0,
-            reference_target: None,
+            reference_target: centerline,
             section_records: records.to_vec(),
             rail_groups: rails.to_vec(),
             closed_flag: None,
@@ -95,10 +104,11 @@ fn a_loft_states_its_sections_its_rails_and_its_bodies() {
 }
 
 #[test]
-fn point_sections_end_the_loft_and_one_rail_is_its_centerline() {
-    let stated = lofted(
+fn point_sections_end_the_loft_and_the_reference_before_its_body_is_its_centerline() {
+    let stated = guided(
         &[99, 109, 119],
-        &[130],
+        &[],
+        Some(130),
         [
             group(0, 100, &[101], POINT),
             group(2, 110, &[111], PROFILE),
@@ -107,7 +117,6 @@ fn point_sections_end_the_loft_and_one_rail_is_its_centerline() {
             group(8, 140, &[141], BODIES),
         ],
     );
-    assert!(stated.noted(F3dLossCode::FeatureLoftCenterlineAssumed));
     assert!(stated.noted(F3dLossCode::FeatureSweepResultModeInferred));
     assert!(stated.complete());
     assert_eq!(sections(&stated), [[111]]);
@@ -121,6 +130,32 @@ fn point_sections_end_the_loft_and_one_rail_is_its_centerline() {
     };
     assert_eq!(names(path), [131]);
     assert!(loft.guides.is_empty());
+}
+
+#[test]
+fn a_sole_rail_list_entry_is_a_rail_and_role_0x7_is_charged() {
+    for (role, charged) in [(DesignOperandRole::ROLE_0X5, false), (RAIL, true)] {
+        let stated = lofted(
+            &[99, 109],
+            &[120],
+            [
+                group(0, 100, &[101], PROFILE),
+                group(2, 110, &[111], PROFILE),
+                group(5, 120, &[121], role),
+                group(7, 140, &[141], BODIES),
+            ],
+        );
+        assert_eq!(
+            stated.noted(F3dLossCode::FeatureLoftRailRoleAssumed),
+            charged
+        );
+        let loft = loft(&stated);
+        assert!(loft.spine.is_none());
+        let [rail] = loft.guides.as_slice() else {
+            panic!("expected one rail")
+        };
+        assert_eq!(names(&rail.path), [121]);
+    }
 }
 
 #[test]

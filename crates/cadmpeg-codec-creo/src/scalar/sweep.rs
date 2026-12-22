@@ -45,6 +45,12 @@ pub(crate) fn run(
             cursor + 3,
         ));
     }
+    if token == 0x41 {
+        let mut image = [0; 8];
+        image[0] = 0xbf;
+        image[1..].copy_from_slice(view.take(7)?);
+        return Some((View::f64_be_at(&image, 0)?, 1, cursor + 8));
+    }
     if matches!(token, 0x19 | 0x32) {
         let mut image = [0; 8];
         image[0] = if token == 0x19 { 0x3c } else { 0xbc };
@@ -100,6 +106,18 @@ mod tests {
         }
         assert!(run(&[0x33, 0xd3], 0, None, &cache).is_none());
         assert!(run(&[0xea, 0x39, 0xa6], 0, None, &cache).is_none());
+    }
+
+    #[test]
+    fn angular_stream_reads_full_width_41_as_negative() {
+        let raw = (-0.75_f64).to_be_bytes();
+        let body = [&[0x41][..], &raw[1..]].concat();
+        let (value, repeat, end) =
+            run(&body, 0, None, &ScalarCache::default()).expect("angular 41 literal");
+        assert_eq!(
+            (value.to_bits(), repeat, end),
+            (0xbfe8_0000_0000_0000, 1, 8)
+        );
     }
 
     #[test]

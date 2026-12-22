@@ -602,21 +602,20 @@ fn boundary_lookup_accepts_unordered_rows_but_rejects_repeated_keys() {
     assert_eq!(FaceRecipeIndex::new(&topology).resolve(&operand), Some(100));
 
     topology.loop_coedges.reverse();
-    topology
-        .loop_coedges
-        .insert(0, topology.loop_coedges[0].clone());
+    let first_loop = topology.loop_coedges[0].clone();
+    topology.loop_coedges.insert(0, first_loop);
     assert_eq!(FaceRecipeIndex::new(&topology).resolve(&operand), None);
 }
 
 #[test]
 fn bounded_face_nodes_require_unique_topology_rows_and_candidate_faces() {
     let mut topology = topology();
-    topology
-        .edge_vertices
-        .push(topology.edge_vertices[0].clone());
+    let first_edge = topology.edge_vertices[0].clone();
+    topology.edge_vertices.push(first_edge);
     assert_eq!(FaceRecipeIndex::new(&topology).resolve(&operand()), None);
     let mut topology = self::topology();
-    topology.face_loops.push(topology.face_loops[0].clone());
+    let first_face_loop = topology.face_loops[0].clone();
+    topology.face_loops.push(first_face_loop);
     assert_eq!(FaceRecipeIndex::new(&topology).resolve(&operand()), None);
     let topology = self::topology();
     let mut operand = operand();

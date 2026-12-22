@@ -246,3 +246,62 @@ fn a_patch_listed_out_of_order_keeps_its_area() {
     assert_measured(face.measures().area(), 150.0 * PI, RADIUS * HEIGHT);
     assert_eq!(face.caveats().len(), 1);
 }
+
+/// A quarter patch of the cylinder `r = 10` from `z = 0` to `z = height`
+/// whose lower arc lies `off` outside the surface, within the tolerance of
+/// its edge.
+fn patch_with_an_arc_off_the_surface(height: f64, off: f64) -> CadIr {
+    let mut builder = Builder::new();
+    let arc_radius = RADIUS + off;
+    let a = builder.vertex([RADIUS, 0.0, 0.0]);
+    let b = builder.vertex([0.0, RADIUS, 0.0]);
+    let c = builder.vertex([0.0, RADIUS, height]);
+    let d = builder.vertex([RADIUS, 0.0, height]);
+    let bottom = builder.arc(
+        Circle {
+            frame: Frame::z_up([0.0; 3]),
+            radius: arc_radius,
+        },
+        [0.0, PI / 2.0],
+        &a,
+        &b,
+    );
+    let right = builder.line(&b, &c);
+    let top = builder.arc(circle_at(height), [0.0, PI / 2.0], &d, &c);
+    let left = builder.line(&a, &d);
+    let surface = builder.cylinder(Frame::z_up([0.0; 3]), RADIUS);
+    builder.face(
+        &surface,
+        Sense::Forward,
+        &[vec![
+            (bottom.clone(), Sense::Forward),
+            (right, Sense::Forward),
+            (top, Sense::Reversed),
+            (left, Sense::Reversed),
+        ]],
+        true,
+    );
+    let mut ir = builder.finish(BodyKind::Sheet);
+    let tolerance = cadmpeg_ir::scalar::PositiveLength::new(2.0 * off).expect("a length");
+    for edge in &mut ir.geometry.edges {
+        if edge.id == bottom {
+            edge.tolerance = Some(tolerance);
+        }
+    }
+    for vertex in &mut ir.geometry.vertices {
+        if vertex.id == a || vertex.id == b {
+            vertex.tolerance = Some(tolerance);
+        }
+    }
+    ir
+}
+
+#[test]
+fn an_edge_off_the_surface_bounds_the_area_of_its_foot_points() {
+    for height in [2.0, 20.0, 200.0] {
+        let ir = patch_with_an_arc_off_the_surface(height, 1.0e-3);
+        let report = measure(&ir, &faces());
+        let measures = only_face(&report).measures();
+        assert_measured(measures.area(), RADIUS * PI / 2.0 * height, RADIUS * height);
+    }
+}

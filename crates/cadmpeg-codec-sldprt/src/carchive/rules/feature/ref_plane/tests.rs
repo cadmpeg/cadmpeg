@@ -58,3 +58,24 @@ fn an_angle_plane_writes_its_angle_and_a_byte_zero_or_one() {
     assert!(!angle_reads(&angle_then_object(0.206, 2)));
     assert!(!angle_reads(&angle_then_object(f64::NAN, 0)));
 }
+
+#[test]
+fn a_plane_by_references_can_end_with_a_zero_word_and_an_object_pointer() {
+    let ends = |index: u16, next: &[u8]| {
+        let bytes = [&[0, 0][..], &index.to_le_bytes(), next].concat();
+        let arena = DecodeArena::new();
+        let (ctx, _root) = DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::desktop())
+            .expect("context");
+        let reader = Reader::new(&ctx, &bytes, 0, HashMap::new(), 0x200, None);
+        super::end_pointer_at(&reader, 0)
+    };
+    let object = declaration("moProfileFeature_c");
+    assert!(ends(0, &[]));
+    assert!(ends(0x1ff, &object));
+    assert!(!ends(0, &[0]));
+    assert!(!ends(0, &object));
+    assert!(!ends(0x1ff, &[]));
+    assert!(!ends(0x200, &object));
+    // The component form's u16 `1` is no object index.
+    assert!(!ends(1, &object));
+}
