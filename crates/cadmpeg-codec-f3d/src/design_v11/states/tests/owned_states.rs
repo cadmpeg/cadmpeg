@@ -255,10 +255,8 @@ fn two_components_in_one_history_and_a_first_state_with_a_body_are_not_placed() 
 
 #[test]
 fn a_component_whose_history_is_not_read_is_left_open() {
-    let items = Items {
-        unread: BTreeMap::from([(2, "no head".to_owned())]),
-        ..Items::default()
-    };
+    let mut items = Items::default();
+    items.unread.insert(2, "no head".to_owned());
     let owned = [mirrored(tail(3, 2, Y)), created(tail(9, 8, Z))];
     let kind = items.kind(
         Kind::Tailless,
