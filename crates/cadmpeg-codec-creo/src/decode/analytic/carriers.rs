@@ -234,15 +234,19 @@ pub(in crate::decode) fn transfer_topology_bound_cylinders(
             face_loops.entry(face_id.get()).or_default().push(lp);
         }
     }
-    let mut existing = BTreeSet::new();
-    for surface in &ir.geometry.surfaces {
+    let mut existing_any = BTreeSet::new();
+    let mut existing_visible = BTreeMap::<u32, Vec<usize>>::new();
+    for (index, surface) in ir.geometry.surfaces.iter().enumerate() {
         for prefix in [
             "creo:visibgeom:surface#",
             "creo:novisgeom:surface#",
             "creo:actdatums:surface#",
         ] {
             if let Some(id) = crate::identity::numbered_identity(surface.id.as_str(), prefix) {
-                existing.insert(id);
+                existing_any.insert(id);
+                if prefix == "creo:visibgeom:surface#" {
+                    existing_visible.entry(id).or_default().push(index);
+                }
             }
         }
     }
@@ -256,7 +260,18 @@ pub(in crate::decode) fn transfer_topology_bound_cylinders(
         crate::topology::edge_start_vertex_pairs(&scan.topology.half_edge_vertex_incidence);
     let mut transferred = 0;
     for (face_id, loops) in face_loops {
-        if existing.contains(&face_id) {
+        let existing_indices = existing_visible
+            .get(&face_id)
+            .map_or(&[][..], Vec::as_slice);
+        let replace_unknown = match existing_indices {
+            [] => false,
+            [index] => matches!(
+                source_carriers.surface_geometry(&ir.geometry.surfaces[*index]),
+                SurfaceGeometry::Solved(SolvedSurfaceGeometry::Unknown { .. })
+            ),
+            _ => continue,
+        };
+        if existing_any.contains(&face_id) && !replace_unknown {
             continue;
         }
         let mut boundary = BTreeMap::new();
@@ -298,21 +313,55 @@ pub(in crate::decode) fn transfer_topology_bound_cylinders(
             continue;
         };
         let geometry = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(cylinder));
-        let Some(reversed) = topology_bound_cylinder_reversed(
-            face_id,
-            &loops,
-            &geometry,
-            scan,
-            &boundary,
-            &solved_vertices,
-            &incidence,
-        ) else {
-            continue;
-        };
         let id = crate::identity::compose_checked::<SurfaceId>(
             &crate::identity::VISIBGEOM_SURFACE,
             face_id,
         )?;
+        let reversed = if replace_unknown {
+            let Some(row) =
+                crate::identity::uniquely_identified_rows(&scan.surfaces.rows, |row| row.id)
+                    .into_iter()
+                    .find(|row| row.id == face_id)
+            else {
+                continue;
+            };
+            source_carriers.replace_surface_geometry(
+                ctx,
+                &mut ir.geometry.surfaces[existing_indices[0]],
+                geometry,
+            )?;
+            row.reversed
+        } else {
+            let Some(reversed) = topology_bound_cylinder_reversed(
+                face_id,
+                &loops,
+                &geometry,
+                scan,
+                &boundary,
+                &solved_vertices,
+                &incidence,
+            ) else {
+                continue;
+            };
+            ctx.charge_entities(1, "admit Creo model surfaces")?;
+            source_carriers.admit_surface(
+                ctx,
+                ir,
+                Surface {
+                    id: id.clone(),
+                    geometry,
+                    source_object: Some(SourceObjectAssociation {
+                        geometry_role: None,
+                        format: cadmpeg_ir::codec_id!("creo"),
+                        object_id: crate::identity::source_object_id_checked(format_args!(
+                            "VisibGeom:{face_id}"
+                        ))?,
+                        instance_path: Vec::new(),
+                    }),
+                },
+            )?;
+            reversed
+        };
         source_carriers.mark_topology_bound_cylinder(id.clone(), reversed);
         annotate(
             annotations,
@@ -321,23 +370,6 @@ pub(in crate::decode) fn transfer_topology_bound_cylinders(
             0,
             "cylinder_topology_boundary",
             Exactness::Derived,
-        )?;
-        ctx.charge_entities(1, "admit Creo model surfaces")?;
-        source_carriers.admit_surface(
-            ctx,
-            ir,
-            Surface {
-                id,
-                geometry,
-                source_object: Some(SourceObjectAssociation {
-                    geometry_role: None,
-                    format: cadmpeg_ir::codec_id!("creo"),
-                    object_id: crate::identity::source_object_id_checked(format_args!(
-                        "VisibGeom:{face_id}"
-                    ))?,
-                    instance_path: Vec::new(),
-                }),
-            },
         )?;
         transferred += 1;
     }
@@ -458,7 +490,17 @@ fn topology_bound_cylinder_frame(
                 .max(1.0);
             ((first[0] - second[0]).abs() <= EPS_AGREE * parameter_scale).then_some(())?;
             ((first[1] - second[1]).abs() > EPS_AGREE * parameter_scale).then_some(())?;
+            let reversed_directions =
+                crate::identity::uniquely_identified_rows(&scan.curves.topology_rows, |row| row.id)
+                    .into_iter()
+                    .find(|row| row.id == curve_id)
+                    .is_some_and(|row| row.directions == [0xf6, 0x01]);
             let [start_vertex, end_vertex] = *edge_vertices.get(&curve_id)?;
+            let [start_vertex, end_vertex] = if reversed_directions {
+                [end_vertex, start_vertex]
+            } else {
+                [start_vertex, end_vertex]
+            };
             let start = *solved_vertices.get(&start_vertex.get())?;
             let end = *solved_vertices.get(&end_vertex.get())?;
             let displacement: [f64; 3] = std::array::from_fn(|index| end[index] - start[index]);

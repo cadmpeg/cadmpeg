@@ -180,11 +180,15 @@ that gate.
   refusal at an `e3` inside a scalar payload. Existing carrier and chart
   witnesses remain active. The fixed-width `ec <tail7>` literal is a complete
   plane-lane scalar image `<tail7> 00`. A topology face identifier absent from
-  the surface rows takes a cylinder carrier from two coaxial equal-radius
-  boundary circles and parallel boundary lines when one line pcurve endpoint
-  pair fixes the chart; its boundary winding fixes the face orientation.
+  the surface rows, or whose visible cylinder row has unresolved geometry, takes
+  a cylinder carrier from two coaxial equal-radius boundary circles and parallel
+  boundary lines when one line pcurve endpoint pair fixes the chart. The
+  topology direction flags order that line pair; an absent row derives the face
+  orientation from its boundary winding, and an existing row keeps its stored
+  orientation. Solved carriers are not replaced.
   `carrier.topology-bound-cylinders` counts those transferred carriers, and
-  synthetic tests cover the chart witness and winding sign. A connected source
+  synthetic tests cover the chart witness, winding sign, direction order, and
+  unknown-row replacement. A connected source
   component that uses this frame form transfers its faces only when every
   source face passes admission. Otherwise each projected face stays native with
   `geometry.brep-compact-frame-component-unresolved`.

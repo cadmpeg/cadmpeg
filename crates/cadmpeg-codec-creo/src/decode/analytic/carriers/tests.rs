@@ -6,7 +6,7 @@ use super::super::equations::{CarrierEquation, PlaneEquation};
 use super::{
     existing_plane_agrees_with_topology, placed_carriers, report_non_visible_carriers,
     topology_bound_cylinder_frame, topology_bound_cylinder_reversed, topology_bound_face_points,
-    transfer_topology_bound_planes,
+    transfer_topology_bound_cylinders, transfer_topology_bound_planes,
 };
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::geometry::{
@@ -877,6 +877,180 @@ fn a_geometry_section_holds_every_offset_up_to_its_end_and_none_past_it() {
     assert!(record(end).is_none());
     assert!(record(15).is_none());
     assert!(record(16).is_some());
+}
+
+fn topology_bound_cylinder_transfer_fixture(
+    directions: [u8; 2],
+    line_vertices: [u32; 2],
+) -> (crate::container::ContainerScan<'static>, CadIr) {
+    let face = std::num::NonZeroU32::new(9).expect("one-based face");
+    let other = std::num::NonZeroU32::new(10).expect("one-based face");
+    let vertex = |id: u32| std::num::NonZeroU32::new(id).expect("one-based vertex");
+    let mut scan = crate::test_support::empty_container_scan();
+    scan.surfaces.rows.push(crate::surface::SurfaceRow {
+        id: 9,
+        kind: crate::surface::SurfaceKind::Cylinder,
+        feature_id: 1,
+        reversed: true,
+        boundary_type: crate::surface::BoundaryType::Code00,
+        next_surface: 0,
+        offset: 0,
+    });
+    scan.curves.pcurves.push(crate::curve::PcurveEndpoints {
+        curve_id: 3,
+        faces: [Some(face), Some(other)],
+        face_0_endpoints: [[0.0, 0.0], [0.0, 3.0]],
+        face_1_endpoints: [[0.0, 0.0], [0.0, 3.0]],
+        offset: 0,
+    });
+    scan.curves
+        .topology_rows
+        .push(crate::curve::CurveTopologyRow {
+            id: 3,
+            type_byte: 0,
+            feature_id: 1,
+            directions,
+            faces: [Some(face), Some(other)],
+            next_edges: [3, 0],
+            offset: 0,
+        });
+    scan.topology.half_edge_vertex_incidence.extend([
+        crate::topology::HalfEdgeVertexIncidence {
+            half_edge: crate::topology::HalfEdgeId {
+                curve_id: 3,
+                side: crate::topology::Side::Zero,
+            },
+            start_vertex_id: vertex(line_vertices[0]),
+            end_vertex_id: Some(vertex(line_vertices[1])),
+        },
+        crate::topology::HalfEdgeVertexIncidence {
+            half_edge: crate::topology::HalfEdgeId {
+                curve_id: 3,
+                side: crate::topology::Side::One,
+            },
+            start_vertex_id: vertex(line_vertices[1]),
+            end_vertex_id: Some(vertex(line_vertices[0])),
+        },
+    ]);
+    scan.topology.loops.push(crate::test_support::closed_loop(
+        Some(face),
+        [1u32, 2, 3]
+            .into_iter()
+            .map(|curve_id| crate::topology::HalfEdgeId {
+                curve_id,
+                side: crate::topology::Side::Zero,
+            })
+            .collect(),
+    ));
+    let mut ir = CadIr::empty();
+    let circle = |id: u32, z: f64| Curve {
+        parameter_range: None,
+        id: CurveId::mint(format!("creo:visibgeom:curve#{id}")).expect("identity grammar"),
+        geometry: CurveGeometry::Solved(SolvedCurveGeometry::Circle(
+            cadmpeg_ir::geometry::analytic::CircleCurve::try_new(
+                Point3::new(0.0, 0.0, z),
+                Vector3::new(0.0, 0.0, 1.0),
+                Vector3::new(1.0, 0.0, 0.0),
+                2.0,
+            )
+            .expect("valid CircleCurve fixture"),
+        )),
+        source_object: None,
+    };
+    let line = Curve {
+        parameter_range: None,
+        id: CurveId::mint("creo:visibgeom:curve#3".to_string()).expect("identity grammar"),
+        geometry: CurveGeometry::Solved(SolvedCurveGeometry::Line(
+            cadmpeg_ir::geometry::analytic::LineCurve::try_new(
+                Point3::new(2.0, 0.0, 0.0),
+                Vector3::new(0.0, 0.0, 1.0),
+            )
+            .expect("valid LineCurve fixture"),
+        )),
+        source_object: None,
+    };
+    ir.geometry
+        .curves
+        .extend([circle(1, 0.0), circle(2, 3.0), line]);
+    ir.geometry.surfaces.push(carrier_surface(
+        10,
+        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
+            cadmpeg_ir::geometry::analytic::PlaneSurface::try_new(
+                Point3::new(2.0, 0.0, 0.0),
+                Vector3::new(1.0, 0.0, 0.0),
+                Vector3::new(0.0, 1.0, 0.0),
+            )
+            .expect("valid PlaneSurface fixture"),
+        )),
+    ));
+    ir.geometry.surfaces.push(carrier_surface(
+        9,
+        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Unknown { record: None }),
+    ));
+    (scan, ir)
+}
+
+#[test]
+fn topology_bound_cylinder_replaces_an_unknown_visible_carrier() {
+    let (scan, mut ir) = topology_bound_cylinder_transfer_fixture([0x01, 0xf6], [10, 11]);
+    let mut carriers = crate::decode::source_carriers::SourceUnitCarriers::default();
+    let transferred = crate::decode::with_service_context(|ctx| {
+        transfer_topology_bound_cylinders(
+            ctx,
+            &scan,
+            &mut ir,
+            &mut cadmpeg_ir::annotations::AnnotationBuilder::new(),
+            &BTreeSet::new(),
+            &mut carriers,
+        )
+    })
+    .expect("valid source object identity");
+    assert_eq!(transferred, 1);
+    let surface = ir
+        .geometry
+        .surfaces
+        .iter()
+        .find(|surface| surface.id.as_str() == "creo:visibgeom:surface#9")
+        .expect("replaced surface");
+    let SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(cylinder)) = &surface.geometry
+    else {
+        panic!("{:?}", surface.geometry);
+    };
+    assert_eq!(cylinder.origin().get(), Point3::new(0.0, 0.0, 0.0));
+    assert_eq!(
+        *cylinder.frame().axis().as_raw(),
+        Vector3::new(0.0, 0.0, 1.0)
+    );
+    assert_eq!(
+        *cylinder.frame().reference().as_raw(),
+        Vector3::new(1.0, 0.0, 0.0)
+    );
+    assert_eq!(cylinder.radius().get(), 2.0);
+    assert_eq!(
+        carriers.topology_bound_cylinder_sense(&surface.id),
+        Some(true)
+    );
+}
+
+#[test]
+fn topology_bound_cylinder_orders_reversed_line_vertices() {
+    let (scan, ir) = topology_bound_cylinder_transfer_fixture([0xf6, 0x01], [11, 10]);
+    let face = 9u32;
+    let boundary = BTreeMap::from([
+        (1, &ir.geometry.curves[0].geometry),
+        (2, &ir.geometry.curves[1].geometry),
+        (3, &ir.geometry.curves[2].geometry),
+    ]);
+    let solved_vertices = BTreeMap::from([(10, [2.0, 0.0, 0.0]), (11, [2.0, 0.0, 3.0])]);
+    let vertex = |id: u32| std::num::NonZeroU32::new(id).expect("one-based vertex");
+    let edge_vertices = BTreeMap::from([(3, [vertex(11), vertex(10)])]);
+    let frame =
+        topology_bound_cylinder_frame(&scan, face, &boundary, &solved_vertices, &edge_vertices)
+            .expect("topology-bound cylinder frame");
+    assert_eq!(frame.origin, [0.0, 0.0, 0.0]);
+    assert_eq!(frame.axis, [0.0, 0.0, 1.0]);
+    assert_eq!(frame.reference, [1.0, 0.0, 0.0]);
+    assert_eq!(frame.radius, 2.0);
 }
 
 mod predicates;

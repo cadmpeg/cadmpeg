@@ -2733,19 +2733,23 @@ Duplicate surface or curve identities, a line set with no distinct pair,
 collinear vertices, or conflicting boundary evidence leave the carrier
 unresolved.
 
-A topology face identifier absent from the surface rows takes a model-space
-cylinder carrier when its uniquely identified boundary carriers contain at least
-two coaxial equal-radius circles with distinct axial centers and at least one
-boundary line parallel to that axis at the same radius. Every circle center lies
-on the common axis, every circle and line has the common radius, and the line
-boundary carriers agree on the frame. A boundary line with a complete pcurve
-endpoint pair on that face fixes the axis sign, reference direction, and axial
-origin: the pair has one constant `u` and distinct `v` values, the endpoint
-order agrees with the solved edge endpoints, and the radial direction at the
-first endpoint equals the reference direction rotated by `u` about the axis.
-The face orientation follows the signed area of the boundary loop in the
-unwrapped cylinder chart; a positive area is reversed and a negative area is
-forward. Missing circles, conflicting axes, radii, or chart witnesses leave the
+A topology face identifier absent from the surface rows, or whose visible
+surface row has unresolved geometry, takes a model-space cylinder carrier when
+its uniquely identified boundary carriers contain at least two coaxial
+equal-radius circles with distinct axial centers and at least one boundary line
+parallel to that axis at the same radius. Every circle center lies on the common
+axis, every circle and line has the common radius, and the line boundary
+carriers agree on the frame. A visible surface row with a solved carrier is not
+replaced. A boundary line with a complete pcurve endpoint pair on that face
+fixes the axis sign, reference direction, and axial origin: the pair has one
+constant `u` and distinct `v` values, the endpoint order follows the solved edge
+endpoints and the topology direction flags (`01 f6` preserves the side-0
+start/end order; `f6 01` reverses it), and the radial direction at the first
+endpoint equals the reference direction rotated by `u` about the axis. When the
+surface row is absent, the face orientation follows the signed area of the
+boundary loop in the unwrapped cylinder chart; a positive area is reversed and
+a negative area is forward. When the surface row exists, its stored orientation
+is kept. Missing circles, conflicting axes, radii, or chart witnesses leave the
 carrier unresolved.
 
 A `crv_array` edge whose two face references resolve to nonparallel placed
