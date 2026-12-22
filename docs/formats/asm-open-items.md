@@ -339,6 +339,14 @@ the record grammar does not identify one construction.
 
 **Need.** Save a model with an exact vertex converted to a tolerant vertex in a save-format 600 writer, then adjust only the vertex tolerance to zero and a small positive value. Compare the stored tolerance field and the adjacent edge tolerances to determine whether `0` means exact, unset, or a default tolerance.
 
+### GC-50. Record U bounds that do not lie inside the directrix interval
+
+**Question.** What do the U bounds that follow an extrusion or revolution surface record state where they reach past the directrix interval, and what do they state on a record of the compact layout?
+
+**Known.** `asm.md` §6.6 "The compact layout above stores the directrix interval" states that on a revision-gated record, bounds inside the directrix interval do not change the chart. The shared surface tail stores a U closure enum. The compact layout stores the same trailing bounds and has no closure enum.
+
+**Need.** A closed extrusion or revolution whose face crosses the parameter seam, with its boundary edges and pcurves, shows the chart past the interval. A compact-layout record whose bounds differ from its interval, with its boundary edges, shows the chart of that layout.
+
 ## 2. Topology
 
 ### TG-01. Missing partner coedge substitution

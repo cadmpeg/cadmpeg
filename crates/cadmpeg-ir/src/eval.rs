@@ -56,6 +56,10 @@ pub mod admission;
 
 /// Evaluation under the caller decode resource limits.
 pub mod decode;
+mod directrix_chart;
+pub use directrix_chart::record_bounds_lie_on_directrix_chart;
+pub(crate) use directrix_chart::unchanged_chart_domain;
+use directrix_chart::NativeDirectrix;
 
 /// Polynomial B-spline approximation of native helix paths.
 pub mod helix_nurbs;
@@ -4484,18 +4488,9 @@ fn model_native_extrusion_point(
     }
     let directrix = construction.directrix();
     let direction = construction.direction().get();
-    let carrier = construction_curve_parameter(
-        admission,
-        index,
-        directrix,
-        u,
-        construction
-            .parameter_interval()
-            .map(FiniteVector::finite_components),
-        carrier_interval,
-        extrusion_directrix_reversed(construction.revision_form()),
-    )
-    .map_err(|failure| failure.map(|()| UNREACHED_POINT))?;
+    let carrier = extrusion_directrix(construction, carrier_interval)
+        .native_carrier_parameter(admission, index, directrix, u)
+        .map_err(|failure| failure.map(|()| UNREACHED_POINT))?;
     let point = model_curve_differential_point_by_id_inner(
         admission,
         index,
@@ -4522,18 +4517,9 @@ fn model_native_extrusion_jet(
     }
     let directrix = construction.directrix();
     let direction = construction.direction().get();
-    let carrier = construction_curve_parameter(
-        admission,
-        index,
-        directrix,
-        u,
-        construction
-            .parameter_interval()
-            .map(FiniteVector::finite_components),
-        carrier_interval,
-        extrusion_directrix_reversed(construction.revision_form()),
-    )
-    .map_err(|failure| failure.map(|()| UNREACHED_POINT))?;
+    let carrier = extrusion_directrix(construction, carrier_interval)
+        .native_carrier_parameter(admission, index, directrix, u)
+        .map_err(|failure| failure.map(|()| UNREACHED_POINT))?;
     // A directrix point that leaves the finite range leaves the surface
     // there, at the point its extrusion reaches.
     let differential =
@@ -4585,6 +4571,21 @@ fn extrusion_directrix_reversed(
         .and_then(|form| form.flags.first())
         .copied()
         .unwrap_or(false)
+}
+
+/// The directrix chart of a native extrusion.
+fn extrusion_directrix(
+    construction: &crate::geometry::surface_payloads::ExtrusionSurfaceConstruction,
+    record_u: Option<[FiniteReal; 2]>,
+) -> NativeDirectrix<'_> {
+    NativeDirectrix {
+        revision_form: construction.revision_form(),
+        interval: construction
+            .parameter_interval()
+            .map(FiniteVector::finite_components),
+        record_u,
+        reversed: extrusion_directrix_reversed(construction.revision_form()),
+    }
 }
 
 /// The angle of a native revolution at its angular parameter, and the
@@ -4640,16 +4641,19 @@ fn native_revolution_carrier(
     carrier_interval: Option<[FiniteReal; 2]>,
     directrix_parameter: f64,
 ) -> Result<ConstructionParameter, EvaluationFailure<Point3>> {
-    construction_curve_parameter(
+    NativeDirectrix {
+        revision_form: construction.revision_form(),
+        interval: construction
+            .parameter_interval()
+            .map(crate::topology::IncreasingParameterInterval::finite_endpoints),
+        record_u: carrier_interval,
+        reversed: false,
+    }
+    .native_carrier_parameter(
         admission,
         index,
         construction.directrix(),
         directrix_parameter,
-        construction
-            .parameter_interval()
-            .map(crate::topology::IncreasingParameterInterval::finite_endpoints),
-        carrier_interval,
-        false,
     )
     .map_err(|failure| failure.map(|()| UNREACHED_POINT))
 }
@@ -4674,17 +4678,14 @@ pub(crate) fn procedural_surface_breaks(
     match procedural.definition() {
         ProceduralSurfaceDefinition::Extrusion(construction) => {
             breaks[0] = knots_along(index, construction.directrix(), ranges[0], |u| {
-                finite_or_refusal(construction_curve_parameter(
-                    admission,
-                    index,
-                    construction.directrix(),
-                    u,
-                    construction
-                        .parameter_interval()
-                        .map(FiniteVector::finite_components),
-                    carrier_interval,
-                    extrusion_directrix_reversed(construction.revision_form()),
-                ))
+                finite_or_refusal(
+                    extrusion_directrix(construction, carrier_interval).native_carrier_parameter(
+                        admission,
+                        index,
+                        construction.directrix(),
+                        u,
+                    ),
+                )
                 .map(|carrier| carrier.map(|carrier| carrier.parameter.get()))
             })?;
         }

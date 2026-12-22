@@ -23,6 +23,7 @@ use cadmpeg_ir::codec::write::{
 };
 use cadmpeg_ir::eval::finite_or_refusal;
 use cadmpeg_ir::eval::model_surface_point;
+use cadmpeg_ir::eval::record_bounds_lie_on_directrix_chart;
 use cadmpeg_ir::eval::EvaluationFailure;
 use cadmpeg_ir::geometry::legacy_cache::FitTolerance;
 use cadmpeg_ir::geometry::nurbs::{
@@ -4999,6 +5000,13 @@ fn procedural_pcurve_source_map(
                             "IGES procedural surface parameter domains are invalid".into(),
                         )
                     })?;
+                if definition_payload.revision_form().is_some()
+                    && parameter_interval.is_some_and(|stated| {
+                        record_bounds_lie_on_directrix_chart(stated, procedural.record_bounds())
+                    })
+                {
+                    u_map = (1.0, 0.0);
+                }
             }
         }
         ProceduralSurfaceDefinition::Revolution(definition_payload) => {
@@ -5022,6 +5030,13 @@ fn procedural_pcurve_source_map(
                             "IGES procedural surface parameter domains are invalid".into(),
                         )
                     })?;
+                if definition_payload.revision_form().is_some()
+                    && parameter_interval.is_some_and(|stated| {
+                        record_bounds_lie_on_directrix_chart(stated, procedural.record_bounds())
+                    })
+                {
+                    u_map = (1.0, 0.0);
+                }
                 if let Some(parameter_interval) = angular_parameter_interval {
                     v_map = affine_parameter_map(angular_interval, parameter_interval).ok_or_else(
                         || {

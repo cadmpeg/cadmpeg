@@ -7,7 +7,7 @@ use super::{
     keep_refusal, parameter, sample, Axis, Evaluate, FitBudget, FitEvaluation, Grid, SEED_PATCHES,
 };
 use crate::eval::decode::nurbs_curve_point_at;
-use crate::eval::nurbs_curve_parameter_domain;
+use crate::eval::{nurbs_curve_parameter_domain, unchanged_chart_domain};
 use crate::geometry::nurbs::{
     knots_nondecreasing, NurbsCurve, NurbsPoleGrid, NurbsPoles3, NurbsSurface, NurbsSurfaceAxis,
     WeightedPole3,
@@ -144,6 +144,23 @@ impl<'ir> LinearSweep<'ir> {
                     .and_then(|form| form.flags.first())
                     .copied()
                     .unwrap_or(false);
+                // With a revision form, record bounds inside the directrix
+                // interval do not change its chart.
+                let unchanged = extrusion
+                    .revision_form()
+                    .and(extrusion.parameter_interval())
+                    .and_then(|stated| {
+                        let [Some(start), Some(end), _, _] =
+                            procedural.record_bounds()?.finite_values()
+                        else {
+                            return None;
+                        };
+                        unchanged_chart_domain(stated.finite_components(), Some([start, end]))
+                    });
+                let (directrix_interval, surface_interval) = match unchanged {
+                    Some(domain) => (Some(domain.map(FiniteReal::get)), None),
+                    None => (directrix_interval, surface_interval),
+                };
                 let increasing = |interval: [f64; 2]| interval[0] < interval[1];
                 let carrier = match (directrix_interval, surface_interval) {
                     (Some(directrix), Some(surface))
