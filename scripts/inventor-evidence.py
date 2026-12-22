@@ -39,7 +39,6 @@ to check deterministic output. Each command receives its own timeout.
 from __future__ import annotations
 
 import argparse
-from bisect import bisect_right
 import hashlib
 import json
 import os
@@ -212,8 +211,6 @@ class CompoundReader:
             root.size,
             "root mini stream",
         )
-        self.root_mini_spans.sort(key=lambda span: span.offset)
-        self.root_offsets = [span.offset for span in self.root_mini_spans]
         self.mini_roles = [None] * (
             (len(self.root_mini_data) + self.mini_sector_size - 1) // self.mini_sector_size
         )
@@ -578,24 +575,8 @@ class CompoundReader:
             begin = mini_sector * self.mini_sector_size
             data.extend(self.root_mini_data[begin : begin + length])
             remaining -= length
-            first = max(0, bisect_right(self.root_offsets, begin + self.header_size) - 1)
-            for index in range(first, len(self.root_mini_spans)):
-                root_span = self.root_mini_spans[index]
-                if root_span.offset >= begin + length + self.header_size:
-                    break
-                root_begin = root_span.offset - self.header_size
-                root_end = root_begin + root_span.length
-                logical_begin = begin
-                logical_end = begin + length
-                overlap_begin = max(root_begin, logical_begin)
-                overlap_end = min(root_end, logical_end)
-                if overlap_begin < overlap_end:
-                    spans.append(
-                        Span(
-                            root_span.offset + overlap_begin - root_begin,
-                            overlap_end - overlap_begin,
-                        )
-                    )
+            sector, within = divmod(begin, self.sector_size)
+            spans.append(Span(self.root_mini_spans[sector].offset + within, length))
         if remaining:
             raise EvidenceError(f"{role} did not provide its declared size")
         return bytes(data), spans

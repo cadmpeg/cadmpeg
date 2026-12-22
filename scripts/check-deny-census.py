@@ -1255,7 +1255,7 @@ def flatten_readers(item):
             yield name, reader
 
 
-def reader_modules(segments, by_segment):
+def reader_modules(segments, crate_paths, crate_items):
     """Structs grouped by the module a reader path resolves to.
 
     The whole path is read, not its last segment: two modules of one name in
@@ -1264,12 +1264,17 @@ def reader_modules(segments, by_segment):
     """
     groups = {}
     width = len(segments)
-    for path, item in by_segment.get(segments[-1], ()):
-        scope = item.scope
-        for index in range(len(scope), width - 1, -1):
-            if scope[index - width:index] == segments:
-                groups.setdefault((path, scope[:index]), []).append((path, item))
-                break
+    for path in crate_paths:
+        for item in crate_items[path]:
+            if item.kind != "struct":
+                continue
+            scope = item.scope
+            for index in range(len(scope), width - 1, -1):
+                if scope[index - width:index] == segments:
+                    groups.setdefault((path, scope[:index]), []).append(
+                        (path, item)
+                    )
+                    break
     return groups
 
 
@@ -1331,14 +1336,17 @@ def reader_functions(last, crate_paths, indexes, owner, field):
 
     A reader that deserializes its own type parameter forwards the field type.
     """
-    by_name, by_path, _, readers = indexes
-    if not readers:
+    by_name, by_path, readers = indexes
+    if last not in readers:
+        readers[last] = {}
         for path in crate_paths:
-            if "fn" in read_source(path):
-                for name, matches in reader_function_index(path).items():
-                    readers.setdefault(name, {})[path] = matches
+            raw = read_source(path)
+            if last in raw and "fn" in raw:
+                matches = reader_function_index(path).get(last)
+                if matches:
+                    readers[last][path] = matches
     functions = []
-    for path, definitions in readers.get(last, {}).items():
+    for path, definitions in readers[last].items():
         for opening, end, declared, parameters in definitions:
             read = set(declared)
             if read & parameters:
@@ -1368,7 +1376,7 @@ def reader_structs(reader, crate_paths, crate_items, indexes, owner, field):
                      if part not in ("crate", "super", "self"))
     if not segments:
         return [], failure(f"the flattened reader `{reader}` names no path")
-    groups = reader_modules(segments, indexes[2])
+    groups = reader_modules(segments, crate_paths, crate_items)
     if len(groups) > 1:
         for narrower in (
             {key: items for key, items in groups.items() if key[0] == owner.path},
@@ -1410,14 +1418,11 @@ def flattened_reader_failures(crate, crate_paths, crate_items, declarations):
     found = []
     seen = set()
     by_name, by_path = {}, {}
-    by_segment = {}
-    indexes = by_name, by_path, by_segment, {}
+    indexes = by_name, by_path, {}
     order = 0
     for path in crate_paths:
         for item in crate_items[path]:
             if item.kind == "struct":
-                for segment in set(item.scope):
-                    by_segment.setdefault(segment, []).append((path, item))
                 row = (order, path, item)
                 by_name.setdefault(item.name, []).append(row)
                 by_path.setdefault(path, []).append(row)
