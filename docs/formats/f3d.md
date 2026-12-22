@@ -2695,10 +2695,10 @@ nonnull reference, an optional zero separator of length `S` (`0` or `1`), the
 previous history word, a u32 word, a finite f64, an independent u32 word, a
 nonnull reference, two boolean bytes, a nonnull reference, and either two zero
 bytes or a closing reference to the scope itself and one zero byte (`C = 1`).
-The first boolean byte is `s0` of the feature item tail. In scope versions 3
-and 5, a scope of a suppressed timeline item stores `1` at state byte 0 or state
-byte 1 and at the first boolean byte, and keeps its connectors, locators and
-alignment owners. The meaning of the second boolean byte is open (DR-249). Most scopes store `A = 0` and `C = 0`. Others store `A = 2`, naming the
+The first boolean byte is `s0` of the feature item tail. In scope version 5, a
+scope of a suppressed timeline item can store the state bytes `01 01 00` and the
+boolean bytes `01 00`; it keeps its connectors, locators and alignment owners.
+The meaning of the second boolean byte is open (DR-249). Most scopes store `A = 0` and `C = 0`. Others store `A = 2`, naming the
 scope itself and the second connector's construction record, together with
 `C = 1`; what selects this form is open (DR-1081). With plain references,
 `A = 2`, `S = 1` and `C = 1`, the tail from the feature ordinal to the paired

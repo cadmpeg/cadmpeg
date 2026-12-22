@@ -314,6 +314,9 @@ pub(crate) enum F3dLossCode {
     /// disagree with the suppression byte of its motion record. The feature
     /// keeps the stated suppression.
     AssemblyJointSuppressionConflict,
+    /// A joint read as suppressed from tail state bytes whose meaning for its
+    /// scope version is that of the other feature item tails.
+    AssemblyJointSuppressionAssumed,
     /// Design joints stated rigid where the motion record of their scope is
     /// unread: two motion records bind the scope, or the scope binds none
     /// where a record of freedom entries binds no joint record of its
@@ -1650,6 +1653,7 @@ impl F3dLossCode {
             Self::AssemblyJointActivationAssumed => "assembly.joint-activation-assumed",
             Self::AssemblyJointStateNative => "assembly.joint-state-native",
             Self::AssemblyJointSuppressionConflict => "assembly.joint-suppression-conflict",
+            Self::AssemblyJointSuppressionAssumed => "assembly.joint-suppression-assumed",
             Self::AssemblyJointMotionAssumedRigid => "assembly.joint-motion-assumed-rigid",
             Self::AssemblyJointAngularLimitsNative => "assembly.joint-angular-limits-native",
             Self::AssemblyJointLimitsUnread => "assembly.joint-limits-unread",
@@ -2670,6 +2674,7 @@ impl F3dLossCode {
             | Self::AssemblyJointActivationAssumed
             | Self::AssemblyJointStateNative
             | Self::AssemblyJointSuppressionConflict
+            | Self::AssemblyJointSuppressionAssumed
             | Self::AssemblyJointMotionAssumedRigid
             | Self::AssemblyOperandPathPairsNative
             | Self::AssemblyOperandDescentUnresolved
@@ -3715,6 +3720,7 @@ impl F3dLossCode {
             | Self::AssemblyJointActivationAssumed
             | Self::AssemblyJointStateNative
             | Self::AssemblyJointSuppressionConflict
+            | Self::AssemblyJointSuppressionAssumed
             | Self::AssemblyJointMotionAssumedRigid
             | Self::AssemblyOperandPathPairsNative
             | Self::AssemblyOperandDescentUnresolved
@@ -4086,6 +4092,7 @@ mod tests {
                 "assembly.rigid-group-majority-assumed",
                 "assembly.joint-state-native",
                 "assembly.joint-suppression-conflict",
+                "assembly.joint-suppression-assumed",
                 "assembly.joint-motion-assumed-rigid",
                 "assembly.joint-angular-limits-native",
                 "assembly.joint-limits-unread",

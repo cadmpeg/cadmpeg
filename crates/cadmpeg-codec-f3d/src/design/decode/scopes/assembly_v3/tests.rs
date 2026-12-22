@@ -1160,13 +1160,17 @@ fn version_four_expanded_connector_guids_preserve_frames_and_alignment() {
     assert!(parse(&bytes, &scope, &types).is_none());
 }
 
+/// What a joint scope with stored state bytes states.
+struct StatedJoint {
+    scope: DesignParameterScope,
+    alignment: Option<DesignAssemblyAlignment>,
+    /// The code of the loss of an assumed suppression.
+    assumed: Option<cadmpeg_ir::report::loss::LossKind>,
+}
+
 /// A version-`version` joint with paths, whose three state bytes are `state`
-/// and whose two boolean bytes are `flags`, and its alignment.
-fn joint_with_state(
-    version: u32,
-    state: [u8; 3],
-    flags: [u8; 2],
-) -> (DesignParameterScope, Option<DesignAssemblyAlignment>) {
+/// and whose two boolean bytes are `flags`.
+fn joint_with_state(version: u32, state: [u8; 3], flags: [u8; 2]) -> StatedJoint {
     let (mut bytes, scope, owners, mut types) =
         versioned_fixture(version, 7, false, false, false, 0);
     if version == 4 {
@@ -1183,7 +1187,7 @@ fn joint_with_state(
     let end = usize::try_from(scope.paired_byte_offset()).unwrap();
     let flags_at = end - 2 - 11 - usize::from(version == 5) - 2;
     bytes[flags_at..flags_at + 2].copy_from_slice(&flags);
-    let read = crate::test_support::with_decode_context(|ctx| {
+    let alignment = crate::test_support::with_decode_context(|ctx| {
         alignment(
             ctx,
             &bytes,
@@ -1194,77 +1198,136 @@ fn joint_with_state(
         )
     })
     .unwrap();
-    (scope, read)
+    let assumed = super::assumed_suppression(&bytes, &scope, &types).map(|loss| loss.code);
+    StatedJoint {
+        scope,
+        alignment,
+        assumed,
+    }
+}
+
+fn has_paths(joint: &StatedJoint) -> bool {
+    matches!(
+        joint.alignment.as_ref().unwrap().form,
+        Some(DesignAssemblyAlignmentForm::Qualified(_))
+    )
 }
 
 #[test]
 fn a_suppressed_joint_keeps_its_connector_frames_and_paths() {
-    for version in [3, 4, 5] {
-        let active = joint_with_state(version, [0; 3], [0; 2]).1;
-        assert!(matches!(
-            active.as_ref().unwrap().form,
-            Some(DesignAssemblyAlignmentForm::Qualified(_))
-        ));
+    for version in [3, 5] {
+        let active = joint_with_state(version, [0; 3], [0; 2]);
+        assert!(has_paths(&active));
+        assert_eq!(active.assumed, None);
         for state in [[1, 0, 0], [0, 1, 0], [1, 1, 0]] {
+            let suppressed = joint_with_state(version, state, [1, 0]);
             assert_eq!(
-                joint_with_state(version, state, [1, 0]).1,
-                active,
+                suppressed.alignment, active.alignment,
+                "version {version}, state {state:?}"
+            );
+            let settled = version == 5 && state == [1, 1, 0];
+            assert_eq!(
+                suppressed.assumed,
+                (!settled)
+                    .then(|| crate::loss::F3dLossCode::AssemblyJointSuppressionAssumed.kind()),
                 "version {version}, state {state:?}"
             );
         }
-        // The no-result flag of a feature that is not suppressed.
+        assert_eq!(
+            joint_with_state(version, [1, 1, 0], [1, 1]).assumed,
+            Some(crate::loss::F3dLossCode::AssemblyJointSuppressionAssumed.kind())
+        );
+    }
+}
+
+#[test]
+fn a_joint_without_a_result_that_is_not_suppressed_assumes_no_suppression() {
+    for version in [3, 4, 5] {
         for state in [[0, 0, 0], [0, 0, 1]] {
-            let read = joint_with_state(version, state, [1, 0]).1.unwrap();
+            let joint = joint_with_state(version, state, [1, 0]);
             assert_eq!(
-                matches!(read.form, Some(DesignAssemblyAlignmentForm::Qualified(_))),
+                has_paths(&joint),
                 version == 5,
                 "version {version}, state {state:?}"
             );
+            assert_eq!(joint.assumed, None);
         }
-        assert!(joint_with_state(version, [2, 0, 0], [1, 0]).1.is_none());
+    }
+}
+
+#[test]
+fn a_joint_with_an_unproven_state_form_stays_native() {
+    let cases: [(&[u32], [u8; 3], [u8; 2]); 11] = [
+        // A suppressed version-4 scope.
+        (&[4], [1, 0, 0], [1, 0]),
+        (&[4], [0, 1, 0], [1, 0]),
+        (&[4], [1, 1, 0], [1, 0]),
+        // A set state byte without the no-result flag.
+        (&[3, 4, 5], [1, 0, 0], [0, 0]),
+        (&[3, 4, 5], [0, 1, 0], [0, 0]),
+        (&[3, 4, 5], [1, 1, 0], [0, 1]),
+        (&[3, 4, 5], [0, 0, 1], [0, 0]),
+        // State byte 2 in a suppressed scope.
+        (&[3, 4, 5], [1, 0, 1], [1, 0]),
+        (&[3, 4, 5], [0, 1, 1], [1, 0]),
+        (&[3, 4, 5], [1, 1, 1], [1, 0]),
+        // A state byte above 1.
+        (&[3, 4, 5], [2, 0, 0], [1, 0]),
+    ];
+    for (versions, state, flags) in cases {
+        for version in versions {
+            let joint = joint_with_state(*version, state, flags);
+            assert_eq!(
+                joint.alignment, None,
+                "version {version}, state {state:?}, flags {flags:?}"
+            );
+            assert_eq!(joint.assumed, None);
+        }
     }
 }
 
 #[test]
 fn a_joint_that_its_scope_states_suppressed_is_not_assumed_active() {
-    for version in [3, 4, 5] {
-        for suppressed in [false, true] {
-            let (mut scope, read) = joint_with_state(
-                version,
-                [0, u8::from(suppressed), 0],
-                [u8::from(suppressed), 0],
-            );
-            if let DesignScopePayloadMut::Assemble(slot) = scope.payload_mut() {
-                *slot = read;
-            }
-            scope.tail_flags = Some(crate::records::feature::scope::DesignScopeTailFlags {
-                suppression: [false, suppressed],
-                unevaluated: false,
-                wide_state: None,
-                state_offset: 0,
-                no_result: suppressed,
-                no_result_offset: 0,
-                rolled_back: false,
-                envelope_offset: None,
-            });
-            let projected = crate::design::assembly::project_assembly_joints(
-                &[scope],
-                &[],
-                &crate::design::components::ComponentInserts::default(),
-                &[],
-            );
-            assert_eq!(projected.joints.len(), 1);
-            let charged = |code: crate::loss::F3dLossCode| {
-                crate::test_support::loss_codes(&projected.losses).contains(&code.kind())
-            };
-            assert_eq!(
-                charged(crate::loss::F3dLossCode::AssemblyJointActivationAssumed),
-                !suppressed,
-                "version {version}"
-            );
-            assert!(!charged(
-                crate::loss::F3dLossCode::AssemblyConnectorOperandsAssumed
-            ));
+    for (version, suppressed) in [(3, false), (3, true), (4, false), (5, false), (5, true)] {
+        let StatedJoint {
+            mut scope,
+            alignment,
+            ..
+        } = joint_with_state(
+            version,
+            [0, u8::from(suppressed), 0],
+            [u8::from(suppressed), 0],
+        );
+        if let DesignScopePayloadMut::Assemble(slot) = scope.payload_mut() {
+            *slot = alignment;
         }
+        scope.tail_flags = Some(crate::records::feature::scope::DesignScopeTailFlags {
+            suppression: [false, suppressed],
+            unevaluated: false,
+            wide_state: None,
+            state_offset: 0,
+            no_result: suppressed,
+            no_result_offset: 0,
+            rolled_back: false,
+            envelope_offset: None,
+        });
+        let projected = crate::design::assembly::project_assembly_joints(
+            &[scope],
+            &[],
+            &crate::design::components::ComponentInserts::default(),
+            &[],
+        );
+        assert_eq!(projected.joints.len(), 1);
+        let charged = |code: crate::loss::F3dLossCode| {
+            crate::test_support::loss_codes(&projected.losses).contains(&code.kind())
+        };
+        assert_eq!(
+            charged(crate::loss::F3dLossCode::AssemblyJointActivationAssumed),
+            !suppressed,
+            "version {version}"
+        );
+        assert!(!charged(
+            crate::loss::F3dLossCode::AssemblyConnectorOperandsAssumed
+        ));
     }
 }

@@ -578,6 +578,11 @@ fn decode_header_chunk(
             type_guid,
             stream_types,
         ));
+        losses.extend(super::assembly_v3::assumed_suppression(
+            bytes,
+            &scope,
+            stream_types,
+        ));
         // Alignment and component-pattern scopes prove their occurrence
         // paths with parameter-owner backlinks. Read those headers only
         // when the model has carriers that can use them.

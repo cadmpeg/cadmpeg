@@ -72,6 +72,27 @@ pub(crate) fn unverified_slot_reference(
     })
 }
 
+/// The loss for a joint scope that is read as suppressed from another form than
+/// the version-5 state bytes `01 01 00` with the tail booleans `01 00`.
+pub(crate) fn assumed_suppression(
+    bytes: &[u8],
+    scope: &DesignParameterScope,
+    types: &StreamTypes<'_>,
+) -> Option<cadmpeg_ir::report::loss::LossNote> {
+    let grammar = parse(bytes, scope, types).filter(ScopeGrammar::suppressed)?;
+    let settled =
+        version_five(scope, types) && grammar.state == [1, 1, 0] && grammar.tail_state == [1, 0];
+    (!settled).then(|| {
+        crate::loss::F3dLossCode::AssemblyJointSuppressionAssumed.note(format!(
+            "Design Assemble scope {} at {} stores the state bytes {:?} and the tail booleans {:?}; its joint is assumed suppressed, as a feature of another kind with a set state byte 0 or 1 is.",
+            scope.record_index,
+            scope.byte_offset(),
+            grammar.state,
+            grammar.tail_state
+        ))
+    })
+}
+
 pub(crate) fn relation_only(
     scope: &DesignParameterScope,
     alignment: &DesignAssemblyAlignment,
@@ -218,8 +239,23 @@ pub(crate) struct ScopeGrammar {
     pub(crate) facing: DesignJointFrameSense,
     pub(crate) joint: u32,
     pub(crate) tail_state: [u8; 2],
+    /// The three state bytes of the feature.
+    pub(crate) state: [u8; 3],
+}
+
+impl ScopeGrammar {
     /// Whether state byte 0 or 1 marks the feature suppressed.
-    pub(crate) suppressed: bool,
+    fn suppressed(&self) -> bool {
+        self.state[..2].contains(&1)
+    }
+
+    /// Whether the state bytes and the tail booleans are a stored form of
+    /// `version`: a set state byte needs the no-result flag, state byte 2 is
+    /// not set in a suppressed feature, and version 4 has no suppressed form.
+    fn state_holds(&self, version: u32) -> bool {
+        (self.state == [0; 3] || self.tail_state[0] == 1)
+            && !(self.suppressed() && (self.state[2] == 1 || version == 4))
+    }
 }
 
 struct Fields<'a, 't> {
@@ -475,11 +511,10 @@ fn parse_with_layout(
         count: tail_link_count,
         references: tail_link_references,
     });
-    let state = fields.view.take(3)?;
+    let state = [fields.view.u8()?, fields.view.u8()?, fields.view.u8()?];
     if state.iter().any(|byte| *byte > 1) {
         return None;
     }
-    let suppressed = state[..2].contains(&1);
     fields.reference()?;
     if layout.tail_reference {
         fields.reference()?;
@@ -570,7 +605,8 @@ fn parse_with_layout(
             }
         }
     }
-    (candidates == 1).then_some(ScopeGrammar {
+    let version = types.get(&u64::from(scope.record_index))?.1;
+    let grammar = ScopeGrammar {
         frames,
         owners,
         additional_owner_count,
@@ -582,8 +618,9 @@ fn parse_with_layout(
         facing,
         joint,
         tail_state,
-        suppressed,
-    })
+        state,
+    };
+    (candidates == 1 && grammar.state_holds(version)).then_some(grammar)
 }
 
 pub(super) fn alignment(
@@ -639,7 +676,7 @@ pub(super) fn alignment(
     let paths = exact_assembly_operand_paths(bytes, records, scope, types)?;
     // A suppressed feature has no current result.
     let plain_state = grammar.tail_state == [0, 0]
-        || grammar.suppressed && grammar.tail_state == [1, 0]
+        || grammar.suppressed() && grammar.tail_state == [1, 0]
         || version_five(scope, types);
     let form = match paths {
         Some(paths) if grammar.joint.checked_add(1) == Some(scope.record_index) && plain_state => {
