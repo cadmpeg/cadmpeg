@@ -162,6 +162,28 @@ fn a_second_through_all_side_stores_its_control_word() {
 }
 
 #[test]
+fn a_second_through_all_side_can_store_a_prefix_before_its_control_word() {
+    for (second, prefix, extent) in [
+        (4, 1, Some(DesignExtrudeExtent::TwoSidedDistanceThroughAll)),
+        (4, 2, None),
+        (1, 1, None),
+    ] {
+        let mut bytes = frame(2, second, 1, 0);
+        bytes[SECOND + 4..SECOND + 6].copy_from_slice(&u16::to_le_bytes(prefix));
+        let parsed = parse(&bytes);
+        assert_eq!(
+            parsed.and_then(DesignExtrudePrologue::extent),
+            extent,
+            "second side {second}, prefix {prefix}"
+        );
+        assert_eq!(
+            parsed.and_then(DesignExtrudePrologue::distance_tail),
+            extent.map(|_| tail(1, DesignExtrudeMeasurement::Sided, TAPER_SLOT + 12))
+        );
+    }
+}
+
+#[test]
 fn a_one_sided_distance_prologue_keeps_target_option_zero_and_no_tail() {
     let parsed = parse(&frame(1, 0, 0, 0)).unwrap();
     assert_eq!(parsed.extent(), Some(DesignExtrudeExtent::OneSidedDistance));

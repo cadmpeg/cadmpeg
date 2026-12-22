@@ -16,7 +16,9 @@ use super::{
 use crate::design::decode::scopes::extrude::{
     is_class_296_legacy_one_sided_distance_layout, is_class_296_legacy_one_sided_to_face_layout,
     is_class_296_one_sided_to_face_layout, is_class_296_symmetric_distance_layout,
-    is_class_296_two_sided_to_faces_layout, shape_target_ordinal_admitted, through_all,
+    is_class_296_two_sided_to_faces_layout,
+    side_controls::{extrude_side_controls_admitted, shape_target_ordinal_admitted},
+    through_all,
 };
 use crate::design::decode::scopes::legacy_class_397::Class397SymmetricFrame;
 use crate::design::decode::scopes::legacy_class_415;
@@ -2636,6 +2638,15 @@ pub(super) fn validate_parameter_scopes(
             && work_point_link
             && work_plane_link
             && super::sketch_scope::placement_link(ctx, scope)
+            && scope.extrude_side_controls().is_none_or(|controls| {
+                scope.extrude_prologue().is_some_and(|prologue| {
+                    extrude_side_controls_admitted(
+                        controls,
+                        prologue,
+                        scope.reference_members().len(),
+                    )
+                })
+            })
             && unique_index;
         if !valid {
             push_constant_finding(

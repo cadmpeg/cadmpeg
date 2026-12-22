@@ -3753,17 +3753,29 @@ The bounded-face programs of these groups have 13, 23, and 12 nodes. The first t
 
 **Note.** The decoder uses a unique parameter backlink when its owner is absent. It uses a stored owner or fixed scalar when the parameter definition is absent, with `feature.chamfer-parameter-value-assumed`. Explicit slots select the most likely role and canonical unit, with `feature.chamfer-parameter-unit-assumed` for a unit discrepancy. Ambiguous definitions retain the identified form and raw parameters with `feature.design-operand-omitted`. Explicit set references survive an owner-order conflict with `feature.chamfer-set-conflict`.
 
-### DR-4174. Control words of a through-all Extrude side
+### DR-4208. Control fields of a through-all Extrude side
 
-**Question.** What does the control word `0` or `2` of a through-all `Extrude` side select, and what do the two bytes before the control word of the second side store?
+**Question.** What do the control word `0` or `2` of a through-all `Extrude` side and the control prefix `0` or `1` of a through-all second side select?
 
-**Known.** `f3d.md` §3.1 "The extent form is carried by two further u32 values" gives the position of the word. The side extends through all with either value. A through-all cut that leaves one body stores `2` for each travel direction, for a start offset, for a taper, and on each through-all side of a two-sided cut. A through-all cut that separates its body into two bodies stores `0`. A two-sided distance and through-all Extrude with target option `0` stores `01 00` in them.
+**Known.** `f3d.md` §3.1 "The extent form is carried by two further u32 values" gives the position of the fields. A through-all cut that leaves one body stores control word `2` for each travel direction, for a start offset, for a taper, and on each through-all side of a two-sided cut. A through-all cut that separates its body into two bodies stores `0`. A two-sided distance and through-all Extrude with target option `0` stores control prefix `1` and control word `0`.
 
-**Need.** Through-all cuts of one body with the same profile that differ in one option, with the control word and the reference table of each, and a through-all Join and Intersect.
+**Need.** Through-all cuts of one body with the same profile that differ in one option, with the control fields and the reference table of each, and a through-all Join and Intersect.
 
 **Conflict.** None.
 
-**Note.** The decoder reads both values as through all and does not retain the word.
+**Note.** The decoder assumes that the fields do not change the extent. It keeps each nonzero field in the native scope record and as a native option of the feature, and charges `feature.extrude-side-control-assumed`. A first-side control word outside `f3d.md` §3.1 leaves the prologue unread. A second-side field outside `f3d.md` §3.1 leaves the prologue unread with target option `1`; with target option `0` and in typed-reference scopes the decoder keeps its value and charges the same loss.
+
+### DR-4208A. Shape target at scope-reference ordinal 4
+
+**Question.** Can the target group of a shape-target `Extrude` stand at scope-reference ordinal `4`, and which field then separates it from a through-all side with control word `2`?
+
+**Known.** The ordinal `4`, its zero byte, and the first-side value `2` of a shape target are equal to the through-all extent value `4`, its zero byte, and control word `2`. A through-all cut whose affected-body group stands at ordinal `4` stores these bytes. The same cut with a taper has the group at ordinal `5` and stores the same extent value and control word.
+
+**Need.** An `Extrude` to a body whose target group stands at scope-reference ordinal `4`, with its scope frame.
+
+**Conflict.** None.
+
+**Note.** The decoder reads the bytes as a through-all side. Where the seventh slot names the group at ordinal `4`, it keeps the shape-target reading in the native scope record and charges `feature.extrude-shape-target-ordinal-assumed`.
 
 ### DR-360. One-sided face-target Extrude without a termination group
 

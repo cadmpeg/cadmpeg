@@ -4,6 +4,7 @@
 use cadmpeg_core::decode::u64_from_index;
 
 mod compact_through_all;
+pub(crate) mod side_controls;
 pub(crate) mod through_all;
 pub(crate) mod walls;
 
@@ -414,6 +415,16 @@ pub(crate) fn extrude_marked_reference_slots(
     bytes: &[u8],
     prologue: DesignExtrudePrologue,
 ) -> Option<[Option<u32>; 7]> {
+    reference_slots(bytes, prologue, false)
+}
+
+/// The seven nullable reference slots between the profile normal and the
+/// first-side extent of `prologue`, in its plain or its typed spelling.
+fn reference_slots(
+    bytes: &[u8],
+    prologue: DesignExtrudePrologue,
+    typed: bool,
+) -> Option<[Option<u32>; 7]> {
     let (operation_offset, first_side_extent_offset) = match prologue {
         DesignExtrudePrologue::ReferenceAware {
             operation_offset,
@@ -443,8 +454,16 @@ pub(crate) fn extrude_marked_reference_slots(
         match bytes.get(cursor)? {
             0 => cursor = cursor.checked_add(1)?,
             1 => {
-                *slot = Some(marked_record_reference(bytes, cursor)?);
-                cursor = cursor.checked_add(11)?;
+                let (record_index, width) = if typed {
+                    (
+                        crate::bytes::typed_local_reference_target(bytes, cursor)?,
+                        crate::bytes::TYPED_LOCAL_REFERENCE_LEN,
+                    )
+                } else {
+                    (marked_record_reference(bytes, cursor)?, 11)
+                };
+                *slot = Some(record_index);
+                cursor = cursor.checked_add(width)?;
             }
             _ => return None,
         }
@@ -1623,7 +1642,7 @@ fn exact_current_extrude_prologue_with(
     }
     let first_side_target_ordinal = final_slot_reference.and_then(|record_index| {
         let scope_reference_ordinal = View::u32_le_at(bytes, extent_cursor)?;
-        if !shape_target_ordinal_admitted(scope_reference_ordinal) {
+        if !side_controls::shape_target_ordinal_admitted(scope_reference_ordinal) {
             return None;
         }
         let ordinal = usize::try_from(scope_reference_ordinal).ok()?;
@@ -1738,7 +1757,7 @@ fn exact_current_extrude_prologue_with(
             bytes,
             first_side_extent_offset.checked_add(extrude_extent_pair::CONTROL)?,
         )?;
-        if *separator != 0 || !side_control_admitted(first_side_extent, control) {
+        if *separator != 0 || !side_controls::side_control_admitted(first_side_extent, control) {
             return None;
         }
         second_side_extent_offset
@@ -1981,22 +2000,8 @@ pub(crate) fn assumes_tapered_through_all(prologue: DesignExtrudePrologue) -> bo
     )
 }
 
-const THROUGH_ALL: u32 = 4;
-
-/// Whether `ordinal` can stand before the extent of a shape target. In that
-/// place a through-all side and its control word have the bytes of the ordinal
-/// [`THROUGH_ALL`] and its target extent.
-pub(crate) fn shape_target_ordinal_admitted(ordinal: u32) -> bool {
-    ordinal != THROUGH_ALL
-}
-
-/// Whether a side of extent `extent` can store the control word `control`.
-fn side_control_admitted(extent: u32, control: u32) -> bool {
-    control == 0 || (extent == THROUGH_ALL && control == 2)
-}
-
 /// The fields after the second-side value of a two-sided or symmetric
-/// distance first side: two zero bytes, the control word of the second side,
+/// distance first side: the prefix and the control word of the second side,
 /// the nullable side-two taper slot, one zero byte, and the measurement word.
 fn extrude_distance_tail(
     bytes: &[u8],
@@ -2006,17 +2011,7 @@ fn extrude_distance_tail(
     reference_members: &[u32],
     direction: u32,
 ) -> Option<DesignExtrudeDistanceTail> {
-    let gap = second_side_extent_offset.checked_add(4)?;
-    let control_offset = gap.checked_add(2)?;
-    let mut at = control_offset.checked_add(4)?;
-    if bytes.get(gap..control_offset)? != [0; 2]
-        || !side_control_admitted(
-            View::u32_le_at(bytes, second_side_extent_offset)?,
-            View::u32_le_at(bytes, control_offset)?,
-        )
-    {
-        return None;
-    }
+    let mut at = side_controls::end_of_second_fields(bytes, second_side_extent_offset)?;
     match bytes.get(at)? {
         0 => at = at.checked_add(1)?,
         1 => {
