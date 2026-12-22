@@ -131,8 +131,9 @@ fn radius_size(reader: &mut Reader<'_>, name: Option<&str>) -> Option<FilletSize
 /// The sets of a variable fillet, one for each group of edges that share
 /// their radii.
 fn variable_sets(reader: &mut Reader<'_>, stored: &StoredEdges<'_>) -> Vec<FilletSet> {
-    let sets = stored.radii.iter().map(|(group, radii)| {
-        let edges = group.iter().map(|&edge| &stored.edges[edge]);
+    let sets = stored.radii.iter().map(|group| {
+        let radii = &group.stations;
+        let edges = group.edges.iter().map(|&edge| &stored.edges[edge]);
         let edges = reader
             .edges(edges, &stored.native)
             .unwrap_or_else(|| reader.unread_picks("the edges"));
@@ -143,7 +144,10 @@ fn variable_sets(reader: &mut Reader<'_>, stored: &StoredEdges<'_>) -> Vec<Fille
         if points.is_none() {
             unread_size(reader);
         }
-        let chain_start = radii.first().and_then(|station| {
+        let faces = group.start.as_ref();
+        let meeting = faces.and_then(|faces| reader.meeting(faces));
+        let chain_start = meeting.or_else(|| {
+            let station = radii.first()?;
             let vertex = station.vertex.as_ref()?;
             let identity = serde_json::to_string(vertex).ok()?;
             let name = format!("sldprt:feature-input:vertex-reference:{identity}");

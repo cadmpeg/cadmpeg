@@ -130,10 +130,19 @@ pub(in crate::design_v11) struct StoredEdges<'a> {
     pub(in crate::design_v11) edges: Vec<Stored<'a>>,
     /// The record's own text of them.
     pub(in crate::design_v11) native: String,
-    /// The groups of a variable fillet whose edges share their radii: the
-    /// positions of their edges in `edges`, and the radii. Empty for any
-    /// other record.
-    pub(in crate::design_v11) radii: Vec<(Vec<usize>, Vec<RadiusStation>)>,
+    /// The groups of a variable fillet whose edges share their radii. Empty
+    /// for any other record.
+    pub(in crate::design_v11) radii: Vec<RadiusGroup>,
+}
+
+/// The edges of a variable fillet that share their radii.
+pub(in crate::design_v11) struct RadiusGroup {
+    /// The positions of the edges in [`StoredEdges::edges`].
+    pub(in crate::design_v11) edges: Vec<usize>,
+    pub(in crate::design_v11) stations: Vec<RadiusStation>,
+    /// The `FACE_ID_2001` lists of the faces that meet at the vertex of the
+    /// first station: the two beside its edge and the one at that end.
+    pub(in crate::design_v11) start: Option<[Vec<u32>; 3]>,
 }
 
 /// One edge or face that a record stores (`sldprt.md` §2).
@@ -244,7 +253,21 @@ impl Read<'_> {
                         group.selections.iter().any(|selection| &selection.id == id)
                     })
                     .collect();
-                (edges, group.stations)
+                let vertex = group
+                    .stations
+                    .first()
+                    .and_then(|station| station.vertex.as_ref());
+                let start = vertex.and_then(|vertex| {
+                    let mut selections = group.selections.iter();
+                    selections.find_map(|selection| {
+                        meeting_faces(self.hops(&selection.id), &selection.references, vertex)
+                    })
+                });
+                RadiusGroup {
+                    edges,
+                    stations: group.stations,
+                    start,
+                }
             })
             .collect();
         StoredEdges {
@@ -681,6 +704,31 @@ fn matching_path_hops<'a>(
     }
 }
 
+/// The lists of the faces that meet at the end `vertex` of the edge whose
+/// `references` name the faces of `hops`: the two beside it, then the one at
+/// that end.
+fn meeting_faces(
+    hops: &[Vec<u32>],
+    references: &[Vec<FeatureInputComponentPathEntry>],
+    vertex: &[FeatureInputComponentPathEntry],
+) -> Option<[Vec<u32>; 3]> {
+    let [first, second, ends @ ..] = hops else {
+        return None;
+    };
+    let [_, _, end_references @ ..] = references else {
+        return None;
+    };
+    if ends.len() != end_references.len() {
+        return None;
+    }
+    let mut named = ends
+        .iter()
+        .zip(end_references)
+        .filter(|(_, reference)| reference.as_slice() == vertex);
+    let (end, _) = named.next().filter(|_| named.next().is_none())?;
+    Some([first.clone(), second.clone(), end.clone()])
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -724,5 +772,31 @@ mod tests {
             matching_path_hops(&neutral, [candidates[0], candidates[0]].into_iter()),
             bottom
         );
+    }
+
+    #[test]
+    fn an_endpoint_reference_names_the_face_at_its_end_of_the_edge() {
+        let path = |local| {
+            vec![FeatureInputComponentPathEntry {
+                instance: Some(1),
+                type_signature: [0; 12].into(),
+                local_id: Some(local),
+            }]
+        };
+        let list = |local| vec![74, 9, 100, 0, local];
+        let hops = [3, 2, 4, 6].map(list);
+        let references = [3, 2, 4, 6].map(path);
+        let meeting = |vertex| meeting_faces(&hops, &references, &path(vertex));
+        assert_eq!(meeting(4), Some([3, 2, 4].map(list)));
+        assert_eq!(meeting(6), Some([3, 2, 6].map(list)));
+        // A face beside the edge is not a face at one end.
+        assert_eq!(meeting(3), None);
+        assert_eq!(meeting(9), None);
+        // Hops that do not stand for the references one to one name no end.
+        assert_eq!(meeting_faces(&hops[..3], &references, &path(4)), None);
+        assert_eq!(meeting_faces(&[], &references, &path(4)), None);
+        // One reference at both ends names neither.
+        let looped = [3, 2, 4, 4].map(path);
+        assert_eq!(meeting_faces(&hops, &looped, &path(4)), None);
     }
 }
