@@ -316,7 +316,7 @@ fn key_point_limit(
     }
     let proxy_id = slot(&extent, 0, key_point_extent::VERTEX)?;
     let (proxy, class) = named(cluster, types, proxy_id, "limiting vertex")?;
-    if class != "CLSID_JMTopologyProxy" {
+    if !matches!(class, "CLSID_JMTopologyProxy" | "CLSID_JExtRefObject") {
         return Err(format!("the limiting vertex object is of class {class}"));
     }
     let point = crate::proxy::key_point(proxy.bytes)
@@ -451,7 +451,7 @@ fn between_planes(
         }
         (Limit::ToPlane(plane), high < 0.0)
     } else {
-        let (_, class) = named(cluster, types, face_id, "end face")?;
+        let (face, class) = named(cluster, types, face_id, "end face")?;
         if class != "CLSID_JMTopologyProxy" {
             return Err(format!("the end face object is of class {class}"));
         }
@@ -465,7 +465,7 @@ fn between_planes(
                 )]),
             }),
             domain: None,
-            witness: None,
+            witness: crate::proxy::face_witness(face.bytes),
             resolved: None,
             resolution: None,
         };

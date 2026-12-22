@@ -28,6 +28,23 @@ pub(crate) fn design_metastream_with_records(
         "Fusion",
         types,
         records,
+        1234,
+    )
+}
+
+/// Build one Design `MetaStream` segment holding `types`, as
+/// `design_metastream`, whose header stores the serializer magic `magic`.
+pub(crate) fn design_metastream_with_magic(
+    types: &[(&str, &str, u32, &str, &[u64])],
+    magic: u32,
+) -> Vec<u8> {
+    segment_metastream(
+        "Design",
+        "FusionDesignSegmentType",
+        "Fusion",
+        types,
+        &[],
+        magic,
     )
 }
 
@@ -37,6 +54,7 @@ fn segment_metastream(
     add_in: &str,
     types: &[(&str, &str, u32, &str, &[u64])],
     records: &[(u64, u64)],
+    magic: u32,
 ) -> Vec<u8> {
     let mut out = Vec::new();
     lp_ascii(&mut out, short_name);
@@ -49,8 +67,12 @@ fn segment_metastream(
     for unit in asset_guid.encode_utf16() {
         out.extend_from_slice(&unit.to_le_bytes());
     }
-    out.extend_from_slice(&1234u32.to_le_bytes());
-    out.extend_from_slice(&[0; 12]);
+    out.extend_from_slice(&magic.to_le_bytes());
+    if magic == crate::metastream::MODERN_SERIALIZER_MAGIC {
+        out.extend_from_slice(&[0; 12]);
+    } else {
+        out.extend_from_slice(&[0; 4]);
+    }
     lp_ascii(&mut out, full_name);
     lp_ascii(&mut out, add_in);
     out.extend_from_slice(&[0; 8]);
@@ -577,6 +599,7 @@ pub(super) fn generated_act_metastream(records: &[(u64, u64)]) -> Vec<u8> {
         "Fusion",
         &types,
         records,
+        1234,
     )
 }
 

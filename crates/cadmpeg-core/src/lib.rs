@@ -9,6 +9,7 @@
 
 #[doc(hidden)]
 pub mod absent_key;
+pub mod body_count;
 pub mod bytes;
 pub mod container;
 pub mod convert;
