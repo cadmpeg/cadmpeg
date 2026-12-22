@@ -168,13 +168,17 @@ fn typed_frame_notes_name_each_frame_up_to_the_bound() {
             })
             .collect(),
     };
-    for (code, conflicts) in [
-        (
-            F3dLossCode::DimensionCompanionRelationAssumed,
-            &kept as &dyn Fn(&[String]) -> TypedFrameConflicts,
-        ),
-        (F3dLossCode::DimensionFrameRelationAssumed, &replaced),
+    for (code, keeps) in [
+        (F3dLossCode::DimensionCompanionRelationAssumed, true),
+        (F3dLossCode::DimensionFrameRelationAssumed, false),
     ] {
+        let conflicts = |frames: &[String]| {
+            if keeps {
+                kept(frames)
+            } else {
+                replaced(frames)
+            }
+        };
         let losses = charge(&conflicts(&all[..super::TYPED_FRAME_NOTES]));
         assert_eq!(losses.len(), super::TYPED_FRAME_NOTES);
         assert!(losses
