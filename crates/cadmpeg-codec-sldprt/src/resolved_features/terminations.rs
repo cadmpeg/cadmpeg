@@ -16,7 +16,7 @@ use super::selections::{
     is_component_vector_selector, is_component_vector_selector_for_role, sweep_section_source_at,
     COMPACT_EDGE_VECTOR_MARKER,
 };
-use crate::carchive::reader::{WalkedEndSpec, WalkedEndTarget};
+use crate::carchive::reader::{ForeignEntity, WalkedEndSpec, WalkedEndTarget};
 use crate::carchive::rules::endspec::{up_to_vertex_handle_tail, POINT_BYTES};
 use crate::classification::{native_object_class, NativeClassKind};
 use crate::layout::extrusion_end_spec_header as end_spec;
@@ -58,10 +58,17 @@ pub(crate) enum Termination {
         reference: FaceReference,
         /// The surface selection that holds the face.
         selection: Option<String>,
-        /// The `FACE_ID_2001` list of a face of this part that only the archive walk read.
-        list: Option<Vec<u32>>,
+        /// The face where only the archive walk read it.
+        walked: Option<WalkedFace>,
         identity: String,
     },
+}
+
+/// A face by the `FACE_ID_2001` list of its reference: a face of this part, or of `foreign`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct WalkedFace {
+    pub(crate) list: Vec<u32>,
+    pub(crate) foreign: Option<ForeignEntity>,
 }
 
 /// A lane reference with its fallback or a resolved consensus reference.
@@ -898,7 +905,10 @@ fn layout_depth_dimension_travel(
 /// The start point, the end point and the direction that a length dimension
 /// writes after its value at `value`, in model coordinates, where its point
 /// frame is written.
-fn dimension_points(payload: &[u8], value: usize) -> Option<([f64; 3], [f64; 3], [f64; 3])> {
+pub(super) fn dimension_points(
+    payload: &[u8],
+    value: usize,
+) -> Option<([f64; 3], [f64; 3], [f64; 3])> {
     [DEPTH_DIMENSION_TRAVEL, DEPTH_DIMENSION_TRAVEL_EXTRA_ZERO]
         .iter()
         .find_map(|layout| layout_dimension_points(payload, value, layout))
@@ -1105,7 +1115,7 @@ fn compact_termination_face_vote(
             canonical: canonical_reference,
         },
         selection: selection.map(|selection| selection.id.clone()),
-        list: None,
+        walked: None,
         identity,
     }
 }
@@ -2002,7 +2012,7 @@ fn walked_end(
     let termination = match (kind, &walked.target) {
         (1, _) if one_direction => Termination::ThroughAll,
         (2, _) if one_direction => Termination::ThroughNext,
-        (3, Some(WalkedEndTarget::Vertex { at, .. })) => Termination::ToVertex {
+        (3, Some(WalkedEndTarget::Vertex { at })) => Termination::ToVertex {
             reference: format!("sldprt:feature-input:point-ref:{lane_key}:{at}"),
             point: stored_vertex_point(payload, *at, walked.end),
         },
@@ -2024,7 +2034,7 @@ fn walked_end(
             if let (
                 Termination::Face {
                     selection: None,
-                    list: own,
+                    walked,
                     identity,
                     ..
                 },
@@ -2032,8 +2042,11 @@ fn walked_end(
             ) = (&mut vote, list)
             {
                 // Each lane writes the reference at an offset of its own; the list is the face's.
-                *identity = format!("{foreign}:{list:?}");
-                *own = (!foreign).then(|| list.clone());
+                *identity = format!("{foreign:?}:{list:?}");
+                *walked = Some(WalkedFace {
+                    list: list.clone(),
+                    foreign: foreign.clone(),
+                });
             }
             vote
         }

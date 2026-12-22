@@ -296,8 +296,8 @@ pub(crate) fn inventory<'a>(
                             "drawing metadata reference count exceeds its payload",
                         )
                     })?;
-                let mut entries = ctx.alloc_filled(
-                    bounded.get(),
+                let mut entries = ctx.alloc_filled_bounded(
+                    bounded,
                     None,
                     "retain drawing metadata reference records",
                 )?;
