@@ -8,7 +8,9 @@
 //! it, named by its local id.
 
 use cadmpeg_core::text::NonBlankString;
-use cadmpeg_ir::design::construction::{ConstructionInput, InputReference};
+use cadmpeg_ir::design::construction::{
+    kinds, Construction, ConstructionInput, InputReference, InputRole, Relation, Subject,
+};
 use cadmpeg_ir::design::names::{NativeName, NativeNameValue};
 use cadmpeg_ir::design::selection::{
     Anchor, Continuity, MemberOrder, Members, NativeOwner, OrderedSelection, PickTarget, Picked,
@@ -144,6 +146,73 @@ pub(super) fn edge_picks(
         .collect()
 }
 
+/// The construction-plane feature that the one query under `key` names.
+fn datum(source: &Source<'_>, key: &str) -> Reading<Option<cadmpeg_ir::design::ids::FeatureId>> {
+    let Some(native) = features::datum_plane(source.record, key)? else {
+        return Ok(None);
+    };
+    if source
+        .dependencies
+        .get(key)
+        .and_then(|producers| producers.get(&native))
+        != Some(&native)
+    {
+        return Ok(None);
+    }
+    Ok(Some(
+        cadmpeg_ir::design::ids::FeatureId::mint(crate::reader::id("feature", &native))
+            .map_err(|_| "invalid datum plane feature")?,
+    ))
+}
+
+/// The plane of the construction-plane feature that the one query under `key` names.
+pub(super) fn datum_construction(
+    source: &Source<'_>,
+    key: &'static str,
+) -> Reading<Option<Construction<kinds::Plane>>> {
+    let Some(feature) = datum(source, key)? else {
+        return Ok(None);
+    };
+    source.usage.account(&[key]);
+    Ok(Some(Construction {
+        inputs: vec![ConstructionInput {
+            role: Some(InputRole {
+                subject: Subject::Whole,
+                relation: Relation::Coincident,
+            }),
+            reference: Some(InputReference::Picks(selection(vec![pick(
+                PickTarget::Datum {
+                    feature,
+                    part: None,
+                },
+            )])?)),
+            value: None,
+            reversed: None,
+        }],
+        after: Vec::new(),
+        solution: None,
+        mode: None,
+        resolved: None,
+        resolved_in: std::collections::BTreeMap::new(),
+    }))
+}
+
+/// The construction plane that the one query under `key` names, as a native reference.
+pub(super) fn datum_native<O: MemberOrder>(
+    source: &Source<'_>,
+    key: &'static str,
+) -> Reading<Option<Selection<O>>> {
+    let Some(feature) = datum(source, key)? else {
+        return Ok(None);
+    };
+    let id = features::datum_plane(source.record, key)?.ok_or("the datum bound has no plane")?;
+    source.usage.account(&[key]);
+    Ok(Some(selection(vec![native(
+        &id,
+        Some(NativeOwner::Feature(feature)),
+    )?])?))
+}
+
 /// A selection of the ids under `key`; each id that names a face of `state`
 /// with a plane or cylinder surface carries that surface's origin and
 /// direction as its witness.
@@ -152,21 +221,12 @@ pub(super) fn selected_in<O: MemberOrder>(
     key: &'static str,
     state: Option<&InputState>,
 ) -> Reading<Selection<O>> {
-    if let Some(native) = features::datum_plane(source.record, key)? {
-        if source
-            .dependencies
-            .get(key)
-            .is_some_and(|producers| producers.get(&native) == Some(&native))
-        {
-            source.usage.account(&[key]);
-            let feature =
-                cadmpeg_ir::design::ids::FeatureId::mint(crate::reader::id("feature", &native))
-                    .map_err(|_| "invalid datum plane feature")?;
-            return Ok(selection(vec![pick(PickTarget::Datum {
-                feature,
-                part: None,
-            })])?);
-        }
+    if let Some(feature) = datum(source, key)? {
+        source.usage.account(&[key]);
+        return Ok(selection(vec![pick(PickTarget::Datum {
+            feature,
+            part: None,
+        })])?);
     }
     let ids = ids(source, key)?;
     if ids.is_empty() {
