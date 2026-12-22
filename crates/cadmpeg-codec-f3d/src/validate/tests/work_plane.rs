@@ -1015,7 +1015,10 @@ fn work_plane_validator_admits_only_the_plane_entity_directly_before_the_scope()
         assert!(valid(Some(406), plane_entity_row(META, 406)));
         assert!(valid(None, other_type_row(META, 406)));
         assert!(!valid(Some(405), plane_entity_row(META, 405)));
-        assert!(!valid(Some(406), plane_row(META, 406)));
+        assert!(valid(Some(406), plane_row(META, 406)));
+        let mut unknown = plane_row(META, 406);
+        unknown.set_version(2);
+        assert!(!valid(Some(406), unknown));
         assert!(!valid(Some(406), other_type_row(META, 406)));
     });
 }

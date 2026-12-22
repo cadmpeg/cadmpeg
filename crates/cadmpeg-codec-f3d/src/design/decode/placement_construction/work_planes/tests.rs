@@ -466,6 +466,31 @@ fn work_plane_feature_name_reads_the_entity_id_after_the_property_block() {
     }
 }
 
+/// A version-0 plane entity stores the reference of its scope behind the upper
+/// display corner, an ordinal, and five zero bytes.
+#[test]
+fn a_plane_entity_without_an_id_references_its_work_plane_scope() {
+    let frame = |zero_byte: u8, marked: bool| {
+        let mut bytes = vec![0; 135];
+        bytes[37] = zero_byte;
+        bytes[126] = 3;
+        if marked {
+            crate::test_support::push_reference_u64(&mut bytes, 407);
+        }
+        bytes.resize(200, 0);
+        bytes
+    };
+    let scope = |bytes: &[u8], version| super::constructed_plane_scope(bytes, 406, version);
+    assert_eq!(scope(&frame(0, true), 0), Some((407, None)));
+    assert_eq!(scope(&frame(0, false), 0), None);
+    assert_eq!(scope(&frame(1, true), 0), None);
+    assert_eq!(scope(&frame(0, true), 1), None);
+    assert_eq!(scope(&frame(0, true), 2), None);
+    let mut nonzero = frame(0, true);
+    nonzero[130] = 1;
+    assert_eq!(scope(&nonzero, 0), None);
+}
+
 /// The entity of a scope is the constructed plane entity directly before it
 /// whose reference names it.
 #[test]

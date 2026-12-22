@@ -211,10 +211,12 @@ pub(crate) fn class_pair_inferred_axis_losses(
 const WORK_PLANE_FEATURE_NAME_TYPE_GUID: &str = "8D424E29-DE23-4B1F-A3AD-84C52A497D1A";
 const WORK_PLANE_FEATURE_NAME_BASE_TYPE_GUID: &str = "1E5F6CE7-7544-4DE1-8C7B-6BACF6DC8E40";
 const WORK_PLANE_FEATURE_NAME_VERSION: u32 = 1;
+/// The plane entity version that stores no Design entity ID.
+const PLANE_ENTITY_VERSION_WITHOUT_ID: u32 = 0;
 
 /// Whether `entity`, the record of a constructed plane entity, stands directly
-/// before `scope` and `registrations` lists it only under the type and version
-/// of a constructed plane entity.
+/// before `scope` and `registrations` lists it only under the type and one of
+/// the versions of a constructed plane entity.
 pub(crate) fn is_entity_before_scope(
     registrations: &crate::design::decode::operands::work_constructions::Registrations<'_>,
     entity: u32,
@@ -223,9 +225,47 @@ pub(crate) fn is_entity_before_scope(
     entity.checked_add(1) == Some(scope)
         && matches!(
             registrations.get(&u64::from(entity)).map(Vec::as_slice),
-            Some([(guid, WORK_PLANE_FEATURE_NAME_VERSION)])
+            Some([(guid, PLANE_ENTITY_VERSION_WITHOUT_ID | WORK_PLANE_FEATURE_NAME_VERSION)])
                 if guid.eq_ignore_ascii_case(WORK_PLANE_FEATURE_NAME_TYPE_GUID)
         )
+}
+
+/// The `WorkPlane` scope reference that follows the ordinal at `cursor` and
+/// five zero bytes.
+fn take_scope_reference(bytes: &[u8], cursor: &mut usize) -> Option<u32> {
+    cadmpeg_core::decode::View::u32_le_at(bytes, *cursor)?;
+    let zeros = cursor.checked_add(4)?;
+    *cursor = zeros.checked_add(5)?;
+    if bytes.get(zeros..*cursor) != Some(&[0; 5]) {
+        return None;
+    }
+    match crate::bytes::take_reference(bytes, cursor)? {
+        crate::bytes::Reference::Local { target, .. } if target != 0 => u32::try_from(target).ok(),
+        _ => None,
+    }
+}
+
+/// The `WorkPlane` scope that a constructed plane entity of `version`
+/// references, and its display name where the version is one whose name is read.
+fn constructed_plane_scope(
+    framed_bytes: &[u8],
+    entity_id: u64,
+    version: u32,
+) -> Option<(u32, Option<String>)> {
+    use crate::layout::constructed_plane_entity_without_id as entity;
+    match version {
+        PLANE_ENTITY_VERSION_WITHOUT_ID => {
+            if framed_bytes.get(entity::ZERO_BYTE) != Some(&0) {
+                return None;
+            }
+            let mut cursor = entity::ORDINAL;
+            Some((take_scope_reference(framed_bytes, &mut cursor)?, None))
+        }
+        WORK_PLANE_FEATURE_NAME_VERSION => {
+            parse_constructed_plane_display_name(framed_bytes, entity_id)
+        }
+        _ => None,
+    }
 }
 
 fn parse_constructed_plane_display_name(
@@ -234,7 +274,6 @@ fn parse_constructed_plane_display_name(
 ) -> Option<(u32, Option<String>)> {
     use crate::layout::constructed_plane_entity_body as body;
     use crate::layout::constructed_plane_entity_prefix as prefix;
-    use cadmpeg_core::decode::View;
 
     let mut body_start = prefix::PROPERTY_PRESENCE;
     crate::design::decode::sketch::read_property_block(framed_bytes, &mut body_start)?;
@@ -251,18 +290,7 @@ fn parse_constructed_plane_display_name(
         crate::bytes::Reference::Local { target, .. } if target != 0 => {}
         _ => return None,
     }
-    View::u32_le_at(framed_bytes, cursor)?;
-    cursor += 4;
-    if framed_bytes.get(cursor..cursor + 5) != Some(&[0; 5]) {
-        return None;
-    }
-    cursor += 5;
-    let feature_record_index = match crate::bytes::take_reference(framed_bytes, &mut cursor)? {
-        crate::bytes::Reference::Local { target, .. } if target != 0 => {
-            u32::try_from(target).ok()?
-        }
-        _ => return None,
-    };
+    let feature_record_index = take_scope_reference(framed_bytes, &mut cursor)?;
     if framed_bytes.get(cursor..cursor + 2) != Some(&[0x00, 0x01]) {
         return None;
     }
@@ -283,6 +311,7 @@ pub(crate) enum WorkPlaneFeatureName {
 struct ConstructedPlaneEntity {
     entry_name: String,
     entity_id: u64,
+    version: u32,
     scope_record_index: u32,
     display_name: Option<String>,
 }
@@ -310,9 +339,6 @@ fn decode_constructed_plane_entities(
             "work-plane",
         )?;
         for frame in frames {
-            if frame.design_type.version != WORK_PLANE_FEATURE_NAME_VERSION {
-                continue;
-            }
             if frame.design_type.module != DESIGN_MODULE_GEOMETRY
                 || !frame
                     .design_type
@@ -329,8 +355,9 @@ fn decode_constructed_plane_entities(
             let Some(framed_bytes) = bytes.get(frame.start..frame.end) else {
                 continue;
             };
+            let version = frame.design_type.version;
             let Some((scope_record_index, display_name)) =
-                parse_constructed_plane_display_name(framed_bytes, frame.entity_id)
+                constructed_plane_scope(framed_bytes, frame.entity_id, version)
             else {
                 continue;
             };
@@ -338,6 +365,7 @@ fn decode_constructed_plane_entities(
             out.push(ConstructedPlaneEntity {
                 entry_name: entry.name.clone(),
                 entity_id: frame.entity_id,
+                version,
                 scope_record_index,
                 display_name,
             });
@@ -351,7 +379,10 @@ fn feature_names(
     entities: &[ConstructedPlaneEntity],
 ) -> std::collections::BTreeMap<(String, u32), WorkPlaneFeatureName> {
     let mut out = std::collections::BTreeMap::new();
-    for entity in entities {
+    for entity in entities
+        .iter()
+        .filter(|entity| entity.version == WORK_PLANE_FEATURE_NAME_VERSION)
+    {
         let name = &entity.display_name;
         out.entry((entity.entry_name.clone(), entity.scope_record_index))
             .and_modify(|existing| match existing {
