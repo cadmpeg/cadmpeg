@@ -511,6 +511,41 @@ pub(super) fn bind_historical_edge_operand<'a>(
     caches: &mut EdgeOperandCaches<'a>,
     face_boundaries: &mut FaceBoundaryArena,
 ) -> Result<EdgeReading, cadmpeg_core::CodecError> {
+    let reading = bind_first_side_edge(
+        operand,
+        transition,
+        recipe_record_indices,
+        caches,
+        face_boundaries,
+    )?;
+    let treatment = matches!(
+        crate::design::design_feature_family(&transition.scope.kind()),
+        Some(
+            crate::design::DesignFeatureFamily::Fillet
+                | crate::design::DesignFeatureFamily::Chamfer
+        )
+    );
+    Ok(if treatment {
+        read_recipe_node(
+            operand,
+            reading,
+            transition.topology,
+            &mut caches.topology_queries,
+        )
+    } else {
+        reading
+    })
+}
+
+/// Binds the history candidates of `operand` and the edge that its first side
+/// names.
+fn bind_first_side_edge<'a>(
+    operand: &mut crate::records::topology::edge_identity::DesignEdgeOperand,
+    transition: &EdgeOperandTransition<'a>,
+    recipe_record_indices: &crate::history_records::fast_map::FastMap<&str, i32>,
+    caches: &mut EdgeOperandCaches<'a>,
+    face_boundaries: &mut FaceBoundaryArena,
+) -> Result<EdgeReading, cadmpeg_core::CodecError> {
     let &EdgeOperandTransition {
         scope,
         history,
@@ -877,26 +912,35 @@ pub(super) fn bind_historical_edge_operand<'a>(
         if operand.resolved_edge_slot.is_some() {
             return Ok(EdgeReading::OneSideZeroBased);
         }
-        operand.resolved_edge_slot = recipe_node_edge(operand, topology, topology_queries);
     }
     Ok(EdgeReading::Plain)
 }
 
-/// The one edge of `topology` that the recipe of `operand` binds as a
-/// face-recipe node and that the owning transition deletes.
-fn recipe_node_edge<'a>(
-    operand: &crate::records::topology::edge_identity::DesignEdgeOperand,
+/// Reads the recipe of a Fillet or Chamfer `operand` as one face-recipe node.
+/// The one edge of `topology` that the node binds and that the owning
+/// transition deletes takes precedence over the edge that `reading` gives.
+pub(super) fn read_recipe_node<'a>(
+    operand: &mut crate::records::topology::edge_identity::DesignEdgeOperand,
+    reading: EdgeReading,
     topology: &'a AsmHistoricalTopology,
     topology_queries: &mut TopologyQueryCache<'a>,
-) -> Option<i64> {
-    let structure = operand.recipe_structure.as_ref()?;
+) -> EdgeReading {
+    let ([-1, -1, 2, 0, _, 1, ..], Some(structure)) = (
+        operand.recipe_program.as_slice(),
+        operand.recipe_structure.as_ref(),
+    ) else {
+        return reading;
+    };
     let edges = topology_queries
         .face_recipes
         .get(topology, super::face_recipe::FaceRecipeIndex::new)
         .recipe_edges(structure, &operand.recipe_references);
     match edges.as_slice() {
-        [edge] if operand.transition_deleted_edge_slots.contains(edge) => Some(*edge),
-        _ => None,
+        [edge] if operand.transition_deleted_edge_slots.contains(edge) => {
+            operand.resolved_edge_slot = Some(*edge);
+            EdgeReading::Plain
+        }
+        _ => reading,
     }
 }
 

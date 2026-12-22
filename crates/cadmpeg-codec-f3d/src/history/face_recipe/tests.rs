@@ -1,8 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 use super::{fan_matches, FaceRecipeIndex};
+use crate::history::edge_operand_history::{read_recipe_node, EdgeReading};
+use crate::history::topology_cache::TopologyQueryCache;
 use crate::history_records::{
     AsmHistoricalCoedge, AsmHistoricalEdge, AsmHistoricalRelation, AsmHistoricalTopology,
 };
+use crate::records::topology::edge_identity::DesignEdgeOperand;
 use crate::records::topology::edge_recipe::DesignEdgeRecipeStructure;
 use crate::records::topology::face::{DesignFaceOperand, DesignFaceRecipeNode};
 use cadmpeg_core::serde_erase::json;
@@ -128,8 +131,9 @@ fn bounded_face_nodes_resolve_the_complete_referenced_boundary() {
     assert!(operand.candidate_faces.is_empty());
 }
 
-/// The standard edge recipe whose end vertices have the face fans `sides`.
-fn edge_recipe(sides: &[&[i32]]) -> DesignEdgeRecipeStructure {
+/// The program of the standard edge recipe whose end vertices have the face
+/// fans `sides`.
+fn edge_program(sides: &[&[i32]]) -> Vec<i32> {
     let mut program = vec![
         -1,
         -1,
@@ -148,8 +152,16 @@ fn edge_recipe(sides: &[&[i32]]) -> DesignEdgeRecipeStructure {
         }
         program.extend([0, 0, -1]);
     }
+    program
+}
+
+fn edge_recipe(sides: &[&[i32]]) -> DesignEdgeRecipeStructure {
+    edge_structure(&edge_program(sides))
+}
+
+fn edge_structure(program: &[i32]) -> DesignEdgeRecipeStructure {
     crate::test_support::with_decode_context(|ctx| {
-        crate::design::decode::operands::recipe_structure::edge_recipe_structure(ctx, &program)
+        crate::design::decode::operands::recipe_structure::edge_recipe_structure(ctx, program)
             .unwrap()
             .unwrap()
     })
@@ -184,6 +196,38 @@ fn an_edge_recipe_binds_the_edge_of_operands_zero_and_one_by_its_end_fans() {
     assert!(index
         .recipe_edges(&edge_recipe(&[&[1, 0, 2], &[1, 3, 0]]), &references)
         .is_empty());
+}
+
+#[test]
+fn a_recipe_node_replaces_the_first_side_edge_when_the_transition_deletes_its_edge() {
+    let topology = topology();
+    let program = edge_program(&[&[1, 0, 2], &[1, 3, 0]]);
+    // A counted prelude names its operands by other ordinals.
+    let mut counted = vec![0, -1, 2, 1, -1, 2, -1];
+    counted.extend(&program[7..]);
+    for (program, deleted, expected) in [
+        (&program, &[10, 12][..], (Some(10), EdgeReading::Plain)),
+        (&program, &[12][..], (Some(12), EdgeReading::Inferred)),
+        (&counted, &[10, 12][..], (Some(12), EdgeReading::Inferred)),
+    ] {
+        let mut edge: DesignEdgeOperand = json::from_value(cadmpeg_core::json!({
+            "id": "f3d:Design/BulkStream.dat:design-edge-operand#20", "scope_record_index": 10,
+            "scope_reference_ordinal": 0, "record_index": 20, "byte_offset": 0,
+            "class_tag": "361", "paired_byte_offset": 16, "paired_class_tag": "262",
+            "recipe_record_index": 23, "recipe_record_byte_offset": 32,
+            "recipe_id": "f3d:Design/BulkStream.dat:construction-recipe#23", "recipe_prefix_offset": 43,
+            "recipe_prefix_bytes": "", "recipe_references": [], "recipe_program_offset": 0,
+            "recipe_program": program, "next_record_index": 24, "next_byte_offset": 160
+        }))
+        .unwrap();
+        edge.recipe_references = operand().recipe_references;
+        edge.recipe_structure = Some(edge_structure(program));
+        edge.transition_deleted_edge_slots = deleted.to_vec();
+        edge.resolved_edge_slot = Some(12);
+        let mut queries = TopologyQueryCache::default();
+        let reading = read_recipe_node(&mut edge, EdgeReading::Inferred, &topology, &mut queries);
+        assert_eq!((edge.resolved_edge_slot, reading), expected);
+    }
 }
 
 fn topology_with_four_face_edge() -> AsmHistoricalTopology {
