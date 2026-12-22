@@ -894,8 +894,9 @@ fn an_extrude_datum_bound_keeps_the_plane_feature_without_a_body_face() {
         assert_eq!(operation["kind"], "extrude");
         assert_eq!(
             operation["value"]["span"]["end"]["value"]["target"]["picks"]["value"][0]["target"],
-            json!({"kind":"feature","value":"onshape:model:feature#raised-datum"})
+            json!({"kind":"datum","value":{"feature":"onshape:model:feature#raised-datum"}})
         );
         assert_eq!(sketch_frame(&model)["origin"]["z"], height);
+        review::validate(review::decode(&bytes));
     }
 }

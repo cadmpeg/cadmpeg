@@ -162,7 +162,10 @@ pub(super) fn selected_in<O: MemberOrder>(
             let feature =
                 cadmpeg_ir::design::ids::FeatureId::mint(crate::reader::id("feature", &native))
                     .map_err(|_| "invalid datum plane feature")?;
-            return Ok(selection(vec![pick(PickTarget::Feature(feature))])?);
+            return Ok(selection(vec![pick(PickTarget::Datum {
+                feature,
+                part: None,
+            })])?);
         }
     }
     let ids = ids(source, key)?;

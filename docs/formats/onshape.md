@@ -244,7 +244,7 @@ sketch feature and entity directly. The decoder resolves that line in the
 solved sketch, even when its deterministic ID is absent from body topology.
 The revolve axis keeps its sketch-entity input. A single `DUMMY` face query
 that names a resolved datum plane can supply an extrude bound or start
-reference. The design selection names that plane feature. Neither route
+reference. The design selection picks that plane as a whole `Datum`. Neither route
 selects an arbitrary edge or face from a neighbouring state.
 Tangent chains follow the response's
 vertex connectivity and edge tangents. A next-face termination requires a
