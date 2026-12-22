@@ -1446,7 +1446,7 @@ impl Graph {
         layout: &dyn FixedLayout,
         declaration: Option<usize>,
     ) -> Vec<bool> {
-        let mut interior = vec![false; stream.len()];
+        let mut interior: Vec<_> = stream.iter().map(|_| false).collect();
         for pos in 0..stream.len() {
             if stream[pos] != 0 || !matches!(stream.get(pos + 1), Some(0x51..=0x53)) {
                 continue;

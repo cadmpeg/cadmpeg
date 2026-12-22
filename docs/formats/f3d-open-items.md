@@ -49,7 +49,7 @@ This document uses ASD-STE100 Simplified Technical English. Record names, field 
 
 **Conflict.** The matrix of a local component path with a superseded chain and the occurrence-envelope parent composition can select different poses. The saved-state relation must identify the current pose.
 
-**Note.** Where an operation table differs from the record of an occurrence with several expanded instances, the decoder drops the table and keeps the local placement of each instance. A table that moves a containing occurrence then moves the instance away from its record; `assembly.operation-table-pose-native` names this case. An occurrence that has a record of three or more elements and no operation table moves with its container in the same way, and no loss names it. DR-1253 covers empty and multi-reference operation-table paths. DR-153 covers component-path discriminators.
+**Note.** Where an operation table differs from the record of an occurrence with several expanded instances, the decoder drops the table and keeps the local placement of each instance. A table that moves a containing occurrence then moves the instance away from its record; `assembly.operation-table-pose-native` names this case. An occurrence that has a record of three or more elements and no operation table moves with its container in the same way, and the same code names it. DR-1253 covers empty and multi-reference operation-table paths. DR-153 covers component-path discriminators.
 ### DR-1195. Locator prefix fields and inserted-source member paths
 
 **Question.** What field boundaries and semantics occupy bytes 39 through 55 of the version-four null-construction locator, and is there a stored alias for an old unmatched insertion key after a link is broken?
@@ -861,6 +861,18 @@ option `2`, and side extents `[1, 0]`.
 
 **Need.** A pair of documents that differ only in the form value, and the Fusion setting or document generation that produces each value.
 
+### DR-4274. Numbering of a selection with one identity
+
+**Question.** Does an entity-selection member with a sole identity state whether that identity names a Design object (a Sketch curve, a `WorkPlane`, a `WorkPoint` or an origin entity) or an entity of the shape history?
+
+**Known.** `f3d.md` §3.1 gives edge selections whose sole identity resolves through history to one edge of the preceding topology. A sole identity can also name a Sketch curve by its record index, a `WorkPlane` or a `WorkPoint` by the record index before its scope, or an origin entity. The Design stream and the shape history have separate numberings, so one number can name an object of each.
+
+**Need.** A save whose member selects a Design object and a save whose member selects an edge, each with a sole identity that both numberings contain, to show the bytes that tell them apart.
+
+**Conflict.** None.
+
+**Note.** The decoder reads such a number as the Design object and reports `feature.selection-sketch-or-body-assumed`. The pick of a Sketch curve keeps the geometry of the history entity as its witness. The number of the parent of an offset plane can name an origin plane of the root component. The solved frames of the two planes confirm that reading, and it carries no report.
+
 ### DR-258. Second marked reference of the 87-byte scope tail
 
 **Question.** What record does the marked reference at tail byte 30 of an 87-byte parameter-scope tail name, and does it change the operation of its scope?
@@ -1395,15 +1407,15 @@ In a design with three solid bodies, records 193 to 200 are the further design b
 
 **Note.** Unresolved source selections report `design.sketch-derivation-source-native`. Undecoded derivation records and result entries without a decoded sketch entity report `sketch.derivation-undecoded` and keep the sketch records as free entities.
 
-### DR-4065A. Zero-based prefix-reference reading of one-sided edge recipes
+### DR-4065A. One-clause edge recipe whose selected edge is open or has a face outside its references
 
-**Question.** Which field or record version selects zero-based rather than one-based prefix-reference ordinals in a one-sided edge recipe?
+**Question.** Which edge does a one-clause edge recipe select when its clause does not bind the one transition-deleted edge that both named faces bound?
 
-**Known.** A one-sided edge recipe stores two ordinal values that name prefix references of its edge operand. When one-based first-side readings select no edge of the preceding history state, the decoder re-reads both values as zero-based prefix-reference ordinals and charges `feature.edge-recipe-one-side-zero-based-assumed`.
+**Known.** `f3d.md` §3.1 "The fields of an edge-recipe program after the sentinel" gives the binding of a one-clause recipe to a closed edge. A one-clause recipe can store the fan `[0, 1]` while the one transition-deleted edge between the two named faces has two distinct end vertices, and a third face meets both of them. A recipe with the counted prelude `[0, -1, 2, 1, -1, 2, -1]` can store the one clause `[1, 2]`. Prefix reference zero then binds no preceding face, the closed edge that the transition deletes bounds the face of reference two, and its other face is not a face of reference one.
 
-**Need.** Paired saves of a constant-radius Fillet or Chamfer that produce a one-sided edge recipe whose ordinals resolve only under zero-based indexing, compared with a one-sided recipe using one-based ordinals in the same design generation.
+**Need.** Saves of a constant-radius Fillet on one closed edge, before and after an edit upstream that splits the edge at a second vertex, and a save whose edge recipe stores the counted prelude, with the face tags of the preceding state compared with the prefix references.
 
-**Note.** The decoder retains the assumed edge-slot binding with `feature.edge-recipe-one-side-zero-based-assumed`.
+**Note.** The decoder keeps the edge that both named faces bound and reports `feature.edge-recipe-one-side-zero-based-assumed`.
 
 ### DR-4065B. Construction flag of spatial sketch entities
 
@@ -1477,11 +1489,11 @@ In a design with three solid bodies, records 193 to 200 are the further design b
 
 ### DR-4065I. Member ordering of constant-radius `Fillet` edges read from output-state blends
 
-**Question.** Which stored field orders the members of a constant-radius `Fillet` construction-operand group when its edges are recovered from output-state blends?
+**Question.** Which stored field tells apart the members of a constant-radius `Fillet` construction-operand group whose recipes bind the same edges?
 
-**Known.** When individual members of a constant-radius `Fillet` group do not bind uniquely before the transition, the decoder collects matching blend edges from the output state at that radius and assigns unresolved members in increasing stable-slot order.
+**Known.** `f3d.md` §3.1 "For a constant-radius Fillet group whose output-state blends" assigns the edges when the endpoint clauses of the member recipes allow one assignment. The persistent names of one prefix reference can bind several faces, such as the faces of each pattern instance. Several members then bind the same set of edges. Two such members can store identical recipe programs. Others differ in the cyclic order of the ordinals in their clauses, or in the prefix references that the third ordinals name.
 
-**Need.** Controlled saves of a constant-radius `Fillet` selecting three edges in two distinct pick orders, comparing the construction-operand group member order and output-state blend slots.
+**Need.** Saves of a constant-radius `Fillet` on two edges that are mirror images of each other between the same two faces, and on one edge of each instance of a pattern, each in two pick orders. Compare the clause order and topology entries of each member with the edge that it treats.
 
 **Note.** Assumed slot-order assignments report `feature.fillet-member-edge-order-assumed`.
 
@@ -2218,7 +2230,7 @@ Bounded-face Chamfer members are tracked in DR-481.
 
 **Question.** Do the flag bytes of the chordal, compact, and 107-byte asymmetric fillet set forms encode tangent chain, do the chordal and compact forms store curvature continuity, and what do the set marker byte, the `00 01` tail of the current flag run, and the compact flag-run form encode?
 
-**Known.** `f3d.md` §3.1 "A parameter-owned `Fillet` scope names its fillet sets in a prefix" gives their positions and admitted values. The decoder stores the flag of every set form that has one, the 107-byte asymmetric form included, as the set's `tangent_chain`, reads curvature continuity in the constant form only, and stores `rolling_ball_corner = true` for the compact flag run, whose first byte is `01`. The decoder admits the compact run `01 01`; a compact frame can store `01 00` in its place. Compact frames store zero bytes, 16-byte-aligned addresses, UTF-16 text fragments, or unrelated f32 values in the nine bytes after the compact run's `01 01` and in the four bytes at compact set offsets `+70` and `+89`. The decoder reads these bytes as padding and reports `feature.fillet-padding-assumed` when one of them is nonzero.
+**Known.** `f3d.md` §3.1 "A parameter-owned `Fillet` scope names its fillet sets in a prefix" gives their positions and admitted values. The decoder stores the flag of every set form that has one, the 107-byte asymmetric form included, as the set's `tangent_chain`, reads curvature continuity in the constant form only, and stores `rolling_ball_corner = true` for the compact flag run, whose first byte is `01`. The decoder admits the compact run `01 01`; a compact frame can store `01 00` in its place. The byte after the compact run's `01 01` is zero. The decoder reads a nonzero value there as padding and reports `feature.fillet-padding-assumed`.
 
 **Need.** Chordal, compact, and weighted two-offset Fillet saves with tangent chain off, with curvature continuity, and with setback corners.
 
@@ -2482,7 +2494,7 @@ The same two-edge ambiguity can remain after the candidate-boundary, deletion, a
 
 **Need.** The selector rule for several remaining edges and for first-side lanes with disjoint edge sets, the face-binding rule for disjoint persistent names, and an independent one-side Chamfer design that distinguishes the selected edge from collateral deletion. Controlled recipe changes that preserve the prefix references and vary the selected fragment must distinguish the candidate rules. For paired members with the same two remaining edges, identify the fragment selector. Confirm the roles of the third and fourth prefix lanes in independent designs that distinguish selected-edge identity from neighboring-face context.
 
-**Conflict.** None.
+**Conflict.** The clauses of a two-clause recipe also fit the endpoint-clause rule of `f3d.md` §3.1 "The fields of an edge-recipe program after the sentinel": as zero-based ordinals, each clause lists the faces around one end vertex of the selected edge, and ordinals zero and one name the two faces of the edge. A first clause `[0, 1, 2]` in any order gives the same two faces under both readings, because its one-based nonzero ordinals are one and two. A first clause that names reference three, such as `[0, 1, 3]`, gives different faces.
 
 **Note.** An unresolved member retains the native group. A singleton without the deletion proof and a disjoint-name reading report `history.edge-selection-inferred`. A non-unique or incomplete reference proof reports `feature.design-operand-native`. A Chamfer operand can have two common preceding edges of which the transition deletes one, or deletes both. A Fillet operand can name three faces whose edge-set intersection in the preceding state is empty. These cases require the recipe selector proof. A deletion filter changes the cardinality of an ambiguous intersection. On two-sided primary-side edge recipes, the decoder also resolves a unique transition-deleted changed edge slot shared by the primary side, optionally narrowed by selector incidence or clause-triplet edges.
 
@@ -3834,6 +3846,30 @@ The bounded-face programs of these groups have 13, 23, and 12 nodes. The first t
 **Conflict.** None.
 
 **Note.** The decoder uses a unique parameter backlink when its owner is absent. It uses a stored owner or fixed scalar when the parameter definition is absent, with `feature.chamfer-parameter-value-assumed`. Explicit slots select the most likely role and canonical unit, with `feature.chamfer-parameter-unit-assumed` for a unit discrepancy. Ambiguous definitions retain the identified form and raw parameters with `feature.design-operand-omitted`. Explicit set references survive an owner-order conflict with `feature.chamfer-set-conflict`.
+
+### DR-4208. Control fields of a through-all Extrude side
+
+**Question.** What does control word `2` of a through-all `Extrude` side select in addition to the extent? Does the side extend through all with control word `2` in a symmetric form, beside a side that ends at a face, before a distance second side, and in the typed-reference and legacy shifted spellings, and with control prefix `1`? Does a thin-wall block with thin flag `1` keep its place behind a nonzero control field of the second side?
+
+**Known.** `f3d.md` §3.1 "The extent form is carried by two further u32 values" gives the position of the fields and settles the extent for control word `0`, and for control word `2` in the plain reference spelling when the Extrude is one-sided, goes through all on both sides of a two-sided form, or has a distance first side and a through-all second side. In these forms control word `2` stands on each through-all side, for each travel direction, with a start offset, and with a taper. The wall block of the two-sided forms has thin flag `0` and stands behind the control fields. A one-sided cut that separates its body into two bodies can store control word `0`. A two-sided distance and through-all Extrude with target option `0` can store control prefix `1` and control word `0`.
+
+**Need.** Two through-all cuts of one body that each leave one body and store control words `0` and `2`, with the option that differs between them. A two-sided distance and through-all Extrude that stores control prefix `1`, with its evaluated extent. Typed-reference and legacy shifted through-all Extrudes that store control word `2`, with their evaluated extents. A symmetric through-all Extrude, and one that ends at a face on its second side, with control word `2`. A thin two-sided through-all Extrude with control word `2`. A through-all Join.
+
+**Conflict.** One-sided through-all Extrudes store control word `0` or `2` in the same extent form, and the other fields of the extent form do not separate the two.
+
+**Note.** The decoder keeps each nonzero field in the native scope record and as a native option of the feature. It reads control prefix `1`, and control word `2` with other side extents or in the typed-reference and legacy shifted spellings, as through all, and charges `feature.extrude-side-control-assumed`. It charges the same loss for a block with thin flag `1` behind a nonzero control field of the second side. A field with a value outside `f3d.md` §3.1 leaves a reference-aware prologue unread on the first side, and on the second side with target option `1`. On the second side with target option `0` or in a typed-reference scope, and on the first side of a legacy shifted prologue, the decoder keeps the value and charges the same loss.
+
+### DR-4208A. Shape target at scope-reference ordinal 4
+
+**Question.** Does an `Extrude` to a body store a scope-reference ordinal before its first-side value `2`, and can that ordinal be `4`?
+
+**Known.** The ordinal `4`, its zero byte, and the first-side value `2` of the shape-target form are equal to the through-all extent value `4`, its zero byte, and control word `2`. In the direct form, first-side value `2` stands directly after the seventh slot, and the marked offset reference follows it. An Extrude to a body, whose seventh slot names a target group at ordinal `2`, stores the direct form. The bytes of the ordinal form occur only with ordinal `4`, and only in through-all Extrudes. A through-all cut whose affected-body group stands at ordinal `4` stores them; the same cut with a taper has the group at ordinal `5` and stores the same extent value and control word. After these nine bytes a through-all side stores target option `0` or `1`, where the target payload of a shape target starts with a marked reference.
+
+**Need.** An `Extrude` to a body that stores the ordinal form, with its scope frame.
+
+**Conflict.** None.
+
+**Note.** The decoder reads the bytes as a through-all side. Where the seventh slot names the group at ordinal `4`, it keeps the shape-target reading in the native scope record and charges `feature.extrude-shape-target-ordinal-assumed`.
 
 ### DR-360. One-sided face-target Extrude without a termination group
 
