@@ -290,11 +290,8 @@ fn contour_flange_one_sided_extent_follows_the_projection_side() {
         shared::{Limit, Span},
         sheet_metal::SheetMetalKind,
     };
-    for (side, expected) in [(1.0, -40.0), (2.0, 40.0)] {
-        let mut slots = full_slots();
-        slots.retain(|(after, _)| *after != 180);
-        slots.push((180, Slot::Double(side)));
-        let result = decode(&open_profile(), &slots);
+    for side in [1.0, 2.0] {
+        let result = decode(&open_profile(), &slots_with_sides(1.0, side));
         let FeatureOperation::SheetMetal(sheet) =
             &result.ir().design.features[0].definition.operation
         else {
@@ -307,10 +304,38 @@ fn contour_flange_one_sided_extent_follows_the_projection_side() {
         else {
             panic!("expected one-sided contour flange");
         };
-        assert!(matches!(start.as_ref(), Limit::AtOrigin));
-        let Limit::Amount(Dimension::Literal(amount)) = end.as_ref() else {
-            panic!("expected finite extent");
+        let (against, along) = (start.as_ref(), end.as_ref());
+        let (origin, stated) = if side == 1.0 {
+            (along, against)
+        } else {
+            (against, along)
         };
-        assert!((amount.get() - expected).abs() <= EPS_VALUE);
+        assert!(matches!(origin, Limit::AtOrigin), "side {side}");
+        let Limit::Amount(Dimension::Literal(amount)) = stated else {
+            panic!("expected finite extent for side {side}");
+        };
+        assert!((amount.get() - 40.0).abs() <= EPS_VALUE);
+    }
+}
+
+#[test]
+fn contour_flange_validates_for_each_projection_side() {
+    for side in [1.0, 2.0, 3.0] {
+        let result = decode(&open_profile(), &slots_with_sides(1.0, side));
+        assert!(matches!(
+            result.ir().design.features[0].definition.operation,
+            FeatureOperation::SheetMetal(_)
+        ));
+        let mut ir = result.ir().clone();
+        ir.source = None;
+        let report = cadmpeg_ir::validate::validate_neutral(&ir).unwrap();
+        assert!(
+            report
+                .findings
+                .iter()
+                .all(|finding| finding.severity < cadmpeg_ir::report::Severity::Error),
+            "side {side}: {:?}",
+            report.findings
+        );
     }
 }

@@ -179,11 +179,7 @@ pub(crate) fn project(
                     .map(|metres| (metres, millimetres(metres)))
                 {
                     Ok((metres, Some(length))) if metres > 0.0 => {
-                        distance = millimetres(if projection == Some(1) {
-                            -metres
-                        } else {
-                            metres
-                        });
+                        distance = Some(length);
                         if let Some(key) = option_key("extent_distance") {
                             native_options
                                 .insert(key, NativeOption::Length(Dimension::Literal(length)));
@@ -244,10 +240,14 @@ pub(crate) fn project(
                         limit: None,
                     }
                 } else {
-                    Span::Between {
-                        start: Box::new(Limit::AtOrigin),
-                        end: Box::new(Limit::Amount(Dimension::Literal(amount))),
-                    }
+                    let origin = Box::new(Limit::AtOrigin);
+                    let amount = Box::new(Limit::Amount(Dimension::Literal(amount)));
+                    let (start, end) = if side == 1 {
+                        (amount, origin)
+                    } else {
+                        (origin, amount)
+                    };
+                    Span::Between { start, end }
                 };
                 feature.definition.operation = FeatureOperation::SheetMetal(Box::new(SheetMetal {
                     kind: SheetMetalKind::ContourFlange {
