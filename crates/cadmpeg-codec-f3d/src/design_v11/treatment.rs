@@ -304,16 +304,23 @@ fn edge_set(
     let curvature = round.stored.and_then(|set| set.curvature_continuity);
     let chain = curvature.and(round.stored.and_then(|set| set.tangent_chain));
     let variable = matches!(round.law, Law::Variable { .. });
+    let two_offsets = matches!(round.law, Law::Offsets { .. });
     if curvature == Some(true) && (variable || matches!(round.law, Law::Chord(_))) {
         source.assume(
             F3dLossCode::FeatureFilletSetFlagAssumed,
             "the curvature-continuity byte of a chordal or variable set is read at offset 25, its place in a constant set (DR-4212A)",
         );
     }
-    if chain == Some(false) && variable {
+    if curvature == Some(false) && two_offsets {
         source.assume(
             F3dLossCode::FeatureFilletSetFlagAssumed,
-            "the tangent-chain byte 0 of a variable set is read at offset 26, its place in a constant set (DR-4212A)",
+            "the curvature-continuity byte 0 of a two-offset set is read at offset 25, its place in a constant set (DR-4212A)",
+        );
+    }
+    if chain == Some(false) && (variable || two_offsets) {
+        source.assume(
+            F3dLossCode::FeatureFilletSetFlagAssumed,
+            "the tangent-chain byte 0 of a two-offset or variable set is read at offset 26, its place in a constant set (DR-4212A)",
         );
     }
     let edges = edges(round.group, chain, source);

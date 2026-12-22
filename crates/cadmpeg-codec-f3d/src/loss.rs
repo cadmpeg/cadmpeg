@@ -574,7 +574,7 @@ pub(crate) enum F3dLossCode {
     FeatureFilletMidpointOrderAssumed,
     /// The support face of each offset of a two-offset Fillet set without a reversal byte is read under an assumption.
     FeatureFilletOffsetSideAssumed,
-    /// A chordal or variable Fillet set stores a flag that is read by its place in the sets of the other laws.
+    /// A chordal, two-offset or variable Fillet set stores a flag that is read by its place in the sets of the other laws.
     FeatureFilletSetFlagAssumed,
     /// Equal-radius blend edges fill unresolved members in stable-slot order.
     FeatureFilletMemberEdgeOrderAssumed,

@@ -2194,25 +2194,25 @@ Bounded-face Chamfer members are tracked in DR-481.
 
 **Note.** The decoder admits a set list only when each set names an edge group and has one of the forms of `f3d.md`. Another list stays native with `feature.fillet-set-list-native`, and the design layer pairs the parameters with the groups by order.
 
-### DR-4212A. Flags of chordal and variable Fillet sets
+### DR-4212A. Flags of chordal, two-offset, and variable Fillet sets
 
-**Question.** Does a chordal or variable set of the current form store curvature continuity at offset 25, and does a variable set store tangent chain at offset 26?
+**Question.** Does a chordal or variable set of the current form store curvature continuity at offset 25, does a two-offset set without curvature continuity store `0` there, and does a two-offset or variable set without tangent chain store `0` at offset 26?
 
-**Known.** `f3d.md` §3.1 "The current set form stores ten zero bytes" gives the two bytes. A constant set and a two-offset set store curvature continuity at offset 25, and a constant set and a chordal set store tangent chain at offset 26. A variable set with tangent chain stores `1` at offset 26.
+**Known.** `f3d.md` §3.1 "The current set form stores ten zero bytes" gives the two bytes. A constant set stores both flags at these offsets, and a chordal set stores tangent chain at offset 26. A two-offset set with curvature continuity and tangent chain stores `1` at both offsets. A variable set with tangent chain stores `1` at offset 26.
 
-**Need.** A chordal and a variable Fillet with curvature continuity, and a variable Fillet without tangent chain.
+**Need.** A chordal and a variable Fillet with curvature continuity, a two-offset Fillet without curvature continuity, and a two-offset and a variable Fillet without tangent chain.
 
-**Note.** The decoder reads the bytes of every law at these offsets. It charges `feature.fillet-set-flag-assumed` for curvature continuity on a chordal or variable set and for a variable set without tangent chain.
+**Note.** The decoder reads the bytes of every law at these offsets. It charges `feature.fillet-set-flag-assumed` for curvature continuity on a chordal or variable set, for a two-offset set without curvature continuity, and for a two-offset or variable set without tangent chain.
 
 ### DR-4212B. Padding bytes of the current Fillet set form
 
-**Question.** What do the four bytes after the `Radius` owner reference and the four bytes after the `TangencyWeight` owner reference of a current-form Fillet set store?
+**Question.** What do the four bytes after the `Radius` owner reference and the four bytes after the `TangencyWeight` owner reference of a current-form Fillet set store, and what do the last nine bytes of the current flag run store?
 
-**Known.** `f3d.md` §3.1 "The current set form stores ten zero bytes" gives their positions. The compact form has four bytes of padding after each of the same two references.
+**Known.** `f3d.md` §3.1 "The current set form stores ten zero bytes" and "A parameter-owned `Fillet` scope names its fillet sets in a prefix" give their positions. The compact form has four bytes of padding after each of the same two references and nine after its flag run. The nine bytes of the current flag run store zeros, 16-byte-aligned addresses, or text fragments.
 
-**Need.** Current-form sets that store nonzero bytes there, with the settings of the Fillet.
+**Need.** Current-form Fillets that store nonzero bytes there, with their settings.
 
-**Note.** The decoder reads the bytes as padding and reports `feature.fillet-padding-assumed` when one of them is nonzero.
+**Note.** The decoder reads the bytes of a set as padding and reports `feature.fillet-padding-assumed` when one of them is nonzero. It refuses a current flag run whose last nine bytes are not zero, and the set list stays native.
 
 ### DR-460. Chamfer set flag of the compact form, fixed byte, and auxiliary record
 

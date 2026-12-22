@@ -118,7 +118,7 @@ fn a_variable_set_with_one_midpoint_states_its_radii_and_its_continuity() {
 }
 
 #[test]
-fn an_inferred_flag_of_a_chordal_or_variable_set_is_charged() {
+fn an_inferred_flag_of_a_set_is_charged() {
     let variable = || Law::Variable {
         ends: [0.1, 0.2],
         middle: Vec::new(),
@@ -148,6 +148,24 @@ fn an_inferred_flag_of_a_chordal_or_variable_set_is_charged() {
             "variable",
             &[1.0, 2.0],
             "circular",
+        ),
+        (
+            Set {
+                curvature_continuity: false,
+                ..offsets(false)
+            },
+            "offsets",
+            &[2.0, 4.0],
+            "circular",
+        ),
+        (
+            Set {
+                tangent_chain: false,
+                ..offsets(false)
+            },
+            "offsets",
+            &[2.0, 4.0],
+            "curvature_continuous",
         ),
     ] {
         let (ir, sets, assumed) = decoded(&[set]);
