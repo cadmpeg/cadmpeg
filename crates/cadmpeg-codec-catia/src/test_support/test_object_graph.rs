@@ -51,7 +51,11 @@ pub(crate) fn payload_reference(entity_id: u32) -> Vec<u8> {
 pub(crate) fn separator_head(lead: u8, kind: u8, owner: u32, storage: Option<u32>) -> Vec<u8> {
     let mut head = vec![lead, 0x01, kind];
     head.extend(atom_bytes(owner + 1));
-    head.extend(storage.into_iter().flat_map(atom_bytes));
+    head.extend(
+        storage
+            .into_iter()
+            .flat_map(|storage| atom_bytes(storage + 1)),
+    );
     head
 }
 
@@ -258,7 +262,10 @@ pub(crate) fn object_graph_vm_stream() -> Vec<u8> {
     object_graph_from_records(&[
         object_graph_record(
             &[0x1c, 0x01, 0x82, 0x80, 0xff, 0xff, 0xff, 0xff, 0x83],
-            &[0x3b, 0x83, 0x81, 0x86, 0x80, 0x86, 0xd1, 0x09, 0xfe],
+            &[
+                0x3b, 0x84, 0x81, 0x86, 0x80, 0x78, 0x56, 0x34, 0x12, 0xd1, 0x09, 0x81, 0x87, 0x81,
+                0xfe,
+            ],
         ),
         object_graph_record(&separator_head(0x04, 0xa3, 2, None), &[0xfe]),
     ])
@@ -404,7 +411,7 @@ pub(crate) fn standard_catpart_with_repeated_reference_schema_selection() -> Vec
 }
 
 pub(crate) fn standard_catpart_with_entity_value_schema_selection() -> Vec<u8> {
-    let mut value = vec![0x32, 4, 0, 0, 0, 0x87, 0xe6];
+    let mut value = vec![0x32, 5, 0, 0, 0, 0x87, 0xe6];
     value.extend_from_slice(&12.5_f64.to_bits().to_le_bytes());
     value.extend_from_slice(&[0xe8, 0xe0, 0x0a, 0x37, 0xfe, 0xfe]);
     let field = SeparatorField::new(0x04, 0xa4, 1, 4, None);
@@ -428,7 +435,7 @@ pub(crate) fn standard_catpart_with_entity_value_schema_selection() -> Vec<u8> {
 
 pub(crate) fn standard_catpart_with_crossing_entity_value_packet() -> Vec<u8> {
     let value = [
-        0x32, 4, 0, 0, 0, 0x81, 0x82, 0xe8, 0xf4, 0x1a, 0x37, 0x83, 0x84, 0xe6, 0x32, 4, 0, 0, 0,
+        0x32, 5, 0, 0, 0, 0x81, 0x82, 0xe8, 0xf4, 0x1a, 0x37, 0x83, 0x84, 0xe6, 0x32, 5, 0, 0, 0,
         0, 0, 0, 0xfe,
     ];
     let field = SeparatorField::new(0x04, 0xa4, 1, 4, None);
