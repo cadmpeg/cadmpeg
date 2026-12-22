@@ -41,6 +41,7 @@ fn class_kind(class: &str) -> Option<&'static str> {
         "moCornerRelief_c" => "corner_relief",
         "moWeldCornerFeat_c" => "welded_corner",
         "moSolidToSheetMetal_c" | "moCompSheetmetalFeat_c" => "convert",
+        "moFormToolInstance_c" => "form_tool",
         _ => return None,
     })
 }

@@ -61,6 +61,8 @@ fn selection(name: &str, offset: u64) -> CatiaEntityValueSchemaSelection {
 }
 fn record(id: u32) -> CatiaObjectRecord {
     CatiaObjectRecord {
+        declared_name: None,
+        field_keys: Vec::new(),
         id: format!("record-{id}"),
         parent: "graph".into(),
         design_object: None,
