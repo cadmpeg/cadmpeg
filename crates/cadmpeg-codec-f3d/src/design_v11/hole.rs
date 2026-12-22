@@ -441,7 +441,8 @@ fn bore(stored: &DesignHoleScope, diameter: Option<ParameterId>, source: &mut So
 /// keeps its depth in the saved-depth property or as a `HoleDepth` that does
 /// not bound it. A saved-depth Hole with a sole end-face member keeps that
 /// face. A whole-body extent with further operands is Through All with a
-/// loss, whichever of the two keeps the depth. Any other extent stays unread with a loss.
+/// loss, whichever one of the two keeps the depth. Any other extent stays
+/// unread with a loss.
 fn extent(stored: &DesignHoleScope, source: &mut Source<'_>) -> Option<Limit<Length>> {
     let Some(extent) = &stored.extent else {
         source.unstated("the extent");
