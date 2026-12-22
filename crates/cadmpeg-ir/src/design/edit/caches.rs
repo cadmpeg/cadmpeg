@@ -12,7 +12,7 @@
 //! transformation whose steps bind a dependent parameter. An override with
 //! no expression whose value it clears states nothing, so it is removed.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet};
 
 use super::eval::{
     cache_value, check_types, evaluate, kind_type, kind_value, EvalError, ExpressionSite, Type,
@@ -39,13 +39,51 @@ use crate::scalar::NonNegativeReal;
 use crate::CadIr;
 
 /// The outcome of one attempt to recompute a cache.
-enum Attempt {
+pub(super) enum Attempt<K> {
     /// A reference names a cache that is itself still to be recomputed: the
     /// first such parameter that the evaluation reads. The attempt has the
     /// same outcome until that cache is recomputed.
-    Blocked(ParameterId),
+    Blocked(K),
     /// The recomputed cache, or `None` where it cannot be recomputed.
     Done(Option<ParameterValue>),
+}
+
+/// Stores the cache of each parameter of `pending` in `state`, after the
+/// caches that it reads, and `None` where the parameter reads itself.
+/// `attempt` gets the parameters whose caches are still to be stored.
+pub(super) fn settle<S, K: Ord + Clone>(
+    state: &mut S,
+    mut pending: BTreeSet<K>,
+    attempt: impl Fn(&S, &K, &BTreeSet<K>) -> Attempt<K>,
+    store: impl Fn(&mut S, &K, Option<ParameterValue>),
+) {
+    let mut ready: Vec<K> = pending.iter().cloned().collect();
+    let mut waiting: BTreeMap<K, Vec<K>> = BTreeMap::new();
+    while let Some(parameter) = ready.pop() {
+        match attempt(state, &parameter, &pending) {
+            Attempt::Blocked(by) => waiting.entry(by).or_default().push(parameter),
+            Attempt::Done(value) => {
+                store(state, &parameter, value);
+                pending.remove(&parameter);
+                ready.extend(waiting.remove(&parameter).into_iter().flatten());
+            }
+        }
+    }
+    for parameter in &pending {
+        store(state, parameter, None);
+    }
+}
+
+/// The place of the first record of each id in `records`.
+pub(super) fn first_places<K: Ord + Clone, T>(
+    records: &[T],
+    id: impl Fn(&T) -> &K,
+) -> BTreeMap<K, usize> {
+    let mut places = BTreeMap::new();
+    for (at, record) in records.iter().enumerate() {
+        places.entry(id(record).clone()).or_insert(at);
+    }
+    places
 }
 
 /// The references of an expression, in order of first use.
@@ -97,7 +135,7 @@ fn attempt(
     kind: Option<&ValueKind>,
     pending: &BTreeSet<ParameterId>,
     value_of: &dyn Fn(&ParameterId) -> Option<Value>,
-) -> Attempt {
+) -> Attempt<ParameterId> {
     let (Expression::Neutral(Neutral(node)), Some(kind)) = (expression, kind) else {
         return Attempt::Done(None);
     };
@@ -164,15 +202,6 @@ fn kind_refusal(
 }
 
 impl CadIr {
-    fn parameter_index(&self) -> BTreeMap<ParameterId, usize> {
-        self.design
-            .parameters
-            .iter()
-            .enumerate()
-            .map(|(at, parameter)| (parameter.id.clone(), at))
-            .collect()
-    }
-
     /// A parameter's cache in a configuration as an expression value.
     fn cache_in(
         &self,
@@ -345,8 +374,12 @@ impl CadIr {
                 self.cache_in(target, None)
             }
         })?;
-        let at = self.parameter_index()[parameter];
-        self.design.parameters[at].definition = ParameterDefinition::Expression(expression);
+        self.design
+            .parameters
+            .iter_mut()
+            .find(|candidate| &candidate.id == parameter)
+            .ok_or_else(|| EditError::UnknownParameter(parameter.clone()))?
+            .definition = ParameterDefinition::Expression(expression);
         self.after_edit([DependencyNode::Parameter(parameter.clone())])
     }
 
@@ -557,47 +590,31 @@ impl CadIr {
     /// is a neutral expression it can evaluate, in dependency order, and
     /// clears the value of every other one.
     fn recompute_values(&mut self, targets: &BTreeSet<ParameterId>) {
-        let index = self.parameter_index();
-        let mut pending: BTreeSet<ParameterId> = targets
+        let places = first_places(&self.design.parameters, |record| &record.id);
+        let pending = targets
             .iter()
-            .filter(|parameter| index.contains_key(*parameter))
+            .filter(|parameter| places.contains_key(*parameter))
             .cloned()
             .collect();
-        let mut first: HashMap<ParameterId, usize> = HashMap::with_capacity(index.len());
-        for (at, parameter) in self.design.parameters.iter().enumerate() {
-            first.entry(parameter.id.clone()).or_insert(at);
-        }
-        let mut round: Vec<ParameterId> = pending.iter().cloned().collect();
-        let mut waiting: BTreeMap<ParameterId, Vec<ParameterId>> = BTreeMap::new();
-        while !round.is_empty() {
-            let mut done = Vec::new();
-            for parameter in round.drain(..) {
-                let record = &self.design.parameters[index[&parameter]];
-                let outcome = match &record.definition {
+        settle(
+            &mut self.design.parameters,
+            pending,
+            |parameters, parameter, pending| {
+                let record = &parameters[places[parameter]];
+                match &record.definition {
                     ParameterDefinition::Expression(expression) => {
-                        attempt(expression, record.kind.as_ref(), &pending, &|target| {
-                            let record = &self.design.parameters[*first.get(target)?];
+                        attempt(expression, record.kind.as_ref(), pending, &|target| {
+                            let record = &parameters[*places.get(target)?];
                             cache_value(record.kind.as_ref()?, record.value.as_ref()?)
                         })
                     }
                     ParameterDefinition::Driven
                     | ParameterDefinition::Assigned(_)
                     | ParameterDefinition::Unset => Attempt::Done(None),
-                };
-                match outcome {
-                    Attempt::Done(value) => done.push((parameter, value)),
-                    Attempt::Blocked(by) => waiting.entry(by).or_default().push(parameter),
                 }
-            }
-            for (parameter, value) in done {
-                self.design.parameters[index[&parameter]].value = value;
-                pending.remove(&parameter);
-                round.extend(waiting.remove(&parameter).into_iter().flatten());
-            }
-        }
-        for parameter in pending {
-            self.design.parameters[index[&parameter]].value = None;
-        }
+            },
+            |parameters, parameter, value| parameters[places[parameter]].value = value,
+        );
     }
 
     /// Recomputes the value of every override of a parameter of `targets`
@@ -605,10 +622,7 @@ impl CadIr {
     /// every other one, and removes an override left with neither.
     fn recompute_overrides(&mut self, targets: &BTreeSet<ParameterId>) {
         let records = ParameterRecords::new(&self.design.parameters, &self.design.programs);
-        let mut position = HashMap::with_capacity(self.design.configurations.len());
-        for (at, configuration) in self.design.configurations.iter().enumerate() {
-            position.entry(&configuration.id).or_insert(at);
-        }
+        let position = first_places(&self.design.configurations, |record| &record.id);
         // Settling changes no parent, so each chain keeps its places.
         let mut order: Vec<(usize, usize, Option<Vec<usize>>)> = Vec::new();
         for (at, configuration) in self.design.configurations.iter().enumerate() {
@@ -688,57 +702,37 @@ impl CadIr {
         cache: &dyn Fn(&ParameterId, &ParameterOverrides) -> Option<Value>,
     ) -> BTreeMap<ParameterId, ParameterOverride> {
         let mut map = overrides.clone();
-        let mut pending: BTreeSet<ParameterId> = map
+        map.retain(|_, entry| entry.expression.is_some() || entry.value.is_some());
+        let pending = map
             .keys()
             .filter(|parameter| targets.contains(*parameter))
             .cloned()
             .collect();
-        let kinds: BTreeMap<ParameterId, ValueKind> = pending
-            .iter()
-            .filter_map(|parameter| {
-                Some((
-                    parameter.clone(),
-                    records.parameter(parameter)?.kind.clone()?,
-                ))
-            })
-            .collect();
-        let mut round: Vec<ParameterId> = pending.iter().cloned().collect();
-        let mut waiting: BTreeMap<ParameterId, Vec<ParameterId>> = BTreeMap::new();
-        while !round.is_empty() {
-            let mut done = Vec::new();
-            for parameter in round.drain(..) {
-                let Some(kind) = kinds.get(&parameter) else {
-                    done.push((parameter, None));
-                    continue;
-                };
+        settle(
+            &mut map,
+            pending,
+            |map, parameter, pending| {
                 let Some(expression) = map
-                    .get(&parameter)
+                    .get(parameter)
                     .and_then(|entry| entry.expression.as_ref())
                 else {
-                    done.push((parameter, None));
-                    continue;
+                    return Attempt::Done(None);
                 };
-                let value_of = |target: &ParameterId| cache(target, &map);
-                match attempt(expression, Some(kind), &pending, &value_of) {
-                    Attempt::Done(value) => done.push((parameter, value)),
-                    Attempt::Blocked(by) => waiting.entry(by).or_default().push(parameter),
+                let kind = records
+                    .parameter(parameter)
+                    .and_then(|record| record.kind.as_ref());
+                attempt(expression, kind, pending, &|target| cache(target, map))
+            },
+            |map, parameter, value| {
+                let Some(entry) = map.get_mut(parameter) else {
+                    return;
+                };
+                entry.value = value;
+                if entry.expression.is_none() && entry.value.is_none() {
+                    map.remove(parameter);
                 }
-            }
-            for (parameter, value) in done {
-                if let Some(entry) = map.get_mut(&parameter) {
-                    entry.value = value;
-                }
-                pending.remove(&parameter);
-                round.extend(waiting.remove(&parameter).into_iter().flatten());
-            }
-            map.retain(|_, entry| entry.expression.is_some() || entry.value.is_some());
-        }
-        for parameter in pending {
-            if let Some(entry) = map.get_mut(&parameter) {
-                entry.value = None;
-            }
-        }
-        map.retain(|_, entry| entry.expression.is_some() || entry.value.is_some());
+            },
+        );
         map
     }
 }

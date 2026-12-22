@@ -17,7 +17,7 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::hash::Hash;
 
-use super::caches::parameter_levels;
+use super::caches::{first_places, parameter_levels, settle, Attempt};
 use super::eval::{cache_value, evaluate_tree, kind_value};
 use super::history::{Context, Currents, Dependents, History};
 use super::resolve::ParameterRecords;
@@ -28,7 +28,7 @@ use crate::design::dimension::{Dimension, ParamRef, RefTarget};
 use crate::design::evaluation::EvaluationStatus;
 use crate::design::expr::{Expression, Neutral};
 use crate::design::ids::{OperationId, PresetId, ProcessGroupId, ProcessParameterId, SetupId};
-use crate::design::parameter::{FitDeviations, ParameterValue, Tolerance};
+use crate::design::parameter::{FitDeviations, Tolerance};
 use crate::pmi::PmiDefinition;
 use crate::process::groups::{ProcessDefinition, ProcessGroup, ProcessOwner};
 use crate::process::operation::{Operation, OperationKind, Tooling};
@@ -39,16 +39,6 @@ use crate::CadIr;
 
 #[cfg(test)]
 mod tests;
-
-/// The outcome of one attempt to recompute a process parameter's cache.
-enum Attempt {
-    /// A reference names a cache that is itself still to be recomputed: the
-    /// first such parameter that the evaluation reads. The attempt has the
-    /// same outcome until that cache is recomputed.
-    Blocked(ProcessParameterId),
-    /// The recomputed cache, or `None` where it cannot be recomputed.
-    Done(Option<ParameterValue>),
-}
 
 /// The operations of each setup in machining order, and the setup of each
 /// operation: a step of the setup, or an input of a modifier in it.
@@ -283,79 +273,57 @@ impl CadIr {
     /// reads its parameter's cache in the active configuration of the
     /// parameter's scope, as a bound dimension does (§5.14).
     fn recompute_process_values(&mut self, dirty: &BTreeSet<ProcessParameterId>) {
-        let index: BTreeMap<ProcessParameterId, usize> = self
-            .process
-            .parameters
-            .iter()
-            .enumerate()
-            .map(|(at, parameter)| (parameter.id.clone(), at))
-            .collect();
+        let mut parameters = std::mem::take(&mut self.process.parameters);
+        let places = first_places(&parameters, |record| &record.id);
         let records = ParameterRecords::new(&self.design.parameters, &self.design.programs);
-        let mut pending = dirty.clone();
-        let mut round: Vec<ProcessParameterId> = pending.iter().cloned().collect();
-        let mut waiting: BTreeMap<ProcessParameterId, Vec<ProcessParameterId>> = BTreeMap::new();
-        while !round.is_empty() {
-            let mut done = Vec::new();
-            for parameter in round.drain(..) {
-                let record = &self.process.parameters[index[&parameter]];
-                let outcome = match (&record.definition, &record.kind) {
-                    (
-                        ProcessDefinition::Expression(Expression::Neutral(Neutral(node))),
-                        Some(kind),
-                    ) => {
-                        let mut blocked = None;
-                        let result =
-                            evaluate_tree(node, &mut |reference: &ParamRef| match reference {
-                                ParamRef::Process(target) if pending.contains(target) => {
-                                    blocked = Some(target.clone());
-                                    None
-                                }
-                                ParamRef::Process(target) => {
-                                    let held = &self.process.parameters[*index.get(target)?];
-                                    cache_value(held.kind.as_ref()?, held.value.as_ref()?)
-                                }
-                                ParamRef::Design(design) => {
-                                    let RefTarget::Parameter(target) = &design.target else {
-                                        return None;
-                                    };
-                                    if design.through.is_some() {
-                                        return None;
-                                    }
-                                    let held = records.parameter(target)?;
-                                    let configuration =
-                                        self.active_configuration_of(&held.scope).ok()?;
-                                    let chain = self.chain_of(configuration)?;
-                                    let cache = records.cache_over(
-                                        held,
-                                        &parameter_levels(&chain),
-                                        Stated::of(&chain),
-                                    )?;
-                                    cache_value(held.kind.as_ref()?, cache)
-                                }
-                            });
-                        match blocked {
-                            Some(target) => Attempt::Blocked(target),
-                            None => Attempt::Done(
-                                result.ok().and_then(|value| kind_value(kind, value).ok()),
-                            ),
-                        }
-                    }
-                    _ => Attempt::Done(None),
+        settle(
+            &mut parameters,
+            dirty.clone(),
+            |parameters, parameter, pending| {
+                let record = &parameters[places[parameter]];
+                let (ProcessDefinition::Expression(Expression::Neutral(Neutral(node))), Some(kind)) =
+                    (&record.definition, &record.kind)
+                else {
+                    return Attempt::Done(None);
                 };
-                match outcome {
-                    Attempt::Done(value) => done.push((parameter, value)),
-                    Attempt::Blocked(by) => waiting.entry(by).or_default().push(parameter),
+                let mut blocked = None;
+                let result = evaluate_tree(node, &mut |reference: &ParamRef| match reference {
+                    ParamRef::Process(target) if pending.contains(target) => {
+                        blocked = Some(target.clone());
+                        None
+                    }
+                    ParamRef::Process(target) => {
+                        let held = &parameters[*places.get(target)?];
+                        cache_value(held.kind.as_ref()?, held.value.as_ref()?)
+                    }
+                    ParamRef::Design(design) => {
+                        let RefTarget::Parameter(target) = &design.target else {
+                            return None;
+                        };
+                        if design.through.is_some() {
+                            return None;
+                        }
+                        let held = records.parameter(target)?;
+                        let configuration = self.active_configuration_of(&held.scope).ok()?;
+                        let chain = self.chain_of(configuration)?;
+                        let cache = records.cache_over(
+                            held,
+                            &parameter_levels(&chain),
+                            Stated::of(&chain),
+                        )?;
+                        cache_value(held.kind.as_ref()?, cache)
+                    }
+                });
+                match blocked {
+                    Some(target) => Attempt::Blocked(target),
+                    None => {
+                        Attempt::Done(result.ok().and_then(|value| kind_value(kind, value).ok()))
+                    }
                 }
-            }
-            for (parameter, value) in done {
-                self.process.parameters[index[&parameter]].value = value;
-                pending.remove(&parameter);
-                round.extend(waiting.remove(&parameter).into_iter().flatten());
-            }
-        }
-        for parameter in pending {
-            self.process.parameters[index[&parameter]].value = None;
-        }
+            },
+            |parameters, parameter, value| parameters[places[parameter]].value = value,
+        );
+        self.process.parameters = parameters;
     }
 
     /// Clears the `value` of every `Choice` one of whose `parameters` is in

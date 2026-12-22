@@ -10,7 +10,7 @@ use serde_json::Value as Json;
 
 use super::EditError;
 use crate::design::configuration::{
-    own_value_holds, Arrangement, DesignConfiguration, Overrides, ParameterOverride, Stated,
+    Arrangement, DesignConfiguration, Overrides, OwnValues, ParameterOverride, Stated,
 };
 use crate::design::dimension::Dimension;
 use crate::design::feature::{Feature, FeatureDefinition};
@@ -169,13 +169,13 @@ impl<'a> ParameterRecords<'a> {
         stated: Stated,
     ) -> Option<&'a ParameterValue> {
         level_value(record, levels, || {
-            own_value_holds(
-                record,
+            OwnValues::new(
                 stated,
                 &|target| levels.iter().any(|level| level.contains_key(target)),
                 &|target| self.parameter(target),
                 &|program| self.program(program),
             )
+            .hold(&record.id)
         })
     }
 }
@@ -231,7 +231,7 @@ impl CadIr {
     /// A parameter's cache where `levels` are the parameter overrides that
     /// apply, nearest first, and `stated` what else they state: the value of
     /// the nearest that states the parameter, else the parameter's own value
-    /// where it holds there ([`own_value_holds`]).
+    /// where it holds there ([`OwnValues`]).
     fn cache_over<'a>(
         &'a self,
         record: &'a DesignParameter,
@@ -239,8 +239,7 @@ impl CadIr {
         stated: Stated,
     ) -> Option<&'a ParameterValue> {
         level_value(record, levels, || {
-            own_value_holds(
-                record,
+            OwnValues::new(
                 stated,
                 &|target| levels.iter().any(|level| level.contains_key(target)),
                 &|target| self.design_parameter(target).ok(),
@@ -251,6 +250,7 @@ impl CadIr {
                         .find(|candidate| &candidate.id == program)
                 },
             )
+            .hold(&record.id)
         })
     }
 
