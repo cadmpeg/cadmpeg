@@ -1064,6 +1064,9 @@ fn studio_in(
             .parameters
             .iter()
             .any(|parameter| parameter.is_active_variable() && parameter.value.is_some());
+        if dependencies.producers.is_empty() {
+            dependencies.producers = features::plane_bounds(feature, &history);
+        }
         if mapped.is_ok() {
             plane = staged.commit(&mut history, &inputs);
         }

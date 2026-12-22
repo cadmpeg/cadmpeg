@@ -13,5 +13,5 @@ disallowed-methods = [
   { path = "alloc::vec::Vec::resize", reason = "validate the count with View::counted or bounded_len and allocate via DecodeContext::alloc_filled" },
   { path = "alloc::vec::Vec::resize_with", reason = "validate the count with View::counted or bounded_len and allocate via DecodeContext::alloc_filled" },
   { path = "core::iter::repeat_n", reason = "validate the count with View::counted or bounded_len and allocate via DecodeContext::alloc_filled" },
-  { path = "std::io::Read::read_to_end", reason = "bound the read with DecodeContext::read_bounded or Read::take before allocating" },
+  { path = "std::io::Read::read_to_end", reason = "bound the read with Read::take before allocating" },
 ]

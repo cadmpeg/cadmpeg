@@ -247,13 +247,15 @@ missing_docs = "warn"
 # `unreachable_pub` is allow-by-default, so the blanket `warnings` deny above does
 # not reach it. A `pub` item that no `pub mod`/`pub use` chain carries to the crate
 # root is not public API; it spells more reach than any reader needs.
-unreachable_pub = "deny"
+unreachable_pub = "forbid"
 
 [workspace.lints.clippy]
 pedantic = { level = "warn", priority = -1 }
 
 # A discarded `Result` is a dropped refusal. Propagate it; never `#[allow]`,
-# `drop(...)` or `.ok()` it away.
+# `drop(...)` or `.ok()` it away. `clap` derives emit
+# `allow(clippy::pedantic, clippy::restriction)`, which `forbid` rejects, so
+# the lints of those groups stay at `deny`.
 let_underscore_must_use = "deny"
 
 # Numeric conversions use checked conversion functions, From or TryFrom.
