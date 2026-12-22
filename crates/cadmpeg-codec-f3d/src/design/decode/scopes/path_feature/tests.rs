@@ -436,6 +436,7 @@ fn two_lane_sweep_scope_from_corpus_admits_exact_along_and_against_distances() {
         construction,
         DesignPathFeatureConstruction::Sweep(
             crate::records::feature::path_features::DesignSweepConstruction {
+                profile_scaling: None,
                 operation: DesignExtrudeOperation::Join,
                 operation_offset: 1_148_765,
                 values: vec![
@@ -521,6 +522,7 @@ fn compact_two_lane_sweep_pins_admission_rules_and_rejects_mutations() {
         construction,
         DesignPathFeatureConstruction::Sweep(
             crate::records::feature::path_features::DesignSweepConstruction {
+                profile_scaling: None,
                 operation: DesignExtrudeOperation::Join,
                 operation_offset: u64_from_index(sweep_start + 21),
                 values: vec![
@@ -966,7 +968,9 @@ fn six_lane_sweep_reads_its_section_orientation_after_the_operation() {
     }
     // An unknown orientation value stays unread.
     assert_eq!(six_lane_sweep_orientation(&standard(0)), None);
+    // Orientations 3 and 4 belong to a Sweep with a guide rail.
     assert_eq!(six_lane_sweep_orientation(&standard(3)), None);
+    assert_eq!(six_lane_sweep_orientation(&standard(4)), None);
     // The word that follows the orientation must be one.
     let mut prologue = standard(2);
     prologue.pop();
@@ -1015,4 +1019,71 @@ fn to_object_revolve_retains_non_final_inline_scope_reference() {
     );
     bytes[reference_at + 1..reference_at + 5].copy_from_slice(&99u32.to_le_bytes());
     assert!(super::to_object_revolve_construction(&bytes, &scope, &owners, 0).is_none());
+}
+
+/// The bytes that a guide-rail Sweep sets from its operation at `operation`:
+/// the solid flag prefix, the two scaling bytes, the rail reference and the
+/// orientation.
+fn rail_sweep(operation: usize, scaling: [u8; 2], orientation: u8) -> Vec<(usize, u8)> {
+    let prologue = if operation == 25 { (20, 1) } else { (21, 1) };
+    let mut bytes = vec![
+        prologue,
+        (operation, 1),
+        (operation + 4, 1),
+        (operation + 5, 3),
+    ];
+    bytes.extend([
+        (operation + 12, scaling[0]),
+        (operation + 13, scaling[1]),
+        (operation + 94, 1),
+        (operation + 95, 7),
+        (operation + 138, orientation),
+        (operation + 142, 1),
+    ]);
+    bytes
+}
+
+fn rail_sweep_construction(
+    prologue: &[(usize, u8)],
+) -> crate::records::feature::path_features::DesignSweepConstruction {
+    let (bytes, _) = six_lane_sweep_bytes(prologue);
+    let records = crate::design::test_support::indexed_record_offsets_for_test(&bytes);
+    match exact_path_feature_construction(&bytes, &records, &six_lane_sweep_scope(), &[]) {
+        Some(DesignPathFeatureConstruction::Sweep(sweep)) => sweep,
+        other => panic!("expected a sweep construction: {other:?}"),
+    }
+}
+
+#[test]
+fn a_guide_rail_sweep_reads_its_orientation_and_profile_scaling() {
+    use crate::records::feature::path_features::{
+        DesignSweepOrientationKind as Kind, DesignSweepProfileScaling as Scaling,
+    };
+    for operation in [21, 25] {
+        for (value, kind) in [(3, Kind::RailToPathEnd), (4, Kind::RailFullExtent)] {
+            for (scaling, expected) in [
+                ([1, 1], Some(Scaling::Scale)),
+                ([1, 0], Some(Scaling::Stretch)),
+                ([0, 0], Some(Scaling::None)),
+                ([0, 1], None),
+                ([2, 1], None),
+            ] {
+                let sweep = rail_sweep_construction(&rail_sweep(operation, scaling, value));
+                let orientation = sweep.orientation.expect("the orientation");
+                assert_eq!(orientation.kind(), Some(kind));
+                assert_eq!(orientation.offset, u64_from_index(200 + operation + 138));
+                assert_eq!(sweep.profile_scaling, expected);
+            }
+        }
+        // Orientations 1 and 2 belong to a Sweep without a guide rail.
+        for value in [1, 2, 5] {
+            let sweep = rail_sweep_construction(&rail_sweep(operation, [1, 1], value));
+            assert_eq!(sweep.orientation, None);
+        }
+        // Without the lead flag the scope body has another form.
+        let mut prologue = rail_sweep(operation, [1, 1], 3);
+        prologue.push((operation + 5, 0));
+        let sweep = rail_sweep_construction(&prologue);
+        assert_eq!((sweep.orientation, sweep.profile_scaling), (None, None));
+    }
 }

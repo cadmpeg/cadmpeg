@@ -908,6 +908,31 @@ fn an_extrusion_without_a_readable_profile_marks_members() {
 }
 
 #[test]
+fn revolved_cutout_selects_cut_output() {
+    let result = decode(extent_document(
+        "JMRevolvedCutoutFunction",
+        &XZ,
+        &bar(),
+        Slots {
+            kind: Slot::Double(13.0),
+            side: Slot::Double(2.0),
+            third: Slot::Axis {
+                point: [0.0; 3],
+                direction: [0.0, 0.0, 1.0],
+            },
+            angle: Slot::Dim(TAU),
+        },
+    ));
+    assert!(matches!(
+        revolve_of(&result).output.boolean,
+        Some(Boolean::Apply {
+            op: BooleanOp::Cut,
+            ..
+        })
+    ));
+}
+
+#[test]
 fn external_key_point_keeps_the_stored_vertex_witness() {
     let result = extrusion(
         EXTRUDE,

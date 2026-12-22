@@ -184,13 +184,13 @@ This document uses ASD-STE100 Simplified Technical English. Record names, field 
 
 **Need.** A field or an order rule that selects the live envelope. The state bytes decide whether the feature is suppressed and the rolled-back flag decides where the timeline marker stands, so the selection changes the evaluated design.
 
-### DR-1253. Operation tables with an empty path, path ordinals, or version two or three
+### DR-1253. Operation tables with an empty path, path ordinals, or an unsettled version two or three form
 
-**Question.** How does an operation table with an empty occurrence path select an occurrence, its final pose, and the saved operation state? What do the path-ordinal values select? Which pose does the final entry of a version-two or version-three direct table give?
+**Question.** How does an operation table with an empty occurrence path select an occurrence, its final pose, and the saved operation state? What do the path-ordinal values select? Which pose does the final entry of a version-three direct table give, and that of a version-two table with four or more references, one entry, or the final flag pair `00 00`? In which frame does a table that names containing occurrences give its pose, for versions zero, three, and four, for version one with three or more references, for version two with four or more, and for every version with one entry or the final flag pair `00 00`?
 
-**Known.** `f3d.md` §1.4 "**Direct operation-table poses.**" defines the direct table, whose path has one or two references, for versions zero through four, and the pose of its final entry for versions zero, one, and four. Version-two and version-three direct tables have the version-one grammar. The decoder applies their final entry as the occurrence pose of a version-one table and reports `assembly.operation-table-version-assumed`. A version-four table can store path count `0`, then byte `03`, a u32 count of `0` or `1`, and that many u32 values before its references. A table with count `0` has entry cursor `FF FF FF FF` and an empty entry run. A table with count `1` has one entry; its matrix equals the matrix of one local occurrence-placement record of the same Design stream, and the values `1` and `2` occur in a Design with two component occurrences. Every reference of such a table names the root component or an operation record. Version-two and version-three tables with an empty path store the component reference directly after the path count. A version-four table with a two-reference path stores the outer occurrence-placement reference first and three u32 values after byte `02`. The decoder reads the path-ordinal value of a one- or two-reference path, applies the table to the occurrence that the path names, and reports `assembly.operation-table-path-ordinal-assumed`. It retains every empty-path table with `assembly.operation-table-pose-native`.
+**Known.** `f3d.md` §1.4 "**Direct operation-table poses.**" defines the direct table, whose path has one or more references, for versions zero through four, and the pose of its final entry for versions zero, one, and four and for the settled version-two forms. For the settled forms of versions one and two it also defines the frame of a pose whose table names containing occurrences: the root component frame. The decoder reads every other form in the same frame. Where, in these forms, a containing occurrence stands away from identity and the inner occurrence's stored placement differs from the local placement that this frame gives, the decoder applies the pose and reports `assembly.operation-table-frame-assumed`. Version-two and version-three direct tables have the version-one grammar. The decoder applies the final entry of a version-three table, and of a version-two table outside the settled forms, as the occurrence pose of a version-one table and reports `assembly.operation-table-version-assumed`. A version-four table can store path count `0`, then byte `03`, a u32 count of `0` or `1`, and that many u32 values before its references. A table with count `0` has entry cursor `FF FF FF FF` and an empty entry run. A table with count `1` has one entry; its matrix equals the matrix of one local occurrence-placement record of the same Design stream, and the values `1` and `2` occur in a Design with two component occurrences. Every reference of such a table names the root component or an operation record. Version-two and version-three tables with an empty path store the component reference directly after the path count. A version-four table with a two-reference path stores the outer occurrence-placement reference first and three u32 values after byte `02`. The decoder reads the path-ordinal value of a one- or two-reference path, applies the table to the occurrence that the path names, and reports `assembly.operation-table-path-ordinal-assumed`. It retains every empty-path table with `assembly.operation-table-pose-native`.
 
-**Need.** The record that the u32 values after byte `02` or `03` index, and the meaning of the references between the `03` field and the entry cursor. Compare designs with one, two, and nested local occurrences, each saved before and after one position change. Vary suppression and the timeline position separately for the saved-state selector. A design with a version-two or version-three direct table, saved before and after one position change of the occurrence that the path names.
+**Need.** The record that the u32 values after byte `02` or `03` index, and the meaning of the references between the `03` field and the entry cursor. Compare designs with one, two, and nested local occurrences, each saved before and after one position change. Vary suppression and the timeline position separately for the saved-state selector. A design with a version-three direct table, saved before and after one position change of the occurrence that the path names. The occurrence poses that Fusion states for a design with a table of an unsettled form that names a moved containing occurrence.
 
 **Conflict.** A version-four table can reference the Assemble scope that precedes the final timeline item. The occurrence envelope carries a separate matrix. Their occurrence identity and pose precedence require a typed join.
 
@@ -376,6 +376,14 @@ The class-290 primary paired with class-261 uses the same six-byte fields on its
 
 **Need.** We must know what the per-element u32 selects to write a Base Feature from a neutral model. It takes the values `1` and `0`, and it does not track the body count, so we cannot say what selects it.
 
+### DR-4190. Body of a Base Feature suffix without a body-map pair
+
+**Question.** Which record names the BREP body of a `Base Feature` body entity suffix that no body-map pair stores?
+
+**Known.** `f3d.md` §3.1 "The design BulkStream BREP body map" gives the pairs that select the result bodies of a `Base Feature`. After a body-to-component item moves the only result body, the body maps can store no pair with its suffix. The decoder reads the one body that the state directly after the feature adds as the result, and reports `feature.base-feature-state-body-assumed`. A feature with several such suffixes stays native.
+
+**Need.** A save of a `Base Feature` with two result bodies of different size, where a later body-to-component item moves both, with the body that Fusion shows for each suffix.
+
 ### DR-259. Owner of a scope that several timeline objects name
 
 **Question.** Which object owns a `Base Feature` scope that two or more paste or body-to-component objects name, and which fields bind an object without a later same-index header?
@@ -410,9 +418,9 @@ The class-290 primary paired with class-261 uses the same six-byte fields on its
 
 ### DR-1241. Final byte of a sketch relation
 
-**Question.** What does value `1` in the final u8 of a sketch relation select?
+**Question.** What does value `1` in the final u8 of an offset relation, and of a relation of the shared relation class outside the tangent, parallel, and polygon relations that a sketch fillet, slot, or polygon creates, select?
 
-**Known.** `f3d.md` §3.1 "A sketch relation is the leading-block presence byte" places the u8 after the return run. An offset-class relation (`D3BD153B-EB8A-405E-9D29-69EE0C3D227C`, version `0`) with eight members stores `1`; the other offset relations and the relations of every other class store `0`. Offsets of one rectangle, outward with topology matching on and off, inward, through the earlier offset call, and followed by an Extrude of the outer profile, store `0`, and so does an offset of one circle. Six further offsets made through the API (a two-point rectangle, its input curves rotated, reversed, one line, four joined lines without rectangle constraints, and a dimension added afterwards) store `0`; in each of the six the first input curve has member role `3`. No API offset call has produced role `2`. The eight-member relation that stores `1` has two members of role `2` and none of role `3`. The decoder reads the members, mask, and return run of a relation with value `1` as for `0` and emits `sketch.relation-final-byte-assumed`.
+**Known.** `f3d.md` §3.1 "A sketch relation is the leading-block presence byte" places the u8 after the return run. An offset-class relation (`D3BD153B-EB8A-405E-9D29-69EE0C3D227C`, version `0`) with eight members stores `1`; the other offset relations and the relations of every other class except the shared relation class store `0`. Offsets of one rectangle, outward with topology matching on and off, inward, through the earlier offset call, and followed by an Extrude of the outer profile, store `0`, and so does an offset of one circle. Six further offsets made through the API (a two-point rectangle, its input curves rotated, reversed, one line, four joined lines without rectangle constraints, and a dimension added afterwards) store `0`; in each of the six the first input curve has member role `3`. No API offset call has produced role `2`. The eight-member relation that stores `1` has two members of role `2` and none of role `3`. `f3d.md` §3.1 gives the value in the tangent, parallel, and polygon relations of a sketch fillet, a slot, and a polygon. The application lists those relations as it lists the relations that the user adds. The decoder does not identify the operation that created a relation: it reads the members, mask, and return run of every relation with value `1` as for `0` and emits `sketch.relation-final-byte-assumed`.
 
 **Need.** An offset whose members store role `2`, as the relation that stores `1` does, and saves of the other relation kinds, each recording the final byte.
 
@@ -955,15 +963,15 @@ option `2`, and side extents `[1, 0]`.
 
 ### DR-308. Canvas flag byte before the second boundary
 
-**Question.** What does the flag byte before the second boundary segment of a Canvas geometry record select, and does a zero value change the image placement or display?
+**Question.** In the layouts other than the legacy and the modern layout, what does the flag byte before the second boundary segment of a Canvas geometry record select, and does a zero value change the image placement or display?
 
-**Known.** `f3d.md` §3.1 "Canvas geometry has eight fixed prefix layouts." gives the byte position in each layout. The byte is zero in the legacy layout and zero or one in the other layouts. A modern Canvas with a zero byte stores both boundary segments, the plane reference, and the payload frame at the same offsets as a modern Canvas with a one byte.
+**Known.** `f3d.md` §3.1 "Canvas geometry has eight fixed prefix layouts." gives the byte position in each layout, and the meaning of the byte in the modern layout: the display-through option. The byte is zero in the legacy layout and zero or one in the other layouts.
 
-**Need.** Controlled saves of one Canvas that toggle each Canvas display and selection option, compared byte for byte, to find the option that sets this byte.
+**Need.** Saves of one Canvas in each of the other layouts, with display-through on and off, compared byte for byte.
 
 **Conflict.** None.
 
-**Note.** The decoder places a Canvas with a zero byte in a non-legacy layout by its boundary segments and payload frame, keeps the byte in the native `second_boundary_flag` field, and reports `appearance.reference-image-flag-assumed`.
+**Note.** The decoder places a Canvas with a zero byte in one of these layouts by its boundary segments and payload frame, keeps the byte in the native `second_boundary_flag` field, and reports `appearance.reference-image-flag-assumed`.
 
 ### DR-881. Tracked-entry record variants
 
@@ -1179,11 +1187,11 @@ The version-3 `Assemble` scope (`f3d.md` §3.1, version-3 `Assemble` tail) has t
 
 ### DR-917. Variable fields of a sketch dimension frame
 
-**Question.** What selects the relation ordinal of a dimension frame's null locus, the fourth point of a linear measurement, the origin and the axis signs of the text frame, the byte before the text frame, the style values of a frame with style byte `0`, the two f64 values of the linear kind block, the flag byte of a diameter measurement, the second quadrant word of an angular measurement, the order of the two point positions of each line of an angular measurement, the number of decimals and the unit of a driven dimension's text, and the family discriminator of a dimension's parameter? Which boundary combination does a linear dimension between two circular curves measure, which positions does the linear measurement of an ellipse-radius frame hold, and which dimension does the kind mask `0x800000000` name?
+**Question.** What selects the relation ordinal of a dimension frame's null locus, the fourth point of a linear measurement, the origin and the axis signs of the text frame, the byte before the text frame, the style values of a frame with style byte `0`, the two f64 values of the linear kind block, the flag byte of a diameter measurement, the second quadrant word of an angular measurement, the order of the two point positions of each line of an angular measurement, the number of decimals and the unit of a driven dimension's text, and the family discriminator of a dimension's parameter? Which boundary combination does a linear dimension between two circular curves measure, which end of the measured semi-axis does the second anchor `A2` of an ellipse-radius frame store, which positions do its dimension-line ends and its fourth point store, and which dimension does the kind mask `0x800000000` name?
 
-**Known.** `f3d.md` §3.1 "**Sketch dimensions.**" gives the frame grammar. In most sketches, the null-locus ordinal of the `j`-th frame of the container's dimension-frame run, from `0`, is `c + j` with one constant `c` for the sketch. `c` is `3` in most sketches and another value in others, and `c` can increase between two frames of one sketch. The fourth point of a linear measurement is the first anchor `A1`, the text-frame origin, or another point. The text-frame origin is `(0, 0, 0)`, the fourth point of a linear measurement, the centre of a radial or diameter measurement, a point position of an angular measurement, the common centre of the two circular curves of a linear measurement, or another point. The byte before the text frame is `1`, and `0` in some offset and radial frames. The style values of a frame with style byte `0` are `(0, 0, 0, 1)` in most frames and other values in others. The two f64 values of the linear kind block are `(0, 1)` in most frames, and `(1, 0)`, `(1, 1)`, `(0, 0)`, or `(0, -1)` in others. The flag byte of a diameter measurement is `0` in most frames, and `1` or another byte value in others. The second quadrant word equals the first in most angular frames, and the first word selects the angle. Most angular frames store each line's end point before its start point, and some store the start point first. The text of a driven dimension has 2, 3, 6, or 7 decimals, and its unit name is `mm` or `deg`, the unit of its parameter's literal. The parameter of a sketch dimension is in the discriminated form with an owner reference; its family discriminator is `6`, `0`, `4`, `5`, or `3`, one value in most Design segments. A linear dimension between two circular curves with centre distance `d` and radii `r1` and `r2` measures `d + r1 - r2` or `d - r1 + r2`. The mask `0x800000000` occurs in linear frames that measure one elliptical curve of type `FF23079A-D99C-47AB-940E-2F4E18F022AB`. An ellipse-radius frame stores the 129-byte linear measurement with one measured member; the positions it stores for the second anchor, the dimension-line ends, and the fourth point have no settled reading. In some linear frames between two lines, `A1` lies on the second measured line and `A2` on the first. In segments whose type table registers a single `AssetSettings` record not typed as sketch geometry, the null locus of each dimension frame stores that record's index; the reader takes that index as the null locus (`f3d.md` §3.1).
+**Known.** `f3d.md` §3.1 "**Sketch dimensions.**" gives the frame grammar. In most sketches, the null-locus ordinal of the `j`-th frame of the container's dimension-frame run, from `0`, is `c + j` with one constant `c` for the sketch. `c` is `3` in most sketches and another value in others, and `c` can increase between two frames of one sketch. The fourth point of a linear measurement is the first anchor `A1`, the text-frame origin, or another point. The text-frame origin is `(0, 0, 0)`, the fourth point of a linear measurement, the centre of a radial or diameter measurement, a point position of an angular measurement, the common centre of the two circular curves of a linear measurement, or another point. The byte before the text frame is `1`, and `0` in some offset and radial frames. The style values of a frame with style byte `0` are `(0, 0, 0, 1)` in most frames and other values in others. The two f64 values of the linear kind block are `(0, 1)` in most frames, and `(1, 0)`, `(1, 1)`, `(0, 0)`, or `(0, -1)` in others. The flag byte of a diameter measurement is `0` in most frames, and `1` or another byte value in others. The second quadrant word equals the first in most angular frames, and the first word selects the angle. Most angular frames store each line's end point before its start point, and some store the start point first. The text of a driven dimension has 2, 3, 6, or 7 decimals, and its unit name is `mm` or `deg`, the unit of its parameter's literal. The parameter of a sketch dimension is in the discriminated form with an owner reference; its family discriminator is `6`, `0`, `4`, `5`, or `3`, one value in most Design segments. A linear dimension between two circular curves with centre distance `d` and radii `r1` and `r2` measures `d + r1 - r2` or `d - r1 + r2`. The mask `0x800000000` occurs in linear frames that measure one elliptical curve of type `FF23079A-D99C-47AB-940E-2F4E18F022AB`. An ellipse-radius frame stores the 129-byte linear measurement with one measured member. Its first anchor is the centre of the ellipse and its second anchor is an end of the measured semi-axis; which end that is, the dimension-line ends, and the fourth point have no settled reading. In some linear frames between two lines, `A1` lies on the second measured line and `A2` on the first. In segments whose type table registers a single `AssetSettings` record not typed as sketch geometry, the null locus of each dimension frame stores that record's index; the reader takes that index as the null locus (`f3d.md` §3.1).
 
-**Need.** A writer must choose each of these values. The null-locus ordinals against the deleted frames and relations of the sketch, the text-frame fields and the fourth point against the text placement of the dimension and the normal of the sketch, and the style, flag, and kind-block values and the decimals and unit of a driven text against the display settings of the dimension and the document would settle them.
+**Need.** A writer must choose each of these values. The null-locus ordinals against the deleted frames and relations of the sketch, the text-frame fields and the fourth point against the text placement of the dimension and the normal of the sketch, and the style, flag, and kind-block values and the decimals and unit of a driven text against the display settings of the dimension and the document would settle them. For the ellipse-radius frame: major and minor radius dimensions of a rotated ellipse with its centre away from the sketch origin, each with a known text position.
 
 ### DR-1257. One-operand offset annotation frame
 
@@ -1199,11 +1207,11 @@ The version-3 `Assemble` scope (`f3d.md` §3.1, version-3 `Assemble` tail) has t
 
 ### DR-1259. `refType` `13` WorkPlane on another path
 
-**Question.** Where does a `refType` `13` `WorkPlane` lie when its path is not one line edge, and from which point of a closed edge does `PathDistance` measure?
+**Question.** Where does a `refType` `13` `WorkPlane` lie when its path is neither one line edge nor one sketch arc, and from which point of a closed edge does `PathDistance` measure?
 
 **Known.** `f3d.md` §3.1 "A `WorkPlane` whose placement has `refType` `13`" gives the stored form and the plane on one line edge. The plane passes through the point at the `PathDistance` fraction of the length from the start of the edge, and its normal points along the edge direction. `PathDistance` is a dimensionless parameter in that form. On one closed circle edge with `PathDistance` `0.25`, the edge runs counterclockwise about the circle axis and its one vertex is at angle π from the circle reference direction. The stored plane passes through the circle point at angle π/2, and its normal is the edge tangent there, along the edge direction. That point is at fraction `0.25` of the circle from its reference direction and at fraction `0.75` along the edge from its vertex.
 
-**Need.** Controlled saves of a `refType` `13` plane on circle edges whose vertex and reference direction differ by other angles, on a circular arc edge, on a B-spline edge, on a chain of two or more edges, on a sketch curve, and with a physical distance in place of a fraction. Each save needs the API origin and normal of the plane, to compare with the stored frame.
+**Need.** Controlled saves of a `refType` `13` plane on circle edges whose vertex and reference direction differ by other angles, on a circular arc edge, on a B-spline edge, on a chain of two or more edges, on a sketch spline, and with a physical distance in place of a fraction. Each save needs the API origin and normal of the plane, to compare with the stored frame.
 
 **Conflict.** None.
 
@@ -2446,6 +2454,18 @@ The same two-edge ambiguity can remain after the candidate-boundary, deletion, a
 
 **Note.** A group with more than one assignment retains its resolved edges and the unresolved member identities as a partial selection, and the feature reports `feature.design-operand-native`.
 
+### DR-4220. First prefix operand of a SurfaceDeleteFace recipe
+
+**Question.** Does the first prefix operand of a `SurfaceDeleteFace` member's recipe always name the selected face?
+
+**Known.** `f3d.md` §3.1 "For a `SurfaceDeleteFace` bounded-face member" gives the rules that select a face. On an open sheet whose deleted face has boundary edges with one incident face, the first prefix operand names the deleted face.
+
+**Need.** Saves that delete one face of an open sheet, for faces with one, two, and three shared edges, and a save that deletes two faces of one sheet: the first prefix operand of each member compared with the face that Fusion deletes.
+
+**Conflict.** None.
+
+**Note.** A selection by this operand reports `feature.surface-delete-face-first-operand-assumed`.
+
 ### DR-170. Unresolved DeleteFace operand bindings
 
 **Question.** When the transition deletes more faces than the group has members, which deleted faces does the group select? Which native rules bind DeleteFace operands with an empty live prefix-face lane, repeated edge-incidence matches, or a prefix-fragment face fan that fails the live topology match?
@@ -2823,7 +2843,7 @@ DR-481 tracks a Chamfer group with two bounded-face members and a nonempty trans
 
 **Question.** Which saved assembly state selects the occurrence poses for an Assemble joint relation, and what do the two scope-tail booleans encode?
 
-**Known.** The version-three connector equation uses scope frames, four referenced angle and XYZ lanes, and facing. Ordered occurrence keys select the innermost child within one insertion, including inserted documents. A projected joint instance can keep a consumer-pose residual above 0.1 mm, or exceed that threshold under current carriers. An incomplete binding can be an open relation or a closing relation. A joint record can store `01 01` in the two tail booleans; such records retain native alignment, and their relations can close. A version-three record can store terminal bytes `00 00`; a version-four record can store an extra preceding `01` marker followed by `00 00`. A joint's suppression, lock, and light bulb leave the joint record and its `Assemble` scope unchanged; `f3d.md` §3.1 "Each freedom entry stores the lock byte" places them in the motion record. Projection takes a joint without a read suppression byte as active and charges `assembly.joint-activation-assumed`. Where the active configuration states a suppression for an `Assemble` scope, or the scope's tail state bytes mark it suppressed, and the suppression byte of its motion record differs, the decoder keeps the stated suppression and charges `assembly.joint-suppression-conflict`. Projection charges `assembly.joint-state-native` for a joint whose motion record stores a suppression, a lock, or a light bulb that is off.
+**Known.** The version-three connector equation uses scope frames, four referenced angle and XYZ lanes, and facing. Ordered occurrence keys select the innermost child within one insertion, including inserted documents. A projected joint instance can keep a consumer-pose residual above 0.1 mm, or exceed that threshold under current carriers. An incomplete binding can be an open relation or a closing relation. A joint record can store `01 01` in the two tail booleans; such records retain native alignment, and their relations can close. A version-three record can store terminal bytes `00 00`; a version-four record can store an extra preceding `01` marker followed by `00 00`. A joint's suppression, lock, and light bulb leave the joint record and its `Assemble` scope unchanged; `f3d.md` §3.1 "Each freedom entry stores the lock byte" places them in the motion record. Projection takes a joint without a read suppression byte as active and charges `assembly.joint-activation-assumed`. Where the active configuration states a suppression for an `Assemble` scope, or the scope's tail state bytes mark it suppressed, the decoder keeps that suppression. It charges `assembly.joint-suppression-conflict` where the configuration states the scope as active and the suppression byte of its motion record is `1`. Projection charges `assembly.joint-state-native` for a joint whose motion record stores a suppression, a lock, or a light bulb that is off.
 
 **Need.** A byte-level saved-state selector with links from joints to occurrence-pose carriers. Saved states that change each tail boolean independently.
 
@@ -4022,6 +4042,18 @@ A compact Sketch-point termination of an Extrude is tracked in DR-480.
 
 **Note.** Remaining native definitions project as partial Sweeps. The path group stores the expanded selection and no record stores a tangent setting. The design states no operation for a Sweep without a decoded construction, with `feature.native-value-omitted`. A missing section, path or target of a decoded construction carries `feature.design-operand-omitted`.
 
+### DR-4231. Turn of a Sweep section with a guide rail
+
+**Question.** Does the section of a `Sweep` with a guide rail turn about the path so that it keeps its direction to the rail?
+
+**Known.** `f3d.md` §3.1 "A Sweep scope body stores the section orientation" gives the rail reference, the profile scaling and the orientation values `3` and `4`. The section stays perpendicular to the path. A rail in one plane with a straight path gives the same body with and without the turn, and a circular section hides it.
+
+**Need.** A `Sweep` of a rectangular section whose guide rail winds about its path, saved without profile scaling, shows whether the section turns.
+
+**Conflict.** None.
+
+**Note.** The design operation states the stored orientation without a turn toward the rail, with `feature.sweep-rail-turn-assumed`, also for orientations `1` and `2` of a scope that lists a second path group.
+
 ### DR-621. Zero marker in the compact Sweep prefix
 
 **Question.** What does the compact Sweep marker distinguish when it is zero?
@@ -4827,11 +4859,11 @@ In the leading-flag form, a placement set when the occurrence is created is its 
 
 ### DR-1266. Flag bytes of a timeline group
 
-**Question.** What do the flag byte after the group ordinal and the one or two flag bytes after the member references of a timeline group record?
+**Question.** What does the first flag byte after the member references of a timeline group record?
 
-**Known.** `f3d.md` §3.1 "A timeline group has type GUID" gives the group record. A one-byte flag, `0` or `1`, follows the u32 group ordinal. After the `N` member references, version `1` stores one flag byte and version `2` stores two flag bytes, each `0` or `1`, before the LP-UTF16 label. A group whose members are suppressed stores `0` at the first flag byte after the references and `1` at the second.
+**Known.** `f3d.md` §3.1 "A timeline group has type GUID" gives the group record, the expanded flag, and the suppressed flag of version `2`. After the `N` member references, version `1` stores one flag byte and version `2` stores two, each `0` or `1`. The first flag byte is `0` in an expanded, a collapsed, and a suppressed version-`2` group.
 
-**Need.** Make a timeline group of two features and save. Collapse the group in the timeline and save again. Suppress the group and save again. Compare the flag bytes of the group record in the three saves.
+**Need.** A save of version `1` and one of version `2` whose group stores `1` at the first flag byte, with the state of the group in the application.
 
 **Conflict.** None.
 
