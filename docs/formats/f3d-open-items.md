@@ -1411,7 +1411,7 @@ In a design with three solid bodies, records 193 to 200 are the further design b
 
 **Question.** Which edge does a one-clause edge recipe select when its clause does not bind the one transition-deleted edge that both named faces bound?
 
-**Known.** `f3d.md` §3.1 "The fields of an edge-recipe program after the sentinel" gives the binding of a one-clause recipe to a closed edge. A one-clause recipe can store the fan `[0, 1]` while the one transition-deleted edge between the two named faces has two distinct end vertices, and a third face meets both of them. A recipe with the counted prelude `[0, -1, 2, 1, -1, 2, -1]` can store the one clause `[1, 2]`. Prefix reference zero then binds no preceding face, the closed edge that the transition deletes bounds the face of reference two, and its other face is not a face of reference one.
+**Known.** `f3d.md` §3.1 "The fields of an edge-recipe program after the sentinel" gives the binding of a one-clause recipe to a closed edge. A one-clause recipe can store the fan `[0, 1]` while the one transition-deleted edge between the two named faces has two distinct end vertices, and a third face meets both of them. A recipe with the counted prelude `[0, -1, 2, 1, -1, 2, -1]` can store the one clause `[1, 2]`. Prefix reference zero then names the edge and no face, the closed edge that the transition deletes bounds the face of reference two, and its other face is not a face of reference one.
 
 **Need.** Saves of a constant-radius Fillet on one closed edge, before and after an edit upstream that splits the edge at a second vertex, and a save whose edge recipe stores the counted prelude, with the face tags of the preceding state compared with the prefix references.
 

@@ -770,25 +770,55 @@ pub(super) fn bind_historical_edge_operand<'a>(
         operand.recipe_structure.as_ref(),
         &changed_edge_contexts,
     );
-    // For a Fillet or Chamfer, the faces that carry every Design reference of
-    // each name take precedence when they select an edge that the treatment
-    // transition deletes; otherwise the union of the references applies.
-    operand.resolved_edge_slot = matches!(
+    let is_treatment = matches!(
         crate::design::design_feature_family(&scope.kind()),
         Some(
             crate::design::DesignFeatureFamily::Fillet
                 | crate::design::DesignFeatureFamily::Chamfer
         )
-    )
-    .then(|| {
-        side_one_common_edge(
-            operand.recipe_structure.as_ref(),
+    );
+    // For a Fillet or Chamfer, the faces that carry every Design reference of
+    // each name take precedence when they select an edge that the treatment
+    // transition deletes; otherwise the union of the references applies.
+    if is_treatment {
+        operand.clause_edge_slots = clause_edge_slots(
+            operand,
             &common_reference_contexts,
-            &operand.preceding_boundary_edge_slots,
-        )
-    })
-    .flatten()
-    .filter(|edge| operand.transition_deleted_edge_slots.contains(edge));
+            topology,
+            topology_queries,
+        );
+        let common = !operand.clause_edge_slots.is_empty();
+        if !common {
+            operand.clause_edge_slots = clause_edge_slots(
+                operand,
+                &operand.recipe_reference_contexts,
+                topology,
+                topology_queries,
+            );
+        }
+        if let [edge] = operand.clause_edge_slots[..] {
+            operand.resolved_edge_slot = Some(edge);
+            if common {
+                operand.recipe_reference_contexts = common_reference_contexts;
+                face_boundaries.remove(&union_only_boundaries);
+                face_boundaries.absorb(common_boundaries);
+            }
+            return Ok(EdgeReading::Plain);
+        }
+        if !operand.clause_edge_slots.is_empty() {
+            return Ok(EdgeReading::Plain);
+        }
+    }
+    operand.resolved_edge_slot = is_treatment
+        .then(|| {
+            side_one_common_edge(
+                operand.recipe_structure.as_ref(),
+                &common_reference_contexts,
+                &operand.preceding_boundary_edge_slots,
+            )
+        })
+        .flatten()
+        .filter(|edge| operand.transition_deleted_edge_slots.contains(edge));
     if operand.resolved_edge_slot.is_some() {
         operand.recipe_reference_contexts = common_reference_contexts;
         face_boundaries.remove(&union_only_boundaries);
@@ -803,13 +833,7 @@ pub(super) fn bind_historical_edge_operand<'a>(
     }
     if operand.resolved_edge_slot.is_none()
         && operand.preceding_candidate_faces.is_empty()
-        && matches!(
-            crate::design::design_feature_family(&scope.kind()),
-            Some(
-                crate::design::DesignFeatureFamily::Fillet
-                    | crate::design::DesignFeatureFamily::Chamfer
-            )
-        )
+        && is_treatment
     {
         let preceding_edges = crate::history_records::FamilySlots::new(&topology.edges);
         operand.resolved_edge_slot = operand.recipe_structure.as_ref().and_then(|structure| {
@@ -846,15 +870,7 @@ pub(super) fn bind_historical_edge_operand<'a>(
             })
         });
     }
-    if operand.resolved_edge_slot.is_none()
-        && matches!(
-            crate::design::design_feature_family(&scope.kind()),
-            Some(
-                crate::design::DesignFeatureFamily::Fillet
-                    | crate::design::DesignFeatureFamily::Chamfer
-            )
-        )
-    {
+    if operand.resolved_edge_slot.is_none() && is_treatment {
         if let Some(edge) = super::reference_face::side_one_reference_face_edge(
             operand.recipe_structure.as_ref(),
             &operand.recipe_references,
@@ -870,32 +886,31 @@ pub(super) fn bind_historical_edge_operand<'a>(
                 EdgeReading::Plain
             });
         }
-        operand.clause_edge_slots = clause_edge_slots(operand, topology, topology_queries);
         operand.resolved_edge_slot = super::reference_edge::fan_pair_common_edge(
             operand.recipe_structure.as_ref(),
             &operand.recipe_reference_contexts,
             &operand.transition_deleted_edge_slots,
         );
-        if let Some(edge) = operand.resolved_edge_slot {
-            return Ok(if operand.clause_edge_slots == [edge] {
-                EdgeReading::Plain
-            } else {
-                EdgeReading::OneSideZeroBased
-            });
+        if operand.resolved_edge_slot.is_some() {
+            return Ok(EdgeReading::OneSideZeroBased);
         }
     }
     Ok(EdgeReading::Plain)
 }
 
 /// The edges that the transition of `operand` deletes and that the endpoint
-/// clauses of its recipe bind. The fields of a recipe program after the
-/// sentinel `[-1, -1, 2]` are those of one face-recipe node.
+/// clauses of its recipe bind. A recipe program starts with the ordinal of a
+/// prefix reference to the edge, or `-1`, and a tag. The face count and the
+/// fields that follow are those of one face-recipe node.
+///
+/// `contexts` gives the faces of each prefix reference.
 fn clause_edge_slots<'a>(
     operand: &crate::records::topology::edge_identity::DesignEdgeOperand,
+    contexts: &[crate::records::topology::historical_context::DesignEdgeRecipeReferenceContext],
     topology: &'a AsmHistoricalTopology,
     topology_queries: &mut TopologyQueryCache<'a>,
 ) -> Vec<i64> {
-    let [-1, -1, 2, root, _, other, _, ..] = *operand.recipe_program.as_slice() else {
+    let [_, _, 2, root, _, other, _, ..] = *operand.recipe_program.as_slice() else {
         return Vec::new();
     };
     let Some(structure) = &operand.recipe_structure else {
@@ -904,8 +919,7 @@ fn clause_edge_slots<'a>(
     if operand.transition_deleted_edge_slots.is_empty() {
         return Vec::new();
     }
-    let lanes = operand
-        .recipe_reference_contexts
+    let lanes = contexts
         .iter()
         .map(|context| {
             context

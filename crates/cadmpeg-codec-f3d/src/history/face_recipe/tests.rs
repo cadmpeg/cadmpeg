@@ -457,7 +457,7 @@ fn a_one_clause_closed_edge_leaves_the_loop_recipe_unresolved() {
     assert!(operand.resolved_face_slots.is_empty());
     assert_eq!(operand.group_record_index(), Some(20));
     let mut lanes: Vec<_> = (100..=104).map(|face| BTreeSet::from([face])).collect();
-    assert!(index.node_matches(structure, 20, &lanes));
+    assert!(index.node_matches(structure, 20, &lanes, super::ClauseDirection::Either));
     assert_eq!(index.resolve_loop(&operand), None);
 
     let mut topology = topology_with_inner_loop();
@@ -468,7 +468,7 @@ fn a_one_clause_closed_edge_leaves_the_loop_recipe_unresolved() {
     lanes[4] = lanes[0].clone();
     let index = FaceRecipeIndex::new(&topology);
     assert_eq!(index.edge_faces[&20], [100, 100]);
-    assert!(index.node_matches(structure, 20, &lanes));
+    assert!(index.node_matches(structure, 20, &lanes, super::ClauseDirection::Either));
     assert_eq!(index.resolve_loop(&operand), None);
 }
 
@@ -717,8 +717,8 @@ fn bounded_face_nodes_select_by_incidence_across_both_pair_lanes() {
     );
 }
 
-#[test]
-fn bounded_face_nodes_bind_two_edge_loops_with_two_shared_vertices() {
+/// Three faces of two edges each between two vertices.
+fn two_edge_loops() -> AsmHistoricalTopology {
     let mut topology = topology();
     topology.faces = vec![100, 101, 102];
     topology.edge_vertices.truncate(3);
@@ -743,6 +743,12 @@ fn bounded_face_nodes_bind_two_edge_loops_with_two_shared_vertices() {
             });
         }
     }
+    topology
+}
+
+#[test]
+fn bounded_face_nodes_bind_two_edge_loops_with_two_shared_vertices() {
+    let topology = two_edge_loops();
     let mut operand = operand();
     operand.recipe_program[2] = 2;
     operand.recipe_nodes.truncate(2);
@@ -756,6 +762,23 @@ fn bounded_face_nodes_bind_two_edge_loops_with_two_shared_vertices() {
         }
     }
     assert_eq!(FaceRecipeIndex::new(&topology).resolve(&operand), Some(100));
+}
+
+#[test]
+fn edge_clauses_match_two_edge_loops_in_either_direction() {
+    let index = FaceRecipeIndex::new(&two_edge_loops());
+    let lanes = [100, 101, 102].map(|face| BTreeSet::from([face]));
+    let mut operand = operand();
+    let node = operand.recipe_nodes[0].recipe_structure.as_mut().unwrap();
+    node.root = 0;
+    node.prelude[0] = 1;
+    for scalars in [vec![1, 2], vec![2, 1]] {
+        for side in &mut node.sides {
+            side.header_value = 0;
+            side.scalars.clone_from(&scalars);
+        }
+        assert_eq!(index.node_edges(node, &lanes, &[10, 11, 12]), vec![11]);
+    }
 }
 
 #[test]
@@ -786,7 +809,12 @@ fn counted_shell_program_binds_a_one_clause_closed_edge_loop() {
     let recipe = index.prepare(&operand, super::Lanes::Any).unwrap();
     assert_eq!(recipe.nodes[0].prelude[1], 1);
     assert_eq!(recipe.candidates, BTreeSet::from([100]));
-    assert!(index.node_matches(recipe.nodes[0], 20, &recipe.lanes));
+    assert!(index.node_matches(
+        recipe.nodes[0],
+        20,
+        &recipe.lanes,
+        super::ClauseDirection::Either
+    ));
     assert_eq!(
         index
             .resolve_loop_program(
