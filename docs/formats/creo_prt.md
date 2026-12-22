@@ -2410,7 +2410,8 @@ scalars use the signed first-coordinate lane at all three positions, including
 positive `2d`, negative `46`, and the positive DICT exponent lattice.
 The repeat tokens keep their repeat meaning in the origin slots; `18` is an
 explicit zero there. The fixed-width `ec <tail7>` origin literal reconstructs
-the eight-byte IEEE-754 image `<tail7> 00`.
+the eight-byte IEEE-754 image `<tail7> 00`. Origin slots also read the
+stateful plane lane's constant-replacement heads `00..02`.
 
 The surface-row frame lane and the stateful plane scalar lane share these
 tiny-magnitude literals. A three-byte form `<prefix> XX YY` reconstructs a
@@ -2430,7 +2431,12 @@ double from `(byte0, XX, fill...)`.
 In the surface-row frame lane, `37 <tail7>` reconstructs `3c <tail7>`, and
 `36 <tail6>` reconstructs `bc <tail6> 00`. In the stateful plane lane,
 `3c <tail7>` reconstructs `be <tail7>`. `00 04 <low>` reconstructs
-`3f ef ff ff ff ff ff <low>`, as in the angular stream (§4.1.1).
+`3f ef ff ff ff ff ff <low>`, as in the angular stream (§4.1.1). The
+stateful plane lane also reads constant-replacement heads `00..02`: selectors
+`04` (largest double below one), `0c` (0.1), `0e` (0.5), `0f` (1.0), `10`
+(-1.0), and `18` (0.0) replace the low one, two, or three IEEE-754 bytes with
+the following bytes. The structural triples `00 0c 98` and `00 0c 9a` retain
+their structural roles.
 
 An angular-stream plane rotation stores nine row-major direction slots and
 three origin slots through the angular stream defined in §4.1.1. In the nine

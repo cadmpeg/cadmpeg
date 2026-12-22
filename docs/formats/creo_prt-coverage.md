@@ -179,13 +179,15 @@ that gate.
   row and offset. The search for the local-system compound close records no
   refusal at an `e3` inside a scalar payload. Existing carrier and chart
   witnesses remain active. The fixed-width `ec <tail7>` literal is a complete
-  plane-lane scalar image `<tail7> 00`. A topology face identifier absent from
-  the surface rows, or whose visible cylinder row has unresolved geometry, takes
-  a cylinder carrier from two coaxial equal-radius boundary circles and parallel
-  boundary lines when one line pcurve endpoint pair fixes the chart. The
-  topology direction flags order that line pair; an absent row derives the face
-  orientation from its boundary winding, and an existing row keeps its stored
-  orientation. Solved carriers are not replaced.
+  plane-lane scalar image `<tail7> 00`. Plane compact-origin and envelope
+  stateful frames also read constant-replacement heads `00..02` with selector
+  `0c` for 0.1 and the other stateful plane-lane constants. A topology face
+  identifier absent from the surface rows, or whose visible cylinder row has
+  unresolved geometry, takes a cylinder carrier from two coaxial equal-radius
+  boundary circles and parallel boundary lines when one line pcurve endpoint
+  pair fixes the chart. The topology direction flags order that line pair; an
+  absent row derives the face orientation from its boundary winding, and an
+  existing row keeps its stored orientation. Solved carriers are not replaced.
   `carrier.topology-bound-cylinders` counts those transferred carriers, and
   synthetic tests cover the chart witness, winding sign, direction order, and
   unknown-row replacement. A connected source

@@ -2885,8 +2885,11 @@ fn surface_row_tiny_literal(data: &[u8], offset: usize) -> Option<(f64, usize)> 
 }
 
 /// A tiny-magnitude literal of the stateful plane lane: a surface-row
-/// near-zero form or the eight-byte `3c` form.
+/// near-zero form, the eight-byte `3c` form, or a constant-replacement image.
 fn plane_tiny_literal(body: &[u8], cursor: usize) -> Option<(f64, usize)> {
+    if let Some(replaced) = plane_constant_replacement(body, cursor) {
+        return Some(replaced);
+    }
     if body.get(cursor) == Some(&0x04) {
         return Some((f64::from_bits(0x3fef_ffff_ffff_ffff), cursor + 1));
     }
@@ -2894,6 +2897,37 @@ fn plane_tiny_literal(body: &[u8], cursor: usize) -> Option<(f64, usize)> {
         return ieee8(body, cursor, 0xbe);
     }
     surface_row_tiny_literal(body, cursor)
+}
+
+/// The plane-lane constant-replacement image `00..02 <selector> <tail>`:
+/// select a base constant and replace its low one, two, or three IEEE bytes.
+fn plane_constant_replacement(body: &[u8], cursor: usize) -> Option<(f64, usize)> {
+    let head = *body.get(cursor)?;
+    if head > 0x02 {
+        return None;
+    }
+    if matches!(
+        body.get(cursor..cursor + 3),
+        Some([0x00, 0x0c, 0x98 | 0x9a])
+    ) {
+        return None;
+    }
+    let base = match *body.get(cursor + 1)? {
+        0x04 => f64::from_bits(0x3fef_ffff_ffff_ffff),
+        0x0c => 0.1,
+        0x0e => 0.5,
+        0x0f => 1.0,
+        0x10 => -1.0,
+        0x18 => 0.0,
+        _ => return None,
+    };
+    let width = usize::from(head) + 1;
+    let tail = body.get(cursor + 2..cursor + 2 + width)?;
+    let mut raw = base.to_be_bytes();
+    raw.get_mut(8 - width..)?.copy_from_slice(tail);
+    // endian-exception: reconstructed-scalar
+    let value = f64::from_be_bytes(raw);
+    Some((value, cursor + 2 + width))
 }
 
 pub(crate) fn decode_stateful_scalar_run(

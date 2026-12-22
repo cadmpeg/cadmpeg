@@ -657,6 +657,7 @@ fn compact_plane_rotation_origins_read_tiny_magnitude_literals() {
             0xbe35_798e_c000_0006,
         ),
         (&[0x00, 0x04, 0xfe][..], 0x3fef_ffff_ffff_fffe),
+        (&[0x00, 0x0c, 0x80][..], 0x3fb9_9999_9999_9980),
     ] {
         let body = [&rotation[..], literal, &[0x18, 0x2f, 0x24, 0x00]].concat();
         let slots = super::decode_compact_plane_rotation(&body, &ScalarCache::default())
