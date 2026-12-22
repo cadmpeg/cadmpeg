@@ -39,6 +39,8 @@ pub(crate) struct ObjectRecord {
     body: ObjectRecordBody,
 }
 
+cadmpeg_core::named_optional_field!(deserialize_kind_code, u32, "kind_code");
+
 // Serialized role fields are retained for wire compatibility and checked once on input.
 #[derive(Serialize, Deserialize)]
 struct ObjectRecordWire {
@@ -48,7 +50,11 @@ struct ObjectRecordWire {
     body: ObjectRecordBody,
     owner_ref: Option<u32>,
     owner_literal: Option<u8>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_kind_code"
+    )]
     kind_code: Option<u32>,
     class_ref: Option<u32>,
     storage_ref: Option<u32>,

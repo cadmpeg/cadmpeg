@@ -29,6 +29,7 @@ cadmpeg_core::named_optional_field!(deserialize_catalog<T>, T, "catalog");
 cadmpeg_core::named_optional_field!(deserialize_catalog_byte_offset<T>, T, "catalog_byte_offset");
 cadmpeg_core::named_optional_field!(deserialize_class_entry<T>, T, "class_entry");
 cadmpeg_core::named_optional_field!(deserialize_class_name<T>, T, "class_name");
+cadmpeg_core::named_optional_field!(deserialize_declared_name<T>, T, "declared_name");
 cadmpeg_core::named_optional_field!(deserialize_design_object<T>, T, "design_object");
 cadmpeg_core::named_optional_field!(deserialize_endpoint_loci<T>, T, "endpoint_loci");
 cadmpeg_core::named_optional_field!(deserialize_endpoint_record<T>, T, "endpoint_record");
@@ -60,6 +61,7 @@ cadmpeg_core::named_optional_field!(
     T,
     "matching_design_object"
 );
+cadmpeg_core::named_optional_field!(deserialize_kind_code<T>, T, "kind_code");
 cadmpeg_core::named_optional_field!(deserialize_model_curve<T>, T, "model_curve");
 cadmpeg_core::named_optional_field!(
     deserialize_model_curve_construction<T>,
@@ -3849,7 +3851,11 @@ impl CatiaObjectRecord {
 
 #[derive(Serialize, Deserialize)]
 struct CatiaObjectRecordWire {
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_declared_name"
+    )]
     declared_name: Option<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     field_keys: Vec<CatiaPayloadFieldKey>,
@@ -3877,7 +3883,11 @@ struct CatiaObjectRecordWire {
     byte_offset: u64,
     byte_len: u64,
     lead: u8,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_kind_code"
+    )]
     kind_code: Option<u32>,
     head: Vec<HeadToken>,
     #[serde(
