@@ -468,6 +468,27 @@ fn standard_plane_envelope_accepts_angular_stream_literals_and_counted_repeats()
 }
 
 #[test]
+fn plane_envelope_stateful_lane_reads_constant_replacements() {
+    let cache = scalar::ScalarCache::default();
+    let body = [
+        0x0f, 0x18, 0x18, 0x18, 0x18, 0x00, 0x0c, 0x80, 0x18, 0x18, 0x18, 0x18,
+    ];
+    let slots = crate::surface::complete_standard_plane_envelope_slots(&body, &cache)
+        .expect("stateful envelope with constant replacement");
+    assert_eq!(slots.slots.len(), 10);
+    assert_eq!(slots.slots[0].0, Some(1.0));
+    assert_eq!(
+        slots.slots[5].0.map(f64::to_bits),
+        Some(0x3fb9_9999_9999_9980)
+    );
+    assert!(slots
+        .slots
+        .iter()
+        .enumerate()
+        .all(|(index, slot)| index == 5 || slot.1 == [0x18] || index == 0));
+}
+
+#[test]
 fn plane_envelope_literal_four_is_largest_double_below_one() {
     let cache = scalar::ScalarCache::default();
     let below_one = f64::from_bits(0x3fef_ffff_ffff_ffff);

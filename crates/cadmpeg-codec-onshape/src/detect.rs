@@ -22,11 +22,13 @@ pub(super) fn prefix(ctx: &DecodeContext<'_>, root: View<'_>) -> Result<Confiden
     let mut manifest = false;
     let mut features = false;
     let mut rollback = false;
+    let mut assembly = false;
     let named = ArchiveSnapshot::contains_matching_name(ctx, root, |name| {
         manifest |= name == "manifest.json";
         features |= name.starts_with("partstudios/") && name.ends_with("/features.json");
         rollback |= name.starts_with("partstudios/") && name.ends_with("/bodydetails/index.json");
-        manifest && features && rollback
+        assembly |= name.starts_with("assemblies/") && name.ends_with("/definition.json");
+        manifest && (assembly || features && rollback)
     });
     match named {
         Ok(true) => Ok(Confidence::Medium),
@@ -52,7 +54,7 @@ pub(super) fn whole(ctx: &DecodeContext<'_>, root: View<'_>) -> Result<Confidenc
 
 #[cfg(test)]
 mod tests {
-    use super::whole;
+    use super::{prefix, whole};
     use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
 
     #[test]
@@ -69,6 +71,36 @@ mod tests {
                 whole(&ctx, root).unwrap(),
                 cadmpeg_ir::codec::Confidence::High
             );
+            ctx.finish_session().unwrap();
+        }
+    }
+
+    #[test]
+    fn an_assembly_definition_beside_a_manifest_identifies_a_bundle_without_part_studios() {
+        use std::io::{Cursor, Write};
+        let archive = |names: &[&str]| {
+            let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
+            for name in names {
+                zip.start_file(*name, zip::write::SimpleFileOptions::default())
+                    .unwrap();
+                zip.write_all(b"{}").unwrap();
+            }
+            zip.finish().unwrap().into_inner()
+        };
+        let definition = "assemblies/assembly/definition.json";
+        for (names, expected) in [
+            (
+                vec!["manifest.json", definition],
+                cadmpeg_ir::codec::Confidence::Medium,
+            ),
+            (vec!["manifest.json"], cadmpeg_ir::codec::Confidence::Low),
+            (vec![definition], cadmpeg_ir::codec::Confidence::Low),
+        ] {
+            let bytes = archive(&names);
+            let arena = DecodeArena::new();
+            let policy = DecodePolicy::default();
+            let (ctx, root) = DecodeContext::from_root_bytes(&bytes, &arena, &policy).unwrap();
+            assert_eq!(prefix(&ctx, root).unwrap(), expected, "{names:?}");
             ctx.finish_session().unwrap();
         }
     }
