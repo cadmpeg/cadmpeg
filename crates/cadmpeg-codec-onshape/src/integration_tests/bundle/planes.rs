@@ -895,7 +895,7 @@ fn an_extrude_datum_bound_keeps_the_plane_feature_without_a_body_face() {
         let end = &operation["value"]["span"]["end"];
         assert_eq!(end["kind"], "to_plane", "{end}");
         let input = &end["value"]["inputs"][0];
-        assert_eq!(input["role"]["relation"], "coincident", "{end}");
+        assert_eq!(input["role"]["relation"]["kind"], "coincident", "{end}");
         assert!(
             input.to_string().contains(
                 r#""kind":"datum","value":{"feature":"onshape:model:feature#raised-datum"}"#

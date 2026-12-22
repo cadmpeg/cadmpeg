@@ -456,6 +456,39 @@ pub(super) fn datum_plane(feature: &Value, key: &str) -> Reading<Option<String>>
         .map(str::to_owned))
 }
 
+/// The construction planes that bound an extrude, by the parameter that names them.
+pub(super) fn plane_bounds(
+    feature: &Value,
+    history: &History,
+) -> std::collections::BTreeMap<String, std::collections::BTreeMap<String, String>> {
+    let mut bounds = std::collections::BTreeMap::new();
+    if feature.get("featureType").and_then(Value::as_str) != Some("extrude") {
+        return bounds;
+    }
+    let start = enabled(feature, "startOffset").unwrap_or(false)
+        && value(feature, "startOffsetBound") == Some("ENTITY");
+    for (key, active) in [
+        (
+            "endBoundEntityFace",
+            value(feature, "endBound") == Some("UP_TO_SURFACE"),
+        ),
+        ("startOffsetEntity", start),
+    ] {
+        if !active {
+            continue;
+        }
+        if let Ok(Some(native)) = datum_plane(feature, key) {
+            if history.plane(&native).is_ok() {
+                bounds.insert(
+                    key.to_owned(),
+                    std::collections::BTreeMap::from([(native.clone(), native)]),
+                );
+            }
+        }
+    }
+    bounds
+}
+
 /// The selected sketch line of a revolve axis, a construction line or a line that a sketch
 /// mirror produced.
 pub(super) fn sketch_axis(feature: &Value, sketches: &[sketch::SolvedSketch]) -> Reading<Axis> {
