@@ -5,14 +5,14 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use cadmpeg_ir::design::feature::{FeatureOperation, OperationFamily};
-use cadmpeg_ir::design::options::{Boolean, SolidOutput, Targets};
+use cadmpeg_ir::design::options::{Boolean, NativeOption, NativeOptions, SolidOutput, Targets};
 use cadmpeg_ir::design::refs::EntityRef;
 use cadmpeg_ir::document::Topology;
 use cadmpeg_ir::ids::BodyId;
 use cadmpeg_ir::Exactness;
 
 use super::tail_bodies::{history, with_states, CREATOR, HISTORY};
-use super::{base_ir, feature, resolve_with_head_consumed, Inputs};
+use super::{base_ir, body_recipe, feature, resolve_with_head_consumed, Inputs};
 use crate::design::decode::body_reference_tails::TailBodyNodes;
 use crate::design_v11::body::tests::{group, picks, scope_at, Document, SCOPE, STREAM};
 use crate::loss::F3dLossCode;
@@ -371,6 +371,101 @@ fn multi_node_operand_tail_binds_all_or_nothing() {
         run(&["f3d:brep:entity#5", "f3d:brep:entity#6"], dup_nodes),
         None
     );
+}
+
+#[test]
+fn a_browser_node_confirms_one_of_two_disputed_bodies() {
+    // The creating state inserts body 5 beside body 6, so the node names body 5.
+    let run = |recipe: i64, disputed: i64, node: bool| {
+        let creator = with_states(scope_at(DesignFeatureKind::Extrude, CREATOR), 1, 0);
+        let consumer = with_states(scope_at(DesignFeatureKind::ReverseNormal, SCOPE), 2, 1);
+        let mut document = Document::new([consumer.clone(), creator.clone()]).groups([group(
+            0,
+            100,
+            &[21],
+            DesignOperandRole::BODIES_A,
+        )]);
+        if node {
+            document.body_tails = vec![TailBodyNodes {
+                tail_id: format!("{STREAM}:design-body-reference-tail#21"),
+                tail_record_index: 21,
+                nodes: vec![DesignCombineBodyNode {
+                    record_index: 21,
+                    body_entity_suffix: 7,
+                    creating_scope_record_index: CREATOR,
+                }],
+            }];
+        }
+        let creator_id = crate::record_ids::neutral_feature_id(&creator);
+        let features = vec![
+            feature(
+                creator_id.as_str(),
+                Some(&creator.id),
+                FeatureOperation::unresolved(OperationFamily::Extrude),
+            ),
+            feature(
+                crate::record_ids::neutral_feature_id(&consumer).as_str(),
+                Some(&consumer.id),
+                FeatureOperation::Native {
+                    kind: cadmpeg_ir::codec_name!("f3d:reverse_shape"),
+                    marker: None,
+                    native_options: NativeOptions::from([(
+                        cadmpeg_ir::codec_name!("f3d:bodies"),
+                        NativeOption::Selection(crate::design_v11::read::record(21)),
+                    )]),
+                    source_settings: NativeOptions::new(),
+                },
+            ),
+        ];
+        let (mut ir, scope_def) = base_ir(
+            features,
+            Some((
+                &creator_id,
+                held_topology(&["f3d:brep:entity#5", "f3d:brep:entity#6"]),
+            )),
+        );
+        let mut records = document.records;
+        records.histories.push(history(&[6], &[5, 6]));
+        let mut operand = body_recipe(21, 0, Some(recipe));
+        operand.disputed_body_slot = Some(disputed);
+        records.design_body_recipe_operands.push(operand);
+        let scope_histories = HashMap::from([
+            (creator.id.clone(), HISTORY.to_owned()),
+            (consumer.id.clone(), HISTORY.to_owned()),
+        ]);
+        let mut losses = Vec::new();
+        resolve_with_head_consumed(
+            &mut ir,
+            &records,
+            &scope_def,
+            &Inputs {
+                scope_histories: &scope_histories,
+                body_tails: &document.body_tails,
+                bound_move_faces: &BTreeSet::new(),
+            },
+            &BTreeMap::new(),
+            &mut Vec::new(),
+            &mut losses,
+        )
+        .unwrap();
+        let FeatureOperation::Native { native_options, .. } =
+            &ir.design.features.last().unwrap().definition.operation
+        else {
+            panic!("expected a native operation");
+        };
+        let NativeOption::Selection(bodies) =
+            &native_options[&cadmpeg_ir::codec_name!("f3d:bodies")]
+        else {
+            panic!("expected a body selection");
+        };
+        let assumed = losses
+            .iter()
+            .any(|loss| loss.code == F3dLossCode::FeatureBodyDesignLinkAssumed.kind());
+        (picks(bodies)[0].resolved.clone(), assumed)
+    };
+    assert_eq!(run(5, 6, true), (Some(body_ref(5)), false));
+    assert_eq!(run(6, 5, true), (Some(body_ref(6)), true));
+    assert_eq!(run(5, 6, false), (Some(body_ref(5)), true));
 }
 
 #[test]
