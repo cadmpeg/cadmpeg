@@ -151,6 +151,8 @@ pub(crate) struct Projection {
     pub(crate) added: usize,
     pub(crate) design: Design,
     pub(crate) root: Option<ProductDefinition>,
+    /// The assemblies that picks of other documents run through.
+    pub(crate) external: Vec<ProductDefinition>,
     /// The geometry records that the evaluations of the configurations that
     /// are not active hold and no current body reaches, by id, with the
     /// configuration whose state holds each. They are no part of the current
@@ -893,6 +895,14 @@ pub(crate) fn project(
                 &sketches.records,
                 &sketches.entities,
             ));
+            if !stale {
+                states::between::apply_radius_laws(
+                    &mut timeline.features,
+                    &makers,
+                    &ir.geometry,
+                    &mut between.annotations,
+                )?;
+            }
             losses.extend(states::between::blend_edge_geometry_losses(
                 &timeline.features,
                 &between.blend_unavailable,
@@ -1157,6 +1167,7 @@ pub(crate) fn project(
         added,
         design,
         root: Some(root),
+        external: typed.external,
         retired: states.retired,
         shared_point_relations: sketches.single_point,
         annotations: annotations.build(),
