@@ -595,17 +595,9 @@ struct Expansion<'l> {
     sites: Vec<Site<'l>>,
     /// The variants that no selection chooses.
     unselected: usize,
-    /// Each arc target already expanded, by its layer stack, its path, and
-    /// whether it keeps targets outside its root.
-    expanded: BTreeMap<(usize, String, bool), Expanded>,
-    cycle_cut: bool,
-}
-
-/// What the expansion of one arc target came to.
-struct Expanded {
-    unselected: usize,
-    /// The nesting levels it entered.
-    depth: u64,
+    /// The arc targets already expanded, by layer stack, path, and whether the
+    /// target keeps targets outside its root.
+    visited: BTreeSet<(usize, String, bool)>,
 }
 
 /// The kind of a composition arc to a prim of a layer stack.
@@ -978,7 +970,7 @@ impl<'l> Composer<'_, '_, 'l, '_> {
 
     /// Appends `site` and, in strength order, the sites its arcs add
     /// (§8.1): inherits, selected variants, references, payloads, and
-    /// specializes. Returns the nesting levels that the expansion enters.
+    /// specializes.
     fn expand(
         &mut self,
         site: Site<'l>,
@@ -986,7 +978,7 @@ impl<'l> Composer<'_, '_, 'l, '_> {
         chosen: &BTreeMap<String, String>,
         stack: &mut Vec<StackPath>,
         out: &mut Expansion<'l>,
-    ) -> Result<u64, CodecError> {
+    ) -> Result<(), CodecError> {
         let _depth = self.ctx.enter_nested("usd_compose_arc")?;
         let metadata = site.metadata;
         let body = site.body;
@@ -994,9 +986,8 @@ impl<'l> Composer<'_, '_, 'l, '_> {
         let (from, to, origin) = (site.from.clone(), site.to.clone(), site.origin);
         let (layer, layer_stack, keeps_outside) = (site.layer, site.stack, site.keeps_outside);
         out.sites.push(site);
-        let mut nested = 0;
         for target in class_paths(metadata, "inherits") {
-            nested = nested.max(self.arc_site(
+            self.arc_site(
                 (
                     layer_stack,
                     &resolve_relative(&anchor, &target),
@@ -1007,7 +998,7 @@ impl<'l> Composer<'_, '_, 'l, '_> {
                 chosen,
                 stack,
                 out,
-            )?);
+            )?;
         }
         for set in &body.variant_sets {
             let choice = chosen.get(&set.name);
@@ -1029,7 +1020,7 @@ impl<'l> Composer<'_, '_, 'l, '_> {
                     stack: layer_stack,
                     keeps_outside,
                 };
-                nested = nested.max(self.expand(variant_site, stage_path, chosen, stack, out)?);
+                self.expand(variant_site, stage_path, chosen, stack, out)?;
             }
         }
         for key in ["references", "payload"] {
@@ -1043,19 +1034,19 @@ impl<'l> Composer<'_, '_, 'l, '_> {
                         self.tally.missing_targets.insert(format!("@{asset}@"));
                         continue;
                     }
-                    nested = nested.max(self.arc_site(
+                    self.arc_site(
                         (target_stack, &target, false, ArcKind::Reference),
                         stage_path,
                         chosen,
                         stack,
                         out,
-                    )?);
+                    )?;
                     continue;
                 }
                 let Some(target) = reference.prim_path.as_deref() else {
                     continue;
                 };
-                nested = nested.max(self.arc_site(
+                self.arc_site(
                     (
                         layer_stack,
                         &resolve_relative(&anchor, target),
@@ -1066,11 +1057,11 @@ impl<'l> Composer<'_, '_, 'l, '_> {
                     chosen,
                     stack,
                     out,
-                )?);
+                )?;
             }
         }
         for target in class_paths(metadata, "specializes") {
-            nested = nested.max(self.arc_site(
+            self.arc_site(
                 (
                     layer_stack,
                     &resolve_relative(&anchor, &target),
@@ -1081,14 +1072,14 @@ impl<'l> Composer<'_, '_, 'l, '_> {
                 chosen,
                 stack,
                 out,
-            )?);
+            )?;
         }
-        Ok(nested + 1)
+        Ok(())
     }
 
     /// Expands the prim specifications at layer path `target` of a layer
-    /// stack as arc sites of the stage prim at `stage_path`. Returns the
-    /// nesting levels that the expansion enters.
+    /// stack as arc sites of the stage prim at `stage_path`. A target that a
+    /// stronger arc reached adds no opinion.
     fn arc_site(
         &mut self,
         (target_stack, target, keeps_outside, arc): (usize, &str, bool, ArcKind),
@@ -1096,7 +1087,7 @@ impl<'l> Composer<'_, '_, 'l, '_> {
         chosen: &BTreeMap<String, String>,
         stack: &mut Vec<StackPath>,
         out: &mut Expansion<'l>,
-    ) -> Result<u64, CodecError> {
+    ) -> Result<(), CodecError> {
         let target = match target.split_once(['.', '{']) {
             Some((prim, _)) => prim,
             None => target,
@@ -1106,24 +1097,7 @@ impl<'l> Composer<'_, '_, 'l, '_> {
             .any(|(visited_stack, visited)| *visited_stack == target_stack && visited == target)
         {
             self.tally.cycles.insert(stage_path.to_owned());
-            out.cycle_cut = true;
-            return Ok(0);
-        }
-        // A site that a stronger arc added states no further opinion. An
-        // expansion too deep to nest here is walked again, to be refused.
-        let arc_key = (target_stack, target.to_owned(), keeps_outside);
-        if let Some(known) = out.expanded.get(&arc_key) {
-            if known.depth <= self.ctx.nesting_headroom() {
-                out.unselected = out
-                    .unselected
-                    .checked_add(known.unselected)
-                    .ok_or_else(|| {
-                        CodecError::malformed(format_args!(
-                            "the unselected variants of {stage_path} overflow their count"
-                        ))
-                    })?;
-                return Ok(known.depth);
-            }
+            return Ok(());
         }
         let specs: Vec<(usize, &'l PrimSpec)> = self
             .stack(target_stack)
@@ -1139,11 +1113,14 @@ impl<'l> Composer<'_, '_, 'l, '_> {
             } else if arc == ArcKind::Reference {
                 self.tally.missing_targets.insert(target.to_owned());
             }
-            return Ok(0);
+            return Ok(());
         }
-        let unselected = out.unselected;
-        let earlier_cut = std::mem::take(&mut out.cycle_cut);
-        let mut depth = 0;
+        if !out
+            .visited
+            .insert((target_stack, target.to_owned(), keeps_outside))
+        {
+            return Ok(());
+        }
         stack.push((target_stack, target.to_owned()));
         for (layer, spec) in specs {
             let site = Site {
@@ -1159,29 +1136,13 @@ impl<'l> Composer<'_, '_, 'l, '_> {
                 stack: target_stack,
                 keeps_outside,
             };
-            match self.expand(site, stage_path, chosen, stack, out) {
-                Ok(nested) => depth = depth.max(nested),
-                Err(error) => {
-                    stack.pop();
-                    return Err(error);
-                }
+            if let Err(error) = self.expand(site, stage_path, chosen, stack, out) {
+                stack.pop();
+                return Err(error);
             }
         }
         stack.pop();
-        // A cut truncates this subtree and every active ancestor. Its count
-        // and depth are not valid when reached from a different stack.
-        if out.cycle_cut {
-            return Ok(depth);
-        }
-        out.cycle_cut = earlier_cut;
-        out.expanded.insert(
-            arc_key,
-            Expanded {
-                unselected: out.unselected - unselected,
-                depth,
-            },
-        );
-        Ok(depth)
+        Ok(())
     }
 
     /// Whether layer stack `target_stack` has no prim at `target`, where its

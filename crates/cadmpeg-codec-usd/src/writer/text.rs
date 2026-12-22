@@ -1,8 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! USDA text emission: indentation, names, strings, and numbers.
 
-use std::cmp::Reverse;
-use std::collections::{BTreeMap, BTreeSet, BinaryHeap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::ops::Bound;
 
 use crate::text::grammar::STORED;
@@ -877,26 +876,32 @@ pub(super) fn cut_links(text: String, left_out: &[String]) -> Cut {
         }
     }
     let mut needing = Vec::new();
-    // The lines that reach a prim left out, by the pass over the text that
-    // reads them after that prim went, then by line.
-    let mut reached: BinaryHeap<Reverse<(usize, usize)>> = left_out
+    let mut reached: Vec<usize> = left_out
         .iter()
         .flat_map(|path| lines_below(&needs, path))
-        .map(|at| Reverse((0, at)))
         .collect();
-    while let Some(Reverse((pass, line))) = reached.pop() {
-        let Some(prim) = owners[line].map(|index| &prims[index]) else {
+    while let Some(line) = reached.pop() {
+        let Some(index) = owners[line] else {
             continue;
         };
-        if below(&prim.path, &gone) {
+        let path = prims[index].path.as_str();
+        if below(path, &gone) {
             continue;
         }
-        gone.insert(prim.path.as_str());
-        needing.push(prim.path.clone());
-        reached.extend(
-            lines_below(&needs, &prim.path).map(|at| Reverse((pass + usize::from(at <= line), at))),
-        );
+        gone.insert(path);
+        needing.push(index);
+        reached.extend(lines_below(&needs, path));
     }
+    needing.sort_unstable();
+    let needing = needing
+        .into_iter()
+        .map(|index| prims[index].path.as_str())
+        .filter(|path| {
+            path.rsplit_once('/')
+                .is_none_or(|(parent, _)| !below(parent, &gone))
+        })
+        .map(str::to_owned)
+        .collect();
     let mut out = Cut {
         text: String::with_capacity(text.len()),
         needing,
