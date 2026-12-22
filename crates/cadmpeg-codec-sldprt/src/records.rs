@@ -2743,7 +2743,7 @@ mod tests {
         use super::{
             FeatureInputLane, SketchInputEntity, SketchInputKind, SketchInputLink, SketchInputLinks,
         };
-        let mut payload = vec![0u8; 39];
+        let mut payload = [0u8; 39].to_vec();
         payload[..5].copy_from_slice(&[0xff, 0xff, 0x1f, 0x00, 0x03]);
         payload[5..13].fill(0xff);
         payload[13..17].copy_from_slice(&[0x00, 0x00, 0x80, 0xbf]);
@@ -2829,7 +2829,7 @@ mod tests {
     fn feature_input_marker_coordinate_wire_proof() {
         use super::{FeatureInputLane, SketchInputEntity, SketchInputKind};
 
-        let mut payload = vec![0u8; 39];
+        let mut payload = [0u8; 39].to_vec();
         payload[..5].copy_from_slice(&[0xff, 0xff, 0x1f, 0x00, 0x03]);
         payload[5..13].fill(0xff);
         payload[13..17].copy_from_slice(&[0x00, 0x00, 0x80, 0xbf]);

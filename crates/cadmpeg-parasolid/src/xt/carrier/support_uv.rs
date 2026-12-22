@@ -3745,16 +3745,16 @@ fn chart_samples_off_edges(
     edges_by_curve: &HashMap<&CurveId, Vec<usize>, FastBuildHasher>,
 ) -> Result<Vec<bool>, cadmpeg_core::decode::ResourceLimit> {
     let edge_indices = edges_by_curve.get(owner).map_or(&[][..], Vec::as_slice);
-    let mut off_edge = vec![!edge_indices.is_empty(); points.len()];
+    let mut off_edge: Vec<_> = points.iter().map(|_| !edge_indices.is_empty()).collect();
     for edge_index in edge_indices {
         let Some(edge) = ir.geometry.edges.get(*edge_index) else {
-            return Ok(vec![false; points.len()]);
+            return Ok(points.iter().map(|_| false).collect());
         };
         let (Some(range), Some((ends, _))) = (
             edge.param_range(),
             pcurve_edge_endpoint_contract_with_index(index, &edge.id)?,
         ) else {
-            return Ok(vec![false; points.len()]);
+            return Ok(points.iter().map(|_| false).collect());
         };
         let [first, last] = range.get();
         for ((off, parameter), point) in off_edge.iter_mut().zip(parameters).zip(points) {
