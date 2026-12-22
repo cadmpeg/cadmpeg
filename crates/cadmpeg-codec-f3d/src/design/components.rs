@@ -2408,7 +2408,7 @@ pub(crate) fn state_component_properties(
         (
             F3dLossCode::ComponentPropertiesUnread,
             unread,
-            "component definition record(s) hold property groups that are not read; their components state no part number and no description from them".to_owned(),
+            "component definition record(s) do not have the specified form up to the end of their property groups; a part number or a description that they store is not read".to_owned(),
         ),
         (
             F3dLossCode::ComponentPropertyUnassigned,

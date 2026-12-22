@@ -258,7 +258,8 @@ pub(crate) enum F3dLossCode {
     /// Component definitions stored as revised records that each bind a context
     /// UUID; the earliest record defines the component.
     ComponentDefinitionRevised,
-    /// Component definition records whose property groups are not read.
+    /// Component definition records that do not have the specified form up to the
+    /// end of their property groups.
     ComponentPropertiesUnread,
     /// Stored component properties of a named property set, or of a name other
     /// than the built-in ones.

@@ -1666,7 +1666,8 @@ pub(crate) struct StreamComponents {
     /// stores any.
     pub(crate) properties:
         std::collections::BTreeMap<u64, super::component_properties::ComponentProperties>,
-    /// Component definition records whose property groups are not read.
+    /// Component definition records that do not have the specified form up to
+    /// the end of their property groups.
     pub(crate) unread_properties: usize,
 }
 
