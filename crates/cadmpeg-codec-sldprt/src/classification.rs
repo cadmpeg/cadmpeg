@@ -221,6 +221,7 @@ pub(crate) enum TreeNodeRole {
     Markups,
     MateReferences,
     Materials,
+    Measurements,
     ModelOrigin,
     Notes,
     PointLight,
@@ -315,20 +316,24 @@ pub(crate) fn native_object_class(name: &str) -> NativeClassKind {
         "moInkMarkupFolder_c" | "moInkMarkupView_c" => {
             NativeClassKind::TreeNode(TreeNodeRole::Markups)
         }
-        "moMateReferenceGroupFolder_c" => NativeClassKind::TreeNode(TreeNodeRole::MateReferences),
+        "moMateReferenceGroupFolder_c" | "moPosGroupFolder_c" => {
+            NativeClassKind::TreeNode(TreeNodeRole::MateReferences)
+        }
         "moMaterialFolder_c" => NativeClassKind::TreeNode(TreeNodeRole::Materials),
         "moNotesAreaFtrFolder_c" => NativeClassKind::TreeNode(TreeNodeRole::Notes),
         "moSelectionSetFolder_c" => NativeClassKind::TreeNode(TreeNodeRole::SelectionSets),
+        "moMeasurementFolder_c" => NativeClassKind::TreeNode(TreeNodeRole::Measurements),
         "moSensorFolder_c" => NativeClassKind::TreeNode(TreeNodeRole::Sensors),
         "moSolidBodyFolder_c" | "moFeatSolidBodyFolder_c" | "moFeatGraphicsBodyFolder_c" => {
             NativeClassKind::TreeNode(TreeNodeRole::SolidBodies)
         }
-        "moSurfaceBodyFolder_c" | "moFeatSurfaceBodyFolder_c" => {
+        "moSurfaceBodyFolder_c" | "moFeatSurfaceBodyFolder_c" | "moMoldSrfBodyFolder_c" => {
             NativeClassKind::TreeNode(TreeNodeRole::SurfaceBodies)
         }
         "moTableFolder_c"
         | "moConfigTableFolder_c"
         | "moConfigTableFeature_c"
+        | "moDesignTableFeature_c"
         | "moNativeConfigurationTableFeature_c" => NativeClassKind::TreeNode(TreeNodeRole::Tables),
         "moAmbientLight_c" => NativeClassKind::TreeNode(TreeNodeRole::AmbientLight),
         "moDirectionLight_c" => NativeClassKind::TreeNode(TreeNodeRole::DirectionalLight),
@@ -854,6 +859,10 @@ mod tests {
             ("moTableFolder_c", TreeNodeRole::Tables),
             ("moConfigTableFolder_c", TreeNodeRole::Tables),
             ("moConfigTableFeature_c", TreeNodeRole::Tables),
+            ("moDesignTableFeature_c", TreeNodeRole::Tables),
+            ("moMeasurementFolder_c", TreeNodeRole::Measurements),
+            ("moMoldSrfBodyFolder_c", TreeNodeRole::SurfaceBodies),
+            ("moPosGroupFolder_c", TreeNodeRole::MateReferences),
             ("moNativeConfigurationTableFeature_c", TreeNodeRole::Tables),
             ("moMateReferenceGroupFolder_c", TreeNodeRole::MateReferences),
             ("moLiveSectionFolder_c", TreeNodeRole::LiveSections),
