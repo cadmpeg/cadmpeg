@@ -2288,7 +2288,7 @@ The current set form stores ten zero bytes at offsets 11 through 20, six flag by
 
 The asymmetric form without a weight occupies a singleton set list with implicit ordinal zero. In the current form, midpoint radii and positions pair by their index in their respective runs.
 
-A two-offset set gives one offset to each support face of each of its edges. The offset on the face whose loop traverses the edge in the edge's own direction is `EdgeOffset1`, and the offset on the other face is `EdgeOffset2`. An offset-reversal byte `1` exchanges the two. A set without that byte keeps the stored order.
+A two-offset set gives one offset to each support face of each of its edges. The offset on the face whose loop traverses the edge in the edge's own direction is `EdgeOffset1`, and the offset on the other face is `EdgeOffset2`. An offset-reversal byte `1` exchanges the two. Whether a set without that byte can exchange them is open ([DR-1279](f3d-open-items.md#dr-1279-support-face-of-each-offset-of-a-two-offset-fillet-set-without-a-reversal-byte)); the decoder keeps the stored order and reports `feature.fillet-offset-side-assumed`.
 
 The short constant form uses its position in the compact set list as its ordinal. Its referenced edge group starts at the next indexed header. The set applies its Radius parameter to that group. In a list of short constant sets, one unclaimed dimensionless `TangencyWeight` parameter per edge group pairs by increasing owner-local ordinal and scope-reference group order. Each weight ordinal and group reference occurs once.
 
