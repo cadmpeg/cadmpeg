@@ -233,3 +233,69 @@ fn rollback_carriers_report_each_assumption_once() {
         assert_eq!(codes.iter().filter(|c| *c == code).count(), 1, "{codes:?}");
     }
 }
+
+#[test]
+fn rollback_point_body_has_a_free_vertex_shell() {
+    let state =
+        json!([{"id":"point-body","type":"POINT","vertices":[{"id":"tip","point":[0.0,0.0,0.0]}]}]);
+    let result = decode(&bundle(&[state]));
+    let records = &result.ir().design.evaluations[0]
+        .content
+        .as_ref()
+        .unwrap()
+        .delta
+        .records;
+    assert_eq!(records.bodies.len(), 1);
+    assert_eq!(records.vertices.len(), 1);
+    let shell = json::to_value(&records.shells[0]).unwrap();
+    assert_eq!(shell["members"][0]["kind"], "free_vertex");
+    assert_eq!(
+        shell["members"][0]["id"],
+        json::to_value(&records.vertices[0].id).unwrap()
+    );
+}
+
+#[test]
+fn rollback_leftover_vertex_is_kept_as_a_free_vertex() {
+    let state = json!([{"id":"filtered","type":"SOLID","vertices":[{"id":"unused","point":[0.001,0.002,0.003]}]}]);
+    let result = decode(&bundle(&[state]));
+    let records = &result.ir().design.evaluations[0]
+        .content
+        .as_ref()
+        .unwrap()
+        .delta
+        .records;
+    assert_eq!(records.vertices.len(), 1);
+    let position = json::to_value(&records.points[0]).unwrap()["position"].clone();
+    for (axis, expected) in [("x", 1.0), ("y", 2.0), ("z", 3.0)] {
+        assert!((position[axis].as_f64().unwrap() - expected).abs() < 1e-9);
+    }
+    let shell = json::to_value(&records.shells[0]).unwrap();
+    assert_eq!(
+        shell["members"],
+        json!([{"kind": "free_vertex", "id": records.vertices[0].id}])
+    );
+    assert!(result
+        .report()
+        .losses
+        .iter()
+        .any(|loss| { loss.code.to_string() == "onshape/history.evaluation-vertex-unowned" }));
+    crate::test_support::review::validate(result);
+}
+
+#[test]
+fn rollback_point_vertex_is_shared_between_states() {
+    let state =
+        json!([{"id":"point-body","type":"POINT","vertices":[{"id":"tip","point":[0.0,0.0,0.0]}]}]);
+    let result = decode(&bundle_of(
+        "hole-forms",
+        &[json!([]), json!([]), state.clone(), state.clone(), state],
+    ));
+    let states = &result.ir().design.evaluations;
+    assert_eq!(states.len(), 3);
+    let first = &states[1].content.as_ref().unwrap().delta;
+    assert_eq!(first.records.vertices.len(), 1);
+    let next = &states[2].content.as_ref().unwrap().delta;
+    assert!(next.records.vertices.is_empty());
+    assert!(next.removed.is_empty());
+}

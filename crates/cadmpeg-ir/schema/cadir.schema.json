@@ -18099,7 +18099,7 @@
                   "$ref": "#/$defs/UnorderedSelection"
                 },
                 "offset": {
-                  "description": "The offset from the faces.",
+                  "description": "The signed offset from the faces, along the direction.",
                   "$ref": "#/$defs/Dimension_Length_ParameterId"
                 }
               },
