@@ -99,6 +99,7 @@ use cadmpeg_ir::{CadIr, SourceFidelity};
 use self::records::Records;
 use crate::design::features;
 use crate::loss::F3dLossCode;
+use crate::records::feature::derived_base::derived_base_result_scopes;
 use crate::records::feature::owner::DesignScopeOwner;
 use crate::records::feature::scope::DesignParameterScope;
 use crate::records::feature::scope_joint::ScopeJoint;
@@ -966,7 +967,6 @@ pub(crate) fn project_with_states(
 /// `state_picks::resolve`, `restate_incomplete`, nor
 /// `extrude::resolve_symmetric_measures` read.
 fn drop_pre_state_records(records: &mut Records) {
-    records.design_feature_timelines = Vec::new();
     records.design_new_components = Vec::new();
     records.design_timeline_groups = Vec::new();
     records.design_types = Vec::new();
@@ -1049,10 +1049,16 @@ pub(crate) fn mark_incomplete_scopes(ir: &mut CadIr, losses: &mut Vec<LossNote>)
 
 /// The stored history tail of each design scope record, keyed by its stream
 /// and record index, with the ASM history bound to the scope in `histories`.
+/// The first scope of a derive operation of several scopes takes the state
+/// after the last of them (§3.1).
 pub(crate) fn state_tails<'a>(
     records: &'a Records,
     histories: Option<&'a HashMap<String, String>>,
 ) -> states::Tails<'a> {
+    let derived = derived_base_result_scopes(
+        &records.design_parameter_scopes,
+        &records.design_feature_timelines,
+    );
     records
         .design_parameter_scopes
         .iter()
@@ -1067,6 +1073,19 @@ pub(crate) fn state_tails<'a>(
                         histories.contains_key(&scope.id)
                             && histories.get(&scope.id) == histories.get(&result.id)
                     })
+                })
+                .or_else(|| {
+                    derived
+                        .get(&(key.0, scope.record_index))
+                        .copied()
+                        .filter(|result| {
+                            histories.is_none_or(|histories| {
+                                match (histories.get(&scope.id), histories.get(&result.id)) {
+                                    (Some(first), Some(last)) => first == last,
+                                    _ => true,
+                                }
+                            })
+                        })
                 })
                 .unwrap_or(scope);
             Some((
