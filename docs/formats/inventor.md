@@ -1248,8 +1248,9 @@ Feature-label class identifier `12963cb8d1118a2860008bb801f31bb0` identifies a S
 | 3 | Wall-thickness length parameter, with units and parameter ownership as defined in section 11 |
 | 4 | Reference |
 | 9 | Result object collection |
+| 10 | Extension reference, in the eleven-property form only; its role is open (DE-01) |
 
-The Shell property vector has ten or eleven properties. Both forms use the roles in the table. Slot 4 must be null. An input-face identity requires a bound historical input state.
+The Shell property vector has ten or eleven properties. Both forms use the roles in the table. Slot 4 must be null. A Shell whose slot 10 is not null keeps its other operands, and the reader charges `feature.shell-extension-native`. An input-face identity requires a bound historical input state.
 
 Shell direction uses enumeration type 2. The most likely reading is that value 0 selects inside, value 1 selects outside, and value 2 selects both sides with a wall thickness that is total for both sides, so that each side receives half of this thickness. The decoder applies this reading and reports `feature.shell-direction-assumed`. Slot 2 contains one selection wrapper per unequal-thickness face set. Each wrapper contains a face-collection reference and a length-parameter reference in that order, with the selection grammar used by Thicken. Each override uses the default Shell side. The active selection list defines the overrides. The wall parameter and each override parameter use the expression bindings in section 11.
 

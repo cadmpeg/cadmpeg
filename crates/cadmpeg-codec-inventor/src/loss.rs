@@ -238,6 +238,8 @@ pub(crate) enum InventorLossCode {
     /// A typed Shell assumes the inside and outside polarity of direction values 0 and 1
     /// and a total wall thickness, split in half per side, for value 2.
     FeatureShellDirectionAssumed,
+    /// A typed Shell keeps its slot-10 extension only as a native record.
+    FeatureShellExtensionNative,
     /// Attachment type-9 modes, Boolean controls, and states have no construction map.
     FeatureSheetMetalAttachmentControlsNative,
     /// Separate bends retain unresolved attachment and scalar controls.
@@ -775,6 +777,7 @@ impl InventorLossCode {
             Self::FeatureStitchControlsNative => "feature.stitch-controls-native",
             Self::FeatureShellDefinitionPartial => "feature.shell-definition-partial",
             Self::FeatureShellDirectionAssumed => "feature.shell-direction-assumed",
+            Self::FeatureShellExtensionNative => "feature.shell-extension-native",
             Self::FeatureSheetMetalAttachmentControlsNative => {
                 "feature.sheet-metal-attachment-controls-native"
             }
@@ -1075,6 +1078,7 @@ impl InventorLossCode {
             | Self::SketchDesignConstraintNative
             | Self::FeatureShellDefinitionPartial
             | Self::FeatureShellDirectionAssumed
+            | Self::FeatureShellExtensionNative
             | Self::FeatureSheetMetalAttachmentControlsNative
             | Self::FeatureSheetMetalBendControlsNative
             | Self::FeatureCornerSeamNative
@@ -1377,6 +1381,7 @@ mod tests {
                 "feature.stitch-controls-native",
                 "feature.shell-definition-partial",
                 "feature.shell-direction-assumed",
+                "feature.shell-extension-native",
                 "feature.sheet-metal-attachment-controls-native",
                 "feature.sheet-metal-bend-controls-native",
                 "feature.corner-seam-native",

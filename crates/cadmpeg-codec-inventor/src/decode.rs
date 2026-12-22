@@ -1701,6 +1701,10 @@ fn decode_container<'a>(
         losses.extend(crate::feature::shell::direction_losses(
             projected_operations.values(),
         ));
+        losses.extend(crate::feature::shell::extension_losses(
+            &feature_inventory.features,
+            &projected_operations,
+        ));
         losses.extend(unresolved.profile_losses);
         if unresolved.profile_bodies != 0 {
             losses.push(InventorLossCode::FeatureProfileBodyUndecoded.note(format!(
