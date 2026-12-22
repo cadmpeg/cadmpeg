@@ -773,21 +773,18 @@ impl<'ctx, D: BorrowMut<CadIr>> CommitSession<'ctx, D> {
         let ModelDraft {
             staged,
             accounting,
-            insertion_index,
+            mut insertion_index,
         } = draft;
         let mut annotations_admitted = self
             .state
             .admission
             .as_ref()
             .is_some_and(|state| state.annotations_admitted);
-        let rebuilt;
         let annotation_owners = if annotations_admitted && !accounting.exactness.is_empty() {
-            if let Some(index) = insertion_index.as_ref() {
-                Some(index)
-            } else {
-                rebuilt = index_model_identities(&staged);
-                rebuilt.as_ref().ok()
+            if insertion_index.is_none() {
+                insertion_index = index_model_identities(&staged).ok();
             }
+            insertion_index.as_ref()
         } else {
             None
         };

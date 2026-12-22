@@ -22,7 +22,7 @@ use super::history::{currents, Graph, History, Step};
 use super::listed::ListedBodies;
 use super::members::shift_for_remove;
 use super::states::{compose, ids, reached, remove};
-use super::wire::{clear_resolved, names_deleted, positions, re_anchor, retarget, rewrite, Target};
+use super::wire::{clear_resolved, names_deleted, re_anchor, retarget, rewrite, Target};
 use super::{malformed, ContainerOrder, DependencyNode, EditError};
 use crate::design::container::{Container, Rollback};
 use crate::design::evaluation::{StateBase, StateContent, StateDelta};
@@ -360,17 +360,17 @@ impl CadIr {
             states.insert(crate::hash::finite_json::to_json_value(&state).map_err(malformed)?);
         }
         let lost = self.delete_current_states(&doomed)?;
-        let from = positions(&removal.positions)?;
+        let from = &removal.positions;
         match &before {
             Some(before) => {
                 let to = crate::hash::finite_json::to_json_value(before).map_err(malformed)?;
-                rewrite(&mut self.design, |json| Ok(retarget(json, &from, &to)))?;
-                rewrite(&mut self.process, |json| Ok(retarget(json, &from, &to)))?;
-                rewrite(&mut self.model, |json| Ok(retarget(json, &from, &to)))?;
+                rewrite(&mut self.design, |json| Ok(retarget(json, from, &to)))?;
+                rewrite(&mut self.process, |json| Ok(retarget(json, from, &to)))?;
+                rewrite(&mut self.model, |json| Ok(retarget(json, from, &to)))?;
             }
             None => {
-                rewrite(&mut self.design, |json| Ok(re_anchor(json, &from)))?;
-                rewrite(&mut self.process, |json| Ok(re_anchor(json, &from)))?;
+                rewrite(&mut self.design, |json| Ok(re_anchor(json, from)))?;
+                rewrite(&mut self.process, |json| Ok(re_anchor(json, from)))?;
             }
         }
         let stored: BTreeSet<String> = if step.order == ContainerOrder::Ordered {

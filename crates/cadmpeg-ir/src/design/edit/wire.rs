@@ -10,7 +10,7 @@ use serde::Serialize;
 use serde_json::{Map, Value as Json};
 
 use super::{malformed, EditError};
-use crate::design::refs::Position;
+use crate::design::refs::{Member, Position};
 
 /// A state a record reads geometry from.
 #[derive(Debug, Clone, PartialEq)]
@@ -149,14 +149,6 @@ pub(super) fn rewrite<T: Serialize + DeserializeOwned>(
     Ok(true)
 }
 
-/// The wire forms of positions.
-pub(super) fn positions(positions: &[Position]) -> Result<Vec<Json>, EditError> {
-    positions
-        .iter()
-        .map(|position| crate::hash::finite_json::to_json_value(position).map_err(malformed))
-        .collect()
-}
-
 fn position_key(node: &Json) -> Option<(&str, &str)> {
     let object = node.as_object().filter(|o| o.len() == 2)?;
     let value = object.get("value")?;
@@ -171,20 +163,22 @@ fn position_key(node: &Json) -> Option<(&str, &str)> {
     }
 }
 
-fn position_matcher(from: &[Json]) -> impl Fn(&Json) -> bool + '_ {
-    let keys = from
+/// Tells whether a wire value is one of `positions`.
+fn position_matcher(positions: &[Position]) -> impl Fn(&Json) -> bool + '_ {
+    let keys: HashSet<_> = positions
         .iter()
-        .map(position_key)
-        .collect::<Option<HashSet<_>>>();
-    move |node| match &keys {
-        Some(keys) => position_key(node).is_some_and(|key| keys.contains(&key)),
-        None => from.contains(node),
-    }
+        .map(|position| match position {
+            Position::Start(container) => ("start", container.as_str()),
+            Position::After(Member::Feature(feature)) => ("feature", feature.as_str()),
+            Position::After(Member::Container(container)) => ("container", container.as_str()),
+        })
+        .collect();
+    move |node| position_key(node).is_some_and(|key| keys.contains(&key))
 }
 
 /// Replaces every position of `from` with `to`, and reports whether it
 /// replaced one.
-pub(super) fn retarget(value: &mut Json, from: &[Json], to: &Json) -> bool {
+pub(super) fn retarget(value: &mut Json, from: &[Position], to: &Json) -> bool {
     let matches = position_matcher(from);
     let mut changed = false;
     let mut stack = vec![value];
@@ -205,7 +199,7 @@ pub(super) fn retarget(value: &mut Json, from: &[Json], to: &Json) -> bool {
 
 /// Re-anchors every selection pinned to a position of `from` to `Current`
 /// (§5.8), and reports whether it re-anchored one.
-pub(super) fn re_anchor(value: &mut Json, from: &[Json]) -> bool {
+pub(super) fn re_anchor(value: &mut Json, from: &[Position]) -> bool {
     let matches = position_matcher(from);
     let mut changed = false;
     let mut stack = vec![value];
