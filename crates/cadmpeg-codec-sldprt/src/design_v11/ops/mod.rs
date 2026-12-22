@@ -10,6 +10,7 @@ mod pattern;
 mod picks;
 pub(super) mod revolve;
 mod sizes;
+pub(super) mod source;
 mod surface;
 mod swept;
 
@@ -497,6 +498,9 @@ fn native_parents(context: &Context<'_>, feature: &Feature, record: &records::Fe
 /// which `sketch::project` states, and for a datum whose record states neither
 /// a reference nor a value.
 fn read(family: OperationFamily, reader: Reader<'_>) -> Option<FeatureOperation> {
+    if let Some(form) = source::SourceForm::of(reader.record) {
+        return Some(source::read(form, reader));
+    }
     match family {
         OperationFamily::Combine => Some(body::combine(reader)),
         OperationFamily::DeleteBodies => Some(body::delete_bodies(reader)),

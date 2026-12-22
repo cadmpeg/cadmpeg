@@ -1,6 +1,8 @@
 # cadmpeg corpus
 
-This directory contains the public CAD test specimens. Each specimen is a file produced by a CAD application and committed with its provenance and SHA-256 digest so tests can verify codecs against real producer output. Every specimen in [`manifest.toml`](manifest.toml) must pass `cadmpeg check`, enforced by `cargo test -p cadmpeg --test integration corpus_manifest`.
+This directory contains the public CAD test specimens actively read by tests in this repository. Each specimen is a file produced by a CAD application and committed with its provenance and SHA-256 digest so tests can verify codecs against real producer output. Every specimen in [`manifest.toml`](manifest.toml) must pass `cadmpeg check`, enforced by `cargo test -p cadmpeg --test integration corpus_manifest`.
+
+To keep clones fast and offline tests small, `corpus/` is bounded by `scripts/check-corpus-budget.py` (1 MiB per new file and 64 MiB total). Admit a file here only when a test in this repository reads it. Bulk donations, systematic control sets, and designs that `cadmpeg` cannot decode yet belong in the dedicated public [`cadmpeg/corpus`](https://github.com/cadmpeg/corpus) repository; specifications and open items may cite files from a pinned `cadmpeg/corpus` release without promoting them into `corpus/`.
 
 The corpus accepts two acquisition classes:
 

@@ -1240,7 +1240,7 @@ fn angular_wall_envelope_arbitrates_between_rotation_and_support_frame() {
             bytes.push(raw[1] - 0x2d);
             bytes.extend_from_slice(&raw[2..]);
         } else {
-            bytes.push(if raw[0] == 0x3f { 0x41 } else { 0x2d });
+            bytes.push(if raw[0] == 0x3f { 0x28 } else { 0x2d });
             bytes.extend_from_slice(&raw[1..]);
         }
     }
@@ -1364,7 +1364,7 @@ fn positive_lower_bend_pipeline_reconciles_named_and_inline_carriers() {
             return;
         }
         let raw = value.to_be_bytes();
-        bytes.push(if raw[0] == 0x3f { 0x41 } else { 0x2d });
+        bytes.push(if raw[0] == 0x3f { 0x28 } else { 0x2d });
         bytes.extend_from_slice(&raw[1..]);
     }
     let lower = 0.7_f64;

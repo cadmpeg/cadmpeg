@@ -1593,6 +1593,18 @@ pub(crate) mod current_geometry_locus_arc_handle_point_terminal {
     pub(crate) const FOLLOWING_OBJECT_INDEX: usize = 167;
 }
 
+/// Byte offsets for the `sketch_block_instance_name_tail` record.
+///
+/// Spec §2. Record length 30 B.
+///
+/// ```text
+/// Offsets begin at the byte after the UTF-16LE feature name.
+/// ```
+pub(crate) mod sketch_block_instance_name_tail {
+    /// Offset of `definition` (`u16`, little-endian). Spec §2.
+    pub(crate) const DEFINITION: usize = 28;
+}
+
 /// Byte offsets for the `reference_point_short_solved_cache` record.
 ///
 /// Spec §2. Record length 277 B.

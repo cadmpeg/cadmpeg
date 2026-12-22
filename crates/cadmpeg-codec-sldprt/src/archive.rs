@@ -589,16 +589,25 @@ impl<'p, 'a, 'c> Walker<'p, 'a, 'c> {
                 }
             }
         }
+        // A window is hashed only where its first byte starts an opening.
+        let mut starts = [false; 256];
+        for bytes in openings.keys() {
+            starts[usize::from(bytes[0])] = true;
+        }
+        let candidates = |stream: &'p [u8]| {
+            stream
+                .windows(OPENING_LEN)
+                .enumerate()
+                .filter(move |(_, window)| starts[usize::from(window[0])])
+        };
+        let mut feature_openings = HashMap::<&[u8], Vec<usize>>::new();
         if !openings.is_empty() {
-            for (at, window) in payload.windows(OPENING_LEN).enumerate() {
+            for (at, window) in candidates(payload) {
                 if let Some(found) = openings.get_mut(window) {
                     found.push(at);
                 }
             }
-        }
-        let mut feature_openings = HashMap::<&[u8], Vec<usize>>::new();
-        if !openings.is_empty() {
-            for (at, window) in features.windows(OPENING_LEN).enumerate() {
+            for (at, window) in candidates(features) {
                 if openings.contains_key(window) {
                     feature_openings.entry(window).or_default().push(at);
                 }

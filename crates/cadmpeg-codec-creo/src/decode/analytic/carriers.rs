@@ -36,6 +36,7 @@ use super::vertices::{solved_topological_vertices, VisibleModelCurves};
 
 const EPS_AGREE: f64 = 1.0e-9;
 const EPS_NEAR_ZERO: f64 = 1.0e-12;
+const EPS_TWIN_CONSTANT: f64 = 1.0e-9;
 
 fn existing_plane_agrees_with_topology(
     geometry: &SurfaceGeometry,
@@ -889,12 +890,170 @@ pub(in crate::decode) fn native_face_orientations(scan: &ContainerScan) -> BTree
             orientations.insert(plane.row.id, plane.row.reversed);
         }
     }
+    for (twin, partner) in periodic_twin_partners(scan) {
+        if let Some(&reversed) = orientations.get(&partner) {
+            orientations.insert(twin, reversed);
+        }
+    }
     orientations
+}
+
+pub(in crate::decode) fn periodic_twin_partners(scan: &ContainerScan) -> BTreeMap<u32, u32> {
+    let visible_rows = UniqueById::new(scan.surfaces.rows.iter(), |row| row.id);
+    let mut known_ids = BTreeSet::new();
+    for row in scan
+        .surfaces
+        .rows
+        .iter()
+        .chain(&scan.surfaces.nonvisible_rows)
+        .chain(&scan.surfaces.cross_section_rows)
+    {
+        known_ids.insert(row.id);
+    }
+    for datum in &scan.planes.datum_cylinders {
+        known_ids.insert(datum.id);
+    }
+    for plane in &scan.planes.datum_boundary_planes {
+        known_ids.insert(plane.row.id);
+    }
+    let mut missing = BTreeSet::new();
+    for row in &scan.curves.topology_rows {
+        for face in row.faces.into_iter().flatten() {
+            if !known_ids.contains(&face.get()) {
+                missing.insert(face.get());
+            }
+        }
+    }
+    if missing.is_empty() {
+        return BTreeMap::new();
+    }
+    let constant_first = |curve_id: u32, face_id: u32| -> Option<bool> {
+        let charts: Vec<_> = scan
+            .curves
+            .two_chart_pcurves
+            .iter()
+            .filter(|path| path.curve_id == curve_id)
+            .collect();
+        if let [path] = charts.as_slice() {
+            let side = path.faces.iter().position(|face| *face == face_id)?;
+            let values = path.samples.iter().map(|sample| sample[side][0]);
+            let mut low = f64::INFINITY;
+            let mut high = f64::NEG_INFINITY;
+            for value in values {
+                if !value.is_finite() {
+                    return Some(false);
+                }
+                low = low.min(value);
+                high = high.max(value);
+            }
+            return Some(high - low <= EPS_TWIN_CONSTANT * high.abs().max(low.abs()).max(1.0));
+        }
+        let endpoints: Vec<_> = scan
+            .curves
+            .pcurves
+            .iter()
+            .filter(|path| path.curve_id == curve_id)
+            .collect();
+        let [path] = endpoints.as_slice() else {
+            return None;
+        };
+        let face = path
+            .faces
+            .iter()
+            .position(|face| face.map(std::num::NonZero::get) == Some(face_id))?;
+        let values = if face == 0 {
+            path.face_0_endpoints
+        } else {
+            path.face_1_endpoints
+        };
+        let scale = values
+            .iter()
+            .map(|endpoint| endpoint[0].abs())
+            .fold(1.0, f64::max);
+        Some((values[0][0] - values[1][0]).abs() <= EPS_TWIN_CONSTANT * scale)
+    };
+    let mut candidates = BTreeMap::<u32, BTreeSet<u32>>::new();
+    for row in crate::identity::uniquely_identified_rows(&scan.curves.topology_rows, |row| row.id) {
+        if !matches!(row.type_byte, 1 | 8) {
+            continue;
+        }
+        let [Some(first), Some(second)] = row.faces else {
+            continue;
+        };
+        let (twin, partner) = if missing.contains(&first.get()) && !missing.contains(&second.get())
+        {
+            (first.get(), second.get())
+        } else if missing.contains(&second.get()) && !missing.contains(&first.get()) {
+            (second.get(), first.get())
+        } else {
+            continue;
+        };
+        let Some(partner_row) = visible_rows.get(partner) else {
+            continue;
+        };
+        if !matches!(
+            partner_row.kind,
+            crate::surface::SurfaceKind::Cylinder
+                | crate::surface::SurfaceKind::Cone
+                | crate::surface::SurfaceKind::TorusOrSphere
+        ) {
+            continue;
+        }
+        if constant_first(row.id, twin) != Some(true) {
+            continue;
+        }
+        candidates.entry(twin).or_default().insert(partner);
+    }
+    candidates
+        .into_iter()
+        .filter_map(|(twin, partners)| {
+            let mut partners = partners.into_iter();
+            let partner = partners.next()?;
+            partners.next().is_none().then_some((twin, partner))
+        })
+        .collect()
 }
 
 #[cfg(test)]
 mod namespace_tests {
     use super::native_face_orientations;
+
+    #[test]
+    fn periodic_twin_partner_follows_a_constant_u_seam() {
+        let mut scan = crate::test_support::empty_container_scan();
+        scan.surfaces.rows.push(crate::surface::SurfaceRow {
+            id: 2,
+            kind: crate::surface::SurfaceKind::Cylinder,
+            feature_id: 1,
+            reversed: false,
+            boundary_type: crate::surface::BoundaryType::Code00,
+            next_surface: 0,
+            offset: 0,
+        });
+        scan.curves
+            .topology_rows
+            .push(crate::curve::CurveTopologyRow {
+                id: 10,
+                type_byte: 1,
+                feature_id: 1,
+                directions: [1, 0xf6],
+                faces: [std::num::NonZeroU32::new(1), std::num::NonZeroU32::new(2)],
+                next_edges: [0, 0],
+                offset: 0,
+            });
+        scan.curves
+            .two_chart_pcurves
+            .push(crate::curve::TwoChartPcurveSamples {
+                curve_id: 10,
+                faces: [1, 2],
+                samples: vec![[[0.5, 0.0], [0.5, 1.0]], [[0.5, 2.0], [0.5, 3.0]]],
+                offset: 0,
+            });
+        assert_eq!(
+            super::periodic_twin_partners(&scan).get(&1).copied(),
+            Some(2)
+        );
+    }
 
     #[test]
     fn native_face_orientations_reads_nonvisible_rows() {
