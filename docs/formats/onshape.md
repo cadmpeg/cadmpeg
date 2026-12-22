@@ -1113,8 +1113,9 @@ consumed. Plane and sketch tools remain because they are construction entities.
 Face and edge tools select subentities; their owning bodies remain.
 Without a tool-class hint, the decoder accepts face tools only when every
 `tool` ID resolves to a face and every `targets` ID resolves to a body at the
-feature input. Other selections remain unresolved and name `tool` or `targets`. A solid or
-unclassified tool requires `keepTools` true. An absent `keepBothSides` keeps
+feature input. Other selections remain unresolved and name `tool` or `targets`.
+A solid tool, or an unclassified tool that is not a face, requires `keepTools`
+true. An absent `keepBothSides` keeps
 both sides. `keepBothSides` false keeps the front side when `keepFront` is true
 and the opposite side when it is false; an absent `keepFront` is then read as
 false. The decoder reads the front side as the side the tool's oriented
