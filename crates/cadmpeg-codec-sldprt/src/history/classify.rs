@@ -410,7 +410,8 @@ fn feature_manager_layout(features: &[Feature]) -> Option<FeatureManagerLayout> 
         (4, "moRefPlane_c"),
         (5, "moRefPlane_c"),
         (6, "moOriginProfileFeature_c"),
-    ]) && matches_builtin_sources(&[2, 7, 8])
+    ]) && (matches_builtin_sources(&[2, 7, 8])
+        || matches_roster(&[(9, "moSurfaceBodyFolder_c"), (10, "moSolidBodyFolder_c")]))
         && !legacy;
     let lights_at_six = default_frame && matches_builtin_sources(&[6, 7, 8]);
     let folders_at_seven = default_frame
