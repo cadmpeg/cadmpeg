@@ -2347,11 +2347,21 @@ fn retain_unresolved_appearance(
         target: AppearanceTarget::Unresolved.into(),
         appearance: appearance_id,
         precedence: None,
-        source_entity_id: Some(unresolved.identity.clone()),
+        source_entity_id: Some(unresolved_source_entity(unresolved)),
         visible: None,
         channels: unresolved_binding_channels(unresolved),
         native_ref: None,
     });
+}
+
+/// The source identity of the owner of `unresolved`. An owner that the file
+/// leaves unnamed is identified by its class and the offset of its record.
+fn unresolved_source_entity(unresolved: &crate::appearance::UnresolvedAppearanceBinding) -> String {
+    if unresolved.identity.trim().is_empty() {
+        format!("{}@{}", unresolved.owner_class, unresolved.source_offset)
+    } else {
+        unresolved.identity.clone()
+    }
 }
 
 fn unresolved_binding_channels(
@@ -3095,11 +3105,22 @@ fn build_ir(
     };
     crate::resolved_features::classes::bind_history_classes(&mut histories, &lanes);
     crate::resolved_features::split::enrich(&mut histories, &lanes, &mut pmi_losses);
-    let scene_feature_classes = if modeling || ctx.wants_native("sldprt") {
-        crate::tessellation::scene_feature_classes(scan)
+    let mut design_classes = if modeling || ctx.wants_native("sldprt") {
+        crate::history::DesignClasses {
+            scene: crate::tessellation::scene_feature_classes(scan),
+            walked: crate::resolved_features::classes::walked_object_classes(
+                &lanes,
+                &exact_profiles,
+            ),
+            configured: HashMap::new(),
+        }
     } else {
-        HashMap::new()
+        crate::history::DesignClasses::default()
     };
+    if modeling && part && design_classes.leave_unclassed(&histories) {
+        design_classes.configured =
+            crate::resolved_features::assembly::configuration_object_classes(ctx, scan)?;
+    }
     if modeling || ctx.wants_native("sldprt") {
         let active_history_configuration =
             container::active_configuration_index(scan).or_else(|| {
@@ -3118,7 +3139,7 @@ fn build_ir(
         crate::resolved_features::construction_order::assign(
             &mut histories,
             &lanes,
-            &scene_feature_classes,
+            &design_classes.scene,
             &mut pmi_losses,
             active_history_configuration,
         );
@@ -3196,7 +3217,7 @@ fn build_ir(
             lanes: &lanes,
             supplemental_lanes: &supplemental_config_lanes,
             pmi_dimensions: &pmi_dimensions,
-            scene_feature_classes: &scene_feature_classes,
+            design_classes: &design_classes,
             walked_starts: &walked_starts,
         },
         scan,
@@ -3935,7 +3956,7 @@ fn build_ir(
     }
     let projection = if let (Some(rollback), Some(equations)) = (rollback, equation_managers) {
         let mut tree_histories = native.feature_histories.clone();
-        crate::history::enrich_scene_classes(&mut tree_histories, &scene_feature_classes);
+        crate::history::enrich_design_classes(&mut tree_histories, &design_classes);
         let wrapped = {
             let current = crate::design_v11::faces_of(&ir.geometry, &current_bodies)
                 .into_iter()
@@ -5026,7 +5047,7 @@ struct DesignHistoryInput<'a> {
     lanes: &'a [crate::records::FeatureInputLane],
     supplemental_lanes: &'a [crate::records::FeatureInputLane],
     pmi_dimensions: &'a [crate::records::PmiDimension],
-    scene_feature_classes: &'a HashMap<u32, String>,
+    design_classes: &'a crate::history::DesignClasses,
     walked_starts: &'a crate::resolved_features::extrusion_start::WalkedStartTags,
 }
 
@@ -5055,7 +5076,7 @@ fn project_design_history(
         lanes,
         supplemental_lanes,
         pmi_dimensions,
-        scene_feature_classes,
+        design_classes,
         walked_starts,
     } = input;
     if !ctx.wants(Product::ModelingHistory) {
@@ -5077,7 +5098,7 @@ fn project_design_history(
         version: crate::container::part_version(scan),
     };
     let mut semantic_projection = histories.to_vec();
-    crate::history::enrich_scene_classes(&mut semantic_projection, scene_feature_classes);
+    crate::history::enrich_design_classes(&mut semantic_projection, design_classes);
     let (datums, notes) = crate::history::configuration::enrich_history_semantic(
         ctx,
         &mut semantic_projection,

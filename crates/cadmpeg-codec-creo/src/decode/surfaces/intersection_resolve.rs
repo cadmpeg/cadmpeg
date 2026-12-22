@@ -82,6 +82,14 @@ pub(in super::super) fn curve_contains_points(
     geometry: &CurveGeometry,
     points: [[f64; 3]; 2],
 ) -> bool {
+    curve_contains_points_with_tolerance(geometry, points, EPS_ON_CURVE)
+}
+
+pub(in super::super) fn curve_contains_points_with_tolerance(
+    geometry: &CurveGeometry,
+    points: [[f64; 3]; 2],
+    tolerance: f64,
+) -> bool {
     match geometry {
         CurveGeometry::Solved(SolvedCurveGeometry::Line(line_curve)) => {
             let origin = line_curve.origin().get();
@@ -96,7 +104,7 @@ pub(in super::super) fn curve_contains_points(
                 // The origin can move along the same infinite carrier. Its
                 // distance from the witness cannot enlarge the positional gate.
                 let distance = residual[0].hypot(residual[1]).hypot(residual[2]);
-                distance.is_finite() && distance <= EPS_ON_CURVE
+                distance.is_finite() && distance <= tolerance
             })
         }
         CurveGeometry::Solved(SolvedCurveGeometry::Circle(_) | SolvedCurveGeometry::Ellipse(_)) => {
@@ -115,9 +123,9 @@ pub(in super::super) fn curve_contains_points(
                 let scale = radii.into_iter().fold(1.0, f64::max);
                 let x = dot(relative, x_axis) / radii[0];
                 let y = dot(relative, y_axis) / radii[1];
-                dot(relative, normal).abs() <= EPS_ON_CURVE * scale
+                dot(relative, normal).abs() <= tolerance * scale
                     && x.mul_add(x, y * y).is_finite()
-                    && (x.mul_add(x, y * y) - 1.0).abs() <= EPS_ON_CURVE
+                    && (x.mul_add(x, y * y) - 1.0).abs() <= tolerance
             })
         }
         CurveGeometry::Solved(SolvedCurveGeometry::Parabola(_)) => points

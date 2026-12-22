@@ -14,6 +14,8 @@ fn frame(attributes: &[(&str, &str, &str)], separator: bool) -> Vec<u8> {
         push_ascii(&mut bytes, kind);
         if *kind == "IntrinsicMetaTypebool" {
             bytes.push(u8::from(*value == "true"));
+        } else if *kind == "IntrinsicMetaTypeHString" {
+            push_ascii(&mut bytes, value);
         } else {
             push_utf16(&mut bytes, value);
         }
@@ -244,39 +246,75 @@ fn a_single_prefix_byte_of_one_keeps_the_zero_prefix_frame_and_placement() {
     assert!(decode(&bytes).is_none());
 }
 
-#[test]
-fn property_prelude_retains_names_key_and_equal_component_references() {
+const PRELUDE_NAMES: [&str; 6] = [
+    "Appearance",
+    "Geometry",
+    "PhysicalMaterial",
+    "Properties",
+    "StructureChange",
+    "Transform",
+];
+
+/// A frame with an object prelude whose property-map reference is null or
+/// names `map`, and the offset of its one-byte ordinal prefix.
+fn prelude_frame(map: Option<u64>) -> (Vec<u8>, usize) {
     let mut bytes = frame(&[], false);
     bytes.remove(44);
     let mut prelude = vec![0];
-    let names = [
-        "Appearance",
-        "Geometry",
-        "PhysicalMaterial",
-        "Properties",
-        "StructureChange",
-        "Transform",
-    ];
     prelude.extend_from_slice(&6_u32.to_le_bytes());
-    for name in names {
+    for name in PRELUDE_NAMES {
         push_ascii(&mut prelude, name);
     }
     prelude.push(0);
-    prelude.push(1);
-    prelude.extend_from_slice(&20_u64.to_le_bytes());
-    prelude.extend_from_slice(&[0; 2]);
-    prelude.push(0);
-    prelude.push(1);
-    prelude.extend_from_slice(&187_u64.to_le_bytes());
-    prelude.extend_from_slice(&[0; 2]);
+    for reference in [Some(20), map, Some(187)] {
+        let Some(target) = reference else {
+            prelude.push(0);
+            continue;
+        };
+        prelude.push(1);
+        prelude.extend_from_slice(&u64::to_le_bytes(target));
+        prelude.extend_from_slice(&[0; 2]);
+    }
     push_utf16(&mut prelude, "1_20");
     let ordinal_prefix_at = 44 + prelude.len();
     bytes.splice(44..44, prelude);
+    (bytes, ordinal_prefix_at)
+}
+
+#[test]
+fn property_prelude_retains_its_property_map_reference() {
+    let plain = decode(&prelude_frame(None).0).unwrap();
+    let wire = json::to_value(&plain).unwrap();
+    assert!(wire["attributed"]
+        .get("property_map_record_index")
+        .is_none());
+    let (bytes, _) = prelude_frame(Some(21));
+    let mapped = decode(&bytes).unwrap();
+    assert_eq!(
+        mapped.transform().unwrap().value,
+        plain.transform().unwrap().value
+    );
+    let wire = json::to_value(&mapped).unwrap();
+    assert_eq!(wire["attributed"]["property_map_record_index"], 21);
+    let restored: DesignComponentOccurrence = json::from_value(wire.clone()).unwrap();
+    assert_eq!(restored, mapped);
+    let mut zero = wire;
+    zero["attributed"]["property_map_record_index"] = cadmpeg_core::json!(0);
+    assert!(json::from_value::<DesignComponentOccurrence>(zero).is_err());
+    assert!(decode(&prelude_frame(Some(0)).0).is_none());
+    for length in 0..bytes.len() {
+        assert!(decode(&bytes[..length]).is_none(), "truncated at {length}");
+    }
+}
+
+#[test]
+fn property_prelude_retains_names_key_and_equal_component_references() {
+    let (mut bytes, ordinal_prefix_at) = prelude_frame(None);
     let occurrence = decode(&bytes).unwrap();
     let wire = json::to_value(&occurrence).unwrap();
     assert_eq!(
         wire["attributed"]["property_names"],
-        cadmpeg_core::json!(names)
+        cadmpeg_core::json!(PRELUDE_NAMES)
     );
     assert_eq!(wire["attributed"]["persistent_key"], "1_20");
     assert_eq!(occurrence.occurrence_ordinal(), 1);
@@ -407,4 +445,64 @@ fn the_record_admits_a_one_byte_prefix_only_as_the_decoder_reads_it() {
     let mut marked = wire;
     marked["attributed"]["guid_marker"] = cadmpeg_core::json!(1);
     assert!(json::from_value::<DesignComponentOccurrence>(marked).is_err());
+}
+
+/// `frame` with the occurrence key `key` in place of the GUID key.
+fn keyed_frame(attributes: &[(&str, &str, &str)], key: &str) -> Vec<u8> {
+    let mut stored = Vec::new();
+    push_utf16(&mut stored, OCCURRENCE);
+    let mut replacement = Vec::new();
+    push_utf16(&mut replacement, key);
+    let mut bytes = frame(attributes, false);
+    let at = bytes
+        .windows(stored.len())
+        .rposition(|window| window == stored)
+        .unwrap();
+    bytes.splice(at..at + stored.len(), replacement);
+    bytes
+}
+
+#[test]
+fn a_hashed_string_attribute_is_ascii_text() {
+    let bytes = frame(
+        &[
+            ("GatedByParent", "IntrinsicMetaTypebool", "false"),
+            ("LOCKED", "IntrinsicMetaTypeHString", "false"),
+        ],
+        false,
+    );
+    let occurrence = decode(&bytes).unwrap();
+    assert_eq!(occurrence.transform().unwrap().value.rows()[0][3], 2.0);
+    let wire = json::to_value(&occurrence).unwrap();
+    assert_eq!(
+        wire["attributed"]["attributes"][1]["value"],
+        json::to_value(DesignOccurrenceAttributeValue::Text("false".to_owned())).unwrap()
+    );
+}
+
+#[test]
+fn a_library_component_key_identifies_the_occurrence() {
+    const KEY: &str = "library||PACKAGE_4|1234|vf.identityU7";
+    let locked = [("LOCKED", "IntrinsicMetaTypeHString", "false")];
+    let bytes = keyed_frame(&locked, KEY);
+    let occurrence = decode(&bytes).unwrap();
+    assert_eq!(occurrence.occurrence_guid.as_str(), KEY);
+    assert_eq!(occurrence.transform().unwrap().value.rows()[2][3], 4.0);
+    let wire = json::to_value(&occurrence).unwrap();
+    let restored: DesignComponentOccurrence = json::from_value(wire).unwrap();
+    assert_eq!(restored, occurrence);
+    for length in 0..bytes.len() {
+        assert!(decode(&bytes[..length]).is_none(), "truncated at {length}");
+    }
+    for unread in [
+        "library|PACKAGE_4|1234|U7",
+        "library||PACKAGE_4|1234|U7|extra",
+        "library|||1234|U7",
+        "library||PACKAGE_4|1234|",
+        "||PACKAGE_4|1234|U7",
+        "library||PACKAGE 4|1234|U7",
+        "PACKAGE_4",
+    ] {
+        assert!(decode(&keyed_frame(&locked, unread)).is_none(), "{unread}");
+    }
 }

@@ -119,9 +119,11 @@ pub(super) fn check_appearance_attributes_with<'ir>(
             .as_deref()
             .is_some_and(|id| id.trim().is_empty())
         {
-            error(
+            super::record_finding(
                 findings,
-                owner,
+                Check::Design,
+                Severity::Warning,
+                Some(owner),
                 crate::rule!(
                     "appearance_attributes.source-entity-id-blank",
                     "source_entity_id is blank"
