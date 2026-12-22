@@ -285,3 +285,122 @@ fn heavy_evaluations_parallel_byte_identical() {
         }
     }
 }
+
+#[test]
+fn heavy_evaluation_intra_parallel_matches_serial_and_measure_bounds() {
+    struct EvalRecord<'a> {
+        id: String,
+        inner: &'a [Record],
+    }
+    impl Serialize for EvalRecord<'_> {
+        fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+            use serde::ser::SerializeStruct;
+            struct Delta<'a>(&'a [Record]);
+            impl Serialize for Delta<'_> {
+                fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+                    struct Arena<'a>(&'a [Record]);
+                    impl Serialize for Arena<'_> {
+                        fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+                            super::records_with_standard_for_test(self.0, s, 4)
+                        }
+                    }
+                    let mut st = s.serialize_struct("Records", 1)?;
+                    st.serialize_field("surfaces", &Arena(self.0))?;
+                    st.end()
+                }
+            }
+            struct Content<'a>(&'a [Record]);
+            impl Serialize for Content<'_> {
+                fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+                    let mut st = s.serialize_struct("Delta", 1)?;
+                    st.serialize_field("records", &Delta(self.0))?;
+                    st.end()
+                }
+            }
+            struct State<'a>(&'a [Record]);
+            impl Serialize for State<'_> {
+                fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+                    let mut st = s.serialize_struct("Content", 1)?;
+                    st.serialize_field("delta", &Content(self.0))?;
+                    st.end()
+                }
+            }
+            let mut st = serializer.serialize_struct("Evaluation", 2)?;
+            st.serialize_field("id", &self.id)?;
+            st.serialize_field("content", &State(self.inner))?;
+            st.end()
+        }
+    }
+    struct Design<'a> {
+        evals: &'a [EvalRecord<'a>],
+        workers: usize,
+    }
+    impl Serialize for Design<'_> {
+        fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+            use serde::ser::SerializeStruct;
+            struct Arena<'a>(&'a [EvalRecord<'a>], usize);
+            impl Serialize for Arena<'_> {
+                fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+                    super::heavy_records_weighted_for_test(self.0, s, self.1, |e| {
+                        1 + e.inner.len() * 16
+                    })
+                }
+            }
+            let mut design = serializer.serialize_struct("Design", 1)?;
+            design.serialize_field("evaluations", &Arena(self.evals, self.workers))?;
+            design.end()
+        }
+    }
+    struct Root<'a>(Design<'a>);
+    impl Serialize for Root<'_> {
+        fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+            use serde::ser::SerializeStruct;
+            let mut root = serializer.serialize_struct("CadIr", 1)?;
+            root.serialize_field("design", &self.0)?;
+            root.end()
+        }
+    }
+    let small: Vec<Record> = (0..4).map(record).collect();
+    let giant: Vec<Record> = (0..320).map(record).collect();
+    let evals = vec![
+        EvalRecord {
+            id: "ev_0".into(),
+            inner: &small,
+        },
+        EvalRecord {
+            id: "ev_1_giant".into(),
+            inner: &giant,
+        },
+        EvalRecord {
+            id: "ev_2".into(),
+            inner: &small,
+        },
+        EvalRecord {
+            id: "ev_3".into(),
+            inner: &small,
+        },
+    ];
+    let run = |workers: usize| -> (Vec<u8>, crate::bounds::Measured) {
+        let mut out = Vec::new();
+        let mut measure = crate::bounds::Measure::new(&mut out);
+        let root = Root(Design {
+            evals: &evals,
+            workers,
+        });
+        write_pretty_json_erased(
+            None,
+            JsonFloats::Canonical,
+            None,
+            &mut measure,
+            &|adapter| root.serialize(adapter),
+        )
+        .expect("write");
+        let measured = measure.finish();
+        (out, measured)
+    };
+    let (serial_bytes, serial_measured) = run(1);
+    let (par_bytes, par_measured) = run(4);
+    assert_eq!(par_bytes, serial_bytes);
+    assert_eq!(par_measured.records, serial_measured.records);
+    assert_eq!(par_measured.outside, serial_measured.outside);
+}

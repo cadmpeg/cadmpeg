@@ -2277,6 +2277,7 @@ Parsed by:
 
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 68 | 4 | `profile` | `u32` | little | spec | \| 68 \| the `CLSID_JProfile` open profile (§5.3) \| |
 | 124 | 4 | `thickness_side` | `u32` | little | spec | \| 124 \| `Double Value Object` thickness side \| |
 | 152 | 4 | `kind` | `u32` | little | spec | \| 152 \| `Double Value Object` extent kind, `13` for a finite extent (§6.2) \| |
 | 180 | 4 | `projection_side` | `u32` | little | spec | \| 180 \| `Double Value Object` projection side \| |
@@ -2286,7 +2287,8 @@ Parsed by:
 
 Unstated regions:
 
-- `0..124` (124 B): Other feature fields.
+- `0..68` (68 B): Other feature fields.
+- `72..124` (52 B): Other feature fields.
 - `128..152` (24 B): Other feature fields.
 - `156..180` (24 B): Other feature fields.
 - `184..208` (24 B): Other feature fields.
@@ -2370,7 +2372,7 @@ Parsed by:
 
 Spec §15.6 · layout: byte offsets · size: 97 B
 
-Offsets are relative to the kind byte.
+Offsets are relative to the kind byte. Topology proxy geometry in section 7.6 uses the same vector offsets and arc end-angle offset.
 
 Parsed by:
 - `crates/cadmpeg-codec-solidedge/src/sheet_metal/unfold/bends.rs`

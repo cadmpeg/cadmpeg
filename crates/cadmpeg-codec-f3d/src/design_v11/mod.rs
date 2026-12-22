@@ -99,6 +99,7 @@ use cadmpeg_ir::{CadIr, SourceFidelity};
 use self::records::Records;
 use crate::design::features;
 use crate::loss::F3dLossCode;
+use crate::records::feature::derived_base::derived_base_result_scopes;
 use crate::records::feature::owner::DesignScopeOwner;
 use crate::records::feature::scope::DesignParameterScope;
 use crate::records::feature::scope_joint::ScopeJoint;
@@ -296,7 +297,10 @@ pub(crate) fn project_with_states(
             .iter()
             .all(|timeline| timeline.frame().items().is_empty())
         && !stored.iter().any(sketch::construction);
-    if no_history && records.design_configurations.is_empty() {
+    if no_history
+        && records.design_configurations.is_empty()
+        && records.design_parameters.is_empty()
+    {
         if history {
             gaps::report(records, &stored, &ir.design, &incomplete, losses);
         }
@@ -328,7 +332,9 @@ pub(crate) fn project_with_states(
     };
     let configuration_rows = configurations::rows(records, stated, &stored, losses)?;
     if no_history {
-        if !configuration_rows.is_empty() {
+        if configuration_rows.is_empty() {
+            project_parameter_only_scopes(ctx, ir, records, stated, losses)?;
+        } else {
             let rows = configuration_rows
                 .iter()
                 .map(|row| row.id.as_str())
@@ -961,7 +967,6 @@ pub(crate) fn project_with_states(
 /// `state_picks::resolve`, `restate_incomplete`, nor
 /// `extrude::resolve_symmetric_measures` read.
 fn drop_pre_state_records(records: &mut Records) {
-    records.design_feature_timelines = Vec::new();
     records.design_new_components = Vec::new();
     records.design_timeline_groups = Vec::new();
     records.design_types = Vec::new();
@@ -1044,10 +1049,16 @@ pub(crate) fn mark_incomplete_scopes(ir: &mut CadIr, losses: &mut Vec<LossNote>)
 
 /// The stored history tail of each design scope record, keyed by its stream
 /// and record index, with the ASM history bound to the scope in `histories`.
+/// The first scope of a derive operation of several scopes takes the state
+/// after the last of them (§3.1).
 pub(crate) fn state_tails<'a>(
     records: &'a Records,
     histories: Option<&'a HashMap<String, String>>,
 ) -> states::Tails<'a> {
+    let derived = derived_base_result_scopes(
+        &records.design_parameter_scopes,
+        &records.design_feature_timelines,
+    );
     records
         .design_parameter_scopes
         .iter()
@@ -1062,6 +1073,19 @@ pub(crate) fn state_tails<'a>(
                         histories.contains_key(&scope.id)
                             && histories.get(&scope.id) == histories.get(&result.id)
                     })
+                })
+                .or_else(|| {
+                    derived
+                        .get(&(key.0, scope.record_index))
+                        .copied()
+                        .filter(|result| {
+                            histories.is_none_or(|histories| {
+                                match (histories.get(&scope.id), histories.get(&result.id)) {
+                                    (Some(first), Some(last)) => first == last,
+                                    _ => true,
+                                }
+                            })
+                        })
                 })
                 .unwrap_or(scope);
             Some((
@@ -1506,6 +1530,68 @@ fn owning_definition(
         DesignScopeOwner::Document if prefix.is_empty() => None,
         DesignScopeOwner::Document => scope_definition(definitions, prefix),
     }
+}
+
+/// State the parameters of a design that holds no body and no history, each
+/// in a design scope of its document's own definition.
+fn project_parameter_only_scopes(
+    ctx: &DecodeContext<'_>,
+    ir: &mut CadIr,
+    records: &Records,
+    stated: &[crate::design::parameters::Parameter],
+    losses: &mut Vec<LossNote>,
+) -> Result<(), CodecError> {
+    if ir
+        .model
+        .product_definitions
+        .iter()
+        .any(|definition| !definition.bodies.is_empty() || !definition.instance_bodies.is_empty())
+    {
+        return Ok(());
+    }
+    let definitions = stated
+        .iter()
+        .filter_map(|parameter| crate::ids::native_stream(&parameter.record))
+        .map(crate::ids::document_prefix)
+        .filter_map(|prefix| {
+            Some((
+                prefix.to_owned(),
+                scope_definition(&ir.model.product_definitions, prefix)?,
+            ))
+        })
+        .collect::<BTreeMap<_, _>>();
+    let places =
+        parameters::owner_places(&records.design_parameter_owners, &records.design_parameters);
+    let projected = parameters::project(
+        stated,
+        &places,
+        &definitions,
+        &BTreeSet::new(),
+        &BTreeSet::new(),
+        losses,
+    );
+    let scoped = projected
+        .iter()
+        .map(|parameter| parameter.scope.clone())
+        .collect::<BTreeSet<_>>();
+    ctx.charge_entities(
+        cadmpeg_core::decode::u64_from_index(scoped.len() + projected.len()),
+        "project F3D v11 parameter-only design scopes",
+    )?;
+    ir.design
+        .scopes
+        .extend(scoped.into_iter().map(|definition| DesignScope {
+            active_configuration: None,
+            definition,
+            roots: Vec::new(),
+            active_arrangements: BTreeSet::new(),
+            occurrences: BTreeMap::new(),
+            current: Vec::new(),
+            unproduced: BTreeSet::new(),
+            unstated: None,
+        }));
+    ir.design.parameters.extend(projected);
+    Ok(())
 }
 
 /// The definition whose design the document at `prefix` holds: the root
