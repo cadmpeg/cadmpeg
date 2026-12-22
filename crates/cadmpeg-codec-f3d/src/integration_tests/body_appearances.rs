@@ -8,9 +8,9 @@ use cadmpeg_test_support::EditableDecodeResult;
 use super::decode;
 use crate::records::presentation::{APPEARANCE_LIBRARY_ID, PHYSICAL_MATERIAL_LIBRARY_ID};
 use crate::test_support::appearance_fixture::{
-    f3d_with_appearance_record, f3d_with_body_libraries, f3d_with_material_appearance,
-    f3d_with_painted_face, MaterialAppearance, BODY_VISUAL, EARLIER_BODY_PRESENTATION,
-    FEATURE_APPEARANCE,
+    f3d_with_appearance_record, f3d_with_body_libraries, f3d_with_body_visual,
+    f3d_with_material_appearance, f3d_with_painted_face, MaterialAppearance, BODY_VISUAL,
+    EARLIER_BODY_PRESENTATION, FEATURE_APPEARANCE,
 };
 use crate::test_support::smbh_geometry_fixture::synthetic_geometry_smbh;
 
@@ -156,6 +156,22 @@ fn a_body_reads_its_appearance_beside_a_material_of_a_user_library() {
     ] {
         let bytes = f3d_with_body_libraries(&synthetic_geometry_smbh(), physical, visual);
         assert_eq!(&body_appearance(bytes), expected, "{physical:?} {visual}");
+    }
+}
+
+/// A token of 25 suffixes has more than 256 code units.
+#[test]
+fn a_body_reads_a_visual_token_of_every_length() {
+    for library in [APPEARANCE_LIBRARY_ID, PHYSICAL_MATERIAL_LIBRARY_ID] {
+        for suffixes in [0, 1, 24, 25, 250] {
+            let visual = format!("{BODY_VISUAL}{}", "_Post2015".repeat(suffixes));
+            let bytes = f3d_with_body_visual(&synthetic_geometry_smbh(), &visual, library);
+            assert_eq!(
+                body_appearance(bytes),
+                (vec![visual], 0, 0),
+                "{suffixes} suffixes, {library}"
+            );
+        }
     }
 }
 

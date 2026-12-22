@@ -2662,7 +2662,7 @@ fn lp_utf16_strings(bytes: &[u8]) -> Vec<(usize, String)> {
             offset += 1;
             continue;
         };
-        if !(2..=256).contains(&count) || !utf16_string_prefix_is_text(bytes, payload_at, count) {
+        if count < 2 || !utf16_string_prefix_is_text(bytes, payload_at, count) {
             offset += 1;
             continue;
         }
@@ -2713,10 +2713,11 @@ fn utf16_string_prefix_is_text(bytes: &[u8], payload_at: usize, count: usize) ->
     true
 }
 
-/// Decode one LP-UTF16 string at `offset`. Rejects a count outside 2..=256,
-/// invalid UTF-16, or a control character.
+/// Decode one LP-UTF16 string at `offset`. Rejects invalid UTF-16, a control
+/// character, and a count outside 2..=256 of a string that is no visual token.
 fn lp_utf16_string_at(bytes: &[u8], offset: usize) -> Option<(String, usize)> {
-    let (value, end) = lp_utf16_bounded(bytes, offset, 2..=256)?;
+    let (value, end) = lp_utf16_bounded(bytes, offset, 2..=256)
+        .or_else(|| crate::records::presentation::lp_visual_token(bytes, offset))?;
     if value.chars().any(char::is_control) {
         return None;
     }
