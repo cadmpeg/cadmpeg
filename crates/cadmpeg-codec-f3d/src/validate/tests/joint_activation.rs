@@ -27,8 +27,9 @@ fn motion(locked: u64, suppressed: u64, light_bulb: u64) -> DesignJointMotion {
             offset: 1021,
         }],
         entry_words: Vec::new(),
-        lane_limits: Vec::new(),
+        lanes: Vec::new(),
         lanes_malformed: false,
+        instances: Vec::new(),
         limits: None,
     }
 }
@@ -50,7 +51,7 @@ fn joint_activation_bytes_keep_their_record_layout() {
     let mut word_one = motion(1004, 1045, 1050);
     word_one.entry_words.push(DesignJointFreedomWord {
         word: 1,
-        zero_second_value: false,
+        maximum: None,
         value: Some(0.0),
     });
     assert!(!joint_activation_offsets_hold(&word_one));

@@ -443,3 +443,38 @@ fn a_field_of_a_record_is_one_segment_value() {
         [(5, Some("Pad")), (6, Some("Pad"))]
     );
 }
+
+#[test]
+fn separator_definition_binds_class_and_declared_name() {
+    use crate::test_support::test_object_graph::{
+        catalog_stream, paired_object_graph, SeparatorField,
+    };
+    for prefix in [
+        vec![0, 8, 0x38, 0x39],
+        vec![0, 8, 0x32, 5, 0, 0, 0, 0x32, 6, 0, 0, 0],
+    ] {
+        let field = SeparatorField::new(0x14, 0xa4, 2, 4, None).defined_by(&prefix);
+        let mut bytes = paired_object_graph(
+            [field.entity_record(2, &[])],
+            &[field.object_record(&[0x32, 6, 0, 0, 0, 0x81, 0x83, 0xfe])],
+        );
+        bytes.extend(catalog_stream(&[
+            "CATCatalogManager",
+            "catalogManager",
+            "catalogLinks",
+            "",
+            "PRTSketch",
+            "Profile",
+        ]));
+        let native = CatiaNative::decode(&bytes);
+        let record = &native.object_graphs[0].records[0];
+        assert_eq!(record.class_name(), Some("PRTSketch"));
+        assert_eq!(record.declared_name.as_deref(), Some("Profile"));
+        assert_eq!(
+            record.field_keys[0].selection.name.as_deref(),
+            Some("Profile")
+        );
+        assert_eq!(record.field_keys[0].selection.ordinal, 5);
+        assert_eq!(record.field_keys[0].target_entity_id, 2);
+    }
+}
