@@ -219,81 +219,28 @@ pub(crate) fn for_each_resolved_evaluation(
     mut visit: impl FnMut(usize, Result<ResolvedState, StateResolutionError>),
 ) {
     let mut resolver = ir.evaluation_resolver();
-    let count = ir.design.evaluations.len();
-    let mut id_at = HashMap::with_capacity(count);
-    for (index, evaluation) in ir.design.evaluations.iter().enumerate() {
+    let evaluations = &ir.design.evaluations;
+    let mut id_at = HashMap::with_capacity(evaluations.len());
+    for (index, evaluation) in evaluations.iter().enumerate() {
         id_at.entry(evaluation.id.as_str()).or_insert(index);
     }
-    let bases = ir
-        .design
-        .evaluations
-        .iter()
-        .map(
-            |evaluation| match evaluation.content.as_ref().map(|content| &content.base) {
-                Some(StateBase::Evaluation(base)) => id_at
-                    .get(base.as_str())
-                    .map_or(Base::Unresolved, |&index| Base::Evaluation(index)),
-                _ => Base::Root,
-            },
-        )
-        .collect::<Vec<_>>();
-    let passes = resolution_passes(&bases);
-    let mut order: Vec<usize> = (0..count).collect();
-    order.sort_by_key(|&index| (passes[index], index));
-    for index in order {
-        visit(
-            index,
-            resolver.resolve(&ir.design.evaluations[index].id, limits),
-        );
-    }
-}
-
-/// What the state of an evaluation builds on.
-#[derive(Clone, Copy)]
-enum Base {
-    /// No other evaluation.
-    Root,
-    /// The evaluation at this index.
-    Evaluation(usize),
-    /// An evaluation the document does not hold.
-    Unresolved,
-}
-
-/// The pass over the evaluations, in index order, that finds the base of each
-/// one resolved. A base later in the arena resolves one pass earlier than its
-/// dependents. An evaluation whose chain has no root takes [`usize::MAX`].
-fn resolution_passes(bases: &[Base]) -> Vec<usize> {
-    const ROOTLESS: usize = usize::MAX;
-    let mut passes = vec![None; bases.len()];
+    let base_of = |index: usize| match &evaluations[index].content.as_ref()?.base {
+        StateBase::Evaluation(base) => id_at.get(base.as_str()).copied(),
+        _ => None,
+    };
+    let mut reached = vec![false; evaluations.len()];
     let mut chain = Vec::new();
-    for start in 0..bases.len() {
-        let mut index = start;
-        let mut pass = loop {
-            if let Some(pass) = passes[index] {
-                break pass;
-            }
-            // An open chain that meets itself is a cycle.
-            passes[index] = Some(ROOTLESS);
+    for start in 0..evaluations.len() {
+        let mut next = Some(start);
+        while let Some(index) = next.filter(|&index| !reached[index]) {
+            reached[index] = true;
             chain.push(index);
-            match bases[index] {
-                Base::Root => break 0,
-                Base::Evaluation(base) => index = base,
-                Base::Unresolved => break ROOTLESS,
-            }
-        };
+            next = base_of(index);
+        }
         while let Some(index) = chain.pop() {
-            if let Base::Evaluation(base) = bases[index] {
-                if pass != ROOTLESS && base > index {
-                    pass += 1;
-                }
-            }
-            passes[index] = Some(pass);
+            visit(index, resolver.resolve(&evaluations[index].id, limits));
         }
     }
-    passes
-        .into_iter()
-        .map(|pass| pass.unwrap_or(ROOTLESS))
-        .collect()
 }
 
 /// Checks each part scope's states through the IR's checked state resolver:
