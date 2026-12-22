@@ -127,7 +127,6 @@ fn named_separator(record: &CatiaObjectRecord, name: &str) -> bool {
         && matches!(record.head.get(1), Some(HeadToken::Separator))
         && owner.is_some()
         && owner == record.owner_entity_id()
-        && roles.class_ref == record.class_ref()
         && record.class_name() == Some(name)
         && record.class_entry().is_some()
 }
@@ -194,14 +193,14 @@ fn membership(
         return Ok(None);
     };
     if group.owner_record.as_deref() != Some(object.id.as_str())
-        || !named_separator(object, "Sketch")
+        || !named_separator(object, "PRTSketch")
     {
         return Ok(None);
     }
     let Some(class) = &group.owner_class else {
         return Ok(None);
     };
-    if class.name != "Sketch" || Some(class.entry.as_str()) != object.class_entry() {
+    if class.name != "PRTSketch" || Some(class.entry.as_str()) != object.class_entry() {
         return Ok(None);
     }
     let Some(PayloadField::List {
@@ -334,7 +333,7 @@ pub(super) fn bind(
     if !graphs
         .iter()
         .flat_map(|g| &g.records)
-        .any(|r| named_separator(r, "Sketch") || named_separator(r, "2DPoint"))
+        .any(|r| named_separator(r, "PRTSketch") || named_separator(r, "2DPoint"))
     {
         return Ok(());
     }

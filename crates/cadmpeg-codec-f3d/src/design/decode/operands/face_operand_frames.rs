@@ -18,6 +18,9 @@ use crate::records::decal::DesignRecordHeader;
 use crate::records::feature::scope::DesignParameterScope;
 use crate::records::recipes::{ConstructionRecipe, ConstructionRecipeKind};
 use crate::records::topology::face::DesignFaceOperand;
+
+// resource-cap: MAX_FACE_RECIPE_PROGRAM_BYTES = 4
+const MAX_FACE_RECIPE_PROGRAM_BYTES: usize = 256 * 1024;
 use cadmpeg_core::decode::{DecodeContext, View};
 use cadmpeg_core::CodecError;
 use std::cell::RefCell;
@@ -287,7 +290,7 @@ pub(crate) fn parse_face_operand(
         .ok()?
         .checked_add(family_name_len)?;
     let recipe_program_end = usize::try_from(next_byte_offset).ok()?;
-    if recipe_program_end.checked_sub(recipe_program_at)? > 64 * 1024 {
+    if recipe_program_end.checked_sub(recipe_program_at)? > MAX_FACE_RECIPE_PROGRAM_BYTES {
         return None;
     }
     let recipe_program = contiguous_i32_program(bytes, recipe_program_at, recipe_program_end)?;

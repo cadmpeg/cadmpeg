@@ -3023,7 +3023,7 @@ fn standalone(
         &mut decoded.records.design_parameter_scopes,
         &std::collections::BTreeMap::new(),
     )?;
-    decoded.body.losses.extend(owned);
+    decoded.body.losses.extend(owned.losses);
     let root_identity = crate::tree::state_root_definition(ctx, &mut decoded.ir)?;
     decoded.body.losses.extend(root_identity);
     crate::design::decode::units::state_document_units(

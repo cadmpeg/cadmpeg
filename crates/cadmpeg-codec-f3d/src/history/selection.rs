@@ -1409,18 +1409,15 @@ pub(crate) fn bind_mirror_selection_planes(
         construction.plane = None;
         construction.assumed_plane_scope = None;
         construction.construction_plane_scope = None;
-        let (Some(selection_record_index), Some(state_id), Some(previous_state_id)) = (
-            construction.plane_selection_record_index,
-            history_state_id,
-            previous_history_state_id,
-        ) else {
+        let Some(selection_record_index) = construction.plane_selection_record_index else {
             continue;
         };
-        let Some((history, _, _)) =
-            unique_history_state_pair(histories, state_id, previous_state_id)
-        else {
-            continue;
-        };
+        let history_context = history_state_id.zip(previous_history_state_id).and_then(
+            |(state_id, previous_state_id)| {
+                unique_history_state_pair(histories, state_id, previous_state_id)
+                    .map(|(history, _, _)| (history, previous_state_id))
+            },
+        );
         let mut matching_groups = groups.iter().filter(|group| {
             crate::ids::native_stream(&group.id) == stream.as_deref()
                 && group.scope_record_index == record_index
@@ -1502,6 +1499,9 @@ pub(crate) fn bind_mirror_selection_planes(
                 crate::design::decode::meta::OriginClassification::NotOrigin
                     if construction_plane_identity =>
                 {
+                    if history_context.is_none() {
+                        continue;
+                    }
                     let Some(scope_record_index) = u32::try_from(operand.primary_identity)
                         .ok()
                         .and_then(|identity| identity.checked_add(1))
@@ -1522,6 +1522,9 @@ pub(crate) fn bind_mirror_selection_planes(
                     continue;
                 }
                 crate::design::decode::meta::OriginClassification::NotOrigin => {
+                    let Some((_, previous_state_id)) = history_context else {
+                        continue;
+                    };
                     let mut local_ids = vec![operand.primary_identity];
                     local_ids.extend(
                         identity
@@ -1563,6 +1566,9 @@ pub(crate) fn bind_mirror_selection_planes(
                 }
             }
         } else if let Some(operand) = matching_face_operand {
+            let Some((history, previous_state_id)) = history_context else {
+                continue;
+            };
             historical_mirror_face_operand_plane(operand, history, previous_state_id)
         } else {
             continue;
