@@ -21,6 +21,7 @@ const EPS_REGION: f64 = 1.0e-9;
 
 type Circle = ([f64; 2], f64);
 
+#[derive(Clone, Copy)]
 struct CircularArc {
     circle: Circle,
     endpoints: [[f64; 2]; 2],
@@ -28,8 +29,14 @@ struct CircularArc {
     span: f64,
 }
 
+#[derive(Clone, Copy)]
+enum RegionEdge {
+    Segment { start: [f64; 2], end: [f64; 2] },
+    Arc(CircularArc),
+}
+
 struct OuterRegion {
-    polygon: Vec<[f64; 2]>,
+    edges: Vec<RegionEdge>,
     bounds: [[f64; 2]; 2],
 }
 
@@ -77,13 +84,6 @@ fn projected_ring(
         return None;
     }
     Some(ProjectedRing { polygon, world })
-}
-
-fn cross(first: [f64; 2], second: [f64; 2], point: [f64; 2]) -> f64 {
-    (second[0] - first[0]).mul_add(
-        point[1] - first[1],
-        -(second[1] - first[1]) * (point[0] - first[0]),
-    )
 }
 
 fn arc_contains(arc: &CircularArc, point: [f64; 2]) -> bool {
@@ -247,23 +247,16 @@ fn simple_polygon(polygon: &[[f64; 2]]) -> bool {
 fn outer_region(
     lp: &crate::topology::Loop,
     surface: &SurfaceGeometry,
-    polygon: Vec<[f64; 2]>,
+    polygon: &[[f64; 2]],
     world: &[[Point3; 2]],
     evidence: NativeCurveEvidence<'_>,
-    allow_nonconvex: bool,
 ) -> Option<OuterRegion> {
     let SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(plane)) = surface else {
         return None;
     };
-    if allow_nonconvex {
-        simple_polygon(&polygon).then_some(())?;
-    } else {
-        crate::decode::sweep::revolution_cap::convex_polygon_contains_circles(&polygon, &[])
-            .then_some(())?;
-    }
-    let winding = cross(polygon[0], polygon[1], polygon[2]).signum();
+    simple_polygon(polygon).then_some(())?;
     let mut bounds = [[f64::INFINITY; 2], [f64::NEG_INFINITY; 2]];
-    for point in &polygon {
+    for point in polygon {
         for axis in 0..2 {
             bounds[0][axis] = bounds[0][axis].min(point[axis]);
             bounds[1][axis] = bounds[1][axis].max(point[axis]);
@@ -274,6 +267,7 @@ fn outer_region(
         .iter()
         .map(|half_edge| evidence.model_curve(half_edge.curve_id))
         .collect::<Option<_>>()?;
+    let mut edges = Vec::with_capacity(polygon.len());
     let mut arcs = Vec::new();
     for (index, curve) in edge_curves.iter().enumerate() {
         let geometry = evidence.source_carriers.curve_geometry(curve);
@@ -286,6 +280,11 @@ fn outer_region(
                     (delta.cross(direction).norm() <= EPS_REGION * delta.norm().max(1.0))
                         .then_some(())?;
                 }
+                let next = (index + 1) % polygon.len();
+                edges.push(RegionEdge::Segment {
+                    start: polygon[index],
+                    end: polygon[next],
+                });
             }
             CurveGeometry::Solved(SolvedCurveGeometry::Circle(circle)) => {
                 let normal = plane.frame().axis().as_raw();
@@ -296,13 +295,7 @@ fn outer_region(
                 .then_some(())?;
                 let [start, end] = curve.parameter_range?.endpoints();
                 let span = (end - start).abs();
-                (span > EPS_REGION
-                    && if allow_nonconvex {
-                        span < std::f64::consts::TAU - EPS_REGION
-                    } else {
-                        span <= std::f64::consts::PI + EPS_REGION
-                    })
-                .then_some(())?;
+                (span > EPS_REGION && span < std::f64::consts::TAU - EPS_REGION).then_some(())?;
                 let reference = circle.frame().reference().as_raw();
                 let transverse = circle.frame().axis().as_raw().cross(*reference);
                 let project = |angle: f64| {
@@ -320,13 +313,6 @@ fn outer_region(
                         && parameter_points_agree(first, polygon[next])))
                 .then_some(())?;
                 let middle = project(start.midpoint(end))?;
-                let chord_length = (polygon[next][0] - polygon[index][0])
-                    .hypot(polygon[next][1] - polygon[index][1]);
-                if !allow_nonconvex {
-                    (winding * cross(polygon[index], polygon[next], middle)
-                        < -EPS_REGION * chord_length * chord_length.max(1.0))
-                    .then_some(())?;
-                }
                 let center = cadmpeg_ir::eval::analytic_surface_parameters(surface, center)?.get();
                 let carrier = ([center.u, center.v], circle.radius().get());
                 let bounded_arc = CircularArc {
@@ -360,11 +346,171 @@ fn outer_region(
                     *upper = upper.max(coordinate + carrier.1);
                 }
                 arcs.push(bounded_arc);
+                edges.push(RegionEdge::Arc(bounded_arc));
             }
             _ => return None,
         }
     }
-    Some(OuterRegion { polygon, bounds })
+    Some(OuterRegion { edges, bounds })
+}
+
+fn point_arc_distance(point: [f64; 2], arc: &CircularArc) -> f64 {
+    let center = arc.circle.0;
+    let distance = (point[0] - center[0]).hypot(point[1] - center[1]);
+    if !distance.is_finite() {
+        return f64::NAN;
+    }
+    if arc_contains(arc, point) {
+        (distance - arc.circle.1).abs()
+    } else {
+        let endpoint_distance =
+            |endpoint: [f64; 2]| (point[0] - endpoint[0]).hypot(point[1] - endpoint[1]);
+        endpoint_distance(arc.endpoints[0]).min(endpoint_distance(arc.endpoints[1]))
+    }
+}
+
+fn region_point_inside(region: &OuterRegion, point: [f64; 2]) -> Option<bool> {
+    if point.iter().any(|value| !value.is_finite()) {
+        return None;
+    }
+    let mut vertices = Vec::new();
+    for edge in &region.edges {
+        match edge {
+            RegionEdge::Segment { start, end } => {
+                vertices.push(*start);
+                vertices.push(*end);
+            }
+            RegionEdge::Arc(arc) => {
+                vertices.push(arc.endpoints[0]);
+                vertices.push(arc.endpoints[1]);
+            }
+        }
+    }
+    let scale = vertices
+        .iter()
+        .flatten()
+        .chain(point.iter())
+        .map(|value| value.abs())
+        .fold(1.0_f64, f64::max);
+    let tolerance = EPS_REGION * scale;
+    let avoid_tolerance = tolerance * 1024.0;
+    let direction = (0..32).find_map(|index| {
+        let angle = 0.314_159_265_358_979_3 + f64::from(index) * 0.754_877_666_246_631_6;
+        let direction = [angle.cos(), angle.sin()];
+        vertices
+            .iter()
+            .all(|vertex| {
+                let delta = [vertex[0] - point[0], vertex[1] - point[1]];
+                (direction[0] * delta[1] - direction[1] * delta[0]).abs() > avoid_tolerance
+            })
+            .then_some(direction)
+    })?;
+    let mut crossings = 0_usize;
+    for edge in &region.edges {
+        match edge {
+            RegionEdge::Segment { start, end } => {
+                let delta = [end[0] - start[0], end[1] - start[1]];
+                let denominator = direction[0] * delta[1] - direction[1] * delta[0];
+                if !denominator.is_finite() || denominator == 0.0 {
+                    continue;
+                }
+                let offset = [start[0] - point[0], start[1] - point[1]];
+                let along = (offset[0] * delta[1] - offset[1] * delta[0]) / denominator;
+                let segment = (offset[0] * direction[1] - offset[1] * direction[0]) / denominator;
+                if along > 0.0 && segment > 0.0 && segment < 1.0 {
+                    crossings += 1;
+                }
+            }
+            RegionEdge::Arc(arc) => {
+                let offset = [point[0] - arc.circle.0[0], point[1] - arc.circle.0[1]];
+                let projection = offset[0] * direction[0] + offset[1] * direction[1];
+                let constant =
+                    offset[0] * offset[0] + offset[1] * offset[1] - arc.circle.1 * arc.circle.1;
+                let discriminant = projection * projection - constant;
+                if !discriminant.is_finite() || discriminant <= 0.0 {
+                    continue;
+                }
+                let root = discriminant.sqrt();
+                if root <= tolerance {
+                    continue;
+                }
+                for along in [-projection - root, -projection + root] {
+                    if along <= 0.0 {
+                        continue;
+                    }
+                    let candidate = [
+                        point[0] + along * direction[0],
+                        point[1] + along * direction[1],
+                    ];
+                    if arc_contains(arc, candidate) {
+                        crossings += 1;
+                    }
+                }
+            }
+        }
+    }
+    Some(crossings % 2 == 1)
+}
+
+fn region_strictly_contains_circle(region: &OuterRegion, circle: Circle) -> bool {
+    let (center, radius) = circle;
+    if center.iter().any(|value| !value.is_finite()) || !radius.is_finite() || radius <= 0.0 {
+        return false;
+    }
+    let scale = region
+        .edges
+        .iter()
+        .flat_map(|edge| match edge {
+            RegionEdge::Segment { start, end } => [start[0], start[1], end[0], end[1]],
+            RegionEdge::Arc(arc) => [
+                arc.circle.0[0] + arc.circle.1,
+                arc.circle.0[1] + arc.circle.1,
+                arc.circle.0[0] - arc.circle.1,
+                arc.circle.0[1] - arc.circle.1,
+            ],
+        })
+        .chain([center[0], center[1], radius])
+        .map(f64::abs)
+        .fold(1.0_f64, f64::max);
+    let margin = radius + EPS_REGION * scale;
+    let Some(finite_center) =
+        cadmpeg_ir::units::FinitePoint2::new(Point2::new(center[0], center[1]))
+    else {
+        return false;
+    };
+    let clear = region.edges.iter().all(|edge| match edge {
+        RegionEdge::Segment { start, end } => {
+            let [Some(first), Some(second)] = [*start, *end]
+                .map(|point| cadmpeg_ir::units::FinitePoint2::new(Point2::new(point[0], point[1])))
+            else {
+                return false;
+            };
+            cadmpeg_ir::math::planar::point_segment_distance(finite_center, first, second) > margin
+        }
+        RegionEdge::Arc(arc) => point_arc_distance(center, arc) > margin,
+    });
+    clear && region_point_inside(region, center) == Some(true)
+}
+
+fn chord_arc_outer_region(polygon: &[[f64; 2]], conservative: &[[f64; 2]]) -> Option<OuterRegion> {
+    crate::decode::sweep::revolution_cap::convex_polygon_contains_circles(polygon, &[])
+        .then_some(())?;
+    let mut bounds = [[f64::INFINITY; 2], [f64::NEG_INFINITY; 2]];
+    for point in conservative {
+        for axis in 0..2 {
+            bounds[0][axis] = bounds[0][axis].min(point[axis]);
+            bounds[1][axis] = bounds[1][axis].max(point[axis]);
+        }
+    }
+    let edges = polygon
+        .iter()
+        .enumerate()
+        .map(|(index, point)| RegionEdge::Segment {
+            start: *point,
+            end: polygon[(index + 1) % polygon.len()],
+        })
+        .collect();
+    Some(OuterRegion { edges, bounds })
 }
 
 pub(super) fn partition<'a>(
@@ -378,13 +524,13 @@ pub(super) fn partition<'a>(
 ) -> Result<Option<Vec<Vec<&'a crate::topology::Loop>>>, cadmpeg_core::CodecError> {
     let mut outer = Vec::new();
     let mut holes = Vec::new();
-    let allow_nonconvex = loops.iter().all(|lp| lp.half_edges().len() != 2);
     for lp in loops {
         let Some(ProjectedRing { polygon, world }) =
             projected_ring(lp, face.1, incidence, vertices)
         else {
             return Ok(None);
         };
+        let mut oriented_segments = Vec::new();
         for (index, edge) in lp.half_edges().iter().enumerate() {
             let Some(candidates) = pcurves.get(&(edge.curve_id, face.0)) else {
                 continue;
@@ -402,23 +548,44 @@ pub(super) fn partition<'a>(
             {
                 return Ok(None);
             }
+            oriented_segments.push(selection.endpoints);
         }
         if polygon.len() == 2 {
-            let Some(circle) =
+            if let Some(circle) =
                 bounded_planar_circle_loop_parameters(lp, &polygon, face.1, evidence)
+            {
+                holes.push((*lp, circle));
+                continue;
+            }
+            let world_segments: Vec<_> = world
+                .iter()
+                .map(|segment| segment.map(|point| [point.x, point.y, point.z]))
+                .collect();
+            let pcurve_segments =
+                (oriented_segments.len() == 2).then_some(oriented_segments.as_slice());
+            let Some(chord_arc) = super::proved_chord_arc_loop(
+                lp,
+                face.1,
+                pcurve_segments,
+                &world_segments,
+                evidence,
+            ) else {
+                return Ok(None);
+            };
+            let Some(region) =
+                chord_arc_outer_region(&chord_arc.inscribed, &chord_arc.circumscribed)
             else {
                 return Ok(None);
             };
-            holes.push((*lp, circle));
+            outer.push((*lp, region));
         } else {
-            let Some(region) = outer_region(lp, face.1, polygon, &world, evidence, allow_nonconvex)
-            else {
+            let Some(region) = outer_region(lp, face.1, &polygon, &world, evidence) else {
                 return Ok(None);
             };
             outer.push((*lp, region));
         }
     }
-    if outer.len() < 2 {
+    if outer.is_empty() {
         return Ok(None);
     }
     for (index, (_, first)) in outer.iter().enumerate() {
@@ -443,11 +610,7 @@ pub(super) fn partition<'a>(
     for (lp, circle) in holes {
         let Some(index) =
             exactly_one(outer.iter().enumerate().filter_map(|(index, (_, region))| {
-                crate::decode::sweep::revolution_cap::convex_polygon_contains_circles(
-                    &region.polygon,
-                    &[circle],
-                )
-                .then_some(index)
+                region_strictly_contains_circle(region, circle).then_some(index)
             }))
         else {
             return Ok(None);

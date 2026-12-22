@@ -1395,3 +1395,193 @@ fn exact_second_with_bases_bit_identical_to_exact_path() {
         }
     }
 }
+
+#[test]
+fn foot_jet_with_hint_matches_exact_first_order_and_bounds_second() {
+    use crate::eval::{
+        nurbs_surface_foot_jet_with_hint, nurbs_surface_partials, nurbs_surface_partials_with_hint,
+        nurbs_surface_second_partials,
+    };
+    let surface = bicubic(
+        |u, v| {
+            Point3::new(
+                2.0 * u + 0.5 * v * v,
+                3.0 * v - 0.25 * u * u,
+                0.7 * u * v + 0.3 * u * u * u - 0.1 * v * v * v + 4.0,
+            )
+        },
+        None,
+    );
+    let mut partials_hint = None;
+    let mut foot_hint = None;
+    for [u, v] in [[0.15, 0.2], [0.35, 0.45], [0.6, 0.8], [0.9, 0.25]] {
+        let exact = nurbs_surface_second_partials(EvaluationAdmission::Standard, &surface, u, v)
+            .expect("exact jet");
+        let p_plain = nurbs_surface_partials(EvaluationAdmission::Standard, &surface, u, v)
+            .expect("plain partials");
+        let p_hint = nurbs_surface_partials_with_hint(
+            EvaluationAdmission::Standard,
+            &surface,
+            u,
+            v,
+            &mut partials_hint,
+        )
+        .expect("hinted partials");
+        assert!(partials_hint.is_some());
+        assert_eq!(p_plain, p_hint);
+
+        let jet = nurbs_surface_foot_jet_with_hint(
+            EvaluationAdmission::Standard,
+            &surface,
+            u,
+            v,
+            &mut foot_hint,
+        )
+        .expect("foot jet");
+        assert!(foot_hint.is_some());
+        let rel = |a: f64, b: f64| {
+            let scale = a.abs().max(b.abs()).max(1.0);
+            (a - b).abs() / scale
+        };
+        for (a, b) in [
+            (jet.point.get().x, exact.point.get().x),
+            (jet.point.get().y, exact.point.get().y),
+            (jet.point.get().z, exact.point.get().z),
+            (jet.du.get().x, exact.du.get().x),
+            (jet.du.get().y, exact.du.get().y),
+            (jet.du.get().z, exact.du.get().z),
+            (jet.dv.get().x, exact.dv.get().x),
+            (jet.dv.get().y, exact.dv.get().y),
+            (jet.dv.get().z, exact.dv.get().z),
+        ] {
+            assert!(
+                rel(a, b) <= 1.0e-12,
+                "first-order rel diff {} ({a} vs {b})",
+                rel(a, b)
+            );
+        }
+        if let Some([duu, duv, dvv]) = jet.second {
+            let exact_second = [exact.duu.get(), exact.duv.get(), exact.dvv.get()];
+            for (got, want) in [duu.get(), duv.get(), dvv.get()]
+                .into_iter()
+                .zip(exact_second)
+            {
+                for (a, b) in [(got.x, want.x), (got.y, want.y), (got.z, want.z)] {
+                    assert!(a.is_finite());
+                    assert!(
+                        rel(a, b) <= 1.0e-3,
+                        "second-order rel diff {} ({a} vs {b})",
+                        rel(a, b)
+                    );
+                }
+            }
+        }
+    }
+    // Also verify a planar bilinear patch accepts zero second partials cleanly.
+    let planar = NurbsSurface::from_lanes(
+        NurbsSurfaceAxis::new(1, vec![0.0, 0.0, 1.0, 1.0], false),
+        NurbsSurfaceAxis::new(1, vec![0.0, 0.0, 1.0, 1.0], false),
+        NurbsSurfaceLanes::new(
+            vec![
+                vec![Point3::new(0.0, 0.0, 2.0), Point3::new(0.0, 3.0, 2.0)],
+                vec![Point3::new(4.0, 0.0, 2.0), Point3::new(4.0, 3.0, 2.0)],
+            ],
+            None,
+        ),
+        false,
+    )
+    .unwrap();
+    let mut planar_hint = None;
+    let planar_jet = nurbs_surface_foot_jet_with_hint(
+        EvaluationAdmission::Standard,
+        &planar,
+        0.4,
+        0.7,
+        &mut planar_hint,
+    )
+    .expect("planar foot jet");
+    let planar_second = planar_jet
+        .second
+        .expect("planar twist-free patch accepts zero second");
+    for v in planar_second {
+        let raw = v.get();
+        assert_eq!([raw.x, raw.y, raw.z], [0.0, 0.0, 0.0]);
+    }
+}
+
+#[test]
+fn bezier_span_fast_matches_exact_within_1e12() {
+    for degree in [2_usize, 3] {
+        for knots in [
+            [vec![0.0; degree + 1], vec![1.0; degree + 1]].concat(),
+            [vec![-2.5; degree + 1], vec![3.75; degree + 1]].concat(),
+            [vec![0.0; degree + 1], vec![0.4], vec![1.0; degree + 1]].concat(),
+        ] {
+            let count = knots.len() - degree - 1;
+            let (t0, t1) = (knots[0], *knots.last().unwrap());
+            for step in 0..=40 {
+                let u = f64::from(step) / 40.0;
+                let t = t0 + (t1 - t0) * u;
+                let mut exact = super::AxisBasis::<4>::EMPTY;
+                exact
+                    .fill::<2>(&knots, degree, count, t, None, true)
+                    .unwrap();
+                let mut fast = super::AxisBasis::<4>::EMPTY;
+                fast.fill_fast::<2, false>(&knots, degree, count, t, None, true)
+                    .unwrap();
+                assert_eq!(fast.span, exact.span);
+                assert_eq!(fast.value_work(), exact.value_work());
+                for level in 0..=2 {
+                    let scale = exact
+                        .level(level)
+                        .iter()
+                        .fold(1.0_f64, |acc, v| acc.max(v.abs()));
+                    for (&f, &e) in fast.level(level).iter().zip(exact.level(level)) {
+                        assert!(
+                            (f - e).abs() / scale <= EPS_FAST_RELATIVE,
+                            "deg={degree} knots={knots:?} t={t} level={level}: fast={f} exact={e}"
+                        );
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn fast_curve_second_derivative_matches_exact_within_1e12() {
+    let mut random = Lcg(97);
+    let mut checked = 0;
+    for _ in 0..800 {
+        let curve = random_curve(&mut random, 2.0, 0.5);
+        let t = curve_parameter(&mut random, curve.knots());
+        let poles = curve.pole_rows();
+        let Some((fast, _)) = super::curve_second_derivative_fast(
+            usize::try_from(curve.degree()).unwrap(),
+            curve.knots(),
+            poles.count(),
+            |i| poles.point_at(i),
+            |i| poles.weight_at(i),
+            t,
+            true,
+        ) else {
+            continue;
+        };
+        let geometry =
+            crate::geometry::CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(curve.clone()));
+        EXACT_ONLY.set(true);
+        let exact =
+            crate::eval::curve_second_derivative(EvaluationAdmission::Standard, &geometry, t)
+                .expect("exact curve second derivative");
+        EXACT_ONLY.set(false);
+        let fast = fast.map(FiniteReal::get);
+        let exact = [exact.x, exact.y, exact.z];
+        let diff = relative(&[fast], &[exact], 0);
+        assert!(
+            diff <= EPS_FAST_RELATIVE,
+            "curve second derivative rel diff {diff}: fast={fast:?} exact={exact:?}"
+        );
+        checked += 1;
+    }
+    assert!(checked > 200, "checked={checked}");
+}

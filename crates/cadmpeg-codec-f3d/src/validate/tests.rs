@@ -54,6 +54,7 @@ mod face_group_members;
 mod face_operand;
 mod fillet_group;
 mod history_transitions;
+mod inline_meshes;
 mod joint_activation;
 mod move_transform;
 mod operand_group_carrier;
@@ -942,6 +943,7 @@ fn validation_checks_generic_sweep_group_carriers() {
     {
         let value = Some(DesignPathFeatureConstruction::Sweep(
             crate::records::feature::path_features::DesignSweepConstruction {
+                profile_scaling: None,
                 operation: DesignExtrudeOperation::NewBody,
                 operation_offset: 0,
                 values: crate::test_support::reals([0.0; 6]).to_vec(),

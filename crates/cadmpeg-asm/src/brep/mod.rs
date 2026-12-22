@@ -273,34 +273,63 @@ pub struct ChainOrder {
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
 struct AsmBrepWire {
+    /// Bodies.
     bodies: Vec<Body>,
+    /// Regions.
     regions: Vec<Region>,
+    /// Shells.
     shells: Vec<Shell>,
+    /// Faces.
     faces: Vec<Face>,
+    /// Loops.
     loops: Vec<Loop>,
+    /// Coedges.
     coedges: Vec<Coedge>,
+    /// Edges.
     edges: Vec<Edge>,
+    /// Vertices.
     vertices: Vec<Vertex>,
+    /// Points.
     points: Vec<Point>,
+    /// Analytic surface carriers.
     surfaces: Vec<Surface>,
+    /// Analytic curve carriers.
     curves: Vec<Curve>,
+    /// Parameter-space curve carriers.
     pcurves: Vec<Pcurve>,
+    /// Native procedural definitions for solved surface carriers.
     procedural_surfaces: Vec<(SurfaceId, ProceduralSurface)>,
+    /// Native procedural definitions for solved curve caches.
     procedural_curves: Vec<(CurveId, ProceduralCurve)>,
+    /// Kernel continuity classifications stored on solved edges.
     edge_continuities: Vec<EdgeContinuity>,
+    /// Native owner-coedge selectors stored on solved edges.
     edge_ownerships: Vec<EdgeOwnership>,
+    /// Native owner-edge and endpoint-slot fields stored on solved vertices.
     vertex_ownerships: Vec<VertexOwnership>,
+    /// Native sidedness fields stored on solved faces.
     face_sidedness: Vec<FaceSidedness>,
+    /// Native Design-join key field for every emitted face, including null keys.
     face_native_keys: Vec<FaceNativeKey>,
+    /// Native parameter intervals stored on tolerant coedges.
     tolerant_coedge_parameters: Vec<TolerantCoedgeParameters>,
+    /// Native trailing fields stored on tolerant edges.
     tolerant_edge_tails: Vec<TolerantEdgeTail>,
+    /// Native trailing fields stored on tolerant vertices.
     tolerant_vertex_tails: Vec<TolerantVertexTail>,
+    /// Zero-payload mesh-surface records used by emitted faces.
     mesh_surface_sentinels: Vec<MeshSurfaceSentinel>,
+    /// Native rotation/reflection/shear classifications stored on transforms.
     transform_hints: Vec<TransformHints>,
+    /// Native Design-join key field for every emitted body, including null keys.
     body_native_keys: Vec<BodyNativeKey>,
+    /// Native wire records projected onto solved shells.
     wire_topologies: Vec<WireTopology>,
+    /// Linked source-native attributes.
     attributes: Vec<SourceAttribute>,
+    /// Undecoded carrier records preserved verbatim.
     unknowns: Vec<UnknownRecord>,
+    /// Loss accounting for the report.
     stats: Stats,
 }
 

@@ -130,3 +130,148 @@ fn records_at_one_offset_of_two_streams_of_one_section_are_two_parts() {
             .expect("each part commits once");
     }
 }
+
+/// A shell of one face per point on one torus, each bounded by its vertex.
+/// Multiple faces share a pole vertex on the torus of major radius magnitude 3 mm
+/// and minor radius 5 mm.
+fn spindle_torus_brep(major: f64, points: &[[f64; 3]]) -> crate::brep::site::Brep {
+    use cadmpeg_parasolid::test_support::xt_nodes::XtNodes;
+    const POLE: u16 = 100;
+    let mut nodes = XtNodes::new();
+    nodes
+        .body(2, 3, 3, 5)
+        .region(5, 2, 3, (1, 1), b'S')
+        .shell(3, 2, 5, 10);
+    nodes.torus(4, [0.0; 3], [0.0, 0.0, 1.0], major, 0.005, [1.0, 0.0, 0.0]);
+    for (i, point) in points.iter().enumerate() {
+        let id = 10 + u16::try_from(i).unwrap() * 10;
+        let next = if i + 1 == points.len() { 1 } else { id + 10 };
+        let previous = if i == 0 { 1 } else { id - 10 };
+        nodes.face(id, 3, id + 1, 4, true, (next, previous), 1);
+        let pole_loop = if points.len() > 1 { id + 5 } else { 1 };
+        nodes.loop_(id + 1, id + 2, id, pole_loop);
+        nodes
+            .fin(id + 2, id + 1, id + 2, id + 2, id + 3, 1, 1, true)
+            .byte_at(22, b'?');
+        nodes.vertex(id + 3, id + 2, id + 4).point(id + 4, *point);
+        if points.len() > 1 {
+            nodes.loop_(id + 5, id + 6, id, 1);
+            nodes
+                .fin(id + 6, id + 5, id + 6, id + 6, POLE, 1, 1, true)
+                .byte_at(22, b'?');
+        }
+    }
+    if points.len() > 1 {
+        nodes
+            .vertex(POLE, 16, POLE + 1)
+            .point(POLE + 1, [0.0, 0.0, 0.004]);
+    }
+    let stream = syn::parasolid_with_body(
+        syn::PLAIN_DESCRIPTION,
+        syn::BODY_SCHEMA,
+        &nodes.stream_body(),
+    );
+    let header = crate::parasolid::stream_header(&stream)
+        .expect("header reads")
+        .expect("transmit header");
+    let ctx = cadmpeg_core::decode::test_support::service_decode_context();
+    super::decode_bodies(
+        &ctx,
+        &[super::BodyStream::new(
+            &stream,
+            &header,
+            cadmpeg_ir::stream_name!("parasolid@0"),
+        )],
+        &cadmpeg_ir::stream_name!("parasolid"),
+    )
+    .expect("spindle torus stream decodes")
+}
+
+fn has_loss(brep: &crate::brep::site::Brep, code: crate::loss::SldprtLossCode) -> bool {
+    let target = code.note("").code;
+    brep.losses.iter().any(|loss| loss.code == target)
+}
+
+#[test]
+fn spindle_torus_selects_outer_and_inner_sheets_for_both_major_signs() {
+    use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
+    for major in [0.003, -0.003] {
+        for (point, expected) in [([0.008, 0.0, 0.0], true), ([0.002, 0.0, 0.0], false)] {
+            let brep = spindle_torus_brep(major, &[point]);
+            assert_eq!(brep.faces.len(), 1);
+            assert_eq!(brep.procedural_surfaces.len(), 1);
+            assert!(matches!(
+                brep.procedural_surfaces[0].definition(),
+                ProceduralSurfaceDefinition::DegenerateTorus { select_outer }
+                    if *select_outer == expected
+            ));
+            assert!(!has_loss(
+                &brep,
+                crate::loss::SldprtLossCode::SurfaceTorusSheetUnresolved
+            ));
+            assert!(!has_loss(
+                &brep,
+                crate::loss::SldprtLossCode::SurfaceTorusSheetAssumed
+            ));
+        }
+    }
+}
+
+#[test]
+fn spindle_torus_outside_both_tolerances_reports_assumed_sheet() {
+    use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
+    let brep = spindle_torus_brep(0.003, &[[0.0081, 0.0, 0.0]]);
+    assert_eq!(brep.procedural_surfaces.len(), 1);
+    assert!(matches!(
+        brep.procedural_surfaces[0].definition(),
+        ProceduralSurfaceDefinition::DegenerateTorus { select_outer: true }
+    ));
+    assert!(has_loss(
+        &brep,
+        crate::loss::SldprtLossCode::SurfaceTorusSheetAssumed
+    ));
+}
+
+#[test]
+fn spindle_torus_faces_on_different_sheets_report_unresolved() {
+    let brep = spindle_torus_brep(0.003, &[[0.008, 0.0, 0.0], [0.002, 0.0, 0.0]]);
+    assert_eq!(brep.faces.len(), 2, "{:?}", brep.losses);
+    assert!(brep.procedural_surfaces.is_empty());
+    assert!(has_loss(
+        &brep,
+        crate::loss::SldprtLossCode::SurfaceTorusSheetUnresolved
+    ));
+    assert!(brep
+        .losses
+        .iter()
+        .any(|loss| loss.message.contains("outer sheet") && loss.message.contains("inner sheet")));
+}
+
+#[test]
+fn spindle_torus_with_only_pole_boundary_reports_unresolved() {
+    let brep = spindle_torus_brep(0.003, &[[0.0, 0.0, 0.004]]);
+    assert_eq!(brep.faces.len(), 1);
+    assert!(brep.procedural_surfaces.is_empty());
+    assert!(has_loss(
+        &brep,
+        crate::loss::SldprtLossCode::SurfaceTorusSheetUnresolved
+    ));
+    assert!(brep.losses.iter().any(|loss| loss
+        .message
+        .contains("no boundary point away from the poles")));
+}
+
+#[test]
+fn ring_torus_stays_plain_without_sheet_losses() {
+    let brep = spindle_torus_brep(0.007, &[[0.012, 0.0, 0.0]]);
+    assert_eq!(brep.faces.len(), 1);
+    assert!(brep.procedural_surfaces.is_empty());
+    assert!(!has_loss(
+        &brep,
+        crate::loss::SldprtLossCode::SurfaceTorusSheetUnresolved
+    ));
+    assert!(!has_loss(
+        &brep,
+        crate::loss::SldprtLossCode::SurfaceTorusSheetAssumed
+    ));
+}

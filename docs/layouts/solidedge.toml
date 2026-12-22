@@ -517,6 +517,81 @@ source = "spec"
 anchor = "| 292 | `u32` `0x10`, `u32` `0x80000000`, `u32` identifier of the plane |"
 
 [[record]]
+name = "profile_extended"
+note = "The frame fields are shared with the profile record. The member and plane references have the extended offsets."
+kind = "byte"
+parsed_by = "crates/cadmpeg-codec-solidedge/src/sketches.rs"
+section = "5.1"
+anchor = "An extended profile has the same frame fields and these references:"
+size = 312
+
+[[record.gap]]
+offset = 0
+size = 26
+note = "§5.1 states no field before the origin."
+
+[[record.field]]
+name = "origin"
+offset = 26
+type = "f64[3]"
+source = "spec"
+anchor = "| 26 | three `f64`: origin in model space |"
+
+[[record.field]]
+name = "normal"
+offset = 50
+type = "f64[3]"
+source = "spec"
+anchor = "| 50 | three `f64`: vector `A`, the plane normal |"
+
+[[record.field]]
+name = "x_axis"
+offset = 74
+type = "f64[3]"
+source = "spec"
+anchor = "| 74 | three `f64`: vector `B`, the local x axis |"
+
+[[record.gap]]
+offset = 98
+size = 50
+note = "§5.1 states no field between the local x axis and the profile-2d identifier."
+
+[[record.field]]
+name = "profile_2d"
+offset = 148
+type = "u32"
+source = "spec"
+anchor = "| 148 | `u32` identifier of the `CLSID_JProfile2d` object |"
+
+[[record.gap]]
+offset = 152
+size = 148
+note = "§5.1 states no field between the profile-2d identifier and the plane reference."
+
+[[record.field]]
+name = "plane_marker_a"
+offset = 300
+type = "u32"
+value = 0x10
+source = "spec"
+anchor = "| 300 | `u32` `0x10`, `u32` `0x80000000`, `u32` identifier of the plane |"
+
+[[record.field]]
+name = "plane_marker_b"
+offset = 304
+type = "u32"
+value = 0x80000000
+source = "spec"
+anchor = "| 300 | `u32` `0x10`, `u32` `0x80000000`, `u32` identifier of the plane |"
+
+[[record.field]]
+name = "plane"
+offset = 308
+type = "u32"
+source = "spec"
+anchor = "| 300 | `u32` `0x10`, `u32` `0x80000000`, `u32` identifier of the plane |"
+
+[[record]]
 name = "profile_2d"
 kind = "byte"
 parsed_by = "crates/cadmpeg-codec-solidedge/src/sketches.rs"
@@ -652,10 +727,12 @@ type = "f64"
 source = "spec"
 anchor = "object offsets 10, 18 and 26 are the centre x, y and the radius."
 
-[[record.gap]]
+[[record.field]]
+name = "direction"
 offset = 34
-size = 1
-note = "§5.2 states no field between the radius and the start angle."
+type = "u8"
+source = "spec"
+anchor = "The byte at offset 34 is the direction in"
 
 [[record.field]]
 name = "start_angle"
@@ -5398,7 +5475,19 @@ note = "Offsets are relative to the end of the function name."
 
 [[record.gap]]
 offset = 0
-size = 124
+size = 68
+note = "Other feature fields."
+
+[[record.field]]
+name = "profile"
+offset = 68
+type = "u32"
+source = "spec"
+anchor = "| 68 | the `CLSID_JProfile` open profile (§5.3) |"
+
+[[record.gap]]
+offset = 72
+size = 52
 note = "Other feature fields."
 
 [[record.field]]
@@ -5635,7 +5724,7 @@ parsed_by = "crates/cadmpeg-codec-solidedge/src/sheet_metal/unfold/bends.rs"
 section = "15.6"
 anchor = "| `16` | circular arc | 97 |"
 size = 97
-note = "Offsets are relative to the kind byte."
+note = "Offsets are relative to the kind byte. Topology proxy geometry in section 7.6 uses the same vector offsets and arc end-angle offset."
 
 [[record.field]]
 name = "kind"
@@ -6610,3 +6699,57 @@ offset = 108
 type = "bytes[3]"
 source = "spec"
 anchor = "and 3 bytes"
+
+[[record]]
+name = "feature_predecessor"
+kind = "byte"
+parsed_by = "crates/cadmpeg-codec-solidedge/src/features.rs"
+section = "4.2"
+anchor = "function-name end + 40"
+size = 44
+
+[[record.gap]]
+offset = 0
+size = 40
+note = "Offsets start after the counted function name."
+
+[[record.field]]
+name = "previous"
+offset = 40
+type = "u32"
+source = "spec"
+anchor = "function-name end + 40"
+
+[[record]]
+name = "part_owner_rollback"
+kind = "byte"
+parsed_by = "crates/cadmpeg-codec-solidedge/src/features.rs"
+section = "4.3"
+anchor = "`JMTransmigrateAssocFunction` and its zero byte"
+size = 72
+
+[[record.gap]]
+offset = 0
+size = 60
+note = "Offsets start after the zero byte of the function name."
+
+[[record.field]]
+name = "marker"
+offset = 60
+type = "u32"
+source = "spec"
+anchor = "60, 64 and 68 are `16`, `0x80000000`"
+
+[[record.field]]
+name = "flags"
+offset = 64
+type = "u32"
+source = "spec"
+anchor = "60, 64 and 68 are `16`, `0x80000000`"
+
+[[record.field]]
+name = "last_feature"
+offset = 68
+type = "u32"
+source = "spec"
+anchor = "60, 64 and 68 are `16`, `0x80000000`"

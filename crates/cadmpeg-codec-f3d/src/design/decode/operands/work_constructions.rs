@@ -309,7 +309,14 @@ pub(crate) fn bind_work_plane_input_selections(
                 scope, placements,
             )
             .map(|placement| placement.fields.ref_type.value)
-            .filter(|ref_type| [ANGLE_REF_TYPE, TANGENT_REF_TYPE].contains(ref_type))
+            .filter(|ref_type| {
+                [
+                    ANGLE_REF_TYPE,
+                    TANGENT_REF_TYPE,
+                    crate::design::decode::placement_construction::work_planes::PATH_REF_TYPE,
+                ]
+                .contains(ref_type)
+            })
         else {
             continue;
         };
@@ -336,6 +343,12 @@ pub(crate) fn bind_work_plane_input_selections(
                 if ref_type == ANGLE_REF_TYPE {
                     return work_plane_input_selection(bytes, &registrations, header)
                         .map(crate::records::feature::scope::DesignWorkPlaneInput::Entity);
+                }
+                if ref_type
+                    == crate::design::decode::placement_construction::work_planes::PATH_REF_TYPE
+                {
+                    return work_plane_path_curve_selection(bytes, &registrations, header)
+                        .map(crate::records::feature::scope::DesignWorkPlaneInput::SketchCurve);
                 }
                 let limit = member_headers
                     .iter()
@@ -538,13 +551,78 @@ pub(in crate::design::decode) fn work_plane_input_selection(
         header.class_tag.as_str(),
     )
     .filter(|frame| {
-        frame.secondary.is_none() && Some(frame.next_record_index) == record_index.checked_add(4)
+        frame.secondary.is_none()
+            && (Some(frame.next_record_index) == record_index.checked_add(4)
+                || frame.primary_identity_offset.checked_add(8) == Some(frame.next_byte_offset))
     })?;
     Some(
         crate::records::feature::scope::DesignWorkPlaneInputSelection {
             record_index,
             primary_identity: frame.primary_identity,
             primary_identity_offset: frame.primary_identity_offset,
+        },
+    )
+}
+
+/// Type of the sketch-curve identity record that follows a path selection's
+/// three nested records.
+const PATH_CURVE_IDENTITY_TYPE_GUID: &str = "E2CEFD18-D755-4E09-8E7F-953A2F6D43F8";
+
+/// Whether `registrations` lists `record` only as an entity selection of
+/// version 1 and its fourth record only as a sketch-curve identity of version 0.
+pub(crate) fn registered_path_curve_selection(
+    registrations: &Registrations<'_>,
+    record: u32,
+) -> bool {
+    let registered = |record: u32, guid: &str, version: u32| {
+        matches!(
+            registrations.get(&u64::from(record)).map(Vec::as_slice),
+            Some([(registered, registered_version)])
+                if registered.eq_ignore_ascii_case(guid) && *registered_version == version
+        )
+    };
+    registered(
+        record,
+        crate::records::feature::path_features::pipe::PERSISTENT_GUID,
+        1,
+    ) && record
+        .checked_add(3)
+        .is_some_and(|identity| registered(identity, PATH_CURVE_IDENTITY_TYPE_GUID, 0))
+}
+
+/// The persistent sketch-curve selection of the record that `header` opens,
+/// when `registered_path_curve_selection` holds for it and its 45-byte identity
+/// record stores a non-zero sketch placement record and curve persistent id
+/// with no curve secondary identity.
+fn work_plane_path_curve_selection(
+    bytes: &[u8],
+    registrations: &Registrations<'_>,
+    header: &DesignRecordHeader,
+) -> Option<crate::records::feature::scope::DesignWorkPlaneSketchCurveInput> {
+    let record_index = header.record_index;
+    if !registered_path_curve_selection(registrations, record_index) {
+        return None;
+    }
+    let frame = parse_entity_selection_frame(
+        bytes,
+        record_index,
+        header.byte_offset,
+        header.class_tag.as_str(),
+    )?;
+    let secondary = frame.secondary.as_ref()?;
+    if secondary.curve_identity.is_some()
+        || frame.primary_identity == 0
+        || secondary.identity.value == 0
+        || frame.primary_identity_offset.checked_add(16) != Some(frame.next_byte_offset)
+    {
+        return None;
+    }
+    Some(
+        crate::records::feature::scope::DesignWorkPlaneSketchCurveInput {
+            record_index,
+            sketch_placement_record: frame.primary_identity,
+            curve_identity: secondary.identity.value,
+            sketch_placement_offset: frame.primary_identity_offset,
         },
     )
 }
@@ -861,8 +939,83 @@ pub(crate) fn bind_work_plane_constructions(
     Ok(losses)
 }
 
+/// Type of a sketch-profile selection (`4BD53E5A` v0).
+pub(crate) const SKETCH_PROFILE_TYPE_GUID: &str = "4BD53E5A-0B3E-45E5-AE8B-02044306485A";
+
+/// Whether `registrations` lists `record` only as a `4BD53E5A` v0 sketch
+/// profile selection.
+pub(crate) fn registered_sketch_profile(registrations: &Registrations<'_>, record: u32) -> bool {
+    matches!(
+        registrations.get(&u64::from(record)).map(Vec::as_slice),
+        Some([(registered, 0)]) if registered.eq_ignore_ascii_case(SKETCH_PROFILE_TYPE_GUID)
+    )
+}
+
+/// Parse the owning sketch record from the 77-byte nested record `record + 1`
+/// following a `4BD53E5A` v0 sketch-profile selection header.
+fn work_plane_sketch_profile_input(
+    bytes: &[u8],
+    records: &crate::metastream::IndexedRecordOffsets,
+    registrations: &Registrations<'_>,
+    header: &DesignRecordHeader,
+) -> Option<crate::records::feature::scope::DesignWorkPlaneSketchProfileInput> {
+    const PREFIX: [u8; 20] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 0, 0, 0];
+    let record_index = header.record_index;
+    if !registered_sketch_profile(registrations, record_index) {
+        return None;
+    }
+    let nested_index = record_index.checked_add(1)?;
+    let headers = records.headers();
+    let after_header = usize::try_from(header.byte_offset)
+        .ok()?
+        .checked_add(crate::layout::indexed_design_record_header::LEN)?;
+    let paired = headers.get(headers.partition_point(|indexed| indexed.offset < after_header))?;
+    if paired.record_index != record_index {
+        return None;
+    }
+    let after_paired = paired
+        .offset
+        .checked_add(crate::layout::indexed_design_record_header::LEN)?;
+    let nested = headers.get(headers.partition_point(|indexed| indexed.offset < after_paired))?;
+    if nested.record_index != nested_index {
+        return None;
+    }
+    let n1_at = nested.offset;
+    let next_at = crate::metastream::next_indexed_record_offset(bytes, n1_at + 11)?;
+    if next_at.checked_sub(n1_at) != Some(77)
+        || bytes.get(n1_at + 11..n1_at + 31) != Some(&PREFIX)
+        || bytes.get(n1_at + 69..n1_at + 77) != Some(&[0; 8])
+    {
+        return None;
+    }
+    let mut cursor = n1_at + 31;
+    let (sketch_target, sketch_guid) =
+        crate::bytes::take_reference(bytes, &mut cursor)?.into_local()?;
+    if sketch_guid.is_some() || cursor != n1_at + 42 {
+        return None;
+    }
+    let mut backlink_cursor = n1_at + 50;
+    let (backlink_target, backlink_guid) =
+        crate::bytes::take_reference(bytes, &mut backlink_cursor)?.into_local()?;
+    if backlink_guid.is_some()
+        || backlink_cursor != n1_at + 61
+        || backlink_target != u64::from(record_index)
+    {
+        return None;
+    }
+    let sketch_record_index = u32::try_from(sketch_target).ok().filter(|idx| *idx != 0)?;
+    Some(
+        crate::records::feature::scope::DesignWorkPlaneSketchProfileInput {
+            record_index,
+            sketch_record_index,
+            sketch_record_offset: u64::try_from(n1_at + 32).ok()?,
+        },
+    )
+}
+
 /// Bind on the frame of each `WorkPlane` whose placement has `refType` 2 every
 /// reference member that `work_plane_input_selection` reads as an entity
+/// selection or `work_plane_sketch_profile_input` reads as a sketch-profile
 /// selection, in table order. A frame with no such member keeps no list.
 pub(crate) fn bind_offset_plane_parent_selections(
     scan: &ContainerScan,
@@ -872,6 +1025,7 @@ pub(crate) fn bind_offset_plane_parent_selections(
     placements: &[crate::records::placement_construction::DesignPlacementConstruction],
 ) -> Result<(), CodecError> {
     use crate::design::decode::placement_construction::work_planes::OFFSET_REF_TYPE;
+    use crate::records::feature::scope::DesignWorkPlaneInput;
     let mut header_index = HashMap::new();
     for header in headers {
         let Some(stream) = native_stream(&header.id) else {
@@ -896,13 +1050,20 @@ pub(crate) fn bind_offset_plane_parent_selections(
             continue;
         };
         let bytes = scan.entry_bytes(&entry.name)?;
+        let records = scan.design_record_offsets(&entry.name)?;
         let registrations = stream_registrations(types, &entry.name);
         let selections = scope
             .reference_members()
             .values()
             .filter_map(|record_index| header_index.get(&(stream.as_str(), *record_index)))
-            .filter_map(|header| work_plane_input_selection(bytes, &registrations, header))
-            .map(crate::records::feature::scope::DesignWorkPlaneInput::Entity)
+            .filter_map(|header| {
+                work_plane_input_selection(bytes, &registrations, header)
+                    .map(DesignWorkPlaneInput::Entity)
+                    .or_else(|| {
+                        work_plane_sketch_profile_input(bytes, &records, &registrations, header)
+                            .map(DesignWorkPlaneInput::SketchProfile)
+                    })
+            })
             .collect::<Vec<_>>();
         if let Some(frame) = scope.work_plane_frame_mut() {
             frame.input_selections = (!selections.is_empty()).then_some(selections);

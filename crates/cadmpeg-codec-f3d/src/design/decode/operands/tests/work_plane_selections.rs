@@ -70,18 +70,23 @@ fn types(
 
 #[test]
 fn a_work_plane_input_reads_the_one_identity_of_a_registered_entity_selection() {
-    let bytes = selection(&single(503), INPUT + 4);
-    let read = work_plane_input_selection(&bytes, &types((SELECTION, 1), (IDENTITY, 0)), &header())
-        .expect("a registered single-identity selection");
-    assert_eq!(read.record_index, INPUT);
-    assert_eq!(read.primary_identity, 503);
-    let offset = usize::try_from(read.primary_identity_offset).unwrap();
-    assert_eq!(bytes[offset..offset + 8], 503u64.to_le_bytes());
+    for next in [INPUT + 4, INPUT + 5] {
+        let bytes = selection(&single(503), next);
+        let read =
+            work_plane_input_selection(&bytes, &types((SELECTION, 1), (IDENTITY, 0)), &header())
+                .expect("a registered single-identity selection");
+        assert_eq!(read.record_index, INPUT);
+        assert_eq!(read.primary_identity, 503);
+        let offset = usize::try_from(read.primary_identity_offset).unwrap();
+        assert_eq!(bytes[offset..offset + 8], 503u64.to_le_bytes());
+    }
 }
 
 #[test]
 fn a_work_plane_input_refuses_another_registration_identity_or_end() {
     let single_bytes = selection(&single(503), INPUT + 4);
+    let mut padded = single(503);
+    padded.push(0);
     for (bytes, types) in [
         (single_bytes.clone(), types((SELECTION, 2), (IDENTITY, 0))),
         (single_bytes.clone(), types((RECIPE_GUID, 1), (IDENTITY, 0))),
@@ -110,7 +115,7 @@ fn a_work_plane_input_refuses_another_registration_identity_or_end() {
             types((SELECTION, 1), (IDENTITY, 0)),
         ),
         (
-            selection(&single(503), INPUT + 5),
+            selection(&padded, INPUT + 5),
             types((SELECTION, 1), (IDENTITY, 0)),
         ),
     ] {

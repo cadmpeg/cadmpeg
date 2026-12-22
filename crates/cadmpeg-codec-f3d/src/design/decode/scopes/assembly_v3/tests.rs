@@ -870,6 +870,29 @@ fn version_five_locator_wrong_word_and_span_project_with_assumed_operand_context
 }
 
 #[test]
+fn version_three_span_counts_each_unit_of_the_stored_family_name() {
+    let span = |name: &str| {
+        let (bytes, scope, owners, types) = named_fixture(3, 12, false, false, false, 8, name);
+        let decoded = crate::test_support::with_decode_context(|ctx| {
+            alignment(
+                ctx,
+                &bytes,
+                &IndexedRecordOffsets::build(&bytes),
+                &scope,
+                &owners,
+                &types,
+            )
+        })
+        .unwrap()
+        .unwrap_or_else(|| panic!("the alignment of a scope named {name}"));
+        assert!(valid_alignment(&scope, &decoded, &types, &owners), "{name}");
+        scope.frame_length()
+    };
+    let units = u64_from_index("Zusammenfügen".encode_utf16().count());
+    assert_eq!(span("Zusammenfügen"), span("Assemble") + 2 * (units - 8));
+}
+
+#[test]
 fn version_four_grammar_reads_the_compact_extended_prologue_and_tail_marker() {
     for name in ["Assemble", "Zusammenfügen"] {
         for count in [4, 14, 22] {
