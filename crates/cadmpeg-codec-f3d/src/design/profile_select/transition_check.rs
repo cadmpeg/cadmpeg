@@ -39,6 +39,8 @@ pub(super) enum Checked {
     Stored(PlanarProfileRef),
     /// The regions contradict the rings, and not every ring closes.
     Refused,
+    /// The reading of the rings reached a work cap.
+    Unread,
 }
 
 /// What the rings of a stored profile state.
@@ -133,6 +135,8 @@ pub(super) fn of_extrude(
     };
     resolution.profile_work.note_skips_of(&work);
     match stored {
+        Some(stored) if stored.complete => compare(shown, stored, sketch, resolution),
+        _ if work.skipped() => Ok(Checked::Unread),
         Some(stored) => compare(shown, stored, sketch, resolution),
         None if operand.is_none() && !names_curves(scope, selection) => Ok(Checked::Agrees),
         None => Ok(Checked::Assumed(shown.clone())),

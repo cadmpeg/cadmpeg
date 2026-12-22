@@ -82,6 +82,8 @@ type MemberFaceCache = (MemberFaceCacheKey, Arc<Vec<SketchArrangementFace>>);
 /// Local work caps of the sketch-profile geometry that binds extrude profile
 /// selections, and the selections that skipped a search at each cap.
 pub(crate) struct ProfileGeometryWork {
+    /// The arrangement budget of each tracker of [`Self::with_isolated_flags`].
+    pub(crate) isolated_limit: usize,
     join_envelope_limit: Cell<Option<usize>>,
     arrangement: WorkBudget,
     member_faces: std::cell::RefCell<Option<MemberFaceCache>>,
@@ -336,6 +338,7 @@ pub(super) struct ProfileForks {
     arrangement: Arc<AtomicWorkPool>,
     crossing: Arc<AtomicWorkPool>,
     limits: [usize; 2],
+    isolated_limit: usize,
     exhausted: [bool; 2],
 }
 
@@ -349,6 +352,7 @@ pub(super) struct SelectionWork {
 impl ProfileForks {
     pub(super) fn local(&self) -> ProfileGeometryWork {
         let local = ProfileGeometryWork {
+            isolated_limit: self.isolated_limit,
             shared_arrangements: RefCell::new(Some(Arc::clone(&self.shared))),
             arrangement: WorkBudget::drawing_from(&self.arrangement, self.limits[0]),
             crossing_run_matches: WorkBudget::drawing_from(&self.crossing, self.limits[1]),
@@ -378,6 +382,7 @@ impl ProfileGeometryWork {
             arrangement: Arc::new(AtomicWorkPool::new(limits[0], workers)),
             crossing: Arc::new(AtomicWorkPool::new(limits[1], workers)),
             limits,
+            isolated_limit: self.isolated_limit,
             exhausted: [
                 self.arrangement.exhausted(),
                 self.crossing_run_matches.exhausted(),
@@ -456,7 +461,8 @@ impl ProfileGeometryWork {
     /// Creates a fresh work tracker with isolated flags and budgets while
     /// reusing the caller's shared sketch arrangement cache.
     pub(crate) fn with_isolated_flags(&self) -> Self {
-        let work = Self::new();
+        let mut work = Self::with_arrangement_work(self.isolated_limit);
+        work.isolated_limit = self.isolated_limit;
         work.shared_arrangements
             .borrow_mut()
             .clone_from(&self.shared_arrangements.borrow());
@@ -475,8 +481,16 @@ impl ProfileGeometryWork {
         }
     }
 
+    /// Whether the open selection skipped a search at a work cap.
+    pub(super) fn skipped(&self) -> bool {
+        self.arrangement_skipped.get()
+            || self.crossing_run_skipped.get()
+            || self.densification_skipped.get()
+    }
+
     pub(crate) fn with_arrangement_work(limit: usize) -> Self {
         Self {
+            isolated_limit: MAX_ARRANGEMENT_WALK_WORK,
             join_envelope_limit: Cell::new(None),
             arrangement: WorkBudget::new(limit),
             member_faces: std::cell::RefCell::new(None),

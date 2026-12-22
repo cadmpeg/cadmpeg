@@ -1291,6 +1291,13 @@ fn bind_one_extrude_profile_selection_indexed(
                                 )));
                                 Some(ProfileRef::Planar(assumed))
                             }
+                            Checked::Unread => {
+                                *inferred = true;
+                                losses.push(crate::loss::F3dLossCode::FeatureProfileTransitionRegionAssumed.note(format!(
+                                    "Feature {feature_id} takes its profile from the regions that its stored transition shows; the reading of its stored rings reached a work cap, so they are not compared."
+                                )));
+                                Some(merged)
+                            }
                             Checked::Stored(stored) => {
                                 scoped_resolution
                                     .profile_work
