@@ -761,7 +761,8 @@ A decoder must not infer the kind of a row without a materialized parameter row 
 In a named analytic surface-radius field, prefix `28` stores a positive
 eight-byte scalar: `3f` is the implicit first IEEE-754 byte and the seven bytes
 after the prefix are bytes one through seven. Prefix `2d` stores the positive
-full-width form with implicit first IEEE-754 byte `40`. Prefix `0f` stores
+full-width form with implicit first IEEE-754 byte `40`. Prefix `04` stores the
+largest double below one, `3fef ffff ffff ffff`. Prefix `0f` stores
 `1.0`. A lattice prefix `19..4a` that no generic named-scalar form assigns
 stores the frame-slot lattice scalar of §9.1, in the same forms the inline
 radius suffix reads.
@@ -886,12 +887,14 @@ lane and leaves the local system unresolved.
 A plane, cylinder, cone, or torus prototype can store a complete signed
 axis-permutation matrix inside its bounded `local_sys f9 04 03` field.
 This body uses the compact rotation production in §3.4. The following named
-field bounds the frame. A cylinder prototype also admits a complete general
+field bounds the frame. A cylinder or torus prototype also admits a complete general
 orthonormal rotation matrix in the pcurve and cylinder-rotation scalar stream.
 Its first nine slots are row-major direction values, its final three slots
 are the origin, and the columns are the radial reference, transverse direction,
 and signed axis. The complete field has twelve finite slots and an optional
-terminal `e1` null marker. Its unique positive `radius` completes the carrier.
+terminal `e1` null marker. Its unique positive `radius` completes a cylinder
+carrier; its unique nonnegative `radius1` and positive `radius2` complete a
+torus or sphere carrier.
 
 Within a sequential support-triple named prototype `local_sys`, `e7 <count>` advances over `count`
 inherited scalar slots. The count is a positive compact integer, must not cross
@@ -1656,7 +1659,11 @@ An explicit frame consumes the first five direction coordinates, then
 `[0, 0, 0, -1]`. In both forms the final three slots are the model-space
 origin. The standalone `18 e5` image expands to `[0, 1, 0]`. The remaining
 explicit slots use the scalar lanes already defined for tabulated-cylinder
-coordinates and positional surface rows.
+coordinates and positional surface rows. An inline non-plane local-system
+prefix also admits the complete compact rotation image of §3.4 when its first
+nine direction slots consume the complete image with at least one repeat and
+form a right-handed signed basis; its columns supply the reference direction,
+transverse direction, and axis, and the compact origin production follows.
 
 The three-coordinate origin operand after a compact image has the repeat
 semantics of the compact plane origin in §3.4. `e4`, `e5`, and `e6` repeat the
@@ -2064,14 +2071,22 @@ body end. The control payload does not occupy a coordinate slot.
 
 A placement-complete positional type-26 row begins with an envelope ending in
 `e3`, followed by a twelve-slot local system and two terminal radius slots.
-Every local-system slot uses the first-coordinate lane before the positional row
-lane, with `41 <tail7>` reconstructing `bf <tail7>`. Slots 0 through 2 and 6
-through 8 are equal-scale orthogonal support directions; their normalized cross
-product is the frame axis. The origin is the surface center. The two terminal
-radius slots use the type-26 radius-slot lane (`0d` for `0.25`). Nonnegative
-`radius1` and positive `radius2` define a torus when `radius1 > 0`, and a sphere
-of radius `radius2` when `radius1 = 0`. The local system and both radius slots
-consume the remainder of the bounded body.
+Slots 0 through 8 are a row-major 3x3 rotation matrix. Columns zero, one, and
+two are the reference direction, transverse direction, and signed axis of a
+right-handed orthonormal frame; the axis equals the cross product of the first
+two columns. Slots 9 through 11 are the model-space surface center. In the
+twelve slots, `18` is zero, `0e` is positive one half, `0f` is positive one,
+`10` is negative one, and `e4` through `e6` repeat the preceding scalar one,
+two, or three additional times. `41 <tail7>` reconstructs `bf <tail7>`. Other
+slot tokens use the first-coordinate lane before the positional row lane. The
+two terminal radius slots use the type-26 radius-slot lane (`0d` for `0.25`).
+Nonnegative `radius1` and positive `radius2` define a torus when `radius1 > 0`,
+and a sphere of radius `radius2` when `radius1 = 0`. The local system and both
+radius slots consume the remainder of the bounded body. A local system in the
+general orthonormal rotation-matrix production of §3.3 also completes this
+row: its columns supply the reference direction and signed axis, its final
+three slots supply the center, and the two terminal radius slots follow the
+same grammar.
 
 A bounded type-24 rotation carrier starts with ten stateful scalars:
 `u0, v0, u1, v1, x0, y0, z0, x1, y1, z1`. The first four scalars are
@@ -2360,7 +2375,12 @@ below one. For an
 axis-aligned frame, both corner coordinates on its normal axis equal the
 frame origin coordinate. For an inclined frame, the four mapped UV corners
 have the stored XYZ bounding-box extrema. An envelope without a complete
-frame can establish one held-coordinate plane from its corner relations.
+frame can establish one held-coordinate plane from its corner relations. An
+oblique standard envelope whose following local system carries an angular
+rotation that reproduces those extrema also proves the envelope close. A
+held-coordinate envelope in the nonvisible `NovisGeom` namespace transfers
+under its `NovisGeom` surface identity when no visible row owns the identifier,
+with the neutral positive basis reference direction as its chart.
 The selected values and tokens supply native records and carrier placement.
 
 In the stateful production, `18` is zero, `0f` is positive one, `10` is negative one, and
@@ -2803,9 +2823,14 @@ the selected arc; its cylindrical pcurves are polar projections.
 
 Any other pair of placed cylinders with nonparallel axes can meet on a sampled
 carrier selected from a complete two-chart path. The axes must satisfy
-`1 - (axis1 . axis2)^2 > 1e-12`. Both charts must map every sample to the same
-point, and the samples must have strictly monotone angles about the
-smaller-radius cylinder's axis with positive step greater than `1e-10` in one
+`1 - (axis1 . axis2)^2 > 1e-12`. Both charts must map every interior sample to
+the same point. At the first and last samples, when the two chart images differ,
+one chart image must agree with a solved edge endpoint and that solved edge
+endpoint is the sample's model point. The angle parameter is taken about the
+smaller-radius cylinder's axis; when the radii are equal within `1e-9` scaled
+by the larger radius, the other cylinder's axis is tried when the first axis
+does not satisfy the sample conditions. The samples must have strictly monotone
+angles about the selected axis with positive step greater than `1e-10` in one
 consistent direction. Evaluating the cylinder equation of the other cylinder
 at each angle gives two axial roots; exactly one root branch must match every
 sample within `4e-9` scaled by the largest model coordinate, and the sample
@@ -2818,6 +2843,24 @@ both cylinders within `1e-10` scaled by the midpoint coordinates. Both
 cylindrical polar pcurves must project successfully; a pole on the negative
 radial seam is kept when the arc's poles stay on one sign side. A refused pair
 or sample path leaves the edge carrier unresolved.
+
+A placed circular cone and a placed cylinder with parallel axes can meet on a
+sampled carrier selected from a complete two-chart path. The cone must have
+ratio one and both axes must be parallel within `1e-9`. Both charts must map
+every sample to the same point within `1e-5` relative to the largest
+coordinate. The samples must have strictly monotone angles about the cylinder
+axis with positive step greater than `1e-10` in one consistent direction.
+Exactly one sign branch of
+`radius + axial * tan(half_angle) = ±distance_to_cone_axis` must match every
+sample within the same stored-sample tolerance, and the sample order must
+match the solved edge endpoints in one order. The carrier is a clamped cubic
+B-spline interpolating that branch at 129, 257, or 513 uniform cylinder-angle
+stations, with endpoint tangents scaled by the angle span. The first station
+count is accepted when every stored sample agrees with the spline within the
+scaled model tolerance and every interval midpoint lies on the cylinder and
+the cone within `1e-10` scaled by the midpoint coordinates. Both polar surface
+pcurves must project successfully; a refused pair or sample path leaves the
+edge carrier unresolved.
 
 The two cylinder parameter envelopes also select an elliptic arc when each
 angular interval spans less than half a turn, both solved edge endpoints lie
@@ -3169,13 +3212,15 @@ preference that matches only the low byte of a reference. Matrix extent and
 parameter-class identity do not assign numeric signs or chart coordinates.
 
 Each chart sample at one index describes the same spatial point. All sample
-indices belong to the stored curve.
+indices belong to the stored curve. For two-chart paths, chart agreement,
+endpoint evidence, and vertex-domain agreement use a `1e-5` relative
+tolerance on the largest coordinate to accommodate stored sample rounding.
 
 The pcurve and cylinder-rotation scalar streams define `11` as positive pi
-and `13` as positive two pi. The pcurve and two-chart scalar streams also read
-the nine-byte section full-width scalar `ed <tail8>` as a big-endian binary64
-value; the opener is not part of the IEEE word and a non-finite value is
-refused. The three-byte form `00 K B`, with
+and `13` as positive two pi. The pcurve, two-chart, and cylinder-rotation
+scalar streams also read the nine-byte section full-width scalar `ed <tail8>`
+as a big-endian binary64 value; the opener is not part of the IEEE word and a
+non-finite value is refused. The three-byte form `00 K B`, with
 `K` in `0e`, `0f`, `10`, `11`, `12`, or `13`, replaces the low IEEE-754 byte
 of the corresponding constant with `B`. Those constants are positive one
 half, positive one, negative one, positive pi, positive pi/2, and positive
@@ -3211,8 +3256,11 @@ A repeat carries across chart and sample boundaries but cannot exceed
 `4 * count` slots. In the legacy two-chart production, either chart's first
 coordinate slot defines `32 <tail7>`
 as an additional eight-byte negative sub-unit scalar that reconstructs
-IEEE-754 bytes `bc <tail7>`, as in the angular stream. The `fc 05` circle production is separate and
-does not declare five sample rows. The chart pair
+IEEE-754 bytes `bc <tail7>`, as in the angular stream. An `fc 05` body whose
+byte after the `fc 05` prefix is `46` or `2d` begins the `fc 05` cap-circle
+point production and does not declare five sample rows. An `fc 05` body whose
+byte after the prefix is another scalar token is a counted five-sample
+two-chart body. The chart pair
 for a spline face is the interpolation surface's `(u, v)` pair. A plane uses
 its stored affine `(u, v)` frame. An extrusion uses profile parameter followed
 by sweep coordinate. Other surface families use their stored surface chart.
@@ -3312,7 +3360,12 @@ different path that has a complete carrier proof. Every carrier-proven path
 for one curve must agree on the ordered model-space endpoint pair. A path that
 conflicts with an already solved endpoint vertex is not evidence. When the
 incident carriers do not provide a unique supported join, retain the complete
-face paths and require their mapped endpoint pairs to agree.
+face paths and require their mapped endpoint pairs to agree. Positional
+endpoint paths and analytic vertex-domain intersections agree at the stored
+positional sample precision of `1e-7` relative. In the analytic vertex solver,
+the fixed-point candidate, endpoint-ambiguity, and analytic-candidate dedupe
+gates keep the strict `1e-9` relative comparison, while the fixed-endpoint
+conflict gate uses `1e-7` relative.
 
 ### 4.2 `fc` curve bodies
 
@@ -3339,7 +3392,7 @@ production from supplying endpoints.
 | Subtype | Body family                             |
 | ------- | --------------------------------------- |
 | `fc 02` | Short pcurve-style endpoint record      |
-| `fc 05` | Cap-circle arc record family            |
+| `fc 05` | Cap-circle point record or counted five-sample body |
 | `fc 13` | Four-role parameter and coordinate path |
 
 The complete short `fc 02` endpoint body has the form
@@ -4348,7 +4401,10 @@ chart, endpoint geometry, and face-surface sense are separate bindings.
 
 A native planar face can have multiple disjoint outer cycles. An outer cycle
 can contain lines and circular arcs, including arcs whose stored interval
-exceeds a half-turn. Each inner cycle lies inside one outer cycle. A planar face
+exceeds a half-turn. Each inner cycle lies inside one outer cycle. Disjoint
+outer cycles have disjoint axis-aligned bounds. A circular arc contributes
+bounds over its stored interval, including the circle's axis extrema that lie
+inside that interval. A planar face
 region has one outer boundary and zero or more inner boundaries. A planar face with one closed loop, and a
 non-planar face admitted under the one-loop rule, has one outer boundary.
 

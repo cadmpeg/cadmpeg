@@ -410,6 +410,61 @@ mod tests {
         );
         assert!(builder.surface_error.is_some(), "the refusal is recorded");
     }
+
+    /// A face whose instance the section no longer holds is not written, so
+    /// the inputs of its surface are not construction-only.
+    #[test]
+    fn a_face_the_section_does_not_hold_keeps_its_construction_inputs_a_warning() {
+        use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodeDepth, DecodePolicy};
+        use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
+        use cadmpeg_ir::geometry::{Curve, CurveGeometry, ProceduralSurface, SolvedCurveGeometry};
+        use cadmpeg_ir::math::{Point3, Vector3};
+        use std::collections::HashSet;
+
+        let mut ir = cadmpeg_ir::examples::unit_cube().expect("unit cube fixture is admitted");
+        let id = cadmpeg_ir::ids::CurveId::mint("test:model:curve#input").unwrap();
+        ir.geometry.curves.push(Curve {
+            id: id.clone(),
+            parameter_range: None,
+            source_object: None,
+            geometry: CurveGeometry::Solved(SolvedCurveGeometry::Line(
+                cadmpeg_ir::geometry::analytic::LineCurve::new(
+                    cadmpeg_ir::units::FinitePoint3::new(Point3::new(0.0, 0.0, 0.0)).unwrap(),
+                    cadmpeg_ir::units::UnitVector3::normalized(Vector3::new(1.0, 0.0, 0.0))
+                        .unwrap(),
+                ),
+            )),
+        });
+        let surface = ir.geometry.faces[0].surface.clone();
+        ir.geometry
+            .add_procedural_surface(
+                &surface,
+                ProceduralSurface::new(
+                    "test:model:procedural_surface#input".try_into().unwrap(),
+                    ProceduralSurfaceDefinition::Ruled {
+                        first: id.clone(),
+                        second: id,
+                        cache: None,
+                    },
+                    None,
+                ),
+            )
+            .unwrap();
+        let arena = DecodeArena::new();
+        let context = DecodeContext::new(&arena, &DecodePolicy::default(), DecodeDepth::Design);
+        let mut builder =
+            super::Builder::new(&ir, crate::StepSchema::Ap214, HashSet::new(), &context)
+                .expect("builder over the cube");
+        builder.build();
+        builder
+            .face_step_refs
+            .insert(ir.geometry.faces[0].id.as_str(), super::Ref(u64::MAX));
+        builder.note_written();
+        assert!(builder.losses.iter().any(|loss| {
+            loss.code == crate::loss::StepLossCode::GeometryCarrierNotWritten.kind()
+                && loss.message.contains("test:model:curve#input")
+        }));
+    }
 }
 
 fn write_header(
@@ -664,6 +719,12 @@ pub(crate) struct Builder<'a> {
     has_loop_omission_loss: bool,
 
     face_step_refs: FastMap<&'a str, Ref>,
+    /// Surfaces that a written record uses other than through a face
+    /// instance: the members of a geometric set.
+    referenced_surfaces: FastSet<&'a str>,
+    /// Position in `losses` of the unwritten-carrier losses, which are charged
+    /// once the file's instances are settled.
+    carrier_loss_index: usize,
     /// First emitted exact solid or shell for each body, used by AP242 tessellation links.
     body_step_refs: FastMap<String, Ref>,
     default_product_definition_shape: Option<Ref>,
@@ -1442,6 +1503,8 @@ impl<'a> Builder<'a> {
             unstyled_colors: 0,
             unwritten_geometry_carriers: BTreeSet::new(),
             unwritten_pcurve_carriers: BTreeSet::new(),
+            referenced_surfaces: FastSet::default(),
+            carrier_loss_index: 0,
             missing_parent_products: BTreeSet::new(),
             empty_regions: BTreeSet::new(),
             empty_wire_regions: BTreeSet::new(),
@@ -1642,6 +1705,149 @@ impl<'a> Builder<'a> {
         self.emit_validation_properties(context);
     }
 
+    /// The surfaces that a written face or geometric set uses, directly or as
+    /// the support of a written construction.
+    fn used_surfaces(&self) -> FastSet<&'a str> {
+        let mut pending: Vec<&'a str> = self
+            .ir
+            .geometry
+            .faces
+            .iter()
+            .filter(|face| {
+                self.face_step_refs
+                    .get(face.id.as_str())
+                    .is_some_and(|reference| self.emitter.holds(*reference))
+            })
+            .map(|face| face.surface.as_str())
+            .chain(self.referenced_surfaces.iter().copied())
+            .collect();
+        let mut used = FastSet::default();
+        while let Some(surface) = pending.pop() {
+            let held = self
+                .surface_refs
+                .get(surface)
+                .is_some_and(|written| self.emitter.holds(written.reference));
+            if !held || !used.insert(surface) {
+                continue;
+            }
+            let Some(procedural) = self.procedural_surfaces.get(surface).copied() else {
+                continue;
+            };
+            let native = self
+                .written_procedural_surfaces
+                .contains(procedural.id.as_str());
+            let support = match procedural.definition() {
+                ProceduralSurfaceDefinition::ParallelOffset(payload) if native => {
+                    Some(payload.support())
+                }
+                ProceduralSurfaceDefinition::Offset(payload) if native => Some(payload.support()),
+                ProceduralSurfaceDefinition::Subset(payload) if native => Some(payload.support()),
+                ProceduralSurfaceDefinition::Replica { source, .. } if native => Some(source),
+                ProceduralSurfaceDefinition::CurveBounded { support, .. }
+                    if self.referenced_surfaces.contains(surface) =>
+                {
+                    Some(support)
+                }
+                _ => None,
+            };
+            pending.extend(support.map(cadmpeg_ir::ids::SurfaceId::as_str));
+        }
+        used
+    }
+
+    /// Whether the written curve `id` is a STEP construction or comes from a
+    /// solved carrier, and not only from a fit of its construction.
+    fn curve_is_stated(&self, id: &str) -> bool {
+        self.procedural_curves.get(id).is_none_or(|procedural| {
+            let construction = procedural.id.as_str();
+            !self.fitted_helix_curves.contains(construction)
+                && (!self.sampled_curves.contains(construction)
+                    || self
+                        .curves
+                        .get(id)
+                        .is_some_and(|curve| geometry::curve_is_supported(&curve.geometry)))
+        })
+    }
+
+    /// Charges the carriers that the settled section does not hold, apart from
+    /// those only a construction of written geometry names.
+    fn charge_unwritten_carriers(&mut self) {
+        let edge_curves: FastMap<&str, &str> = self
+            .ir
+            .geometry
+            .edges
+            .iter()
+            .filter_map(|edge| Some((edge.id.as_str(), edge.carrier.curve()?.as_str())))
+            .collect();
+        let used_surfaces = self.used_surfaces();
+        let curve_written = |curve: &str| {
+            self.curve_refs
+                .get(curve)
+                .is_some_and(|reference| self.emitter.holds(*reference))
+        };
+        let written_around = self.construction_only.written_around(
+            |owner| {
+                if self.surface_refs.contains_key(owner) {
+                    used_surfaces.contains(owner)
+                        && self
+                            .procedural_surfaces
+                            .get(owner)
+                            .is_none_or(|procedural| {
+                                let construction = procedural.id.as_str();
+                                !self.sampled_surfaces.contains(construction)
+                                    && !self.fitted_helix_surfaces.contains(construction)
+                            })
+                } else {
+                    curve_written(owner) && self.curve_is_stated(owner)
+                }
+            },
+            |owner| self.surface_refs.contains_key(owner) || self.curve_refs.contains_key(owner),
+            curve_written,
+            |edge| {
+                self.edge_refs
+                    .get(edge)
+                    .is_some_and(|refs| refs.iter().all(|r| self.emitter.holds(*r)))
+                    .then(|| edge_curves.get(edge).copied())
+                    .flatten()
+            },
+        );
+        let (construction_only, unwritten): (BTreeSet<String>, BTreeSet<String>) =
+            std::mem::take(&mut self.unwritten_geometry_carriers)
+                .into_iter()
+                .partition(|id| written_around.contains(id.as_str()));
+        let later = self.losses.split_off(self.carrier_loss_index);
+        if !construction_only.is_empty() {
+            let carriers = construction_only
+                .iter()
+                .map(|id| format!("'{id}'"))
+                .collect::<Vec<_>>()
+                .join(", ");
+            self.loss(
+                StepLossCode::GeometryConstructionCarrierNotWritten,
+                format!(
+                    "{} construction-only geometry carrier(s) were not written; the written \
+                     geometry does not depend on them: {carriers}",
+                    construction_only.len()
+                ),
+            );
+        }
+        if !unwritten.is_empty() {
+            let carriers = unwritten
+                .iter()
+                .map(|id| format!("'{id}'"))
+                .collect::<Vec<_>>()
+                .join(", ");
+            self.loss(
+                StepLossCode::GeometryCarrierNotWritten,
+                format!(
+                    "{} geometry carrier(s) were not written: {carriers}",
+                    unwritten.len()
+                ),
+            );
+        }
+        self.losses.extend(later);
+    }
+
     /// Charges what the section [`Self::build`] wrote leaves out of the
     /// document, after [`Self::drop_non_finite`]: a file whose records of
     /// the document were all left out, at any stage, is empty.
@@ -1672,6 +1878,7 @@ impl<'a> Builder<'a> {
             }
         }
         self.note_unrepresented();
+        self.charge_unwritten_carriers();
     }
 
     fn emit_presentation(&mut self, context: Ref) {
@@ -3553,6 +3760,8 @@ impl<'a> Builder<'a> {
                 }
             })
             .collect::<Option<Vec<_>>>()?;
+        self.referenced_surfaces
+            .extend(faces.iter().map(|face| face.surface.as_str()));
         Some(
             self.emitter
                 .emit("GEOMETRIC_SET", &format!("'',{}", refs(&members))),
@@ -4234,6 +4443,9 @@ impl<'a> Builder<'a> {
                 };
                 members.push(self.name_member(&surface_id, reference));
                 has_surfaces = true;
+                if let Some(surface) = self.tables.surfaces.get(surface_id.as_str()).copied() {
+                    self.referenced_surfaces.insert(surface.id.as_str());
+                }
             } else {
                 self.unwritten_geometry_carriers.insert(surface_id);
             }
@@ -5528,59 +5740,7 @@ impl Builder<'_> {
                 && !self.curve_refs.contains_key(id.as_str())
                 && !self.point_refs.contains_key(id.as_str())
         });
-        let edge_curves: FastMap<&str, &str> = self
-            .ir
-            .geometry
-            .edges
-            .iter()
-            .filter_map(|edge| Some((edge.id.as_str(), edge.carrier.curve()?.as_str())))
-            .collect();
-        let (construction_only, unwritten): (BTreeSet<String>, BTreeSet<String>) =
-            std::mem::take(&mut self.unwritten_geometry_carriers)
-                .into_iter()
-                .partition(|id| {
-                    self.construction_only.is_written_around(
-                        id,
-                        |curve| self.curve_refs.contains_key(curve),
-                        |edge| {
-                            self.edge_refs
-                                .contains_key(edge)
-                                .then(|| edge_curves.get(edge).copied())
-                                .flatten()
-                        },
-                    )
-                });
-        self.unwritten_geometry_carriers = unwritten;
-        if !construction_only.is_empty() {
-            let carriers = construction_only
-                .iter()
-                .map(|id| format!("'{id}'"))
-                .collect::<Vec<_>>()
-                .join(", ");
-            self.loss(
-                StepLossCode::GeometryConstructionCarrierNotWritten,
-                format!(
-                    "{} construction-only geometry carrier(s) were not written; the written \
-                     geometry does not depend on them: {carriers}",
-                    construction_only.len()
-                ),
-            );
-        }
-        if !self.unwritten_geometry_carriers.is_empty() {
-            let carriers = self
-                .unwritten_geometry_carriers
-                .iter()
-                .map(|id| format!("'{id}'"))
-                .collect::<Vec<_>>()
-                .join(", ");
-            self.loss(
-                StepLossCode::GeometryCarrierNotWritten,
-                format!(
-                    "{} geometry carrier(s) were not written: {carriers}",
-                    self.unwritten_geometry_carriers.len()
-                ),
-            );
-        }
+        self.carrier_loss_index = self.losses.len();
         if !self.unwritten_pcurve_carriers.is_empty() {
             let pcurves = self
                 .unwritten_pcurve_carriers

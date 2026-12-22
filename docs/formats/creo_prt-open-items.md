@@ -604,8 +604,10 @@ axis separation equals the difference of their radii. It also defines the
 elliptic arc for equal-radius cylinders with intersecting, nonparallel axes,
 selected by paired chart samples or bounded cylinder domains, and the sampled
 clamped cubic B-spline carrier for other nonparallel, non-tangent cylinder
-pairs selected by paired chart samples with one monotone smaller-cylinder
-angle branch and solved edge endpoints.
+pairs selected by paired chart samples with one monotone angle branch about
+the smaller-radius cylinder or either equal-radius cylinder and solved edge
+endpoints. A first or last sample whose chart images differ uses the solved
+edge endpoint matched by one chart image.
 
 **Need.** Establish complete carrier and branch selection for cylinder
 intersections without a complete paired chart sample path and solved endpoints,
@@ -619,7 +621,10 @@ outside the paired constant-angle generator case?
 
 **Known.** `creo_prt.md` §3.4 defines the straight generator selected by
 unique constant-angle paths on both incident cone charts and agreeing solved
-vertices and midpoints.
+vertices and midpoints. It also defines the sampled clamped cubic B-spline
+carrier for a parallel-axis circular cylinder and cone pair selected by a
+complete paired chart sample path with monotone cylinder angles and solved
+edge endpoints.
 
 **Need.** Establish carrier and branch selection for other cone chart paths
 and face pairs through independent chart and topology witnesses.
@@ -634,9 +639,12 @@ torus/sphere form all reject?
 **Known.** `creo_prt.md` §3.3 places a type-26 positional row through the
 inline-carrier form, the local-system-suffix form, and the placement-complete
 positional torus/sphere form (`decode_positional_torus_frame`,
-`crates/cadmpeg-codec-creo/src/surface.rs:6644-6679`). The placement-complete
-form matches a unique envelope-closing `e3` followed by a twelve-slot local
-system (first-coordinate lane before positional row lane, with `41 <tail7>`
+`crates/cadmpeg-codec-creo/src/surface.rs:6644-6679`). A row whose
+envelope-closing `e3` is followed by the general orthonormal rotation matrix of
+§3.3 and the two radius slots is admitted when the matrix columns form a
+right-handed unit frame and the radius slots consume the body. The
+placement-complete form matches a unique envelope-closing `e3` followed by a
+twelve-slot local system (first-coordinate lane before positional row lane, with `41 <tail7>`
 reconstructing `bf <tail7>`) and two terminal radius slots in the type-26
 radius-slot lane (`0d` for `0.25`, `2d <tail7>` for `40 <tail7>`,
 `crates/cadmpeg-codec-creo/src/scalar.rs:1005-1015`). It accepts

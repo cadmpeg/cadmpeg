@@ -82,6 +82,10 @@ pub(crate) fn bind_body_recipe_operand_history_candidates(
             .collect()
     };
     let mut length_assumed = BTreeSet::new();
+    // Combine operands that name another body than the only one of their state.
+    // A body slot is local to one history, so they take none from an operand
+    // with the same recipe identity.
+    let mut refused = BTreeSet::new();
     {
         let snapshot: &[crate::records::topology::body_recipe::DesignBodyRecipeOperand] = operands;
         let batches = visit_histories_with_topology(
@@ -96,6 +100,7 @@ pub(crate) fn bind_body_recipe_operand_history_candidates(
              updates: &mut Vec<(
                 usize,
                 crate::records::topology::body_recipe::DesignBodyRecipeOperand,
+                bool,
                 bool,
             )>| {
                 let Some(history) = histories.get(history_index) else {
@@ -167,7 +172,7 @@ pub(crate) fn bind_body_recipe_operand_history_candidates(
                             operand.resolved_body_slot = Some(body);
                         }
                     }
-                    let length_assumed = clauses != linked
+                    let mut length_assumed = clauses != linked
                         && operand.resolved_body_slot == linked
                         && link.is_some_and(|(_, assumed)| assumed);
                     operand.disputed_body_slot = match (clauses, linked) {
@@ -181,7 +186,9 @@ pub(crate) fn bind_body_recipe_operand_history_candidates(
                         _ => None,
                     };
                     // A body operand of this B-rep selects the only body of a state
-                    // that holds one body.
+                    // that holds one body. A Combine tool of another history can
+                    // have candidate faces here, because a join tags them with it.
+                    let mut other_body = false;
                     if operand.resolved_body_slot.is_none() {
                         if let [body] = topology.bodies.as_slice() {
                             let in_source = operand.references().iter().any(|reference| {
@@ -191,7 +198,16 @@ pub(crate) fn bind_body_recipe_operand_history_candidates(
                                     .any(|face| active_brep_face_matches_source(face, source))
                             });
                             if in_source {
-                                operand.resolved_body_slot = Some(*body);
+                                other_body = is_combine(&operand, &scopes_by_key)
+                                    && made_by_unnamed_feature(&operand, topology, *body);
+                                if !other_body {
+                                    operand.resolved_body_slot = Some(*body);
+                                }
+                                length_assumed |= other_body
+                                    && topology
+                                        .body_design_links
+                                        .iter()
+                                        .any(|link| link.body == *body && link.length_assumed);
                             }
                         }
                     }
@@ -204,14 +220,17 @@ pub(crate) fn bind_body_recipe_operand_history_candidates(
                             operand.resolved_body_face_slots = faces;
                         }
                     }
-                    updates.push((position, operand, length_assumed));
+                    updates.push((position, operand, other_body, length_assumed));
                 }
             },
         );
         for batch in batches {
-            for (position, updated, assumed) in batch {
+            for (position, updated, other_body, assumed) in batch {
                 if let Some(slot) = operands.get_mut(position) {
                     *slot = updated;
+                }
+                if other_body {
+                    refused.insert(position);
                 }
                 if assumed {
                     length_assumed.insert(position);
@@ -258,7 +277,7 @@ pub(crate) fn bind_body_recipe_operand_history_candidates(
     }
     let mut jobs = Vec::new();
     for (position, operand) in operands.iter_mut().enumerate() {
-        if operand.resolved_body_slot.is_some() {
+        if operand.resolved_body_slot.is_some() || refused.contains(&position) {
             continue;
         }
         let Some(identity) = identity(operand)? else {
@@ -314,7 +333,7 @@ pub(crate) fn bind_body_recipe_operand_history_candidates(
         .filter_map(|position| operands.get(position))
     {
         losses.push(F3dLossCode::BodyLinkLengthAssumed.note(format!(
-            "body operand {}: a body group that states a length other than the length of its Design id is assumed to link that Design entity; the operand names its body by this link",
+            "body operand {}: a body group that states a length other than the length of its Design id is assumed to link that Design entity; this link decides the body of the operand",
             operand.id
         )));
     }
@@ -337,6 +356,40 @@ fn build_design_link_index(topology: &AsmHistoricalTopology) -> DesignLinkIndex<
             .or_insert(Some((link.body, link.length_assumed)));
     }
     index
+}
+
+/// Whether a `Combine` scope selects `operand`.
+fn is_combine(
+    operand: &crate::records::topology::body_recipe::DesignBodyRecipeOperand,
+    scopes_by_key: &FastMap<(Option<&str>, u32), Option<&DesignParameterScope>>,
+) -> bool {
+    let stream = crate::ids::native_stream(&operand.id);
+    scopes_by_key
+        .get(&(stream, operand.scope_record_index))
+        .copied()
+        .flatten()
+        .is_some_and(|scope| {
+            scope.kind() == crate::records::feature::scope::DesignFeatureKind::Combine
+        })
+}
+
+/// Whether the last persistent design link of `body` stores a Design id that
+/// no face clause of `operand` names.
+fn made_by_unnamed_feature(
+    operand: &crate::records::topology::body_recipe::DesignBodyRecipeOperand,
+    topology: &AsmHistoricalTopology,
+    body: i64,
+) -> bool {
+    topology
+        .body_design_links
+        .iter()
+        .filter(|link| link.body == body)
+        .any(|link| {
+            !operand
+                .references()
+                .iter()
+                .any(|reference| reference.design_reference.to_string() == link.design_id)
+        })
 }
 
 /// Whether the recipe of `operand` stores the Design id of its last face
