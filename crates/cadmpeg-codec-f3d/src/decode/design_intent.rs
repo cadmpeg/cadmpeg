@@ -1136,6 +1136,14 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
         .try_into()
         .map_err(|error: String| CodecError::malformed(format_args!("{error}")))?;
     design.design_dimension_annotation_frames = annotations?;
+    let typed_frames =
+        frames::typed::decode_typed_dimension_frames(&dimension_inputs, headers, &mut losses)?;
+    design
+        .design_dimension_annotation_frames
+        .extend(typed_frames);
+    design
+        .design_dimension_annotation_frames
+        .sort_by(|a, b| a.id.cmp(&b.id));
     design.design_dimension_presentation_frames = presentations?;
     design.design_dimension_locus_groups = groups?;
     design.design_dimension_null_locus_pairs =
