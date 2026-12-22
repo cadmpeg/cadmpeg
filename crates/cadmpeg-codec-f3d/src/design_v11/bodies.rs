@@ -60,9 +60,8 @@ pub(super) fn thicken(
     } else {
         source.listed(listed.iter().copied(), FACES)
     };
-    let mut native_options = NativeOptions::new();
     if let Some(stored) = stored {
-        faces = super::body::expanded(faces, stored.tangent_chain, &mut native_options);
+        faces = super::body::closed_chain(faces, stored.tangent_chain);
     } else {
         source.assume(
             F3dLossCode::ThickenFrameAssumed,
@@ -91,7 +90,7 @@ pub(super) fn thicken(
         faces,
         thickness,
         boolean,
-        native_options,
+        native_options: NativeOptions::new(),
         source_settings: NativeOptions::new(),
     }))
 }

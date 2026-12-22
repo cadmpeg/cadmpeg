@@ -978,6 +978,27 @@ pub(super) fn expanded<O: MemberOrder + Clone>(
     selection
 }
 
+/// `selection` with its tangent chain on or off, whose stored members are each
+/// face of the chain. The chain of every member is the same set as the chain of
+/// the faces that the user selected.
+pub(super) fn closed_chain<O: MemberOrder + Clone>(
+    selection: Selection<O>,
+    chain: bool,
+) -> Selection<O> {
+    let mut selection = chained(selection, chain);
+    if let Picks::Rule {
+        terms, resolved, ..
+    } = &mut selection.picks
+    {
+        if let [term] = terms.as_slice() {
+            if chain && resolved.is_none() && !term.seeds.as_slice().is_empty() {
+                *resolved = Some(term.seeds.clone());
+            }
+        }
+    }
+    selection
+}
+
 /// The result of a solid operation that stores `operation`.
 pub(super) fn output(
     operation: DesignExtrudeOperation,
@@ -1546,7 +1567,6 @@ fn shell(
     };
     let body_group = source.group(DesignOperandRole::BODIES_A);
     let removed = source.group(DesignOperandRole::ROLE_0X10);
-    let mut native_options = NativeOptions::new();
     let bodies = body_group.map(|group| source.members(Some(group), "the shelled bodies"));
     if slots.is_none() {
         assume_table(stored, removed.or(body_group), source);
@@ -1573,7 +1593,7 @@ fn shell(
             };
             let removed = source.members(removed, operand);
             match slots {
-                Some(slots) => expanded(removed, slots.tangent_chain, &mut native_options),
+                Some(slots) => closed_chain(removed, slots.tangent_chain),
                 None => removed,
             }
         }
@@ -1591,7 +1611,7 @@ fn shell(
             }
         }),
         face_meeting: None,
-        native_options,
+        native_options: NativeOptions::new(),
         source_settings: NativeOptions::new(),
     })))
 }
