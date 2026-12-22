@@ -262,6 +262,38 @@ fn a_legacy_through_all_side_keeps_its_control_word() {
 }
 
 #[test]
+fn control_word_two_is_settled_for_the_controlled_side_extents_only() {
+    let members = members(5);
+    for (direction, extents, fields, settled) in [
+        (1, [4, 0], (2, 0, 0), [true; 3]),
+        (2, [4, 4], (2, 0, 2), [true; 3]),
+        (2, [1, 4], (0, 0, 2), [true; 3]),
+        (2, [4, 2], (2, 0, 0), [false, true, true]),
+        (2, [4, 1], (2, 0, 0), [false, true, true]),
+        (3, [4, 4], (2, 0, 2), [false, true, false]),
+        (3, [4, 4], (0, 0, 0), [true; 3]),
+    ] {
+        let (bytes, _) = frame(false, (2, 0), [4, 4], fields);
+        let mut prologue = prologue(&bytes, false, &members).expect("a two-sided prologue");
+        let DesignExtrudePrologue::ReferenceAware {
+            direction_face_extend_values,
+            side_extent_discriminators,
+            ..
+        } = &mut prologue
+        else {
+            panic!("a reference-aware prologue")
+        };
+        direction_face_extend_values[0] = direction;
+        *side_extent_discriminators = extents;
+        assert_eq!(
+            settled_side_controls(stated(fields), prologue, SideSpelling::Plain),
+            settled,
+            "direction {direction}, {extents:?}, {fields:?}"
+        );
+    }
+}
+
+#[test]
 fn control_word_two_is_settled_in_the_plain_spelling_only() {
     let members = members(5);
     for (typed, spelling) in [(false, SideSpelling::Plain), (true, SideSpelling::Typed)] {

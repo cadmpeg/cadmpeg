@@ -109,6 +109,17 @@ impl SidePair {
         !self.widened && matches!(self.direction, 2 | 3) && self.extents[1] != TO_TARGET
     }
 
+    /// Whether the extent of a through-all side with control word `2` is
+    /// settled for these sides in the plain spelling.
+    fn settles_through_all_control(self) -> bool {
+        const DISTANCE: u32 = 1;
+        match self.direction {
+            1 => true,
+            2 => matches!(self.extents, [DISTANCE | THROUGH_ALL, THROUGH_ALL]),
+            _ => false,
+        }
+    }
+
     /// The shape target that a through-all first side with a nonzero control
     /// word also spells.
     fn shape_target(self, first_control: u32) -> Option<DesignExtrudeTargetOrdinal> {
@@ -178,15 +189,19 @@ impl SideSpelling {
 }
 
 /// Whether the first control word, the second prefix, and the second control
-/// word of `controls` each have a value whose extent is settled in `spelling`.
+/// word of `controls` each have a value whose extent is settled for the sides of
+/// `prologue` in `spelling`.
 pub(crate) fn settled_side_controls(
     controls: DesignExtrudeSideControls,
     prologue: DesignExtrudePrologue,
     spelling: SideSpelling,
 ) -> [bool; 3] {
-    let extents = SidePair::of(prologue).map_or([0; 2], |pair| pair.extents);
+    let pair = SidePair::of(prologue);
+    let extents = pair.map_or([0; 2], |pair| pair.extents);
+    let controlled =
+        spelling == SideSpelling::Plain && pair.is_some_and(SidePair::settles_through_all_control);
     let word = |extent: u32, control: u32| {
-        control == 0 || (spelling == SideSpelling::Plain && side_control_admitted(extent, control))
+        control == 0 || (controlled && side_control_admitted(extent, control))
     };
     [
         word(extents[0], controls.first),

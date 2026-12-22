@@ -1040,7 +1040,7 @@ fn side_controls(
     }
     if !assumed.is_empty() {
         losses.push(F3dLossCode::FeatureExtrudeSideControlAssumed.note(format!(
-            "Extrude {feature} assumes that {} does not change the stored extent of its side in the {} spelling (DR-4208).",
+            "Extrude {feature} assumes that {} does not change the stored extent of its side for these side extents in the {} spelling (DR-4208).",
             assumed.join(", "),
             spelling.name()
         )));
