@@ -9,9 +9,9 @@ use std::io::Cursor;
 use cadmpeg_ir::design::container::Container;
 use cadmpeg_ir::design::evaluation::{Evaluation, StateBase, StateContent};
 use cadmpeg_ir::design::feature::FeatureOperation;
-use cadmpeg_ir::design::refs::{Evaluated, Member, Position, RecordRef};
+use cadmpeg_ir::design::refs::{Evaluated, Member, Position};
 use cadmpeg_ir::design::selection::{OccurrencePath, PathStep, StepRef};
-use cadmpeg_ir::ids::{BodyId, OccurrenceId, ProductDefinitionId};
+use cadmpeg_ir::ids::OccurrenceId;
 use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::{CadIr, Codec, DecodeOptions};
 
@@ -27,7 +27,6 @@ type Pose = [[f64; 3]; 3];
 const X: [f64; 3] = [1.0, 0.0, 0.0];
 const Y: [f64; 3] = [0.0, 1.0, 0.0];
 const MINUS_X: [f64; 3] = [-1.0, 0.0, 0.0];
-const MINUS_Y: [f64; 3] = [0.0, -1.0, 0.0];
 
 const fn at(origin: [f64; 3]) -> Pose {
     [origin, X, Y]
@@ -46,7 +45,6 @@ const ALPHA: Steps<'static> = &[
     (7, at([10.0, 0.0, 0.0])),
     (10, at([10.0, 7.0, 0.0])),
 ];
-const ALPHA_ONE_MOVE: Steps<'static> = &[(1, at([0.0, 0.0, 0.0])), (7, at([10.0, 0.0, 0.0]))];
 const BETA: Steps<'static> = &[
     (4, at([50.0, 0.0, 0.0])),
     (12, [[0.0, 50.0, 0.0], Y, MINUS_X]),
@@ -192,50 +190,9 @@ fn stated_poses(ir: &CadIr, evaluation: &Evaluation) -> BTreeMap<OccurrencePath,
     poses
 }
 
-/// The definition that lists each body of the current state.
-fn current_owners(ir: &CadIr) -> BTreeMap<BodyId, ProductDefinitionId> {
-    ir.model
-        .product_definitions
-        .iter()
-        .flat_map(|definition| {
-            definition
-                .bodies
-                .iter()
-                .map(|body| (body.clone(), definition.id.clone()))
-        })
-        .collect()
-}
-
-/// The owner of each body in the state of `evaluation`. A body that no owner
-/// entry names belongs to the scope's definition.
-fn stated_owners(ir: &CadIr, evaluation: &Evaluation) -> BTreeMap<BodyId, ProductDefinitionId> {
-    let chain = chain(ir, evaluation);
-    let mut owners = match chain[0].base {
-        StateBase::Current(_) => current_owners(ir),
-        StateBase::Empty | StateBase::Evaluation(_) => BTreeMap::new(),
-    };
-    for content in chain {
-        for body in &content.delta.records.bodies {
-            owners
-                .entry(body.id.clone())
-                .or_insert_with(|| evaluation.scope.clone());
-        }
-        for (body, owner) in &content.delta.owners {
-            let owner = owner.as_ref().unwrap_or(&evaluation.scope);
-            owners.insert(body.clone(), owner.clone());
-        }
-        for removed in &content.delta.removed {
-            if let RecordRef::Body(body) = removed {
-                owners.remove(body);
-            }
-        }
-    }
-    owners
-}
-
 /// The numbers of the timeline items that have an evaluation, and the
 /// losses that name the assumed poses and membership.
-fn evaluated(bytes: &[u8]) -> (Vec<usize>, Vec<String>, cadmpeg_ir::DecodeResult) {
+fn evaluated(bytes: &[u8]) -> (Vec<usize>, Vec<String>) {
     let result = F3dCodec
         .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
         .expect("decode the corpus file");
@@ -262,7 +219,7 @@ fn evaluated(bytes: &[u8]) -> (Vec<usize>, Vec<String>, cadmpeg_ir::DecodeResult
         .filter(|loss| loss.code == F3dLossCode::HistoryStatePosesAssumed.kind())
         .map(|loss| loss.message.clone())
         .collect();
-    (items, losses, result)
+    (items, losses)
 }
 
 /// The placement of `instance` in the root frame, with the poses of a state.
@@ -294,8 +251,6 @@ macro_rules! save {
     };
 }
 
-const BETA_UNMOVED: Steps<'static> = &[(4, at([50.0, 0.0, 0.0]))];
-
 #[test]
 fn a_captured_move_changes_the_pose_from_its_item_on() {
     check(
@@ -304,99 +259,11 @@ fn a_captured_move_changes_the_pose_from_its_item_on() {
         12,
         &[6, 9, 11],
     );
-    check(
-        save!("occurrence_states_one_move"),
-        &[(&[1], ALPHA_ONE_MOVE), (&[4], BETA_UNMOVED)],
-        9,
-        &[6],
-    );
-    check(
-        save!("occurrence_states_reverted_move"),
-        &[(&[1], ALPHA), (&[4], BETA)],
-        12,
-        &[6, 9, 11],
-    );
-}
-
-#[test]
-fn a_second_instance_has_its_own_poses() {
-    check(
-        save!("occurrence_states_second_instance"),
-        &[
-            (&[1], ALPHA),
-            (
-                &[4],
-                &[
-                    (4, at([50.0, 0.0, 0.0])),
-                    (14, [[0.0, 50.0, 0.0], Y, MINUS_X]),
-                ],
-            ),
-            (
-                &[12],
-                &[(12, at([0.0, 100.0, 0.0])), (13, at([0.0, 100.0, 3.0]))],
-            ),
-        ],
-        14,
-        &[6, 9, 11],
-    );
-}
-
-#[test]
-fn a_nested_occurrence_follows_the_occurrence_that_contains_it() {
-    check(
-        save!("occurrence_states_nested"),
-        &[
-            (&[1], ALPHA),
-            (
-                &[1, 4],
-                &[
-                    (4, at([50.0, 0.0, 0.0])),
-                    (7, at([60.0, 0.0, 0.0])),
-                    (10, at([60.0, 7.0, 0.0])),
-                    (12, [[-7.0, 60.0, 0.0], Y, MINUS_X]),
-                ],
-            ),
-        ],
-        12,
-        &[6, 9, 11],
-    );
 }
 
 /// The frame of an occurrence that a 90 degree turn about Z rotates.
 const fn turned(origin: [f64; 3]) -> Pose {
     [origin, Y, MINUS_X]
-}
-
-#[test]
-fn an_outer_move_moves_two_nested_levels_that_exist_from_their_own_items() {
-    check(
-        save!("occurrence_states_outer_move"),
-        &[
-            (
-                &[1],
-                &[
-                    (1, turned([100.0, 0.0, 0.0])),
-                    (6, turned([100.0, 11.0, 0.0])),
-                ],
-            ),
-            (
-                &[1, 2],
-                &[
-                    (2, turned([70.0, 0.0, 0.0])),
-                    (6, turned([70.0, 11.0, 0.0])),
-                ],
-            ),
-            (
-                &[1, 2, 3],
-                &[
-                    (3, turned([70.0, 0.0, 7.0])),
-                    (6, turned([70.0, 11.0, 7.0])),
-                ],
-            ),
-        ],
-        6,
-        &[5],
-    );
 }
 
 const OUTER: Instance<'static> = (
@@ -423,49 +290,6 @@ const LEAF: Instance<'static> = (
 );
 
 #[test]
-fn a_child_move_before_an_outer_move_keeps_both() {
-    check(
-        save!("occurrence_states_child_then_outer"),
-        &[OUTER, MID, LEAF],
-        8,
-        &[5, 7],
-    );
-}
-
-#[test]
-fn an_outer_move_before_a_child_move_keeps_both() {
-    check(
-        save!("occurrence_states_outer_then_child"),
-        &[
-            (
-                &[1],
-                &[
-                    (1, turned([100.0, 0.0, 0.0])),
-                    (6, turned([100.0, 11.0, 0.0])),
-                ],
-            ),
-            (
-                &[1, 2],
-                &[
-                    (2, turned([70.0, 0.0, 0.0])),
-                    (6, turned([70.0, 11.0, 0.0])),
-                ],
-            ),
-            (
-                &[1, 2, 3],
-                &[
-                    (3, turned([70.0, 0.0, 7.0])),
-                    (6, turned([70.0, 11.0, 7.0])),
-                    (8, turned([70.0, 16.0, 7.0])),
-                ],
-            ),
-        ],
-        8,
-        &[5, 7],
-    );
-}
-
-#[test]
 fn a_nested_occurrence_of_two_instances_has_the_poses_of_each() {
     check(
         save!("occurrence_states_nested_instances"),
@@ -483,67 +307,9 @@ fn a_nested_occurrence_of_two_instances_has_the_poses_of_each() {
 }
 
 #[test]
-fn a_rolled_back_timeline_takes_the_current_pose_at_its_marker() {
-    check(
-        save!("occurrence_states_rolled_back"),
-        &[(&[1], ALPHA), (&[4], BETA)],
-        9,
-        &[6],
-    );
-}
-
-#[test]
-fn a_suppressed_move_changes_no_pose() {
-    let result = check_poses(
-        save!("occurrence_states_suppressed_move"),
-        &[(&[1], ALPHA_ONE_MOVE), (&[4], BETA)],
-        12,
-        &[6, 9, 11],
-    );
-    // The suppression of the capture position is not read, so the item counts
-    // as one whose move no table states.
-    assert!(charges(&result, F3dLossCode::HistoryStatePosesAssumed));
-}
-
-#[test]
-fn a_joint_moves_an_occurrence_from_its_item_on() {
-    const ALPHA_STILL: Instance<'static> = (&[1], &[(1, at([0.0, 0.0, 0.0]))]);
-    check(
-        save!("occurrence_states_joint"),
-        &[
-            ALPHA_STILL,
-            (
-                &[4],
-                &[
-                    (4, at([50.0, 0.0, 0.0])),
-                    (9, [[4.0, 9.0, 5.0], X, MINUS_Y]),
-                ],
-            ),
-        ],
-        10,
-        &[8],
-    );
-    check(
-        save!("occurrence_states_joint_offset"),
-        &[
-            ALPHA_STILL,
-            (
-                &[4],
-                &[
-                    (4, at([50.0, 0.0, 0.0])),
-                    (9, [[4.0, 9.0, 8.0], X, MINUS_Y]),
-                ],
-            ),
-        ],
-        10,
-        &[8],
-    );
-}
-
-#[test]
 fn a_capture_position_has_an_evaluation_that_a_following_sketch_reads() {
     // Position1 is item 7, Sketch2 item 8, and the cut item 9.
-    let (items, losses, _) = evaluated(save!("occurrence_states_moves"));
+    let (items, losses) = evaluated(save!("occurrence_states_moves"));
     assert!(losses.is_empty(), "{losses:?}");
     assert_eq!(items.iter().filter(|item| **item < 8).max(), Some(&7));
     // `check` reads the pose of the evaluation of item 7: Alpha at 10 mm.
@@ -552,82 +318,6 @@ fn a_capture_position_has_an_evaluation_that_a_following_sketch_reads() {
         &[(&[1], ALPHA), (&[4], BETA)],
         12,
         &[7, 10],
-    );
-}
-
-#[test]
-fn a_component_created_after_a_body_leaves_the_owner_of_the_body() {
-    // The body of item 2 is the root component's; item 4 creates the
-    // component, and item 5 makes its body.
-    let (items, losses, result) = evaluated(save!("occurrence_states_component_after_body"));
-    assert!(losses.is_empty(), "{losses:?}");
-    assert!(items.contains(&2), "{items:?}");
-    let ir = result.ir();
-    let [occurrence] = ir.model.occurrences.as_slice() else {
-        panic!("one occurrence");
-    };
-    let owner = |body: &cadmpeg_ir::ids::BodyId| {
-        ir.model
-            .product_definitions
-            .iter()
-            .find(|definition| definition.bodies.contains(body))
-            .map(|definition| definition.id.clone())
-    };
-    let owners = ir
-        .geometry
-        .bodies
-        .iter()
-        .filter_map(|body| owner(&body.id))
-        .collect::<Vec<_>>();
-    assert_eq!(owners.len(), 2);
-    assert_eq!(
-        owners
-            .iter()
-            .filter(|definition| **definition == occurrence.prototype)
-            .count(),
-        1
-    );
-    for evaluation in &ir.design.evaluations {
-        let delta = &evaluation.content.as_ref().expect("a stored state").delta;
-        assert!(delta.poses.is_empty() && delta.members.is_empty());
-    }
-}
-
-#[test]
-fn a_body_that_moves_to_a_new_component_changes_its_owner_at_its_item() {
-    // Items 2 and 4 make the bodies P1 and P2 in the root component. Item 5
-    // gives P1 to a new component. The record of the source body of P1 names
-    // the Body container of the root component.
-    let (_, losses, result) = evaluated(save!("occurrence_states_body_to_component"));
-    assert!(losses.is_empty(), "{losses:?}");
-    assert!(!charges(&result, F3dLossCode::ComponentBodyOwnerFallback));
-    let ir = result.ir();
-    let [occurrence] = ir.model.occurrences.as_slice() else {
-        panic!("one occurrence");
-    };
-    let Some(Container::Ordered { members, .. }) = ir.design.containers.first() else {
-        panic!("no timeline");
-    };
-    let mut counted = BTreeMap::new();
-    for evaluation in &ir.design.evaluations {
-        let Evaluated::State(Position::After(at)) = &evaluation.of else {
-            panic!("a state after an item");
-        };
-        let after = members.iter().position(|member| member == at).unwrap() + 1;
-        let owners = stated_owners(ir, evaluation);
-        let moved = owners
-            .values()
-            .filter(|owner| **owner == occurrence.prototype)
-            .count();
-        let root = owners
-            .values()
-            .filter(|owner| **owner == evaluation.scope)
-            .count();
-        counted.insert(after, (root, moved, owners.len()));
-    }
-    assert_eq!(
-        counted,
-        BTreeMap::from([(2, (1, 0, 1)), (4, (2, 0, 2)), (5, (1, 1, 2))])
     );
 }
 
@@ -670,7 +360,7 @@ fn with_unordered_act_index(bytes: &[u8]) -> Vec<u8> {
 
 #[test]
 fn a_malformed_act_index_leaves_the_current_poses_and_their_loss() {
-    let bytes = with_unordered_act_index(save!("occurrence_states_one_move"));
+    let bytes = with_unordered_act_index(save!("occurrence_states_moves"));
     let result = F3dCodec
         .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
         .expect("the decode finishes");
@@ -714,7 +404,7 @@ fn decoded_within(bytes: &[u8], entities: Option<u64>) -> (cadmpeg_ir::codec::De
 /// poses of the states and their loss differ.
 #[test]
 fn a_budget_without_room_for_the_tables_gives_up_the_poses_alone() {
-    let bytes = save!("occurrence_states_one_move");
+    let bytes = save!("occurrence_states_moves");
     let (full, used) = decoded_within(bytes, None);
     let (_, needed) = decoded_within(bytes, Some(used - 1));
     assert!(needed < used);

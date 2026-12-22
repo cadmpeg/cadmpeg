@@ -34,6 +34,9 @@ use super::states::{PoseGap, Scope};
 use crate::design::components::neutral_transform;
 use crate::xref::operation_pose::{agree, PoseHistory, StreamPoseHistories};
 
+#[cfg(test)]
+mod tests;
+
 /// The occurrences of a placed instance, outermost first.
 type Instance = Vec<OccurrenceId>;
 

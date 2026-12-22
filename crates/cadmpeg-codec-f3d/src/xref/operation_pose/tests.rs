@@ -1225,6 +1225,47 @@ fn a_pose_history_keeps_every_entry_and_the_cursor() {
 }
 
 #[test]
+fn only_the_empty_form_of_a_table_with_field_byte_3_is_read_without_a_charge() {
+    let ctx = cadmpeg_core::decode::test_support::service_decode_context();
+    let read = |body: &[u8]| {
+        let mut table = OperationTables::default();
+        register(&ctx, &mut table, "Design/BulkStream.dat", body, Some(4)).unwrap();
+        assert!(table.poses.is_empty());
+        table.native
+    };
+    let empty = history_frame(3, &[], u32::MAX, &[]);
+    assert_eq!(read(&empty), 0);
+    let reference = cross_segment_reference();
+    let field_at = 15 + 4 + 6 + 4 + 4;
+    let mut local = empty.clone();
+    local.drain(field_at + 5..field_at + 5 + reference.len());
+    assert_eq!(read(&local), 0);
+
+    let with_path = |ordinals: &[u8]| {
+        let mut body = empty.clone();
+        body[field_at - 4..field_at].copy_from_slice(&1_u32.to_le_bytes());
+        body.splice(
+            field_at..field_at + 5,
+            [local_reference(10).as_slice(), ordinals].concat(),
+        );
+        body
+    };
+    for (name, body) in [
+        ("a value", history_frame(3, &[1], u32::MAX, &[])),
+        ("an entry", history_frame(3, &[], 0, &[1.0])),
+        ("a value and an entry", history_frame(3, &[1], 0, &[1.0])),
+        ("a cursor", history_frame(3, &[], 0, &[])),
+        ("a path", with_path(&[3, 0, 0, 0, 0])),
+        (
+            "a path and a value",
+            with_path(&[3, 1, 0, 0, 0, 1, 0, 0, 0]),
+        ),
+    ] {
+        assert_eq!(read(&body), 1, "{name}");
+    }
+}
+
+#[test]
 fn a_pose_history_reads_the_path_forms_of_every_version() {
     let long = frame(6, true);
     for version in 1..=4 {

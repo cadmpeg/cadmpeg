@@ -266,10 +266,9 @@ fn parse_form(body: &[u8], form: TableForm) -> Option<ParsedTable> {
     let (cursor, entries) = parse_entries(body, header.next_offset)?;
     let entry_count = u32::try_from(entries.len()).ok()?;
     let Some(last) = entries.last() else {
-        // A table that names an occurrence and has no entry for it stays native.
-        return header
-            .path_record_indices
-            .is_empty()
+        // A table that names an occurrence, by record or by number, and has no entry
+        // for it stays native.
+        return (header.path_record_indices.is_empty() && header.path_numbers.is_empty())
             .then_some(ParsedTable::Empty);
     };
     let target_record_index = *header.path_record_indices.last()?;
