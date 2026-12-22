@@ -39,6 +39,20 @@ pub(crate) enum BodyOwnershipReferences {
         body_word: u32,
         owner: NativeBytes<[u8; LOCAL_REFERENCE_BYTES]>,
     },
+    /// Ownership read from the terminal container reference on a body
+    /// presentation record and the terminal component reference on that
+    /// container record (11-byte local reference form).
+    BodyBackReferenceLocal {
+        container: NativeBytes<[u8; LOCAL_REFERENCE_BYTES]>,
+        owner: NativeBytes<[u8; LOCAL_REFERENCE_BYTES]>,
+    },
+    /// Ownership read from the terminal container reference on a body
+    /// presentation record and the terminal component reference on that
+    /// container record (51-byte inline-typed reference form).
+    BodyBackReferenceTyped {
+        container: NativeBytes<[u8; TYPED_REFERENCE_BYTES]>,
+        owner: NativeBytes<[u8; TYPED_REFERENCE_BYTES]>,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -95,6 +109,22 @@ impl BodyOwnership {
             return None;
         }
         let (form, body_reference, owner_reference) = match &self.references {
+            BodyOwnershipReferences::BodyBackReferenceLocal { container, owner } => {
+                return self.back_reference_component(
+                    body,
+                    Form::Local,
+                    &container[..],
+                    &owner[..],
+                );
+            }
+            BodyOwnershipReferences::BodyBackReferenceTyped { container, owner } => {
+                return self.back_reference_component(
+                    body,
+                    Form::InlineTyped,
+                    &container[..],
+                    &owner[..],
+                );
+            }
             BodyOwnershipReferences::InlineTyped { body, owner } => {
                 (Form::InlineTyped, &body[..], &owner[..])
             }
@@ -132,6 +162,87 @@ impl BodyOwnership {
         let mut at = 0;
         local_reference(owner_reference, &mut at, COMPONENT_GUID, form)
     }
+
+    fn back_reference_component(
+        &self,
+        body: u64,
+        form: Form,
+        container_reference: &[u8],
+        owner_reference: &[u8],
+    ) -> Option<u64> {
+        if body == 0 || self.body_count != 1 || self.body_ordinal != 0 {
+            return None;
+        }
+        let extent = usize::try_from(self.byte_end.checked_sub(self.byte_offset)?).ok()?;
+        if extent != form.reference_bytes() {
+            return None;
+        }
+        let mut at = 0;
+        if local_reference(container_reference, &mut at, CONTAINER_GUID, form)?
+            != self.container_record_index
+        {
+            return None;
+        }
+        let mut at = 0;
+        local_reference(owner_reference, &mut at, COMPONENT_GUID, form)
+    }
+}
+
+/// Build an ownership proof from the terminal Body-container reference on a
+/// body presentation record and the matching-form terminal component reference
+/// on that container record.
+pub(crate) fn back_reference_proof<'a>(
+    body_frame: &[u8],
+    body_frame_start: usize,
+    container_lookup: impl Fn(u64) -> Option<&'a [u8]>,
+) -> Option<BodyOwnership> {
+    for form in [Form::InlineTyped, Form::Local] {
+        let ref_bytes = form.reference_bytes();
+        let Some(body_ref_start) = body_frame.len().checked_sub(ref_bytes) else {
+            continue;
+        };
+        let container_slice = body_frame.get(body_ref_start..)?;
+        let mut at = 0;
+        let Some(container_id) = local_reference(container_slice, &mut at, CONTAINER_GUID, form)
+        else {
+            continue;
+        };
+        let Some(container_frame) = container_lookup(container_id) else {
+            continue;
+        };
+        let Some(owner_ref_start) = container_frame.len().checked_sub(ref_bytes) else {
+            continue;
+        };
+        let owner_slice = container_frame.get(owner_ref_start..)?;
+        let mut at = 0;
+        let Some(_) = local_reference(owner_slice, &mut at, COMPONENT_GUID, form) else {
+            continue;
+        };
+        let references = match form {
+            Form::InlineTyped => BodyOwnershipReferences::BodyBackReferenceTyped {
+                container: NativeBytes::new(container_slice.try_into().ok()?),
+                owner: NativeBytes::new(owner_slice.try_into().ok()?),
+            },
+            Form::Local => BodyOwnershipReferences::BodyBackReferenceLocal {
+                container: NativeBytes::new(container_slice.try_into().ok()?),
+                owner: NativeBytes::new(owner_slice.try_into().ok()?),
+            },
+            Form::LocalSingle | Form::LocalSingleZero => return None,
+        };
+        let byte_offset =
+            cadmpeg_core::decode::u64_from_index(body_frame_start.checked_add(body_ref_start)?);
+        let byte_end =
+            cadmpeg_core::decode::u64_from_index(body_frame_start.checked_add(body_frame.len())?);
+        return Some(BodyOwnership {
+            container_record_index: container_id,
+            byte_offset,
+            byte_end,
+            body_count: 1,
+            body_ordinal: 0,
+            references,
+        });
+    }
+    None
 }
 
 fn local_reference(bytes: &[u8], at: &mut usize, guid: &str, form: Form) -> Option<u64> {
