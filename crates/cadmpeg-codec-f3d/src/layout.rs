@@ -12001,6 +12001,20 @@ pub(crate) mod constructed_plane_entity_body {
     pub(crate) const ENTITY_ID_CODE_UNIT_COUNT: usize = 109;
 }
 
+/// Byte offsets for the `constructed_plane_entity_without_id` record.
+///
+/// Spec §3.1. Record length 135 B.
+///
+/// ```text
+/// Offsets are relative to the plane entity's primary indexed header. The `WorkPlane` scope reference follows at offset 135.
+/// ```
+pub(crate) mod constructed_plane_entity_without_id {
+    /// Offset of `zero_byte` (`u8`). Spec §3.1.
+    pub(crate) const ZERO_BYTE: usize = 37;
+    /// Offset of `ordinal` (`u32`, little-endian). Spec §3.1.
+    pub(crate) const ORDINAL: usize = 126;
+}
+
 /// Byte offsets for the `derived_instance_prefix` record.
 ///
 /// Spec §3.1. Record length 36 B.

@@ -13552,6 +13552,31 @@ Parsed by:
 | 93 | 16 | `upper_corner` | `f64[2]` | little | spec | The u32 plane kind, the lower display corner, `u8 0`, the f64 origin, the f64 unit u direction, the f64 unit v direction, the upper display corner, and an LP-UTF16 Design entity ID follow the property block |
 | 109 | 4 | `entity_id_code_unit_count` | `u32` | little | spec | The u32 plane kind, the lower display corner, `u8 0`, the f64 origin, the f64 unit u direction, the f64 unit v direction, the upper display corner, and an LP-UTF16 Design entity ID follow the property block |
 
+## `constructed_plane_entity_without_id`
+
+Spec §3.1 · layout: byte offsets · size: 135 B
+
+Offsets are relative to the plane entity's primary indexed header. The `WorkPlane` scope reference follows at offset 135.
+
+Parsed by:
+- `crates/cadmpeg-codec-f3d/src/design/decode/placement_construction/work_planes.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 11 | 10 | `zero_run_10` | `bytes[10]` | little | spec | stores ten zero bytes after its indexed header |
+| 21 | 16 | `lower_corner` | `f64[2]` | little | spec | the f64 lower display corner at offset 21 |
+| 37 | 1 | `zero_byte` | `u8` | little | spec | `u8 0` at offset 37 · value `0` |
+| 38 | 24 | `origin` | `f64[3]` | little | spec | the f64 origin at offset 38 |
+| 62 | 24 | `u_direction` | `f64[3]` | little | spec | the f64 unit u direction at offset 62 |
+| 86 | 24 | `v_direction` | `f64[3]` | little | spec | the f64 unit v direction at offset 86 |
+| 110 | 16 | `upper_corner` | `f64[2]` | little | spec | the f64 upper display corner at offset 110 |
+| 126 | 4 | `ordinal` | `u32` | little | spec | A u32 ordinal at offset 126 |
+| 130 | 5 | `zero_run_5` | `bytes[5]` | little | spec | five zero bytes at offset 130 |
+
+Unstated regions:
+
+- `0..11` (11 B): The indexed Design record header (indexed_design_record_header).
+
 ## `derived_instance_prefix`
 
 Spec §3.1 · layout: byte offsets · size: 36 B
