@@ -572,7 +572,7 @@ fn native_namespace_types_and_validates_generic_entity_suffix_values() {
     let schema_selected_atom = CatiaCodec
         .decode(
             &mut Cursor::new(standard_catpart_with_parameter_value(&[
-                0x81, 0x92, 0x82, 0x32, 4, 0, 0, 0, 0x81, 0x81, 0x49,
+                0x81, 0x92, 0x82, 0x32, 5, 0, 0, 0, 0x81, 0x81, 0x49,
             ])),
             &DecodeOptions::default(),
         )
@@ -606,7 +606,7 @@ fn native_namespace_types_and_validates_generic_entity_suffix_values() {
             .expect("complete schema-selected atom suffix")
             .payload,
         CatiaEntitySuffixPayload::SchemaSelected {
-            selector: 4,
+            selector: 5,
             value: crate::native::CatiaEntitySuffixSelectedValue::Atom { value: 1 },
             ..
         }
@@ -618,7 +618,7 @@ fn native_namespace_types_and_validates_generic_entity_suffix_values() {
             .expect("resolved suffix selector"),
         &crate::native::CatiaEntitySuffixSchemaSelection {
             offset: 3,
-            ordinal: 4,
+            ordinal: 5,
             entry: schema_selected_atom.catalogs[0].entries[4].id.clone(),
             name: "Thickness".to_string(),
             value: crate::native::CatiaEntitySuffixSchemaValue::Atom { value: 1 },
@@ -649,7 +649,7 @@ fn native_namespace_types_and_validates_generic_entity_suffix_values() {
         .is_none());
 
     let selected_scalar_bits = 17.25_f64.to_bits();
-    let mut selected_scalar_suffix = vec![0x84, 0x88, 0x82, 0x32, 4, 0, 0, 0, 0xe6];
+    let mut selected_scalar_suffix = vec![0x84, 0x88, 0x82, 0x32, 5, 0, 0, 0, 0xe6];
     selected_scalar_suffix.extend_from_slice(&selected_scalar_bits.to_le_bytes());
     selected_scalar_suffix.extend_from_slice(&[0x81, 0x4a]);
     let selected_scalar = CatiaCodec
@@ -682,7 +682,7 @@ fn native_namespace_types_and_validates_generic_entity_suffix_values() {
             .as_ref()
             .expect("resolved schema-selected scalar"),
         crate::native::CatiaEntitySuffixSchemaSelection {
-            ordinal: 4,
+            ordinal: 5,
             name,
             value: crate::native::CatiaEntitySuffixSchemaValue::Evaluation {
                 opcode_offset: 8,
@@ -713,7 +713,7 @@ fn native_namespace_types_and_validates_generic_entity_suffix_values() {
 
     let selected_unset =
         crate::native::CatiaNative::decode(&standard_catpart_with_parameter_value(&[
-            0x84, 0x88, 0x82, 0x32, 4, 0, 0, 0, 0xe7,
+            0x84, 0x88, 0x82, 0x32, 5, 0, 0, 0, 0xe7,
         ]));
     assert!(matches!(
         selected_unset.entity_records[0]
@@ -732,7 +732,7 @@ fn native_namespace_types_and_validates_generic_entity_suffix_values() {
     let selected_control = CatiaCodec
         .decode(
             &mut Cursor::new(standard_catpart_with_parameter_value(&[
-                0x84, 0x88, 0x81, 0x32, 4, 0, 0, 0, 0xe8, 0x81, 0x49,
+                0x84, 0x88, 0x81, 0x32, 5, 0, 0, 0, 0xe8, 0x81, 0x49,
             ])),
             &DecodeOptions::default(),
         )
@@ -773,7 +773,7 @@ fn native_namespace_types_and_validates_generic_entity_suffix_values() {
             .expect("complete schema-selected control suffix")
             .payload,
         CatiaEntitySuffixPayload::SchemaSelected {
-            selector: 4,
+            selector: 5,
             value: crate::native::CatiaEntitySuffixSelectedValue::Evaluation {
                 evaluation: crate::native::CatiaEntityEvaluation::ZeroLiteral,
                 ..
@@ -787,7 +787,7 @@ fn native_namespace_types_and_validates_generic_entity_suffix_values() {
             .as_ref()
             .expect("resolved schema-selected control suffix"),
         crate::native::CatiaEntitySuffixSchemaSelection {
-            ordinal: 4,
+            ordinal: 5,
             name,
             value: crate::native::CatiaEntitySuffixSchemaValue::Evaluation {
                 evaluation: crate::native::CatiaEntityEvaluation::ZeroLiteral,
@@ -812,7 +812,7 @@ fn native_namespace_types_and_validates_generic_entity_suffix_values() {
     ));
     let malformed_selected_control =
         crate::native::CatiaNative::decode(&standard_catpart_with_parameter_value(&[
-            0x84, 0x88, 0x81, 0x32, 4, 0, 0, 0, 0xe8, 0x81, 0x49, 0x00,
+            0x84, 0x88, 0x81, 0x32, 5, 0, 0, 0, 0xe8, 0x81, 0x49, 0x00,
         ]));
     assert_eq!(
         malformed_selected_control.entity_records[0].suffix_value(),
@@ -821,7 +821,7 @@ fn native_namespace_types_and_validates_generic_entity_suffix_values() {
 
     let selected_separator =
         crate::native::CatiaNative::decode(&standard_catpart_with_parameter_value(&[
-            0x82, 0x93, 0x81, 0x32, 4, 0, 0, 0, 0x37, 0x81, 0x52,
+            0x82, 0x93, 0x81, 0x32, 5, 0, 0, 0, 0x37, 0x81, 0x52,
         ]));
     assert!(matches!(
         &selected_separator.entity_records[0]
@@ -834,7 +834,7 @@ fn native_namespace_types_and_validates_generic_entity_suffix_values() {
 
     let selected_schema =
         crate::native::CatiaNative::decode(&standard_catpart_with_parameter_value(&[
-            0x84, 0x93, 0x82, 0x32, 4, 0, 0, 0, 0x32, 5, 0, 0, 0, 0x81, 0x49,
+            0x84, 0x93, 0x82, 0x32, 5, 0, 0, 0, 0x32, 6, 0, 0, 0, 0x81, 0x49,
         ]));
     assert!(matches!(
         selected_schema.entity_records[0]
@@ -846,7 +846,7 @@ fn native_namespace_types_and_validates_generic_entity_suffix_values() {
             selector_offset: 3,
             value: crate::native::CatiaEntitySuffixSelectedValue::SchemaSelector {
                 offset: 8,
-                ordinal: 5,
+                ordinal: 6,
                 resolution: None,
             },
             ..
@@ -859,7 +859,7 @@ fn native_namespace_types_and_validates_generic_entity_suffix_values() {
             .expect("resolved nested suffix selector")
             .value,
         crate::native::CatiaEntitySuffixSchemaValue::SchemaSelector {
-            ordinal: 5,
+            ordinal: 6,
             resolution: Some(crate::native::CatiaDesignClass { ref name, .. }),
             ..
         } if name == "#1_ /2"
@@ -884,7 +884,7 @@ fn native_namespace_types_and_validates_generic_entity_suffix_values() {
         Err(cadmpeg_ir::NativeConvertError::InvalidOwner(_))
     ));
 
-    let mut nonfinite_selected_scalar = vec![0x84, 0x88, 0x82, 0x32, 4, 0, 0, 0, 0xe6];
+    let mut nonfinite_selected_scalar = vec![0x84, 0x88, 0x82, 0x32, 5, 0, 0, 0, 0xe6];
     nonfinite_selected_scalar.extend_from_slice(&f64::NAN.to_bits().to_le_bytes());
     let nonfinite_selected_scalar = crate::native::CatiaNative::decode(
         &standard_catpart_with_parameter_value(&nonfinite_selected_scalar),

@@ -2,7 +2,8 @@
 
 use crate::records::feature::extrude::DesignExtrudeOperation;
 use crate::records::feature::path_features::{
-    DesignLoftConstruction, DesignStoredFlag, DesignSweepConstruction,
+    DesignLoftConstruction, DesignStoredFlag, DesignSweepConstruction, DesignSweepOrientation,
+    DesignSweepProfileScaling,
 };
 use crate::records::feature::scope::{DesignScopePayload, DesignSweepScope};
 use crate::records::topology::construction::DesignConstructionOperandRole;
@@ -98,6 +99,18 @@ fn loft_flags_out_of_their_form_give_one_finding() {
 /// operation is `operation` bytes after its scope header, with the solid flag
 /// at `solid` bytes after the operation.
 fn sweep_findings(lanes: usize, operation: u64, solid: Option<u64>) -> usize {
+    sweep_findings_with(lanes, operation, solid, None, None)
+}
+
+/// [`sweep_findings`] with an orientation of its stored value and its place
+/// after the operation, and with a profile scaling.
+fn sweep_findings_with(
+    lanes: usize,
+    operation: u64,
+    solid: Option<u64>,
+    orientation: Option<(u32, u64)>,
+    profile_scaling: Option<DesignSweepProfileScaling>,
+) -> usize {
     crate::test_support::with_decode_context(|decode| {
         let mut native = super::construction_group::native(true, false);
         let start = native.design_parameter_scopes[0].byte_offset();
@@ -109,13 +122,17 @@ fn sweep_findings(lanes: usize, operation: u64, solid: Option<u64>) -> usize {
                 draft.paired_byte_offset = draft.byte_offset + FRAME;
                 draft.payload = DesignScopePayload::Sweep(Some(DesignSweepScope {
                     construction: Some(DesignSweepConstruction {
+                        profile_scaling,
                         operation: DesignExtrudeOperation::Join,
                         operation_offset: start + operation,
                         values: crate::test_support::reals([1.0, 1.0, 1.0, 1.0, 0.0, 0.0])[..lanes]
                             .to_vec(),
                         record_indexes: vec![211, 223, 227, 229, 233, 239][..lanes].to_vec(),
                         value_offsets: vec![311, 323, 327, 329, 333, 339][..lanes].to_vec(),
-                        orientation: None,
+                        orientation: orientation.map(|(value, delta)| DesignSweepOrientation {
+                            value,
+                            offset: start + operation + delta,
+                        }),
                         solid_flag: solid.map(|delta| flag(start + operation + delta)),
                     }),
                     sweep_profile: None,
@@ -157,4 +174,31 @@ fn a_sweep_solid_flag_validates_only_eleven_bytes_after_a_six_lane_operation() {
     assert_eq!(sweep_findings(6, 25, Some(12)), 1);
     assert_eq!(sweep_findings(2, 21, Some(11)), 1);
     assert_eq!(sweep_findings(6, 40, Some(11)), 1);
+}
+
+#[test]
+fn a_sweep_orientation_validates_only_where_its_scope_form_stores_it() {
+    let scaled = Some(DesignSweepProfileScaling::Stretch);
+    let findings =
+        |lanes, orientation, scaling| sweep_findings_with(lanes, 25, None, orientation, scaling);
+    for held in [
+        findings(6, Some((1, 128)), None),
+        findings(6, Some((2, 128)), None),
+        findings(6, Some((3, 138)), scaled),
+        findings(6, Some((4, 138)), scaled),
+        findings(6, None, scaled),
+        findings(2, Some((2, 88)), None),
+    ] {
+        assert_eq!(held, 0);
+    }
+    for refused in [
+        findings(6, Some((2, 138)), None),
+        findings(6, Some((3, 128)), scaled),
+        findings(6, Some((5, 128)), None),
+        findings(6, Some((2, 128)), scaled),
+        findings(2, Some((3, 98)), None),
+        findings(2, None, scaled),
+    ] {
+        assert_eq!(refused, 1);
+    }
 }

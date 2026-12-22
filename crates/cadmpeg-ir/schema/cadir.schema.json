@@ -1,12 +1,15 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "CadIr",
+  "description": "A CAD document in the neutral intermediate representation.",
   "type": "object",
   "properties": {
     "ir_version": {
+      "description": "The IR wire version of the document.",
       "$ref": "#/$defs/IrVersion"
     },
     "fragment": {
+      "description": "Whether the document is a closed fragment of a larger document.",
       "type": "boolean"
     },
     "scope": {
@@ -18,30 +21,39 @@
       "$ref": "#/$defs/Omissions"
     },
     "source": {
+      "description": "Source-container metadata.",
       "$ref": "#/$defs/SourceMeta"
     },
     "units": {
+      "description": "The units of every quantity in the document.",
       "$ref": "#/$defs/CanonicalUnits"
     },
     "tolerances": {
+      "description": "Document-wide tolerances.",
       "$ref": "#/$defs/Tolerances"
     },
     "up_axis": {
+      "description": "The axis that points up in the source document, when the source states one.",
       "$ref": "#/$defs/UpAxis"
     },
     "geometry": {
+      "description": "The current geometry.",
       "$ref": "#/$defs/Topology"
     },
     "model": {
+      "description": "Product structure, presentation, physics, assets, drawings, and PMI.",
       "$ref": "#/$defs/Model"
     },
     "design": {
+      "description": "The design layer.",
       "$ref": "#/$defs/Design"
     },
     "process": {
+      "description": "The manufacturing process.",
       "$ref": "#/$defs/Process"
     },
     "native": {
+      "description": "Per-format native namespaces, each an arena map.",
       "$ref": "#/$defs/Native"
     }
   },
@@ -2423,6 +2435,7 @@
       ]
     },
     "AssetData": {
+      "description": "Nonempty embedded asset bytes, in base64.",
       "type": "string",
       "minLength": 4,
       "contentEncoding": "base64",
@@ -3438,6 +3451,7 @@
       ]
     },
     "Base64Bytes": {
+      "description": "A byte string, written in RFC 4648 base64.",
       "type": "string",
       "contentEncoding": "base64"
     },
@@ -3949,6 +3963,7 @@
       ]
     },
     "BlankText": {
+      "description": "A text of white space only, the empty text included.",
       "type": "string",
       "pattern": "^\\s*$"
     },
@@ -4991,42 +5006,63 @@
       ]
     },
     "CanonicalAngleUnit": {
-      "type": "string",
-      "enum": [
-        "radian"
+      "description": "The unit of angle in a document.",
+      "oneOf": [
+        {
+          "description": "The radian.",
+          "type": "string",
+          "const": "radian"
+        }
       ]
     },
     "CanonicalLengthUnit": {
-      "type": "string",
-      "enum": [
-        "millimeter"
+      "description": "The unit of length in a document.",
+      "oneOf": [
+        {
+          "description": "The millimeter.",
+          "type": "string",
+          "const": "millimeter"
+        }
       ]
     },
     "CanonicalMassUnit": {
-      "type": "string",
-      "enum": [
-        "kilogram"
+      "description": "The unit of mass in a document.",
+      "oneOf": [
+        {
+          "description": "The kilogram.",
+          "type": "string",
+          "const": "kilogram"
+        }
       ]
     },
     "CanonicalTimeUnit": {
-      "type": "string",
-      "enum": [
-        "second"
+      "description": "The unit of time in a document.",
+      "oneOf": [
+        {
+          "description": "The second.",
+          "type": "string",
+          "const": "second"
+        }
       ]
     },
     "CanonicalUnits": {
+      "description": "The units of every quantity in a document. Each kind of unit has one value.",
       "type": "object",
       "properties": {
         "length": {
+          "description": "The unit of length.",
           "$ref": "#/$defs/CanonicalLengthUnit"
         },
         "angle": {
+          "description": "The unit of angle.",
           "$ref": "#/$defs/CanonicalAngleUnit"
         },
         "mass": {
+          "description": "The unit of mass.",
           "$ref": "#/$defs/CanonicalMassUnit"
         },
         "time": {
+          "description": "The unit of time.",
           "$ref": "#/$defs/CanonicalTimeUnit"
         }
       },
@@ -7480,6 +7516,7 @@
       ]
     },
     "CompoundLoftScales_3": {
+      "description": "A bounded list of compound-loft scales.",
       "type": "array",
       "items": {
         "$ref": "#/$defs/CompoundLoftScale"
@@ -7487,6 +7524,7 @@
       "maxItems": 3
     },
     "CompoundLoftScales_5": {
+      "description": "A bounded list of compound-loft scales.",
       "type": "array",
       "items": {
         "$ref": "#/$defs/CompoundLoftScale"
@@ -13593,9 +13631,11 @@
       "type": "object",
       "properties": {
         "primary": {
+          "description": "The report's primary format layer.",
           "$ref": "#/$defs/DialectMatch"
         },
         "extra": {
+          "description": "The nested or carried format layers.",
           "type": "array",
           "items": {
             "$ref": "#/$defs/DialectMatch"
@@ -16030,11 +16070,13 @@
               "const": "nurbs"
             },
             "degree": {
+              "description": "Polynomial degree.",
               "type": "integer",
               "format": "uint32",
               "minimum": 0
             },
             "knots": {
+              "description": "Knots in parameter order, repeated by multiplicity.",
               "type": "array",
               "items": {
                 "type": "number",
@@ -16042,9 +16084,11 @@
               }
             },
             "poles": {
+              "description": "Poles in parameter order.",
               "$ref": "#/$defs/PcurveNurbsPoles"
             },
             "periodic": {
+              "description": "Whether the NURBS parameterization is periodic.",
               "type": "boolean"
             }
           },
@@ -20237,6 +20281,7 @@
       "additionalProperties": false
     },
     "FiniteCoordinates2": {
+      "description": "Finite coordinates.",
       "type": "array",
       "items": {
         "type": "number",
@@ -24487,6 +24532,7 @@
       ]
     },
     "Identity": {
+      "description": "An entity identity with validated namespace and key grammar.",
       "type": "string",
       "pattern": "^[a-z0-9]+:[^:#\\u0009-\\u000d\\u0020\\u0085\\u00a0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000]+:[^:#\\u0009-\\u000d\\u0020\\u0085\\u00a0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000]+#[^#\\u0009-\\u000d\\u0020\\u0085\\u00a0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000]+(?![\\s\\S])"
     },
@@ -25644,6 +25690,7 @@
       ]
     },
     "IrVersion": {
+      "description": "The current IR wire version.",
       "type": "string",
       "const": "11"
     },
@@ -34357,6 +34404,7 @@
       "not": {}
     },
     "NonBlankString": {
+      "description": "A source string that holds at least one non-whitespace character.",
       "type": "string",
       "pattern": "[^\\u0009-\\u000d\\u0020\\u0085\\u00a0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000]"
     },
@@ -34424,6 +34472,7 @@
       "format": "double"
     },
     "NonzeroVector3": {
+      "description": "Finite coordinates whose squared norm exceeds machine epsilon.",
       "type": "array",
       "items": {
         "type": "number",
@@ -35796,6 +35845,7 @@
       ]
     },
     "OrderedMembers_Picked": {
+      "description": "Members that are distinct by identity, in source order.",
       "type": "array",
       "items": {
         "$ref": "#/$defs/Picked"
@@ -37600,11 +37650,13 @@
               "const": "polar_nurbs"
             },
             "degree": {
+              "description": "Polynomial degree.",
               "type": "integer",
               "format": "uint32",
               "minimum": 0
             },
             "knots": {
+              "description": "Knots in parameter order, repeated by multiplicity.",
               "type": "array",
               "items": {
                 "type": "number",
@@ -37612,9 +37664,11 @@
               }
             },
             "poles": {
+              "description": "Poles in parameter order.",
               "$ref": "#/$defs/PolarNurbsPoles"
             },
             "periodic": {
+              "description": "Whether the NURBS parameterization is periodic.",
               "type": "boolean"
             }
           },
@@ -37884,11 +37938,13 @@
               "const": "nurbs"
             },
             "degree": {
+              "description": "Polynomial degree.",
               "type": "integer",
               "format": "uint32",
               "minimum": 0
             },
             "knots": {
+              "description": "Knots in parameter order, repeated by multiplicity.",
               "type": "array",
               "items": {
                 "type": "number",
@@ -37896,9 +37952,11 @@
               }
             },
             "poles": {
+              "description": "Poles in parameter order.",
               "$ref": "#/$defs/PcurveNurbsPoles"
             },
             "periodic": {
+              "description": "Whether the NURBS parameterization is periodic.",
               "type": "boolean"
             }
           },
@@ -38090,11 +38148,13 @@
       "type": "object",
       "properties": {
         "degree": {
+          "description": "Polynomial degree.",
           "type": "integer",
           "format": "uint32",
           "minimum": 0
         },
         "knots": {
+          "description": "Knots in parameter order, repeated by multiplicity.",
           "type": "array",
           "items": {
             "type": "number",
@@ -38102,9 +38162,11 @@
           }
         },
         "poles": {
+          "description": "Poles in parameter order.",
           "$ref": "#/$defs/PcurveNurbsPoles"
         },
         "periodic": {
+          "description": "Whether the NURBS parameterization is periodic.",
           "type": "boolean"
         }
       },
@@ -43159,12 +43221,14 @@
       "type": "object",
       "properties": {
         "vertices": {
+          "description": "Polygon vertices in source order.",
           "type": "array",
           "items": {
             "$ref": "#/$defs/Point3"
           }
         },
         "triangles": {
+          "description": "Vertex indexes of each triangle, in source order.",
           "type": "array",
           "items": {
             "type": "array",
@@ -59375,6 +59439,7 @@
       ]
     },
     "Spreadsheet": {
+      "description": "One sheet and its ordered cell and layout state. The feature whose\noperation names the sheet owns it.",
       "type": "object",
       "properties": {
         "id": {
@@ -59447,9 +59512,11 @@
       "type": "object",
       "properties": {
         "name": {
+          "description": "Row number of a height, or column letters of a width.",
           "type": "string"
         },
         "pixels": {
+          "description": "Display size in source UI pixels.",
           "type": "integer",
           "format": "uint32",
           "minimum": 0
@@ -63903,6 +63970,7 @@
       ]
     },
     "Tessellation": {
+      "description": "One indexed triangle mesh decoded from a source display or facet stream.",
       "type": "object",
       "properties": {
         "id": {
@@ -63990,6 +64058,7 @@
       ]
     },
     "TessellationChannel": {
+      "description": "One descriptor from the source tessellation table.",
       "type": "object",
       "properties": {
         "addressing": {
@@ -68215,6 +68284,7 @@
       ]
     },
     "UnorderedMembers_Picked": {
+      "description": "Members that are distinct by identity, sorted by identity key.",
       "type": "array",
       "items": {
         "$ref": "#/$defs/Picked"
@@ -68470,6 +68540,7 @@
       ]
     },
     "Uuid": {
+      "description": "A UUID in its 36-character hyphenated lower-case form (RFC 9562).",
       "type": "string",
       "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
     },
