@@ -850,68 +850,6 @@ fn targeted_surface_resolution_stops_a_deep_offset_chain_at_its_own_bound() {
 }
 
 #[test]
-fn targeted_surface_resolution_charges_every_use_of_a_shared_offset() {
-    const OFFSETS: u32 = 12;
-    let plane = B5Surface::Plane {
-        origin: crate::test_support::test_b5::point([0.0; 3]),
-        frame: crate::test_support::test_b5::plane_frame([1.0, 0.0, 0.0], [0.0, 1.0, 0.0]),
-        direction_v: crate::test_support::test_b5::exact_unit([0.0, 1.0, 0.0]),
-        u_range: crate::test_support::test_b5::increasing([-1.0, 1.0]),
-        v_range: crate::test_support::test_b5::increasing([-1.0, 1.0]),
-    };
-    let records = (1..=OFFSETS)
-        .map(|object_id| {
-            let next = 0x80 + u8::try_from(object_id + 1).expect("compact reference");
-            let mut payload = vec![0x82, next, next];
-            payload.extend_from_slice(&0.0f64.to_le_bytes());
-            payload.push(0x15);
-            for value in [-2.0f64, 3.0, -4.0, 5.0] {
-                payload.extend_from_slice(&value.to_le_bytes());
-            }
-            (
-                object_id,
-                Some(B5Record {
-                    offset: 0,
-                    family: 0xb5,
-                    class: 0x30,
-                    object_id,
-                    payload,
-                }),
-            )
-        })
-        .collect::<HashMap<_, _>>();
-    let resolved = HashMap::from([(OFFSETS + 1, Some(plane.clone()))]);
-    let resolve = |object_id| {
-        let budget = cadmpeg_core::decode::WorkBudget::new(
-            super::super::MAX_TARGETED_SURFACE_RESOLUTION_STEPS,
-        );
-        let surface = super::super::resolve_targeted_surface(
-            object_id,
-            &records,
-            &HashMap::new(),
-            &resolved,
-            &HashMap::new(),
-            &budget,
-        )
-        .expect("resolve targeted surface");
-        (surface, budget.consumed(), budget.exhausted())
-    };
-
-    // Each offset uses the next one as its carrier and as its source, so a
-    // chain of n offsets owes 2^(n + 1) - 1 steps.
-    assert_eq!(resolve(OFFSETS), (Some(plane.clone()), 3, false));
-    assert_eq!(resolve(2), (Some(plane), 4_095, false));
-    assert_eq!(
-        resolve(1),
-        (
-            None,
-            super::super::MAX_TARGETED_SURFACE_RESOLUTION_STEPS,
-            true
-        )
-    );
-}
-
-#[test]
 fn targeted_surface_resolution_has_no_alias_depth_limit() {
     let records = (1u32..=20)
         .map(|object_id| {

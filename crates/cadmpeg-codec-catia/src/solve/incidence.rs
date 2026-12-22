@@ -31,7 +31,7 @@ use crate::solve::missing_edge::{
     MeshDeferredBoundaryCycle, MeshDeferredFaceBoundary, MeshFaceBoundaryAssignment,
     MeshFaceBoundaryDomain,
 };
-use crate::solve::{charge_steps, union_find::UnionFind};
+use crate::solve::union_find::UnionFind;
 use std::cell::RefCell;
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::ops::ControlFlow;
@@ -1053,22 +1053,10 @@ impl FaceFactorGraph {
         budget: &WorkBudget,
     ) -> Option<bool> {
         let mut queue = initial.into_iter().collect::<VecDeque<usize>>();
-        let mut revisions = vec![0usize; active.len()];
-        let mut evaluated = vec![None; self.arcs.len()];
+        let mut queued = queue.iter().copied().collect::<HashSet<usize>>();
         while let Some(arc_index) = queue.pop_front() {
+            queued.remove(&arc_index);
             let arc = &self.arcs[arc_index];
-            // Every configuration left by the last evaluation keeps its support
-            // until the right domain changes, so a repeat owes only its charges.
-            if evaluated[arc_index].replace(revisions[arc.right]) == Some(revisions[arc.right]) {
-                let count = active[arc.left]
-                    .iter()
-                    .map(|word| index_from_u32(word.count_ones()))
-                    .sum();
-                if !charge_steps(budget, count, work_units(active[arc.right].len())) {
-                    return None;
-                }
-                continue;
-            }
             let mut changed = false;
             for (configuration, supports) in arc.supports.iter().enumerate() {
                 if !configuration_mask_contains(&active[arc.left], configuration) {
@@ -1094,8 +1082,11 @@ impl FaceFactorGraph {
             if active[arc.left].iter().all(|word| *word == 0) {
                 return Some(false);
             }
-            revisions[arc.left] += 1;
-            queue.extend(&self.incoming[arc.left]);
+            for &incoming in &self.incoming[arc.left] {
+                if queued.insert(incoming) {
+                    queue.push_back(incoming);
+                }
+            }
         }
         Some(true)
     }
@@ -1207,24 +1198,6 @@ fn retain_configuration_masks(domains: &mut [MeshFaceEndpointConfigurations], ac
     }
 }
 
-/// Charge one support evaluation of the `left` domain against the `right` one.
-fn charge_face_configuration_support(
-    left: &[Vec<MeshEndpointPair>],
-    right: &[Vec<MeshEndpointPair>],
-    word_count: usize,
-    budget: &WorkBudget,
-) -> bool {
-    right
-        .iter()
-        .all(|candidate| budget.charge_by(work_units(candidate.len())))
-        && left.iter().all(|candidate| {
-            candidate
-                .len()
-                .checked_add(word_count)
-                .is_some_and(|work| budget.charge_by(work_units(work)))
-        })
-}
-
 fn prune_face_configuration_support(
     ctx: &DecodeContext<'_>,
     domains: &mut [MeshFaceEndpointConfigurations],
@@ -1242,8 +1215,6 @@ fn prune_face_configuration_support(
     let mut neighbors =
         ctx.alloc_filled(domains.len(), Vec::new(), "catia_face_config_neighbors")?;
     let mut queue = VecDeque::new();
-    let mut revisions = vec![0usize; domains.len()];
-    let mut evaluated = HashMap::new();
     for left in 0..domains.len() {
         for right in 0..domains.len() {
             if left != right && !edge_sets[left].is_disjoint(&edge_sets[right]) {
@@ -1252,19 +1223,16 @@ fn prune_face_configuration_support(
             }
         }
     }
+    let mut queued = queue.iter().copied().collect::<HashSet<(usize, usize)>>();
     while let Some((left, right)) = queue.pop_front() {
+        queued.remove(&(left, right));
         let word_count = domains[right].len().div_ceil(index_from_u32(u64::BITS));
-        if !charge_face_configuration_support(&domains[left], &domains[right], word_count, budget) {
-            return Ok(true);
-        }
-        // Every configuration left by the last evaluation keeps its support
-        // until the right domain changes, so a repeat owes only its charges.
-        if evaluated.insert((left, right), revisions[right]) == Some(revisions[right]) {
-            continue;
-        }
         let mut present = HashMap::<usize, Vec<u64>>::new();
         let mut matching = HashMap::<(usize, [usize; 2]), Vec<u64>>::new();
         for (configuration, candidate) in domains[right].iter().enumerate() {
+            if !budget.charge_by(work_units(candidate.len())) {
+                return Ok(true);
+            }
             let word = configuration / index_from_u32(u64::BITS);
             let bit = 1 << (configuration % index_from_u32(u64::BITS));
             for &(edge, pair) in candidate {
@@ -1291,6 +1259,12 @@ fn prune_face_configuration_support(
         let mut keep = Vec::new();
 
         for candidate in &domains[left] {
+            let Some(work) = candidate.len().checked_add(word_count) else {
+                return Ok(true);
+            };
+            if !budget.charge_by(work_units(work)) {
+                return Ok(true);
+            }
             let mut viable = ctx.alloc_filled(word_count, u64::MAX, "catia_face_config_viable")?;
             if let Some(last) = viable.last_mut() {
                 let remainder = domains[right].len() % index_from_u32(u64::BITS);
@@ -1323,9 +1297,8 @@ fn prune_face_configuration_support(
                 index += 1;
                 retain
             });
-            revisions[left] += 1;
             for &neighbor in &neighbors[left] {
-                if neighbor != right {
+                if neighbor != right && queued.insert((neighbor, left)) {
                     queue.push_back((neighbor, left));
                 }
             }

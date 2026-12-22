@@ -14,24 +14,12 @@ macro_rules! catia_test_context {
     };
 }
 
-use cadmpeg_core::decode::WorkBudget;
-
 pub(crate) mod incidence;
 pub(crate) mod matching;
 pub(crate) mod mesh_gauge;
 pub(crate) mod mesh_quotient;
 pub(crate) mod missing_edge;
 pub(crate) mod union_find;
-
-/// Charge `count` steps of `work` units each. The budget and every counter it
-/// draws on end as they do after one charge for each step.
-fn charge_steps(budget: &WorkBudget, count: usize, work: usize) -> bool {
-    let paid = budget
-        .remaining()
-        .checked_div(work)
-        .map_or(count, |affordable| affordable.min(count));
-    budget.charge_by(paid * work) && (paid == count || budget.charge_by(work))
-}
 
 #[cfg(test)]
 mod tests;

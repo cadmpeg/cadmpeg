@@ -2084,32 +2084,8 @@ fn resolve_targeted_surface(
         rolling,
         budget,
         active: HashSet::new(),
-        finished: HashMap::new(),
     };
-    Ok(resolver.resolve(object_id, 0)?.surface)
-}
-
-/// One resolution, the offset levels it reached below its own level, and the
-/// resolution calls it owes the budget, its own call included.
-#[derive(Clone)]
-struct TargetedSurfaceResolution {
-    surface: Option<B5Surface>,
-    height: usize,
-    steps: usize,
-}
-
-impl TargetedSurfaceResolution {
-    const UNRESOLVED: Self = Self {
-        surface: None,
-        height: 0,
-        steps: 1,
-    };
-
-    /// Add a dependency one offset level below this resolution.
-    fn add_dependency(&mut self, dependency: &Self) {
-        self.height = self.height.max(dependency.height + 1);
-        self.steps += dependency.steps;
-    }
+    resolver.resolve(object_id, 0)
 }
 
 struct TargetedSurfaceResolver<'a> {
@@ -2120,41 +2096,23 @@ struct TargetedSurfaceResolver<'a> {
     budget: &'a WorkBudget,
     /// Objects on the current resolution path.
     active: HashSet<u32>,
-    /// Resolved objects. An unresolved dependency ends the whole request, and a
-    /// surface that depends on itself never resolves, so a stored resolution
-    /// does not depend on the path that reached it.
-    finished: HashMap<u32, TargetedSurfaceResolution>,
 }
 
 impl TargetedSurfaceResolver<'_> {
-    fn resolve(
-        &mut self,
-        object_id: u32,
-        depth: usize,
-    ) -> Result<TargetedSurfaceResolution, CodecError> {
-        let (height, steps) = self
-            .finished
-            .get(&object_id)
-            .map_or((0, 1), |finished| (finished.height, finished.steps));
-        if depth + height >= MAX_TARGETED_SURFACE_OFFSET_DEPTH {
+    fn resolve(&mut self, object_id: u32, depth: usize) -> Result<Option<B5Surface>, CodecError> {
+        if depth >= MAX_TARGETED_SURFACE_OFFSET_DEPTH {
             self.budget.exhaust();
-            return Ok(TargetedSurfaceResolution::UNRESOLVED);
+            return Ok(None);
         }
-        if !self.budget.charge_by(steps) {
-            return Ok(TargetedSurfaceResolution::UNRESOLVED);
-        }
-        if let Some(finished) = self.finished.get(&object_id) {
-            return Ok(finished.clone());
+        if !self.budget.charge() {
+            return Ok(None);
         }
         let mut path = Vec::new();
-        let resolution = self.resolve_path(object_id, depth, &mut path)?;
+        let surface = self.resolve_path(object_id, depth, &mut path)?;
         for member in path {
             self.active.remove(&member);
         }
-        if resolution.surface.is_some() {
-            self.finished.insert(object_id, resolution.clone());
-        }
-        Ok(resolution)
+        Ok(surface)
     }
 
     /// Follow aliases from `object_id`, adding each object to `path` and to the
@@ -2164,28 +2122,24 @@ impl TargetedSurfaceResolver<'_> {
         mut object_id: u32,
         depth: usize,
         path: &mut Vec<u32>,
-    ) -> Result<TargetedSurfaceResolution, CodecError> {
-        let mut resolution = TargetedSurfaceResolution::UNRESOLVED;
+    ) -> Result<Option<B5Surface>, CodecError> {
         loop {
             if !self.active.insert(object_id) {
-                return Ok(resolution);
+                return Ok(None);
             }
             path.push(object_id);
             if self.records.get(&object_id).is_some_and(Option::is_none) {
-                return Ok(resolution);
+                return Ok(None);
             }
             let rolling_surface = self.rolling.get(&object_id).and_then(Option::as_ref);
             let resolved_surface = self.resolved.get(&object_id).and_then(Option::as_ref);
             match (rolling_surface, resolved_surface) {
-                (Some(left), Some(right)) if left != right => return Ok(resolution),
-                (Some(surface), _) | (_, Some(surface)) => {
-                    resolution.surface = Some(copy_surface(surface)?);
-                    return Ok(resolution);
-                }
+                (Some(left), Some(right)) if left != right => return Ok(None),
+                (Some(surface), _) | (_, Some(surface)) => return copy_surface(surface).map(Some),
                 (None, None) => {}
             }
             let Some(record) = self.records.get(&object_id).and_then(Option::as_ref) else {
-                return Ok(resolution);
+                return Ok(None);
             };
             if let Some(target) = surface_alias_target(record) {
                 object_id = target;
@@ -2193,17 +2147,14 @@ impl TargetedSurfaceResolver<'_> {
             }
             if let Some(construction) = parse_supported_surface(record) {
                 let carrier = self.resolve(construction.carrier_surface, depth + 1)?;
-                resolution.add_dependency(&carrier);
-                resolution.surface = carrier.surface.filter(|carrier| {
+                return Ok(carrier.filter(|carrier| {
                     supported_surface_parameters_match_carrier(&construction.parameters, carrier)
-                });
-                return Ok(resolution);
+                }));
             }
             if record.family == 0xb5 && record.class == 0x30 {
                 return self.resolve_analytic_offset(record, depth);
             }
-            resolution.surface = surface_node(record, self.headers.get(&object_id));
-            return Ok(resolution);
+            return Ok(surface_node(record, self.headers.get(&object_id)));
         }
     }
 
@@ -2211,38 +2162,34 @@ impl TargetedSurfaceResolver<'_> {
         &mut self,
         record: &B5Record,
         depth: usize,
-    ) -> Result<TargetedSurfaceResolution, CodecError> {
-        let mut resolution = TargetedSurfaceResolution::UNRESOLVED;
+    ) -> Result<Option<B5Surface>, CodecError> {
         if record.payload.first() != Some(&0x82) {
-            return Ok(resolution);
+            return Ok(None);
         }
         let mut position = 1;
         let Some(carrier_id) = wire::tokens::object_ref(&record.payload, &mut position, true)
         else {
-            return Ok(resolution);
+            return Ok(None);
         };
         let Some(source_id) = wire::tokens::object_ref(&record.payload, &mut position, true) else {
-            return Ok(resolution);
+            return Ok(None);
         };
-        let carrier = self.resolve(carrier_id, depth + 1)?;
-        resolution.add_dependency(&carrier);
-        let Some(carrier) = carrier.surface else {
-            return Ok(resolution);
+        let Some(carrier) = self.resolve(carrier_id, depth + 1)? else {
+            return Ok(None);
         };
         let mut surfaces = BTreeMap::new();
         surfaces.insert(carrier_id, copy_surface(&carrier)?);
         if !matches!(carrier, B5Surface::RollingBall { .. }) {
-            let source = self.resolve(source_id, depth + 1)?;
-            resolution.add_dependency(&source);
-            let Some(source) = source.surface else {
-                return Ok(resolution);
+            let Some(source) = self.resolve(source_id, depth + 1)? else {
+                return Ok(None);
             };
             surfaces.insert(source_id, source);
         }
-        if parse_offset_surface(record, &surfaces, &BTreeMap::new(), &HashMap::new()).is_some() {
-            resolution.surface = Some(carrier);
-        }
-        Ok(resolution)
+        Ok(
+            parse_offset_surface(record, &surfaces, &BTreeMap::new(), &HashMap::new())
+                .is_some()
+                .then_some(carrier),
+        )
     }
 }
 
