@@ -404,6 +404,7 @@ fn the_one_byte_prefix_form_reads_zero_and_one_with_and_without_an_object_prelud
                 assert_eq!(wire["attributed"]["ordinal_prefix"], value);
                 assert_eq!(wire["attributed"]["ordinal_prefix_bytes"], 1);
                 assert_eq!(occurrence.has_one_byte_ordinal_prefix_one(), value == 1);
+                assert_eq!(occurrence.grounded_to_parent(), None);
             }
         }
     }
