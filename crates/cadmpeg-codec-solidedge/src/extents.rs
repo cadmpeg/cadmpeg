@@ -1008,9 +1008,17 @@ pub(crate) fn project(
                 };
                 let (mut operation, profile_side_unread) =
                     extrude(cluster, types, &object, end, cut, &run)?;
-                match open_side::read(ir, &run, cluster, types, &object, end) {
+                match open_side::read(cluster, types, &object, end, &profiles, &run) {
                     Ok(options) => {
                         if let FeatureOperation::Extrude(extrude) = &mut operation {
+                            if !options.is_empty() {
+                                losses.push(SolidEdgeLossCode::FeatureOpenProfileSideAssumed.note(
+                                    format!(
+                                        "feature object {:#x}: the side of the open profile is assumed to follow the stored direction of its lines, with the profile normal towards the viewer",
+                                        object.id
+                                    ),
+                                ));
+                            }
                             extrude.native_options.extend(options);
                         }
                     }

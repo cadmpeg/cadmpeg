@@ -453,25 +453,25 @@ fields. Use separate views with repeated geometry to compare ownership routes.
 
 **Need.** Save a part template and change only one of the six settings per copy. Compare the settings stream and neutral document metadata to confirm the enum values and whether secondary/tertiary settings affect stored numeric values.
 
-### DR-4247. Open-profile curves and inconsistent member directions
+### DR-4247. Material side of an open profile
 
-**Question.** Which direction selects the material side when an open chain
-contains arcs or members whose stored directions do not connect head to tail?
-What does an empty profile-side reference select for an open protrusion?
+**Question.** Which direction do left and right refer to for an open profile?
+Is the selected side the removed material of a cutout and the added material
+of a protrusion? With separate chains in one profile, do the selected regions
+intersect? Which direction applies when a chain contains arcs, or members
+whose stored directions or list order do not connect head to tail? What does
+an empty profile-side reference select for an open protrusion?
 
-**Known.** Section 6.2 states the side for head-to-tail line chains, including
-separate chains in one profile. The reference is at name-end + 156 bytes,
-shifted by 20 bytes for each additional profile. It names a
-`Double Value Object` whose little-endian `f64` at object offset 8 has value
-1 for left and 2 for right. A profile stores its member-list reference at
-object offset 127. The referenced `CLSID_JProfile2d` stores a `u32` count at
-offset 8 and that many `u32` member references from offset 12. Closed profiles need no material-side option.
-The decoder leaves other open chains without a side and charges
-`feature.open-profile-side-unread` with the reason.
+**Known.** The slot, its class and its values are in section 6.2. A closed
+profile needs no material side. The decoder assumes the stored start to end of
+line members for chains that connect head to tail in member-list order, and
+charges `feature.open-profile-side-assumed`. It leaves other open profiles
+without a side and charges `feature.open-profile-side-unread` with the reason.
 
-**Need.** Save a body with an open arc cutout and a copy with only the
-material side changed. Repeat with a connected line and arc, reversed
-member direction, reversed member order and reversed profile normal.
+**Need.** Save a body with an open line cutout and a copy with only the
+material side changed. Repeat with an arc, a connected line and arc, two
+separate chains, reversed member direction, reversed member order and
+reversed profile normal.
 Compare arc endpoints with cylindrical trimmed walls and establish the
 traversal direction about the profile normal. For chains that require
 member reversal, compare profile, group and constraint order and orientation

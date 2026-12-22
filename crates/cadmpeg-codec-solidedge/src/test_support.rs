@@ -571,6 +571,7 @@ pub(crate) fn feature_document_streams(
 }
 
 /// A member of a synthetic profile.
+#[derive(Clone, Copy)]
 pub(crate) enum Member2d {
     /// A line from (x0, y0) to (x1, y1).
     Line([f64; 4]),
@@ -1002,12 +1003,13 @@ pub(crate) fn extent_document_with_streams(
     slots: Slots,
     streams: &[(&str, Vec<u8>)],
 ) -> Vec<u8> {
-    extent_document_with_profile_side(function, frame, members, slots, Slot::Empty, streams)
+    extent_document_with_profile_side(function, frame, 200, members, slots, Slot::Empty, streams)
 }
 
 pub(crate) fn extent_document_with_profile_side(
     function: &str,
     frame: &ProfileFrame,
+    first_member: u32,
     members: &[Member2d],
     slots: Slots,
     profile_side: Slot,
@@ -1016,7 +1018,23 @@ pub(crate) fn extent_document_with_profile_side(
     let mut body = part_body_with_profile(function, 72, EXTENT_SET + 1);
     let end = body.len() - 72 - 4;
     body.resize(end + 216 + 4, 0);
-    let mut extra = profile_group(EXTENT_SET, frame, 1, 200, members);
+    let mut classes = EXTENT_CLASSES.to_vec();
+    if matches!(slots.third, Slot::ExternalKeyPoint) {
+        classes.push("CLSID_JExtRefObject");
+    }
+    let mut extra = profile_group(EXTENT_SET, frame, 1, first_member, members);
+    // The profile group numbers these two classes by another class list.
+    for (form, class) in [(14, "CLSID_JBspCurve2d"), (17, "CLSID_JHole2d")] {
+        let index = classes.len();
+        let mut used = false;
+        for object in extra.iter_mut().filter(|object| object.form == form) {
+            object.form = index.try_into().unwrap();
+            used = true;
+        }
+        if used {
+            classes.push(class);
+        }
+    }
     let table = [
         (100, slots.kind),
         (128, slots.side),
@@ -1053,10 +1071,6 @@ pub(crate) fn extent_document_with_profile_side(
                 });
             }
         }
-    }
-    let mut classes = EXTENT_CLASSES.to_vec();
-    if matches!(slots.third, Slot::ExternalKeyPoint) {
-        classes.push("CLSID_JExtRefObject");
     }
     feature_with_streams(body, extra, &classes, streams)
 }
