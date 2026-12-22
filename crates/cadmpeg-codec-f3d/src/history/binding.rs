@@ -2301,7 +2301,7 @@ type PlanStep<'a> = Result<ParallelStepPlan<'a>, OverBudget>;
 /// Plans each step, and stops at the first step whose plan takes the total
 /// past the work left.
 fn plan_steps<'a>(states: &[DeltaStateView<'_>], env: &ParallelBindEnv<'a>) -> Planned<'a> {
-    if states.len() >= 24 && env.active_count <= 100_000 && env.workers >= 2 {
+    if states.len() >= 24 && env.active_count <= 400_000 && env.workers >= 2 {
         if let Some(planned) = plan_steps_parallel(states, env) {
             return planned;
         }
@@ -2344,7 +2344,11 @@ fn plan_steps_parallel<'a>(
     if !walker.complete() || ordinals.len() < 24 {
         return None;
     }
-    let k = env.workers.min(ordinals.len() / 8).min(3);
+    let k = if env.active_count > 150_000 {
+        2
+    } else {
+        env.workers.min(ordinals.len() / 8).min(3)
+    };
     if k < 2 {
         return None;
     }
