@@ -1097,6 +1097,24 @@ fn a_historical_attachment_requires_preceding_projected_generators() {
         1
     );
     assert!(!rejected[1].neutral);
+    inventory
+        .edge_inputs
+        .selectors
+        .push(native_attachment_selector(61, 0x8000_000a));
+    let mut native_pick = items(false);
+    assert_eq!(
+        reject_unresolved_inputs(
+            &ctx,
+            &mut native_pick,
+            &mut records(&[producer.clone(), plate.clone()]),
+            &inventory,
+            &mut Refusals::default(),
+        )
+        .expect("stored native selector"),
+        0
+    );
+    assert!(native_pick[1].neutral);
+    inventory.edge_inputs.selectors.clear();
     let wire = json::to_string(&plate_notes(
         &refusals,
         &nodes(&rejected)[1..],
@@ -1437,4 +1455,186 @@ fn a_fifteen_property_plate_stores_no_attachment_selection() {
     .expect("notes");
     assert!(wire.contains("feature.sheet-metal-plate-attachment-not-stored"));
     assert!(!wire.contains("feature.sheet-metal-plate-refused"));
+}
+
+fn native_attachment_selector(source: u32, body: u32) -> historical::StoredSelector {
+    use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy, View};
+    let mut bytes = Vec::new();
+    bytes.extend_from_slice(&0_u32.to_le_bytes());
+    bytes.extend_from_slice(&1_u16.to_le_bytes());
+    for word in [0_u32, 0, 0, 0x8000_0003, source, u32::MAX] {
+        bytes.extend_from_slice(&word.to_le_bytes());
+    }
+    bytes.extend_from_slice(&[1, 5]);
+    for word in [body, 19_u32, 0, 19] {
+        bytes.extend_from_slice(&word.to_le_bytes());
+    }
+    for values in [&[5_u32][..], &[][..]] {
+        bytes.extend_from_slice(&8_u16.to_le_bytes());
+        bytes.extend_from_slice(&0x3000_u16.to_le_bytes());
+        bytes.extend_from_slice(&u32::try_from(values.len()).expect("list").to_le_bytes());
+        if !values.is_empty() {
+            bytes.extend_from_slice(&[8, 0, 0, 0]);
+        }
+        for value in values {
+            bytes.extend_from_slice(&value.to_le_bytes());
+        }
+    }
+    bytes.push(0);
+    for word in [0x8000_0035_u32, 0x8000_0004, 7] {
+        bytes.extend_from_slice(&word.to_le_bytes());
+    }
+    let arena = DecodeArena::new();
+    let (ctx, _) =
+        DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::service()).expect("context");
+    historical::parse(&ctx, View::over_retained(&bytes), 29)
+        .expect("selector")
+        .expect("stored")
+}
+
+#[test]
+fn several_attachment_selectors_keep_order_and_witnesses_without_resolved_identity() {
+    use crate::feature::PmDcFeaturePropertyKind as Kind;
+    let mut fixture = selecting_fixture();
+    fixture
+        .properties
+        .retain(|p| p.identity.record_ordinal != 52);
+    fixture
+        .properties
+        .push(crate::test_support::sheet_metal::property(
+            53,
+            &Kind::EdgeItem {
+                index_references: crate::pmdc::PmDcU32List::new(
+                    2,
+                    Some(crate::pmdc::PmDcListMetadata::U32([1, 0])),
+                    vec![62, 61],
+                )
+                .expect("indexes"),
+                index_reference_value: -1,
+                value: 0,
+            },
+        ));
+    let index = crate::feature::tests::test_projection_index(
+        &fixture.properties,
+        &[],
+        &[],
+        &[],
+        &[],
+        &[],
+        &[],
+        &[],
+    );
+    let mut inventory = FeatureInventory::default();
+    for source in [61, 62] {
+        inventory
+            .edge_inputs
+            .selectors
+            .push(native_attachment_selector(source, 0x8000_000a));
+        inventory
+            .edge_inputs
+            .geometry
+            .insert(("fixture".to_owned(), source), stored_edge(52).geometry);
+    }
+    let EdgeRead::Historical { edges, .. } =
+        refusal(attachment(&fixture.plate, &index, &inventory)).expect("native picks")
+    else {
+        panic!("witnessed picks");
+    };
+    assert_eq!(
+        edges.iter().map(|edge| edge.selector).collect::<Vec<_>>(),
+        [62, 61]
+    );
+    assert!(edges
+        .iter()
+        .all(|edge| edge.sample == stored_edge(52).geometry));
+    inventory.edge_inputs.selectors[0] = native_attachment_selector(61, 0x8000_000b);
+    assert_eq!(
+        refusal(attachment(&fixture.plate, &index, &inventory)),
+        Err(PlateRefusal::EdgeName)
+    );
+    inventory.edge_inputs.selectors.pop();
+    assert_eq!(
+        refusal(attachment(&fixture.plate, &index, &inventory)),
+        Err(PlateRefusal::EdgeName)
+    );
+}
+
+#[test]
+fn a_plate_and_bend_pair_does_not_require_a_corner_child_or_flange_parent() {
+    let fixture = selecting_fixture();
+    let mut plate = attached(&fixture);
+    if let Some(Operation::AttachedPlate { attachment, .. }) = &mut plate.operation {
+        *attachment = EdgeRead::Historical {
+            edges: [71, 73, 79]
+                .into_iter()
+                .map(|selector| InputEdge {
+                    id: historical::edge_id("fixture", selector).expect("id"),
+                    selector,
+                    sample: stored_edge(52).geometry,
+                })
+                .collect(),
+            native: "attachment".to_owned(),
+        };
+    }
+    let mut inventory = FeatureInventory {
+        features: vec![fixture.plate.clone(), fixture.bend.clone()],
+        properties: fixture.properties.clone(),
+        labels: vec![
+            label(501, 100, crate::feature::PLATE_CLASS_ID, &[]),
+            label(502, 200, super::super::BEND_CLASS, &[]),
+        ],
+        ..Default::default()
+    };
+    assert_eq!(
+        bend_pairs(&inventory).get(&("fixture", 200)),
+        Some(&Some(100))
+    );
+    let Operation::Bend(bend) = bend_of(&fixture, &plate).expect("paired bend") else {
+        panic!("bend");
+    };
+    assert_eq!(bend.plate, plate.node.id);
+    assert_eq!(
+        Some(&bend.attachment),
+        plate
+            .operation
+            .as_ref()
+            .and_then(|op| op.edges().first().copied())
+    );
+    inventory.features.push(fixture.plate.clone());
+    assert!(bend_pairs(&inventory).is_empty());
+}
+
+#[test]
+fn a_local_relief_override_names_the_style_assumption() {
+    let mut fixture = Fixture::new();
+    fixture.edit(31, |kind| {
+        if let crate::feature::PmDcFeaturePropertyKind::SheetMetal {
+            definition: super::super::SheetMetalProperty::Enumeration { value, .. },
+        } = kind
+        {
+            *value = 0;
+        }
+    });
+    let plate = attached(&fixture);
+    let bend = bend_of(&fixture, &plate).expect("bend");
+    let node = Node::feature(&fixture.bend.identity, fixture.bend.id(), 0, None).expect("node");
+    let operations = Operations::from([(fixture.bend.id(), bend)]);
+    let inventory = FeatureInventory {
+        features: vec![fixture.bend.clone()],
+        properties: fixture.properties.clone(),
+        sheet_metal_styles: vec![fixture.style.clone()],
+        ..Default::default()
+    };
+    let losses = super::super::relief_form_losses(
+        &inventory,
+        Nodes {
+            nodes: &[node],
+            operations: &operations,
+        },
+    );
+    assert_eq!(losses.len(), 1);
+    assert_eq!(
+        losses[0].code,
+        crate::loss::InventorLossCode::FeatureSheetMetalReliefStyleAssumed.kind()
+    );
 }

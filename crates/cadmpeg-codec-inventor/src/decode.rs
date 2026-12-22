@@ -1632,6 +1632,10 @@ fn decode_container<'a>(
             &feature_inventory,
         ));
         losses.extend(crate::feature::sheet_metal::retained_control_losses(read));
+        losses.extend(crate::feature::sheet_metal::relief_form_losses(
+            &feature_inventory,
+            read,
+        ));
         losses.extend(unresolved.extrusion_losses);
         losses.extend(unresolved.revolve_losses);
         losses.extend(crate::feature::delete_face::native_losses(

@@ -364,7 +364,10 @@ pub(crate) fn relief<'a>(
             && same(*width, attachment[0])
             && same(*minimum_remnant, attachment[1])
             && property(*form).and_then(enumeration).is_some()
-            && property(*form).and_then(enumeration) == style_relief,
+            && property(*form)
+                .and_then(enumeration)
+                .zip(style_relief)
+                .is_some_and(|(local, style)| local.0 == style.0),
         PlateRefusal::Relief,
     )?;
     Ok(BendRelief {

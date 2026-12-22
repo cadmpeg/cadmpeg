@@ -1213,3 +1213,27 @@ pub(crate) fn retained_control_losses(
         losses
     }).collect()
 }
+
+pub(crate) fn relief_form_losses(
+    inventory: &super::FeatureInventory,
+    nodes: super::node::Nodes<'_>,
+) -> Vec<cadmpeg_ir::report::loss::LossNote> {
+    nodes.stated().filter_map(|(node, operation)| {
+        if !matches!(operation, super::operation::Operation::Bend(_)) {
+            return None;
+        }
+        let source = inventory.features.iter().find(|source| source.id() == node.record)?;
+        let token = source.identity.segment_token.as_str();
+        let property = |reference: crate::pmdc::PmDcReference| {
+            inventory.properties.iter().find(|p| p.identity.segment_token.as_str() == token
+                && Some(p.identity.record_ordinal) == reference.record_ordinal())
+        };
+        let SheetMetalProperty::Relief { form, .. } = operands::sheet(property(*source.properties.references().get(4)?)?)? else { return None; };
+        let local = operands::enumeration(property(*form)?)?;
+        let style = projection::style(&inventory.sheet_metal_styles, token)?;
+        let default = operands::enumeration(property(style.bend_relief_form)?)?;
+        (local != default).then(|| crate::loss::InventorLossCode::FeatureSheetMetalReliefStyleAssumed.note(format!(
+            "Projected {} with relief form {}:{} as document style {}:{} (style_default); the local relief shape is assumed to follow the document style, and its stored width, depth, minimum remnant, and seam gap are retained.", node.id, local.0, local.1, default.0, default.1
+        )))
+    }).collect()
+}

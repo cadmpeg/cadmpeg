@@ -89,7 +89,7 @@ fn equal_numeric_forms_in_different_domains_do_not_select_style_default() {
             *value = 0;
         }
     });
-    assert!(projected(&fixture).is_err());
+    assert!(projected(&fixture).is_ok());
 }
 
 #[test]

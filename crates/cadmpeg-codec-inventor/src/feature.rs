@@ -2867,6 +2867,7 @@ pub(crate) fn project(
                                             ctx, feature, &index, inventory,
                                         )
                                     {
+                                        plate_refusals.insert(feature.id(), refusal);
                                         return Some(result);
                                     }
                                     if is_bent_plate(feature) {
