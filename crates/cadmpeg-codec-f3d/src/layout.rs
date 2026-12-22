@@ -9149,6 +9149,32 @@ pub(crate) mod rectangular_pattern_payload_distribution {
     pub(crate) const ENTRY_COUNT: usize = 25;
 }
 
+/// Byte offsets for the `rectangular_pattern_older_payload_prefix` record.
+///
+/// Spec §Assembly operands. Record length 125 B.
+///
+/// ```text
+/// Offsets are those of the plain reference spelling. The typed spelling moves every field after a reference 40 bytes later.
+/// ```
+pub(crate) mod rectangular_pattern_older_payload_prefix {
+    /// Offset of `v_direction` (`f64[3]`, little-endian). Spec §Assembly operands.
+    pub(crate) const V_DIRECTION: usize = 55;
+}
+
+/// Byte offsets for the `rectangular_pattern_older_payload_distribution` record.
+///
+/// Spec §Assembly operands. Record length 17 B.
+///
+/// ```text
+/// Offsets are relative to the byte after the leading zero byte or V-direction reference. Each body reference moves every field after `body_count` by its length.
+/// ```
+pub(crate) mod rectangular_pattern_older_payload_distribution {
+    /// Offset of `compute_option` (`u32`, little-endian). Spec §Assembly operands.
+    pub(crate) const COMPUTE_OPTION: usize = 4;
+    /// Offset of `distance_type` (`u8`). Spec §Assembly operands.
+    pub(crate) const DISTANCE_TYPE: usize = 12;
+}
+
 /// Byte offsets for the `rectangular_pattern_payload_suffix` record.
 ///
 /// Spec §Assembly operands. Record length 37 B.

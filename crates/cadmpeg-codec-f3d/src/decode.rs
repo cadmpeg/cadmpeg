@@ -2466,6 +2466,19 @@ impl<'a> F3dDecodeSession<'a> {
             },
             external,
         );
+        let history_back_owners =
+            crate::design::decode::component_bodies::history_back_reference_owners(
+                self.ctx,
+                self.scan,
+                &prereqs.design_body_bindings,
+            )?;
+        crate::design::components::attach_history_container_owners(
+            &mut self.history_owners,
+            &prereqs.design_body_bindings,
+            &history_back_owners,
+            &local_components,
+            &self.ir.model.product_definitions,
+        );
         self.report.losses.extend(external_losses);
         let has_assembly = self.ir.model.product_definitions.len() > 1
             || self.ir.model.occurrences.len() > 1

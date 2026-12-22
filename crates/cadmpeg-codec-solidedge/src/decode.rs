@@ -259,7 +259,9 @@ pub(crate) fn decode(ctx: &DecodeContext<'_>, root: View<'_>) -> Result<Decoded,
         }
         if !found {
             body.losses.push(
-                SolidEdgeLossCode::BodiesPending.note("document has no primary partition stream"),
+                SolidEdgeLossCode::BodiesPending.note(
+                    "document stores no primary body partition stream; no saved body geometry is available",
+                ),
             );
         }
         if let Ok(cluster) = cluster {
