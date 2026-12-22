@@ -1940,6 +1940,14 @@ pub(crate) fn derive_revolved_circle_pcurves_with_lookup(
                 } else {
                     continue;
                 };
+                // A reversed parameter frame gives at `(u, v)` the point the
+                // table gives at `(u + pi, pi - v)`, so the table's latitude
+                // is mirrored and its phase moves by half a turn.
+                let (offset, shift) = if torus_surface.parameter_frame_reversed() {
+                    (-offset, std::f64::consts::PI - shift)
+                } else {
+                    (offset, shift)
+                };
                 (*axis, *ref_direction, height.atan2(offset), shift)
             }
             _ => continue,

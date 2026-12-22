@@ -46,6 +46,11 @@ pub(crate) fn design_angle_unit(unit: &str) -> bool {
     matches!(unit, "deg" | "rad")
 }
 
+/// Whether `unit` is the token of a parameter that has no unit.
+pub(crate) fn design_no_unit(unit: &str) -> bool {
+    unit == "No Units"
+}
+
 pub(super) fn design_dimension_unit(parameter: &DesignParameter) -> bool {
     let unit = parameter.unit().map(|field| field.value.as_str());
     if parameter.source_kind_str().starts_with("Linear Dimension")
@@ -75,7 +80,11 @@ pub(crate) fn untyped_parameter_unit_count(parameters: &[DesignParameter]) -> us
                 && parameter
                     .unit()
                     .map(|field| field.value.as_str())
-                    .is_some_and(|unit| !design_length_unit(unit) && !design_angle_unit(unit))
+                    .is_some_and(|unit| {
+                        !design_length_unit(unit)
+                            && !design_angle_unit(unit)
+                            && !design_no_unit(unit)
+                    })
         })
         .count()
 }
