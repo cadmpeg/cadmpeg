@@ -2370,7 +2370,7 @@ Parsed by:
 
 Spec §15.6 · layout: byte offsets · size: 97 B
 
-Offsets are relative to the kind byte.
+Offsets are relative to the kind byte. Topology proxy geometry in section 7.6 uses the same vector offsets and arc end-angle offset.
 
 Parsed by:
 - `crates/cadmpeg-codec-solidedge/src/sheet_metal/unfold/bends.rs`

@@ -5635,7 +5635,7 @@ parsed_by = "crates/cadmpeg-codec-solidedge/src/sheet_metal/unfold/bends.rs"
 section = "15.6"
 anchor = "| `16` | circular arc | 97 |"
 size = 97
-note = "Offsets are relative to the kind byte."
+note = "Offsets are relative to the kind byte. Topology proxy geometry in section 7.6 uses the same vector offsets and arc end-angle offset."
 
 [[record.field]]
 name = "kind"

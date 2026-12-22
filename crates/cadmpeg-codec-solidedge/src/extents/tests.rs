@@ -906,3 +906,25 @@ fn an_extrusion_without_a_readable_profile_marks_members() {
         .iter()
         .any(|code| code == "feature.extent-unread"));
 }
+
+#[test]
+fn external_key_point_keeps_the_stored_vertex_witness() {
+    let result = extrusion(
+        EXTRUDE,
+        72.0,
+        2.0,
+        Slot::ExternalKeyPoint(Some([0.003, 0.004, 0.02])),
+    );
+    let Limit::ToPoint(point) = one_sided(extrude_of(&result)) else {
+        panic!("expected point limit")
+    };
+    assert!((point.resolved.as_ref().unwrap().get().z - 20.0).abs() < EPS_VALUE);
+    assert!(!codes(&result).contains(&"feature.extent-unread".to_owned()));
+    assert_eq!(design_errors(&result), Vec::<String>::new());
+}
+
+#[test]
+fn external_key_point_without_geometry_keeps_the_loss() {
+    let result = extrusion(EXTRUDE, 72.0, 2.0, Slot::ExternalKeyPoint(None));
+    assert!(codes(&result).contains(&"feature.extent-unread".to_owned()));
+}

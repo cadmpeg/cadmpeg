@@ -48,7 +48,9 @@ and a reference plane at offset 228; its finite depth is at offset 280 and
 its direction is at offset 288. The decoder reads the vertex position and
 keeps a point limit with a native proxy pick (§6.2). Need the persistent
 reference from that proxy to the upstream vertex under parameter edits
-and feature suppression, and the role of the plane reference.
+and feature suppression, and the role of the plane reference. An external
+reference can carry the same vertex record. Without that record, the referenced
+point in part coordinates remains required.
 Extent kind `15` uses a start reference plane at +268 and an end reference
 plane at +296, or zero at +296 and an end-face topology proxy at +240.
 The side slot holds `1` or `2`. The end reference plane
