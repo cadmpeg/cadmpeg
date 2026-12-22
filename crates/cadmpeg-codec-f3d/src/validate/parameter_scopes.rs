@@ -1158,8 +1158,27 @@ pub(super) fn validate_parameter_scopes(
             Some(construction) => {
                 let relation =
                     records_by_index.get(&(native_stream, construction.relation_record_index));
-                let frame_matches_transform = match (
-                    scope.canonical_name_frame_length().unwrap_or_default(),
+                // The typed frame's fields move four bytes later behind the
+                // marked head, and the identity placement stores no transform.
+                let typed_prologue_length = scope
+                    .reference_count_offset()
+                    .checked_sub(scope.byte_offset())
+                    .and_then(|length| length.checked_sub(3));
+                let typed_matrix_prologue = u64_from_index(
+                    crate::layout::component_insert_typed_matrix_scope_584_prefix::LEN,
+                );
+                let typed_shift = typed_prologue_length
+                    .and_then(|length| length.checked_sub(typed_matrix_prologue))
+                    .filter(|shift| matches!(shift, 0 | 4));
+                let typed_identity_prologue = typed_prologue_length
+                    .and_then(|length| length.checked_sub(typed_matrix_prologue - 128))
+                    .is_some_and(|shift| matches!(shift, 0 | 4));
+                let read_frames =
+                    crate::records::feature::assembly_features::component_insert_read_frame_lengths(
+                        scope,
+                    );
+                let frame_matches_transform = read_frames.into_iter().any(|frame_length| match (
+                    frame_length,
                     scope.paired_class_tag.as_str(),
                     construction.placement.as_ref(),
                 ) {
@@ -1215,10 +1234,19 @@ pub(super) fn validate_parameter_scopes(
                         _,
                         Some(matrix),
                     ) if matrix.carrier_offset.is_none() => {
-                        scope.byte_offset().checked_add(u64_from_index(
-                            crate::layout::component_insert_typed_matrix_scope_584_prefix::TRANSFORM,
-                        )) == Some(matrix.scope.offset)
+                        typed_shift.and_then(|shift| {
+                            scope.byte_offset().checked_add(
+                                u64_from_index(
+                                    crate::layout::component_insert_typed_matrix_scope_584_prefix::TRANSFORM,
+                                ) + shift,
+                            )
+                        }) == Some(matrix.scope.offset)
                     }
+                    (
+                        crate::records::feature::assembly_features::TYPED_COMPONENT_INSERT_FRAME_LENGTH,
+                        _,
+                        None,
+                    ) => typed_identity_prologue,
                     (frame_length, paired, Some(matrix)) => {
                         let scope_delta = match (frame_length, paired) {
                             (399, _) => Some(50),
@@ -1228,9 +1256,11 @@ pub(super) fn validate_parameter_scopes(
                             (
                                 crate::records::feature::assembly_features::TYPED_COMPONENT_INSERT_FRAME_LENGTH,
                                 _,
-                            ) => Some(u64_from_index(
-                                crate::layout::component_insert_typed_matrix_scope_584_prefix::TRANSFORM,
-                            )),
+                            ) => typed_shift.map(|shift| {
+                                u64_from_index(
+                                    crate::layout::component_insert_typed_matrix_scope_584_prefix::TRANSFORM,
+                                ) + shift
+                            }),
                             _ => None,
                         };
                         scope_delta.is_some_and(|delta| {
@@ -1245,7 +1275,7 @@ pub(super) fn validate_parameter_scopes(
                             .is_some_and(|offset| construction.neutron_role_offset < offset)
                     }
                     _ => false,
-                };
+                });
                 let role_valid = valid_component_insert_role(&construction.neutron_role);
                 scope
                     .reference_members()

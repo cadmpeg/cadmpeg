@@ -7,6 +7,7 @@ use crate::records::identity::{Located, IDENTITY_MATRIX};
 use crate::records::mesh::{DesignGuidText, DesignOccurrenceKey, DesignRelaxedGuidText};
 use crate::records::references::DesignClassTag;
 use crate::records::sketch_placement::SketchPlacementMatrix;
+use cadmpeg_core::decode::u64_from_index;
 use cadmpeg_ir::ids::OccurrenceId;
 use serde::{Deserialize, Serialize};
 use std::num::NonZeroU32;
@@ -22,6 +23,90 @@ pub(crate) fn legacy_identity_insert_class(class_tag: &str) -> bool {
 
 /// Frame length of the typed-reference `Component Insert` scope.
 pub(crate) const TYPED_COMPONENT_INSERT_FRAME_LENGTH: u64 = 584;
+
+/// Fixed scope tails of `Component Insert` frames that name the 57-byte
+/// relation.
+pub(crate) const INSERT_TAILS_WITH_57_BYTE_RELATION: [u64; 3] = [76, 77, 87];
+/// Fixed scope tails of `Component Insert` frames that name the 58-byte
+/// relation.
+pub(crate) const INSERT_TAILS_WITH_58_BYTE_RELATION: [u64; 2] = [78, 88];
+/// The scope tail of the typed `Component Insert` frame.
+pub(crate) const TYPED_INSERT_SCOPE_TAIL: u64 = 196;
+
+/// The frame lengths that a construction of the `Component Insert` scope can
+/// be read as: the scope's own length and, for an unlabeled one-reference
+/// scope whose prologue and scope tail are no frame of the generation map,
+/// each length with the same prologue and a fixed scope tail of the same
+/// relation generation, or the typed frame for a typed prologue variant.
+///
+/// The prologue length alone does not tell the fourteen-zero head from the
+/// marked head, so a tail counts as mapped when the map lists it for either
+/// head; the 389-byte marked matrix frame is mapped only for its class pair.
+pub(crate) fn component_insert_read_frame_lengths(
+    scope: &super::scope::DesignParameterScope,
+) -> Vec<u64> {
+    let Some(frame_length) = scope.canonical_name_frame_length() else {
+        return Vec::new();
+    };
+    let mut lengths = vec![frame_length];
+    if scope.label.is_some() || scope.reference_members().len() != 1 {
+        return lengths;
+    }
+    let (Some(tail), Some(prologue_length)) = (
+        scope
+            .paired_byte_offset()
+            .checked_sub(scope.feature_ordinal_offset()),
+        scope
+            .reference_count_offset()
+            .checked_sub(scope.byte_offset())
+            .and_then(|length| length.checked_sub(3)),
+    ) else {
+        return lengths;
+    };
+    let Some(head_length) = frame_length.checked_sub(tail) else {
+        return lengths;
+    };
+    let class_414_264 =
+        scope.class_tag.as_str() == "414" && scope.paired_class_tag.as_str() == "264";
+    let identity = |shift: u64| {
+        u64_from_index(crate::layout::component_insert_identity_scope_shifted_prefix::LEN) + shift
+    };
+    let typed = u64_from_index(crate::layout::component_insert_typed_matrix_scope_584_prefix::LEN);
+    let mapped: &[u64] = match prologue_length {
+        length if length == identity(0) => &[76, 77, 87],
+        length if length == identity(128) => &[77, 87],
+        length if length == identity(4) => &[77, 87, 88],
+        length if length == identity(4 + 128) && class_414_264 => &[77, 87, 88],
+        length if length == identity(4 + 128) => &[87, 88],
+        length if length == identity(8) => &[87, 88],
+        length if length == identity(8 + 128) => &[77, 88],
+        length if length == typed => &[TYPED_INSERT_SCOPE_TAIL],
+        length if [typed + 4, typed - 128, typed + 4 - 128].contains(&length) => {
+            if tail == TYPED_INSERT_SCOPE_TAIL {
+                lengths.push(TYPED_COMPONENT_INSERT_FRAME_LENGTH);
+            }
+            return lengths;
+        }
+        _ => return lengths,
+    };
+    if mapped.contains(&tail) {
+        return lengths;
+    }
+    let generation: &[u64] = if INSERT_TAILS_WITH_57_BYTE_RELATION.contains(&tail) {
+        &INSERT_TAILS_WITH_57_BYTE_RELATION
+    } else if INSERT_TAILS_WITH_58_BYTE_RELATION.contains(&tail) {
+        &INSERT_TAILS_WITH_58_BYTE_RELATION
+    } else {
+        return lengths;
+    };
+    lengths.extend(
+        generation
+            .iter()
+            .filter(|&&other| other != tail)
+            .filter_map(|other| head_length.checked_add(*other)),
+    );
+    lengths
+}
 
 #[derive(Debug, Clone, Default, PartialEq)]
 pub(crate) struct DesignComponentInsertScope {
