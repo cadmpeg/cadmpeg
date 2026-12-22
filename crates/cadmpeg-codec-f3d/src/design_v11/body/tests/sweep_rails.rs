@@ -1,0 +1,116 @@
+// SPDX-License-Identifier: Apache-2.0
+
+use super::*;
+use crate::records::feature::extrude::DesignExtrudeOperation;
+use crate::records::feature::path_features::{
+    DesignSweepConstruction, DesignSweepOrientation, DesignSweepProfileScaling,
+};
+use crate::records::feature::scope::DesignSweepScope;
+use cadmpeg_ir::design::ops::swept::ScalingLaw;
+
+#[test]
+fn a_guide_rail_sweep_states_its_scaling_or_charges_it() {
+    let native = |name| Some(ScalingLaw::Native(name));
+    let scale = || native(cadmpeg_core::nonblank_literal!("f3d:sweep_rail_scale"));
+    let stretch = || native(cadmpeg_core::nonblank_literal!("f3d:sweep_rail_stretch"));
+    let scaling = "the profile scaling of the guide rail";
+    for (orientation, stored, taper, rails, expected, lost) in [
+        (
+            3,
+            Some(DesignSweepProfileScaling::Scale),
+            0.0,
+            1,
+            scale(),
+            None,
+        ),
+        (
+            4,
+            Some(DesignSweepProfileScaling::Stretch),
+            0.0,
+            1,
+            stretch(),
+            None,
+        ),
+        (3, Some(DesignSweepProfileScaling::None), 0.0, 1, None, None),
+        (3, None, 0.0, 1, None, Some(scaling)),
+        (
+            3,
+            Some(DesignSweepProfileScaling::Scale),
+            0.0,
+            0,
+            scale(),
+            Some("the guide rail"),
+        ),
+        (
+            3,
+            Some(DesignSweepProfileScaling::Scale),
+            0.1,
+            1,
+            cadmpeg_ir::scalar::Angle::new(0.1)
+                .map(Dimension::Literal)
+                .map(ScalingLaw::Taper),
+            Some(scaling),
+        ),
+    ] {
+        let mut scope = scope(DesignFeatureKind::Sweep);
+        let DesignScopePayloadMut::Sweep(slot) = scope.payload_mut() else {
+            panic!("sweep scope")
+        };
+        *slot = Some(DesignSweepScope {
+            construction: Some(DesignSweepConstruction {
+                operation: DesignExtrudeOperation::NewBody,
+                operation_offset: 0,
+                values: crate::test_support::reals([1.0, 0.0, 1.0, 0.0, 0.0, taper]).to_vec(),
+                record_indexes: (30..36).collect(),
+                value_offsets: Vec::new(),
+                orientation: Some(DesignSweepOrientation {
+                    value: orientation,
+                    offset: 138,
+                }),
+                profile_scaling: stored,
+                solid_flag: None,
+            }),
+            sweep_profile: None,
+        });
+        let rail = group(2, 104, &[105], DesignOperandRole::ROLE_0X5);
+        let stated = Document::new([scope])
+            .groups(
+                [
+                    group(0, 100, &[101], DesignOperandRole::PROFILE),
+                    group(1, 102, &[103], DesignOperandRole::ROLE_0X5),
+                ]
+                .into_iter()
+                .chain((rails == 1).then_some(rail)),
+            )
+            .stated();
+        let case = format!("{orientation} {stored:?} {taper} {rails}");
+        assert!(
+            stated.noted(F3dLossCode::FeatureSweepRailTurnAssumed),
+            "{case}"
+        );
+        assert_eq!(stated.marked, lost.is_some(), "{case}");
+        assert!(lost.is_none_or(|lost| stated.lost(lost)), "{case}");
+        let FeatureOperation::Sweep(sweep) = stated.operation else {
+            panic!("expected a sweep")
+        };
+        assert_eq!(
+            sweep.controls.orientation,
+            Some(SweepOrientation::FollowPath)
+        );
+        assert_eq!(sweep.controls.scaling, expected, "{case}");
+        assert_eq!(sweep.guides.len(), rails, "{case}");
+        assert_eq!(
+            sweep
+                .native_options
+                .keys()
+                .map(ToString::to_string)
+                .collect::<Vec<_>>(),
+            if orientation == 4 {
+                &["f3d:sweep_rail_full_extent"][..]
+            } else {
+                &[]
+            },
+            "{case}"
+        );
+    }
+}

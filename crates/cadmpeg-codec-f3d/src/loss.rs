@@ -505,6 +505,9 @@ pub(crate) enum F3dLossCode {
     /// An affected body slot has no unique active body in the selected BREP.
     FeatureOutputBodyUnbound,
     FeatureSweepResultModeInferred,
+    /// The section of a Sweep with a guide rail is assumed to keep its angle to
+    /// the path, without a turn toward the rail.
+    FeatureSweepRailTurnAssumed,
     FeaturePipePathParameterizationAssumed,
     SurfacePatchInteriorConstraintAssumed,
     SurfacePatchUnnamedGroupsAssumedInactive,
@@ -1761,6 +1764,7 @@ impl F3dLossCode {
             Self::FeatureOutputStateChainUnbound => "feature.output-state-chain-unbound",
             Self::FeatureOutputBodyUnbound => "feature.output-body-unbound",
             Self::FeatureSweepResultModeInferred => "feature.sweep-result-mode-inferred",
+            Self::FeatureSweepRailTurnAssumed => "feature.sweep-rail-turn-assumed",
             Self::FeaturePipePathParameterizationAssumed => {
                 "feature.pipe-path-parameterization-assumed"
             }
@@ -2696,6 +2700,7 @@ impl F3dLossCode {
             | Self::FeatureExtrudePrologueUnparsed
             | Self::FeatureRectangularPatternDirectionRecordDisagrees
             | Self::FeatureSweepResultModeInferred
+            | Self::FeatureSweepRailTurnAssumed
             | Self::FeaturePipePathParameterizationAssumed
             | Self::SurfacePatchInteriorConstraintAssumed
             | Self::SurfacePatchUnnamedGroupsAssumedInactive
@@ -3327,6 +3332,7 @@ impl F3dLossCode {
             | Self::FeatureExtrudePrologueUnparsed
             | Self::FeatureRectangularPatternDirectionRecordDisagrees
             | Self::FeatureSweepResultModeInferred
+            | Self::FeatureSweepRailTurnAssumed
             | Self::FeaturePipePathParameterizationAssumed
             | Self::SurfacePatchInteriorConstraintAssumed
             | Self::SurfacePatchUnnamedGroupsAssumedInactive

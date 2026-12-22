@@ -4022,6 +4022,18 @@ A compact Sketch-point termination of an Extrude is tracked in DR-480.
 
 **Note.** Remaining native definitions project as partial Sweeps. The path group stores the expanded selection and no record stores a tangent setting. The design states no operation for a Sweep without a decoded construction, with `feature.native-value-omitted`. A missing section, path or target of a decoded construction carries `feature.design-operand-omitted`.
 
+### DR-NNNN. Turn of a Sweep section with a guide rail
+
+**Question.** Does the section of a `Sweep` with a guide rail turn about the path so that it keeps its direction to the rail?
+
+**Known.** `f3d.md` §3.1 "A Sweep scope body stores the section orientation" gives the rail reference, the profile scaling and the orientation values `3` and `4`. The section stays perpendicular to the path. A rail in one plane with a straight path gives the same body with and without the turn, and a circular section hides it.
+
+**Need.** A `Sweep` of a rectangular section whose guide rail winds about its path, saved without profile scaling, shows whether the section turns.
+
+**Conflict.** None.
+
+**Note.** The design operation states an orientation that follows the path, with `feature.sweep-rail-turn-assumed`.
+
 ### DR-621. Zero marker in the compact Sweep prefix
 
 **Question.** What does the compact Sweep marker distinguish when it is zero?
