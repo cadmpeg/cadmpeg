@@ -223,6 +223,15 @@ fn complete_body_boundary_rejects_incomplete_or_ambiguous_incidence() {
 /// against a preceding state that holds `bodies` and none of the operand's
 /// faces.
 fn sole_body_case(candidate: &str, bodies: Vec<i64>) -> Option<i64> {
+    linked_sole_body_case(candidate, bodies, None)
+}
+
+/// `sole_body_case` with the design link `(7, design_id, 8)` on body 7.
+fn linked_sole_body_case(
+    candidate: &str,
+    bodies: Vec<i64>,
+    design_id: Option<&str>,
+) -> Option<i64> {
     let (scope, _, mut operands, _) = body_recipe_history_fixture();
     for reference in operands[0].reference_bindings_mut() {
         *reference.candidate_faces =
@@ -230,6 +239,17 @@ fn sole_body_case(candidate: &str, bodies: Vec<i64>) -> Option<i64> {
     }
     let topology = AsmHistoricalTopology {
         bodies,
+        body_design_links: design_id
+            .map(
+                |design_id| crate::history_records::AsmHistoricalBodyDesignLink {
+                    body: 7,
+                    design_id: design_id.to_owned(),
+                    design_reference: 8,
+                },
+            )
+            .into_iter()
+            .collect::<Vec<_>>()
+            .into(),
         ..AsmHistoricalTopology::default()
     };
     let history = crate::test_support::history::history(
@@ -268,6 +288,14 @@ fn a_body_operand_keeps_an_open_slot_in_a_state_of_two_bodies_or_of_another_brep
         sole_body_case("f3d:brep/other/brep:entity#99", vec![7]),
         None
     );
+}
+
+#[test]
+fn a_body_operand_does_not_select_an_only_body_that_an_unnamed_feature_made() {
+    // The one face clause of the operand names Design reference 301.
+    let case = |design_id| linked_sole_body_case("f3d:brep:entity#99", vec![7], Some(design_id));
+    assert_eq!(case("301"), Some(7));
+    assert_eq!(case("303"), None);
 }
 
 /// The fixture operand bound against a preceding state of bodies 7 and 8,

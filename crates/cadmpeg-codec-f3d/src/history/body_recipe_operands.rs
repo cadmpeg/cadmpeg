@@ -158,7 +158,8 @@ pub(crate) fn bind_body_recipe_operand_history_candidates(
                         operand.resolved_body_slot = Some(body);
                     }
                     // A body operand of this B-rep selects the only body of a state
-                    // that holds one body.
+                    // that holds one body. A tool of another history can have
+                    // candidate faces here, because a join tags them with it.
                     if operand.resolved_body_slot.is_none() {
                         if let [body] = topology.bodies.as_slice() {
                             let in_source = operand.references().iter().any(|reference| {
@@ -167,7 +168,7 @@ pub(crate) fn bind_body_recipe_operand_history_candidates(
                                     .iter()
                                     .any(|face| active_brep_face_matches_source(face, source))
                             });
-                            if in_source {
+                            if in_source && !another_body_is_named(&operand, topology, *body) {
                                 operand.resolved_body_slot = Some(*body);
                             }
                         }
@@ -290,6 +291,25 @@ fn build_design_link_index(topology: &AsmHistoricalTopology) -> FastMap<(&str, i
             .or_insert(Some(link.body));
     }
     index
+}
+
+/// Whether `body` has a design link to a feature that no face clause of
+/// `operand` names. The clauses name every feature that made the body.
+fn another_body_is_named(
+    operand: &crate::records::topology::body_recipe::DesignBodyRecipeOperand,
+    topology: &AsmHistoricalTopology,
+    body: i64,
+) -> bool {
+    topology
+        .body_design_links
+        .iter()
+        .filter(|link| link.body == body)
+        .any(|link| {
+            !operand
+                .references()
+                .iter()
+                .any(|reference| reference.design_reference.to_string() == link.design_id)
+        })
 }
 
 fn design_linked_body_slot_indexed(
