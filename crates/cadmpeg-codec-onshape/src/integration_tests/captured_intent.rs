@@ -150,6 +150,7 @@ fn nested_union_retains_dependencies_and_earlier_face_pick_survives_later_topolo
         json!([{
             "target": {"kind": "native", "value": {"within": {"kind": "feature", "value": id("feature", "Plate")}}},
             "native": {"codec": "onshape", "value": {"kind": "text", "value": "top_opening"}},
+            "resolved": [{"kind": "face", "value": id("face", "top_opening")}],
             "witness": {"curves": [], "point": {"x":0.0,"y":0.0,"z":2.0}, "direction": {"x":0.0,"y":0.0,"z":1.0}}
         }])
     );

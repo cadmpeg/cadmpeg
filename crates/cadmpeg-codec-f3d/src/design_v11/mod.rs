@@ -297,7 +297,10 @@ pub(crate) fn project_with_states(
             .iter()
             .all(|timeline| timeline.frame().items().is_empty())
         && !stored.iter().any(sketch::construction);
-    if no_history && records.design_configurations.is_empty() {
+    if no_history
+        && records.design_configurations.is_empty()
+        && records.design_parameters.is_empty()
+    {
         if history {
             gaps::report(records, &stored, &ir.design, &incomplete, losses);
         }
@@ -329,7 +332,9 @@ pub(crate) fn project_with_states(
     };
     let configuration_rows = configurations::rows(records, stated, &stored, losses)?;
     if no_history {
-        if !configuration_rows.is_empty() {
+        if configuration_rows.is_empty() {
+            project_parameter_only_scopes(ctx, ir, records, stated, losses)?;
+        } else {
             let rows = configuration_rows
                 .iter()
                 .map(|row| row.id.as_str())
@@ -1525,6 +1530,68 @@ fn owning_definition(
         DesignScopeOwner::Document if prefix.is_empty() => None,
         DesignScopeOwner::Document => scope_definition(definitions, prefix),
     }
+}
+
+/// State the parameters of a design that holds no body and no history, each
+/// in a design scope of its document's own definition.
+fn project_parameter_only_scopes(
+    ctx: &DecodeContext<'_>,
+    ir: &mut CadIr,
+    records: &Records,
+    stated: &[crate::design::parameters::Parameter],
+    losses: &mut Vec<LossNote>,
+) -> Result<(), CodecError> {
+    if ir
+        .model
+        .product_definitions
+        .iter()
+        .any(|definition| !definition.bodies.is_empty() || !definition.instance_bodies.is_empty())
+    {
+        return Ok(());
+    }
+    let definitions = stated
+        .iter()
+        .filter_map(|parameter| crate::ids::native_stream(&parameter.record))
+        .map(crate::ids::document_prefix)
+        .filter_map(|prefix| {
+            Some((
+                prefix.to_owned(),
+                scope_definition(&ir.model.product_definitions, prefix)?,
+            ))
+        })
+        .collect::<BTreeMap<_, _>>();
+    let places =
+        parameters::owner_places(&records.design_parameter_owners, &records.design_parameters);
+    let projected = parameters::project(
+        stated,
+        &places,
+        &definitions,
+        &BTreeSet::new(),
+        &BTreeSet::new(),
+        losses,
+    );
+    let scoped = projected
+        .iter()
+        .map(|parameter| parameter.scope.clone())
+        .collect::<BTreeSet<_>>();
+    ctx.charge_entities(
+        cadmpeg_core::decode::u64_from_index(scoped.len() + projected.len()),
+        "project F3D v11 parameter-only design scopes",
+    )?;
+    ir.design
+        .scopes
+        .extend(scoped.into_iter().map(|definition| DesignScope {
+            active_configuration: None,
+            definition,
+            roots: Vec::new(),
+            active_arrangements: BTreeSet::new(),
+            occurrences: BTreeMap::new(),
+            current: Vec::new(),
+            unproduced: BTreeSet::new(),
+            unstated: None,
+        }));
+    ir.design.parameters.extend(projected);
+    Ok(())
 }
 
 /// The definition whose design the document at `prefix` holds: the root

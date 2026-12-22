@@ -469,26 +469,43 @@ const SPOOL_CHUNK_BYTES: usize = 4 << 20;
 const SPOOL_INFLIGHT_CHUNKS: usize = 4;
 
 #[derive(Debug)]
+enum SpoolChunk {
+    Owned(Vec<u8>),
+    Shared(std::sync::Arc<Vec<u8>>),
+}
+
+impl SpoolChunk {
+    fn as_slice(&self) -> &[u8] {
+        match self {
+            Self::Owned(buf) => buf.as_slice(),
+            Self::Shared(buf) => buf.as_slice(),
+        }
+    }
+}
+
+#[derive(Debug)]
 struct SpoolWriter {
-    tx: Option<std::sync::mpsc::SyncSender<Vec<u8>>>,
+    tx: Option<std::sync::mpsc::SyncSender<SpoolChunk>>,
     recycle: std::sync::mpsc::Receiver<Vec<u8>>,
     handle: Option<std::thread::JoinHandle<io::Result<tempfile::NamedTempFile>>>,
 }
 
 impl SpoolWriter {
     fn start(file: tempfile::NamedTempFile) -> io::Result<Self> {
-        let (data_tx, data_rx) = std::sync::mpsc::sync_channel::<Vec<u8>>(SPOOL_INFLIGHT_CHUNKS);
+        let (data_tx, data_rx) = std::sync::mpsc::sync_channel::<SpoolChunk>(SPOOL_INFLIGHT_CHUNKS);
         let (recycle_tx, recycle_rx) =
             std::sync::mpsc::sync_channel::<Vec<u8>>(SPOOL_INFLIGHT_CHUNKS);
         let handle = std::thread::Builder::new()
             .name("cadmpeg-spool".into())
             .spawn(move || {
                 let mut file = file;
-                while let Ok(mut chunk) = data_rx.recv() {
-                    file.write_all(&chunk)?;
-                    chunk.clear();
-                    if let Err(err) = recycle_tx.try_send(chunk) {
-                        drop(err);
+                while let Ok(chunk) = data_rx.recv() {
+                    file.write_all(chunk.as_slice())?;
+                    if let SpoolChunk::Owned(mut buf) = chunk {
+                        buf.clear();
+                        if let Err(err) = recycle_tx.try_send(buf) {
+                            drop(err);
+                        }
                     }
                 }
                 Ok(file)
@@ -591,7 +608,7 @@ impl PayloadSpool {
             SpoolStorage::Pipelined { mut writer, buf } => {
                 if !buf.is_empty() {
                     if let Some(tx) = &writer.tx {
-                        if let Err(err) = tx.send(buf) {
+                        if let Err(err) = tx.send(SpoolChunk::Owned(buf)) {
                             drop(err);
                         }
                     }
@@ -631,7 +648,11 @@ impl PayloadSpool {
                                 .recycle
                                 .try_recv()
                                 .unwrap_or_else(|_| Vec::with_capacity(SPOOL_CHUNK_BYTES));
-                            if writer.tx.as_ref().is_none_or(|tx| tx.send(buf).is_err()) {
+                            if writer
+                                .tx
+                                .as_ref()
+                                .is_none_or(|tx| tx.send(SpoolChunk::Owned(buf)).is_err())
+                            {
                                 let mut writer = writer;
                                 let err = writer
                                     .finish()
@@ -659,7 +680,11 @@ impl PayloadSpool {
                     .try_recv()
                     .unwrap_or_else(|_| Vec::with_capacity(SPOOL_CHUNK_BYTES));
                 let full = std::mem::replace(buf, next);
-                if writer.tx.as_ref().is_none_or(|tx| tx.send(full).is_err()) {
+                if writer
+                    .tx
+                    .as_ref()
+                    .is_none_or(|tx| tx.send(SpoolChunk::Owned(full)).is_err())
+                {
                     let err = writer
                         .finish()
                         .err()
@@ -747,6 +772,75 @@ impl Spool for PayloadSpool {
                 if self.failure.borrow().is_some() {
                     return;
                 }
+            }
+        }
+    }
+
+    fn append_shared(&self, chunk: std::sync::Arc<Vec<u8>>) {
+        if self.failure.borrow().is_some() || chunk.is_empty() {
+            return;
+        }
+        self.holds.set(true);
+        let mut storage = self.storage.borrow_mut();
+        if cadmpeg_core::parallelism() <= 1 {
+            if let SpoolStorage::Buffered { file, buf } = &mut *storage {
+                if !buf.is_empty() {
+                    let result = file.write_all(buf);
+                    buf.clear();
+                    if result.is_err() {
+                        self.record(result);
+                        return;
+                    }
+                }
+                let result = file.write_all(&chunk);
+                self.record(result);
+                return;
+            }
+        }
+        // Promote buffered storage to SpoolWriter at parallelism > 1 so writes
+        // overlap digest compression and formatting without copying.
+        if matches!(&*storage, SpoolStorage::Buffered { .. }) {
+            let SpoolStorage::Buffered { mut file, buf } =
+                std::mem::replace(&mut *storage, SpoolStorage::Closed)
+            else {
+                return;
+            };
+            if !buf.is_empty() {
+                if let Err(err) = file.write_all(&buf) {
+                    self.record(Err(err));
+                    return;
+                }
+            }
+            match SpoolWriter::start(file) {
+                Ok(writer) => {
+                    *storage = SpoolStorage::Pipelined {
+                        writer,
+                        buf: Vec::new(),
+                    };
+                }
+                Err(err) => {
+                    self.record(Err(err));
+                    return;
+                }
+            }
+        } else if matches!(&*storage, SpoolStorage::Pipelined { buf, .. } if !buf.is_empty()) {
+            self.flush_chunk(&mut storage);
+            if self.failure.borrow().is_some() {
+                return;
+            }
+        }
+        if let SpoolStorage::Pipelined { writer, .. } = &mut *storage {
+            if writer
+                .tx
+                .as_ref()
+                .is_none_or(|tx| tx.send(SpoolChunk::Shared(chunk)).is_err())
+            {
+                let err = writer
+                    .finish()
+                    .err()
+                    .unwrap_or_else(|| io::Error::other("spool writer closed"));
+                self.record(Err(err));
+                *storage = SpoolStorage::Closed;
             }
         }
     }
@@ -897,6 +991,86 @@ pub(super) fn persist_decode_sidecar(
     Ok(SidecarPersistOutcome::Wrote(path))
 }
 
+/// Pipelines writes to a temporary file through [`SpoolWriter`] so buffered
+/// filesystem I/O overlaps parallel JSON rendering.
+struct PipelinedFileWriter {
+    writer: Option<SpoolWriter>,
+    buf: Vec<u8>,
+}
+
+impl PipelinedFileWriter {
+    fn start(file: tempfile::NamedTempFile) -> io::Result<Self> {
+        let writer = SpoolWriter::start(file)?;
+        Ok(Self {
+            writer: Some(writer),
+            buf: Vec::with_capacity(SPOOL_CHUNK_BYTES),
+        })
+    }
+
+    fn flush_chunk(&mut self) -> io::Result<()> {
+        if self.buf.is_empty() {
+            return Ok(());
+        }
+        let Some(writer) = self.writer.as_mut() else {
+            return Err(io::Error::other("spool writer closed"));
+        };
+        let next = writer
+            .recycle
+            .try_recv()
+            .unwrap_or_else(|_| Vec::with_capacity(SPOOL_CHUNK_BYTES));
+        let full = std::mem::replace(&mut self.buf, next);
+        if writer
+            .tx
+            .as_ref()
+            .is_none_or(|tx| tx.send(SpoolChunk::Owned(full)).is_err())
+        {
+            let err = writer
+                .finish()
+                .err()
+                .unwrap_or_else(|| io::Error::other("spool writer closed"));
+            self.writer = None;
+            return Err(err);
+        }
+        Ok(())
+    }
+
+    fn finish(mut self) -> io::Result<tempfile::NamedTempFile> {
+        if !self.buf.is_empty() {
+            self.flush_chunk()?;
+        }
+        let Some(mut writer) = self.writer.take() else {
+            return Err(io::Error::other("spool writer closed"));
+        };
+        writer.finish()
+    }
+}
+
+impl Write for PipelinedFileWriter {
+    fn write(&mut self, mut bytes: &[u8]) -> io::Result<usize> {
+        let total = bytes.len();
+        while !bytes.is_empty() {
+            let Some(space) = SPOOL_CHUNK_BYTES
+                .checked_sub(self.buf.len())
+                .filter(|&n| n > 0)
+            else {
+                self.flush_chunk()?;
+                continue;
+            };
+            let take = bytes.len().min(space);
+            self.buf.extend_from_slice(&bytes[..take]);
+            bytes = &bytes[take..];
+            if self.buf.len() >= SPOOL_CHUNK_BYTES {
+                self.flush_chunk()?;
+            }
+        }
+        Ok(total)
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        self.flush_chunk()
+    }
+}
+
 /// Writes atomically to `path` the sidecar that binds `report` and
 /// `fidelity`, with `annotations` in place of its own, to the CADIR file
 /// `cadir_path` whose SHA-256 is `cadir_sha256`.
@@ -917,16 +1091,29 @@ fn write_decode_sidecar<R: serde::Serialize + ?Sized>(
     let parent = parent_dir(path);
     let temporary = tempfile::NamedTempFile::new_in(parent)
         .with_context(|| format!("creating temporary output in {}", parent.display()))?;
-    let mut writer = BufWriter::with_capacity(2 << 20, temporary);
-    DecodeSidecar::write_bound(&mut writer, cadir_sha256, report, fidelity, annotations)
-        .with_context(|| format!("writing decode sidecar {}", path.display()))?;
-    writer
-        .write_all(b"\n")
-        .with_context(|| format!("writing decode sidecar {}", path.display()))?;
-    let temporary = writer
-        .into_inner()
-        .map_err(io::IntoInnerError::into_error)
-        .with_context(|| format!("flushing decode sidecar {}", path.display()))?;
+    let temporary = if cadmpeg_core::parallelism() > 1 {
+        let mut writer = PipelinedFileWriter::start(temporary)
+            .with_context(|| format!("starting sidecar writer for {}", path.display()))?;
+        DecodeSidecar::write_bound(&mut writer, cadir_sha256, report, fidelity, annotations)
+            .with_context(|| format!("writing decode sidecar {}", path.display()))?;
+        writer
+            .write_all(b"\n")
+            .with_context(|| format!("writing decode sidecar {}", path.display()))?;
+        writer
+            .finish()
+            .with_context(|| format!("flushing decode sidecar {}", path.display()))?
+    } else {
+        let mut writer = BufWriter::with_capacity(2 << 20, temporary);
+        DecodeSidecar::write_bound(&mut writer, cadir_sha256, report, fidelity, annotations)
+            .with_context(|| format!("writing decode sidecar {}", path.display()))?;
+        writer
+            .write_all(b"\n")
+            .with_context(|| format!("writing decode sidecar {}", path.display()))?;
+        writer
+            .into_inner()
+            .map_err(io::IntoInnerError::into_error)
+            .with_context(|| format!("flushing decode sidecar {}", path.display()))?
+    };
     temporary
         .persist(path)
         .map_err(|error| error.error)
