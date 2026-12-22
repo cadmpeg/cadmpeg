@@ -490,6 +490,7 @@ pub(crate) mod step_conversion;
 pub(crate) mod body_reference_tail_fixture;
 
 pub(crate) mod placement_construction;
+pub(crate) mod placement_frame_fixture;
 
 pub(crate) mod pipe;
 
