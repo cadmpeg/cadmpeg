@@ -1285,7 +1285,7 @@ fn fixture_pattern_states_have_a_distinct_native_retention_loss_count() {
 }
 
 #[test]
-fn design_projection_gaps_count_canvas_images_with_a_cleared_flag() {
+fn design_projection_gaps_omit_a_modern_canvas_with_a_cleared_flag() {
     let mut native = F3dNative::default();
     native
         .design_canvas_images
@@ -1302,6 +1302,6 @@ fn design_projection_gaps_count_canvas_images_with_a_cleared_flag() {
         .push(json::from_value(cleared).unwrap());
     assert_eq!(
         design_projection_gaps(&native).assumed_reference_image_flags,
-        1
+        0
     );
 }

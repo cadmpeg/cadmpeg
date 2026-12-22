@@ -36,6 +36,10 @@ use crate::{fast_map, FastMap};
 /// converges sooner keeps to its own thread.
 const SPLITS_IN_ORDER: usize = 64;
 
+/// Earlier ahead wakeup for expensive canal and procedural charts so idle
+/// cores help clear stragglers immediately.
+const CANAL_SPLITS_IN_ORDER: usize = 2;
+
 /// Nodes one evaluation ahead gives each thread.
 const NODES_PER_THREAD: usize = 8;
 
@@ -56,13 +60,17 @@ pub(crate) struct Schedule {
 }
 
 impl Schedule {
-    fn now() -> Self {
+    fn now_for(expensive_chart: bool) -> Self {
         #[cfg(test)]
         if let Some(schedule) = tally::FORCED.get() {
             return schedule;
         }
         Self {
-            splits_in_order: SPLITS_IN_ORDER,
+            splits_in_order: if expensive_chart {
+                CANAL_SPLITS_IN_ORDER
+            } else {
+                SPLITS_IN_ORDER
+            },
             idle: idle_threads(),
         }
     }
@@ -118,6 +126,7 @@ pub(crate) fn integrate_piece<const N: usize>(
             threads: 0,
             evaluated: &evaluated,
             tried: HashSet::default(),
+            expensive_chart: matches!(chart, Chart::Canal(_) | Chart::Procedural(_)),
         };
         let integral = integrate_ahead(
             &mut charge,
@@ -319,11 +328,13 @@ struct Reader<'r, 's, 'env, 'ctx, 'ir, 'm, const N: usize> {
     evaluated: &'r RefCell<FastMap<u64, Evaluated<N>>>,
     /// The nodes evaluated ahead or left to the subdivision.
     tried: HashSet<u64, FastBuildHasher>,
+    /// Whether the underlying chart uses the earlier ahead wakeup threshold.
+    expensive_chart: bool,
 }
 
 impl<const N: usize> Ahead for Reader<'_, '_, '_, '_, '_, '_, N> {
     fn panels(&mut self, splits: usize, a: f64, b: f64) -> Option<usize> {
-        let schedule = Schedule::now();
+        let schedule = Schedule::now_for(self.expensive_chart);
         if splits < schedule.splits_in_order {
             return None;
         }
@@ -355,7 +366,7 @@ impl<const N: usize> Ahead for Reader<'_, '_, '_, '_, '_, '_, N> {
         let Some(ahead) = nodes.len().checked_sub(1) else {
             return;
         };
-        let workers = Schedule::now().idle.min(ahead);
+        let workers = Schedule::now_for(self.expensive_chart).idle.min(ahead);
         if workers == 0 {
             return;
         }
