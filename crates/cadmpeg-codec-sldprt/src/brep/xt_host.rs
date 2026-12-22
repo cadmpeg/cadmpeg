@@ -12,7 +12,7 @@ use cadmpeg_ir::ids::ProceduralSurfaceId;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
-use cadmpeg_core::decode::{u64_from_index, DecodeContext};
+use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::annotations::StreamHandle;
 use cadmpeg_ir::document::{CadIr, SourceMeta};

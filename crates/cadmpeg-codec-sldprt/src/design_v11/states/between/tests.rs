@@ -169,9 +169,13 @@ fn named(body: &str) -> BTreeMap<EntityRef, NameEntry> {
 }
 
 fn with_context<T>(limit: u64, f: impl FnOnce(&DecodeContext<'_>) -> T) -> T {
-    let arena = DecodeArena::new();
     let mut policy = DecodePolicy::service();
     policy.limits.max_state_chain_depth = limit;
+    with_policy(policy, f)
+}
+
+fn with_policy<T>(policy: DecodePolicy, f: impl FnOnce(&DecodeContext<'_>) -> T) -> T {
+    let arena = DecodeArena::new();
     let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).unwrap();
     f(&ctx)
 }
@@ -217,7 +221,22 @@ fn try_replayed_on(
     limit: u64,
     workers: usize,
 ) -> Result<(Between, Vec<u32>, Vec<cadmpeg_ir::report::loss::LossNote>), CodecError> {
-    with_context(limit, |ctx| {
+    let mut policy = DecodePolicy::service();
+    policy.limits.max_state_chain_depth = limit;
+    try_replayed_under(policy, 0, stream, features, wanted, workers)
+}
+
+/// The replay of `stream` under `policy`, where the read of each state charges `cost` entities and,
+/// for a cost, gives a state of one point.
+fn try_replayed_under(
+    policy: DecodePolicy,
+    cost: u64,
+    stream: &[u8],
+    features: &[Feature],
+    wanted: &mut Joined,
+    workers: usize,
+) -> Result<(Between, Vec<u32>, Vec<cadmpeg_ir::report::loss::LossNote>), CodecError> {
+    with_policy(policy, |ctx| {
         let by_record = HashMap::new();
         let names = Names::new(
             Persistent {
@@ -257,16 +276,30 @@ fn try_replayed_on(
         let primary_bytes = partition(&current());
         let primary = PrimaryRecords::read(&primary_bytes).unwrap().unwrap();
         let read_marks = Mutex::new(Vec::new());
-        let read = |_: &DecodeContext<'_>,
+        let read = |task: &DecodeContext<'_>,
                     transmit: PrimaryRecords<'_>,
                     mark: u32,
                     _: &super::Prefix|
          -> Result<Result<Read, String>, CodecError> {
             assert!(transmit.is_terminated());
+            task.charge_entities(cost, "test state records")?;
             read_marks.lock().unwrap().push(mark);
+            let mut records = Topology::default();
+            if cost > 0 {
+                records.points.push(cadmpeg_ir::topology::Point::new(
+                    cadmpeg_ir::ids::PointId::mint(format!("sldprt:brep:point#{mark}")).unwrap(),
+                    cadmpeg_ir::units::FinitePoint3::new(cadmpeg_ir::math::Point3::new(
+                        f64::from(mark),
+                        0.0,
+                        0.0,
+                    ))
+                    .unwrap(),
+                    None,
+                ));
+            }
             Ok(Ok(Read {
                 held: HeldState {
-                    records: Topology::default(),
+                    records,
                     names: named(&mark.to_string()),
                 },
                 faces: Vec::new(),
@@ -697,9 +730,11 @@ fn states_read_on_worker_threads_are_the_states_of_the_serial_replay() {
     }
 }
 
-#[test]
-fn between_parallel_replay_matches_serial_and_refusal_parity() {
-    const COUNT: usize = 16;
+/// How many states [`long_line`] replays back from the current one.
+const COUNT: usize = 16;
+
+/// A main line with one changed state for each feature, and the join of its marks.
+fn long_line() -> (Vec<u8>, Vec<Feature>, Joined) {
     let names_vec: Vec<String> = (0..=COUNT).map(|i| format!("F{i}")).collect();
     let features: Vec<Feature> = names_vec
         .iter()
@@ -789,12 +824,21 @@ fn between_parallel_replay_matches_serial_and_refusal_parity() {
         current: marks[0].identifier,
         main: marks.iter().map(|m| m.identifier).collect(),
     };
+    let joined = FeatureIndex::new(&features, std::slice::from_ref(&history)).join_objects(
+        &chain,
+        &mark_records,
+        name_records,
+    );
+    (stream, features, joined)
+}
+
+#[test]
+fn between_parallel_replay_matches_serial_and_refusal_parity() {
+    let (stream, features, wanted) = long_line();
     for limit in [64_u64, 7_u64] {
-        let mut serial_joined = FeatureIndex::new(&features, std::slice::from_ref(&history))
-            .join_objects(&chain, &mark_records, name_records.clone());
+        let mut serial_joined = wanted.clone();
         let serial_res = try_replayed_on(&stream, &features, &mut serial_joined, limit, 1);
-        let mut parallel_joined = FeatureIndex::new(&features, std::slice::from_ref(&history))
-            .join_objects(&chain, &mark_records, name_records.clone());
+        let mut parallel_joined = wanted.clone();
         let parallel_res = try_replayed_on(&stream, &features, &mut parallel_joined, limit, 8);
         match (serial_res, parallel_res) {
             (
@@ -1269,4 +1313,45 @@ fn the_read_of_a_stored_state_gives_its_charges_back() {
         panic!("a state over the limit")
     };
     assert_eq!((limit.limit, limit.used, limit.additional), (10, 3, 8));
+}
+
+/// The entity limit holds each state and the records kept before it, not the sum of the states
+/// read. Each limit gives a serial and a parallel replay the same states, or the same refusal.
+#[test]
+fn many_states_fit_a_limit_that_holds_one_state_and_the_kept_records() {
+    const COST: u64 = 50;
+    let (stream, features, wanted) = long_line();
+    let replay = |max_entities: u64, workers: usize| {
+        let mut policy = DecodePolicy::service();
+        policy.limits.max_entities = max_entities;
+        let mut wanted = wanted.clone();
+        try_replayed_under(policy, COST, &stream, &features, &mut wanted, workers)
+            .map(|(between, _, losses)| (between.evaluations, losses))
+            .map_err(|error| match error {
+                CodecError::ResourceLimit(limit) => limit,
+                error => panic!("{error}"),
+            })
+    };
+    let (full, losses) = replay(u64::MAX, 1).unwrap();
+    let kept = full
+        .iter()
+        .map(|state| {
+            let delta = &state.content.as_ref().unwrap().delta;
+            u64::try_from(delta.records.points.len() + delta.removed.len()).unwrap()
+        })
+        .collect::<Vec<_>>();
+    assert!(kept.len() > 2 && kept.iter().all(|&records| records > 0));
+    let peak = COST + kept[..kept.len() - 1].iter().sum::<u64>();
+    assert!(peak < COST * u64::try_from(kept.len()).unwrap());
+    for workers in [1, 2, 8] {
+        assert_eq!(
+            replay(peak, workers).unwrap(),
+            (full.clone(), losses.clone())
+        );
+        for short in [peak - 1, COST + kept[0], COST - 1] {
+            let refusal = replay(short, workers).unwrap_err();
+            assert_eq!(refusal, replay(short, 1).unwrap_err());
+            assert_eq!((refusal.limit, refusal.additional), (short, COST));
+        }
+    }
 }
