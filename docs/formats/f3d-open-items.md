@@ -3775,11 +3775,11 @@ The bounded-face programs of these groups have 13, 23, and 12 nodes. The first t
 
 **Note.** The decoder uses a unique parameter backlink when its owner is absent. It uses a stored owner or fixed scalar when the parameter definition is absent, with `feature.chamfer-parameter-value-assumed`. Explicit slots select the most likely role and canonical unit, with `feature.chamfer-parameter-unit-assumed` for a unit discrepancy. Ambiguous definitions retain the identified form and raw parameters with `feature.design-operand-omitted`. Explicit set references survive an owner-order conflict with `feature.chamfer-set-conflict`.
 
-### DR-4174. Control word of a through-all Extrude side
+### DR-4174. Control words of a through-all Extrude side
 
-**Question.** What does the control word `0` or `2` of a through-all `Extrude` side select?
+**Question.** What does the control word `0` or `2` of a through-all `Extrude` side select, and what do the two bytes before the control word of the second side store?
 
-**Known.** `f3d.md` §3.1 "The extent form is carried by two further u32 values" gives the position of the word. The side extends through all with either value. A through-all cut that leaves one body stores `2` for each travel direction, for a start offset, for a taper, and on each through-all side of a two-sided cut. A through-all cut that separates its body into two bodies stores `0`.
+**Known.** `f3d.md` §3.1 "The extent form is carried by two further u32 values" gives the position of the word. The side extends through all with either value. A through-all cut that leaves one body stores `2` for each travel direction, for a start offset, for a taper, and on each through-all side of a two-sided cut. A through-all cut that separates its body into two bodies stores `0`. A two-sided distance and through-all Extrude with target option `0` stores `01 00` in them.
 
 **Need.** Through-all cuts of one body with the same profile that differ in one option, with the control word and the reference table of each, and a through-all Join and Intersect.
 
