@@ -317,7 +317,9 @@ fn thread_references_hold(
             }
         }
     }
-    (construction.form.owners_hold(scope, owners)
+    (construction
+        .form
+        .owners_hold(scope, owners, construction.full_length)
         && construction.form.designation_offset_holds(
             construction.designation_offset,
             scope.byte_offset(),
@@ -389,6 +391,19 @@ pub(super) fn thread_modeled_entries_loss(
     (!prefix.modeled).then(|| {
         crate::loss::F3dLossCode::ThreadModeledEntriesAbsent.note(format!(
             "Thread scope {} stores modeled flag 1 and no extended-prefix face entries; it is read as a modeled thread (DR-205).",
+            scope.id
+        ))
+    })
+}
+
+/// The loss of a full-length flag outside the extended prefix.
+pub(super) fn thread_full_length_loss(
+    scope: &DesignParameterScope,
+    construction: &DesignThreadConstruction,
+) -> Option<LossNote> {
+    (construction.extended.is_none() && construction.full_length == Some(true)).then(|| {
+        crate::loss::F3dLossCode::ThreadFullLengthAssumed.note(format!(
+            "Thread scope {} has the word-prefixed compact form and stores construction marker byte 1; it is read as a thread along the full face length, as in the extended forms (DR-142).",
             scope.id
         ))
     })
@@ -652,15 +667,16 @@ pub(super) fn parse_thread_payload(
                     (ThreadTrailerKind::StandardCompact, None)
                 }
                 (ThreadPrefix::Compact(_), [1, 2, 0, 0, 0]) => (ThreadTrailerKind::Compact, None),
-                (ThreadPrefix::Compact(_), [0, 2, 0, 0, 0])
-                | (ThreadPrefix::CompactHoleOwners(_), [0 | 1, 2, 0, 0, 0]) => {
+                (ThreadPrefix::Compact(_), [0, 2, 0, 0, 0]) => {
                     (ThreadTrailerKind::CompactWithOwners, None)
                 }
-                (ThreadPrefix::Extended(prefix), [0, 2, 0, 0, 0]) if !prefix.external => {
-                    (ThreadTrailerKind::CompactWithOwners, None)
+                (ThreadPrefix::CompactHoleOwners(_), [flag @ (0 | 1), 2, 0, 0, 0]) => {
+                    (ThreadTrailerKind::CompactWithOwners, Some(*flag == 1))
                 }
-                (ThreadPrefix::Extended(prefix), [1, 2, 0, 0, 0]) if !prefix.modeled => {
-                    (ThreadTrailerKind::Compact, None)
+                (ThreadPrefix::Extended(prefix), [flag @ (0 | 1), 2, 0, 0, 0])
+                    if !prefix.external || (*flag == 1 && !prefix.modeled) =>
+                {
+                    (ThreadTrailerKind::CompactWithOwners, Some(*flag == 1))
                 }
                 (ThreadPrefix::Compact(_), [1, 1, 0, 0, 0]) => {
                     (ThreadTrailerKind::CompactLegacy, None)
@@ -819,9 +835,9 @@ pub(super) fn parse_thread_payload(
                 minor_diameter,
                 pitch_diameter,
             )?,
+            full_length,
             extended: extended.map(|prefix| thread::DesignThreadExtended {
                 external: prefix.external,
-                full_length,
                 right_handed,
             }),
         })

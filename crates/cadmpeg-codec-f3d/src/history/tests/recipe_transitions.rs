@@ -266,6 +266,7 @@ fn thread_face_group_uses_first_reference_transition_candidates() {
             diameters: crate::records::feature::thread::DesignThreadDiameters::new(0.4, 0.2, 0.3)
                 .unwrap(),
             modeled: false,
+            full_length: None,
             extended: None,
         });
     }
@@ -489,13 +490,13 @@ fn an_external_thread_face_may_exceed_the_major_radius_before_the_resize() {
                     "major_diameter": 0.7866, "minor_diameter": 0.6466,
                     "pitch_diameter": 0.7188, "pitch": 0.125, "modeled": true,
                     "angle": 60.0, "face_group_record_indices": [100],
-                    "extended": {"external": true, "full_length": true, "right_handed": true}
+                    "full_length": true,
+                    "extended": {"external": true, "right_handed": true}
                 }))
                 .unwrap();
             construction.diameters = DesignThreadDiameters::new(0.7866, 0.6466, 0.7188).unwrap();
             construction.extended = external.map(|external| DesignThreadExtended {
                 external,
-                full_length: None,
                 right_handed: None,
             });
             *slot = Some(construction);
