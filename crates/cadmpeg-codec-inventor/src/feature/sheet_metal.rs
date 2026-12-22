@@ -1219,6 +1219,7 @@ pub(crate) fn relief_form_losses(
     nodes: super::node::Nodes<'_>,
 ) -> Vec<cadmpeg_ir::report::loss::LossNote> {
     nodes.stated().filter_map(|(node, operation)| {
+        let mut losses = Vec::new();
         if !matches!(operation, super::operation::Operation::Bend(_)) {
             return None;
         }
@@ -1228,12 +1229,20 @@ pub(crate) fn relief_form_losses(
             inventory.properties.iter().find(|p| p.identity.segment_token.as_str() == token
                 && Some(p.identity.record_ordinal) == reference.record_ordinal())
         };
-        let SheetMetalProperty::Relief { form, .. } = operands::sheet(property(*source.properties.references().get(4)?)?)? else { return None; };
+        let SheetMetalProperty::Relief { form, width, seam_gap, .. } = operands::sheet(property(*source.properties.references().get(4)?)?)? else { return None; };
         let local = operands::enumeration(property(*form)?)?;
         let style = projection::style(&inventory.sheet_metal_styles, token)?;
         let default = operands::enumeration(property(style.bend_relief_form)?)?;
-        (local != default).then(|| crate::loss::InventorLossCode::FeatureSheetMetalReliefStyleAssumed.note(format!(
+        if local != default { losses.push(crate::loss::InventorLossCode::FeatureSheetMetalReliefStyleAssumed.note(format!(
             "Projected {} with relief form {}:{} as document style {}:{} (style_default); the local relief shape is assumed to follow the document style, and its stored width, depth, minimum remnant, and seam gap are retained.", node.id, local.0, local.1, default.0, default.1
-        )))
-    }).collect()
+        ))); }
+        if let Some(SheetMetalProperty::Attachment { relief_width, .. }) = source.properties.references().get(3).and_then(|r| property(*r)).and_then(operands::sheet) {
+            if !operands::same(*width, *relief_width) && operands::same(*seam_gap, *relief_width) {
+                losses.push(crate::loss::InventorLossCode::FeatureSheetMetalReliefWidthAssumed.note(format!(
+                    "Projected {} with the relief width of its relief record; the attachment width operand names the seam gap.", node.id
+                )));
+            }
+        }
+        Some(losses)
+    }).flatten().collect()
 }

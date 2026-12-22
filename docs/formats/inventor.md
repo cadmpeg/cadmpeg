@@ -1584,7 +1584,8 @@ One flange control form has the following values and reference relations. Direct
 | Attachment extension | Absent, or state 10 with repeated thickness, radius, attachment, relief width, minimum remnant, and option references |
 | Relief control | Boolean |
 | Relief form | Same enumeration type as the document-style bend-relief form. A different value reads as the document style and charges `feature.sheet-metal-relief-style-assumed` |
-| Relief width, minimum remnant | Same references as the attachment operands |
+| Relief width | Same reference as the attachment relief-width operand. That operand can name the relief seam gap instead; the relief record then gives the width and the reader charges `feature.sheet-metal-relief-width-assumed` |
+| Relief minimum remnant | Same reference as the attachment operand |
 | Relief width, depth | Positive lengths |
 | Relief minimum remnant, seam gap | Nonnegative lengths |
 | Transition control | Boolean |

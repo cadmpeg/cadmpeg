@@ -129,6 +129,28 @@ fn a_false_boolean_admits_another_relief_form_but_no_other_transition_form() {
 }
 
 #[test]
+fn the_attachment_width_operand_names_the_relief_width_or_its_seam_gap() {
+    for (operand, admitted) in [(26, true), (30, true), (27, false), (4, false)] {
+        let mut fixture = Fixture::new();
+        fixture.edit(5, |kind| {
+            if let PmDcFeaturePropertyKind::SheetMetal {
+                definition: SheetMetalProperty::Attachment { relief_width, .. },
+            } = kind
+            {
+                *relief_width = crate::test_support::sheet_metal::reference(operand);
+            }
+        });
+        if admitted {
+            let value = projected(&fixture).expect("operands");
+            assert_eq!(value.relief.width.get(), 13.0);
+            assert_eq!(value.relief.seam_gap.get(), 19.0);
+        } else {
+            assert_eq!(first_refusal(&fixture), PlateRefusal::Relief);
+        }
+    }
+}
+
+#[test]
 fn bend_requires_the_shared_plate_operands_and_its_pinned_controls() {
     let fixture = Fixture::new();
     assert!(bend(&fixture.plate, &fixture.bend, |reference| fixture

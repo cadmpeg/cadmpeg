@@ -1638,3 +1638,38 @@ fn a_local_relief_override_names_the_style_assumption() {
         crate::loss::InventorLossCode::FeatureSheetMetalReliefStyleAssumed.kind()
     );
 }
+
+#[test]
+fn an_attachment_that_names_the_seam_gap_charges_the_width_assumption() {
+    let mut fixture = Fixture::new();
+    fixture.edit(5, |kind| {
+        if let crate::feature::PmDcFeaturePropertyKind::SheetMetal {
+            definition: super::super::SheetMetalProperty::Attachment { relief_width, .. },
+        } = kind
+        {
+            *relief_width = crate::test_support::sheet_metal::reference(30);
+        }
+    });
+    let plate = attached(&fixture);
+    let bend = bend_of(&fixture, &plate).expect("bend");
+    let node = Node::feature(&fixture.bend.identity, fixture.bend.id(), 0, None).expect("node");
+    let operations = Operations::from([(fixture.bend.id(), bend)]);
+    let inventory = FeatureInventory {
+        features: vec![fixture.bend.clone()],
+        properties: fixture.properties.clone(),
+        sheet_metal_styles: vec![fixture.style.clone()],
+        ..Default::default()
+    };
+    let losses = super::super::relief_form_losses(
+        &inventory,
+        Nodes {
+            nodes: &[node],
+            operations: &operations,
+        },
+    );
+    assert_eq!(losses.len(), 1);
+    assert_eq!(
+        losses[0].code,
+        crate::loss::InventorLossCode::FeatureSheetMetalReliefWidthAssumed.kind()
+    );
+}

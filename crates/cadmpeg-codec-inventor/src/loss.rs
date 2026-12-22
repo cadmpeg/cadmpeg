@@ -193,6 +193,8 @@ pub(crate) enum InventorLossCode {
     FeatureSheetMetalCutLayoutAssumed,
     /// A local bend relief form is read as the document style form.
     FeatureSheetMetalReliefStyleAssumed,
+    /// The attachment width operand names the seam gap; the relief record gives the width.
+    FeatureSheetMetalReliefWidthAssumed,
     /// Sheet-metal Cut controls remain in native records.
     FeatureSheetMetalCutControlsNative,
     /// A through-all surface extrusion reads its neutral extent as bounded by the selected solid body.
@@ -735,6 +737,7 @@ impl InventorLossCode {
             Self::FeatureExtrusionOperandsNative => "feature.extrusion-operands-native",
             Self::FeatureExtrusionProfileNative => "feature.extrusion-profile-native",
             Self::FeatureSheetMetalReliefStyleAssumed => "feature.sheet-metal-relief-style-assumed",
+            Self::FeatureSheetMetalReliefWidthAssumed => "feature.sheet-metal-relief-width-assumed",
             Self::FeatureSheetMetalCutLayoutAssumed => "feature.sheet-metal-cut-layout-assumed",
             Self::FeatureSheetMetalCutControlsNative => "feature.sheet-metal-cut-controls-native",
             Self::FeatureSurfaceExtrusionSolidBoundAssumed => {
@@ -1052,6 +1055,7 @@ impl InventorLossCode {
             | Self::FeatureExtrusionOperandsNative
             | Self::FeatureExtrusionProfileNative
             | Self::FeatureSheetMetalReliefStyleAssumed
+            | Self::FeatureSheetMetalReliefWidthAssumed
             | Self::FeatureSheetMetalCutLayoutAssumed
             | Self::FeatureSheetMetalCutControlsNative
             | Self::FeatureSurfaceExtrusionSolidBoundAssumed
@@ -1359,6 +1363,7 @@ mod tests {
                 "feature.extrusion-profile-native",
                 "feature.sheet-metal-cut-layout-assumed",
                 "feature.sheet-metal-relief-style-assumed",
+                "feature.sheet-metal-relief-width-assumed",
                 "feature.sheet-metal-cut-controls-native",
                 "feature.surface-extrusion-solid-bound-assumed",
                 "feature.extrusion-target-face-native",
