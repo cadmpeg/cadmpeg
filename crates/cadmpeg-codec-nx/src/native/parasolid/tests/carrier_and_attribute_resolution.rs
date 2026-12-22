@@ -168,7 +168,7 @@ fn decode_preserves_offset_status_without_assigning_parameter_sense() {
             let records = result
                 .ir()
                 .native
-                .namespace("nx")
+                .namespace_any("nx")
                 .expect("required invariant")
                 .arena_as::<super::super::ParasolidOffsetSurfaceRecord>(
                     "parasolid_offset_surface_records",
@@ -216,7 +216,7 @@ fn decode_resolves_surface_curve_to_its_basis_curve() {
     let records = result
         .ir()
         .native
-        .namespace("nx")
+        .namespace_any("nx")
         .expect("required invariant")
         .arena_as::<super::super::ParasolidSurfaceCurveRecord>("parasolid_surface_curve_records")
         .expect("required invariant");
@@ -272,7 +272,7 @@ fn decode_emits_rolling_ball_blend_surface() {
     let records = result
         .ir()
         .native
-        .namespace("nx")
+        .namespace_any("nx")
         .expect("required invariant")
         .arena_as::<super::super::ParasolidBlendSurfaceRecord>("parasolid_blend_surface_records")
         .expect("required invariant");
@@ -323,7 +323,7 @@ fn decode_preserves_intersection_curve_as_connected_carrier() {
     let records = result
         .ir()
         .native
-        .namespace("nx")
+        .namespace_any("nx")
         .expect("required invariant")
         .arena_as::<super::super::ParasolidIntersectionRecord>("parasolid_intersection_records")
         .expect("required invariant");
@@ -372,7 +372,7 @@ fn decode_does_not_materialize_unanchored_delta_intersection_payload() {
     let records = result
         .ir()
         .native
-        .namespace("nx")
+        .namespace_any("nx")
         .unwrap()
         .arena_as::<super::super::ParasolidIntersectionRecord>("parasolid_intersection_records")
         .unwrap();
@@ -393,7 +393,7 @@ fn decode_emits_charted_surface_intersection_construction() {
     let terms = result
         .ir()
         .native
-        .namespace("nx")
+        .namespace_any("nx")
         .expect("required invariant")
         .arena_as::<super::super::ParasolidTermUseRecord>("parasolid_term_use_records")
         .expect("required invariant");
@@ -408,7 +408,7 @@ fn decode_emits_charted_surface_intersection_construction() {
     let support_uv = result
         .ir()
         .native
-        .namespace("nx")
+        .namespace_any("nx")
         .expect("required invariant")
         .arena_as::<super::super::ParasolidSupportUvRecord>("parasolid_support_uv_records")
         .expect("required invariant");
@@ -428,7 +428,7 @@ fn decode_emits_charted_surface_intersection_construction() {
     let charts = result
         .ir()
         .native
-        .namespace("nx")
+        .namespace_any("nx")
         .expect("required invariant")
         .arena_as::<super::super::ParasolidChartRecord>("parasolid_chart_records")
         .expect("required invariant");
@@ -518,7 +518,7 @@ fn decode_resolves_intersection_second_support_through_blend_bound() {
     let records = result
         .ir()
         .native
-        .namespace("nx")
+        .namespace_any("nx")
         .expect("required invariant")
         .arena_as::<super::super::ParasolidBlendBoundRecord>("parasolid_blend_bound_records")
         .expect("required invariant");
@@ -559,7 +559,7 @@ fn decode_resolves_trimmed_edge_to_its_basis_curve_and_range() {
     let records = result
         .ir()
         .native
-        .namespace("nx")
+        .namespace_any("nx")
         .expect("required invariant")
         .arena_as::<super::super::ParasolidTrimmedCurveRecord>("parasolid_trimmed_curve_records")
         .expect("required invariant");

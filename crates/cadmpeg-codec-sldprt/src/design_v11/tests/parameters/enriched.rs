@@ -126,7 +126,7 @@ fn a_dimension_only_a_lane_scalar_states_keeps_its_native_reference() {
         })
         .expect("the design states the dimension");
     let native = crate::test_support::native::load_under(
-        ir.native.namespace("sldprt").unwrap(),
+        ir.native.namespace_any("sldprt").unwrap(),
         cadmpeg_core::decode::ResourceLimits::default(),
         ir.tolerances.linear,
     )
@@ -157,7 +157,7 @@ fn a_feature_only_the_reading_holds_leaves_each_parameter_its_own_record_text() 
         &[],
     ));
     let native = crate::test_support::native::load_under(
-        ir.native.namespace("sldprt").unwrap(),
+        ir.native.namespace_any("sldprt").unwrap(),
         cadmpeg_core::decode::ResourceLimits::default(),
         ir.tolerances.linear,
     )

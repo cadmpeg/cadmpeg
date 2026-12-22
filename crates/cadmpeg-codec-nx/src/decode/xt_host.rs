@@ -12,6 +12,7 @@ use cadmpeg_core::dialect::DialectLayers;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::document::{CadIr, SourceMeta};
 use cadmpeg_ir::ids::BodyId;
+use cadmpeg_ir::native::NativeToken;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::unknown::UnknownRecord;
 use cadmpeg_ir::AnnotationBuilder;
@@ -54,6 +55,7 @@ struct Preselection {
 
 /// The NX state one driver decode reads and fills.
 pub(super) struct NxXtHost<'a, 'scan> {
+    token: NativeToken,
     scan: &'a Scan<'scan>,
     dialects: &'a DialectLayers,
     admitted_entities: &'a mut u64,
@@ -78,11 +80,13 @@ pub(super) struct NxXtHost<'a, 'scan> {
 impl<'a, 'scan> NxXtHost<'a, 'scan> {
     /// Build the host state of one decode.
     pub(super) fn new(
+        token: NativeToken,
         scan: &'a Scan<'scan>,
         dialects: &'a DialectLayers,
         admitted_entities: &'a mut u64,
     ) -> Self {
         Self {
+            token,
             scan,
             dialects,
             admitted_entities,
@@ -351,9 +355,9 @@ impl XtHostHooks for NxXtHost<'_, '_> {
         };
         let (history, given_up) = crate::native::attach_annotations(
             ctx,
+            self.token,
             ir,
-            model,
-            self.scan,
+            (model, self.scan),
             annotations,
             unknowns,
             &mut self.attach_losses,

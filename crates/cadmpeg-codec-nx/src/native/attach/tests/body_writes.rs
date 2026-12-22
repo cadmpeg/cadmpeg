@@ -488,7 +488,7 @@ fn repeated_body_identity_builds_output_lineage() {
         picks.as_slice()[0].target,
         PickTarget::Feature(extrude.id.clone())
     );
-    let namespace = result.ir().native.namespace("nx").unwrap();
+    let namespace = result.ir().native.namespace_any("nx").unwrap();
     let writes = namespace
         .arena_as::<crate::native::features::FeatureOperationBodyWrite>(
             "feature_operation_body_writes",

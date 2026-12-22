@@ -6,6 +6,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::ids::{OccurrenceId, ProductDefinitionId};
+use cadmpeg_ir::native::NativeToken;
 use cadmpeg_ir::products::Occurrence;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::transform::Transform;
@@ -39,6 +40,7 @@ const ZERO_GUID: &str = "00000000-0000-0000-0000-000000000000";
 /// member outside it ([`majority_targets`]).
 pub(crate) fn state_member_poses(
     ctx: &DecodeContext<'_>,
+    token: NativeToken,
     ir: &mut CadIr,
     joints: &[ScopeJoint],
     protected: &BTreeSet<OccurrenceId>,
@@ -48,7 +50,7 @@ pub(crate) fn state_member_poses(
     if joints.is_empty() || ir.model.occurrences.is_empty() {
         return Ok(0);
     }
-    let Some(namespace) = ir.native.namespace("f3d") else {
+    let Some(namespace) = ir.native.own(token) else {
         return Ok(0);
     };
     let scopes = namespace

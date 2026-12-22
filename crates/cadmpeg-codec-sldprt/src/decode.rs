@@ -29,6 +29,7 @@ use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
 use cadmpeg_ir::hash::digest::Sha256Digest;
 use cadmpeg_ir::ids::{AppearanceBindingId, AppearanceId, FaceId, ProductDefinitionId, UnknownId};
 use cadmpeg_ir::index::FastBuildHasher;
+use cadmpeg_ir::native::NativeToken;
 use cadmpeg_ir::topology::Color;
 
 use crate::design_read::configurations::Configuration;
@@ -79,10 +80,11 @@ struct DecodedBrep {
 /// through the decode body when a partial result can be represented.
 pub(crate) fn decode_without_digests(
     ctx: &DecodeContext<'_>,
+    token: NativeToken,
     root: View<'_>,
 ) -> Result<Decoded, CodecError> {
     let mut scan = container::scan(ctx, root)?;
-    let (decoded, _) = decode_scanned(ctx, ScannedPart::Owned(&mut scan))?;
+    let (decoded, _) = decode_scanned(ctx, token, ScannedPart::Owned(&mut scan))?;
     Ok(decoded)
 }
 
@@ -100,6 +102,7 @@ pub(crate) fn record_digests(
 /// comparison, skipping local-digest and canonical-JSON digest calculation
 /// that read-back ignores.
 pub(crate) fn decode_for_read_back(
+    token: NativeToken,
     bytes: &[u8],
     limits: cadmpeg_core::decode::ResourceLimits,
 ) -> Result<cadmpeg_ir::codec::DecodeResult, cadmpeg_ir::codec::DecodeFailure> {
@@ -115,7 +118,7 @@ pub(crate) fn decode_for_read_back(
         &options.policy,
         options.demand,
     )?;
-    let result = decode_without_digests(&ctx, root)
+    let result = decode_without_digests(&ctx, token, root)
         .map_err(Into::into)
         .and_then(|decoded| {
             cadmpeg_ir::codec::DecodeResult::from_decoded_without_digests(
@@ -132,9 +135,10 @@ pub(crate) fn decode_for_read_back(
 /// The decode of a retained source, with what it read of the design.
 pub(crate) fn decode_retained(
     ctx: &DecodeContext<'_>,
+    token: NativeToken,
     source: &crate::writer::RetainedImage<'_>,
 ) -> Result<(Decoded, DesignRead), CodecError> {
-    decode_scanned(ctx, ScannedPart::Retained(source))
+    decode_scanned(ctx, token, ScannedPart::Retained(source))
 }
 
 enum ScannedPart<'s, 'a> {
@@ -164,6 +168,7 @@ impl ScannedPart<'_, '_> {
 
 fn decode_scanned(
     ctx: &DecodeContext<'_>,
+    token: NativeToken,
     scan: ScannedPart<'_, '_>,
 ) -> Result<(Decoded, DesignRead), CodecError> {
     let assembly = crate::assembly::read(ctx, &scan)?;
@@ -172,9 +177,9 @@ fn decode_scanned(
         .map(crate::assembly::AssemblyProjection::virtual_site_keys)
         .unwrap_or_default();
     let part = assembly.is_none();
-    let (mut decoded, read) = decode_scan(ctx, scan, &placed_virtual, part)?;
+    let (mut decoded, read) = decode_scan(ctx, token, scan, &placed_virtual, part)?;
     if let Some(assembly) = assembly {
-        assembly.apply(ctx, &mut decoded)?;
+        assembly.apply(ctx, token, &mut decoded)?;
     }
     // The root is stated once, after the assembly projection has added its
     // definitions, so an assembly states its own root and no bare part root.
@@ -224,11 +229,19 @@ fn decode_scanned(
 
 fn decode_scan(
     ctx: &DecodeContext<'_>,
+    token: NativeToken,
     scan: ScannedPart<'_, '_>,
     placed_virtual: &BTreeSet<String>,
     part: bool,
 ) -> Result<(Decoded, DesignRead), CodecError> {
-    decode_scan_with_workers(ctx, scan, placed_virtual, part, cadmpeg_core::parallelism())
+    decode_scan_with_workers(
+        ctx,
+        token,
+        scan,
+        placed_virtual,
+        part,
+        cadmpeg_core::parallelism(),
+    )
 }
 
 /// Decode the part content of one scanned document with at most `max_workers`
@@ -237,6 +250,7 @@ fn decode_scan(
 /// whose design the decode states.
 fn decode_scan_with_workers(
     ctx: &DecodeContext<'_>,
+    token: NativeToken,
     mut scan: ScannedPart<'_, '_>,
     placed_virtual: &BTreeSet<String>,
     part: bool,
@@ -345,10 +359,10 @@ fn decode_scan_with_workers(
         native,
     } = build_ir(
         ctx,
+        token,
         &mut scan,
         &classification,
-        (decoded, overlapped),
-        &given_up,
+        (decoded, overlapped, &given_up),
         &mut admitted_entities,
         part,
     )?;
@@ -629,7 +643,7 @@ pub(crate) fn append_design_losses(
     read: &DesignRead,
     report: &mut DecodeBody,
 ) -> Result<(), CodecError> {
-    let native = match ir.native.namespace("sldprt") {
+    let native = match ir.native.namespace_any("sldprt") {
         None => None,
         Some(namespace) => match crate::native::SldprtNative::load_with_context(
             ctx,
@@ -1380,7 +1394,7 @@ pub(crate) fn order_partition_streams(streams: &mut [ActiveParasolidSite<'_>]) {
 }
 
 /// Test whether a section holds the bodies of imported features (spec §3.3).
-fn is_local_bodies_section(name: &str) -> bool {
+pub(crate) fn is_local_bodies_section(name: &str) -> bool {
     let name = name.replace('\\', "/");
     let mut parts = name.rsplit('/');
     parts
@@ -1389,6 +1403,57 @@ fn is_local_bodies_section(name: &str) -> bool {
         && parts
             .next()
             .is_some_and(|folder| contains_ascii_case_insensitive(folder, "FeatureBodies"))
+}
+
+/// Minimum byte length of one `Config-<N>-FeatureBodies/LocalBodies` entry
+/// with an empty name and empty chained section (spec §3.3):
+/// MFC `CString` header (4) + flag (4) + pad (1) + span (4) + zero (1) +
+/// chain length (4).
+const MIN_LOCAL_BODY_ENTRY_LEN: usize = 18;
+
+/// Parse the per-entry `in_partition` flags of a `Config-<N>-FeatureBodies/LocalBodies`
+/// section, keyed by each chained section's `chain_len` offset (`stream.offset`).
+///
+/// Returns `None` when the section does not follow the framed entry layout
+/// through `payload.len()` (spec §3.3).
+fn local_bodies_entry_flags(payload: &[u8]) -> Option<BTreeMap<usize, u32>> {
+    let entry_count = usize::try_from(View::u32_le_at(payload, 0)?).ok()?;
+    if entry_count > payload.len() / MIN_LOCAL_BODY_ENTRY_LEN {
+        return None;
+    }
+    let mut flags = BTreeMap::new();
+    let mut pos = 4usize;
+    for _ in 0..entry_count {
+        if payload.get(pos..pos.checked_add(3)?) != Some(&[0xff, 0xfe, 0xff]) {
+            return None;
+        }
+        pos = pos.checked_add(3)?;
+        let mut units = usize::from(*payload.get(pos)?);
+        pos = pos.checked_add(1)?;
+        if units == 0xff {
+            units = usize::from(View::u16_le_at(payload, pos)?);
+            pos = pos.checked_add(2)?;
+        }
+        pos = pos.checked_add(units.checked_mul(2)?)?;
+        let flag = View::u32_le_at(payload, pos)?;
+        let pad = *payload.get(pos.checked_add(4)?)?;
+        let section_span = View::u32_le_at(payload, pos.checked_add(5)?)?;
+        let zero = *payload.get(pos.checked_add(9)?)?;
+        let chain_len_at = pos.checked_add(10)?;
+        let chain_len = View::u32_le_at(payload, chain_len_at)?;
+        if pad != 0 || zero != 0 || section_span != chain_len.checked_add(5)? {
+            return None;
+        }
+        let next = chain_len_at
+            .checked_add(4)?
+            .checked_add(usize::try_from(chain_len).ok()?)?;
+        if next > payload.len() {
+            return None;
+        }
+        flags.insert(chain_len_at, flag);
+        pos = next;
+    }
+    (pos == payload.len()).then_some(flags)
 }
 
 /// The plain streams that hold the imported-feature bodies of
@@ -1402,6 +1467,125 @@ fn local_body_streams<'a>(
         configuration_index(stream.section.name().unwrap_or("")) == Some(configuration)
     });
     streams
+}
+
+/// Partition the `LocalBodies` streams of `configuration` for a partition that
+/// already holds geometry: entries with stored flag `0` are untouched bodies to
+/// merge; entries with flag `1` are inputs already represented in the partition;
+/// entries with any other flag or unmatched offset are counted as untaken.
+/// Sections that do not match the framed entry layout are skipped.
+fn untouched_local_body_streams<'a>(
+    scan: &'a ContainerScan<'_>,
+    configuration: usize,
+) -> (Vec<(String, ActiveParasolidSite<'a>)>, usize) {
+    let mut untouched = Vec::new();
+    let mut unresolved = 0usize;
+    for section in scan.sections() {
+        let name = section.name().unwrap_or("");
+        if !is_local_bodies_section(name) || configuration_index(name) != Some(configuration) {
+            continue;
+        }
+        let streams: Vec<_> = section
+            .ps_streams()
+            .iter()
+            .filter(|stream| !crate::parasolid::is_body_stream(&stream.header))
+            .collect();
+        if streams.is_empty() {
+            continue;
+        }
+        let Some(flags) = local_bodies_entry_flags(section.payload()) else {
+            continue;
+        };
+        for stream in streams {
+            match flags.get(&stream.offset) {
+                Some(0) => untouched.push((
+                    format!("{}+{}", section.site_key(), stream.offset),
+                    ActiveParasolidSite {
+                        section,
+                        payload: &stream.payload,
+                        offset: stream.offset,
+                        header: &stream.header,
+                    },
+                )),
+                Some(1) => {}
+                Some(_) | None => unresolved += 1,
+            }
+        }
+    }
+    (untouched, unresolved)
+}
+
+/// Decode each imported-feature body stream in `streams` as its own qualified
+/// site and merge it into `decoded`.
+fn merge_local_stream_list(
+    ctx: &DecodeContext<'_>,
+    streams: &[(String, ActiveParasolidSite<'_>)],
+    decoded: &mut Brep,
+    given_up: &mut Vec<GivenUpPart>,
+) -> Result<(), CodecError> {
+    if streams.is_empty() {
+        return Ok(());
+    }
+    ctx.charge_entities(
+        u64_from_index(streams.len()),
+        "admit SLDPRT imported body streams",
+    )?;
+    for (site, stream) in streams {
+        match ctx
+            .run_part(|| decode_bodies(ctx, &[stream.body_stream()], stream.source_stream()))?
+        {
+            Ok(mut bodies) => {
+                bodies.qualify_ids(ctx, site)?;
+                bind_opaque_geometry(&mut bodies, &stream.section.native_id());
+                merge_brep(decoded, bodies)?;
+            }
+            Err(error) => {
+                let part = Part::at(
+                    "sldprt",
+                    IMPORTED_BODY_PART,
+                    u64_from_index(stream.offset),
+                    stream.payload,
+                    [ArenaClass::Model],
+                )
+                .named(stream.header.description.as_str())
+                .in_stream(stream.source_stream().clone())
+                .digest_only();
+                let cause = cadmpeg_ir::unknown::part::Cause::Unreadable.of(&error);
+                let error = CodecError::malformed(format_args!(
+                    "an imported body stream does not decode: {error}"
+                ));
+                given_up.push(ctx.give_up_part(part, cause, error)?);
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Add the untouched imported-feature bodies (stored flag `0`) of
+/// `configuration` to a partition that already holds geometry (spec §3.3).
+fn merge_untouched_local_bodies(
+    ctx: &DecodeContext<'_>,
+    scan: &ContainerScan<'_>,
+    configuration: usize,
+    decoded: &mut Brep,
+    given_up: &mut Vec<GivenUpPart>,
+    is_active: bool,
+) -> Result<(), CodecError> {
+    let (streams, unresolved) = untouched_local_body_streams(scan, configuration);
+    merge_local_stream_list(ctx, &streams, decoded, given_up)?;
+    if unresolved > 0 {
+        let code = if is_active {
+            SldprtLossCode::GeometryImportedBodiesNotTransferred
+        } else {
+            SldprtLossCode::ConfigStateImportedBodiesNotTransferred
+        };
+        decoded.losses.push(code.note(format!(
+            "configuration index {configuration}: {unresolved} imported body stream(s) of its \
+             Config-{configuration}-FeatureBodies carry an unrecognized entry flag or offset \
+             alongside a populated partition and are not decoded."
+        )));
+    }
+    Ok(())
 }
 
 /// The plain streams that hold imported-feature bodies in every
@@ -1446,42 +1630,7 @@ fn merge_local_bodies(
         return Ok(());
     };
     let streams = local_body_streams(scan, configuration);
-    if streams.is_empty() {
-        return Ok(());
-    }
-    ctx.charge_entities(
-        u64_from_index(streams.len()),
-        "admit SLDPRT imported body streams",
-    )?;
-    for (site, stream) in &streams {
-        match ctx
-            .run_part(|| decode_bodies(ctx, &[stream.body_stream()], stream.source_stream()))?
-        {
-            Ok(mut bodies) => {
-                bodies.qualify_ids(ctx, site)?;
-                bind_opaque_geometry(&mut bodies, &stream.section.native_id());
-                merge_brep(decoded, bodies)?;
-            }
-            Err(error) => {
-                let part = Part::at(
-                    "sldprt",
-                    IMPORTED_BODY_PART,
-                    u64_from_index(stream.offset),
-                    stream.payload,
-                    [ArenaClass::Model],
-                )
-                .named(stream.header.description.as_str())
-                .in_stream(stream.source_stream().clone())
-                .digest_only();
-                let cause = cadmpeg_ir::unknown::part::Cause::Unreadable.of(&error);
-                let error = CodecError::malformed(format_args!(
-                    "an imported body stream does not decode: {error}"
-                ));
-                given_up.push(ctx.give_up_part(part, cause, error)?);
-            }
-        }
-    }
-    Ok(())
+    merge_local_stream_list(ctx, &streams, decoded, given_up)
 }
 
 /// The part an imported-feature body stream is: one stream of a
@@ -1753,23 +1902,42 @@ fn try_decode_brep(
         decoded.qualify_ids(ctx, &selected_site_key)?;
     }
     bind_opaque_geometry(&mut decoded, &streams[selected].section.native_id());
-    let taken = takes_local_bodies
-        .then(|| {
-            configuration_index(streams[selected].source_stream().as_str())
-                .or_else(|| container::active_configuration_index(scan))
-        })
-        .flatten();
+    let active_config = container::active_configuration_index(scan);
+    let selected_config =
+        configuration_index(streams[selected].source_stream().as_str()).or_else(|| {
+            resolved_active_site
+                .is_some()
+                .then_some(active_config)
+                .flatten()
+        });
+    let taken = takes_local_bodies.then_some(selected_config).flatten();
     if takes_local_bodies {
         merge_local_bodies(ctx, scan, taken, &mut decoded, given_up)?;
+    } else if selected_has_geometry {
+        if let Some(index) = selected_config {
+            let is_active = resolved_active_site.is_some() || Some(index) == active_config;
+            merge_untouched_local_bodies(ctx, scan, index, &mut decoded, given_up, is_active)?;
+        }
     }
     let mut configuration_bodies = Vec::new();
     if let Some(index) = configuration_index(streams[selected].source_stream().as_str()) {
         configuration_bodies.push((index, copy_body_ids(&decoded.bodies)));
     }
     for (site, first, mut alternate) in decoded_sites {
+        let alternate_has_geometry = states_content(&alternate);
         alternate.qualify_ids(ctx, &site)?;
         bind_opaque_geometry(&mut alternate, &streams[first].section.native_id());
         if let Some(index) = configuration_index(streams[first].source_stream().as_str()) {
+            if alternate_has_geometry {
+                merge_untouched_local_bodies(
+                    ctx,
+                    scan,
+                    index,
+                    &mut alternate,
+                    given_up,
+                    Some(index) == active_config,
+                )?;
+            }
             configuration_bodies.push((index, copy_body_ids(&alternate.bodies)));
         }
         // Keep only the selected source's bridge sequence namespace. Alternate
@@ -2938,10 +3106,14 @@ fn build_overlapped_prefix(
 /// records, and no topology.
 fn build_ir(
     ctx: &DecodeContext<'_>,
+    token: NativeToken,
     scan: &mut ScannedPart<'_, '_>,
     classification: &crate::dialect::LayerClassification,
-    (decoded, overlapped): (Option<DecodedBrep>, Option<OverlappedScanPrefix>),
-    given_up: &[GivenUpPart],
+    (decoded, overlapped, given_up): (
+        Option<DecodedBrep>,
+        Option<OverlappedScanPrefix>,
+        &[GivenUpPart],
+    ),
     admitted_entities: &mut u64,
     part: bool,
 ) -> Result<BuiltIr, CodecError> {
@@ -3628,10 +3800,7 @@ fn build_ir(
         "admit SLDPRT entities",
     )?;
     if ctx.wants_native("sldprt") {
-        native.store(
-            ctx,
-            ir.native.namespace_mut(cadmpeg_ir::codec_id!("sldprt")),
-        )?;
+        native.store(ctx, ir.native.own_mut(token))?;
     }
     let mut appearance_ids: HashSet<AppearanceId, FastBuildHasher> = ir
         .model
@@ -4023,7 +4192,7 @@ fn build_ir(
     drop(solves);
     drop(stored_marks);
     if !ctx.wants_native("sldprt") {
-        store_referenced(ctx, &mut ir, &native, &mut referenced_annotations)?;
+        store_referenced(ctx, token, &mut ir, &native, &mut referenced_annotations)?;
         annotations
             .append(referenced_annotations)
             .map_err(CodecError::from)?;
@@ -4274,6 +4443,7 @@ fn has_profile_input(
 /// Keep the records that back neutral references even on a foreign write.
 fn store_referenced(
     ctx: &DecodeContext<'_>,
+    token: NativeToken,
     ir: &mut CadIr,
     native: &crate::native::SldprtNative,
     annotations: &mut Annotations,
@@ -4302,7 +4472,7 @@ fn store_referenced(
     if ids.is_empty() {
         return Ok(());
     }
-    let namespace = ir.native.namespace_mut(cadmpeg_ir::codec_id!("sldprt"));
+    let namespace = ir.native.own_mut(token);
     let histories = &native.feature_histories;
     let lanes = &native.feature_input_lanes;
     macro_rules! keep {

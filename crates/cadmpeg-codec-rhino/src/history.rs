@@ -13,6 +13,7 @@ use crate::settings::{point, utf16_retained, vector, xform, Point3, Vector3, Xfo
 use crate::wire::{uuid, Uuid};
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
+use cadmpeg_ir::native::NativeToken;
 
 const HISTORY_RECORD: u32 = 0x2000_807b;
 const ANONYMOUS: u32 = 0x4000_8000;
@@ -790,6 +791,7 @@ fn native_record_id(key: &str) -> String {
 /// Returns the count of antecedents that several records produce.
 pub(crate) fn project(
     ctx: &DecodeContext<'_>,
+    token: NativeToken,
     records: &[HistoryRecord],
     ir: &mut cadmpeg_ir::document::CadIr,
 ) -> Result<usize, ProjectionError> {
@@ -819,7 +821,7 @@ pub(crate) fn project(
             value_count: record.values.len(),
         });
     ir.native
-        .namespace_mut(cadmpeg_ir::codec_id!("rhino"))
+        .own_mut(token)
         .set_arena_from(ctx, "history_records", native)
         .map_err(|error| {
             let detail = error.to_string();

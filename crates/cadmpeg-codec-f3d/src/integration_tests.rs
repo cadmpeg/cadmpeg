@@ -6,6 +6,7 @@ mod align;
 mod archive_session;
 mod archive_states;
 mod attribute_colors;
+mod body_appearances;
 mod body_map_selectors;
 mod body_reference_tails;
 mod cam;
@@ -57,6 +58,7 @@ mod fusion_two_sided_extrude;
 mod history_deltas;
 mod history_scale;
 mod inconsistent_records;
+mod inline_mesh;
 mod measured_geometry;
 mod modeling_history_slice;
 mod module_layering;
@@ -77,6 +79,7 @@ mod sidecarless_routes;
 mod sketch_regions;
 mod split_face_secondary_proof;
 mod state_picks;
+mod sweep_guide_rails;
 mod tracking_path_headers;
 mod treatment_losses;
 
@@ -249,7 +252,7 @@ fn geometry_pipeline_composes_topology_pcurves_freeform_and_procedural_families(
         if geometrically_consistent {
             assert_valid(&result);
         } else {
-            assert!(result.ir().native.namespace("f3d").is_some());
+            assert!(result.ir().native.namespace_any("f3d").is_some());
         }
     }
     assert!(saw_pcurve && saw_nurbs && saw_procedural_curve && saw_procedural_surface);
@@ -549,7 +552,7 @@ fn container_only_pipeline_retains_native_sections_without_semantic_projection()
     assert!(!result.report().geometry_transferred());
     assert!(result.ir().geometry.bodies.is_empty());
     assert!(!result.source_fidelity().retained_records().is_empty());
-    assert!(result.ir().native.namespace("f3d").is_some());
+    assert!(result.ir().native.namespace_any("f3d").is_some());
 }
 
 #[test]
