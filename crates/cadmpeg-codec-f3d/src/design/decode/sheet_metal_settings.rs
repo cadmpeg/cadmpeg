@@ -216,6 +216,9 @@ impl SettingsStream<'_> {
 
     fn rule(&self, entity: u64) -> Option<Rule> {
         let (_, version) = self.by_entity.get(&entity)?;
+        if !matches!(version, 0 | 1) {
+            return None;
+        }
         let view = self.primary_view(entity)?;
         let values = sheet_metal_rule_record::read(view, *version, self.by_entity, |index| {
             self.primary_view(u64::from(index))
