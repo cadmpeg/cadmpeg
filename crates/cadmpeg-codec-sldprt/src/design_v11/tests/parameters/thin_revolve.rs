@@ -50,7 +50,12 @@ fn native_thin_revolve_parameters(kind: &str, class: &str) {
     // The wall is unread, so the result has no stated form and the wall lengths stay native.
     assert_eq!(revolve.output.body, None);
     let native_options = &revolve.native_options;
-    assert!(!native_options.contains_key("sldprt:D1"));
+    // No stored axis gives the turn sense of a partial turn, so the span does not state the angle.
+    assert_eq!(revolve.span, None);
+    assert_eq!(
+        native_options["sldprt:D1"],
+        NativeOption::Angle(Dimension::Parameter(parameter_named(ir, "D1").id.clone()))
+    );
     for (name, expected) in [
         ("D1", std::f64::consts::FRAC_PI_4),
         ("D3", 0.00025),
@@ -86,4 +91,26 @@ fn native_thin_revolve_binds_angle_and_wall_lengths() {
 #[test]
 fn native_thin_cut_revolve_binds_angle_and_wall_lengths() {
     native_thin_revolve_parameters("Cut-Revolve-Thin", "moRevCutThin_c");
+}
+
+/// A full turn needs no sense: the span states its angle, which is then no native option.
+#[test]
+fn a_full_thin_revolve_states_its_angle_in_its_span_alone() {
+    let source = with_history(
+        sldprt_with_body(&triangle_body()),
+        br#"<Keywords Name="Part"><Feature Name="Thin" Type="Revolve-Thin" id="11"><Dimension Name="D1">360deg</Dimension></Feature></Keywords>"#,
+        &[("moRevolutionThin_c", "Thin", 11)],
+    );
+    let result = SldprtCodec
+        .decode(
+            &mut Cursor::new(native_envelope_fixture(&source)),
+            &DecodeOptions::default(),
+        )
+        .unwrap();
+    let feature = feature_named(result.ir(), "Thin");
+    let FeatureOperation::Revolve(revolve) = &feature.definition.operation else {
+        panic!("thin revolve: {:?}", feature.definition.operation)
+    };
+    assert!(revolve.span.is_some());
+    assert!(!revolve.native_options.contains_key("sldprt:D1"));
 }

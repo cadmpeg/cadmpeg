@@ -31,8 +31,8 @@ pub(in crate::design_v11) enum SourceForm {
     Lip,
     /// The groove of a lip and groove.
     Groove,
-    /// A fillet weld bead between two sets of faces.
-    FilletBead,
+    /// A weld bead between two sets of faces.
+    WeldBead,
     /// The edges where a mold parts.
     PartingLine,
     /// The sheet that leaves a parting line.
@@ -50,7 +50,7 @@ impl SourceForm {
     /// only a lip or only a groove has, and the type tokens of the mesh add-in, tell them apart.
     pub(in crate::design_v11) fn of(record: &Feature) -> Option<Self> {
         Some(match record.input_class.as_deref()? {
-            "moWeldBeadFeat_c" => Self::FilletBead,
+            "moWeldBeadFeat_c" => Self::WeldBead,
             "moMoldPartingLine_c" => Self::PartingLine,
             "moMoldPartingGeom_c" => Self::PartingSurface,
             "moMoldCoreCavitySolids_c" => Self::ToolingSplit,
@@ -74,7 +74,7 @@ impl SourceForm {
     pub(in crate::design_v11) fn family(self) -> OperationFamily {
         match self {
             Self::Mesh | Self::SubMesh | Self::SalientSubMesh => OperationFamily::Mesh,
-            Self::Lip | Self::Groove | Self::FilletBead | Self::PartingSurface => {
+            Self::Lip | Self::Groove | Self::WeldBead | Self::PartingSurface => {
                 OperationFamily::ImplicitSweep
             }
             Self::PartingLine | Self::ReferenceCurve => OperationFamily::Curve,
@@ -91,7 +91,7 @@ impl SourceForm {
             Self::SalientSubMesh => cadmpeg_core::nonblank_literal!("sldprt:salient_sub_mesh"),
             Self::Lip => cadmpeg_core::nonblank_literal!("sldprt:lip"),
             Self::Groove => cadmpeg_core::nonblank_literal!("sldprt:groove"),
-            Self::FilletBead => cadmpeg_core::nonblank_literal!("sldprt:fillet_bead"),
+            Self::WeldBead => cadmpeg_core::nonblank_literal!("sldprt:weld_bead"),
             Self::PartingLine => cadmpeg_core::nonblank_literal!("sldprt:parting_line"),
             Self::PartingSurface => cadmpeg_core::nonblank_literal!("sldprt:parting_surface"),
             Self::ToolingSplit => cadmpeg_core::nonblank_literal!("sldprt:tooling_split"),
@@ -123,8 +123,8 @@ pub(super) fn read(form: SourceForm, mut reader: Reader<'_>) -> FeatureOperation
             let output = reader.output(false, Some(&op), true);
             implicit_sweep(name, output)
         }
-        SourceForm::FilletBead => {
-            reader.unread("the face sets and the section of a fillet weld bead");
+        SourceForm::WeldBead => {
+            reader.unread("the face sets and the section of a weld bead");
             implicit_sweep(
                 name,
                 SolidOutput {

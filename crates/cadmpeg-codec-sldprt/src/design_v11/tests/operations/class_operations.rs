@@ -147,7 +147,7 @@ fn a_feature_of_the_sources_own_form_states_its_family_and_kind() {
         other => panic!("{other:?}"),
     };
     let (bead, output) = section(stated("moWeldBeadFeat_c"));
-    assert_eq!(bead, "sldprt:fillet_bead");
+    assert_eq!(bead, "sldprt:weld_bead");
     assert_eq!(
         (output.body, output.boolean),
         (None, Some(Boolean::NewBody))

@@ -6,12 +6,15 @@ use std::collections::{BTreeMap, HashSet};
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::{Feature, FeatureOperation};
+use cadmpeg_ir::design::ids::ParameterId;
 use cadmpeg_ir::design::names::CodecName;
+use cadmpeg_ir::design::ops::shared::{Limit, Span};
 use cadmpeg_ir::design::ops::sheet_metal::SheetMetalKind;
 use cadmpeg_ir::design::options::{BlankText, NativeOption};
 use cadmpeg_ir::design::parameter::DesignParameter;
 use cadmpeg_ir::design::units::{Quantity, ValueKind};
 use cadmpeg_ir::report::loss::LossNote;
+use cadmpeg_ir::scalar::Angle;
 
 use super::ops::source::SourceForm;
 use super::parameters::Entries;
@@ -80,6 +83,10 @@ pub(super) fn project(
         );
         let lofted = matches!(feature.definition.operation, FeatureOperation::Loft(_));
         let swept = matches!(feature.definition.operation, FeatureOperation::Revolve(_));
+        let span_parameters = match &feature.definition.operation {
+            FeatureOperation::Revolve(revolve) => span_parameters(revolve.span.as_ref()),
+            _ => Vec::new(),
+        };
         let open_form = matches!(
             feature.definition.operation,
             FeatureOperation::ImplicitSweep(_)
@@ -170,12 +177,12 @@ pub(super) fn project(
             .and_then(|record| *record)
             .unwrap_or(record);
         for name in values.parameters.keys() {
-            if swept && matches!(name.as_str(), "Angle" | "Angle2" | "D1" | "D2") {
-                // The span of the revolve states its angles.
+            let parameter = entries.owned(&feature.id, name.as_str());
+            if parameter.is_some_and(|id| span_parameters.contains(id)) {
+                // The span of the revolve states this angle.
                 continue;
             }
-            let option = entries
-                .owned(&feature.id, name.as_str())
+            let option = parameter
                 .and_then(|id| parameters.get(id).copied())
                 .and_then(binding);
             let key = CodecName::new(&cadmpeg_ir::codec_id!("sldprt"), name.as_str());
@@ -269,6 +276,20 @@ pub(super) fn project(
             listed(retained.into_iter())
         )));
     }
+}
+
+/// The parameters that the limits of `span` bind.
+fn span_parameters(span: Option<&Span<Angle>>) -> Vec<ParameterId> {
+    let Some(Span::Between { start, end }) = span else {
+        return Vec::new();
+    };
+    [start, end]
+        .into_iter()
+        .filter_map(|limit| match limit.as_ref() {
+            Limit::Amount(Dimension::Parameter(id) | Dimension::Negated(id)) => Some(id.clone()),
+            _ => None,
+        })
+        .collect()
 }
 
 fn binding(parameter: &DesignParameter) -> Option<NativeOption> {
