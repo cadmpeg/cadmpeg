@@ -95,9 +95,11 @@ use relations::{native_name, native_options, Minted, Relations};
 use crate::design_read::nodes::{Node, Profile, Role};
 use crate::design_read::sketches::{self, SketchGeometryDefinition as Geometry};
 use crate::design_read::spatial_sketches;
+use crate::loss::SldprtLossCode;
 use crate::resolved_features::profiles::BLOCK_PROFILE_SKETCH_KEY;
 use crate::resolved_features::transforms::Frame;
 use crate::resolved_features::RELATION_INSTANCE_ID_PREFIX;
+use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_parasolid::xt::emitted::carrier::LINEAR_RESOLUTION_MM;
 
 /// Distance within which a stored point lies on a plane,
@@ -182,6 +184,56 @@ pub(super) struct Sketches {
     pub(super) stored: HashMap<SketchId, Stored>,
     /// The spatial sketches, each the operation of its owner.
     pub(super) spatial: Vec<spatial::Restated>,
+}
+
+impl Sketches {
+    /// The loss of the block instance `node`: the instance remains native, or its sketch entity
+    /// states no rotation and scale.
+    pub(super) fn instance_loss(&self, node: &Node) -> Option<LossNote> {
+        let Role::Instance {
+            block, placement, ..
+        } = &node.role
+        else {
+            return None;
+        };
+        let stated = self.block_instances.get(&node.id);
+        if stated.is_some_and(|id| {
+            self.entities.iter().any(|entity| {
+                &entity.id == id
+                    && matches!(&entity.definition, EntityDefinition::Defined { form, .. }
+                    if matches!(form.as_ref(), EntityForm::BlockInstance(BlockInstance {
+                        angle: Some(_),
+                        scale: Some(_),
+                        ..
+                    })))
+            })
+        }) {
+            return None;
+        }
+        let reason = if block.is_none() {
+            "the definition is unresolved"
+        } else if placement.is_none() {
+            "the placement is unresolved"
+        } else if placement.is_some_and(|placement| {
+            let rows = placement.affine_rows();
+            rows[0][0] * rows[1][1] - rows[0][1] * rows[1][0] < 0.0
+        }) {
+            "the mirrored placement has no block-instance representation"
+        } else if stated.is_some() {
+            "the placement is not a rotation and scale in the plane of the host sketch"
+        } else {
+            "the host sketch entity binding is unresolved"
+        };
+        let state = if stated.is_some() {
+            "the sketch states the block instance without its rotation and scale"
+        } else {
+            "the block instance remains native"
+        };
+        Some(
+            SldprtLossCode::DesignSketchBlockInstanceNative
+                .note(format!("{}: {state}: {reason}.", node.id)),
+        )
+    }
 }
 
 /// The frame and the profile loops of a planar sketch, each loop by its curves.
@@ -2461,6 +2513,11 @@ mod tests {
                 EntityDefinition::Defined { form, solved: Some(_) } if matches!(&**form, EntityForm::Instanced { instance, .. } if instance == id))).count(), 4);
         }
     }
+    /// The message of the loss that `out` charges for the instance `node`.
+    fn reason(out: &Sketches, node: &crate::design_read::nodes::Node) -> Option<String> {
+        out.instance_loss(node).map(|loss| loss.message)
+    }
+
     #[test]
     fn owned_block_instance_states_its_definition_and_insertion_without_inventing_rotation() {
         use cadmpeg_ir::design::evaluation::EvaluationStatus;
@@ -2568,6 +2625,51 @@ mod tests {
             out.block_instances.contains_key(&read.nodes[2].id),
             "the sketch states the unplaced instance"
         );
+        assert!(reason(&out, &read.nodes[2])
+            .is_some_and(|text| text.ends_with("the placement is unresolved.")));
+        // A mirrored placement and one that leaves the host plane state no rotation and scale.
+        let mut placed_read = read.clone();
+        placed_read.sketch_entities.clear();
+        for (rows, expected) in [
+            (
+                [
+                    [-1.0, 0.0, 0.0, 12.0],
+                    [0.0, 1.0, 0.0, 5.0],
+                    [0.0, 0.0, 1.0, 0.0],
+                ],
+                Some("the mirrored placement has no block-instance representation."),
+            ),
+            (
+                [
+                    [1.0, 0.0, 0.0, 12.0],
+                    [0.0, 0.0, -1.0, 5.0],
+                    [0.0, 1.0, 0.0, 0.0],
+                ],
+                Some("the placement is not a rotation and scale in the plane of the host sketch."),
+            ),
+            (
+                [
+                    [1.0, 0.0, 0.0, 12.0],
+                    [0.0, 1.0, 0.0, 5.0],
+                    [0.0, 0.0, 1.0, 0.0],
+                ],
+                None,
+            ),
+        ] {
+            let Role::Instance { placement, .. } = &mut placed_read.nodes[2].role else {
+                panic!("an instance")
+            };
+            *placement = cadmpeg_ir::transform::Transform::affine(rows);
+            let mut out = Sketches {
+                records: out.records.clone(),
+                ..Default::default()
+            };
+            block_instances(&Records::of(&placed_read), &mut out);
+            assert!(out.block_instances.contains_key(&placed_read.nodes[2].id));
+            let text = reason(&out, &placed_read.nodes[2]);
+            assert_eq!(text.is_some(), expected.is_some(), "{text:?}");
+            assert!(expected.is_none_or(|end| text.is_some_and(|text| text.ends_with(end))));
+        }
         out.entities.clear();
         out.block_instances.clear();
         block_instances(&Records::of(&read), &mut out);
