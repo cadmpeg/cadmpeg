@@ -17,7 +17,8 @@ pub(crate) enum ChoiceOrigin {
     /// The entries in the record of the body of the face, beside others.
     OwnBody,
     /// Entries of other records, or some of several that differ in the record of
-    /// the body of the face.
+    /// the body of the face. Other entries also hold when the own one states no
+    /// colour and names no decoded appearance.
     Assumed,
 }
 
@@ -51,8 +52,9 @@ impl<'a> FaceChoice<'a> {
     /// Choose for a face of `body` from the `entries` with its GUID.
     ///
     /// Entries that differ yield to those in the record of `body`, which give
-    /// both the appearance and the colour. When these name no appearance, the
-    /// entries of the common form hold, and without one all entries. `shown`
+    /// both the appearance and the colour. When these name no appearance,
+    /// or one without an asset and no colour, the entries of the common form
+    /// hold, and without one all entries. `shown`
     /// gives the asset of a visual token.
     pub(crate) fn for_face(
         entries: &[&'a FaceAppearanceAssignment],

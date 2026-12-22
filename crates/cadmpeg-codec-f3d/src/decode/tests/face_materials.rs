@@ -284,6 +284,61 @@ fn entries_of_one_body_that_differ_charge_a_loss() {
     }
 }
 
+/// An entry of the body of the face yields to another one when it states no
+/// colour and its visual token has no asset.
+#[test]
+fn an_own_entry_without_a_colour_and_an_asset_yields_to_another_entry() {
+    const MISSING: &str = "99999999-2222-3333-4444-555555555555";
+    let entry = |owner, token, color| FaceAppearanceAssignment {
+        owner,
+        color,
+        ..assignment(FACE_GUID, token)
+    };
+    let blue = assignment(FACE_GUID, VISUAL).color;
+    let others = [
+        (
+            entry(other_body("other"), VISUAL, blue),
+            (Some(VISUAL), blue),
+        ),
+        (
+            entry(other_body("other"), VISUAL, None),
+            (Some(VISUAL), None),
+        ),
+    ];
+    for (other, expected) in others {
+        let own = FaceAppearanceAssignment {
+            common_form: false,
+            ..entry(own_body(), MISSING, None)
+        };
+        for entries in [[own.clone(), other.clone()], [other, own]] {
+            let (visual, color, losses) = resolved(&entries);
+            assert_eq!((visual.as_deref(), color), expected);
+            assert_ambiguous(&losses, &["names no decoded appearance"]);
+        }
+    }
+    // Of two entries of the common form, the colour alone holds.
+    let (visual, color, losses) = resolved(&[
+        entry(own_body(), MISSING, None),
+        entry(other_body("other"), VISUAL, blue),
+    ]);
+    assert_eq!((visual, color), (None, blue));
+    assert_ambiguous(&losses, &["was not selected"]);
+    // The colour of the own entry holds without its asset.
+    let (visual, color, losses) = resolved(&[
+        entry(own_body(), MISSING, red()),
+        entry(other_body("other"), VISUAL, blue),
+    ]);
+    assert_eq!((visual, color), (None, red()));
+    let codes = losses.iter().map(|loss| loss.code.local_code());
+    assert_eq!(
+        codes.collect::<Vec<_>>(),
+        [
+            "material.face-appearance-ambiguous",
+            "material.face-appearance-unresolved"
+        ]
+    );
+}
+
 /// An attribute without one face GUID selects no appearance.
 #[test]
 fn a_malformed_face_material_attribute_charges_a_loss() {

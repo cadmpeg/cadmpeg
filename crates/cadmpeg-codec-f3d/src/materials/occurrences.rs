@@ -501,13 +501,13 @@ pub(crate) fn bind(
     carriers: &HashMap<&str, (&str, u32)>,
     appearances: &OccurrenceAppearances,
     limit: usize,
-) -> Result<Unstated, CodecError> {
+) -> Unstated {
     if appearances.set.is_empty() {
-        return Ok(Unstated {
+        return Unstated {
             native: appearances.unread,
             materials: appearances.materials,
             ..Unstated::default()
-        });
+        };
     }
     let (named, repeats) = Named::new(&appearances.set);
     let index = AppearanceIndex::new(&ir.model.appearances);
@@ -515,13 +515,11 @@ pub(crate) fn bind(
         .set
         .iter()
         .map(|set| {
-            let Some(visual) = &set.visual else {
-                return Ok(None);
-            };
-            let appearance = index.visual_token(&ir.model.appearances, visual, None)?;
-            Ok(appearance.map(|appearance| appearance.id.clone()))
+            let visual = set.visual.as_ref()?;
+            let appearance = index.single_visual_token(&ir.model.appearances, visual)?;
+            Some(appearance.id.clone())
         })
-        .collect::<Result<Vec<Option<AppearanceId>>, CodecError>>()?;
+        .collect::<Vec<Option<AppearanceId>>>();
     let by_id = ir
         .model
         .occurrences
@@ -765,7 +763,7 @@ pub(crate) fn bind(
         }
     }
     ir.model.appearance_bindings.extend(bindings);
-    Ok(Unstated {
+    Unstated {
         native: appearances.unread + unbound,
         bodies: kept,
         unclear,
@@ -774,7 +772,7 @@ pub(crate) fn bind(
         root_bodies,
         root_hidden,
         materials: appearances.materials,
-    })
+    }
 }
 
 fn occurrence_path(path: &[&OccurrenceId]) -> OccurrencePath {

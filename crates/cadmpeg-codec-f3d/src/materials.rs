@@ -1087,8 +1087,12 @@ pub(crate) fn bind_with_body_bindings<'a>(
     let assumed_face_entries = assumed_faces.len();
     face_assignments.extend(assumed_faces);
     let mut index = AppearanceIndex::new(&appearances);
+    let mut shared_presets = 0_usize;
     for assignment in assignments {
-        if index.assignment(&appearances, assignment)?.is_none() {
+        if !index.has_visual_token(&assignment.visual_guid)
+            && index.single_assignment(&appearances, assignment).is_none()
+        {
+            shared_presets += usize::from(index.shares_preset(assignment));
             appearances.push(Appearance {
                 id: crate::ids::appearance_id(assignment.visual_guid.identity_key()),
                 name: (assignment
@@ -1159,6 +1163,11 @@ pub(crate) fn bind_with_body_bindings<'a>(
     let body_overrides =
         decode_body_appearance_overrides(ctx, &bulkstreams, &body_maps, &body_index)?;
     let mut losses = Vec::new();
+    if shared_presets != 0 {
+        losses.push(F3dLossCode::BodyAppearanceUnread.note(format!(
+            "{shared_presets} material assignment(s) name no decoded appearance, and several appearances have the preset that they name; their bodies state the name of the preset alone."
+        )));
+    }
     let (physical_materials, mass_properties) = resolve_body_physical_materials(
         &bulkstreams,
         &body_maps,
@@ -1179,6 +1188,7 @@ pub(crate) fn bind_with_body_bindings<'a>(
     let mut occurrence_appearances = occurrences::OccurrenceAppearances::default();
     let mut version_assumed = BTreeSet::new();
     let mut owner_assumed = BTreeSet::new();
+    let mut doubled = 0_usize;
     for (stream, body_map) in bulkstreams.iter().zip(&body_maps) {
         for (entity_suffix, visual_guid) in &stream.body_appearances.material {
             if let Some(body) = appearance_body(stream, body_map, &body_index, *entity_suffix)? {
@@ -1205,12 +1215,18 @@ pub(crate) fn bind_with_body_bindings<'a>(
             for (entity_suffix, visual_guid) in given {
                 if let (Some(body), Some(appearance)) = (
                     appearance_body(stream, body_map, &body_index, *entity_suffix)?,
-                    index.visual_token(&appearances, visual_guid, None)?,
+                    index.single_visual_token(&appearances, visual_guid),
                 ) {
                     assumed.insert((body, appearance.id.clone()));
                 }
             }
         }
+        doubled += stream
+            .body_appearances
+            .stored
+            .iter()
+            .filter(|entity| matches!(body_map.get(entity), Some(BodyMapEntry::Ambiguous)))
+            .count();
         for entity_suffix in &stream.body_appearances.stored {
             stored_appearances.extend(appearance_body(
                 stream,
@@ -1220,8 +1236,13 @@ pub(crate) fn bind_with_body_bindings<'a>(
             )?);
         }
     }
+    if doubled != 0 {
+        losses.push(F3dLossCode::BodyPresentationOwnerUnresolved.note(format!(
+            "{doubled} body-presentation record(s) store a visual token and have an entity that several body-map entries name; their appearance stays unbound."
+        )));
+    }
     let record_binding = |over: &BodyAppearance| {
-        let Some(appearance) = index.visual_token(&appearances, &over.visual_guid, None)? else {
+        let Some(appearance) = index.single_visual_token(&appearances, &over.visual_guid) else {
             return Ok::<_, CodecError>(None);
         };
         // The override is assumed to take precedence over the body's material
@@ -1380,7 +1401,7 @@ pub(crate) fn decode_with_body_bindings<'a>(
     body_bindings: &[DesignBodyBinding],
 ) -> Result<DecodedMaterials, CodecError> {
     let assets = decode_assets(ctx, scan)?;
-    let assignments = assets.design_assignments()?;
+    let assignments = assets.design_assignments();
     bind_with_body_bindings(ctx, scan, assets, &assignments, body_bindings)
 }
 
@@ -1557,7 +1578,7 @@ fn decoded_color(values: [f64; 4]) -> Option<Color> {
 }
 
 impl DecodedMaterialAssets {
-    pub(crate) fn design_assignments(&self) -> Result<Vec<DesignMaterialAssignment>, CodecError> {
+    pub(crate) fn design_assignments(&self) -> Vec<DesignMaterialAssignment> {
         assignments_from_streams(&self.bulkstreams)
     }
 }
@@ -1571,12 +1592,12 @@ fn decode_design_assignments(
         .iter()
         .filter(|entry| scan.is_design_stream(entry, ContainerRole::Bulkstream))
         .collect::<Vec<_>>();
-    assignments_from_streams(&scan_design_bulkstreams(scan, &entries, 1)?)
+    Ok(assignments_from_streams(&scan_design_bulkstreams(
+        scan, &entries, 1,
+    )?))
 }
 
-fn assignments_from_streams(
-    streams: &[ScannedDesignBulkStream],
-) -> Result<Vec<DesignMaterialAssignment>, CodecError> {
+fn assignments_from_streams(streams: &[ScannedDesignBulkStream]) -> Vec<DesignMaterialAssignment> {
     let mut out = Vec::new();
     for stream in streams {
         let body_map = index_body_map(&stream.body_map);
@@ -1591,11 +1612,8 @@ fn assignments_from_streams(
             else {
                 continue;
             };
-            let Some(body_binding) = unique_body_map_pair_indexed(
-                &body_map,
-                presentation.entity_suffix,
-                "material assignment",
-            )?
+            let Some(body_binding) =
+                unique_body_map_pair_indexed(&body_map, presentation.entity_suffix)
             else {
                 continue;
             };
@@ -1627,7 +1645,7 @@ fn assignments_from_streams(
             out.push(assignment);
         }
     }
-    Ok(out)
+    out
 }
 
 /// One per-body appearance joined through its exact Design body-map pair.
@@ -1697,9 +1715,7 @@ fn appearance_body(
     body_index: &FastMap<(&str, u64, u64, u64, u64), ResolvedBodyEntry<'_>>,
     entity_suffix: u64,
 ) -> Result<Option<BodyId>, CodecError> {
-    let Some(map_pair) =
-        unique_body_map_pair_indexed(body_map, entity_suffix, "browser body appearance")?
-    else {
+    let Some(map_pair) = unique_body_map_pair_indexed(body_map, entity_suffix) else {
         return Ok(None);
     };
     resolved_body_for_map_pair_indexed(
@@ -1774,7 +1790,7 @@ impl FaceAppearances {
         let index = AppearanceIndex::new(appearances);
         for assignment in std::mem::take(&mut self.assumed) {
             let shown = index
-                .face_visual_token(appearances, &assignment.visual_guid)
+                .single_visual_token(appearances, &assignment.visual_guid)
                 .and_then(|appearance| appearance.base_color);
             let differs = assignment
                 .color
@@ -2384,7 +2400,7 @@ fn bind_bodies(
         else {
             continue;
         };
-        let Some(appearance) = index.assignment(appearances, assignment)? else {
+        let Some(appearance) = index.single_assignment(appearances, assignment) else {
             continue;
         };
         out.push(AppearanceBinding {
@@ -2500,13 +2516,47 @@ impl AppearanceIndex {
         unique_appearance(appearances, self.names.get(name), "visual preset")
     }
 
-    /// The one asset that the visual token of a face entry names.
-    pub(crate) fn face_visual_token<'a>(
+    fn has_visual_token(&self, token: &DesignVisualToken) -> bool {
+        self.tokens.contains_key(&token.to_ascii_lowercase())
+    }
+
+    /// The one appearance with the visual token `token`. The letter case of
+    /// a token is not significant, so several appearances can have it.
+    pub(crate) fn single_visual_token<'a>(
         &self,
         appearances: &'a [Appearance],
         token: &DesignVisualToken,
     ) -> Option<&'a Appearance> {
         match self.tokens.get(&token.to_ascii_lowercase())?.as_slice() {
+            [position] => appearances.get(*position),
+            _ => None,
+        }
+    }
+
+    /// The appearances with the preset of `assignment`.
+    fn preset(&self, assignment: &DesignMaterialAssignment) -> &[usize] {
+        assignment
+            .visual_preset
+            .as_ref()
+            .and_then(|preset| self.names.get(&preset.value))
+            .map_or(&[][..], Vec::as_slice)
+    }
+
+    fn shares_preset(&self, assignment: &DesignMaterialAssignment) -> bool {
+        self.preset(assignment).len() > 1
+    }
+
+    /// As [`appearance_for_assignment`], with `None` where several
+    /// appearances match.
+    fn single_assignment<'a>(
+        &self,
+        appearances: &'a [Appearance],
+        assignment: &DesignMaterialAssignment,
+    ) -> Option<&'a Appearance> {
+        if self.has_visual_token(&assignment.visual_guid) {
+            return self.single_visual_token(appearances, &assignment.visual_guid);
+        }
+        match self.preset(assignment) {
             [position] => appearances.get(*position),
             _ => None,
         }
@@ -2753,14 +2803,10 @@ fn index_body_map(body_map: &[BodyBinding]) -> FastMap<u64, BodyMapEntry<'_>> {
 fn unique_body_map_pair_indexed<'a>(
     body_map: &FastMap<u64, BodyMapEntry<'a>>,
     entity_suffix: u64,
-    owner_kind: &str,
-) -> Result<Option<&'a BodyBinding>, CodecError> {
-    match body_map.get(&entity_suffix) {
-        None => Ok(None),
-        Some(BodyMapEntry::Unique(binding)) => Ok(Some(binding)),
-        Some(BodyMapEntry::Ambiguous) => Err(CodecError::malformed(format_args!(
-            "F3D {owner_kind} entity {entity_suffix} matches multiple body-map pairs"
-        ))),
+) -> Option<&'a BodyBinding> {
+    match body_map.get(&entity_suffix)? {
+        BodyMapEntry::Unique(binding) => Some(binding),
+        BodyMapEntry::Ambiguous => None,
     }
 }
 
@@ -3057,20 +3103,16 @@ fn resolve_body_physical_materials(
             let Some(material) = &presentation.material else {
                 continue;
             };
-            let owner_kind = match &presentation.owner {
-                BodyPresentationOwner::Named { .. } => "material assignment",
-                BodyPresentationOwner::Bare => {
-                    if presentation.browser_node.is_none() && material.rgba.is_none() {
-                        continue;
-                    }
-                    "browser body appearance"
-                }
-            };
-            let Some(map_pair) =
-                unique_body_map_pair_indexed(body_map, presentation.entity_suffix, owner_kind)?
+            if presentation.owner == BodyPresentationOwner::Bare
+                && presentation.browser_node.is_none()
+                && material.rgba.is_none()
+            {
+                continue;
+            }
+            let Some(map_pair) = unique_body_map_pair_indexed(body_map, presentation.entity_suffix)
             else {
                 losses.push(F3dLossCode::BodyPresentationOwnerUnresolved.note(format!(
-                    "Body-presentation owner entity suffix {} in {}:{} resolves to no body-map entry; appearance, physical material, and display name stay unbound.",
+                    "Body-presentation owner entity suffix {} in {}:{} resolves to no single body-map entry; appearance, physical material, and display name stay unbound.",
                     presentation.entity_suffix, stream.stream, presentation.byte_offset
                 )));
                 continue;

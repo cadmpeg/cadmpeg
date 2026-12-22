@@ -332,10 +332,21 @@ pub(crate) fn f3d_with_body_libraries(
 /// An archive whose body-presentation record stores the visual token `visual`
 /// before the library id `library`.
 pub(crate) fn f3d_with_body_visual(smbh: &[u8], visual: &str, library: &str) -> Vec<u8> {
+    f3d_with_body_visual_and_assets(smbh, visual, library, &[visual])
+}
+
+/// As [`f3d_with_body_visual`], with one appearance for each token of
+/// `assets`, all of one preset.
+pub(crate) fn f3d_with_body_visual_and_assets(
+    smbh: &[u8],
+    visual: &str,
+    library: &str,
+    assets: &[&str],
+) -> Vec<u8> {
     let mut design = Design::generated();
     design.replace_in_body(APPEARANCE_LIBRARY_ID, library);
     design.replace_in_body(BODY_VISUAL, visual);
-    design.archive(smbh, &[visual])
+    design.archive(smbh, assets)
 }
 
 /// An archive with a further record of type `of`, which stores `visual` after

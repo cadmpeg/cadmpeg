@@ -106,8 +106,7 @@ fn bind_in_every_instance(own: Option<OwnAppearance>, unclear: usize) {
         &HashMap::from([(CARRIER, (STREAM, 1))]),
         &appearances,
         MAX_BOUND_INSTANCES,
-    )
-    .expect("bind the occurrence appearance");
+    );
 
     let expected = Unstated {
         unclear,
@@ -166,8 +165,7 @@ fn an_instance_below_an_occurrence_without_a_native_record_is_counted() {
         &HashMap::from([(CARRIER, (STREAM, 1))]),
         &appearances,
         MAX_BOUND_INSTANCES,
-    )
-    .expect("bind the occurrence appearance");
+    );
 
     let expected = Unstated {
         native: 1,
@@ -229,8 +227,7 @@ fn a_record_names_no_occurrence_of_another_stream() {
             &HashMap::from([(CARRIER, (STREAM, 1)), (NESTED, (stream, 2))]),
             &appearances,
             MAX_BOUND_INSTANCES,
-        )
-        .expect("bind the occurrence appearance");
+        );
         assert_eq!(ir.model.appearance_bindings.len(), bindings, "{stream}");
         assert_eq!(unstated.native, 1 - bindings, "{stream}");
     }
@@ -266,8 +263,7 @@ fn an_appearance_of_the_root_component_applies_without_occurrences() {
         &HashMap::new(),
         &root_appearance(),
         MAX_BOUND_INSTANCES,
-    )
-    .expect("bind the root appearance");
+    );
     let expected = Unstated {
         root_bodies: 1,
         ..Unstated::default()
@@ -321,8 +317,7 @@ fn a_root_appearance_beside_occurrences_of_another_stream_is_counted() {
                 &HashMap::from([(CARRIER, (second, 1))]),
                 &root_appearance(),
                 MAX_BOUND_INSTANCES,
-            )
-            .expect("bind the root appearance");
+            );
             let expected = Unstated {
                 native,
                 root_bodies: usize::from(native == 0 && bodies_in_root),
@@ -332,6 +327,33 @@ fn a_root_appearance_beside_occurrences_of_another_stream_is_counted() {
             assert_eq!(ir.model.appearance_bindings.len(), 1 - native);
         }
     }
+}
+
+/// The letter case of a visual token is not significant, so two appearances
+/// can have the token of a record.
+#[test]
+fn a_record_whose_token_two_appearances_have_is_counted() {
+    const LOWER: &str = "abcdef01-2222-3333-4444-555555555555";
+    const UPPER: &str = "ABCDEF01-2222-3333-4444-555555555555";
+    let mut ir = cadmpeg_ir::examples::unit_cube().expect("synthetic cube");
+    ir.model.appearances = vec![appearance(LOWER, 1.0), appearance(UPPER, 0.5)];
+    ir.model.appearance_bindings = Vec::new();
+    ir.model.occurrences = Vec::new();
+    let mut appearances = root_appearance();
+    appearances.set[0].visual = Some(LOWER.to_owned().try_into().expect("visual token"));
+    let unstated = bind(
+        &mut ir,
+        &BTreeMap::new(),
+        &HashMap::new(),
+        &appearances,
+        MAX_BOUND_INSTANCES,
+    );
+    let expected = Unstated {
+        native: 1,
+        ..Unstated::default()
+    };
+    assert_eq!(unstated, expected);
+    assert!(ir.model.appearance_bindings.is_empty());
 }
 
 /// The instances past the limit take no appearance, and the record is counted.
@@ -348,8 +370,7 @@ fn an_instance_past_the_limit_is_counted() {
             &HashMap::new(),
             &root_appearance(),
             limit,
-        )
-        .expect("bind the root appearance");
+        );
         assert_eq!(ir.model.appearance_bindings.len(), bindings);
         assert_eq!(unstated.native, 1 - bindings);
     }
