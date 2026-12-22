@@ -403,8 +403,10 @@ offsets 10 and 18 are the centre x and y in the profile frame, and the
 A member of class `CLSID_JArc2d` is a circular arc. The `f64` at object
 offsets 10, 18 and 26 are the centre x, y and the radius. The `f64` at
 offsets 35 and 43 are the start and end angles, measured from the local x
-axis towards the local y axis. The arc runs from the start angle to the end
-angle in that sense.
+axis towards the local y axis. The byte at offset 34 is the direction in
+which the arc runs from the start angle to the end angle: `1` from the local
+x axis towards the local y axis, `0` in the opposite sense. Any other value is
+read as `1` with `sketch.arc-direction-assumed`.
 
 A member of class `CLSID_JBspCurve2d` is a spline curve.
 The `u32` at object offset 18 is the pole count `n`.
