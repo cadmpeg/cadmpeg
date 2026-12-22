@@ -278,7 +278,15 @@ fn a_history_only_pair_takes_the_live_bodies_and_definition_of_its_entity_cluste
             ))),
         }
     );
-    assert_eq!(pair(5000), super::super::HistoryPairOwner::default());
+    assert_eq!(
+        pair(5000),
+        super::super::HistoryPairOwner {
+            root_component: Some(crate::record_ids::neutral_component_id(&super::guid(
+                super::ROOT_CONTEXT
+            ))),
+            ..Default::default()
+        }
+    );
 }
 
 /// A fallback-owned body and an owned body of the same ASM stream, with the
