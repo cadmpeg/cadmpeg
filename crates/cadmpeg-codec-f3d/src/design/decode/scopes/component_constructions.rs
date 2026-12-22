@@ -52,8 +52,9 @@ pub(super) fn exact_component_insert_construction(
 }
 
 /// The construction of a `Component Insert` scope: its exact reading, or else
-/// its tail-form reading, which charges
-/// `feature.component-insert-frame-form-assumed`.
+/// its reading as a frame of the generation map, which charges
+/// `feature.component-insert-frame-form-assumed` with the assumption that it
+/// makes.
 pub(super) fn component_insert_construction(
     bytes: &[u8],
     records: &IndexedRecordOffsets,
@@ -63,42 +64,76 @@ pub(super) fn component_insert_construction(
     if let Some(construction) = exact_component_insert_construction(bytes, records, scope)? {
         return Ok(Some(construction));
     }
-    let Some((construction, form)) =
+    let Some((construction, reading)) =
         tail_form_component_insert_construction(bytes, records, scope)?
     else {
         return Ok(None);
     };
-    losses.push(F3dLossCode::FeatureComponentInsertFrameFormAssumed.note(format!(
-        "{}: the {}-byte Component Insert frame is read as the {form}-byte frame with the same prologue; its scope tail is assumed not to change the insert (DR-4360).",
-        scope.id,
-        scope.canonical_name_frame_length().unwrap_or_default(),
-    )));
+    let frame_length = scope.canonical_name_frame_length().unwrap_or_default();
+    let message = match reading {
+        FrameFormReading::Tail(forms) => format!(
+            "{}: the {frame_length}-byte Component Insert frame is read as the {}-byte frame{} with the same prologue; its scope tail is assumed not to change the insert (DR-4360).",
+            scope.id,
+            forms
+                .iter()
+                .map(u64::to_string)
+                .collect::<Vec<_>>()
+                .join("- and "),
+            if forms.len() > 1 { "s" } else { "" },
+        ),
+        FrameFormReading::TypedPrologue { marked, identity } => format!(
+            "{}: the {frame_length}-byte typed Component Insert frame is read as the {}-byte typed frame; its {} is assumed to keep the fields of that frame (DR-4360A).",
+            scope.id,
+            assembly_features::TYPED_COMPONENT_INSERT_FRAME_LENGTH,
+            match (marked, identity) {
+                (true, true) => "marked head and identity placement",
+                (true, false) => "marked head",
+                (false, _) => "identity placement",
+            },
+        ),
+    };
+    losses.push(F3dLossCode::FeatureComponentInsertFrameFormAssumed.note(message));
     Ok(Some(construction))
 }
 
+/// What a `Component Insert` scope outside the generation map is read as.
+#[derive(Debug, PartialEq, Eq)]
+enum FrameFormReading {
+    /// The mapped frames of these lengths, with the same prologue and a scope
+    /// tail of the same relation generation, which all decode to the
+    /// construction.
+    Tail(Vec<u64>),
+    /// The typed frame, whose prologue has the marked head, the identity
+    /// placement, or both.
+    TypedPrologue { marked: bool, identity: bool },
+}
+
 /// The construction of a `Component Insert` scope whose prologue and scope
-/// tail form no frame of the generation map, read as the mapped frame with
-/// the same prologue and a tail of the same relation generation, and that
-/// frame's length.
+/// tail form no frame of the generation map, and what it is read as.
 ///
 /// The 76-, 77- and 87-byte tails name the 57-byte relation, and the 78- and
-/// 88-byte tails the 58-byte relation. A typed prologue with the 196-byte
-/// typed tail is read as the typed frame. The scope has a construction only
-/// when exactly one such frame decodes it.
+/// 88-byte tails the 58-byte relation. The scope is read as each mapped frame
+/// with the same prologue and a tail of its relation generation, and has a
+/// construction when every such frame that decodes gives the same one. A
+/// typed prologue with the 196-byte typed tail is read as the typed frame.
 fn tail_form_component_insert_construction(
     bytes: &[u8],
     records: &IndexedRecordOffsets,
     scope: &DesignParameterScope,
-) -> Result<Option<(DesignComponentInsertConstruction, u64)>, CodecError> {
-    let Some((frame_length, prologue, tail)) = unmapped_component_insert_frame(bytes, scope) else {
+) -> Result<Option<(DesignComponentInsertConstruction, FrameFormReading)>, CodecError> {
+    let Some((head_length, prologue, tail)) = unmapped_component_insert_frame(bytes, scope) else {
         return Ok(None);
     };
     if prologue.typed {
         let form = assembly_features::TYPED_COMPONENT_INSERT_FRAME_LENGTH;
+        let reading = FrameFormReading::TypedPrologue {
+            marked: prologue.head == InsertPrologueHead::Marked,
+            identity: !prologue.matrix,
+        };
         return Ok(
             component_insert_construction_as(bytes, records, scope, form, true)
                 .transpose()?
-                .map(|construction| (construction, form)),
+                .map(|construction| (construction, reading)),
         );
     }
     let generation: &[u64] = if TAILS_WITH_57_BYTE_RELATION.contains(&tail) {
@@ -106,35 +141,49 @@ fn tail_form_component_insert_construction(
     } else {
         &TAILS_WITH_58_BYTE_RELATION
     };
-    let mut decoded = None;
+    let mut decoded = Vec::new();
     for &mapped_tail in prologue.mapped_tails() {
         if !generation.contains(&mapped_tail) {
             continue;
         }
-        let Some(form) = (frame_length - tail).checked_add(mapped_tail) else {
+        let Some(form) = head_length.checked_add(mapped_tail) else {
             continue;
         };
-        let Some(construction) =
+        if let Some(construction) =
             component_insert_construction_as(bytes, records, scope, form, false).transpose()?
-        else {
-            continue;
-        };
-        if decoded.is_some() {
-            return Ok(None);
+        {
+            decoded.push((construction, form));
         }
-        decoded = Some((construction, form));
     }
-    Ok(decoded)
+    Ok(agreeing_construction(decoded)
+        .map(|(construction, forms)| (construction, FrameFormReading::Tail(forms))))
+}
+
+/// The construction that every decoded frame gives, with the lengths of
+/// those frames; none when no frame decodes or two frames disagree.
+fn agreeing_construction(
+    decoded: Vec<(DesignComponentInsertConstruction, u64)>,
+) -> Option<(DesignComponentInsertConstruction, Vec<u64>)> {
+    let mut decoded = decoded.into_iter();
+    let (construction, form) = decoded.next()?;
+    let mut forms = vec![form];
+    for (other, form) in decoded {
+        if other != construction {
+            return None;
+        }
+        forms.push(form);
+    }
+    Some((construction, forms))
 }
 
 const TAILS_WITH_57_BYTE_RELATION: [u64; 3] = [76, 77, 87];
 const TAILS_WITH_58_BYTE_RELATION: [u64; 2] = [78, 88];
 const TYPED_SCOPE_TAIL: u64 = 196;
 
-/// The canonical frame length, prologue and scope-tail length of an unlabeled
-/// `Component Insert` scope whose prologue reads from its bytes and whose
-/// tail length the fixed scope tails allow, when the generation map lists no
-/// frame of that prologue with that tail.
+/// The frame length without its scope tail, the prologue and the scope-tail
+/// length of an unlabeled `Component Insert` scope whose prologue reads from
+/// its bytes and whose tail length the fixed scope tails allow, when the
+/// generation map lists no frame of that prologue with that tail.
 fn unmapped_component_insert_frame(
     bytes: &[u8],
     scope: &DesignParameterScope,
@@ -145,21 +194,17 @@ fn unmapped_component_insert_frame(
     {
         return None;
     }
-    let frame_length = scope.canonical_name_frame_length()?;
     let tail = scope
         .paired_byte_offset()
         .checked_sub(scope.feature_ordinal_offset())?;
+    let head_length = scope.canonical_name_frame_length()?.checked_sub(tail)?;
     let prologue = InsertPrologue::read(bytes, scope)?;
     let allowed = if prologue.typed {
         tail == TYPED_SCOPE_TAIL
     } else {
         TAILS_WITH_57_BYTE_RELATION.contains(&tail) || TAILS_WITH_58_BYTE_RELATION.contains(&tail)
     };
-    (allowed && !prologue.mapped_tails().contains(&tail) && frame_length > tail).then_some((
-        frame_length,
-        prologue,
-        tail,
-    ))
+    (allowed && !prologue.mapped_tails().contains(&tail)).then_some((head_length, prologue, tail))
 }
 
 /// The fields before the null component GUID that select a `Component
