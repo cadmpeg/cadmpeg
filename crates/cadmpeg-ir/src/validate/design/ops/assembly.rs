@@ -34,6 +34,7 @@ use crate::scalar::{Angle, Length};
 use super::super::constructions::input_selections;
 use super::super::dimensions::Bound;
 use super::super::records::{members, DesignRecords, MemberKey};
+use crate::validate::products::definitions::last_prototype;
 
 /// The definition whose `occurrences` lists an occurrence (§8.1).
 fn owner<'a>(index: &DesignRecords<'a>, occurrence: &str) -> Option<&'a str> {
@@ -1122,7 +1123,7 @@ pub(super) fn check_driven_definition(
         targets.extend(
             paths
                 .into_iter()
-                .filter_map(|path| path_prototype(index, path)),
+                .filter_map(|path| last_prototype(index, path)),
         );
     }
     let own = feature
@@ -1398,14 +1399,6 @@ fn participant_paths(
     Some(paths)
 }
 
-/// The prototype of a path's last occurrence.
-fn path_prototype<'a>(index: &DesignRecords<'a>, path: &OccurrencePath) -> Option<&'a str> {
-    match &path.0.last()?.occurrence {
-        StepRef::Occurrence(occurrence) => index.prototype(occurrence.as_str()),
-        StepRef::Native(_) => None,
-    }
-}
-
 /// Part 10 (§6.5, §6.7): a hole series' parts and a split's piece picks are
 /// participants. "Each `SeriesStage.parts` pick resolves to a member of one of
 /// that context's selections"; a `PartFeature` stage's feature "is a `Hole`
@@ -1447,7 +1440,7 @@ fn check_participant_operands(
                 let [part] = parts else {
                     continue;
                 };
-                let Some(definition) = pick_path(part).and_then(|path| path_prototype(index, path))
+                let Some(definition) = pick_path(part).and_then(|path| last_prototype(index, path))
                 else {
                     continue;
                 };
@@ -1470,7 +1463,7 @@ fn check_participant_operands(
                 }
                 let placed = members
                     .iter()
-                    .filter(|path| path_prototype(index, path) == Some(definition))
+                    .filter(|path| last_prototype(index, path) == Some(definition))
                     .count();
                 if placed != 1 {
                     error(

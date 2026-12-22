@@ -698,38 +698,25 @@ impl std::hash::Hash for IdentityKey {
 rewrite_scalar!(IdentityKey);
 
 impl IdentityKey {
-    fn from_u64_inline(mut value: u64) -> Self {
-        let mut buf = [0_u8; INLINE_KEY_CAP];
-        let mut pos = INLINE_KEY_CAP;
-        loop {
-            pos -= 1;
-            let digit = u8::try_from(value % 10).unwrap_or(0);
-            buf[pos] = b'0' + digit;
-            value /= 10;
-            if value == 0 {
-                break;
-            }
-        }
-        let len = INLINE_KEY_CAP - pos;
-        let mut bytes = [0_u8; INLINE_KEY_CAP];
-        bytes[..len].copy_from_slice(&buf[pos..]);
-        Self(IdentityKeyRepr::Inline {
-            bytes,
-            len: u8::try_from(len).unwrap_or(0),
-        })
+    fn from_u64_inline(value: u64) -> Self {
+        Self::decimal_inline(false, value)
     }
 
     fn from_i64_inline(value: i64) -> Self {
-        let negative = value < 0;
-        let mut mag = value.unsigned_abs();
+        Self::decimal_inline(value < 0, value.unsigned_abs())
+    }
+
+    /// The inline key that spells `magnitude` in decimal, after a minus sign
+    /// when `negative`.
+    fn decimal_inline(negative: bool, mut magnitude: u64) -> Self {
         let mut buf = [0_u8; INLINE_KEY_CAP];
         let mut pos = INLINE_KEY_CAP;
         loop {
             pos -= 1;
-            let digit = u8::try_from(mag % 10).unwrap_or(0);
+            let digit = u8::try_from(magnitude % 10).unwrap_or(0);
             buf[pos] = b'0' + digit;
-            mag /= 10;
-            if mag == 0 {
+            magnitude /= 10;
+            if magnitude == 0 {
                 break;
             }
         }

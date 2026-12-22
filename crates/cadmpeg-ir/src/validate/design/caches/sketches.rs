@@ -15,12 +15,10 @@
 use std::collections::BTreeMap;
 use std::f64::consts::{PI, TAU};
 
-use super::super::dimensions::{from_cache, Bound};
-use super::super::parameters::cache_in;
 use super::super::records::{DesignRecords, MemberKey};
 use super::super::warning;
+use super::dimension_value;
 use crate::design::configuration::DesignConfiguration;
-use crate::design::dimension::Dimension;
 use crate::design::evaluation::EvaluationStatus;
 use crate::design::ops::sketch::{
     AngleOperands, BlockInstance, DefiningRole, DistanceAxis, EntityDefinition, EntityForm,
@@ -257,19 +255,6 @@ fn role_position(curve: &PlanarCurve, role: &DefiningRole) -> Option<[f64; 2]> {
         }
         _ => None,
     }
-}
-
-fn dimension_value<'a, T: Bound + Clone>(
-    index: &DesignRecords<'a>,
-    chain: &[&'a DesignConfiguration],
-    dimension: &Dimension<T>,
-) -> Option<T> {
-    let (parameter, negated) = match dimension {
-        Dimension::Literal(value) => return Some(value.clone()),
-        Dimension::Parameter(parameter) => (parameter, false),
-        Dimension::Negated(parameter) => (parameter, true),
-    };
-    from_cache(cache_in(index, chain, parameter)?, negated)
 }
 
 impl Sketch<'_, '_> {

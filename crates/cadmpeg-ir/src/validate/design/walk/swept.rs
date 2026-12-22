@@ -15,105 +15,31 @@ use crate::design::ops::swept::{
 
 use super::{Collect, Walk};
 
-impl Walk for AreaStation {
-    fn walk<'a>(&'a self, into: &mut Collect<'a, '_>) -> Result<(), CodecError> {
-        let Self { at, area, driving } = self;
-        into.operand(driving.as_ref(), "AreaStation.driving")?;
-        into.operand(at.as_ref(), "AreaStation.at")?;
-        into.operand(area.as_ref(), "AreaStation.area")?;
-        Ok(())
-    }
-}
-
-impl Walk for CenterlineAt {
-    fn walk<'a>(&'a self, into: &mut Collect<'a, '_>) -> Result<(), CodecError> {
-        match self {
-            Self::Fraction(f0) => f0.walk(into),
-            Self::Distance(f0) => f0.walk(into),
-        }
-    }
-}
-
-impl Walk for Connector {
-    fn walk<'a>(&'a self, into: &mut Collect<'a, '_>) -> Result<(), CodecError> {
-        let Self { points } = self;
-        points.walk(into)?;
-        Ok(())
-    }
-}
-
-impl Walk for Correspondence {
-    fn walk<'a>(&'a self, into: &mut Collect<'a, '_>) -> Result<(), CodecError> {
-        let Self {
-            mode: _,
-            connectors,
-        } = self;
-        connectors.walk(into)?;
-        Ok(())
-    }
-}
-
-impl Walk for Extrude {
-    fn walk<'a>(&'a self, into: &mut Collect<'a, '_>) -> Result<(), CodecError> {
-        let Self {
-            profile,
-            loops: _,
-            direction,
-            origin,
-            span,
-            draft,
-            fit,
-            outside,
-            sheet_cut: _,
-            output,
-            native_options,
-            source_settings,
-        } = self;
-        draft.walk(into)?;
-        fit.walk(into)?;
-        outside.walk(into)?;
-        profile.walk(into)?;
-        direction.walk(into)?;
-        origin.walk(into)?;
-        span.walk(into)?;
-        output.walk(into)?;
-        native_options.walk(into)?;
-        source_settings.walk(into)?;
-        Ok(())
-    }
-}
-
-impl Walk for ExtrudeDirection {
-    fn walk<'a>(&'a self, into: &mut Collect<'a, '_>) -> Result<(), CodecError> {
-        match self {
-            Self::Along {
-                direction,
-                lengths_along_normal,
-            } => {
-                lengths_along_normal.walk(into)?;
-                direction.walk(into)
-            }
-            Self::ProfileNormal { reversed } => reversed.walk(into),
-        }
-    }
-}
-
-impl Walk for ExtrudeDraft {
-    fn walk<'a>(&'a self, into: &mut Collect<'a, '_>) -> Result<(), CodecError> {
-        let Self {
-            end,
-            start,
-            neutral: _,
-            holes,
-        } = self;
-        end.walk(into)?;
-        start.walk(into)?;
-        holes.walk(into)?;
-        Ok(())
-    }
-}
-
 collect_fields! {
+    struct AreaStation {
+        driving => "AreaStation.driving",
+        at => "AreaStation.at",
+        area => "AreaStation.area",
+    }
+    enum CenterlineAt { Fraction(f0), Distance(f0) }
+    struct Connector { points }
+    struct Correspondence { mode: _, connectors }
+    struct Extrude {
+        draft,
+        fit,
+        outside,
+        profile,
+        direction,
+        origin,
+        span,
+        output,
+        native_options,
+        source_settings,
+        loops: _,
+        sheet_cut: _,
+    }
+    enum ExtrudeDirection { Along { lengths_along_normal, direction }, ProfileNormal { reversed } }
+    struct ExtrudeDraft { end, start, neutral: _, holes }
     enum ExtrudeOrigin {
         Plane(f0),
         Point(f0),
@@ -121,129 +47,41 @@ collect_fields! {
         Offset(f0),
         ProfilePlane,
     }
-}
-
-impl Walk for Guide {
-    fn walk<'a>(&'a self, into: &mut Collect<'a, '_>) -> Result<(), CodecError> {
-        let Self {
-            path,
-            tangency,
-            influence: _,
-        } = self;
-        path.walk(into)?;
-        tangency.walk(into)?;
-        Ok(())
-    }
-}
-
-collect_fields! {
+    struct Guide { path, tangency, influence: _ }
     enum HelicalSection {
         Profile(f0),
         Generated { shape, placement: _ },
     }
-}
-
-impl Walk for HelicalSweep {
-    fn walk<'a>(&'a self, into: &mut Collect<'a, '_>) -> Result<(), CodecError> {
-        let Self {
-            section,
-            helix,
-            output,
-            native_options,
-            source_settings,
-        } = self;
-        section.walk(into)?;
-        helix.walk(into)?;
-        output.walk(into)?;
-        native_options.walk(into)?;
-        source_settings.walk(into)?;
-        Ok(())
+    struct HelicalSweep { section, helix, output, native_options, source_settings }
+    struct Helix { hand, placement, start, shape }
+    enum HelixLaw {
+        PitchHeight {
+            pitch => "HelixLaw::PitchHeight.pitch",
+            height => "HelixLaw::PitchHeight.height",
+        },
+        PitchTurns { pitch => "HelixLaw::PitchTurns.pitch", turns => "HelixLaw::PitchTurns.turns" },
+        HeightTurns {
+            height => "HelixLaw::HeightTurns.height",
+            turns => "HelixLaw::HeightTurns.turns",
+        },
+        Native(_),
     }
-}
-
-impl Walk for Helix {
-    fn walk<'a>(&'a self, into: &mut Collect<'a, '_>) -> Result<(), CodecError> {
-        let Self {
-            placement,
-            start,
-            shape,
-            hand,
-        } = self;
-        hand.walk(into)?;
-        placement.walk(into)?;
-        start.walk(into)?;
-        shape.walk(into)?;
-        Ok(())
-    }
-}
-
-impl Walk for HelixLaw {
-    fn walk<'a>(&'a self, into: &mut Collect<'a, '_>) -> Result<(), CodecError> {
-        match self {
-            Self::PitchHeight { pitch, height } => {
-                into.operand(pitch.as_ref(), "HelixLaw::PitchHeight.pitch")?;
-                into.operand(height.as_ref(), "HelixLaw::PitchHeight.height")?;
-                Ok(())
-            }
-            Self::PitchTurns { pitch, turns } => {
-                into.operand(pitch.as_ref(), "HelixLaw::PitchTurns.pitch")?;
-                into.operand(turns.as_ref(), "HelixLaw::PitchTurns.turns")?;
-                Ok(())
-            }
-            Self::HeightTurns { height, turns } => {
-                into.operand(height.as_ref(), "HelixLaw::HeightTurns.height")?;
-                into.operand(turns.as_ref(), "HelixLaw::HeightTurns.turns")?;
-                Ok(())
-            }
-            Self::Native(_) => Ok(()),
-        }
-    }
-}
-
-collect_fields! {
     enum HelixShape {
         Helix { law, taper },
         Spiral { law },
         Native(_),
     }
-}
-
-impl Walk for HelixStart {
-    fn walk<'a>(&'a self, into: &mut Collect<'a, '_>) -> Result<(), CodecError> {
-        match self {
-            Self::Point(f0) => f0.walk(into),
-            Self::Circle(f0) => f0.walk(into),
-            Self::Radius { radius, angle } => {
-                into.operand(radius.as_ref(), "HelixStart::Radius.radius")?;
-                angle.walk(into)?;
-                Ok(())
-            }
-        }
+    enum HelixStart {
+        Point(f0),
+        Circle(f0),
+        Radius { radius => "HelixStart::Radius.radius", angle },
     }
-}
-
-collect_fields! {
     enum HelixTaper {
         Radius(f0),
         Angle(f0),
         Growth(f0),
     }
-}
-
-impl Walk for HoleDraft {
-    fn walk<'a>(&'a self, into: &mut Collect<'a, '_>) -> Result<(), CodecError> {
-        match self {
-            Self::Angles { end, start } => {
-                into.operand(end.as_ref(), "HoleDraft::Angles.end")?;
-                start.walk(into)?;
-                Ok(())
-            }
-            Self::WithRegion | Self::WithOuter => Ok(()),
-        }
-    }
-}
-
-collect_fields! {
+    enum HoleDraft { Angles { end => "HoleDraft::Angles.end", start }, WithRegion, WithOuter }
     struct Loft {
         shape,
         start,
@@ -257,87 +95,22 @@ collect_fields! {
         native_options,
         source_settings,
     }
-}
-
-impl Walk for LoftShape {
-    fn walk<'a>(&'a self, into: &mut Collect<'a, '_>) -> Result<(), CodecError> {
-        let Self {
-            style: _,
-            max_degree,
-            rebuild: _,
-            ruled,
-            closed,
-            relimit,
-            merge_tangent_faces,
-            smoothing,
-            section_law: _,
-        } = self;
-        max_degree.walk(into)?;
-        ruled.walk(into)?;
-        closed.walk(into)?;
-        relimit.walk(into)?;
-        merge_tangent_faces.walk(into)?;
-        smoothing.walk(into)?;
-        Ok(())
+    struct LoftShape {
+        style: _,
+        max_degree,
+        rebuild: _,
+        ruled,
+        closed,
+        relimit,
+        merge_tangent_faces,
+        smoothing,
+        section_law: _,
     }
-}
-
-impl Walk for LoftSmoothing {
-    fn walk<'a>(&'a self, into: &mut Collect<'a, '_>) -> Result<(), CodecError> {
-        let Self { angle, deviation } = self;
-        angle.walk(into)?;
-        deviation.walk(into)?;
-        Ok(())
-    }
-}
-
-impl Walk for PathExtent {
-    fn walk<'a>(&'a self, into: &mut Collect<'a, '_>) -> Result<(), CodecError> {
-        let Self { along, against } = self;
-        along.walk(into)?;
-        against.walk(into)?;
-        Ok(())
-    }
-}
-
-impl Walk for PointCondition {
-    fn walk<'a>(&'a self, into: &mut Collect<'a, '_>) -> Result<(), CodecError> {
-        match self {
-            Self::TangentToPlane { plane, weight } => {
-                weight.walk(into)?;
-                plane.walk(into)
-            }
-            Self::Tangent { weight } => weight.walk(into),
-            Self::Sharp => Ok(()),
-        }
-    }
-}
-
-impl Walk for PointSection {
-    fn walk<'a>(&'a self, into: &mut Collect<'a, '_>) -> Result<(), CodecError> {
-        let Self { point, condition } = self;
-        point.walk(into)?;
-        condition.walk(into)?;
-        Ok(())
-    }
-}
-
-impl Walk for Primitive {
-    fn walk<'a>(&'a self, into: &mut Collect<'a, '_>) -> Result<(), CodecError> {
-        let Self {
-            shape,
-            placement,
-            output,
-            native_options,
-            source_settings,
-        } = self;
-        shape.walk(into)?;
-        placement.walk(into)?;
-        output.walk(into)?;
-        native_options.walk(into)?;
-        source_settings.walk(into)?;
-        Ok(())
-    }
+    struct LoftSmoothing { angle, deviation }
+    struct PathExtent { along, against }
+    enum PointCondition { TangentToPlane { weight, plane }, Tangent { weight }, Sharp }
+    struct PointSection { point, condition }
+    struct Primitive { shape, placement, output, native_options, source_settings }
 }
 
 impl Walk for PrimitiveShape {
@@ -438,264 +211,71 @@ impl Walk for PrimitiveShape {
     }
 }
 
-impl Walk for ProfileFit {
-    fn walk<'a>(&'a self, into: &mut Collect<'a, '_>) -> Result<(), CodecError> {
-        let Self {
-            outer,
-            inner,
-            outer_join: _,
-            inner_join: _,
-        } = self;
-        outer.walk(into)?;
-        inner.walk(into)?;
-        Ok(())
-    }
-}
-
-impl Walk for ProfilePlacement {
-    fn walk<'a>(&'a self, into: &mut Collect<'a, '_>) -> Result<(), CodecError> {
-        match self {
-            Self::Positioned(f0) => f0.walk(into),
-            Self::InPlace => Ok(()),
-        }
-    }
-}
-
-impl Walk for ProfilePosition {
-    fn walk<'a>(&'a self, into: &mut Collect<'a, '_>) -> Result<(), CodecError> {
-        let Self {
-            origin,
-            direction,
-            angle,
-            swap_axes,
-        } = self;
-        angle.walk(into)?;
-        swap_axes.walk(into)?;
-        origin.walk(into)?;
-        direction.walk(into)?;
-        Ok(())
-    }
-}
-
-impl Walk for Revolve {
-    fn walk<'a>(&'a self, into: &mut Collect<'a, '_>) -> Result<(), CodecError> {
-        let Self {
-            profile,
-            loops: _,
-            axis,
-            span,
-            fit,
-            output,
-            native_options,
-            source_settings,
-        } = self;
-        fit.walk(into)?;
-        profile.walk(into)?;
-        axis.walk(into)?;
-        span.walk(into)?;
-        output.walk(into)?;
-        native_options.walk(into)?;
-        source_settings.walk(into)?;
-        Ok(())
-    }
-}
-
-impl Walk for Rib {
-    fn walk<'a>(&'a self, into: &mut Collect<'a, '_>) -> Result<(), CodecError> {
-        let Self {
-            profile,
-            thickness,
-            growth,
-            flipped,
-            extent,
-            draft,
-            thickness_at: _,
-            root_fillet,
-            extend_profile,
-            boolean,
-            native_options,
-            source_settings,
-        } = self;
-        thickness.walk(into)?;
-        flipped.walk(into)?;
-        draft.walk(into)?;
-        root_fillet.walk(into)?;
-        extend_profile.walk(into)?;
-        profile.walk(into)?;
-        growth.walk(into)?;
-        extent.walk(into)?;
-        boolean.walk(into)?;
-        native_options.walk(into)?;
-        source_settings.walk(into)?;
-        Ok(())
-    }
-}
-
-impl Walk for RibGrowth {
-    fn walk<'a>(&'a self, into: &mut Collect<'a, '_>) -> Result<(), CodecError> {
-        match self {
-            Self::Along(f0) => f0.walk(into),
-            Self::InPlane | Self::Normal | Self::Native(_) => Ok(()),
-        }
-    }
-}
-
-impl Walk for ScalingLaw {
-    fn walk<'a>(&'a self, into: &mut Collect<'a, '_>) -> Result<(), CodecError> {
-        match self {
-            Self::Law(f0) => f0.walk(into),
-            Self::Point(f0) => f0.walk(into),
-            Self::Curve(f0) => f0.walk(into),
-            Self::Taper(f0) => f0.walk(into),
-            Self::Area | Self::Perimeter | Self::Native(_) => Ok(()),
-        }
-    }
-}
-
-impl Walk for Seam {
-    fn walk<'a>(&'a self, into: &mut Collect<'a, '_>) -> Result<(), CodecError> {
-        match self {
-            Self::Vertex(f0) => f0.walk(into),
-            Self::Parameter(_) => Ok(()),
-        }
-    }
-}
-
-impl Walk for Section {
-    fn walk<'a>(&'a self, into: &mut Collect<'a, '_>) -> Result<(), CodecError> {
-        let Self {
-            form,
-            flip,
-            seam,
-            condition,
-            trim_support,
-            spine_point,
-        } = self;
-        flip.walk(into)?;
-        trim_support.walk(into)?;
-        form.walk(into)?;
-        seam.walk(into)?;
-        condition.walk(into)?;
-        spine_point.walk(into)?;
-        Ok(())
-    }
-}
-
-impl Walk for SectionForm {
-    fn walk<'a>(&'a self, into: &mut Collect<'a, '_>) -> Result<(), CodecError> {
-        match self {
-            Self::Profile(f0) => f0.walk(into),
-            Self::Placed { profile, placement } => {
-                profile.walk(into)?;
-                placement.walk(into)?;
-                Ok(())
-            }
-        }
-    }
-}
-
-impl Walk for SectionShape {
-    fn walk<'a>(&'a self, into: &mut Collect<'a, '_>) -> Result<(), CodecError> {
-        match self {
-            Self::Circle {
-                diameter,
-                inner_diameter,
-            } => {
-                into.operand(diameter.as_ref(), "SectionShape::Circle.diameter")?;
-                inner_diameter.walk(into)?;
-                Ok(())
-            }
-            Self::Square { size } => into.operand(size.as_ref(), "SectionShape::Square.size"),
-            Self::Triangle { size, apex: _ } => {
-                into.operand(size.as_ref(), "SectionShape::Triangle.size")
-            }
-            Self::Native(_) => Ok(()),
-        }
-    }
-}
-
 collect_fields! {
+    struct ProfileFit { outer, inner, outer_join: _, inner_join: _ }
+    enum ProfilePlacement { Positioned(f0), InPlace }
+    struct ProfilePosition { angle, swap_axes, origin, direction }
+    struct Revolve { fit, profile, axis, span, output, native_options, source_settings, loops: _ }
+    struct Rib {
+        thickness,
+        flipped,
+        draft,
+        root_fillet,
+        extend_profile,
+        profile,
+        growth,
+        extent,
+        boolean,
+        native_options,
+        source_settings,
+        thickness_at: _,
+    }
+    enum RibGrowth { Along(f0), InPlane, Normal, Native(_) }
+    enum ScalingLaw { Law(f0), Point(f0), Curve(f0), Taper(f0), Area, Perimeter, Native(_) }
+    enum Seam { Vertex(f0), Parameter(_) }
+    struct Section { flip, trim_support, form, seam, condition, spine_point }
+    enum SectionForm { Profile(f0), Placed { profile, placement } }
+    enum SectionShape {
+        Circle { diameter => "SectionShape::Circle.diameter", inner_diameter },
+        Square { size => "SectionShape::Square.size" },
+        Triangle { size => "SectionShape::Triangle.size", apex: _ },
+        Native(_),
+    }
     enum Spine {
         Path { path, controls },
         Centerline { sections, stations, path },
         Computed,
     }
-}
-
-impl Walk for SpineLimits {
-    fn walk<'a>(&'a self, into: &mut Collect<'a, '_>) -> Result<(), CodecError> {
-        let Self { start, end } = self;
-        start.walk(into)?;
-        end.walk(into)?;
-        Ok(())
+    struct SpineLimits { start, end }
+    enum SpiralLaw {
+        PitchTurns {
+            pitch => "SpiralLaw::PitchTurns.pitch",
+            turns => "SpiralLaw::PitchTurns.turns",
+        },
+        EndRadiusTurns {
+            end => "SpiralLaw::EndRadiusTurns.end",
+            turns => "SpiralLaw::EndRadiusTurns.turns",
+        },
+        EndRadiusPitch {
+            end => "SpiralLaw::EndRadiusPitch.end",
+            pitch => "SpiralLaw::EndRadiusPitch.pitch",
+        },
     }
-}
-
-impl Walk for SpiralLaw {
-    fn walk<'a>(&'a self, into: &mut Collect<'a, '_>) -> Result<(), CodecError> {
-        match self {
-            Self::PitchTurns { pitch, turns } => {
-                into.operand(pitch.as_ref(), "SpiralLaw::PitchTurns.pitch")?;
-                into.operand(turns.as_ref(), "SpiralLaw::PitchTurns.turns")?;
-                Ok(())
-            }
-            Self::EndRadiusTurns { end, turns } => {
-                into.operand(end.as_ref(), "SpiralLaw::EndRadiusTurns.end")?;
-                into.operand(turns.as_ref(), "SpiralLaw::EndRadiusTurns.turns")?;
-                Ok(())
-            }
-            Self::EndRadiusPitch { end, pitch } => {
-                into.operand(end.as_ref(), "SpiralLaw::EndRadiusPitch.end")?;
-                into.operand(pitch.as_ref(), "SpiralLaw::EndRadiusPitch.pitch")?;
-                Ok(())
-            }
-        }
+    struct Sweep {
+        extent,
+        section,
+        path,
+        controls,
+        guides,
+        placement,
+        limits,
+        output,
+        native_options,
+        source_settings,
+        transition: _,
     }
-}
-
-impl Walk for Sweep {
-    fn walk<'a>(&'a self, into: &mut Collect<'a, '_>) -> Result<(), CodecError> {
-        let Self {
-            section,
-            path,
-            controls,
-            guides,
-            extent,
-            placement,
-            limits,
-            transition: _,
-            output,
-            native_options,
-            source_settings,
-        } = self;
-        extent.walk(into)?;
-        section.walk(into)?;
-        path.walk(into)?;
-        controls.walk(into)?;
-        guides.walk(into)?;
-        placement.walk(into)?;
-        limits.walk(into)?;
-        output.walk(into)?;
-        native_options.walk(into)?;
-        source_settings.walk(into)?;
-        Ok(())
-    }
-}
-
-collect_fields! {
     struct SweepControls { orientation, twist, scaling }
-}
-
-impl Walk for SweepGuide {
-    fn walk<'a>(&'a self, into: &mut Collect<'a, '_>) -> Result<(), CodecError> {
-        let Self { path, extent } = self;
-        extent.walk(into)?;
-        path.walk(into)?;
-        Ok(())
-    }
-}
-
-collect_fields! {
+    struct SweepGuide { extent, path }
     enum SweepOrientation {
         Direction(f0),
         Surface(f0),
@@ -712,13 +292,5 @@ collect_fields! {
         Profile(f0),
         Generated { shape, turn: _ },
     }
-}
-
-impl Walk for Twist {
-    fn walk<'a>(&'a self, into: &mut Collect<'a, '_>) -> Result<(), CodecError> {
-        match self {
-            Self::Law(f0) => f0.walk(into),
-            Self::Angle(f0) => f0.walk(into),
-        }
-    }
+    enum Twist { Law(f0), Angle(f0) }
 }

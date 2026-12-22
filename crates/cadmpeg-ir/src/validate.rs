@@ -331,12 +331,7 @@ const EAGER_RECORDS: usize = 4096;
 
 /// The number of records of `ir`'s model arenas.
 fn record_count(ir: &CadIr) -> usize {
-    macro_rules! count_records {
-        ($($field:ident: $ty:ty, $home:ident, $doc:literal, [$($attribute:meta),*] $(, [$($schema_attr:meta),*])?;)*) => {
-            0 $(+ ir.$home.$field.len())*
-        };
-    }
-    crate::document::arena_registry!(count_records)
+    crate::document::arena_lengths(ir).iter().sum()
 }
 
 thread_local! {

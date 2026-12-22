@@ -1911,6 +1911,14 @@ macro_rules! count_arenas {
 /// take the first canonical indices.
 pub(crate) const MODEL_ARENA_COUNT: usize = arena_registry!(count_arenas);
 
+/// The number of records of each model arena of `ir`, by kind index.
+pub(crate) fn arena_lengths(ir: &CadIr) -> [usize; MODEL_ARENA_COUNT] {
+    macro_rules! lengths {
+        ($($field:ident: $ty:ty, $home:ident, $doc:literal, [$($attribute:meta),*] $(, [$($schema_attr:meta),*])?;)*) => {[$(ir.$home.$field.len()),*]};
+    }
+    arena_registry!(lengths)
+}
+
 arena_registry!(assert_entity_schemas);
 every_arena_registry!(assert_arena_records);
 every_arena_registry!(declare_document_arenas);

@@ -2058,13 +2058,14 @@ fn plan_cadir_core<'a>(
         if owned.is_none() && !modified_after_clean && input.bounds_clean {
             (None, crate::bounds::Measured::default())
         } else {
-            match crate::hash::probe_canonical_bounds(current) {
+            match crate::hash::probe_bounds(current, crate::bounds::probe::Floats::Refused) {
                 Ok(measured) => (None, measured),
                 Err(refusal) => {
                     let (ir, unwritable) =
                         without_unwritable_records(ctx, current, &refusal, &mut native)?;
                     losses.extend(unwritable);
-                    let measured = crate::hash::probe_canonical_bounds(&ir);
+                    let measured =
+                        crate::hash::probe_bounds(&ir, crate::bounds::probe::Floats::Refused);
                     debug_assert!(
                         measured.is_ok(),
                         "a document without each record whose canonical JSON alone is refused \
@@ -2482,7 +2483,7 @@ fn restate_expressions_past_the_bound(
             value_unwritable(CadirEncoder::NAME, &reason, [seed.id])
         })
         .collect();
-    let measured = crate::hash::probe_canonical_bounds(&*ir)
+    let measured = crate::hash::probe_bounds(&*ir, crate::bounds::probe::Floats::Refused)
         .map_err(|error| CodecError::Malformed(error.to_string()))?;
     Ok((losses, measured.records))
 }

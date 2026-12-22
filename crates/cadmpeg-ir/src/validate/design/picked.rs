@@ -262,13 +262,6 @@ fn position(topology: &StateTopology<'_>, vertex: &str) -> Option<Point3> {
     Some(topology.points.get(point)?.position().get())
 }
 
-pub(super) fn literal<T: Copy>(dimension: &Dimension<T>) -> Option<T> {
-    match dimension {
-        Dimension::Literal(value) => Some(*value),
-        Dimension::Parameter(_) | Dimension::Negated(_) => None,
-    }
-}
-
 /// The checks of one feature definition.
 struct Probe<'p, 'a> {
     index: &'p DesignIndex<'a>,
@@ -412,8 +405,8 @@ impl<'a> Probe<'_, 'a> {
                 if let Some(FlangeWidth::FromEnds { first, second }) = &flange.width {
                     self.setbacks_fit(
                         &flange.edges,
-                        first.as_ref().and_then(literal),
-                        second.as_ref().and_then(literal),
+                        first.as_ref().and_then(Dimension::literal),
+                        second.as_ref().and_then(Dimension::literal),
                     );
                 }
             }
@@ -423,8 +416,8 @@ impl<'a> Probe<'_, 'a> {
                 ..
             } => self.setbacks_fit(
                 edges,
-                first.as_ref().and_then(literal),
-                second.as_ref().and_then(literal),
+                first.as_ref().and_then(Dimension::literal),
+                second.as_ref().and_then(Dimension::literal),
             ),
             _ => {}
         }
