@@ -1083,3 +1083,100 @@ fn a_non_visible_namespace_carrier_charges_its_visibility() {
         loss.message
     );
 }
+
+#[test]
+fn topology_bound_cylinder_winding_sums_each_loop_with_its_holes() {
+    let face = 7u32;
+    let plane = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
+        cadmpeg_ir::geometry::analytic::PlaneSurface::try_new(
+            Point3::new(0.0, 0.0, 0.0),
+            Vector3::new(0.0, 0.0, 1.0),
+            Vector3::new(1.0, 0.0, 0.0),
+        )
+        .expect("valid PlaneSurface fixture"),
+    ));
+    let line = CurveGeometry::Solved(SolvedCurveGeometry::Line(
+        cadmpeg_ir::geometry::analytic::LineCurve::try_new(
+            Point3::new(0.0, 0.0, 0.0),
+            Vector3::new(1.0, 0.0, 0.0),
+        )
+        .expect("valid LineCurve fixture"),
+    ));
+    let boundary = (1..=8).map(|id| (id, &line)).collect::<BTreeMap<_, _>>();
+    let build = |outer: [[f64; 2]; 4], hole: [[f64; 2]; 4]| {
+        let mut vertices = BTreeMap::new();
+        let mut incidence = BTreeMap::new();
+        // Build explicitly to avoid wrap arithmetic confusion.
+        let mut add_loop_exact = |first_vertex: u32, first_curve: u32, points: [[f64; 2]; 4]| {
+            let half_edges = (0..4)
+                .map(|offset| crate::topology::HalfEdgeId {
+                    curve_id: first_curve + offset,
+                    side: crate::topology::Side::Zero,
+                })
+                .collect::<Vec<_>>();
+            for (offset, point) in points.into_iter().enumerate() {
+                let vertex_offset = u32::try_from(offset).expect("four loop offsets");
+                let vertex = first_vertex + vertex_offset;
+                vertices.insert(vertex, [point[0], point[1], 0.0]);
+                let next = first_vertex + ((vertex_offset + 1) % 4);
+                let half_edge = half_edges[offset];
+                incidence.insert(
+                    half_edge,
+                    crate::topology::HalfEdgeVertexIncidence {
+                        half_edge,
+                        start_vertex_id: std::num::NonZeroU32::new(vertex)
+                            .expect("one-based vertex"),
+                        end_vertex_id: Some(
+                            std::num::NonZeroU32::new(next).expect("one-based vertex"),
+                        ),
+                    },
+                );
+            }
+            crate::test_support::closed_loop(
+                Some(std::num::NonZeroU32::new(face).expect("one-based face")),
+                half_edges,
+            )
+        };
+        let outer_loop = add_loop_exact(1, 1, outer);
+        let hole_loop = add_loop_exact(5, 5, hole);
+        (outer_loop, hole_loop, vertices, incidence)
+    };
+    let outer = [[0.0, 0.0], [0.0, 2.051], [3.381, 2.051], [3.381, 0.0]];
+    let hole = [[0.5, 0.5], [1.5, 0.5], [1.5, 1.5], [0.5, 1.5]];
+    let (outer_loop, hole_loop, vertices, incidence) = build(outer, hole);
+    let incidence_refs = incidence
+        .iter()
+        .map(|(id, binding)| (*id, binding))
+        .collect::<BTreeMap<_, _>>();
+    let scan = crate::test_support::empty_container_scan();
+    assert_eq!(
+        topology_bound_cylinder_reversed(
+            face,
+            &[&outer_loop, &hole_loop],
+            &plane,
+            &scan,
+            &boundary,
+            &vertices,
+            &incidence_refs,
+        ),
+        Some(true)
+    );
+    let reversed_outer = [[0.0, 0.0], [3.381, 0.0], [3.381, 2.051], [0.0, 2.051]];
+    let (outer_loop, hole_loop, vertices, incidence) = build(reversed_outer, hole);
+    let incidence_refs = incidence
+        .iter()
+        .map(|(id, binding)| (*id, binding))
+        .collect::<BTreeMap<_, _>>();
+    assert_eq!(
+        topology_bound_cylinder_reversed(
+            face,
+            &[&outer_loop, &hole_loop],
+            &plane,
+            &scan,
+            &boundary,
+            &vertices,
+            &incidence_refs,
+        ),
+        Some(false)
+    );
+}

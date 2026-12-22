@@ -586,8 +586,10 @@ fn topology_bound_cylinder_reversed(
     solved_vertices: &BTreeMap<u32, [f64; 3]>,
     incidence: &BTreeMap<HalfEdgeId, &crate::topology::HalfEdgeVertexIncidence>,
 ) -> Option<bool> {
-    let mut polygon: Vec<[f64; 2]> = Vec::new();
+    let mut total_twice_area: f64 = 0.0;
+    let mut scale = 1.0_f64;
     for lp in loops {
+        let mut polygon: Vec<[f64; 2]> = Vec::new();
         for half_edge in lp.half_edges() {
             let binding = incidence.get(half_edge)?;
             let start = *solved_vertices.get(&binding.start_vertex_id.get())?;
@@ -632,22 +634,21 @@ fn topology_bound_cylinder_reversed(
                 polygon.push(point);
             }
         }
+        if polygon.len() < 3 {
+            return None;
+        }
+        let mut twice_area: f64 = 0.0;
+        for index in 0..polygon.len() {
+            let [first_u, first_v] = polygon[index];
+            let [second_u, second_v] = polygon[(index + 1) % polygon.len()];
+            twice_area += first_u * second_v - second_u * first_v;
+        }
+        for value in polygon.iter().flatten() {
+            scale = scale.max(value.abs());
+        }
+        total_twice_area += twice_area;
     }
-    if polygon.len() < 3 {
-        return None;
-    }
-    let mut twice_area: f64 = 0.0;
-    for index in 0..polygon.len() {
-        let [first_u, first_v] = polygon[index];
-        let [second_u, second_v] = polygon[(index + 1) % polygon.len()];
-        twice_area += first_u * second_v - second_u * first_v;
-    }
-    let scale = polygon
-        .iter()
-        .flatten()
-        .map(|value| value.abs())
-        .fold(1.0, f64::max);
-    (twice_area.abs() > EPS_AGREE * scale * scale).then_some(twice_area > 0.0)
+    (total_twice_area.abs() > EPS_AGREE * scale * scale).then_some(total_twice_area > 0.0)
 }
 
 /// Solved vertex points of each face, in vertex-identifier order.
