@@ -2592,6 +2592,42 @@ The same two-edge ambiguity can remain after the candidate-boundary, deletion, a
 
 **Note.** The decoder retains these members in the native table document. A `default` or `isCustom` value `true` and each member of `cachedRevIds` emit `configuration.member-unassigned`.
 
+### DR-1286. Empty part-number cell of a configuration row
+
+**Question.** Does an empty `Part Number` cell of a configuration row state that the part number of the row is the row name?
+
+**Known.** `f3d.md` §3.1 "**Component property groups.**" gives the stored part number of the root component. With an empty `Part Number` cell in the active row, the root component stores the name of that row, also when another row becomes active. The decoder reads an empty cell of a row that is not active as the row name.
+
+**Need.** A saved table with two rows that have empty `Part Number` cells. Rename one row, then save the design once with each row active. Compare the stored part number of the root component with the old name and the new name of the active row.
+
+**Conflict.** None.
+
+**Note.** The decoder reports `configuration.part-number-name-assumed` for each empty `Part Number` cell of a row that is not active. An empty cell of the active row with a stored part number other than the row name reports `configuration.property-unprojected`.
+
+### DR-1287. Component property sets with a name
+
+**Question.** What do the properties of a component property group with a nonempty set name state, and what do the properties of the empty set name other than `Part Number` and `Description` state?
+
+**Known.** `f3d.md` §3.1 "**Component property groups.**" gives the form of a group and assigns `Part Number` and `Description` of the empty set name. A group with a nonempty set name has the same form.
+
+**Need.** A saved component with one custom property in a named set and one more built-in property. Record each set name, property name, and value, and compare them with the stored groups.
+
+**Conflict.** None.
+
+**Note.** The decoder reports `assembly.component-property-unassigned` for each property of a named set, and for each property of the empty set name other than `Part Number` and `Description`.
+
+### DR-1289. Text in the head of a component aggregate
+
+**Question.** What does the LP-UTF16 text in the head of a component aggregate of type version `20` or `21` state?
+
+**Known.** `f3d.md` §3.1 "**Component property groups.**" gives the position of the text, after the property block and before the byte that is `0` or `1`. The text is two decimal numbers joined by an underscore. Other type versions store no text at this position.
+
+**Need.** Two designs saved by a build that writes type version `20` or `21`, which differ in one component setting. Compare the text of the two saves.
+
+**Conflict.** None.
+
+**Note.** The decoder moves past the text and does not report it.
+
 ### DR-205. Entries of a modeled extended Thread prefix
 
 **Question.** What do the two u64 values of each 16-byte entry after the entry count of an extended Thread prefix state?

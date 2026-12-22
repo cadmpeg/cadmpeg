@@ -2327,6 +2327,117 @@ pub(crate) fn attach_history_container_owners(
     }
 }
 
+/// States on each definition of `model` the part number and the description
+/// that its component definition record stores. The file's root definition
+/// states those of the root component of the one Design stream that states
+/// components, where no occurrence places a definition of that component.
+/// An only component is the root component. An empty text states no value.
+/// The losses name what the definitions do not state.
+pub(crate) fn state_component_properties(
+    model: &mut cadmpeg_ir::document::Model,
+    components: &BTreeMap<String, StreamComponents>,
+) -> Vec<LossNote> {
+    let mut definition_at = model
+        .product_definitions
+        .iter()
+        .enumerate()
+        .map(|(at, definition)| (definition.id.clone(), at))
+        .collect::<BTreeMap<_, _>>();
+    let placed = model
+        .occurrences
+        .iter()
+        .map(|occurrence| occurrence.prototype.clone())
+        .collect::<BTreeSet<_>>();
+    let mut unread = 0;
+    let (mut unassigned, mut unplaced) = (Vec::new(), Vec::new());
+    for (scope, stream) in components {
+        unread += stream.unread_properties;
+        let root = stream
+            .root_component
+            .or_else(|| match stream.roots.len() {
+                1 => stream.roots.keys().next().copied(),
+                _ => None,
+            })
+            .filter(|_| components.len() == 1);
+        for (record, properties) in &stream.properties {
+            unassigned.extend(
+                properties
+                    .unassigned
+                    .iter()
+                    .map(|(set, name)| format!("{set:?} {name:?} of {scope} record {record}")),
+            );
+            let part_number = properties
+                .part_number
+                .as_ref()
+                .filter(|text| !text.is_empty());
+            let description = properties
+                .description
+                .as_ref()
+                .filter(|text| !text.is_empty());
+            if part_number.is_none() && description.is_none() {
+                continue;
+            }
+            let own = stream
+                .roots
+                .get(record)
+                .map(|root| crate::record_ids::neutral_component_id(&root.context_uuid))
+                .filter(|id| definition_at.contains_key(id));
+            let file = (root == Some(*record)
+                && own.as_ref().is_none_or(|id| !placed.contains(id)))
+            .then(|| crate::tree::file_root(model).id.clone());
+            if let Some(file) = &file {
+                let last = model.product_definitions.len() - 1;
+                definition_at.entry(file.clone()).or_insert(last);
+            }
+            let mut stated = own.is_some() || file.is_some();
+            for at in own
+                .iter()
+                .chain(&file)
+                .filter_map(|id| definition_at.get(id))
+            {
+                let definition = &mut model.product_definitions[*at];
+                stated &= state_text(&mut definition.part_number, part_number)
+                    & state_text(&mut definition.description, description);
+            }
+            if !stated {
+                unplaced.push(format!("{scope} record {record}"));
+            }
+        }
+    }
+    [
+        (
+            F3dLossCode::ComponentPropertiesUnread,
+            unread,
+            "component definition record(s) hold property groups that are not read; their components state no part number and no description from them".to_owned(),
+        ),
+        (
+            F3dLossCode::ComponentPropertyUnassigned,
+            unassigned.len(),
+            format!(
+                "stored component propert(ies) of a named property set, or of a name other than Part Number and Description, are not stated: {}",
+                unassigned.join("; ")
+            ),
+        ),
+        (
+            F3dLossCode::ComponentPropertiesUnplaced,
+            unplaced.len(),
+            format!(
+                "component(s) store a part number or a description that no product definition states: {}",
+                unplaced.join("; ")
+            ),
+        ),
+    ]
+    .into_iter()
+    .filter(|(_, count, _)| *count != 0)
+    .map(|(code, count, what)| code.note(format!("{count} {what}")))
+    .collect()
+}
+
+/// States `value` in `field`; false where `field` holds another value.
+fn state_text(field: &mut Option<String>, value: Option<&String>) -> bool {
+    value.is_none_or(|value| field.get_or_insert_with(|| value.clone()) == value)
+}
+
 /// A Fusion component, which holds bodies and occurrences alike and has no
 /// kind, stored in its design.
 fn component_definition(id: ProductDefinitionId, bodies: Vec<BodyId>) -> ProductDefinition {
@@ -2578,6 +2689,7 @@ mod tests {
     mod path_poses;
 
     use crate::design::test_support::identity_matrix;
+    use crate::loss::F3dLossCode;
     use crate::records::feature::{
         assembly_features::{
             DesignComponentOccurrence, DesignCopyPasteComponentOperation,
@@ -2659,6 +2771,208 @@ mod tests {
                 ..Default::default()
             },
         )])
+    }
+
+    fn properties(
+        part_number: &str,
+        description: Option<&str>,
+        unassigned: &[(&str, &str)],
+    ) -> crate::design::decode::component_properties::ComponentProperties {
+        crate::design::decode::component_properties::ComponentProperties {
+            part_number: Some(part_number.to_owned()),
+            description: description.map(str::to_owned),
+            unassigned: unassigned
+                .iter()
+                .map(|(set, name)| ((*set).to_owned(), (*name).to_owned()))
+                .collect(),
+        }
+    }
+
+    fn stated(model: &cadmpeg_ir::document::Model) -> Vec<(&str, Option<&str>, Option<&str>)> {
+        model
+            .product_definitions
+            .iter()
+            .map(|definition| {
+                (
+                    definition.id.as_str(),
+                    definition.part_number.as_deref(),
+                    definition.description.as_deref(),
+                )
+            })
+            .collect()
+    }
+
+    /// The model that holds a definition of each context in `defined`, with
+    /// an occurrence of each context in `placed`.
+    fn component_model(defined: &[&str], placed: &[&str]) -> cadmpeg_ir::document::Model {
+        let id = |context: &str| crate::record_ids::neutral_component_id(&guid(context));
+        let mut model = cadmpeg_ir::document::Model::default();
+        for context in defined {
+            model
+                .product_definitions
+                .push(super::component_definition(id(context), Vec::new()));
+        }
+        for (ordinal, context) in placed.iter().enumerate() {
+            model.occurrences.push(Occurrence::new(
+                cadmpeg_ir::ids::OccurrenceId::mint(format!("f3d:test:occurrence#{ordinal}"))
+                    .unwrap(),
+                id(context),
+                None,
+            ));
+        }
+        model
+    }
+
+    /// The part numbers that `model` states after each `(record, part number)`
+    /// of `stored` is stated, and the codes of the losses.
+    fn state(
+        model: &mut cadmpeg_ir::document::Model,
+        root: Option<u64>,
+        stored: &[(u64, &str)],
+    ) -> Vec<cadmpeg_ir::report::loss::LossKind> {
+        let mut components = two_component_stream(root);
+        components.values_mut().next().unwrap().properties = stored
+            .iter()
+            .map(|(record, part_number)| (*record, properties(part_number, None, &[])))
+            .collect();
+        super::state_component_properties(model, &components)
+            .into_iter()
+            .map(|loss| loss.code)
+            .collect()
+    }
+
+    #[test]
+    fn a_component_definition_and_the_file_root_state_their_stored_properties() {
+        let mut components = two_component_stream(Some(276));
+        components.values_mut().next().unwrap().properties = BTreeMap::from([
+            (159, properties("B-1", Some("Bracket plate"), &[])),
+            (276, properties("A-1", Some(""), &[])),
+        ]);
+        let bracket = crate::record_ids::neutral_component_id(&guid(COMPONENT_CONTEXT));
+        let mut model = component_model(&[COMPONENT_CONTEXT], &[COMPONENT_CONTEXT]);
+        assert!(super::state_component_properties(&mut model, &components).is_empty());
+        assert_eq!(
+            stated(&model),
+            [
+                (bracket.as_str(), Some("B-1"), Some("Bracket plate")),
+                (crate::tree::file_root_id().as_str(), Some("A-1"), None),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_placed_root_component_states_its_properties_on_its_own_definition() {
+        let root = crate::record_ids::neutral_component_id(&guid(ROOT_CONTEXT));
+        let mut model = component_model(&[ROOT_CONTEXT], &[ROOT_CONTEXT]);
+        assert!(state(&mut model, Some(276), &[(276, "A-1")]).is_empty());
+        assert_eq!(stated(&model), [(root.as_str(), Some("A-1"), None)]);
+    }
+
+    #[test]
+    fn the_file_root_also_states_the_properties_of_an_unplaced_root_component() {
+        let root = crate::record_ids::neutral_component_id(&guid(ROOT_CONTEXT));
+        let mut model = component_model(&[ROOT_CONTEXT], &[]);
+        assert!(state(&mut model, Some(276), &[(276, "A-1")]).is_empty());
+        assert_eq!(
+            stated(&model),
+            [
+                (root.as_str(), Some("A-1"), None),
+                (crate::tree::file_root_id().as_str(), Some("A-1"), None),
+            ]
+        );
+    }
+
+    #[test]
+    fn an_only_component_is_the_root_component() {
+        let mut components = two_component_stream(None);
+        let stream = components.values_mut().next().unwrap();
+        stream.roots.retain(|record, _| *record == 276);
+        stream.properties = BTreeMap::from([(276, properties("A-1", None, &[]))]);
+        let mut model = cadmpeg_ir::document::Model::default();
+        assert!(super::state_component_properties(&mut model, &components).is_empty());
+        assert_eq!(
+            stated(&model),
+            [(crate::tree::file_root_id().as_str(), Some("A-1"), None)]
+        );
+    }
+
+    #[test]
+    fn an_empty_stored_property_states_no_value_and_no_definition() {
+        let mut components = two_component_stream(Some(276));
+        components.values_mut().next().unwrap().properties =
+            BTreeMap::from([(276, properties("", Some(""), &[]))]);
+        let mut model = cadmpeg_ir::document::Model::default();
+        assert!(super::state_component_properties(&mut model, &components).is_empty());
+        assert!(model.product_definitions.is_empty());
+    }
+
+    #[test]
+    fn stored_properties_that_no_definition_states_are_named_by_a_loss() {
+        let unplaced = [F3dLossCode::ComponentPropertiesUnplaced.kind()];
+        let mut model = cadmpeg_ir::document::Model::default();
+        assert_eq!(state(&mut model, Some(276), &[(159, "B-1")]), unplaced);
+        assert_eq!(state(&mut model, None, &[(276, "A-1")]), unplaced);
+        let mut two_streams = two_component_stream(Some(276));
+        two_streams.values_mut().next().unwrap().properties =
+            BTreeMap::from([(276, properties("A-1", None, &[]))]);
+        two_streams.insert("f3d:other".to_owned(), StreamComponents::default());
+        let losses = super::state_component_properties(&mut model, &two_streams);
+        assert_eq!(losses.len(), 1);
+        assert_eq!(losses[0].code, unplaced[0]);
+        assert!(model.product_definitions.is_empty());
+    }
+
+    #[test]
+    fn two_records_of_one_definition_keep_the_first_value_and_name_the_other() {
+        let mut components = two_component_stream(Some(276));
+        let stream = components.values_mut().next().unwrap();
+        let shared = stream.roots[&159].clone();
+        stream.roots.insert(160, shared);
+        stream.properties = BTreeMap::from([
+            (159, properties("B-1", None, &[])),
+            (160, properties("B-2", Some("Bracket plate"), &[])),
+        ]);
+        let mut model = component_model(&[COMPONENT_CONTEXT], &[COMPONENT_CONTEXT]);
+        let losses = super::state_component_properties(&mut model, &components);
+        assert_eq!(losses.len(), 1);
+        assert_eq!(
+            losses[0].code,
+            F3dLossCode::ComponentPropertiesUnplaced.kind()
+        );
+        assert!(
+            losses[0].message.ends_with("record 160"),
+            "{}",
+            losses[0].message
+        );
+        assert_eq!(model.product_definitions.len(), 1);
+        assert_eq!(
+            (stated(&model)[0].1, stated(&model)[0].2),
+            (Some("B-1"), Some("Bracket plate"))
+        );
+    }
+
+    #[test]
+    fn unread_and_unassigned_properties_are_named_by_a_loss() {
+        let mut components = two_component_stream(Some(276));
+        let stream = components.values_mut().next().unwrap();
+        stream.unread_properties = 1;
+        stream.properties = BTreeMap::from([(
+            276,
+            properties("", None, &[("BOARD", "Value"), ("", "Finish")]),
+        )]);
+        let mut model = cadmpeg_ir::document::Model::default();
+        let losses = super::state_component_properties(&mut model, &components);
+        let [unread, unassigned] = losses.as_slice() else {
+            panic!("two losses: {losses:?}")
+        };
+        assert_eq!(unread.code, F3dLossCode::ComponentPropertiesUnread.kind());
+        assert_eq!(
+            unassigned.code,
+            F3dLossCode::ComponentPropertyUnassigned.kind()
+        );
+        for named in ["\"BOARD\" \"Value\"", "\"\" \"Finish\""] {
+            assert!(unassigned.message.contains(named), "{}", unassigned.message);
+        }
     }
 
     fn ownership_layout(body: u64, component: u64) -> Vec<u8> {
