@@ -251,6 +251,19 @@ impl<'a> Walk<'a> {
             };
             self.stated.insert(record);
             self.marks.push((format!("{path}.resolved"), exactness));
+            // The rule of an operand group states the sets of all the groups
+            // that its seeds name.
+            let rule = value.pointer("/terms/0/rule/value").and_then(Value::as_str);
+            if rule == Some("f3d:operand_group") {
+                let seeds = value.pointer("/terms/0/seeds").and_then(Value::as_array);
+                let records = seeds
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|seed| self.group(seed))
+                    .map(|(record, _)| record)
+                    .collect::<Vec<_>>();
+                self.stated.extend(records);
+            }
         }
         let result = value.get("resolved").is_some();
         let mut within = |key: &str, value: &Value| {

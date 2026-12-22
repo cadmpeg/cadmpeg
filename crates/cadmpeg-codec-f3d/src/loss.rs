@@ -549,6 +549,10 @@ pub(crate) enum F3dLossCode {
     /// reference tails names body browser nodes that bind no body, so those
     /// picks stay native.
     FeatureBodyTailUnbound,
+    /// An operand group selects a set that differs from what its members state
+    /// each, and the stored input state does not hold every entity of that
+    /// set, so the selection states no resolved set.
+    FeatureOperandSetIncomplete,
     /// A pick resolves to entities of a state that the document does not
     /// store at the anchor of its selection, so the pick keeps its native
     /// reference and states no resolved entity.
@@ -1907,6 +1911,7 @@ impl F3dLossCode {
             Self::FeatureDesignOperandOmitted => "feature.design-operand-omitted",
             Self::FeatureDesignOperandNative => "feature.design-operand-native",
             Self::FeatureBodyTailUnbound => "feature.body-tail-unbound",
+            Self::FeatureOperandSetIncomplete => "feature.operand-set-incomplete",
             Self::FeaturePickStateUnstored => "feature.pick-state-unstored",
             Self::FeatureBodyTailSlotAssumed => "feature.body-tail-slot-assumed",
             Self::FeatureBodyDesignLinkAssumed => "feature.body-design-link-assumed",
@@ -2903,6 +2908,7 @@ impl F3dLossCode {
             | Self::FeatureDesignOperandOmitted
             | Self::FeatureDesignOperandNative
             | Self::FeatureBodyTailUnbound
+            | Self::FeatureOperandSetIncomplete
             | Self::FeaturePickStateUnstored
             | Self::FeatureBodyTailSlotAssumed
             | Self::FeatureBodyDesignLinkAssumed
@@ -3569,6 +3575,7 @@ impl F3dLossCode {
             | Self::FeatureDesignOperandOmitted
             | Self::FeatureDesignOperandNative
             | Self::FeatureBodyTailUnbound
+            | Self::FeatureOperandSetIncomplete
             | Self::FeaturePickStateUnstored
             | Self::FeatureBodyTailSlotAssumed
             | Self::FeatureBodyDesignLinkAssumed
@@ -4423,6 +4430,7 @@ mod tests {
                 "feature.design-operand-omitted",
                 "feature.design-operand-native",
                 "feature.body-tail-unbound",
+                "feature.operand-set-incomplete",
                 "feature.pick-state-unstored",
                 "feature.body-tail-slot-assumed",
                 "feature.body-design-link-assumed",

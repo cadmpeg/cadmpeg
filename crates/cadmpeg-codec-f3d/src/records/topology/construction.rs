@@ -70,7 +70,9 @@ pub(crate) struct DesignGroupSelection {
     pub(crate) entity: DesignGroupEntity,
     /// The history state that the slots name.
     pub(crate) state_id: i64,
-    /// The entity of each member, in member order, where one is its own.
+    /// The entity of each member, in member order, where one is its own. It is
+    /// empty where [`Self::slots`] are the several faces of a body that limits
+    /// an extrusion or a revolution.
     pub(crate) member_slots: Vec<Option<i64>>,
     /// The entities that the members select together, where no member is left
     /// out.

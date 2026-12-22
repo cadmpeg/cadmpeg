@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Lower a design scope to the records used by the `SolidCraft` writer.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, BTreeSet};
+use std::rc::Rc;
 
 use cadmpeg_core::decode::{u64_from_index, ResourceLimits};
 use cadmpeg_core::CodecError;
@@ -71,6 +72,12 @@ pub(super) struct Lineage {
     pub has_untracked_bodies: bool,
     /// Bodies each feature modifies, when the writer recorded them.
     pub feature_targets: BTreeMap<FeatureId, Vec<String>>,
+    /// Write the named edges of a set that is not stated whole. Set where the
+    /// design cannot be written otherwise.
+    pub write_partial_sets: bool,
+    /// Set when a feature is refused for such a set. All attempts at one
+    /// document share it.
+    pub refused_partial_set: Rc<Cell<bool>>,
 }
 
 pub(super) enum ProducerMeta {

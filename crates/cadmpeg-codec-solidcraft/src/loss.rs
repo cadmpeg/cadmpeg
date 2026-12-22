@@ -89,6 +89,10 @@ pub(crate) enum SolidcraftLossCode {
     SplitSideInferred,
     /// The writer replaced an unsupported result or history prefix with STEP.
     WriterHistoryStepFallback,
+    /// A fillet or chamfer is written with only the edges its members name,
+    /// since the source selects a set that nothing states and no stored result
+    /// can replace the feature.
+    WriterSelectionPartial,
     /// A text parameter has no numeric value, so the writer omits it.
     WriterTextParameterOmitted,
     /// The sheet's parameters remain editable without the sheet layout.
@@ -142,6 +146,7 @@ impl SolidcraftLossCode {
         Self::PendingChangeUnread,
         Self::SplitSideInferred,
         Self::WriterHistoryStepFallback,
+        Self::WriterSelectionPartial,
         Self::WriterTextParameterOmitted,
         Self::WriterSpreadsheetLayoutOmitted,
         Self::WriterSketchTextOmitted,
@@ -188,6 +193,7 @@ impl SolidcraftLossCode {
             Self::PendingChangeUnread => "document.pending-change-unread",
             Self::SplitSideInferred => "history.split-side-inferred",
             Self::WriterHistoryStepFallback => "writer.history-step-fallback",
+            Self::WriterSelectionPartial => "writer.selection-partial",
             Self::WriterTextParameterOmitted => "writer.text-parameter-omitted",
             Self::WriterSpreadsheetLayoutOmitted => "writer.spreadsheet-layout-omitted",
             Self::WriterSketchTextOmitted => "writer.sketch-text-omitted",
@@ -240,6 +246,7 @@ impl SolidcraftLossCode {
             | Self::WriterHistoryStepFallback
             | Self::WriterSketchTextOmitted
             | Self::WriterPositionHistoryBaked
+            | Self::WriterSelectionPartial
             | Self::WriterTextParameterOmitted => Severity::Warning,
             Self::DocumentUnreadable => Severity::Error,
         }
@@ -262,6 +269,7 @@ impl SolidcraftLossCode {
             | Self::SketchConstraintNative
             | Self::SplitSideInferred
             | Self::WriterHistoryStepFallback
+            | Self::WriterSelectionPartial
             | Self::WriterPresentationFeatureOmitted
             | Self::WriterAssemblyMarkerOmitted
             | Self::WriterProductMarkerOmitted
@@ -376,6 +384,7 @@ mod tests {
                 "document.pending-change-unread",
                 "history.split-side-inferred",
                 "writer.history-step-fallback",
+                "writer.selection-partial",
                 "writer.text-parameter-omitted",
                 "writer.spreadsheet-layout-omitted",
                 "writer.sketch-text-omitted",

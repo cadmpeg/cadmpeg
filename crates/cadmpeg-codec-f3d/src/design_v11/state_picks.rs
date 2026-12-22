@@ -59,6 +59,7 @@ use cadmpeg_ir::Exactness;
 
 use self::tail_slots::{TailBodies, TailSlot};
 use super::exactness::{self, Mark};
+use super::read;
 use super::records::Records;
 use crate::design::decode::body_reference_tails::TailBodyNodes;
 use crate::design::unique;
@@ -72,6 +73,18 @@ use crate::records::topology::construction::{
 
 mod body_identity;
 mod tail_slots;
+
+/// What a seed of a term of `rule` picks.
+fn rule_seed_kind(rule: &SelectionRule, expected: ExpectedKind) -> ExpectedKind {
+    let edges = SelectionRule::Of {
+        kind: NameKind::Edge,
+    };
+    if *rule == edges || *rule == read::unheld_face_edges() {
+        ExpectedKind::Face
+    } else {
+        expected
+    }
+}
 
 /// What the picks of a scope read beside its records.
 #[derive(Clone, Copy)]
@@ -1054,7 +1067,9 @@ struct OperandSlots<'a> {
     edges: HashMap<OperandKey<'a>, Option<(Vec<i64>, bool)>>,
     edge_sources: HashMap<OperandKey<'a>, Option<&'a str>>,
     vertices: HashMap<OperandKey<'a>, Option<(Vec<i64>, bool)>>,
-    group_selected: HashMap<OperandKey<'a>, GroupSelected>,
+    /// What each operand group of a scope selects, keyed by `(stream,
+    /// scope_record_index)`.
+    group_selected: HashMap<(&'a str, u32), Vec<GroupSelected>>,
     changed_reference_candidates: HashMap<OperandKey<'a>, Option<Vec<i64>>>,
     member_aliases: HashSet<OperandKey<'a>>,
     member_unresolved: HashMap<OperandKey<'a>, DesignUnresolvedMember>,
@@ -1163,7 +1178,7 @@ impl<'a> OperandSlots<'a> {
         scope_histories: &HashMap<String, String>,
         losses: &mut Vec<LossNote>,
     ) -> Self {
-        let bodies = unique(
+        let mut bodies = unique(
             records
                 .design_body_recipe_operands
                 .iter()
@@ -1281,7 +1296,7 @@ impl<'a> OperandSlots<'a> {
 
         let mut group_faces: HashMap<OperandKey<'a>, Option<(Vec<i64>, bool)>> = HashMap::new();
         let mut group_edges: HashMap<OperandKey<'a>, Option<(Vec<i64>, bool)>> = HashMap::new();
-        let mut group_selected: HashMap<OperandKey<'a>, GroupSelected> = HashMap::new();
+        let mut group_selected: HashMap<(&'a str, u32), Vec<GroupSelected>> = HashMap::new();
         let mut member_aliases: HashSet<OperandKey<'a>> = HashSet::new();
         let mut member_unresolved: HashMap<OperandKey<'a>, DesignUnresolvedMember> = HashMap::new();
         for group in &records.design_construction_operand_groups {
@@ -1291,13 +1306,26 @@ impl<'a> OperandSlots<'a> {
             let Some(stream) = native_stream(&group.id) else {
                 continue;
             };
-            if let Some(first) = group.members().first() {
-                let key = (stream, group.scope_record_index, first.value);
-                group_selected.entry(key).or_insert_with(|| GroupSelected {
+            group_selected
+                .entry((stream, group.scope_record_index))
+                .or_default()
+                .push(GroupSelected {
                     entity: selected.entity,
                     slots: selected.slots.clone(),
                     inferred: selected.inferred,
                 });
+            // No member slots: the members name a body of several faces. A
+            // body recipe member selects every face of that body, so one
+            // candidate face of the recipe does not state where a limit ends.
+            if selected.member_slots.is_empty() {
+                for member in group.members() {
+                    let key = (stream, group.scope_record_index, member.value);
+                    if let Some(Some(recipe)) = bodies.get_mut(&key) {
+                        if recipe.body.is_some() {
+                            recipe.face = None;
+                        }
+                    }
+                }
             }
             for (ordinal, (member, slot)) in group
                 .members()
@@ -4496,17 +4524,10 @@ impl FeatureWalker<'_, '_> {
         &mut self,
         stored: &[&LiveState],
         path_prefix: &str,
-        first_seed_record: Option<u32>,
         members: &mut Members<Picked, O>,
         expected: ExpectedKind,
     ) {
-        let group = first_seed_record.and_then(|record| {
-            self.slots
-                .group_selected
-                .get(&(self.stream, self.scope_record_index, record))
-        });
         let mut picks = members.as_slice().to_vec();
-        let picks_len = picks.len();
         let mut any = false;
         let mut new_marks = Vec::new();
         for (index, pick) in picks.iter_mut().enumerate() {
@@ -4525,14 +4546,27 @@ impl FeatureWalker<'_, '_> {
             if pick.resolved.is_some()
                 || pick.context.is_some()
                 || pick.target != (PickTarget::Native { within: None })
-                || pick.native.is_some()
             {
                 continue;
             }
-            let Some(group) = group.filter(|group| group.slots.len() == picks_len) else {
+            let Some((entity_kind, slot)) = read::held_entity(pick) else {
                 continue;
             };
-            let kind = match group.entity {
+            // Any group of the scope can hold the entity. It is inferred where
+            // every one that holds it is.
+            let mut holding = self
+                .slots
+                .group_selected
+                .get(&(self.stream, self.scope_record_index))
+                .into_iter()
+                .flatten()
+                .filter(|group| group.entity == entity_kind && group.slots.contains(&slot))
+                .peekable();
+            if holding.peek().is_none() {
+                continue;
+            }
+            let inferred = holding.all(|group| group.inferred);
+            let kind = match entity_kind {
                 DesignGroupEntity::Face => EntityKind::Face,
                 DesignGroupEntity::Edge => EntityKind::Edge,
             };
@@ -4548,13 +4582,10 @@ impl FeatureWalker<'_, '_> {
             if !compatible {
                 continue;
             }
-            let Some(entity) = self.states.match_slot(
-                stored,
-                self.prefix,
-                self.brep_source,
-                kind,
-                group.slots[index],
-            ) else {
+            let Some(entity) =
+                self.states
+                    .match_slot(stored, self.prefix, self.brep_source, kind, slot)
+            else {
                 continue;
             };
             pick.resolved = Some(vec![entity]);
@@ -4562,7 +4593,7 @@ impl FeatureWalker<'_, '_> {
             new_marks.push(Mark {
                 feature: self.feature.clone(),
                 field: format!("{path_prefix}.{index}.resolved"),
-                exactness: if group.inferred {
+                exactness: if inferred {
                     Exactness::Inferred
                 } else {
                     Exactness::Derived
@@ -4632,23 +4663,8 @@ impl FeatureWalker<'_, '_> {
                 excluded,
                 resolved,
             } => {
-                let first_seed_record = terms.first().and_then(|term| {
-                    let pick = term.seeds.as_slice().first()?;
-                    let NativeNameValue::Integers(values) = &pick.native.as_ref()?.value else {
-                        return None;
-                    };
-                    let &[value] = values.as_slice() else {
-                        return None;
-                    };
-                    u32::try_from(value).ok()
-                });
                 for (t, term) in terms.iter_mut().enumerate() {
-                    let seed_kind = match term.rule {
-                        SelectionRule::Of {
-                            kind: NameKind::Edge,
-                        } => ExpectedKind::Face,
-                        _ => expected,
-                    };
+                    let seed_kind = rule_seed_kind(&term.rule, expected);
                     self.resolve_members(
                         &stored,
                         &format!("value.{at}.picks.value.terms.{t}.seeds"),
@@ -4658,12 +4674,7 @@ impl FeatureWalker<'_, '_> {
                     );
                 }
                 for (t, term) in excluded.iter_mut().enumerate() {
-                    let seed_kind = match term.rule {
-                        SelectionRule::Of {
-                            kind: NameKind::Edge,
-                        } => ExpectedKind::Face,
-                        _ => expected,
-                    };
+                    let seed_kind = rule_seed_kind(&term.rule, expected);
                     self.resolve_members(
                         &stored,
                         &format!("value.{at}.picks.value.excluded.{t}.seeds"),
@@ -4676,7 +4687,6 @@ impl FeatureWalker<'_, '_> {
                     self.resolve_together(
                         &stored,
                         &format!("value.{at}.picks.value.resolved"),
-                        first_seed_record,
                         members,
                         expected,
                     );

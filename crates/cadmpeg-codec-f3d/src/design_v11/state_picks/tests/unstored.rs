@@ -35,6 +35,7 @@ fn fillet(scope: &str, edges: Option<[&str; 2]>) -> Feature {
     let together = |index: usize, x: f64| {
         let mut pick = cadmpeg_core::json!({
             "target": {"kind": "native", "value": {}},
+            "native": {"codec": "f3d", "value": {"kind": "integers", "value": [1, 20 + index]}},
             "witness": {"point": {"x": x, "y": 0.0, "z": 0.0}, "curves": []}
         });
         if let Some(edges) = edges {

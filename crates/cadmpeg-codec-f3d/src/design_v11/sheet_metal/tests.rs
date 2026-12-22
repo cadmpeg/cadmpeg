@@ -2,7 +2,7 @@
 
 use super::*;
 use crate::design_v11::body::tests::{
-    group, names, scope, scope_at, Document, Stated, SCOPE, STREAM,
+    edge_at, group, names, scope, scope_at, state, Document, Stated, SCOPE, STREAM,
 };
 use crate::loss::F3dLossCode;
 use crate::records::feature::scope::{
@@ -10,10 +10,13 @@ use crate::records::feature::scope::{
 };
 use crate::records::feature::sheet_metal::DesignBaseFlangeOperation;
 use crate::records::sheet_metal_settings::DesignSheetMetalSettings;
+use crate::records::topology::construction::{DesignGroupEntity, DesignGroupSelection};
 use crate::test_support::real;
 use cadmpeg_core::serde_erase::json;
 use cadmpeg_ir::design::selection::Picks;
+use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::scalar::PositiveReal;
+use cadmpeg_ir::units::FinitePoint3;
 use cadmpeg_ir::Exactness;
 
 const EDGES: DesignOperandRole = DesignOperandRole::BODIES_B;
@@ -525,6 +528,37 @@ fn an_edge_flange_states_its_operands_in_their_roles() {
     assert_eq!(flange.height_datum, Some(HeightDatum::InnerSharp));
     assert_eq!(flange.position, Some(BendPosition::AtEdge));
     assert!(sheet(&stated).native_options.is_empty());
+}
+
+#[test]
+fn an_edge_flange_states_the_set_of_its_group_only_where_the_state_holds_it() {
+    let interior = FinitePoint3::new(Point3::new(7.0, 0.0, 0.0)).unwrap();
+    for (held, complete) in [(vec![7, 8], true), (vec![7], false)] {
+        let mut document = flange_document(flange_scope(flange_operation("full_edge", 1, &[])));
+        document.records.design_parameter_scopes[0].input_states = vec![state(
+            4,
+            held.into_iter()
+                .map(|slot| edge_at(slot, interior))
+                .collect(),
+        )];
+        document.records.design_construction_operand_groups[0].selected =
+            Some(DesignGroupSelection {
+                entity: DesignGroupEntity::Edge,
+                state_id: 4,
+                member_slots: vec![Some(7)],
+                slots: vec![7, 8],
+                inferred: false,
+                member_evidence: Vec::new(),
+            });
+        let stated = document.stated();
+        let Picks::Rule { resolved, .. } = &flange(&stated).edges.picks else {
+            panic!("expected the rule of the group")
+        };
+        assert_eq!(
+            resolved.as_ref().map(|set| set.as_slice().len()),
+            complete.then_some(2)
+        );
+    }
 }
 
 #[test]

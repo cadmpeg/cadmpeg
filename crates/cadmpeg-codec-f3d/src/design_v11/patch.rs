@@ -10,9 +10,10 @@ use cadmpeg_ir::design::ops::surface::{Patch, PatchBounds, PatchEdge};
 use cadmpeg_ir::design::options::{
     Boolean, NativeOption, NativeOptions, SectionCondition, SheetOutput, Solidify,
 };
-use cadmpeg_ir::design::selection::Picks;
+use cadmpeg_ir::design::selection::{Ordered, Picks, Unordered};
 
-use super::body::Source;
+use super::body::{Listed, Source};
+use super::read::{Read, Together};
 use crate::design::patch::{self, Bounds, Condition};
 use crate::records::feature::surface_ops::DesignSurfacePatchNormalState;
 
@@ -38,22 +39,33 @@ pub(super) fn patch(
     }
     let bounds = match &stored.bounds {
         Some(Bounds::Sketch(groups)) => {
-            let picks = groups
-                .iter()
-                .map(|group| {
-                    match source
-                        .read
-                        .profile::<cadmpeg_ir::design::selection::Ordered>(scope, group, None)?
-                        .picks
-                    {
-                        Picks::Named(members) => Some(members.into_vec()),
-                        _ => None,
+            let mut listed = Listed::default();
+            let complete = groups.iter().all(|group| {
+                let Some(profile) = source.read.profile::<Ordered>(scope, group, None) else {
+                    return false;
+                };
+                match profile.picks {
+                    Picks::Named(members) => {
+                        listed.add::<Ordered>(members.into_vec(), Together::Alone);
                     }
-                })
-                .collect::<Option<Vec<_>>>()
-                .unwrap_or_default()
-                .concat();
-            PatchBounds::Profile(source.selection(picks, "the boundary"))
+                    // A boundary group that selects more than its members name.
+                    Picks::Rule {
+                        terms, resolved, ..
+                    } => {
+                        let seeds = terms
+                            .into_iter()
+                            .flat_map(|term| term.seeds.into_vec())
+                            .collect();
+                        listed.add(seeds, resolved.map_or(Together::Unheld, Together::Held));
+                    }
+                    Picks::Unread => return false,
+                }
+                true
+            });
+            if !complete {
+                listed = Listed::default();
+            }
+            PatchBounds::Profile(source.combined(listed, true, "the boundary"))
         }
         Some(Bounds::Segments(segments)) => {
             let outer = segments
@@ -85,15 +97,17 @@ pub(super) fn patch(
             condition: None,
         }]),
     };
-    let passing = stored
-        .passing
-        .iter()
-        .flat_map(|group| source.read.members(scope, group))
-        .collect::<Vec<_>>();
+    let mut passing = Listed::default();
+    for group in &stored.passing {
+        passing.add(
+            source.read.members(scope, group),
+            Read::together::<Unordered>(scope, group),
+        );
+    }
     Ok(FeatureOperation::Patch(Box::new(Patch {
         bounds,
         passing: (!passing.is_empty())
-            .then(|| source.selection(passing, "the elements that the patch passes through")),
+            .then(|| source.combined(passing, true, "the elements that the patch passes through")),
         planar: None,
         simplified: None,
         output: SheetOutput {

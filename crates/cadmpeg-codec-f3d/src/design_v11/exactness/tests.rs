@@ -86,10 +86,10 @@ fn a_set_that_the_operation_leaves_out_is_charged() {
     let lost = fillet(&[7, 8], false, &HELD[..1]);
     assert!(lost.marks.is_empty());
     assert!(omits(&lost));
-    // Two entities with one witness are no list of members.
+    // Two entities with one witness are two members: their slots name them.
     let alike = fillet(&[7, 8], false, &[(7, 1.0), (8, 1.0)]);
-    assert!(alike.marks.is_empty());
-    assert!(omits(&alike));
+    assert_eq!(fields(&alike), [("resolved", Exactness::Derived)]);
+    assert!(!omits(&alike));
     // Members that select no set are picks of their own.
     assert!(!omits(&fillet(&[], false, HELD)));
 }
