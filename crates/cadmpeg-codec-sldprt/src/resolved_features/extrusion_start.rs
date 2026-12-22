@@ -209,10 +209,10 @@ fn identified_starts(payload: &[u8], span: std::ops::Range<usize>) -> Vec<(usize
     starts
 }
 
-/// The class tags that the walk of each lane gives the start class, by lane
-/// id. The walk numbers the classes of the lane exactly up to where it stops,
+/// The class tags that the walk of each lane gives the start class, and the end specs that it
+/// read, by lane id. The walk numbers the classes of the lane exactly up to where it stops,
 /// so a lane whose walk stops before it declares the start class has none.
-#[derive(Debug, Default)]
+#[derive(Debug, Default, Clone, PartialEq)]
 pub(crate) struct WalkedStartTags {
     tags: std::collections::HashMap<String, Vec<u16>>,
     ends: std::collections::HashMap<String, Vec<crate::carchive::reader::WalkedEndSpec>>,

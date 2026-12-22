@@ -252,26 +252,26 @@ pub(crate) struct StartOffset {
     pub(crate) span: Option<[f64; 3]>,
 }
 
-/// The end specs whose reversal word is `1`, by extrusion record id.
+/// The end specs whose reversal word is `1`, by extrusion record id. `walked` holds the end specs
+/// of the lane walks.
 pub(crate) fn reversed_end_specs(
     ctx: &DecodeContext<'_>,
     histories: &[crate::records::FeatureHistory],
     lanes: &[FeatureInputLane],
+    walked: &WalkedStartTags,
 ) -> Result<HashMap<String, Vec<EndSpecAnchor>>, cadmpeg_core::CodecError> {
-    Ok(
-        end_specs(ctx, histories, lanes, &WalkedStartTags::default())?
-            .anchors
-            .into_iter()
-            .map(|(record, anchors)| {
-                let reversed = anchors
-                    .into_iter()
-                    .flatten()
-                    .filter(|anchor| anchor.reversed)
-                    .collect();
-                (record, reversed)
-            })
-            .collect(),
-    )
+    Ok(end_specs(ctx, histories, lanes, walked)?
+        .anchors
+        .into_iter()
+        .map(|(record, anchors)| {
+            let reversed = anchors
+                .into_iter()
+                .flatten()
+                .filter(|anchor| anchor.reversed)
+                .collect();
+            (record, reversed)
+        })
+        .collect())
 }
 
 /// What the end specs of an extrusion state in every lane that holds it.
@@ -1995,10 +1995,11 @@ fn walked_end(
     walked: &WalkedEndSpec,
 ) -> Option<(Termination, Option<EndSpecAnchor>, Option<[f64; 3]>)> {
     let payload = &lane.native_payload;
-    let offset = walked.kind_at.checked_sub(end_spec::FIRST_CODE)?;
+    let offset = walked.header.checked_sub(end_spec::ZERO_AFTER_CLASS)?;
     let word = |at: usize| View::u32_le_at(payload, offset + at);
+    let kind = View::u32_le_at(payload, walked.kind_at)?;
     let one_direction = word(end_spec::DIRECTION_COUNT)? == 1;
-    let termination = match (word(end_spec::FIRST_CODE)?, &walked.target) {
+    let termination = match (kind, &walked.target) {
         (1, _) if one_direction => Termination::ThroughAll,
         (2, _) if one_direction => Termination::ThroughNext,
         (3, Some(WalkedEndTarget::Vertex { at, .. })) => Termination::ToVertex {

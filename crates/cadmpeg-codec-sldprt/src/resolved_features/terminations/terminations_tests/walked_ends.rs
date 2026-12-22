@@ -5,24 +5,26 @@ use crate::carchive::reader::{WalkedEndSpec, WalkedEndTarget};
 use crate::resolved_features::extrusion_start::WalkedStartTags;
 use crate::resolved_features::profiles::ExactProfiles;
 use crate::resolved_features::terminations::{
-    extrusion_end_specs, FaceCondition, FaceReference, Termination,
+    end_spec, extrusion_end_specs, reversed_end_specs, FaceCondition, FaceReference, Termination,
 };
 
 /// Where the end type of the lane's end spec stands.
 const KIND_AT: usize = 60;
 
-/// The end spec that the lane of an extrusion gives, where its header has `directions`, the
-/// reversal word 1 and the end type `kind`, no form of the compact scan follows it, and the walk
-/// read one end spec for each of `targets`.
-fn walked(
+/// The history and the lane of an extrusion whose end spec has `directions`, the reversal word 1
+/// and the end type `kind`, `gap` bytes after the first end type's place. No form of the compact
+/// scan follows it, and the walk read one end spec for each of `targets`.
+fn extrusion(
     directions: u32,
     kind: u32,
+    gap: usize,
     targets: &[Option<WalkedEndTarget>],
-) -> crate::resolved_features::terminations::EndSpec {
+) -> (Vec<FeatureHistory>, FeatureInputLane, WalkedStartTags) {
     let mut payload = vec![0_u8; 400];
     payload[KIND_AT - 14..KIND_AT - 10].copy_from_slice(&directions.to_le_bytes());
     payload[KIND_AT - 6] = 1;
-    payload[KIND_AT..KIND_AT + 4].copy_from_slice(&kind.to_le_bytes());
+    payload[KIND_AT] = 3;
+    payload[KIND_AT + gap..KIND_AT + gap + 4].copy_from_slice(&kind.to_le_bytes());
     let histories = vec![FeatureHistory {
         id: "history".into(),
         part_name: None,
@@ -76,21 +78,64 @@ fn walked(
         targets
             .iter()
             .map(|target| WalkedEndSpec {
-                kind_at: KIND_AT,
+                header: KIND_AT - 16,
+                kind_at: KIND_AT + gap,
                 end: 200,
                 target: target.clone(),
             })
             .collect(),
     );
+    (histories, lane, WalkedStartTags::of(&exact))
+}
+
+/// The end spec of [`extrusion`] whose first end type is `kind`.
+fn walked(
+    directions: u32,
+    kind: u32,
+    targets: &[Option<WalkedEndTarget>],
+) -> crate::resolved_features::terminations::EndSpec {
+    let (histories, lane, walked) = extrusion(directions, kind, 0, targets);
     let ctx = cadmpeg_core::decode::test_support::service_decode_context();
-    let mut specs = extrusion_end_specs(
-        &ctx,
-        &histories,
-        std::slice::from_ref(&lane),
-        &WalkedStartTags::of(&exact),
-    )
-    .unwrap();
-    specs.remove("extrusion").expect("the extrusion's end spec")
+    extrusion_end_specs(&ctx, &histories, std::slice::from_ref(&lane), &walked)
+        .unwrap()
+        .remove("extrusion")
+        .expect("the extrusion's end spec")
+}
+
+/// The writer clears the reversal word of the header, also where a second end after a direction's
+/// end states the end type.
+#[test]
+fn the_reversal_of_a_walked_end_stands_in_its_header() {
+    for gap in [0, 18] {
+        let face = WalkedEndTarget::Face {
+            marker: 120,
+            list: None,
+            foreign: false,
+        };
+        let (histories, lane, walked) = extrusion(1, 4, gap, &[Some(face)]);
+        let ctx = cadmpeg_core::decode::test_support::service_decode_context();
+        let lanes = std::slice::from_ref(&lane);
+        let spec = extrusion_end_specs(&ctx, &histories, lanes, &walked)
+            .unwrap()
+            .remove("extrusion")
+            .unwrap();
+        assert!(matches!(spec.termination, Some(Termination::Face { .. })));
+        assert_eq!(spec.reversed, Some(true));
+        let anchors = reversed_end_specs(&ctx, &histories, lanes, &walked)
+            .unwrap()
+            .remove("extrusion")
+            .unwrap();
+        let [anchor] = anchors.as_slice() else {
+            panic!("one end spec: {anchors:?}")
+        };
+        assert_eq!(anchor.offset + end_spec::REVERSAL, KIND_AT - 6);
+        // Without the walk, the writer finds no end spec to clear.
+        let unwalked = WalkedStartTags::default();
+        assert!(reversed_end_specs(&ctx, &histories, lanes, &unwalked)
+            .unwrap()
+            .get("extrusion")
+            .is_none_or(Vec::is_empty));
+    }
 }
 
 #[test]

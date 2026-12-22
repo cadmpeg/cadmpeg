@@ -313,11 +313,13 @@ fn extrusion_block_lead(r: &Reader<'_>, at: usize) -> bool {
 /// `moEndSpec_c`.
 pub(crate) fn endspec(r: &mut Reader<'_>) -> Res<V> {
     let (objects, faces) = (r.trace.len(), r.face_refs.len());
-    let mut kind_at = r.p;
-    let value = endspec_body(r, &mut kind_at)?;
+    let mut place = [r.p; 2];
+    let value = endspec_body(r, &mut place)?;
+    let [header, kind_at] = place;
     let target = end_target(r, objects, faces, &value);
     let end = r.p;
     r.end_specs.push(WalkedEndSpec {
+        header,
         kind_at,
         end,
         target,
@@ -369,7 +371,8 @@ fn end_target(r: &Reader<'_>, objects: usize, faces: usize, value: &V) -> Option
     })
 }
 
-fn endspec_body(r: &mut Reader<'_>, kind_at: &mut usize) -> Res<V> {
+/// The body; `place` takes where the header and the end type stand.
+fn endspec_body(r: &mut Reader<'_>, place: &mut [usize; 2]) -> Res<V> {
     let directed = isclass(r, r.p, &["moDirectionSpec_c"])?;
     if directed {
         r.st.sk.set_end_direction(true);
@@ -389,8 +392,8 @@ fn endspec_body(r: &mut Reader<'_>, kind_at: &mut usize) -> Res<V> {
             r.expect_zeros(DIRECTION_PLANE_TAIL, "direction plane zero bytes")?;
         }
     }
+    *place = [r.p, r.p + 16];
     r.skip(16);
-    *kind_at = r.p;
     let mut typ = r.u32()?;
     let _v = r.u32()?;
     if directed
@@ -401,7 +404,7 @@ fn endspec_body(r: &mut Reader<'_>, kind_at: &mut usize) -> Res<V> {
     {
         // A second end, up to a surface, follows the direction's end.
         r.skip(DIRECTED_SURFACE_GAP);
-        *kind_at = r.p;
+        place[1] = r.p;
         typ = r.u32()?;
         r.u32()?;
     }

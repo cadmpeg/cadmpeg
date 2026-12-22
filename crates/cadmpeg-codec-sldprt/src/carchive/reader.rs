@@ -547,7 +547,10 @@ pub(crate) struct WalkedFaceReference {
 /// One `moEndSpec_c` object read inside an archive walk.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct WalkedEndSpec {
-    /// Where its u32 end type stands.
+    /// Where its sixteen header bytes start: the direction count, the Boolean word and the
+    /// reversal word.
+    pub(crate) header: usize,
+    /// Where the u32 end type stands. A second end after a direction's end states its own.
     pub(crate) kind_at: usize,
     /// Stream position immediately after the object.
     pub(crate) end: usize,
