@@ -151,6 +151,20 @@ fn unchanged(
             .is_some_and(|names| !names.contains_key(&source))
 }
 
+/// The loss of an unchanged corner that selects more than one attachment edge.
+fn unchanged_edges_loss(
+    values: &Operands,
+    node: &Node,
+) -> Option<cadmpeg_ir::report::loss::LossNote> {
+    let count = values.selection_sources.len();
+    (count > 1).then(|| {
+        InventorLossCode::FeatureCornerUnchangedEdgesAssumed.note(format!(
+            "Feature {} selects {count} attachment edges and reads as an unchanged corner because no generated name has its source; the pairing of the edges with bend regions is not stored in a known form.",
+            node.id
+        ))
+    })
+}
+
 fn active_main(node: &Node) -> bool {
     node.active() && !node.flat_pattern
 }
@@ -345,6 +359,7 @@ pub(in crate::feature) fn project(
                 operations.insert(source.id(), operation);
                 item.neutral = true;
                 added += 1;
+                losses.extend(unchanged_edges_loss(&values, &item.node));
             }
         }
         if !item.neutral {

@@ -527,6 +527,22 @@ fn a_corner_between_flanges_with_generated_faces_is_not_unchanged() {
 }
 
 #[test]
+fn an_unchanged_corner_with_several_edges_charges_the_assumption() {
+    let (source, plate, properties) = fixture();
+    let mut values = decode(&source, &plate, &properties).expect("operands");
+    let node = Node::feature(&source.identity, source.id(), 0, None).expect("node");
+    assert_eq!(values.selection_sources.len(), 1);
+    assert!(unchanged_edges_loss(&values, &node).is_none());
+    values.selection_sources.push(32);
+    let loss = unchanged_edges_loss(&values, &node).expect("assumption");
+    assert_eq!(
+        loss.code.local_code(),
+        "feature.corner-unchanged-edges-assumed"
+    );
+    assert!(loss.message.contains("2 attachment edges"));
+}
+
+#[test]
 fn a_corner_cannot_use_another_plates_attachment_collection() {
     let (source, mut plate, properties) = fixture();
     let mut slots: Vec<_> = plate

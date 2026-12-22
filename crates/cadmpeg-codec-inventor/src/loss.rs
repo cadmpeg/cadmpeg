@@ -246,6 +246,8 @@ pub(crate) enum InventorLossCode {
     FeatureCornerSeamNative,
     FeatureCornerSeamControlsAssumed,
     FeatureCornerSeamGapMeasureAssumed,
+    /// A corner with several attachment edges reads as unchanged because no generated name has its source.
+    FeatureCornerUnchangedEdgesAssumed,
     FeatureSheetMetalCornerEffectNative,
     /// Sheet-metal corner rounds retain unresolved fillet operands.
     FeatureSheetMetalCornerRoundOperandsNative,
@@ -781,6 +783,7 @@ impl InventorLossCode {
             Self::FeatureSheetMetalBendControlsNative => "feature.sheet-metal-bend-controls-native",
             Self::FeatureCornerSeamNative => "feature.corner-seam-native",
             Self::FeatureCornerSeamGapMeasureAssumed => "feature.corner-seam-gap-measure-assumed",
+            Self::FeatureCornerUnchangedEdgesAssumed => "feature.corner-unchanged-edges-assumed",
             Self::FeatureCornerSeamControlsAssumed => "feature.corner-seam-controls-assumed",
             Self::FeatureSheetMetalCornerEffectNative => "feature.sheet-metal-corner-effect-native",
             Self::FeatureSheetMetalCornerRoundOperandsNative => {
@@ -1079,6 +1082,7 @@ impl InventorLossCode {
             | Self::FeatureSheetMetalBendControlsNative
             | Self::FeatureCornerSeamNative
             | Self::FeatureCornerSeamGapMeasureAssumed
+            | Self::FeatureCornerUnchangedEdgesAssumed
             | Self::FeatureCornerSeamControlsAssumed
             | Self::FeatureSheetMetalCornerEffectNative
             | Self::FeatureSheetMetalCornerRoundOperandsNative
@@ -1382,6 +1386,7 @@ mod tests {
                 "feature.corner-seam-native",
                 "feature.corner-seam-controls-assumed",
                 "feature.corner-seam-gap-measure-assumed",
+                "feature.corner-unchanged-edges-assumed",
                 "feature.sheet-metal-corner-effect-native",
                 "feature.sheet-metal-corner-round-operands-native",
                 "feature.sheet-metal-corner-controls-retained",
