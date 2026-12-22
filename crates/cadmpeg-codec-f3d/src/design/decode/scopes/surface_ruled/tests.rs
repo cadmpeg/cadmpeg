@@ -67,6 +67,11 @@ fn a_prefix_names_its_owners_and_reference_runs() {
         }
         .read()
         .unwrap();
+        assert_eq!(operation.property_block, property_block);
+        assert_eq!(
+            operation.controls_offset(),
+            usize::try_from(controls_at).unwrap()
+        );
         assert_eq!(operation.alternate_face_offset, controls_at);
         assert_eq!(operation.corner_offset, controls_at + 1);
         assert_eq!(operation.method_offset, controls_at + 25);

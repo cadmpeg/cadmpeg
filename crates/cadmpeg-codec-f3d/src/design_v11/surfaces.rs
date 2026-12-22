@@ -320,14 +320,7 @@ pub(super) fn ruled(
     stored: &DesignRuledSurfaceOperation,
     source: &mut Source<'_>,
 ) -> FeatureOperation {
-    let unmarked_header =
-        source
-            .scope
-            .byte_offset()
-            .checked_add(cadmpeg_core::decode::u64_from_index(
-                crate::layout::surface_ruled_scope_header::LEN,
-            ));
-    if unmarked_header == Some(stored.alternate_face_offset) {
+    if !stored.property_block {
         source.assume(
             F3dLossCode::SurfaceRuledHeaderAssumed,
             "property-block presence byte 0 is read as the end of the header, so the controls start at offset 21 (DR-4209)",

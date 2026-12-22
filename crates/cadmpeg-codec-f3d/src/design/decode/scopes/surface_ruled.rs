@@ -38,11 +38,11 @@ pub(super) fn exact_ruled_surface_operation(
     }
     let mut view = View::over_retained(bytes);
     view.seek(start.checked_add(header::LEN)?)?;
-    match fixed_header[header::PROPERTY_FLAG] {
-        0 => {}
-        1 if view.u32_le()? == 0 => {}
+    let property_block = match fixed_header[header::PROPERTY_FLAG] {
+        0 => false,
+        1 if view.u32_le()? == 0 => true,
         _ => return None,
-    }
+    };
     let controls_at = view.position();
     let fixed = view.take(controls::LEN)?;
     if fixed[controls::ZERO_BYTE] != 0 {
@@ -77,20 +77,12 @@ pub(super) fn exact_ruled_surface_operation(
         .ok()
         .flatten()?;
     view.seek(after_guid)?;
-    if view.take(3)? != [0; 3]
-        || !view.is_empty()
-        || reference_members.first() != Some(&distance_owner_record_index)
-        || reference_members.get(1) != Some(&angle_owner_record_index)
-        || edge_group_record_indices.is_empty()
-        || !edge_group_record_indices
-            .iter()
-            .chain(&input_record_indices)
-            .all(|record_index| reference_members.contains(record_index))
-    {
+    if view.take(3)? != [0; 3] || !view.is_empty() {
         return None;
     }
     let offset = |field: usize| controls_at.checked_add(field).map(u64_from_index);
-    Some(DesignRuledSurfaceOperation {
+    let operation = DesignRuledSurfaceOperation {
+        property_block,
         method,
         method_offset: offset(controls::RULED_TYPE)?,
         corner,
@@ -104,7 +96,10 @@ pub(super) fn exact_ruled_surface_operation(
         input_record_indices,
         entity_guid: Some(entity_guid).filter(|guid| guid.as_str() != NULL_GUID),
         direction: None,
-    })
+    };
+    operation
+        .references_hold(reference_members)
+        .then_some(operation)
 }
 
 fn boolean(byte: u8) -> Option<bool> {

@@ -43,6 +43,34 @@ use cadmpeg_ir::report::check::{Check, Finding};
 use cadmpeg_ir::report::Severity;
 use std::collections::{HashMap, HashSet};
 
+/// Whether the controls of a ruled surface stand after the header that its
+/// property block gives, and its references stand in the scope reference table.
+pub(super) fn ruled_surface_operation_valid(
+    scope: &DesignParameterScope,
+    operation: &records::feature::surface_ops::DesignRuledSurfaceOperation,
+) -> bool {
+    let members = scope
+        .reference_members()
+        .values()
+        .copied()
+        .collect::<Vec<_>>();
+    let at = |field: usize| {
+        scope
+            .byte_offset()
+            .checked_add(u64_from_index(operation.controls_offset() + field))
+    };
+    at(ruled_controls::ALTERNATE_FACE) == Some(operation.alternate_face_offset)
+        && at(ruled_controls::MITERED_CORNER) == Some(operation.corner_offset)
+        && at(ruled_controls::RULED_TYPE) == Some(operation.method_offset)
+        && operation.distance_owner_record_index != operation.angle_owner_record_index
+        && operation.references_hold(&members)
+        && operation.direction.as_ref().is_none_or(|direction| {
+            operation.method == records::feature::surface_ops::DesignRuledSurfaceMethod::Direction
+                && operation.input_record_indices.last() == Some(&direction.carrier_record_index)
+                && members.contains(&direction.selector_record_index)
+        })
+}
+
 /// Validate feature parameter scopes and their paired feature-operation frames.
 /// The links resolve into design-intent records, so a document without them
 /// has nothing to check.
@@ -2524,40 +2552,7 @@ pub(super) fn validate_parameter_scopes(
             _ => true,
         } && match &scope.payload() {
             records::feature::scope::DesignScopePayload::SurfaceRuled(operation) => {
-                [21, 25].iter().any(|controls_at| {
-                    let at = |field: usize| {
-                        scope
-                            .byte_offset()
-                            .checked_add(controls_at + cadmpeg_core::decode::u64_from_index(field))
-                    };
-                    at(ruled_controls::ALTERNATE_FACE) == Some(operation.alternate_face_offset)
-                        && at(ruled_controls::MITERED_CORNER) == Some(operation.corner_offset)
-                        && at(ruled_controls::RULED_TYPE) == Some(operation.method_offset)
-                }) && scope.reference_members().values().next()
-                    == Some(&operation.distance_owner_record_index)
-                    && scope.reference_members().values().nth(1)
-                        == Some(&operation.angle_owner_record_index)
-                    && operation.distance_owner_record_index != operation.angle_owner_record_index
-                    && !operation.edge_group_record_indices.is_empty()
-                    && operation
-                        .edge_group_record_indices
-                        .iter()
-                        .all(|record_index| {
-                            scope
-                                .reference_members()
-                                .values()
-                                .any(|value| value == record_index)
-                        })
-                    && operation.direction.as_ref().is_none_or(|direction| {
-                        operation.method
-                            == records::feature::surface_ops::DesignRuledSurfaceMethod::Direction
-                            && operation.input_record_indices.last()
-                                == Some(&direction.carrier_record_index)
-                            && scope
-                                .reference_members()
-                                .values()
-                                .any(|value| *value == direction.selector_record_index)
-                    })
+                ruled_surface_operation_valid(scope, operation)
             }
             _ => true,
         } && deleted_members_hold(scope, records_by_index, native_stream)

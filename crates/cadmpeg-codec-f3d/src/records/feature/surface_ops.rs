@@ -448,6 +448,8 @@ pub(crate) enum DesignRuledSurfaceCorner {
 /// Fixed construction carried by a `SurfaceRuled` scope.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub(crate) struct DesignRuledSurfaceOperation {
+    /// Whether the scope header stores a property block, which is empty.
+    pub(crate) property_block: bool,
     /// Ruled type.
     pub(crate) method: DesignRuledSurfaceMethod,
     /// Byte offset of the ruled-type u32.
@@ -485,6 +487,29 @@ pub(crate) struct DesignRuledSurfaceOperation {
         deserialize_with = "deserialize_ruled_direction"
     )]
     pub(crate) direction: Option<DesignRuledSurfaceDirection>,
+}
+
+impl DesignRuledSurfaceOperation {
+    /// Offset of the controls from the primary indexed header: the end of the
+    /// scope header.
+    pub(crate) fn controls_offset(&self) -> usize {
+        let property_block = if self.property_block { 4 } else { 0 };
+        crate::layout::surface_ruled_scope_header::LEN + property_block
+    }
+
+    /// Whether the scope reference table `members` starts with the distance
+    /// owner and the angle owner and holds every edge group and selection
+    /// input, of which there is at least one edge group.
+    pub(crate) fn references_hold(&self, members: &[u32]) -> bool {
+        members.first() == Some(&self.distance_owner_record_index)
+            && members.get(1) == Some(&self.angle_owner_record_index)
+            && !self.edge_group_record_indices.is_empty()
+            && self
+                .edge_group_record_indices
+                .iter()
+                .chain(&self.input_record_indices)
+                .all(|record_index| members.contains(record_index))
+    }
 }
 
 cadmpeg_core::named_optional_field!(
