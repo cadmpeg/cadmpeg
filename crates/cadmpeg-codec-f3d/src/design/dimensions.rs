@@ -5106,8 +5106,8 @@ fn oriented_annotation_point_dimension(
 
 /// The horizontal or vertical distance between two points that measures
 /// `evaluated_mm`. Where both directions measure it, the kind mask of the frame
-/// selects one. An aligned frame measures along the two points and has no
-/// directional distance.
+/// selects one. An aligned frame whose two points are `evaluated_mm` apart
+/// measures along the two points and has no directional distance.
 fn directional_point_dimension(
     entities: &[&crate::design::sketches::SketchEntity],
     evaluated_mm: f64,
@@ -5117,9 +5117,6 @@ fn directional_point_dimension(
 ) -> Option<crate::design::sketches::SketchConstraintDefinition> {
     use crate::design::sketches::SketchConstraintDefinition as Definition;
 
-    if kind_mask == Some(ALIGNED_KIND) {
-        return None;
-    }
     let [first, second] = entities else {
         return None;
     };
@@ -5129,6 +5126,15 @@ fn directional_point_dimension(
     let SketchGeometry::Curve(PlanarCurve::Point(second_position)) = &second.geometry else {
         return None;
     };
+    if kind_mask == Some(ALIGNED_KIND)
+        && linear_measurement_matches(
+            (first_position.u - second_position.u).hypot(first_position.v - second_position.v),
+            evaluated_mm,
+            linear_tolerance,
+        )
+    {
+        return None;
+    }
     let first_locus = SketchLocus::Entity(first.id().clone());
     let second_locus = SketchLocus::Entity(second.id().clone());
     let horizontal = linear_measurement_matches(

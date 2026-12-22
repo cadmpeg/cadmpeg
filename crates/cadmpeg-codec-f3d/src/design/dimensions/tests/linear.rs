@@ -1706,4 +1706,25 @@ fn an_aligned_point_dimension_is_a_euclidean_distance() {
         on_a_diagonal(0x40_0000).as_slice(),
         [SketchConstraintDefinition::HorizontalDistance { .. }]
     ));
+
+    let three_four = |value_mm| {
+        project_two_point_annotation(
+            value_mm,
+            [40, 41],
+            [Point2::new(0.0, 0.0), Point2::new(3.0, 4.0)],
+            frame_bytes([0.0, 0.0, 0.0], [3.0, 4.0, 0.0], 0x4000),
+        )
+    };
+    assert!(matches!(
+        three_four(5.0).as_slice(),
+        [SketchConstraintDefinition::DistanceLoci { .. }]
+    ));
+    assert!(matches!(
+        three_four(3.0).as_slice(),
+        [SketchConstraintDefinition::HorizontalDistance { .. }]
+    ));
+    assert!(matches!(
+        three_four(7.0).as_slice(),
+        [SketchConstraintDefinition::Native { .. }]
+    ));
 }
