@@ -126,7 +126,7 @@ This document uses ASD-STE100 Simplified Technical English. Record names, field 
 
 **Known.** A compact Extrude selection can have an exterior of eleven line members and four hole rings of one circle member each. One hole member names an indexed record that carries a persistent primary curve identity, and its curve is absent from both the native curve-identity arena and the projected Sketch. The current Sketch holds a circle outside the member list with radius 1.675 millimetres and centre `(53.5, 2.5)` millimetres; its persistent curve link names a BREP coedge. A compact group can have one initial exterior with ten entries and five further regions. Their outer/hole entry counts are 5/0, 12/1, 5/0, 1/0, and 1/1. Every named curve of this group resolves. The initial loop repeats two curves with fragment ordinals one, two, and three. Two short lines have opposing uses on coincident portions of those two curves. DR-340 records the compact descendant-selection question. The direct complete-loop join requires empty further-region lists and incidence counts of one. A complete initial boundary can also resolve across subdivisions when its directed curve intervals equal the boundary of the removed atomic regions and a complete analytic Cut-transition certificate agrees. A second compact group on the same Sketch has a member with two initial five-entry exteriors, and the same two repeated curves each carry fragment ordinal two of three. These compact selections retain native operands.
 
-**Need.** A stored replacement or feature-time revision join for the absent hole circle, and a material-selection rule for the initial region and its descendants. The rule must bind the compact incidence operands to directed curve intervals and identify the selected holes.
+**Need.** A stored replacement or feature-time revision join for the absent hole circle (DR-4328), and a material-selection rule for the initial region and its descendants. The rule must bind the compact incidence operands to directed curve intervals and identify the selected holes.
 
 ### DR-1076. Unnamed boundary curves of a counted region
 
@@ -3900,11 +3900,21 @@ A compact Sketch-point termination of an Extrude is tracked in DR-480.
 
 **Known.** A later Sketch edit can remove a curve identity that a region selection names. The reading takes the atomic arrangement regions that lose material on a changed plane parallel to the Sketch. The candidate set must pass the compact Cut certificate, its region count must equal the stored region count, and every stored member identity that the Sketch still owns must bound the corresponding region. A feature read this way charges `feature.profile-region-identities-stale`.
 
-**Need.** The stored relation between a removed curve identity and its replacement curves, or a Cut whose stored transition removes a region outside its selection.
+**Need.** A Cut whose stored transition removes a region outside its selection.
 
 **Conflict.** None.
 
-**Note.** DR-358 covers compact selections whose curve identities all resolve.
+**Note.** DR-358 covers compact selections whose curve identities all resolve. DR-4328 covers the curves that replace the absent ones.
+
+### DR-4328. Replaced curves of a stored profile without one tracked list
+
+**Question.** Which area does an Extrude take when its stored profile names absent curves and its tracked-results table gives no single list of curves in their place?
+
+**Known.** `f3d.md` §3.1 "A profile selection of an Extrude can name curve identities that no curve of its Sketch has" gives the reading of an exterior loop whose absent curves stand between two held curves. A table can also name several held lists between the same two curves, or a held curve whose neighbours are curves of a later computation that the stored loop does not name. All curves of a stored loop can be absent, as for a circle, whose curve record names no neighbour. The curve record of an absent curve can hold several coincident curves, and the table can lack the absent curve. The curve record of a curve of a hole loop names the curves that meet it along the hole, and does not state the traversal flag of the curve.
+
+**Need.** Fusion saves of an Extrude that takes a circle, a complete outline, and a profile with a hole from projected geometry, with the body behind the projection replaced so that every projected curve gets a new identity. The selected area of each Extrude after the change, also with an outline that has more curves than before.
+
+**Note.** The decoder takes such a selection from the certified transition, or from whole Sketch loops that hold each stored curve that the Sketch holds, and charges `feature.profile-region-identities-stale`. Another selection stays native.
 
 ### DR-357. Compact owned Thread option semantics
 
