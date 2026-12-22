@@ -38643,9 +38643,17 @@ anchor = "u32 `0`"
 [[record.field]]
 name = "paired_header"
 offset = 95
-type = "bytes[20]"
+type = "bytes[11]"
 source = "spec"
 anchor = "a paired header"
+
+[[record.field]]
+name = "zero_d"
+offset = 106
+type = "bytes[9]"
+value = [0, 0, 0, 0, 0, 0, 0, 0, 0]
+source = "spec"
+anchor = "nine zero bytes"
 
 [[record.field]]
 name = "roster"
@@ -38696,9 +38704,17 @@ anchor = "the u32 highest owner ordinal"
 [[record.field]]
 name = "paired_header"
 offset = 26
-type = "bytes[20]"
+type = "bytes[11]"
 source = "spec"
 anchor = "a paired header"
+
+[[record.field]]
+name = "zero_c"
+offset = 37
+type = "bytes[9]"
+value = [0, 0, 0, 0, 0, 0, 0, 0, 0]
+source = "spec"
+anchor = "nine zero bytes"
 
 [[record.field]]
 name = "owner_count"

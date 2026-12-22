@@ -91,13 +91,6 @@ impl RosterLinks<'_> {
     }
 }
 
-/// The bytes that the owners of `record` and their proofs retain at most.
-pub(crate) fn roster_retained_bytes(record: &[u8]) -> usize {
-    let per_owner =
-        2 * std::mem::size_of::<u64>() + std::mem::size_of::<(u64, Option<OwnerRoster>)>();
-    (record.len() / LOCAL_REFERENCE_BYTES).saturating_mul(per_owner)
-}
-
 /// Read the counted owner list and the closing component reference of a roster
 /// record.
 pub(crate) fn roster_links(record: &[u8]) -> Option<RosterLinks<'_>> {

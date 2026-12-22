@@ -1802,7 +1802,7 @@ impl<'a> Projector<'a> {
             .collect::<BTreeSet<_>>();
         let mut unbound = BTreeMap::<&str, BTreeSet<BodyId>>::new();
         let mut roster_owners = 0_usize;
-        let mut grouped_roster_owners = 0_usize;
+        let mut undefined_roster_owners = 0_usize;
         for binding in self.sources.body_bindings {
             let Some(body) = binding.body.as_ref() else {
                 continue;
@@ -1814,20 +1814,16 @@ impl<'a> Projector<'a> {
                 .component_owner
                 .as_ref()
                 .filter(|owner| owner.roster.is_some());
-            let grouped = through_roster.is_some_and(|owner| {
-                self.sources
-                    .components
-                    .get(stream)
-                    .is_some_and(|components| {
-                        !owned_bodies.contains(body)
-                            && owner
-                                .component_for(binding.entity_suffix)
-                                .is_none_or(|record| !components.roots.contains_key(&record))
-                    })
+            let undefined = through_roster.is_some_and(|owner| {
+                !owned_bodies.contains(body)
+                    && !owner
+                        .component_for(binding.entity_suffix)
+                        .zip(self.sources.components.get(stream))
+                        .is_some_and(|(record, components)| components.roots.contains_key(&record))
             });
-            grouped_roster_owners += usize::from(grouped);
-            roster_owners += usize::from(through_roster.is_some() && !grouped);
-            if (binding.component_owner.is_none() || grouped)
+            undefined_roster_owners += usize::from(undefined);
+            roster_owners += usize::from(through_roster.is_some() && !undefined);
+            if (binding.component_owner.is_none() || undefined)
                 && self
                     .sources
                     .bodies
@@ -1922,8 +1918,7 @@ impl<'a> Projector<'a> {
             .body_bindings
             .iter()
             .filter(|binding| binding.body.is_some() && binding.component_owner_unresolved)
-            .count()
-            + grouped_roster_owners;
+            .count();
         let mut losses: Vec<LossNote> = self
             .unplaced
             .into_iter()
@@ -2006,6 +2001,11 @@ impl<'a> Projector<'a> {
         if unresolved_owners != 0 {
             losses.push(F3dLossCode::ComponentBodyOwnerUnresolved.note(format!(
                 "{unresolved_owners} solved body binding(s) have no unique admitted Body-container component owner."
+            )));
+        }
+        if undefined_roster_owners != 0 {
+            losses.push(F3dLossCode::ComponentBodyOwnerUnresolved.note(format!(
+                "{undefined_roster_owners} solved body binding(s) keep their stored frames because no product definition represents the component definition that the owner roster names (DR-114)."
             )));
         }
         if roster_owners != 0 {

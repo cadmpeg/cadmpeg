@@ -297,7 +297,12 @@ fn read(
     let unadmitted = native
         .design_body_bindings
         .iter()
-        .filter(|binding| binding.component_owner.is_none())
+        .filter(|binding| {
+            binding
+                .component_owner
+                .as_ref()
+                .is_none_or(|owner| owner.roster.is_some())
+        })
         .filter_map(|binding| binding.body.as_ref())
         .collect::<BTreeSet<_>>();
     let mut moved = Vec::new();

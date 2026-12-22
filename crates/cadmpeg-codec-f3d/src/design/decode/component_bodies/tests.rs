@@ -24,6 +24,7 @@ const LISTED: u32 = 350;
 const UNLISTED: u32 = 351;
 const CONTAINER: u32 = 501;
 const OTHER_CONTAINER: u32 = 502;
+const THIRD_CONTAINER: u32 = 503;
 
 #[derive(Clone, Copy)]
 enum Form {
@@ -33,14 +34,38 @@ enum Form {
     InlineTyped,
 }
 
+/// A Body container that lists one body and names one owner.
+#[derive(Clone, Copy)]
+struct Container {
+    record: u32,
+    form: Form,
+    body: u32,
+    owner: u32,
+}
+
+const NAMES_OWNER: Container = Container {
+    record: CONTAINER,
+    form: Form::Paired,
+    body: LISTED,
+    owner: OWNER,
+};
+
+const fn second_container(record: u32, body: u32, owner: u32) -> Container {
+    Container {
+        record,
+        form: Form::Paired,
+        body,
+        owner,
+    }
+}
+
 /// One Body container that names an owner record, and the records that join
 /// that owner to a component definition.
 #[derive(Clone)]
 struct RosterDesign {
-    form: Form,
-    /// The target of a second container that lists the same body, and whether
-    /// that container is the first in the stream.
-    other_container: Option<(u32, bool)>,
+    containers: Vec<Container>,
+    /// The Body container that the listed body's own record names.
+    back_reference: Option<u32>,
     owner_module: &'static str,
     owner_base: &'static str,
     roster_module: &'static str,
@@ -61,8 +86,8 @@ struct RosterDesign {
 impl Default for RosterDesign {
     fn default() -> Self {
         Self {
-            form: Form::Paired,
-            other_container: None,
+            containers: vec![NAMES_OWNER],
+            back_reference: None,
             owner_module: "Fusion",
             owner_base: OWNER_BASE_GUID,
             roster_module: "Fusion",
@@ -96,20 +121,26 @@ fn typed(bulk: &mut Vec<u8>, target: u32, guid: &str) {
     bulk.extend_from_slice(&[0, 0]);
 }
 
-fn container_record(bulk: &mut Vec<u8>, record: u32, form: Form, owner: u32) {
+fn container_record(bulk: &mut Vec<u8>, container: Container) {
+    let Container {
+        record,
+        form,
+        body,
+        owner,
+    } = container;
     indexed_header(bulk, *b"260", record);
     bulk.extend_from_slice(&[7; 9]);
     bulk.extend_from_slice(&1_u32.to_le_bytes());
     if matches!(form, Form::InlineTyped) {
-        typed(bulk, LISTED, BODY_PRESENTATION_TYPE_GUID);
+        typed(bulk, body, BODY_PRESENTATION_TYPE_GUID);
         typed(bulk, owner, COMPONENT_GUID);
         return;
     }
-    local(bulk, LISTED);
+    local(bulk, body);
     match form {
         Form::Paired => {
             bulk.extend_from_slice(&1_u32.to_le_bytes());
-            local(bulk, LISTED);
+            local(bulk, body);
             bulk.extend_from_slice(&1_u32.to_le_bytes());
         }
         Form::SingleZero => bulk.extend_from_slice(&0_u32.to_le_bytes()),
@@ -188,6 +219,9 @@ impl RosterDesign {
         for body in [LISTED, UNLISTED] {
             start(&bulk, body);
             indexed_header(&mut bulk, *b"258", body);
+            if let Some(container) = self.back_reference.filter(|_| body == LISTED) {
+                local(&mut bulk, container);
+            }
         }
         start(&bulk, COMPONENT);
         component_record(&mut bulk, COMPONENT, ROSTER, self.component_links);
@@ -211,19 +245,16 @@ impl RosterDesign {
         bulk.resize(bulk.len() + self.owner_padding, 0);
         start(&bulk, OTHER_OWNER);
         owner_record(&mut bulk, OTHER_OWNER, OTHER_CONTAINER, OTHER_ROSTER);
-        let mut order = vec![(CONTAINER, self.form, OWNER)];
-        if let Some((target, first)) = self.other_container {
-            order.insert(usize::from(!first), (OTHER_CONTAINER, Form::Paired, target));
-        }
-        for (container, form, owner) in &order {
-            start(&bulk, *container);
-            container_record(&mut bulk, *container, *form, *owner);
+        for container in &self.containers {
+            start(&bulk, container.record);
+            container_record(&mut bulk, *container);
         }
         let bodies = [u64::from(LISTED), u64::from(UNLISTED)];
         let owners = [u64::from(OWNER), u64::from(OTHER_OWNER)];
-        let containers = order
+        let containers = self
+            .containers
             .iter()
-            .map(|(container, ..)| u64::from(*container))
+            .map(|container| u64::from(container.record))
             .collect::<Vec<_>>();
         let mut rosters = vec![u64::from(ROSTER)];
         rosters.extend(self.other_roster.iter().map(|_| u64::from(OTHER_ROSTER)));
@@ -333,7 +364,10 @@ impl RosterDesign {
 fn a_container_owner_takes_the_component_definition_of_its_roster() {
     for form in [Form::Paired, Form::Single, Form::SingleZero] {
         let design = RosterDesign {
-            form,
+            containers: vec![Container {
+                form,
+                ..NAMES_OWNER
+            }],
             ..Default::default()
         };
         assert_eq!(design.listed_owner(), Some(u64::from(COMPONENT)));
@@ -412,7 +446,10 @@ fn a_container_owner_without_every_link_leaves_its_bodies_unresolved() {
         (
             "an inline-typed reference names the owner as a component definition",
             RosterDesign {
-                form: Form::InlineTyped,
+                containers: vec![Container {
+                    form: Form::InlineTyped,
+                    ..NAMES_OWNER
+                }],
                 ..valid.clone()
             },
         ),
@@ -507,32 +544,78 @@ fn an_unrelated_roster_does_not_change_the_owner() {
     assert_eq!(design.listed_owner(), Some(u64::from(COMPONENT)));
 }
 
+/// The design of the default roster with a second container before or after
+/// the first.
+fn beside(second: Container) -> [RosterDesign; 2] {
+    [vec![NAMES_OWNER, second], vec![second, NAMES_OWNER]].map(|containers| RosterDesign {
+        containers,
+        ..Default::default()
+    })
+}
+
+fn assumed(design: &RosterDesign) -> bool {
+    design
+        .bindings()
+        .iter()
+        .filter(|binding| binding.entity_suffix == u64::from(LISTED))
+        .filter_map(|binding| binding.component_owner.as_ref())
+        .any(|owner| owner.roster.is_some())
+}
+
 #[test]
 fn a_direct_owner_outranks_a_roster_owner_in_either_record_order() {
     for component in [COMPONENT, OTHER_COMPONENT] {
-        for first in [true, false] {
-            let design = RosterDesign {
-                other_container: Some((component, first)),
-                ..Default::default()
-            };
+        for design in beside(second_container(OTHER_CONTAINER, LISTED, component)) {
             assert_eq!(design.listed_owner(), Some(u64::from(component)));
-            assert!(design
-                .bindings()
-                .iter()
-                .filter_map(|binding| binding.component_owner.as_ref())
-                .all(|owner| owner.roster.is_none()));
+            assert!(!assumed(&design));
         }
     }
 }
 
 #[test]
+fn a_roster_owner_does_not_settle_two_direct_owners() {
+    let design = RosterDesign {
+        containers: vec![
+            second_container(OTHER_CONTAINER, LISTED, COMPONENT),
+            second_container(THIRD_CONTAINER, LISTED, OTHER_COMPONENT),
+            NAMES_OWNER,
+        ],
+        ..Default::default()
+    };
+    assert_eq!(design.listed_owner(), None);
+}
+
+#[test]
 fn two_rosters_that_give_a_body_different_components_leave_it_unresolved() {
-    for first in [true, false] {
+    for design in beside(second_container(OTHER_CONTAINER, LISTED, OTHER_OWNER)) {
         let design = RosterDesign {
-            other_container: Some((OTHER_OWNER, first)),
             other_roster: Some((vec![OTHER_OWNER], OTHER_COMPONENT)),
-            ..Default::default()
+            ..design
         };
         assert_eq!(design.listed_owner(), None);
+    }
+}
+
+#[test]
+fn a_second_membership_without_an_owner_does_not_change_the_roster_owner() {
+    for design in beside(second_container(OTHER_CONTAINER, LISTED, OTHER_OWNER)) {
+        assert_eq!(design.listed_owner(), Some(u64::from(COMPONENT)));
+        assert!(assumed(&design));
+    }
+}
+
+#[test]
+fn a_back_reference_to_another_component_refuses_the_roster_owner() {
+    for (component, owner) in [
+        (COMPONENT, Some(u64::from(COMPONENT))),
+        (OTHER_COMPONENT, None),
+    ] {
+        for design in beside(second_container(OTHER_CONTAINER, UNLISTED, component)) {
+            let design = RosterDesign {
+                back_reference: Some(OTHER_CONTAINER),
+                ..design
+            };
+            assert_eq!(design.listed_owner(), owner);
+        }
     }
 }

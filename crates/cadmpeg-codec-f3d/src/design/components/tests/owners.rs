@@ -550,6 +550,33 @@ fn a_body_whose_roster_component_has_no_definition_stays_in_the_stored_frame_gro
 }
 
 #[test]
+fn a_roster_owner_in_a_stream_without_a_naming_space_stays_unresolved() {
+    use crate::loss::F3dLossCode;
+    let bodies = BTreeSet::from([cadmpeg_ir::ids::BodyId::mint(super::COMPONENT_BODY).unwrap()]);
+    let binding = through_roster(super::binding(1000, 194, super::COMPONENT_BODY), None);
+    let projection = super::super::project_local_components(&super::super::LocalComponentSources {
+        hidden_bodies: None,
+        scopes: &[],
+        occurrences: &[],
+        paths: &[],
+        components: &std::collections::BTreeMap::new(),
+        body_bindings: &[binding],
+        bodies: Some(&bodies),
+        limits: cadmpeg_core::decode::ResourceLimits::default(),
+    })
+    .unwrap();
+    assert!(projection.definitions.is_empty());
+    assert!(has_loss(
+        &projection,
+        F3dLossCode::ComponentBodyOwnerUnresolved
+    ));
+    assert!(!has_loss(
+        &projection,
+        F3dLossCode::ComponentBodyOwnerRosterAssumed
+    ));
+}
+
+#[test]
 fn a_roster_component_with_the_only_naming_space_owns_its_body_as_a_direct_owner_does() {
     use crate::loss::F3dLossCode;
     let direct = super::binding(1000, 194, super::COMPONENT_BODY);

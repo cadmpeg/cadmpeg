@@ -11483,7 +11483,8 @@ Parsed by:
 | 69 | 11 | `sketch_collection` | `bytes[11]` | little | spec | the reference to the sketch collection |
 | 80 | 11 | `construction_collection` | `bytes[11]` | little | spec | the reference to the construction collection |
 | 91 | 4 | `zero_c` | `u32` | little | spec | u32 `0` · value `0` |
-| 95 | 20 | `paired_header` | `bytes[20]` | little | spec | a paired header |
+| 95 | 11 | `paired_header` | `bytes[11]` | little | spec | a paired header |
+| 106 | 9 | `zero_d` | `bytes[9]` | little | spec | nine zero bytes · value `[0, 0, 0, 0, 0, 0, 0, 0, 0]` |
 | 115 | 11 | `roster` | `bytes[11]` | little | spec | the reference to the owner roster |
 
 ## `body_container_owner_roster_head`
@@ -11501,7 +11502,8 @@ Parsed by:
 | 11 | 10 | `zero_a` | `bytes[10]` | little | spec | ten zero bytes · value `[0, 0, 0, 0, 0, 0, 0, 0, 0, 0]` |
 | 21 | 1 | `flag` | `u8` | little | spec | a flag byte `1` · value `1` |
 | 22 | 4 | `last_ordinal` | `u32` | little | spec | the u32 highest owner ordinal |
-| 26 | 20 | `paired_header` | `bytes[20]` | little | spec | a paired header |
+| 26 | 11 | `paired_header` | `bytes[11]` | little | spec | a paired header |
+| 37 | 9 | `zero_c` | `bytes[9]` | little | spec | nine zero bytes · value `[0, 0, 0, 0, 0, 0, 0, 0, 0]` |
 | 46 | 4 | `owner_count` | `u32` | little | spec | the u32 owner count |
 
 ## `operation_table_header`
