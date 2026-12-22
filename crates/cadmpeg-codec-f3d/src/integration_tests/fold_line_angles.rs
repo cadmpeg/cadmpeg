@@ -7,16 +7,25 @@ use cadmpeg_ir::{Codec, DecodeOptions};
 use serde_json::Value;
 
 use crate::test_support::design_facts::{pick_records, rows, scalar, wire};
-use crate::test_support::fold_fixture::{f3d_with_fold, Line};
+use crate::test_support::fold_fixture::{f3d_with_fold, Line, Links};
 use crate::test_support::smbh_geometry_fixture::synthetic_geometry_smbh;
 use crate::F3dCodec;
 
-/// The design and the one sheet-metal operation of a Fold along `lines`.
-fn fold(lines: &[Line]) -> (Value, Value) {
-    let bytes = f3d_with_fold(&synthetic_geometry_smbh(), lines);
+const ORDER_ASSUMED: &str = "feature.bend-line-owner-order-assumed";
+
+/// The design and the one sheet-metal operation of a Fold along `lines` with
+/// `links`. The pairing from the reference table alone is charged where
+/// `assumed`.
+fn fold(lines: &[Line], links: Links, assumed: bool) -> (Value, Value) {
+    let bytes = f3d_with_fold(&synthetic_geometry_smbh(), lines, links);
     let result = F3dCodec
         .decode(&mut Cursor::new(&bytes[..]), &DecodeOptions::default())
         .expect("decode the generated design");
+    let mut codes = result.report().losses.iter().map(|loss| &loss.code);
+    assert_eq!(
+        codes.any(|code| code.to_string().ends_with(ORDER_ASSUMED)),
+        assumed
+    );
     let ir = wire(result.ir());
     let mut operations = rows(&ir["design"]["features"])
         .iter()
@@ -52,19 +61,31 @@ fn pairs(ir: &Value, fold: &Value) -> Vec<(u64, f64)> {
 #[test]
 fn each_angle_of_a_fold_stands_with_its_line() {
     let [low, high] = [(1551, 60.0), (1552, 30.0)].map(|(pick, degrees)| Line { pick, degrees });
-    let (ir, bend) = fold(&[high, low]);
+    let (ir, bend) = fold(&[high, low], Links::Agreeing, false);
     assert_eq!(pairs(&ir, &bend), [(1552, 30.0), (1551, 60.0)]);
-    let (ir, bend) = fold(&[low, high]);
+    let (ir, bend) = fold(&[low, high], Links::Agreeing, false);
     assert_eq!(pairs(&ir, &bend), [(1551, 60.0), (1552, 30.0)]);
 }
 
 #[test]
+fn a_fold_without_agreeing_bend_line_records_keeps_the_table_under_a_loss() {
+    let lines = [(1552, 30.0), (1551, 60.0)].map(|(pick, degrees)| Line { pick, degrees });
+    for links in [Links::Missing, Links::Shifted] {
+        let (ir, bend) = fold(&lines, links, true);
+        assert_eq!(pairs(&ir, &bend), [(1552, 30.0), (1551, 60.0)]);
+    }
+}
+
+#[test]
 fn a_fold_along_one_line_types_its_angle() {
-    let (ir, bend) = fold(&[Line {
+    let line = Line {
         pick: 1551,
         degrees: 30.0,
-    }]);
-    let angle = scalar(&ir, &bend["kind"]["value"]["angle"]);
-    assert!((angle - 30_f64.to_radians()).abs() < 1e-12, "{angle}");
-    assert!(bend["native_options"]["f3d:bend_lines"].is_null(), "{bend}");
+    };
+    for links in [Links::Agreeing, Links::Missing] {
+        let (ir, bend) = fold(&[line], links, false);
+        let angle = scalar(&ir, &bend["kind"]["value"]["angle"]);
+        assert!((angle - 30_f64.to_radians()).abs() < 1e-12, "{angle}");
+        assert!(bend["native_options"]["f3d:bend_lines"].is_null(), "{bend}");
+    }
 }

@@ -1051,9 +1051,36 @@ pub(super) fn refold(
     sheet_metal(SheetMetalKind::Refold { bends: None }, native_options)
 }
 
+/// The angle that the bend-line record of each line names, where every line has
+/// one member and one record.
+fn linked_angles<'a>(
+    lines: &[&DesignConstructionOperandGroup],
+    source: &Source<'a>,
+) -> Option<Vec<&'a DesignParameter>> {
+    let kind = ValueKind::Quantity(Quantity::ANGLE);
+    let links = &source.scope.bend_operation()?.lines;
+    if links.len() != lines.len() {
+        return None;
+    }
+    lines
+        .iter()
+        .map(|line| {
+            let [_] = line.members() else {
+                return None;
+            };
+            let link = links
+                .iter()
+                .find(|link| link.line_group.value == line.record_index)?;
+            source
+                .owner(link.angle_owner.value, &kind)
+                .filter(|parameter| pattern::has_role(parameter, "BendAngle"))
+        })
+        .collect()
+}
+
 /// The angle of each line of the bend, where every line group has one member and
 /// is followed by one angle owner before the next line group.
-fn line_angles<'a>(
+fn tabled_angles<'a>(
     lines: &[&DesignConstructionOperandGroup],
     source: &Source<'a>,
 ) -> Option<Vec<&'a DesignParameter>> {
@@ -1076,6 +1103,32 @@ fn line_angles<'a>(
             owned.next().is_none().then_some(angle)
         })
         .collect()
+}
+
+/// The angle of each of several lines, one of `angles` for each. The bend-line
+/// records name it. Where they do not, or where the reference table shows
+/// another one, the table gives it.
+fn line_angles<'a>(
+    lines: &[&DesignConstructionOperandGroup],
+    angles: &[&DesignParameter],
+    source: &mut Source<'a>,
+) -> Option<Vec<&'a DesignParameter>> {
+    let complete = |found: &Vec<&DesignParameter>| found.len() == angles.len();
+    let linked = linked_angles(lines, source).filter(complete);
+    let Some(tabled) = tabled_angles(lines, source).filter(complete) else {
+        return linked;
+    };
+    let agrees = linked.is_some_and(|linked| {
+        let ids = linked.iter().map(|parameter| &parameter.id);
+        ids.eq(tabled.iter().map(|parameter| &parameter.id))
+    });
+    if !agrees {
+        source.assume(
+            F3dLossCode::BendLineOwnerOrderAssumed,
+            "no bend-line records that agree with the reference table name the angle of each line, and each angle is taken as that of the line group before it (SM-01)",
+        );
+    }
+    Some(tabled)
 }
 
 /// A bend along the lines of its line groups. The angle of one line is typed
@@ -1103,9 +1156,8 @@ pub(super) fn bend(source: &mut Source<'_>) -> FeatureOperation {
         }
         angles => {
             let paired = (lines.len() > 1)
-                .then(|| line_angles(&lines, source))
-                .flatten()
-                .filter(|paired| paired.len() == angles.len());
+                .then(|| line_angles(&lines, angles, source))
+                .flatten();
             if paired.is_some() {
                 let ordered = source.role_members(is_line, "the bend lines");
                 native_options.insert(

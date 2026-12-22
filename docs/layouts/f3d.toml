@@ -49554,6 +49554,49 @@ source = "spec"
 anchor = "Their fold-scope prefix contains the indexed header"
 
 [[record]]
+name = "sheet_metal_bend_line"
+kind = "byte"
+section = "3.1"
+anchor = "The scope names one bend-line record of type"
+parsed_by = "crates/cadmpeg-codec-f3d/src/design/decode/scopes/fold.rs"
+
+[[record.field]]
+name = "indexed_header"
+offset = 0
+type = "bytes[11]"
+source = "spec"
+anchor = "stores ten zero bytes after its indexed header, two control bytes"
+
+[[record.field]]
+name = "zero_run"
+offset = 11
+type = "bytes[10]"
+source = "spec"
+anchor = "stores ten zero bytes after its indexed header, two control bytes"
+
+[[record.field]]
+name = "control_bytes"
+offset = 21
+type = "bytes[2]"
+source = "spec"
+anchor = "two control bytes, the u32 position of the line in its bend"
+
+[[record.field]]
+name = "line_position"
+offset = 23
+type = "u32"
+source = "spec"
+anchor = "the u32 position of the line in its bend"
+
+[[record.field]]
+name = "angle_owner"
+offset = 27
+type = "u8"
+source = "spec"
+anchor = "a reference to the owner of the `BendAngle` of the line"
+note = "Presence byte of the angle-owner reference. The line-group reference follows it. A complete local reference occupies 11 or 51 bytes."
+
+[[record]]
 name = "sheet_metal_unfold_refold_group"
 kind = "byte"
 section = "3.1"

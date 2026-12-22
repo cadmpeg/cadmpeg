@@ -14,6 +14,7 @@ const FORWARD: &[u8] = include_bytes!("../../../../corpus/f3d/fold_two_angles.f3
 const REVERSED: &[u8] = include_bytes!("../../../../corpus/f3d/fold_two_angles_rev.f3d");
 
 const EPS_FOLD: f64 = 1e-6;
+const ORDER_ASSUMED: &str = "feature.bend-line-owner-order-assumed";
 
 fn record<'a>(ir: &'a Value, arena: &str, id: &Value) -> &'a Value {
     rows(&ir["design"][arena])
@@ -39,6 +40,8 @@ fn folds(bytes: &[u8]) -> Vec<(f64, f64)> {
     let result = F3dCodec
         .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
         .expect("decode the corpus file");
+    let mut codes = result.report().losses.iter().map(|loss| &loss.code);
+    assert!(!codes.any(|code| code.to_string().ends_with(ORDER_ASSUMED)));
     let ir = wire(result.ir());
     let options = &operation(feature(&ir, "Fold1"), "sheet_metal")["native_options"];
     let lines = picks(&options["f3d:bend_lines"]["value"]);

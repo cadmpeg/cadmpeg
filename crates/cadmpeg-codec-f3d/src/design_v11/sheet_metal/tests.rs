@@ -1045,14 +1045,34 @@ fn a_bend_states_its_line_and_one_positive_angle() {
 
 /// A two-line bend whose first line group picks the record that sorts last. Its
 /// angle owners, one parameter each, stand at `owners` of the reference table.
-fn two_line_bend(references: &[u32], owners: [(u32, f64); 2]) -> Stated {
+/// Each link names a line group and an angle owner.
+fn two_line_bend(
+    references: &[u32],
+    owners: [(u32, f64); 2],
+    links: Option<[(u32, u32); 2]>,
+) -> Stated {
     use crate::design_v11::parameters::OwnerPlace;
-    let mut document = Document::new([referring(scope(DesignFeatureKind::Bend), references)])
-        .groups([
-            group(0, 110, &[111], DesignOperandRole::ROLE_0X10),
-            group(2, 200, &[203], DesignOperandRole::ROLE_0X21),
-            group(5, 300, &[103], DesignOperandRole::ROLE_0X21),
-        ]);
+    use crate::records::feature::sheet_metal::fold::{DesignBendLine, DesignBendOperation};
+    use crate::records::identity::Located;
+    let mut bend = referring(scope(DesignFeatureKind::Bend), references);
+    let DesignScopePayloadMut::Bend(slot) = bend.payload_mut() else {
+        panic!("a bend scope")
+    };
+    let at = |value| Located { value, offset: 0 };
+    *slot = links.map(|links| DesignBendOperation {
+        lines: links
+            .map(|(line_group, angle_owner)| DesignBendLine {
+                record: at(line_group + 8),
+                angle_owner: at(angle_owner),
+                line_group: at(line_group),
+            })
+            .to_vec(),
+    });
+    let mut document = Document::new([bend]).groups([
+        group(0, 110, &[111], DesignOperandRole::ROLE_0X10),
+        group(2, 200, &[203], DesignOperandRole::ROLE_0X21),
+        group(5, 300, &[103], DesignOperandRole::ROLE_0X21),
+    ]);
     for (ordinal, (owner, value)) in (0..).zip(owners) {
         document = document.parameter(
             "BendAngle",
@@ -1100,8 +1120,11 @@ fn listed_angles(stated: &Stated) -> Vec<String> {
 fn each_angle_of_a_two_line_bend_stands_with_its_line() {
     let lines = cadmpeg_ir::codec_name!("f3d:bend_lines");
     let references = [110, 111, 200, 203, 205, 300, 103, 305];
-    let stated = two_line_bend(&references, [(305, 1.0), (205, 0.5)]);
+    let owners = [(305, 1.0), (205, 0.5)];
+    let agreeing = Some([(300, 305), (200, 205)]);
+    let stated = two_line_bend(&references, owners, agreeing);
     assert!(stated.complete());
+    assert!(!stated.noted(F3dLossCode::BendLineOwnerOrderAssumed));
     let SheetMetalKind::Bend { line, angle, .. } = &sheet(&stated).kind else {
         panic!("expected a bend")
     };
@@ -1115,10 +1138,25 @@ fn each_angle_of_a_two_line_bend_stands_with_its_line() {
         ["f3d:model:parameter#1", "f3d:model:parameter#0"]
     );
 
-    let unpaired = two_line_bend(
-        &[110, 111, 200, 203, 300, 103, 205, 305],
-        [(205, 0.5), (305, 1.0)],
-    );
+    for links in [
+        None,
+        Some([(200, 305), (300, 205)]),
+        Some([(200, 205), (300, 306)]),
+    ] {
+        let assumed = two_line_bend(&references, owners, links);
+        assert!(assumed.complete());
+        assert!(assumed.noted(F3dLossCode::BendLineOwnerOrderAssumed));
+        assert_eq!(listed_angles(&assumed), listed_angles(&stated));
+    }
+
+    // The table gives no angle to the first line.
+    let references = [110, 111, 200, 203, 300, 103, 205, 305];
+    let linked = two_line_bend(&references, owners, agreeing);
+    assert!(linked.complete());
+    assert!(!linked.noted(F3dLossCode::BendLineOwnerOrderAssumed));
+    assert_eq!(listed_angles(&linked), listed_angles(&stated));
+
+    let unpaired = two_line_bend(&references, owners, None);
     assert!(unpaired.lost("the line of each angle"));
     assert!(!sheet(&unpaired).native_options.contains_key(&lines));
     assert_eq!(listed_angles(&unpaired).len(), 2);

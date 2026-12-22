@@ -2,6 +2,23 @@ use crate::records::identity::Located;
 use cadmpeg_ir::scalar::FiniteReal;
 use serde::{Deserialize, Serialize};
 
+/// The bend-line records of a Bend scope, in stored order.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct DesignBendOperation {
+    pub(crate) lines: Vec<DesignBendLine>,
+}
+
+/// A bend-line record, which names a line group and the owner of its angle.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct DesignBendLine {
+    /// The reference of the scope to the record.
+    pub(crate) record: Located<u32>,
+    pub(crate) angle_owner: Located<u32>,
+    pub(crate) line_group: Located<u32>,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct DesignUnfoldOperation {
@@ -44,8 +61,33 @@ cadmpeg_core::named_optional_field!(
     "rule_material_scalar"
 );
 
+rewrite_native_scalar!(DesignBendOperation);
 rewrite_native_scalar!(DesignUnfoldOperation);
 rewrite_native_scalar!(DesignRefoldOperation);
+
+impl DesignBendOperation {
+    /// Whether the scope names each angle owner and each line group in its
+    /// reference table, and each belongs to one line.
+    pub(crate) fn valid_for_scope(
+        &self,
+        scope: &super::super::scope::DesignParameterScope,
+    ) -> bool {
+        let mut named = std::collections::HashSet::new();
+        !self.lines.is_empty()
+            && self.lines.iter().all(|line| {
+                (scope.byte_offset()..scope.reference_count_offset()).contains(&line.record.offset)
+                    && [line.angle_owner.value, line.line_group.value]
+                        .into_iter()
+                        .all(|index| {
+                            named.insert(index)
+                                && scope
+                                    .reference_members()
+                                    .values()
+                                    .any(|member| *member == index)
+                        })
+            })
+    }
+}
 
 impl DesignUnfoldOperation {
     pub(crate) fn valid_for_scope(

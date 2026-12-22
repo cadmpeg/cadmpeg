@@ -1048,6 +1048,7 @@ impl Serialize for DesignFeatureKind {
 design_feature_kinds! {
     data {
         ContourFlange => "ContourFlange": Option<super::sheet_metal::contour::DesignContourFlangeOperation>,
+        Bend => "Bend": Option<super::sheet_metal::fold::DesignBendOperation>,
         Unfold => "Unfold": Option<super::sheet_metal::fold::DesignUnfoldOperation>,
         Refold => "Refold": Option<super::sheet_metal::fold::DesignRefoldOperation>,
         Sketch => "Sketch": Option<DesignSketchEntityBinding>,
@@ -1133,7 +1134,6 @@ design_feature_kinds! {
         SurfaceDeleteFace => "SurfaceDeleteFace",
         RemoveBody => "RemoveBody",
         Face => "Face",
-        Bend => "Bend",
     }
 }
 
@@ -1597,6 +1597,12 @@ struct DesignParameterScopeSerde {
         deserialize_with = "deserialize_contour_flange_operation"
     )]
     contour_flange_operation: Option<super::sheet_metal::contour::DesignContourFlangeOperation>,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_bend_operation"
+    )]
+    bend_operation: Option<super::sheet_metal::fold::DesignBendOperation>,
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
@@ -2550,6 +2556,9 @@ impl TryFrom<DesignParameterScopeSerde> for DesignParameterScope {
             wire.path_feature = None;
         }
         let mut present = Vec::new();
+        if wire.bend_operation.is_some() {
+            present.push("bend_operation");
+        }
         if wire.unfold_operation.is_some() {
             present.push("unfold_operation");
         }
@@ -3012,7 +3021,7 @@ impl TryFrom<DesignParameterScopeSerde> for DesignParameterScope {
             }
             DesignFeatureKind::RemoveBody => DesignScopePayload::RemoveBody,
             DesignFeatureKind::Face => DesignScopePayload::Face,
-            DesignFeatureKind::Bend => DesignScopePayload::Bend,
+            DesignFeatureKind::Bend => DesignScopePayload::Bend(wire.bend_operation.take()),
             DesignFeatureKind::ContourFlange => {
                 DesignScopePayload::ContourFlange(wire.contour_flange_operation.take())
             }
@@ -3084,6 +3093,7 @@ impl TryFrom<DesignParameterScopeSerde> for DesignParameterScope {
             || wire.reverse_normal_operation.is_some()
             || wire.path_pattern_settings.is_some()
             || wire.contour_flange_operation.is_some()
+            || wire.bend_operation.is_some()
             || wire.unfold_operation.is_some()
             || wire.refold_operation.is_some()
             || wire.mesh_face_groups.is_some()
@@ -3192,6 +3202,9 @@ impl TryFrom<DesignParameterScopeSerde> for DesignParameterScope {
         if admitted
             .contour_flange_operation()
             .is_some_and(|operation| !operation.valid_for_scope(&admitted))
+            || admitted
+                .bend_operation()
+                .is_some_and(|operation| !operation.valid_for_scope(&admitted))
             || admitted
                 .unfold_operation()
                 .is_some_and(|operation| !operation.valid_for_scope(&admitted))
@@ -3439,6 +3452,7 @@ impl From<DesignParameterScope> for DesignParameterScopeSerde {
             reverse_normal_operation: None,
             path_pattern_settings: None,
             contour_flange_operation: None,
+            bend_operation: None,
             unfold_operation: None,
             refold_operation: None,
             mesh_face_groups: None,
@@ -3601,6 +3615,7 @@ impl From<DesignParameterScope> for DesignParameterScopeSerde {
             },
             DesignScopePayload::Hem(value) => wire.hem_operation = value,
             DesignScopePayload::ContourFlange(value) => wire.contour_flange_operation = value,
+            DesignScopePayload::Bend(value) => wire.bend_operation = value,
             DesignScopePayload::Unfold(value) => wire.unfold_operation = value,
             DesignScopePayload::Refold(value) => wire.refold_operation = value,
             DesignScopePayload::Fillet(value) => {
@@ -3664,7 +3679,6 @@ impl From<DesignParameterScope> for DesignParameterScopeSerde {
             | DesignScopePayload::SurfaceDeleteFace
             | DesignScopePayload::RemoveBody
             | DesignScopePayload::Face
-            | DesignScopePayload::Bend
             | DesignScopePayload::Native(_) => {}
         }
         if base_flange_scope_is_absent(wire.base_flange.as_ref()) {
@@ -4315,6 +4329,13 @@ impl DesignParameterScope {
     ) -> Option<&super::sheet_metal::contour::DesignContourFlangeOperation> {
         match &self.payload {
             DesignScopePayload::ContourFlange(value) => value.as_ref(),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn bend_operation(&self) -> Option<&super::sheet_metal::fold::DesignBendOperation> {
+        match &self.payload {
+            DesignScopePayload::Bend(value) => value.as_ref(),
             _ => None,
         }
     }
@@ -5174,6 +5195,11 @@ mod serialize;
 
 mod identity_rewrite;
 
+cadmpeg_core::named_optional_field!(
+    deserialize_bend_operation,
+    super::sheet_metal::fold::DesignBendOperation,
+    "bend_operation"
+);
 cadmpeg_core::named_optional_field!(
     deserialize_unfold_operation,
     super::sheet_metal::fold::DesignUnfoldOperation,
