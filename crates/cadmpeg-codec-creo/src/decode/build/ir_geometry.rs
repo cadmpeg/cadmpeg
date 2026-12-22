@@ -52,7 +52,8 @@ use super::super::sweep::surfaces::{
     transfer_feature_extrusion_surfaces, transfer_saved_spline_curves,
 };
 use crate::decode::analytic::carriers::{
-    report_non_visible_carriers, retain_unresolved_surface_carriers, transfer_topology_bound_planes,
+    periodic_twin_partners, report_non_visible_carriers, retain_unresolved_surface_carriers,
+    transfer_topology_bound_planes,
 };
 use crate::decode::analytic::pcurves::{
     reconcile_support_apex_cone_parameter_branches, transfer_analytic_pcurve_carriers,
@@ -199,6 +200,14 @@ pub(super) fn transfer_and_record_scanned_geometry(
         transfer_positional_cylinders(ctx, scan, ir, annotations, source_carriers)?;
     let positional_cone_count =
         transfer_positional_cones(ctx, scan, ir, annotations, source_carriers)?;
+    let _periodic_twin_surface_count = transfer_periodic_twin_surfaces(
+        ctx,
+        scan,
+        ir,
+        annotations,
+        transfer_losses,
+        source_carriers,
+    )?;
     let split_outline_cylinder_count =
         transfer_split_outline_cylinders(ctx, scan, ir, annotations, source_carriers)?;
     let hole_cylinder_count = transfer_hole_cylinders(ctx, scan, ir, annotations, source_carriers)?;
@@ -864,6 +873,92 @@ pub(super) fn transfer_and_record_scanned_geometry(
     Ok(brep_diagnostics)
 }
 
+fn transfer_periodic_twin_surfaces(
+    ctx: &DecodeContext<'_>,
+    scan: &ContainerScan,
+    ir: &mut CadIr,
+    annotations: &mut AnnotationBuilder,
+    transfer_losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
+    source_carriers: &mut SourceUnitCarriers,
+) -> Result<usize, CodecError> {
+    let mut transferred = 0;
+    for (twin, partner) in periodic_twin_partners(scan) {
+        let Some(partner_offset) = scan
+            .surfaces
+            .rows
+            .iter()
+            .find(|row| row.id == partner)
+            .map(|row| row.offset)
+        else {
+            continue;
+        };
+        let partner_id = crate::identity::compose_checked::<cadmpeg_ir::ids::SurfaceId>(
+            &crate::identity::VISIBGEOM_SURFACE,
+            partner,
+        )?;
+        let Some(partner_surface) = ir
+            .geometry
+            .surfaces
+            .iter()
+            .find(|surface| surface.id == partner_id)
+        else {
+            continue;
+        };
+        let geometry = source_carriers.surface_geometry(partner_surface).clone();
+        if !matches!(
+            geometry,
+            cadmpeg_ir::geometry::SurfaceGeometry::Solved(
+                cadmpeg_ir::geometry::SolvedSurfaceGeometry::Cylinder(_)
+                    | cadmpeg_ir::geometry::SolvedSurfaceGeometry::Cone(_)
+                    | cadmpeg_ir::geometry::SolvedSurfaceGeometry::Torus(_)
+                    | cadmpeg_ir::geometry::SolvedSurfaceGeometry::Sphere(_)
+            )
+        ) {
+            continue;
+        }
+        let id = crate::identity::compose_checked::<cadmpeg_ir::ids::SurfaceId>(
+            &crate::identity::VISIBGEOM_SURFACE,
+            twin,
+        )?;
+        if ir.geometry.surfaces.iter().any(|surface| surface.id == id) {
+            continue;
+        }
+        crate::decode::native::annotate(
+            annotations,
+            &id,
+            "VisibGeom",
+            cadmpeg_core::decode::u64_from_index(partner_offset),
+            "periodic_twin_face",
+            cadmpeg_ir::Exactness::Derived,
+        )?;
+        ctx.charge_entities(1, "admit Creo model surfaces")?;
+        source_carriers.admit_surface(
+            ctx,
+            ir,
+            cadmpeg_ir::geometry::Surface {
+                id,
+                geometry,
+                source_object: Some(cadmpeg_ir::SourceObjectAssociation {
+                    geometry_role: None,
+                    format: cadmpeg_ir::codec_id!("creo"),
+                    object_id: cadmpeg_core::text::NonBlankString::new(format!("VisibGeom:{twin}"))
+                        .ok_or_else(|| {
+                            CodecError::malformed("source object_id must not be empty")
+                        })?,
+                    instance_path: Vec::new(),
+                }),
+            },
+        )?;
+        transfer_losses.push(
+            crate::loss::CreoLossCode::PeriodicTwinCarrierAssumed.note(format!(
+                "Face {twin} takes its carrier, orientation and body owner from periodic seam partner face {partner}"
+            )),
+        );
+        transferred += 1;
+    }
+    Ok(transferred)
+}
+
 #[cfg(test)]
 mod tests {
     use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
@@ -877,7 +972,10 @@ mod tests {
     use cadmpeg_ir::AnnotationBuilder;
     use std::collections::BTreeSet;
 
-    use super::{append_borrowed_curve_ids, transfer_and_record_scanned_geometry};
+    use super::{
+        append_borrowed_curve_ids, transfer_and_record_scanned_geometry,
+        transfer_periodic_twin_surfaces,
+    };
 
     #[test]
     fn derived_curve_id_copy_appends_missing_ids() {
@@ -1006,6 +1104,82 @@ mod tests {
         assert_eq!(
             coverage.get("transferred_topology_bound_plane_surface_count"),
             Some(&1)
+        );
+    }
+    #[test]
+    fn periodic_twin_surface_transfer_charges_an_assumed_carrier_note() {
+        let mut scan = crate::test_support::empty_container_scan();
+        scan.surfaces.rows.push(crate::surface::SurfaceRow {
+            id: 200,
+            kind: crate::surface::SurfaceKind::Cylinder,
+            feature_id: 1,
+            reversed: false,
+            boundary_type: crate::surface::BoundaryType::Code00,
+            next_surface: 0,
+            offset: 10,
+        });
+        scan.curves
+            .topology_rows
+            .push(crate::curve::CurveTopologyRow {
+                id: 10,
+                type_byte: 1,
+                feature_id: 1,
+                directions: [1, 0xf6],
+                faces: [
+                    std::num::NonZeroU32::new(100),
+                    std::num::NonZeroU32::new(200),
+                ],
+                next_edges: [0, 0],
+                offset: 20,
+            });
+        scan.curves
+            .two_chart_pcurves
+            .push(crate::curve::TwoChartPcurveSamples {
+                curve_id: 10,
+                faces: [100, 200],
+                samples: vec![[[0.5, 0.0], [0.5, 1.0]], [[0.5, 2.0], [0.5, 3.0]]],
+                offset: 30,
+            });
+        let mut ir = CadIr::empty();
+        ir.geometry.surfaces.push(Surface {
+            id: SurfaceId::mint("creo:visibgeom:surface#200".to_string())
+                .expect("identity grammar"),
+            geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(
+                cadmpeg_ir::geometry::analytic::CylinderSurface::try_new(
+                    Point3::new(0.0, 0.0, 0.0),
+                    Vector3::new(0.0, 0.0, 1.0),
+                    Vector3::new(1.0, 0.0, 0.0),
+                    5.0,
+                )
+                .expect("valid CylinderSurface fixture"),
+            )),
+            source_object: None,
+        });
+        let arena = DecodeArena::new();
+        let bytes = [0_u8];
+        let (ctx, _) = DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::default())
+            .expect("test decode context");
+        let mut annotations = AnnotationBuilder::new();
+        let mut losses = Vec::new();
+        let transferred = transfer_periodic_twin_surfaces(
+            &ctx,
+            &scan,
+            &mut ir,
+            &mut annotations,
+            &mut losses,
+            &mut crate::decode::source_carriers::SourceUnitCarriers::default(),
+        )
+        .expect("synthetic twin transfer");
+        assert_eq!(transferred, 1);
+        assert!(ir
+            .geometry
+            .surfaces
+            .iter()
+            .any(|surface| surface.id.as_str() == "creo:visibgeom:surface#100"));
+        assert_eq!(losses.len(), 1);
+        assert_eq!(
+            losses[0].code,
+            crate::loss::CreoLossCode::PeriodicTwinCarrierAssumed.kind()
         );
     }
 }

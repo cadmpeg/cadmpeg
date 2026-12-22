@@ -23,6 +23,7 @@ mod native_operation;
 mod permissive;
 mod pipeline;
 mod projection;
+mod region_arrangement;
 mod regions;
 mod rereview;
 mod restated_exactness;
