@@ -3274,6 +3274,12 @@ pub(crate) mod six_lane_sweep_controls {
     pub(crate) const ZERO_PAIR: usize = 9;
     /// Offset of `solid_flag` (`u8`). Spec §3.1.
     pub(crate) const SOLID_FLAG: usize = 11;
+    /// Offset of `rail_scaling_first` (`u8`). Spec §3.1.
+    pub(crate) const RAIL_SCALING_FIRST: usize = 12;
+    /// Offset of `rail_scaling_second` (`u8`). Spec §3.1.
+    pub(crate) const RAIL_SCALING_SECOND: usize = 13;
+    /// Offset of `rail_reference` (`u8`). Spec §3.1.
+    pub(crate) const RAIL_REFERENCE: usize = 94;
     /// Offset of `orientation` (`u32`, little-endian). Spec §3.1.
     pub(crate) const ORIENTATION: usize = 128;
     /// Offset of `orientation_follow` (`u32`, little-endian). Spec §3.1.
