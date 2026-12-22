@@ -1049,6 +1049,13 @@ pub(crate) struct AsmHistoricalRelation {
     pub(crate) member_refs: Vec<i64>,
 }
 
+/// The members of the only row of `rows` that `owner` holds.
+pub(crate) fn sole_relation_members(rows: &[AsmHistoricalRelation], owner: i64) -> Option<&[i64]> {
+    let mut rows = rows.iter().filter(|row| row.owner_ref == owner);
+    let row = rows.next()?;
+    rows.next().is_none().then_some(row.member_refs.as_slice())
+}
+
 /// Stable topology links of one historical coedge.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct AsmHistoricalCoedge {

@@ -23,6 +23,7 @@
 //! Resolved members keep their faces at their member positions. The other
 //! faces fill the remaining positions in face-slot order.
 
+use crate::history_records::sole_relation_members;
 use std::collections::{HashMap, HashSet};
 
 use cadmpeg_core::decode::DecodeContext;
@@ -31,8 +32,8 @@ use cadmpeg_ir::math::{Point2, Vector3};
 use cadmpeg_ir::report::loss::LossNote;
 
 use super::cap_regions::{
-    face_cap_indexed, face_outlines_cover_caps, oriented_loops, oriented_loops_indexed, relation,
-    Cap, HistoricalTopologyIndex, PlaneFrame, AREA_AGREEMENT, CAP_EDGES, PARALLEL_CAP,
+    face_cap_indexed, face_outlines_cover_caps, oriented_loops, oriented_loops_indexed, Cap,
+    HistoricalTopologyIndex, PlaneFrame, AREA_AGREEMENT, CAP_EDGES, PARALLEL_CAP,
 };
 use crate::design::extrude_travel::{TravelSides, TravelStart};
 use crate::design::extrusions::Extrusion;
@@ -816,10 +817,10 @@ fn face_vertex_rings(
 
 /// The loop edges of `face`, when its loops are readable.
 fn edge_count(topology: &AsmHistoricalTopology, face: i64) -> Option<usize> {
-    relation(&topology.face_loops, face)?
+    sole_relation_members(&topology.face_loops, face)?
         .iter()
         .try_fold(0usize, |edges, loop_| {
-            edges.checked_add(relation(&topology.loop_coedges, *loop_)?.len())
+            edges.checked_add(sole_relation_members(&topology.loop_coedges, *loop_)?.len())
         })
 }
 

@@ -60,6 +60,7 @@ use cadmpeg_ir::Exactness;
 use self::tail_slots::{TailBodies, TailSlot};
 use super::exactness::{self, Mark};
 use super::records::Records;
+use super::unresolved_reason;
 use crate::design::decode::body_reference_tails::TailBodyNodes;
 use crate::design::unique;
 use crate::history::face_resolution::historical_brep_source;
@@ -3186,21 +3187,6 @@ fn integer_native_record(pick: &Picked) -> Option<u32> {
     u32::try_from(value).ok()
 }
 
-fn map_unresolved_reason(reason: DesignUnresolvedMemberReason) -> UnresolvedPickReason {
-    match reason {
-        DesignUnresolvedMemberReason::NotFound => UnresolvedPickReason::NotFound,
-        DesignUnresolvedMemberReason::ConflictingIdentities => {
-            UnresolvedPickReason::ConflictingIdentities
-        }
-        DesignUnresolvedMemberReason::MultipleCandidates => {
-            UnresolvedPickReason::MultipleCandidates
-        }
-        DesignUnresolvedMemberReason::DifferentEvaluation => {
-            UnresolvedPickReason::DifferentEvaluation
-        }
-    }
-}
-
 /// Clears the resolved entities of `picks`. Where the picks that a rule
 /// resolves to are no longer distinct without them, the rule states no such
 /// picks. Returns the number of picks that stated resolved entities.
@@ -3416,191 +3402,130 @@ fn apply_delta(
     }
 }
 
-/// Owned reachability graph over `ir.geometry` for extracting current-state extents.
-struct OwnedReach {
-    body_regions: FastMap<String, Vec<String>>,
-    region_shells: FastMap<String, Vec<String>>,
-    shell_faces: FastMap<String, Vec<FaceId>>,
-    shell_edges: FastMap<String, Vec<EdgeId>>,
-    shell_vertices: FastMap<String, Vec<VertexId>>,
-    face_loops: FastMap<String, Vec<String>>,
-    loop_edges: FastMap<String, Vec<EdgeId>>,
-    loop_vertices: FastMap<String, Vec<VertexId>>,
-    edge_vertices: FastMap<String, Vec<VertexId>>,
-    body_set: FastSet<String>,
+/// Reachability graph over a topology for extracting current-state extents. `N`
+/// names a record; `V`, `E` and `F` hold vertex, edge and face ids.
+struct Reach<N, V, E, F> {
+    body_regions: FastMap<N, Vec<N>>,
+    region_shells: FastMap<N, Vec<N>>,
+    shell_faces: FastMap<N, Vec<F>>,
+    shell_edges: FastMap<N, Vec<E>>,
+    shell_vertices: FastMap<N, Vec<V>>,
+    face_loops: FastMap<N, Vec<N>>,
+    loop_edges: FastMap<N, Vec<E>>,
+    loop_vertices: FastMap<N, Vec<V>>,
+    edge_vertices: FastMap<N, Vec<V>>,
+    body_set: FastSet<N>,
 }
+
+/// Owns its ids, so that it outlives edits of `ir`.
+type OwnedReach = Reach<String, VertexId, EdgeId, FaceId>;
+type BorrowedReach<'a> = Reach<&'a str, &'a VertexId, &'a EdgeId, &'a FaceId>;
 
 impl OwnedReach {
     fn from_topology(geometry: &Topology) -> Self {
-        let mut body_regions = FastMap::<String, Vec<String>>::default();
+        Self::index(
+            geometry,
+            str::to_owned,
+            VertexId::clone,
+            EdgeId::clone,
+            FaceId::clone,
+        )
+    }
+}
+
+impl<'a> BorrowedReach<'a> {
+    fn from_topology(geometry: &'a Topology) -> Self {
+        Self::index(
+            geometry,
+            |name| name,
+            |vertex| vertex,
+            |edge| edge,
+            |face| face,
+        )
+    }
+}
+
+impl<N: Eq + std::hash::Hash, V, E, F> Reach<N, V, E, F> {
+    fn index<'t>(
+        geometry: &'t Topology,
+        name: impl Fn(&'t str) -> N,
+        vertex_id: impl Fn(&'t VertexId) -> V,
+        edge_id: impl Fn(&'t EdgeId) -> E,
+        face_id: impl Fn(&'t FaceId) -> F,
+    ) -> Self {
+        let mut body_regions = FastMap::<N, Vec<N>>::default();
         for region in &geometry.regions {
             body_regions
-                .entry(region.body.as_str().to_owned())
+                .entry(name(region.body.as_str()))
                 .or_default()
-                .push(region.id.as_str().to_owned());
+                .push(name(region.id.as_str()));
         }
         let edge_by_id: FastMap<&str, &EdgeId> = geometry
             .edges
             .iter()
             .map(|edge| (edge.id.as_str(), &edge.id))
             .collect();
-        let mut edge_vertices = FastMap::<String, Vec<VertexId>>::default();
+        let mut edge_vertices = FastMap::<N, Vec<V>>::default();
         for edge in &geometry.edges {
-            let vertices: Vec<VertexId> = edge.vertices().cloned().collect();
+            let vertices: Vec<V> = edge.vertices().map(&vertex_id).collect();
             if !vertices.is_empty() {
-                edge_vertices.insert(edge.id.as_str().to_owned(), vertices);
+                edge_vertices.insert(name(edge.id.as_str()), vertices);
             }
         }
-        let mut region_shells = FastMap::<String, Vec<String>>::default();
-        let mut shell_edges = FastMap::<String, Vec<EdgeId>>::default();
-        let mut shell_vertices = FastMap::<String, Vec<VertexId>>::default();
+        let mut region_shells = FastMap::<N, Vec<N>>::default();
+        let mut shell_edges = FastMap::<N, Vec<E>>::default();
+        let mut shell_vertices = FastMap::<N, Vec<V>>::default();
         for shell in &geometry.shells {
             region_shells
-                .entry(shell.region.as_str().to_owned())
+                .entry(name(shell.region.as_str()))
                 .or_default()
-                .push(shell.id.as_str().to_owned());
+                .push(name(shell.id.as_str()));
             for member in &shell.members {
                 if let Some(&edge) = edge_by_id.get(member.as_str()) {
                     shell_edges
-                        .entry(shell.id.as_str().to_owned())
+                        .entry(name(shell.id.as_str()))
                         .or_default()
-                        .push(edge.clone());
+                        .push(edge_id(edge));
                 }
             }
-            let free: Vec<VertexId> = shell.free_vertices().cloned().collect();
+            let free: Vec<V> = shell.free_vertices().map(&vertex_id).collect();
             if !free.is_empty() {
-                shell_vertices.insert(shell.id.as_str().to_owned(), free);
+                shell_vertices.insert(name(shell.id.as_str()), free);
             }
         }
-        let mut shell_faces = FastMap::<String, Vec<FaceId>>::default();
+        let mut shell_faces = FastMap::<N, Vec<F>>::default();
         for face in &geometry.faces {
             shell_faces
-                .entry(face.shell.as_str().to_owned())
+                .entry(name(face.shell.as_str()))
                 .or_default()
-                .push(face.id.clone());
+                .push(face_id(&face.id));
         }
-        let mut face_loops = FastMap::<String, Vec<String>>::default();
-        let mut loop_vertices = FastMap::<String, Vec<VertexId>>::default();
+        let mut face_loops = FastMap::<N, Vec<N>>::default();
+        let mut loop_vertices = FastMap::<N, Vec<V>>::default();
         for loop_rec in &geometry.loops {
             face_loops
-                .entry(loop_rec.face.as_str().to_owned())
+                .entry(name(loop_rec.face.as_str()))
                 .or_default()
-                .push(loop_rec.id.as_str().to_owned());
-            let verts: Vec<VertexId> = loop_rec.vertices().cloned().collect();
+                .push(name(loop_rec.id.as_str()));
+            let verts: Vec<V> = loop_rec.vertices().map(&vertex_id).collect();
             if !verts.is_empty() {
-                loop_vertices.insert(loop_rec.id.as_str().to_owned(), verts);
+                loop_vertices.insert(name(loop_rec.id.as_str()), verts);
             }
         }
-        let mut loop_edges = FastMap::<String, Vec<EdgeId>>::default();
+        let mut loop_edges = FastMap::<N, Vec<E>>::default();
         for coedge in &geometry.coedges {
             if let Some(&edge) = edge_by_id.get(coedge.edge.as_str()) {
                 loop_edges
-                    .entry(coedge.owner_loop.as_str().to_owned())
+                    .entry(name(coedge.owner_loop.as_str()))
                     .or_default()
-                    .push(edge.clone());
+                    .push(edge_id(edge));
             }
         }
         let body_set = geometry
             .bodies
             .iter()
-            .map(|b| b.id.as_str().to_owned())
+            .map(|body| name(body.id.as_str()))
             .collect();
-        Self {
-            body_regions,
-            region_shells,
-            shell_faces,
-            shell_edges,
-            shell_vertices,
-            face_loops,
-            loop_edges,
-            loop_vertices,
-            edge_vertices,
-            body_set,
-        }
-    }
-}
-
-struct BorrowedReach<'a> {
-    body_regions: FastMap<&'a str, Vec<&'a str>>,
-    region_shells: FastMap<&'a str, Vec<&'a str>>,
-    shell_faces: FastMap<&'a str, Vec<&'a FaceId>>,
-    shell_edges: FastMap<&'a str, Vec<&'a EdgeId>>,
-    shell_vertices: FastMap<&'a str, Vec<&'a VertexId>>,
-    face_loops: FastMap<&'a str, Vec<&'a str>>,
-    loop_edges: FastMap<&'a str, Vec<&'a EdgeId>>,
-    loop_vertices: FastMap<&'a str, Vec<&'a VertexId>>,
-    edge_vertices: FastMap<&'a str, Vec<&'a VertexId>>,
-    body_set: FastSet<&'a str>,
-}
-
-impl<'a> BorrowedReach<'a> {
-    fn from_topology(geometry: &'a Topology) -> Self {
-        let mut body_regions = FastMap::<&'a str, Vec<&'a str>>::default();
-        for region in &geometry.regions {
-            body_regions
-                .entry(region.body.as_str())
-                .or_default()
-                .push(region.id.as_str());
-        }
-        let edge_by_id: FastMap<&'a str, &'a EdgeId> = geometry
-            .edges
-            .iter()
-            .map(|edge| (edge.id.as_str(), &edge.id))
-            .collect();
-        let mut edge_vertices = FastMap::<&'a str, Vec<&'a VertexId>>::default();
-        for edge in &geometry.edges {
-            let vertices = edge.vertices().collect::<Vec<_>>();
-            if !vertices.is_empty() {
-                edge_vertices.insert(edge.id.as_str(), vertices);
-            }
-        }
-        let mut region_shells = FastMap::<&'a str, Vec<&'a str>>::default();
-        let mut shell_edges = FastMap::<&'a str, Vec<&'a EdgeId>>::default();
-        let mut shell_vertices = FastMap::<&'a str, Vec<&'a VertexId>>::default();
-        for shell in &geometry.shells {
-            region_shells
-                .entry(shell.region.as_str())
-                .or_default()
-                .push(shell.id.as_str());
-            for member in &shell.members {
-                if let Some(&edge) = edge_by_id.get(member.as_str()) {
-                    shell_edges.entry(shell.id.as_str()).or_default().push(edge);
-                }
-            }
-            let free = shell.free_vertices().collect::<Vec<_>>();
-            if !free.is_empty() {
-                shell_vertices.insert(shell.id.as_str(), free);
-            }
-        }
-        let mut shell_faces = FastMap::<&'a str, Vec<&'a FaceId>>::default();
-        for face in &geometry.faces {
-            shell_faces
-                .entry(face.shell.as_str())
-                .or_default()
-                .push(&face.id);
-        }
-        let mut face_loops = FastMap::<&'a str, Vec<&'a str>>::default();
-        let mut loop_vertices = FastMap::<&'a str, Vec<&'a VertexId>>::default();
-        for loop_rec in &geometry.loops {
-            face_loops
-                .entry(loop_rec.face.as_str())
-                .or_default()
-                .push(loop_rec.id.as_str());
-            let verts = loop_rec.vertices().collect::<Vec<_>>();
-            if !verts.is_empty() {
-                loop_vertices.insert(loop_rec.id.as_str(), verts);
-            }
-        }
-        let mut loop_edges = FastMap::<&'a str, Vec<&'a EdgeId>>::default();
-        for coedge in &geometry.coedges {
-            if let Some(&edge) = edge_by_id.get(coedge.edge.as_str()) {
-                loop_edges
-                    .entry(coedge.owner_loop.as_str())
-                    .or_default()
-                    .push(edge);
-            }
-        }
-        let body_set = geometry.bodies.iter().map(|b| b.id.as_str()).collect();
         Self {
             body_regions,
             region_shells,
@@ -3629,141 +3554,53 @@ trait ReachData {
     fn for_edge_vertices(&self, edge: &str, f: &mut dyn FnMut(&VertexId));
 }
 
-impl ReachData for OwnedReach {
+impl<N, V, E, F> ReachData for Reach<N, V, E, F>
+where
+    N: std::borrow::Borrow<str> + Eq + std::hash::Hash,
+    V: std::borrow::Borrow<VertexId>,
+    E: std::borrow::Borrow<EdgeId>,
+    F: std::borrow::Borrow<FaceId>,
+{
     fn has_body(&self, body: &str) -> bool {
         self.body_set.contains(body)
     }
     fn for_body_regions(&self, body: &str, f: &mut dyn FnMut(&str)) {
-        if let Some(items) = self.body_regions.get(body) {
-            for item in items {
-                f(item.as_str());
-            }
-        }
+        for_listed(&self.body_regions, body, f);
     }
     fn for_region_shells(&self, region: &str, f: &mut dyn FnMut(&str)) {
-        if let Some(items) = self.region_shells.get(region) {
-            for item in items {
-                f(item.as_str());
-            }
-        }
+        for_listed(&self.region_shells, region, f);
     }
     fn for_shell_vertices(&self, shell: &str, f: &mut dyn FnMut(&VertexId)) {
-        if let Some(items) = self.shell_vertices.get(shell) {
-            for item in items {
-                f(item);
-            }
-        }
+        for_listed(&self.shell_vertices, shell, f);
     }
     fn for_shell_edges(&self, shell: &str, f: &mut dyn FnMut(&EdgeId)) {
-        if let Some(items) = self.shell_edges.get(shell) {
-            for item in items {
-                f(item);
-            }
-        }
+        for_listed(&self.shell_edges, shell, f);
     }
     fn for_shell_faces(&self, shell: &str, f: &mut dyn FnMut(&FaceId)) {
-        if let Some(items) = self.shell_faces.get(shell) {
-            for item in items {
-                f(item);
-            }
-        }
+        for_listed(&self.shell_faces, shell, f);
     }
     fn for_face_loops(&self, face: &str, f: &mut dyn FnMut(&str)) {
-        if let Some(items) = self.face_loops.get(face) {
-            for item in items {
-                f(item.as_str());
-            }
-        }
+        for_listed(&self.face_loops, face, f);
     }
     fn for_loop_vertices(&self, loop_id: &str, f: &mut dyn FnMut(&VertexId)) {
-        if let Some(items) = self.loop_vertices.get(loop_id) {
-            for item in items {
-                f(item);
-            }
-        }
+        for_listed(&self.loop_vertices, loop_id, f);
     }
     fn for_loop_edges(&self, loop_id: &str, f: &mut dyn FnMut(&EdgeId)) {
-        if let Some(items) = self.loop_edges.get(loop_id) {
-            for item in items {
-                f(item);
-            }
-        }
+        for_listed(&self.loop_edges, loop_id, f);
     }
     fn for_edge_vertices(&self, edge: &str, f: &mut dyn FnMut(&VertexId)) {
-        if let Some(items) = self.edge_vertices.get(edge) {
-            for item in items {
-                f(item);
-            }
-        }
+        for_listed(&self.edge_vertices, edge, f);
     }
 }
 
-impl ReachData for BorrowedReach<'_> {
-    fn has_body(&self, body: &str) -> bool {
-        self.body_set.contains(body)
-    }
-    fn for_body_regions(&self, body: &str, f: &mut dyn FnMut(&str)) {
-        if let Some(items) = self.body_regions.get(body) {
-            for &item in items {
-                f(item);
-            }
-        }
-    }
-    fn for_region_shells(&self, region: &str, f: &mut dyn FnMut(&str)) {
-        if let Some(items) = self.region_shells.get(region) {
-            for &item in items {
-                f(item);
-            }
-        }
-    }
-    fn for_shell_vertices(&self, shell: &str, f: &mut dyn FnMut(&VertexId)) {
-        if let Some(items) = self.shell_vertices.get(shell) {
-            for &item in items {
-                f(item);
-            }
-        }
-    }
-    fn for_shell_edges(&self, shell: &str, f: &mut dyn FnMut(&EdgeId)) {
-        if let Some(items) = self.shell_edges.get(shell) {
-            for &item in items {
-                f(item);
-            }
-        }
-    }
-    fn for_shell_faces(&self, shell: &str, f: &mut dyn FnMut(&FaceId)) {
-        if let Some(items) = self.shell_faces.get(shell) {
-            for &item in items {
-                f(item);
-            }
-        }
-    }
-    fn for_face_loops(&self, face: &str, f: &mut dyn FnMut(&str)) {
-        if let Some(items) = self.face_loops.get(face) {
-            for &item in items {
-                f(item);
-            }
-        }
-    }
-    fn for_loop_vertices(&self, loop_id: &str, f: &mut dyn FnMut(&VertexId)) {
-        if let Some(items) = self.loop_vertices.get(loop_id) {
-            for &item in items {
-                f(item);
-            }
-        }
-    }
-    fn for_loop_edges(&self, loop_id: &str, f: &mut dyn FnMut(&EdgeId)) {
-        if let Some(items) = self.loop_edges.get(loop_id) {
-            for &item in items {
-                f(item);
-            }
-        }
-    }
-    fn for_edge_vertices(&self, edge: &str, f: &mut dyn FnMut(&VertexId)) {
-        if let Some(items) = self.edge_vertices.get(edge) {
-            for &item in items {
-                f(item);
-            }
-        }
+fn for_listed<N, V, T>(map: &FastMap<N, Vec<V>>, key: &str, f: &mut dyn FnMut(&T))
+where
+    N: std::borrow::Borrow<str> + Eq + std::hash::Hash,
+    V: std::borrow::Borrow<T>,
+    T: ?Sized,
+{
+    for item in map.get(key).into_iter().flatten() {
+        f(item.borrow());
     }
 }
 
@@ -4363,7 +4200,7 @@ impl FeatureWalker<'_, '_> {
                 }
             }
             return Some(PickResolution::Unresolved(UnresolvedPick {
-                reason: map_unresolved_reason(unresolved.reason),
+                reason: unresolved_reason(unresolved.reason),
                 candidates: (!candidates.is_empty()).then_some(candidates),
             }));
         }

@@ -7,6 +7,7 @@ use super::topology_cache::TopologyQueryCache;
 use super::{
     EPS_HISTORY_CYCLIC_POINT_SUBSEQUENCE_E12, EPS_HISTORY_RESOLVE_THREAD_FACE_BY_TRANSITION_E9,
 };
+use crate::history_records::sole_relation_members;
 use crate::history_records::{AsmHistoricalTopology, AsmHistory};
 use std::collections::{BTreeSet, HashSet};
 
@@ -356,17 +357,6 @@ pub(super) fn grouped_reference_face_candidate(
         .then(|| crate::ids::brep_face_id(face))
 }
 
-pub(super) fn relation_members(
-    relations: &[crate::history_records::AsmHistoricalRelation],
-    owner: i64,
-) -> Option<&[i64]> {
-    let mut matches = relations
-        .iter()
-        .filter(|relation| relation.owner_ref == owner);
-    let members = matches.next()?.member_refs.as_slice();
-    matches.next().is_none().then_some(members)
-}
-
 pub(super) fn resolve_bounded_face_recipe_target<'a>(
     operand: &crate::records::topology::face::DesignFaceOperand,
     preceding: &'a crate::history_records::AsmHistoricalTopology,
@@ -421,17 +411,17 @@ pub(super) fn resolve_bounded_face_recipe_target<'a>(
     }
     let mut construction_faces = Vec::new();
     'bodies: for body in inserted_bodies {
-        let Some(regions) = relation_members(&result.body_regions, *body) else {
+        let Some(regions) = sole_relation_members(&result.body_regions, *body) else {
             continue;
         };
         let mut unique = None;
         let mut ambiguous = false;
         for region in regions {
-            let Some(shells) = relation_members(&result.region_shells, *region) else {
+            let Some(shells) = sole_relation_members(&result.region_shells, *region) else {
                 continue 'bodies;
             };
             for shell in shells {
-                let Some(faces) = relation_members(&result.shell_faces, *shell) else {
+                let Some(faces) = sole_relation_members(&result.shell_faces, *shell) else {
                     continue 'bodies;
                 };
                 for face in faces {

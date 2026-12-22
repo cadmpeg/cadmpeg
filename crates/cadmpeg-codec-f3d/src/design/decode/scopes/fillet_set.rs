@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Fillet set lists named by the prefix of a parameter-owned `Fillet` scope.
 
+use super::shared_frames::distinct_marked_references;
 use super::shared_frames::marked_record_reference;
+use super::shared_frames::MARKED_REFERENCE_LEN;
 use crate::bytes::lp_ascii_filtered_view;
 use crate::design::design_feature_family;
 use crate::design::DesignFeatureFamily;
@@ -27,7 +29,6 @@ use crate::records::topology::fillet::{DesignFilletRadiusGroup, DesignFilletRadi
 use cadmpeg_core::decode::View;
 
 const INDEXED_HEADER_LEN: usize = 11;
-const REFERENCE_LEN: usize = 11;
 const ENTITY_GUID_CODE_UNITS: u32 = 36;
 const CURRENT_FLAG_RUN_TAIL: [u8; 11] = [0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0];
 const COMPACT_FLAG_RUN_HEAD: [u8; 2] = [1, 1];
@@ -60,7 +61,7 @@ pub(super) fn fillet_set_list(
     };
     let count = View::u32_le_at(frame, cursor)?;
     cursor += 4;
-    let set_references = references(frame, &mut cursor, count)?;
+    let set_references = distinct_marked_references(frame, &mut cursor, count)?;
     let compatibility = View::u32_le_at(frame, cursor)?;
     if compatibility > 1 || (compatibility == 1 && count != 1) {
         return None;
@@ -87,7 +88,7 @@ pub(super) fn fillet_set_list(
         return None;
     }
     cursor += 4;
-    let group_references = references(frame, &mut cursor, count)?;
+    let group_references = distinct_marked_references(frame, &mut cursor, count)?;
     if View::u32_le_at(frame, cursor)? != ENTITY_GUID_CODE_UNITS {
         return None;
     }
@@ -136,24 +137,6 @@ pub(super) fn fillet_set_list(
 }
 
 /// `count` consecutive marked references from `cursor`, each distinct.
-fn references(frame: &[u8], cursor: &mut usize, count: u32) -> Option<Vec<u32>> {
-    let count = usize::try_from(count).ok()?;
-    if count > frame.len() / REFERENCE_LEN {
-        return None;
-    }
-    let mut out = Vec::new();
-    let mut seen = std::collections::HashSet::new();
-    for _ in 0..count {
-        let value = marked_record_reference(frame, *cursor)?;
-        if !seen.insert(value) {
-            return None;
-        }
-        out.push(value);
-        *cursor += REFERENCE_LEN;
-    }
-    Some(out)
-}
-
 /// Radius law a set form stores at its law-owner offset.
 #[derive(Clone, Copy)]
 enum LawRole {
@@ -235,10 +218,10 @@ impl SetForm {
                 self.curvature.unwrap_or(0),
                 usize::from(self.curvature.is_some()),
             ),
-            (self.group, REFERENCE_LEN),
-            (self.law.0, REFERENCE_LEN),
+            (self.group, MARKED_REFERENCE_LEN),
+            (self.law.0, MARKED_REFERENCE_LEN),
             (self.ordinal, 4),
-            (self.tangency_weight, REFERENCE_LEN),
+            (self.tangency_weight, MARKED_REFERENCE_LEN),
         ];
         frame.iter().enumerate().all(|(at, byte)| {
             *byte == 0

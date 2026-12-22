@@ -30,6 +30,7 @@ pub(super) mod joined;
 pub(super) mod overlap;
 pub(super) mod spatial;
 
+use crate::history_records::sole_relation_members;
 use std::collections::{HashMap, HashSet};
 
 use cadmpeg_core::decode::DecodeContext;
@@ -46,7 +47,8 @@ use crate::design::geometry::{
     BoundaryCarrier, ProfileGeometryWork,
 };
 use crate::history_records::{
-    AsmDeltaState, AsmHistoricalCoedge, AsmHistoricalTopology, AsmHistory,
+    AsmDeltaState, AsmHistoricalCoedge, AsmHistoricalEdge, AsmHistoricalPlane,
+    AsmHistoricalTopology, AsmHistory,
 };
 
 /// Line segments one full circle or arc of a cap boundary is drawn with.
@@ -2170,18 +2172,15 @@ fn parallel_plane_indexed(
     ) else {
         return ParallelPlane::Unreadable;
     };
-    match sole_by_key(
-        &index.topology.surface_planes,
-        index.is_sorted(SORTED_SURFACE_PLANES),
-        binding.carrier,
-        |row| row.surface,
-    ) {
-        Err(Several) => ParallelPlane::Unreadable,
-        Ok(Some(plane)) if (plane.normal.dot(normal).abs() - 1.0).abs() <= PARALLEL_CAP => {
-            ParallelPlane::At(plane.origin)
-        }
-        Ok(_) => ParallelPlane::Elsewhere,
-    }
+    parallel_plane_of(
+        sole_by_key(
+            &index.topology.surface_planes,
+            index.is_sorted(SORTED_SURFACE_PLANES),
+            binding.carrier,
+            |row| row.surface,
+        ),
+        normal,
+    )
 }
 
 fn parallel_plane(
@@ -2197,12 +2196,23 @@ fn parallel_plane(
     ) else {
         return ParallelPlane::Unreadable;
     };
-    match sole(
-        topology
-            .surface_planes
-            .iter()
-            .filter(|plane| plane.surface == binding.carrier),
-    ) {
+    parallel_plane_of(
+        sole(
+            topology
+                .surface_planes
+                .iter()
+                .filter(|plane| plane.surface == binding.carrier),
+        ),
+        normal,
+    )
+}
+
+/// How the plane rows of a face's surface lie against `normal`.
+fn parallel_plane_of(
+    plane: Result<Option<&AsmHistoricalPlane>, Several>,
+    normal: cadmpeg_ir::math::Vector3,
+) -> ParallelPlane {
+    match plane {
         Err(Several) => ParallelPlane::Unreadable,
         Ok(Some(plane)) if (plane.normal.dot(normal).abs() - 1.0).abs() <= PARALLEL_CAP => {
             ParallelPlane::At(plane.origin)
@@ -2355,39 +2365,48 @@ pub(super) fn oriented_loops_indexed(
                 .ok()??,
             );
         }
-        let mut steps: Vec<(i64, i64, i64)> = Vec::with_capacity(ends.len());
-        for (idx, edge) in ends.iter().enumerate() {
-            let (from, to) = (edge.start_vertex, edge.end_vertex);
-            let step = match steps.last() {
-                Some(&(_, _, previous)) if previous == from => (from, to),
-                Some(&(_, _, previous)) if previous == to => (to, from),
-                Some(_) => return None,
-                None if ends.len() == 1 => (from, to),
-                None => {
-                    let next = ends.get(idx + 1)?;
-                    let next = [next.start_vertex, next.end_vertex];
-                    if next.contains(&to) {
-                        (from, to)
-                    } else if next.contains(&from) {
-                        (to, from)
-                    } else {
-                        return None;
-                    }
-                }
-            };
-            steps.push((edge.edge, step.0, step.1));
-        }
-        if steps.first()?.1 != steps.last()?.2 {
-            return None;
-        }
-        loops.push(
-            steps
-                .into_iter()
-                .map(|(edge, from, to)| Some((edge, position(from)?, position(to)?)))
-                .collect::<Option<Vec<_>>>()?,
-        );
+        loops.push(oriented_steps(&ends, position)?);
     }
     Some(loops)
+}
+
+/// The edges of one loop, each with the positions it runs from and to.
+/// `None` when the edges do not close or a position is missing.
+fn oriented_steps(
+    ends: &[&AsmHistoricalEdge],
+    position: impl Fn(i64) -> Option<Point3>,
+) -> Option<Vec<(i64, Point3, Point3)>> {
+    // Orient every edge, the first one by the edge after it, before drawing
+    // any of them.
+    let mut steps: Vec<(i64, i64, i64)> = Vec::with_capacity(ends.len());
+    for (index, edge) in ends.iter().enumerate() {
+        let (from, to) = (edge.start_vertex, edge.end_vertex);
+        let step = match steps.last() {
+            Some(&(_, _, previous)) if previous == from => (from, to),
+            Some(&(_, _, previous)) if previous == to => (to, from),
+            Some(_) => return None,
+            None if ends.len() == 1 => (from, to),
+            None => {
+                let next = ends.get(index + 1)?;
+                let next = [next.start_vertex, next.end_vertex];
+                if next.contains(&to) {
+                    (from, to)
+                } else if next.contains(&from) {
+                    (to, from)
+                } else {
+                    return None;
+                }
+            }
+        };
+        steps.push((edge.edge, step.0, step.1));
+    }
+    if steps.first()?.1 != steps.last()?.2 {
+        return None;
+    }
+    steps
+        .into_iter()
+        .map(|(edge, from, to)| Some((edge, position(from)?, position(to)?)))
+        .collect()
 }
 
 fn edge_piece_indexed(
@@ -2590,8 +2609,8 @@ pub(super) fn oriented_loops(
     };
     let mut loops = Vec::new();
     let mut edges_seen = 0usize;
-    for loop_ in relation(&topology.face_loops, face)? {
-        let coedges = relation(&topology.loop_coedges, *loop_)?;
+    for loop_ in sole_relation_members(&topology.face_loops, face)? {
+        let coedges = sole_relation_members(&topology.loop_coedges, *loop_)?;
         edges_seen = edges_seen.checked_add(coedges.len())?;
         if coedges.is_empty() || edges_seen > CAP_EDGES {
             return None;
@@ -2608,39 +2627,7 @@ pub(super) fn oriented_loops(
             .edge;
             ends.push(sole(topology.edge_vertices.iter().filter(|row| row.edge == edge)).ok()??);
         }
-        // Orient every edge, the first one by the edge after it, before
-        // drawing any of them.
-        let mut steps: Vec<(i64, i64, i64)> = Vec::new();
-        for (index, edge) in ends.iter().enumerate() {
-            let (from, to) = (edge.start_vertex, edge.end_vertex);
-            let step = match steps.last() {
-                Some(&(_, _, previous)) if previous == from => (from, to),
-                Some(&(_, _, previous)) if previous == to => (to, from),
-                Some(_) => return None,
-                None if ends.len() == 1 => (from, to),
-                None => {
-                    let next = ends.get(index + 1)?;
-                    let next = [next.start_vertex, next.end_vertex];
-                    if next.contains(&to) {
-                        (from, to)
-                    } else if next.contains(&from) {
-                        (to, from)
-                    } else {
-                        return None;
-                    }
-                }
-            };
-            steps.push((edge.edge, step.0, step.1));
-        }
-        if steps.first()?.1 != steps.last()?.2 {
-            return None;
-        }
-        loops.push(
-            steps
-                .into_iter()
-                .map(|(edge, from, to)| Some((edge, position(from)?, position(to)?)))
-                .collect::<Option<Vec<_>>>()?,
-        );
+        loops.push(oriented_steps(&ends, position)?);
     }
     Some(loops)
 }
@@ -2835,6 +2822,7 @@ fn arc_through(center: Point2, radius: f64, start: Point2, middle: Point2, end: 
 }
 
 /// Several rows where at most one may occur.
+#[derive(Clone, Copy)]
 struct Several;
 
 /// The item of `items` when it holds at most one.
@@ -2845,15 +2833,6 @@ fn sole<T>(mut items: impl Iterator<Item = T>) -> Result<Option<T>, Several> {
     } else {
         Ok(first)
     }
-}
-
-pub(super) fn relation(
-    rows: &[crate::history_records::AsmHistoricalRelation],
-    owner: i64,
-) -> Option<&[i64]> {
-    let mut rows = rows.iter().filter(|row| row.owner_ref == owner);
-    let row = rows.next()?;
-    rows.next().is_none().then_some(row.member_refs.as_slice())
 }
 
 fn polygon_area(ring: &[Point2]) -> f64 {

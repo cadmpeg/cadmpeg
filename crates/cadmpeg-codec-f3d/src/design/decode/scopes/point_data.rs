@@ -3,6 +3,7 @@
 
 use super::parameter_scope::payload_prologue;
 use crate::bytes::finite_reals_at;
+use crate::bytes::lp_ascii_filtered_view;
 use crate::bytes::take_reference;
 use crate::metastream::IndexedRecordOffsets;
 use crate::records::feature::scope;
@@ -12,25 +13,10 @@ use crate::records::feature::work_geometry::DesignWorkPointInput;
 use crate::records::feature::work_geometry::DesignWorkPointRule;
 use cadmpeg_core::decode::View;
 use std::collections::HashMap;
-use std::ops::RangeInclusive;
 
 /// Type GUID of the point-data class a `WorkPoint` scope references. Every
 /// record of this class carries the `point3d` member sequence below.
 pub(in crate::design) const POINT_DATA_TYPE_GUID: &str = "69EE2FA7-BCC7-449E-9CA9-976CEFDFED44";
-
-fn graphic_ascii_end(bytes: &[u8], at: usize, bounds: RangeInclusive<usize>) -> Option<usize> {
-    let length = usize::try_from(View::u32_le_at(bytes, at)?).ok()?;
-    if !bounds.contains(&length) {
-        return None;
-    }
-    let start = at.checked_add(4)?;
-    let end = start.checked_add(length)?;
-    bytes
-        .get(start..end)?
-        .iter()
-        .all(u8::is_ascii_graphic)
-        .then_some(end)
-}
 
 /// The base class level of a point-data record, read under one record version.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -138,7 +124,9 @@ pub(in crate::design::decode) fn exact_point_data_construction<'a>(
     let mut candidate = None;
     for record_index in point_record_indices {
         for (start, paired) in records.frames(*record_index) {
-            let Some(after_tag) = graphic_ascii_end(bytes, start, 0..=2000) else {
+            let Some((_, after_tag)) =
+                lp_ascii_filtered_view(bytes, start, 0..=2000, u8::is_ascii_graphic)
+            else {
                 continue;
             };
             if View::u32_le_at(bytes, after_tag) != Some(*record_index) {
@@ -152,7 +140,9 @@ pub(in crate::design::decode) fn exact_point_data_construction<'a>(
                 continue;
             }
             // The payload begins after the record name that closes the header.
-            let Some(payload_at) = graphic_ascii_end(bytes, after_tag + 8, 0..=256) else {
+            let Some((_, payload_at)) =
+                lp_ascii_filtered_view(bytes, after_tag + 8, 0..=256, u8::is_ascii_graphic)
+            else {
                 continue;
             };
             let versions = match stored {

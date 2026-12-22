@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Exact mirror scopes and mirror construction binding.
 
+use crate::bytes::lp_ascii_filtered_view;
 use crate::bytes::lp_utf16_bounded;
 
 use crate::container::ContainerScan;
@@ -46,8 +47,9 @@ fn exact_legacy_mirror_scope_count(
     if paired.checked_sub(*start)? != mirror_441_count::LEN {
         return None;
     }
-    let (paired_class_tag, paired_after_tag) = borrowed_ascii_tag(bytes, *paired)?;
-    if paired_class_tag != b"267"
+    let (paired_class_tag, paired_after_tag) =
+        lp_ascii_filtered_view(bytes, *paired, 0..=2000, u8::is_ascii_graphic)?;
+    if paired_class_tag != "267"
         || paired_after_tag != paired.checked_add(7)?
         || View::u32_le_at(bytes, paired_after_tag) != Some(count_record_index)
     {
@@ -319,17 +321,6 @@ pub(crate) fn bind_mirror_constructions(
     Ok(())
 }
 
-fn borrowed_ascii_tag(bytes: &[u8], at: usize) -> Option<(&[u8], usize)> {
-    let count = usize::try_from(View::u32_le_at(bytes, at)?).ok()?;
-    if count > 2000 {
-        return None;
-    }
-    let start = at.checked_add(4)?;
-    let end = start.checked_add(count)?;
-    let raw = bytes.get(start..end)?;
-    raw.iter().all(u8::is_ascii_graphic).then_some((raw, end))
-}
-
 fn compact_feature_reference(bytes: &[u8], header: &DesignRecordHeader) -> Option<(u32, u64)> {
     let start = usize::try_from(header.byte_offset).ok()?;
     if bytes.get(start + 11..start + 21) != Some(&[0; 10][..])
@@ -362,7 +353,8 @@ fn compact_feature_reference(bytes: &[u8], header: &DesignRecordHeader) -> Optio
             (identity_at, header.record_index.checked_add(3)?),
             (next_at, header.record_index.checked_add(4)?),
         ] {
-            let (_, after_tag) = borrowed_ascii_tag(bytes, offset)?;
+            let (_, after_tag) =
+                lp_ascii_filtered_view(bytes, offset, 0..=2000, u8::is_ascii_graphic)?;
             if View::u32_le_at(bytes, after_tag)? != expected {
                 return None;
             }

@@ -29,7 +29,7 @@ pub(crate) fn int_at(bytes: &[u8], offset: usize, width: RefWidth) -> Option<i64
 }
 
 /// Read a u32-length-prefixed byte slice and return it with the end offset.
-fn lp_u32_bytes_at(bytes: &[u8], offset: usize) -> Option<(&[u8], usize)> {
+pub(crate) fn lp_u32_bytes_at(bytes: &[u8], offset: usize) -> Option<(&[u8], usize)> {
     let length = usize::try_from(View::u32_le_at(bytes, offset)?).ok()?;
     let start = offset.checked_add(4)?;
     let end = start.checked_add(length)?;

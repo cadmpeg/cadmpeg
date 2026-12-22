@@ -106,6 +106,7 @@ mod materials;
 mod metastream;
 mod native;
 mod paramesh;
+mod pose_agreement;
 mod record_ids;
 mod records;
 mod report;
