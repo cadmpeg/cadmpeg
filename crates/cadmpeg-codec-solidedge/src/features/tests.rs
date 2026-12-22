@@ -7,8 +7,8 @@ use cadmpeg_ir::design::feature::OperationFamily;
 use super::{function_family, has_feature_objects, item_names, navigator, Kind, Listed, Navigator};
 use crate::psm::{Cluster, SpaceMap, TypeTable};
 use crate::test_support::{
-    cluster_and_map, feature_document, names_stream, navigator_body, part_body, type_table,
-    Feature, Object,
+    cluster_and_map, feature_document, names_stream, navigator_body, part_body, part_body_state,
+    type_table, Feature, Object,
 };
 
 fn listed_of(features: &[Feature<'_>]) -> Vec<Listed> {
@@ -777,4 +777,160 @@ fn navigator_with_extended_tail_keeps_entry_order() {
     assert_eq!(extended.objects, vec![5, 4]);
     bytes.push(0);
     assert!(super::entries(&bytes).is_none());
+}
+
+#[test]
+fn older_navigator_class_is_unread_instead_of_absent() {
+    let objects = [Object {
+        id: 42,
+        form: 0,
+        flags: 0,
+        body: vec![0; 216],
+    }];
+    let (bytes, map) = cluster_and_map(&objects);
+    let map = SpaceMap::parse(&map).unwrap();
+    let cluster = Cluster::parse(&bytes, &map).unwrap();
+    let types = TypeTable::parse(&type_table(&["Feature Navigator View"], &[])).unwrap();
+    assert_eq!(navigator(&cluster, &types), Navigator::Unread);
+}
+
+#[test]
+fn predecessor_chain_uses_links_instead_of_identifiers() {
+    let links = [(90, 0), (7, 90), (31, 7)].into_iter().collect();
+    assert_eq!(super::ordered_chain(&links), Some(vec![90, 7, 31]));
+}
+
+#[test]
+fn predecessor_chain_rejects_incomplete_or_ambiguous_order() {
+    for links in [
+        vec![(9, 0), (7, 100)],
+        vec![(9, 7), (7, 9)],
+        vec![(9, 0), (7, 0)],
+        vec![(9, 0), (7, 9), (8, 9)],
+        vec![(9, 0), (7, 8), (8, 7)],
+    ] {
+        assert_eq!(super::ordered_chain(&links.into_iter().collect()), None);
+    }
+}
+
+#[test]
+fn revolved_cutout_has_revolve_family() {
+    assert_eq!(
+        function_family("JMRevolvedCutoutFunction"),
+        Some(OperationFamily::Revolve)
+    );
+}
+
+/// The navigator result of three older part objects in the chain 90, 7, 31.
+/// Object 7 has the state word `state`; `last` is the owner's rollback word.
+fn older_chain(state: u32, last: Option<u32>) -> Navigator {
+    use crate::layout::{feature_predecessor, part_owner_rollback};
+    let mut objects: Vec<Object> = [(7, 90), (31, 7), (90, 0)]
+        .into_iter()
+        .map(|(id, previous)| {
+            let mut body = part_body_state("JMProtrusionFunction", if id == 7 { state } else { 0 });
+            let at = body.len() + feature_predecessor::PREVIOUS;
+            body.resize(at + 4, 0);
+            body[at..at + 4].copy_from_slice(&u32::to_le_bytes(previous));
+            Object {
+                id,
+                form: 0,
+                flags: 0,
+                body,
+            }
+        })
+        .collect();
+    if let Some(last) = last {
+        let mut body = b"JMTransmigrateAssocFunction\0".to_vec();
+        let start = body.len();
+        body.resize(start + part_owner_rollback::LAST_FEATURE + 4, 0);
+        for (offset, value) in [
+            (part_owner_rollback::MARKER, 16),
+            (part_owner_rollback::FLAGS, 0x8000_0000),
+            (part_owner_rollback::LAST_FEATURE, last),
+        ] {
+            body[start + offset..start + offset + 4].copy_from_slice(&u32::to_le_bytes(value));
+        }
+        objects.push(Object {
+            id: 200,
+            form: 1,
+            flags: 0,
+            body,
+        });
+    }
+    let (bytes, map) = cluster_and_map(&objects);
+    let map = SpaceMap::parse(&map).unwrap();
+    let cluster = Cluster::parse(&bytes, &map).unwrap();
+    let types = TypeTable::parse(&type_table(&["PartObject", "JMPartOwner"], &[])).unwrap();
+    navigator(&cluster, &types)
+}
+
+#[test]
+fn older_part_objects_use_the_predecessor_chain_and_state_suppression() {
+    let Navigator::Features { listed, .. } = older_chain(0x10, None) else {
+        panic!("expected chain order");
+    };
+    assert_eq!(
+        listed
+            .iter()
+            .map(|entry| (entry.object, entry.suppressed))
+            .collect::<Vec<_>>(),
+        vec![(90, Some(false)), (7, Some(true)), (31, Some(false))]
+    );
+}
+
+#[test]
+fn part_owner_states_the_rollback_of_a_predecessor_chain() {
+    for (stated, expected) in [(None, 0), (Some(0), 31), (Some(7), 7)] {
+        let Navigator::Features { last, .. } = older_chain(0, stated) else {
+            panic!("expected chain order");
+        };
+        assert_eq!(last, expected, "{stated:?}");
+    }
+}
+
+#[test]
+fn group_replaces_its_carrier_in_chain_order() {
+    let links = [(90, 0), (7, 90), (31, 7)].into_iter().collect();
+    let carriers = [(7, 400)].into_iter().collect();
+    assert_eq!(
+        super::placed_chain(&links, &carriers),
+        Some(vec![90, 400, 31])
+    );
+}
+
+#[test]
+fn group_carrier_reads_both_older_slots() {
+    for at in [106, 107, 125] {
+        let mut body = part_body("JMFastPatternFunction");
+        let link = body.len() + 40;
+        body.resize(link + 4, 0);
+        let mut group = vec![0; at + 4 - 8];
+        group[at - 8..at - 8 + 4].copy_from_slice(&7_u32.to_le_bytes());
+        let objects = [
+            Object {
+                id: 7,
+                form: 0,
+                flags: 0,
+                body,
+            },
+            Object {
+                id: 400,
+                form: 1,
+                flags: 0,
+                body: group,
+            },
+        ];
+        let (bytes, map) = cluster_and_map(&objects);
+        let map = SpaceMap::parse(&map).unwrap();
+        let cluster = Cluster::parse(&bytes, &map).unwrap();
+        let types =
+            TypeTable::parse(&type_table(&["PartObject", "GrouFeatureObject"], &[])).unwrap();
+        let Navigator::Features { listed, .. } = navigator(&cluster, &types) else {
+            panic!("expected carrier placement")
+        };
+        assert_eq!(listed.len(), 1);
+        assert_eq!(listed[0].object, 400);
+        assert_eq!(listed[0].kind, Kind::Group);
+    }
 }
