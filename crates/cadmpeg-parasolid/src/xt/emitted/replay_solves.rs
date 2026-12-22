@@ -38,7 +38,7 @@ use crate::xt::carrier::nurbs::Parsed as ParsedNurbs;
 use crate::xt::emitted::blend_fit::{self, BlendFit, FitFailure, KeyAliases, Side, SolvedSpines};
 use crate::xt::emitted::blend_surface::{self, BlendCache, BlendInputs, SolvedBlend, StretchFit};
 use crate::xt::emitted::carrier::{self};
-use crate::xt::emitted::chart_refine::{self, RefinedChart, Support};
+use crate::xt::emitted::chart_refine::RefinedChart;
 use crate::xt::emitted::project::nurbs::inverse::{
     derive_nurbs_edge_pcurve, NurbsPcurveFailure, NurbsPcurveResolution,
 };
@@ -98,6 +98,8 @@ struct SharedSolves {
     /// the section fits again, so they have their own budget.
     stretches: RwLock<Memo<Option<Arc<BlendCache>>, CompactInputKey>>,
     stretch_fits: Budget,
+    faces: RwLock<Memo<Arc<FaceFit>, CompactInputKey>>,
+    face_budget: Budget,
     covers: RwLock<Memo<Option<bool>, CompactInputKey>>,
     vertex_misses: RwLock<Memo<Option<f64>, CompactInputKey>>,
     chart_ranges: RwLock<Memo<Option<ChartEdgeRange>, CompactInputKey>>,
@@ -111,6 +113,7 @@ struct SharedSolves {
     support_deviations: RwLock<CompactMemo<SupportDevKey, (u64, bool)>>,
     side_departures: RwLock<CompactMemo<SideDepartureKey, (u64, bool)>>,
     support_endpoint_checks: RwLock<CompactMemo<SupportEndpointKey, u8>>,
+    offset_fits: RwLock<CompactMemo<CompactInputKey, Option<u64>>>,
     fin_endpoints: RwLock<Memo<Option<[Point3; 2]>, CompactInputKey>>,
     fin_budget: Budget,
     restate_edges: RestateEdgeMemo,
@@ -140,6 +143,8 @@ impl Default for SharedSolves {
             fits: Budget::with_caps(FIT_CACHE_BYTES, GEOMETRY_CACHE_ENTRIES),
             stretches: RwLock::default(),
             stretch_fits: Budget::with_caps(STRETCH_CACHE_BYTES, GEOMETRY_CACHE_ENTRIES),
+            faces: RwLock::default(),
+            face_budget: Budget::with_caps(24 * 1024 * 1024, 16_384),
             covers: RwLock::default(),
             vertex_misses: RwLock::default(),
             chart_ranges: RwLock::default(),
@@ -153,6 +158,7 @@ impl Default for SharedSolves {
             support_deviations: RwLock::default(),
             side_departures: RwLock::default(),
             support_endpoint_checks: RwLock::default(),
+            offset_fits: RwLock::default(),
             fin_endpoints: RwLock::default(),
             fin_budget: Budget::with_caps(2 * 1024 * 1024, 4_096),
             restate_edges: RwLock::default(),
@@ -188,9 +194,11 @@ pub struct StateBaseline {
     marks: HashMap<u32, usize, FastBuildHasher>,
     #[cfg(test)]
     changes: HashMap<u32, Vec<usize>, FastBuildHasher>,
+    #[cfg(test)]
     faces: RwLock<Memo<Arc<FaceFit>, CompactInputKey>>,
     rails: RwLock<Memo<Option<usize>, CompactInputKey>>,
     rail_budget: Budget,
+    #[cfg(test)]
     charts: RwLock<Memo<Option<Arc<RefinedChart>>, CompactInputKey>>,
     budget: Budget,
 }
@@ -201,9 +209,11 @@ impl Default for StateBaseline {
             marks: HashMap::default(),
             #[cfg(test)]
             changes: HashMap::default(),
+            #[cfg(test)]
             faces: RwLock::default(),
             rails: RwLock::default(),
             rail_budget: Budget::with_caps(CACHE_BYTES, 16_384),
+            #[cfg(test)]
             charts: RwLock::default(),
             budget: Budget::with_caps(24 * 1024 * 1024, 16_384),
         }
@@ -249,6 +259,7 @@ impl StateBaseline {
 #[derive(Clone)]
 pub(crate) struct StateVersion {
     baseline: Arc<StateBaseline>,
+    #[cfg(test)]
     waiting: Arc<AtomicUsize>,
     #[cfg(test)]
     step: usize,
@@ -276,6 +287,7 @@ impl StateVersion {
         key.add([u64::from(xmt), generation].into_iter())
     }
 
+    #[cfg(test)]
     pub(super) fn face(
         &self,
         ctx: &DecodeContext<'_>,
@@ -304,6 +316,7 @@ impl StateVersion {
         )
     }
 
+    #[cfg(test)]
     pub(super) fn chart_arc(
         &self,
         ctx: &DecodeContext<'_>,
@@ -476,10 +489,6 @@ impl CompactInputKey {
 
     pub(crate) fn surface(&mut self, surface: &SolvedSurfaceGeometry) -> Option<()> {
         KeySink::surface(self, surface)
-    }
-
-    pub(crate) fn chart_supports(&mut self, supports: [Support<'_, '_, '_>; 2]) -> Option<()> {
-        KeySink::chart_supports(self, supports)
     }
 }
 
@@ -792,6 +801,7 @@ impl ReplaySolves {
                 let _ = step;
                 StateVersion {
                     baseline: Arc::clone(baseline),
+                    #[cfg(test)]
                     waiting: Arc::clone(&self.shared.waiting_flights),
                     #[cfg(test)]
                     step,
@@ -1249,6 +1259,7 @@ impl ReplaySolves {
         for budget in [
             &self.shared.fits,
             &self.shared.stretch_fits,
+            &self.shared.face_budget,
             &self.shared.edges,
             &self.shared.fin_budget,
             &self.shared.restate_budget,
@@ -1280,6 +1291,7 @@ impl ReplaySolves {
         for budget in [
             &self.shared.fits,
             &self.shared.stretch_fits,
+            &self.shared.face_budget,
             &self.shared.edges,
             &self.shared.fin_budget,
             &self.shared.restate_budget,
@@ -1497,42 +1509,51 @@ impl ReplaySolves {
         )
     }
 
-    /// The chart [`chart_refine::refine_with_feet`] gives, reused from an
-    /// earlier state where `solves` holds it.
-    ///
-    /// # Errors
-    ///
-    /// Propagates an evaluator's resource refusal.
-    pub(crate) fn refine_chart_with_feet(
-        solves: Option<&Self>,
+    /// Reuse a blend-face fit across Current and Saved States on a pure
+    /// geometry key (without `face.id`). Callers restamp `issue.face` on hit.
+    pub(crate) fn face_shared(
+        &self,
         ctx: &DecodeContext<'_>,
-        chart: &CurveGeometry,
-        supports: [Support<'_, '_, '_>; 2],
-        first_feet: chart_refine::InitialSupportFeet,
-    ) -> Result<Option<Arc<RefinedChart>>, CodecError> {
-        let run = || chart_refine::refine_with_feet(ctx, chart, supports, first_feet);
-        let Some(solves) = solves else {
-            return run().map(|refined| refined.map(Arc::new));
-        };
-        let key = (|| {
-            let mut key = CompactInputKey::default();
-            key.add([0].into_iter())?;
-            key.curve(chart)?;
-            key.chart_supports(supports)?;
-            Some(key)
-        })();
-        solves.fit(
-            ctx,
-            &solves.shared.charts,
+        key: Option<CompactInputKey>,
+        run: impl FnOnce() -> Result<FaceFit, CodecError>,
+    ) -> Result<Arc<FaceFit>, CodecError> {
+        use super::project::site::{BlendCacheIssue, BlendUnsolved};
+        self.shared.face_budget.solve_with_wait(
+            (ctx, Some(&self.shared.waiting_flights)),
+            (&[&self.shared.faces], &self.shared.faces),
             key,
-            || run().map(|refined| refined.map(Arc::new)),
-            |chart| chart_bytes(chart.as_deref()),
+            || run().map(Arc::new),
+            |fit| {
+                let (fit, issue) = fit.as_ref();
+                let extra = match issue {
+                    Some(BlendCacheIssue::Unsolved {
+                        why: BlendUnsolved::RollingFit { rolling, .. },
+                        ..
+                    }) => rolling.len() + std::mem::size_of::<BlendUnsolved>(),
+                    _ => 0,
+                };
+                surface_bytes(fit.as_ref().map(|fit| &fit.surface))?
+                    .checked_add(u64_from_index(extra + std::mem::size_of::<FaceFit>()))
+            },
         )
     }
 
+    pub(crate) fn offset_fit_get(&self, key: &CompactInputKey) -> Option<MemoHit<Option<u64>>> {
+        let state = self.shared.compact_state.load(Ordering::Relaxed);
+        read_lock(&self.shared.offset_fits)
+            .get(key, state)
+            .map(MemoHit)
+    }
+
+    pub(crate) fn offset_fit_insert(&self, key: CompactInputKey, value: Option<u64>) {
+        let state = self.shared.compact_state.load(Ordering::Relaxed);
+        let min_active = self.shared.compact_min_active.load(Ordering::Relaxed);
+        write_lock(&self.shared.offset_fits).insert(key, value, state, min_active);
+    }
+
     /// Reuse a refined chart (or `None` when stored chord accuracy already holds)
-    /// across equal keys on the site's shared chart memo even when no baseline version
-    /// is bound (e.g. a single-state decode with repeated geometry).
+    /// across equal keys on the site's shared chart memo for both Current and
+    /// Saved States.
     pub(crate) fn chart_arc_shared(
         &self,
         ctx: &DecodeContext<'_>,
@@ -2250,30 +2271,6 @@ pub(crate) trait KeySink {
                 for pole in points {
                     self.numbers(&<[f64; 3]>::from(pole.point.get()))?;
                     self.numbers(&[pole.weight.get()])?;
-                }
-            }
-        }
-        Some(())
-    }
-
-    fn chart_supports(&mut self, supports: [Support<'_, '_, '_>; 2]) -> Option<()>
-    where
-        Self: Sized,
-    {
-        let mut aliases = KeyAliases::new();
-        for support in supports {
-            match support {
-                Support::Analytic(surface) => {
-                    self.add([0].into_iter())?;
-                    self.surface_geometry(surface)?;
-                }
-                Support::Pipe(blend) => {
-                    self.add([1].into_iter())?;
-                    blend.write_key(self, &mut aliases)?;
-                }
-                Support::Track(blend, side) => {
-                    self.add([2, u64_from_index(side)].into_iter())?;
-                    blend.write_key(self, &mut aliases)?;
                 }
             }
         }
