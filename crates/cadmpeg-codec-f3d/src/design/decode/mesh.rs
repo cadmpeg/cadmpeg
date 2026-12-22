@@ -2038,20 +2038,26 @@ impl MeshBodyParts<'_> {
             .copied()
             .ok_or_else(|| stream_error("each mesh body references a typed Body owner"))?;
         let owner_record = parse_mesh_body_owner(self.bytes, body_owner_frame)?;
+        let index = body.placement.record().record_index();
+        let made_by = self.state_scopes.made.get(&body.guid_record_index).copied();
+        // A copy of the made state is newer than the operation, and so is the
+        // feature scope of the copy.
+        let disordered = made_by.filter(|made_by| {
+            index > *made_by
+                && body
+                    .scope_record_index
+                    .is_some_and(|scope| scope < *made_by)
+        });
         Ok(DesignMeshBody {
             scope_record_index: body.scope_record_index,
             scope_body_ordinal,
+            geometry_scope_record_index: made_by.filter(|made_by| index < *made_by),
             unsettled_scope_record_index: self
                 .state_scopes
                 .unsettled
                 .get(&body.guid_record_index)
-                .copied(),
-            geometry_scope_record_index: self
-                .state_scopes
-                .made
-                .get(&body.guid_record_index)
                 .copied()
-                .filter(|scope| *scope > body.placement.record().record_index()),
+                .or(disordered),
             words: body.words,
             split_streams: Vec::new(),
             face_group_metadata: None,
@@ -2537,7 +2543,7 @@ where
                         return Err(stream_error("scope body references are unique"));
                     }
                 }
-                selected_scopes.push(scope.scope);
+                selected_scopes.push(scope);
             }
             if collection.body_records.iter().any(|index| {
                 !scope_ordinals.contains_key(index)
@@ -2552,7 +2558,7 @@ where
             }
             let scope_offset = selected_scopes.first().map_or_else(
                 || collection.collection.record().byte_offset(),
-                |scope| scope.record().byte_offset(),
+                |scope| scope.scope.record().byte_offset(),
             );
             let texture_table = texture_tables
                 .remove(&collection.texture_table_record_index)
@@ -2646,6 +2652,21 @@ where
                     "mesh body {body_index}, which mesh collection {collection_index} lists, transfers no mesh: {error}"
                 )));
             }
+            let joined_bodies = feature_bodies
+                .iter()
+                .map(|body| body.placement.record().record_index())
+                .collect::<HashSet<_>>();
+            let selected_scopes = selected_scopes
+                .into_iter()
+                .map(|listed| {
+                    let mut scope = listed.scope;
+                    scope.absent_body_records = listed.body_records;
+                    scope
+                        .absent_body_records
+                        .retain(|index| !joined_bodies.contains(index));
+                    scope
+                })
+                .collect();
             let mut operation_bodies = Vec::new();
             let mut candidates = bodies
                 .iter()

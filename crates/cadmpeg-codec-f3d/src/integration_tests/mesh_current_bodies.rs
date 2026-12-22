@@ -238,3 +238,40 @@ fn a_mesh_import_keeps_the_mesh_of_a_body_that_a_face_group_scope_names() {
         assert_eq!(charged, 1);
     }
 }
+
+/// An import that lists a consumed body states its other mesh and reports that
+/// it leaves one out.
+#[test]
+fn a_mesh_import_with_a_consumed_body_is_partial() {
+    let consumed = MeshBodyCase {
+        listed: false,
+        ..MeshBodyCase::imported(3.0)
+    };
+    for (cases, partial) in [
+        (vec![MeshBodyCase::imported(2.0)], 0),
+        (vec![MeshBodyCase::imported(2.0), consumed], 1),
+    ] {
+        let result = super::decode(f3d_with_mesh_bodies(&cases));
+        let imported = result
+            .ir()
+            .design
+            .features
+            .iter()
+            .filter_map(|feature| match &feature.definition.operation {
+                FeatureOperation::Stored { tessellations, .. } => Some(tessellations.len()),
+                _ => None,
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(imported, [1]);
+        let omitted = result
+            .report()
+            .losses
+            .iter()
+            .filter(|loss| {
+                loss.code.local_code() == "feature.design-operand-omitted"
+                    && loss.message.contains("a mesh")
+            })
+            .count();
+        assert_eq!(omitted, partial);
+    }
+}

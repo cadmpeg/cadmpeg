@@ -150,7 +150,7 @@ pub(super) fn meshes(source: &mut Source<'_>) -> Option<FeatureOperation> {
     if tessellations.is_empty() {
         return None;
     }
-    if tessellations.len() != meshes.len() {
+    if tessellations.len() != meshes.len() || source.read.lists_absent_mesh(source.scope) {
         source.unstated("a mesh");
     }
     for body in meshes

@@ -172,7 +172,7 @@ pub(crate) struct MeshBodyCase {
     /// Whether the wrapper that the body names is stored.
     pub(crate) wrapped: bool,
     /// Whether a `GenerateFaceGroups` scope names the current state and then
-    /// the earlier one. The import scope is then the item of a timeline.
+    /// the earlier one.
     pub(crate) face_groups: bool,
     /// The leg of the state from which a `MeshReduce` scope made the earlier
     /// one.
@@ -519,7 +519,8 @@ pub(crate) fn f3d_with_mesh_bodies(cases: &[MeshBodyCase]) -> Vec<u8> {
             push_face_groups(&mut stream, first + 9, *first, first + 2);
         }
     }
-    let timed = cases.iter().any(|case| case.face_groups);
+    // The import scope is the one item of the timeline.
+    let timed = !imported.is_empty();
     if timed {
         append_timeline(
             &mut stream.bulk,

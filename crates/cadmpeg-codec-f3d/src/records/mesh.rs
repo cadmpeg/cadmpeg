@@ -1907,6 +1907,9 @@ pub(crate) struct DesignMeshScope {
     base_class_tag: DesignClassTag,
     owner_record_index: std::num::NonZeroU32,
     flagged_word: Option<u32>,
+    /// The mesh-body records that the scope lists and that are no joined body
+    /// of the collection, in list order.
+    pub(crate) absent_body_records: Vec<u32>,
 }
 
 impl DesignMeshScope {
@@ -1943,6 +1946,7 @@ impl DesignMeshScope {
             base_class_tag: base_record.class_tag,
             owner_record_index,
             flagged_word,
+            absent_body_records: Vec::new(),
         })
     }
     pub(crate) fn flagged_word(&self) -> Option<u32> {
@@ -2242,8 +2246,19 @@ impl DesignMeshFeature {
         {
             return Err("a body without a scope carries no scope ordinal".into());
         }
+        let joined = bodies
+            .iter()
+            .map(|body| body.placement.record().record_index())
+            .collect::<std::collections::HashSet<_>>();
         let mut scope_ids = std::collections::HashSet::new();
         for owner in &scopes {
+            if owner
+                .absent_body_records
+                .iter()
+                .any(|index| joined.contains(index))
+            {
+                return Err("an absent scope body must be no joined body".into());
+            }
             let index = owner.record().record_index();
             if !scope_ids.insert(index) {
                 return Err("scope records must be unique".into());
@@ -2388,6 +2403,12 @@ struct MeshScopeWire {
         deserialize_with = "deserialize_scope_flagged_word"
     )]
     flagged_word: Option<u32>,
+    #[serde(
+        rename = "scope_absent_body_records",
+        default,
+        skip_serializing_if = "Vec::is_empty"
+    )]
+    absent_body_records: Vec<u32>,
 }
 
 cadmpeg_core::named_optional_field!(deserialize_scope_flagged_word, u32, "scope_flagged_word");
@@ -2395,7 +2416,7 @@ cadmpeg_core::named_optional_field!(deserialize_scope_flagged_word, u32, "scope_
 impl TryFrom<MeshScopeWire> for DesignMeshScope {
     type Error = String;
     fn try_from(wire: MeshScopeWire) -> Result<Self, String> {
-        let scope = Self::new(
+        let mut scope = Self::new(
             wire.record,
             wire.base_record,
             wire.owner_record_index,
@@ -2409,6 +2430,7 @@ impl TryFrom<MeshScopeWire> for DesignMeshScope {
                 "owner_reference_offset must locate the closing base owner reference".into(),
             );
         }
+        scope.absent_body_records = wire.absent_body_records;
         Ok(scope)
     }
 }
@@ -2422,6 +2444,7 @@ impl From<DesignMeshScope> for MeshScopeWire {
             owner_reference_offset: scope.owner_reference_offset(),
             body_count_offset: scope.body_count_offset(),
             flagged_word: scope.flagged_word(),
+            absent_body_records: scope.absent_body_records,
         }
     }
 }

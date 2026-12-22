@@ -250,6 +250,35 @@ fn a_mesh_import_leaves_the_mesh_of_a_later_operation_to_that_operation() {
     assert!(unresolved(&import(&[0, 1])));
 }
 
+/// A listed body that joins no mesh leaves the import partial.
+#[test]
+fn a_mesh_import_that_lists_an_absent_body_is_partial() {
+    let import = |absent: &[u32]| {
+        let mut document = Document::new([scope(DesignFeatureKind::BaseMeshFeature)]);
+        let feature = mesh_feature_fixture(
+            &format!("{STREAM}:design-mesh-feature#{SCOPE}"),
+            SCOPE,
+            &[Some("f3d:model:tessellation#1")],
+        );
+        let mut wire = json::to_value(&feature).unwrap();
+        if !absent.is_empty() {
+            wire["scopes"][0]["scope_absent_body_records"] = cadmpeg_core::json!(absent);
+        }
+        let feature: crate::records::mesh::DesignMeshFeature =
+            json::from_value(wire.clone()).unwrap();
+        assert_eq!(json::to_value(&feature).unwrap(), wire);
+        document.records.design_mesh_features.push(feature);
+        document.stated()
+    };
+    let partial = import(&[105]);
+    assert!(partial.marked && partial.lost("a mesh"));
+    let FeatureOperation::Stored { tessellations, .. } = &partial.operation else {
+        panic!("expected stored geometry")
+    };
+    assert_eq!(tessellations.len(), 1);
+    assert!(import(&[]).complete());
+}
+
 /// The import charges an assumption for the mesh that it states, and none for
 /// the mesh that it leaves to a later operation.
 #[test]
