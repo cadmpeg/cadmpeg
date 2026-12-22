@@ -261,13 +261,17 @@ pub(crate) fn native_object_class(name: &str) -> NativeClassKind {
         "moHelix_c" => NativeClassKind::Helix,
         "moSweepThread_c" => NativeClassKind::Operation(FeatureClass::Thread),
         "moHoleWzd_c" => NativeClassKind::HoleWizard,
-        "moRevolution_c" | "moRevCut_c" => NativeClassKind::Revolution,
+        "moRevolution_c" | "moRevCut_c" | "moRevolutionThin_c" | "moRevCutThin_c" => {
+            NativeClassKind::Revolution
+        }
         "moRevolvRefSurf_c" => NativeClassKind::SurfaceRevolution,
         "moLPattern_c" => NativeClassKind::LinearPattern,
         "moCirPattern_c" => NativeClassKind::CircularPattern,
         "moCurvePattern_c" => NativeClassKind::CurvePattern,
         "moMirrorPattern_c" | "moMirrorSolid_c" => NativeClassKind::MirrorPattern,
         "moAPattern_c" => NativeClassKind::Operation(FeatureClass::Pattern),
+        "moSketchPattern_c" => NativeClassKind::Operation(FeatureClass::Pattern),
+        "moMoldShutOffSrf_c" => NativeClassKind::Operation(FeatureClass::FilledSurface),
         "moCompositeCurve_c" => NativeClassKind::Operation(FeatureClass::CompositeCurve),
         "moCombineBodies_c" => NativeClassKind::Combine,
         "moDeleteBody_c" => NativeClassKind::DeleteBody,
@@ -676,6 +680,8 @@ mod tests {
             ("moSculpt_c", FeatureClass::Intersect),
             ("moRevolvRefSurf_c", FeatureClass::Revolve),
             ("moAPattern_c", FeatureClass::Pattern),
+            ("moSketchPattern_c", FeatureClass::Pattern),
+            ("moMoldShutOffSrf_c", FeatureClass::FilledSurface),
             ("moCompositeCurve_c", FeatureClass::CompositeCurve),
             ("moReplaceFace_c", FeatureClass::ReplaceFace),
         ] {

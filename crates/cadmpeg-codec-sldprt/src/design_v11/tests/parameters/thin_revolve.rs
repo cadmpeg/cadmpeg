@@ -44,13 +44,13 @@ fn native_thin_revolve_parameters(kind: &str, class: &str) {
         .unwrap();
     let ir = result.ir();
     let feature = feature_named(ir, "Thin");
-    let FeatureOperation::Native { native_options, .. } = &feature.definition.operation else {
-        panic!("native thin revolve")
+    let FeatureOperation::Revolve(revolve) = &feature.definition.operation else {
+        panic!("thin revolve: {:?}", feature.definition.operation)
     };
-    assert_eq!(
-        native_options["sldprt:D1"],
-        NativeOption::Angle(Dimension::Parameter(parameter_named(ir, "D1").id.clone()))
-    );
+    // The wall is unread, so the result has no stated form and the wall lengths stay native.
+    assert_eq!(revolve.output.body, None);
+    let native_options = &revolve.native_options;
+    assert!(!native_options.contains_key("sldprt:D1"));
     for (name, expected) in [
         ("D1", std::f64::consts::FRAC_PI_4),
         ("D3", 0.00025),

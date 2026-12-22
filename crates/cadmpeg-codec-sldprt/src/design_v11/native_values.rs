@@ -13,6 +13,7 @@ use cadmpeg_ir::design::parameter::DesignParameter;
 use cadmpeg_ir::design::units::{Quantity, ValueKind};
 use cadmpeg_ir::report::loss::LossNote;
 
+use super::ops::source::SourceForm;
 use super::parameters::Entries;
 use super::typed::{listed, named};
 use crate::classification::{classify, FeatureClass};
@@ -78,6 +79,15 @@ pub(super) fn project(
             FeatureOperation::Stored { .. } | FeatureOperation::SheetMetal(_)
         );
         let lofted = matches!(feature.definition.operation, FeatureOperation::Loft(_));
+        let swept = matches!(feature.definition.operation, FeatureOperation::Revolve(_));
+        let open_form = matches!(
+            feature.definition.operation,
+            FeatureOperation::ImplicitSweep(_)
+                | FeatureOperation::BoundaryFill(_)
+                | FeatureOperation::MoveFaces(_)
+                | FeatureOperation::Curve(_)
+                | FeatureOperation::Mesh(_)
+        );
         let native_options = match &mut feature.definition.operation {
             FeatureOperation::Native { native_options, .. }
             | FeatureOperation::Stored { native_options, .. } => native_options,
@@ -92,6 +102,12 @@ pub(super) fn project(
                 &mut sheet.native_options
             }
             FeatureOperation::Loft(loft) => &mut loft.native_options,
+            FeatureOperation::Revolve(revolve) => &mut revolve.native_options,
+            FeatureOperation::ImplicitSweep(sweep) => &mut sweep.native_options,
+            FeatureOperation::BoundaryFill(fill) => &mut fill.native_options,
+            FeatureOperation::MoveFaces(moved) => &mut moved.native_options,
+            FeatureOperation::Curve(curve) => &mut curve.native_options,
+            FeatureOperation::Mesh(mesh) => &mut mesh.native_options,
             _ => continue,
         };
         let record = feature
@@ -101,6 +117,10 @@ pub(super) fn project(
         let Some(Some(record)) = record else {
             continue;
         };
+        let thin_revolve = crate::history::classify::is_thin_revolve(record);
+        if (swept && !thin_revolve) || (open_form && SourceForm::of(record).is_none()) {
+            continue;
+        }
         if lofted && record.input_class.as_deref() != Some("moNetBlend_c") {
             continue;
         }
@@ -136,11 +156,11 @@ pub(super) fn project(
                 feature.id
             )));
         }
-        if crate::history::classify::is_thin_revolve(record) {
+        if thin_revolve {
             losses.push(SldprtLossCode::FeatureThinRevolveRetained.note(format!(
                 "feature {}: unitless D3 and D4 displays use millimetres and their length \
-                 scalars use metres; the thin revolve keeps its native operation because wall \
-                 placement and end controls are unread \
+                 scalars use metres; the thin revolve keeps its wall lengths as native values \
+                 because wall placement and end controls are unread \
                  (sldprt-open-items.md EV-70).",
                 feature.id
             )));
@@ -150,6 +170,10 @@ pub(super) fn project(
             .and_then(|record| *record)
             .unwrap_or(record);
         for name in values.parameters.keys() {
+            if swept && matches!(name.as_str(), "Angle" | "Angle2" | "D1" | "D2") {
+                // The span of the revolve states its angles.
+                continue;
+            }
             let option = entries
                 .owned(&feature.id, name.as_str())
                 .and_then(|id| parameters.get(id).copied())
@@ -229,7 +253,11 @@ pub(super) fn project(
         let base_body = record.input_class.as_deref() == Some(super::operation::BASE_BODY_CLASS)
             || record.kind.eq_ignore_ascii_case("Imported");
         let holds_values = !native_options.is_empty() || !record.content.is_empty();
-        if !stated && (base_body || (classify(record).is_none() && holds_values)) {
+        if !stated
+            && !swept
+            && !open_form
+            && (base_body || (classify(record).is_none() && holds_values))
+        {
             retained.push(named(&feature.id, feature.name.as_deref()));
         }
     }
