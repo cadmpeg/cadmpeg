@@ -130,6 +130,36 @@ fn reversed_flange_encodes_the_angle_once() {
 }
 
 #[test]
+fn flange_alignment_names_the_face_that_stays_on_the_edge() {
+    for (alignment, position) in [("OUTER", "material_inside"), ("INNER", "material_outside")] {
+        let mut rows = flange();
+        for row in &mut rows {
+            if row["parameterId"] == "flangeAlignment" {
+                row["value"] = json!(alignment);
+            }
+        }
+        let result = review::decode(&bundle("sheetMetalFlange", rows));
+        let operation = review::design_operation(result.ir(), "Corner round");
+        assert_eq!(operation["value"]["kind"]["value"]["position"], position);
+    }
+}
+
+#[test]
+fn only_a_right_angle_flange_states_its_height_datum() {
+    for (angle, datum) in [("90 deg", json!("outer_sharp")), ("60 deg", Value::Null)] {
+        let mut rows = flange();
+        for row in &mut rows {
+            if row["parameterId"] == "bendAngle" {
+                row["expression"] = json!(angle);
+            }
+        }
+        let result = review::decode(&bundle("sheetMetalFlange", rows));
+        let operation = review::design_operation(result.ir(), "Corner round");
+        assert_eq!(operation["value"]["kind"]["value"]["height_datum"], datum);
+    }
+}
+
+#[test]
 fn middle_flange_places_the_bend_tangent_to_the_side() {
     let result = review::decode(&bundle("sheetMetalFlange", flange()));
     let operation = review::design_operation(result.ir(), "Corner round");

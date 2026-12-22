@@ -7,10 +7,13 @@ use cadmpeg_ir::design::feature::FeatureOperation;
 use cadmpeg_ir::design::ids::ParameterId;
 use cadmpeg_ir::design::ops::sheet_metal::{
     BendAllowance, BendPosition, BendSet, BendSpec, Convert, ConvertFrom, CornerBreak, Flange,
-    FlangeHeight, Hem, HemForm, NormalSide, RadiusSide, Relief, ReliefShape, SheetMetal,
-    SheetMetalKind, SheetMetalRule,
+    FlangeHeight, HeightDatum, Hem, HemForm, NormalSide, RadiusSide, Relief, ReliefShape,
+    SheetMetal, SheetMetalKind, SheetMetalRule,
 };
 use cadmpeg_ir::scalar::{Angle, FiniteReal, Length, NonNegativeLength, PositiveLength};
+
+/// How far (rad) a bend may lie from a right angle and still state the outer-sharp datum.
+const RIGHT_ANGLE_TOLERANCE: f64 = 1e-9;
 
 fn owned(source: &Source<'_>, role: &str) -> Option<ParameterId> {
     source.parameters.iter().find_map(|parameter| {
@@ -162,6 +165,10 @@ pub(super) fn project<'a>(
                 reverse,
             )?;
 
+            let bend = source.quantity("bendAngle", Some)?;
+            let height_datum = ((bend - std::f64::consts::FRAC_PI_2).abs()
+                <= RIGHT_ANGLE_TOLERANCE)
+                .then_some(HeightDatum::OuterSharp);
             let radius = if required_flag(source, "useDefaultRadius")? {
                 Some(bound(
                     context.owned(
@@ -189,7 +196,7 @@ pub(super) fn project<'a>(
                     relief: None,
                 },
                 rule: rule_id.clone(),
-                height_datum: None,
+                height_datum,
                 position: Some(position),
                 outline: None,
             })
@@ -322,8 +329,8 @@ fn unfold(source: &Source<'_>, context: &Context<'_, '_>) -> Reading<SheetMetalK
 
 fn flange_position(value: Option<&str>) -> Reading<BendPosition> {
     match value {
-        Some("INNER") => Ok(BendPosition::MaterialInside),
-        Some("OUTER") => Ok(BendPosition::MaterialOutside),
+        Some("INNER") => Ok(BendPosition::MaterialOutside),
+        Some("OUTER") => Ok(BendPosition::MaterialInside),
         Some("BEND") => Ok(BendPosition::AtEdge),
         Some("MIDDLE") => Ok(BendPosition::TangentToSide),
         _ => Err("flangeAlignment has no exact bend placement".into()),
@@ -345,11 +352,11 @@ mod tests {
     fn flange_alignment_forms() {
         assert_eq!(
             flange_position(Some("INNER")).unwrap(),
-            BendPosition::MaterialInside
+            BendPosition::MaterialOutside
         );
         assert_eq!(
             flange_position(Some("OUTER")).unwrap(),
-            BendPosition::MaterialOutside
+            BendPosition::MaterialInside
         );
         assert_eq!(flange_position(Some("BEND")).unwrap(), BendPosition::AtEdge);
         assert_eq!(
