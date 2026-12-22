@@ -45,6 +45,7 @@ fn state(count: usize) -> (Topology, BodyId) {
     });
     for i in 0..count {
         state.faces.push(Face {
+            non_boundary_wires: Vec::new(),
             id: FaceId::mint(format!("f3d:test:face#{i}")).unwrap(),
             shell: shell.clone(),
             surface: surface.clone(),

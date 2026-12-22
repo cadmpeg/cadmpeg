@@ -21,7 +21,7 @@ rewrite_enum!(EdgeCarrier, []; {
     Curve(field0),
     Bounded(field0, field1),
 });
-rewrite_record!(Face, []; {id, shell, surface, sense, loops, name, color, tolerance});
+rewrite_record!(Face, []; {id, shell, surface, sense, loops, non_boundary_wires, name, color, tolerance});
 rewrite_enum!(FaceLoops, []; {
     Unspecified {loops},
     Classified {outer, inner},
@@ -54,6 +54,11 @@ rewrite_enum!(ShellMember, []; {
 });
 rewrite_record!(Vertex, []; {id, point, tolerance});
 
+rewrite_record!(super::FaceWireUse, []; {boundary_loop, edges}; literal {source_order, orientation});
+rewrite_record!(super::FaceEdgeUse, []; {edge, pcurves}; literal {role, orientation, source_order});
+
 one_zero_record!(Color; {r, g, b, a});
 one_zero_wrapper!(ParameterInterval);
 one_zero_wrapper!(IncreasingParameterInterval);
+one_zero_enum!(super::UseOrientation; {Forward, Reversed, Internal, External});
+one_zero_enum!(super::NonBoundaryRole; {Internal, External});

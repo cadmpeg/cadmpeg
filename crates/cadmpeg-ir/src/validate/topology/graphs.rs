@@ -324,6 +324,14 @@ pub(in crate::validate) fn check_wire_topology(
     for coedge in &ir.geometry.coedges {
         coedge_edges.insert(coedge.edge.as_str());
     }
+    let mut face_edges: FastSet<&str> = FastSet::default();
+    for face in &ir.geometry.faces {
+        for wire in &face.non_boundary_wires {
+            for use_ in &wire.edges {
+                face_edges.insert(use_.edge.as_str());
+            }
+        }
+    }
     let mut edge_vertices: FastSet<&str> =
         HashSet::with_capacity_and_hasher(ir.geometry.edges.len() * 2, FastBuildHasher::default());
     for edge in &ir.geometry.edges {
@@ -393,6 +401,7 @@ pub(in crate::validate) fn check_wire_topology(
     let emit_edges = |start: usize, end: usize, out: &mut Vec<Finding>| {
         for edge in &ir.geometry.edges[start..end] {
             if !coedge_edges.contains(edge.id.as_str())
+                && !face_edges.contains(edge.id.as_str())
                 && wire_owners.get(edge.id.as_str()).copied().unwrap_or(0) != 1
             {
                 record_finding(
@@ -1046,6 +1055,29 @@ pub(in crate::validate) fn check_shell_connectivity(
                     id
                 });
                 pairs.push((f_idx, VERTEX_TAG | u64::from(v_id)));
+            }
+        }
+    }
+    for face in faces {
+        let Some(&f_idx) = face_idx_by_id.get(face.id.as_str()) else {
+            continue;
+        };
+        for use_ in face.non_boundary_wires.iter().flat_map(|wire| &wire.edges) {
+            let e_id = *edge_ids.entry(use_.edge.as_str()).or_insert_with(|| {
+                let id = next_edge_id;
+                next_edge_id += 1;
+                id
+            });
+            pairs.push((f_idx, u64::from(e_id)));
+            if let Some(edge) = index.edges(use_.edge.as_str(), StandardIndex) {
+                for vertex in edge.vertices() {
+                    let v_id = *vertex_ids.entry(vertex.as_str()).or_insert_with(|| {
+                        let id = next_vertex_id;
+                        next_vertex_id += 1;
+                        id
+                    });
+                    pairs.push((f_idx, VERTEX_TAG | u64::from(v_id)));
+                }
             }
         }
     }

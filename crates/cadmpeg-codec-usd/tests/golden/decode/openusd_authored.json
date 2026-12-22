@@ -376,6 +376,7 @@
             "kind": "classified",
             "outer": "usd:stage:loop#/Plant/Roof:loop:0"
           },
+          "non_boundary_wires": [],
           "sense": "forward",
           "shell": "usd:stage:shell#/Plant/Roof:shell:0",
           "surface": "usd:stage:surface#/Plant/Roof:surface-nurbs:0"
@@ -707,7 +708,7 @@
         }
       ]
     },
-    "ir_version": "11",
+    "ir_version": "12",
     "model": {
       "appearance_bindings": [
         {

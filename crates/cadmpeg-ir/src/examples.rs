@@ -250,6 +250,7 @@ pub fn unit_cube() -> Result<CadIr, ExampleError> {
             )?),
         });
         ir.geometry.faces.push(Face {
+            non_boundary_wires: Vec::new(),
             id: cube_id!(FaceId, "face", name.clone()),
             shell: cube_id!(ShellId, "shell", 0_usize),
             surface: surf_id,

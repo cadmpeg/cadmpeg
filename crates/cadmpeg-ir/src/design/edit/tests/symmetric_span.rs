@@ -164,6 +164,7 @@ fn add_box_caps_to_topology(
             source_object: None,
         });
         topo.faces.push(Face {
+            non_boundary_wires: Vec::new(),
             id: fc_id,
             shell: s_id.clone(),
             surface: surf_id,
@@ -1027,6 +1028,7 @@ fn batch_resolve_matches_single_feature_across_branches_ambiguity_and_tight_budg
     };
     // Re-add face_id(21) in the same delta so remove-before-upsert is also exercised.
     e2_removal.records.faces.push(Face {
+        non_boundary_wires: Vec::new(),
         id: face_id(21),
         shell: shell_id(2),
         surface: surface_id(21),

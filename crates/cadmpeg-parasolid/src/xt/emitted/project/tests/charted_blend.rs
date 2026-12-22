@@ -160,6 +160,7 @@ fn charted_blend_face(lift: f64) -> ProjectedBrep {
     });
     let [start, end] = vertices;
     brep.faces.push(Face {
+        non_boundary_wires: Vec::new(),
         id: face.clone(),
         shell: ShellId::mint(key("shell")).unwrap(),
         surface: brep.surfaces[0].id.clone(),

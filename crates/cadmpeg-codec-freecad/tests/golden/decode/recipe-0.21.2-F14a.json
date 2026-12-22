@@ -905,6 +905,7 @@
               "fcstd:model:loop#Body:Shape:PartShape.brp:10%40location1%3A1"
             ]
           },
+          "non_boundary_wires": [],
           "sense": "reversed",
           "shell": "fcstd:model:shell#Body:Shape:PartShape.brp:33%40location1",
           "surface": "fcstd:model:surface#Body:Shape:PartShape.brp:1",
@@ -918,6 +919,7 @@
               "fcstd:model:loop#Body:Shape:PartShape.brp:20%40location1%3A1"
             ]
           },
+          "non_boundary_wires": [],
           "sense": "forward",
           "shell": "fcstd:model:shell#Body:Shape:PartShape.brp:33%40location1",
           "surface": "fcstd:model:surface#Body:Shape:PartShape.brp:2",
@@ -931,6 +933,7 @@
               "fcstd:model:loop#Body:Shape:PartShape.brp:24%40location1%3A1"
             ]
           },
+          "non_boundary_wires": [],
           "sense": "reversed",
           "shell": "fcstd:model:shell#Body:Shape:PartShape.brp:33%40location1",
           "surface": "fcstd:model:surface#Body:Shape:PartShape.brp:3",
@@ -944,6 +947,7 @@
               "fcstd:model:loop#Body:Shape:PartShape.brp:28%40location1%3A1"
             ]
           },
+          "non_boundary_wires": [],
           "sense": "forward",
           "shell": "fcstd:model:shell#Body:Shape:PartShape.brp:33%40location1",
           "surface": "fcstd:model:surface#Body:Shape:PartShape.brp:4",
@@ -957,6 +961,7 @@
               "fcstd:model:loop#Body:Shape:PartShape.brp:30%40location1%3A1"
             ]
           },
+          "non_boundary_wires": [],
           "sense": "reversed",
           "shell": "fcstd:model:shell#Body:Shape:PartShape.brp:33%40location1",
           "surface": "fcstd:model:surface#Body:Shape:PartShape.brp:5",
@@ -970,6 +975,7 @@
               "fcstd:model:loop#Body:Shape:PartShape.brp:32%40location1%3A1"
             ]
           },
+          "non_boundary_wires": [],
           "sense": "forward",
           "shell": "fcstd:model:shell#Body:Shape:PartShape.brp:33%40location1",
           "surface": "fcstd:model:surface#Body:Shape:PartShape.brp:6",
@@ -1407,7 +1413,7 @@
         }
       ]
     },
-    "ir_version": "11",
+    "ir_version": "12",
     "model": {
       "appearance_bindings": [],
       "appearances": [],

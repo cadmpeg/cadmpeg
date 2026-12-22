@@ -173,6 +173,7 @@ impl IrBuilder {
             boundary: LoopBoundary::Ring(LoopRing::new(ring, Vec::new()).unwrap()),
         });
         self.ir.geometry.faces.push(Face {
+            non_boundary_wires: Vec::new(),
             id: id(FaceId::mint, key),
             shell: id(ShellId::mint, "shell"),
             surface: id(SurfaceId::mint, surface),

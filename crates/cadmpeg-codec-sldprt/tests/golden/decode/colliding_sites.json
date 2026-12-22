@@ -42,6 +42,7 @@
             "kind": "partial_unspecified",
             "loops": []
           },
+          "non_boundary_wires": [],
           "sense": "forward",
           "shell": "sldprt:brep:shell#0@block@250",
           "surface": "sldprt:brep:surf#0@block@250"
@@ -52,6 +53,7 @@
             "kind": "partial_unspecified",
             "loops": []
           },
+          "non_boundary_wires": [],
           "sense": "forward",
           "shell": "sldprt:brep:shell#0@block@8",
           "surface": "sldprt:brep:surf#0@block@8"
@@ -143,7 +145,7 @@
       ],
       "vertices": []
     },
-    "ir_version": "11",
+    "ir_version": "12",
     "model": {
       "appearance_bindings": [],
       "appearances": [],

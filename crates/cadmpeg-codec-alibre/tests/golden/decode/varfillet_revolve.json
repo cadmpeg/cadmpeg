@@ -2560,6 +2560,7 @@
               "alibre:brep:entity#20"
             ]
           },
+          "non_boundary_wires": [],
           "sense": "forward",
           "shell": "alibre:brep:entity#4",
           "surface": "alibre:brep:entity#21"
@@ -2572,6 +2573,7 @@
               "alibre:brep:entity#32"
             ]
           },
+          "non_boundary_wires": [],
           "sense": "forward",
           "shell": "alibre:brep:entity#4",
           "surface": "alibre:brep:entity#33"
@@ -2584,6 +2586,7 @@
               "alibre:brep:entity#52"
             ]
           },
+          "non_boundary_wires": [],
           "sense": "reversed",
           "shell": "alibre:brep:entity#4",
           "surface": "alibre:brep:entity#53"
@@ -2596,6 +2599,7 @@
               "alibre:brep:entity#8"
             ]
           },
+          "non_boundary_wires": [],
           "sense": "forward",
           "shell": "alibre:brep:entity#4",
           "surface": "alibre:brep:entity#9"
@@ -2608,6 +2612,7 @@
               "alibre:brep:entity#82"
             ]
           },
+          "non_boundary_wires": [],
           "sense": "reversed",
           "shell": "alibre:brep:entity#4",
           "surface": "alibre:brep:entity#83"
@@ -2620,6 +2625,7 @@
               "alibre:brep:entity#13"
             ]
           },
+          "non_boundary_wires": [],
           "sense": "forward",
           "shell": "alibre:brep:entity#4",
           "surface": "alibre:brep:entity#14"
@@ -2632,6 +2638,7 @@
               "alibre:brep:entity#67"
             ]
           },
+          "non_boundary_wires": [],
           "sense": "forward",
           "shell": "alibre:brep:entity#4",
           "surface": "alibre:brep:entity#113"
@@ -4064,7 +4071,7 @@
         }
       ]
     },
-    "ir_version": "11",
+    "ir_version": "12",
     "model": {
       "appearance_bindings": [],
       "appearances": [],
@@ -7672,7 +7679,7 @@
       }
     },
     "codec_digests": {},
-    "content_digest": "4cb7c1b85b47b4e9a16c908618fd4096eb61cd4301b6b940f8ce26b7dfe32691",
+    "content_digest": "25a020dd50b7e0096f700c9a73a595495a9ac2d25c0db73a78dfeb026e0a4d3b",
     "decode_digest": "3d546126b54b07fd2c03b5f3c9ba1f8a409d1dec335bffabd842ac08cdf42f57",
     "file_digests": {},
     "retained_records": {},

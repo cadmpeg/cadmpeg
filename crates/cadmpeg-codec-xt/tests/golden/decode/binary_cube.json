@@ -631,6 +631,7 @@
               "xt:s0:loop#16"
             ]
           },
+          "non_boundary_wires": [],
           "sense": "forward",
           "shell": "xt:s0:shell#4",
           "surface": "xt:s0:surf#5"
@@ -643,6 +644,7 @@
               "xt:s0:loop#11"
             ]
           },
+          "non_boundary_wires": [],
           "sense": "forward",
           "shell": "xt:s0:shell#4",
           "surface": "xt:s0:surf#0"
@@ -655,6 +657,7 @@
               "xt:s0:loop#12"
             ]
           },
+          "non_boundary_wires": [],
           "sense": "forward",
           "shell": "xt:s0:shell#4",
           "surface": "xt:s0:surf#1"
@@ -667,6 +670,7 @@
               "xt:s0:loop#13"
             ]
           },
+          "non_boundary_wires": [],
           "sense": "forward",
           "shell": "xt:s0:shell#4",
           "surface": "xt:s0:surf#2"
@@ -679,6 +683,7 @@
               "xt:s0:loop#14"
             ]
           },
+          "non_boundary_wires": [],
           "sense": "forward",
           "shell": "xt:s0:shell#4",
           "surface": "xt:s0:surf#3"
@@ -691,6 +696,7 @@
               "xt:s0:loop#15"
             ]
           },
+          "non_boundary_wires": [],
           "sense": "forward",
           "shell": "xt:s0:shell#4",
           "surface": "xt:s0:surf#4"
@@ -1049,7 +1055,7 @@
         }
       ]
     },
-    "ir_version": "11",
+    "ir_version": "12",
     "model": {
       "appearance_bindings": [],
       "appearances": [],

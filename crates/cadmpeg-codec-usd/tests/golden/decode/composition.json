@@ -631,6 +631,7 @@
             "kind": "classified",
             "outer": "usd:stage:loop#/Scene/Box:loop:0"
           },
+          "non_boundary_wires": [],
           "sense": "forward",
           "shell": "usd:stage:shell#/Scene/Box:shell:0",
           "surface": "usd:stage:surface#/Scene/Box:surface-analytic:0"
@@ -642,6 +643,7 @@
             "kind": "classified",
             "outer": "usd:stage:loop#/Scene/Box:loop:1"
           },
+          "non_boundary_wires": [],
           "sense": "forward",
           "shell": "usd:stage:shell#/Scene/Box:shell:0",
           "surface": "usd:stage:surface#/Scene/Box:surface-analytic:1"
@@ -653,6 +655,7 @@
             "kind": "classified",
             "outer": "usd:stage:loop#/Scene/Box:loop:2"
           },
+          "non_boundary_wires": [],
           "sense": "forward",
           "shell": "usd:stage:shell#/Scene/Box:shell:0",
           "surface": "usd:stage:surface#/Scene/Box:surface-analytic:2"
@@ -664,6 +667,7 @@
             "kind": "classified",
             "outer": "usd:stage:loop#/Scene/Box:loop:3"
           },
+          "non_boundary_wires": [],
           "sense": "forward",
           "shell": "usd:stage:shell#/Scene/Box:shell:0",
           "surface": "usd:stage:surface#/Scene/Box:surface-analytic:3"
@@ -675,6 +679,7 @@
             "kind": "classified",
             "outer": "usd:stage:loop#/Scene/Box:loop:4"
           },
+          "non_boundary_wires": [],
           "sense": "forward",
           "shell": "usd:stage:shell#/Scene/Box:shell:0",
           "surface": "usd:stage:surface#/Scene/Box:surface-analytic:4"
@@ -686,6 +691,7 @@
             "kind": "classified",
             "outer": "usd:stage:loop#/Scene/Box:loop:5"
           },
+          "non_boundary_wires": [],
           "sense": "forward",
           "shell": "usd:stage:shell#/Scene/Box:shell:0",
           "surface": "usd:stage:surface#/Scene/Box:surface-analytic:5"
@@ -1044,7 +1050,7 @@
         }
       ]
     },
-    "ir_version": "11",
+    "ir_version": "12",
     "model": {
       "appearance_bindings": [],
       "appearances": [],

@@ -165,6 +165,7 @@ fn attach_refused_body(ir: &mut CadIr) -> (String, String) {
         unstated: None,
     });
     ir.geometry.faces.push(Face {
+        non_boundary_wires: Vec::new(),
         id: face.clone(),
         shell,
         surface: surface.clone(),

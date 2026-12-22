@@ -44,6 +44,7 @@ impl Solid {
             source_object: None,
         });
         self.faces.push(Face {
+            non_boundary_wires: Vec::new(),
             id: face.clone(),
             shell: ShellId::mint(format!("sldprt:test:shell#{shell}")).unwrap(),
             surface,

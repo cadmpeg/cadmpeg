@@ -1,6 +1,6 @@
 {
   "ir": {
-    "ir_version": "11",
+    "ir_version": "12",
     "fragment": false,
     "scope": {
       "model": true,
@@ -90,6 +90,7 @@
               "f3d:brep:entity#10"
             ]
           },
+          "non_boundary_wires": [],
           "name": "back face"
         },
         {
@@ -103,6 +104,7 @@
               "f3d:brep:entity#11"
             ]
           },
+          "non_boundary_wires": [],
           "name": "bottom face"
         },
         {
@@ -116,6 +118,7 @@
               "f3d:brep:entity#12"
             ]
           },
+          "non_boundary_wires": [],
           "name": "front face"
         },
         {
@@ -129,6 +132,7 @@
               "f3d:brep:entity#13"
             ]
           },
+          "non_boundary_wires": [],
           "name": "left face"
         },
         {
@@ -142,6 +146,7 @@
               "f3d:brep:entity#14"
             ]
           },
+          "non_boundary_wires": [],
           "name": "right face"
         },
         {
@@ -155,6 +160,7 @@
               "f3d:brep:entity#15"
             ]
           },
+          "non_boundary_wires": [],
           "name": "top face"
         }
       ],

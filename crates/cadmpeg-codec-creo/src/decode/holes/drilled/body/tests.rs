@@ -222,6 +222,7 @@ mod boundaries {
             source_object: None,
         });
         ir.geometry.faces.push(Face {
+            non_boundary_wires: Vec::new(),
             id: FaceId::mint(format!("creo:visibgeom:face#{id}")).expect("identity grammar"),
             shell: ShellId::mint("creo:visibgeom:shell#1").expect("identity grammar"),
             surface: SurfaceId::mint(format!("creo:visibgeom:surface#{id}"))

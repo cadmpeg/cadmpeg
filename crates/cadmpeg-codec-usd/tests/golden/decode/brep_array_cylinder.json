@@ -417,6 +417,7 @@
             "kind": "classified",
             "outer": "usd:stage:loop#/Occurrence:loop:0"
           },
+          "non_boundary_wires": [],
           "sense": "forward",
           "shell": "usd:stage:shell#/Occurrence:shell:0",
           "surface": "usd:stage:surface#/Occurrence:surface-nurbs:0"
@@ -428,6 +429,7 @@
             "kind": "classified",
             "outer": "usd:stage:loop#/Occurrence:loop:1"
           },
+          "non_boundary_wires": [],
           "sense": "forward",
           "shell": "usd:stage:shell#/Occurrence:shell:0",
           "surface": "usd:stage:surface#/Occurrence:surface-nurbs:1"
@@ -439,6 +441,7 @@
             "kind": "classified",
             "outer": "usd:stage:loop#/Occurrence:loop:2"
           },
+          "non_boundary_wires": [],
           "sense": "reversed",
           "shell": "usd:stage:shell#/Occurrence:shell:0",
           "surface": "usd:stage:surface#/Occurrence:surface-nurbs:2"
@@ -3763,7 +3766,7 @@
         }
       ]
     },
-    "ir_version": "11",
+    "ir_version": "12",
     "model": {
       "appearance_bindings": [],
       "appearances": [],

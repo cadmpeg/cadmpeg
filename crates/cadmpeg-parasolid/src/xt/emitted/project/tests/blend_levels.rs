@@ -67,6 +67,7 @@ fn add_blend(brep: &mut ProjectedBrep, name: &str, supports: [&SurfaceId; 2], ra
         },
     });
     brep.faces.push(Face {
+        non_boundary_wires: Vec::new(),
         id: FaceId::mint(key(&format!("{name}-face"))).unwrap(),
         shell: ShellId::mint(key("shell")).unwrap(),
         surface,

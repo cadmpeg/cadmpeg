@@ -255,7 +255,7 @@ mod tests {
     fn wire_10_refusal_names_the_wire_11_changes() {
         let error = CadIr::from_json(WIRE_10_UNIT_CUBE).unwrap_err().to_string();
         assert!(
-            error.contains("unsupported ir_version \"10\"; expected 11"),
+            error.contains("unsupported ir_version \"10\"; expected 12"),
             "{error}"
         );
         for change in [
@@ -279,7 +279,7 @@ mod tests {
         let document = WIRE_10_UNIT_CUBE.replacen(r#""ir_version":"10""#, r#""ir_version":"9""#, 1);
         let error = CadIr::from_json(&document).unwrap_err().to_string();
         assert!(
-            error.contains("unsupported ir_version \"9\"; expected 11; wire 10 names"),
+            error.contains("unsupported ir_version \"9\"; expected 12; wire 10 names"),
             "{error}"
         );
         for change in [
@@ -298,7 +298,7 @@ mod tests {
         let document = WIRE_10_UNIT_CUBE.replacen(r#""ir_version":"10""#, r#""ir_version":"8""#, 1);
         let error = CadIr::from_json(&document).unwrap_err().to_string();
         assert!(
-            error.contains("unsupported ir_version \"8\"; expected 11; wire 9 lists"),
+            error.contains("unsupported ir_version \"8\"; expected 12; wire 9 lists"),
             "{error}"
         );
         for change in [
@@ -314,7 +314,7 @@ mod tests {
     fn missing_version_refusal_says_so() {
         let document = WIRE_10_UNIT_CUBE.replacen(r#""ir_version":"10","#, "", 1);
         let error = CadIr::from_json(&document).unwrap_err().to_string();
-        assert!(error.contains("no `ir_version`; expected 11"), "{error}");
+        assert!(error.contains("no `ir_version`; expected 12"), "{error}");
     }
 
     #[test]

@@ -1287,6 +1287,7 @@ mod tests {
                 source_object: None,
             });
             ir.geometry.faces.push(Face {
+                non_boundary_wires: Vec::new(),
                 id: fid,
                 shell: shell_id.clone(),
                 surface: sid,

@@ -197,6 +197,7 @@ fn tilted_sphere_cap(tilt: f64) -> (CadIr, FaceId) {
         boundary: LoopBoundary::Ring(LoopRing::new(vec![coedge], Vec::new()).unwrap()),
     });
     ir.geometry.faces.push(Face {
+        non_boundary_wires: Vec::new(),
         id: face.clone(),
         shell: ShellId::mint("test:model:shell#cap").unwrap(),
         surface,

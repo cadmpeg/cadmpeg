@@ -146,6 +146,7 @@ fn cone_to_apex(apex: Apex) -> (cadmpeg_ir::CadIr, cadmpeg_ir::ids::FaceId) {
     }
     let apex_loop = loops.pop().unwrap();
     ir.geometry.faces.push(Face {
+        non_boundary_wires: Vec::new(),
         id: face.clone(),
         shell: ShellId::mint("test:model:shell#cone").unwrap(),
         surface,
@@ -294,6 +295,7 @@ fn a_face_whose_only_loop_is_one_point_meshes_its_whole_surface() {
         boundary: LoopBoundary::Ring(LoopRing::new(vec![coedge], Vec::new()).unwrap()),
     });
     ir.geometry.faces.push(Face {
+        non_boundary_wires: Vec::new(),
         id: face.clone(),
         shell: ShellId::mint("test:model:shell#sphere").unwrap(),
         surface,

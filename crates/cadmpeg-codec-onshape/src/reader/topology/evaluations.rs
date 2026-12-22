@@ -268,7 +268,7 @@ fn records(
                 &mut topology.faces,
                 json!({"id":face_id,"shell":shell,"surface":surface_id,
                 "sense":sense(face, assumed),
-                "loops":{"kind":"partial_unspecified","loops":[]}}),
+                "loops":{"kind":"partial_unspecified","loops":[]},"non_boundary_wires":[]}),
             )?;
         }
     }

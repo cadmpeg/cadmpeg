@@ -1181,6 +1181,7 @@ fn copied_about(
             source_object: None,
         });
         ir.geometry.faces.push(Face {
+            non_boundary_wires: Vec::new(),
             id: face.clone(),
             shell: ShellId::mint("sldprt:test:shell#0").unwrap(),
             surface,

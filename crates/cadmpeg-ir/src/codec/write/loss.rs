@@ -33,6 +33,8 @@ pub(crate) enum ExportLossCode {
     OutputEmpty,
     /// A partial face is not written (§3.4, Content the target cannot hold).
     FacePartial,
+    /// Face-owned non-boundary incidence is not written.
+    FaceNonBoundaryUses,
     /// A region that is marked or holds a marked shell or a partial face is
     /// not written as a solid (§3.4, Content the target cannot hold).
     SolidPartial,
@@ -109,6 +111,7 @@ impl ExportLossCode {
             Self::NativeRecordsOmitted => "native.records-omitted",
             Self::OutputEmpty => "output.empty",
             Self::FacePartial => "face.partial",
+            Self::FaceNonBoundaryUses => "face.non-boundary-uses-omitted",
             Self::SolidPartial => "solid.partial",
             Self::EvaluationMissing => "evaluation.missing",
             Self::EvaluationStale => "evaluation.stale",
@@ -141,6 +144,7 @@ impl ExportLossCode {
             | Self::NativeRecordsOmitted
             | Self::OutputEmpty
             | Self::FacePartial
+            | Self::FaceNonBoundaryUses
             | Self::SolidPartial
             | Self::EvaluationMissing
             | Self::EvaluationStale
@@ -181,7 +185,7 @@ impl ExportLossCode {
             }
             Self::DefinitionPlaced => return LossTaxonomy::AssemblyPlacementsNotTransferred,
             Self::OutputEmpty => return LossTaxonomy::NoExportableSolids,
-            Self::FacePartial | Self::SolidPartial => {
+            Self::FacePartial | Self::SolidPartial | Self::FaceNonBoundaryUses => {
                 return LossTaxonomy::TopologyNotTransferred;
             }
             Self::ProductOmitted

@@ -254,6 +254,7 @@
             "kind": "classified",
             "outer": "catia:b5:loop#400"
           },
+          "non_boundary_wires": [],
           "sense": "forward",
           "shell": "catia:b5:shell#0",
           "surface": "catia:b5:surface#100"
@@ -777,7 +778,7 @@
         }
       ]
     },
-    "ir_version": "11",
+    "ir_version": "12",
     "model": {
       "appearance_bindings": [],
       "appearances": [],

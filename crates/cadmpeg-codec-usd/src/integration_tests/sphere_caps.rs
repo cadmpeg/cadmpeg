@@ -132,6 +132,7 @@ fn sheet(sense: Sense, parallels: &[Parallel]) -> CadIr {
         });
     }
     ir.geometry.faces.push(Face {
+        non_boundary_wires: Vec::new(),
         id: id(FaceId::mint, "face"),
         shell: id(ShellId::mint, "shell"),
         surface: id(SurfaceId::mint, "surface"),

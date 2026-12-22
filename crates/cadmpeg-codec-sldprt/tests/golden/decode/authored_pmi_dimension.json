@@ -204,6 +204,7 @@
               "sldprt:brep:loop#6"
             ]
           },
+          "non_boundary_wires": [],
           "sense": "forward",
           "shell": "sldprt:brep:shell#4",
           "surface": "sldprt:brep:surf#0"
@@ -311,7 +312,7 @@
         }
       ]
     },
-    "ir_version": "11",
+    "ir_version": "12",
     "model": {
       "appearance_bindings": [],
       "appearances": [],

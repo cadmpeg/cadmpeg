@@ -240,6 +240,7 @@ fn floor_face_on_quarter_circle() -> ProjectedBrep {
     let coedge = CoedgeId::mint(key("floor-coedge")).unwrap();
     let pcurve = PcurveId::mint(key("floor-pcurve")).unwrap();
     brep.faces.push(Face {
+        non_boundary_wires: Vec::new(),
         id: face.clone(),
         shell: ShellId::mint(key("shell")).unwrap(),
         surface: brep.surfaces[0].id.clone(),

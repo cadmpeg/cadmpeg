@@ -172,6 +172,7 @@ fn unstated_symmetric_measure_requires_evaluation_proof() {
             source_object: None,
         });
         after_topo.faces.push(Face {
+            non_boundary_wires: Vec::new(),
             id: fc_id,
             shell: s_id.clone(),
             surface: surf_id,

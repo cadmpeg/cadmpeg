@@ -1538,6 +1538,14 @@ impl<'a> Builder<'a> {
         for shell in &self.ir.geometry.shells {
             if surface_regions.contains(&shell.region) {
                 wire_edges.extend(shell.wire_edges());
+                wire_edges.extend(
+                    self.children
+                        .stated_shell_faces(&shell.id)
+                        .iter()
+                        .flat_map(|face| &face.non_boundary_wires)
+                        .flat_map(|wire| &wire.edges)
+                        .map(|use_| &use_.edge),
+                );
                 free_vertices.extend(shell.free_vertices());
             }
         }
@@ -3210,7 +3218,14 @@ impl<'a> Builder<'a> {
             .entry(region.body.as_str().to_owned())
             .or_insert(if solid { item } else { first_shell });
         let mut wire_written = false;
-        if mixed_wire {
+        if mixed_wire
+            || region_shells.iter().any(|shell_id| {
+                self.children
+                    .stated_shell_faces(shell_id)
+                    .iter()
+                    .any(|face| !face.non_boundary_wires.is_empty())
+            })
+        {
             if let Some(item) = self.emit_wire_region(region, region_shells) {
                 let shape_item = self.place_body_item(&region.body, item, context);
                 items.push(shape_item);
@@ -4058,8 +4073,20 @@ impl<'a> Builder<'a> {
                     ),
                 );
             }
-            let edges = shell
+            let edge_ids: BTreeSet<_> = shell
                 .wire_edges()
+                .cloned()
+                .chain(
+                    self.children
+                        .stated_shell_faces(&shell.id)
+                        .iter()
+                        .flat_map(|face| &face.non_boundary_wires)
+                        .flat_map(|wire| &wire.edges)
+                        .map(|use_| use_.edge.clone()),
+                )
+                .collect();
+            let edges = edge_ids
+                .iter()
                 .flat_map(|id| {
                     let emitted = self.emit_edge(id.as_str()).unwrap_or_default();
                     let edge = self.edges.get(id.as_str()).copied();
@@ -5265,6 +5292,18 @@ impl Builder<'_> {
         }
 
         let visit_face = |face: &Face| {
+            for wire in &face.non_boundary_wires {
+                for use_ in &wire.edges {
+                    if let Some((eidx, edge)) = tables.edges.get_indexed(use_.edge.as_str()) {
+                        seen_edges[eidx].store(true, Ordering::Relaxed);
+                        for vid in edge.vertices() {
+                            if let Some(vidx) = tables.vertices.index_of(vid.as_str()) {
+                                seen_vertices[vidx].store(true, Ordering::Relaxed);
+                            }
+                        }
+                    }
+                }
+            }
             for loop_id in face.loops.stated() {
                 let Some((lidx, loop_)) = tables.loops.get_indexed(loop_id.as_str()) else {
                     continue;

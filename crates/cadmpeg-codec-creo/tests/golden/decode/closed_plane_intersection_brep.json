@@ -945,6 +945,7 @@
             "kind": "classified",
             "outer": "creo:visibgeom:loop#1"
           },
+          "non_boundary_wires": [],
           "sense": "reversed",
           "shell": "creo:visibgeom:shell#1",
           "surface": "creo:visibgeom:surface#1"
@@ -956,6 +957,7 @@
             "kind": "classified",
             "outer": "creo:visibgeom:loop#2"
           },
+          "non_boundary_wires": [],
           "sense": "forward",
           "shell": "creo:visibgeom:shell#1",
           "surface": "creo:visibgeom:surface#2"
@@ -967,6 +969,7 @@
             "kind": "classified",
             "outer": "creo:visibgeom:loop#3"
           },
+          "non_boundary_wires": [],
           "sense": "forward",
           "shell": "creo:visibgeom:shell#1",
           "surface": "creo:visibgeom:surface#3"
@@ -978,6 +981,7 @@
             "kind": "classified",
             "outer": "creo:visibgeom:loop#4"
           },
+          "non_boundary_wires": [],
           "sense": "forward",
           "shell": "creo:visibgeom:shell#1",
           "surface": "creo:visibgeom:surface#4"
@@ -1525,7 +1529,7 @@
         }
       ]
     },
-    "ir_version": "11",
+    "ir_version": "12",
     "model": {
       "appearance_bindings": [],
       "appearances": [],

@@ -48,6 +48,7 @@ fn geometry() -> CadIr {
                 "surface": format!("{SURFACE}{key}"),
                 "sense": "forward",
                 "loops": {"kind": "unspecified", "loops": []},
+                "non_boundary_wires": [],
             }))
             .expect("face")
         })

@@ -38,6 +38,7 @@
             "kind": "unspecified",
             "loops": []
           },
+          "non_boundary_wires": [],
           "sense": "forward",
           "shell": "sat:brep:entity#3",
           "surface": "sat:brep:entity#5"
@@ -94,7 +95,7 @@
       ],
       "vertices": []
     },
-    "ir_version": "11",
+    "ir_version": "12",
     "model": {
       "appearance_bindings": [],
       "appearances": [],

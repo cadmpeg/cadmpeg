@@ -39,6 +39,7 @@
               "kind": "partial_unspecified",
               "loops": []
             },
+            "non_boundary_wires": [],
             "sense": "forward",
             "shell": "nx:s0:shell#3",
             "surface": "nx:s0:surf#0",
@@ -50,6 +51,7 @@
               "kind": "partial_unspecified",
               "loops": []
             },
+            "non_boundary_wires": [],
             "sense": "forward",
             "shell": "nx:s0:shell#3",
             "surface": "nx:s0:surf#1",
@@ -61,6 +63,7 @@
               "kind": "partial_unspecified",
               "loops": []
             },
+            "non_boundary_wires": [],
             "sense": "forward",
             "shell": "nx:s0:shell#3",
             "surface": "nx:s0:surf#2",
@@ -72,6 +75,7 @@
               "kind": "partial_unspecified",
               "loops": []
             },
+            "non_boundary_wires": [],
             "sense": "forward",
             "shell": "nx:s0:shell#3",
             "surface": "nx:s0:surf#3",
@@ -83,6 +87,7 @@
               "kind": "partial_unspecified",
               "loops": []
             },
+            "non_boundary_wires": [],
             "sense": "forward",
             "shell": "nx:s0:shell#3",
             "surface": "nx:s0:surf#4",
@@ -94,6 +99,7 @@
               "kind": "partial_unspecified",
               "loops": []
             },
+            "non_boundary_wires": [],
             "sense": "forward",
             "shell": "nx:s0:shell#3",
             "surface": "nx:s0:surf#5",
@@ -105,6 +111,7 @@
               "kind": "partial_unspecified",
               "loops": []
             },
+            "non_boundary_wires": [],
             "sense": "forward",
             "shell": "nx:s0:shell#3",
             "surface": "nx:s0:surf#6",
@@ -116,6 +123,7 @@
               "kind": "partial_unspecified",
               "loops": []
             },
+            "non_boundary_wires": [],
             "sense": "forward",
             "shell": "nx:s0:shell#3",
             "surface": "nx:s0:surf#7",
@@ -127,6 +135,7 @@
               "kind": "partial_unspecified",
               "loops": []
             },
+            "non_boundary_wires": [],
             "sense": "forward",
             "shell": "nx:s0:shell#3",
             "surface": "nx:s0:surf#8",
@@ -138,6 +147,7 @@
               "kind": "partial_unspecified",
               "loops": []
             },
+            "non_boundary_wires": [],
             "sense": "forward",
             "shell": "nx:s0:shell#3",
             "surface": "nx:s0:surf#9",
@@ -149,6 +159,7 @@
               "kind": "partial_unspecified",
               "loops": []
             },
+            "non_boundary_wires": [],
             "sense": "forward",
             "shell": "nx:s0:shell#3",
             "surface": "nx:s0:surf#10",
@@ -160,6 +171,7 @@
               "kind": "partial_unspecified",
               "loops": []
             },
+            "non_boundary_wires": [],
             "sense": "forward",
             "shell": "nx:s0:shell#3",
             "surface": "nx:s0:surf#11",
@@ -171,6 +183,7 @@
               "kind": "partial_unspecified",
               "loops": []
             },
+            "non_boundary_wires": [],
             "sense": "forward",
             "shell": "nx:s0:shell#3",
             "surface": "nx:s0:surf#12",
@@ -182,6 +195,7 @@
               "kind": "partial_unspecified",
               "loops": []
             },
+            "non_boundary_wires": [],
             "sense": "forward",
             "shell": "nx:s0:shell#3",
             "surface": "nx:s0:surf#13",
@@ -193,6 +207,7 @@
               "kind": "partial_unspecified",
               "loops": []
             },
+            "non_boundary_wires": [],
             "sense": "forward",
             "shell": "nx:s0:shell#3",
             "surface": "nx:s0:surf#14",
@@ -204,6 +219,7 @@
               "kind": "partial_unspecified",
               "loops": []
             },
+            "non_boundary_wires": [],
             "sense": "forward",
             "shell": "nx:s0:shell#3",
             "surface": "nx:s0:surf#15",
@@ -215,6 +231,7 @@
               "kind": "partial_unspecified",
               "loops": []
             },
+            "non_boundary_wires": [],
             "sense": "forward",
             "shell": "nx:s0:shell#3",
             "surface": "nx:s0:surf#16",
@@ -226,6 +243,7 @@
               "kind": "partial_unspecified",
               "loops": []
             },
+            "non_boundary_wires": [],
             "sense": "forward",
             "shell": "nx:s0:shell#3",
             "surface": "nx:s0:surf#17",
@@ -237,6 +255,7 @@
               "kind": "partial_unspecified",
               "loops": []
             },
+            "non_boundary_wires": [],
             "sense": "forward",
             "shell": "nx:s0:shell#3",
             "surface": "nx:s0:surf#18",
@@ -248,6 +267,7 @@
               "kind": "partial_unspecified",
               "loops": []
             },
+            "non_boundary_wires": [],
             "sense": "forward",
             "shell": "nx:s0:shell#3",
             "surface": "nx:s0:surf#19",
@@ -259,6 +279,7 @@
               "kind": "partial_unspecified",
               "loops": []
             },
+            "non_boundary_wires": [],
             "sense": "forward",
             "shell": "nx:s0:shell#3",
             "surface": "nx:s0:surf#20",
@@ -270,6 +291,7 @@
               "kind": "partial_unspecified",
               "loops": []
             },
+            "non_boundary_wires": [],
             "sense": "forward",
             "shell": "nx:s0:shell#3",
             "surface": "nx:s0:surf#21",
@@ -281,6 +303,7 @@
               "kind": "partial_unspecified",
               "loops": []
             },
+            "non_boundary_wires": [],
             "sense": "forward",
             "shell": "nx:s0:shell#3",
             "surface": "nx:s0:surf#22",
@@ -292,6 +315,7 @@
               "kind": "partial_unspecified",
               "loops": []
             },
+            "non_boundary_wires": [],
             "sense": "forward",
             "shell": "nx:s0:shell#3",
             "surface": "nx:s0:surf#23",
@@ -303,6 +327,7 @@
               "kind": "partial_unspecified",
               "loops": []
             },
+            "non_boundary_wires": [],
             "sense": "forward",
             "shell": "nx:s0:shell#3",
             "surface": "nx:s0:surf#24",
@@ -314,6 +339,7 @@
               "kind": "partial_unspecified",
               "loops": []
             },
+            "non_boundary_wires": [],
             "sense": "forward",
             "shell": "nx:s0:shell#3",
             "surface": "nx:s0:surf#25",
@@ -325,6 +351,7 @@
               "kind": "partial_unspecified",
               "loops": []
             },
+            "non_boundary_wires": [],
             "sense": "forward",
             "shell": "nx:s0:shell#3",
             "surface": "nx:s0:surf#26",
@@ -336,6 +363,7 @@
               "kind": "partial_unspecified",
               "loops": []
             },
+            "non_boundary_wires": [],
             "sense": "forward",
             "shell": "nx:s0:shell#3",
             "surface": "nx:s0:surf#27",
@@ -347,6 +375,7 @@
               "kind": "partial_unspecified",
               "loops": []
             },
+            "non_boundary_wires": [],
             "sense": "forward",
             "shell": "nx:s0:shell#3",
             "surface": "nx:s0:surf#28",
@@ -358,6 +387,7 @@
               "kind": "partial_unspecified",
               "loops": []
             },
+            "non_boundary_wires": [],
             "sense": "forward",
             "shell": "nx:s0:shell#3",
             "surface": "nx:s0:surf#29",
@@ -369,6 +399,7 @@
               "kind": "partial_unspecified",
               "loops": []
             },
+            "non_boundary_wires": [],
             "sense": "forward",
             "shell": "nx:s0:shell#3",
             "surface": "nx:s0:surf#30",
@@ -380,6 +411,7 @@
               "kind": "partial_unspecified",
               "loops": []
             },
+            "non_boundary_wires": [],
             "sense": "forward",
             "shell": "nx:s0:shell#3",
             "surface": "nx:s0:surf#31",
@@ -391,6 +423,7 @@
               "kind": "partial_unspecified",
               "loops": []
             },
+            "non_boundary_wires": [],
             "sense": "forward",
             "shell": "nx:s0:shell#3",
             "surface": "nx:s0:surf#32",
@@ -402,6 +435,7 @@
               "kind": "partial_unspecified",
               "loops": []
             },
+            "non_boundary_wires": [],
             "sense": "forward",
             "shell": "nx:s0:shell#3",
             "surface": "nx:s0:surf#33",
@@ -413,6 +447,7 @@
               "kind": "partial_unspecified",
               "loops": []
             },
+            "non_boundary_wires": [],
             "sense": "forward",
             "shell": "nx:s0:shell#3",
             "surface": "nx:s0:surf#34",
@@ -424,6 +459,7 @@
               "kind": "partial_unspecified",
               "loops": []
             },
+            "non_boundary_wires": [],
             "sense": "forward",
             "shell": "nx:s0:shell#3",
             "surface": "nx:s0:surf#35",
@@ -435,6 +471,7 @@
               "kind": "partial_unspecified",
               "loops": []
             },
+            "non_boundary_wires": [],
             "sense": "forward",
             "shell": "nx:s0:shell#3",
             "surface": "nx:s0:surf#36",
@@ -446,6 +483,7 @@
               "kind": "partial_unspecified",
               "loops": []
             },
+            "non_boundary_wires": [],
             "sense": "forward",
             "shell": "nx:s0:shell#3",
             "surface": "nx:s0:surf#37",
@@ -457,6 +495,7 @@
               "kind": "partial_unspecified",
               "loops": []
             },
+            "non_boundary_wires": [],
             "sense": "forward",
             "shell": "nx:s0:shell#3",
             "surface": "nx:s0:surf#38",
@@ -468,6 +507,7 @@
               "kind": "partial_unspecified",
               "loops": []
             },
+            "non_boundary_wires": [],
             "sense": "forward",
             "shell": "nx:s0:shell#3",
             "surface": "nx:s0:surf#39",
@@ -479,6 +519,7 @@
               "kind": "partial_unspecified",
               "loops": []
             },
+            "non_boundary_wires": [],
             "sense": "forward",
             "shell": "nx:s0:shell#3",
             "surface": "nx:s0:surf#40",
@@ -490,6 +531,7 @@
               "kind": "partial_unspecified",
               "loops": []
             },
+            "non_boundary_wires": [],
             "sense": "forward",
             "shell": "nx:s0:shell#3",
             "surface": "nx:s0:surf#41",
@@ -501,6 +543,7 @@
               "kind": "partial_unspecified",
               "loops": []
             },
+            "non_boundary_wires": [],
             "sense": "forward",
             "shell": "nx:s0:shell#3",
             "surface": "nx:s0:surf#42",
@@ -512,6 +555,7 @@
               "kind": "partial_unspecified",
               "loops": []
             },
+            "non_boundary_wires": [],
             "sense": "forward",
             "shell": "nx:s0:shell#3",
             "surface": "nx:s0:surf#43",
@@ -523,6 +567,7 @@
               "kind": "partial_unspecified",
               "loops": []
             },
+            "non_boundary_wires": [],
             "sense": "forward",
             "shell": "nx:s0:shell#3",
             "surface": "nx:s0:surf#44",
@@ -534,6 +579,7 @@
               "kind": "partial_unspecified",
               "loops": []
             },
+            "non_boundary_wires": [],
             "sense": "forward",
             "shell": "nx:s0:shell#3",
             "surface": "nx:s0:surf#45",
@@ -545,6 +591,7 @@
               "kind": "partial_unspecified",
               "loops": []
             },
+            "non_boundary_wires": [],
             "sense": "forward",
             "shell": "nx:s0:shell#3",
             "surface": "nx:s0:surf#46",
@@ -556,6 +603,7 @@
               "kind": "partial_unspecified",
               "loops": []
             },
+            "non_boundary_wires": [],
             "sense": "forward",
             "shell": "nx:s0:shell#3",
             "surface": "nx:s0:surf#47",
@@ -567,6 +615,7 @@
               "kind": "partial_unspecified",
               "loops": []
             },
+            "non_boundary_wires": [],
             "sense": "forward",
             "shell": "nx:s0:shell#3",
             "surface": "nx:s0:surf#48",
@@ -578,6 +627,7 @@
               "kind": "partial_unspecified",
               "loops": []
             },
+            "non_boundary_wires": [],
             "sense": "forward",
             "shell": "nx:s0:shell#3",
             "surface": "nx:s0:surf#49",
@@ -1810,7 +1860,7 @@
         ],
         "vertices": []
       },
-      "ir_version": "11",
+      "ir_version": "12",
       "model": {
         "appearance_bindings": [],
         "appearances": [],

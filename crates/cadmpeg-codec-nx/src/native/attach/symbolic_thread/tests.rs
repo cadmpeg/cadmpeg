@@ -86,6 +86,7 @@ fn fixture(cylinders: &[(&str, &str, f64)]) -> CadIr {
             source_object: None,
         });
         ir.geometry.faces.push(Face {
+            non_boundary_wires: Vec::new(),
             id: face.clone(),
             shell: shell.clone(),
             surface,

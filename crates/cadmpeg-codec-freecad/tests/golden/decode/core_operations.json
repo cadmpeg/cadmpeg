@@ -1063,6 +1063,7 @@
                         "fcstd:model:loop#DraftBase:Shape:DraftBase.Shape.brp:10%40location1%3A1"
                       ]
                     },
+                    "non_boundary_wires": [],
                     "sense": "reversed",
                     "shell": "fcstd:model:shell#DraftBase:Shape:DraftBase.Shape.brp:33%40location1",
                     "surface": "fcstd:model:surface#DraftBase:Shape:DraftBase.Shape.brp:1",
@@ -1076,6 +1077,7 @@
                         "fcstd:model:loop#DraftBase:Shape:DraftBase.Shape.brp:20%40location1%3A1"
                       ]
                     },
+                    "non_boundary_wires": [],
                     "sense": "forward",
                     "shell": "fcstd:model:shell#DraftBase:Shape:DraftBase.Shape.brp:33%40location1",
                     "surface": "fcstd:model:surface#DraftBase:Shape:DraftBase.Shape.brp:6",
@@ -1089,6 +1091,7 @@
                         "fcstd:model:loop#DraftBase:Shape:DraftBase.Shape.brp:24%40location1%3A1"
                       ]
                     },
+                    "non_boundary_wires": [],
                     "sense": "reversed",
                     "shell": "fcstd:model:shell#DraftBase:Shape:DraftBase.Shape.brp:33%40location1",
                     "surface": "fcstd:model:surface#DraftBase:Shape:DraftBase.Shape.brp:2",
@@ -1102,6 +1105,7 @@
                         "fcstd:model:loop#DraftBase:Shape:DraftBase.Shape.brp:28%40location1%3A1"
                       ]
                     },
+                    "non_boundary_wires": [],
                     "sense": "forward",
                     "shell": "fcstd:model:shell#DraftBase:Shape:DraftBase.Shape.brp:33%40location1",
                     "surface": "fcstd:model:surface#DraftBase:Shape:DraftBase.Shape.brp:4",
@@ -1115,6 +1119,7 @@
                         "fcstd:model:loop#DraftBase:Shape:DraftBase.Shape.brp:30%40location1%3A1"
                       ]
                     },
+                    "non_boundary_wires": [],
                     "sense": "reversed",
                     "shell": "fcstd:model:shell#DraftBase:Shape:DraftBase.Shape.brp:33%40location1",
                     "surface": "fcstd:model:surface#DraftBase:Shape:DraftBase.Shape.brp:5",
@@ -1128,6 +1133,7 @@
                         "fcstd:model:loop#DraftBase:Shape:DraftBase.Shape.brp:32%40location1%3A1"
                       ]
                     },
+                    "non_boundary_wires": [],
                     "sense": "forward",
                     "shell": "fcstd:model:shell#DraftBase:Shape:DraftBase.Shape.brp:33%40location1",
                     "surface": "fcstd:model:surface#DraftBase:Shape:DraftBase.Shape.brp:3",
@@ -2935,6 +2941,7 @@
                         "fcstd:model:loop#Hole:AddSubShape:Hole.AddSubShape.brp:14%40location1%3A1"
                       ]
                     },
+                    "non_boundary_wires": [],
                     "sense": "forward",
                     "shell": "fcstd:model:shell#Hole:AddSubShape:Hole.AddSubShape.brp:20%40location1",
                     "surface": "fcstd:model:surface#Hole:AddSubShape:Hole.AddSubShape.brp:3%408893b334789793ee",
@@ -2948,6 +2955,7 @@
                         "fcstd:model:loop#Hole:AddSubShape:Hole.AddSubShape.brp:19%40location1%3A1"
                       ]
                     },
+                    "non_boundary_wires": [],
                     "sense": "forward",
                     "shell": "fcstd:model:shell#Hole:AddSubShape:Hole.AddSubShape.brp:20%40location1",
                     "surface": "fcstd:model:surface#Hole:AddSubShape:Hole.AddSubShape.brp:4%408893b334789793ee",
@@ -2961,6 +2969,7 @@
                         "fcstd:model:loop#Hole:AddSubShape:Hole.AddSubShape.brp:4%40location1%3A1"
                       ]
                     },
+                    "non_boundary_wires": [],
                     "sense": "forward",
                     "shell": "fcstd:model:shell#Hole:AddSubShape:Hole.AddSubShape.brp:20%40location1",
                     "surface": "fcstd:model:surface#Hole:AddSubShape:Hole.AddSubShape.brp:1%408893b334789793ee",
@@ -2974,6 +2983,7 @@
                         "fcstd:model:loop#Hole:AddSubShape:Hole.AddSubShape.brp:9%40location1%3A1"
                       ]
                     },
+                    "non_boundary_wires": [],
                     "sense": "forward",
                     "shell": "fcstd:model:shell#Hole:AddSubShape:Hole.AddSubShape.brp:20%40location1",
                     "surface": "fcstd:model:surface#Hole:AddSubShape:Hole.AddSubShape.brp:2%408893b334789793ee",
@@ -4870,6 +4880,7 @@
                         "fcstd:model:loop#HoleBase:Shape:HoleBase.Shape.brp:10%40location1%3A1"
                       ]
                     },
+                    "non_boundary_wires": [],
                     "sense": "reversed",
                     "shell": "fcstd:model:shell#HoleBase:Shape:HoleBase.Shape.brp:33%40location1",
                     "surface": "fcstd:model:surface#HoleBase:Shape:HoleBase.Shape.brp:1",
@@ -4883,6 +4894,7 @@
                         "fcstd:model:loop#HoleBase:Shape:HoleBase.Shape.brp:20%40location1%3A1"
                       ]
                     },
+                    "non_boundary_wires": [],
                     "sense": "forward",
                     "shell": "fcstd:model:shell#HoleBase:Shape:HoleBase.Shape.brp:33%40location1",
                     "surface": "fcstd:model:surface#HoleBase:Shape:HoleBase.Shape.brp:6",
@@ -4896,6 +4908,7 @@
                         "fcstd:model:loop#HoleBase:Shape:HoleBase.Shape.brp:24%40location1%3A1"
                       ]
                     },
+                    "non_boundary_wires": [],
                     "sense": "reversed",
                     "shell": "fcstd:model:shell#HoleBase:Shape:HoleBase.Shape.brp:33%40location1",
                     "surface": "fcstd:model:surface#HoleBase:Shape:HoleBase.Shape.brp:2",
@@ -4909,6 +4922,7 @@
                         "fcstd:model:loop#HoleBase:Shape:HoleBase.Shape.brp:28%40location1%3A1"
                       ]
                     },
+                    "non_boundary_wires": [],
                     "sense": "forward",
                     "shell": "fcstd:model:shell#HoleBase:Shape:HoleBase.Shape.brp:33%40location1",
                     "surface": "fcstd:model:surface#HoleBase:Shape:HoleBase.Shape.brp:4",
@@ -4922,6 +4936,7 @@
                         "fcstd:model:loop#HoleBase:Shape:HoleBase.Shape.brp:30%40location1%3A1"
                       ]
                     },
+                    "non_boundary_wires": [],
                     "sense": "reversed",
                     "shell": "fcstd:model:shell#HoleBase:Shape:HoleBase.Shape.brp:33%40location1",
                     "surface": "fcstd:model:surface#HoleBase:Shape:HoleBase.Shape.brp:5",
@@ -4935,6 +4950,7 @@
                         "fcstd:model:loop#HoleBase:Shape:HoleBase.Shape.brp:32%40location1%3A1"
                       ]
                     },
+                    "non_boundary_wires": [],
                     "sense": "forward",
                     "shell": "fcstd:model:shell#HoleBase:Shape:HoleBase.Shape.brp:33%40location1",
                     "surface": "fcstd:model:surface#HoleBase:Shape:HoleBase.Shape.brp:3",
@@ -6993,6 +7009,7 @@
                         "fcstd:model:loop#LinearPattern:Shape:LinearPattern.Shape.brp:10%40location6%3A1"
                       ]
                     },
+                    "non_boundary_wires": [],
                     "sense": "forward",
                     "shell": "fcstd:model:shell#PatternBody:Shape:PatternBody.Shape.brp:33%40location1",
                     "surface": "fcstd:model:surface#PatternBody:Shape:PatternBody.Shape.brp:6",
@@ -7006,6 +7023,7 @@
                         "fcstd:model:loop#LinearPattern:Shape:LinearPattern.Shape.brp:17%40location1%3A1"
                       ]
                     },
+                    "non_boundary_wires": [],
                     "sense": "forward",
                     "shell": "fcstd:model:shell#PatternBody:Shape:PatternBody.Shape.brp:33%40location1",
                     "surface": "fcstd:model:surface#LinearPattern:Shape:LinearPattern.Shape.brp:6",
@@ -7019,6 +7037,7 @@
                         "fcstd:model:loop#LinearPattern:Shape:LinearPattern.Shape.brp:24%40location7%3A1"
                       ]
                     },
+                    "non_boundary_wires": [],
                     "sense": "reversed",
                     "shell": "fcstd:model:shell#PatternBody:Shape:PatternBody.Shape.brp:33%40location1",
                     "surface": "fcstd:model:surface#LinearPattern:Shape:LinearPattern.Shape.brp:7%40ff6b505618200713",
@@ -7032,6 +7051,7 @@
                         "fcstd:model:loop#LinearPattern:Shape:LinearPattern.Shape.brp:27%40location1%3A1"
                       ]
                     },
+                    "non_boundary_wires": [],
                     "sense": "forward",
                     "shell": "fcstd:model:shell#PatternBody:Shape:PatternBody.Shape.brp:33%40location1",
                     "surface": "fcstd:model:surface#LinearPattern:Shape:LinearPattern.Shape.brp:8",
@@ -7045,6 +7065,7 @@
                         "fcstd:model:loop#LinearPattern:Shape:LinearPattern.Shape.brp:30%40location1%3A1"
                       ]
                     },
+                    "non_boundary_wires": [],
                     "sense": "forward",
                     "shell": "fcstd:model:shell#PatternBody:Shape:PatternBody.Shape.brp:33%40location1",
                     "surface": "fcstd:model:surface#LinearPattern:Shape:LinearPattern.Shape.brp:9",
@@ -7058,6 +7079,7 @@
                         "fcstd:model:loop#LinearPattern:Shape:LinearPattern.Shape.brp:32%40location1%3A1"
                       ]
                     },
+                    "non_boundary_wires": [],
                     "sense": "forward",
                     "shell": "fcstd:model:shell#PatternBody:Shape:PatternBody.Shape.brp:33%40location1",
                     "surface": "fcstd:model:surface#LinearPattern:Shape:LinearPattern.Shape.brp:10",
@@ -27024,6 +27046,7 @@
               "fcstd:model:loop#ChamferBase:Shape:ChamferBase.Shape.brp:10%40location1%3A1"
             ]
           },
+          "non_boundary_wires": [],
           "sense": "reversed",
           "shell": "fcstd:model:shell#ChamferBase:Shape:ChamferBase.Shape.brp:33%40location1",
           "surface": "fcstd:model:surface#ChamferBase:Shape:ChamferBase.Shape.brp:1",
@@ -27037,6 +27060,7 @@
               "fcstd:model:loop#ChamferBase:Shape:ChamferBase.Shape.brp:20%40location1%3A1"
             ]
           },
+          "non_boundary_wires": [],
           "sense": "forward",
           "shell": "fcstd:model:shell#ChamferBase:Shape:ChamferBase.Shape.brp:33%40location1",
           "surface": "fcstd:model:surface#ChamferBase:Shape:ChamferBase.Shape.brp:6",
@@ -27050,6 +27074,7 @@
               "fcstd:model:loop#ChamferBase:Shape:ChamferBase.Shape.brp:24%40location1%3A1"
             ]
           },
+          "non_boundary_wires": [],
           "sense": "reversed",
           "shell": "fcstd:model:shell#ChamferBase:Shape:ChamferBase.Shape.brp:33%40location1",
           "surface": "fcstd:model:surface#ChamferBase:Shape:ChamferBase.Shape.brp:2",
@@ -27063,6 +27088,7 @@
               "fcstd:model:loop#ChamferBase:Shape:ChamferBase.Shape.brp:28%40location1%3A1"
             ]
           },
+          "non_boundary_wires": [],
           "sense": "forward",
           "shell": "fcstd:model:shell#ChamferBase:Shape:ChamferBase.Shape.brp:33%40location1",
           "surface": "fcstd:model:surface#ChamferBase:Shape:ChamferBase.Shape.brp:4",
@@ -27076,6 +27102,7 @@
               "fcstd:model:loop#ChamferBase:Shape:ChamferBase.Shape.brp:30%40location1%3A1"
             ]
           },
+          "non_boundary_wires": [],
           "sense": "reversed",
           "shell": "fcstd:model:shell#ChamferBase:Shape:ChamferBase.Shape.brp:33%40location1",
           "surface": "fcstd:model:surface#ChamferBase:Shape:ChamferBase.Shape.brp:5",
@@ -27089,6 +27116,7 @@
               "fcstd:model:loop#ChamferBase:Shape:ChamferBase.Shape.brp:32%40location1%3A1"
             ]
           },
+          "non_boundary_wires": [],
           "sense": "forward",
           "shell": "fcstd:model:shell#ChamferBase:Shape:ChamferBase.Shape.brp:33%40location1",
           "surface": "fcstd:model:surface#ChamferBase:Shape:ChamferBase.Shape.brp:3",
@@ -27102,6 +27130,7 @@
               "fcstd:model:loop#DraftBody:Shape:DraftBody.Shape.brp:10%40location1%3A1"
             ]
           },
+          "non_boundary_wires": [],
           "sense": "reversed",
           "shell": "fcstd:model:shell#DraftBody:Shape:DraftBody.Shape.brp:33%40location1",
           "surface": "fcstd:model:surface#DraftBody:Shape:DraftBody.Shape.brp:1",
@@ -27115,6 +27144,7 @@
               "fcstd:model:loop#DraftBody:Shape:DraftBody.Shape.brp:20%40location1%3A1"
             ]
           },
+          "non_boundary_wires": [],
           "sense": "forward",
           "shell": "fcstd:model:shell#DraftBody:Shape:DraftBody.Shape.brp:33%40location1",
           "surface": "fcstd:model:surface#DraftBody:Shape:DraftBody.Shape.brp:2",
@@ -27128,6 +27158,7 @@
               "fcstd:model:loop#DraftBody:Shape:DraftBody.Shape.brp:24%40location1%3A1"
             ]
           },
+          "non_boundary_wires": [],
           "sense": "reversed",
           "shell": "fcstd:model:shell#DraftBody:Shape:DraftBody.Shape.brp:33%40location1",
           "surface": "fcstd:model:surface#DraftBody:Shape:DraftBody.Shape.brp:3",
@@ -27141,6 +27172,7 @@
               "fcstd:model:loop#DraftBody:Shape:DraftBody.Shape.brp:28%40location1%3A1"
             ]
           },
+          "non_boundary_wires": [],
           "sense": "forward",
           "shell": "fcstd:model:shell#DraftBody:Shape:DraftBody.Shape.brp:33%40location1",
           "surface": "fcstd:model:surface#DraftBody:Shape:DraftBody.Shape.brp:4",
@@ -27154,6 +27186,7 @@
               "fcstd:model:loop#DraftBody:Shape:DraftBody.Shape.brp:30%40location1%3A1"
             ]
           },
+          "non_boundary_wires": [],
           "sense": "reversed",
           "shell": "fcstd:model:shell#DraftBody:Shape:DraftBody.Shape.brp:33%40location1",
           "surface": "fcstd:model:surface#DraftBody:Shape:DraftBody.Shape.brp:5",
@@ -27167,6 +27200,7 @@
               "fcstd:model:loop#DraftBody:Shape:DraftBody.Shape.brp:32%40location1%3A1"
             ]
           },
+          "non_boundary_wires": [],
           "sense": "forward",
           "shell": "fcstd:model:shell#DraftBody:Shape:DraftBody.Shape.brp:33%40location1",
           "surface": "fcstd:model:surface#DraftBody:Shape:DraftBody.Shape.brp:6",
@@ -27180,6 +27214,7 @@
               "fcstd:model:loop#DressupBase:Shape:DressupBase.Shape.brp:10%40location1%3A1"
             ]
           },
+          "non_boundary_wires": [],
           "sense": "reversed",
           "shell": "fcstd:model:shell#DressupBase:Shape:DressupBase.Shape.brp:33%40location1",
           "surface": "fcstd:model:surface#DressupBase:Shape:DressupBase.Shape.brp:1",
@@ -27193,6 +27228,7 @@
               "fcstd:model:loop#DressupBase:Shape:DressupBase.Shape.brp:20%40location1%3A1"
             ]
           },
+          "non_boundary_wires": [],
           "sense": "forward",
           "shell": "fcstd:model:shell#DressupBase:Shape:DressupBase.Shape.brp:33%40location1",
           "surface": "fcstd:model:surface#DressupBase:Shape:DressupBase.Shape.brp:6",
@@ -27206,6 +27242,7 @@
               "fcstd:model:loop#DressupBase:Shape:DressupBase.Shape.brp:24%40location1%3A1"
             ]
           },
+          "non_boundary_wires": [],
           "sense": "reversed",
           "shell": "fcstd:model:shell#DressupBase:Shape:DressupBase.Shape.brp:33%40location1",
           "surface": "fcstd:model:surface#DressupBase:Shape:DressupBase.Shape.brp:2",
@@ -27219,6 +27256,7 @@
               "fcstd:model:loop#DressupBase:Shape:DressupBase.Shape.brp:28%40location1%3A1"
             ]
           },
+          "non_boundary_wires": [],
           "sense": "forward",
           "shell": "fcstd:model:shell#DressupBase:Shape:DressupBase.Shape.brp:33%40location1",
           "surface": "fcstd:model:surface#DressupBase:Shape:DressupBase.Shape.brp:4",
@@ -27232,6 +27270,7 @@
               "fcstd:model:loop#DressupBase:Shape:DressupBase.Shape.brp:30%40location1%3A1"
             ]
           },
+          "non_boundary_wires": [],
           "sense": "reversed",
           "shell": "fcstd:model:shell#DressupBase:Shape:DressupBase.Shape.brp:33%40location1",
           "surface": "fcstd:model:surface#DressupBase:Shape:DressupBase.Shape.brp:5",
@@ -27245,6 +27284,7 @@
               "fcstd:model:loop#DressupBase:Shape:DressupBase.Shape.brp:32%40location1%3A1"
             ]
           },
+          "non_boundary_wires": [],
           "sense": "forward",
           "shell": "fcstd:model:shell#DressupBase:Shape:DressupBase.Shape.brp:33%40location1",
           "surface": "fcstd:model:surface#DressupBase:Shape:DressupBase.Shape.brp:3",
@@ -27258,6 +27298,7 @@
               "fcstd:model:loop#HoleBody:Shape:HoleBody.Shape.brp:10%40location12%3A1"
             ]
           },
+          "non_boundary_wires": [],
           "sense": "reversed",
           "shell": "fcstd:model:shell#HoleBody:Shape:HoleBody.Shape.brp:51%40location1",
           "surface": "fcstd:model:surface#HoleBody:Shape:HoleBody.Shape.brp:1",
@@ -27271,6 +27312,7 @@
               "fcstd:model:loop#HoleBody:Shape:HoleBody.Shape.brp:17%40location12%3A1"
             ]
           },
+          "non_boundary_wires": [],
           "sense": "reversed",
           "shell": "fcstd:model:shell#HoleBody:Shape:HoleBody.Shape.brp:51%40location1",
           "surface": "fcstd:model:surface#HoleBody:Shape:HoleBody.Shape.brp:2",
@@ -27285,6 +27327,7 @@
               "fcstd:model:loop#HoleBody:Shape:HoleBody.Shape.brp:25%40location1%3A2"
             ]
           },
+          "non_boundary_wires": [],
           "sense": "forward",
           "shell": "fcstd:model:shell#HoleBody:Shape:HoleBody.Shape.brp:51%40location1",
           "surface": "fcstd:model:surface#HoleBody:Shape:HoleBody.Shape.brp:3",
@@ -27298,6 +27341,7 @@
               "fcstd:model:loop#HoleBody:Shape:HoleBody.Shape.brp:30%40location12%3A1"
             ]
           },
+          "non_boundary_wires": [],
           "sense": "forward",
           "shell": "fcstd:model:shell#HoleBody:Shape:HoleBody.Shape.brp:51%40location1",
           "surface": "fcstd:model:surface#HoleBody:Shape:HoleBody.Shape.brp:5",
@@ -27311,6 +27355,7 @@
               "fcstd:model:loop#HoleBody:Shape:HoleBody.Shape.brp:33%40location12%3A1"
             ]
           },
+          "non_boundary_wires": [],
           "sense": "reversed",
           "shell": "fcstd:model:shell#HoleBody:Shape:HoleBody.Shape.brp:51%40location1",
           "surface": "fcstd:model:surface#HoleBody:Shape:HoleBody.Shape.brp:6",
@@ -27324,6 +27369,7 @@
               "fcstd:model:loop#HoleBody:Shape:HoleBody.Shape.brp:35%40location12%3A1"
             ]
           },
+          "non_boundary_wires": [],
           "sense": "forward",
           "shell": "fcstd:model:shell#HoleBody:Shape:HoleBody.Shape.brp:51%40location1",
           "surface": "fcstd:model:surface#HoleBody:Shape:HoleBody.Shape.brp:7",
@@ -27337,6 +27383,7 @@
               "fcstd:model:loop#HoleBody:Shape:HoleBody.Shape.brp:40%40location1%3A1"
             ]
           },
+          "non_boundary_wires": [],
           "sense": "reversed",
           "shell": "fcstd:model:shell#HoleBody:Shape:HoleBody.Shape.brp:51%40location1",
           "surface": "fcstd:model:surface#HoleBody:Shape:HoleBody.Shape.brp:4%408893b334789793ee",
@@ -27350,6 +27397,7 @@
               "fcstd:model:loop#HoleBody:Shape:HoleBody.Shape.brp:45%40location9%3A1"
             ]
           },
+          "non_boundary_wires": [],
           "sense": "reversed",
           "shell": "fcstd:model:shell#HoleBody:Shape:HoleBody.Shape.brp:51%40location1",
           "surface": "fcstd:model:surface#HoleBody:Shape:HoleBody.Shape.brp:8%408893b334789793ee",
@@ -27363,6 +27411,7 @@
               "fcstd:model:loop#HoleBody:Shape:HoleBody.Shape.brp:50%40location9%3A1"
             ]
           },
+          "non_boundary_wires": [],
           "sense": "reversed",
           "shell": "fcstd:model:shell#HoleBody:Shape:HoleBody.Shape.brp:51%40location1",
           "surface": "fcstd:model:surface#HoleBody:Shape:HoleBody.Shape.brp:9%408893b334789793ee",
@@ -27376,6 +27425,7 @@
               "fcstd:model:loop#Loft:Shape:Loft.Shape.brp:11%40location1%3A1"
             ]
           },
+          "non_boundary_wires": [],
           "sense": "forward",
           "shell": "fcstd:model:shell#Loft:Shape:Loft.Shape.brp:12%40location1",
           "surface": "fcstd:model:surface#Loft:Shape:Loft.Shape.brp:3",
@@ -27389,6 +27439,7 @@
               "fcstd:model:loop#Loft:Shape:Loft.Shape.brp:7%40location1%3A1"
             ]
           },
+          "non_boundary_wires": [],
           "sense": "forward",
           "shell": "fcstd:model:shell#Loft:Shape:Loft.Shape.brp:12%40location1",
           "surface": "fcstd:model:surface#Loft:Shape:Loft.Shape.brp:1:basis",
@@ -27402,6 +27453,7 @@
               "fcstd:model:loop#Loft:Shape:Loft.Shape.brp:9%40location1%3A1"
             ]
           },
+          "non_boundary_wires": [],
           "sense": "reversed",
           "shell": "fcstd:model:shell#Loft:Shape:Loft.Shape.brp:12%40location1",
           "surface": "fcstd:model:surface#Loft:Shape:Loft.Shape.brp:2",
@@ -27415,6 +27467,7 @@
               "fcstd:model:loop#Mirror:Shape:Mirror.Shape.brp:11%40location1%3A1"
             ]
           },
+          "non_boundary_wires": [],
           "sense": "reversed",
           "shell": "fcstd:model:shell#Mirror:Shape:Mirror.Shape.brp:12%40location1",
           "surface": "fcstd:model:surface#Mirror:Shape:Mirror.Shape.brp:3",
@@ -27428,6 +27481,7 @@
               "fcstd:model:loop#Mirror:Shape:Mirror.Shape.brp:7%40location1%3A1"
             ]
           },
+          "non_boundary_wires": [],
           "sense": "forward",
           "shell": "fcstd:model:shell#Mirror:Shape:Mirror.Shape.brp:12%40location1",
           "surface": "fcstd:model:surface#Mirror:Shape:Mirror.Shape.brp:1",
@@ -27441,6 +27495,7 @@
               "fcstd:model:loop#Mirror:Shape:Mirror.Shape.brp:9%40location1%3A1"
             ]
           },
+          "non_boundary_wires": [],
           "sense": "forward",
           "shell": "fcstd:model:shell#Mirror:Shape:Mirror.Shape.brp:12%40location1",
           "surface": "fcstd:model:surface#Mirror:Shape:Mirror.Shape.brp:2",
@@ -27454,6 +27509,7 @@
               "fcstd:model:loop#MirrorBase:Shape:MirrorBase.Shape.brp:11%40location1%3A1"
             ]
           },
+          "non_boundary_wires": [],
           "sense": "reversed",
           "shell": "fcstd:model:shell#MirrorBase:Shape:MirrorBase.Shape.brp:12%40location1",
           "surface": "fcstd:model:surface#MirrorBase:Shape:MirrorBase.Shape.brp:3",
@@ -27467,6 +27523,7 @@
               "fcstd:model:loop#MirrorBase:Shape:MirrorBase.Shape.brp:7%40location1%3A1"
             ]
           },
+          "non_boundary_wires": [],
           "sense": "forward",
           "shell": "fcstd:model:shell#MirrorBase:Shape:MirrorBase.Shape.brp:12%40location1",
           "surface": "fcstd:model:surface#MirrorBase:Shape:MirrorBase.Shape.brp:1",
@@ -27480,6 +27537,7 @@
               "fcstd:model:loop#MirrorBase:Shape:MirrorBase.Shape.brp:9%40location1%3A1"
             ]
           },
+          "non_boundary_wires": [],
           "sense": "forward",
           "shell": "fcstd:model:shell#MirrorBase:Shape:MirrorBase.Shape.brp:12%40location1",
           "surface": "fcstd:model:surface#MirrorBase:Shape:MirrorBase.Shape.brp:2",
@@ -27493,6 +27551,7 @@
               "fcstd:model:loop#PartChamfer:Shape:PartChamfer.Shape.brp:10%40location6%3A1"
             ]
           },
+          "non_boundary_wires": [],
           "sense": "reversed",
           "shell": "fcstd:model:shell#PartChamfer:Shape:PartChamfer.Shape.brp:40%40location1",
           "surface": "fcstd:model:surface#PartChamfer:Shape:PartChamfer.Shape.brp:1",
@@ -27506,6 +27565,7 @@
               "fcstd:model:loop#PartChamfer:Shape:PartChamfer.Shape.brp:19%40location6%3A1"
             ]
           },
+          "non_boundary_wires": [],
           "sense": "forward",
           "shell": "fcstd:model:shell#PartChamfer:Shape:PartChamfer.Shape.brp:40%40location1",
           "surface": "fcstd:model:surface#PartChamfer:Shape:PartChamfer.Shape.brp:2",
@@ -27519,6 +27579,7 @@
               "fcstd:model:loop#PartChamfer:Shape:PartChamfer.Shape.brp:24%40location1%3A1"
             ]
           },
+          "non_boundary_wires": [],
           "sense": "forward",
           "shell": "fcstd:model:shell#PartChamfer:Shape:PartChamfer.Shape.brp:40%40location1",
           "surface": "fcstd:model:surface#PartChamfer:Shape:PartChamfer.Shape.brp:3"
@@ -27531,6 +27592,7 @@
               "fcstd:model:loop#PartChamfer:Shape:PartChamfer.Shape.brp:29%40location6%3A1"
             ]
           },
+          "non_boundary_wires": [],
           "sense": "forward",
           "shell": "fcstd:model:shell#PartChamfer:Shape:PartChamfer.Shape.brp:40%40location1",
           "surface": "fcstd:model:surface#PartChamfer:Shape:PartChamfer.Shape.brp:4",
@@ -27544,6 +27606,7 @@
               "fcstd:model:loop#PartChamfer:Shape:PartChamfer.Shape.brp:34%40location6%3A1"
             ]
           },
+          "non_boundary_wires": [],
           "sense": "reversed",
           "shell": "fcstd:model:shell#PartChamfer:Shape:PartChamfer.Shape.brp:40%40location1",
           "surface": "fcstd:model:surface#PartChamfer:Shape:PartChamfer.Shape.brp:5",
@@ -27557,6 +27620,7 @@
               "fcstd:model:loop#PartChamfer:Shape:PartChamfer.Shape.brp:37%40location6%3A1"
             ]
           },
+          "non_boundary_wires": [],
           "sense": "reversed",
           "shell": "fcstd:model:shell#PartChamfer:Shape:PartChamfer.Shape.brp:40%40location1",
           "surface": "fcstd:model:surface#PartChamfer:Shape:PartChamfer.Shape.brp:6",
@@ -27570,6 +27634,7 @@
               "fcstd:model:loop#PartChamfer:Shape:PartChamfer.Shape.brp:39%40location6%3A1"
             ]
           },
+          "non_boundary_wires": [],
           "sense": "forward",
           "shell": "fcstd:model:shell#PartChamfer:Shape:PartChamfer.Shape.brp:40%40location1",
           "surface": "fcstd:model:surface#PartChamfer:Shape:PartChamfer.Shape.brp:7",
@@ -27583,6 +27648,7 @@
               "fcstd:model:loop#PartFillet:Shape:PartFillet.Shape.brp:10%40location6%3A1"
             ]
           },
+          "non_boundary_wires": [],
           "sense": "reversed",
           "shell": "fcstd:model:shell#PartFillet:Shape:PartFillet.Shape.brp:40%40location1",
           "surface": "fcstd:model:surface#PartFillet:Shape:PartFillet.Shape.brp:1",
@@ -27596,6 +27662,7 @@
               "fcstd:model:loop#PartFillet:Shape:PartFillet.Shape.brp:19%40location6%3A1"
             ]
           },
+          "non_boundary_wires": [],
           "sense": "forward",
           "shell": "fcstd:model:shell#PartFillet:Shape:PartFillet.Shape.brp:40%40location1",
           "surface": "fcstd:model:surface#PartFillet:Shape:PartFillet.Shape.brp:2",
@@ -27609,6 +27676,7 @@
               "fcstd:model:loop#PartFillet:Shape:PartFillet.Shape.brp:24%40location1%3A1"
             ]
           },
+          "non_boundary_wires": [],
           "sense": "forward",
           "shell": "fcstd:model:shell#PartFillet:Shape:PartFillet.Shape.brp:40%40location1",
           "surface": "fcstd:model:surface#PartFillet:Shape:PartFillet.Shape.brp:3"
@@ -27621,6 +27689,7 @@
               "fcstd:model:loop#PartFillet:Shape:PartFillet.Shape.brp:29%40location6%3A1"
             ]
           },
+          "non_boundary_wires": [],
           "sense": "forward",
           "shell": "fcstd:model:shell#PartFillet:Shape:PartFillet.Shape.brp:40%40location1",
           "surface": "fcstd:model:surface#PartFillet:Shape:PartFillet.Shape.brp:4",
@@ -27634,6 +27703,7 @@
               "fcstd:model:loop#PartFillet:Shape:PartFillet.Shape.brp:34%40location6%3A1"
             ]
           },
+          "non_boundary_wires": [],
           "sense": "reversed",
           "shell": "fcstd:model:shell#PartFillet:Shape:PartFillet.Shape.brp:40%40location1",
           "surface": "fcstd:model:surface#PartFillet:Shape:PartFillet.Shape.brp:5",
@@ -27647,6 +27717,7 @@
               "fcstd:model:loop#PartFillet:Shape:PartFillet.Shape.brp:37%40location6%3A1"
             ]
           },
+          "non_boundary_wires": [],
           "sense": "reversed",
           "shell": "fcstd:model:shell#PartFillet:Shape:PartFillet.Shape.brp:40%40location1",
           "surface": "fcstd:model:surface#PartFillet:Shape:PartFillet.Shape.brp:6",
@@ -27660,6 +27731,7 @@
               "fcstd:model:loop#PartFillet:Shape:PartFillet.Shape.brp:39%40location6%3A1"
             ]
           },
+          "non_boundary_wires": [],
           "sense": "forward",
           "shell": "fcstd:model:shell#PartFillet:Shape:PartFillet.Shape.brp:40%40location1",
           "surface": "fcstd:model:surface#PartFillet:Shape:PartFillet.Shape.brp:7",
@@ -27673,6 +27745,7 @@
               "fcstd:model:loop#PatternBody:Shape:PatternBody.Shape.brp:10%40location1%3A1"
             ]
           },
+          "non_boundary_wires": [],
           "sense": "reversed",
           "shell": "fcstd:model:shell#PatternBody:Shape:PatternBody.Shape.brp:33%40location1",
           "surface": "fcstd:model:surface#PatternBody:Shape:PatternBody.Shape.brp:1",
@@ -27686,6 +27759,7 @@
               "fcstd:model:loop#PatternBody:Shape:PatternBody.Shape.brp:20%40location1%3A1"
             ]
           },
+          "non_boundary_wires": [],
           "sense": "forward",
           "shell": "fcstd:model:shell#PatternBody:Shape:PatternBody.Shape.brp:33%40location1",
           "surface": "fcstd:model:surface#PatternBody:Shape:PatternBody.Shape.brp:2",
@@ -27699,6 +27773,7 @@
               "fcstd:model:loop#PatternBody:Shape:PatternBody.Shape.brp:24%40location1%3A1"
             ]
           },
+          "non_boundary_wires": [],
           "sense": "reversed",
           "shell": "fcstd:model:shell#PatternBody:Shape:PatternBody.Shape.brp:33%40location1",
           "surface": "fcstd:model:surface#PatternBody:Shape:PatternBody.Shape.brp:3",
@@ -27712,6 +27787,7 @@
               "fcstd:model:loop#PatternBody:Shape:PatternBody.Shape.brp:28%40location1%3A1"
             ]
           },
+          "non_boundary_wires": [],
           "sense": "forward",
           "shell": "fcstd:model:shell#PatternBody:Shape:PatternBody.Shape.brp:33%40location1",
           "surface": "fcstd:model:surface#PatternBody:Shape:PatternBody.Shape.brp:4",
@@ -27725,6 +27801,7 @@
               "fcstd:model:loop#PatternBody:Shape:PatternBody.Shape.brp:30%40location1%3A1"
             ]
           },
+          "non_boundary_wires": [],
           "sense": "reversed",
           "shell": "fcstd:model:shell#PatternBody:Shape:PatternBody.Shape.brp:33%40location1",
           "surface": "fcstd:model:surface#PatternBody:Shape:PatternBody.Shape.brp:5",
@@ -27738,6 +27815,7 @@
               "fcstd:model:loop#PatternBody:Shape:PatternBody.Shape.brp:32%40location1%3A1"
             ]
           },
+          "non_boundary_wires": [],
           "sense": "forward",
           "shell": "fcstd:model:shell#PatternBody:Shape:PatternBody.Shape.brp:33%40location1",
           "surface": "fcstd:model:surface#PatternBody:Shape:PatternBody.Shape.brp:6",
@@ -27751,6 +27829,7 @@
               "fcstd:model:loop#Revolution:Shape:Revolution.Shape.brp:7%40location1%3A1"
             ]
           },
+          "non_boundary_wires": [],
           "sense": "reversed",
           "shell": "fcstd:model:shell#Revolution:Shape:Revolution.Shape.brp:8%40location1",
           "surface": "fcstd:model:surface#Revolution:Shape:Revolution.Shape.brp:1",
@@ -27764,6 +27843,7 @@
               "fcstd:model:loop#Sweep:Shape:Sweep.Shape.brp:12%40location1%3A1"
             ]
           },
+          "non_boundary_wires": [],
           "sense": "forward",
           "shell": "fcstd:model:shell#Sweep:Shape:Sweep.Shape.brp:17%40location1",
           "surface": "fcstd:model:surface#Sweep:Shape:Sweep.Shape.brp:2:basis",
@@ -27777,6 +27857,7 @@
               "fcstd:model:loop#Sweep:Shape:Sweep.Shape.brp:14%40location1%3A1"
             ]
           },
+          "non_boundary_wires": [],
           "sense": "reversed",
           "shell": "fcstd:model:shell#Sweep:Shape:Sweep.Shape.brp:17%40location1",
           "surface": "fcstd:model:surface#Sweep:Shape:Sweep.Shape.brp:3",
@@ -27790,6 +27871,7 @@
               "fcstd:model:loop#Sweep:Shape:Sweep.Shape.brp:16%40location1%3A1"
             ]
           },
+          "non_boundary_wires": [],
           "sense": "forward",
           "shell": "fcstd:model:shell#Sweep:Shape:Sweep.Shape.brp:17%40location1",
           "surface": "fcstd:model:surface#Sweep:Shape:Sweep.Shape.brp:4",
@@ -27803,6 +27885,7 @@
               "fcstd:model:loop#Sweep:Shape:Sweep.Shape.brp:7%40location1%3A1"
             ]
           },
+          "non_boundary_wires": [],
           "sense": "forward",
           "shell": "fcstd:model:shell#Sweep:Shape:Sweep.Shape.brp:17%40location1",
           "surface": "fcstd:model:surface#Sweep:Shape:Sweep.Shape.brp:1:basis",
@@ -27816,6 +27899,7 @@
               "fcstd:model:loop#SymmetricExtrusion:Shape:SymmetricExtrusion.Shape.brp:12%40location1%3A1"
             ]
           },
+          "non_boundary_wires": [],
           "sense": "forward",
           "shell": "fcstd:model:shell#SymmetricExtrusion:Shape:SymmetricExtrusion.Shape.brp:45%40location1",
           "surface": "fcstd:model:surface#SymmetricExtrusion:Shape:SymmetricExtrusion.Shape.brp:4",
@@ -27829,6 +27913,7 @@
               "fcstd:model:loop#SymmetricExtrusion:Shape:SymmetricExtrusion.Shape.brp:17%40location1%3A1"
             ]
           },
+          "non_boundary_wires": [],
           "sense": "forward",
           "shell": "fcstd:model:shell#SymmetricExtrusion:Shape:SymmetricExtrusion.Shape.brp:45%40location1",
           "surface": "fcstd:model:surface#SymmetricExtrusion:Shape:SymmetricExtrusion.Shape.brp:7",
@@ -27842,6 +27927,7 @@
               "fcstd:model:loop#SymmetricExtrusion:Shape:SymmetricExtrusion.Shape.brp:20%40location1%3A1"
             ]
           },
+          "non_boundary_wires": [],
           "sense": "forward",
           "shell": "fcstd:model:shell#SymmetricExtrusion:Shape:SymmetricExtrusion.Shape.brp:45%40location1",
           "surface": "fcstd:model:surface#SymmetricExtrusion:Shape:SymmetricExtrusion.Shape.brp:5",
@@ -27855,6 +27941,7 @@
               "fcstd:model:loop#SymmetricExtrusion:Shape:SymmetricExtrusion.Shape.brp:27%40location1%3A1"
             ]
           },
+          "non_boundary_wires": [],
           "sense": "forward",
           "shell": "fcstd:model:shell#SymmetricExtrusion:Shape:SymmetricExtrusion.Shape.brp:45%40location1",
           "surface": "fcstd:model:surface#SymmetricExtrusion:Shape:SymmetricExtrusion.Shape.brp:2",
@@ -27868,6 +27955,7 @@
               "fcstd:model:loop#SymmetricExtrusion:Shape:SymmetricExtrusion.Shape.brp:32%40location1%3A1"
             ]
           },
+          "non_boundary_wires": [],
           "sense": "forward",
           "shell": "fcstd:model:shell#SymmetricExtrusion:Shape:SymmetricExtrusion.Shape.brp:45%40location1",
           "surface": "fcstd:model:surface#SymmetricExtrusion:Shape:SymmetricExtrusion.Shape.brp:6",
@@ -27881,6 +27969,7 @@
               "fcstd:model:loop#SymmetricExtrusion:Shape:SymmetricExtrusion.Shape.brp:37%40location1%3A1"
             ]
           },
+          "non_boundary_wires": [],
           "sense": "forward",
           "shell": "fcstd:model:shell#SymmetricExtrusion:Shape:SymmetricExtrusion.Shape.brp:45%40location1",
           "surface": "fcstd:model:surface#SymmetricExtrusion:Shape:SymmetricExtrusion.Shape.brp:8",
@@ -27894,6 +27983,7 @@
               "fcstd:model:loop#SymmetricExtrusion:Shape:SymmetricExtrusion.Shape.brp:40%40location1%3A1"
             ]
           },
+          "non_boundary_wires": [],
           "sense": "forward",
           "shell": "fcstd:model:shell#SymmetricExtrusion:Shape:SymmetricExtrusion.Shape.brp:45%40location1",
           "surface": "fcstd:model:surface#SymmetricExtrusion:Shape:SymmetricExtrusion.Shape.brp:9",
@@ -27907,6 +27997,7 @@
               "fcstd:model:loop#SymmetricExtrusion:Shape:SymmetricExtrusion.Shape.brp:42%40location1%3A1"
             ]
           },
+          "non_boundary_wires": [],
           "sense": "forward",
           "shell": "fcstd:model:shell#SymmetricExtrusion:Shape:SymmetricExtrusion.Shape.brp:45%40location1",
           "surface": "fcstd:model:surface#SymmetricExtrusion:Shape:SymmetricExtrusion.Shape.brp:3",
@@ -27920,6 +28011,7 @@
               "fcstd:model:loop#SymmetricExtrusion:Shape:SymmetricExtrusion.Shape.brp:44%40location1%3A1"
             ]
           },
+          "non_boundary_wires": [],
           "sense": "forward",
           "shell": "fcstd:model:shell#SymmetricExtrusion:Shape:SymmetricExtrusion.Shape.brp:45%40location1",
           "surface": "fcstd:model:surface#SymmetricExtrusion:Shape:SymmetricExtrusion.Shape.brp:11",
@@ -27933,6 +28025,7 @@
               "fcstd:model:loop#SymmetricExtrusion:Shape:SymmetricExtrusion.Shape.brp:7%40location1%3A1"
             ]
           },
+          "non_boundary_wires": [],
           "sense": "forward",
           "shell": "fcstd:model:shell#SymmetricExtrusion:Shape:SymmetricExtrusion.Shape.brp:45%40location1",
           "surface": "fcstd:model:surface#SymmetricExtrusion:Shape:SymmetricExtrusion.Shape.brp:1",
@@ -27946,6 +28039,7 @@
               "fcstd:model:loop#Thickness:Shape:Thickness.Shape.brp:10%3A1"
             ]
           },
+          "non_boundary_wires": [],
           "sense": "reversed",
           "shell": "fcstd:model:shell#Thickness:Shape:Thickness.Shape.brp:64",
           "surface": "fcstd:model:surface#Thickness:Shape:Thickness.Shape.brp:1",
@@ -27959,6 +28053,7 @@
               "fcstd:model:loop#Thickness:Shape:Thickness.Shape.brp:17%3A1"
             ]
           },
+          "non_boundary_wires": [],
           "sense": "reversed",
           "shell": "fcstd:model:shell#Thickness:Shape:Thickness.Shape.brp:64",
           "surface": "fcstd:model:surface#Thickness:Shape:Thickness.Shape.brp:2",
@@ -27973,6 +28068,7 @@
               "fcstd:model:loop#Thickness:Shape:Thickness.Shape.brp:31%3A2"
             ]
           },
+          "non_boundary_wires": [],
           "sense": "forward",
           "shell": "fcstd:model:shell#Thickness:Shape:Thickness.Shape.brp:64",
           "surface": "fcstd:model:surface#Thickness:Shape:Thickness.Shape.brp:3",
@@ -27986,6 +28082,7 @@
               "fcstd:model:loop#Thickness:Shape:Thickness.Shape.brp:36%3A1"
             ]
           },
+          "non_boundary_wires": [],
           "sense": "forward",
           "shell": "fcstd:model:shell#Thickness:Shape:Thickness.Shape.brp:64",
           "surface": "fcstd:model:surface#Thickness:Shape:Thickness.Shape.brp:4",
@@ -27999,6 +28096,7 @@
               "fcstd:model:loop#Thickness:Shape:Thickness.Shape.brp:39%3A1"
             ]
           },
+          "non_boundary_wires": [],
           "sense": "reversed",
           "shell": "fcstd:model:shell#Thickness:Shape:Thickness.Shape.brp:64",
           "surface": "fcstd:model:surface#Thickness:Shape:Thickness.Shape.brp:5",
@@ -28012,6 +28110,7 @@
               "fcstd:model:loop#Thickness:Shape:Thickness.Shape.brp:41%3A1"
             ]
           },
+          "non_boundary_wires": [],
           "sense": "forward",
           "shell": "fcstd:model:shell#Thickness:Shape:Thickness.Shape.brp:64",
           "surface": "fcstd:model:surface#Thickness:Shape:Thickness.Shape.brp:6",
@@ -28025,6 +28124,7 @@
               "fcstd:model:loop#Thickness:Shape:Thickness.Shape.brp:48%3A1"
             ]
           },
+          "non_boundary_wires": [],
           "sense": "forward",
           "shell": "fcstd:model:shell#Thickness:Shape:Thickness.Shape.brp:64",
           "surface": "fcstd:model:surface#Thickness:Shape:Thickness.Shape.brp:7",
@@ -28038,6 +28138,7 @@
               "fcstd:model:loop#Thickness:Shape:Thickness.Shape.brp:53%3A1"
             ]
           },
+          "non_boundary_wires": [],
           "sense": "reversed",
           "shell": "fcstd:model:shell#Thickness:Shape:Thickness.Shape.brp:64",
           "surface": "fcstd:model:surface#Thickness:Shape:Thickness.Shape.brp:8",
@@ -28051,6 +28152,7 @@
               "fcstd:model:loop#Thickness:Shape:Thickness.Shape.brp:58%3A1"
             ]
           },
+          "non_boundary_wires": [],
           "sense": "reversed",
           "shell": "fcstd:model:shell#Thickness:Shape:Thickness.Shape.brp:64",
           "surface": "fcstd:model:surface#Thickness:Shape:Thickness.Shape.brp:9",
@@ -28064,6 +28166,7 @@
               "fcstd:model:loop#Thickness:Shape:Thickness.Shape.brp:61%3A1"
             ]
           },
+          "non_boundary_wires": [],
           "sense": "forward",
           "shell": "fcstd:model:shell#Thickness:Shape:Thickness.Shape.brp:64",
           "surface": "fcstd:model:surface#Thickness:Shape:Thickness.Shape.brp:10",
@@ -28077,6 +28180,7 @@
               "fcstd:model:loop#Thickness:Shape:Thickness.Shape.brp:63%3A1"
             ]
           },
+          "non_boundary_wires": [],
           "sense": "forward",
           "shell": "fcstd:model:shell#Thickness:Shape:Thickness.Shape.brp:64",
           "surface": "fcstd:model:surface#Thickness:Shape:Thickness.Shape.brp:11",
@@ -28090,6 +28194,7 @@
               "fcstd:model:loop#ThicknessBase:Shape:ThicknessBase.Shape.brp:10%40location1%3A1"
             ]
           },
+          "non_boundary_wires": [],
           "sense": "reversed",
           "shell": "fcstd:model:shell#ThicknessBase:Shape:ThicknessBase.Shape.brp:33%40location1",
           "surface": "fcstd:model:surface#ThicknessBase:Shape:ThicknessBase.Shape.brp:1",
@@ -28103,6 +28208,7 @@
               "fcstd:model:loop#ThicknessBase:Shape:ThicknessBase.Shape.brp:20%40location1%3A1"
             ]
           },
+          "non_boundary_wires": [],
           "sense": "forward",
           "shell": "fcstd:model:shell#ThicknessBase:Shape:ThicknessBase.Shape.brp:33%40location1",
           "surface": "fcstd:model:surface#ThicknessBase:Shape:ThicknessBase.Shape.brp:6",
@@ -28116,6 +28222,7 @@
               "fcstd:model:loop#ThicknessBase:Shape:ThicknessBase.Shape.brp:24%40location1%3A1"
             ]
           },
+          "non_boundary_wires": [],
           "sense": "reversed",
           "shell": "fcstd:model:shell#ThicknessBase:Shape:ThicknessBase.Shape.brp:33%40location1",
           "surface": "fcstd:model:surface#ThicknessBase:Shape:ThicknessBase.Shape.brp:2",
@@ -28129,6 +28236,7 @@
               "fcstd:model:loop#ThicknessBase:Shape:ThicknessBase.Shape.brp:28%40location1%3A1"
             ]
           },
+          "non_boundary_wires": [],
           "sense": "forward",
           "shell": "fcstd:model:shell#ThicknessBase:Shape:ThicknessBase.Shape.brp:33%40location1",
           "surface": "fcstd:model:surface#ThicknessBase:Shape:ThicknessBase.Shape.brp:4",
@@ -28142,6 +28250,7 @@
               "fcstd:model:loop#ThicknessBase:Shape:ThicknessBase.Shape.brp:30%40location1%3A1"
             ]
           },
+          "non_boundary_wires": [],
           "sense": "reversed",
           "shell": "fcstd:model:shell#ThicknessBase:Shape:ThicknessBase.Shape.brp:33%40location1",
           "surface": "fcstd:model:surface#ThicknessBase:Shape:ThicknessBase.Shape.brp:5",
@@ -28155,6 +28264,7 @@
               "fcstd:model:loop#ThicknessBase:Shape:ThicknessBase.Shape.brp:32%40location1%3A1"
             ]
           },
+          "non_boundary_wires": [],
           "sense": "forward",
           "shell": "fcstd:model:shell#ThicknessBase:Shape:ThicknessBase.Shape.brp:33%40location1",
           "surface": "fcstd:model:surface#ThicknessBase:Shape:ThicknessBase.Shape.brp:3",
@@ -41240,7 +41350,7 @@
         }
       ]
     },
-    "ir_version": "11",
+    "ir_version": "12",
     "model": {
       "appearance_bindings": [],
       "appearances": [],

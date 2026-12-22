@@ -191,6 +191,7 @@ fn corner_blend(spine: SolvedCurveGeometry) -> (ProjectedBrep, CurveId) {
         coedges.push(coedge);
     }
     brep.faces.push(Face {
+        non_boundary_wires: Vec::new(),
         id: face.clone(),
         shell: ShellId::mint(key("shell")).unwrap(),
         surface,

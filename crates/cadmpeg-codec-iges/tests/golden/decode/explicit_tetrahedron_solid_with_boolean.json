@@ -397,6 +397,7 @@
             "kind": "classified",
             "outer": "iges:model:loop#D55:D53:D37"
           },
+          "non_boundary_wires": [],
           "sense": "forward",
           "shell": "iges:model:shell#D55:D53",
           "surface": "iges:model:surface#D13"
@@ -408,6 +409,7 @@
             "kind": "classified",
             "outer": "iges:model:loop#D55:D53:D39"
           },
+          "non_boundary_wires": [],
           "sense": "forward",
           "shell": "iges:model:shell#D55:D53",
           "surface": "iges:model:surface#D15"
@@ -419,6 +421,7 @@
             "kind": "classified",
             "outer": "iges:model:loop#D55:D53:D41"
           },
+          "non_boundary_wires": [],
           "sense": "forward",
           "shell": "iges:model:shell#D55:D53",
           "surface": "iges:model:surface#D17"
@@ -430,6 +433,7 @@
             "kind": "classified",
             "outer": "iges:model:loop#D55:D53:D43"
           },
+          "non_boundary_wires": [],
           "sense": "forward",
           "shell": "iges:model:shell#D55:D53",
           "surface": "iges:model:surface#D19"
@@ -684,7 +688,7 @@
         }
       ]
     },
-    "ir_version": "11",
+    "ir_version": "12",
     "model": {
       "appearance_bindings": [],
       "appearances": [],

@@ -685,6 +685,7 @@
               "ironcad:brep:loop#59"
             ]
           },
+          "non_boundary_wires": [],
           "sense": "reversed",
           "shell": "ironcad:brep:shell#6",
           "surface": "ironcad:brep:surf#2"
@@ -703,6 +704,7 @@
               "ironcad:brep:loop#70"
             ]
           },
+          "non_boundary_wires": [],
           "sense": "reversed",
           "shell": "ironcad:brep:shell#6",
           "surface": "ironcad:brep:surf#3"
@@ -721,6 +723,7 @@
               "ironcad:brep:loop#127"
             ]
           },
+          "non_boundary_wires": [],
           "sense": "reversed",
           "shell": "ironcad:brep:shell#6",
           "surface": "ironcad:brep:surf#4"
@@ -739,6 +742,7 @@
               "ironcad:brep:loop#131"
             ]
           },
+          "non_boundary_wires": [],
           "sense": "reversed",
           "shell": "ironcad:brep:shell#6",
           "surface": "ironcad:brep:surf#0"
@@ -757,6 +761,7 @@
               "ironcad:brep:loop#36"
             ]
           },
+          "non_boundary_wires": [],
           "sense": "forward",
           "shell": "ironcad:brep:shell#6",
           "surface": "ironcad:brep:surf#5"
@@ -775,6 +780,7 @@
               "ironcad:brep:loop#79"
             ]
           },
+          "non_boundary_wires": [],
           "sense": "reversed",
           "shell": "ironcad:brep:shell#6",
           "surface": "ironcad:brep:surf#1"
@@ -1566,7 +1572,7 @@
         }
       ]
     },
-    "ir_version": "11",
+    "ir_version": "12",
     "model": {
       "appearance_bindings": [],
       "appearances": [],
@@ -1976,7 +1982,7 @@
       "provenance": {}
     },
     "codec_digests": {},
-    "content_digest": "d4c85350d5b2ab78e6d025befe7052c4017deb077ff43d7dac6f3fc227f8b85d",
+    "content_digest": "2ff0e4259a9371872d7b21fb16e03e103e01525da188549469f73db6cbed4713",
     "decode_digest": "353402c113bcacbd838057cdf073c16443e6b65452cc19c4ac965781b8f258d5",
     "file_digests": {},
     "retained_records": {

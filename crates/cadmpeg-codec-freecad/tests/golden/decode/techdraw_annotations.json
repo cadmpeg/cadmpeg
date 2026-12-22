@@ -1090,6 +1090,7 @@
               "fcstd:model:loop#Model:Shape:Model.Shape.brp:10%40location1%3A1"
             ]
           },
+          "non_boundary_wires": [],
           "sense": "reversed",
           "shell": "fcstd:model:shell#Model:Shape:Model.Shape.brp:33%40location1",
           "surface": "fcstd:model:surface#Model:Shape:Model.Shape.brp:1",
@@ -1103,6 +1104,7 @@
               "fcstd:model:loop#Model:Shape:Model.Shape.brp:20%40location1%3A1"
             ]
           },
+          "non_boundary_wires": [],
           "sense": "forward",
           "shell": "fcstd:model:shell#Model:Shape:Model.Shape.brp:33%40location1",
           "surface": "fcstd:model:surface#Model:Shape:Model.Shape.brp:6",
@@ -1116,6 +1118,7 @@
               "fcstd:model:loop#Model:Shape:Model.Shape.brp:24%40location1%3A1"
             ]
           },
+          "non_boundary_wires": [],
           "sense": "reversed",
           "shell": "fcstd:model:shell#Model:Shape:Model.Shape.brp:33%40location1",
           "surface": "fcstd:model:surface#Model:Shape:Model.Shape.brp:2",
@@ -1129,6 +1132,7 @@
               "fcstd:model:loop#Model:Shape:Model.Shape.brp:28%40location1%3A1"
             ]
           },
+          "non_boundary_wires": [],
           "sense": "forward",
           "shell": "fcstd:model:shell#Model:Shape:Model.Shape.brp:33%40location1",
           "surface": "fcstd:model:surface#Model:Shape:Model.Shape.brp:4",
@@ -1142,6 +1146,7 @@
               "fcstd:model:loop#Model:Shape:Model.Shape.brp:30%40location1%3A1"
             ]
           },
+          "non_boundary_wires": [],
           "sense": "reversed",
           "shell": "fcstd:model:shell#Model:Shape:Model.Shape.brp:33%40location1",
           "surface": "fcstd:model:surface#Model:Shape:Model.Shape.brp:5",
@@ -1155,6 +1160,7 @@
               "fcstd:model:loop#Model:Shape:Model.Shape.brp:32%40location1%3A1"
             ]
           },
+          "non_boundary_wires": [],
           "sense": "forward",
           "shell": "fcstd:model:shell#Model:Shape:Model.Shape.brp:33%40location1",
           "surface": "fcstd:model:surface#Model:Shape:Model.Shape.brp:3",
@@ -2145,7 +2151,7 @@
         }
       ]
     },
-    "ir_version": "11",
+    "ir_version": "12",
     "model": {
       "appearance_bindings": [],
       "appearances": [],

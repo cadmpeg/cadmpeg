@@ -39,6 +39,7 @@
             "kind": "unspecified",
             "loops": []
           },
+          "non_boundary_wires": [],
           "sense": "forward",
           "shell": "iges:model:shell#D3",
           "surface": "iges:model:surface#D1"
@@ -155,7 +156,7 @@
       ],
       "vertices": []
     },
-    "ir_version": "11",
+    "ir_version": "12",
     "model": {
       "appearance_bindings": [],
       "appearances": [],

@@ -337,6 +337,7 @@ fn prepare_component(
         source_object: None,
     });
     prepared.geometry.faces.push(Face {
+        non_boundary_wires: Vec::new(),
         id: face.clone(),
         shell,
         surface,

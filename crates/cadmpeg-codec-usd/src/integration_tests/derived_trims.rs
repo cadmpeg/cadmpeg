@@ -125,6 +125,7 @@ pub(super) fn graded_sheet() -> (CadIr, Vec<Point3>) {
         boundary: LoopBoundary::Ring(LoopRing::new(ring, Vec::new()).unwrap()),
     });
     ir.geometry.faces.push(Face {
+        non_boundary_wires: Vec::new(),
         id: id(FaceId::mint, "face"),
         shell: id(ShellId::mint, "shell"),
         surface: id(SurfaceId::mint, "surface"),

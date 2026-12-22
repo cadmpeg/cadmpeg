@@ -657,6 +657,7 @@
               "ironcad:brep:entity#18"
             ]
           },
+          "non_boundary_wires": [],
           "sense": "forward",
           "shell": "ironcad:brep:entity#3",
           "surface": "ironcad:brep:entity#19"
@@ -675,6 +676,7 @@
               "ironcad:brep:entity#28"
             ]
           },
+          "non_boundary_wires": [],
           "sense": "forward",
           "shell": "ironcad:brep:entity#3",
           "surface": "ironcad:brep:entity#29"
@@ -693,6 +695,7 @@
               "ironcad:brep:entity#40"
             ]
           },
+          "non_boundary_wires": [],
           "sense": "forward",
           "shell": "ironcad:brep:entity#3",
           "surface": "ironcad:brep:entity#48"
@@ -711,6 +714,7 @@
               "ironcad:brep:entity#7"
             ]
           },
+          "non_boundary_wires": [],
           "sense": "forward",
           "shell": "ironcad:brep:entity#3",
           "surface": "ironcad:brep:entity#8"
@@ -729,6 +733,7 @@
               "ironcad:brep:entity#75"
             ]
           },
+          "non_boundary_wires": [],
           "sense": "reversed",
           "shell": "ironcad:brep:entity#3",
           "surface": "ironcad:brep:entity#76"
@@ -747,6 +752,7 @@
               "ironcad:brep:entity#12"
             ]
           },
+          "non_boundary_wires": [],
           "sense": "forward",
           "shell": "ironcad:brep:entity#3",
           "surface": "ironcad:brep:entity#13"
@@ -1105,7 +1111,7 @@
         }
       ]
     },
-    "ir_version": "11",
+    "ir_version": "12",
     "model": {
       "appearance_bindings": [],
       "appearances": [],
@@ -3835,7 +3841,7 @@
       }
     },
     "codec_digests": {},
-    "content_digest": "e6bf6f88f6ed639c5fe79878a38fb24f0ec7f4b2900ed43c5e7265edb19e2405",
+    "content_digest": "fa014e89eef7078cae1eb53d52f14b9478a38010da0085ea8d7b225fcc0bf7ae",
     "decode_digest": "7ecf075d0e83a221c2c79a6ec97ae4434c9cc5cd46d9ea457f24a3da65eaed2f",
     "file_digests": {},
     "retained_records": {

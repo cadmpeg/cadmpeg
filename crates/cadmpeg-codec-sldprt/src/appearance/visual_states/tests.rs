@@ -386,6 +386,7 @@ fn record_start(bytes: &[u8]) -> usize {
 fn topology_face(owner: u32, colour: Option<[u8; 3]>) -> cadmpeg_ir::topology::Face {
     use cadmpeg_ir::topology::{FaceLoops, Sense};
     cadmpeg_ir::topology::Face {
+        non_boundary_wires: Vec::new(),
         id: FaceId::mint(format!("sldprt:brep:face#{owner}")).unwrap(),
         shell: cadmpeg_ir::ids::ShellId::mint("sldprt:brep:shell#1").unwrap(),
         surface: cadmpeg_ir::ids::SurfaceId::mint("sldprt:brep:surf#1").unwrap(),

@@ -470,6 +470,7 @@ mod tests {
     /// A face of `surface` in the body `body`.
     fn face_in(name: &str, surface: &SurfaceId, body: &str) -> Face {
         Face {
+            non_boundary_wires: Vec::new(),
             id: FaceId::mint(format!("synthetic:body:face#{name}")).unwrap(),
             shell: ShellId::mint(format!("synthetic:body:shell#{body}")).unwrap(),
             surface: surface.clone(),

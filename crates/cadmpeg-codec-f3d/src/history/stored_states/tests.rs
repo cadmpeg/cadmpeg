@@ -1194,6 +1194,7 @@ fn patch_incremental_admits_and_unique_match_full_on_procedural_churn() {
             procedural_curves.push((curve_id, ProceduralCurve::new(proc_curve_id, c_def)));
 
             faces.push(Face {
+                non_boundary_wires: Vec::new(),
                 id: face_id,
                 shell: shell_id.clone(),
                 surface: surface_id.clone(),

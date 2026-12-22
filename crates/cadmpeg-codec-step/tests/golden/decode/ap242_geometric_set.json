@@ -118,6 +118,7 @@
             "kind": "classified",
             "outer": "step:data:loop#10-face-11-geometric-set-13"
           },
+          "non_boundary_wires": [],
           "sense": "forward",
           "shell": "step:data:shell#geometric-set-13",
           "surface": "step:data:surface#11"
@@ -249,7 +250,7 @@
         }
       ]
     },
-    "ir_version": "11",
+    "ir_version": "12",
     "model": {
       "appearance_bindings": [],
       "appearances": [],

@@ -265,6 +265,7 @@ fn parallel_derived_pcurves_match_serial_and_preserve_projections_scope() {
         tolerance: None,
     });
     brep.faces.push(Face {
+        non_boundary_wires: Vec::new(),
         id: cyl_face.clone(),
         shell: shell_id.clone(),
         surface: cyl_surf,
@@ -346,6 +347,7 @@ fn parallel_derived_pcurves_match_serial_and_preserve_projections_scope() {
         tolerance: None,
     });
     brep.faces.push(Face {
+        non_boundary_wires: Vec::new(),
         id: sph_face.clone(),
         shell: shell_id.clone(),
         surface: sph_surf,
@@ -442,6 +444,7 @@ fn parallel_derived_pcurves_match_serial_and_preserve_projections_scope() {
         tolerance: None,
     });
     brep.faces.push(Face {
+        non_boundary_wires: Vec::new(),
         id: nurbs_face.clone(),
         shell: shell_id,
         surface: nurbs_surf,

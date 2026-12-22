@@ -152,6 +152,7 @@ fn resolve_symmetric_measures_upgrades_from_states_and_keeps_unproven_unstated()
             source_object: None,
         });
         topo_after.faces.push(Face {
+            non_boundary_wires: Vec::new(),
             id: fc_id,
             shell: s_id.clone(),
             surface: surf_id,

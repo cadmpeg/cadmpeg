@@ -1515,6 +1515,7 @@
             "kind": "unspecified",
             "loops": []
           },
+          "non_boundary_wires": [],
           "sense": "forward",
           "shell": "usd:stage:shell#/World/Ball:shell:0",
           "surface": "usd:stage:surface#/World/Ball:surface-analytic:0"
@@ -1526,6 +1527,7 @@
             "kind": "classified",
             "outer": "usd:stage:loop#/World/Box:loop:0"
           },
+          "non_boundary_wires": [],
           "sense": "forward",
           "shell": "usd:stage:shell#/World/Box:shell:0",
           "surface": "usd:stage:surface#/World/Box:surface-analytic:0"
@@ -1537,6 +1539,7 @@
             "kind": "classified",
             "outer": "usd:stage:loop#/World/Box:loop:1"
           },
+          "non_boundary_wires": [],
           "sense": "forward",
           "shell": "usd:stage:shell#/World/Box:shell:0",
           "surface": "usd:stage:surface#/World/Box:surface-analytic:1"
@@ -1548,6 +1551,7 @@
             "kind": "classified",
             "outer": "usd:stage:loop#/World/Box:loop:2"
           },
+          "non_boundary_wires": [],
           "sense": "forward",
           "shell": "usd:stage:shell#/World/Box:shell:0",
           "surface": "usd:stage:surface#/World/Box:surface-analytic:2"
@@ -1559,6 +1563,7 @@
             "kind": "classified",
             "outer": "usd:stage:loop#/World/Box:loop:3"
           },
+          "non_boundary_wires": [],
           "sense": "forward",
           "shell": "usd:stage:shell#/World/Box:shell:0",
           "surface": "usd:stage:surface#/World/Box:surface-analytic:3"
@@ -1570,6 +1575,7 @@
             "kind": "classified",
             "outer": "usd:stage:loop#/World/Box:loop:4"
           },
+          "non_boundary_wires": [],
           "sense": "forward",
           "shell": "usd:stage:shell#/World/Box:shell:0",
           "surface": "usd:stage:surface#/World/Box:surface-analytic:4"
@@ -1581,6 +1587,7 @@
             "kind": "classified",
             "outer": "usd:stage:loop#/World/Box:loop:5"
           },
+          "non_boundary_wires": [],
           "sense": "forward",
           "shell": "usd:stage:shell#/World/Box:shell:0",
           "surface": "usd:stage:surface#/World/Box:surface-analytic:5"
@@ -1592,6 +1599,7 @@
             "kind": "classified",
             "outer": "usd:stage:loop#/World/Can:loop:0"
           },
+          "non_boundary_wires": [],
           "sense": "forward",
           "shell": "usd:stage:shell#/World/Can:shell:0",
           "surface": "usd:stage:surface#/World/Can:surface-analytic:0"
@@ -1603,6 +1611,7 @@
             "kind": "classified",
             "outer": "usd:stage:loop#/World/Can:loop:1"
           },
+          "non_boundary_wires": [],
           "sense": "forward",
           "shell": "usd:stage:shell#/World/Can:shell:0",
           "surface": "usd:stage:surface#/World/Can:surface-analytic:1"
@@ -1614,6 +1623,7 @@
             "kind": "classified",
             "outer": "usd:stage:loop#/World/Can:loop:2"
           },
+          "non_boundary_wires": [],
           "sense": "forward",
           "shell": "usd:stage:shell#/World/Can:shell:0",
           "surface": "usd:stage:surface#/World/Can:surface-analytic:2"
@@ -1625,6 +1635,7 @@
             "kind": "classified",
             "outer": "usd:stage:loop#/World/Frustum:loop:0"
           },
+          "non_boundary_wires": [],
           "sense": "forward",
           "shell": "usd:stage:shell#/World/Frustum:shell:0",
           "surface": "usd:stage:surface#/World/Frustum:surface-analytic:0"
@@ -1636,6 +1647,7 @@
             "kind": "classified",
             "outer": "usd:stage:loop#/World/Frustum:loop:1"
           },
+          "non_boundary_wires": [],
           "sense": "forward",
           "shell": "usd:stage:shell#/World/Frustum:shell:0",
           "surface": "usd:stage:surface#/World/Frustum:surface-analytic:1"
@@ -1647,6 +1659,7 @@
             "kind": "classified",
             "outer": "usd:stage:loop#/World/Frustum:loop:2"
           },
+          "non_boundary_wires": [],
           "sense": "forward",
           "shell": "usd:stage:shell#/World/Frustum:shell:0",
           "surface": "usd:stage:surface#/World/Frustum:surface-analytic:2"
@@ -1658,6 +1671,7 @@
             "kind": "classified",
             "outer": "usd:stage:loop#/World/Funnel:loop:0"
           },
+          "non_boundary_wires": [],
           "sense": "forward",
           "shell": "usd:stage:shell#/World/Funnel:shell:0",
           "surface": "usd:stage:surface#/World/Funnel:surface-analytic:0"
@@ -1669,6 +1683,7 @@
             "kind": "classified",
             "outer": "usd:stage:loop#/World/Funnel:loop:1"
           },
+          "non_boundary_wires": [],
           "sense": "forward",
           "shell": "usd:stage:shell#/World/Funnel:shell:0",
           "surface": "usd:stage:surface#/World/Funnel:surface-analytic:1"
@@ -1680,6 +1695,7 @@
             "kind": "classified",
             "outer": "usd:stage:loop#/World/Pill:loop:0"
           },
+          "non_boundary_wires": [],
           "sense": "forward",
           "shell": "usd:stage:shell#/World/Pill:shell:0",
           "surface": "usd:stage:surface#/World/Pill:surface-analytic:0"
@@ -1691,6 +1707,7 @@
             "kind": "classified",
             "outer": "usd:stage:loop#/World/Pill:loop:1"
           },
+          "non_boundary_wires": [],
           "sense": "forward",
           "shell": "usd:stage:shell#/World/Pill:shell:0",
           "surface": "usd:stage:surface#/World/Pill:surface-analytic:1"
@@ -1702,6 +1719,7 @@
             "kind": "classified",
             "outer": "usd:stage:loop#/World/Pill:loop:2"
           },
+          "non_boundary_wires": [],
           "sense": "forward",
           "shell": "usd:stage:shell#/World/Pill:shell:0",
           "surface": "usd:stage:surface#/World/Pill:surface-analytic:2"
@@ -1713,6 +1731,7 @@
             "kind": "classified",
             "outer": "usd:stage:loop#/World/Sheet:loop:0"
           },
+          "non_boundary_wires": [],
           "sense": "forward",
           "shell": "usd:stage:shell#/World/Sheet:shell:0",
           "surface": "usd:stage:surface#/World/Sheet:surface-analytic:0"
@@ -2784,7 +2803,7 @@
         }
       ]
     },
-    "ir_version": "11",
+    "ir_version": "12",
     "model": {
       "appearance_bindings": [],
       "appearances": [],

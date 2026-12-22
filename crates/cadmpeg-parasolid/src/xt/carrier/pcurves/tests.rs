@@ -152,6 +152,7 @@ fn model_wide_intersection_completion_revisits_prior_coedge_incidence() {
             procedural_curves: ir.geometry.procedural_curves.len(),
         };
         ir.geometry.faces.push(Face {
+            non_boundary_wires: Vec::new(),
             id: face_id.clone(),
             shell: ShellId::mint("nx:s1:shell#0").expect("identity grammar"),
             surface: completed_surface.clone(),
@@ -988,6 +989,7 @@ fn intersection_incidence_index_interned_matches_canonical_order() {
             },
         ));
         ir.geometry.faces.push(Face {
+            non_boundary_wires: Vec::new(),
             id: face_a.clone(),
             shell: ShellId::mint("nx:s0:shell#0").unwrap(),
             surface: surf_a.clone(),
@@ -998,6 +1000,7 @@ fn intersection_incidence_index_interned_matches_canonical_order() {
             tolerance: None,
         });
         ir.geometry.faces.push(Face {
+            non_boundary_wires: Vec::new(),
             id: face_b.clone(),
             shell: ShellId::mint("nx:s0:shell#0").unwrap(),
             surface: surf_b.clone(),

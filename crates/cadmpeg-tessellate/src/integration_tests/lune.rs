@@ -114,6 +114,7 @@ pub(super) fn sphere_less_a_lune() -> (cadmpeg_ir::CadIr, cadmpeg_ir::ids::FaceI
         boundary: LoopBoundary::Ring(LoopRing::new(ring, Vec::new()).unwrap()),
     });
     ir.geometry.faces.push(Face {
+        non_boundary_wires: Vec::new(),
         id: face.clone(),
         shell: ShellId::mint("test:model:shell#lune").unwrap(),
         surface,

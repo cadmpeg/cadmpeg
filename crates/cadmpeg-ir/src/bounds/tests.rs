@@ -70,7 +70,7 @@ fn home(home: &str, arena: &str, index: usize) -> Place {
 #[test]
 fn the_measure_places_each_record_past_the_document_bound() {
     let document = json!({
-        "ir_version": "11",
+        "ir_version": "12",
         "geometry": {
             "edges": [{"id": "e", "x": nest(MAX_DOCUMENT_DEPTH - 3)}],
             "points": [

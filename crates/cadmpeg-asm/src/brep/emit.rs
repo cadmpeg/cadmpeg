@@ -5275,6 +5275,7 @@ pub(super) fn emit_faces_dense(
         let name = retained_attribute_name_dense(ctx, r, records, view)?;
         let shell_index = subshell_shells.get(&owner).copied().unwrap_or(owner);
         out.faces.push(Face {
+            non_boundary_wires: Vec::new(),
             id: face_id.clone(),
             shell: ShellId::from(id_cache.for_index(&view.lookup, shell_index)),
             surface: surface_id,
