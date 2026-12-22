@@ -871,6 +871,33 @@ fn an_origin_of_a_component_placed_twice_that_holds_no_member_is_a_charged_loss(
 }
 
 #[test]
+fn an_origin_of_a_component_placed_twice_is_assumed_in_the_identity_placement() {
+    let placed = translate(90.0, 0.0, 0.0);
+    for placements in [
+        [Transform::identity(), placed],
+        [placed, Transform::identity()],
+    ] {
+        let (mut ir, joints) = group_in_component(&placements, translate(5.0, 0.0, 0.0));
+        move_member_to_root(&mut ir);
+        let mut losses = Vec::new();
+        assert_eq!(state(&mut ir, &joints, &mut losses), 1);
+        // The placed member keeps its pose in a second pass, and the loss
+        // stays one.
+        assert_eq!(state(&mut ir, &joints, &mut losses), 0);
+        assert_transform_close(
+            ir.model.occurrences[0].transform.unwrap(),
+            translate(5.0, 0.0, 0.0),
+        );
+        assert_eq!(losses.len(), 1, "{losses:?}");
+        assert_eq!(
+            losses[0].code,
+            F3dLossCode::AssemblyRigidGroupOriginUnplaced.kind()
+        );
+        assert!(losses[0].message.ends_with("is assumed"));
+    }
+}
+
+#[test]
 fn an_origin_of_a_component_placed_twice_stands_in_the_placement_that_holds_the_member() {
     let (mut ir, mut joints) = group_in_component(
         &[translate(50.0, 0.0, 0.0), translate(90.0, 0.0, 0.0)],
