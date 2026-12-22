@@ -258,7 +258,7 @@ fn mesh_only_carriers() -> crate::decode::DesignCarriers {
         declared_bodies: 0,
         sketch_entities: 0,
         reference_images: 0,
-        rolled_back_items: 0,
+        rolled_back_scopes: 0,
         design_records: 0,
         design_decoded: true,
         xref_unparsed: false,
@@ -770,19 +770,21 @@ fn bodyless_message(carriers: &crate::decode::DesignCarriers) -> String {
     note.message.clone()
 }
 
-/// The saved marker keeps the bodies of the items after it out of the current
-/// model, so the note names those items.
+/// The results of the rolled-back scopes are outside the current model, so the
+/// note counts those scopes.
 #[test]
-fn a_sketch_before_the_rollback_marker_names_the_rolled_back_items() {
+fn a_bodyless_note_counts_the_rolled_back_scopes() {
     let sketch = crate::decode::DesignCarriers {
         sketch_entities: 4,
         ..empty_design_carriers()
     };
-    assert!(!bodyless_message(&sketch).contains("rollback marker"));
+    let current = bodyless_message(&sketch);
+    assert!(current.ends_with("its 4 sketch entity(s) are its complete geometry"));
     let rolled_back = crate::decode::DesignCarriers {
-        rolled_back_items: 3,
+        rolled_back_scopes: 3,
         ..sketch
     };
-    assert!(bodyless_message(&rolled_back)
-        .contains("the saved rollback marker stands before 3 timeline item(s)"));
+    let message = bodyless_message(&rolled_back);
+    assert!(!message.contains("complete geometry"));
+    assert!(message.contains("3 parameter scope(s) store the rolled-back flag"));
 }

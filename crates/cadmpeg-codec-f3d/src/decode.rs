@@ -2735,7 +2735,7 @@ impl<'a> F3dDecodeSession<'a> {
                         sketch_entities: self.sketches.entities.len()
                             + self.sketches.spatial_entities.len(),
                         reference_images: self.native.design_canvas_images.len(),
-                        rolled_back_items: self
+                        rolled_back_scopes: self
                             .native
                             .design_parameter_scopes
                             .iter()
@@ -4101,8 +4101,8 @@ pub(crate) struct DesignCarriers {
     pub(crate) declared_bodies: usize,
     pub(crate) sketch_entities: usize,
     pub(crate) reference_images: usize,
-    /// Parameter scopes whose tail stores the rolled-back flag.
-    pub(crate) rolled_back_items: usize,
+    /// Parameter scopes whose read item tail sets the rolled-back flag.
+    pub(crate) rolled_back_scopes: usize,
     /// Design carriers that state geometry: feature timeline items, indexed
     /// record headers outside the parameter machinery, sketch placements and
     /// relations, component occurrences, mesh features and the other carriers
@@ -4209,7 +4209,7 @@ fn apply_bodyless_design_classification(
         declared_bodies,
         sketch_entities,
         reference_images,
-        rolled_back_items,
+        rolled_back_scopes,
         ..
     } = carriers;
     if brep_streams != 0
@@ -4234,22 +4234,27 @@ fn apply_bodyless_design_classification(
         ));
         return;
     }
+    // Sketches of rolled-back scopes are among the entities, so the note calls
+    // the entities the complete geometry only where no scope is rolled back.
+    let sketches = if rolled_back_scopes == 0 {
+        format!("its {sketch_entities} sketch entity(s) are its complete geometry")
+    } else {
+        format!("its {sketch_entities} sketch entity(s) require no BREP geometry")
+    };
     let message = match (sketch_entities, reference_images) {
         (0, _) => format!(
             "presentation-only design: the document declares no body, and its {reference_images} reference-image timeline object(s) require no BREP geometry"
         ),
-        (_, 0) => format!(
-            "sketch-only design: the document declares no body, and its {sketch_entities} sketch entity(s) are its complete geometry"
-        ),
+        (_, 0) => format!("sketch-only design: the document declares no body, and {sketches}"),
         _ => format!(
-            "bodyless design: the document declares no body; its {sketch_entities} sketch entity(s) are its complete geometry, and its {reference_images} reference-image timeline object(s) require no BREP geometry"
+            "bodyless design: the document declares no body; {sketches}, and its {reference_images} reference-image timeline object(s) require no BREP geometry"
         ),
     };
-    let marker = if rolled_back_items == 0 {
+    let marker = if rolled_back_scopes == 0 {
         String::new()
     } else {
         format!(
-            "; the saved rollback marker stands before {rolled_back_items} timeline item(s), whose results are outside the current model"
+            "; {rolled_back_scopes} parameter scope(s) store the rolled-back flag, and their results are outside the current model"
         )
     };
 
