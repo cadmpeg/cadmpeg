@@ -1256,18 +1256,38 @@ fn exact_opaque_distance_extrude_prologue(
     reference_count_at: usize,
     reference_members: &[u32],
 ) -> Option<DesignExtrudePrologue> {
-    exact_current_extrude_prologue_with(
-        bytes,
-        start,
-        reference_count_at,
-        reference_members,
-        PrologueForm {
-            legacy_class_415_symmetric_distance: false,
-            spelling: PrologueSpelling::Plain,
-            opaque_distance_word: true,
-        },
-        &mut "prologue layout",
-    )
+    [PrologueSpelling::Plain, PrologueSpelling::PlainAnyDirection]
+        .into_iter()
+        .find_map(|spelling| {
+            exact_current_extrude_prologue_with(
+                bytes,
+                start,
+                reference_count_at,
+                reference_members,
+                PrologueForm {
+                    legacy_class_415_symmetric_distance: false,
+                    spelling,
+                    opaque_distance_word: true,
+                },
+                &mut "prologue layout",
+            )
+        })
+}
+
+/// Whether an Extrude whose operation starts `operation` bytes into its scope
+/// can hold an opaque word in its target-option field.
+pub(crate) fn admits_opaque_distance_word(
+    operation: usize,
+    direction_face_extend: [u32; 2],
+    side_extents: [u32; 2],
+    solid: bool,
+    start: DesignExtrudeStart,
+) -> bool {
+    operation != offset_23_extrude_prologue::OPERATION
+        && direction_face_extend == [1, 2]
+        && side_extents == [1, 0]
+        && solid
+        && start == DesignExtrudeStart::ProfilePlane
 }
 
 /// The Extrude prologue of a typed-reference scope, which has only the
@@ -1784,12 +1804,17 @@ fn exact_current_extrude_prologue_with(
             (1, None) if mixed_to_face_control.is_some() => (None, None),
             (word, None)
                 if admits_opaque_word
-                    && start.checked_add(offset_23_extrude_prologue::OPERATION)
-                        != Some(operation_offset)
-                    && direction_face_extend_values == [1, 2]
-                    && side_extent_discriminators == [1, 0]
-                    && solid_operation
-                    && start_support == DesignExtrudeStart::ProfilePlane =>
+                    && operation_offset
+                        .checked_sub(start)
+                        .is_some_and(|operation| {
+                            admits_opaque_distance_word(
+                                operation,
+                                direction_face_extend_values,
+                                side_extent_discriminators,
+                                solid_operation,
+                                start_support,
+                            )
+                        }) =>
             {
                 (
                     None,
