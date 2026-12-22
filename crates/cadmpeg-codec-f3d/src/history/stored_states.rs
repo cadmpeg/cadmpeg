@@ -782,6 +782,7 @@ impl StateReader {
             subtypes: &'a cadmpeg_asm::nurbs::toks::SubtypeTable,
             archive: &'a crate::history_records::archive::HistoricalRecordArchive,
             tolerances: &'a Tolerances,
+            frozen_carriers: Option<std::sync::Arc<cadmpeg_asm::brep::carriers::FrozenCarriers>>,
         }
         impl DecoderFactory<'_> {
             fn make<'b>(
@@ -790,11 +791,18 @@ impl StateReader {
                 seq: u64,
                 unit_workers: usize,
             ) -> StateDecoder<'b> {
+                let carriers = match &self.frozen_carriers {
+                    Some(frozen) => cadmpeg_asm::brep::carriers::StreamCarriers::with_frozen(
+                        self.subtypes,
+                        std::sync::Arc::clone(frozen),
+                    ),
+                    None => cadmpeg_asm::brep::carriers::StreamCarriers::new(self.subtypes),
+                };
                 StateDecoder {
                     blob: self.blob,
                     prefix: self.prefix,
                     header: self.header,
-                    carriers: cadmpeg_asm::brep::carriers::StreamCarriers::new(self.subtypes),
+                    carriers,
                     archive: self.archive,
                     tolerances: self.tolerances,
                     budget,
@@ -816,17 +824,18 @@ impl StateReader {
             archived_ids,
             subtypes,
         } = input;
-        let factory = DecoderFactory {
+        let mut factory = DecoderFactory {
             blob: decoder.blob,
             prefix: held.prefix,
             header: decoder.header,
             subtypes,
             archive: decoder.archive,
             tolerances: &self.tolerances,
+            frozen_carriers: None,
         };
 
         let head_unit_workers = (workers / 2).max(1);
-        let head_decoder = factory.make(&self.work, 0, head_unit_workers);
+        let mut head_decoder = factory.make(&self.work, 0, head_unit_workers);
         let wave_width = workers.max(2);
         let seg_min = 16;
         let seg_size = wanted.len().div_ceil(wave_width).max(seg_min);
@@ -934,6 +943,13 @@ impl StateReader {
                 head = Some(Err("the state revision work bound is reached".to_owned()));
             }
         }
+        let frozen_carriers = std::mem::replace(
+            &mut head_decoder.carriers,
+            cadmpeg_asm::brep::carriers::StreamCarriers::new(subtypes),
+        )
+        .into_frozen();
+        drop(head_decoder);
+        factory.frozen_carriers = Some(std::sync::Arc::new(frozen_carriers));
 
         let Some(Ok((head_id, found))) = head else {
             if head.is_some() {
