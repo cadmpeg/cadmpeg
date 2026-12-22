@@ -16,7 +16,6 @@ fn run(pass: Pass, index: usize, unit: usize, len: usize) -> Run {
         },
         len: u32::try_from(len).unwrap(),
         start: 0,
-        local_start: 0,
     }
 }
 
@@ -143,16 +142,14 @@ fn independent_bodies_keep_record_order_and_replay_their_charges() {
         let arena = DecodeArena::new();
         let (ctx, _) =
             DecodeContext::from_root_bytes(source.bytes, &arena, &DecodePolicy::service()).unwrap();
-        let decoded = units
-            .decode_delta_sparse_with_workers(&ctx, &records, TableDelta::Full, source, 1, |_| {
-                false
-            })
-            .unwrap();
+        let decoded = units.decode(&ctx, &records, source).unwrap();
         let keys = decoded
+            .graph
             .body_native_keys
             .iter()
             .map(|key| (key.body_ordinal, key.asm_body_key))
             .collect::<Vec<_>>();
+        units.keep(decoded.graph);
         (keys, ctx.usage())
     };
     let first = read();
@@ -251,7 +248,7 @@ fn untouched_arena_move_and_fused_prune_and_merge_match_two_pass() {
 
 #[test]
 fn stream_units_prefix_identity_and_mid_arena_insert_match_full_decode() {
-    use super::{Source, StreamUnits};
+    use super::{clone_graph, Source, StreamUnits};
     use crate::brep::carriers::StreamCarriers;
     use crate::nurbs::toks::SubtypeTable;
     use crate::sab::{Record, Token};
@@ -321,10 +318,9 @@ fn stream_units_prefix_identity_and_mid_arena_insert_match_full_decode() {
         let arena = DecodeArena::new();
         let (ctx, _) =
             DecodeContext::from_root_bytes(source.bytes, &arena, &DecodePolicy::service()).unwrap();
-        let decoded = units
-            .decode_delta_sparse_with_workers(&ctx, recs, delta, source, 1, |_| false)
-            .unwrap();
-        let snapshot = units.materialize_all(&ctx, recs, source).unwrap();
+        let decoded = units.decode_delta(&ctx, recs, delta, source).unwrap();
+        let snapshot = clone_graph(&decoded.graph);
+        units.keep(decoded.graph);
         (snapshot, decoded.origins, ctx.usage())
     };
     let full_decode = |recs: &[Record]| {
@@ -332,10 +328,8 @@ fn stream_units_prefix_identity_and_mid_arena_insert_match_full_decode() {
         let arena = DecodeArena::new();
         let (ctx, _) =
             DecodeContext::from_root_bytes(source.bytes, &arena, &DecodePolicy::service()).unwrap();
-        let decoded = fresh
-            .decode_delta_sparse_with_workers(&ctx, recs, TableDelta::Full, source, 1, |_| false)
-            .unwrap();
-        (decoded.new_rows, ctx.usage())
+        let decoded = fresh.decode(&ctx, recs, source).unwrap();
+        (decoded.graph, ctx.usage())
     };
 
     let to_json = |g: &crate::brep::AsmBrep| cadmpeg_core::serde_erase::json::to_value(g).unwrap();
@@ -369,21 +363,20 @@ fn stream_units_prefix_identity_and_mid_arena_insert_match_full_decode() {
             removed_tail,
         } => {
             assert_eq!(*prefix_len, 2);
-            // Delta-only StreamUnits does not retain clean rows for reclaim:
-            // slot 15 is new, slot 20 is broken, slot 40 is clean Copy { 4, 1 },
-            // open unit 50 closes, and slot 30 is removed.
+            // Slot 15 is new; slot 20 reclaims its Body row from old pos 2;
+            // slot 40 is clean Copy { 4, 1 }; open unit 50 closes and reclaims pos 5; slot 30 is removed.
             assert_eq!(
                 segments,
                 &[
-                    TailSegment::Rows(vec![NEW, NEW]),
+                    TailSegment::Rows(vec![NEW, 2]),
                     TailSegment::Copy {
                         old_start: 4,
                         len: 1,
                     },
-                    TailSegment::Rows(vec![NEW]),
+                    TailSegment::Rows(vec![5]),
                 ]
             );
-            assert_eq!(removed_tail, &[2, 3, 5]);
+            assert_eq!(removed_tail, &[3]);
         }
         other => panic!("expected PrefixIdentity for bodies, got {other:?}"),
     }
@@ -394,6 +387,7 @@ fn stream_units_prefix_identity_and_mid_arena_insert_match_full_decode() {
             removed_tail,
         } => {
             assert_eq!(*prefix_len, 2);
+            // Body key of slot 20 changed (102 -> 202), so its native key stays NEW.
             assert_eq!(
                 segments,
                 &[
@@ -402,10 +396,10 @@ fn stream_units_prefix_identity_and_mid_arena_insert_match_full_decode() {
                         old_start: 4,
                         len: 1,
                     },
-                    TailSegment::Rows(vec![NEW]),
+                    TailSegment::Rows(vec![5]),
                 ]
             );
-            assert_eq!(removed_tail, &[2, 3, 5]);
+            assert_eq!(removed_tail, &[2, 3]);
         }
         other => panic!("expected PrefixIdentity for body_native_keys, got {other:?}"),
     }
@@ -505,11 +499,10 @@ fn stream_units_additive_trace_refusal_matches_serial_refusal_site() {
         let arena = DecodeArena::new();
         let (ctx, _) =
             DecodeContext::from_root_bytes(source.bytes, &arena, &DecodePolicy::service()).unwrap();
-        let _decoded = delta_units
-            .decode_delta_sparse_with_workers(&ctx, &records, TableDelta::Full, source, 1, |_| {
-                false
-            })
+        let decoded = delta_units
+            .decode_delta(&ctx, &records, TableDelta::Full, source)
             .unwrap();
+        delta_units.keep(decoded.graph);
     }
 
     let retained_budget = {
@@ -517,16 +510,10 @@ fn stream_units_additive_trace_refusal_matches_serial_refusal_site() {
         let arena = DecodeArena::new();
         let (ctx, _) =
             DecodeContext::from_root_bytes(source.bytes, &arena, &DecodePolicy::service()).unwrap();
-        let _decoded = probe
-            .decode_delta_sparse_with_workers(
-                &ctx,
-                &updated,
-                TableDelta::Changed { slots: &[63] },
-                source,
-                1,
-                |_| false,
-            )
+        let decoded = probe
+            .decode_delta(&ctx, &updated, TableDelta::Changed { slots: &[63] }, source)
             .unwrap();
+        probe.keep(decoded.graph);
         ctx.usage().retained
     };
     assert!(retained_budget > 128);
@@ -538,8 +525,7 @@ fn stream_units_additive_trace_refusal_matches_serial_refusal_site() {
         let arena = DecodeArena::new();
         let (ctx, _) = DecodeContext::from_root_bytes(source.bytes, &arena, &tight_policy).unwrap();
         let out = ctx.try_transaction(&arena, |attempt| {
-            u.decode_delta_sparse_with_workers(attempt, &updated, delta, source, 1, |_| false)
-                .map(|_| ())
+            u.decode_delta(attempt, &updated, delta, source).map(|_| ())
         });
         (
             out.err().map(|e| format!("{e:?}")),
@@ -554,11 +540,8 @@ fn stream_units_additive_trace_refusal_matches_serial_refusal_site() {
         let arena = DecodeArena::new();
         let (ctx, _) =
             DecodeContext::from_root_bytes(source.bytes, &arena, &DecodePolicy::service()).unwrap();
-        let _decoded = full_units
-            .decode_delta_sparse_with_workers(&ctx, &records, TableDelta::Full, source, 1, |_| {
-                false
-            })
-            .unwrap();
+        let decoded = full_units.decode(&ctx, &records, source).unwrap();
+        full_units.keep(decoded.graph);
     }
     let full_res = run_with_policy(full_units, TableDelta::Full);
     assert!(delta_res.0.is_some());
@@ -602,29 +585,22 @@ fn decode_delta_with_workers_matches_serial_across_full_and_delta() {
         let (ctx, _) =
             DecodeContext::from_root_bytes(source.bytes, &arena, &DecodePolicy::service()).unwrap();
         let mut units = StreamUnits::new();
-        let _full = units
-            .decode_delta_sparse_with_workers(
-                &ctx,
-                &records,
-                TableDelta::Full,
-                source,
-                max_workers,
-                |_| false,
-            )
+        let full = units
+            .decode_delta_with_workers(&ctx, &records, TableDelta::Full, source, max_workers)
             .unwrap();
+        units.keep(full.graph);
         let usage_after_full = ctx.usage();
         let delta = units
-            .decode_delta_sparse_with_workers(
+            .decode_delta_with_workers(
                 &ctx,
                 &updated,
                 TableDelta::Changed { slots: &[17] },
                 source,
                 max_workers,
-                |_| false,
             )
             .unwrap();
         (
-            delta.new_rows.attributes.len(),
+            delta.graph.attributes.len(),
             format!("{:?}", delta.origins),
             usage_after_full,
             ctx.usage(),
@@ -695,7 +671,7 @@ fn purpose_unit_slims_unused_native_arenas_and_attributes_keeping_body_keys() {
         DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::service()).unwrap();
     let mut units = StreamUnits::new();
     let decoded = units
-        .decode_delta_sparse_with_workers(
+        .decode_delta_with_workers(
             &ctx,
             &records,
             TableDelta::Full,
@@ -707,10 +683,9 @@ fn purpose_unit_slims_unused_native_arenas_and_attributes_keeping_body_keys() {
                 format: crate::asm_format!("f3d"),
             },
             1,
-            |_| false,
         )
         .unwrap();
-    let g = &decoded.new_rows;
+    let g = &decoded.graph;
     assert_eq!(g.bodies.len(), 1);
     assert_eq!(g.body_native_keys.len(), 1);
     assert!(g.attributes.is_empty());

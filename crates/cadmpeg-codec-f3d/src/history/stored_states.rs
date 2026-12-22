@@ -26,7 +26,9 @@ use cadmpeg_ir::schema::rewrite::typed::{IdentityMap, RewriteIdentities};
 use cadmpeg_ir::units::Tolerances;
 use cadmpeg_ir::unknown::UnknownRecord;
 
-use cadmpeg_asm::brep::units::{DeltaDecoded, Source, StreamUnits, TableDelta};
+use cadmpeg_asm::brep::units::{
+    ArenaOrigins, Decoded, Origins, Source, StreamUnits, TableDelta, TailSegment, NEW,
+};
 use cadmpeg_asm::brep::AsmBrep;
 
 use crate::brep::Brep;
@@ -1766,11 +1768,6 @@ enum Decode {
     State,
 }
 
-enum TableBrep {
-    Delta(Box<DeltaDecoded>),
-    Full(Box<AsmBrep>),
-}
-
 impl StateDecoder<'_> {
     /// The head and the records its current bodies reach, or why it is not
     /// read.
@@ -1781,44 +1778,24 @@ impl StateDecoder<'_> {
         held: &HeadBodies<'_>,
     ) -> Result<Result<(Head, StateRecords), String>, CodecError> {
         let current = held.current;
-        let (decoded, table) = match self.brep(ctx, versions, true)? {
+        let (asm, origins) = match self.brep(ctx, versions, true)? {
             Ok(decoded) => decoded,
             Err(reason) => return Ok(Err(format!("its head is not read ({reason})"))),
         };
         let mut graph = BTreeMap::new();
-        let owned_full_bodies;
-        let owned_full_regions;
-        let (bodies_iter, body_native_keys, regions_set) = match &decoded {
-            TableBrep::Delta(delta) => (
-                delta.bodies.as_slice(),
-                delta.body_native_keys.as_slice(),
-                &delta.sketch_region_bodies,
-            ),
-            TableBrep::Full(asm) => {
-                owned_full_bodies = asm.bodies.iter().map(|b| b.id.clone()).collect::<Vec<_>>();
-                owned_full_regions = crate::brep::graph_ops::sketch_region_bodies(asm)
-                    .into_iter()
-                    .collect::<std::collections::HashSet<_, cadmpeg_ir::index::FastBuildHasher>>();
-                (
-                    owned_full_bodies.as_slice(),
-                    asm.body_native_keys.as_slice(),
-                    &owned_full_regions,
-                )
-            }
-        };
-        for body_id in bodies_iter {
-            graph.insert(self.qualified(body_id)?, body_id.clone());
+        for body in &asm.bodies {
+            graph.insert(self.qualified(&body.id)?, body.id.clone());
         }
         let bodies = graph.keys().cloned().collect::<BTreeSet<_>>();
         if let Some(body) = current.iter().find(|body| !bodies.contains(*body)) {
             return Ok(Err(format!("its head holds no body {body}")));
         }
-        let regions = regions_set
+        let regions = crate::brep::graph_ops::sketch_region_bodies(&asm)
             .iter()
             .map(|body| self.qualified(body))
             .collect::<Result<BTreeSet<_>, _>>()?;
         let mut keyed = BTreeMap::new();
-        match held.key_bodies(body_native_keys) {
+        match held.key_bodies(&asm.body_native_keys) {
             Ok(bodies) => {
                 for (key, body) in bodies {
                     keyed.insert(key, self.qualified(body)?);
@@ -1830,7 +1807,7 @@ impl StateDecoder<'_> {
         let unnamed = bodies
             .iter()
             .filter(|body| {
-                !(current.contains(*body) || selected.contains(*body) || regions.contains(*body))
+                !(current.contains(*body) || selected.contains(body) || regions.contains(*body))
             })
             .cloned()
             .collect();
@@ -1838,16 +1815,18 @@ impl StateDecoder<'_> {
             .iter()
             .filter_map(|body| graph.get(body).cloned())
             .collect::<Vec<_>>();
-        Ok(self.records(ctx, decoded, &table, &kept)?.map(|records| {
-            (
-                Head {
-                    bodies,
-                    consumed: keyed,
-                    unnamed,
-                },
-                records,
-            )
-        }))
+        Ok(self
+            .records(ctx, asm, origins.as_ref(), &kept)?
+            .map(|records| {
+                (
+                    Head {
+                        bodies,
+                        consumed: keyed,
+                        unnamed,
+                    },
+                    records,
+                )
+            }))
     }
 
     /// The records of one state: those its current bodies reach, those of
@@ -1865,7 +1844,7 @@ impl StateDecoder<'_> {
         consumed: &BTreeSet<u64>,
         charge: bool,
     ) -> Result<Result<StateRecords, String>, CodecError> {
-        let (decoded, table) = match self.brep(ctx, versions, charge)? {
+        let (asm, origins) = match self.brep(ctx, versions, charge)? {
             Ok(decoded) => decoded,
             Err(reason) => return Ok(Err(reason)),
         };
@@ -1876,39 +1855,20 @@ impl StateDecoder<'_> {
             .filter_map(|key| head.consumed.get(key))
             .collect::<BTreeSet<_>>();
         let mut kept = Vec::new();
-        match &decoded {
-            TableBrep::Delta(delta) => {
-                for body_id in &delta.bodies {
-                    let id = self.qualified(body_id)?;
-                    if held.current.contains(&id)
-                        || kept_consumed.contains(&id)
-                        || held.unnamed && head.unnamed.contains(&id)
-                        || !(head.bodies.contains(&id)
-                            || delta.sketch_region_bodies.contains(body_id))
-                    {
-                        kept.push(body_id.clone());
-                    }
-                }
-            }
-            TableBrep::Full(asm) => {
-                for body in &asm.bodies {
-                    let id = self.qualified(&body.id)?;
-                    if held.current.contains(&id)
-                        || kept_consumed.contains(&id)
-                        || held.unnamed && head.unnamed.contains(&id)
-                        || !(head.bodies.contains(&id)
-                            || regions
-                                .get_or_insert_with(|| {
-                                    crate::brep::graph_ops::sketch_region_bodies(asm)
-                                })
-                                .contains(&body.id))
-                    {
-                        kept.push(body.id.clone());
-                    }
-                }
+        for body in &asm.bodies {
+            let id = self.qualified(&body.id)?;
+            if held.current.contains(&id)
+                || kept_consumed.contains(&id)
+                || held.unnamed && head.unnamed.contains(&id)
+                || !(head.bodies.contains(&id)
+                    || regions
+                        .get_or_insert_with(|| crate::brep::graph_ops::sketch_region_bodies(&asm))
+                        .contains(&body.id))
+            {
+                kept.push(body.id.clone());
             }
         }
-        self.records(ctx, decoded, &table, &kept)
+        self.records(ctx, asm, origins.as_ref(), &kept)
     }
 
     /// The id that the body `body` of a decoded graph takes in the model
@@ -1928,15 +1888,12 @@ impl StateDecoder<'_> {
     /// The B-rep graph of the record table `versions` maps to, with the row
     /// of the last graph that each row is where the graph is decoded by
     /// unit. Where `charge` is true, the table charges the work budget.
-    fn brep<'t>(
+    fn brep(
         &self,
         ctx: &DecodeContext<'_>,
         versions: &SlotVersions,
         charge: bool,
-    ) -> Result<Result<(TableBrep, Vec<&'t cadmpeg_asm::sab::Record>), String>, CodecError>
-    where
-        Self: 't,
-    {
+    ) -> Result<Result<(AsmBrep, Option<Origins>), String>, CodecError> {
         #[cfg(test)]
         let charged = charge && self.shadow.get().is_none();
         #[cfg(not(test))]
@@ -1981,17 +1938,16 @@ impl StateDecoder<'_> {
             return Ok(Err("its record table is incomplete".to_owned()));
         };
         let decoded = self.by_unit(ctx, table, delta);
-        let owned_table = table.to_vec();
         self.carriers.end_table();
         match decoded {
-            Ok(decoded) => Ok(Ok((decoded, owned_table))),
+            Ok(decoded) => Ok(Ok(decoded)),
             Err(error @ CodecError::ResourceLimit(_)) => Err(error),
             Err(error) => Ok(Err(format!("its record table does not decode: {error}"))),
         }
     }
 
-    /// The sparse delta graph of `table` decoded by unit from the units of
-    /// the last table, on a checkpoint of `ctx`, with its charges committed to
+    /// The graph of `table` decoded by unit from the units of the last
+    /// table, on a checkpoint of `ctx`, with its charges committed to
     /// `ctx`; where that fails, refuses or does not fit `ctx`, the graph
     /// decoded whole.
     fn by_unit(
@@ -1999,7 +1955,7 @@ impl StateDecoder<'_> {
         ctx: &DecodeContext<'_>,
         table: &[&cadmpeg_asm::sab::Record],
         delta: TableDelta<'_>,
-    ) -> Result<TableBrep, CodecError> {
+    ) -> Result<(AsmBrep, Option<Origins>), CodecError> {
         #[cfg(test)]
         if let Some(Decode::Model) = self.shadow.get() {
             return crate::brep::decode_state_as_model(
@@ -2010,13 +1966,13 @@ impl StateDecoder<'_> {
                 &self.carriers,
                 self.blob.stream,
             )
-            .map(|asm| TableBrep::Full(Box::new(asm)));
+            .map(|asm| (asm, None));
         }
         let mut patch = self.patch.borrow_mut();
         let units = &mut patch.get_or_insert_with(patch::Patch::default).units;
         let arena = DecodeArena::new();
         let decoded = ctx.try_transaction(&arena, |attempt| {
-            units.decode_delta_sparse_with_workers(
+            units.decode_delta_with_workers(
                 attempt,
                 table,
                 delta,
@@ -2028,12 +1984,48 @@ impl StateDecoder<'_> {
                     format: crate::ids::ID_FORMAT,
                 },
                 self.unit_workers,
-                crate::brep::stores_sketch_curve_link,
             )
         });
-        if let Ok(delta) = decoded {
-            crate::brep::check_links(&delta.new_rows.attributes)?;
-            return Ok(TableBrep::Delta(Box::new(delta)));
+        if let Ok(Decoded { graph, origins }) = decoded {
+            match &origins.attributes {
+                ArenaOrigins::Identity(_) => {}
+                ArenaOrigins::PrefixIdentity {
+                    prefix_len,
+                    segments,
+                    ..
+                } => {
+                    let mut cursor = cadmpeg_core::decode::index_from_u32(*prefix_len);
+                    for seg in segments {
+                        match seg {
+                            TailSegment::Copy { len, .. } => {
+                                cursor += cadmpeg_core::decode::index_from_u32(*len);
+                            }
+                            TailSegment::Rows(tail) => {
+                                let end = cursor + tail.len();
+                                crate::brep::check_links(
+                                    graph.attributes[cursor..end]
+                                        .iter()
+                                        .zip(tail)
+                                        .filter(|(_, origin)| **origin == NEW)
+                                        .map(|(attribute, _)| attribute),
+                                )?;
+                                cursor = end;
+                            }
+                        }
+                    }
+                }
+                ArenaOrigins::Full(vec) => {
+                    crate::brep::check_links(
+                        graph
+                            .attributes
+                            .iter()
+                            .zip(vec)
+                            .filter(|(_, origin)| **origin == NEW)
+                            .map(|(attribute, _)| attribute),
+                    )?;
+                }
+            }
+            return Ok((graph, Some(origins)));
         }
         *units = StreamUnits::new();
         crate::brep::decode_state(
@@ -2044,39 +2036,26 @@ impl StateDecoder<'_> {
             &self.carriers,
             self.blob.stream,
         )
-        .map(|asm| TableBrep::Full(Box::new(asm)))
+        .map(|asm| (asm, None))
     }
 
-    /// The topology records of `decoded` that its bodies `kept` reach, with
-    /// the ids of the model blob, as the model geometry admits them, and the
-    /// native records they leave undecoded.
+    /// The topology records of `asm` that its bodies `kept` reach, with the
+    /// ids of the model blob, as the model geometry admits them, and the
+    /// native records they leave undecoded. The records are patched from
+    /// those of the last decoded state where the patch fits the decode;
+    /// otherwise they are decoded fresh. The patched records may take the
+    /// records that the sink gave back.
     fn records(
         &self,
         ctx: &DecodeContext<'_>,
-        decoded: TableBrep,
-        table: &[&cadmpeg_asm::sab::Record],
+        asm: AsmBrep,
+        origins: Option<&Origins>,
         kept: &[BodyId],
     ) -> Result<Result<StateRecords, String>, CodecError> {
         let sequence = self.sequence.get();
         #[cfg(test)]
         if let Some(Decode::Model) = self.shadow.get() {
-            return match decoded {
-                TableBrep::Full(asm) => self.fresh(ctx, *asm, kept, sequence),
-                TableBrep::Delta(delta) => {
-                    let source = Source {
-                        bytes: self.blob.bytes,
-                        header: Some(self.header),
-                        carriers: &self.carriers,
-                        stream: self.blob.stream,
-                        format: crate::ids::ID_FORMAT,
-                    };
-                    let patch = self.patch.take().unwrap_or_default();
-                    let asm = patch.units.materialize_all(ctx, table, source)?;
-                    let _ = delta;
-                    *self.patch.borrow_mut() = Some(patch);
-                    self.fresh(ctx, asm, kept, sequence)
-                }
-            };
+            return self.fresh(ctx, asm, kept, sequence);
         }
         #[cfg(test)]
         if self.shadow.get().is_none() {
@@ -2084,37 +2063,14 @@ impl StateDecoder<'_> {
         }
         #[cfg(not(test))]
         self.sequence.set(sequence + 1);
-        let records = match decoded {
-            TableBrep::Delta(delta) => {
-                let mut patch = self.patch.take().unwrap_or_default();
-                let source = Source {
-                    bytes: self.blob.bytes,
-                    header: Some(self.header),
-                    carriers: &self.carriers,
-                    stream: self.blob.stream,
-                    format: crate::ids::ID_FORMAT,
-                };
-                match self.patched(ctx, &mut patch, (&delta, table, source), kept, sequence) {
-                    Some(patched) => {
-                        let records = patch.commit(patched);
-                        *self.patch.borrow_mut() = Some(patch);
-                        Ok(Ok(records))
-                    }
-                    None => {
-                        drop(delta);
-                        let asm = crate::brep::decode_state(
-                            ctx,
-                            table,
-                            self.blob.bytes,
-                            self.header,
-                            &self.carriers,
-                            self.blob.stream,
-                        )?;
-                        self.fresh(ctx, asm, kept, sequence)
-                    }
-                }
+        let mut patch = self.patch.take().unwrap_or_default();
+        let records = match self.patched(ctx, &mut patch, &asm, origins, kept, sequence) {
+            Some(patched) => {
+                let records = patch.commit(asm, patched);
+                *self.patch.borrow_mut() = Some(patch);
+                Ok(Ok(records))
             }
-            TableBrep::Full(asm) => self.fresh(ctx, *asm, kept, sequence),
+            None => self.fresh(ctx, asm, kept, sequence),
         };
         #[cfg(test)]
         if let (Ok(Ok(records)), None) = (&records, self.shadow.get()) {
@@ -2127,7 +2083,7 @@ impl StateDecoder<'_> {
         records
     }
 
-    /// The records of `delta` that `patch` gives on a checkpoint of `ctx`,
+    /// The records of `asm` that `patch` gives on a checkpoint of `ctx`,
     /// with their charges committed to `ctx`; none where the patch fails,
     /// refuses or does not fit `ctx`, with the records that the sink gave
     /// back as they were.
@@ -2135,14 +2091,15 @@ impl StateDecoder<'_> {
         &self,
         ctx: &DecodeContext<'_>,
         patch: &mut patch::Patch,
-        input: (&DeltaDecoded, &[&cadmpeg_asm::sab::Record], Source<'_, '_>),
+        asm: &AsmBrep,
+        origins: Option<&Origins>,
         kept: &[BodyId],
         sequence: u64,
     ) -> Option<patch::Patched> {
         let arena = DecodeArena::new();
         let mut patched = None;
         let result = ctx.try_transaction(&arena, |attempt| {
-            patched = Some(patch.records(attempt, self, input, kept, sequence)?);
+            patched = Some(patch.records(attempt, self, asm, origins, kept, sequence)?);
             Ok::<_, CodecError>(())
         });
         if result.is_ok() {
@@ -2365,19 +2322,17 @@ impl Ambiguous {
 
 fn parallel_wave_plan(active_count: i64, max_workers: usize) -> (usize, Option<usize>) {
     let active_records = usize::try_from(active_count).ok();
-    let mem_budget: usize = 800 << 20;
+    let mem_budget: usize = 256 << 20;
     let wave_width =
         active_records
-            .and_then(|n| n.checked_mul(700))
+            .and_then(|n| n.checked_mul(4096))
             .map_or(1, |est_worker_bytes| {
-                let wave_cap = if active_records.is_some_and(|n| n > 150_000) {
-                    max_workers.min(4)
-                } else if active_records.is_some_and(|n| n > 10_000) {
-                    max_workers.min(6)
-                } else {
+                let wave_cap = if active_records.is_some_and(|n| n > 10_000) {
                     max_workers.min(8)
+                } else {
+                    max_workers
                 };
-                (mem_budget / est_worker_bytes.max(16 << 20)).min(wave_cap)
+                (mem_budget / est_worker_bytes.max(8 << 20)).min(wave_cap)
             });
     let min_parallel_wants = wave_width.checked_mul(4).map(|count| count.max(24));
     (wave_width, min_parallel_wants)
@@ -2389,16 +2344,11 @@ mod wave_plan_tests {
 
     #[test]
     fn large_active_histories_respect_memory_budget() {
-        let (w300, min300) = parallel_wave_plan(300_000, 16);
-        assert_eq!(w300, 3);
-        assert_eq!(min300, Some(24));
-
-        let (w200, min200) = parallel_wave_plan(200_000, 16);
-        assert_eq!(w200, 4);
-        assert_eq!(min200, Some(24));
+        let (w200, _) = parallel_wave_plan(200_000, 16);
+        assert_eq!(w200, 0);
 
         let (w50, min50) = parallel_wave_plan(50_000, 16);
-        assert_eq!(w50, 6);
+        assert_eq!(w50, 1);
         assert_eq!(min50, Some(24));
 
         let (w1, _) = parallel_wave_plan(10_000, 1);

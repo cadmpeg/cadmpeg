@@ -26,17 +26,10 @@ use std::rc::Rc;
 use cadmpeg_core::decode::{index_from_u32, u64_from_index, DecodeContext, DecodeTrace};
 use cadmpeg_core::CodecError;
 
-use super::records::BodyNativeKey;
-use super::{
-    asm_arenas, ApproximatedProceduralCurveEdge, AsmBrep, FastMap, FastSet, Purpose, Stats,
-    UnboundedFace, UndecodedProceduralCurveEdge,
-};
+use super::{asm_arenas, AsmBrep, ChainOrder, FastMap, FastSet, Purpose, Stats};
 use crate::ids::IdFormat;
 use crate::sab::{Record, Token, TokenSlice};
-use cadmpeg_ir::attributes::{AttributeTarget, SourceAttribute};
-use cadmpeg_ir::ids::BodyId;
 
-#[cfg(test)]
 mod floats;
 
 /// The origin of a row that the last graph does not hold.
@@ -132,7 +125,6 @@ struct Run {
     unit: u32,
     len: u32,
     start: u32,
-    local_start: u32,
 }
 
 /// The pass and record that emitted each row of each arena of a graph.
@@ -191,7 +183,6 @@ impl RowOrder {
                         unit: u32::MAX,
                         len: grown_u32,
                         start: start_u32,
-                        local_start: start_u32,
                     });
                 } else {
                     self.broken = true;
@@ -210,29 +201,12 @@ impl RowOrder {
     }
 }
 
-macro_rules! arena_names {
-    ($($arena:ident),*) => {
-        const ARENA_NAMES: [&str; ARENAS] = [$(stringify!($arena)),*];
-    };
-}
-asm_arenas!(arena_names);
-
-const fn bytes_eq(a: &[u8], b: &[u8]) -> bool {
-    if a.len() != b.len() {
-        return false;
-    }
-    let mut i = 0;
-    while i < a.len() {
-        if a[i] != b[i] {
-            return false;
-        }
-        i += 1;
-    }
-    true
-}
-
 /// Partitions `records` into disjoint connected-component batches packed
 /// greedily into up to `workers * 2` balanced groups of indices into `records`.
+///
+/// # Errors
+///
+/// Returns an error if the persistent slot index cannot be built.
 pub fn partition_record_batches(
     records: &[impl AsRef<Record>],
     workers: usize,
@@ -382,10 +356,25 @@ pub fn merge_history_batches(mut batches: Vec<AsmBrep>) -> Result<AsmBrep, Codec
     Ok(out)
 }
 
-/// Returns the arena index corresponding to an `AsmBrep` field name.
-#[must_use]
-pub const fn arena_index(name: &str) -> Option<usize> {
-    arena_idx(name)
+macro_rules! arena_names {
+    ($($arena:ident),*) => {
+        const ARENA_NAMES: [&str; ARENAS] = [$(stringify!($arena)),*];
+    };
+}
+asm_arenas!(arena_names);
+
+const fn bytes_eq(a: &[u8], b: &[u8]) -> bool {
+    if a.len() != b.len() {
+        return false;
+    }
+    let mut i = 0;
+    while i < a.len() {
+        if a[i] != b[i] {
+            return false;
+        }
+        i += 1;
+    }
+    true
 }
 
 const fn arena_idx(name: &str) -> Option<usize> {
@@ -613,43 +602,12 @@ macro_rules! origins {
 }
 asm_arenas!(origins);
 
-/// Sparse delta result of decoding a record table by unit without retaining
-/// clean rows of the previous graph.
-pub struct DeltaDecoded {
-    /// Where each row of the full logical graph comes from.
+/// The graph of a record table, and where its rows come from.
+pub struct Decoded {
+    /// The graph, with no row order.
+    pub graph: AsmBrep,
+    /// Where each row of `graph` comes from.
     pub origins: Origins,
-    /// Sparse arenas holding only rows whose origin is [`NEW`], in exact arena
-    /// order. Clean rows are not stored or copied.
-    pub new_rows: AsmBrep,
-    /// Ordered body ids across all live units.
-    pub bodies: Vec<BodyId>,
-    /// Ordered body native keys across all live units, with `body_ordinal` set.
-    pub body_native_keys: Vec<BodyNativeKey>,
-    /// Bodies satisfying the caller-supplied sketch-region predicate.
-    pub sketch_region_bodies: FastSet<BodyId>,
-    /// Metadata folded across all live units.
-    pub unbounded_faces: Vec<UnboundedFace>,
-    /// Edges with undecoded procedural curves folded across all live units.
-    pub undecoded_procedural_curve_edges: Vec<UndecodedProceduralCurveEdge>,
-    /// Edges with approximated procedural curves folded across all live units.
-    pub approximated_procedural_curve_edges: Vec<ApproximatedProceduralCurveEdge>,
-    /// Withheld records folded across all live units.
-    pub withheld: Vec<super::given_up::WithheldRecord>,
-    /// Sum of `Stats` across all live units.
-    pub stats: Stats,
-}
-
-/// On-demand decoded clean units returned by [`StreamUnits::materialize_units`].
-pub struct MaterializedUnits {
-    units: FastMap<u32, AsmBrep>,
-}
-
-impl MaterializedUnits {
-    /// The materialized graph for unit `unit`, if requested.
-    #[must_use]
-    pub fn get(&self, unit: u32) -> Option<&AsmBrep> {
-        self.units.get(&unit)
-    }
 }
 
 /// What the decode of one unit gave besides its rows.
@@ -666,92 +624,6 @@ struct Unit {
     /// Whether a record of the unit refers to a slot that its table does
     /// not hold, which a later table may fill.
     open: bool,
-    bodies: Box<[BodyId]>,
-    body_native_keys: Box<[BodyNativeKey]>,
-    region_flags: Box<[(BodyId, bool)]>,
-    unbounded_faces: Box<[UnboundedFace]>,
-    undecoded_procedural_curve_edges: Box<[UndecodedProceduralCurveEdge]>,
-    approximated_procedural_curve_edges: Box<[ApproximatedProceduralCurveEdge]>,
-    withheld: Box<[super::given_up::WithheldRecord]>,
-}
-
-/// Computes per-region sketch-region flags for one decoded unit graph.
-fn compute_region_flags(
-    asm: &AsmBrep,
-    is_sketch_curve_link: &(impl Fn(&SourceAttribute) -> bool + Sync),
-) -> Box<[(BodyId, bool)]> {
-    if asm.regions.is_empty() {
-        return Box::new([]);
-    }
-    let mut linked_edges = FastSet::default();
-    let mut attributed_faces = FastSet::default();
-    for attribute in &asm.attributes {
-        match &attribute.target.entity {
-            AttributeTarget::Edge(edge) if is_sketch_curve_link(attribute) => {
-                linked_edges.insert(edge.as_str());
-            }
-            AttributeTarget::Face(face) => {
-                attributed_faces.insert(face.as_str());
-            }
-            _ => {}
-        }
-    }
-    let mut loops_by_face = FastMap::<&str, Vec<&str>>::default();
-    for row in &asm.loops {
-        loops_by_face
-            .entry(row.face.as_str())
-            .or_default()
-            .push(row.id.as_str());
-    }
-    let mut faces_by_shell = FastMap::<&str, Vec<&str>>::default();
-    for face in &asm.faces {
-        faces_by_shell
-            .entry(face.shell.as_str())
-            .or_default()
-            .push(face.id.as_str());
-    }
-    let mut edges_by_loop = FastMap::<&str, Vec<&str>>::default();
-    for coedge in &asm.coedges {
-        edges_by_loop
-            .entry(coedge.owner_loop.as_str())
-            .or_default()
-            .push(coedge.edge.as_str());
-    }
-    let mut shells_by_region = FastMap::<&str, Vec<&cadmpeg_ir::topology::Shell>>::default();
-    for shell in &asm.shells {
-        shells_by_region
-            .entry(shell.region.as_str())
-            .or_default()
-            .push(shell);
-    }
-    let mut flags = Vec::with_capacity(asm.regions.len());
-    for row in &asm.regions {
-        let shells = shells_by_region
-            .get(row.id.as_str())
-            .map_or(&[][..], Vec::as_slice);
-        let mut edge_count = 0_usize;
-        let is_region = shells.iter().all(|shell| {
-            shell.wire_edges().next().is_none()
-                && faces_by_shell
-                    .get(shell.id.as_str())
-                    .into_iter()
-                    .flatten()
-                    .all(|face| {
-                        !attributed_faces.contains(face)
-                            && loops_by_face
-                                .get(face)
-                                .into_iter()
-                                .flatten()
-                                .flat_map(|ring| edges_by_loop.get(ring).into_iter().flatten())
-                                .all(|edge| {
-                                    edge_count += 1;
-                                    linked_edges.contains(edge)
-                                })
-                    })
-        });
-        flags.push((row.body.clone(), is_region && edge_count != 0));
-    }
-    flags.into_boxed_slice()
 }
 
 /// One record revision of a record table: its slot, its token buffer and
@@ -1030,8 +902,8 @@ pub struct StreamUnits {
     complex_units: BTreeSet<usize>,
     /// Sum of `Stats` across live units.
     clean_stats: Stats,
-    /// Whether at least one table has already been decoded into `self`.
-    has_state: bool,
+    /// The rows of the table's graph, while the caller keeps it.
+    graph: Option<AsmBrep>,
     /// The runs of the rows of each arena of the graph, in order.
     runs: [Vec<Run>; ARENAS],
     /// Reusable scratch storage for record-table splicing.
@@ -1054,7 +926,7 @@ impl Default for StreamUnits {
             clean_trace_totals: TraceSummary::default(),
             complex_units: BTreeSet::new(),
             clean_stats: Stats::default(),
-            has_state: false,
+            graph: None,
             runs: std::array::from_fn(|_| Vec::new()),
             scratch_records: Vec::new(),
             scratch_labels: Vec::new(),
@@ -1090,14 +962,12 @@ fn malformed(what: &'static str) -> CodecError {
 
 /// The rows of one arena of a graph, the row of the last graph that each
 /// is, and their runs.
-#[cfg(test)]
 struct Merged<T> {
     rows: Vec<T>,
     origins: Vec<u32>,
     runs: Vec<Run>,
 }
 
-#[cfg(test)]
 impl<T> Merged<T> {
     fn empty() -> Self {
         Self {
@@ -1114,8 +984,6 @@ fn order_error() -> CodecError {
 
 /// One newly decoded run emitted into `segments[seg_idx]` at
 /// `seg_off..seg_off + run.len` and `out_rows[row_start..row_start + run.len]`.
-#[cfg(test)]
-#[expect(dead_code)]
 struct NewRun {
     seg_idx: usize,
     seg_off: usize,
@@ -1124,10 +992,8 @@ struct NewRun {
 }
 
 /// Result of splicing one dirty arena tail.
-#[cfg(test)]
 struct TailSpliced<T> {
     segments: Vec<TailSegment>,
-    #[expect(dead_code)]
     new_runs: Vec<NewRun>,
     stale: Merged<T>,
 }
@@ -1135,7 +1001,6 @@ struct TailSpliced<T> {
 /// Fused single-pass prune and merge for a tail slice `prefix_len..` of one
 /// arena: coalesces clean runs into [`TailSegment::Copy`] chunks without
 /// materializing flat `u32` origins for clean rows.
-#[cfg(test)]
 fn prune_and_merge_tail<T>(
     out_rows: &mut Vec<T>,
     out_runs: &mut Vec<Run>,
@@ -1242,7 +1107,6 @@ fn prune_and_merge_tail<T>(
                 unit,
                 len: len_u32,
                 start: next_start,
-                local_start: 0,
             };
             next_start = next_start.checked_add(len_u32).ok_or_else(too_long)?;
             out_runs.push(run);
@@ -1349,7 +1213,6 @@ fn prune_and_merge_tail<T>(
                     unit,
                     len: len_u32,
                     start: next_start,
-                    local_start: 0,
                 };
                 next_start = next_start.checked_add(len_u32).ok_or_else(too_long)?;
                 out_runs.push(new_run);
@@ -1409,7 +1272,6 @@ fn prune_and_merge_tail<T>(
                 unit,
                 len: len_u32,
                 start: next_start,
-                local_start: 0,
             };
             next_start = next_start.checked_add(len_u32).ok_or_else(too_long)?;
             out_runs.push(new_run);
@@ -1631,8 +1493,6 @@ impl PersistentSlotIndex {
     }
 }
 
-#[cfg(test)]
-#[expect(dead_code)]
 struct StaleSlice<'a, T> {
     rows: &'a [T],
     origins: &'a [u32],
@@ -1640,8 +1500,6 @@ struct StaleSlice<'a, T> {
 }
 
 /// Reclaims equal stale rows ONLY on newly decoded dirty runs in `new_runs`.
-#[cfg(test)]
-#[expect(dead_code)]
 fn reclaim_segments<T>(
     rows: &[T],
     segments: &mut [TailSegment],
@@ -1696,8 +1554,6 @@ fn reclaim_segments<T>(
     }
 }
 
-#[cfg(test)]
-#[expect(dead_code)]
 struct ShrunkTail {
     segments: Vec<TailSegment>,
     removed: Vec<u32>,
@@ -1706,8 +1562,6 @@ struct ShrunkTail {
 /// Attempts in-place tail shrink when an arena has broken runs but no new
 /// decoded units (`parts.is_empty()`). Returns `Ok(None)` when too many
 /// fragmented broken intervals exist (caller falls back to split/merge).
-#[cfg(test)]
-#[expect(dead_code)]
 fn try_shrink_clean_tail<T>(
     out_rows: &mut Vec<T>,
     out_runs: &mut Vec<Run>,
@@ -1942,7 +1796,6 @@ fn merge<T>(
             unit,
             len: len_u32,
             start: *next_start,
-            local_start: 0,
         });
         *next_start += len_u32;
         Ok(())
@@ -1993,129 +1846,73 @@ impl StreamUnits {
         Self::default()
     }
 
-    /// Returns `(unit_id, unit_local_row)` for global row `row` in arena `arena`.
-    #[must_use]
-    pub fn unit_for_row(&self, arena: usize, row: usize) -> Option<(u32, usize)> {
-        let runs = self.runs.get(arena)?;
-        let pos = runs.partition_point(|r| index_from_u32(r.start) <= row);
-        let run = runs.get(pos.checked_sub(1)?)?;
-        let start = index_from_u32(run.start);
-        let len = index_from_u32(run.len);
-        (row < start + len).then(|| (run.unit, index_from_u32(run.local_start) + (row - start)))
+    /// Takes back the graph that the last decode gave, unchanged, so that
+    /// the next table may take its rows.
+    pub fn keep(&mut self, graph: AsmBrep) {
+        self.graph = Some(graph);
     }
 
-    /// Materializes only the requested live clean units using an exact-policy
-    /// scratch context so `ctx` is not double-charged for already-replayed traces.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error if a unit id or slot is missing, or if decoding fails.
-    pub fn materialize_units(
-        &self,
-        ctx: &DecodeContext<'_>,
-        unit_ids: &[u32],
-        records: &[impl AsRef<Record> + Sync],
-        source: Source<'_, '_>,
-    ) -> Result<MaterializedUnits, CodecError> {
-        let mut out = FastMap::default();
-        if unit_ids.is_empty() {
-            return Ok(MaterializedUnits { units: out });
-        }
-        let table = source.carriers.table();
-        let arena = cadmpeg_core::decode::DecodeArena::new();
-        let (local, _) = DecodeContext::from_root_bytes(source.bytes, &arena, ctx.policy())?;
-        for &unit_id in unit_ids {
-            let Some(unit) = self
-                .units
-                .get(index_from_u32(unit_id))
-                .and_then(Option::as_ref)
-            else {
-                return Err(malformed("requested ASM unit is not live"));
-            };
-            let mut rows = Vec::with_capacity(unit.slots.len());
-            for &slot in &unit.slots {
-                let pos = self
-                    .slot_to_pos
-                    .position(slot)
-                    .ok_or_else(|| malformed("requested ASM unit slot is missing"))?;
-                rows.push(
-                    records
-                        .get(pos)
-                        .ok_or_else(|| malformed("requested ASM unit position is out of bounds"))?
-                        .as_ref(),
-                );
-            }
-            let graph = super::decode_graph(
-                &local,
-                &rows,
-                (source.header, table),
-                source.stream,
-                source.format,
-                Purpose::Unit(source.bytes),
-                None,
-            )?;
-            out.insert(unit_id, graph);
-        }
-        Ok(MaterializedUnits { units: out })
-    }
-
-    /// Materializes the complete `AsmBrep` for `records` on a scratch context
-    /// (used for `#[cfg(test)]` shadow verification and rare full fallbacks).
-    ///
-    /// # Errors
-    ///
-    /// Returns an error if decoding fails.
-    pub fn materialize_all(
-        &self,
-        ctx: &DecodeContext<'_>,
-        records: &[impl AsRef<Record> + Sync],
-        source: Source<'_, '_>,
-    ) -> Result<AsmBrep, CodecError> {
-        let table = source.carriers.table();
-        let arena = cadmpeg_core::decode::DecodeArena::new();
-        let (local, _) = DecodeContext::from_root_bytes(source.bytes, &arena, ctx.policy())?;
-        let mut graph = super::decode_graph(
-            &local,
-            records,
-            (source.header, table),
-            source.stream,
-            source.format,
-            Purpose::Unit(source.bytes),
-            None,
-        )?;
-        graph.order = None;
-        Ok(graph)
-    }
-
-    /// Decodes `records` by unit without retaining clean rows of the previous
-    /// graph. Only rows belonging to broken or newly inserted units are placed
-    /// in [`DeltaDecoded::new_rows`].
+    /// The graph of `records`, a record table of `source` in slot order, as
+    /// [`super::decode_with_carriers`] decodes it, with the row of the last
+    /// graph that each row is. Each unit that the last table held as it is
+    /// keeps its rows where `ctx` accepts the resource operations of its
+    /// decode; each other unit decodes alone. An error leaves no units, and
+    /// the caller decodes the table whole.
     ///
     /// # Errors
     ///
     /// The error of the decode of a unit, a refusal, or a graph whose rows
     /// do not keep the order of their decode.
-    pub fn decode_delta_sparse_with_workers(
+    pub fn decode(
+        &mut self,
+        ctx: &DecodeContext<'_>,
+        records: &[impl AsRef<Record> + Sync],
+        source: Source<'_, '_>,
+    ) -> Result<Decoded, CodecError> {
+        self.decode_delta(ctx, records, TableDelta::Full, source)
+    }
+
+    /// Like [`Self::decode`], using `delta` when the caller supplies the exact
+    /// sorted slots that changed since the last decoded table.
+    ///
+    /// # Errors
+    ///
+    /// The error of the decode of a unit, a refusal, or a graph whose rows
+    /// do not keep the order of their decode.
+    pub fn decode_delta(
+        &mut self,
+        ctx: &DecodeContext<'_>,
+        records: &[impl AsRef<Record> + Sync],
+        delta: TableDelta<'_>,
+        source: Source<'_, '_>,
+    ) -> Result<Decoded, CodecError> {
+        let max_workers = (cadmpeg_core::parallelism() / 2).max(1);
+        self.decode_delta_with_workers(ctx, records, delta, source, max_workers)
+    }
+
+    /// Like [`Self::decode_delta`], capping nested unit fan-out to
+    /// `max_workers` and the worker pool's currently available helpers.
+    ///
+    /// # Errors
+    ///
+    /// The error of the decode of a unit, a refusal, or a graph whose rows
+    /// do not keep the order of their decode.
+    pub fn decode_delta_with_workers(
         &mut self,
         ctx: &DecodeContext<'_>,
         records: &[impl AsRef<Record> + Sync],
         delta: TableDelta<'_>,
         source: Source<'_, '_>,
         max_workers: usize,
-        is_sketch_curve_link: impl Fn(&SourceAttribute) -> bool + Sync,
-    ) -> Result<DeltaDecoded, CodecError> {
-        let had_last = self.has_state;
-        if !had_last {
-            *self = Self::default();
-        }
-        let decoded = self.decode_from_sparse(
-            ctx,
-            records,
-            if had_last { delta } else { TableDelta::Full },
-            source,
-            max_workers,
-            &is_sketch_curve_link,
-        );
+    ) -> Result<Decoded, CodecError> {
+        let last = self.graph.take();
+        let decoded = match last {
+            Some(last) => self.decode_from(ctx, records, delta, Some(last), source, max_workers),
+            None => {
+                *self = Self::default();
+                self.decode_from(ctx, records, TableDelta::Full, None, source, max_workers)
+            }
+        };
         if decoded.is_err() || ctx.resource_refusal().is_some() {
             *self = Self::default();
         }
@@ -2271,209 +2068,18 @@ impl StreamUnits {
         self.slot_to_pos
             .update_tail(&self.records, first_old, new_len)
     }
-}
 
-struct SparseSpliced {
-    segments: Vec<TailSegment>,
-    removed_tail: Vec<u32>,
-    next_start: u32,
-}
-
-/// Splices one dirty arena tail without retaining or copying clean rows.
-/// Only rows from `decoded` are appended to `new_rows`.
-fn splice_runs_sparse<T>(
-    new_rows: &mut Vec<T>,
-    out_runs: &mut Vec<Run>,
-    tail_old_runs: Vec<Run>,
-    prefix_len: usize,
-    is_clean: impl Fn(usize) -> bool,
-    decoded: Vec<(usize, Vec<T>, Vec<Run>)>,
-) -> Result<SparseSpliced, CodecError> {
-    let too_long = || malformed("an ASM graph holds more rows than its origins count");
-    let mut pending_cap = 0_usize;
-    let mut decoded_total_rows = 0_usize;
-    for (_, rows, runs) in &decoded {
-        if runs
-            .iter()
-            .map(|run| index_from_u32(run.len))
-            .sum::<usize>()
-            != rows.len()
-            || runs.windows(2).any(|pair| pair[0].key >= pair[1].key)
-        {
-            return Err(order_error());
-        }
-        pending_cap += runs.len();
-        decoded_total_rows += rows.len();
-    }
-    let mut pending = Vec::with_capacity(pending_cap);
-    let mut sources = Vec::with_capacity(decoded.len());
-    for (source, (unit, rows, runs)) in decoded.into_iter().enumerate() {
-        let unit_u32 = u32::try_from(unit).map_err(|_| too_long())?;
-        pending.extend(
-            runs.into_iter()
-                .map(|run| (run.key, source, unit_u32, run.len, run.local_start)),
-        );
-        sources.push(rows.into_iter());
-    }
-    pending.sort_unstable_by_key(|(key, ..)| *key);
-    if pending.windows(2).any(|pair| pair[0].0 == pair[1].0) {
-        return Err(order_error());
-    }
-
-    let mut next_start = u32::try_from(prefix_len).map_err(|_| too_long())?;
-    new_rows.reserve(decoded_total_rows);
-    out_runs.reserve(tail_old_runs.len() + pending.len());
-
-    let mut segments = Vec::new();
-    let mut removed_tail = Vec::new();
-    let mut clean_span: Option<(u32, u32)> = None;
-    let mut dirty_rows: Vec<u32> = Vec::new();
-    let mut pending_iter = pending.into_iter().peekable();
-
-    let flush_clean = |clean_span: &mut Option<(u32, u32)>, segments: &mut Vec<TailSegment>| {
-        if let Some((old_start, len)) = clean_span.take() {
-            segments.push(TailSegment::Copy { old_start, len });
-        }
-    };
-    let flush_dirty = |dirty_rows: &mut Vec<u32>, segments: &mut Vec<TailSegment>| {
-        if !dirty_rows.is_empty() {
-            segments.push(TailSegment::Rows(std::mem::take(dirty_rows)));
-        }
-    };
-
-    for mut run in tail_old_runs {
-        if !is_clean(index_from_u32(run.unit)) {
-            flush_clean(&mut clean_span, &mut segments);
-            let end = run.start.checked_add(run.len).ok_or_else(too_long)?;
-            removed_tail.extend(run.start..end);
-            continue;
-        }
-        if pending_iter.peek().is_some_and(|next| next.0 < run.key) {
-            flush_clean(&mut clean_span, &mut segments);
-            while let Some((key, source, unit, len_u32, local_start)) =
-                pending_iter.next_if(|next| next.0 < run.key)
-            {
-                let p_len = index_from_u32(len_u32);
-                if sources[source].len() < p_len {
-                    return Err(order_error());
-                }
-                new_rows.extend(sources[source].by_ref().take(p_len));
-                dirty_rows.resize(dirty_rows.len() + p_len, NEW);
-                out_runs.push(Run {
-                    key,
-                    unit,
-                    len: len_u32,
-                    start: next_start,
-                    local_start,
-                });
-                next_start = next_start.checked_add(len_u32).ok_or_else(too_long)?;
-            }
-            flush_dirty(&mut dirty_rows, &mut segments);
-        }
-        if pending_iter.peek().is_some_and(|next| next.0 == run.key) {
-            return Err(order_error());
-        }
-        flush_dirty(&mut dirty_rows, &mut segments);
-        match &mut clean_span {
-            Some((span_start, span_len)) if *span_start + *span_len == run.start => {
-                *span_len = span_len.checked_add(run.len).ok_or_else(too_long)?;
-            }
-            _ => {
-                flush_clean(&mut clean_span, &mut segments);
-                clean_span = Some((run.start, run.len));
-            }
-        }
-        run.start = next_start;
-        next_start = next_start.checked_add(run.len).ok_or_else(too_long)?;
-        out_runs.push(run);
-    }
-    flush_clean(&mut clean_span, &mut segments);
-    for (key, source, unit, len_u32, local_start) in pending_iter {
-        let p_len = index_from_u32(len_u32);
-        if sources[source].len() < p_len {
-            return Err(order_error());
-        }
-        new_rows.extend(sources[source].by_ref().take(p_len));
-        dirty_rows.resize(dirty_rows.len() + p_len, NEW);
-        out_runs.push(Run {
-            key,
-            unit,
-            len: len_u32,
-            start: next_start,
-            local_start,
-        });
-        next_start = next_start.checked_add(len_u32).ok_or_else(too_long)?;
-    }
-    flush_dirty(&mut dirty_rows, &mut segments);
-    Ok(SparseSpliced {
-        segments,
-        removed_tail,
-        next_start,
-    })
-}
-
-fn fold_unit_slice<T: Clone>(
-    runs: &[Run],
-    units: &[Option<Unit>],
-    slice_of: impl Fn(&Unit) -> &[T],
-) -> Vec<T> {
-    if runs.is_empty() {
-        return Vec::new();
-    }
-    let mut cursors = FastMap::<u32, usize>::default();
-    let mut out = Vec::new();
-    for run in runs {
-        let Some(unit) = units.get(index_from_u32(run.unit)).and_then(Option::as_ref) else {
-            continue;
-        };
-        let slice = slice_of(unit);
-        let len = index_from_u32(run.len);
-        let off = cursors.entry(run.unit).or_insert(0);
-        if let Some(sub) = slice.get(*off..*off + len) {
-            out.extend_from_slice(sub);
-            *off += len;
-        }
-    }
-    out
-}
-
-fn fold_region_bodies(runs: &[Run], units: &[Option<Unit>]) -> FastSet<BodyId> {
-    let mut out = FastSet::default();
-    if runs.is_empty() {
-        return out;
-    }
-    let mut cursors = FastMap::<u32, usize>::default();
-    for run in runs {
-        let Some(unit) = units.get(index_from_u32(run.unit)).and_then(Option::as_ref) else {
-            continue;
-        };
-        let len = index_from_u32(run.len);
-        let off = cursors.entry(run.unit).or_insert(0);
-        if let Some(sub) = unit.region_flags.get(*off..*off + len) {
-            for (body, is_region) in sub {
-                if *is_region {
-                    out.insert(body.clone());
-                } else {
-                    out.remove(body);
-                }
-            }
-            *off += len;
-        }
-    }
-    out
-}
-
-impl StreamUnits {
-    fn decode_from_sparse(
+    fn decode_from(
         &mut self,
         ctx: &DecodeContext<'_>,
         records: &[impl AsRef<Record> + Sync],
         delta: TableDelta<'_>,
+        last: Option<AsmBrep>,
         source: Source<'_, '_>,
         max_workers: usize,
-        is_sketch_curve_link: &(impl Fn(&SourceAttribute) -> bool + Sync),
-    ) -> Result<DeltaDecoded, CodecError> {
-        let had_last = self.has_state;
+    ) -> Result<Decoded, CodecError> {
+        let had_last = last.is_some();
+        let mut last = last.unwrap_or_default();
         self.next_epoch();
 
         let mut broken_units = Vec::new();
@@ -2746,7 +2352,7 @@ impl StreamUnits {
         let table = source.carriers.table();
         let decode = |local: &DecodeContext<'_>,
                       positions: &[usize],
-                      carriers: Option<&super::carriers::StreamCarriers<'_>>| {
+                      carriers: &super::carriers::StreamCarriers<'_>| {
             let rows = positions
                 .iter()
                 .map(|&at| records[at].as_ref())
@@ -2759,7 +2365,7 @@ impl StreamUnits {
                     source.stream,
                     source.format,
                     Purpose::Unit(source.bytes),
-                    carriers,
+                    Some(carriers),
                 )
             })
         };
@@ -2777,11 +2383,11 @@ impl StreamUnits {
                 .chunks(members.len().div_ceil(2 * workers))
                 .collect::<Vec<_>>();
             for fork in ctx.fork_each(workers, &chunks, |local, chunk| {
-                let carriers = had_last.then(|| super::carriers::StreamCarriers::new(table));
+                let carriers = super::carriers::StreamCarriers::new(table);
                 chunk
                     .iter()
                     .map(|(_, positions)| {
-                        let (graph, trace) = decode(local, positions, carriers.as_ref());
+                        let (graph, trace) = decode(local, positions, &carriers);
                         Some((graph.ok()?, trace))
                     })
                     .collect::<Option<Vec<_>>>()
@@ -2812,7 +2418,7 @@ impl StreamUnits {
             });
             let (graph, trace) = match pending.next() {
                 Some((graph, trace)) => (Ok(graph), trace),
-                None => decode(ctx, &positions, had_last.then_some(source.carriers)),
+                None => decode(ctx, &positions, source.carriers),
             };
             let mut graph = graph?;
             if ctx.resource_refusal().is_some() {
@@ -2845,24 +2451,6 @@ impl StreamUnits {
             }
             let trace = Rc::new(trace);
             let stats = std::mem::take(&mut graph.stats);
-            let bodies = graph
-                .bodies
-                .iter()
-                .map(|b| b.id.clone())
-                .collect::<Vec<_>>()
-                .into_boxed_slice();
-            let body_native_keys = graph.body_native_keys.clone().into_boxed_slice();
-            let region_flags = compute_region_flags(&graph, is_sketch_curve_link);
-            let unbounded_faces = graph.unbounded_faces.clone().into_boxed_slice();
-            let undecoded_procedural_curve_edges = graph
-                .undecoded_procedural_curve_edges
-                .clone()
-                .into_boxed_slice();
-            let approximated_procedural_curve_edges = graph
-                .approximated_procedural_curve_edges
-                .clone()
-                .into_boxed_slice();
-            let withheld = graph.withheld.clone().into_boxed_slice();
             let open = dangling.contains(&root);
             units.push((
                 label,
@@ -2873,29 +2461,33 @@ impl StreamUnits {
                     arenas_mask,
                     arena_min_keys: arena_min_keys.into_boxed_slice(),
                     open,
-                    bodies,
-                    body_native_keys,
-                    region_flags,
-                    unbounded_faces,
-                    undecoded_procedural_curve_edges,
-                    approximated_procedural_curve_edges,
-                    withheld,
                 },
             ));
             decoded.push((label, graph, order.runs));
         }
+        // Check if any decoded unit emitted rows without runs (caught inside prune_and_merge_tail).
         for (_, unit, order) in &decoded {
             let lens = lens(unit);
-            for (&len, runs) in lens.iter().zip(order.iter()) {
+            for (arena_idx, (&len, runs)) in lens.iter().zip(order.iter()).enumerate() {
                 if len > 0 && runs.is_empty() {
-                    return Err(order_error());
+                    dirty_arenas_mask |= 1_u64 << arena_idx;
+                    first_dirty_key[arena_idx] = 0;
                 }
             }
         }
 
-        let mut new_rows = AsmBrep::default();
+        // The rows of each arena, in the order of their decode, spliced in place on dirty tails.
+        let mut graph = AsmBrep::default();
         let mut origins = Origins::default();
         let mut runs: [Vec<Run>; ARENAS] = std::array::from_fn(|_| Vec::new());
+        let mut stale = AsmBrep::default();
+        let mut stale_origins: [Vec<u32>; ARENAS] = std::array::from_fn(|_| Vec::new());
+        let mut stale_runs: [Vec<Run>; ARENAS] = std::array::from_fn(|_| Vec::new());
+        let mut tail_segments_arr: [Vec<TailSegment>; ARENAS] = std::array::from_fn(|_| Vec::new());
+        let mut new_runs_arr: [Vec<NewRun>; ARENAS] = std::array::from_fn(|_| Vec::new());
+        let mut direct_removed_arr: [Option<Vec<u32>>; ARENAS] = std::array::from_fn(|_| None);
+        let mut prefix_lens = [0_usize; ARENAS];
+
         let too_long = || malformed("an ASM graph holds more rows than its origins count");
         let epoch = self.epoch;
         let broken_marks = &self.broken_marks;
@@ -2906,63 +2498,25 @@ impl StreamUnits {
         };
 
         let mut arena = 0_usize;
-        macro_rules! merge_arenas_sparse {
+        macro_rules! merge_arenas {
             ($($name:ident),*) => {$(
                 let bit = 1_u64 << arena;
-                if !had_last {
-                    let parts = decoded
-                        .iter_mut()
-                        .filter_map(|(label, unit, order)| {
-                            let unit_rows = std::mem::take(&mut unit.$name);
-                            let mut unit_runs = std::mem::take(&mut order[arena]);
-                            if unit_rows.is_empty() && unit_runs.is_empty() {
-                                return None;
-                            }
-                            let label_u32 = u32::try_from(*label).ok()?;
-                            for run in &mut unit_runs {
-                                run.unit = label_u32;
-                            }
-                            Some((*label, unit_rows, unit_runs))
-                        })
-                        .collect::<Vec<_>>();
-                    let spliced = splice_runs_sparse(
-                        &mut new_rows.$name,
-                        &mut runs[arena],
-                        Vec::new(),
-                        0,
-                        is_clean,
-                        parts,
-                    )?;
-                    let len = index_from_u32(spliced.next_start);
-                    origins.$name = if len == 0 {
-                        ArenaOrigins::Identity(0)
-                    } else {
-                        let mut full = Vec::new();
-                        full.resize(len, NEW);
-                        ArenaOrigins::Full(full)
-                    };
-                } else if (dirty_arenas_mask & bit) == 0 {
+                if (dirty_arenas_mask & bit) == 0 {
+                    graph.$name = std::mem::take(&mut last.$name);
                     runs[arena] = std::mem::take(&mut self.runs[arena]);
-                    let len_u32 = runs[arena]
-                        .last()
-                        .map_or(Ok(0), |r| r.start.checked_add(r.len).ok_or_else(too_long))?;
+                    let len_u32 = u32::try_from(graph.$name.len()).map_err(|_| too_long())?;
                     origins.$name = ArenaOrigins::Identity(len_u32);
                 } else {
+                    let mut out_rows = std::mem::take(&mut last.$name);
                     let mut out_runs = std::mem::take(&mut self.runs[arena]);
-                    let old_total_len = out_runs
-                        .last()
-                        .map_or(Ok(0), |r| {
-                            r.start
-                                .checked_add(r.len)
-                                .map(index_from_u32)
-                                .ok_or_else(too_long)
-                        })?;
-                    let first_dirty_run =
-                        out_runs.partition_point(|r| r.key < first_dirty_key[arena]);
-                    let prefix_len = out_runs
-                        .get(first_dirty_run)
-                        .map_or(old_total_len, |r| index_from_u32(r.start));
-                    let tail_old_runs = out_runs.split_off(first_dirty_run);
+                    let old_len = out_rows.len();
+                    let first_dirty_run = out_runs.partition_point(|r| r.key < first_dirty_key[arena]);
+                    let prefix_len = match out_runs.get(first_dirty_run) {
+                        Some(run) => index_from_u32(run.start),
+                        None => old_len,
+                    };
+                    prefix_lens[arena] = prefix_len;
+
                     let parts = decoded
                         .iter_mut()
                         .filter_map(|(label, unit, order)| {
@@ -2978,40 +2532,206 @@ impl StreamUnits {
                             Some((*label, unit_rows, unit_runs))
                         })
                         .collect::<Vec<_>>();
-                    let spliced = splice_runs_sparse(
-                        &mut new_rows.$name,
-                        &mut out_runs,
-                        tail_old_runs,
-                        prefix_len,
-                        is_clean,
-                        parts,
-                    )?;
-                    let prefix_u32 = u32::try_from(prefix_len).map_err(|_| too_long())?;
-                    origins.$name = if spliced.removed_tail.is_empty() && spliced.segments.is_empty()
-                    {
-                        ArenaOrigins::Identity(prefix_u32)
-                    } else if spliced.removed_tail.is_empty()
-                        && spliced.segments.len() == 1
-                        && matches!(
-                            spliced.segments[0],
-                            TailSegment::Copy { old_start, .. } if old_start == prefix_u32
-                        )
-                    {
-                        ArenaOrigins::Identity(spliced.next_start)
+
+                    let handled_shrink = if had_last && parts.is_empty() {
+                        try_shrink_clean_tail(
+                            &mut out_rows,
+                            &mut out_runs,
+                            prefix_len,
+                            first_dirty_run,
+                            is_clean,
+                        )?
                     } else {
-                        ArenaOrigins::PrefixIdentity {
-                            prefix_len: prefix_u32,
-                            segments: spliced.segments,
-                            removed_tail: spliced.removed_tail,
-                        }
+                        None
                     };
-                    runs[arena] = out_runs;
+                    if let Some(shrunk) = handled_shrink {
+                        graph.$name = out_rows;
+                        runs[arena] = out_runs;
+                        tail_segments_arr[arena] = shrunk.segments;
+                        direct_removed_arr[arena] = Some(shrunk.removed);
+                    } else {
+                        let tail_last_rows = out_rows.split_off(prefix_len);
+                        let tail_last_runs = out_runs.split_off(first_dirty_run);
+                        let spliced = prune_and_merge_tail(
+                            &mut out_rows,
+                            &mut out_runs,
+                            tail_last_rows,
+                            tail_last_runs,
+                            prefix_len,
+                            is_clean,
+                            parts,
+                        )?;
+                        graph.$name = out_rows;
+                        runs[arena] = out_runs;
+                        tail_segments_arr[arena] = spliced.segments;
+                        new_runs_arr[arena] = spliced.new_runs;
+                        stale.$name = spliced.stale.rows;
+                        stale_origins[arena] = spliced.stale.origins;
+                        stale_runs[arena] = spliced.stale.runs;
+                    }
                 }
                 arena += 1;
             )*};
         }
-        asm_arenas!(merge_arenas_sparse);
+        asm_arenas!(merge_arenas);
         debug_assert_eq!(arena, ARENAS);
+
+        // Update `body_native_keys` ordinals before reclaim when `body_native_keys` was dirty.
+        let mut body_arena_idx = 0_usize;
+        let mut idx_counter = 0_usize;
+        macro_rules! find_body_idx {
+            ($($name:ident),*) => {$(
+                if stringify!($name) == "body_native_keys" {
+                    body_arena_idx = idx_counter;
+                }
+                idx_counter += 1;
+            )*};
+        }
+        asm_arenas!(find_body_idx);
+        if (dirty_arenas_mask & (1_u64 << body_arena_idx)) != 0 {
+            let start = prefix_lens[body_arena_idx];
+            for (ordinal, key) in graph.body_native_keys.iter_mut().enumerate().skip(start) {
+                key.body_ordinal = u32::try_from(ordinal)
+                    .map_err(|_| malformed("ASM native record index exceeds the u32 range"))?;
+            }
+        }
+
+        // Reclaim equal stale rows on dirty runs only and finalize `ArenaOrigins`.
+        let mut scratch = Default::default();
+        arena = 0;
+        macro_rules! reclaim_arena {
+            (annotation_records, $rec:expr) => {};
+            (unbounded_faces, $rec:expr) => {
+                reclaim_arena!(unbounded_faces, $rec, |row, old| row == old)
+            };
+            (withheld, $rec:expr) => {
+                reclaim_arena!(withheld, $rec, |row, old| row == old)
+            };
+            (undecoded_procedural_curve_edges, $rec:expr) => {
+                reclaim_arena!(undecoded_procedural_curve_edges, $rec, |row, old| row == old)
+            };
+            (approximated_procedural_curve_edges, $rec:expr) => {
+                reclaim_arena!(approximated_procedural_curve_edges, $rec, |row, old| {
+                    row.edge == old.edge
+                        && row.record_index == old.record_index
+                        && row.max_residual.to_bits() == old.max_residual.to_bits()
+                })
+            };
+            ($name:ident, $rec:expr $(, $same:expr)?) => {
+                let stale_rows = std::mem::take(&mut stale.$name);
+                let stale_r = std::mem::take(&mut stale_runs[arena]);
+                let new_runs = std::mem::take(&mut new_runs_arr[arena]);
+                if !stale_r.is_empty() && !new_runs.is_empty() {
+                    reclaim_segments(
+                        &graph.$name,
+                        &mut tail_segments_arr[arena],
+                        &new_runs,
+                        &StaleSlice {
+                            rows: &stale_rows,
+                            origins: &stale_origins[arena],
+                            runs: &stale_r,
+                        },
+                        $rec,
+                        reclaim_arena!(@same $($same)?),
+                    );
+                }
+            };
+            (@same $same:expr) => { $same };
+            (@same) => {
+                |row, old| row == old && floats::same_bits(row, old, &mut scratch)
+            };
+        }
+        macro_rules! reclaim_and_finalize {
+            ($($name:ident),*) => {$(
+                if (dirty_arenas_mask & (1_u64 << arena)) != 0 {
+                    if let Some(removed_tail) = direct_removed_arr[arena].take() {
+                        let segments = std::mem::take(&mut tail_segments_arr[arena]);
+                        if removed_tail.is_empty()
+                            && segments.iter().all(|seg| matches!(seg, TailSegment::Copy { .. }))
+                        {
+                            let len_u32 = u32::try_from(graph.$name.len()).map_err(|_| too_long())?;
+                            origins.$name = ArenaOrigins::Identity(len_u32);
+                        } else {
+                            let prefix_u32 = u32::try_from(prefix_lens[arena])
+                                .map_err(|_| too_long())?;
+                            origins.$name = ArenaOrigins::PrefixIdentity {
+                                prefix_len: prefix_u32,
+                                segments,
+                                removed_tail,
+                            };
+                        }
+                    } else {
+                        let mut stale_reclaimed = Vec::new();
+                        stale_reclaimed.resize(stale_origins[arena].len(), false);
+                        reclaim_arena!($name, &mut stale_reclaimed);
+                        if !had_last {
+                            let mut full = Vec::with_capacity(graph.$name.len());
+                            for seg in std::mem::take(&mut tail_segments_arr[arena]) {
+                                match seg {
+                                    TailSegment::Copy { old_start, len } => {
+                                        full.extend(old_start..old_start + len);
+                                    }
+                                    TailSegment::Rows(rows) => full.extend(rows),
+                                }
+                            }
+                            origins.$name = if full.is_empty() {
+                                ArenaOrigins::Identity(0)
+                            } else {
+                                ArenaOrigins::Full(full)
+                            };
+                        } else {
+                            let mut removed_tail = Vec::new();
+                            for (origin, &used) in
+                                stale_origins[arena].iter().zip(&stale_reclaimed)
+                            {
+                                if !used {
+                                    removed_tail.push(*origin);
+                                }
+                            }
+                            let segments = std::mem::take(&mut tail_segments_arr[arena]);
+                            if segments.is_empty() && removed_tail.is_empty() {
+                                let prefix_u32 = u32::try_from(prefix_lens[arena])
+                                    .map_err(|_| too_long())?;
+                                origins.$name = ArenaOrigins::Identity(prefix_u32);
+                            } else {
+                                let prefix_u32 = u32::try_from(prefix_lens[arena])
+                                    .map_err(|_| too_long())?;
+                                origins.$name = ArenaOrigins::PrefixIdentity {
+                                    prefix_len: prefix_u32,
+                                    segments,
+                                    removed_tail,
+                                };
+                            }
+                        }
+                    }
+                }
+                arena += 1;
+            )*};
+        }
+        asm_arenas!(reclaim_and_finalize);
+        debug_assert_eq!(arena, ARENAS);
+
+        // Update chain_order in O(|broken_slots| + |decoded|).
+        let mut chain_order = std::mem::take(&mut last.chain_order);
+        for &label in &broken_units {
+            if let Some(unit) = &self.units[label] {
+                for &slot in &unit.slots {
+                    if let Ok(slot_i64) = i64::try_from(slot) {
+                        chain_order.body_regions.remove(&slot_i64);
+                        chain_order.shell_faces.remove(&slot_i64);
+                    }
+                }
+            }
+        }
+        for (_, unit, _) in &mut decoded {
+            let ChainOrder {
+                body_regions,
+                shell_faces,
+            } = std::mem::take(&mut unit.chain_order);
+            chain_order.body_regions.extend(body_regions);
+            chain_order.shell_faces.extend(shell_faces);
+        }
+        graph.chain_order = chain_order;
 
         // Update `self.free`, `self.units`, `self.open_units`, `self.clean_trace_totals`,
         // `self.complex_units`, and `self.clean_stats`.
@@ -3038,57 +2758,9 @@ impl StreamUnits {
             }
             self.units[label] = Some(unit);
         }
+        graph.stats = self.clean_stats.clone();
         self.runs = runs;
-        self.has_state = true;
-
-        let bodies_idx = const { arena_idx("bodies").unwrap() };
-        let body_keys_idx = const { arena_idx("body_native_keys").unwrap() };
-        let regions_idx = const { arena_idx("regions").unwrap() };
-        let unbounded_idx = const { arena_idx("unbounded_faces").unwrap() };
-        let undec_idx = const { arena_idx("undecoded_procedural_curve_edges").unwrap() };
-        let approx_idx = const { arena_idx("approximated_procedural_curve_edges").unwrap() };
-        let withheld_idx = const { arena_idx("withheld").unwrap() };
-
-        let bodies = fold_unit_slice(&self.runs[bodies_idx], &self.units, |u| &u.bodies);
-        let mut body_native_keys = fold_unit_slice(&self.runs[body_keys_idx], &self.units, |u| {
-            &u.body_native_keys
-        });
-        for (ordinal, key) in body_native_keys.iter_mut().enumerate() {
-            key.body_ordinal = u32::try_from(ordinal)
-                .map_err(|_| malformed("ASM native record index exceeds the u32 range"))?;
-        }
-        if !had_last {
-            for (ordinal, key) in new_rows.body_native_keys.iter_mut().enumerate() {
-                key.body_ordinal = u32::try_from(ordinal)
-                    .map_err(|_| malformed("ASM native record index exceeds the u32 range"))?;
-            }
-        }
-        let sketch_region_bodies = fold_region_bodies(&self.runs[regions_idx], &self.units);
-        let unbounded_faces = fold_unit_slice(&self.runs[unbounded_idx], &self.units, |u| {
-            &u.unbounded_faces
-        });
-        let undecoded_procedural_curve_edges =
-            fold_unit_slice(&self.runs[undec_idx], &self.units, |u| {
-                &u.undecoded_procedural_curve_edges
-            });
-        let approximated_procedural_curve_edges =
-            fold_unit_slice(&self.runs[approx_idx], &self.units, |u| {
-                &u.approximated_procedural_curve_edges
-            });
-        let withheld = fold_unit_slice(&self.runs[withheld_idx], &self.units, |u| &u.withheld);
-
-        Ok(DeltaDecoded {
-            origins,
-            new_rows,
-            bodies,
-            body_native_keys,
-            sketch_region_bodies,
-            unbounded_faces,
-            undecoded_procedural_curve_edges,
-            approximated_procedural_curve_edges,
-            withheld,
-            stats: self.clean_stats.clone(),
-        })
+        Ok(Decoded { graph, origins })
     }
 }
 
@@ -3113,17 +2785,6 @@ impl Clone for StreamUnits {
                         arenas_mask: unit.arenas_mask,
                         arena_min_keys: unit.arena_min_keys.clone(),
                         open: unit.open,
-                        bodies: unit.bodies.clone(),
-                        body_native_keys: unit.body_native_keys.clone(),
-                        region_flags: unit.region_flags.clone(),
-                        unbounded_faces: unit.unbounded_faces.clone(),
-                        undecoded_procedural_curve_edges: unit
-                            .undecoded_procedural_curve_edges
-                            .clone(),
-                        approximated_procedural_curve_edges: unit
-                            .approximated_procedural_curve_edges
-                            .clone(),
-                        withheld: unit.withheld.clone(),
                     })
                 })
                 .collect(),
@@ -3134,16 +2795,13 @@ impl Clone for StreamUnits {
             clean_trace_totals: self.clean_trace_totals.clone(),
             complex_units: self.complex_units.clone(),
             clean_stats: self.clean_stats.clone(),
-            has_state: self.has_state,
+            graph: self.graph.as_ref().map(clone_graph),
             runs: self.runs.clone(),
             scratch_records: Vec::new(),
             scratch_labels: Vec::new(),
         }
     }
 }
-
-#[cfg(any(test, feature = "test-support"))]
-use super::ChainOrder;
 
 /// A copy of a graph of a decode by unit, which holds no annotation records.
 #[cfg(any(test, feature = "test-support"))]
