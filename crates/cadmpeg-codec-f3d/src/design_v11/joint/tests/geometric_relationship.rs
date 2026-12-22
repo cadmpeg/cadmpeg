@@ -502,7 +502,7 @@ fn a_cylindrical_zero_offset_that_names_a_joint_operand_parameter_stays_native()
                 .cloned()
                 .collect::<Vec<_>>(),
         );
-        let mut stated = crate::design::parameters::read(
+        let stated = crate::design::parameters::read(
             &crate::design::parameters::Inputs {
                 parameters: &parameters,
                 owners: &owners,
@@ -513,11 +513,6 @@ fn a_cylindrical_zero_offset_that_names_a_joint_operand_parameter_stays_native()
             &mut Vec::new(),
         )
         .unwrap();
-        for parameter in &mut stated {
-            if let Value::Number { unit, .. } = &mut parameter.value {
-                *unit = Some("mm".to_owned());
-            }
-        }
         let mut feature = geometric_feature("cylinder", 100);
         feature.id = crate::record_ids::neutral_feature_id(&relationship);
         let mut features = [feature];
