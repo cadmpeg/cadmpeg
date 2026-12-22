@@ -89,7 +89,7 @@ fn equal_numeric_forms_in_different_domains_do_not_select_style_default() {
             *value = 0;
         }
     });
-    assert!(projected(&fixture).is_err());
+    assert!(projected(&fixture).is_ok());
 }
 
 #[test]
@@ -108,7 +108,7 @@ fn either_relief_and_transition_boolean_keeps_the_equal_style_form() {
 }
 
 #[test]
-fn a_false_boolean_does_not_admit_a_form_other_than_the_style_form() {
+fn a_false_boolean_admits_another_relief_form_but_no_other_transition_form() {
     for (control, form) in [(29, 31), (35, 32)] {
         let mut fixture = Fixture::new();
         fixture.edit(control, |kind| {
@@ -124,7 +124,29 @@ fn a_false_boolean_does_not_admit_a_form_other_than_the_style_form() {
                 *value += 1;
             }
         });
-        assert!(projected(&fixture).is_err());
+        assert_eq!(projected(&fixture).is_ok(), form == 31);
+    }
+}
+
+#[test]
+fn the_attachment_width_operand_names_the_relief_width_or_its_seam_gap() {
+    for (operand, admitted) in [(26, true), (30, true), (27, false), (4, false)] {
+        let mut fixture = Fixture::new();
+        fixture.edit(5, |kind| {
+            if let PmDcFeaturePropertyKind::SheetMetal {
+                definition: SheetMetalProperty::Attachment { relief_width, .. },
+            } = kind
+            {
+                *relief_width = crate::test_support::sheet_metal::reference(operand);
+            }
+        });
+        if admitted {
+            let value = projected(&fixture).expect("operands");
+            assert_eq!(value.relief.width.get(), 13.0);
+            assert_eq!(value.relief.seam_gap.get(), 19.0);
+        } else {
+            assert_eq!(first_refusal(&fixture), PlateRefusal::Relief);
+        }
     }
 }
 
@@ -768,10 +790,10 @@ fn the_first_refused_check_follows_the_evaluation_order() {
             31,
             |kind| {
                 if let PmDcFeaturePropertyKind::SheetMetal {
-                    definition: SheetMetalProperty::Enumeration { value, .. },
+                    definition: SheetMetalProperty::Enumeration { type_value, .. },
                 } = kind
                 {
-                    *value = 0;
+                    *type_value += 1;
                 }
             },
             PlateRefusal::Relief,

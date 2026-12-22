@@ -32,8 +32,8 @@ const COMPACT_FLAG_RUN_LEN: usize = 11;
 const PADDING_LEN: usize = 4;
 
 /// The fillet set list of `scope`, admitted when the prefix, every set frame,
-/// and every owner reference match their forms, and whether a compact padding
-/// byte of its flag run or of a set frame is nonzero.
+/// and every owner reference match their forms, and whether the third byte of
+/// its compact flag run or a padding byte of a current set frame is nonzero.
 pub(super) fn fillet_set_list(
     bytes: &[u8],
     records: &IndexedRecordOffsets,
@@ -64,7 +64,7 @@ pub(super) fn fillet_set_list(
     }
     cursor += 4;
     let rolling_ball = *frame.get(cursor)?;
-    let mut padding_holds_bytes = false;
+    let mut padding_assumed = false;
     let form = if matches!(rolling_ball, 0 | 1)
         && frame.get(cursor + 1..cursor + 1 + CURRENT_FLAG_RUN_TAIL.len())? == CURRENT_FLAG_RUN_TAIL
     {
@@ -74,10 +74,7 @@ pub(super) fn fillet_set_list(
         .get(cursor..cursor + COMPACT_FLAG_RUN_LEN)?
         .starts_with(&COMPACT_FLAG_RUN_HEAD)
     {
-        padding_holds_bytes = frame
-            .get(cursor + COMPACT_FLAG_RUN_HEAD.len()..cursor + COMPACT_FLAG_RUN_LEN)?
-            .iter()
-            .any(|byte| *byte != 0);
+        padding_assumed = *frame.get(cursor + COMPACT_FLAG_RUN_HEAD.len())? != 0;
         cursor += COMPACT_FLAG_RUN_LEN;
         DesignFilletSetListForm::Compact
     } else {
@@ -117,7 +114,7 @@ pub(super) fn fillet_set_list(
         {
             return None;
         }
-        padding_holds_bytes |= set_padding;
+        padding_assumed |= set_padding;
         sets.push(set);
         ordinals.push(ordinal);
     }
@@ -130,7 +127,7 @@ pub(super) fn fillet_set_list(
             rolling_ball_corner: rolling_ball == 1,
             sets,
         },
-        padding_holds_bytes,
+        padding_assumed,
     ))
 }
 
@@ -162,6 +159,7 @@ struct StoredSet {
     tangent_chain: bool,
     curvature_continuity: bool,
     ordinal: u32,
+    /// Whether padding whose meaning is open holds a nonzero byte.
     padding_holds_bytes: bool,
 }
 
@@ -328,8 +326,8 @@ fn owners_hold(
         })
 }
 
-/// The compact constant form, with its stored ordinal and whether its padding
-/// holds bytes.
+/// The compact constant form, with its stored ordinal. The fields that the
+/// writer leaves unset can hold any bytes.
 fn compact_constant_set(bytes: &[u8], start: usize) -> Option<StoredSet> {
     let end = start.checked_add(compact::LEN)?;
     let frame = bytes.get(start..end)?;
@@ -376,12 +374,7 @@ fn compact_constant_set(bytes: &[u8], start: usize) -> Option<StoredSet> {
         tangent_chain,
         curvature_continuity: false,
         ordinal: View::u32_le_at(frame, compact::SET_ORDINAL)?,
-        padding_holds_bytes: [
-            compact::RADIUS_OWNER_PADDING,
-            compact::TANGENCY_WEIGHT_OWNER_PADDING,
-        ]
-        .iter()
-        .any(|at| frame[*at..at + PADDING_LEN].iter().any(|byte| *byte != 0)),
+        padding_holds_bytes: false,
     })
 }
 

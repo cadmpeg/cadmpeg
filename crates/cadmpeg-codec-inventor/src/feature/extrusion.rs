@@ -624,6 +624,14 @@ fn surface_extent(
     travel: &UnitVector3,
     profile_corners: impl FnOnce() -> Option<Vec<Vector3>>,
 ) -> bool {
+    if let Extent::Symmetric(Side {
+        termination: Termination::Blind(_),
+        draft: None,
+        ..
+    }) = extent
+    {
+        return matches!(origin, ExtrudeOrigin::ProfilePlane);
+    }
     let Extent::One(Side {
         termination, draft, ..
     }) = extent

@@ -34,10 +34,15 @@ fn edge_identity_valid_slot_has_no_finding() {
         native
             .store(
                 &cadmpeg_core::decode::test_support::service_decode_context(),
-                ir.native.namespace_mut(cadmpeg_ir::codec_id!("f3d")),
+                ir.native.namespace_any_mut(cadmpeg_ir::codec_id!("f3d")),
             )
             .unwrap();
-        let ctx = Ctx::new(&ir, &native, service_ctx);
+        let ctx = Ctx::new(
+            &ir,
+            &native,
+            service_ctx,
+            cadmpeg_ir::codec::Codec::native_token(&crate::F3dCodec),
+        );
         let mut findings = Vec::new();
         let records =
             validate_edge_identity_operands(&ctx, &mut findings, &[], &HashMap::new()).unwrap();
@@ -60,7 +65,7 @@ fn edge_identity_rechecks_stored_candidates_under_the_depth_limit() {
     native
         .store(
             &cadmpeg_core::decode::test_support::service_decode_context(),
-            ir.native.namespace_mut(cadmpeg_ir::codec_id!("f3d")),
+            ir.native.namespace_any_mut(cadmpeg_ir::codec_id!("f3d")),
         )
         .unwrap();
 
@@ -68,7 +73,12 @@ fn edge_identity_rechecks_stored_candidates_under_the_depth_limit() {
     let mut policy = DecodePolicy::service();
     policy.limits.max_recursion_depth = 1;
     let limited = DecodeContext::for_loaded_input(&arena, &policy, 0).unwrap();
-    let ctx = Ctx::new(&ir, &native, &limited);
+    let ctx = Ctx::new(
+        &ir,
+        &native,
+        &limited,
+        cadmpeg_ir::codec::Codec::native_token(&crate::F3dCodec),
+    );
     let mut findings = Vec::new();
     assert!(matches!(
         validate_edge_identity_operands(&ctx, &mut findings, &[], &HashMap::new()),
@@ -78,7 +88,12 @@ fn edge_identity_rechecks_stored_candidates_under_the_depth_limit() {
 
     policy.limits.max_recursion_depth = 2;
     let admitted = DecodeContext::for_loaded_input(&arena, &policy, 0).unwrap();
-    let ctx = Ctx::new(&ir, &native, &admitted);
+    let ctx = Ctx::new(
+        &ir,
+        &native,
+        &admitted,
+        cadmpeg_ir::codec::Codec::native_token(&crate::F3dCodec),
+    );
     let records =
         validate_edge_identity_operands(&ctx, &mut findings, &[], &HashMap::new()).unwrap();
     assert!(records.is_empty());

@@ -1159,9 +1159,6 @@ pub(super) fn map(
             }
             let name = value(feature, "name").ok_or("the variable name is missing")?;
             let suppressed = super::suppression(feature)?;
-            if !suppressed && history.variables().any(|p| p.name == name) {
-                return Err("variable reassignment is not supported yet".into());
-            }
             let (key, dimension) = match value(feature, "variableType") {
                 Some("LENGTH") => ("lengthValue", Dimension::Length),
                 Some("ANGLE") => ("angleValue", Dimension::Angle),
@@ -1229,7 +1226,9 @@ pub(super) fn map(
             let row = Row::new(source, dimension, ordinal, ordinal).with_value(tabled);
             staged.parameters.push(Parameter {
                 id: parameter::mint(native)?,
-                owner: suppressed.then(|| parameter::owner(native)).transpose()?,
+                owner: (suppressed || history.variables().any(|parameter| parameter.name == name))
+                    .then(|| parameter::owner(native))
+                    .transpose()?,
                 name: name.to_owned(),
                 dimension,
                 value: evaluated
@@ -1252,6 +1251,33 @@ pub(super) fn map(
             for inactive in ["lengthValue", "angleValue", "numberValue", "anyValue"] {
                 if inactive != key {
                     usage.account(&[inactive]);
+                }
+            }
+            if value(feature, "mode") == Some("ASSIGNED") {
+                usage.account(&[
+                    "measurementMode",
+                    "entityCouple",
+                    "minmax",
+                    "extendEntities",
+                    "measureFromAxis",
+                    "distance",
+                    "xOffset",
+                    "yOffset",
+                    "zOffset",
+                    "componentSelector",
+                    "customDirection",
+                    "customOffset",
+                    "lengthEntities",
+                    "radius",
+                    "diameterEntity",
+                ]);
+                if parameter(feature, "value").is_ok_and(|alias| {
+                    source.get("expression").is_some()
+                        && ["expression", "value", "units"]
+                            .iter()
+                            .all(|field| source.get(*field) == alias.get(*field))
+                }) {
+                    usage.account(&["value"]);
                 }
             }
             usage.ignore_empty_queries(&["initEntities"]);
@@ -1466,6 +1492,11 @@ pub(super) fn map(
         "loft" => Err(Refusal::form(
             "loft: stored geometry replay is unresolved; design sections are projected separately",
         )),
+        "sheetMetalStart" | "sheetMetalFlange" | "sheetMetalHem" | "sheetMetalCornerBreak" => {
+            Err(Refusal::form(
+                "sheet-metal stored geometry replay is unresolved; design controls are projected separately",
+            ))
+        }
         other => Err(format!("{other} features are not supported yet").into()),
     }
 }

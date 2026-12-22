@@ -35,7 +35,7 @@ fn resolved_roster_reorders_siblings_and_retains_absorbed_sketch() {
         .unwrap();
     let ir = decoded.ir();
     let native = crate::test_support::native::load_under(
-        ir.native.namespace("sldprt").unwrap(),
+        ir.native.namespace_any("sldprt").unwrap(),
         cadmpeg_core::decode::ResourceLimits::default(),
         ir.tolerances.linear,
     )
@@ -107,7 +107,7 @@ fn construction_roster_round_trip_keeps_native_history_digest() {
         .unwrap();
     let history_digest = |ir: &cadmpeg_ir::CadIr| {
         let native = crate::test_support::native::load_under(
-            ir.native.namespace("sldprt").unwrap(),
+            ir.native.namespace_any("sldprt").unwrap(),
             cadmpeg_core::decode::ResourceLimits::default(),
             ir.tolerances.linear,
         )
@@ -152,7 +152,7 @@ fn names_and_order_losses(source: &[u8]) -> (Vec<String>, usize) {
         )
         .unwrap();
     let native = crate::test_support::native::load_under(
-        decoded.ir().native.namespace("sldprt").unwrap(),
+        decoded.ir().native.namespace_any("sldprt").unwrap(),
         cadmpeg_core::decode::ResourceLimits::default(),
         decoded.ir().tolerances.linear,
     )

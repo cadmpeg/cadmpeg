@@ -11,7 +11,7 @@ use cadmpeg_ir::report::loss::LossNote;
 
 use crate::loss::F3dLossCode;
 use cadmpeg_core::json;
-use cadmpeg_ir::native::NativeConvertError;
+use cadmpeg_ir::native::{NativeConvertError, NativeToken};
 use serde_json::Value;
 
 use crate::records::cam::{Manufacturing, ManufacturingParameter};
@@ -26,10 +26,11 @@ fn native_name(value: &str) -> Value {
 
 pub(crate) fn store(
     ctx: &DecodeContext<'_>,
+    token: NativeToken,
     ir: &mut CadIr,
     cam: &Manufacturing,
 ) -> Result<(), CodecError> {
-    let namespace = ir.native.namespace_mut(cadmpeg_ir::codec_id!("f3d"));
+    let namespace = ir.native.own_mut(token);
     namespace
         .set_arena_from(ctx, "cam_setups", &cam.setups)
         .map_err(native_error)?;
@@ -44,9 +45,10 @@ pub(crate) fn store(
 
 pub(crate) fn retained_for_decode(
     ctx: &DecodeContext<'_>,
+    token: NativeToken,
     ir: &CadIr,
 ) -> Result<Manufacturing, CodecError> {
-    let Some(namespace) = ir.native.namespace("f3d") else {
+    let Some(namespace) = ir.native.own(token) else {
         return Ok(Manufacturing::default());
     };
     let mut cam = Manufacturing {
@@ -76,6 +78,7 @@ pub(crate) fn retained_for_decode(
 pub(crate) fn retained(ir: &CadIr) -> Result<Manufacturing, CodecError> {
     retained_for_decode(
         &cadmpeg_core::decode::test_support::service_decode_context(),
+        cadmpeg_ir::codec::Codec::native_token(&crate::F3dCodec),
         ir,
     )
 }
@@ -97,6 +100,7 @@ pub(crate) fn recover(
 
 pub(crate) fn collect(
     ctx: &DecodeContext<'_>,
+    token: NativeToken,
     scan: &crate::container::ContainerScan<'_>,
     ir: &mut CadIr,
     losses: &mut Vec<LossNote>,
@@ -106,20 +110,21 @@ pub(crate) fn collect(
     if cam.is_empty() {
         return Ok(());
     }
-    let result = admit(ctx, ir, &cam, losses);
+    let result = admit(ctx, token, ir, &cam, losses);
     recover(result, losses, "native projection")
 }
 
 fn admit(
     ctx: &DecodeContext<'_>,
+    token: NativeToken,
     ir: &mut CadIr,
     cam: &Manufacturing,
     losses: &mut Vec<LossNote>,
 ) -> Result<(), CodecError> {
-    store(ctx, ir, cam)?;
+    store(ctx, token, ir, cam)?;
     let mut projection = Projection::default();
     project(ctx, &mut projection, cam, losses)?;
-    projection.store(ctx, ir)?;
+    projection.store(ctx, token, ir)?;
     losses.push(
         F3dLossCode::CamNativeOnly
             .note("Manufacture data stays in native.f3d and has no CADIR model record"),
@@ -135,8 +140,13 @@ pub(crate) struct Projection {
     pub(crate) parameters: Vec<Value>,
 }
 impl Projection {
-    fn store(&self, ctx: &DecodeContext<'_>, ir: &mut CadIr) -> Result<(), CodecError> {
-        let ns = ir.native.namespace_mut(cadmpeg_ir::codec_id!("f3d"));
+    fn store(
+        &self,
+        ctx: &DecodeContext<'_>,
+        token: NativeToken,
+        ir: &mut CadIr,
+    ) -> Result<(), CodecError> {
+        let ns = ir.native.own_mut(token);
         for (name, records) in [
             ("cam_setup_definitions", &self.setups),
             ("cam_operation_definitions", &self.operations),
@@ -151,7 +161,7 @@ impl Projection {
 }
 #[cfg(test)]
 pub(crate) fn projection(ir: &CadIr) -> Projection {
-    let ns = ir.native.namespace("f3d").unwrap();
+    let ns = ir.native.namespace_any("f3d").unwrap();
     Projection {
         setups: ns.arena_as("cam_setup_definitions").unwrap(),
         operations: ns.arena_as("cam_operation_definitions").unwrap(),
@@ -162,28 +172,30 @@ pub(crate) fn projection(ir: &CadIr) -> Projection {
 
 pub(crate) fn scope(
     ctx: &DecodeContext<'_>,
+    token: NativeToken,
     ir: &mut CadIr,
     member: &str,
     losses: &mut Vec<LossNote>,
 ) -> Result<(), CodecError> {
-    recover(scope_inner(ctx, ir, member, losses), losses, member)
+    recover(scope_inner(ctx, token, ir, member, losses), losses, member)
 }
 
 fn scope_inner(
     ctx: &DecodeContext<'_>,
+    token: NativeToken,
     ir: &mut CadIr,
     member: &str,
     losses: &mut Vec<LossNote>,
 ) -> Result<(), CodecError> {
-    let mut cam = retained_for_decode(ctx, ir)?;
+    let mut cam = retained_for_decode(ctx, token, ir)?;
     if cam.is_empty() {
         return Ok(());
     }
     super::scope_member(&mut cam, member)?;
     let mut projection = Projection::default();
     project(ctx, &mut projection, &cam, losses)?;
-    projection.store(ctx, ir)?;
-    store(ctx, ir, &cam)
+    projection.store(ctx, token, ir)?;
+    store(ctx, token, ir, &cam)
 }
 
 /// A native dimension or native value of a source parameter.
@@ -582,11 +594,12 @@ fn project(
 }
 
 pub(crate) fn merge_native(
+    token: NativeToken,
     target: &mut cadmpeg_ir::native::Native,
     source: &mut cadmpeg_ir::native::Native,
 ) {
-    let source = source.namespace_mut(cadmpeg_ir::codec_id!("f3d"));
-    let target = target.namespace_mut(cadmpeg_ir::codec_id!("f3d"));
+    let source = source.own_mut(token);
+    let target = target.own_mut(token);
     for name in [
         "cam_setups",
         "cam_operations",

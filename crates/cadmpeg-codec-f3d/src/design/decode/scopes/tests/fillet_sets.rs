@@ -331,7 +331,7 @@ fn decode_bytes_as(
 }
 
 #[test]
-fn compact_padding_bytes_hold_any_value() {
+fn unset_compact_bytes_hold_any_value_without_an_assumption() {
     let fixture = Fixture {
         prologue_one: true,
         compact_run: true,
@@ -345,23 +345,31 @@ fn compact_padding_bytes_hold_any_value() {
         "fixture places the compact run"
     );
     assert!(!decode_bytes(&bytes, &scope).unwrap().1);
+    let zeroed = decode_bytes(&bytes, &scope).unwrap().0;
     let set_start =
         crate::design::test_support::indexed_record_offsets_for_test(&bytes).offsets(SET)[0];
     bytes[COMPACT_RUN_AT + 2..COMPACT_RUN_AT + 11]
         .copy_from_slice(&[0, 0x10, 0x77, 0x9f, 0xce, 0xb1, 0x02, 0, 0]);
     bytes[set_start + 70..set_start + 74].copy_from_slice(&[0x30, 0, 0x30, 0]);
     bytes[set_start + 89..set_start + 93].copy_from_slice(&[0x11, 0xe4, 0x4a, 0xc0]);
-    let (list, padding_holds_bytes) =
-        decode_bytes(&bytes, &scope).expect("compact padding bytes hold any value");
+    let (list, assumed) = decode_bytes(&bytes, &scope).expect("unset bytes hold any value");
     assert_eq!(list.form, DesignFilletSetListForm::Compact);
-    assert_eq!(list.sets[0].group_record_index, GROUP);
-    assert!(padding_holds_bytes);
-    for at in [COMPACT_RUN_AT + 4, set_start + 71, set_start + 90] {
+    assert_eq!(list, zeroed);
+    assert!(!assumed);
+    for (at, assumed) in [
+        (COMPACT_RUN_AT + 2, true),
+        (COMPACT_RUN_AT + 3, false),
+        (COMPACT_RUN_AT + 10, false),
+        (set_start + 70, false),
+        (set_start + 73, false),
+        (set_start + 89, false),
+        (set_start + 92, false),
+    ] {
         let mut single = stream(&fixture).0;
         single[at] = 0x30;
         assert_eq!(
-            decode_bytes(&single, &scope).map(|(_, flag)| flag),
-            Some(true),
+            decode_bytes(&single, &scope),
+            Some((zeroed.clone(), assumed)),
             "byte {at}"
         );
     }

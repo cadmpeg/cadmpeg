@@ -43,7 +43,13 @@ fn a_virtual_component_held_in_the_document_owns_the_bodies_of_its_section() {
         body("sldprt:brep:body#3@block@7"),
         body("sldprt:brep:body#3@block@70"),
     ];
-    projection.apply(&ctx(), &mut decoded).expect("apply");
+    projection
+        .apply(
+            &ctx(),
+            cadmpeg_ir::codec::Codec::native_token(&crate::SldprtCodec),
+            &mut decoded,
+        )
+        .expect("apply");
     let owner = decoded
         .ir
         .model
@@ -236,7 +242,12 @@ fn one_unreadable(
     let [loss] = unreadable.as_slice() else {
         panic!("one loss names the component's unread block");
     };
-    assert!(decoded.ir().native.0["sldprt"].arenas()["unknowns"]
+    assert!(decoded
+        .ir()
+        .native
+        .namespace_any("sldprt")
+        .unwrap()
+        .arenas()["unknowns"]
         .iter()
         .any(|stub| loss.message.contains(&format!(" record={}: ", stub.id()))));
     loss
@@ -287,7 +298,13 @@ fn a_virtual_component_section_without_a_body_is_reported() {
     .expect("native project")
     .into_projection();
     let mut decoded = decoded_without_a_model();
-    projection.apply(&ctx(), &mut decoded).expect("apply");
+    projection
+        .apply(
+            &ctx(),
+            cadmpeg_ir::codec::Codec::native_token(&crate::SldprtCodec),
+            &mut decoded,
+        )
+        .expect("apply");
     assert!(decoded.body.losses.iter().any(|loss| loss.code
         == SldprtLossCode::AssemblyVirtualComponentsNotTransferred.kind()
         && loss.message.contains("give no decoded body")));

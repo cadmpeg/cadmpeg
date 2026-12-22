@@ -581,22 +581,41 @@ pub(crate) fn bind(
                 } else {
                     None
                 };
-                let assumed =
-                    if peeled.is_none() && whole && equal_radius_blend_groups.contains(&group.id) {
-                        blend_member_slots(&members, slots)
-                    } else {
-                        None
-                    };
+                let (bound, assumed) = if peeled.is_none()
+                    && whole
+                    && equal_radius_blend_groups.contains(&group.id)
+                {
+                    let clause_edges = group
+                        .members()
+                        .iter()
+                        .map(|member| {
+                            find_group_operand(group, member.value, operands)
+                                .map_or(&[][..], |operand| operand.clause_edge_slots.as_slice())
+                        })
+                        .collect::<Vec<_>>();
+                    match clause_member_slots(&members, &clause_edges, slots) {
+                        Some(bound) => (Some(bound), None),
+                        None => (
+                            None,
+                            blend_member_slots(&members, &clause_edges, slots).or_else(|| {
+                                blend_member_slots(&members, &vec![&[][..]; members.len()], slots)
+                            }),
+                        ),
+                    }
+                } else {
+                    (None, None)
+                };
                 if assumed.is_some() {
                     losses.push(crate::loss::F3dLossCode::FeatureFilletMemberEdgeOrderAssumed.note(
                         format!(
-                            "Group {} takes its edges from the output state's blends at one constant radius; unresolved members take the remaining edges in increasing stable-slot order. The member order is assumed.",
+                            "Group {} takes its edges from the output state's blends at one constant radius; unresolved members take the remaining edges in increasing stable-slot order, and the endpoint clauses of their recipes allow several orders or none. The member order is assumed.",
                             group.id
                         ),
                     ));
                 }
                 let member_order_assumed = assumed.is_some();
                 let member_slots = peeled
+                    .or(bound)
                     .or(assumed)
                     .unwrap_or_else(|| member_slots(&members, slots, whole));
                 let member_evidence =
@@ -853,7 +872,9 @@ fn member_slots(members: &[Option<i64>], slots: &[i64], whole: bool) -> Vec<Opti
         .collect()
 }
 
-fn blend_member_slots(members: &[Option<i64>], slots: &[i64]) -> Option<Vec<Option<i64>>> {
+/// The edges that no member states, when they are as many as the members that
+/// state no edge.
+fn unstated_edges(members: &[Option<i64>], slots: &[i64]) -> Option<BTreeSet<i64>> {
     let stated = members.iter().flatten().copied().collect::<BTreeSet<_>>();
     let selected = slots.iter().copied().collect::<BTreeSet<_>>();
     let unresolved = members.iter().filter(|member| member.is_none()).count();
@@ -864,17 +885,72 @@ fn blend_member_slots(members: &[Option<i64>], slots: &[i64]) -> Option<Vec<Opti
     {
         return None;
     }
-    let remaining = selected.difference(&stated).copied().collect::<Vec<_>>();
-    if remaining.len() != unresolved {
-        return None;
-    }
-    let mut remaining = remaining.into_iter();
-    Some(
-        members
+    let remaining = selected
+        .difference(&stated)
+        .copied()
+        .collect::<BTreeSet<_>>();
+    (remaining.len() == unresolved).then_some(remaining)
+}
+
+/// Whether a member whose endpoint clauses bind `clause` can take `edge`. A
+/// member whose clauses bind no edge can take any edge.
+fn clause_allows(clause: &[i64], edge: i64) -> bool {
+    clause.is_empty() || clause.contains(&edge)
+}
+
+/// The one assignment of the unstated edges that the endpoint clauses of the
+/// member recipes allow. `None` when they allow no assignment or several.
+fn clause_member_slots(
+    members: &[Option<i64>],
+    clause_edges: &[&[i64]],
+    slots: &[i64],
+) -> Option<Vec<Option<i64>>> {
+    let mut remaining = unstated_edges(members, slots)?;
+    let mut assigned = members.to_vec();
+    // A unique assignment always leaves a member with one free edge.
+    while !remaining.is_empty() {
+        let (position, edge) = assigned
             .iter()
-            .map(|member| member.or_else(|| remaining.next()))
-            .collect(),
-    )
+            .zip(clause_edges)
+            .enumerate()
+            .filter(|(_, (own, _))| own.is_none())
+            .find_map(|(position, (_, clause))| {
+                let mut free = remaining
+                    .iter()
+                    .copied()
+                    .filter(|edge| clause_allows(clause, *edge));
+                let edge = free.next()?;
+                free.next().is_none().then_some((position, edge))
+            })?;
+        assigned[position] = Some(edge);
+        remaining.remove(&edge);
+    }
+    Some(assigned)
+}
+
+/// The members with the unstated edges in increasing slot order. Each member
+/// takes the first free edge that its endpoint clauses allow.
+fn blend_member_slots(
+    members: &[Option<i64>],
+    clause_edges: &[&[i64]],
+    slots: &[i64],
+) -> Option<Vec<Option<i64>>> {
+    let mut remaining = unstated_edges(members, slots)?;
+    members
+        .iter()
+        .zip(clause_edges)
+        .map(|(own, clause)| {
+            if own.is_some() {
+                return Some(*own);
+            }
+            let edge = remaining
+                .iter()
+                .copied()
+                .find(|edge| clause_allows(clause, *edge))?;
+            remaining.remove(&edge);
+            Some(Some(edge))
+        })
+        .collect()
 }
 
 #[cfg(test)]
