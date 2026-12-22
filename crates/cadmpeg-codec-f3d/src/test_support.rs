@@ -456,6 +456,7 @@ pub(crate) mod manifest_fixture;
 pub(crate) mod protein_fixture;
 
 pub(crate) mod empty_attribute_occurrences;
+pub(crate) mod fillet_set_fixture;
 pub(crate) mod streams_fixture;
 
 pub(crate) mod zip_fixture;

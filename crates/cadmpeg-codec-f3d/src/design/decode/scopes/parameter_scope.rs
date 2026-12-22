@@ -1015,7 +1015,7 @@ fn decode_header_chunk(
                 .map(|(sets, padding_holds_bytes)| {
                     if padding_holds_bytes {
                         losses.push(crate::loss::F3dLossCode::FeatureFilletPaddingAssumed.note(format!(
-                            "Fillet {} stores nonzero bytes in the padding of its compact flag run or set frames; they are read as padding (DR-390).",
+                            "Fillet {} stores nonzero bytes in the padding of its flag run or set frames; they are read as padding (DR-390).",
                             scope.id
                         )));
                     }

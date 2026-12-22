@@ -64,7 +64,12 @@ impl DesignFilletSetList {
     pub(crate) fn supports_set_law_projection(&self) -> bool {
         match self.sets.as_slice() {
             [] => false,
-            [set] => set.law.has_implicit_ordinal() || set.is_short_constant(),
+            [set] => {
+                matches!(
+                    set.law,
+                    DesignFilletSetLaw::Asymmetric { .. } | DesignFilletSetLaw::Variable { .. }
+                ) || set.is_short_constant()
+            }
             sets => sets.iter().all(|set| {
                 matches!(set.law, DesignFilletSetLaw::Chordal { .. }) || set.is_short_constant()
             }),
@@ -88,7 +93,7 @@ impl TryFrom<DesignFilletSetListWire> for DesignFilletSetList {
             return Err("a fillet set list names at least one set");
         }
         if !wire.sets.iter().all(DesignFilletSet::options_match_law)
-            || (wire.sets.len() != 1 && wire.sets.iter().any(|set| set.law.has_implicit_ordinal()))
+            || (wire.sets.len() != 1 && wire.sets.iter().any(DesignFilletSet::has_implicit_ordinal))
         {
             return Err("a fillet set list has incompatible law options");
         }
@@ -138,7 +143,7 @@ pub(crate) struct DesignFilletSet {
         deserialize_with = "deserialize_tangent_chain"
     )]
     pub(crate) tangent_chain: Option<bool>,
-    /// Curvature-continuity flag of the 97-byte constant form.
+    /// Curvature-continuity flag of the current form.
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
@@ -159,15 +164,22 @@ impl DesignFilletSet {
                 && self.tangent_chain.is_none()
                 && self.curvature_continuity.is_none();
         }
-        let asymmetric = matches!(self.law, DesignFilletSetLaw::Asymmetric { .. });
-        let weighted = self.tangency_weight_owner_record_index.is_some();
-        let stores_flag = !self.law.has_implicit_ordinal() || (asymmetric && weighted);
-        (asymmetric || weighted) && self.tangent_chain.is_some() == stores_flag
+        if self.has_implicit_ordinal() {
+            return self.tangent_chain.is_none() && self.curvature_continuity.is_none();
+        }
+        self.tangency_weight_owner_record_index.is_some() && self.tangent_chain.is_some()
+    }
+
+    /// Whether the set is of the two-offset form without a tangency weight,
+    /// which stores no ordinal.
+    pub(crate) fn has_implicit_ordinal(&self) -> bool {
+        matches!(self.law, DesignFilletSetLaw::Asymmetric { .. })
+            && self.tangency_weight_owner_record_index.is_none()
     }
 }
 
 /// Parameter owner that carries a fillet set's radius law.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, cadmpeg_derive::DeserializeTagged)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, cadmpeg_derive::DeserializeTagged)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub(crate) enum DesignFilletSetLaw {
     /// Owner of a `Radius` parameter.
@@ -196,7 +208,7 @@ pub(crate) enum DesignFilletSetLaw {
         /// End radius owner record.
         end_radius_owner_record_index: u32,
         /// Paired midpoint owners in set-list order.
-        middle: [DesignFilletMidpointOwners; 2],
+        middle: Vec<DesignFilletMidpointOwners>,
     },
 }
 
@@ -209,47 +221,53 @@ pub(crate) struct DesignFilletMidpointOwners {
 }
 
 impl DesignFilletSetLaw {
-    pub(crate) const fn has_implicit_ordinal(self) -> bool {
-        matches!(self, Self::Asymmetric { .. } | Self::Variable { .. })
-    }
-
-    pub(crate) fn owner_roles(self) -> impl Iterator<Item = (u32, &'static str)> {
-        let mut roles = [None; 6];
-        match self {
+    /// Each owner of the law with the source kind of its parameter.
+    pub(crate) fn owner_roles(&self) -> impl Iterator<Item = (u32, &'static str)> + '_ {
+        let (fixed, middle) = match self {
             Self::Constant {
                 radius_owner_record_index,
-            } => {
-                roles[0] = Some((radius_owner_record_index, "Radius"));
-            }
+            } => (
+                [Some((*radius_owner_record_index, "Radius")), None],
+                &[][..],
+            ),
             Self::Chordal {
                 chord_length_owner_record_index,
-            } => {
-                roles[0] = Some((chord_length_owner_record_index, "ChordLen"));
-            }
+            } => (
+                [Some((*chord_length_owner_record_index, "ChordLen")), None],
+                &[][..],
+            ),
             Self::Asymmetric {
                 offset_one_owner_record_index,
                 offset_two_owner_record_index,
                 reversed: _,
-            } => {
-                roles[0] = Some((offset_one_owner_record_index, "EdgeOffset1"));
-                roles[1] = Some((offset_two_owner_record_index, "EdgeOffset2"));
-            }
+            } => (
+                [
+                    Some((*offset_one_owner_record_index, "EdgeOffset1")),
+                    Some((*offset_two_owner_record_index, "EdgeOffset2")),
+                ],
+                &[][..],
+            ),
             Self::Variable {
                 start_radius_owner_record_index,
                 end_radius_owner_record_index,
                 middle,
-            } => {
-                roles = [
-                    Some((start_radius_owner_record_index, "StartRadius")),
-                    Some((end_radius_owner_record_index, "EndRadius")),
-                    Some((middle[0].radius_owner_record_index, "MidRadius")),
-                    Some((middle[0].position_owner_record_index, "MidParams")),
-                    Some((middle[1].radius_owner_record_index, "MidRadius")),
-                    Some((middle[1].position_owner_record_index, "MidParams")),
-                ];
-            }
-        }
-        roles.into_iter().flatten()
+            } => (
+                [
+                    Some((*start_radius_owner_record_index, "StartRadius")),
+                    Some((*end_radius_owner_record_index, "EndRadius")),
+                ],
+                middle.as_slice(),
+            ),
+        };
+        fixed
+            .into_iter()
+            .flatten()
+            .chain(middle.iter().flat_map(|station| {
+                [
+                    (station.radius_owner_record_index, "MidRadius"),
+                    (station.position_owner_record_index, "MidParams"),
+                ]
+            }))
     }
 }
 
