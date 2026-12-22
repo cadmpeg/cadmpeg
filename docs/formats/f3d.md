@@ -2701,11 +2701,12 @@ nonnull reference, an optional zero separator of length `S` (`0` or `1`), the
 previous history word, a u32 word, a finite f64, an independent u32 word, a
 nonnull reference, two flag bytes, a nonnull reference, and either two zero
 bytes or a closing reference to the scope itself and one zero byte (`C = 1`).
-The two flag bytes are the no-result flag `s0` and the rolled-back flag `s1` of
-the feature item tail, each `0` or `1`. In scope versions 3 and 5, a scope of a
-suppressed timeline item can store the state bytes `01 01 00` with `s0 = 1` and
-`s1 = 0`. In scope version 3, it can also store the state bytes `00 01 00` with
-the same flags. It keeps its connectors, locators and alignment owners.
+The first flag byte is the no-result flag `s0` of the feature item tail. The
+second flag byte is at the position of the rolled-back flag `s1` of that tail;
+its meaning in a joint scope is open (DR-249). Each flag byte is `0` or `1`. In
+scope versions 3 and 5, a scope of a suppressed joint can store the state bytes
+`01 01 00` with the flag bytes `01 00`. In scope version 3, it can also store
+the state bytes `00 01 00` with the same flag bytes. It keeps its connectors, locators and alignment owners.
 Most scopes store `A = 0` and `C = 0`. Others store `A = 2`, naming the
 scope itself and the second connector's construction record, together with
 `C = 1`; what selects this form is open (DR-1081). With plain references,
@@ -2756,8 +2757,10 @@ Its joint reference selects type version 6.
 Nine zero bytes follow the facing byte's two zero bytes. Each connector
 stores six zero bytes between its reference and identity byte, and an
 LP-UTF16 GUID of 36 code units after its identity byte or explicit matrix.
-Two zero bytes follow the angle-owner reference. An additional nonnull
-reference follows the first tail reference. This tail uses separator length
+Two zero bytes follow the angle-owner reference. In the tail with a filled slot,
+an additional nonnull reference follows the first tail reference. A null slot,
+one zero byte, can stand in its place (DR-1042); the span formula below is that
+of the filled slot. This tail uses separator length
 `S = 0`. It stores u8 `1` before its two flag bytes, and its last reference
 follows them directly. Version 5 uses eleven-byte plain local references. Its span is
 `377 + (R + K + 12 + A) * 11 + 128 * M + 4 * E + 10 * C`. The four explicit owner references
