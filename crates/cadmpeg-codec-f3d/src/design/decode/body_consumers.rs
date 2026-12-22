@@ -228,7 +228,7 @@ fn consumed_nodes(
                     scope: *item,
                     join: false,
                     entity: named.entity,
-                    node: named.node.clone(),
+                    node: named.node,
                 })
         })
         .collect::<Vec<_>>();
