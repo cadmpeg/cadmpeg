@@ -376,6 +376,14 @@ The class-290 primary paired with class-261 uses the same six-byte fields on its
 
 **Need.** We must know what the per-element u32 selects to write a Base Feature from a neutral model. It takes the values `1` and `0`, and it does not track the body count, so we cannot say what selects it.
 
+### DR-4190. Body of a Base Feature suffix without a body-map pair
+
+**Question.** Which record names the BREP body of a `Base Feature` body entity suffix that no body-map pair stores?
+
+**Known.** `f3d.md` §3.1 "The design BulkStream BREP body map" gives the pairs that select the result bodies of a `Base Feature`. After a body-to-component item moves the only result body, the body maps can store no pair with its suffix. The decoder reads the one body that the state directly after the feature adds as the result, and reports `feature.base-feature-state-body-assumed`. A feature with several such suffixes stays native.
+
+**Need.** A save of a `Base Feature` with two result bodies of different size, where a later body-to-component item moves both, with the body that Fusion shows for each suffix.
+
 ### DR-259. Owner of a scope that several timeline objects name
 
 **Question.** Which object owns a `Base Feature` scope that two or more paste or body-to-component objects name, and which fields bind an object without a later same-index header?
@@ -1030,6 +1038,18 @@ The version-3 `Assemble` scope (`f3d.md` §3.1, version-3 `Assemble` tail) has t
 **Known.** `f3d.md` §3.1 "**Revolve result body.**" gives the browser-node member and the body-presentation owner, which references one `Body` owner of type `CD57BC48-50EC-47DC-975A-FB6DEA72F4DA`, type version `4`, twice. That `Body` owner has no paired header. After the indexed header it stores nine zero bytes, the byte `1`, and u32 `0`, and it references the snapshot body-map companion (type `E55D0457-898F-4A8E-B1A5-C85BDBA8794F`), the body map (type `74CA4562-59F8-4C97-8AD1-F8297C21F9AA`), a record of type `372234A0-2A6C-4122-8047-E74DBA04F326`, and the component aggregate. Its length is 89, 107, 151, or 1163 bytes in a plain-reference stream and 415 bytes in a stream with serializer magic `1234`; the 107-, 151-, 1163- and 415-byte forms also reference body-presentation owners. "Records of a sketch-driven Extrude" gives the 103-byte form of the `Body` owner of an `Extrude`. The body-presentation owner of type version `18` stores, after the indexed header, ten zero bytes, or nine zero bytes, the byte `1`, and u32 `0`, and then u32 `2`. The body-presentation owner of type version `19` starts with the prefix `sketch_extrude_body_presentation_owner_prefix` and the LP-UTF16 name `0_` followed by its own decimal record index.
 
 **Need.** A design of one Sketch and one one-sided new-body `Revolve`, saved in a stream with serializer magic `1234`: the `Body` owner of its result body compared with the 103-byte form.
+
+### DR-4206. Body operand whose design link and face clauses name two bodies
+
+**Question.** Which body does a body-recipe member select when its design link names one body of the preceding state and its persistent-face clauses agree on another one?
+
+**Known.** `f3d.md` §3.1 "The ordered persistent-face clauses of a body-recipe member identify its body" gives both identities and their order. A body browser node of the member names the linked body when the recipe stores the Design id of the last clause. When the recipe stores the id of an earlier clause, the browser node names the linked body in some members and the body of the clauses in others.
+
+**Need.** A design with two bodies and a feature that selects one of them, saved before and after an earlier feature changes its operation from Join to New Body.
+
+**Conflict.** None.
+
+**Note.** A selection between two different bodies, with no browser node that names the selected one, reports `feature.body-design-link-assumed`.
 
 ### DR-1045. Clauses and body recipe of a body that other features changed
 
@@ -2434,6 +2454,18 @@ The same two-edge ambiguity can remain after the candidate-boundary, deletion, a
 
 **Note.** A group with more than one assignment retains its resolved edges and the unresolved member identities as a partial selection, and the feature reports `feature.design-operand-native`.
 
+### DR-4220. First prefix operand of a SurfaceDeleteFace recipe
+
+**Question.** Does the first prefix operand of a `SurfaceDeleteFace` member's recipe always name the selected face?
+
+**Known.** `f3d.md` §3.1 "For a `SurfaceDeleteFace` bounded-face member" gives the rules that select a face. On an open sheet whose deleted face has boundary edges with one incident face, the first prefix operand names the deleted face.
+
+**Need.** Saves that delete one face of an open sheet, for faces with one, two, and three shared edges, and a save that deletes two faces of one sheet: the first prefix operand of each member compared with the face that Fusion deletes.
+
+**Conflict.** None.
+
+**Note.** A selection by this operand reports `feature.surface-delete-face-first-operand-assumed`.
+
 ### DR-170. Unresolved DeleteFace operand bindings
 
 **Question.** When the transition deletes more faces than the group has members, which deleted faces does the group select? Which native rules bind DeleteFace operands with an empty live prefix-face lane, repeated edge-incidence matches, or a prefix-fragment face fan that fails the live topology match?
@@ -2819,7 +2851,7 @@ DR-481 tracks a Chamfer group with two bounded-face members and a nonempty trans
 
 **Question.** Which saved assembly state selects the occurrence poses for an Assemble joint relation, and what do the two scope-tail booleans encode?
 
-**Known.** The version-three connector equation uses scope frames, four referenced angle and XYZ lanes, and facing. Ordered occurrence keys select the innermost child within one insertion, including inserted documents. A projected joint instance can keep a consumer-pose residual above 0.1 mm, or exceed that threshold under current carriers. An incomplete binding can be an open relation or a closing relation. A joint record can store `01 01` in the two tail booleans; such records retain native alignment, and their relations can close. A version-three record can store terminal bytes `00 00`; a version-four record can store an extra preceding `01` marker followed by `00 00`. A joint's suppression, lock, and light bulb leave the joint record and its `Assemble` scope unchanged; `f3d.md` §3.1 "Each freedom entry stores the lock byte" places them in the motion record. Projection takes a joint without a read suppression byte as active and charges `assembly.joint-activation-assumed`. Where the active configuration states a suppression for an `Assemble` scope, or the scope's tail state bytes mark it suppressed, and the suppression byte of its motion record differs, the decoder keeps the stated suppression and charges `assembly.joint-suppression-conflict`. Projection charges `assembly.joint-state-native` for a joint whose motion record stores a suppression, a lock, or a light bulb that is off.
+**Known.** The version-three connector equation uses scope frames, four referenced angle and XYZ lanes, and facing. Ordered occurrence keys select the innermost child within one insertion, including inserted documents. A projected joint instance can keep a consumer-pose residual above 0.1 mm, or exceed that threshold under current carriers. An incomplete binding can be an open relation or a closing relation. A joint record can store `01 01` in the two tail booleans; such records retain native alignment, and their relations can close. A version-three record can store terminal bytes `00 00`; a version-four record can store an extra preceding `01` marker followed by `00 00`. A joint's suppression, lock, and light bulb leave the joint record and its `Assemble` scope unchanged; `f3d.md` §3.1 "Each freedom entry stores the lock byte" places them in the motion record. Projection takes a joint without a read suppression byte as active and charges `assembly.joint-activation-assumed`. Where the active configuration states a suppression for an `Assemble` scope, or the scope's tail state bytes mark it suppressed, the decoder keeps that suppression. It charges `assembly.joint-suppression-conflict` where the configuration states the scope as active and the suppression byte of its motion record is `1`. Projection charges `assembly.joint-state-native` for a joint whose motion record stores a suppression, a lock, or a light bulb that is off.
 
 **Need.** A byte-level saved-state selector with links from joints to occurrence-pose carriers. Saved states that change each tail boolean independently.
 
@@ -4017,6 +4049,18 @@ A compact Sketch-point termination of an Extrude is tracked in DR-480.
 **Need.** Controlled changes of the section representation, region membership and linearization, with the remaining selections and scalar values held fixed.
 
 **Note.** Remaining native definitions project as partial Sweeps. The path group stores the expanded selection and no record stores a tangent setting. The design states no operation for a Sweep without a decoded construction, with `feature.native-value-omitted`. A missing section, path or target of a decoded construction carries `feature.design-operand-omitted`.
+
+### DR-4231. Turn of a Sweep section with a guide rail
+
+**Question.** Does the section of a `Sweep` with a guide rail turn about the path so that it keeps its direction to the rail?
+
+**Known.** `f3d.md` §3.1 "A Sweep scope body stores the section orientation" gives the rail reference, the profile scaling and the orientation values `3` and `4`. The section stays perpendicular to the path. A rail in one plane with a straight path gives the same body with and without the turn, and a circular section hides it.
+
+**Need.** A `Sweep` of a rectangular section whose guide rail winds about its path, saved without profile scaling, shows whether the section turns.
+
+**Conflict.** None.
+
+**Note.** The design operation states the stored orientation without a turn toward the rail, with `feature.sweep-rail-turn-assumed`, also for orientations `1` and `2` of a scope that lists a second path group.
 
 ### DR-621. Zero marker in the compact Sweep prefix
 

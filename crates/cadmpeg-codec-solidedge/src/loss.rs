@@ -54,6 +54,8 @@ pub(crate) enum SolidEdgeLossCode {
     UnitCodeUnknown,
     UnitNotNeutral,
     FeatureStorageUnread,
+    FeatureChainAssumed,
+    FeatureLegacyOperandsAssumed,
     AssemblyCopyHeaderUnread,
     AssemblyCopyOperandsPending,
     FeatureTypeRelationUnread,
@@ -72,10 +74,13 @@ pub(crate) enum SolidEdgeLossCode {
     SketchRelationsUnread,
     SketchEmptyMemberAssumed,
     SketchPolynomialAssumed,
+    SketchArcDirectionAssumed,
     SketchDeletedMemberAssumed,
     FeatureExtentUnread,
     FeatureRevolveSenseAssumed,
     FeatureProfileSideAssumed,
+    FeatureOpenProfileSideUnread,
+    FeatureOpenProfileSideAssumed,
     FeatureKeyPointPickAssumed,
     FeatureKeyPointSidesAssumed,
     FeatureLimitPlanesAssumed,
@@ -328,6 +333,11 @@ impl SolidEdgeLossCode {
                 "assembly.copy-operands-pending",
                 LossTaxonomy::RecordNotTyped,
             ),
+            Self::FeatureLegacyOperandsAssumed => (
+                "feature.legacy-operands-assumed",
+                LossTaxonomy::DecodeDiagnostic,
+            ),
+            Self::FeatureChainAssumed => ("feature.chain-assumed", LossTaxonomy::DecodeDiagnostic),
             Self::FeatureStorageUnread => {
                 ("feature.storage-unread", LossTaxonomy::DecodeDiagnostic)
             }
@@ -370,6 +380,14 @@ impl SolidEdgeLossCode {
             ),
             Self::FeatureProfileCombinationAssumed => (
                 "feature.profile-combination-assumed",
+                LossTaxonomy::DecodeDiagnostic,
+            ),
+            Self::FeatureOpenProfileSideUnread => (
+                "feature.open-profile-side-unread",
+                LossTaxonomy::DecodeDiagnostic,
+            ),
+            Self::FeatureOpenProfileSideAssumed => (
+                "feature.open-profile-side-assumed",
                 LossTaxonomy::DecodeDiagnostic,
             ),
             Self::FeatureProfileSideAssumed => (
@@ -544,6 +562,10 @@ impl SolidEdgeLossCode {
             }
             Self::SketchDeletedMemberAssumed => (
                 "sketch.deleted-member-assumed",
+                LossTaxonomy::DecodeDiagnostic,
+            ),
+            Self::SketchArcDirectionAssumed => (
+                "sketch.arc-direction-assumed",
                 LossTaxonomy::DecodeDiagnostic,
             ),
             Self::SketchEmptyMemberAssumed => (
