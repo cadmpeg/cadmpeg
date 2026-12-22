@@ -1014,8 +1014,12 @@ fn decode_header_chunk(
             let sets = fillet_set_list(bytes, records, &scope, parameters, parameter_owners)
                 .map(|(sets, padding_holds_bytes)| {
                     if padding_holds_bytes {
+                        let item = match sets.form {
+                            crate::records::feature::fillet_set::DesignFilletSetListForm::Compact => "DR-390",
+                            crate::records::feature::fillet_set::DesignFilletSetListForm::Current => "DR-4212B",
+                        };
                         losses.push(crate::loss::F3dLossCode::FeatureFilletPaddingAssumed.note(format!(
-                            "Fillet {} stores nonzero bytes in the padding of its flag run or set frames; they are read as padding (DR-390).",
+                            "Fillet {} stores nonzero bytes in the padding of its flag run or set frames; they are read as padding ({item}).",
                             scope.id
                         )));
                     }

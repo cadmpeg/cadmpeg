@@ -2260,7 +2260,7 @@ A fixed `Fillet` has no indexed parameter owners and exactly one construction-op
 
 A parameter-owned `Fillet` scope names its fillet sets in a prefix. Offsets are relative to the primary indexed header. The prefix stores nine zero bytes at offsets 11 through 19 and a prologue byte at offset 20. Prologue byte `0` ends the prologue at offset 21; prologue byte `1` is followed by `u32 0` and ends it at offset 25. Then follow `u32 N` with `N >= 1`, `N` fillet-set references, a u32 compatibility word, a flag run, `u32 N`, and `N` edge-group references. The flag run is the current form, a rolling-ball corner byte followed by `00 01` and nine zero bytes, or the compact form `01 01` followed by nine bytes. The rolling-ball corner byte is `1` when corners where fillet edges meet are rolling-ball corners and `0` when they are setback corners. Each reference is `u8 1 + u32 record_index + six zero bytes`, and the references within each list are distinct. The `u32 36` code-unit count of the entity GUID follows the last edge-group reference. The compatibility word is `1` for the singleton asymmetric form without weight below and `0` for the other forms. Fillet set `i` treats edge group `i`. Every edge-group reference is a construction-operand group of the scope and a member of its reference table.
 
-A fillet set is one indexed record. Its frame ends at the next indexed header and has the current form or one of the forms in the table below. Offsets are relative to the set's indexed header. Every byte that the form does not name is zero.
+A fillet set of selected edges is one indexed record. Its frame ends at the next indexed header and has the current form or one of the forms in the table below. [DR-4212](f3d-open-items.md#dr-4212-fillet-set-records-without-an-edge-law) records the other set records. Offsets are relative to the set's indexed header. Every byte that the form does not name is zero.
 
 The current set form stores ten zero bytes at offsets 11 through 20, six flag bytes of value `0` or `1`, and a zero byte at offset 27. The flags are `+21` two offsets, `+22` chord length, `+23` constant radius, `+24` offset reversal, `+25` curvature continuity, and `+26` tangent chain. A nullable reference is a zero byte or a marked reference. In stored order the form continues with a nullable ChordLen owner reference, the edge-group reference, a zero byte, nullable EdgeOffset1 and EdgeOffset2 owner references, a zero u32, a counted run of MidParams owner references, a zero u32, a counted run of radius owner references, a zero u32, a nullable Radius owner reference, four padding bytes, the u32 set ordinal, the TangencyWeight owner reference, and four padding bytes. The padding bytes hold any value. The law of the set decides which members are present:
 
@@ -2269,7 +2269,7 @@ The current set form stores ten zero bytes at offsets 11 through 20, six flag by
 | constant | `+23` | 97 | Radius owner |
 | chordal | `+22` | 97 | ChordLen owner |
 | two offsets | `+21` | 107 | EdgeOffset1 and EdgeOffset2 owners |
-| variable with `M` midpoints | none of the three | 109 + 22 × `M` | `M` MidParams owners; `M + 2` radius owners: StartRadius, EndRadius, then the MidRadius owners |
+| variable with `M` midpoints | none of `+21`, `+22`, and `+23` | 109 + 22 × `M` | `M` MidParams owners; `M + 2` radius owners: StartRadius, EndRadius, then the MidRadius owners |
 
 | Form | Frame length | Fields |
 | --- | ---: | --- |

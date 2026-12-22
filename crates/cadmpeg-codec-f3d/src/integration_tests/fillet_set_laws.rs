@@ -6,13 +6,23 @@ use std::io::Cursor;
 use cadmpeg_ir::{Codec, DecodeOptions};
 use serde_json::Value;
 
+use crate::loss::F3dLossCode;
 use crate::test_support::design_facts::{rows, scalar, wire};
 use crate::test_support::fillet_set_fixture::{f3d_with_fillet, Law, Set};
 use crate::test_support::smbh_geometry_fixture::synthetic_geometry_smbh;
 use crate::F3dCodec;
 
-/// The document and the sets of its one Fillet.
+/// The document and the sets of its one Fillet, whose flags need no
+/// assumption.
 fn fillet(sets: &[Set]) -> (Value, Vec<Value>) {
+    let (ir, stated, assumed) = decoded(sets);
+    assert_eq!(assumed, 0);
+    (ir, stated)
+}
+
+/// The document, the sets of its one Fillet, and the number of flags that are
+/// read under an assumption.
+fn decoded(sets: &[Set]) -> (Value, Vec<Value>, usize) {
     let bytes = f3d_with_fillet(&synthetic_geometry_smbh(), sets);
     let result = F3dCodec
         .decode(&mut Cursor::new(&bytes[..]), &DecodeOptions::default())
@@ -27,7 +37,13 @@ fn fillet(sets: &[Set]) -> (Value, Vec<Value>) {
         .unwrap_or_else(|| panic!("a fillet: {}", ir["design"]["features"]));
     assert!(fillets.next().is_none(), "one fillet");
     let stated = rows(&fillet["value"]["sets"]).to_vec();
-    (ir, stated)
+    let assumed = result
+        .report()
+        .losses
+        .iter()
+        .filter(|loss| loss.code == F3dLossCode::FeatureFilletSetFlagAssumed.kind())
+        .count();
+    (ir, stated, assumed)
 }
 
 /// The size of `set`, in millimetres, and its profile.
@@ -94,6 +110,51 @@ fn a_variable_set_with_one_midpoint_states_its_radii_and_its_continuity() {
     })]);
     assert_eq!(sets.len(), 1);
     assert_set(&ir, &sets[0], "variable", &[1.0, 4.0, 3.0], "circular");
+}
+
+#[test]
+fn an_inferred_flag_of_a_chordal_or_variable_set_is_charged() {
+    let variable = || Law::Variable {
+        ends: [0.1, 0.2],
+        middle: Vec::new(),
+    };
+    let continuous = |law| Set {
+        curvature_continuity: true,
+        ..Set::new(law)
+    };
+    for (set, kind, sizes, profile) in [
+        (
+            continuous(Law::Chord(0.2)),
+            "chord",
+            &[2.0][..],
+            "curvature_continuous",
+        ),
+        (
+            continuous(variable()),
+            "variable",
+            &[1.0, 2.0],
+            "curvature_continuous",
+        ),
+        (
+            Set {
+                tangent_chain: false,
+                ..Set::new(variable())
+            },
+            "variable",
+            &[1.0, 2.0],
+            "circular",
+        ),
+    ] {
+        let (ir, sets, assumed) = decoded(&[set]);
+        assert_set(&ir, &sets[0], kind, sizes, profile);
+        assert_eq!(assumed, 1, "{kind}, {profile}");
+    }
+    let unchained = |law| Set {
+        tangent_chain: false,
+        ..Set::new(law)
+    };
+    fillet(&[unchained(Law::Radius(0.1))]);
+    fillet(&[unchained(Law::Chord(0.2))]);
 }
 
 #[test]
