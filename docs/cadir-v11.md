@@ -334,7 +334,7 @@ A source's encoding of content the document states (kernel delta chains, byte la
 
 ### 3.2 Report
 
-Losses are typed per codec (`*LossCode` in each codec's `loss.rs`) and constructed with `code.note(message)`. A loss names a record when its message contains the record ID as a whole token, and names a byte span when it supplies `stream`, `offset`, and `length`.
+Losses are typed per codec (`*LossCode` in each codec's `loss.rs`) and constructed with `code.note(message)`. A loss names a record when its `entity` is the record ID or its message contains the record ID as a whole token, and names a byte span when it supplies `stream`, `offset`, and `length`.
 
 - **`arena.omitted`**: for an entire omitted arena, reports the arena name and record count in both the message and `count` without listing IDs. For partially omitted arenas, lists every omitted ID (sorted) after the count.
 - **`native.records-omitted`**: reports the omitted record count in both the message and `count`. When a disposition drops the whole arena with no per-record overrides (§3.4, W3), the message gives the drop reason (if any) without listing IDs; otherwise it lists every omitted ID once, sorted (grouped by reason when multiple reasons apply).

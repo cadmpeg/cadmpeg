@@ -67,14 +67,16 @@ fn recovered_wire_keeps_its_body_placement() {
         &StepWriteOptions::default(),
     )
     .unwrap();
-    assert!(report
-        .losses
-        .iter()
-        .any(|loss| loss.code == StepLossCode::RegionEdgesRecovered.kind()));
-    assert!(report
-        .losses
-        .iter()
-        .any(|loss| loss.code == StepLossCode::RegionVerticesRecovered.kind()));
+    let region = ir.geometry.regions[0].id.as_str();
+    for code in [
+        StepLossCode::RegionEdgesRecovered,
+        StepLossCode::RegionVerticesRecovered,
+    ] {
+        assert!(report
+            .losses
+            .iter()
+            .any(|loss| loss.code == code.kind() && loss.entity.as_deref() == Some(region)));
+    }
     let decoded = StepCodec::default()
         .decode(&mut Cursor::new(output), &DecodeOptions::default())
         .unwrap();
