@@ -6,8 +6,8 @@ use cadmpeg_core::serde_erase::json;
 #[test]
 fn schema_field_roles_keep_source_declarations_offsets_and_target_class() {
     let native = CatiaNative::decode(&standard_catpart_with_schema_field_roles(
-        &[8],
-        &[(8, 6)],
+        &[9],
+        &[(9, 6)],
         "body",
     ));
     let link = &native.schema_configuration_row_chains[0].links()[0];
@@ -40,7 +40,7 @@ fn schema_field_roles_keep_source_declarations_offsets_and_target_class() {
     let incidence = &role.incidences[0];
     assert_eq!(incidence.source_entity, source.id);
     assert_eq!(incidence.source_object, source.object_record);
-    assert_eq!(incidence.schema_ordinal, 8);
+    assert_eq!(incidence.schema_ordinal, 9);
     assert_eq!(
         incidence.schema_entry,
         source.value_schema_selections[0].entry
@@ -54,13 +54,13 @@ fn schema_field_roles_keep_source_declarations_offsets_and_target_class() {
 #[test]
 fn schema_field_roles_abstain_without_value_declaration_or_interval_target() {
     for (selectors, assignments, class) in [
-        (vec![], vec![(8, 6)], "body"),
-        (vec![], vec![(8, 6)], "_FirstRole"),
-        (vec![9], vec![(8, 6)], "body"),
+        (vec![], vec![(9, 6)], "body"),
+        (vec![], vec![(9, 6)], "_FirstRole"),
+        (vec![10], vec![(9, 6)], "body"),
         (vec![99], vec![(99, 6)], "body"),
-        (vec![8], vec![(8, 7)], "body"),
-        (vec![8], vec![(8, 99)], "body"),
-        (vec![8], vec![], "_FirstRole"),
+        (vec![9], vec![(9, 7)], "body"),
+        (vec![9], vec![(9, 99)], "body"),
+        (vec![9], vec![], "_FirstRole"),
     ] {
         let native = CatiaNative::decode(&standard_catpart_with_schema_field_roles(
             &selectors,
@@ -85,8 +85,8 @@ fn schema_field_roles_abstain_without_value_declaration_or_interval_target() {
 
 #[test]
 fn schema_field_roles_require_atom_targets() {
-    let mut bytes = standard_catpart_with_schema_field_roles(&[8], &[(8, 6)], "body");
-    let payload = [0x32, 8, 0, 0, 0, 0x80, 6, 0, 0, 0, 0xfe];
+    let mut bytes = standard_catpart_with_schema_field_roles(&[9], &[(9, 6)], "body");
+    let payload = [0x32, 9, 0, 0, 0, 0x80, 6, 0, 0, 0, 0xfe];
     let at = bytes
         .windows(payload.len())
         .position(|part| part == payload)
@@ -111,8 +111,8 @@ fn schema_field_roles_require_atom_targets() {
 #[test]
 fn schema_field_roles_keep_duplicate_occurrences_and_declarations() {
     let native = CatiaNative::decode(&standard_catpart_with_schema_field_roles(
-        &[8, 8],
-        &[(8, 6), (8, 6)],
+        &[9, 9],
+        &[(9, 6), (9, 6)],
         "body",
     ));
     let role = &native.schema_configuration_row_chains[0].links()[0].field_roles[0];
@@ -134,8 +134,8 @@ fn schema_field_roles_keep_duplicate_occurrences_and_declarations() {
 #[test]
 fn schema_field_roles_preserve_ambiguous_names_without_selecting_one() {
     let native = CatiaNative::decode(&standard_catpart_with_schema_field_roles(
-        &[8, 9],
-        &[(8, 6), (9, 6)],
+        &[9, 10],
+        &[(9, 6), (10, 6)],
         "body",
     ));
     let role = &native.schema_configuration_row_chains[0].links()[0].field_roles[0];
@@ -167,8 +167,8 @@ fn schema_field_roles_require_unique_same_graph_paired_records() {
         "target-pair-mismatch",
     ] {
         let mut native = CatiaNative::decode(&standard_catpart_with_schema_field_roles(
-            &[8],
-            &[(8, 6)],
+            &[9],
+            &[(9, 6)],
             "body",
         ));
         match control {
@@ -277,8 +277,8 @@ fn schema_field_roles_require_unique_same_graph_paired_records() {
 #[test]
 fn schema_field_roles_roundtrip_and_reject_forged_derived_metadata() {
     let native = CatiaNative::decode(&standard_catpart_with_schema_field_roles(
-        &[8],
-        &[(8, 6)],
+        &[9],
+        &[(9, 6)],
         "body",
     ));
     let mut namespace = cadmpeg_ir::NativeNamespace::default();
@@ -309,8 +309,8 @@ fn schema_field_roles_roundtrip_and_reject_forged_derived_metadata() {
 #[test]
 fn schema_field_roles_charge_retained_metadata_before_copying() {
     let mut native = CatiaNative::decode(&standard_catpart_with_schema_field_roles(
-        &[8],
-        &[(8, 6)],
+        &[9],
+        &[(9, 6)],
         "body",
     ));
     let error = crate::test_support::with_retained_limit(0, |ctx| {
@@ -330,8 +330,8 @@ fn schema_field_roles_charge_retained_metadata_before_copying() {
 #[test]
 fn field_role_name_has_one_absence_spelling() {
     let native = CatiaNative::decode(&standard_catpart_with_schema_field_roles(
-        &[8],
-        &[(8, 6)],
+        &[9],
+        &[(9, 6)],
         "body",
     ));
     let role = &native.schema_configuration_row_chains[0].links()[0].field_roles[0];

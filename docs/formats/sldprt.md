@@ -1446,7 +1446,7 @@ A nonempty Keywords parameter value with no scalar literal, operator, grouping d
 
 A `Config-N-ResolvedFeatures` lane supplies the evaluated parameter state for configuration slot `N`. Scalars from configuration-scoped lanes do not replace the document-level parameter value or its native identity. Every evaluable document expression and every scalar resolved in the scoped lane contributes its typed value to that configuration's parameter state. A dependency-free document expression has the same evaluated value in every resolved configuration unless that configuration supplies a typed scalar override.
 
-The same lane supplies configuration-local feature operation state. Feature classes, operation discriminators, compact termination records, profile adjacency, path references, and selection records are evaluated within their `Config-N-ResolvedFeatures` lane. Sketch geometry and relation records in the lane belong to the configuration-local sketch owner and sketch identity. Configuration-local records do not define document-global feature semantics unless every applicable lane yields the same state. The base definition of a feature in the design is the active configuration's: where the lanes state an extrusion or a revolution otherwise, its base is what the active configuration's lane states. A value that the active configuration's lane does not store for the feature is the one that every lane that stores it states. The base suppression of a feature is the suppression flag of the active configuration's lane (§2.3). A configuration whose lane's flag differs from the base suppression suppresses or builds the feature in that configuration. The decoder gives precedence to a `Suppressed` attribute of the feature's Keywords element with the value `1`, `true` or `True`: it suppresses the feature in every configuration, states no suppression of a configuration, and reports `design.suppression-lane-disagreement` for each lane whose flag of the feature is `0`. Where the active configuration's lane gives no flag, the base suppression is the Keywords suppression. Where a configuration has no lane, or its lane gives no flag of the feature, the feature keeps the base suppression there, and the decoder reports `design.configuration-suppression-unread` (open item DI-110). Where the lane of another configuration states another kind of end of an extrusion, or another operation of an extrusion or a revolution, the feature has a definition of its own in that configuration: the base with that alternative. A dimension or a selection of that lane gives no definition. A lane that holds the feature with an end or an operation that is not read gives none. A resolved configuration carries one evaluated feature state for every document feature. The bodies a feature produces in a configuration are the bodies of that configuration's `Config-N-Partition` whose faces carry a `FACE_ID_2001` list that names the feature as producer, or whose `LAST_BODY_MODIFYING_FEATURE_ID` names the feature (§5). When the active partition is an empty partition/deltas model, the active configuration's bodies are the bodies of its `Config-N-FeatureBodies/LocalBodies` streams (§3.3). What a `Config-N-FeatureBodies` stream states for a configuration that is not active and whose partition holds no body or is missing is open (DI-84).
+The same lane supplies configuration-local feature operation state. Feature classes, operation discriminators, compact termination records, profile adjacency, path references, and selection records are evaluated within their `Config-N-ResolvedFeatures` lane. Sketch geometry and relation records in the lane belong to the configuration-local sketch owner and sketch identity. Configuration-local records do not define document-global feature semantics unless every applicable lane yields the same state. The base definition of a feature in the design is the active configuration's: where the lanes state an extrusion or a revolution otherwise, its base is what the active configuration's lane states. A value that the active configuration's lane does not store for the feature is the one that every lane that stores it states. The base suppression of a feature is the suppression flag of the active configuration's lane (§2.3). A configuration whose lane's flag differs from the base suppression suppresses or builds the feature in that configuration. The decoder gives precedence to a `Suppressed` attribute of the feature's Keywords element with the value `1`, `true` or `True`: it suppresses the feature in every configuration, states no suppression of a configuration, and reports `design.suppression-lane-disagreement` for each lane whose flag of the feature is `0`. Where the active configuration's lane gives no flag, the base suppression is the Keywords suppression. Where a configuration has no lane, or its lane gives no flag of the feature, the feature keeps the base suppression there, and the decoder reports `design.configuration-suppression-unread` (open item DI-110). Where the lane of another configuration states another kind of end of an extrusion, or another operation of an extrusion or a revolution, the feature has a definition of its own in that configuration: the base with that alternative. A dimension or a selection of that lane gives no definition. A lane that holds the feature with an end or an operation that is not read gives none. A resolved configuration carries one evaluated feature state for every document feature. The bodies a feature produces in a configuration are the bodies of that configuration's `Config-N-Partition` whose faces carry a `FACE_ID_2001` list that names the feature as producer, or whose `LAST_BODY_MODIFYING_FEATURE_ID` names the feature (§5). When the active partition is an empty partition/deltas model, the active configuration's bodies are the bodies of its `Config-N-FeatureBodies/LocalBodies` streams (§3.3). When a configuration's partition holds geometry, any `Config-N-FeatureBodies/LocalBodies` entry whose stored flag is `0` also belongs to that configuration (§3.3); an entry whose stored flag is `1` holds an import input whose result the partition already stores. What a `Config-N-FeatureBodies` stream states for a configuration that is not active and whose partition holds no body or is missing is open (DI-84).
 
 A configuration-local offset datum plane that omits its support reference, or retains a valid support frame with an unresolved face selector, reuses the document-level datum reference when that reference is resolved and its support frame matches. A feature reference includes its preceding datum-plane dependency. A resolved face reference preserves its selected face identity. A missing or nonmatching frame remains unresolved.
 
@@ -3524,18 +3524,10 @@ to the corresponding compound stream, with ASCII case-insensitive section
 names and either path separator.
 
 `Config-<N>-FeatureBodies/LocalBodies` holds the bodies an Imported feature owns. It starts with a
-`u32` LE count, which equals the stream count, i.e. one body per feature.
-
-Per feature, an MFC CString name (`ff fe ff`, a length byte, UTF-16LE), followed by one of two
-framings:
-
-| form | after the name |
-|---|---|
-| solid Imported, SW 2012 and later | `u32 0`, `u32` body count, then per body `00×5`, `u32 L`, `u8 0` |
-| pre-2012 CFB, and `Surface-Imported` | `00×5`, `u32 L`, `u8 0`; no body count |
-
-In both forms `L` is the chained section's `chain_len + 5`, and the chained Parasolid section (§3)
-follows; it carries one plain transmit stream.
+`u32` LE entry count. Each entry holds an MFC `CString` name (`ff fe ff`, a `u8` UTF-16 code-unit
+count or `ff` followed by a `u16` LE count, then the UTF-16LE code units), a `u32` LE state flag,
+`u8 0`, `u32` LE `L`, `u8 0`, and a chained Parasolid section (§3) whose `chain_len` satisfies
+`L = chain_len + 5` and carries one plain transmit stream.
 
 A plain stream's description is `: TRANSMIT FILE created by modeller …`, naming neither
 partition nor deltas.
@@ -3546,9 +3538,10 @@ LocalBodies streams are present, the empty partition can stand without a
 `Config-<N>-Deltas` stream.
 
 **The bodies are independent.** Each stream reuses the same small attribute ids; each stream is its
-own site, never a partition with its deltas. A partition that carries geometry
-is the result of the features that follow the import, and its LocalBodies are then that
-import's input, not the part.
+own site, never a partition with its deltas. When `Contents/Config-<N>-Partition` holds geometry,
+each entry's `u32` state flag tells whether the partition stores that imported body: flag `1`
+marks an import input whose result is in the partition, and flag `0` marks an untouched imported
+body that stays in `LocalBodies` beside the partition bodies.
 
 **Tolerance fields.** The FACE, EDGE and VERTEX `tolerance` fields hold the
 missing-tolerance sentinel of [`parasolid.md`](parasolid.md) §5.1 or a real

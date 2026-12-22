@@ -2222,6 +2222,14 @@ pub(crate) struct CatiaCatalog {
     pub(crate) entries: Vec<CatiaCatalogEntry>,
 }
 
+impl CatiaCatalog {
+    /// The entry a fixed-width `32 <u32le>` selector of a `7C05` or `7C0A` record names.
+    fn selected_entry(&self, selector: u32) -> Option<&CatiaCatalogEntry> {
+        self.entries
+            .get(usize::try_from(selector.checked_sub(1)?).ok()?)
+    }
+}
+
 // The stored header carries no entries until the entry arena is joined.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 struct CatiaCatalogWire {
@@ -2289,7 +2297,7 @@ pub(crate) struct CatiaCatalogEntry {
 pub(crate) struct CatiaDefinitionSchemaSelection {
     /// Byte offset of the selector marker within the definition prefix.
     pub(crate) offset: u64,
-    /// Stored zero-based source-schema ordinal.
+    /// Stored one-based source-schema ordinal.
     pub(crate) ordinal: u32,
     /// Selected catalog entry when the ordinal is in range.
     #[serde(
@@ -2341,7 +2349,7 @@ fn payload_field_keys(
                 return None;
             };
             let selector = entity_table::DefinitionSchemaSelector {
-                value: value.checked_sub(1)?,
+                value: *value,
                 offset: *offset,
             };
             Some((selector, *target))
@@ -2354,7 +2362,7 @@ fn payload_field_keys(
 pub(crate) struct CatiaEntityValueSchemaSelection {
     /// Byte offset of the selector marker within the value payload.
     pub(crate) offset: u64,
-    /// Stored zero-based source-schema ordinal.
+    /// Stored one-based source-schema ordinal.
     pub(crate) ordinal: u32,
     /// Selected catalog entry.
     pub(crate) entry: String,
@@ -2399,7 +2407,7 @@ pub(crate) struct CatiaEntitySchemaValue {
     /// Byte offset of the selector within its definition or value payload.
     #[serde(default)]
     pub(crate) offset: u64,
-    /// Stored zero-based source-schema ordinal.
+    /// Stored one-based source-schema ordinal.
     #[serde(default)]
     pub(crate) ordinal: u32,
     /// Selected source-schema entry.
@@ -2603,7 +2611,7 @@ pub(crate) enum CatiaEntitySuffixPayload {
         /// Byte offset of the selector marker within the record suffix.
         #[serde(default)]
         selector_offset: u64,
-        /// Stored zero-based source-schema ordinal.
+        /// Stored one-based source-schema ordinal.
         selector: u32,
         /// Typed value following the selector.
         value: CatiaEntitySuffixSchemaValue,
@@ -2699,7 +2707,7 @@ pub(crate) struct CatiaEntitySuffixSchemaSelection {
     /// Byte offset of the selector marker within the record suffix.
     #[serde(default)]
     pub(crate) offset: u64,
-    /// Stored zero-based source-schema ordinal.
+    /// Stored one-based source-schema ordinal.
     pub(crate) ordinal: u32,
     /// Selected catalog entry.
     pub(crate) entry: String,
@@ -2732,7 +2740,7 @@ pub(crate) enum CatiaEntitySuffixSchemaValue {
         /// Byte offset of the selector marker within the record suffix.
         #[serde(default)]
         offset: u64,
-        /// Stored zero-based source-schema ordinal.
+        /// Stored one-based source-schema ordinal.
         ordinal: u32,
         /// Catalog class selected by `ordinal`.
         #[serde(flatten)]
@@ -3581,7 +3589,7 @@ impl TryFrom<CatiaReferenceSignatureCohortWire> for CatiaReferenceSignatureCohor
 /// Cohort-level schema incidence selected after the `_SpecList` marker.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct CatiaReferenceSignatureSchemaSelection {
-    /// Stored zero-based source-schema ordinal.
+    /// Stored one-based source-schema ordinal.
     ordinal: u32,
     /// Selected catalog entry.
     entry: String,
@@ -5043,12 +5051,13 @@ fn design_parallel_reference_table(
             declared_count,
             items,
             offset: list_offset,
+            ..
         }, middle @ .., PayloadField::Terminator] = record.payload.fields.as_slice()
         else {
             return Ok(None);
         };
-        if *declared_count < 2
-            || usize::try_from(*declared_count).ok() != Some(items.len())
+        if items.len() < 2
+            || object_graph::complete_list_members(*declared_count, items).is_none()
             || !middle
                 .iter()
                 .all(|field| matches!(field, PayloadField::Atom { .. }))
@@ -5198,27 +5207,25 @@ fn payload_references(
                 declared_count,
                 items,
                 offset,
-            } if usize::try_from(*declared_count).ok() == Some(items.len()) => {
-                Some((items.as_slice(), *offset))
-            }
+                ..
+            } => object_graph::complete_list_members(*declared_count, items)
+                .map(|members| (members, *offset)),
             _ => None,
         };
         single
             .into_iter()
-            .chain(list.into_iter().flat_map(|(items, list_offset)| {
-                items
-                    .iter()
+            .chain(list.into_iter().flat_map(|(members, list_offset)| {
+                members
                     .enumerate()
-                    .filter_map(move |(item_ordinal, item)| match item {
-                        ListItem::Reference { value, offset } => Some((
-                            *value,
-                            *offset,
+                    .map(move |(item_ordinal, (value, offset))| {
+                        (
+                            value,
+                            offset,
                             CatiaObjectRecordReferenceSource::ListItem {
                                 list_payload_offset: u64_from_index(list_offset),
                                 item_ordinal: u64_from_index(item_ordinal),
                             },
-                        )),
-                        ListItem::Atom { .. } => None,
+                        )
                     })
             }))
     })
@@ -5279,9 +5286,7 @@ fn definition_schema_selections(
 ) -> Result<Vec<CatiaDefinitionSchemaSelection>, CodecError> {
     let mut selections = Vec::new();
     for selector in selectors {
-        let catalog_entry = usize::try_from(selector.value)
-            .ok()
-            .and_then(|ordinal| catalog?.entries.get(ordinal));
+        let catalog_entry = catalog.and_then(|catalog| catalog.selected_entry(selector.value));
         if let Some(entry) = catalog_entry {
             charge_class_text(ctx, &entry.id, &entry.value)?;
         }
@@ -5312,10 +5317,7 @@ fn entity_value_schema_selections(
             let value_block::ValueField::SchemaSelector { ordinal, .. } = field else {
                 return None;
             };
-            usize::try_from(*ordinal)
-                .ok()
-                .filter(|ordinal| *ordinal < catalog.entries.len())
-                .map(|_| index)
+            catalog.selected_entry(*ordinal).map(|_| index)
         })
         .collect::<Vec<_>>();
     let mut packets_by_start = packets
@@ -5329,10 +5331,7 @@ fn entity_value_schema_selections(
         let value_block::ValueField::SchemaSelector { ordinal, offset } = &fields[*index] else {
             continue;
         };
-        let Some(catalog_entry) = usize::try_from(*ordinal)
-            .ok()
-            .and_then(|ordinal| catalog.entries.get(ordinal))
-        else {
+        let Some(catalog_entry) = catalog.selected_entry(*ordinal) else {
             continue;
         };
         let value_end = selector_indices
@@ -5389,10 +5388,7 @@ fn entity_suffix_schema_selection(
     else {
         return Ok(None);
     };
-    let Some(entry) = usize::try_from(*selector)
-        .ok()
-        .and_then(|ordinal| catalog.and_then(|catalog| catalog.entries.get(ordinal)))
-    else {
+    let Some(entry) = catalog.and_then(|catalog| catalog.selected_entry(*selector)) else {
         return Ok(None);
     };
     let value = match value {
@@ -5410,9 +5406,7 @@ fn entity_suffix_schema_selection(
         CatiaEntitySuffixSchemaValue::SchemaSelector {
             offset, ordinal, ..
         } => {
-            let selected = usize::try_from(*ordinal)
-                .ok()
-                .and_then(|ordinal| catalog.and_then(|catalog| catalog.entries.get(ordinal)));
+            let selected = catalog.and_then(|catalog| catalog.selected_entry(*ordinal));
             if let Some(selected) = selected {
                 charge_class_text(ctx, &selected.id, &selected.value)?;
             }
