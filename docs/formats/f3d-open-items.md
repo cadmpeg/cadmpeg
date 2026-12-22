@@ -2216,6 +2216,18 @@ Bounded-face Chamfer members are tracked in DR-481.
 
 **Conflict.** None.
 
+### DR-4207. Participant bodies of a Hole that reaches further bodies
+
+**Question.** Does the participant group of a `Hole` hold the bodies that the user chooses, or the bodies that the hole cuts?
+
+**Known.** `f3d.md` §3.1 "The participant bodies of a `Hole`" gives the group and its members. The group can omit a body of the input state that the hole does not reach.
+
+**Need.** A design with two stacked bodies and one body apart from them, and a Hole through both stacked bodies: saves with no chosen participants, with one of the stacked bodies chosen, with both chosen, and with all three chosen.
+
+**Conflict.** None.
+
+**Note.** The decoder states the members of the group as the targets of the Hole.
+
 ### DR-470. Independent parameters of a partial Hole
 
 **Question.** Which Hole parameters remain active when the extent controls, parameter associations, or entry-treatment dimensions leave the complete construction unresolved, and which standard sizing controls define a neutral clearance or thread specification?

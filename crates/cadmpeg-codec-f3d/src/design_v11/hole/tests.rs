@@ -172,28 +172,104 @@ fn a_simple_hole_states_its_point_travel_diameter_and_depth() {
     assert_eq!(names(targets), [81]);
 }
 
+/// The type-table row that registers `entities` under `type_guid`.
+fn type_row(
+    type_guid: &str,
+    version: u32,
+    entities: &[u32],
+) -> crate::records::entity_header::SegmentType {
+    use crate::records::entity_header::{BaseTypeGuid, SegmentType, SegmentTypeData};
+    use crate::records::identity::ReferenceRun;
+    SegmentType::try_new(
+        "f3d:Design/MetaStream.dat:design-type#0".into(),
+        SegmentTypeData {
+            byte_offset: 0,
+            type_guid: type_guid.to_owned().try_into().unwrap(),
+            type_guid_offset: 0,
+            base_type_guid: BaseTypeGuid::Absent,
+            version,
+            version_offset: 0,
+            module: "Fusion".into(),
+            entities: ReferenceRun::located(
+                entities
+                    .iter()
+                    .map(|&entity| located(u64::from(entity)))
+                    .collect(),
+            ),
+        },
+    )
+    .unwrap()
+}
+
+/// The target records of a hole with `groups`, `None` where they are unread,
+/// and whether the hole notes an unverified participant body.
+fn target_records(
+    groups: Vec<DesignConstructionOperandGroup>,
+    row: Option<crate::records::entity_header::SegmentType>,
+) -> (Option<Vec<i64>>, bool) {
+    let mut document = Document::new([hole_scope(extent())])
+        .groups(groups)
+        .parameter("HoleDiameter", LENGTH, number(4.0))
+        .parameter("HoleDepth", LENGTH, number(10.0))
+        .parameter("TipAngle", ANGLE, number(std::f64::consts::PI));
+    document.records.design_face_operands.push(face());
+    document.records.design_types.extend(row);
+    let stated = document.stated();
+    let targets = hole(&stated).targets.as_ref().unwrap();
+    let records = if *targets == Targets::unread(Anchor::Input) {
+        assert!(stated.lost("the target bodies"));
+        None
+    } else {
+        let Targets::Selected(selection) = targets else {
+            panic!("expected selected bodies")
+        };
+        assert!(stated.complete(), "{:?}", stated.losses);
+        Some(names(selection))
+    };
+    (
+        records,
+        stated.noted(F3dLossCode::HoleParticipantBodyUnverified),
+    )
+}
+
 #[test]
 fn a_hole_names_every_member_of_its_body_group_as_a_target() {
-    let targets = |members: Option<&[u32]>| {
-        let mut document = Document::new([hole_scope(extent())])
-            .parameter("HoleDiameter", LENGTH, number(4.0))
-            .parameter("HoleDepth", LENGTH, number(10.0))
-            .parameter("TipAngle", ANGLE, number(std::f64::consts::PI));
-        document.records.design_face_operands.push(face());
-        if let Some(members) = members {
-            document = document.groups([group(1, 80, members, DesignOperandRole::BODIES_A)]);
-        }
-        let stated = document.stated();
+    use crate::records::feature::path_features::pipe::BODY_GUID;
+    for role in [DesignOperandRole::BODIES_A, DesignOperandRole::BODIES_B] {
+        let groups = || vec![group(1, 80, &[81, 91], role)];
+        assert_eq!(
+            target_records(groups(), Some(type_row(BODY_GUID, 1, &[81, 91]))),
+            (Some(vec![81, 91]), false)
+        );
+        // The type table does not register body 91.
+        assert_eq!(
+            target_records(groups(), Some(type_row(BODY_GUID, 1, &[81]))),
+            (Some(vec![81, 91]), true)
+        );
+    }
+}
+
+#[test]
+fn a_hole_without_one_group_of_whole_bodies_keeps_its_targets_unread() {
+    use crate::records::feature::path_features::pipe::BODY_GUID;
+    let bodies = |ordinal, record, role| group(ordinal, record, &[record + 1], role);
+    let one = || vec![bodies(1, 80, DesignOperandRole::BODIES_A)];
+    let other = "5662F619-2281-4AD9-93DC-1FCFDA1062E7";
+    for (groups, row) in [
+        (Vec::new(), None),
+        (vec![bodies(1, 80, DesignOperandRole::ROLE_0X5)], None),
         (
-            hole(&stated).targets.clone(),
-            stated.lost("the target bodies"),
-        )
-    };
-    let (Some(Targets::Selected(two)), false) = targets(Some(&[81, 91])) else {
-        panic!("expected two bodies")
-    };
-    assert_eq!(names(&two), [81, 91]);
-    assert_eq!(targets(None), (Some(Targets::unread(Anchor::Input)), true));
+            vec![
+                bodies(1, 80, DesignOperandRole::BODIES_A),
+                bodies(2, 90, DesignOperandRole::BODIES_B),
+            ],
+            Some(type_row(BODY_GUID, 1, &[81, 91])),
+        ),
+        (one(), Some(type_row(other, 1, &[81]))),
+        (one(), Some(type_row(BODY_GUID, 2, &[81]))),
+    ] {
+        assert_eq!(target_records(groups, row), (None, false));
+    }
 }
 
 /// The Design type table of the stream.

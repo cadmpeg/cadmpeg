@@ -537,6 +537,9 @@ pub(crate) enum F3dLossCode {
     /// faces of its role-0x4 body as candidates is read with that operand as
     /// no extent face.
     HoleThroughAllBodyFaceAssumed,
+    /// A participant body of a Hole is read as a whole body, and the type table
+    /// registers no record for it.
+    HoleParticipantBodyUnverified,
     /// A Hole with extent control 1 and a saved depth is read as Through All
     /// although its face operands are not only start faces.
     HoleThroughAllAssumed,
@@ -1821,6 +1824,7 @@ impl F3dLossCode {
             Self::HoleParametersIndependentAssumed => "feature.hole-parameters-independent-assumed",
             Self::HoleExtentLeadingWordAssumed => "feature.hole-extent-leading-word-assumed",
             Self::HoleThroughAllBodyFaceAssumed => "feature.hole-through-all-body-face-assumed",
+            Self::HoleParticipantBodyUnverified => "feature.hole-participant-body-unverified",
             Self::HoleThroughAllAssumed => "feature.hole-through-all-assumed",
             Self::HoleTerminationUnresolved => "feature.hole-termination-unresolved",
             Self::HoleStartFaceAssumed => "feature.hole-start-face-assumed",
@@ -2727,6 +2731,7 @@ impl F3dLossCode {
             | Self::HoleParametersIndependentAssumed
             | Self::HoleExtentLeadingWordAssumed
             | Self::HoleThroughAllBodyFaceAssumed
+            | Self::HoleParticipantBodyUnverified
             | Self::HoleThroughAllAssumed
             | Self::HoleStartFaceAssumed
             | Self::HoleTappedDiameterStored
@@ -3377,6 +3382,7 @@ impl F3dLossCode {
             | Self::HoleParametersIndependentAssumed
             | Self::HoleExtentLeadingWordAssumed
             | Self::HoleThroughAllBodyFaceAssumed
+            | Self::HoleParticipantBodyUnverified
             | Self::HoleThroughAllAssumed
             | Self::HoleStartFaceAssumed
             | Self::HoleTappedDiameterStored
@@ -4167,6 +4173,7 @@ mod tests {
                 "feature.hole-parameters-independent-assumed",
                 "feature.hole-extent-leading-word-assumed",
                 "feature.hole-through-all-body-face-assumed",
+                "feature.hole-participant-body-unverified",
                 "feature.hole-through-all-assumed",
                 "feature.hole-termination-unresolved",
                 "feature.hole-start-face-assumed",
