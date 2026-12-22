@@ -656,7 +656,7 @@ pub(crate) enum F3dLossCode {
     DesignSketchDimensionUnbound,
     /// The design omits model parameters whose owner is unresolved.
     ParameterOwnerUnresolvedOmitted,
-    /// Model parameters of a joint origin with no timeline item are assumed to
+    /// Model parameters of a joint origin with no timeline position are assumed to
     /// be parameters of the one joint whose decoded operands name the joint
     /// origin.
     ParameterJointOriginOwnerAssumed,

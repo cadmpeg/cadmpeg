@@ -9,6 +9,7 @@ mod tests;
 
 use std::collections::{HashMap, HashSet};
 
+use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::ids::{FeatureId, ParameterId};
 use cadmpeg_ir::design::units::Quantity;
@@ -123,8 +124,8 @@ impl Owner {
 pub(crate) enum Host {
     /// The Hole of the one Thread scope that names that Hole.
     Hole(FeatureId),
-    /// The joint of the one decoded scope whose operand names a `JointOrigin`
-    /// scope with no timeline item.
+    /// The joint of the one joint scope whose decoded operand names a
+    /// `JointOrigin` scope with no timeline position.
     Joint(FeatureId),
 }
 
@@ -241,7 +242,7 @@ pub(crate) fn read(
         if let Some(ordinal) = feature_order.get(&joint).copied() {
             feature_order.insert(feature.clone(), ordinal);
         }
-        joint_origins.insert(key, (feature, joint));
+        joint_origins.insert(key, (origin, feature, joint));
     }
     let owners = inputs
         .owners
@@ -261,6 +262,9 @@ pub(crate) fn read(
         .collect::<HashMap<_, _>>();
     let mut names = HashMap::<_, usize>::new();
     for parameter in inputs.parameters {
+        if NonBlankString::new(parameter.name().to_owned()).is_none() {
+            continue;
+        }
         if let Some(stream) = native_stream(&parameter.id) {
             *names.entry((stream, parameter.name())).or_default() += 1;
         }
@@ -297,8 +301,9 @@ pub(crate) fn read(
                 if names.get(&(stream, record.name())) != Some(&1) {
                     return None;
                 }
-                let (feature, joint) =
-                    joint_origins.get(&(stream, owner.scope_record_index()))?;
+                let (_, feature, joint) = joint_origins
+                    .get(&(stream, owner.scope_record_index()))
+                    .filter(|(origin, ..)| origin.names_owner(owner))?;
                 let role = (0..)
                     .zip(OPERAND_ROLES)
                     .find(|(_, role)| *role == record.source_kind_str())?
@@ -412,8 +417,8 @@ fn hole_threads(scopes: &[DesignParameterScope]) -> HashMap<(&str, u32), u32> {
 }
 
 /// The `Assemble` record that names each `JointOrigin` scope of its stream by
-/// an operand frame or as its datum envelope, where no other joint scope
-/// does, by the stream and the `JointOrigin` scope.
+/// an operand frame, where no other joint scope names it by an operand frame
+/// or as its datum envelope, by the stream and the `JointOrigin` scope.
 fn operand_origins(scopes: &[DesignParameterScope]) -> Vec<((&str, &DesignParameterScope), u32)> {
     let mut joints = HashMap::<(&str, u32), HashMap<u32, DesignFeatureKind>>::new();
     for joint in scopes {

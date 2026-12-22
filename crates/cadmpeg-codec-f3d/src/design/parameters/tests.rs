@@ -287,7 +287,7 @@ fn a_parameter_of_the_thread_of_a_hole_records_the_hole() {
 
 mod joint_origins {
     use crate::design::parameters::{read, Host, Inputs, Owner, Parameter};
-    use crate::design::test_support::synthetic_feature_timelines;
+    use crate::design::test_support::{name_scope_references, synthetic_feature_timelines};
     use crate::record_ids::neutral_feature_id;
     use crate::records::feature::assembly::{
         DesignAssemblyAlignment, DesignAssemblyAlignmentForm, DesignAssemblyOperandFrame,
@@ -296,7 +296,9 @@ mod joint_origins {
     use crate::records::feature::scope::{
         DesignFeatureKind, DesignParameterScope, DesignScopePayload,
     };
-    use crate::records::parameters::{DesignParameterOwner, DesignParameterOwnerWire};
+    use crate::records::parameters::{
+        DesignParameter, DesignParameterOwner, DesignParameterOwnerWire,
+    };
     use crate::records::sketch_placement::SketchPlacementMatrix;
 
     fn id(stream: &str, record: u32) -> String {
@@ -387,11 +389,31 @@ mod joint_origins {
             ));
             owners.push(owner(record + 1, *scope, local_ordinal));
         }
+        let mut scopes = scopes.to_vec();
+        for origin in &mut scopes {
+            if origin.kind() == DesignFeatureKind::JointOrigin {
+                let listed = owners
+                    .iter()
+                    .filter(|owner| owner.scope_record_index() == origin.record_index)
+                    .map(DesignParameterOwner::record_index)
+                    .collect::<Vec<_>>();
+                name_scope_references(origin, listed);
+            }
+        }
+        read_records(&scopes, listed, &parameters, &owners)
+    }
+
+    fn read_records(
+        scopes: &[DesignParameterScope],
+        listed: &[DesignParameterScope],
+        parameters: &[DesignParameter],
+        owners: &[DesignParameterOwner],
+    ) -> Vec<Parameter> {
         let timelines = synthetic_feature_timelines(listed);
         read(
             &Inputs {
-                parameters: &parameters,
-                owners: &owners,
+                parameters,
+                owners,
                 scopes,
                 ordinals: crate::design::features::ordinals(scopes, &timelines),
                 ..Inputs::default()
@@ -453,9 +475,11 @@ mod joint_origins {
                 joint_origin_scope_record_index: 20,
             },
         );
-        let host = Host::Joint(neutral_feature_id(&envelope));
         let scopes = [envelope.clone(), origin(20)];
-        assert_eq!(owned_by(&scopes, &scopes[..1]).1, Some(host));
+        assert_eq!(
+            owned_by(&scopes, &scopes[..1]),
+            (Owner::Feature(neutral_feature_id(&scopes[1])), None)
+        );
         let scopes = [joint("Design", 10, [20, 30]), envelope, origin(20)];
         assert_eq!(
             owned_by(&scopes, &scopes[..1]),
@@ -609,6 +633,81 @@ mod joint_origins {
             let scopes = [joint("Design", 10, [20, 30]), group(third), origin(20)];
             assert_eq!(owned_by(&scopes, &scopes[..2]).1.is_some(), hosted);
         }
+    }
+
+    /// The owner record names the joint origin, whose reference table does not
+    /// name the owner record.
+    #[test]
+    fn a_detached_owner_gives_its_parameter_no_joint() {
+        let mut scopes = [joint("Design", 10, [20, 30]), origin(20)];
+        let parameters = [super::parameter_of_kind(
+            "OffsetX",
+            101,
+            "d1",
+            "2",
+            Some(102),
+        )];
+        let owners = [owner(102, 20, 0)];
+        for named in [false, true] {
+            if named {
+                name_scope_references(&mut scopes[1], [102]);
+            }
+            let stated = read_records(&scopes, &scopes[..1], &parameters, &owners);
+            assert_eq!(stated[0].host.is_some(), named);
+            assert_eq!(stated[0].owner == Owner::Unresolved(102), !named);
+        }
+    }
+
+    #[test]
+    fn a_joint_takes_no_parameter_with_a_blank_name() {
+        let scopes = [joint("Design", 10, [20, 30]), origin(20)];
+        let stated = stated(&scopes, &scopes[..1], 0, &[("OffsetX", " ", "2", 20)]);
+        assert_eq!(stated[0].owner, Owner::Unresolved(102));
+        assert_eq!(stated[0].host, None);
+    }
+
+    #[test]
+    fn a_user_parameter_with_the_name_keeps_a_parameter_from_the_joint_only_in_its_stream() {
+        let mut scopes = [joint("Design", 10, [20, 30]), origin(20)];
+        name_scope_references(&mut scopes[1], [102]);
+        let operand = super::parameter_of_kind("OffsetX", 101, "d1", "2", Some(102));
+        let user = super::parameter(1, "d1", "2", None);
+        let mut other = user.clone();
+        other.id = "f3d:Other/BulkStream.dat:design-parameter#1".into();
+        for (user, taken) in [(user, false), (other, true)] {
+            let parameters = [user, operand.clone()];
+            let stated = read_records(&scopes, &scopes[..1], &parameters, &[owner(102, 20, 0)]);
+            let operand = stated.iter().find(|found| found.role.is_some()).unwrap();
+            assert_eq!(operand.host.is_some(), taken);
+        }
+    }
+
+    /// The parameters of a joint operand and the parameters of the document
+    /// are ordered apart, and the latter keep their order.
+    #[test]
+    fn the_document_parameters_keep_their_order_beside_the_parameters_of_a_joint_operand() {
+        let mut scopes = [joint("Design", 10, [20, 30]), origin(20)];
+        name_scope_references(&mut scopes[1], [102]);
+        let parameters = [
+            super::parameter(100, "Width", "Depth * 2", None),
+            super::parameter_of_kind("OffsetX", 101, "d1", "Width", Some(102)),
+            super::parameter(110, "Depth", "2", None),
+            super::parameter(120, "Height", "2", None),
+        ];
+        let order = |listed: &[DesignParameterScope]| {
+            let mut stated = read_records(&scopes, listed, &parameters, &[owner(102, 20, 0)]);
+            let hosted = stated.iter().any(|parameter| parameter.host.is_some());
+            stated.retain(|parameter| parameter.owner == Owner::Document);
+            let ids = stated.iter().map(|parameter| parameter.id.clone());
+            let ids = ids.collect::<Vec<_>>();
+            stated.sort_by_key(|parameter| parameter.ordinal);
+            let names = stated.into_iter().map(|parameter| parameter.name);
+            (hosted, ids, names.collect::<Vec<_>>())
+        };
+        let (hosted, ids, names) = order(&scopes[..1]);
+        assert!(hosted);
+        assert_eq!(names, ["Depth", "Height", "Width"]);
+        assert_eq!(order(&[]), (false, ids, names));
     }
 
     /// The name `d1` of two features binds to the one before the joint.

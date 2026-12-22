@@ -80,10 +80,11 @@ fn owned(
 }
 
 /// The design states the parameters of the joint and those of its operand as
-/// parameters of the joint feature, and omits none.
+/// parameters of the joint feature, and omits none. The projection adds no
+/// finding of the native validation.
 #[test]
 fn the_design_states_the_operand_parameters_of_a_joint_on_the_joint() {
-    let scopes = [
+    let mut scopes = [
         joint(),
         scope(STREAM, DesignFeatureKind::JointOrigin, ORIGIN),
     ];
@@ -94,10 +95,11 @@ fn the_design_states_the_operand_parameters_of_a_joint_on_the_joint() {
     ]
     .into_iter()
     .unzip();
+    crate::design::test_support::name_scope_references(&mut scopes[1], [111, 121]);
     let mut ir = cadmpeg_ir::CadIr::empty();
     cadmpeg_ir::examples::add_document_root(&mut ir);
     let mut losses = Vec::new();
-    crate::test_support::with_decode_context(|ctx| {
+    let stored = crate::test_support::with_decode_context(|ctx| {
         let native = ir.native.namespace_mut(cadmpeg_ir::codec_id!("f3d"));
         native
             .set_arena(ctx, "design_parameter_scopes", &scopes)
@@ -115,6 +117,7 @@ fn the_design_states_the_operand_parameters_of_a_joint_on_the_joint() {
                 &[timeline(STREAM, 0, &[u64::from(JOINT)])],
             )
             .unwrap();
+        let stored = crate::validate::validate_native(ctx, &ir).unwrap();
         crate::design_v11::project(
             ctx,
             &mut ir,
@@ -125,6 +128,7 @@ fn the_design_states_the_operand_parameters_of_a_joint_on_the_joint() {
             &mut losses,
         )
         .unwrap();
+        stored
     });
     let joint = crate::record_ids::neutral_feature_id(&scopes[0]);
     let stated = ir
@@ -161,5 +165,5 @@ fn the_design_states_the_operand_parameters_of_a_joint_on_the_joint() {
     let findings = crate::test_support::with_decode_context(|ctx| {
         crate::validate::validate_native(ctx, &ir).unwrap()
     });
-    assert!(findings.is_empty(), "findings: {findings:?}");
+    assert_eq!(findings, stored);
 }

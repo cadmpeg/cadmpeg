@@ -268,6 +268,23 @@ fn a_joint_origin_parameter_belongs_to_its_joint_with_an_assumed_owner() {
     assert!(losses
         .iter()
         .all(|loss| loss.code != F3dLossCode::ParameterJointOriginOwnerAssumed.kind()));
+    for scopes in [&scopes, &BTreeMap::new()] {
+        let mut losses = Vec::new();
+        let features = scopes.is_empty().then_some(JOINT).into_iter().collect();
+        let projected = super::project(
+            &stated[1..3],
+            &places,
+            scopes,
+            &BTreeSet::new(),
+            &features,
+            &mut losses,
+        );
+        assert!(projected.is_empty());
+        assert_eq!(
+            crate::test_support::loss_codes(&losses),
+            [F3dLossCode::ParameterOwnerUnresolvedOmitted.kind()]
+        );
+    }
 }
 
 /// A parameter whose owner is a Thread with no timeline item belongs to the

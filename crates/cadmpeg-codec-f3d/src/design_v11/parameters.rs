@@ -110,8 +110,9 @@ pub(crate) fn owner_places(
 /// is a Thread with no timeline item, where that Thread is the one that names
 /// a Hole of the timeline and every Thread of its stream is decoded, belongs
 /// to that Hole and takes no position. A placement parameter of a joint origin
-/// with no timeline item that has a `Host::Joint` belongs to that joint, takes
-/// no position, and is charged.
+/// that has a `Host::Joint` belongs to that joint, takes no position, and is
+/// charged. Where the design does not state the feature of that joint or the
+/// scope of the document, the owner of the parameter is unresolved.
 pub(crate) fn project(
     stated: &[Parameter],
     places: &HashMap<String, OwnerPlace>,
@@ -133,6 +134,7 @@ pub(crate) fn project(
                 return None;
             };
             let prefix = document_prefix(stream);
+            let assumed = matches!(parameter.host, Some(Host::Joint(_)));
             let owner = match &parameter.owner {
                 Owner::Document => None,
                 Owner::Feature(owner) if features.contains(owner.as_str()) => Some(owner),
@@ -143,7 +145,12 @@ pub(crate) fn project(
                 {
                     Some(host) => Some(host.feature()),
                     None => {
-                        outside.push(id);
+                        if assumed {
+                            &mut unresolved
+                        } else {
+                            &mut outside
+                        }
+                        .push(id);
                         return None;
                     }
                 },
@@ -155,7 +162,12 @@ pub(crate) fn project(
             let scope = match scopes.get(prefix) {
                 Some(scope) if owner.is_some() || !hosted.contains(prefix) => scope,
                 Some(_) | None => {
-                    unscoped.push(id);
+                    if assumed {
+                        &mut unresolved
+                    } else {
+                        &mut unscoped
+                    }
+                    .push(id);
                     return None;
                 }
             };
@@ -211,7 +223,7 @@ pub(crate) fn project(
         .collect::<Vec<_>>();
     if !joint_origins.is_empty() {
         losses.push(F3dLossCode::ParameterJointOriginOwnerAssumed.note(format!(
-            "{} model parameter(s) of joint origin(s) with no timeline item are assumed to be parameters, without a position, of the one joint whose decoded operands name the joint origin; a joint scope with no decoded operand is not compared: {}",
+            "{} model parameter(s) of joint origin(s) with no timeline position are assumed to be parameters, without a position, of the one joint whose decoded operands name the joint origin; a joint scope with no decoded operand is not compared: {}",
             joint_origins.len(),
             joint_origins.join(" ")
         )));
