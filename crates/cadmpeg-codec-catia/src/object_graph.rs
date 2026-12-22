@@ -1722,12 +1722,12 @@ fn is_field_key_value(bytes: &[u8], at: usize) -> bool {
         || is_tagged_reference(bytes, at)
 }
 
-/// Whether a complete reference tagged `81` starts at `at`. The fixed-width
-/// token after the tag is `80 <u32le>` or `32 <u32le>`.
+/// Whether a complete reference tagged `81` starts at `at`: the tag and a
+/// complete untagged reference, or the tag and `32 <u32le>`.
 fn is_tagged_reference(bytes: &[u8], at: usize) -> bool {
     bytes.get(at) == Some(&0x81)
-        && matches!(bytes.get(at + 1), Some(0x32 | 0x80 | 0x82..=0xe4))
-        && reference_value(bytes, at + 1).is_some_and(|(_, width)| at + 1 + width < bytes.len())
+        && (complete_reference(bytes, at + 1).is_some()
+            || (bytes.get(at + 1) == Some(&0x32) && at + 6 < bytes.len()))
 }
 
 fn reference_value(bytes: &[u8], at: usize) -> Option<(u32, usize)> {
