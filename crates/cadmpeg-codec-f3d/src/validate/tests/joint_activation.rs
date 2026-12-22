@@ -53,6 +53,7 @@ fn joint_activation_bytes_keep_their_record_layout() {
         word: 1,
         maximum: None,
         value: Some(0.0),
+        expression: None,
     });
     assert!(!joint_activation_offsets_hold(&word_one));
     let entries = |count: u64| {
@@ -75,6 +76,7 @@ fn a_joint_motion_holds_one_word_and_one_lane_for_each_freedom_or_none() {
         word: 2,
         maximum: None,
         value: Some(value),
+        expression: None,
     };
     let instance = |record, entry_words| DesignJointInstance {
         motion_record_index: record,
