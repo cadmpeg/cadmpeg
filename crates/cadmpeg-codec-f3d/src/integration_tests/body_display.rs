@@ -3,7 +3,9 @@
 
 use std::io::Cursor;
 
+use cadmpeg_ir::codec::write::{EncodeInput, Encoder};
 use cadmpeg_ir::codec::{Codec, DecodeOptions};
+use cadmpeg_ir::report::export::WritePath;
 use cadmpeg_test_support::EditableDecodeResult;
 
 use super::decode;
@@ -11,7 +13,6 @@ use crate::loss::F3dLossCode;
 use crate::records::presentation::BODY_PRESENTATION_TYPE_VERSION;
 use crate::test_support::body_display_fixture::{f3d_with_body_display, Display};
 use crate::test_support::native_fixture::f3d_native;
-use crate::test_support::plan_inherited_write;
 use crate::test_support::smbh_geometry_fixture::synthetic_geometry_smbh;
 use crate::F3dCodec;
 
@@ -64,7 +65,7 @@ fn the_display_flag_hides_a_body() {
 
 #[test]
 fn a_body_presentation_record_stores_the_display_flag_from_version_13() {
-    for (version, shown) in [(12, true), (13, false), (18, false)] {
+    for (version, shown) in [(12, true), (13, false), (18, false), (20, false)] {
         let display = Display {
             version,
             flag: 0,
@@ -114,29 +115,72 @@ fn the_opacity_of_a_body_without_a_colour_charges_a_loss() {
     assert_eq!(opacity_losses(&translucent), 1);
 }
 
+/// Decode the design of `display`, set the visibility of its body to `edited`,
+/// and write it. Returns the decoded written file and the number of charged
+/// assumptions on the display flag.
+fn write_visibility(display: Display, edited: bool) -> (EditableDecodeResult, usize) {
+    let bytes = f3d_with_body_display(&synthetic_geometry_smbh(), display);
+    let result = F3dCodec
+        .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
+        .expect("decode the generated design");
+    let (mut ir, _, fidelity) = result.into_parts();
+    ir.geometry.bodies[0].visible = Some(edited);
+    let mut written = Vec::new();
+    let report = F3dCodec
+        .plan(EncodeInput::new(&ir, Some(&fidelity)))
+        .and_then(|plan| plan.write_to(&mut written))
+        .expect("write the edited visibility");
+    assert!(matches!(report.write_path(), WritePath::Patched { .. }));
+    let code = F3dLossCode::WriterBodyDisplayAssumed.kind();
+    let assumed = report
+        .losses
+        .iter()
+        .filter(|loss| loss.code == code)
+        .count();
+    (decode(written), assumed)
+}
+
+/// The visibility of the browser node and the display flag of the one body.
+fn stored_flags(result: &EditableDecodeResult) -> (bool, Option<bool>) {
+    let native = f3d_native(result.ir());
+    let [visibility] = native.body_visibilities.as_slice() else {
+        panic!("one body visibility")
+    };
+    let shown = visibility.display.map(|display| display.shown);
+    (visibility.visible, shown)
+}
+
 /// An edit that hides a body clears its display flag and leaves its browser
 /// node, and an edit that shows it sets the flag again.
 #[test]
 fn a_visibility_edit_writes_the_display_flag() {
     for (flag, edited) in [(1, false), (0, true)] {
-        let bytes = f3d_with_body_display(&synthetic_geometry_smbh(), Display { flag, ..SHOWN });
-        let result = F3dCodec
-            .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
-            .expect("decode the generated design");
-        let (mut ir, _, fidelity) = result.into_parts();
-        ir.geometry.bodies[0].visible = Some(edited);
-        let mut written = Vec::new();
-        plan_inherited_write(&ir, &fidelity, &mut written).expect("write the edited visibility");
-        let written = decode(written);
+        let (written, assumed) = write_visibility(Display { flag, ..SHOWN }, edited);
         assert_eq!(visible(&written), Some(edited));
-        let native = f3d_native(written.ir());
-        let [visibility] = native.body_visibilities.as_slice() else {
-            panic!("one body visibility")
-        };
-        assert!(visibility.visible);
-        assert_eq!(
-            visibility.display.map(|display| display.shown),
-            Some(edited)
-        );
+        assert_eq!(stored_flags(&written), (true, Some(edited)));
+        assert_eq!(assumed, 0);
+    }
+}
+
+/// The meaning of the display flag of another record version is assumed, so an
+/// edit writes the browser node with it and charges the assumption.
+#[test]
+fn a_visibility_edit_of_another_record_version_writes_the_browser_node_and_charges() {
+    for version in [13, 18, 20] {
+        for (flag, edited) in [(1, false), (0, true)] {
+            let display = Display {
+                version,
+                flag,
+                ..SHOWN
+            };
+            let (written, assumed) = write_visibility(display, edited);
+            assert_eq!(visible(&written), Some(edited), "version {version}");
+            assert_eq!(
+                stored_flags(&written),
+                (edited, Some(edited)),
+                "version {version}"
+            );
+            assert_eq!(assumed, 1, "version {version}");
+        }
     }
 }

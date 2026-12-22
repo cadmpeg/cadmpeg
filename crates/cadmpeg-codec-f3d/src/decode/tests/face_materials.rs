@@ -103,16 +103,11 @@ fn repeated_complete_face_material_token_binds_once_without_loss() {
     );
 }
 
-/// The opacity of a body reaches the colour of a painted face, and the
-/// assumption is charged.
-#[test]
-fn a_translucent_body_fades_its_painted_face_and_charges_the_assumption() {
+/// Apply display members with opacity `0.5` to the first body of `ir`, and
+/// return the codes of the charged losses.
+fn halve_opacity(ir: &mut cadmpeg_ir::CadIr) -> Vec<cadmpeg_ir::report::loss::LossKind> {
     use crate::records::bodies::{BodyDisplay, BodyVisibility, BodyVisibilityWire};
 
-    let mut ir = cadmpeg_ir::examples::unit_cube().expect("synthetic cube");
-    let color = Color::new(0.25, 0.5, 0.75, 1.0);
-    ir.geometry.bodies[0].color = color;
-    ir.geometry.faces[0].color = color;
     let visibility = BodyVisibility::try_from(BodyVisibilityWire {
         id: "f3d:Breps/BREP.synthetic.smbh:body-visibility#3".to_owned(),
         body: ir.geometry.bodies[0].id.clone(),
@@ -131,18 +126,46 @@ fn a_translucent_body_fades_its_painted_face_and_charges_the_assumption() {
         }),
     })
     .expect("body visibility");
-    let losses = super::super::apply_body_opacities(&mut ir, &[visibility]);
+    super::super::apply_body_opacities(ir, &[visibility])
+        .into_iter()
+        .map(|loss| loss.code)
+        .collect()
+}
+
+/// The opacity of a body reaches the colour of a painted face, and the
+/// assumption is charged.
+#[test]
+fn a_translucent_body_fades_its_painted_face_and_charges_the_assumption() {
+    let mut ir = cadmpeg_ir::examples::unit_cube().expect("synthetic cube");
+    let color = Color::new(0.25, 0.5, 0.75, 1.0);
+    ir.geometry.bodies[0].color = color;
+    ir.geometry.faces[0].color = color;
+    let losses = halve_opacity(&mut ir);
     let faded = Color::new(0.25, 0.5, 0.75, 0.5);
     assert_eq!(ir.geometry.bodies[0].color, faded);
     assert_eq!(ir.geometry.faces[0].color, faded);
     assert_eq!(ir.geometry.faces[1].color, None);
-    let [loss] = losses.as_slice() else {
-        panic!("one loss: {losses:#?}")
-    };
     assert_eq!(
-        loss.code,
-        crate::loss::F3dLossCode::BodyDisplayAssumed.kind()
+        losses,
+        [crate::loss::F3dLossCode::BodyDisplayAssumed.kind()]
     );
+}
+
+/// The opacity of a body multiplies the alpha of a transparent colour, and
+/// the assumption is charged. An opaque colour charges nothing.
+#[test]
+fn a_translucent_body_with_a_transparent_colour_charges_the_assumption() {
+    let assumed = vec![crate::loss::F3dLossCode::BodyDisplayAssumed.kind()];
+    for (alpha, faded, charged) in [(1.0, 0.5, Vec::new()), (0.5, 0.25, assumed)] {
+        let mut ir = cadmpeg_ir::examples::unit_cube().expect("synthetic cube");
+        ir.geometry.bodies[0].color = Color::new(0.25, 0.5, 0.75, alpha);
+        let losses = halve_opacity(&mut ir);
+        assert_eq!(
+            ir.geometry.bodies[0].color,
+            Color::new(0.25, 0.5, 0.75, faded)
+        );
+        assert_eq!(losses, charged, "alpha {alpha}");
+    }
 }
 
 fn synthetic_body_presentation_payloads(entity: u64, body_name: &str) -> (Vec<u8>, Vec<u8>) {

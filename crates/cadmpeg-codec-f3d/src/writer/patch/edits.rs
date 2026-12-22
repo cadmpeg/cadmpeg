@@ -1852,9 +1852,30 @@ pub(super) fn validate_body_member_edits(
 pub(super) struct BodyVisibilityEdit {
     /// Offset of the hidden flag of the browser node.
     pub(super) hidden_flag: u64,
-    /// Offset of the display flag of the body-presentation record.
-    pub(super) display_flag: Option<u64>,
+    /// The display members of the body-presentation record before the edit.
+    pub(super) display: Option<crate::records::bodies::BodyDisplay>,
     pub(super) visible: bool,
+}
+
+/// The loss of the edits that change the display flag of a record version
+/// without settled display members.
+pub(super) fn assumed_body_display_loss(
+    edits: &BTreeMap<String, Vec<BodyVisibilityEdit>>,
+) -> Option<cadmpeg_ir::report::loss::LossNote> {
+    let assumed = edits
+        .values()
+        .flatten()
+        .filter(|edit| {
+            edit.display
+                .is_some_and(|display| !display.is_settled() && display.shown != edit.visible)
+        })
+        .count();
+    (assumed != 0).then(|| {
+        crate::loss::F3dLossCode::WriterBodyDisplayAssumed.note(format!(
+            "F3D writes the visibility of {assumed} body or bodies to the browser node and to the display flag of a body-presentation record of a type version other than {}; the flag is assumed to mean what it means in that version (DR-4238).",
+            crate::records::presentation::BODY_PRESENTATION_TYPE_VERSION
+        ))
+    })
 }
 
 pub(super) fn validate_body_visibility_edits(
@@ -1908,7 +1929,7 @@ pub(super) fn validate_body_visibility_edits(
             .or_default()
             .push(BodyVisibilityEdit {
                 hidden_flag: record.byte_offset,
-                display_flag: record.display.map(|display| display.flag_offset),
+                display: record.display,
                 visible,
             });
     }

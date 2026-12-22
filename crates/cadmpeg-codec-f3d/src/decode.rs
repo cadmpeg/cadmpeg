@@ -6802,7 +6802,8 @@ fn apply_body_opacities(
         .count();
     if assumed != 0 {
         losses.push(F3dLossCode::BodyDisplayAssumed.note(format!(
-            "{assumed} body or bodies are hidden or translucent by a body-presentation record of an earlier type version; its display members are assumed to mean what they mean in the current version (DR-4238)."
+            "{assumed} body or bodies are hidden or translucent by a body-presentation record of a type version other than {}; its display members are assumed to mean what they mean in that version (DR-4238).",
+            crate::records::presentation::BODY_PRESENTATION_TYPE_VERSION
         )));
     }
     let opacities = visibilities
@@ -6814,7 +6815,9 @@ fn apply_body_opacities(
     if opacities.is_empty() {
         return losses;
     }
-    let fade = |color: &mut Option<cadmpeg_ir::topology::Color>, opacity: f64| {
+    let mut transparent = 0_usize;
+    let mut fade = |color: &mut Option<cadmpeg_ir::topology::Color>, opacity: f64| {
+        transparent += usize::from(color.is_some_and(|color| color.a() < 1.0));
         let faded = color.and_then(|color| {
             cadmpeg_ir::topology::Color::new(color.r(), color.g(), color.b(), color.a() * opacity)
         });
@@ -6854,6 +6857,11 @@ fn apply_body_opacities(
         if let Some(opacity) = opacities.get(&body.id) {
             colorless += usize::from(!fade(&mut body.color, *opacity));
         }
+    }
+    if transparent != 0 {
+        losses.push(F3dLossCode::BodyDisplayAssumed.note(format!(
+            "The opacity of a body is assumed to multiply the alpha of {transparent} body or face colour(s) that are transparent themselves (DR-4238)."
+        )));
     }
     if colorless != 0 {
         losses.push(F3dLossCode::BodyOpacityNative.note(format!(

@@ -1411,7 +1411,8 @@ pub(crate) struct DecodedBodyVisibility {
 }
 
 /// The first type version of a body-presentation record whose display members
-/// are settled.
+/// are read. [`BodyDisplay::is_settled`] states the version with a settled
+/// meaning.
 const BODY_DISPLAY_FIRST_VERSION: u32 = 13;
 
 /// The display members of the body-presentation record of type version

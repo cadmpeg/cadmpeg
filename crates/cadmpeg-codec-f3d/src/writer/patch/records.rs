@@ -295,11 +295,13 @@ pub(super) fn patch_body_visibilities(
     edits: &[super::edits::BodyVisibilityEdit],
 ) -> Result<(), CodecError> {
     for edit in edits {
-        // A shown body needs both flags. The display flag alone hides one.
+        // A shown body needs both flags. A settled display flag alone hides one.
         let node = (edit.hidden_flag, !edit.visible);
-        let flags = match edit.display_flag {
-            Some(display) if edit.visible => vec![node, (display, true)],
-            Some(display) => vec![(display, false)],
+        let flags = match edit.display {
+            Some(display) if edit.visible || !display.is_settled() => {
+                vec![node, (display.flag_offset, edit.visible)]
+            }
+            Some(display) => vec![(display.flag_offset, false)],
             None => vec![node],
         };
         for (offset, value) in flags {

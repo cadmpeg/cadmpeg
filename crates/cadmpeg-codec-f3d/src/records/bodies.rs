@@ -672,11 +672,15 @@ pub(crate) struct BodyDisplay {
 }
 
 impl BodyDisplay {
+    /// Whether the members come from the record version with a settled meaning.
+    pub(crate) fn is_settled(self) -> bool {
+        self.record_version == crate::records::presentation::BODY_PRESENTATION_TYPE_VERSION
+    }
+
     /// Whether the members change the display of the body and come from a
-    /// record version without settled members.
+    /// record version without a settled meaning.
     pub(crate) fn is_assumed(self) -> bool {
-        self.record_version < crate::records::presentation::BODY_PRESENTATION_TYPE_VERSION
-            && (!self.shown || self.opacity < 1.0)
+        !self.is_settled() && (!self.shown || self.opacity < 1.0)
     }
 }
 
