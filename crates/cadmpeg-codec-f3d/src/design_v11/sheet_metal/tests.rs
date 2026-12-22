@@ -617,6 +617,30 @@ fn a_reference_framed_flange_up_to_an_object_states_no_distance() {
 }
 
 #[test]
+fn an_unnamed_height_datum_beside_an_object_is_charged() {
+    let located = |value| Some(Located { value, offset: 0 });
+    for (code, charged) in [(1, false), (2, false), (3, false), (4, true)] {
+        let stored = DesignReferenceEdgeFlange {
+            height_owner: located(20),
+            height_offset_owner: located(40),
+            height_target_group: located(120),
+            height_datum: located(code),
+            ..DesignReferenceEdgeFlange::default()
+        };
+        let stated = flange_document(DesignScopePayload::EdgeFlange(
+            DesignEdgeFlangeScope::ReferenceFramed(stored),
+        ))
+        .groups([group(2, 120, &[121], DesignOperandRole::ROLE_0X21)])
+        .stated();
+        assert_eq!(stated.lost("the height datum"), charged, "{code}");
+        assert_eq!(
+            sheet(&stated).native_options[&cadmpeg_ir::codec_name!("f3d:height_datum")],
+            NativeOption::Integer(Dimension::Literal(i64::from(code)))
+        );
+    }
+}
+
+#[test]
 fn a_height_target_in_a_group_of_another_role_states_no_height() {
     let located = |value| Some(Located { value, offset: 0 });
     let stored = DesignReferenceEdgeFlange {

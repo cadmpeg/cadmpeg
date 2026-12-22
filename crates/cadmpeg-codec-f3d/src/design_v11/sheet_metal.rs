@@ -665,7 +665,12 @@ pub(super) fn edge_flange(
             let code = match datum {
                 DesignSheetMetalHeightDatum::InnerFaces => 1,
                 DesignSheetMetalHeightDatum::OuterFaces => 2,
-                DesignSheetMetalHeightDatum::Unknown(code) => code,
+                DesignSheetMetalHeightDatum::Unknown(code) => {
+                    if code != 3 {
+                        source.unstated("the height datum");
+                    }
+                    code
+                }
             };
             native_options.insert(
                 cadmpeg_ir::codec_name!("f3d:height_datum"),
