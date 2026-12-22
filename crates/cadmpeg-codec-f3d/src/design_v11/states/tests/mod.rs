@@ -805,6 +805,7 @@ fn run_stopping(
     let mut carried = Vec::new();
     let mut stops = Vec::new();
     let mut marks = Marks::new();
+    let mut head_consumed = BTreeMap::new();
     let mut reader = Reader {
         workers: 1,
         projected_ends: 0,
@@ -816,7 +817,9 @@ fn run_stopping(
         pairs: &pairs,
         bindings: &[],
         body_states: &BTreeSet::new(),
+        digests: crate::design_v11::states::DigestCache::default(),
         losses: &mut losses,
+        head_consumed: &mut head_consumed,
     };
     stops.extend(
         reader

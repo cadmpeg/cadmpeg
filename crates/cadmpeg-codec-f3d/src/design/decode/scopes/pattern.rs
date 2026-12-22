@@ -128,11 +128,10 @@ pub(super) fn exact_rectangular_pattern_construction(
             .try_set_directions(directions)
             .map_err(CodecError::malformed)?;
     }
-    if construction
-        .directions()
-        .first()
-        .is_none_or(|record| record.distance_type != 7)
-    {
+    let spaced = construction
+        .distribution()
+        .is_some_and(|distribution| !distribution.total_extent.value);
+    if !spaced {
         match exact_rectangular_pattern_instances(
             bytes,
             records,
@@ -293,9 +292,9 @@ fn exact_pattern_direction_frame(
     use crate::layout::rectangular_pattern_linked_spacing_direction_record as linked;
     use crate::layout::rectangular_pattern_spacing_direction_record as spacing;
 
-    let distance_type = View::u32_le_at(bytes, start + frame::FIXED_EIGHT)?;
+    let entity_kind = View::u32_le_at(bytes, start + frame::ENTITY_KIND)?;
     let length = paired_at.checked_sub(start)?;
-    let shift = match (length, distance_type) {
+    let shift = match (length, entity_kind) {
         (frame::LEN, 8) => 0,
         (circular::LEN, circular::CONTROL_VALUE) if circular_axis => 0,
         (linked_circular::LEN, circular::CONTROL_VALUE)
@@ -303,7 +302,7 @@ fn exact_pattern_direction_frame(
         {
             1
         }
-        (spacing::LEN, 7 | 10) if bytes.get(start + spacing::SPACING_FLAG) == Some(&0) => 1,
+        (spacing::LEN, 7 | 8 | 10) if bytes.get(start + spacing::SPACING_FLAG) == Some(&0) => 1,
         (compact::LEN, 7 | 8)
         | (compact_extent::LEN, 8 | 10)
         | (linked::LEN, 7)
@@ -345,7 +344,7 @@ fn exact_pattern_direction_frame(
         || View::u32_le_at(bytes, after_tag) != Some(record_index)
         || bytes.get(start + frame::ZERO_RUN_10..start + frame::SELECTION_KIND) != Some(&[0; 10])
         || !matches!(selection_kind, 8 | 16)
-        || bytes.get(start + frame::ZERO_RUN_16..start + frame::FIXED_EIGHT) != Some(&[0; 16])
+        || bytes.get(start + frame::ZERO_RUN_16..start + frame::ENTITY_KIND) != Some(&[0; 16])
         || (!compact_spacing
             && !extent_form
             && (0..3).any(|lane| {
@@ -412,7 +411,7 @@ fn exact_pattern_direction_frame(
         record_index,
         selection_record_index,
         selection_kind,
-        distance_type,
+        entity_kind,
         origin: finite_reals_at(bytes, start + frame::ORIGIN)?,
         origin_offset: u64::try_from(start.checked_add(frame::ORIGIN)?).ok()?,
         displacement: finite_reals_at(bytes, start + frame::DISPLACEMENT)?,

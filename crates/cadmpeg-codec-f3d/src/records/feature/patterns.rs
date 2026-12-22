@@ -548,9 +548,9 @@ pub(crate) struct DesignRectangularPatternDirection {
     pub(crate) selection_record_index: u32,
     /// Selection kind `8` or `16`.
     pub(crate) selection_kind: u32,
-    /// Distance representation: 7 is adjacent spacing; 8 is total span; 10 is the flagged
-    /// compact form, whose payload distribution block states the distance form.
-    pub(crate) distance_type: u32,
+    /// Kind of the picked entity: 7 is a construction axis, 8 a model edge, and
+    /// 10 a sketch curve.
+    pub(crate) entity_kind: u32,
     /// Origin in source centimetres.
     pub(crate) origin: [FiniteReal; 3],
     /// Byte offset of the first origin coordinate.
@@ -578,7 +578,7 @@ cadmpeg_core::named_optional_field!(
 impl DesignRectangularPatternDirection {
     /// The unit direction of the displacement, before the extent sign applies.
     pub(crate) fn direction(&self) -> Option<UnitVector3> {
-        if !matches!(self.selection_kind, 8 | 16) || !matches!(self.distance_type, 7 | 8 | 10) {
+        if !matches!(self.selection_kind, 8 | 16) || !matches!(self.entity_kind, 7 | 8 | 10) {
             return None;
         }
         let vector = Vector3::from(self.displacement.map(FiniteReal::get));
@@ -838,13 +838,6 @@ impl DesignRectangularPatternConstruction {
     ) -> Result<(), &'static str> {
         if self.secondary_direction.is_some() && directions.len() != 1 {
             return Err("payload V direction requires one U direction record");
-        }
-        if directions.windows(2).any(|pair| {
-            pair[0].distance_type != pair[1].distance_type
-                && pair[0].distance_type != 10
-                && pair[1].distance_type != 10
-        }) {
-            return Err("direction records must use the same distance representation");
         }
         if !directions.is_empty() {
             if directions.len() != self.bound_direction_record_count() {
@@ -1492,7 +1485,7 @@ mod tests {
             record_index,
             selection_record_index: record_index + 3,
             selection_kind: 8,
-            distance_type: 8,
+            entity_kind: 8,
             origin: crate::test_support::reals([0.0, 0.0, 0.0]),
             origin_offset: 0,
             displacement: crate::test_support::reals(displacement),
@@ -1518,13 +1511,13 @@ mod tests {
         );
     }
     #[test]
-    fn a_distance_type_ten_record_can_pair_with_another_distance_type() {
+    fn directions_can_pick_entities_of_two_kinds() {
         let record =
-            |record_index, distance_type, displacement| super::DesignRectangularPatternDirection {
+            |record_index, entity_kind, displacement| super::DesignRectangularPatternDirection {
                 record_index,
                 selection_record_index: record_index + 3,
                 selection_kind: 8,
-                distance_type,
+                entity_kind,
                 origin: crate::test_support::reals([0.0, 0.0, 0.0]),
                 origin_offset: 0,
                 displacement: crate::test_support::reals(displacement),
@@ -1540,7 +1533,7 @@ mod tests {
             wire.v_extent = 1.0;
             wire
         };
-        for (first, second) in [(10, 7), (7, 10), (10, 8)] {
+        for (first, second) in [(10, 7), (7, 10), (10, 8), (7, 8), (8, 7)] {
             assert!(
                 DesignRectangularPatternConstruction::try_from(wire(vec![
                     record(20, first, [1.0, 0.0, 0.0]),
@@ -1550,11 +1543,6 @@ mod tests {
                 "{first} and {second}"
             );
         }
-        assert!(DesignRectangularPatternConstruction::try_from(wire(vec![
-            record(20, 7, [1.0, 0.0, 0.0]),
-            record(30, 8, [0.0, 1.0, 0.0]),
-        ]))
-        .is_err());
     }
 
     #[test]
@@ -1566,7 +1554,7 @@ mod tests {
             record_index: 20,
             selection_record_index: 23,
             selection_kind: 8,
-            distance_type: 7,
+            entity_kind: 7,
             origin: crate::test_support::reals([0.0; 3]),
             origin_offset: 25,
             displacement: crate::test_support::reals([2.0, 0.0, 0.0]),
@@ -1580,7 +1568,7 @@ mod tests {
         let record = DesignRectangularPatternConstruction::try_from(wire.clone()).unwrap();
         let encoded = json::to_value(&record).unwrap();
         for (field, value) in [
-            ("distance_type", 6),
+            ("entity_kind", 6),
             ("selection_kind", 9),
             ("selection_kind", 16),
         ] {
@@ -1589,7 +1577,7 @@ mod tests {
             assert!(json::from_value::<DesignRectangularPatternConstruction>(corrupt).is_err());
         }
         let mut span = encoded.clone();
-        span["directions"][0]["distance_type"] = 8.into();
+        span["directions"][0]["entity_kind"] = 8.into();
         span["directions"][0]["selection_kind"] = 16.into();
         span["directions"][0]["displacement"] = cadmpeg_core::json!([0.0, 0.0, 1.0]);
         assert!(json::from_value::<DesignRectangularPatternConstruction>(span).is_ok());
