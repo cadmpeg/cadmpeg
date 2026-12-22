@@ -22,7 +22,7 @@ use cadmpeg_ir::units::FinitePoint3;
 use super::body::{construction, input, Source, MM_PER_CM};
 use super::read;
 use crate::loss::F3dLossCode;
-use crate::records::feature::mirror::{DesignMirrorConstruction, DesignMirrorToleranceSource};
+use crate::records::feature::mirror::DesignMirrorConstruction;
 use crate::records::feature::patterns::{
     DesignCircularPatternAxis, DesignCircularPatternConstruction, DesignPathPatternSettings,
 };
@@ -34,6 +34,7 @@ use crate::records::topology::extrude_selection::DesignOperandRole;
 
 const SEEDS: &str = "the seeds";
 const MIRROR_PLANE: &str = "the mirror plane";
+const STITCH_TOLERANCE: &str = "the stitch tolerance";
 
 pub(super) fn pattern(
     seeds: PatternSeeds,
@@ -240,7 +241,7 @@ pub(super) fn mirror(
         None => {
             let plane = source.group(DesignOperandRole::ROLE_0X5);
             let plane = source.members(plane, MIRROR_PLANE);
-            source.unstated("the stitch tolerance");
+            source.unstated(STITCH_TOLERANCE);
             MirrorLayout {
                 plane: construction(
                     vec![input(plane, Some((Subject::Whole, Relation::Coincident)))],
@@ -439,7 +440,20 @@ fn reflection(stored: &DesignMirrorConstruction, source: &mut Source<'_>) -> Mir
         }
     };
     let selection = source.selection(pick.into_iter().collect(), MIRROR_PLANE);
-    let tolerance = stored.stitch_tolerance.get() * MM_PER_CM;
+    let stitch_tolerance = stored.stitch_tolerance.and_then(|tolerance| {
+        let millimetres = tolerance.value.get() * MM_PER_CM;
+        Length::new(millimetres).map(|literal| {
+            source.owned(
+                literal,
+                millimetres,
+                Quantity::LENGTH,
+                tolerance.owner_record_index,
+            )
+        })
+    });
+    if stitch_tolerance.is_none() {
+        source.unstated(STITCH_TOLERANCE);
+    }
     MirrorLayout {
         plane: construction(
             vec![input(
@@ -448,12 +462,7 @@ fn reflection(stored: &DesignMirrorConstruction, source: &mut Source<'_>) -> Mir
             )],
             resolved,
         ),
-        stitch_tolerance: Length::new(tolerance).map(|literal| match stored.tolerance_source {
-            DesignMirrorToleranceSource::Owner { record_index } => {
-                source.owned(literal, tolerance, Quantity::LENGTH, record_index)
-            }
-            DesignMirrorToleranceSource::Scope(_) => Dimension::Literal(literal),
-        }),
+        stitch_tolerance,
     }
 }
 
