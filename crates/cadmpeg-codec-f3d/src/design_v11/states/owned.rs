@@ -4,13 +4,22 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
+use cadmpeg_core::CodecError;
+use cadmpeg_ir::design::ids::FeatureId;
+
 use super::{before, scope_history, History, Kind, Part, Tail};
 use crate::design_v11::records::Records;
 use crate::ids::{native_stream, DEFAULT_STREAM};
 use crate::records::feature::derived_base::{
     derived_base_groups, derived_base_owner, is_derived_base, timeline_items,
 };
-use crate::records::feature::scope::DesignParameterScope;
+use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
+
+/// The most readings of the stored states of one scope with owned states.
+/// Each reading after the first leaves out the histories that an earlier one
+/// did not read.
+// resource-cap: MAX_OWNED_READINGS = 4
+const MAX_OWNED_READINGS: usize = 4;
 
 /// The states of the scopes of one component that an item owns.
 #[derive(Clone, Copy)]
@@ -71,8 +80,10 @@ impl<'a> Items<'a> {
                 continue;
             };
             let key = (stream, u64::from(item));
-            let changes = scope.history_state_id().is_some()
-                && scope.history_state_id() != scope.previous_history_state_id();
+            let changes = match scope.history_state_id() {
+                None => makes_body(&scope.kind()),
+                state => state != scope.previous_history_state_id(),
+            };
             if changes && items.contains(&key) && !recorded.contains(&key) {
                 components
                     .entry(key)
@@ -116,6 +127,35 @@ impl<'a> Items<'a> {
             owned,
             unread: BTreeMap::new(),
         }
+    }
+
+    /// These states for the timeline items `items` alone.
+    pub(super) fn within(mut self, items: &BTreeMap<FeatureId, (String, u64)>) -> Self {
+        let members = items
+            .values()
+            .map(|(stream, record)| (stream.as_str(), *record))
+            .collect::<HashSet<_>>();
+        self.owned.retain(|key, _| members.contains(key));
+        self
+    }
+
+    /// What `read` gives with these states, once it reads each history that
+    /// they lie in and that no earlier reading left unread. `read` returns
+    /// also why a history that only owned states bind is not read. `None`
+    /// where [`MAX_OWNED_READINGS`] readings do not suffice.
+    pub(super) fn settle<T>(
+        mut self,
+        mut read: impl FnMut(&Self) -> Result<(BTreeMap<usize, String>, T), CodecError>,
+    ) -> Result<Option<T>, CodecError> {
+        for _ in 0..MAX_OWNED_READINGS {
+            let (unread, found) = read(&self)?;
+            let known = self.unread.len();
+            self.unread.extend(unread);
+            if self.unread.len() == known {
+                return Ok(Some(found));
+            }
+        }
+        Ok(None)
     }
 
     pub(super) fn is_empty(&self) -> bool {
@@ -184,13 +224,35 @@ impl<'a> Items<'a> {
     }
 }
 
-/// The states that `scopes`, the scopes of `component`, store.
+/// Whether a scope of `kind` can change the bodies of its component.
+fn makes_body(kind: &DesignFeatureKind) -> bool {
+    !matches!(
+        kind,
+        DesignFeatureKind::Sketch
+            | DesignFeatureKind::Canvas
+            | DesignFeatureKind::Decal
+            | DesignFeatureKind::JointOrigin
+            | DesignFeatureKind::WorkPlane
+            | DesignFeatureKind::WorkAxis
+            | DesignFeatureKind::WorkPoint
+    )
+}
+
+/// The states that `scopes`, the scopes of `component`, store. The last of
+/// them is not known where one of `scopes` stores none.
 fn state<'a>(
     component: Component,
     scopes: &[&'a DesignParameterScope],
     histories: &'a HashMap<String, String>,
 ) -> Owned<'a> {
-    let last = scopes.iter().max_by_key(|scope| scope.history_state_id());
+    let last = scopes
+        .iter()
+        .max_by_key(|scope| scope.history_state_id())
+        .filter(|_| {
+            scopes
+                .iter()
+                .all(|scope| scope.history_state_id().is_some())
+        });
     let mut bound = scopes
         .iter()
         .filter_map(|scope| histories.get(&scope.id))

@@ -8,6 +8,7 @@ use cadmpeg_ir::design::container::Container;
 use cadmpeg_ir::design::refs::{Evaluated, Position};
 use cadmpeg_ir::{Codec, DecodeOptions};
 
+use crate::test_support::assembly_fixture::{f3d_without_brep, f3z_archive, XREF_ROLE};
 use crate::F3dCodec;
 
 /// The timeline index of the component Mirror.
@@ -85,4 +86,74 @@ fn a_rolled_back_mirror_of_two_components_makes_no_body() {
     ));
     assert_eq!(current, 4);
     assert!(states.iter().all(|(_, count)| *count <= 4), "{states:?}");
+}
+
+/// The number of evaluations of each of the members `a.f3d` and `b.f3d` of
+/// `archive` in a decode that admits `entities` entities, or `None` where the
+/// decode is refused.
+fn member_evaluations(archive: &[u8], entities: u64) -> Option<[usize; 2]> {
+    let mut options = DecodeOptions::default();
+    options.policy.limits.max_entities = entities;
+    let result = F3dCodec.decode(&mut Cursor::new(archive), &options).ok()?;
+    Some(["f3d:a.f3d@", "f3d:b.f3d@"].map(|prefix| {
+        result
+            .ir()
+            .design
+            .evaluations
+            .iter()
+            .filter(|evaluation| evaluation.id.as_str().starts_with(prefix))
+            .count()
+    }))
+}
+
+/// The states of the mirrored components of the first member take what the
+/// other states of both members leave: a decode that can pay for them has
+/// paid for the other states of the second member.
+#[test]
+fn the_states_of_mirrored_components_take_no_state_of_a_later_archive_member() {
+    let document = include_bytes!("../../../../corpus/f3d/mirror_two_components.f3d");
+    let alone = F3dCodec
+        .decode(&mut Cursor::new(document), &DecodeOptions::default())
+        .expect("decode the corpus file")
+        .ir()
+        .design
+        .evaluations
+        .len();
+    let root = f3d_without_brep(
+        "assembly-design",
+        "root.f3d",
+        &[("a.f3d", XREF_ROLE), ("b.f3d", XREF_ROLE)],
+    );
+    let archive = f3z_archive(
+        "root.f3d",
+        &[
+            ("root.f3d", &root),
+            ("a.f3d", document),
+            ("b.f3d", document),
+        ],
+    );
+    let full = DecodePolicy::default().limits.max_entities;
+    assert_eq!(member_evaluations(&archive, full), Some([alone, alone]));
+    let complete =
+        |entities| member_evaluations(&archive, entities).filter(|[first, _]| *first == alone);
+    let mut admitted = 1 << 12;
+    let mut found = complete(admitted);
+    while found.is_none() {
+        admitted *= 2;
+        assert!(admitted < full);
+        found = complete(admitted);
+    }
+    let mut refused = admitted / 2;
+    while (admitted - refused) * 256 > admitted {
+        let middle = refused + (admitted - refused) / 2;
+        match complete(middle) {
+            Some(counts) => (admitted, found) = (middle, Some(counts)),
+            None => refused = middle,
+        }
+    }
+    let [_, second] = found.expect("the first member has each of its states");
+    assert!(
+        second + 1 >= alone,
+        "the second member has {second} of {alone} evaluations"
+    );
 }

@@ -821,7 +821,6 @@ fn run_stopping(
         tails: &tails,
         owned: &super::owned::Items::default(),
         unread: &mut BTreeMap::new(),
-        short: &mut false,
         pairs: &pairs,
         bindings: &[],
         body_states: &BTreeSet::new(),

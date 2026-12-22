@@ -4,7 +4,10 @@
 use std::collections::HashMap;
 
 use super::super::owned::{Items, Owned};
-use super::super::{open_after, unread_owned, Part};
+use super::super::{
+    keeps, open_after, unread_owned, with_owned, Attempt, Part, PreparedScope,
+    PreparedScopeProjection,
+};
 use super::*;
 use crate::records::entity_header::{DesignFeatureTimeline, DesignTimelineFrame};
 use crate::records::feature::component_item::DesignComponentItem;
@@ -88,7 +91,10 @@ fn an_item_states_every_history_it_owns_and_none_holds_a_body_before_it() {
         panic!("two evaluations: {:#?}", outcome.evaluations);
     };
     assert_eq!((&pcb.of, &a.of), (&after("pcb"), &after("a")));
-    assert_eq!(pcb.native_ref, None);
+    assert_eq!(
+        pcb.native_ref, None,
+        "an evaluation names one state, and the item has two"
+    );
     let (_, delta) = content(pcb);
     assert_eq!(delta.records.points, [point("y", 1.0)]);
     assert!(delta.removed.is_empty());
@@ -107,6 +113,214 @@ fn an_item_states_every_history_it_owns_and_none_holds_a_body_before_it() {
         .map(|loss| loss.code.clone())
         .collect::<Vec<_>>();
     assert_eq!(codes, [F3dLossCode::HistoryStatePosesAssumed.kind()]);
+}
+
+#[test]
+fn an_item_with_one_placed_state_names_it() {
+    let design = design(&["a", "pcb", "c"], "c", Vec::new());
+    let mut kinds = kinds();
+    kinds[1] = Kind::Owned {
+        parts: vec![part(1, 3, 2)],
+        open: Some("no history is known".to_owned()),
+    };
+    let outcome = run(
+        &design,
+        kinds,
+        &STORED,
+        &reads(),
+        &[
+            Consumed::default(),
+            Consumed::default(),
+            Consumed::default(),
+        ],
+        &no_fidelity(),
+    );
+    let pcb = outcome
+        .evaluations
+        .iter()
+        .find(|evaluation| evaluation.of == after("pcb"))
+        .expect("an evaluation of the item");
+    assert!(pcb.native_ref.is_some());
+}
+
+const CROSSED: [Stored; 4] = [
+    Stored {
+        name: "BREP.f",
+        states: &[2, 3],
+    },
+    Stored {
+        name: "BREP.l",
+        states: &[7, 9, 10],
+    },
+    Stored {
+        name: "BREP.y",
+        states: &[2, 3],
+    },
+    Stored {
+        name: "BREP.z",
+        states: &[2, 3],
+    },
+];
+
+/// The evaluations of a timeline in which the item `x` owns the state that
+/// the later item `l` commits, and the item `y` owns the state of a history
+/// that no other item commits to. The items take these states where `taken`
+/// holds.
+fn crossed(taken: bool) -> Outcome {
+    let design = design(&["f", "x", "l", "y", "z"], "z", Vec::new());
+    let item = |part: Part| {
+        if taken {
+            owned(&[part])
+        } else {
+            Kind::Tailless
+        }
+    };
+    let none = || Ok(records(Topology::default()));
+    run(
+        &design,
+        vec![
+            bound(0, 3, Some(2)),
+            item(part(1, 10, 7)),
+            bound(1, 10, Some(9)),
+            item(part(2, 3, 2)),
+            bound(3, 3, Some(2)),
+        ],
+        &CROSSED,
+        &[
+            Ok(read(3, at("f"), vec![(want(2, &[]), none())])),
+            Ok(read(
+                10,
+                points(vec![point("l", 2.0)]),
+                vec![(want(9, &[]), Ok(records(at("l")))), (want(7, &[]), none())],
+            )),
+            Ok(read(3, at("y"), vec![(want(2, &[]), none())])),
+            Ok(read(3, at("z"), vec![(want(2, &[]), none())])),
+        ],
+        &[
+            Consumed::default(),
+            Consumed::default(),
+            Consumed::default(),
+            Consumed::default(),
+        ],
+        &no_fidelity(),
+    )
+}
+
+fn stated(evaluations: &[Evaluation]) -> Vec<&Evaluated> {
+    evaluations
+        .iter()
+        .map(|evaluation| &evaluation.of)
+        .collect()
+}
+
+fn projection(outcome: Outcome) -> PreparedScopeProjection {
+    PreparedScopeProjection {
+        evaluations: outcome.evaluations,
+        carried: outcome.carried,
+        projected_ends: 0,
+        losses: outcome.losses,
+        head_consumed: BTreeMap::new(),
+        pairs: BTreeMap::new(),
+    }
+}
+
+/// Offers the reading `offered`, which charges `cost` entities, in place of
+/// `prepared` in a decode that admits eight entities and owes `owed` retained
+/// bytes. Returns the evaluations of the reading kept, and the entities that
+/// the decode still admits.
+fn offer(
+    prepared: Outcome,
+    offered: Outcome,
+    (cost, owed): (u64, Option<u64>),
+) -> (Vec<Evaluation>, u64) {
+    let document = document(vec![component(80, (7, 8), 50, 40)], &[50]);
+    let bindings = HashMap::new();
+    let mut policy = DecodePolicy::default();
+    policy.limits.max_entities = 8;
+    let arena = DecodeArena::new();
+    let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).expect("a context");
+    let mut offered = Some(offered);
+    let kept = with_owned(
+        &ctx,
+        Items::new(&document, &bindings),
+        (owed, PreparedScope::Projected(projection(prepared))),
+        |_| {
+            let arena = DecodeArena::new();
+            let local = ctx.checkpoint().resume(&arena);
+            local.charge_entities(cost, "read the owned states")?;
+            Ok((
+                BTreeMap::new(),
+                Attempt {
+                    outcome: Ok(local.take_trace()),
+                    left: local.retained_bytes_available(),
+                    projection: projection(offered.take().expect("one reading")),
+                },
+            ))
+        },
+    )
+    .expect("a reading");
+    let PreparedScope::Projected(kept) = kept else {
+        panic!("the scope has states");
+    };
+    let left = (0..=8)
+        .rev()
+        .find(|count| {
+            let arena = DecodeArena::new();
+            let probe = ctx.checkpoint().resume(&arena);
+            probe
+                .charge_entities(*count, "probe the entities left")
+                .is_ok()
+        })
+        .expect("no entity is admitted");
+    (kept.evaluations, left)
+}
+
+#[test]
+fn a_reading_that_gains_one_state_and_loses_another_is_refused() {
+    let (without, with) = (crossed(false), crossed(true));
+    assert_eq!(stated(&without.evaluations), [&after("l"), &after("f")]);
+    assert_eq!(stated(&with.evaluations), [&after("y"), &after("l")]);
+    assert!(!keeps(&without.evaluations, &with.evaluations));
+    let (kept, left) = offer(without, with, (3, Some(0)));
+    assert_eq!(stated(&kept), [&after("l"), &after("f")]);
+    assert_eq!(left, 8, "the refused reading costs the decode nothing");
+}
+
+#[test]
+fn a_reading_that_keeps_each_state_is_taken_where_the_decode_can_pay_for_it() {
+    let base = || {
+        let mut base = crossed(true);
+        base.evaluations.truncate(1);
+        base
+    };
+    let (kept, left) = offer(base(), crossed(true), (3, Some(0)));
+    assert_eq!(stated(&kept), [&after("y"), &after("l")]);
+    assert_eq!(left, 5);
+    for owed in [Some(u64::MAX), None] {
+        let (kept, left) = offer(base(), crossed(true), (3, owed));
+        assert_eq!(stated(&kept), [&after("y")]);
+        assert_eq!(left, 8);
+    }
+}
+
+#[test]
+fn the_readings_of_a_scope_end_at_a_fixed_number() {
+    let settled = |failures: usize| {
+        let mut readings = 0;
+        let found = Items::default()
+            .settle(|items| {
+                assert_eq!(items.unread.len(), readings);
+                readings += 1;
+                let unread = (readings <= failures).then(|| (readings, "no head".to_owned()));
+                Ok((unread.into_iter().collect(), readings))
+            })
+            .expect("no reading fails");
+        (found, readings)
+    };
+    assert_eq!(settled(0), (Some(1), 1));
+    assert_eq!(settled(3), (Some(4), 4));
+    assert_eq!(settled(4), (None, 4));
+    assert_eq!(settled(20), (None, 4));
 }
 
 #[test]
@@ -353,6 +567,17 @@ fn component(record: u32, states: (i64, i64), item: u32, collection: u32) -> Des
     scope
 }
 
+/// `scope`, whose tail stores no history state.
+fn stateless(scope: DesignParameterScope) -> DesignParameterScope {
+    let mut edited = scope.clone();
+    edited
+        .try_edit(|draft| draft.history_state_id = None)
+        .unwrap();
+    edited.derived_base_source = scope.derived_base_source;
+    edited.component_item = scope.component_item;
+    edited
+}
+
 /// The records of `scopes` and of one timeline of the records `items`.
 fn document(scopes: Vec<DesignParameterScope>, items: &[u64]) -> super::super::Records {
     super::super::Records {
@@ -467,4 +692,70 @@ fn a_pcb_item_owns_the_last_state_of_each_component_it_creates() {
     ]);
     let items = Items::new(&records, &bindings);
     assert_eq!(items.get(STREAM, 50).unwrap()[0].tail.history, None);
+}
+
+#[test]
+fn a_component_with_a_scope_that_stores_no_state_is_left_open() {
+    let y = |scope: &DesignParameterScope| {
+        HashMap::from([(scope.id.clone(), Y.expect("a history").to_owned())])
+    };
+    let kind_of = |scopes: Vec<DesignParameterScope>| {
+        let bindings = y(&scopes[0]);
+        let records = document(scopes, &[50]);
+        let items = Items::new(&records, &bindings);
+        let owned = items.get(STREAM, 50).expect("the item owns states");
+        items.kind(Kind::Tailless, owned, &histories(&STORED), &BTreeSet::new())
+    };
+    let open = Kind::Owned {
+        parts: vec![part(1, 3, 2)],
+        open: Some("a scope that it owns stores no history state".to_owned()),
+    };
+    assert_eq!(
+        kind_of(vec![
+            component(80, (2, 3), 50, 40),
+            stateless(component(81, (7, 8), 50, 41)),
+        ]),
+        open,
+        "the second component has one scope"
+    );
+    assert_eq!(
+        kind_of(vec![
+            component(80, (2, 3), 50, 40),
+            component(81, (7, 8), 50, 41),
+            stateless(component(82, (8, 9), 50, 41)),
+        ]),
+        open,
+        "the second component has another scope that stores a state"
+    );
+    assert_eq!(
+        kind_of(vec![
+            mirror(72, (2, 3), 50, false),
+            stateless(mirror(73, (2, 3), 50, false)),
+        ]),
+        open
+    );
+}
+
+#[test]
+fn a_sketch_scope_of_a_component_that_stores_no_state_leaves_the_component_placed() {
+    let mut sketch = stateless(scope(DesignFeatureKind::Sketch, 81, (2, 3)));
+    sketch.component_item = component(81, (2, 3), 50, 40).component_item;
+    let records = document(vec![component(80, (2, 3), 50, 40), sketch], &[50]);
+    let bindings = HashMap::new();
+    assert_eq!(
+        states(&Items::new(&records, &bindings), 50),
+        [(Some(3), Some(2), true)]
+    );
+}
+
+#[test]
+fn a_scope_takes_the_states_of_its_own_timeline_items() {
+    let records = document(vec![component(80, (2, 3), 50, 40)], &[50]);
+    let bindings = HashMap::new();
+    let members =
+        |stream: &str, record| BTreeMap::from([(feature_id("pcb"), (stream.to_owned(), record))]);
+    let own = |members| Items::new(&records, &bindings).within(&members);
+    assert!(!own(members(STREAM, 50)).is_empty());
+    assert!(own(members(STREAM, 51)).is_empty());
+    assert!(own(members("f3d:other", 50)).is_empty());
 }

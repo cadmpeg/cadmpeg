@@ -208,6 +208,17 @@ pub(crate) enum PreparedScope {
     Unread(LossNote),
 }
 
+impl PreparedScope {
+    /// A bound of the retained bytes that the document is charged for the
+    /// native records of the states, or `None` where it exceeds `u64`.
+    pub(crate) fn owed(&self) -> Option<u64> {
+        match self {
+            PreparedScope::Projected(projection) => attach_bound(&projection.carried),
+            PreparedScope::Unread(_) => Some(0),
+        }
+    }
+}
+
 pub(crate) fn prepare_projection(
     ctx: &DecodeContext<'_>,
     token: NativeToken,
@@ -217,14 +228,18 @@ pub(crate) fn prepare_projection(
     scope: &Scope,
     tails: &Tails<'_>,
 ) -> Result<PreparedScope, CodecError> {
-    prepare_projection_with_workers_and_ids(
+    let shared_ids = SharedDocumentIds::new(token);
+    let run = (cadmpeg_core::parallelism(), &shared_ids);
+    let prepared =
+        prepare_projection_with_workers_and_ids(ctx, ir, records, walk, scope, tails, run)?;
+    add_owned_states(
         ctx,
         ir,
         records,
         walk,
-        scope,
-        tails,
-        (cadmpeg_core::parallelism(), &SharedDocumentIds::new(token)),
+        (scope, tails),
+        run,
+        (Some(0), prepared),
     )
 }
 
@@ -333,6 +348,9 @@ impl SharedDocumentIds {
     }
 }
 
+/// The states of `scope` that its items commit by their own scope tails. The
+/// states that items take from the scopes they own are not among them
+/// ([`add_owned_states`]).
 pub(crate) fn prepare_projection_with_workers_and_ids(
     ctx: &DecodeContext<'_>,
     ir: &CadIr,
@@ -340,60 +358,90 @@ pub(crate) fn prepare_projection_with_workers_and_ids(
     walk: &Inputs<'_>,
     scope: &Scope,
     tails: &Tails<'_>,
-    (workers, shared_ids): (usize, &SharedDocumentIds),
+    run: (usize, &SharedDocumentIds),
 ) -> Result<PreparedScope, CodecError> {
-    let attempt = |owned: &owned::Items<'_>| {
-        attempt(
-            ctx,
-            ir,
-            records,
-            walk,
-            scope,
-            (tails, owned),
-            (workers, shared_ids),
-        )
-    };
-    let mut owned = owned::Items::new(records, walk.scope_histories);
-    let mut read = attempt(&owned)?;
-    if !owned.is_empty() {
-        while read
-            .unread
-            .keys()
-            .any(|history| !owned.unread.contains_key(history))
-        {
-            owned.unread.append(&mut read.unread);
-            read = attempt(&owned)?;
-        }
-        // The states of the owned scopes leave out no state that the walk
-        // without them reads.
-        if read.short || read.outcome.is_err() {
-            let without = attempt(&owned::Items::default())?;
-            if without.outcome.is_ok()
-                && (read.outcome.is_err() || without.evaluations.len() > read.evaluations.len())
-            {
-                read = without;
-            }
-        }
-    }
-    let mut outcome = accept(ctx, &read.outcome);
-    if outcome.is_err() && !owned.is_empty() {
-        read = attempt(&owned::Items::default())?;
-        outcome = accept(ctx, &read.outcome);
-    }
-    Ok(match outcome {
-        Ok(()) => PreparedScope::Projected(PreparedScopeProjection {
-            evaluations: read.evaluations,
-            carried: read.carried,
-            projected_ends: read.projected_ends,
-            losses: read.losses,
-            head_consumed: read.head_consumed,
-            pairs: read.pairs,
-        }),
+    let owned = owned::Items::default();
+    let (_, read) = attempt(ctx, ir, records, walk, scope, (tails, &owned), run)?;
+    Ok(match accept(ctx, &read.outcome) {
+        Ok(()) => PreparedScope::Projected(read.projection),
         Err(reason) => PreparedScope::Unread(F3dLossCode::HistoryStatesUnread.note(format!(
             "scope {}: the states after its timeline items are not stated: {reason}.",
             scope.definition
         ))),
     })
+}
+
+/// Whether an item of `scope` takes states from scopes it owns, which bind
+/// `histories`.
+pub(crate) fn owns_states(
+    records: &Records,
+    histories: &HashMap<String, String>,
+    scope: &Scope,
+) -> bool {
+    !owned::Items::new(records, histories)
+        .within(&scope.items)
+        .is_empty()
+}
+
+/// `prepared`, the states of `scope` that its items commit by their own scope
+/// tails, or in its place the states of a walk in which the items also take
+/// the states of the scopes they own. `ctx` holds the charges of `prepared`,
+/// and the decode owes it `owed` more retained bytes for the native records
+/// of the states of other scopes.
+pub(crate) fn add_owned_states(
+    ctx: &DecodeContext<'_>,
+    ir: &CadIr,
+    records: &Records,
+    walk: &Inputs<'_>,
+    (scope, tails): (&Scope, &Tails<'_>),
+    run: (usize, &SharedDocumentIds),
+    (owed, prepared): (Option<u64>, PreparedScope),
+) -> Result<PreparedScope, CodecError> {
+    let owned = owned::Items::new(records, walk.scope_histories).within(&scope.items);
+    with_owned(ctx, owned, (owed, prepared), |owned| {
+        attempt(ctx, ir, records, walk, scope, (tails, owned), run)
+    })
+}
+
+/// `prepared`, or in its place the projection that `read` gives with the
+/// states `owned`, where it leaves out no state of `prepared` and `ctx` can
+/// pay for it and for `owed`.
+fn with_owned<'a>(
+    ctx: &DecodeContext<'_>,
+    owned: owned::Items<'a>,
+    (owed, prepared): (Option<u64>, PreparedScope),
+    read: impl FnMut(&owned::Items<'a>) -> Result<(BTreeMap<usize, String>, Attempt), CodecError>,
+) -> Result<PreparedScope, CodecError> {
+    if owned.is_empty() {
+        return Ok(prepared);
+    }
+    let Some(read) = owned.settle(read)? else {
+        return Ok(prepared);
+    };
+    let keeps = match &prepared {
+        PreparedScope::Projected(found) => keeps(&found.evaluations, &read.projection.evaluations),
+        PreparedScope::Unread(_) => true,
+    };
+    let fits = attach_bound(&read.projection.carried)
+        .zip(owed)
+        .and_then(|(own, owed)| own.checked_add(owed))
+        .is_some_and(|owing| owing <= read.left);
+    Ok(if keeps && fits && accept(ctx, &read.outcome).is_ok() {
+        PreparedScope::Projected(read.projection)
+    } else {
+        prepared
+    })
+}
+
+/// Whether each evaluation of `found` has one of the same item in `read`.
+fn keeps(found: &[Evaluation], read: &[Evaluation]) -> bool {
+    let stated = read
+        .iter()
+        .map(|evaluation| evaluation.id.as_str())
+        .collect::<HashSet<_>>();
+    found
+        .iter()
+        .all(|evaluation| stated.contains(evaluation.id.as_str()))
 }
 
 /// Takes the charges of a walk into `ctx`, or says why it states no state.
@@ -413,20 +461,14 @@ fn unfit() -> String {
 struct Attempt {
     /// The charges of the walk, or why it states no state.
     outcome: Result<DecodeTrace, String>,
-    evaluations: Vec<Evaluation>,
-    carried: Vec<UnknownRecord>,
-    projected_ends: usize,
-    losses: Vec<LossNote>,
-    head_consumed: BTreeMap<(String, u64), BodyId>,
-    pairs: consumed::PairBodies,
-    /// Why a history that only owned states bind is not read, by index.
-    unread: BTreeMap<usize, String>,
-    /// An item of the plan has no evaluation.
-    short: bool,
+    /// The retained bytes that the decode can still afford after the walk.
+    left: u64,
+    projection: PreparedScopeProjection,
 }
 
 /// Walks the stored states of `scope`, where its items take the states
-/// `owned` of the scopes they own.
+/// `owned` of the scopes they own. Returns also why a history that only owned
+/// states bind is not read, by index.
 fn attempt(
     ctx: &DecodeContext<'_>,
     ir: &CadIr,
@@ -435,7 +477,7 @@ fn attempt(
     scope: &Scope,
     (tails, owned): (&Tails<'_>, &owned::Items<'_>),
     (workers, shared_ids): (usize, &SharedDocumentIds),
-) -> Result<Attempt, CodecError> {
+) -> Result<(BTreeMap<usize, String>, Attempt), CodecError> {
     let arena = DecodeArena::new();
     let local = ctx.checkpoint().resume(&arena);
     let mut evaluations = Vec::new();
@@ -443,7 +485,6 @@ fn attempt(
     let mut found = Vec::new();
     let mut head_consumed = BTreeMap::new();
     let mut unread = BTreeMap::new();
-    let mut short = false;
     let mut reader = Reader {
         workers: workers.max(1),
         projected_ends: 0,
@@ -454,7 +495,6 @@ fn attempt(
         tails,
         owned,
         unread: &mut unread,
-        short: &mut short,
         pairs: walk.history_owners,
         bindings: &records.design_body_bindings,
         body_states: &records.body_states,
@@ -486,17 +526,21 @@ fn attempt(
         Ok(Err(reason)) => Err(reason),
         Ok(Ok(())) => Ok(local.take_trace()),
     };
-    Ok(Attempt {
-        outcome,
-        evaluations,
-        carried,
-        projected_ends,
-        losses: found,
-        head_consumed,
-        pairs,
+    Ok((
         unread,
-        short,
-    })
+        Attempt {
+            outcome,
+            left: local.retained_bytes_available(),
+            projection: PreparedScopeProjection {
+                evaluations,
+                carried,
+                projected_ends,
+                losses: found,
+                head_consumed,
+                pairs,
+            },
+        },
+    ))
 }
 
 pub(crate) fn commit_projection(
@@ -2101,8 +2145,6 @@ struct Reader<'r, 'c> {
     owned: &'r owned::Items<'r>,
     /// Why a history that only owned states bind is not read, by index.
     unread: &'r mut BTreeMap<usize, String>,
-    /// An item of the plan has no evaluation.
-    short: &'r mut bool,
     /// The owner that the component-ownership rule gives each history-only
     /// body-map pair, by pair id.
     pairs: &'r HashMap<String, HistoryPairOwner>,
@@ -2243,7 +2285,6 @@ impl<'r> Reader<'r, '_> {
             gaps,
             stop,
         } = plan(&entries, &heads, &names);
-        *self.short = stop.is_some();
         self.losses
             .extend(unstated(&scope.definition, &entries, &planned));
         self.losses
@@ -2319,7 +2360,6 @@ impl<'r> Reader<'r, '_> {
         };
         let mut marks = Marks::new();
         let stop = self.emit(&chain, &mut reads, configuration, &mut marks, out, carried)?;
-        *self.short |= stop.is_some();
         if let Some(stop) = stop {
             self.losses.extend(stopped(&scope.definition, &stop));
         }
@@ -3047,17 +3087,14 @@ impl<'r> Reader<'r, '_> {
                 .iter()
                 .map(|source| source.projected_ends)
                 .sum::<usize>();
-            let entry_native_ref = match entry.kind {
-                Kind::Bound { history, state, .. } => chain.histories[history]
+            let mut parts = entry.kind.parts();
+            let entry_native_ref = match (parts.next(), parts.next()) {
+                (Some(part), None) => chain.histories[part.history]
                     .states
-                    .get(&state)
+                    .get(&part.state)
                     .cloned()
                     .and_then(native_record_id),
-                Kind::Owned { .. }
-                | Kind::NoState
-                | Kind::Tailless
-                | Kind::Unresolved(_)
-                | Kind::Ambiguous { .. } => None,
+                _ => None,
             };
             if let Some((first, rest)) = inerts.split_first() {
                 let first_id = evaluation_id(first.stream, first.record)?;
@@ -3703,7 +3740,7 @@ fn merge(delta: &mut StateDelta, change: &mut StateDelta) {
 /// charges: the compact JSON text of each record's id and links, with each
 /// character escaped to at most six bytes.
 /// `None` where the bound exceeds `u64`.
-fn attach_bound(records: &[UnknownRecord]) -> Option<u64> {
+pub(crate) fn attach_bound(records: &[UnknownRecord]) -> Option<u64> {
     let text = |length: usize| u64_from_index(length).checked_mul(6);
     records.iter().try_fold(0_u64, |total, record| {
         let id = text(record.id().as_str().len())?.checked_add(32)?;
