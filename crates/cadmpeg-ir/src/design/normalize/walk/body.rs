@@ -25,104 +25,21 @@ impl Walk for BodyMate {
     }
 }
 
-impl Walk for Combine {
-    fn walk(&mut self, into: &mut Visit<'_, '_>) -> Result<(), CodecError> {
-        let Self {
-            target,
-            tools,
-            op: _,
-            tools_after: _,
-            new_component: _,
-            native_options,
-            source_settings,
-        } = self;
-        target.walk(into)?;
-        tools.walk(into)?;
-        native_options.walk(into)?;
-        source_settings.walk(into)?;
-        Ok(())
+normalize_fields! {
+    struct Combine {
+        target,
+        tools,
+        op: _,
+        tools_after: _,
+        new_component: _,
+        native_options,
+        source_settings,
     }
-}
-
-impl Walk for DeleteBodies {
-    fn walk(&mut self, into: &mut Visit<'_, '_>) -> Result<(), CodecError> {
-        let Self {
-            bodies,
-            retain: _,
-            native_options,
-            source_settings,
-        } = self;
-        bodies.walk(into)?;
-        native_options.walk(into)?;
-        source_settings.walk(into)?;
-        Ok(())
-    }
-}
-
-impl Walk for DeleteFaces {
-    fn walk(&mut self, into: &mut Visit<'_, '_>) -> Result<(), CodecError> {
-        let Self {
-            faces,
-            heal: _,
-            native_options,
-            source_settings,
-        } = self;
-        faces.walk(into)?;
-        native_options.walk(into)?;
-        source_settings.walk(into)?;
-        Ok(())
-    }
-}
-
-impl Walk for Extract {
-    fn walk(&mut self, into: &mut Visit<'_, '_>) -> Result<(), CodecError> {
-        let Self {
-            source,
-            reversed: _,
-            native_options,
-            source_settings,
-        } = self;
-        source.walk(into)?;
-        native_options.walk(into)?;
-        source_settings.walk(into)?;
-        Ok(())
-    }
-}
-
-impl Walk for Flex {
-    fn walk(&mut self, into: &mut Visit<'_, '_>) -> Result<(), CodecError> {
-        let Self {
-            bodies,
-            frame,
-            trims: _,
-            kind: _,
-            native_options,
-            source_settings,
-        } = self;
-        bodies.walk(into)?;
-        frame.walk(into)?;
-        native_options.walk(into)?;
-        source_settings.walk(into)?;
-        Ok(())
-    }
-}
-
-impl Walk for Graft {
-    fn walk(&mut self, into: &mut Visit<'_, '_>) -> Result<(), CodecError> {
-        let Self {
-            body,
-            sheet,
-            flip: _,
-            simplify: _,
-            native_options,
-            source_settings,
-        } = self;
-        body.walk(into)?;
-        sheet.walk(into)?;
-        native_options.walk(into)?;
-        source_settings.walk(into)?;
-        Ok(())
-    }
+    struct DeleteBodies { bodies, retain: _, native_options, source_settings }
+    struct DeleteFaces { faces, heal: _, native_options, source_settings }
+    struct Extract { source, reversed: _, native_options, source_settings }
+    struct Flex { bodies, frame, trims: _, kind: _, native_options, source_settings }
+    struct Graft { body, sheet, flip: _, simplify: _, native_options, source_settings }
 }
 
 impl Walk for InstanceChange {
@@ -155,38 +72,9 @@ impl<S> Walk for Kept<S> {
     }
 }
 
-impl Walk for MoveFaces {
-    fn walk(&mut self, into: &mut Visit<'_, '_>) -> Result<(), CodecError> {
-        let Self {
-            faces,
-            transformation,
-            native_options,
-            source_settings,
-        } = self;
-        faces.walk(into)?;
-        transformation.walk(into)?;
-        native_options.walk(into)?;
-        source_settings.walk(into)?;
-        Ok(())
-    }
-}
-
-impl Walk for Pattern {
-    fn walk(&mut self, into: &mut Visit<'_, '_>) -> Result<(), CodecError> {
-        let Self {
-            seeds,
-            layout,
-            instances,
-            native_options,
-            source_settings,
-        } = self;
-        seeds.walk(into)?;
-        layout.walk(into)?;
-        instances.walk(into)?;
-        native_options.walk(into)?;
-        source_settings.walk(into)?;
-        Ok(())
-    }
+normalize_fields! {
+    struct MoveFaces { faces, transformation, native_options, source_settings }
+    struct Pattern { seeds, layout, instances, native_options, source_settings }
 }
 
 impl Walk for PatternInstances {
@@ -211,20 +99,8 @@ impl Walk for PatternSeeds {
     }
 }
 
-impl Walk for ReplaceFaces {
-    fn walk(&mut self, into: &mut Visit<'_, '_>) -> Result<(), CodecError> {
-        let Self {
-            faces,
-            replacement,
-            native_options,
-            source_settings,
-        } = self;
-        faces.walk(into)?;
-        replacement.walk(into)?;
-        native_options.walk(into)?;
-        source_settings.walk(into)?;
-        Ok(())
-    }
+normalize_fields! {
+    struct ReplaceFaces { faces, replacement, native_options, source_settings }
 }
 
 impl Walk for ScaleFactors {
@@ -236,26 +112,11 @@ impl Walk for ScaleFactors {
     }
 }
 
-impl Walk for Split {
-    fn walk(&mut self, into: &mut Visit<'_, '_>) -> Result<(), CodecError> {
-        let Self {
-            mode,
-            native_options,
-            source_settings,
-        } = self;
-        mode.walk(into)?;
-        native_options.walk(into)?;
-        source_settings.walk(into)?;
-        Ok(())
-    }
-}
-
-impl Walk for SplitMethod {
-    fn walk(&mut self, into: &mut Visit<'_, '_>) -> Result<(), CodecError> {
-        match self {
-            Self::Project(f0) => f0.walk(into),
-            Self::Intersect => Ok(()),
-        }
+normalize_fields! {
+    struct Split { mode, native_options, source_settings }
+    enum SplitMethod {
+        Project(f0),
+        Intersect,
     }
 }
 
@@ -301,67 +162,26 @@ impl Walk for TemplateInput {
     }
 }
 
-impl Walk for TemplateInstance {
-    fn walk(&mut self, into: &mut Visit<'_, '_>) -> Result<(), CodecError> {
-        let Self {
-            template: _,
-            inputs,
-            parameters: _,
-            members: _,
-            native_options,
-            source_settings,
-        } = self;
-        inputs.walk(into)?;
-        native_options.walk(into)?;
-        source_settings.walk(into)?;
-        Ok(())
+normalize_fields! {
+    struct TemplateInstance {
+        template: _,
+        inputs,
+        parameters: _,
+        members: _,
+        native_options,
+        source_settings,
     }
-}
-
-impl Walk for TransformBodies {
-    fn walk(&mut self, into: &mut Visit<'_, '_>) -> Result<(), CodecError> {
-        let Self {
-            bodies,
-            transformation,
-            mode: _,
-            native_options,
-            source_settings,
-        } = self;
-        bodies.walk(into)?;
-        transformation.walk(into)?;
-        native_options.walk(into)?;
-        source_settings.walk(into)?;
-        Ok(())
-    }
-}
-
-impl Walk for TransformStep {
-    fn walk(&mut self, into: &mut Visit<'_, '_>) -> Result<(), CodecError> {
-        match self {
-            Self::Translate {
-                direction,
-                distance: _,
-            } => direction.walk(into),
-            Self::Components { frame, delta: _ } => frame.walk(into),
-            Self::PointToPoint { from, to } => {
-                from.walk(into)?;
-                to.walk(into)?;
-                Ok(())
-            }
-            Self::Rotate { axis, angle: _ } => axis.walk(into),
-            Self::FrameToFrame { from, to } => {
-                from.walk(into)?;
-                to.walk(into)?;
-                Ok(())
-            }
-            Self::Scale { center, factors } => {
-                center.walk(into)?;
-                factors.walk(into)?;
-                Ok(())
-            }
-            Self::Constrained { mates } => mates.walk(into),
-            Self::Fixed(_) | Self::Native(_) => Ok(()),
-        }
+    struct TransformBodies { bodies, transformation, mode: _, native_options, source_settings }
+    enum TransformStep {
+        Translate { direction, distance: _ },
+        Components { frame, delta: _ },
+        PointToPoint { from, to },
+        Rotate { axis, angle: _ },
+        FrameToFrame { from, to },
+        Scale { center, factors },
+        Constrained { mates },
+        Fixed(_),
+        Native(_),
     }
 }
 

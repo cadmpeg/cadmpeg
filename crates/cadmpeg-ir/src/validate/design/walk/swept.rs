@@ -113,18 +113,13 @@ impl Walk for ExtrudeDraft {
     }
 }
 
-impl Walk for ExtrudeOrigin {
-    fn walk<'a>(&'a self, into: &mut Collect<'a, '_>) -> Result<(), CodecError> {
-        match self {
-            Self::Plane(f0) => f0.walk(into),
-            Self::Point(f0) => f0.walk(into),
-            Self::Faces { faces, offset } => {
-                offset.walk(into)?;
-                faces.walk(into)
-            }
-            Self::Offset(f0) => f0.walk(into),
-            Self::ProfilePlane => Ok(()),
-        }
+collect_fields! {
+    enum ExtrudeOrigin {
+        Plane(f0),
+        Point(f0),
+        Faces { offset, faces },
+        Offset(f0),
+        ProfilePlane,
     }
 }
 
@@ -141,15 +136,10 @@ impl Walk for Guide {
     }
 }
 
-impl Walk for HelicalSection {
-    fn walk<'a>(&'a self, into: &mut Collect<'a, '_>) -> Result<(), CodecError> {
-        match self {
-            Self::Profile(f0) => f0.walk(into),
-            Self::Generated {
-                shape,
-                placement: _,
-            } => shape.walk(into),
-        }
+collect_fields! {
+    enum HelicalSection {
+        Profile(f0),
+        Generated { shape, placement: _ },
     }
 }
 
@@ -210,16 +200,11 @@ impl Walk for HelixLaw {
     }
 }
 
-impl Walk for HelixShape {
-    fn walk<'a>(&'a self, into: &mut Collect<'a, '_>) -> Result<(), CodecError> {
-        match self {
-            Self::Helix { law, taper } => {
-                law.walk(into)?;
-                taper.walk(into)
-            }
-            Self::Spiral { law } => law.walk(into),
-            Self::Native(_) => Ok(()),
-        }
+collect_fields! {
+    enum HelixShape {
+        Helix { law, taper },
+        Spiral { law },
+        Native(_),
     }
 }
 
@@ -237,13 +222,11 @@ impl Walk for HelixStart {
     }
 }
 
-impl Walk for HelixTaper {
-    fn walk<'a>(&'a self, into: &mut Collect<'a, '_>) -> Result<(), CodecError> {
-        match self {
-            Self::Radius(f0) => f0.walk(into),
-            Self::Angle(f0) => f0.walk(into),
-            Self::Growth(f0) => f0.walk(into),
-        }
+collect_fields! {
+    enum HelixTaper {
+        Radius(f0),
+        Angle(f0),
+        Growth(f0),
     }
 }
 
@@ -260,33 +243,19 @@ impl Walk for HoleDraft {
     }
 }
 
-impl Walk for Loft {
-    fn walk<'a>(&'a self, into: &mut Collect<'a, '_>) -> Result<(), CodecError> {
-        let Self {
-            start,
-            sections,
-            end,
-            cross,
-            spine,
-            guides,
-            correspondence,
-            shape,
-            output,
-            native_options,
-            source_settings,
-        } = self;
-        shape.walk(into)?;
-        start.walk(into)?;
-        sections.walk(into)?;
-        end.walk(into)?;
-        cross.walk(into)?;
-        spine.walk(into)?;
-        guides.walk(into)?;
-        correspondence.walk(into)?;
-        output.walk(into)?;
-        native_options.walk(into)?;
-        source_settings.walk(into)?;
-        Ok(())
+collect_fields! {
+    struct Loft {
+        shape,
+        start,
+        sections,
+        end,
+        cross,
+        spine,
+        guides,
+        correspondence,
+        output,
+        native_options,
+        source_settings,
     }
 }
 
@@ -645,25 +614,11 @@ impl Walk for SectionShape {
     }
 }
 
-impl Walk for Spine {
-    fn walk<'a>(&'a self, into: &mut Collect<'a, '_>) -> Result<(), CodecError> {
-        match self {
-            Self::Path { path, controls } => {
-                path.walk(into)?;
-                controls.walk(into)?;
-                Ok(())
-            }
-            Self::Centerline {
-                path,
-                sections,
-                stations,
-            } => {
-                sections.walk(into)?;
-                stations.walk(into)?;
-                path.walk(into)
-            }
-            Self::Computed => Ok(()),
-        }
+collect_fields! {
+    enum Spine {
+        Path { path, controls },
+        Centerline { sections, stations, path },
+        Computed,
     }
 }
 
@@ -727,18 +682,8 @@ impl Walk for Sweep {
     }
 }
 
-impl Walk for SweepControls {
-    fn walk<'a>(&'a self, into: &mut Collect<'a, '_>) -> Result<(), CodecError> {
-        let Self {
-            orientation,
-            twist,
-            scaling,
-        } = self;
-        orientation.walk(into)?;
-        twist.walk(into)?;
-        scaling.walk(into)?;
-        Ok(())
-    }
+collect_fields! {
+    struct SweepControls { orientation, twist, scaling }
 }
 
 impl Walk for SweepGuide {
@@ -750,37 +695,22 @@ impl Walk for SweepGuide {
     }
 }
 
-impl Walk for SweepOrientation {
-    fn walk<'a>(&'a self, into: &mut Collect<'a, '_>) -> Result<(), CodecError> {
-        match self {
-            Self::Direction(f0) => f0.walk(into),
-            Self::Surface(f0) => f0.walk(into),
-            Self::Point(f0) => f0.walk(into),
-            Self::Curve {
-                path,
-                tangent,
-                curvilinear,
-            } => {
-                tangent.walk(into)?;
-                curvilinear.walk(into)?;
-                path.walk(into)
-            }
-            Self::FollowPath
-            | Self::MinimumTwist
-            | Self::Frenet
-            | Self::Fixed
-            | Self::Guides(_)
-            | Self::Native(_) => Ok(()),
-        }
+collect_fields! {
+    enum SweepOrientation {
+        Direction(f0),
+        Surface(f0),
+        Point(f0),
+        Curve { tangent, curvilinear, path },
+        FollowPath,
+        MinimumTwist,
+        Frenet,
+        Fixed,
+        Guides(_),
+        Native(_),
     }
-}
-
-impl Walk for SweepSection {
-    fn walk<'a>(&'a self, into: &mut Collect<'a, '_>) -> Result<(), CodecError> {
-        match self {
-            Self::Profile(f0) => f0.walk(into),
-            Self::Generated { shape, turn: _ } => shape.walk(into),
-        }
+    enum SweepSection {
+        Profile(f0),
+        Generated { shape, turn: _ },
     }
 }
 

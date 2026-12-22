@@ -692,10 +692,7 @@ impl ser::Serializer for &mut Probe<'_, '_> {
         _: &'static str,
         value: &T,
     ) -> Result<(), Self::Error> {
-        self.push_level()?;
-        let res = value.serialize(&mut *self);
-        self.pop_levels(1);
-        res
+        self.serialize_some(value)
     }
     fn serialize_newtype_variant<T: ?Sized + Serialize>(
         self,
@@ -892,6 +889,13 @@ struct Key<'a, 'c, 'i> {
 }
 
 impl Key<'_, '_, '_> {
+    /// Refuses a value that is not a string, one level below the map.
+    fn refuse<T>(self) -> Result<T, serde_json::Error> {
+        self.probe.push_level()?;
+        self.probe.pop_levels(1);
+        Err(key_must_be_a_string())
+    }
+
     fn text(self, text: impl FnOnce() -> String) -> Result<(), serde_json::Error> {
         self.probe.push_level()?;
         if self.keyed {
@@ -966,29 +970,19 @@ impl ser::Serializer for Key<'_, '_, '_> {
         self.text(|| value.to_owned())
     }
     fn serialize_bytes(self, _: &[u8]) -> Result<(), Self::Error> {
-        self.probe.push_level()?;
-        self.probe.pop_levels(1);
-        Err(key_must_be_a_string())
+        self.refuse()
     }
     fn serialize_none(self) -> Result<(), Self::Error> {
-        self.probe.push_level()?;
-        self.probe.pop_levels(1);
-        Err(key_must_be_a_string())
+        self.refuse()
     }
     fn serialize_some<T: ?Sized + Serialize>(self, _: &T) -> Result<(), Self::Error> {
-        self.probe.push_level()?;
-        self.probe.pop_levels(1);
-        Err(key_must_be_a_string())
+        self.refuse()
     }
     fn serialize_unit(self) -> Result<(), Self::Error> {
-        self.probe.push_level()?;
-        self.probe.pop_levels(1);
-        Err(key_must_be_a_string())
+        self.refuse()
     }
     fn serialize_unit_struct(self, _: &'static str) -> Result<(), Self::Error> {
-        self.probe.push_level()?;
-        self.probe.pop_levels(1);
-        Err(key_must_be_a_string())
+        self.refuse()
     }
     fn serialize_unit_variant(
         self,
@@ -1017,28 +1011,20 @@ impl ser::Serializer for Key<'_, '_, '_> {
         _: &'static str,
         _: &T,
     ) -> Result<(), Self::Error> {
-        self.probe.push_level()?;
-        self.probe.pop_levels(1);
-        Err(key_must_be_a_string())
+        self.refuse()
     }
     fn serialize_seq(self, _: Option<usize>) -> Result<Self::SerializeSeq, Self::Error> {
-        self.probe.push_level()?;
-        self.probe.pop_levels(1);
-        Err(key_must_be_a_string())
+        self.refuse()
     }
     fn serialize_tuple(self, _: usize) -> Result<Self::SerializeTuple, Self::Error> {
-        self.probe.push_level()?;
-        self.probe.pop_levels(1);
-        Err(key_must_be_a_string())
+        self.refuse()
     }
     fn serialize_tuple_struct(
         self,
         _: &'static str,
         _: usize,
     ) -> Result<Self::SerializeTupleStruct, Self::Error> {
-        self.probe.push_level()?;
-        self.probe.pop_levels(1);
-        Err(key_must_be_a_string())
+        self.refuse()
     }
     fn serialize_tuple_variant(
         self,
@@ -1047,23 +1033,17 @@ impl ser::Serializer for Key<'_, '_, '_> {
         _: &'static str,
         _: usize,
     ) -> Result<Self::SerializeTupleVariant, Self::Error> {
-        self.probe.push_level()?;
-        self.probe.pop_levels(1);
-        Err(key_must_be_a_string())
+        self.refuse()
     }
     fn serialize_map(self, _: Option<usize>) -> Result<Self::SerializeMap, Self::Error> {
-        self.probe.push_level()?;
-        self.probe.pop_levels(1);
-        Err(key_must_be_a_string())
+        self.refuse()
     }
     fn serialize_struct(
         self,
         _: &'static str,
         _: usize,
     ) -> Result<Self::SerializeStruct, Self::Error> {
-        self.probe.push_level()?;
-        self.probe.pop_levels(1);
-        Err(key_must_be_a_string())
+        self.refuse()
     }
     fn serialize_struct_variant(
         self,
@@ -1072,9 +1052,7 @@ impl ser::Serializer for Key<'_, '_, '_> {
         _: &'static str,
         _: usize,
     ) -> Result<Self::SerializeStructVariant, Self::Error> {
-        self.probe.push_level()?;
-        self.probe.pop_levels(1);
-        Err(key_must_be_a_string())
+        self.refuse()
     }
     fn collect_str<T: ?Sized + std::fmt::Display>(self, value: &T) -> Result<(), Self::Error> {
         self.text(|| value.to_string())
@@ -1246,10 +1224,7 @@ impl ser::Serializer for &mut LocalProbe {
         _: &'static str,
         value: &T,
     ) -> Result<(), Self::Error> {
-        self.push_level()?;
-        let res = value.serialize(&mut *self);
-        self.pop_levels(1);
-        res
+        self.serialize_some(value)
     }
     fn serialize_newtype_variant<T: ?Sized + Serialize>(
         self,
@@ -1311,18 +1286,12 @@ impl ser::Serializer for &mut LocalProbe {
     }
     fn serialize_struct_variant(
         self,
-        _: &'static str,
-        _: u32,
-        _: &'static str,
-        _: usize,
+        name: &'static str,
+        variant_index: u32,
+        variant: &'static str,
+        len: usize,
     ) -> Result<Self, Self::Error> {
-        self.push_level()?;
-        if let Err(err) = self.push_level() {
-            self.pop_levels(1);
-            return Err(err);
-        }
-        self.begin(2, false, 2);
-        Ok(self)
+        self.serialize_tuple_variant(name, variant_index, variant, len)
     }
     fn collect_str<T: ?Sized + std::fmt::Display>(self, _: &T) -> Result<(), Self::Error> {
         self.scalar()
@@ -1428,6 +1397,14 @@ struct LocalKey<'a> {
     probe: &'a mut LocalProbe,
 }
 
+impl LocalKey<'_> {
+    /// Refuses a value that is not a string.
+    fn refuse<T>(self) -> Result<T, serde_json::Error> {
+        self.probe.scalar()?;
+        Err(key_must_be_a_string())
+    }
+}
+
 impl ser::Serializer for LocalKey<'_> {
     type Ok = ();
     type Error = serde_json::Error;
@@ -1487,24 +1464,19 @@ impl ser::Serializer for LocalKey<'_> {
         self.probe.scalar()
     }
     fn serialize_bytes(self, _: &[u8]) -> Result<(), Self::Error> {
-        self.probe.scalar()?;
-        Err(key_must_be_a_string())
+        self.refuse()
     }
     fn serialize_none(self) -> Result<(), Self::Error> {
-        self.probe.scalar()?;
-        Err(key_must_be_a_string())
+        self.refuse()
     }
     fn serialize_some<T: ?Sized + Serialize>(self, _: &T) -> Result<(), Self::Error> {
-        self.probe.scalar()?;
-        Err(key_must_be_a_string())
+        self.refuse()
     }
     fn serialize_unit(self) -> Result<(), Self::Error> {
-        self.probe.scalar()?;
-        Err(key_must_be_a_string())
+        self.refuse()
     }
     fn serialize_unit_struct(self, _: &'static str) -> Result<(), Self::Error> {
-        self.probe.scalar()?;
-        Err(key_must_be_a_string())
+        self.refuse()
     }
     fn serialize_unit_variant(
         self,
@@ -1532,24 +1504,20 @@ impl ser::Serializer for LocalKey<'_> {
         _: &'static str,
         _: &T,
     ) -> Result<(), Self::Error> {
-        self.probe.scalar()?;
-        Err(key_must_be_a_string())
+        self.refuse()
     }
     fn serialize_seq(self, _: Option<usize>) -> Result<Self::SerializeSeq, Self::Error> {
-        self.probe.scalar()?;
-        Err(key_must_be_a_string())
+        self.refuse()
     }
     fn serialize_tuple(self, _: usize) -> Result<Self::SerializeTuple, Self::Error> {
-        self.probe.scalar()?;
-        Err(key_must_be_a_string())
+        self.refuse()
     }
     fn serialize_tuple_struct(
         self,
         _: &'static str,
         _: usize,
     ) -> Result<Self::SerializeTupleStruct, Self::Error> {
-        self.probe.scalar()?;
-        Err(key_must_be_a_string())
+        self.refuse()
     }
     fn serialize_tuple_variant(
         self,
@@ -1558,20 +1526,17 @@ impl ser::Serializer for LocalKey<'_> {
         _: &'static str,
         _: usize,
     ) -> Result<Self::SerializeTupleVariant, Self::Error> {
-        self.probe.scalar()?;
-        Err(key_must_be_a_string())
+        self.refuse()
     }
     fn serialize_map(self, _: Option<usize>) -> Result<Self::SerializeMap, Self::Error> {
-        self.probe.scalar()?;
-        Err(key_must_be_a_string())
+        self.refuse()
     }
     fn serialize_struct(
         self,
         _: &'static str,
         _: usize,
     ) -> Result<Self::SerializeStruct, Self::Error> {
-        self.probe.scalar()?;
-        Err(key_must_be_a_string())
+        self.refuse()
     }
     fn serialize_struct_variant(
         self,
@@ -1580,8 +1545,7 @@ impl ser::Serializer for LocalKey<'_> {
         _: &'static str,
         _: usize,
     ) -> Result<Self::SerializeStructVariant, Self::Error> {
-        self.probe.scalar()?;
-        Err(key_must_be_a_string())
+        self.refuse()
     }
     fn collect_str<T: ?Sized + std::fmt::Display>(self, _: &T) -> Result<(), Self::Error> {
         self.probe.scalar()

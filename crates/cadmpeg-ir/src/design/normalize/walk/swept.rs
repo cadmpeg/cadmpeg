@@ -21,15 +21,8 @@ impl Walk for Connector {
     }
 }
 
-impl Walk for Correspondence {
-    fn walk(&mut self, into: &mut Visit<'_, '_>) -> Result<(), CodecError> {
-        let Self {
-            mode: _,
-            connectors,
-        } = self;
-        connectors.walk(into)?;
-        Ok(())
-    }
+normalize_fields! {
+    struct Correspondence { mode: _, connectors }
 }
 
 impl Walk for Extrude {
@@ -71,14 +64,13 @@ impl Walk for ExtrudeDirection {
     }
 }
 
-impl Walk for ExtrudeOrigin {
-    fn walk(&mut self, into: &mut Visit<'_, '_>) -> Result<(), CodecError> {
-        match self {
-            Self::Plane(f0) => f0.walk(into),
-            Self::Point(f0) => f0.walk(into),
-            Self::Faces { faces, offset: _ } => faces.walk(into),
-            Self::ProfilePlane | Self::Offset(_) => Ok(()),
-        }
+normalize_fields! {
+    enum ExtrudeOrigin {
+        Plane(f0),
+        Point(f0),
+        Faces { faces, offset: _ },
+        ProfilePlane,
+        Offset(_),
     }
 }
 
@@ -95,34 +87,12 @@ impl Walk for Guide {
     }
 }
 
-impl Walk for HelicalSection {
-    fn walk(&mut self, into: &mut Visit<'_, '_>) -> Result<(), CodecError> {
-        match self {
-            Self::Profile(f0) => f0.walk(into),
-            Self::Generated {
-                shape: _,
-                placement: _,
-            } => Ok(()),
-        }
+normalize_fields! {
+    enum HelicalSection {
+        Profile(f0),
+        Generated { shape: _, placement: _ },
     }
-}
-
-impl Walk for HelicalSweep {
-    fn walk(&mut self, into: &mut Visit<'_, '_>) -> Result<(), CodecError> {
-        let Self {
-            section,
-            helix,
-            output,
-            native_options,
-            source_settings,
-        } = self;
-        section.walk(into)?;
-        helix.walk(into)?;
-        output.walk(into)?;
-        native_options.walk(into)?;
-        source_settings.walk(into)?;
-        Ok(())
-    }
+    struct HelicalSweep { section, helix, output, native_options, source_settings }
 }
 
 impl Walk for Helix {
@@ -140,63 +110,34 @@ impl Walk for Helix {
     }
 }
 
-impl Walk for HelixShape {
-    fn walk(&mut self, into: &mut Visit<'_, '_>) -> Result<(), CodecError> {
-        match self {
-            Self::Helix { law: _, taper } => taper.walk(into),
-            Self::Spiral { law: _ } | Self::Native(_) => Ok(()),
-        }
+normalize_fields! {
+    enum HelixShape {
+        Helix { law: _, taper },
+        Spiral { law: _ },
+        Native(_),
     }
-}
-
-impl Walk for HelixStart {
-    fn walk(&mut self, into: &mut Visit<'_, '_>) -> Result<(), CodecError> {
-        match self {
-            Self::Point(f0) => f0.walk(into),
-            Self::Circle(f0) => f0.walk(into),
-            Self::Radius {
-                radius: _,
-                angle: _,
-            } => Ok(()),
-        }
+    enum HelixStart {
+        Point(f0),
+        Circle(f0),
+        Radius { radius: _, angle: _ },
     }
-}
-
-impl Walk for HelixTaper {
-    fn walk(&mut self, into: &mut Visit<'_, '_>) -> Result<(), CodecError> {
-        match self {
-            Self::Radius(f0) => f0.walk(into),
-            Self::Angle(_) | Self::Growth(_) => Ok(()),
-        }
+    enum HelixTaper {
+        Radius(f0),
+        Angle(_),
+        Growth(_),
     }
-}
-
-impl Walk for Loft {
-    fn walk(&mut self, into: &mut Visit<'_, '_>) -> Result<(), CodecError> {
-        let Self {
-            start,
-            sections,
-            end,
-            cross,
-            spine,
-            guides,
-            correspondence,
-            shape: _,
-            output,
-            native_options,
-            source_settings,
-        } = self;
-        start.walk(into)?;
-        sections.walk(into)?;
-        end.walk(into)?;
-        cross.walk(into)?;
-        spine.walk(into)?;
-        guides.walk(into)?;
-        correspondence.walk(into)?;
-        output.walk(into)?;
-        native_options.walk(into)?;
-        source_settings.walk(into)?;
-        Ok(())
+    struct Loft {
+        start,
+        sections,
+        end,
+        cross,
+        spine,
+        guides,
+        correspondence,
+        shape: _,
+        output,
+        native_options,
+        source_settings,
     }
 }
 
@@ -209,30 +150,9 @@ impl Walk for PointCondition {
     }
 }
 
-impl Walk for PointSection {
-    fn walk(&mut self, into: &mut Visit<'_, '_>) -> Result<(), CodecError> {
-        let Self { point, condition } = self;
-        point.walk(into)?;
-        condition.walk(into)?;
-        Ok(())
-    }
-}
-
-impl Walk for Primitive {
-    fn walk(&mut self, into: &mut Visit<'_, '_>) -> Result<(), CodecError> {
-        let Self {
-            shape: _,
-            placement,
-            output,
-            native_options,
-            source_settings,
-        } = self;
-        placement.walk(into)?;
-        output.walk(into)?;
-        native_options.walk(into)?;
-        source_settings.walk(into)?;
-        Ok(())
-    }
+normalize_fields! {
+    struct PointSection { point, condition }
+    struct Primitive { shape: _, placement, output, native_options, source_settings }
 }
 
 impl Walk for ProfilePlacement {
@@ -244,18 +164,8 @@ impl Walk for ProfilePlacement {
     }
 }
 
-impl Walk for ProfilePosition {
-    fn walk(&mut self, into: &mut Visit<'_, '_>) -> Result<(), CodecError> {
-        let Self {
-            origin,
-            direction,
-            angle: _,
-            swap_axes: _,
-        } = self;
-        origin.walk(into)?;
-        direction.walk(into)?;
-        Ok(())
-    }
+normalize_fields! {
+    struct ProfilePosition { origin, direction, angle: _, swap_axes: _ }
 }
 
 impl Walk for Revolve {
@@ -315,14 +225,15 @@ impl Walk for RibGrowth {
     }
 }
 
-impl Walk for ScalingLaw {
-    fn walk(&mut self, into: &mut Visit<'_, '_>) -> Result<(), CodecError> {
-        match self {
-            Self::Law(f0) => f0.walk(into),
-            Self::Point(f0) => f0.walk(into),
-            Self::Curve(f0) => f0.walk(into),
-            Self::Taper(_) | Self::Area | Self::Perimeter | Self::Native(_) => Ok(()),
-        }
+normalize_fields! {
+    enum ScalingLaw {
+        Law(f0),
+        Point(f0),
+        Curve(f0),
+        Taper(_),
+        Area,
+        Perimeter,
+        Native(_),
     }
 }
 
@@ -353,34 +264,15 @@ impl Walk for Section {
     }
 }
 
-impl Walk for SectionForm {
-    fn walk(&mut self, into: &mut Visit<'_, '_>) -> Result<(), CodecError> {
-        match self {
-            Self::Profile(f0) => f0.walk(into),
-            Self::Placed { profile, placement } => {
-                profile.walk(into)?;
-                placement.walk(into)?;
-                Ok(())
-            }
-        }
+normalize_fields! {
+    enum SectionForm {
+        Profile(f0),
+        Placed { profile, placement },
     }
-}
-
-impl Walk for Spine {
-    fn walk(&mut self, into: &mut Visit<'_, '_>) -> Result<(), CodecError> {
-        match self {
-            Self::Path { path, controls } => {
-                path.walk(into)?;
-                controls.walk(into)?;
-                Ok(())
-            }
-            Self::Centerline {
-                path,
-                sections: _,
-                stations: _,
-            } => path.walk(into),
-            Self::Computed => Ok(()),
-        }
+    enum Spine {
+        Path { path, controls },
+        Centerline { path, sections: _, stations: _ },
+        Computed,
     }
 }
 
@@ -421,18 +313,8 @@ impl Walk for Sweep {
     }
 }
 
-impl Walk for SweepControls {
-    fn walk(&mut self, into: &mut Visit<'_, '_>) -> Result<(), CodecError> {
-        let Self {
-            orientation,
-            twist,
-            scaling,
-        } = self;
-        orientation.walk(into)?;
-        twist.walk(into)?;
-        scaling.walk(into)?;
-        Ok(())
-    }
+normalize_fields! {
+    struct SweepControls { orientation, twist, scaling }
 }
 
 impl Walk for SweepGuide {
@@ -443,33 +325,22 @@ impl Walk for SweepGuide {
     }
 }
 
-impl Walk for SweepOrientation {
-    fn walk(&mut self, into: &mut Visit<'_, '_>) -> Result<(), CodecError> {
-        match self {
-            Self::Direction(f0) => f0.walk(into),
-            Self::Surface(f0) => f0.walk(into),
-            Self::Point(f0) => f0.walk(into),
-            Self::Curve {
-                path,
-                tangent: _,
-                curvilinear: _,
-            } => path.walk(into),
-            Self::FollowPath
-            | Self::MinimumTwist
-            | Self::Frenet
-            | Self::Fixed
-            | Self::Guides(_)
-            | Self::Native(_) => Ok(()),
-        }
+normalize_fields! {
+    enum SweepOrientation {
+        Direction(f0),
+        Surface(f0),
+        Point(f0),
+        Curve { path, tangent: _, curvilinear: _ },
+        FollowPath,
+        MinimumTwist,
+        Frenet,
+        Fixed,
+        Guides(_),
+        Native(_),
     }
-}
-
-impl Walk for SweepSection {
-    fn walk(&mut self, into: &mut Visit<'_, '_>) -> Result<(), CodecError> {
-        match self {
-            Self::Profile(f0) => f0.walk(into),
-            Self::Generated { shape: _, turn: _ } => Ok(()),
-        }
+    enum SweepSection {
+        Profile(f0),
+        Generated { shape: _, turn: _ },
     }
 }
 

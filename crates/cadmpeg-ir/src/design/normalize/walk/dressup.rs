@@ -14,12 +14,10 @@ use crate::design::ops::dressup::{
 
 use super::{Visit, Walk};
 
-impl Walk for Along {
-    fn walk(&mut self, into: &mut Visit<'_, '_>) -> Result<(), CodecError> {
-        match self {
-            Self::Edge(f0) => f0.walk(into),
-            Self::Chain {} => Ok(()),
-        }
+normalize_fields! {
+    enum Along {
+        Edge(f0),
+        Chain {  },
     }
 }
 
@@ -51,20 +49,8 @@ impl Walk for BlendLimit {
     }
 }
 
-impl Walk for Chamfer {
-    fn walk(&mut self, into: &mut Visit<'_, '_>) -> Result<(), CodecError> {
-        let Self {
-            sets,
-            controls,
-            native_options,
-            source_settings,
-        } = self;
-        sets.walk(into)?;
-        controls.walk(into)?;
-        native_options.walk(into)?;
-        source_settings.walk(into)?;
-        Ok(())
-    }
+normalize_fields! {
+    struct Chamfer { sets, controls, native_options, source_settings }
 }
 
 impl Walk for ChamferSet {
@@ -115,56 +101,26 @@ impl Walk for Corner {
     }
 }
 
-impl Walk for Decal {
-    fn walk(&mut self, into: &mut Visit<'_, '_>) -> Result<(), CodecError> {
-        let Self {
-            image: _,
-            faces,
-            chain_faces: _,
-            opacity: _,
-            placement,
-            native_options,
-            source_settings,
-        } = self;
-        faces.walk(into)?;
-        placement.walk(into)?;
-        native_options.walk(into)?;
-        source_settings.walk(into)?;
-        Ok(())
+normalize_fields! {
+    struct Decal {
+        image: _,
+        faces,
+        chain_faces: _,
+        opacity: _,
+        placement,
+        native_options,
+        source_settings,
     }
-}
-
-impl Walk for DecalPlacement {
-    fn walk(&mut self, into: &mut Visit<'_, '_>) -> Result<(), CodecError> {
-        let Self {
-            frame,
-            width: _,
-            height: _,
-            mirrored: _,
-        } = self;
-        frame.walk(into)?;
-        Ok(())
-    }
-}
-
-impl Walk for Dome {
-    fn walk(&mut self, into: &mut Visit<'_, '_>) -> Result<(), CodecError> {
-        let Self {
-            faces,
-            height: _,
-            concave: _,
-            shape: _,
-            direction,
-            points,
-            native_options,
-            source_settings,
-        } = self;
-        faces.walk(into)?;
-        direction.walk(into)?;
-        points.walk(into)?;
-        native_options.walk(into)?;
-        source_settings.walk(into)?;
-        Ok(())
+    struct DecalPlacement { frame, width: _, height: _, mirrored: _ }
+    struct Dome {
+        faces,
+        height: _,
+        concave: _,
+        shape: _,
+        direction,
+        points,
+        native_options,
+        source_settings,
     }
 }
 
@@ -189,33 +145,15 @@ impl Walk for Draft {
     }
 }
 
-impl Walk for DraftAngle {
-    fn walk(&mut self, into: &mut Visit<'_, '_>) -> Result<(), CodecError> {
-        match self {
-            Self::Variable(f0) => f0.walk(into),
-            Self::One(_)
-            | Self::Two {
-                first: _,
-                second: _,
-            }
-            | Self::Symmetric(_)
-            | Self::Native(_) => Ok(()),
-        }
+normalize_fields! {
+    enum DraftAngle {
+        Variable(f0),
+        One(_),
+        Two { first: _, second: _ },
+        Symmetric(_),
+        Native(_),
     }
-}
-
-impl Walk for DraftSet {
-    fn walk(&mut self, into: &mut Visit<'_, '_>) -> Result<(), CodecError> {
-        let Self {
-            faces,
-            fixed,
-            angle,
-        } = self;
-        faces.walk(into)?;
-        fixed.walk(into)?;
-        angle.walk(into)?;
-        Ok(())
-    }
+    struct DraftSet { faces, fixed, angle }
 }
 
 impl Walk for EdgeSetback {
@@ -248,40 +186,10 @@ impl Walk for Emboss {
     }
 }
 
-impl Walk for FaceSide {
-    fn walk(&mut self, into: &mut Visit<'_, '_>) -> Result<(), CodecError> {
-        let Self { faces, hold } = self;
-        faces.walk(into)?;
-        hold.walk(into)?;
-        Ok(())
-    }
-}
-
-impl Walk for FaceThickness {
-    fn walk(&mut self, into: &mut Visit<'_, '_>) -> Result<(), CodecError> {
-        let Self {
-            faces,
-            thickness: _,
-        } = self;
-        faces.walk(into)?;
-        Ok(())
-    }
-}
-
-impl Walk for Fillet {
-    fn walk(&mut self, into: &mut Visit<'_, '_>) -> Result<(), CodecError> {
-        let Self {
-            sets,
-            controls,
-            native_options,
-            source_settings,
-        } = self;
-        sets.walk(into)?;
-        controls.walk(into)?;
-        native_options.walk(into)?;
-        source_settings.walk(into)?;
-        Ok(())
-    }
+normalize_fields! {
+    struct FaceSide { faces, hold }
+    struct FaceThickness { faces, thickness: _ }
+    struct Fillet { sets, controls, native_options, source_settings }
 }
 
 impl Walk for FilletSection {
@@ -340,20 +248,15 @@ impl Walk for FilletSet {
     }
 }
 
-impl Walk for FilletSize {
-    fn walk(&mut self, into: &mut Visit<'_, '_>) -> Result<(), CodecError> {
-        match self {
-            Self::Variable(f0) => f0.walk(into),
-            Self::Radius(_)
-            | Self::Chord(_)
-            | Self::Offsets {
-                first: _,
-                second: _,
-            }
-            | Self::Held
-            | Self::ByProfile
-            | Self::Native(_) => Ok(()),
-        }
+normalize_fields! {
+    enum FilletSize {
+        Variable(f0),
+        Radius(_),
+        Chord(_),
+        Offsets { first: _, second: _ },
+        Held,
+        ByProfile,
+        Native(_),
     }
 }
 
@@ -418,39 +321,15 @@ impl Walk for HoleShape {
     }
 }
 
-impl Walk for LimitAt {
-    fn walk(&mut self, into: &mut Visit<'_, '_>) -> Result<(), CodecError> {
-        match self {
-            Self::Element(f0) => f0.walk(into),
-            Self::Point(f0) => f0.walk(into),
-        }
+normalize_fields! {
+    enum LimitAt {
+        Element(f0),
+        Point(f0),
     }
-}
-
-impl Walk for Offset {
-    fn walk(&mut self, into: &mut Visit<'_, '_>) -> Result<(), CodecError> {
-        let Self {
-            sets,
-            result,
-            join: _,
-            face_meeting: _,
-            native_options,
-            source_settings,
-        } = self;
-        sets.walk(into)?;
-        result.walk(into)?;
-        native_options.walk(into)?;
-        source_settings.walk(into)?;
-        Ok(())
-    }
-}
-
-impl Walk for OffsetResult {
-    fn walk(&mut self, into: &mut Visit<'_, '_>) -> Result<(), CodecError> {
-        match self {
-            Self::Copy(f0) => f0.walk(into),
-            Self::Move {} => Ok(()),
-        }
+    struct Offset { sets, result, join: _, face_meeting: _, native_options, source_settings }
+    enum OffsetResult {
+        Copy(f0),
+        Move {  },
     }
 }
 
@@ -462,12 +341,10 @@ impl Walk for OffsetSet {
     }
 }
 
-impl Walk for RoundSide {
-    fn walk(&mut self, into: &mut Visit<'_, '_>) -> Result<(), CodecError> {
-        match self {
-            Self::Faces(f0) => f0.walk(into),
-            Self::Automatic {} => Ok(()),
-        }
+normalize_fields! {
+    enum RoundSide {
+        Faces(f0),
+        Automatic {  },
     }
 }
 
@@ -489,24 +366,16 @@ impl Walk for Setbacks {
     }
 }
 
-impl Walk for ShellFeature {
-    fn walk(&mut self, into: &mut Visit<'_, '_>) -> Result<(), CodecError> {
-        let Self {
-            bodies,
-            removed,
-            thickness: _,
-            faces,
-            join: _,
-            face_meeting: _,
-            native_options,
-            source_settings,
-        } = self;
-        bodies.walk(into)?;
-        removed.walk(into)?;
-        faces.walk(into)?;
-        native_options.walk(into)?;
-        source_settings.walk(into)?;
-        Ok(())
+normalize_fields! {
+    struct ShellFeature {
+        bodies,
+        removed,
+        thickness: _,
+        faces,
+        join: _,
+        face_meeting: _,
+        native_options,
+        source_settings,
     }
 }
 
@@ -529,13 +398,11 @@ impl Walk for StageHole {
     }
 }
 
-impl Walk for StationAt {
-    fn walk(&mut self, into: &mut Visit<'_, '_>) -> Result<(), CodecError> {
-        match self {
-            Self::Parameter { along, fraction: _ } => along.walk(into),
-            Self::Point(f0) => f0.walk(into),
-            Self::Native(_) => Ok(()),
-        }
+normalize_fields! {
+    enum StationAt {
+        Parameter { along, fraction: _ },
+        Point(f0),
+        Native(_),
     }
 }
 
@@ -552,39 +419,9 @@ impl<Q> Walk for Stations<Q> {
     }
 }
 
-impl Walk for Thicken {
-    fn walk(&mut self, into: &mut Visit<'_, '_>) -> Result<(), CodecError> {
-        let Self {
-            faces,
-            thickness: _,
-            boolean,
-            native_options,
-            source_settings,
-        } = self;
-        faces.walk(into)?;
-        boolean.walk(into)?;
-        native_options.walk(into)?;
-        source_settings.walk(into)?;
-        Ok(())
-    }
-}
-
-impl Walk for Thread {
-    fn walk(&mut self, into: &mut Visit<'_, '_>) -> Result<(), CodecError> {
-        let Self {
-            face,
-            start,
-            spec,
-            native_options,
-            source_settings,
-        } = self;
-        face.walk(into)?;
-        start.walk(into)?;
-        spec.walk(into)?;
-        native_options.walk(into)?;
-        source_settings.walk(into)?;
-        Ok(())
-    }
+normalize_fields! {
+    struct Thicken { faces, thickness: _, boolean, native_options, source_settings }
+    struct Thread { face, start, spec, native_options, source_settings }
 }
 
 impl Walk for ThreadLength {
@@ -613,19 +450,8 @@ impl Walk for ThreadSpec {
     }
 }
 
-impl Walk for Transition {
-    fn walk(&mut self, into: &mut Visit<'_, '_>) -> Result<(), CodecError> {
-        let Self {
-            between: _,
-            at,
-            kind,
-            native_options,
-        } = self;
-        at.walk(into)?;
-        kind.walk(into)?;
-        native_options.walk(into)?;
-        Ok(())
-    }
+normalize_fields! {
+    struct Transition { between: _, at, kind, native_options }
 }
 
 impl Walk for TransitionKind {

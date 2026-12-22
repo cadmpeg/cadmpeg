@@ -121,95 +121,34 @@ impl Walk for CombineOperand {
     }
 }
 
-impl Walk for CurveDefinition {
-    fn walk(&mut self, into: &mut Visit<'_, '_>) -> Result<(), CodecError> {
-        match self {
-            Self::Spline(f0) => f0.walk(into),
-            Self::Helix(f0) => f0.walk(into),
-            Self::Projection {
-                source,
-                onto,
-                direction,
-            } => {
-                source.walk(into)?;
-                onto.walk(into)?;
-                direction.walk(into)?;
-                Ok(())
-            }
-            Self::Intersection { first, second } => {
-                first.walk(into)?;
-                second.walk(into)?;
-                Ok(())
-            }
-            Self::Bridge { ends } => ends.walk(into),
-            Self::Text(f0) => f0.walk(into),
-            Self::Constructed(f0) => f0.walk(into),
-            Self::Corner { arc, trim: _ } => arc.walk(into),
-            Self::Polygon {
-                placement,
-                sides: _,
-                circumradius: _,
-            } => placement.walk(into),
-            Self::Point(f0) => f0.walk(into),
-            Self::Equation { frame, coordinates } => {
-                frame.walk(into)?;
-                coordinates.walk(into)?;
-                Ok(())
-            }
-            Self::Combined {
-                first,
-                second,
-                nearest: _,
-            } => {
-                first.walk(into)?;
-                second.walk(into)?;
-                Ok(())
-            }
-            Self::Offset {
-                curve,
-                support,
-                offset,
-                measure: _,
-                corner: _,
-                smoothing: _,
-            } => {
-                curve.walk(into)?;
-                support.walk(into)?;
-                offset.walk(into)?;
-                Ok(())
-            }
-            Self::Smoothed {
-                curve,
-                max_deviation: _,
-                tangency_threshold: _,
-                curvature_ratio: _,
-                continuity: _,
-            } => curve.walk(into),
-            Self::Native(_) => Ok(()),
-        }
+normalize_fields! {
+    enum CurveDefinition {
+        Spline(f0),
+        Helix(f0),
+        Projection { source, onto, direction },
+        Intersection { first, second },
+        Bridge { ends },
+        Text(f0),
+        Constructed(f0),
+        Corner { arc, trim: _ },
+        Polygon { placement, sides: _, circumradius: _ },
+        Point(f0),
+        Equation { frame, coordinates },
+        Combined { first, second, nearest: _ },
+        Offset { curve, support, offset, measure: _, corner: _, smoothing: _ },
+        Smoothed {
+            curve,
+            max_deviation: _,
+            tangency_threshold: _,
+            curvature_ratio: _,
+            continuity: _,
+        },
+        Native(_),
     }
-}
-
-impl Walk for CurveFeature {
-    fn walk(&mut self, into: &mut Visit<'_, '_>) -> Result<(), CodecError> {
-        let Self {
-            definition,
-            native_options,
-            source_settings,
-        } = self;
-        definition.walk(into)?;
-        native_options.walk(into)?;
-        source_settings.walk(into)?;
-        Ok(())
-    }
-}
-
-impl Walk for CurveOffset {
-    fn walk(&mut self, into: &mut Visit<'_, '_>) -> Result<(), CodecError> {
-        match self {
-            Self::Law(f0) => f0.walk(into),
-            Self::Through(f0) => f0.walk(into),
-        }
+    struct CurveFeature { definition, native_options, source_settings }
+    enum CurveOffset {
+        Law(f0),
+        Through(f0),
     }
 }
 
@@ -239,31 +178,13 @@ impl Walk for EquationCoordinates {
     }
 }
 
-impl Walk for Extend {
-    fn walk(&mut self, into: &mut Visit<'_, '_>) -> Result<(), CodecError> {
-        let Self {
-            edges,
-            limit,
-            method: _,
-            output,
-            native_options,
-            source_settings,
-        } = self;
-        edges.walk(into)?;
-        limit.walk(into)?;
-        output.walk(into)?;
-        native_options.walk(into)?;
-        source_settings.walk(into)?;
-        Ok(())
-    }
-}
-
-impl Walk for ExtendLimit {
-    fn walk(&mut self, into: &mut Visit<'_, '_>) -> Result<(), CodecError> {
-        match self {
-            Self::UpTo(f0) => f0.walk(into),
-            Self::Distance(_) | Self::Natural | Self::Native(_) => Ok(()),
-        }
+normalize_fields! {
+    struct Extend { edges, limit, method: _, output, native_options, source_settings }
+    enum ExtendLimit {
+        UpTo(f0),
+        Distance(_),
+        Natural,
+        Native(_),
     }
 }
 
@@ -276,17 +197,8 @@ impl Walk for FaceReference {
     }
 }
 
-impl Walk for Form {
-    fn walk(&mut self, into: &mut Visit<'_, '_>) -> Result<(), CodecError> {
-        let Self {
-            cage: _,
-            native_options,
-            source_settings,
-        } = self;
-        native_options.walk(into)?;
-        source_settings.walk(into)?;
-        Ok(())
-    }
+normalize_fields! {
+    struct Form { cage: _, native_options, source_settings }
 }
 
 impl Walk for Healing {
@@ -326,25 +238,16 @@ impl Walk for ImplicitSection {
     }
 }
 
-impl Walk for ImplicitSweep {
-    fn walk(&mut self, into: &mut Visit<'_, '_>) -> Result<(), CodecError> {
-        let Self {
-            section,
-            spine,
-            limits,
-            solution: _,
-            corner: _,
-            output,
-            native_options,
-            source_settings,
-        } = self;
-        section.walk(into)?;
-        spine.walk(into)?;
-        limits.walk(into)?;
-        output.walk(into)?;
-        native_options.walk(into)?;
-        source_settings.walk(into)?;
-        Ok(())
+normalize_fields! {
+    struct ImplicitSweep {
+        section,
+        spine,
+        limits,
+        solution: _,
+        corner: _,
+        output,
+        native_options,
+        source_settings,
     }
 }
 
@@ -370,13 +273,11 @@ impl Walk for Knit {
     }
 }
 
-impl Walk for LineLength {
-    fn walk(&mut self, into: &mut Visit<'_, '_>) -> Result<(), CodecError> {
-        match self {
-            Self::Law(f0) => f0.walk(into),
-            Self::UpTo(f0) => f0.walk(into),
-            Self::Native(_) => Ok(()),
-        }
+normalize_fields! {
+    enum LineLength {
+        Law(f0),
+        UpTo(f0),
+        Native(_),
     }
 }
 
@@ -441,20 +342,8 @@ impl Walk for LineMode {
     }
 }
 
-impl Walk for MeshFeature {
-    fn walk(&mut self, into: &mut Visit<'_, '_>) -> Result<(), CodecError> {
-        let Self {
-            source,
-            kind,
-            native_options,
-            source_settings,
-        } = self;
-        source.walk(into)?;
-        kind.walk(into)?;
-        native_options.walk(into)?;
-        source_settings.walk(into)?;
-        Ok(())
-    }
+normalize_fields! {
+    struct MeshFeature { source, kind, native_options, source_settings }
 }
 
 impl Walk for MeshKind {
@@ -482,46 +371,21 @@ impl Walk for MeshKind {
     }
 }
 
-impl Walk for Patch {
-    fn walk(&mut self, into: &mut Visit<'_, '_>) -> Result<(), CodecError> {
-        let Self {
-            bounds,
-            passing,
-            planar: _,
-            simplified: _,
-            output,
-            native_options,
-            source_settings,
-        } = self;
-        bounds.walk(into)?;
-        passing.walk(into)?;
-        output.walk(into)?;
-        native_options.walk(into)?;
-        source_settings.walk(into)?;
-        Ok(())
+normalize_fields! {
+    struct Patch {
+        bounds,
+        passing,
+        planar: _,
+        simplified: _,
+        output,
+        native_options,
+        source_settings,
     }
-}
-
-impl Walk for PatchBounds {
-    fn walk(&mut self, into: &mut Visit<'_, '_>) -> Result<(), CodecError> {
-        match self {
-            Self::Profile(f0) => f0.walk(into),
-            Self::Loops { outer, inner } => {
-                outer.walk(into)?;
-                inner.walk(into)?;
-                Ok(())
-            }
-        }
+    enum PatchBounds {
+        Profile(f0),
+        Loops { outer, inner },
     }
-}
-
-impl Walk for PatchEdge {
-    fn walk(&mut self, into: &mut Visit<'_, '_>) -> Result<(), CodecError> {
-        let Self { curve, condition } = self;
-        curve.walk(into)?;
-        condition.walk(into)?;
-        Ok(())
-    }
+    struct PatchEdge { curve, condition }
 }
 
 impl Walk for SplineCurve {
@@ -572,30 +436,7 @@ impl Walk for TextPlacement {
     }
 }
 
-impl Walk for Unsew {
-    fn walk(&mut self, into: &mut Visit<'_, '_>) -> Result<(), CodecError> {
-        let Self {
-            edges,
-            native_options,
-            source_settings,
-        } = self;
-        edges.walk(into)?;
-        native_options.walk(into)?;
-        source_settings.walk(into)?;
-        Ok(())
-    }
-}
-
-impl Walk for UnsewFaces {
-    fn walk(&mut self, into: &mut Visit<'_, '_>) -> Result<(), CodecError> {
-        let Self {
-            faces,
-            native_options,
-            source_settings,
-        } = self;
-        faces.walk(into)?;
-        native_options.walk(into)?;
-        source_settings.walk(into)?;
-        Ok(())
-    }
+normalize_fields! {
+    struct Unsew { edges, native_options, source_settings }
+    struct UnsewFaces { faces, native_options, source_settings }
 }

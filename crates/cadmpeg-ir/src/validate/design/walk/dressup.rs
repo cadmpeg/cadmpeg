@@ -78,20 +78,8 @@ impl Walk for Bore {
     }
 }
 
-impl Walk for Chamfer {
-    fn walk<'a>(&'a self, into: &mut Collect<'a, '_>) -> Result<(), CodecError> {
-        let Self {
-            sets,
-            controls,
-            native_options,
-            source_settings,
-        } = self;
-        sets.walk(into)?;
-        controls.walk(into)?;
-        native_options.walk(into)?;
-        source_settings.walk(into)?;
-        Ok(())
-    }
+collect_fields! {
+    struct Chamfer { sets, controls, native_options, source_settings }
 }
 
 impl Walk for ChamferSet {
@@ -280,18 +268,8 @@ impl Walk for DraftAngle {
     }
 }
 
-impl Walk for DraftSet {
-    fn walk<'a>(&'a self, into: &mut Collect<'a, '_>) -> Result<(), CodecError> {
-        let Self {
-            faces,
-            fixed,
-            angle,
-        } = self;
-        faces.walk(into)?;
-        fixed.walk(into)?;
-        angle.walk(into)?;
-        Ok(())
-    }
+collect_fields! {
+    struct DraftSet { faces, fixed, angle }
 }
 
 impl Walk for EdgeSetback {
@@ -354,20 +332,8 @@ impl Walk for FaceThickness {
     }
 }
 
-impl Walk for Fillet {
-    fn walk<'a>(&'a self, into: &mut Collect<'a, '_>) -> Result<(), CodecError> {
-        let Self {
-            sets,
-            controls,
-            native_options,
-            source_settings,
-        } = self;
-        sets.walk(into)?;
-        controls.walk(into)?;
-        native_options.walk(into)?;
-        source_settings.walk(into)?;
-        Ok(())
-    }
+collect_fields! {
+    struct Fillet { sets, controls, native_options, source_settings }
 }
 
 impl Walk for FilletProfile {

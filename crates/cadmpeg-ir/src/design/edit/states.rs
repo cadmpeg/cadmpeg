@@ -699,17 +699,7 @@ impl<'t> Reach<'t> {
             return self.ids.clone();
         }
         let mut out = Vec::new();
-        for (word_idx, &word) in self.visited.iter().enumerate() {
-            let mut bits = word;
-            while bits != 0 {
-                let tz = usize::try_from(bits.trailing_zeros()).unwrap_or(0);
-                let idx = (word_idx << 6) + tz;
-                if let Some(&id) = self.ids.get(idx) {
-                    out.push(id);
-                }
-                bits &= bits - 1;
-            }
-        }
+        self.each_visited_id(|id| out.push(id));
         out
     }
 
@@ -725,18 +715,25 @@ impl<'t> Reach<'t> {
             }
             return held;
         }
+        self.each_visited_id(|id| {
+            held.insert(id);
+        });
+        held
+    }
+
+    /// Visits the id of each visited slot, in slot order.
+    fn each_visited_id(&self, mut visit: impl FnMut(&'t str)) {
         for (word_idx, &word) in self.visited.iter().enumerate() {
             let mut bits = word;
             while bits != 0 {
                 let tz = usize::try_from(bits.trailing_zeros()).unwrap_or(0);
                 let idx = (word_idx << 6) + tz;
                 if let Some(&id) = self.ids.get(idx) {
-                    held.insert(id);
+                    visit(id);
                 }
                 bits &= bits - 1;
             }
         }
-        held
     }
 }
 

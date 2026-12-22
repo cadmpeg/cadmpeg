@@ -12,13 +12,8 @@ use crate::design::ops::shared::{
 
 use super::{Visit, Walk};
 
-impl Walk for ChainLayout {
-    fn walk(&mut self, into: &mut Visit<'_, '_>) -> Result<(), CodecError> {
-        let Self { path, links } = self;
-        path.walk(into)?;
-        links.walk(into)?;
-        Ok(())
-    }
+normalize_fields! {
+    struct ChainLayout { path, links }
 }
 
 impl Walk for ChainLink {
@@ -55,33 +50,15 @@ impl Walk for InstanceOrientation {
     }
 }
 
-impl Walk for Joint {
-    fn walk(&mut self, into: &mut Visit<'_, '_>) -> Result<(), CodecError> {
-        let Self {
-            connectors,
-            kind,
-            alignment: _,
-            native_options,
-            source_settings,
-        } = self;
-        connectors.walk(into)?;
-        kind.walk(into)?;
-        native_options.walk(into)?;
-        source_settings.walk(into)?;
-        Ok(())
-    }
-}
-
-impl Walk for JointConnector {
-    fn walk(&mut self, into: &mut Visit<'_, '_>) -> Result<(), CodecError> {
-        match self {
-            Self::Frame(f0) => f0.walk(into),
-            Self::Plane(f0) => f0.walk(into),
-            Self::Axis(f0) => f0.walk(into),
-            Self::Direction(f0) => f0.walk(into),
-            Self::Point(f0) => f0.walk(into),
-            Self::Entity(f0) => f0.walk(into),
-        }
+normalize_fields! {
+    struct Joint { connectors, kind, alignment: _, native_options, source_settings }
+    enum JointConnector {
+        Frame(f0),
+        Plane(f0),
+        Axis(f0),
+        Direction(f0),
+        Point(f0),
+        Entity(f0),
     }
 }
 
@@ -162,30 +139,15 @@ impl<Q> Walk for Limit<Q> {
     }
 }
 
-impl Walk for LinearRun {
-    fn walk(&mut self, into: &mut Visit<'_, '_>) -> Result<(), CodecError> {
-        let Self { direction, run } = self;
-        direction.walk(into)?;
-        run.walk(into)?;
-        Ok(())
+normalize_fields! {
+    struct LinearRun { direction, run }
+    enum Locus {
+        Point(f0),
+        Centroid,
     }
-}
-
-impl Walk for Locus {
-    fn walk(&mut self, into: &mut Visit<'_, '_>) -> Result<(), CodecError> {
-        match self {
-            Self::Point(f0) => f0.walk(into),
-            Self::Centroid => Ok(()),
-        }
-    }
-}
-
-impl Walk for PathReference {
-    fn walk(&mut self, into: &mut Visit<'_, '_>) -> Result<(), CodecError> {
-        match self {
-            Self::Direction(f0) => f0.walk(into),
-            Self::PlaneNormal => Ok(()),
-        }
+    enum PathReference {
+        Direction(f0),
+        PlaneNormal,
     }
 }
 
@@ -258,20 +220,8 @@ impl Walk for LinearLayout {
     }
 }
 
-impl Walk for CircularLayout {
-    fn walk(&mut self, into: &mut Visit<'_, '_>) -> Result<(), CodecError> {
-        let Self {
-            axis,
-            angular,
-            radial,
-            orientation,
-        } = self;
-        axis.walk(into)?;
-        angular.walk(into)?;
-        radial.walk(into)?;
-        orientation.walk(into)?;
-        Ok(())
-    }
+normalize_fields! {
+    struct CircularLayout { axis, angular, radial, orientation }
 }
 
 impl Walk for MirrorLayout {
@@ -295,31 +245,13 @@ impl Walk for ScaleLayout {
     }
 }
 
-impl<Q> Walk for PatternRun<Q> {
-    fn walk(&mut self, into: &mut Visit<'_, '_>) -> Result<(), CodecError> {
-        let Self {
-            spacing,
-            sides,
-            seed: _,
-            increments: _,
-        } = self;
-        spacing.walk(into)?;
-        sides.walk(into)?;
-        Ok(())
-    }
-}
-
-impl<Q> Walk for RunSides<Q> {
-    fn walk(&mut self, into: &mut Visit<'_, '_>) -> Result<(), CodecError> {
-        match self {
-            Self::Reverse(f0) => f0.walk(into),
-            Self::One
-            | Self::Against
-            | Self::Symmetric {
-                count: _,
-                extent: _,
-            } => Ok(()),
-        }
+normalize_fields! {
+    struct PatternRun<Q> where Q { spacing, sides, seed: _, increments: _ }
+    enum RunSides<Q> where Q {
+        Reverse(f0),
+        One,
+        Against,
+        Symmetric { count: _, extent: _ },
     }
 }
 

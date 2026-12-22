@@ -65,27 +65,50 @@ impl FamilyIndex {
         construction: &str,
         owner_at: impl Fn(usize) -> &'text str,
     ) -> Result<usize, ProceduralCarrierError> {
-        if self.constructions.contains(construction) {
-            return Err(ProceduralCarrierError::new(format!(
-                "procedural {noun} construction {construction} already exists"
-            )));
-        }
-        if let Some(group) = self.associations.get(construction) {
-            for &slot in group {
-                let other = owner_at(slot);
-                if owner != other {
-                    return Err(ProceduralCarrierError::new(format!(
-                        "procedural {noun} construction {construction} already owns {noun} {other}"
-                    )));
-                }
-            }
-        }
-        self.owners.get(owner).copied().ok_or_else(|| {
-            ProceduralCarrierError::new(format!(
-                "procedural {noun} {construction} references missing {noun} {owner}"
-            ))
-        })
+        owner_slot(
+            noun,
+            owner,
+            construction,
+            self.constructions.contains(construction),
+            || match self.associations.get(construction).and_then(|group| {
+                group
+                    .iter()
+                    .map(|&slot| owner_at(slot))
+                    .find(|&other| owner != other)
+            }) {
+                Some(other) => Err(other),
+                None => Ok(self.owners.get(owner).copied()),
+            },
+        )
     }
+}
+
+/// The slot of the carrier that takes a new construction. `exists` states that
+/// the model already holds the construction. `carriers` returns the slot of the
+/// carrier with the identity `owner`, or else the identity of another carrier
+/// that the construction already owns.
+pub(super) fn owner_slot<'text>(
+    noun: &str,
+    owner: &str,
+    construction: &str,
+    exists: bool,
+    carriers: impl FnOnce() -> Result<Option<usize>, &'text str>,
+) -> Result<usize, ProceduralCarrierError> {
+    if exists {
+        return Err(ProceduralCarrierError::new(format!(
+            "procedural {noun} construction {construction} already exists"
+        )));
+    }
+    let slot = carriers().map_err(|other| {
+        ProceduralCarrierError::new(format!(
+            "procedural {noun} construction {construction} already owns {noun} {other}"
+        ))
+    })?;
+    slot.ok_or_else(|| {
+        ProceduralCarrierError::new(format!(
+            "procedural {noun} {construction} references missing {noun} {owner}"
+        ))
+    })
 }
 
 /// Owned indexes for a scope that only appends carriers and constructions.
@@ -328,23 +351,20 @@ impl ReconstructedAdmission {
         owner: &str,
         construction: &str,
     ) -> Result<usize, ProceduralCarrierError> {
-        if self.constructions.contains(construction) {
-            return Err(ProceduralCarrierError::new(format!(
-                "procedural {noun} construction {construction} already exists"
-            )));
-        }
-        if let Some(associated) = self.associations.get(construction) {
-            if let Some(other) = associated.iter().find(|other| other.as_str() != owner) {
-                return Err(ProceduralCarrierError::new(format!(
-                    "procedural {noun} construction {construction} already owns {noun} {other}"
-                )));
-            }
-        }
-        self.owners.get(owner).copied().ok_or_else(|| {
-            ProceduralCarrierError::new(format!(
-                "procedural {noun} {construction} references missing {noun} {owner}"
-            ))
-        })
+        owner_slot(
+            noun,
+            owner,
+            construction,
+            self.constructions.contains(construction),
+            || match self
+                .associations
+                .get(construction)
+                .and_then(|associated| associated.iter().find(|other| other.as_str() != owner))
+            {
+                Some(other) => Err(other),
+                None => Ok(self.owners.get(owner).copied()),
+            },
+        )
     }
 
     pub(super) fn accept(&mut self, construction: &str) {

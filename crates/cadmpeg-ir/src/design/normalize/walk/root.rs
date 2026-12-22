@@ -41,15 +41,8 @@ impl Walk for Arrangement {
     }
 }
 
-impl Walk for ArrangementMove {
-    fn walk(&mut self, into: &mut Visit<'_, '_>) -> Result<(), CodecError> {
-        let Self {
-            occurrences: _,
-            step,
-        } = self;
-        step.walk(into)?;
-        Ok(())
-    }
+normalize_fields! {
+    struct ArrangementMove { occurrences: _, step }
 }
 
 impl Walk for DesignConfiguration {
@@ -73,100 +66,17 @@ impl Walk for DesignConfiguration {
     }
 }
 
-impl Walk for FeatureStateOverride {
-    fn walk(&mut self, into: &mut Visit<'_, '_>) -> Result<(), CodecError> {
-        let Self {
-            suppressed: _,
-            definition,
-        } = self;
-        definition.walk(into)?;
-        Ok(())
-    }
-}
-
-impl Walk for MaterialOverride {
-    fn walk(&mut self, into: &mut Visit<'_, '_>) -> Result<(), CodecError> {
-        let Self {
-            target,
-            material: _,
-        } = self;
-        target.walk(into)?;
-        Ok(())
-    }
-}
-
-impl Walk for Overrides {
-    fn walk(&mut self, into: &mut Visit<'_, '_>) -> Result<(), CodecError> {
-        let Self {
-            parameters,
-            features,
-            occurrences: _,
-            definitions: _,
-        } = self;
-        parameters.walk(into)?;
-        features.walk(into)?;
-        Ok(())
-    }
-}
-
-impl Walk for ParameterOverride {
-    fn walk(&mut self, into: &mut Visit<'_, '_>) -> Result<(), CodecError> {
-        let Self {
-            expression,
-            value: _,
-        } = self;
-        expression.walk(into)?;
-        Ok(())
-    }
-}
-
-impl Walk for Publication {
-    fn walk(&mut self, into: &mut Visit<'_, '_>) -> Result<(), CodecError> {
-        let Self {
-            id: _,
-            scope: _,
-            name: _,
-            target,
-        } = self;
-        target.walk(into)?;
-        Ok(())
-    }
-}
-
-impl Walk for SourceMode {
-    fn walk(&mut self, into: &mut Visit<'_, '_>) -> Result<(), CodecError> {
-        let Self {
-            codec: _,
-            method: _,
-            native_options,
-            source_settings,
-        } = self;
-        native_options.walk(into)?;
-        source_settings.walk(into)?;
-        Ok(())
-    }
-}
-
-impl Walk for Container {
-    fn walk(&mut self, into: &mut Visit<'_, '_>) -> Result<(), CodecError> {
-        match self {
-            Self::Ordered {
-                name: _,
-                id: _,
-                kind: _,
-                members: _,
-                folders: _,
-                rollback: _,
-                placement,
-            } => placement.walk(into),
-            Self::Unordered {
-                name: _,
-                id: _,
-                kind: _,
-                members: _,
-            }
-            | Self::Unstated { id: _, members: _ } => Ok(()),
-        }
+normalize_fields! {
+    struct FeatureStateOverride { suppressed: _, definition }
+    struct MaterialOverride { target, material: _ }
+    struct Overrides { parameters, features, occurrences: _, definitions: _ }
+    struct ParameterOverride { expression, value: _ }
+    struct Publication { id: _, scope: _, name: _, target }
+    struct SourceMode { codec: _, method: _, native_options, source_settings }
+    enum Container {
+        Ordered { name: _, id: _, kind: _, members: _, folders: _, rollback: _, placement },
+        Unordered { name: _, id: _, kind: _, members: _ },
+        Unstated { id: _, members: _ },
     }
 }
 
@@ -402,21 +312,14 @@ impl Walk for SolidOutput {
     }
 }
 
-impl Walk for Support {
-    fn walk(&mut self, into: &mut Visit<'_, '_>) -> Result<(), CodecError> {
-        match self {
-            Self::Faces(f0) => f0.walk(into),
-            Self::Computed => Ok(()),
-        }
+normalize_fields! {
+    enum Support {
+        Faces(f0),
+        Computed,
     }
-}
-
-impl Walk for Targets {
-    fn walk(&mut self, into: &mut Visit<'_, '_>) -> Result<(), CodecError> {
-        match self {
-            Self::Selected(f0) => f0.walk(into),
-            Self::All => Ok(()),
-        }
+    enum Targets {
+        Selected(f0),
+        All,
     }
 }
 
@@ -456,30 +359,11 @@ impl Walk for ParameterDefinition {
     }
 }
 
-impl Walk for ParameterProgram {
-    fn walk(&mut self, into: &mut Visit<'_, '_>) -> Result<(), CodecError> {
-        let Self {
-            id: _,
-            scope: _,
-            owner: _,
-            stage: _,
-            name: _,
-            body,
-        } = self;
-        body.walk(into)?;
-        Ok(())
-    }
-}
-
-impl Walk for ProgramBody {
-    fn walk(&mut self, into: &mut Visit<'_, '_>) -> Result<(), CodecError> {
-        match self {
-            Self::Neutral(f0) => f0.walk(into),
-            Self::Source {
-                dialect: _,
-                tokens: _,
-            } => Ok(()),
-        }
+normalize_fields! {
+    struct ParameterProgram { id: _, scope: _, owner: _, stage: _, name: _, body }
+    enum ProgramBody {
+        Neutral(f0),
+        Source { dialect: _, tokens: _ },
     }
 }
 

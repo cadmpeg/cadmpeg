@@ -157,11 +157,9 @@ impl TaperSurfaceConstruction {
         &mut self,
         write: super::legacy_cache::ToleranceWrite,
     ) -> super::legacy_cache::RevisionCacheWrite {
-        super::legacy_cache::write_revision_form_tolerance(
-            self.cache
-                .as_mut()
-                .and_then(CacheContract::form_mut)
-                .map(|form| &mut form.cache),
+        super::legacy_cache::write_contract_tolerance(
+            self.cache.as_mut(),
+            |form| &mut form.cache,
             write,
         )
     }
@@ -307,11 +305,9 @@ impl ExtrusionSurfaceConstruction {
         &mut self,
         write: super::legacy_cache::ToleranceWrite,
     ) -> super::legacy_cache::RevisionCacheWrite {
-        super::legacy_cache::write_revision_form_tolerance(
-            self.cache
-                .as_mut()
-                .and_then(CacheContract::form_mut)
-                .map(|form| &mut form.cache),
+        super::legacy_cache::write_contract_tolerance(
+            self.cache.as_mut(),
+            |form| &mut form.cache,
             write,
         )
     }
@@ -544,11 +540,9 @@ impl RevolutionSurfaceConstruction {
         &mut self,
         write: super::legacy_cache::ToleranceWrite,
     ) -> super::legacy_cache::RevisionCacheWrite {
-        super::legacy_cache::write_revision_form_tolerance(
-            self.cache
-                .as_mut()
-                .and_then(CacheContract::form_mut)
-                .map(|form| &mut form.cache),
+        super::legacy_cache::write_contract_tolerance(
+            self.cache.as_mut(),
+            |form| &mut form.cache,
             write,
         )
     }
@@ -1279,11 +1273,9 @@ impl SumSurfaceConstruction {
         &mut self,
         write: super::legacy_cache::ToleranceWrite,
     ) -> super::legacy_cache::RevisionCacheWrite {
-        super::legacy_cache::write_revision_form_tolerance(
-            self.cache
-                .as_mut()
-                .and_then(CacheContract::form_mut)
-                .map(|form| &mut form.cache),
+        super::legacy_cache::write_contract_tolerance(
+            self.cache.as_mut(),
+            |form| &mut form.cache,
             write,
         )
     }
@@ -2454,16 +2446,11 @@ impl SweepSurfacePayload {
         &mut self,
         write: super::legacy_cache::ToleranceWrite,
     ) -> super::legacy_cache::RevisionCacheWrite {
-        super::legacy_cache::write_revision_form_tolerance(
+        super::legacy_cache::write_contract_tolerance(
             self.native
                 .as_mut()
-                .and_then(|construction| {
-                    construction
-                        .cache
-                        .as_mut()
-                        .and_then(CacheContract::form_mut)
-                })
-                .map(|form| &mut form.cache),
+                .and_then(|construction| construction.cache.as_mut()),
+            |form| &mut form.cache,
             write,
         )
     }
@@ -2487,12 +2474,9 @@ impl DeformableSurfacePayload {
         &mut self,
         write: super::legacy_cache::ToleranceWrite,
     ) -> super::legacy_cache::RevisionCacheWrite {
-        super::legacy_cache::write_revision_form_tolerance(
-            self.construction
-                .cache
-                .as_mut()
-                .and_then(CacheContract::form_mut)
-                .map(|form| &mut form.cache),
+        super::legacy_cache::write_contract_tolerance(
+            self.construction.cache.as_mut(),
+            |form| &mut form.cache,
             write,
         )
     }
@@ -2515,11 +2499,9 @@ impl BlendSurfacePayload {
         &mut self,
         write: super::legacy_cache::ToleranceWrite,
     ) -> super::legacy_cache::RevisionCacheWrite {
-        super::legacy_cache::write_revision_form_tolerance(
-            self.cache
-                .as_mut()
-                .and_then(CacheContract::form_mut)
-                .map(|construction| &mut construction.cache),
+        super::legacy_cache::write_contract_tolerance(
+            self.cache.as_mut(),
+            |construction| &mut construction.cache,
             write,
         )
     }

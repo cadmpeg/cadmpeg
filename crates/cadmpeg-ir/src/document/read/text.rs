@@ -329,17 +329,12 @@ impl<'a> Scanner<'a> {
     }
 
     fn members_into(&mut self, members: &mut Vec<Member>) -> Result<(), Stop> {
-        self.eat(b'{', "an object")?;
-        if self.next_is(b'}') {
-            self.at += 1;
-            return Ok(());
-        }
-        loop {
-            self.whitespace();
-            let at = self.at;
-            let (key, key_invalid) = self.string()?;
-            self.eat(b':', "`:`")?;
-            let value = self.value();
+        self.delimited((b'{', "an object"), (b'}', "`,` or `}`"), |scanner| {
+            scanner.whitespace();
+            let at = scanner.at;
+            let (key, key_invalid) = scanner.string()?;
+            scanner.eat(b':', "`:`")?;
+            let value = scanner.value();
             let closed = value.closed;
             members.push(Member {
                 key,
@@ -347,19 +342,8 @@ impl<'a> Scanner<'a> {
                 at,
                 value,
             });
-            if !closed {
-                return Err(self.stop("a JSON value"));
-            }
-            self.whitespace();
-            match self.peek() {
-                Some(b',') => self.at += 1,
-                Some(b'}') => {
-                    self.at += 1;
-                    return Ok(());
-                }
-                _ => return Err(self.stop("`,` or `}`")),
-            }
-        }
+            Ok(closed)
+        })
     }
 
     /// Frames the elements of the array at the cursor, as
@@ -371,26 +355,39 @@ impl<'a> Scanner<'a> {
     }
 
     fn elements_into(&mut self, elements: &mut Vec<Span>) -> Result<(), Stop> {
-        self.eat(b'[', "an array")?;
-        if self.next_is(b']') {
+        self.delimited((b'[', "an array"), (b']', "`,` or `]`"), |scanner| {
+            let element = scanner.value();
+            let closed = element.closed;
+            elements.push(element);
+            Ok(closed)
+        })
+    }
+
+    /// Reads the comma-separated items of the container that opens at the
+    /// cursor. `item` reads one item and returns whether its value closed.
+    fn delimited(
+        &mut self,
+        (open, opening): (u8, &'static str),
+        (close, separator): (u8, &'static str),
+        mut item: impl FnMut(&mut Self) -> Result<bool, Stop>,
+    ) -> Result<(), Stop> {
+        self.eat(open, opening)?;
+        if self.next_is(close) {
             self.at += 1;
             return Ok(());
         }
         loop {
-            let element = self.value();
-            let closed = element.closed;
-            elements.push(element);
-            if !closed {
+            if !item(self)? {
                 return Err(self.stop("a JSON value"));
             }
             self.whitespace();
             match self.peek() {
                 Some(b',') => self.at += 1,
-                Some(b']') => {
+                Some(byte) if byte == close => {
                     self.at += 1;
                     return Ok(());
                 }
-                _ => return Err(self.stop("`,` or `]`")),
+                _ => return Err(self.stop(separator)),
             }
         }
     }

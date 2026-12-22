@@ -75,16 +75,14 @@ impl Walk for Joint {
     }
 }
 
-impl Walk for JointConnector {
-    fn walk<'a>(&'a self, into: &mut Collect<'a, '_>) -> Result<(), CodecError> {
-        match self {
-            Self::Frame(f0) => f0.walk(into),
-            Self::Plane(f0) => f0.walk(into),
-            Self::Axis(f0) => f0.walk(into),
-            Self::Direction(f0) => f0.walk(into),
-            Self::Point(f0) => f0.walk(into),
-            Self::Entity(f0) => f0.walk(into),
-        }
+collect_fields! {
+    enum JointConnector {
+        Frame(f0),
+        Plane(f0),
+        Axis(f0),
+        Direction(f0),
+        Point(f0),
+        Entity(f0),
     }
 }
 
@@ -341,20 +339,8 @@ impl Walk for ScaleLayout {
     }
 }
 
-impl<Q: Bound> Walk for PatternRun<Q> {
-    fn walk<'a>(&'a self, into: &mut Collect<'a, '_>) -> Result<(), CodecError> {
-        let Self {
-            spacing,
-            sides,
-            seed,
-            increments,
-        } = self;
-        seed.walk(into)?;
-        increments.walk(into)?;
-        spacing.walk(into)?;
-        sides.walk(into)?;
-        Ok(())
-    }
+collect_fields! {
+    struct PatternRun<Q> where Q: Bound { seed, increments, spacing, sides }
 }
 
 impl<Q: Bound> Walk for RunSides<Q> {

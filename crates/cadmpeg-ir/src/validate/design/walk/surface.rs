@@ -212,18 +212,8 @@ impl Walk for CurveDefinition {
     }
 }
 
-impl Walk for CurveFeature {
-    fn walk<'a>(&'a self, into: &mut Collect<'a, '_>) -> Result<(), CodecError> {
-        let Self {
-            definition,
-            native_options,
-            source_settings,
-        } = self;
-        definition.walk(into)?;
-        native_options.walk(into)?;
-        source_settings.walk(into)?;
-        Ok(())
-    }
+collect_fields! {
+    struct CurveFeature { definition, native_options, source_settings }
 }
 
 impl Walk for CurveOffset {
@@ -280,13 +270,12 @@ impl Walk for Extend {
     }
 }
 
-impl Walk for ExtendLimit {
-    fn walk<'a>(&'a self, into: &mut Collect<'a, '_>) -> Result<(), CodecError> {
-        match self {
-            Self::UpTo(f0) => f0.walk(into),
-            Self::Distance(f0) => f0.walk(into),
-            Self::Natural | Self::Native(_) => Ok(()),
-        }
+collect_fields! {
+    enum ExtendLimit {
+        UpTo(f0),
+        Distance(f0),
+        Natural,
+        Native(_),
     }
 }
 
@@ -299,17 +288,8 @@ impl Walk for FaceReference {
     }
 }
 
-impl Walk for Form {
-    fn walk<'a>(&'a self, into: &mut Collect<'a, '_>) -> Result<(), CodecError> {
-        let Self {
-            cage: _,
-            native_options,
-            source_settings,
-        } = self;
-        native_options.walk(into)?;
-        source_settings.walk(into)?;
-        Ok(())
-    }
+collect_fields! {
+    struct Form { cage: _, native_options, source_settings }
 }
 
 impl Walk for Healing {
@@ -398,13 +378,11 @@ impl Walk for Knit {
     }
 }
 
-impl Walk for LineLength {
-    fn walk<'a>(&'a self, into: &mut Collect<'a, '_>) -> Result<(), CodecError> {
-        match self {
-            Self::Law(f0) => f0.walk(into),
-            Self::UpTo(f0) => f0.walk(into),
-            Self::Native(_) => Ok(()),
-        }
+collect_fields! {
+    enum LineLength {
+        Law(f0),
+        UpTo(f0),
+        Native(_),
     }
 }
 
@@ -469,20 +447,8 @@ impl Walk for LineMode {
     }
 }
 
-impl Walk for MeshFeature {
-    fn walk<'a>(&'a self, into: &mut Collect<'a, '_>) -> Result<(), CodecError> {
-        let Self {
-            source,
-            kind,
-            native_options,
-            source_settings,
-        } = self;
-        source.walk(into)?;
-        kind.walk(into)?;
-        native_options.walk(into)?;
-        source_settings.walk(into)?;
-        Ok(())
-    }
+collect_fields! {
+    struct MeshFeature { source, kind, native_options, source_settings }
 }
 
 impl Walk for MeshKind {
@@ -616,30 +582,7 @@ impl Walk for TextPlacement {
     }
 }
 
-impl Walk for Unsew {
-    fn walk<'a>(&'a self, into: &mut Collect<'a, '_>) -> Result<(), CodecError> {
-        let Self {
-            edges,
-            native_options,
-            source_settings,
-        } = self;
-        edges.walk(into)?;
-        native_options.walk(into)?;
-        source_settings.walk(into)?;
-        Ok(())
-    }
-}
-
-impl Walk for UnsewFaces {
-    fn walk<'a>(&'a self, into: &mut Collect<'a, '_>) -> Result<(), CodecError> {
-        let Self {
-            faces,
-            native_options,
-            source_settings,
-        } = self;
-        faces.walk(into)?;
-        native_options.walk(into)?;
-        source_settings.walk(into)?;
-        Ok(())
-    }
+collect_fields! {
+    struct Unsew { edges, native_options, source_settings }
+    struct UnsewFaces { faces, native_options, source_settings }
 }
