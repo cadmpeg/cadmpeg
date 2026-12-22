@@ -133,12 +133,15 @@ impl SolvedResults {
         })
     }
 
-    /// The one edge that is in the boundary of a face of each reference and
-    /// whose projection is the one result curve. `references` gives the live
-    /// faces of each reference; a reference with none is not compared.
+    /// The one edge that the references admit and whose projection is the one
+    /// result curve. `references` gives the live faces of each reference, and
+    /// `edges` its live edges. The edge is in the boundary of a face of each
+    /// reference that names faces, and it is an edge of each reference that
+    /// names edges.
     pub(super) fn edge(
         &self,
         references: &[Vec<i64>],
+        edges: &[Vec<i64>],
         boundaries: &BoundaryEdges,
         traces: &EdgeTraces,
     ) -> Option<i64> {
@@ -163,6 +166,9 @@ impl SolvedResults {
         }
         if compared < 2 {
             return None;
+        }
+        for named in edges.iter().filter(|named| !named.is_empty()) {
+            shared.retain(|edge| named.contains(edge));
         }
         only(
             shared
@@ -466,6 +472,7 @@ mod tests {
     fn edge(curves: &[SketchGeometry], named: &[Vec<i64>]) -> Option<i64> {
         SolvedResults::new(&ground(), curves)?.edge(
             named,
+            &[],
             &boundaries(),
             &EdgeTraces::new(&prism()),
         )
@@ -623,11 +630,73 @@ mod tests {
                     .unwrap();
             SolvedResults::new(&ground(), &[circle]).unwrap().edge(
                 &[vec![BOTTOM], vec![FRONT]],
+                &[],
                 &faces,
                 &EdgeTraces::new(&topology),
             )
         };
         assert_eq!(pick(3.0), Some(100));
         assert_eq!(pick(4.0), None);
+    }
+
+    #[test]
+    fn an_arc_matches_an_edge_with_its_ends_and_its_middle() {
+        use cadmpeg_ir::scalar::Angle;
+        let half = 3.0 * std::f64::consts::FRAC_1_SQRT_2;
+        let topology = |middle: [f64; 2]| AsmHistoricalTopology {
+            edge_vertices: vec![AsmHistoricalEdge {
+                edge: 100,
+                start_vertex: 0,
+                end_vertex: 1,
+            }]
+            .into(),
+            vertex_points: [0, 1]
+                .map(|index| AsmHistoricalCarrierBinding {
+                    entity: index,
+                    carrier: 50 + index,
+                })
+                .to_vec()
+                .into(),
+            point_positions: [(50, 3.0, 0.0), (51, 0.0, 3.0)]
+                .map(|(point, x, y)| AsmHistoricalPoint {
+                    point,
+                    position: Point3::new(x, y, 1.0),
+                })
+                .to_vec()
+                .into(),
+            edge_samples: vec![AsmHistoricalEdgeSample {
+                edge: 100,
+                interior: Point3::new(middle[0], middle[1], 1.0),
+                tangent: None,
+                bounds: None,
+                carrier: None,
+            }]
+            .into(),
+            ..AsmHistoricalTopology::default()
+        };
+        let faces = [
+            (BOTTOM, HashSet::from([100])),
+            (FRONT, HashSet::from([100])),
+        ]
+        .into_iter()
+        .collect();
+        let arc = SketchGeometry::arc(
+            Point2::new(0.0, 0.0),
+            Length::new(3.0).unwrap(),
+            Angle::new(0.0).unwrap(),
+            Angle::new(std::f64::consts::FRAC_PI_2).unwrap(),
+        )
+        .unwrap();
+        let results = SolvedResults::new(&ground(), &[arc]).unwrap();
+        let pick = |middle| {
+            results.edge(
+                &[vec![BOTTOM], vec![FRONT]],
+                &[],
+                &faces,
+                &EdgeTraces::new(&topology(middle)),
+            )
+        };
+        assert_eq!(pick([half, half]), Some(100));
+        assert_eq!(pick([1.5, 1.5]), None);
     }
 }

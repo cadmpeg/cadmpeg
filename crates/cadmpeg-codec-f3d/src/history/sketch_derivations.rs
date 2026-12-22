@@ -8,6 +8,7 @@ use std::sync::Arc;
 use cadmpeg_core::container::ContainerRole;
 use cadmpeg_core::decode::{BudgetExhausted, DecodeContext, View, WorkBudget};
 use cadmpeg_core::CodecError;
+use cadmpeg_ir::ids::{EdgeId, FaceId};
 use cadmpeg_ir::report::loss::LossNote;
 
 use super::body_closures::stable_ref;
@@ -1694,21 +1695,17 @@ fn resolve_recipe_member<'a>(
             let Some(results) = results else {
                 return Ok(None);
             };
-            let named = named_live_faces(&operand.recipe_references, topology, caches);
-            let traces = caches.edge_traces.get(topology, EdgeTraces::new);
-            let boundaries = caches
-                .topology_queries
-                .vertices
-                .get(topology, VertexBoundaryIndex::new);
-            Ok(results
-                .face(&named, &topology.faces, &boundaries.boundaries, traces)
-                .map(|slot| {
-                    (
-                        SketchDerivationEntityKind::Face,
-                        slot,
-                        SourceBasis::SolvedResults,
-                    )
-                }))
+            Ok(
+                face_from_results(results, &operand.recipe_references, topology, caches).map(
+                    |slot| {
+                        (
+                            SketchDerivationEntityKind::Face,
+                            slot,
+                            SourceBasis::SolvedResults,
+                        )
+                    },
+                ),
+            )
         }
         ConstructionRecipeKind::Edge => {
             let Some(mut parsed) = parse_recipe_operand(
@@ -1741,21 +1738,17 @@ fn resolve_recipe_member<'a>(
             let Some(results) = results else {
                 return Ok(None);
             };
-            let named = named_live_faces(&parsed.recipe_references, topology, caches);
-            let traces = caches.edge_traces.get(topology, EdgeTraces::new);
-            let boundaries = caches
-                .topology_queries
-                .vertices
-                .get(topology, VertexBoundaryIndex::new);
-            Ok(results
-                .edge(&named, &boundaries.boundaries, traces)
-                .map(|slot| {
-                    (
-                        SketchDerivationEntityKind::Edge,
-                        slot,
-                        SourceBasis::SolvedResults,
-                    )
-                }))
+            Ok(
+                edge_from_results(results, &parsed.recipe_references, topology, caches).map(
+                    |slot| {
+                        (
+                            SketchDerivationEntityKind::Edge,
+                            slot,
+                            SourceBasis::SolvedResults,
+                        )
+                    },
+                ),
+            )
         }
         ConstructionRecipeKind::Vertex => {
             let recipe = parse_vertex_recipe(bytes, offsets, stream, member_header, recipes)
@@ -1819,21 +1812,82 @@ pub(crate) struct SketchDerivationCaches<'a> {
     live_vertices: Option<(*const AsmHistoricalTopology, FamilySlots<'a>)>,
 }
 
-/// The live faces that each of `references` names.
-fn named_live_faces<'a>(
+/// The face that `references` admit and whose boundary gives `results`.
+fn face_from_results<'a>(
+    results: &SolvedResults,
     references: &[DesignRecipeReference],
     topology: &'a AsmHistoricalTopology,
     caches: &mut SketchDerivationCaches<'a>,
-) -> Vec<Vec<i64>> {
-    let live_faces = live_family_slots(&mut caches.live_faces, topology, &topology.faces);
-    references
-        .iter()
-        .map(|reference| {
+) -> Option<i64> {
+    let faces = named_slots(
+        references,
+        |reference| {
             reference
                 .candidate_faces
                 .iter()
-                .filter_map(|id| stable_ref(id.as_str()))
-                .filter(|slot| live_faces.contains(*slot))
+                .map(FaceId::as_str)
+                .collect()
+        },
+        live_family_slots(&mut caches.live_faces, topology, &topology.faces),
+    );
+    let traces = caches.edge_traces.get(topology, EdgeTraces::new);
+    let boundaries = caches
+        .topology_queries
+        .vertices
+        .get(topology, VertexBoundaryIndex::new);
+    results.face(&faces, &topology.faces, &boundaries.boundaries, traces)
+}
+
+/// The edge that `references` admit and that gives `results`.
+fn edge_from_results<'a>(
+    results: &SolvedResults,
+    references: &[DesignRecipeReference],
+    topology: &'a AsmHistoricalTopology,
+    caches: &mut SketchDerivationCaches<'a>,
+) -> Option<i64> {
+    let faces = named_slots(
+        references,
+        |reference| {
+            reference
+                .candidate_faces
+                .iter()
+                .map(FaceId::as_str)
+                .collect()
+        },
+        live_family_slots(&mut caches.live_faces, topology, &topology.faces),
+    );
+    let edges = named_slots(
+        references,
+        |reference| {
+            reference
+                .candidate_edges
+                .iter()
+                .map(EdgeId::as_str)
+                .collect()
+        },
+        live_family_slots(&mut caches.live_edges, topology, &topology.edges),
+    );
+    let traces = caches.edge_traces.get(topology, EdgeTraces::new);
+    let boundaries = caches
+        .topology_queries
+        .vertices
+        .get(topology, VertexBoundaryIndex::new);
+    results.edge(&faces, &edges, &boundaries.boundaries, traces)
+}
+
+/// The live slots among the candidates of each of `references`.
+fn named_slots(
+    references: &[DesignRecipeReference],
+    candidates: impl Fn(&DesignRecipeReference) -> Vec<&str>,
+    live: &FamilySlots<'_>,
+) -> Vec<Vec<i64>> {
+    references
+        .iter()
+        .map(|reference| {
+            candidates(reference)
+                .into_iter()
+                .filter_map(stable_ref)
+                .filter(|slot| live.contains(*slot))
                 .collect()
         })
         .collect()
@@ -2063,7 +2117,8 @@ mod tests {
     use super::*;
     use crate::history_records::{
         AsmHistoricalCarrierBinding, AsmHistoricalCoedge, AsmHistoricalEdge,
-        AsmHistoricalPersistentSubentityTag, AsmHistoricalPoint, AsmHistoricalRelation,
+        AsmHistoricalEdgeSample, AsmHistoricalPersistentSubentityTag, AsmHistoricalPoint,
+        AsmHistoricalRelation,
     };
     use crate::records::dimensions::DesignRecipeReference;
     use crate::records::feature::work_geometry::DesignVertexRecipeDraft;
@@ -2184,6 +2239,111 @@ mod tests {
         }
     }
 
+    /// The box corner with its vertices at the origin and at 10 on each axis.
+    fn placed_box_corner() -> AsmHistoricalTopology {
+        let positions = [
+            Point3::new(0.0, 0.0, 0.0),
+            Point3::new(10.0, 0.0, 0.0),
+            Point3::new(0.0, 10.0, 0.0),
+            Point3::new(0.0, 0.0, 10.0),
+        ];
+        let sample = |edge, x, y, z| AsmHistoricalEdgeSample {
+            edge,
+            interior: Point3::new(x, y, z),
+            tangent: None,
+            bounds: None,
+            carrier: None,
+        };
+        AsmHistoricalTopology {
+            vertex_points: [(1000, 50), (1001, 51), (1002, 52), (1003, 53)]
+                .map(|(entity, carrier)| AsmHistoricalCarrierBinding { entity, carrier })
+                .to_vec()
+                .into(),
+            point_positions: (50..)
+                .zip(positions)
+                .map(|(point, position)| AsmHistoricalPoint { point, position })
+                .collect::<Vec<_>>()
+                .into(),
+            edge_samples: vec![
+                sample(100, 5.0, 0.0, 0.0),
+                sample(101, 0.0, 5.0, 0.0),
+                sample(102, 0.0, 0.0, 5.0),
+                sample(103, 0.0, 5.0, 5.0),
+            ]
+            .into(),
+            ..box_corner_topology()
+        }
+    }
+
+    fn ground_results(lines: &[[[f64; 2]; 2]]) -> SolvedResults {
+        use crate::design::sketches::{SketchFrame, SketchGeometry};
+        use cadmpeg_ir::math::{Point2, Vector3};
+        let frame = SketchFrame::new(
+            Point3::new(0.0, 0.0, 0.0),
+            Vector3::new(0.0, 0.0, 1.0),
+            Vector3::new(1.0, 0.0, 0.0),
+        )
+        .unwrap();
+        let curves = lines
+            .iter()
+            .map(|[start, end]| {
+                SketchGeometry::line(Point2::new(start[0], start[1]), Point2::new(end[0], end[1]))
+                    .unwrap()
+            })
+            .collect::<Vec<_>>();
+        SolvedResults::new(&frame, &curves).unwrap()
+    }
+
+    const ALONG_X: [[f64; 2]; 2] = [[0.0, 0.0], [10.0, 0.0]];
+    const ALONG_Y: [[f64; 2]; 2] = [[0.0, 0.0], [0.0, 10.0]];
+
+    #[test]
+    fn solved_results_select_an_edge_that_the_references_leave_open() {
+        let ctx = cadmpeg_core::decode::test_support::service_decode_context();
+        let mut topology = placed_box_corner();
+        let mut tags = topology.persistent_subentity_tags.to_vec();
+        tags.push(tag(AsmHistoricalEntityKind::Edge, 100, "6", 700));
+        tags.push(tag(AsmHistoricalEntityKind::Edge, 102, "6", 700));
+        topology.persistent_subentity_tags = tags.into();
+        let mut caches = SketchDerivationCaches::default();
+        let mut pick = |references: &mut Vec<DesignRecipeReference>, line| {
+            assert_eq!(
+                resolve_edge_source(&ctx, references, &[], &topology, &mut caches).unwrap(),
+                None
+            );
+            edge_from_results(&ground_results(&[line]), references, &topology, &mut caches)
+        };
+
+        let mut faces = vec![recipe_ref("9", 600, 10), recipe_ref("1", 500, 20)];
+        assert_eq!(pick(&mut faces, ALONG_X), Some(100));
+        assert_eq!(pick(&mut faces, ALONG_Y), Some(101));
+
+        // The third reference names edges 100 and 102.
+        faces.push(recipe_ref("6", 700, 30));
+        assert_eq!(pick(&mut faces, ALONG_X), Some(100));
+        assert_eq!(pick(&mut faces, ALONG_Y), None);
+    }
+
+    #[test]
+    fn solved_results_select_a_face_that_the_references_leave_open() {
+        let topology = placed_box_corner();
+        let mut caches = SketchDerivationCaches::default();
+        let mut references = vec![recipe_ref("9", 600, 10)];
+        for reference in &mut references {
+            bind_historical_recipe_reference_candidates(
+                reference,
+                &topology,
+                &mut caches.recipe_topologies,
+            )
+            .unwrap();
+        }
+        let results = ground_results(&[ALONG_X, ALONG_Y]);
+        assert_eq!(
+            face_from_results(&results, &references, &topology, &mut caches),
+            Some(10)
+        );
+    }
+
     fn hit(slot: i64, basis: SourceBasis) -> SourceHit {
         SourceHit {
             history_index: 0,
@@ -2192,6 +2352,150 @@ mod tests {
             slot,
             basis,
         }
+    }
+
+    const STREAM: &str = "f3d:Design1/BulkStream.dat";
+
+    fn sketch_placement() -> DesignSketchPlacement {
+        use crate::records::sketch_placement::{DesignSketchFrame, DesignSketchFrameForm};
+        DesignSketchPlacement {
+            display_name: None,
+            frame: DesignSketchFrame::new(0, DesignSketchFrameForm::ScopeCompact).unwrap(),
+            id: format!("{STREAM}:placement#0"),
+            scope_record_index: Some(20),
+            entity_id: "Sketch_42".to_owned().try_into().unwrap(),
+            visibility: None,
+            class_tag: "256".to_owned().try_into().unwrap(),
+            record_index: 1,
+            paired_class_tag: "257".to_owned().try_into().unwrap(),
+        }
+    }
+
+    fn sketch_line(record_index: u32, height: f64) -> SketchCurveIdentity {
+        use crate::records::sketch_geometry::SketchCurveGeometry;
+        use cadmpeg_ir::math::Vector3;
+        SketchCurveIdentity {
+            id: format!("{STREAM}:curve#{record_index}"),
+            record_index,
+            owner_reference: Some(20),
+            geometry_group: None,
+            class_tag: "375".to_owned().try_into().unwrap(),
+            byte_offset: 0,
+            geometry_offset: 0,
+            entity_genesis: None,
+            primary_id: std::num::NonZeroU64::new(u64::from(record_index)).unwrap(),
+            secondary_id: 0,
+            geometry: Some(
+                SketchCurveGeometry::line(
+                    Point3::new(0.0, 0.0, height),
+                    Point3::new(10.0, 0.0, height),
+                    Vector3::new(1.0, 0.0, 0.0).unit().unwrap(),
+                    Vector3::new(0.0, 0.0, 1.0),
+                )
+                .unwrap(),
+            ),
+            planar_z_noise: None,
+            tail_marker: Some(0),
+            construction: Some(false),
+            fixed: Some(false),
+        }
+    }
+
+    fn sketch_derivation(projected: bool, kind: u32, results: &[Option<u32>]) -> SketchDerivation {
+        SketchDerivation {
+            id: format!("{STREAM}:sketch-derivation#0"),
+            record_index: 5,
+            byte_offset: 0,
+            version: 1,
+            projected,
+            kind,
+            sketch_reference: 20,
+            source_reference: 6,
+            results: results.to_vec(),
+            resolved_source: None,
+            resolved_sketch_source: None,
+            sibling_candidates: Vec::new(),
+            sibling_occurrence_records: Vec::new(),
+        }
+    }
+
+    /// Whether a derivation gives solved results to compare. Record 30 is a
+    /// line on the sketch plane, record 31 a line off it, and record 40 a
+    /// point.
+    fn gives_results(derivation: &SketchDerivation, placements: &[DesignSketchPlacement]) -> bool {
+        let curves = [sketch_line(30, 0.0), sketch_line(31, 4.0)];
+        let foot_origin = BTreeSet::new();
+        let scope_histories = HashMap::new();
+        let mut records = ResultRecords::new(&SourceResolutionInputs {
+            scopes: &[],
+            timelines: &[],
+            headers: &[],
+            recipes: &[],
+            histories: &[],
+            scope_histories: &scope_histories,
+            sketch_points: &[],
+            sketch_curves: &curves,
+            placements,
+            foot_origin: &foot_origin,
+        });
+        records.points.insert((STREAM, 40));
+        records.of(STREAM, derivation).unwrap().is_some()
+    }
+
+    #[test]
+    fn only_a_projection_onto_the_sketch_plane_gives_solved_results() {
+        let placements = [sketch_placement()];
+        for (projected, kind, expected) in [
+            (true, 1, true),
+            (true, 3, true),
+            (true, 2, false),
+            (true, 4, false),
+            (false, 1, false),
+            (false, 3, false),
+        ] {
+            let derivation = sketch_derivation(projected, kind, &[Some(30)]);
+            assert_eq!(
+                gives_results(&derivation, &placements),
+                expected,
+                "projected {projected}, kind {kind}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_result_that_is_no_point_or_planar_curve_gives_no_solved_results() {
+        let placements = [sketch_placement()];
+        let gives = |results: &[Option<u32>]| {
+            gives_results(&sketch_derivation(true, 1, results), &placements)
+        };
+        assert!(gives(&[Some(30), None, Some(40)]));
+        assert!(!gives(&[Some(30), Some(31)]));
+        assert!(!gives(&[Some(30), Some(99)]));
+        assert!(!gives(&[Some(40)]));
+    }
+
+    #[test]
+    fn a_sketch_without_one_placement_gives_no_solved_results() {
+        let derivation = sketch_derivation(true, 1, &[Some(30)]);
+        assert!(!gives_results(&derivation, &[]));
+        let second = DesignSketchPlacement {
+            id: format!("{STREAM}:placement#1"),
+            ..sketch_placement()
+        };
+        assert!(!gives_results(&derivation, &[sketch_placement(), second]));
+    }
+
+    #[test]
+    fn assumed_sources_past_the_limit_share_one_note() {
+        let derivations = (0..ASSUMED_SOURCE_NOTES + 3)
+            .map(|_| sketch_derivation(true, 1, &[Some(30)]))
+            .collect::<Vec<_>>();
+        let all = (0..derivations.len()).collect::<Vec<_>>();
+        assert!(assumed_source_losses(&derivations, &[]).is_empty());
+        assert_eq!(assumed_source_losses(&derivations, &all[..2]).len(), 2);
+        let losses = assumed_source_losses(&derivations, &all);
+        assert_eq!(losses.len(), ASSUMED_SOURCE_NOTES + 1);
+        assert!(losses.last().unwrap().message.starts_with("3 further"));
     }
 
     #[test]

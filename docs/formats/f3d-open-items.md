@@ -4942,3 +4942,13 @@ In the leading-flag form, a placement set when the occurrence is created is its 
 **Need.** Controlled Form saves that enable and disable `Isolate` on a T-spline body and that apply radial symmetry across odd and even fold counts, comparing the raw `.tsm` record stream bytes before and after each change.
 
 **Note.** Untyped records report `tspline.record-untyped` and unresolved radial correspondences report `tspline.radial-map-unresolved`.
+
+### DR-4369. Source of a projection whose recipe names no single model entity
+
+**Question.** Which stored field states the picked face or edge of a projected sketch curve when the selection recipe names several entities or none in the model state before the sketch?
+
+**Known.** `f3d.md` §3.1 "**Sketch derivation record.**" gives the derivation record, its result map, and its source selection. A recipe member of the selection (type `5662F619-2281-4AD9-93DC-1FCFDA1062E7`) names its entity by references to faces and by a program over them. In some documents, the references and the program leave more than one face or edge, or a reference names no live face. The result map then still names the solved curves of the projection. The decoder states the one face or edge that the recipe admits and that projects to those curves, and it reports `design.sketch-derivation-source-assumed`. A recipe can also name one entity in each of several histories; the solved curves are not used there.
+
+**Need.** Controlled saves with a known picked entity: a projection of one of two parallel faces with the same outline, and of one of two edges with the same projection, each before and after an edit of the source body that splits the picked face. The comparison must show whether a field of the member, of the recipe, or of the entity-tracking record of the result separates the two picks.
+
+**Note.** The projection of an entity does not separate two entities with the same projection. Those stay native and report `design.sketch-derivation-source-native`.
