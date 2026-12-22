@@ -3,6 +3,7 @@
 
 use std::collections::BTreeMap;
 
+use crate::test_support::assembly_fixture::{f3d_with_identity_xrefs, f3z_archive, XREF_ROLE};
 use crate::test_support::body_map_fixture::f3d_with_breps_and_design;
 use crate::test_support::empty_attribute_occurrences::{
     grounded_local_component_design, Grounding,
@@ -12,18 +13,22 @@ const NEW_COMPONENT: &str = "54F9ACE8-B5B8-4A6E-B582-64F629511DE4";
 const PIN_LOSS: &str = "f3d/assembly.occurrence-pin-native";
 const PIN: &str = "21E03EC1-0E53-406D-A852-6D088D4D1E95";
 
-/// The stated grounding of the occurrence of each record 401 to 404, and the
-/// loss codes.
-fn grounding(state: Grounding) -> (BTreeMap<u32, Option<bool>>, Vec<String>) {
+fn document(state: Grounding) -> Vec<u8> {
     let (bulk, meta) = grounded_local_component_design(state);
-    let result = super::decode(f3d_with_breps_and_design(
+    f3d_with_breps_and_design(
         &[(
             "BREP.module.smbh",
             &crate::test_support::smbh_geometry_fixture::synthetic_geometry_smbh(),
         )],
         &bulk,
         &meta,
-    ));
+    )
+}
+
+/// The stated grounding of the occurrence of each record 401 to 404, and the
+/// loss codes.
+fn grounding(state: Grounding) -> (BTreeMap<u32, Option<bool>>, Vec<String>) {
+    let result = super::decode(document(state));
     super::assert_valid(&result);
     let ir = result.ir();
     assert_eq!(ir.model.occurrences.len(), 4);
@@ -78,4 +83,98 @@ fn a_pin_leaves_the_other_occurrences_unstated() {
         BTreeMap::from([(401, Some(true)), (402, None), (403, None), (404, None)])
     );
     assert_eq!(losses.iter().filter(|code| *code == PIN_LOSS).count(), 1);
+}
+
+/// A pin fixes an occurrence of its own document, so the other members of an
+/// archive keep their stated grounding.
+#[test]
+fn a_pin_leaves_the_occurrences_of_another_archive_member_stated() {
+    let free = document(Grounding {
+        to_parent: &[402],
+        item_type: NEW_COMPONENT,
+    });
+    let pinned = document(Grounding {
+        to_parent: &[401],
+        item_type: PIN,
+    });
+    let root = f3d_with_identity_xrefs(
+        "assembly-design",
+        "root.f3d",
+        &[
+            ("free.f3d", XREF_ROLE),
+            ("pinned.f3d", "aaaabbbb-cccc-dddd-eeee-ffff00002222"),
+        ],
+    );
+    let result = super::decode(f3z_archive(
+        "root.f3d",
+        &[
+            ("root.f3d", &root),
+            ("free.f3d", &free),
+            ("pinned.f3d", &pinned),
+        ],
+    ));
+    super::assert_valid(&result);
+    let ir = result.ir();
+    let stated = |member: &str| {
+        (401..=404)
+            .map(|record| {
+                let occurrences = ir
+                    .model
+                    .occurrences
+                    .iter()
+                    .map(|occurrence| &occurrence.id)
+                    .filter(|id| {
+                        id.as_str().starts_with(&format!("f3d:{member}@"))
+                            && id.as_str().contains(&format!("{record:012}"))
+                    })
+                    .collect::<Vec<_>>();
+                assert!(
+                    !occurrences.is_empty(),
+                    "no occurrence of {member} {record}"
+                );
+                let mut grounded = occurrences
+                    .iter()
+                    .map(|id| {
+                        ir.design
+                            .scopes
+                            .iter()
+                            .find_map(|scope| scope.occurrences.get(*id))
+                            .and_then(|design| design.grounded)
+                    })
+                    .collect::<Vec<_>>();
+                grounded.dedup();
+                let [grounded] = grounded[..] else {
+                    panic!("one grounding of {member} {record}: {grounded:?}")
+                };
+                (record, grounded)
+            })
+            .collect::<BTreeMap<_, _>>()
+    };
+    assert_eq!(
+        stated("free.f3d"),
+        BTreeMap::from([
+            (401, Some(false)),
+            (402, Some(true)),
+            (403, Some(false)),
+            (404, Some(false))
+        ])
+    );
+    assert_eq!(
+        stated("pinned.f3d"),
+        BTreeMap::from([(401, Some(true)), (402, None), (403, None), (404, None)])
+    );
+    let losses = result
+        .report()
+        .losses
+        .iter()
+        .filter(|loss| loss.code.to_string() == PIN_LOSS)
+        .collect::<Vec<_>>();
+    let [loss] = losses[..] else {
+        panic!("one pin loss: {losses:#?}")
+    };
+    assert!(
+        loss.message.starts_with("1 pin feature(s)") && loss.message.contains("; 3 occurrence(s)"),
+        "{}",
+        loss.message
+    );
 }

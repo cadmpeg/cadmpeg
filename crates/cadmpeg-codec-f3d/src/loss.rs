@@ -312,8 +312,8 @@ pub(crate) enum F3dLossCode {
     /// suppression, a lock, or a light bulb that is off, which the assembly
     /// joint does not state.
     AssemblyJointStateNative,
-    /// Occurrences without a stated grounding, because the design has a pin
-    /// feature whose occurrence stays native.
+    /// Occurrences without a stated grounding, because their document has a
+    /// pin feature whose occurrence stays native.
     AssemblyOccurrencePinNative,
     /// A joint feature that its configuration states as active and whose motion
     /// record suppresses the joint. The feature keeps the configured state.
