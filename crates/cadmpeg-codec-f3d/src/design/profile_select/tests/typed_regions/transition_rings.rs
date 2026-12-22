@@ -531,3 +531,37 @@ fn a_closed_region_that_is_not_shown_joins_an_open_one() {
         assert!(bound.holds(F3dLossCode::FeatureProfileTransitionRegionAssumed));
     }
 }
+
+/// An unlisted square lies inside the rectangle. A lost curve of the exterior
+/// ring leaves it a division of the area; a lost hole ring makes it the hole.
+#[test]
+fn an_unlisted_loop_is_the_hole_of_an_open_ring_that_lost_its_hole() {
+    let mut segments = RECTANGLE.to_vec();
+    segments.extend(SQUARE);
+    let outer = RECTANGLE.map(|(id, ..)| (id, [1, 1]));
+    let whole = |outer, holes| SketchProfileRegion::loops(outer, holes).unwrap();
+    let divided = [whole(0, vec![1]), whole(1, Vec::new())];
+    for form in [Form::Counted, Form::Group] {
+        let lost_side = bind_form(
+            form,
+            &segments,
+            &[&RECTANGLE, &SQUARE],
+            &[(0, false, &LEFT_PART)],
+            &[BOTTOM],
+        );
+        assert_eq!(lost_side.regions(), divided);
+        assert!(lost_side.holds(F3dLossCode::FeatureProfileTransitionRegionAssumed));
+        assert!(lost_side.holds(F3dLossCode::FeatureProfileRegionDivisionAssumed));
+
+        let lost_hole = bind_form(
+            form,
+            &segments,
+            &[&RECTANGLE, &SQUARE],
+            &[(0, false, &outer), (0, true, &[(DIVIDER, [1, 1])])],
+            &[BOTTOM],
+        );
+        assert_eq!(lost_hole.regions(), &divided[..1]);
+        assert!(lost_hole.holds(F3dLossCode::FeatureProfileTransitionRegionAssumed));
+        assert!(!lost_hole.holds(F3dLossCode::FeatureProfileRegionDivisionAssumed));
+    }
+}

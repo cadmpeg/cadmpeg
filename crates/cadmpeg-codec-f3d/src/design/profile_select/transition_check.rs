@@ -43,6 +43,10 @@ struct Stored {
     outline: HashSet<SketchEntityId>,
     /// The curves of every ring.
     named: HashSet<SketchEntityId>,
+    /// The curves of the hole rings of the first regions.
+    holes: HashSet<SketchEntityId>,
+    /// Whether the Sketch holds no curve of one of these hole rings.
+    hole_lost: bool,
     /// The regions whose rings close with their stored pieces.
     closed: Vec<SketchProfileRegion>,
     /// Whether `closed` is the whole profile.
@@ -123,6 +127,8 @@ fn of_operand(
     let mut stored = Stored {
         outline: HashSet::new(),
         named: HashSet::new(),
+        holes: HashSet::new(),
+        hole_lost: false,
         closed: Vec::new(),
         complete: whole,
         absent: !whole,
@@ -150,6 +156,25 @@ fn of_operand(
                 stored.outline.insert(entity.clone());
             }
             stored.named.insert(entity.clone());
+        }
+        for ring in selected.own.iter().filter(|ring| ring.hole) {
+            let held = ring
+                .members
+                .iter()
+                .filter_map(|member| {
+                    super::sketch_profile_member_entity(
+                        stream,
+                        owner,
+                        member,
+                        sketch,
+                        selection.curve_identities,
+                        resolution.entities,
+                    )
+                })
+                .cloned()
+                .collect::<Vec<_>>();
+            stored.hole_lost |= held.is_empty();
+            stored.holes.extend(held);
         }
         let parts = if selected.atomic.is_empty() {
             std::slice::from_ref(&selected.own)
@@ -213,6 +238,8 @@ fn of_group(
     Ok(Some(Stored {
         outline: outline.into_iter().cloned().collect(),
         named: named.into_iter().flatten().cloned().collect(),
+        holes: region_holes(&closed),
+        hole_lost: false,
         closed,
         complete: true,
         absent: false,
@@ -242,6 +269,8 @@ fn of_open_group(
     let mut stored = Stored {
         outline: HashSet::new(),
         named: HashSet::new(),
+        holes: HashSet::new(),
+        hole_lost: false,
         closed: Vec::new(),
         complete: false,
         absent: false,
@@ -265,8 +294,14 @@ fn of_open_group(
                 let mut held = true;
                 for stored_loop in loops {
                     let mut ring = Ring::new();
+                    let hole = first && !stored_loop.outer;
+                    let mut ring_held = false;
                     for (entry, curves) in stored_loop.entries.iter().zip(entries.by_ref()) {
                         stored.absent |= curves.is_empty();
+                        ring_held |= !curves.is_empty();
+                        if hole {
+                            stored.holes.extend(curves.iter().cloned());
+                        }
                         if let ([direction @ (0 | 1), piece, pieces], [curve]) =
                             (entry.entry_fields, curves.as_slice())
                         {
@@ -285,6 +320,7 @@ fn of_open_group(
                         }
                         stored.named.extend(curves);
                     }
+                    stored.hole_lost |= hole && !ring_held;
                     if stored_loop.outer {
                         exterior.push(ring);
                     } else {
@@ -317,17 +353,20 @@ fn compare(
     let regions = shown_regions(shown, &stored, sketch, resolution);
     if stored.complete {
         let agreeing = match regions {
-            Some(regions) if agrees(&regions, &stored, sketch, resolution)? => regions,
-            _ => stored.closed,
+            Some(regions) if agrees(&regions, &stored, sketch, resolution)? => Some(regions),
+            _ => None,
         };
-        if matches!(shown, PlanarProfileRef::SketchRegions { regions, .. } if regions.as_slice() == agreeing)
-        {
+        if agreeing.is_some() && matches!(shown, PlanarProfileRef::SketchRegions { .. }) {
             return Ok(Checked::Agrees);
         }
-        return Ok(
-            PlanarProfileRef::sketch_regions(sketch.id.clone(), agreeing)
-                .map_or(Checked::Refused, Checked::Stored),
-        );
+        let Ok(closed) = PlanarProfileRef::sketch_regions(sketch.id.clone(), stored.closed) else {
+            return Ok(Checked::Refused);
+        };
+        // The index of a loop states no hole, and its regions do.
+        let loops = agreeing
+            .and_then(|loops| PlanarProfileRef::sketch_regions(sketch.id.clone(), loops).ok())
+            .filter(|loops| own_rings::states_loops(&closed, loops, std::slice::from_ref(sketch)));
+        return Ok(Checked::Stored(loops.unwrap_or(closed)));
     }
     let Some(mut regions) = regions else {
         return Ok(Checked::Refused);
@@ -378,8 +417,9 @@ fn agrees(
 }
 
 /// The regions of `shown`. A selected loop leaves out a loop directly inside
-/// it that the `stored` rings name. A stored curve that the Sketch lost can
-/// stand for each such loop, which is then left out too.
+/// it that has a curve of a stored hole ring. When the Sketch lost a whole
+/// hole ring, each inner loop that no ring names can stand for it. Every other
+/// inner loop only divides the area.
 fn shown_regions(
     shown: &PlanarProfileRef,
     stored: &Stored,
@@ -387,33 +427,46 @@ fn shown_regions(
     resolution: ScopedExtrudeProfileResolution<'_>,
 ) -> Option<Vec<SketchProfileRegion>> {
     let profiles = match shown {
-        PlanarProfileRef::SketchProfiles { profiles, .. } => profiles,
+        PlanarProfileRef::SketchProfiles { profiles, .. } => profiles.as_slice(),
         PlanarProfileRef::SketchRegions { regions, .. } => {
             return Some(regions.as_slice().to_vec())
         }
         _ => return None,
     };
     let nesting = profile_nesting(sketch, resolution.entities, resolution.linear_tolerance)?;
-    let left_out = |hole: usize| {
-        stored.absent
-            || sketch
-                .profiles
-                .get(hole)
-                .is_some_and(|uses| uses.iter().all(|use_| stored.named.contains(&use_.entity)))
+    let has_one_of = |index: usize, curves: &HashSet<SketchEntityId>| {
+        sketch
+            .profiles
+            .get(index)
+            .is_some_and(|uses| uses.iter().any(|use_| curves.contains(&use_.entity)))
     };
-    profiles
-        .as_slice()
-        .iter()
-        .map(|index| {
-            let holes = nesting
-                .get(usize::try_from(*index).ok()?)?
-                .iter()
-                .filter(|hole| left_out(**hole))
-                .map(|hole| u32::try_from(*hole).ok())
-                .collect::<Option<Vec<_>>>()?;
-            SketchProfileRegion::loops(*index, holes).ok()
-        })
-        .collect()
+    let left_out = |index: usize| {
+        has_one_of(index, &stored.holes) || (stored.hole_lost && !has_one_of(index, &stored.named))
+    };
+    let mut regions = Vec::new();
+    for index in profiles {
+        let position = usize::try_from(*index).ok()?;
+        // A selected loop around it already covers this one.
+        let covered = !left_out(position)
+            && !has_one_of(position, &stored.named)
+            && profiles.iter().any(|outer| {
+                usize::try_from(*outer)
+                    .ok()
+                    .and_then(|outer| nesting.get(outer))
+                    .is_some_and(|inner| inner.contains(&position))
+            });
+        if covered {
+            continue;
+        }
+        let holes = nesting
+            .get(position)?
+            .iter()
+            .filter(|hole| left_out(**hole))
+            .map(|hole| u32::try_from(*hole).ok())
+            .collect::<Option<Vec<_>>>()?;
+        regions.push(SketchProfileRegion::loops(*index, holes).ok()?);
+    }
+    Some(regions)
 }
 
 /// Whether every held curve of the first stored regions is around `regions`.
@@ -475,6 +528,22 @@ fn region_curves<'a>(
                 .collect(),
         ),
     }
+}
+
+/// The curves of the hole rings of trimmed `regions`.
+fn region_holes(regions: &[SketchProfileRegion]) -> HashSet<SketchEntityId> {
+    let mut curves = HashSet::new();
+    for region in regions {
+        if let SketchProfileRegion::Trimmed {
+            hole_boundaries, ..
+        } = region
+        {
+            for use_ in hole_boundaries.iter().flat_map(|hole| hole.iter()) {
+                curves.insert(use_.entity.clone());
+            }
+        }
+    }
+    curves
 }
 
 /// The curves that are around exactly one of `regions`. A curve between two

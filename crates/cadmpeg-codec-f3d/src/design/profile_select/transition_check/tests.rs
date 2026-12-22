@@ -9,7 +9,7 @@ use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
 use cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange;
 use cadmpeg_ir::math::Point2;
 use cadmpeg_ir::scalar::Length;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 const LINEAR_TOLERANCE: f64 = 1.0e-7;
 const ANGULAR_TOLERANCE: f64 = 1.0e-9;
@@ -56,6 +56,8 @@ fn stored(outline: &[usize], named: &[usize], closed: &[usize], complete: bool) 
     Stored {
         outline: outline.iter().copied().map(circle).collect(),
         named: named.iter().copied().map(circle).collect(),
+        holes: HashSet::new(),
+        hole_lost: false,
         closed: closed.iter().copied().map(disc).collect(),
         complete,
         absent: false,
@@ -142,6 +144,7 @@ fn closed_rings_replace_other_regions() {
 fn ring_with_hole() -> Stored {
     Stored {
         closed: vec![region(3, &[0])],
+        holes: HashSet::from([circle(0)]),
         ..stored(&[3, 0], &[3, 0], &[], true)
     }
 }
@@ -186,21 +189,61 @@ fn a_whole_loop_leaves_out_the_stored_loops_inside_it() {
     }
 }
 
-/// A lost curve of a stored ring can be the hole.
+/// An unlisted loop inside an open ring is a hole when a whole hole ring is
+/// lost. When a curve of the exterior ring is lost, or another member adds to
+/// the selection, it only divides the area. The profile is the same when the
+/// transition shows that loop too, unless it is the hole.
 #[test]
-fn a_whole_loop_leaves_out_its_loops_when_a_stored_curve_is_lost() {
+fn an_unlisted_loop_is_a_hole_when_a_hole_ring_is_lost() {
+    for (absent, hole_lost, holes) in [
+        (true, true, vec![0]),
+        (true, false, Vec::new()),
+        (false, false, Vec::new()),
+    ] {
+        let rings = || Stored {
+            absent,
+            hole_lost,
+            ..stored(&[3], &[3], &[], false)
+        };
+        let whole = SketchProfileRegion::loops(3, holes).unwrap();
+        let whole = PlanarProfileRef::sketch_regions(sketch_id(), vec![whole]).unwrap();
+        let shown: &[&[u32]] = if hole_lost { &[&[3]] } else { &[&[3], &[3, 0]] };
+        for shown in shown {
+            let Checked::Assumed(profile) = check(&loops(shown), rings()) else {
+                panic!("an assumption: {shown:?}");
+            };
+            assert_eq!(profile, whole);
+        }
+    }
+}
+
+/// The lost hole ring belongs to one region, and the inner loop is the closed
+/// ring of another one.
+#[test]
+fn an_inner_loop_that_is_a_region_of_its_own_stays_in_the_profile() {
     let rings = Stored {
         absent: true,
-        ..stored(&[3], &[3], &[], false)
+        hole_lost: true,
+        ..stored(&[3, 0], &[3, 0], &[0], false)
     };
-    let Checked::Assumed(profile) = check(&loops(&[3]), rings) else {
+    let Checked::Assumed(profile) = check(&loops(&[3, 0]), rings) else {
         panic!("an assumption");
     };
-    let whole = SketchProfileRegion::loops(3, vec![0]).unwrap();
-    assert_eq!(
-        profile,
-        PlanarProfileRef::sketch_regions(sketch_id(), vec![whole]).unwrap()
-    );
+    assert_eq!(region_count(&profile), 2);
+}
+
+/// One selected loop covers two closed parts, the ring and the disc in it.
+/// Their stored rings state them without a division.
+#[test]
+fn closed_parts_of_a_whole_loop_stay_divided() {
+    let rings = Stored {
+        closed: vec![region(3, &[0]), disc(0)],
+        ..stored(&[3], &[3, 0], &[], true)
+    };
+    let Checked::Stored(profile) = check(&loops(&[3]), rings) else {
+        panic!("the stored rings");
+    };
+    assert_eq!(region_count(&profile), 2);
 }
 
 /// The large disc in four arcs. Arcs that run against their circle join in the
