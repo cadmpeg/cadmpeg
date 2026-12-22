@@ -634,8 +634,10 @@ pub(crate) enum F3dLossCode {
     FaceAppearanceUnresolved,
     /// Bodies whose records store a visual token state no appearance.
     BodyAppearanceUnread,
-    /// Body-presentation records of a type version other than 19 are read with the meaning of version 19.
+    /// Body-presentation records of a type version without a settled meaning are read as the others.
     BodyPresentationVersionAssumed,
+    /// Bodies take their appearance from the record of another body that names them.
+    BodyAppearanceOwnerAssumed,
     /// Parameter expression symbols name same-stream parameters without an edge.
     ParameterExpressionUnbound,
     /// The design omits parameters of a document without a design scope of its own.
@@ -1885,6 +1887,7 @@ impl F3dLossCode {
             Self::FaceAppearanceUnresolved => "material.face-appearance-unresolved",
             Self::BodyAppearanceUnread => "material.body-appearance-unread",
             Self::BodyPresentationVersionAssumed => "material.body-presentation-version-assumed",
+            Self::BodyAppearanceOwnerAssumed => "material.body-appearance-owner-assumed",
             Self::ParameterExpressionUnbound => "parameter.expression-unbound",
             Self::ParameterReferencedDesignUnscoped => "parameter.referenced-design-unscoped",
             Self::ParameterOwnerOutsideTimeline => "parameter.owner-outside-timeline",
@@ -2813,6 +2816,7 @@ impl F3dLossCode {
             | Self::FaceAppearanceUnresolved
             | Self::BodyAppearanceUnread
             | Self::BodyPresentationVersionAssumed
+            | Self::BodyAppearanceOwnerAssumed
             | Self::BodyOverridePrecedenceAssumed
             | Self::OccurrenceAppearanceNative
             | Self::OccurrenceAppearanceAssumed
@@ -3758,6 +3762,7 @@ impl F3dLossCode {
             | Self::FaceAppearanceUnresolved
             | Self::BodyAppearanceUnread
             | Self::BodyPresentationVersionAssumed
+            | Self::BodyAppearanceOwnerAssumed
             | Self::BodyOverridePrecedenceAssumed
             | Self::OccurrenceAppearanceNative
             | Self::OccurrenceAppearanceAssumed
@@ -4267,6 +4272,7 @@ mod tests {
                 "material.face-appearance-unresolved",
                 "material.body-appearance-unread",
                 "material.body-presentation-version-assumed",
+                "material.body-appearance-owner-assumed",
                 "parameter.expression-unbound",
                 "parameter.referenced-design-unscoped",
                 "parameter.owner-outside-timeline",

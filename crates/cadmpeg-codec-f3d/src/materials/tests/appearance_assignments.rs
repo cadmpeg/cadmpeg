@@ -338,3 +338,46 @@ fn a_body_record_states_or_assumes_an_appearance_of_the_body() {
         );
     }
 }
+
+/// The preset of an appearance of the physical-material library names its
+/// material. One of another material is not the appearance of the material of
+/// the body.
+#[test]
+fn a_preset_of_another_material_is_not_the_appearance_of_the_material() {
+    use super::super::MaterialSource::{Asset, OtherMaterial};
+    use crate::records::presentation::PHYSICAL_MATERIAL_LIBRARY_ID;
+
+    const ASSET: &str = "99999999-8888-8777-A666-555555555555";
+    for (preset, expected) in [
+        ("PrismMaterial-018_physmat_aspects:Prism-256", Asset(ASSET)),
+        ("PrismMaterial-080_physmat_aspects:Prism-115", OtherMaterial),
+    ] {
+        let strings = [
+            ASSET,
+            PHYSICAL_MATERIAL_LIBRARY_ID,
+            "PrismMaterial-018",
+            "674E6024-4294-4322-B572-A88F64F0DA77",
+            PHYSICAL_MATERIAL_LIBRARY_ID,
+            preset,
+        ]
+        .into_iter()
+        .map(|value| (0, value.to_owned()))
+        .collect::<Vec<_>>();
+        assert_eq!(super::super::material_source(&strings, 3), Some(expected));
+    }
+}
+
+#[test]
+fn bodies_of_one_material_with_two_appearances_are_unclear() {
+    let body = |entity: u64, asset: &str, token: &str| (entity, asset.to_owned(), token.to_owned());
+    let bodies = [
+        body(1, "steel", "a"),
+        body(2, "steel", "b"),
+        body(3, "brass", "a"),
+        body(4, "brass", "a"),
+    ];
+    assert_eq!(
+        super::super::bodies_beside_another_appearance(&bodies),
+        [1, 2]
+    );
+}

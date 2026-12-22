@@ -38,6 +38,17 @@ fn appearance(visual: &str, red: f64) -> Appearance {
 /// body, and the body takes the colour of the occurrence.
 #[test]
 fn a_binding_for_every_instance_keeps_the_source_entity_and_channels() {
+    bind_in_every_instance(None, 0);
+}
+
+/// A body whose material shows several appearances takes the appearance of
+/// the occurrence under a charged assumption.
+#[test]
+fn an_unclear_material_appearance_yields_to_the_occurrence() {
+    bind_in_every_instance(Some(OwnAppearance::Unclear), 1);
+}
+
+fn bind_in_every_instance(own: Option<OwnAppearance>, unclear: usize) {
     let mut ir = cadmpeg_ir::examples::unit_cube().expect("synthetic cube");
     let body = ir.geometry.bodies[0].id.clone();
     let (material, red) = (appearance(MATERIAL, 0.5), appearance(RED, 1.0));
@@ -74,7 +85,7 @@ fn a_binding_for_every_instance_keeps_the_source_entity_and_channels() {
         Some(cadmpeg_ir::ids::Identity::new(CARRIER.to_owned()).expect("identity"));
     ir.model.occurrences = vec![occurrence];
 
-    let appearances = OccurrenceAppearances {
+    let mut appearances = OccurrenceAppearances {
         set: vec![OccurrenceAppearance {
             stream: STREAM.to_owned(),
             entity: 600,
@@ -84,6 +95,9 @@ fn a_binding_for_every_instance_keeps_the_source_entity_and_channels() {
         }],
         ..OccurrenceAppearances::default()
     };
+    if let Some(own) = own {
+        appearances.insert_own(body.clone(), own);
+    }
     let unstated = crate::test_support::with_decode_context(|ctx| {
         bind(
             ctx,
@@ -95,7 +109,11 @@ fn a_binding_for_every_instance_keeps_the_source_entity_and_channels() {
     })
     .expect("bind the occurrence appearance");
 
-    assert_eq!(unstated, Unstated::default());
+    let expected = Unstated {
+        unclear,
+        ..Unstated::default()
+    };
+    assert_eq!(unstated, expected);
     let [binding] = ir.model.appearance_bindings.as_slice() else {
         panic!("one binding")
     };
@@ -168,7 +186,7 @@ fn an_instance_below_an_occurrence_without_a_native_record_is_counted() {
     assert_eq!(step.occurrence, StepRef::Occurrence(above.id));
 }
 
-/// A stated origin holds over an assumed one in either order.
+/// The greater origin holds in either order.
 #[test]
 fn a_stated_origin_replaces_an_assumed_one() {
     let body = cadmpeg_ir::examples::unit_cube()
@@ -178,10 +196,13 @@ fn a_stated_origin_replaces_an_assumed_one() {
         .id
         .clone();
     let (set, assumed) = (OwnAppearance::Set, OwnAppearance::Assumed);
+    let unclear = OwnAppearance::Unclear;
     for (origins, expected) in [
         ([set, assumed], set),
         ([assumed, set], set),
         ([assumed, assumed], assumed),
+        ([unclear, assumed], assumed),
+        ([assumed, unclear], assumed),
     ] {
         let mut appearances = OccurrenceAppearances::default();
         for origin in origins {

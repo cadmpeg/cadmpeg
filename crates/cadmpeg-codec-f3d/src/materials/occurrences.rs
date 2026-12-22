@@ -51,14 +51,17 @@ struct OccurrenceAppearance {
     visual: DesignVisualToken,
 }
 
-/// Why a body has an appearance of its own.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// Whether a body has an appearance of its own. The greater one of two holds.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum OwnAppearance {
-    /// The appearance library id follows the visual token of the body.
-    Set,
+    /// Bodies with one material show several appearances. That this one is the
+    /// appearance of the material is assumed.
+    Unclear,
     /// Another library id follows it, or the record names another body. That
     /// the appearance is set on the body is assumed.
     Assumed,
+    /// The appearance library id follows the visual token of the body.
+    Set,
 }
 
 /// The appearances that [`bind`] did not state, and those that it stated
@@ -71,6 +74,9 @@ pub(crate) struct Unstated {
     /// Bodies inside an occurrence with an appearance that keep their own
     /// [`OwnAppearance::Assumed`] one.
     pub(crate) bodies: usize,
+    /// Bodies inside an occurrence with an appearance that take it, although
+    /// their own one is [`OwnAppearance::Unclear`].
+    pub(crate) unclear: usize,
     /// Bound records whose members are other occurrences than their path.
     pub(crate) paths: usize,
     /// Records that name the physical-material library.
@@ -84,6 +90,12 @@ impl Unstated {
             losses.push(F3dLossCode::OccurrenceAppearanceAssumed.note(format!(
                 "{} body or bodies inside an occurrence with an appearance keep their own; that their records state an appearance set on the body is assumed (DR-4246).",
                 self.bodies
+            )));
+        }
+        if self.unclear != 0 {
+            losses.push(F3dLossCode::OccurrenceAppearanceAssumed.note(format!(
+                "{} body or bodies take the appearance of an occurrence, although bodies with their material show several appearances; that none is set on them is assumed (DR-4246).",
+                self.unclear
             )));
         }
         if self.paths != 0 {
@@ -130,13 +142,10 @@ impl OccurrenceAppearances {
         }
     }
 
-    /// Record that `body` has an appearance of its own. A stated origin
-    /// replaces an assumed one.
+    /// Record whether `body` has an appearance of its own.
     pub(super) fn insert_own(&mut self, body: BodyId, origin: OwnAppearance) {
         let held = self.own.entry(body).or_insert(origin);
-        if origin == OwnAppearance::Set {
-            *held = origin;
-        }
+        *held = origin.max(*held);
     }
 }
 
@@ -415,6 +424,7 @@ pub(crate) fn bind(
     let mut populated = BTreeSet::new();
     let mut partial = BTreeSet::new();
     let mut assumed = BTreeSet::new();
+    let mut unclear = BTreeSet::new();
     let mut paths = BTreeSet::new();
     let mut instances = HashMap::<&BodyId, usize>::new();
     let mut by_body = BTreeMap::<&BodyId, Vec<(Vec<&OccurrenceId>, usize, AppearanceId)>>::new();
@@ -462,11 +472,16 @@ pub(crate) fn bind(
             continue;
         };
         for body in &definition.bodies {
-            if let Some(own) = appearances.own.get(body) {
-                if *own == OwnAppearance::Assumed {
+            match appearances.own.get(body) {
+                Some(OwnAppearance::Set) => continue,
+                Some(OwnAppearance::Assumed) => {
                     assumed.insert(body);
+                    continue;
                 }
-                continue;
+                Some(OwnAppearance::Unclear) => {
+                    unclear.insert(body);
+                }
+                None => {}
             }
             ctx.charge_entities(1, "bind F3D occurrence appearances")?;
             if appearances.set[nearest].path_assumed {
@@ -487,6 +502,7 @@ pub(crate) fn bind(
         .count();
 
     let bodies = assumed.len();
+    let unclear = unclear.len();
 
     let base_colors = ir
         .model
@@ -569,6 +585,7 @@ pub(crate) fn bind(
     Ok(Unstated {
         native: appearances.unread + unbound,
         bodies,
+        unclear,
         paths: paths.len(),
         materials: appearances.materials,
     })

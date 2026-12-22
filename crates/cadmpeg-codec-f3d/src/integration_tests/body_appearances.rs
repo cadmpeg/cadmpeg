@@ -6,12 +6,11 @@ use cadmpeg_ir::appearance::AppearanceTarget;
 use cadmpeg_test_support::EditableDecodeResult;
 
 use super::decode;
-use crate::records::presentation::{
-    APPEARANCE_LIBRARY_ID, BODY_PRESENTATION_TYPE_VERSION, PHYSICAL_MATERIAL_LIBRARY_ID,
-};
+use crate::records::presentation::{APPEARANCE_LIBRARY_ID, PHYSICAL_MATERIAL_LIBRARY_ID};
 use crate::test_support::appearance_fixture::{
     f3d_with_appearance_record, f3d_with_body_libraries, f3d_with_material_appearance,
-    f3d_with_painted_face, MaterialAppearance, BODY_VISUAL, FEATURE_APPEARANCE,
+    f3d_with_painted_face, MaterialAppearance, BODY_VISUAL, EARLIER_BODY_PRESENTATION,
+    FEATURE_APPEARANCE,
 };
 use crate::test_support::smbh_geometry_fixture::synthetic_geometry_smbh;
 
@@ -46,9 +45,17 @@ fn body_visuals(bytes: Vec<u8>) -> Vec<String> {
 
 #[test]
 fn a_painted_face_leaves_the_appearance_of_its_body() {
-    // The appearance of the body and the default colour of the face entry are
-    // assumed in a record of another type version.
-    for (version, assumed) in [(BODY_PRESENTATION_TYPE_VERSION, 0), (18, 2)] {
+    // The appearance of the body is settled for versions 15, 16, 18, and 19,
+    // and the default colour of the face entry for 18 and 19.
+    for (version, assumed) in [
+        (13, 2),
+        (15, 1),
+        (16, 1),
+        (17, 2),
+        (18, 0),
+        (19, 0),
+        (20, 2),
+    ] {
         let bytes = f3d_with_painted_face(&synthetic_geometry_smbh(), OTHER_VISUAL, version);
         let result = decode(bytes.clone());
         assert_eq!(count_losses(&result, ASSUMED), assumed, "version {version}");
@@ -103,18 +110,29 @@ fn body_appearance(bytes: Vec<u8>) -> (Vec<String>, usize, usize) {
 
 #[test]
 fn an_earlier_body_record_states_the_appearance_of_the_material() {
-    let stated = MaterialAppearance {
-        names_body: true,
-        asset: true,
-    };
-    let bound = vec![BODY_VISUAL.to_owned()];
-    assert_eq!(material_appearance(stated), (bound, 0, 1));
+    for (version, assumed) in [(15, 0), (16, 0), (17, 1), (18, 0), (20, 1)] {
+        let stated = MaterialAppearance {
+            names_body: true,
+            asset: true,
+            version,
+        };
+        let bound = vec![BODY_VISUAL.to_owned()];
+        assert_eq!(
+            material_appearance(stated),
+            (bound, 0, assumed),
+            "version {version}"
+        );
+    }
 }
 
 #[test]
 fn an_unread_appearance_of_a_body_charges_a_loss() {
     for (names_body, asset) in [(false, true), (true, false)] {
-        let stated = MaterialAppearance { names_body, asset };
+        let stated = MaterialAppearance {
+            names_body,
+            asset,
+            version: 18,
+        };
         assert_eq!(material_appearance(stated), (Vec::new(), 1, 0));
     }
 }
@@ -124,13 +142,38 @@ fn an_unread_appearance_of_a_body_charges_a_loss() {
 #[test]
 fn a_body_reads_its_appearance_beside_a_material_of_a_user_library() {
     const USER: &str = "9A127FB1-0000-4000-8000-000000000000";
-    let bound = vec![BODY_VISUAL.to_owned()];
+    let bound = (vec![BODY_VISUAL.to_owned()], 0, 0);
+    let unread = (Vec::new(), 1, 0);
+    let numbered = "PrismMaterial-018";
+    // A user library can store a name in place of a numbered token.
+    let named = "Acrylic black mat";
     for (physical, visual, expected) in [
-        (USER, APPEARANCE_LIBRARY_ID, (bound, 0, 0)),
-        (PHYSICAL_MATERIAL_LIBRARY_ID, USER, (Vec::new(), 1, 0)),
-        (USER, USER, (Vec::new(), 1, 0)),
+        ((USER, numbered), APPEARANCE_LIBRARY_ID, &bound),
+        ((USER, named), APPEARANCE_LIBRARY_ID, &bound),
+        ((PHYSICAL_MATERIAL_LIBRARY_ID, numbered), USER, &unread),
+        ((USER, numbered), USER, &unread),
+        ((USER, named), USER, &unread),
     ] {
         let bytes = f3d_with_body_libraries(&synthetic_geometry_smbh(), physical, visual);
-        assert_eq!(body_appearance(bytes), expected, "{physical} {visual}");
+        assert_eq!(&body_appearance(bytes), expected, "{physical:?} {visual}");
+    }
+}
+
+/// The record of another body can name a body through its browser node. That
+/// the body shows the appearance is assumed, unless its own record gives it.
+#[test]
+fn an_appearance_from_the_record_of_another_body_charges_the_assumption() {
+    for (visual, assumed) in [(OTHER_VISUAL, 1), (BODY_VISUAL, 0)] {
+        let bytes = f3d_with_appearance_record(
+            &synthetic_geometry_smbh(),
+            EARLIER_BODY_PRESENTATION,
+            visual,
+        );
+        let owners = count_losses(
+            &decode(bytes.clone()),
+            "material.body-appearance-owner-assumed",
+        );
+        assert_eq!(owners, assumed, "{visual}");
+        assert_eq!(body_appearance(bytes).0, [visual]);
     }
 }

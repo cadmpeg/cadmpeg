@@ -216,6 +216,8 @@ pub(crate) struct MaterialAppearance {
     pub(crate) names_body: bool,
     /// Whether the archive holds the appearance.
     pub(crate) asset: bool,
+    /// The type version of the record.
+    pub(crate) version: u32,
 }
 
 /// An archive whose body-presentation record has an earlier type version and
@@ -226,15 +228,22 @@ pub(crate) fn f3d_with_material_appearance(smbh: &[u8], stated: MaterialAppearan
     if !stated.names_body {
         design.replace_in_body(NODE_GUID, "BCDE0000-1111-8222-A333-444444444444");
     }
-    design.set_body_version(EARLIER_BODY_PRESENTATION.version);
+    design.set_body_version(stated.version);
     let visuals: &[&str] = if stated.asset { &[BODY_VISUAL] } else { &[] };
     design.archive(smbh, visuals)
 }
 
 /// An archive whose body-presentation record stores `physical` as the library
-/// id of the physical material, and `visual` as that of the visual token.
-pub(crate) fn f3d_with_body_libraries(smbh: &[u8], physical: &str, visual: &str) -> Vec<u8> {
+/// id and the token of the physical material, and `visual` as the library id
+/// of the visual token.
+pub(crate) fn f3d_with_body_libraries(
+    smbh: &[u8],
+    physical: (&str, &str),
+    visual: &str,
+) -> Vec<u8> {
     let mut design = Design::generated();
+    let (physical, token) = physical;
+    design.replace_in_body("PrismMaterial-018", token);
     design.replace_in_body(PHYSICAL_MATERIAL_LIBRARY_ID, physical);
     design.replace_in_body(APPEARANCE_LIBRARY_ID, visual);
     design.archive(smbh, &[BODY_VISUAL])
