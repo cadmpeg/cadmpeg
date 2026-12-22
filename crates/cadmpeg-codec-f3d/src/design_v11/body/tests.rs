@@ -36,6 +36,7 @@ use cadmpeg_ir::units::FinitePoint3;
 
 mod named_delete_face;
 mod shell;
+mod split_compact_selection;
 mod split_sketch_tool;
 mod split_tool_resolution;
 mod stored_form;
@@ -388,6 +389,11 @@ impl Document {
         );
         index.body_tails = self.body_tails.clone();
         let mut read = Read::new(&index, &self.sketches, &ids, scope);
+        if !self.ir.design.containers.is_empty() {
+            read.order = Some(super::super::read::FeatureOrder::new(
+                &self.ir.design.containers,
+            ));
+        }
         read.tolerances = self.ir.tolerances;
         let mut features = [Feature {
             unstated: None,
