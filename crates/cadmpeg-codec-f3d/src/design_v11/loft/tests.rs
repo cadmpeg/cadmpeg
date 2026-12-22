@@ -7,7 +7,7 @@ use cadmpeg_ir::design::options::{Boolean, BooleanOp, SectionCondition, Targets}
 use cadmpeg_ir::design::parameter::ParameterValue;
 use cadmpeg_ir::design::units::{Quantity, ValueKind};
 
-use super::END_CONDITION;
+use super::{FIRST_CONDITION, LAST_CONDITION};
 use crate::design_v11::body::tests::{
     group, names, reference, scope, Document, Stated, SCOPE, STREAM,
 };
@@ -287,7 +287,8 @@ fn an_end_condition_that_is_not_read_is_unstated_and_charged() {
     for first in [None, Some(ended(4)), Some(ended(6))] {
         let stated = stated(first, PROFILE, Some(ended(0)));
         assert!(stated.marked);
-        assert!(stated.lost(END_CONDITION));
+        assert!(stated.lost(FIRST_CONDITION));
+        assert!(!stated.lost(LAST_CONDITION));
         let loft = loft(&stated);
         assert_eq!(loft.sections[0].condition, None);
         assert_eq!(

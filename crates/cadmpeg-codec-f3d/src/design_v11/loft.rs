@@ -35,15 +35,22 @@ pub(super) fn loft(
     let is_point =
         |group: &DesignConstructionOperandGroup| group.role() == DesignOperandRole::ROLE_0X21;
     let (start, sections) = match sections.as_slice() {
-        [first, rest @ ..] if is_point(first) => {
-            (Some(point(first, stored.first_condition, source)), rest)
-        }
+        [first, rest @ ..] if is_point(first) => (
+            Some(point(
+                first,
+                stored.first_condition,
+                FIRST_CONDITION,
+                source,
+            )),
+            rest,
+        ),
         all => (None, all),
     };
     let (end, sections) = match sections {
-        [rest @ .., last] if is_point(last) => {
-            (Some(point(last, stored.last_condition, source)), rest)
-        }
+        [rest @ .., last] if is_point(last) => (
+            Some(point(last, stored.last_condition, LAST_CONDITION, source)),
+            rest,
+        ),
         all => (None, all),
     };
     if sections.iter().any(|group| is_point(group)) {
@@ -66,10 +73,10 @@ pub(super) fn loft(
         })
         .collect();
     if let Some(first) = sections.first_mut().filter(|_| open_start) {
-        first.condition = section_condition(stored.first_condition, source);
+        first.condition = section_condition(stored.first_condition, FIRST_CONDITION, source);
     }
     if let Some(last) = sections.last_mut().filter(|_| open_end) {
-        last.condition = section_condition(stored.last_condition, source);
+        last.condition = section_condition(stored.last_condition, LAST_CONDITION, source);
     }
     let body = source.stored_form(stored.operation, stored.solid_flag);
     let closed = match stored
@@ -162,7 +169,8 @@ const CONDITION_SMOOTH: u32 = 2;
 const CONDITION_DIRECTION: u32 = 3;
 const CONDITION_POINT_SHARP: u32 = 4;
 const CONDITION_POINT_TANGENT: u32 = 5;
-const END_CONDITION: &str = "an end condition of its sections (DR-331)";
+const FIRST_CONDITION: &str = "the end condition of its first section (DR-331)";
+const LAST_CONDITION: &str = "the end condition of its last section (DR-331)";
 
 /// The parameter of `quantity` that the owner record `record` holds.
 fn owned<T>(
@@ -180,12 +188,14 @@ fn owned<T>(
     parameter
 }
 
+/// The condition of a profile section, whose lost condition is `operand`.
 fn section_condition(
     stored: Option<DesignLoftEndCondition>,
+    operand: &'static str,
     source: &mut Source<'_>,
 ) -> Option<SectionCondition> {
     let Some(stored) = stored else {
-        source.unstated(END_CONDITION);
+        source.unstated(operand);
         return None;
     };
     if stored.alignment != 0 {
@@ -221,14 +231,16 @@ fn section_condition(
             weight: weight(source),
         }),
         _ => {
-            source.unstated(END_CONDITION);
+            source.unstated(operand);
             None
         }
     }
 }
 
+/// The condition of a point section, whose lost condition is `operand`.
 fn point_condition(
     stored: Option<DesignLoftEndCondition>,
+    operand: &'static str,
     source: &mut Source<'_>,
 ) -> Option<PointCondition> {
     match stored {
@@ -242,7 +254,7 @@ fn point_condition(
             ),
         }),
         _ => {
-            source.unstated(END_CONDITION);
+            source.unstated(operand);
             None
         }
     }
@@ -251,6 +263,7 @@ fn point_condition(
 fn point(
     group: &DesignConstructionOperandGroup,
     condition: Option<DesignLoftEndCondition>,
+    operand: &'static str,
     source: &mut Source<'_>,
 ) -> PointSection {
     let selection = source.members(Some(group), "a point section");
@@ -263,7 +276,7 @@ fn point(
             )],
             resolved,
         ),
-        condition: point_condition(condition, source),
+        condition: point_condition(condition, operand, source),
     }
 }
 
