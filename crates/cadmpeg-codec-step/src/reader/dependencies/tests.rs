@@ -3,21 +3,45 @@
 
 #![allow(clippy::default_trait_access)]
 
+use std::collections::BTreeMap;
 use std::io::Cursor;
 
 use base64::{engine::general_purpose::STANDARD, Engine as _};
 use cadmpeg_core::decode::{InspectOptions, View};
-use cadmpeg_ir::codec::{Codec, DecodeOptions};
+use cadmpeg_ir::codec::{Codec, DecodeResult};
 
 use crate::test_support::exchange::decode_inline;
+use crate::test_support::exchange::decode_source;
 use crate::StepCodec;
+
+/// The attributes of the `name` entry of the container inventory of `bytes`.
+#[track_caller]
+fn inventory(bytes: &[u8], name: &str) -> BTreeMap<String, String> {
+    StepCodec::default()
+        .inspect(&mut Cursor::new(bytes), &InspectOptions::default())
+        .expect("inspect STEP source")
+        .entries
+        .into_iter()
+        .find(|entry| entry.name == name)
+        .unwrap_or_else(|| panic!("{name} inventory"))
+        .attributes
+}
+
+/// The report notes that state an external reference, in report order.
+fn external_reference_notes(result: &DecodeResult) -> Vec<&str> {
+    result
+        .report()
+        .notes
+        .iter()
+        .filter(|note| note.starts_with("external reference "))
+        .map(String::as_str)
+        .collect()
+}
 
 #[test]
 pub(crate) fn decode_reports_data_section_external_dependencies() {
     let bytes = include_bytes!("../../../tests/fixtures/ap242_external_documents.p21");
-    let result = StepCodec::default()
-        .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
-        .expect("decode external document dependencies");
+    let result = decode_source(bytes);
 
     assert!(result.report().notes.contains(
         &"external document SPEC-42 (Interface control drawing) from supplier vault".into()
@@ -27,23 +51,14 @@ pub(crate) fn decode_reports_data_section_external_dependencies() {
         .notes
         .contains(&"external source https://example.invalid/library item fastener-table".into()));
 
-    let summary = StepCodec::default()
-        .inspect(&mut Cursor::new(bytes), &InspectOptions::default())
-        .expect("inspect external document dependencies");
-    let dependencies = summary
-        .entries
-        .iter()
-        .find(|entry| entry.name == "EXTERNAL_DEPENDENCIES")
-        .expect("external dependency inventory");
-    assert_eq!(dependencies.attributes["dependency_count"], "2");
+    let dependencies = inventory(bytes, "EXTERNAL_DEPENDENCIES");
+    assert_eq!(dependencies["dependency_count"], "2");
 }
 
 #[test]
 fn standalone_relative_uri_is_retained_without_filesystem_resolution() {
     let bytes = include_bytes!("../../parse/tests/data/er01_standalone_relative_uri.p21");
-    let result = StepCodec::default()
-        .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
-        .expect("decode standalone URI witness without a transport base");
+    let result = decode_source(bytes);
 
     assert!(result
         .report()
@@ -54,16 +69,9 @@ fn standalone_relative_uri_is_retained_without_filesystem_resolution() {
         .notes
         .contains(&"external document doc-id (doc-name) from parts/document.p21#target".into()));
 
-    let summary = StepCodec::default()
-        .inspect(&mut Cursor::new(bytes), &InspectOptions::default())
-        .expect("inspect standalone URI witness");
-    let references = summary
-        .entries
-        .iter()
-        .find(|entry| entry.name == "REFERENCE")
-        .expect("reference inventory");
+    let references = inventory(bytes, "REFERENCE");
     assert_eq!(
-        references.attributes["external_uris"],
+        references["external_uris"],
         "parts/child.p21#target,#local_target"
     );
 }
@@ -71,9 +79,7 @@ fn standalone_relative_uri_is_retained_without_filesystem_resolution() {
 #[test]
 fn resource_schemes_and_uuid_references_require_external_access() {
     let bytes = include_bytes!("../../parse/tests/data/er02_resource_access_witness.p21");
-    let result = StepCodec::default()
-        .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
-        .expect("decode resource access witness without transport access");
+    let result = decode_source(bytes);
 
     for note in [
         "external reference #10 -> https://example.invalid/part.p21#shape",
@@ -87,16 +93,9 @@ fn resource_schemes_and_uuid_references_require_external_access() {
         );
     }
 
-    let summary = StepCodec::default()
-        .inspect(&mut Cursor::new(bytes), &InspectOptions::default())
-        .expect("inspect resource access witness");
-    let references = summary
-        .entries
-        .iter()
-        .find(|entry| entry.name == "REFERENCE")
-        .expect("reference inventory");
+    let references = inventory(bytes, "REFERENCE");
     assert_eq!(
-        references.attributes["external_uris"],
+        references["external_uris"],
         "https://example.invalid/part.p21#shape,file:///definitely/not/a/real/part.p21#shape,urn:uuid:123e4567-e89b-12d3-a456-426614174000#shape,#123e4567-e89b-12d3-a456-426614174000"
     );
 }
@@ -104,18 +103,10 @@ fn resource_schemes_and_uuid_references_require_external_access() {
 #[test]
 fn decode_does_not_invoke_the_external_resource_resolver() {
     let bytes = include_bytes!("../../parse/tests/data/er02_resource_access_witness.p21");
-    let result = StepCodec::default()
-        .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
-        .expect("decode must not access the URI resources");
+    let result = decode_source(bytes);
 
     assert_eq!(
-        result
-            .report()
-            .notes
-            .iter()
-            .filter(|note| note.starts_with("external reference "))
-            .map(String::as_str)
-            .collect::<Vec<_>>(),
+        external_reference_notes(&result),
         vec![
             "external reference #10 -> https://example.invalid/part.p21#shape",
             "external reference #11 -> file:///definitely/not/a/real/part.p21#shape",
@@ -254,12 +245,8 @@ fn caller_composition_binds_annex_j_style_target_after_resource_checks() {
         vec![crate::parse::Value::Reference(20)]
     );
 
-    let root_result = StepCodec::default()
-        .decode(&mut Cursor::new(root_bytes), &DecodeOptions::default())
-        .expect("decode root without importing target");
-    let target_result = StepCodec::default()
-        .decode(&mut Cursor::new(target_bytes), &DecodeOptions::default())
-        .expect("decode target independently");
+    let root_result = decode_source(root_bytes);
+    let target_result = decode_source(target_bytes);
     assert!(root_result
         .ir()
         .geometry
@@ -781,9 +768,7 @@ fn resource_metadata_and_uri_spellings_do_not_create_cache_identity() {
         ]))
     );
 
-    let result = StepCodec::default()
-        .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
-        .expect("decode cache witness without resource access");
+    let result = decode_source(bytes);
     assert!(result
         .report()
         .notes
@@ -798,16 +783,9 @@ fn resource_metadata_and_uri_spellings_do_not_create_cache_identity() {
         .keys()
         .any(|key| key.as_str().contains("cache")));
 
-    let summary = StepCodec::default()
-        .inspect(&mut Cursor::new(bytes), &InspectOptions::default())
-        .expect("inspect cache witness");
-    let references = summary
-        .entries
-        .iter()
-        .find(|entry| entry.name == "REFERENCE")
-        .expect("reference inventory");
+    let references = inventory(bytes, "REFERENCE");
     assert_eq!(
-        references.attributes["external_uris"],
+        references["external_uris"],
         "https://example.invalid/model.p21#shape,https://example.invalid/./model.p21#shape"
     );
 }
@@ -856,9 +834,7 @@ fn signed_resource_digest_and_timestamp_are_retained_without_cache_identity() {
         );
     }
 
-    let result = StepCodec::default()
-        .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
-        .expect("decode signed cache witness without resource access");
+    let result = decode_source(bytes);
     let source = result.ir().source.as_ref().expect("STEP source metadata");
     assert!(!source
         .attributes
@@ -917,19 +893,10 @@ fn document_reference_source_is_metadata_not_a_part21_uri_base() {
 #[test]
 fn external_resource_uris_are_reported_without_implicit_access() {
     let bytes = include_bytes!("../../parse/tests/data/er02_resource_access.p21");
-    let codec = StepCodec::default();
-    let result = codec
-        .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
-        .expect("decode ER-02 resource access witness");
+    let result = decode_source(bytes);
 
     assert_eq!(
-        result
-            .report()
-            .notes
-            .iter()
-            .filter(|note| note.starts_with("external reference "))
-            .map(String::as_str)
-            .collect::<Vec<_>>(),
+        external_reference_notes(&result),
         vec![
             "external reference #10 -> https://example.invalid/part.p21#target",
             "external reference #11 -> file:///var/lib/cadmpeg/part.p21#target",
@@ -938,17 +905,10 @@ fn external_resource_uris_are_reported_without_implicit_access() {
         ]
     );
 
-    let summary = codec
-        .inspect(&mut Cursor::new(bytes), &InspectOptions::default())
-        .expect("inspect ER-02 resource access witness");
-    let references = summary
-        .entries
-        .iter()
-        .find(|entry| entry.name == "REFERENCE")
-        .expect("REFERENCE inventory");
-    assert_eq!(references.attributes["external_count"], "4");
+    let references = inventory(bytes, "REFERENCE");
+    assert_eq!(references["external_count"], "4");
     assert_eq!(
-        references.attributes["external_uris"],
+        references["external_uris"],
         "https://example.invalid/part.p21#target,file:///var/lib/cadmpeg/part.p21#target,urn:uuid:97c6e1f0-3544-11e5-a2cb-0800200c9a66#target,#97c6e1f0-3544-11e5-a2cb-0800200c9a66"
     );
 }
@@ -956,19 +916,10 @@ fn external_resource_uris_are_reported_without_implicit_access() {
 #[test]
 fn external_resource_metadata_does_not_collapse_uri_references() {
     let bytes = include_bytes!("../../parse/tests/data/er04_cache_identity.p21");
-    let codec = StepCodec::default();
-    let result = codec
-        .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
-        .expect("decode cache identity witness without resource access");
+    let result = decode_source(bytes);
 
     assert_eq!(
-        result
-            .report()
-            .notes
-            .iter()
-            .filter(|note| note.starts_with("external reference "))
-            .map(String::as_str)
-            .collect::<Vec<_>>(),
+        external_reference_notes(&result),
         vec![
             "external reference #10 -> https://example.invalid/model.p21#shape",
             "external reference #11 -> https://example.invalid/./model.p21#shape",
@@ -976,17 +927,10 @@ fn external_resource_metadata_does_not_collapse_uri_references() {
         ]
     );
 
-    let summary = codec
-        .inspect(&mut Cursor::new(bytes), &InspectOptions::default())
-        .expect("inspect cache identity witness");
-    let references = summary
-        .entries
-        .iter()
-        .find(|entry| entry.name == "REFERENCE")
-        .expect("REFERENCE inventory");
-    assert_eq!(references.attributes["external_count"], "3");
+    let references = inventory(bytes, "REFERENCE");
+    assert_eq!(references["external_count"], "3");
     assert_eq!(
-        references.attributes["external_uris"],
+        references["external_uris"],
         "https://example.invalid/model.p21#shape,https://example.invalid/./model.p21#shape,https://example.invalid/model.p21?revision=2#shape"
     );
 }

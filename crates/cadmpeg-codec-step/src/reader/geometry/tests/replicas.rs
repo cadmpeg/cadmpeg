@@ -4,12 +4,11 @@
 #![allow(clippy::default_trait_access)]
 
 use crate::ids::kind;
+use crate::test_support::has_loss;
 use cadmpeg_core::serde_erase::json;
 use std::fmt::Write as _;
-use std::io::Cursor;
 
 use cadmpeg_ir::bounds::MAX_DOCUMENT_DEPTH;
-use cadmpeg_ir::codec::{Codec, DecodeOptions};
 use cadmpeg_ir::eval::{model_curve_point_by_id, model_surface_point_by_id};
 use cadmpeg_ir::geometry::{
     Curve, CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, Surface, SurfaceGeometry,
@@ -22,11 +21,12 @@ use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::unknown::part::gives_up;
 use cadmpeg_ir::CadIr;
 
-use crate::export::write_step;
 use crate::ids;
 use crate::loss::StepLossCode;
 use crate::test_support::exchange::decode_inline;
-use crate::{StepCodec, StepSchema, StepWriteOptions};
+use crate::test_support::exchange::{decode_source, written_step};
+use crate::test_support::{assert_valid, reports_loss};
+use crate::StepSchema;
 
 #[test]
 fn rigid_transform_rejects_reflections() {
@@ -205,18 +205,12 @@ fn near_parallel_omitted_reference_uses_a_stable_projected_axis() {
     let dot = axis.x * ref_direction.x + axis.y * ref_direction.y + axis.z * ref_direction.z;
     assert!(ref_direction.y > 0.999_999_999);
     assert!(dot.abs() < 1.0e-12);
-    let validation = cadmpeg_ir::validate_neutral(result.ir()).expect("validate the neutral model");
-    assert!(validation.is_ok(), "{validation:#?}");
+    assert_valid(result.ir());
 }
 
 #[test]
 fn placement_reference_witness_covers_default_axes_and_invalid_parallel_input() {
-    let decoded = StepCodec::default()
-        .decode(
-            &mut Cursor::new(include_bytes!("data/pc06_placement_reference.p21")),
-            &DecodeOptions::default(),
-        )
-        .expect("decode placement reference witness");
+    let decoded = decode_source(include_bytes!("data/pc06_placement_reference.p21"));
 
     let expected = [
         ("#6", (0.8, -0.6, 0.0)),
@@ -268,10 +262,11 @@ fn placement_reference_witness_covers_default_axes_and_invalid_parallel_input() 
     assert!((ref_direction.x - 1.0).abs() < 1.0e-12);
     assert!(ref_direction.y.abs() < 1.0e-12);
     assert!(ref_direction.z.abs() < 1.0e-12);
-    assert!(decoded.report().losses.iter().any(|loss| {
-        loss.code == StepLossCode::PlacementReferenceInferred.kind()
-            && loss.message.contains("AXIS2_PLACEMENT_3D #17")
-    }));
+    assert!(has_loss(
+        &decoded.report().losses,
+        StepLossCode::PlacementReferenceInferred.kind(),
+        &["AXIS2_PLACEMENT_3D #17"]
+    ));
 }
 
 #[test]
@@ -285,10 +280,11 @@ fn parallel_axis_reference_direction_is_reported_and_inferred() {
 #6=GEOMETRIC_CURVE_SET('',(#5));
 #7=SHAPE_REPRESENTATION('',(#6),$);",
     );
-    assert!(result.report().losses.iter().any(|loss| {
-        loss.code == StepLossCode::PlacementReferenceInferred.kind()
-            && loss.message.contains("AXIS2_PLACEMENT_3D #4")
-    }));
+    assert!(has_loss(
+        &result.report().losses,
+        StepLossCode::PlacementReferenceInferred.kind(),
+        &["AXIS2_PLACEMENT_3D #4"]
+    ));
 }
 
 #[test]
@@ -349,20 +345,10 @@ fn trimmed_curve_replica_keeps_parent_parameterization_for_both_selectors() {
         Ok(Point3::new(12.0, 0.0, 0.0))
     );
 
-    let mut output = Vec::new();
-    write_step(
-        result.ir(),
-        &mut output,
-        StepSchema::Ap214,
-        &StepWriteOptions::default(),
-    )
-    .expect("write trimmed replica");
-    let text = String::from_utf8(output.clone()).expect("STEP output is UTF-8");
+    let text = written_step(result.ir(), StepSchema::Ap214).0;
     assert!(text.contains("CURVE_REPLICA"));
     assert!(text.contains("TRIMMED_CURVE"));
-    let round_trip = StepCodec::default()
-        .decode(&mut Cursor::new(output), &DecodeOptions::default())
-        .expect("decode trimmed replica");
+    let round_trip = decode_source(text);
     assert!(round_trip
         .ir()
         .geometry
@@ -425,21 +411,11 @@ fn transformed_curves_and_surfaces_round_trip_through_step_replicas() {
         source_object: None,
     });
 
-    let mut output = Vec::new();
-    write_step(
-        &source,
-        &mut output,
-        StepSchema::Ap214,
-        &StepWriteOptions::default(),
-    )
-    .expect("write replicas");
-    let text = String::from_utf8(output.clone()).expect("STEP output is UTF-8");
+    let text = written_step(&source, StepSchema::Ap214).0;
     assert!(text.contains("CURVE_REPLICA"));
     assert!(text.contains("SURFACE_REPLICA"));
     assert!(text.contains("CARTESIAN_TRANSFORMATION_OPERATOR_3D"));
-    let decoded = StepCodec::default()
-        .decode(&mut Cursor::new(output), &DecodeOptions::default())
-        .expect("decode replicas");
+    let decoded = decode_source(text);
     assert!(decoded
         .ir()
         .geometry
@@ -537,20 +513,10 @@ fn surface_replica_dependencies_resolve_before_trimmed_surfaces() {
         Ok(Point3::new(4.0, 4.0, 0.0))
     );
 
-    let mut output = Vec::new();
-    write_step(
-        decoded.ir(),
-        &mut output,
-        StepSchema::Ap214,
-        &StepWriteOptions::default(),
-    )
-    .expect("write trimmed surface replica");
-    let text = String::from_utf8(output.clone()).expect("STEP output is UTF-8");
+    let text = written_step(decoded.ir(), StepSchema::Ap214).0;
     assert!(text.contains("SURFACE_REPLICA"));
     assert!(text.contains("RECTANGULAR_TRIMMED_SURFACE"));
-    let round_trip = StepCodec::default()
-        .decode(&mut Cursor::new(output), &DecodeOptions::default())
-        .expect("decode trimmed surface replica");
+    let round_trip = decode_source(text);
     assert!(round_trip
         .ir()
         .geometry
@@ -732,8 +698,7 @@ fn cartesian_transformation_operator_derives_optional_axes() {
 fn pcurve_replica_derives_orthogonal_two_dimensional_axes() {
     use cadmpeg_ir::geometry::pcurve::PcurveGeometry;
 
-    let source = String::from_utf8(include_bytes!("../../../../tests/fixtures/ap214_sheet.p21").to_vec())
-        .expect("fixture is UTF-8")
+    let source = include_str!("../../../../tests/fixtures/ap214_sheet.p21")
         .replace(
             "#55=DEFINITIONAL_REPRESENTATION('',(#54),#50);",
             "#55=DEFINITIONAL_REPRESENTATION('',(#73),#50);\n#71=DIRECTION('',(1.,1.));\n#72=CARTESIAN_TRANSFORMATION_OPERATOR_2D('',#71,$,#51,1.);\n#73=CURVE_REPLICA('',#54,#72);",
@@ -746,9 +711,7 @@ fn pcurve_replica_derives_orthogonal_two_dimensional_axes() {
             "#16=LINE('',#3,#13);",
             "#74=DIRECTION('',(0.7071067811865476,0.7071067811865476,0.));\n#75=VECTOR('',#74,1.);\n#16=LINE('',#3,#75);",
         );
-    let decoded = StepCodec::default()
-        .decode(&mut Cursor::new(source), &DecodeOptions::default())
-        .expect("decode pcurve replica");
+    let decoded = decode_source(source);
     let pcurve = decoded
         .ir()
         .geometry
@@ -797,10 +760,10 @@ fn long_forward_curve_replica_chain_resolves_with_a_worklist() {
                 Some(SolvedCurveGeometry::Transformed(_))
             )
     }));
-    assert!(!decoded.report().losses.iter().any(|loss| {
-        loss.message
-            .contains("CURVE_REPLICA #9 has invalid or unresolved parent/operator")
-    }));
+    assert!(!reports_loss(
+        decoded.report(),
+        "CURVE_REPLICA #9 has invalid or unresolved parent/operator"
+    ));
 }
 
 #[test]
@@ -826,10 +789,10 @@ fn long_forward_offset_surface_chain_resolves_with_a_worklist() {
         .surfaces
         .iter()
         .any(|surface| surface.id.as_str() == "step:data:surface#6"));
-    assert!(!decoded.report().losses.iter().any(|loss| {
-        loss.message
-            .contains("OFFSET_SURFACE #6 has invalid or unresolved support parameters")
-    }));
+    assert!(!reports_loss(
+        decoded.report(),
+        "OFFSET_SURFACE #6 has invalid or unresolved support parameters"
+    ));
 }
 
 #[test]
@@ -899,15 +862,7 @@ fn replicas_retain_bounded_parent_relations() {
         Ok(Point3::new(3.0, 9.0, 0.0))
     );
 
-    let mut output = Vec::new();
-    write_step(
-        decoded.ir(),
-        &mut output,
-        StepSchema::Ap214,
-        &StepWriteOptions::default(),
-    )
-    .expect("write replicas of bounded parents");
-    let text = String::from_utf8(output).expect("STEP output is UTF-8");
+    let text = written_step(decoded.ir(), StepSchema::Ap214).0;
     assert!(text.contains("CURVE_REPLICA"));
     assert!(text.contains("SURFACE_REPLICA"));
     assert!(text.contains("TRIMMED_CURVE"));
@@ -1226,9 +1181,7 @@ fn two_dimensional_replicas_do_not_create_three_dimensional_fallbacks() {
         let source = original.replace("#55=DEFINITIONAL_REPRESENTATION('',(#54),#50);", &format!(
             "#55=DEFINITIONAL_REPRESENTATION('',({definition}),#50);\n#72=CARTESIAN_TRANSFORMATION_OPERATOR_2D('', $,$,#51,1.);\n#71=CURVE_REPLICA('',#54,#72);{nested}"
         ));
-        let decoded = StepCodec::default()
-            .decode(&mut Cursor::new(source), &DecodeOptions::default())
-            .unwrap();
+        let decoded = decode_source(source);
         assert!(decoded
             .ir()
             .geometry

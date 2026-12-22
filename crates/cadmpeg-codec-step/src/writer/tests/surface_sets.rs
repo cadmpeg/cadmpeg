@@ -1,15 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Sheets whose faces are whole bounded surfaces, written as geometric sets.
 
-use std::io::Cursor;
-
-use cadmpeg_ir::codec::{Codec, DecodeOptions};
 use cadmpeg_ir::geometry::{Surface, SurfaceGeometry};
 use cadmpeg_ir::ids::SurfaceId;
 use cadmpeg_ir::CadIr;
 
-use crate::export::write_step;
-use crate::{StepCodec, StepSchema, StepWriteOptions};
+use crate::test_support::exchange::{decode_source, export, written_step};
+use crate::test_support::reports_loss;
+use crate::StepSchema;
 
 /// A sheet whose one face is the whole unit-square patch, with no loops.
 fn whole_patch_sheet() -> CadIr {
@@ -58,19 +56,11 @@ fn whole_patch_sheet() -> CadIr {
 /// a geometric set, which decodes as the same one-face sheet.
 #[test]
 fn a_sheet_of_whole_bounded_surfaces_round_trips_as_a_geometric_set() {
-    let mut output = Vec::new();
-    let report = write_step(
-        &whole_patch_sheet(),
-        &mut output,
-        StepSchema::Ap214,
-        &StepWriteOptions::default(),
-    )
-    .unwrap();
+    let (text, report) = written_step(&whole_patch_sheet(), StepSchema::Ap214);
     assert!(!report
         .losses
         .iter()
         .any(|loss| loss.severity == cadmpeg_ir::report::Severity::Error));
-    let text = String::from_utf8(output).unwrap();
     assert_eq!(
         text.matches("= GEOMETRICALLY_BOUNDED_SURFACE_SHAPE_REPRESENTATION(")
             .count(),
@@ -78,9 +68,7 @@ fn a_sheet_of_whole_bounded_surfaces_round_trips_as_a_geometric_set() {
     );
     assert_eq!(text.matches("= GEOMETRIC_SET(").count(), 1);
     assert_eq!(text.matches("= ADVANCED_FACE(").count(), 0);
-    let decoded = StepCodec::default()
-        .decode(&mut Cursor::new(text), &DecodeOptions::default())
-        .unwrap();
+    let decoded = decode_source(text);
     let geometry = &decoded.ir().geometry;
     assert_eq!(geometry.bodies.len(), 1);
     assert_eq!(
@@ -177,15 +165,8 @@ fn a_placed_sheet_maps_its_bounded_surface_representation() {
     let mut text = String::new();
     let mut decoded_ir = ir.clone();
     for pass in 0..2 {
-        let mut output = Vec::new();
-        write_step(
-            &decoded_ir,
-            &mut output,
-            StepSchema::Ap214,
-            &StepWriteOptions::default(),
-        )
-        .unwrap();
-        text = String::from_utf8(output).unwrap();
+        let output = written_step(&decoded_ir, StepSchema::Ap214).0;
+        text = output;
         let records = records(&text);
         for (id, (name, arguments)) in &records {
             assert!(
@@ -203,15 +184,9 @@ fn a_placed_sheet_maps_its_bounded_surface_representation() {
             1,
             "pass {pass}:\n{text}"
         );
-        let decoded = StepCodec::default()
-            .decode(&mut Cursor::new(text.clone()), &DecodeOptions::default())
-            .unwrap();
+        let decoded = decode_source(text.clone());
         assert!(
-            !decoded
-                .report()
-                .losses
-                .iter()
-                .any(|loss| loss.message.contains("GEOMETRICALLY_BOUNDED")),
+            !reports_loss(decoded.report(), "GEOMETRICALLY_BOUNDED"),
             "pass {pass}: {:#?}",
             decoded.report().losses
         );
@@ -233,22 +208,19 @@ fn a_placed_sheet_maps_its_bounded_surface_representation() {
 /// A geometric set of two curve-bounded surfaces on one plane: a ring of
 /// outer radius 5 with a hole of radius 2, and a disc of radius 1.
 fn ring_and_disc_set() -> String {
-    let mut source = String::from_utf8(
-        include_bytes!("../../../tests/fixtures/ap242_geometric_set.p21").to_vec(),
-    )
-    .unwrap()
-    .replace(
-        "#10=(BOUNDARY_CURVE() ",
-        "#10=(BOUNDARY_CURVE() OUTER_BOUNDARY_CURVE() ",
-    )
-    .replace(
-        "#11=CURVE_BOUNDED_SURFACE('disc',#8,(#10),.F.);",
-        "#11=CURVE_BOUNDED_SURFACE('ring',#8,(#10,#16),.F.);",
-    )
-    .replace(
-        "#12=GEOMETRIC_SET('',(#11));",
-        "#12=GEOMETRIC_SET('',(#11,#20));",
-    );
+    let mut source = include_str!("../../../tests/fixtures/ap242_geometric_set.p21")
+        .replace(
+            "#10=(BOUNDARY_CURVE() ",
+            "#10=(BOUNDARY_CURVE() OUTER_BOUNDARY_CURVE() ",
+        )
+        .replace(
+            "#11=CURVE_BOUNDED_SURFACE('disc',#8,(#10),.F.);",
+            "#11=CURVE_BOUNDED_SURFACE('ring',#8,(#10,#16),.F.);",
+        )
+        .replace(
+            "#12=GEOMETRIC_SET('',(#11));",
+            "#12=GEOMETRIC_SET('',(#11,#20));",
+        );
     let end = source.rfind("ENDSEC;").unwrap();
     source.insert_str(
         end,
@@ -261,6 +233,37 @@ fn ring_and_disc_set() -> String {
          #20=CURVE_BOUNDED_SURFACE('disc',#8,(#19),.F.);\n",
     );
     source
+}
+
+/// Writes `ir`, checks that the sheet stays one open shell and no geometric
+/// set, and decodes the file.
+#[track_caller]
+fn round_trip_as_one_shell(ir: &CadIr) -> cadmpeg_ir::codec::DecodeResult {
+    let text = written_step(ir, StepSchema::Ap214).0;
+    assert_eq!(text.matches("= GEOMETRIC_SET(").count(), 0, "{text}");
+    assert_eq!(text.matches("= OPEN_SHELL(").count(), 1, "{text}");
+    decode_source(text)
+}
+
+/// Fail unless the writer of `ir` writes no curve-bounded set member and
+/// reports an edge without a vertex.
+#[track_caller]
+fn assert_no_set_member_for_an_edge_without_a_vertex(ir: &CadIr) {
+    let (text, report) = written_step(ir, StepSchema::Ap214);
+    assert_eq!(text.matches("= GEOMETRIC_SET(").count(), 0, "{text}");
+    assert_eq!(
+        text.matches("= CURVE_BOUNDED_SURFACE(").count(),
+        0,
+        "{text}"
+    );
+    assert!(
+        report
+            .losses
+            .iter()
+            .any(|loss| loss.code == crate::loss::StepLossCode::EdgeNoVertex.kind()),
+        "{:#?}",
+        report.losses
+    );
 }
 
 /// The loop counts of the faces of a one-body sheet, ascending.
@@ -285,30 +288,15 @@ fn sheet_loop_counts(ir: &CadIr) -> Vec<usize> {
 /// decodes as one body with the same faces and loops.
 #[test]
 fn a_sheet_of_curve_bounded_surfaces_round_trips_as_one_geometric_set() {
-    let source = StepCodec::default()
-        .decode(
-            &mut Cursor::new(ring_and_disc_set()),
-            &DecodeOptions::default(),
-        )
-        .unwrap();
+    let source = decode_source(ring_and_disc_set());
     assert_eq!(sheet_loop_counts(source.ir()), [1, 2]);
-    let mut output = Vec::new();
-    write_step(
-        source.ir(),
-        &mut output,
-        StepSchema::Ap214,
-        &StepWriteOptions::default(),
-    )
-    .unwrap();
-    let text = String::from_utf8(output).unwrap();
+    let text = written_step(source.ir(), StepSchema::Ap214).0;
     assert_eq!(text.matches("= GEOMETRIC_SET(").count(), 1, "{text}");
     assert_eq!(text.matches("= CURVE_BOUNDED_SURFACE(").count(), 2);
     assert_eq!(text.matches("= OUTER_BOUNDARY_CURVE(").count(), 2);
     assert_eq!(text.matches("= BOUNDARY_CURVE(").count(), 1);
     assert_eq!(text.matches("= SHELL_BASED_SURFACE_MODEL(").count(), 0);
-    let decoded = StepCodec::default()
-        .decode(&mut Cursor::new(text), &DecodeOptions::default())
-        .unwrap();
+    let decoded = decode_source(text);
     assert_eq!(sheet_loop_counts(decoded.ir()), [1, 2]);
 }
 
@@ -351,12 +339,7 @@ fn profile_on(target: cadmpeg_ir::pmi::PmiTarget) -> cadmpeg_ir::pmi::PmiAnnotat
 #[test]
 fn a_pmi_target_on_a_curve_bounded_face_keeps_the_sheet_a_shell() {
     use cadmpeg_ir::pmi::PmiTarget;
-    let source = StepCodec::default()
-        .decode(
-            &mut Cursor::new(ring_and_disc_set()),
-            &DecodeOptions::default(),
-        )
-        .unwrap();
+    let source = decode_source(ring_and_disc_set());
     let ring = source
         .ir()
         .geometry
@@ -402,15 +385,7 @@ fn a_pmi_target_on_a_curve_bounded_face_keeps_the_sheet_a_shell() {
     for target in targets {
         let mut ir = source.ir().clone();
         ir.model.pmi = vec![profile_on(target.clone())];
-        let mut output = Vec::new();
-        write_step(
-            &ir,
-            &mut output,
-            StepSchema::Ap242Edition3,
-            &StepWriteOptions::default(),
-        )
-        .unwrap();
-        let text = String::from_utf8(output).unwrap();
+        let text = written_step(&ir, StepSchema::Ap242Edition3).0;
         assert_eq!(text.matches("= GEOMETRIC_SET(").count(), 0, "{target:?}");
         assert_eq!(
             text.matches("= SHELL_BASED_SURFACE_MODEL(").count(),
@@ -431,24 +406,12 @@ fn a_pmi_target_on_a_curve_bounded_face_keeps_the_sheet_a_shell() {
 #[test]
 fn a_pmi_target_on_a_vertex_point_of_a_curve_bounded_face_keeps_the_sheet_a_shell() {
     use cadmpeg_ir::pmi::PmiTarget;
-    let source = StepCodec::default()
-        .decode(
-            &mut Cursor::new(include_bytes!(
-                "../../../tests/fixtures/ap242_geometric_set.p21"
-            )),
-            &DecodeOptions::default(),
-        )
-        .unwrap();
+    let source = decode_source(include_bytes!(
+        "../../../tests/fixtures/ap242_geometric_set.p21"
+    ));
     let write = |ir: &CadIr| {
-        let mut output = Vec::new();
-        let report = write_step(
-            ir,
-            &mut output,
-            StepSchema::Ap242Edition3,
-            &StepWriteOptions::default(),
-        )
-        .unwrap();
-        (String::from_utf8(output).unwrap(), report)
+        let (output, report) = written_step(ir, StepSchema::Ap242Edition3);
+        (output, report)
     };
     let (text, _) = write(source.ir());
     assert_eq!(text.matches("= GEOMETRIC_SET(").count(), 1, "{text}");
@@ -491,26 +454,10 @@ fn a_named_or_pcurve_bearing_curve_bounded_face_keeps_the_sheet_a_shell() {
     use cadmpeg_ir::ids::PcurveId;
     use cadmpeg_ir::math::Point2;
     use cadmpeg_ir::topology::PcurveUse;
-    let source = StepCodec::default()
-        .decode(
-            &mut Cursor::new(include_bytes!(
-                "../../../tests/fixtures/ap242_geometric_set.p21"
-            )),
-            &DecodeOptions::default(),
-        )
-        .unwrap();
-    let write = |ir: &CadIr| {
-        let mut output = Vec::new();
-        write_step(
-            ir,
-            &mut output,
-            StepSchema::Ap214,
-            &StepWriteOptions::default(),
-        )
-        .unwrap();
-        String::from_utf8(output).unwrap()
-    };
-    let text = write(source.ir());
+    let source = decode_source(include_bytes!(
+        "../../../tests/fixtures/ap242_geometric_set.p21"
+    ));
+    let text = export(source.ir());
     assert_eq!(text.matches("= GEOMETRIC_SET(").count(), 1, "{text}");
 
     let mut named = source.ir().clone();
@@ -518,12 +465,10 @@ fn a_named_or_pcurve_bearing_curve_bounded_face_keeps_the_sheet_a_shell() {
         panic!("one face: {:#?}", named.geometry.faces);
     };
     face.name = Some("named".into());
-    let text = write(&named);
+    let text = export(&named);
     assert_eq!(text.matches("= GEOMETRIC_SET(").count(), 0, "{text}");
     assert_eq!(text.matches("= OPEN_SHELL(").count(), 1, "{text}");
-    let decoded = StepCodec::default()
-        .decode(&mut Cursor::new(text), &DecodeOptions::default())
-        .unwrap();
+    let decoded = decode_source(text);
     let [face] = decoded.ir().geometry.faces.as_slice() else {
         panic!("one face: {:#?}", decoded.ir().geometry.faces);
     };
@@ -554,7 +499,7 @@ fn a_named_or_pcurve_bearing_curve_bounded_face_keeps_the_sheet_a_shell() {
         isoparametric: None,
         parameter_range: Some(DirectedParameterRange::new([0.0, 1.0]).unwrap()),
     });
-    let text = write(&with_pcurve);
+    let text = export(&with_pcurve);
     assert_eq!(text.matches("= GEOMETRIC_SET(").count(), 0, "{text}");
     assert_eq!(text.matches("= OPEN_SHELL(").count(), 1, "{text}");
 }
@@ -566,14 +511,9 @@ fn disc_split_into_two_edges() -> CadIr {
     use cadmpeg_ir::math::Point3;
     use cadmpeg_ir::topology::{EdgeCarrier, EdgeEnds, Point, Vertex};
     use cadmpeg_ir::units::FinitePoint3;
-    let source = StepCodec::default()
-        .decode(
-            &mut Cursor::new(include_bytes!(
-                "../../../tests/fixtures/ap242_geometric_set.p21"
-            )),
-            &DecodeOptions::default(),
-        )
-        .unwrap();
+    let source = decode_source(include_bytes!(
+        "../../../tests/fixtures/ap242_geometric_set.p21"
+    ));
     let mut ir = source.ir().clone();
     let geometry = &mut ir.geometry;
     let [face_loop] = geometry.loops.as_mut_slice() else {
@@ -643,20 +583,7 @@ fn disc_split_into_two_edges() -> CadIr {
 #[test]
 fn a_loop_that_splits_a_boundary_segment_keeps_the_sheet_a_shell() {
     let ir = disc_split_into_two_edges();
-    let mut output = Vec::new();
-    write_step(
-        &ir,
-        &mut output,
-        StepSchema::Ap214,
-        &StepWriteOptions::default(),
-    )
-    .unwrap();
-    let text = String::from_utf8(output).unwrap();
-    assert_eq!(text.matches("= GEOMETRIC_SET(").count(), 0, "{text}");
-    assert_eq!(text.matches("= OPEN_SHELL(").count(), 1, "{text}");
-    let decoded = StepCodec::default()
-        .decode(&mut Cursor::new(text), &DecodeOptions::default())
-        .unwrap();
+    let decoded = round_trip_as_one_shell(&ir);
     assert_eq!(decoded.ir().geometry.edges.len(), 2);
     assert_eq!(decoded.ir().geometry.vertices.len(), 2);
 }
@@ -669,9 +596,7 @@ fn ring_and_disc_sharing_an_edge() -> CadIr {
         "#19=OUTER_BOUNDARY_CURVE('',(#18),.F.);",
         "#19=OUTER_BOUNDARY_CURVE('',(#15),.F.);",
     );
-    let source = StepCodec::default()
-        .decode(&mut Cursor::new(source), &DecodeOptions::default())
-        .unwrap();
+    let source = decode_source(source);
     let mut ir = source.ir().clone();
     let geometry = &mut ir.geometry;
     let ring = geometry
@@ -757,20 +682,7 @@ fn curve_bounded_faces_that_share_an_edge_keep_the_sheet_a_shell() {
     assert_eq!(sheet_loop_counts(&ir), [1, 2]);
     assert_eq!(ir.geometry.shells.len(), 1);
     assert_eq!(ir.geometry.edges.len(), 2);
-    let mut output = Vec::new();
-    write_step(
-        &ir,
-        &mut output,
-        StepSchema::Ap214,
-        &StepWriteOptions::default(),
-    )
-    .unwrap();
-    let text = String::from_utf8(output).unwrap();
-    assert_eq!(text.matches("= GEOMETRIC_SET(").count(), 0, "{text}");
-    assert_eq!(text.matches("= OPEN_SHELL(").count(), 1, "{text}");
-    let decoded = StepCodec::default()
-        .decode(&mut Cursor::new(text), &DecodeOptions::default())
-        .unwrap();
+    let decoded = round_trip_as_one_shell(&ir);
     let geometry = &decoded.ir().geometry;
     assert_eq!(sheet_loop_counts(decoded.ir()), [1, 2]);
     assert_eq!(geometry.shells.len(), 1, "{:#?}", geometry.shells);
@@ -855,15 +767,8 @@ fn an_implicit_outer_curve_bounded_face_keeps_the_sheet_a_shell() {
     use crate::loss::StepLossCode;
     use crate::test_support::curve_bounded::{unbounded_plane, unit_square_patch};
     let write = |ir: &CadIr| {
-        let mut output = Vec::new();
-        let report = write_step(
-            ir,
-            &mut output,
-            StepSchema::Ap214,
-            &StepWriteOptions::default(),
-        )
-        .unwrap();
-        (String::from_utf8(output).unwrap(), report.losses)
+        let (output, report) = written_step(ir, StepSchema::Ap214);
+        (output, report.losses)
     };
 
     let (text, losses) = write(&implicit_outer_composite_sheet(unbounded_plane()));
@@ -903,9 +808,7 @@ fn ring_and_disc_sharing_a_vertex() -> CadIr {
              #21=CARTESIAN_POINT('',(1.,0.,0.));\n\
              #22=AXIS2_PLACEMENT_3D('',#21,#4,#5);",
     );
-    let source = StepCodec::default()
-        .decode(&mut Cursor::new(source), &DecodeOptions::default())
-        .unwrap();
+    let source = decode_source(source);
     let mut ir = source.ir().clone();
     let geometry = &mut ir.geometry;
     let ring = geometry
@@ -986,20 +889,7 @@ fn curve_bounded_faces_that_share_a_vertex_keep_the_sheet_a_shell() {
     assert_eq!(ir.geometry.shells.len(), 1);
     assert_eq!(ir.geometry.edges.len(), 3);
     assert_eq!(ir.geometry.vertices.len(), 2);
-    let mut output = Vec::new();
-    write_step(
-        &ir,
-        &mut output,
-        StepSchema::Ap214,
-        &StepWriteOptions::default(),
-    )
-    .unwrap();
-    let text = String::from_utf8(output).unwrap();
-    assert_eq!(text.matches("= GEOMETRIC_SET(").count(), 0, "{text}");
-    assert_eq!(text.matches("= OPEN_SHELL(").count(), 1, "{text}");
-    let decoded = StepCodec::default()
-        .decode(&mut Cursor::new(text), &DecodeOptions::default())
-        .unwrap();
+    let decoded = round_trip_as_one_shell(&ir);
     let geometry = &decoded.ir().geometry;
     assert_eq!(sheet_loop_counts(decoded.ir()), [1, 2]);
     assert_eq!(geometry.shells.len(), 1, "{:#?}", geometry.shells);
@@ -1040,9 +930,7 @@ fn ring_whose_loops_share_a_vertex() -> CadIr {
              #21=CARTESIAN_POINT('',(3.,0.,0.));\n\
              #22=AXIS2_PLACEMENT_3D('',#21,#4,#5);",
         );
-    let source = StepCodec::default()
-        .decode(&mut Cursor::new(source), &DecodeOptions::default())
-        .unwrap();
+    let source = decode_source(source);
     let mut ir = source.ir().clone();
     let geometry = &mut ir.geometry;
     assert_eq!(geometry.faces.len(), 1);
@@ -1097,20 +985,7 @@ fn a_curve_bounded_face_whose_loops_share_a_vertex_keeps_the_sheet_a_shell() {
     assert_eq!(sheet_loop_counts(&ir), [2]);
     assert_eq!(ir.geometry.edges.len(), 2);
     assert_eq!(ir.geometry.vertices.len(), 1);
-    let mut output = Vec::new();
-    write_step(
-        &ir,
-        &mut output,
-        StepSchema::Ap214,
-        &StepWriteOptions::default(),
-    )
-    .unwrap();
-    let text = String::from_utf8(output).unwrap();
-    assert_eq!(text.matches("= GEOMETRIC_SET(").count(), 0, "{text}");
-    assert_eq!(text.matches("= OPEN_SHELL(").count(), 1, "{text}");
-    let decoded = StepCodec::default()
-        .decode(&mut Cursor::new(text), &DecodeOptions::default())
-        .unwrap();
+    let decoded = round_trip_as_one_shell(&ir);
     let geometry = &decoded.ir().geometry;
     assert_eq!(sheet_loop_counts(decoded.ir()), [2]);
     assert_eq!(geometry.edges.len(), 2, "{:#?}", geometry.edges);
@@ -1129,11 +1004,7 @@ fn ring_alone(edit: impl FnOnce(String) -> String) -> CadIr {
         .replace("#18=COMPOSITE_CURVE_SEGMENT(.CONTINUOUS.,.T.,#17);\n", "")
         .replace("#19=OUTER_BOUNDARY_CURVE('',(#18),.F.);\n", "")
         .replace("#20=CURVE_BOUNDED_SURFACE('disc',#8,(#19),.F.);\n", "");
-    StepCodec::default()
-        .decode(&mut Cursor::new(edit(source)), &DecodeOptions::default())
-        .unwrap()
-        .ir()
-        .clone()
+    decode_source(edit(source)).ir().clone()
 }
 
 /// A ring whose two loops, each bounded by a segment on the radius-5
@@ -1200,29 +1071,7 @@ fn a_curve_bounded_face_whose_loops_share_an_edge_is_not_a_set_member() {
     assert_eq!(sheet_loop_counts(&ir), [2]);
     assert_eq!(ir.geometry.edges.len(), 1);
     assert!(ir.geometry.vertices.is_empty());
-    let mut output = Vec::new();
-    let report = write_step(
-        &ir,
-        &mut output,
-        StepSchema::Ap214,
-        &StepWriteOptions::default(),
-    )
-    .unwrap();
-    let text = String::from_utf8(output).unwrap();
-    assert_eq!(text.matches("= GEOMETRIC_SET(").count(), 0, "{text}");
-    assert_eq!(
-        text.matches("= CURVE_BOUNDED_SURFACE(").count(),
-        0,
-        "{text}"
-    );
-    assert!(
-        report
-            .losses
-            .iter()
-            .any(|loss| loss.code == crate::loss::StepLossCode::EdgeNoVertex.kind()),
-        "{:#?}",
-        report.losses
-    );
+    assert_no_set_member_for_an_edge_without_a_vertex(&ir);
 }
 
 /// A disc whose one boundary runs the radius-5 circle and then the radius-2
@@ -1274,20 +1123,7 @@ fn a_curve_bounded_face_with_a_pinched_loop_keeps_the_sheet_a_shell() {
     assert_eq!(sheet_loop_counts(&ir), [1]);
     assert_eq!(ir.geometry.edges.len(), 2);
     assert_eq!(ir.geometry.vertices.len(), 1);
-    let mut output = Vec::new();
-    write_step(
-        &ir,
-        &mut output,
-        StepSchema::Ap214,
-        &StepWriteOptions::default(),
-    )
-    .unwrap();
-    let text = String::from_utf8(output).unwrap();
-    assert_eq!(text.matches("= GEOMETRIC_SET(").count(), 0, "{text}");
-    assert_eq!(text.matches("= OPEN_SHELL(").count(), 1, "{text}");
-    let decoded = StepCodec::default()
-        .decode(&mut Cursor::new(text), &DecodeOptions::default())
-        .unwrap();
+    let decoded = round_trip_as_one_shell(&ir);
     let geometry = &decoded.ir().geometry;
     assert_eq!(sheet_loop_counts(decoded.ir()), [1]);
     assert_eq!(geometry.edges.len(), 2, "{:#?}", geometry.edges);
@@ -1335,27 +1171,5 @@ fn a_curve_bounded_face_whose_loop_uses_an_edge_twice_is_not_a_set_member() {
     assert_eq!(sheet_loop_counts(&ir), [1]);
     assert_eq!(ir.geometry.edges.len(), 1);
     assert_eq!(ir.geometry.coedges.len(), 2);
-    let mut output = Vec::new();
-    let report = write_step(
-        &ir,
-        &mut output,
-        StepSchema::Ap214,
-        &StepWriteOptions::default(),
-    )
-    .unwrap();
-    let text = String::from_utf8(output).unwrap();
-    assert_eq!(text.matches("= GEOMETRIC_SET(").count(), 0, "{text}");
-    assert_eq!(
-        text.matches("= CURVE_BOUNDED_SURFACE(").count(),
-        0,
-        "{text}"
-    );
-    assert!(
-        report
-            .losses
-            .iter()
-            .any(|loss| loss.code == crate::loss::StepLossCode::EdgeNoVertex.kind()),
-        "{:#?}",
-        report.losses
-    );
+    assert_no_set_member_for_an_edge_without_a_vertex(&ir);
 }

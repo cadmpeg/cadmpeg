@@ -4,10 +4,10 @@
 use cadmpeg_ir::examples::unit_cube;
 use cadmpeg_ir::CadIr;
 
-use crate::export::write_step;
-use crate::{StepSchema, StepWriteOptions};
+use crate::StepSchema;
 
 use super::round_trips::wire_body_ir;
+use crate::test_support::exchange::written_step;
 
 /// One coloured wire body per cube edge, in arena order, with red channels
 /// 0.1, 0.2, ... so each style's `COLOUR_RGB` names its body.
@@ -78,17 +78,7 @@ fn coloured_wire_bodies_ir(count: usize) -> CadIr {
 fn whole_body_styles_follow_body_arena_order() {
     const BODIES: usize = 8;
     let ir = coloured_wire_bodies_ir(BODIES);
-    let write = || {
-        let mut output = Vec::new();
-        write_step(
-            &ir,
-            &mut output,
-            StepSchema::Ap214,
-            &StepWriteOptions::default(),
-        )
-        .expect("write coloured wire bodies");
-        String::from_utf8(output).expect("STEP output is UTF-8")
-    };
+    let write = || written_step(&ir, StepSchema::Ap214).0;
     let text = write();
     let reds = text
         .lines()

@@ -14,8 +14,8 @@ use cadmpeg_ir::topology::{
 };
 use cadmpeg_ir::CadIr;
 
-use crate::export::write_step;
-use crate::{StepSchema, StepWriteOptions};
+use crate::test_support::exchange::written_step;
+use crate::StepSchema;
 
 const ZERO_AREA: &str = "step/topology.face-zero-area-omitted";
 
@@ -152,15 +152,7 @@ fn cube_with_a_zero_area_shell() -> CadIr {
 }
 
 fn written(source: &CadIr) -> (usize, Vec<String>, String) {
-    let mut bytes = Vec::new();
-    let report = write_step(
-        source,
-        &mut bytes,
-        StepSchema::Ap214,
-        &StepWriteOptions::default(),
-    )
-    .expect("the cube writes");
-    let text = String::from_utf8(bytes).expect("STEP is UTF-8");
+    let (text, report) = written_step(source, StepSchema::Ap214);
     (
         text.matches("ADVANCED_FACE(").count(),
         report

@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use crate::loss::StepLossCode;
+use crate::test_support::assert_retains;
 use crate::test_support::exchange::decode_inline;
+use crate::test_support::has_loss;
 
 #[test]
 fn invalid_surface_side_is_opaque_and_does_not_transfer_color() {
@@ -23,29 +25,26 @@ fn invalid_surface_side_is_opaque_and_does_not_transfer_color() {
         .faces
         .iter()
         .all(|face| face.color.is_none()));
-    let unknowns = result
-        .ir()
-        .native_unknowns("step")
-        .expect("STEP unknown arena");
-    for id in [
-        "step:data:colour_rgb#1",
-        "step:data:surface_style_rendering#2",
-        "step:data:surface_side_style#3",
-        "step:data:surface_style_usage#4",
-        "step:data:presentation_style_assignment#5",
-        "step:data:styled_item#6",
-    ] {
-        assert!(
-            unknowns.iter().any(|record| record.id.as_str() == id),
-            "missing {id}"
-        );
-    }
-    assert!(result.report().losses.iter().any(|loss| {
-        loss.code == StepLossCode::SurfaceSideInvalid.kind()
-            && loss.message.contains("SURFACE_STYLE_USAGE #4")
-            && loss.message.contains(".SIDE_NOT_IN_SCHEMA.")
-            && loss.message.contains("style omitted")
-    }));
+    assert_retains(
+        result.ir(),
+        &[
+            "step:data:colour_rgb#1",
+            "step:data:surface_style_rendering#2",
+            "step:data:surface_side_style#3",
+            "step:data:surface_style_usage#4",
+            "step:data:presentation_style_assignment#5",
+            "step:data:styled_item#6",
+        ],
+    );
+    assert!(has_loss(
+        &result.report().losses,
+        StepLossCode::SurfaceSideInvalid.kind(),
+        &[
+            "SURFACE_STYLE_USAGE #4",
+            ".SIDE_NOT_IN_SCHEMA.",
+            "style omitted"
+        ]
+    ));
 }
 
 #[test]
@@ -70,23 +69,18 @@ fn invalid_surface_side_does_not_block_a_valid_sibling_style() {
         Some(cadmpeg_ir::topology::Color::new(0.0, 1.0, 0.0, 1.0).expect("valid color"))
     );
     assert_eq!(result.ir().model.appearance_bindings.len(), 1);
-    let unknowns = result
-        .ir()
-        .native_unknowns("step")
-        .expect("STEP unknown arena");
-    for id in [
-        "step:data:colour_rgb#1",
-        "step:data:surface_style_rendering#2",
-        "step:data:surface_side_style#3",
-        "step:data:surface_style_usage#4",
-    ] {
-        assert!(
-            unknowns.iter().any(|record| record.id.as_str() == id),
-            "missing {id}"
-        );
-    }
-    assert!(result.report().losses.iter().any(|loss| {
-        loss.code == StepLossCode::SurfaceSideInvalid.kind()
-            && loss.message.contains("SURFACE_STYLE_USAGE #4")
-    }));
+    assert_retains(
+        result.ir(),
+        &[
+            "step:data:colour_rgb#1",
+            "step:data:surface_style_rendering#2",
+            "step:data:surface_side_style#3",
+            "step:data:surface_style_usage#4",
+        ],
+    );
+    assert!(has_loss(
+        &result.report().losses,
+        StepLossCode::SurfaceSideInvalid.kind(),
+        &["SURFACE_STYLE_USAGE #4"]
+    ));
 }

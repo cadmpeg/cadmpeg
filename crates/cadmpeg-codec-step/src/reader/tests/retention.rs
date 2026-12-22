@@ -3,6 +3,8 @@
 
 use std::fmt::Write;
 
+use crate::test_support::exchange::decode_source;
+
 #[test]
 fn retention_reference_index_stores_no_unrelated_record_ids() {
     let data = (1..=1000).fold(String::new(), |mut data, id| {
@@ -58,11 +60,8 @@ fn retention_reference_index_keeps_point_curve_and_surface_uses() {
 
 #[test]
 fn retention_reference_index_reuses_transferred_carrier_ownership() {
-    use cadmpeg_ir::{Codec, DecodeOptions};
     let source = b"ISO-10303-21;HEADER;FILE_SCHEMA(('AP242'));ENDSEC;DATA;#1=CARTESIAN_POINT('',(0.,0.,0.));#2=GEOMETRIC_SET('',(#1));#3=ITEM(#1);ENDSEC;END-ISO-10303-21;";
-    let decoded = crate::StepCodec::default()
-        .decode(&mut std::io::Cursor::new(source), &DecodeOptions::default())
-        .expect("owned coordinate");
+    let decoded = decode_source(source);
     let ir = decoded.ir();
     assert_eq!(ir.geometry.points.len(), 1);
     assert!(ir.geometry.points[0].source_object.is_some());

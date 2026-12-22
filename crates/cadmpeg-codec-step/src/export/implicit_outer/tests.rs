@@ -4,24 +4,12 @@
 
 use cadmpeg_ir::topology::Sense;
 
-use crate::export::write_step;
 use crate::loss::StepLossCode;
 use crate::test_support::curve_bounded::{
     implicit_outer_sheet, unbounded_plane, unit_square_patch,
 };
-use crate::{StepSchema, StepWriteOptions};
-
-fn written(ir: &cadmpeg_ir::CadIr) -> (String, Vec<cadmpeg_ir::report::loss::LossNote>) {
-    let mut output = Vec::new();
-    let report = write_step(
-        ir,
-        &mut output,
-        StepSchema::Ap214,
-        &StepWriteOptions::default(),
-    )
-    .expect("report mode writes the document");
-    (String::from_utf8(output).expect("utf8"), report.losses)
-}
+use crate::test_support::exchange::written_with_losses;
+use crate::StepSchema;
 
 fn records(text: &str, entity: &str) -> usize {
     text.matches(&format!("= {entity}(")).count()
@@ -31,7 +19,10 @@ fn records(text: &str, entity: &str) -> usize {
 /// STEP has no face for it: the writer omits the face and states why.
 #[test]
 fn implicit_outer_on_an_unbounded_plane_omits_the_face_with_a_loss() {
-    let (text, losses) = written(&implicit_outer_sheet(unbounded_plane(), Sense::Forward));
+    let (text, losses) = written_with_losses(
+        &implicit_outer_sheet(unbounded_plane(), Sense::Forward),
+        StepSchema::Ap214,
+    );
     assert!(losses.iter().any(|loss| {
         loss.code == StepLossCode::FaceImplicitOuterBoundUnwritable.kind()
             && loss.severity == cadmpeg_ir::report::Severity::Error
@@ -46,7 +37,10 @@ fn implicit_outer_on_an_unbounded_plane_omits_the_face_with_a_loss() {
 #[test]
 fn implicit_outer_on_a_nurbs_patch_writes_the_parameter_rectangle() {
     for sense in [Sense::Forward, Sense::Reversed] {
-        let (text, losses) = written(&implicit_outer_sheet(unit_square_patch(), sense));
+        let (text, losses) = written_with_losses(
+            &implicit_outer_sheet(unit_square_patch(), sense),
+            StepSchema::Ap214,
+        );
         assert!(!losses
             .iter()
             .any(|loss| loss.code == StepLossCode::FaceImplicitOuterBoundUnwritable.kind()));

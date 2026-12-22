@@ -1,9 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Open edge subdivision at the STEP representation uncertainty.
 
-use std::io::Cursor;
-
-use cadmpeg_ir::codec::{Codec, DecodeOptions};
 use cadmpeg_ir::geometry::{analytic::CircleCurve, Curve, CurveGeometry, SolvedCurveGeometry};
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::scalar::PositiveLength;
@@ -11,8 +8,10 @@ use cadmpeg_ir::topology::{BodyKind, EdgeCarrier, Point, Shell};
 use cadmpeg_ir::units::FinitePoint3;
 use cadmpeg_ir::CadIr;
 
-use crate::export::write_step;
-use crate::{StepCodec, StepSchema, StepWriteOptions};
+use crate::test_support::exchange::export;
+use crate::test_support::exchange::{decode_source, written_step};
+use crate::test_support::has_loss;
+use crate::StepSchema;
 
 const UNCERTAINTY: f64 = 1.0e-5;
 const RADIUS: f64 = 2.0;
@@ -75,33 +74,16 @@ fn arc_wire(gap: f64, closed: bool) -> CadIr {
     ir
 }
 
-fn write(ir: &CadIr) -> Vec<u8> {
-    let mut bytes = Vec::new();
-    write_step(
-        ir,
-        &mut bytes,
-        StepSchema::Ap214,
-        &StepWriteOptions::default(),
-    )
-    .expect("write");
-    bytes
-}
-
-fn edge_count(bytes: &[u8]) -> usize {
-    std::str::from_utf8(bytes)
-        .expect("Part 21")
-        .matches(" = EDGE_CURVE(")
-        .count()
+fn edge_count(text: &str) -> usize {
+    text.matches(" = EDGE_CURVE(").count()
 }
 
 #[test]
 fn near_full_arc_below_uncertainty_writes_two_edges_and_reads_back_open() {
     let ir = arc_wire(UNCERTAINTY * 0.5, false);
-    let bytes = write(&ir);
+    let bytes = export(&ir);
     assert_eq!(edge_count(&bytes), 2);
-    let decoded = StepCodec::default()
-        .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
-        .expect("read back");
+    let decoded = decode_source(bytes);
     assert_eq!(decoded.ir().geometry.edges.len(), 2);
     assert_eq!(decoded.ir().geometry.vertices.len(), 3);
     assert!(decoded
@@ -122,16 +104,14 @@ fn near_full_arc_below_uncertainty_writes_two_edges_and_reads_back_open() {
 
 #[test]
 fn near_full_arc_above_uncertainty_writes_one_edge() {
-    assert_eq!(edge_count(&write(&arc_wire(UNCERTAINTY * 2.0, false))), 1);
+    assert_eq!(edge_count(&export(&arc_wire(UNCERTAINTY * 2.0, false))), 1);
 }
 
 #[test]
 fn closed_ring_keeps_one_edge_and_one_vertex() {
-    let bytes = write(&arc_wire(0.0, true));
+    let bytes = export(&arc_wire(0.0, true));
     assert_eq!(edge_count(&bytes), 1);
-    let decoded = StepCodec::default()
-        .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
-        .expect("read back");
+    let decoded = decode_source(bytes);
     assert_eq!(decoded.ir().geometry.edges.len(), 1);
     assert_eq!(decoded.ir().geometry.vertices.len(), 1);
     assert_eq!(
@@ -165,7 +145,7 @@ fn short_line_at_uncertainty_is_split_with_and_without_an_edge_range() {
             bounded.then_some([0.0, length]),
         )
         .expect("carrier");
-        assert_eq!(edge_count(&write(&ir)), 2);
+        assert_eq!(edge_count(&export(&ir)), 2);
     }
 }
 
@@ -194,11 +174,9 @@ fn near_closed_nurbs_uses_the_same_split_rule() {
             bounded.then_some([4.0, 6.0]),
         )
         .expect("carrier");
-        let bytes = write(&ir);
+        let bytes = export(&ir);
         assert_eq!(edge_count(&bytes), 2);
-        let decoded = StepCodec::default()
-            .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
-            .expect("read back");
+        let decoded = decode_source(bytes);
         assert_eq!(decoded.ir().geometry.edges.len(), 2);
         assert_eq!(decoded.ir().geometry.vertices.len(), 3);
     }
@@ -217,11 +195,9 @@ fn split_face_edges_keep_shared_vertices_and_reversed_coedge_order() {
         ],
         [0.0, std::f64::consts::TAU - 1.0e-9],
     );
-    let bytes = write(&ir);
+    let bytes = export(&ir);
     assert_eq!(edge_count(&bytes), 16);
-    let decoded = StepCodec::default()
-        .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
-        .expect("read back");
+    let decoded = decode_source(bytes);
     assert_eq!(decoded.ir().geometry.bodies.len(), 1);
     assert_eq!(decoded.ir().geometry.faces.len(), 6);
     assert_eq!(decoded.ir().geometry.edges.len(), 16);
@@ -253,21 +229,14 @@ fn unbounded_edge_parameter_inference_uses_the_model_tolerance() {
         .expect("line"),
     ));
     ir.geometry.edges[0].carrier = EdgeCarrier::unbounded(ir.geometry.edges[0].curve().cloned());
-    assert_eq!(edge_count(&write(&ir)), 2);
+    assert_eq!(edge_count(&export(&ir)), 2);
 }
 
 #[test]
 fn a_missing_curve_keeps_its_existing_omission_loss() {
     let mut ir = arc_wire(UNCERTAINTY * 0.5, false);
     ir.geometry.curves.clear();
-    let mut bytes = Vec::new();
-    let report = write_step(
-        &ir,
-        &mut bytes,
-        StepSchema::Ap214,
-        &StepWriteOptions::default(),
-    )
-    .expect("write available geometry");
+    let (bytes, report) = written_step(&ir, StepSchema::Ap214);
     assert_eq!(edge_count(&bytes), 0);
     assert!(report
         .losses
@@ -298,15 +267,9 @@ fn an_unreferenced_edge_preserves_independent_geometry() {
         ir.geometry.points[0].position(),
         None,
     );
-    let bytes = write(&ir);
+    let bytes = export(&ir);
     assert_eq!(edge_count(&bytes), 0);
-    assert_eq!(
-        std::str::from_utf8(&bytes)
-            .expect("Part 21")
-            .matches(" = CIRCLE(")
-            .count(),
-        1
-    );
+    assert_eq!(bytes.matches(" = CIRCLE(").count(), 1);
 }
 
 #[test]
@@ -315,11 +278,9 @@ fn an_unbounded_near_full_arc_uses_endpoint_parameters() {
         let mut ir = arc_wire(gap, false);
         ir.geometry.edges[0].carrier =
             EdgeCarrier::unbounded(ir.geometry.edges[0].curve().cloned());
-        let bytes = write(&ir);
+        let bytes = export(&ir);
         assert_eq!(edge_count(&bytes), 2);
-        let decoded = StepCodec::default()
-            .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
-            .expect("read back");
+        let decoded = decode_source(bytes);
         assert_eq!(decoded.ir().geometry.edges.len(), 2);
         assert_eq!(decoded.ir().geometry.vertices.len(), 3);
     }
@@ -348,11 +309,9 @@ fn an_unbounded_replica_uses_the_source_period() {
     ));
     ir.geometry.curves.push(source);
     ir.geometry.edges[0].carrier = EdgeCarrier::unbounded(ir.geometry.edges[0].curve().cloned());
-    let bytes = write(&ir);
+    let bytes = export(&ir);
     assert_eq!(edge_count(&bytes), 2);
-    let decoded = StepCodec::default()
-        .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
-        .expect("read back");
+    let decoded = decode_source(bytes);
     assert_eq!(decoded.ir().geometry.edges.len(), 2);
     assert_eq!(decoded.ir().geometry.vertices.len(), 3);
 }
@@ -387,11 +346,9 @@ fn an_unbounded_polyline_uses_its_sample_parameter_bounds() {
         ));
         ir.geometry.edges[0].carrier =
             EdgeCarrier::unbounded(ir.geometry.edges[0].curve().cloned());
-        let bytes = write(&ir);
+        let bytes = export(&ir);
         assert_eq!(edge_count(&bytes), 2);
-        let decoded = StepCodec::default()
-            .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
-            .expect("read back");
+        let decoded = decode_source(bytes);
         assert_eq!(decoded.ir().geometry.edges.len(), 2);
         assert_eq!(decoded.ir().geometry.vertices.len(), 3);
     }
@@ -410,11 +367,9 @@ fn a_short_arc_near_the_periodic_seam_keeps_its_parameter_midpoint() {
         );
     }
     ir.geometry.edges[0].carrier = EdgeCarrier::unbounded(ir.geometry.edges[0].curve().cloned());
-    let bytes = write(&ir);
+    let bytes = export(&ir);
     assert_eq!(edge_count(&bytes), 2);
-    let decoded = StepCodec::default()
-        .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
-        .expect("read back");
+    let decoded = decode_source(bytes);
     let mut uses = std::collections::HashMap::new();
     for edge in &decoded.ir().geometry.edges {
         for vertex in [
@@ -472,25 +427,17 @@ fn an_open_edge_with_no_interior_parameter_is_written_unsplit() {
     ir.geometry.edges[0].carrier =
         EdgeCarrier::new(ir.geometry.edges[0].curve().cloned(), Some([first, last]))
             .expect("carrier");
-    let mut bytes = Vec::new();
-    let report = write_step(
-        &ir,
-        &mut bytes,
-        StepSchema::Ap214,
-        &StepWriteOptions::default(),
-    )
-    .expect("an unsplittable open edge is written whole");
+    let (bytes, report) = written_step(&ir, StepSchema::Ap214);
     assert_eq!(edge_count(&bytes), 1);
     let edge = ir.geometry.edges[0].id.as_str();
     assert!(
-        report.losses.iter().any(|loss| {
-            loss.code == crate::loss::StepLossCode::OpenEdgeUnsplit.kind()
-                && loss.message.contains(edge)
-        }),
+        has_loss(
+            &report.losses,
+            crate::loss::StepLossCode::OpenEdgeUnsplit.kind(),
+            &[edge]
+        ),
         "{:?}",
         report.losses
     );
-    StepCodec::default()
-        .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
-        .expect("read back");
+    decode_source(bytes);
 }

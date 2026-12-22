@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 //! A solid with a non-manifold edge is written as a manifold closed shell.
 
-use cadmpeg_ir::codec::{Codec, DecodeOptions};
 use cadmpeg_ir::topology::BodyKind;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
-use std::io::Cursor;
+
+use crate::test_support::exchange::decode_source;
 
 struct Entity<'a> {
     name: &'a str,
@@ -125,9 +125,7 @@ fn a_four_use_edge_is_split_into_two_material_use_pairs() {
     }
     assert_eq!(pair_normals, BTreeSet::from([[1, 1, 0], [-1, -1, 0]]));
 
-    let decoded = crate::StepCodec::default()
-        .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
-        .unwrap();
+    let decoded = decode_source(bytes);
     assert_eq!(decoded.ir().geometry.bodies.len(), 1);
     assert_eq!(decoded.ir().geometry.bodies[0].kind, BodyKind::Solid);
     assert_eq!(decoded.ir().geometry.faces.len(), 12);

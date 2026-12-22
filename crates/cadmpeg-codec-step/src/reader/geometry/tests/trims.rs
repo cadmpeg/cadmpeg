@@ -3,19 +3,21 @@
 
 #![allow(clippy::default_trait_access)]
 
-use std::io::Cursor;
-
-use cadmpeg_ir::codec::{Codec, DecodeOptions};
+use cadmpeg_ir::codec::DecodeResult;
 use cadmpeg_ir::eval::{model_surface_partials_by_id, model_surface_point_by_id};
+use cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition;
 use cadmpeg_ir::geometry::SolvedSurfaceGeometry;
 use cadmpeg_ir::ids::SurfaceId;
 use cadmpeg_ir::index::ModelIndex;
 use cadmpeg_ir::math::{Point3, Vector3};
+use cadmpeg_ir::topology::ParameterInterval;
 
-use crate::export::write_step;
 use crate::loss::StepLossCode;
+use crate::test_support::assert_valid;
 use crate::test_support::exchange::decode_inline;
-use crate::{StepCodec, StepSchema, StepWriteOptions};
+use crate::test_support::exchange::{decode_source, written_step};
+use crate::test_support::has_loss;
+use crate::StepSchema;
 
 #[test]
 fn rectangular_trimmed_surface_preserves_basis_ranges_and_senses() {
@@ -97,24 +99,14 @@ fn rectangular_trimmed_surface_preserves_basis_ranges_and_senses() {
     assert_eq!(partials.du, Vector3::new(-1.0, 0.0, 0.0));
     assert_eq!(partials.dv, Vector3::new(0.0, -1.0, 0.0));
 
-    let mut output = Vec::new();
-    let report = write_step(
-        decoded.ir(),
-        &mut output,
-        StepSchema::Ap214,
-        &StepWriteOptions::default(),
-    )
-    .expect("write trimmed surface");
-    let text = String::from_utf8(output.clone()).expect("UTF-8 STEP");
+    let (text, report) = written_step(decoded.ir(), StepSchema::Ap214);
     assert!(text.contains("RECTANGULAR_TRIMMED_SURFACE"));
     assert!(!report.losses.iter().any(|loss| {
         loss.message
             .contains("procedural surface definition(s) and")
     }));
 
-    let round_trip = StepCodec::default()
-        .decode(&mut Cursor::new(output), &DecodeOptions::default())
-        .expect("decode trimmed surface");
+    let round_trip = decode_source(text);
     let round_trip = round_trip
         .ir()
         .geometry
@@ -266,12 +258,7 @@ fn rectangular_trimmed_surface_shifts_a_wide_finite_nurbs_seam() {
 
 #[test]
 fn rectangular_trimmed_surface_unwraps_both_periodic_directions_and_senses() {
-    let decoded = StepCodec::default()
-        .decode(
-            &mut Cursor::new(include_bytes!("data/pc05_periodic_trim.p21")),
-            &DecodeOptions::default(),
-        )
-        .expect("decode periodic trim witness");
+    let decoded = decode_source(include_bytes!("data/pc05_periodic_trim.p21"));
 
     let expected = [
         (
@@ -335,24 +322,16 @@ fn rectangular_trimmed_surface_unwraps_both_periodic_directions_and_senses() {
         });
     }
 
-    let validation =
-        cadmpeg_ir::validate_neutral(decoded.ir()).expect("validate the neutral model");
-    assert!(validation.is_ok(), "{:#?}", validation.findings);
+    assert_valid(decoded.ir());
 }
 
 #[test]
 fn rectangular_trimmed_surface_keeps_topology_pcurves_in_local_uv_space() {
-    let source = String::from_utf8(
-        include_bytes!("../../../../tests/fixtures/ap214_sheet.p21").to_vec(),
-    )
-    .expect("fixture is UTF-8")
-    .replace(
+    let source = include_str!("../../../../tests/fixtures/ap214_sheet.p21").replace(
         "#28=PLANE('',#27);",
         "#58=PLANE('',#27);\n#28=RECTANGULAR_TRIMMED_SURFACE('',#58,0.,10.,0.,10.,.T.,.T.);",
     );
-    let decoded = StepCodec::default()
-        .decode(&mut Cursor::new(source), &DecodeOptions::default())
-        .expect("decode trimmed sheet");
+    let decoded = decode_source(source);
     let face = decoded.ir().geometry.faces.first().expect("trimmed face");
     assert_eq!(face.surface.as_str(), "step:data:surface#28");
     let construction = decoded
@@ -371,9 +350,7 @@ fn rectangular_trimmed_surface_keeps_topology_pcurves_in_local_uv_space() {
             matches!((matched_payload.support(), &matched_payload.parameter_ranges().map(cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange::endpoints), matched_payload.u_sense(), matched_payload.v_sense(),), (support, [[0.0, 10.0], [0.0, 10.0]], Some(true), Some(true),) if support.as_str() == "step:data:surface#58"),
         _ => false,
     });
-    let validation =
-        cadmpeg_ir::validate_neutral(decoded.ir()).expect("validate the neutral model");
-    assert!(validation.is_ok(), "{:#?}", validation.findings);
+    assert_valid(decoded.ir());
 }
 
 #[test]
@@ -393,13 +370,12 @@ fn catia_cartesian_trim_points_resolve_on_nurbs_curve() {
 
     assert_eq!(result.ir().geometry.curves.len(), 3);
     assert_eq!(result.ir().geometry.procedural_curves.len(), 1);
-    assert!(result.report().losses.iter().any(|loss| {
-        loss.code == StepLossCode::DecodeWarning.kind()
-            && loss.message.contains("UNKNOWN periodicity")
-            && loss.message.contains("#4")
-    }));
-    let validation = cadmpeg_ir::validate_neutral(result.ir()).expect("validate the neutral model");
-    assert!(validation.is_ok(), "{:#?}", validation.findings);
+    assert!(has_loss(
+        &result.report().losses,
+        StepLossCode::DecodeWarning.kind(),
+        &["UNKNOWN periodicity", "#4"]
+    ));
+    assert_valid(result.ir());
 }
 
 #[test]
@@ -424,37 +400,48 @@ fn line_numeric_trim_uses_vector_magnitude_and_length_unit() {
         .any(|curve| match curve.definition() { cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition::Subset(matched_payload) => matches!((&matched_payload.parameter_range().endpoints(),), ([start, end],) if (start - 2.0).abs() < 1.0e-12 && (end - 2.0).abs() < 1.0e-12), _ => false }));
 }
 
-#[test]
-fn trimmed_curve_prefers_the_parameter_value_under_parameter_master() {
-    let result = decode_inline(
+/// Decodes the unit circle `#24` with `records`, which state the curve `#40`.
+#[track_caller]
+fn decode_trimmed_circle(records: &str) -> DecodeResult {
+    decode_inline(&format!(
         "#20=CARTESIAN_POINT('',(0.,0.,0.));
 #21=DIRECTION('',(0.,0.,1.));
 #22=DIRECTION('',(1.,0.,0.));
 #23=AXIS2_PLACEMENT_3D('',#20,#21,#22);
 #24=CIRCLE('',#23,1.);
-#30=CARTESIAN_POINT('',(1.,0.,0.));
-#31=CARTESIAN_POINT('',(0.,-1.,0.));
-#40=TRIMMED_CURVE('',#24,(#30,PARAMETER_VALUE(0.)), (#31,PARAMETER_VALUE(4.712388980)),.T.,.PARAMETER.);
+{records}
 #41=GEOMETRIC_CURVE_SET('',(#40));
-#42=SHAPE_REPRESENTATION('',(#41),$);",
-    );
-    let parameter_range = result
+#42=SHAPE_REPRESENTATION('',(#41),$);"
+    ))
+}
+
+/// The parameter range of the subset curve that `#40` states.
+#[track_caller]
+fn trimmed_curve_range(result: &DecodeResult) -> ParameterInterval {
+    result
         .ir()
         .geometry
         .procedural_curves
         .iter()
         .find_map(|curve| match curve.definition() {
-            cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition::Subset(
-                definition_payload_0,
-            ) if curve.id.as_str() == "step:construction:trimmed_curve#40" => {
-                let parameter_range = definition_payload_0.parameter_range();
-                {
-                    Some(*parameter_range)
-                }
+            ProceduralCurveDefinition::Subset(subset)
+                if curve.id.as_str() == "step:construction:trimmed_curve#40" =>
+            {
+                Some(*subset.parameter_range())
             }
             _ => None,
         })
-        .expect("parameter-master trimmed curve");
+        .expect("trimmed curve #40")
+}
+
+#[test]
+fn trimmed_curve_prefers_the_parameter_value_under_parameter_master() {
+    let result = decode_trimmed_circle(
+        "#30=CARTESIAN_POINT('',(1.,0.,0.));
+#31=CARTESIAN_POINT('',(0.,-1.,0.));
+#40=TRIMMED_CURVE('',#24,(#30,PARAMETER_VALUE(0.)), (#31,PARAMETER_VALUE(4.712388980)),.T.,.PARAMETER.);",
+    );
+    let parameter_range = trimmed_curve_range(&result);
     assert_eq!(parameter_range.endpoints()[0], 0.0);
     assert!((parameter_range.endpoints()[1] - 3.0 * std::f64::consts::PI / 2.0).abs() < 1.0e-9);
     assert!(result.report().losses.iter().all(|loss| {
@@ -466,35 +453,12 @@ fn trimmed_curve_prefers_the_parameter_value_under_parameter_master() {
 
 #[test]
 fn trimmed_curve_prefers_the_point_under_cartesian_master() {
-    let result = decode_inline(
-        "#20=CARTESIAN_POINT('',(0.,0.,0.));
-#21=DIRECTION('',(0.,0.,1.));
-#22=DIRECTION('',(1.,0.,0.));
-#23=AXIS2_PLACEMENT_3D('',#20,#21,#22);
-#24=CIRCLE('',#23,1.);
-#30=CARTESIAN_POINT('',(1.,0.,0.));
+    let result = decode_trimmed_circle(
+        "#30=CARTESIAN_POINT('',(1.,0.,0.));
 #31=CARTESIAN_POINT('',(0.,-1.,0.));
-#40=TRIMMED_CURVE('',#24,(#30,PARAMETER_VALUE(0.)), (#31,PARAMETER_VALUE(4.712388980)),.T.,.CARTESIAN.);
-#41=GEOMETRIC_CURVE_SET('',(#40));
-#42=SHAPE_REPRESENTATION('',(#41),$);",
+#40=TRIMMED_CURVE('',#24,(#30,PARAMETER_VALUE(0.)), (#31,PARAMETER_VALUE(4.712388980)),.T.,.CARTESIAN.);",
     );
-    let parameter_range = result
-        .ir()
-        .geometry
-        .procedural_curves
-        .iter()
-        .find_map(|curve| match curve.definition() {
-            cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition::Subset(
-                definition_payload_0,
-            ) if curve.id.as_str() == "step:construction:trimmed_curve#40" => {
-                let parameter_range = definition_payload_0.parameter_range();
-                {
-                    Some(*parameter_range)
-                }
-            }
-            _ => None,
-        })
-        .expect("Cartesian-master trimmed curve");
+    let parameter_range = trimmed_curve_range(&result);
     assert_eq!(parameter_range.endpoints()[0], 0.0);
     assert!((parameter_range.endpoints()[1] - 3.0 * std::f64::consts::PI / 2.0).abs() < 1.0e-12);
     assert!(result.report().losses.iter().all(|loss| {
@@ -502,106 +466,42 @@ fn trimmed_curve_prefers_the_point_under_cartesian_master() {
             .message
             .contains("fell back to a parameter trim selector")
     }));
-    let validation = cadmpeg_ir::validate_neutral(result.ir()).expect("validate the neutral model");
-    assert!(validation.is_ok(), "{:#?}", validation.findings);
+    assert_valid(result.ir());
 }
 
 #[test]
 fn trimmed_curve_opposed_sense_retains_the_periodic_branch() {
-    let result = decode_inline(
-        "#20=CARTESIAN_POINT('',(0.,0.,0.));
-#21=DIRECTION('',(0.,0.,1.));
-#22=DIRECTION('',(1.,0.,0.));
-#23=AXIS2_PLACEMENT_3D('',#20,#21,#22);
-#24=CIRCLE('',#23,1.);
-#40=TRIMMED_CURVE('',#24,(PARAMETER_VALUE(0.)),(PARAMETER_VALUE(1.5707963267948966)),.F.,.PARAMETER.);
-#41=GEOMETRIC_CURVE_SET('',(#40));
-#42=SHAPE_REPRESENTATION('',(#41),$);",
+    let result = decode_trimmed_circle(
+        "#40=TRIMMED_CURVE('',#24,(PARAMETER_VALUE(0.)),(PARAMETER_VALUE(1.5707963267948966)),.F.,.PARAMETER.);",
     );
-    let parameter_range = result
-        .ir()
-        .geometry
-        .procedural_curves
-        .iter()
-        .find_map(|curve| match curve.definition() {
-            cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition::Subset(
-                definition_payload_0,
-            ) if curve.id.as_str() == "step:construction:trimmed_curve#40" => {
-                let parameter_range = definition_payload_0.parameter_range();
-                {
-                    Some(*parameter_range)
-                }
-            }
-            _ => None,
-        })
-        .expect("opposed-sense trimmed curve");
+    let parameter_range = trimmed_curve_range(&result);
     assert!((parameter_range.endpoints()[0] - std::f64::consts::FRAC_PI_2).abs() < 1.0e-12);
     assert!((parameter_range.endpoints()[1] - std::f64::consts::TAU).abs() < 1.0e-12);
     assert!(result.ir().geometry.procedural_curves.iter().any(|curve| {
         match curve.definition() { cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition::Subset(matched_payload) => matches!((matched_payload.sense(),), (sense,) if curve.id.as_str() == "step:construction:trimmed_curve#40" && !sense), _ => false }
     }));
-    let mut output = Vec::new();
-    write_step(
-        result.ir(),
-        &mut output,
-        StepSchema::Ap214,
-        &StepWriteOptions::default(),
-    )
-    .expect("write opposed-sense trimmed curve");
-    let text = String::from_utf8(output).expect("STEP output is UTF-8");
+    let text = written_step(result.ir(), StepSchema::Ap214).0;
     assert!(text.contains(".F.,.PARAMETER."));
-    let validation = cadmpeg_ir::validate_neutral(result.ir()).expect("validate the neutral model");
-    assert!(validation.is_ok(), "{:#?}", validation.findings);
+    assert_valid(result.ir());
 }
 
 #[test]
 fn trimmed_curve_forward_sense_wraps_a_closed_basis() {
-    let result = decode_inline(
-        "#20=CARTESIAN_POINT('',(0.,0.,0.));
-#21=DIRECTION('',(0.,0.,1.));
-#22=DIRECTION('',(1.,0.,0.));
-#23=AXIS2_PLACEMENT_3D('',#20,#21,#22);
-#24=CIRCLE('',#23,1.);
-#40=TRIMMED_CURVE('',#24,(PARAMETER_VALUE(5.)),(PARAMETER_VALUE(1.)),.T.,.PARAMETER.);
-#41=GEOMETRIC_CURVE_SET('',(#40));
-#42=SHAPE_REPRESENTATION('',(#41),$);",
+    let result = decode_trimmed_circle(
+        "#40=TRIMMED_CURVE('',#24,(PARAMETER_VALUE(5.)),(PARAMETER_VALUE(1.)),.T.,.PARAMETER.);",
     );
-    let parameter_range = result
-        .ir()
-        .geometry
-        .procedural_curves
-        .iter()
-        .find_map(|curve| match curve.definition() {
-            cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition::Subset(
-                definition_payload_0,
-            ) if curve.id.as_str() == "step:construction:trimmed_curve#40" => {
-                let parameter_range = definition_payload_0.parameter_range();
-                {
-                    Some(*parameter_range)
-                }
-            }
-            _ => None,
-        })
-        .expect("forward trimmed curve");
+    let parameter_range = trimmed_curve_range(&result);
     assert!((parameter_range.endpoints()[0] - 5.0).abs() < 1.0e-12);
     assert!((parameter_range.endpoints()[1] - (1.0 + std::f64::consts::TAU)).abs() < 1.0e-12);
-    let validation = cadmpeg_ir::validate_neutral(result.ir()).expect("validate the neutral model");
-    assert!(validation.is_ok(), "{:#?}", validation.findings);
+    assert_valid(result.ir());
 }
 
 #[test]
 fn trimmed_curve_reports_a_fallback_when_the_preferred_form_is_absent() {
-    let result = decode_inline(
-        "#20=CARTESIAN_POINT('',(0.,0.,0.));
-#21=DIRECTION('',(0.,0.,1.));
-#22=DIRECTION('',(1.,0.,0.));
-#23=AXIS2_PLACEMENT_3D('',#20,#21,#22);
-#24=CIRCLE('',#23,1.);
-#30=CARTESIAN_POINT('',(1.,0.,0.));
+    let result = decode_trimmed_circle(
+        "#30=CARTESIAN_POINT('',(1.,0.,0.));
 #31=CARTESIAN_POINT('',(0.,-1.,0.));
-#40=TRIMMED_CURVE('',#24,(#30), (#31,PARAMETER_VALUE(4.712388980)),.T.,.PARAMETER.);
-#41=GEOMETRIC_CURVE_SET('',(#40));
-#42=SHAPE_REPRESENTATION('',(#41),$);",
+#40=TRIMMED_CURVE('',#24,(#30), (#31,PARAMETER_VALUE(4.712388980)),.T.,.PARAMETER.);",
     );
     assert_eq!(
         result

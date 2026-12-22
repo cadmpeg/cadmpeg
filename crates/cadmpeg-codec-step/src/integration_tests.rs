@@ -74,6 +74,7 @@ use crate::reader::topology::tests::sheets::{
 };
 use crate::reader::topology::tests::shells::every_region_of_a_body_is_retained_as_a_shape_item;
 use crate::strings::tests::string_codec_decodes_all_part21_escape_forms_and_round_trips_unicode;
+use crate::test_support::exchange::decode_source;
 use crate::writer::tests::round_trips::{
     analytic_conics_round_trip_through_step,
     ap242_writer_round_trips_indexed_tessellation_and_exact_body_link,
@@ -89,8 +90,7 @@ mod nist_pmi_conformance;
 mod validation_properties;
 
 fn assert_valid(result: &EditableDecodeResult) {
-    let validation = cadmpeg_ir::validate_neutral(result.ir()).expect("validate the neutral model");
-    assert!(validation.is_ok(), "{validation:#?}");
+    crate::test_support::assert_valid(result.ir());
     assert!(result
         .ir()
         .source
@@ -190,11 +190,7 @@ fn writer_pipeline_round_trips_the_full_cube_across_schemas_and_refuses_lossy_st
             cadmpeg_test_support::detection::confidence(&StepCodec::default(), &bytes),
             Confidence::High
         );
-        let result = EditableDecodeResult::from(
-            StepCodec::default()
-                .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
-                .expect("STEP cube decode"),
-        );
+        let result = EditableDecodeResult::from(decode_source(bytes));
         assert_eq!(result.ir().geometry.bodies.len(), 1);
         assert_eq!(result.ir().geometry.faces.len(), 6);
         assert_valid(&result);

@@ -1,8 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use std::io::Cursor;
-
-use cadmpeg_ir::codec::{Codec, DecodeOptions};
 use cadmpeg_ir::examples::unit_cube;
 use cadmpeg_ir::geometry::pcurve::{LinePcurve, Pcurve, PcurveGeometry, PcurveMetadata};
 use cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange;
@@ -11,9 +8,9 @@ use cadmpeg_ir::ids::PcurveId;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::topology::{BodyKind, EdgeCarrier, PcurveUse};
 
-use crate::export::write_step;
 use crate::loss::StepLossCode;
-use crate::{StepCodec, StepSchema, StepWriteOptions};
+use crate::test_support::exchange::{decode_source, written_step};
+use crate::{StepCodec, StepSchema};
 
 #[test]
 fn a_solid_with_unwritable_faces_keeps_the_other_faces_as_a_sheet() {
@@ -22,22 +19,13 @@ fn a_solid_with_unwritable_faces_keeps_the_other_faces_as_a_sheet() {
     ir.geometry.edges[0].carrier = EdgeCarrier::Free;
     ir.geometry.curves.retain(|curve| curve.id != removed_curve);
 
-    let mut output = Vec::new();
-    let report = write_step(
-        &ir,
-        &mut output,
-        StepSchema::Ap214,
-        &StepWriteOptions::default(),
-    )
-    .expect("partial export");
+    let (output, report) = written_step(&ir, StepSchema::Ap214);
     assert!(report
         .losses
         .iter()
         .any(|loss| loss.code == StepLossCode::RegionSolidReducedToSheet.kind()));
 
-    let decoded = StepCodec::default()
-        .decode(&mut Cursor::new(output), &DecodeOptions::default())
-        .expect("partial STEP decodes");
+    let decoded = decode_source(output);
     assert_eq!(decoded.ir().geometry.bodies.len(), 1);
     assert_eq!(decoded.ir().geometry.bodies[0].kind, BodyKind::Sheet);
     assert_eq!(decoded.ir().geometry.faces.len(), 4);
@@ -59,14 +47,7 @@ fn recovered_wire_keeps_its_body_placement() {
         ])
         .unwrap(),
     );
-    let mut output = Vec::new();
-    let report = write_step(
-        &ir,
-        &mut output,
-        StepSchema::Ap214,
-        &StepWriteOptions::default(),
-    )
-    .unwrap();
+    let (output, report) = written_step(&ir, StepSchema::Ap214);
     let region = ir.geometry.regions[0].id.as_str();
     for code in [
         StepLossCode::RegionEdgesRecovered,
@@ -77,9 +58,7 @@ fn recovered_wire_keeps_its_body_placement() {
             .iter()
             .any(|loss| loss.code == code.kind() && loss.entity.as_deref() == Some(region)));
     }
-    let decoded = StepCodec::default()
-        .decode(&mut Cursor::new(output), &DecodeOptions::default())
-        .unwrap();
+    let decoded = decode_source(output);
     let wire = decoded
         .ir()
         .geometry
@@ -111,21 +90,12 @@ fn a_mesh_only_export_is_not_reported_as_empty() {
         )
         .unwrap(),
     );
-    let mut output = Vec::new();
-    let report = write_step(
-        &ir,
-        &mut output,
-        StepSchema::Ap242Edition3,
-        &StepWriteOptions::default(),
-    )
-    .unwrap();
+    let (output, report) = written_step(&ir, StepSchema::Ap242Edition3);
     assert!(!report.losses.iter().any(|loss| {
         loss.code == StepLossCode::NoGeometryWritten.kind()
             || loss.code == StepLossCode::NoExportableSolids.kind()
     }));
-    let decoded = StepCodec::default()
-        .decode(&mut Cursor::new(output), &DecodeOptions::default())
-        .unwrap();
+    let decoded = decode_source(output);
     assert_eq!(decoded.ir().model.tessellations.len(), 1);
 }
 
@@ -197,21 +167,12 @@ fn a_face_with_an_unwritable_inner_boundary_is_not_filled_in() {
     let outer = ir.geometry.faces[0].loops.stated().next().unwrap().clone();
     let inner = cadmpeg_ir::ids::LoopId::mint("test:recovery:loop#missing").unwrap();
     ir.geometry.faces[0].loops = cadmpeg_ir::topology::FaceLoops::classified(outer, vec![inner]);
-    let mut output = Vec::new();
-    let report = write_step(
-        &ir,
-        &mut output,
-        StepSchema::Ap214,
-        &StepWriteOptions::default(),
-    )
-    .unwrap();
+    let (output, report) = written_step(&ir, StepSchema::Ap214);
     assert!(report
         .losses
         .iter()
         .any(|loss| loss.code == StepLossCode::FaceIncompleteBounds.kind()));
-    let decoded = StepCodec::default()
-        .decode(&mut Cursor::new(output), &DecodeOptions::default())
-        .unwrap();
+    let decoded = decode_source(output);
     assert_eq!(decoded.ir().geometry.faces.len(), 5);
     assert!(decoded
         .ir()
@@ -311,14 +272,7 @@ fn a_pcurve_recovers_a_missing_cube_edge_in_both_directions() {
         ir.geometry.edges[0].carrier = EdgeCarrier::Free;
         ir.geometry.curves.retain(|curve| curve.id != removed_curve);
 
-        let mut output = Vec::new();
-        let report = write_step(
-            &ir,
-            &mut output,
-            StepSchema::Ap214,
-            &StepWriteOptions::default(),
-        )
-        .unwrap();
+        let (output, report) = written_step(&ir, StepSchema::Ap214);
         assert!(!report
             .losses
             .iter()
@@ -334,9 +288,7 @@ fn a_pcurve_recovers_a_missing_cube_edge_in_both_directions() {
                 .any(|loss| loss.code == StepLossCode::EdgePcurveSampledToBspline.kind()),
             fitted
         );
-        let decoded = StepCodec::default()
-            .decode(&mut Cursor::new(output), &DecodeOptions::default())
-            .unwrap();
+        let decoded = decode_source(output);
         assert_eq!(decoded.ir().geometry.faces.len(), 6);
         assert_eq!(decoded.ir().geometry.bodies[0].kind, BodyKind::Solid);
         cadmpeg_measure::test_support::round_trip::measures_agree(
@@ -355,25 +307,13 @@ fn charges(report: &cadmpeg_ir::report::export::ExportReport, code: &str) -> boo
         .any(|loss| loss.code.to_string() == code)
 }
 
-fn write_ap242(ir: &cadmpeg_ir::CadIr) -> (Vec<u8>, cadmpeg_ir::report::export::ExportReport) {
-    let mut output = Vec::new();
-    let report = write_step(
-        ir,
-        &mut output,
-        StepSchema::Ap242Edition3,
-        &StepWriteOptions::default(),
-    )
-    .unwrap();
-    (output, report)
-}
-
 /// A document that states nothing STEP holds is written as the writer's own
 /// product structure, with `export:output.empty` in place of the
 /// no-geometry loss.
 #[test]
 fn a_document_that_states_nothing_is_written_empty() {
-    let (output, report) = write_ap242(&cadmpeg_ir::CadIr::empty());
-    assert!(output.starts_with(b"ISO-10303-21"));
+    let (output, report) = written_step(&cadmpeg_ir::CadIr::empty(), StepSchema::Ap242Edition3);
+    assert!(output.starts_with("ISO-10303-21"));
     assert!(
         charges(&report, "export/output.empty"),
         "{:#?}",
@@ -395,8 +335,8 @@ fn stated_structure_without_geometry_is_not_empty() {
     );
     root.source_name = Some("bracket".into());
     ir.model.product_definitions.push(root);
-    let (output, report) = write_ap242(&ir);
-    assert!(String::from_utf8(output).unwrap().contains("'bracket'"));
+    let (output, report) = written_step(&ir, StepSchema::Ap242Edition3);
+    assert!(output.contains("'bracket'"));
     assert!(charges(&report, "step/export.no-geometry-written"));
     assert!(
         !charges(&report, "export/output.empty"),
@@ -407,7 +347,7 @@ fn stated_structure_without_geometry_is_not_empty() {
 
 #[test]
 fn a_document_with_a_body_is_not_empty() {
-    let (_, report) = write_ap242(&unit_cube().unwrap());
+    let (_, report) = written_step(&unit_cube().unwrap(), StepSchema::Ap242Edition3);
     assert!(
         !charges(&report, "export/output.empty"),
         "{:#?}",

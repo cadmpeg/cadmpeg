@@ -1,14 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 //! STEP writer presentation-layer tests.
 
-use std::io::Cursor;
-
-use cadmpeg_ir::codec::{Codec, DecodeOptions};
 use cadmpeg_ir::examples::unit_cube;
 
-use crate::export::write_step;
 use crate::loss::StepLossCode;
-use crate::{StepCodec, StepSchema, StepWriteOptions};
+use crate::test_support::exchange::{decode_source, written_step};
+use crate::StepSchema;
 
 /// STEP has no layer hierarchy: a sublayer is written as a top-level layer,
 /// hidden where a layer above it is hidden, and the writer reports the
@@ -40,22 +37,12 @@ fn a_sublayer_of_a_hidden_layer_is_written_hidden() {
         native_ref: None,
     });
 
-    let mut output = Vec::new();
-    let report = write_step(
-        &ir,
-        &mut output,
-        StepSchema::Ap214,
-        &StepWriteOptions::default(),
-    )
-    .expect("write a sublayer");
+    let (text, report) = written_step(&ir, StepSchema::Ap214);
     assert!(report
         .losses
         .iter()
         .any(|loss| loss.code == StepLossCode::LayerHierarchyFlattened.kind()));
-    let text = String::from_utf8(output).expect("STEP output is UTF-8");
-    let decoded = StepCodec::default()
-        .decode(&mut Cursor::new(text), &DecodeOptions::default())
-        .expect("decode the flattened layer");
+    let decoded = decode_source(text);
     let child = decoded
         .ir()
         .model

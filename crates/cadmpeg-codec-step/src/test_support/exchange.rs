@@ -3,22 +3,39 @@
 
 use std::io::Cursor;
 
-use cadmpeg_ir::codec::{Codec, DecodeOptions};
+use cadmpeg_ir::codec::{Codec, DecodeOptions, DecodeResult};
+use cadmpeg_ir::report::export::ExportReport;
+use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::{CadIr, DecodeFailure};
 
 use crate::export::write_step;
 use crate::{StepCodec, StepSchema, StepWriteOptions};
 
+/// Write `ir` as `schema` under default options: the document and its report.
+#[track_caller]
+pub(crate) fn written_step(ir: &CadIr, schema: StepSchema) -> (String, ExportReport) {
+    let mut output = Vec::new();
+    let report = write_step(ir, &mut output, schema, &StepWriteOptions::default()).expect("write");
+    (String::from_utf8(output).expect("utf8"), report)
+}
+
+/// Write `ir` as `schema`: the document and the losses of its report.
+#[track_caller]
+pub(crate) fn written_with_losses(ir: &CadIr, schema: StepSchema) -> (String, Vec<LossNote>) {
+    let (output, report) = written_step(ir, schema);
+    (output, report.losses)
+}
+
 pub(crate) fn export(ir: &CadIr) -> String {
-    let mut buf = Vec::new();
-    write_step(
-        ir,
-        &mut buf,
-        StepSchema::Ap214,
-        &StepWriteOptions::default(),
-    )
-    .expect("write");
-    String::from_utf8(buf).expect("utf8")
+    written_step(ir, StepSchema::Ap214).0
+}
+
+/// Decode one complete exchange structure under default options.
+#[track_caller]
+pub(crate) fn decode_source(source: impl AsRef<[u8]>) -> DecodeResult {
+    StepCodec::default()
+        .decode(&mut Cursor::new(source.as_ref()), &DecodeOptions::default())
+        .expect("decode STEP source")
 }
 
 pub(crate) fn decode_inline(records: &str) -> cadmpeg_ir::codec::DecodeResult {
@@ -52,4 +69,13 @@ pub(crate) fn equivalent_seam_source() -> String {
             "ENDSEC;\nEND-ISO-10303-21;",
             "#69=PCURVE('',#28,#70);\n#70=DEFINITIONAL_REPRESENTATION('',(#71),#50);\n#71=LINE('',#51,#53);\nENDSEC;\nEND-ISO-10303-21;",
         )
+}
+
+/// The text of `ir` written as `schema`, the export report, and the model that
+/// the text decodes to.
+#[track_caller]
+pub(crate) fn written_and_decoded(ir: &CadIr, schema: StepSchema) -> (String, ExportReport, CadIr) {
+    let (text, report) = written_step(ir, schema);
+    let decoded = decode_source(&text).into_parts().0;
+    (text, report, decoded)
 }

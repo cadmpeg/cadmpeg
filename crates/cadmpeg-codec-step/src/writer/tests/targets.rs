@@ -17,6 +17,7 @@ use cadmpeg_ir::examples::unit_cube;
 
 use crate::codec::StepCodec;
 use crate::options::{StepSchema, StepWriteOptions};
+use crate::test_support::exchange::decode_source;
 
 /// A decoded STEP document whose `FILE_SCHEMA` declares `identifier`.
 ///
@@ -41,12 +42,7 @@ fn source_declaring(identifier: &str) -> cadmpeg_ir::codec::DecodeResult {
         "the schema identifier must occur once, so the re-declaration is exact"
     );
     let text = text.replace(written.file_schema(), identifier);
-    StepCodec::default()
-        .decode(
-            &mut Cursor::new(text.into_bytes()),
-            &DecodeOptions::default(),
-        )
-        .expect("decode the re-declared exchange")
+    decode_source(text.into_bytes())
 }
 
 fn inherit(encoder: &StepCodec, ir: &CadIr) -> Result<ExportPlan, EncodeError> {
@@ -132,12 +128,7 @@ fn written_as_the_default(ir: &CadIr) -> String {
     assert_eq!(loss.severity, cadmpeg_ir::report::Severity::Warning);
     let text = written_text(plan);
     assert!(text.contains(StepSchema::Ap214.file_schema()), "{text}");
-    let round_trip = StepCodec::default()
-        .decode(
-            &mut Cursor::new(text.into_bytes()),
-            &DecodeOptions::default(),
-        )
-        .expect("decode output");
+    let round_trip = decode_source(text.into_bytes());
     assert_eq!(
         round_trip
             .ir()
