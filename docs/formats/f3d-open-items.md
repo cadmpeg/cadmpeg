@@ -671,15 +671,15 @@ option `2`, and side extents `[1, 0]`.
 
 ### DR-93. Sheet-metal rule word and entry run
 
-**Question.** What does the u32 word at rule-record offset 21 state, how long is the rule's entry run, and which entries set bend radius, neutral-axis factor and relief?
+**Question.** What does the u32 word at rule-record offset 21 state, how long is the rule's entry run, and which entries set the gap and the relief?
 
-**Known.** A sheet-metal rule record can store the word 3. It is followed by four LP-UTF16 expression and f64 value entries (`Thickness`, `1`, `Thickness * 0.5`, `Thickness * 2.0`), then a zero u32 and the `Thickness` entry again.
+**Known.** A version-1 rule stores the word `3` and four LP-UTF16 expression and f64 value entries (`Thickness`, `Thickness`, `Thickness * 0.5`, `Thickness * 2.0`), a zero u32, a fifth `Thickness` entry, five LP-ASCII UUIDs, a zero u32, the u32 `3`, a `Thickness * 4.0` entry, and one or two LP-UTF16 material names before the trailer thickness. The second entry is the inside bend radius. A version-0 rule stores the word `3` and four entries after its settings references, and its second entry is read as the inside bend radius.
 
-**Need.** Controlled edits of thickness, bend radius, neutral-axis factor and relief, with the resulting geometry measured, must identify each entry and the entry-run boundary. Rules with different entry counts must identify the rule word.
+**Need.** One rule per control: the gap, the bend-relief width, depth and remnant, the bend-relief shape, and the size and shape of the two-bend and three-bend corners. Each entry and u32 of the record that changes names its control. A version-0 rule with a bend radius that differs from its thickness confirms the version-0 places.
 
 **Conflict.** Treating the word as an entry count reads one entry fewer than the record holds.
 
-**Note.** The decoder retains the rule controls in the source record and reports `feature.sheet-metal-rule-controls-native`.
+**Note.** The decoder retains the other rule controls in the source record and reports `feature.sheet-metal-rule-controls-native`. The version-0 bend radius and K factor carry `feature.sheet-metal-rule-values-assumed`.
 
 ### DR-94. Freedom entry word and trailing value
 
@@ -1878,7 +1878,7 @@ A Form scope that fails a condition keeps the membership that the other cage rul
 
 **Question.** Which authored controls establish the Unfold selection slots, all-bends flag, settings-reference layout, rule neutral-axis factor and Refold source association?
 
-**Known.** The Unfold prefix contains a control byte and four ordered references. Both construction groups use role `0x10`. The projection reads the first group as bend faces, the fourth as the stationary face, and control zero/one as selected/all bends. `feature.unfold-all-bends-flag-assumed` identifies the flag reading. A settings primary can contain present input references before the rule. The rule index of the decoded settings record, whose owner reference names this Unfold, supplies the rule link. A unique registered rule target inside the bounded settings frame, whose closing local owner reference names this Unfold, supplies the rule link with `feature.unfold-settings-rule-reference-assumed` when no decoded settings record exists. The unique material-trailer scalar of the owning settings rule supplies the neutral-axis factor with `feature.unfold-material-scalar-factor-assumed`. The unique preceding typed Unfold in the same ordered GroupMode supplies the Refold source. A resolved source must be emitted earlier in the same stream. Missing or ambiguous source links, rule factors, prefixes, selections and control values retain neutral partial constructions with their specific unresolved or native-selection losses.
+**Known.** The Unfold prefix contains a control byte and four ordered references. Both construction groups use role `0x10`. The projection reads the first group as bend faces, the fourth as the stationary face, and control zero/one as selected/all bends. `feature.unfold-all-bends-flag-assumed` identifies the flag reading. A settings primary can contain present input references before the rule. The rule index of the decoded settings record, whose owner reference names this Unfold, supplies the rule link. A unique registered rule target inside the bounded settings frame, whose closing local owner reference names this Unfold, supplies the rule link with `feature.unfold-settings-rule-reference-assumed` when no decoded settings record exists. The K factor of the owning settings rule supplies the neutral-axis factor; in a version-0 rule it carries `feature.unfold-material-scalar-factor-assumed`. The unique preceding typed Unfold in the same ordered GroupMode supplies the Refold source. A resolved source must be emitted earlier in the same stream. Missing or ambiguous source links, rule factors, prefixes, selections and control values retain neutral partial constructions with their specific unresolved or native-selection losses.
 
 **Need.** Controlled edits of each selection, the all-bends setting, settings input presence and the rule factor, plus a group containing several Unfold operations, must establish these associations.
 
@@ -1901,18 +1901,6 @@ A Form scope that fails a condition keeps the membership that the other cage rul
 **Conflict.** None.
 
 **Note.** The fixed edge list does not identify an independent corner-control field.
-
-### DR-161. EdgeFlange scope radius control
-
-**Question.** What physical quantity does the positive f64 scope radius control represent?
-
-**Known.** The two-edge scope contains one positive f64 control at the `inside_bend_radius` layout slot. The native operation retains its value and location. The inside bend radius is the smaller radius of the coaxial inner and outer bend carriers.
-
-**Need.** Controlled changes that separate sheet thickness, inside radius, and centerline radius.
-
-**Conflict.** None.
-
-**Note.** `feature.edge-flange-stored-radius-inside-assumed` records the reading of this control as an inside radius when an explicit scoped radius is absent. An explicit `BendRadius` value takes precedence and admits zero.
 
 ### DR-117. Current mixed face and distance extent payload
 
@@ -4330,7 +4318,7 @@ In the leading-flag form, a placement set when the occurrence is created is its 
 
 **Question.** Which controls select ContourFlange sidedness, thickness orientation, body or component result, and the rule's bend-radius entry?
 
-**Known.** The registered ContourFlange prefix carries a vector before the AlongDistance owner, an operation word, an unassigned control before the source carrier and an inline thickness copy. Signed distances and the linked rule's first expression/value, material scalar and explicit material-trailer thickness decode independently. The projection reads the vector as travel direction, a single distance as one-sided travel, the documented SideOne default as the left side of the ordered profile, operation word four as an independent body, the first rule value as inside bend radius and the material scalar as neutral-axis factor. Each reading carries its named `feature.contour-*` assumption loss. The explicit BendRadius parameter takes precedence over the rule entry. A missing rule uses the inline thickness copy with a separate assumption loss. A bounded unique rule reference before the exact settings owner tail is loss-coded when the versioned optional-slot grammar does not match. Missing definitions use a matching scoped owner's cached database-centimetre scalar with a named loss. When both owner and definition frames are absent, a unique registered parameter-owner reference following the vector supplies the AlongDistance role through a separate assumption loss. Missing carrier or settings links preserve independently decoded travel. Source-region selections retain the complete native profile program.
+**Known.** The registered ContourFlange prefix carries a vector before the AlongDistance owner, an operation word, an unassigned control before the source carrier and an inline thickness copy. Signed distances and the linked rule's inside bend radius, K factor and explicit material-trailer thickness decode independently. The projection reads the vector as travel direction, a single distance as one-sided travel, the documented SideOne default as the left side of the ordered profile, and operation word four as an independent body. Each reading carries its named `feature.contour-*` assumption loss. The explicit BendRadius parameter takes precedence over the rule entry. A missing rule uses the inline thickness copy with a separate assumption loss. A bounded unique rule reference before the exact settings owner tail is loss-coded when the versioned optional-slot grammar does not match. Missing definitions use a matching scoped owner's cached database-centimetre scalar with a named loss. When both owner and definition frames are absent, a unique registered parameter-owner reference following the vector supplies the AlongDistance role through a separate assumption loss. Missing carrier or settings links preserve independently decoded travel. Source-region selections retain the complete native profile program.
 
 **Need.** Controlled saves must vary extent, thickness side, result choice, radius expression and material factor independently, with the stored controls and resulting topology compared.
 

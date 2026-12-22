@@ -23912,7 +23912,7 @@ kind = "byte"
 section = "3.1"
 anchor = "The `EdgeFlange` fixed operation section starts at offset"
 size = 79
-note = "Offsets are relative to the section base `85 + S`, where `S` is the header shift. The section runs from the bend-position discriminator through the inside bend radius; the result-record run and the two closing group references follow it at variable offsets."
+note = "Offsets are relative to the section base `85 + S`, where `S` is the header shift. The section runs from the bend-position discriminator through the sheet-thickness copy; the result-record run and the two closing group references follow it at variable offsets."
 
 [[record.field]]
 name = "bend_position"
@@ -23976,11 +23976,11 @@ size = 11
 note = "The spec places the radius 15 bytes after the unsettled u32, so eleven bytes between them are unaccounted for."
 
 [[record.field]]
-name = "inside_bend_radius"
+name = "thickness_copy"
 offset = 71
 type = "f64"
 source = "spec"
-anchor = "the positive f64 inside bend radius in centimetres starts 15 bytes after that u32"
+anchor = "the positive f64 sheet-thickness copy in centimetres starts 15 bytes after that u32"
 
 [[record]]
 name = "edge_flange_legacy_single_edge_fixed_operation"
@@ -24057,11 +24057,11 @@ size = 2
 note = "Two bytes separate the side discriminator from the radius."
 
 [[record.field]]
-name = "inside_bend_radius"
+name = "thickness_copy"
 offset = 138
 type = "f64"
 source = "spec"
-anchor = "the positive finite f64 inside bend radius in centimetres at"
+anchor = "the positive finite f64 sheet-thickness copy in centimetres at"
 
 [[record.field]]
 name = "result_count"
@@ -24206,11 +24206,11 @@ size = 2
 note = "Two bytes separate the side discriminator from the radius."
 
 [[record.field]]
-name = "inside_bend_radius"
+name = "thickness_copy"
 offset = 165
 type = "f64"
 source = "spec"
-anchor = "the positive finite f64 inside bend radius in centimetres at"
+anchor = "the positive finite f64 sheet-thickness copy in centimetres at"
 
 [[record.field]]
 name = "result_count"
@@ -24376,11 +24376,11 @@ size = 2
 note = "Two bytes separate the side discriminator from the radius."
 
 [[record.field]]
-name = "inside_bend_radius"
+name = "thickness_copy"
 offset = 169
 type = "f64"
 source = "spec"
-anchor = "inside bend radius in centimetres at `169`"
+anchor = "sheet-thickness copy in centimetres at `169`"
 
 [[record.field]]
 name = "result_count"
@@ -24574,11 +24574,11 @@ size = 2
 note = "Two bytes separate the side discriminator from the radius."
 
 [[record.field]]
-name = "inside_bend_radius"
+name = "thickness_copy"
 offset = 169
 type = "f64"
 source = "spec"
-anchor = "positive finite f64 inside bend radius in centimetres at `169`"
+anchor = "positive finite f64 sheet-thickness copy in centimetres at `169`"
 
 [[record.field]]
 name = "result_count"
@@ -24772,11 +24772,11 @@ size = 2
 note = "Two bytes separate the side discriminator from the radius."
 
 [[record.field]]
-name = "inside_bend_radius"
+name = "thickness_copy"
 offset = 165
 type = "f64"
 source = "spec"
-anchor = "the positive finite f64 inside bend radius in centimetres at `165`"
+anchor = "the positive finite f64 sheet-thickness copy in centimetres at `165`"
 
 [[record.field]]
 name = "result_count"
@@ -24963,11 +24963,11 @@ size = 2
 note = "Two bytes separate the side discriminator from the radius."
 
 [[record.field]]
-name = "inside_bend_radius"
+name = "thickness_copy"
 offset = 142
 type = "f64"
 source = "spec"
-anchor = "the positive finite f64 inside bend radius in centimetres at `142`"
+anchor = "the positive finite f64 sheet-thickness copy in centimetres at `142`"
 
 [[record.field]]
 name = "result_count"
@@ -25113,7 +25113,7 @@ note = "Offsets are relative to the section base `85 + S`, where `S` is the head
 [[record.gap]]
 offset = 0
 size = 4
-note = "The fixed section begins with a retained u32 outside the typed owner and radius fields."
+note = "The fixed section begins with a retained u32 outside the typed owner and thickness fields."
 
 [[record.field]]
 name = "edge_count"
@@ -25158,14 +25158,14 @@ anchor = "length-owner references at"
 [[record.gap]]
 offset = 64
 size = 7
-note = "The fixed section has seven bytes between the length-owner reference and the rule-derived radius."
+note = "The fixed section has seven bytes between the length-owner reference and the thickness copy."
 
 [[record.field]]
-name = "inside_bend_radius"
+name = "thickness_copy"
 offset = 71
 type = "f64"
 source = "spec"
-anchor = "a positive f64 rule-derived inside bend radius in centimetres at"
+anchor = "a positive f64 sheet-thickness copy in centimetres at"
 
 [[record]]
 name = "hem_rolled_fixed_operation_section"
@@ -25202,14 +25202,14 @@ anchor = "the second is the radius input"
 [[record.gap]]
 offset = 65
 size = 6
-note = "The fixed section has six bytes between the radius-owner reference and the rule-derived radius."
+note = "The fixed section has six bytes between the radius-owner reference and the thickness copy."
 
 [[record.field]]
-name = "inside_bend_radius"
+name = "thickness_copy"
 offset = 71
 type = "f64"
 source = "spec"
-anchor = "its rule-derived inside bend radius remains at"
+anchor = "its sheet-thickness copy remains at"
 
 [[record]]
 name = "hem_teardrop_fixed_operation_section"
@@ -25248,14 +25248,14 @@ anchor = "radius-owner references"
 [[record.gap]]
 offset = 75
 size = 6
-note = "The fixed section has six bytes between the radius-owner reference and the rule-derived radius."
+note = "The fixed section has six bytes between the radius-owner reference and the thickness copy."
 
 [[record.field]]
-name = "inside_bend_radius"
+name = "thickness_copy"
 offset = 81
 type = "f64"
 source = "spec"
-anchor = "its rule-derived inside bend radius starts"
+anchor = "its sheet-thickness copy starts"
 
 [[record]]
 name = "move_face_marker_zero_prologue"
@@ -32789,6 +32789,35 @@ source = "spec"
 anchor = "its value at offset 47"
 
 [[record]]
+name = "sheet_metal_bend_allowance"
+parsed_by = "crates/cadmpeg-codec-f3d/src/design/decode/sheet_metal_rule_record.rs"
+kind = "byte"
+section = "3.1"
+anchor = "names the bend-allowance record of type"
+note = "This size-less byte record describes the head of the bend-allowance record of a version-1 sheet-metal rule. Offsets are relative to the primary indexed header."
+
+[[record.field]]
+name = "indexed_header"
+offset = 0
+type = "bytes[11]"
+source = "spec"
+anchor = "stores ten zero bytes after its indexed header"
+
+[[record.field]]
+name = "zero_run"
+offset = 11
+type = "bytes[10]"
+source = "spec"
+anchor = "stores ten zero bytes after its indexed header"
+
+[[record.field]]
+name = "k_factor"
+offset = 21
+type = "f64"
+source = "spec"
+anchor = "its f64 K factor"
+
+[[record]]
 name = "assembly_compact_wide_limit_owner_run"
 parsed_by = "crates/cadmpeg-codec-f3d/src/design/decode/scopes/assembly_operand_frames.rs"
 kind = "byte"
@@ -38297,7 +38326,7 @@ anchor = "The side padding, radius padding, and group padding are zero bytes"
 value = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
 
 [[record.field]]
-name = "inside_bend_radius"
+name = "thickness_copy"
 offset = 183
 type = "f64"
 source = "spec"

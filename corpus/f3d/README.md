@@ -160,6 +160,15 @@ Built through the Fusion API in Fusion `2706.1.17` for the removed faces of a `S
 | `shell_two_faces.f3d` | top and bottom | `5280` | 10 | 1 |
 | `shell_two_faces_tangent_chain_off.f3d` | top and bottom, `isTangentChaining = False` | `5280` | 10 | 1 |
 
+### Sheet-metal rules
+
+Built through the Fusion API in Fusion `2706.1.17`. Each design converts a 60 x 40 x 2 mm plate to sheet metal under a copy of the `Steel (mm)` rule with one changed value. Every fixture yields `1 body`.
+
+| File | Changed rule value | Features on the plate | Volume (mm³) | Faces |
+| --- | --- | --- | ---: | ---: |
+| `sheet_rule_radius.f3d` | bend radius `5 mm` | one edge flange, 20 mm high | `6593.98` | 14 |
+| `sheet_rule_k_factor.f3d` | K factor `0.3` | two edge flanges and an unfold | `8013.45` | 22 |
+
 ### Coils
 
 Placed through the Fusion UI in Fusion `2706.1.17`, type `Revolution and Height`, angle `0°`, circular `2 mm` section on center.

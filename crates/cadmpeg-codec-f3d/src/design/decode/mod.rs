@@ -28,6 +28,7 @@ pub(crate) mod placement_construction;
 pub(crate) mod presentation;
 pub(crate) mod record;
 pub(crate) mod scopes;
+mod sheet_metal_rule_record;
 pub(crate) mod sheet_metal_settings;
 pub(crate) mod sketch;
 pub(crate) mod sketch_derivations;

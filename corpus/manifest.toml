@@ -1238,6 +1238,30 @@ sha256 = "61b22119f3300e109490ae250214dc04aaaa0973ef37671e49f7ea4e0ba8b64f"
 notes = "CC0 Fusion API save. Two Symmetric 90 deg surface Revolves of closed rectangles about the Z origin axis, then one Reverse Normal of both bodies."
 
 [[file]]
+filename = "f3d/sheet_rule_k_factor.f3d"
+format = "f3d"
+dialect = "f3d:manifest-3-2-0-0"
+author = "ZorbaTHut"
+authoring_app = "Autodesk Fusion"
+authoring_app_version = "2706.1.17"
+acquisition_date = "2026-12-21"
+license = "CC0-1.0"
+sha256 = "e2f885896cb6f3f28e1b4f12bb1429122b3cfbac03e607c7de2a6bd53df7e020"
+notes = "CC0 Fusion API save. A 60 x 40 x 2 mm plate converted to sheet metal under a rule with a K factor of 0.3, two edge flanges, and an unfold of both bends; 1 body, 8013.45 mm3, 22 faces."
+
+[[file]]
+filename = "f3d/sheet_rule_radius.f3d"
+format = "f3d"
+dialect = "f3d:manifest-3-2-0-0"
+author = "ZorbaTHut"
+authoring_app = "Autodesk Fusion"
+authoring_app_version = "2706.1.17"
+acquisition_date = "2026-12-21"
+license = "CC0-1.0"
+sha256 = "1d61b86d9c3c17c305ddcb7581fe90ddaa3a3590fd8ebe1f2067594eda4da3a4"
+notes = "CC0 Fusion API save. A 60 x 40 x 2 mm plate converted to sheet metal under a rule with a 5 mm bend radius, and an edge flange that takes its bend radius from the rule; 1 body, 6593.98 mm3, 14 faces."
+
+[[file]]
 filename = "f3d/reverse_normal_two_bodies.f3d"
 format = "f3d"
 dialect = "f3d:manifest-3-2-0-0"
