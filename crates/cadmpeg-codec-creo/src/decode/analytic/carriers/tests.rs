@@ -1090,7 +1090,7 @@ fn topology_bound_cylinder_winding_sums_each_loop_with_its_holes() {
     let plane = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
         cadmpeg_ir::geometry::analytic::PlaneSurface::try_new(
             Point3::new(0.0, 0.0, 0.0),
-            Vector3::new(0.0, 0.0, 1.0),
+            Vector3::new(0.0, 0.0, -1.0),
             Vector3::new(1.0, 0.0, 0.0),
         )
         .expect("valid PlaneSurface fixture"),
@@ -1102,15 +1102,21 @@ fn topology_bound_cylinder_winding_sums_each_loop_with_its_holes() {
         )
         .expect("valid LineCurve fixture"),
     ));
-    let boundary = (1..=8).map(|id| (id, &line)).collect::<BTreeMap<_, _>>();
-    let build = |outer: [[f64; 2]; 4], hole: [[f64; 2]; 4]| {
+    let boundary = (1..=16).map(|id| (id, &line)).collect::<BTreeMap<_, _>>();
+    let outer = [[0.0, 0.0], [0.0, 2.0], [2.5, 2.0], [2.5, 0.0]];
+    let holes = [
+        [[0.86, 0.02], [1.64, 0.02], [1.64, 1.98], [0.86, 1.98]],
+        [[0.02, 0.02], [0.82, 0.02], [0.82, 1.98], [0.02, 1.98]],
+        [[1.68, 0.02], [2.48, 0.02], [2.48, 1.98], [1.68, 1.98]],
+    ];
+    let build = |outer: [[f64; 2]; 4], holes: &[[[f64; 2]; 4]; 3]| {
         let mut vertices = BTreeMap::new();
         let mut incidence = BTreeMap::new();
-        // Build explicitly to avoid wrap arithmetic confusion.
-        let mut add_loop_exact = |first_vertex: u32, first_curve: u32, points: [[f64; 2]; 4]| {
+        let mut loops = Vec::new();
+        let mut add_loop = |first_vertex: u32, first_curve: u32, points: [[f64; 2]; 4]| {
             let half_edges = (0..4)
                 .map(|offset| crate::topology::HalfEdgeId {
-                    curve_id: first_curve + offset,
+                    curve_id: first_curve + u32::try_from(offset).expect("four loop offsets"),
                     side: crate::topology::Side::Zero,
                 })
                 .collect::<Vec<_>>();
@@ -1137,13 +1143,15 @@ fn topology_bound_cylinder_winding_sums_each_loop_with_its_holes() {
                 half_edges,
             )
         };
-        let outer_loop = add_loop_exact(1, 1, outer);
-        let hole_loop = add_loop_exact(5, 5, hole);
-        (outer_loop, hole_loop, vertices, incidence)
+        loops.push(add_loop(1, 1, outer));
+        for (index, hole) in holes.iter().enumerate() {
+            let base = u32::try_from(index).expect("three holes");
+            loops.push(add_loop(5 + base * 4, 5 + base * 4, *hole));
+        }
+        (loops, vertices, incidence)
     };
-    let outer = [[0.0, 0.0], [0.0, 2.051], [3.381, 2.051], [3.381, 0.0]];
-    let hole = [[0.5, 0.5], [1.5, 0.5], [1.5, 1.5], [0.5, 1.5]];
-    let (outer_loop, hole_loop, vertices, incidence) = build(outer, hole);
+    let (loops, vertices, incidence) = build(outer, &holes);
+    let loop_refs = loops.iter().collect::<Vec<_>>();
     let incidence_refs = incidence
         .iter()
         .map(|(id, binding)| (*id, binding))
@@ -1152,7 +1160,7 @@ fn topology_bound_cylinder_winding_sums_each_loop_with_its_holes() {
     assert_eq!(
         topology_bound_cylinder_reversed(
             face,
-            &[&outer_loop, &hole_loop],
+            &loop_refs,
             &plane,
             &scan,
             &boundary,
@@ -1161,8 +1169,9 @@ fn topology_bound_cylinder_winding_sums_each_loop_with_its_holes() {
         ),
         Some(true)
     );
-    let reversed_outer = [[0.0, 0.0], [3.381, 0.0], [3.381, 2.051], [0.0, 2.051]];
-    let (outer_loop, hole_loop, vertices, incidence) = build(reversed_outer, hole);
+    let reversed_outer = [[0.0, 0.0], [2.5, 0.0], [2.5, 2.0], [0.0, 2.0]];
+    let (loops, vertices, incidence) = build(reversed_outer, &holes);
+    let loop_refs = loops.iter().collect::<Vec<_>>();
     let incidence_refs = incidence
         .iter()
         .map(|(id, binding)| (*id, binding))
@@ -1170,7 +1179,7 @@ fn topology_bound_cylinder_winding_sums_each_loop_with_its_holes() {
     assert_eq!(
         topology_bound_cylinder_reversed(
             face,
-            &[&outer_loop, &hole_loop],
+            &loop_refs,
             &plane,
             &scan,
             &boundary,
