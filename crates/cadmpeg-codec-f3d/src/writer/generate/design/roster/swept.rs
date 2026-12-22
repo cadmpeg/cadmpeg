@@ -7,7 +7,7 @@
 
 use cadmpeg_core::CodecError;
 
-use super::super::base_feature::{timestamp_table, DURATION, EPOCH, FIRST_IDENTITY};
+use super::super::base_feature::{timestamp_table, DURATION, EPOCH};
 use super::super::extrude::profile::ProfileLoop;
 use super::super::frames::DesignRecords;
 use super::super::history::NULL_STATE;
@@ -241,17 +241,6 @@ pub(super) fn allocator<'r>(
         rows.push((index, row));
         Ok(index)
     }
-}
-
-/// The persistent identity of a swept scope after `preceding` timeline
-/// items; the scope owns it and the next.
-pub(in crate::writer::generate::design) fn persistent_id(
-    preceding: usize,
-) -> Result<u64, CodecError> {
-    u64::try_from(preceding)
-        .ok()
-        .and_then(|items| FIRST_IDENTITY.checked_add(items))
-        .ok_or_else(|| CodecError::NotImplemented("persistent identity overflow".into()))
 }
 
 /// The class tags of the records [`Swept`] writes.

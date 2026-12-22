@@ -11,31 +11,13 @@ use std::collections::{HashMap, HashSet};
 type FastMap<K, V> = HashMap<K, V, FastBuildHasher>;
 type FastSet<K> = HashSet<K, FastBuildHasher>;
 
-fn surface_planes_for(
-    topology: &AsmHistoricalTopology,
-    surface: i64,
-    sorted: bool,
-) -> &[crate::history_records::AsmHistoricalPlane] {
-    let rows = &topology.surface_planes;
+/// The rows of `surface`: all rows where they are not `sorted` by surface.
+fn surface_rows_for<T>(rows: &[T], surface: i64, sorted: bool, key: impl Fn(&T) -> i64) -> &[T] {
     if !sorted {
         return rows;
     }
-    let start = rows.partition_point(|row| row.surface < surface);
-    let end = start + rows[start..].partition_point(|row| row.surface == surface);
-    &rows[start..end]
-}
-
-fn surface_cylinders_for(
-    topology: &AsmHistoricalTopology,
-    surface: i64,
-    sorted: bool,
-) -> &[crate::history_records::AsmHistoricalCylinder] {
-    let rows = &topology.surface_cylinders;
-    if !sorted {
-        return rows;
-    }
-    let start = rows.partition_point(|row| row.surface < surface);
-    let end = start + rows[start..].partition_point(|row| row.surface == surface);
+    let start = rows.partition_point(|row| key(row) < surface);
+    let end = start + rows[start..].partition_point(|row| key(row) == surface);
     &rows[start..end]
 }
 
@@ -47,12 +29,19 @@ fn historical_surface_geometry(
     cylinders_sorted: bool,
 ) -> Option<crate::records::topology::historical_context::DesignHistoricalSurfaceGeometry> {
     use crate::records::topology::historical_context::DesignHistoricalSurfaceGeometry;
-    let mut planes = surface_planes_for(topology, surface, planes_sorted)
-        .iter()
-        .filter(|row| row.surface == surface);
-    let mut cylinders = surface_cylinders_for(topology, surface, cylinders_sorted)
-        .iter()
-        .filter(|row| row.surface == surface);
+    let mut planes = surface_rows_for(&topology.surface_planes, surface, planes_sorted, |row| {
+        row.surface
+    })
+    .iter()
+    .filter(|row| row.surface == surface);
+    let mut cylinders = surface_rows_for(
+        &topology.surface_cylinders,
+        surface,
+        cylinders_sorted,
+        |row| row.surface,
+    )
+    .iter()
+    .filter(|row| row.surface == surface);
     match (planes.next(), cylinders.next()) {
         (Some(plane), None) if planes.next().is_none() => {
             Some(DesignHistoricalSurfaceGeometry::Plane {

@@ -179,7 +179,7 @@ fn finite(point: Point3) -> bool {
 }
 
 /// Rows of one state, keyed by slot. A slot with two rows maps to `None`.
-fn unique_rows<'a, R, V>(
+pub(super) fn unique_rows<'a, R, V>(
     rows: impl IntoIterator<Item = &'a R>,
     row: impl Fn(&'a R) -> (i64, V),
 ) -> HashMap<i64, Option<V>>

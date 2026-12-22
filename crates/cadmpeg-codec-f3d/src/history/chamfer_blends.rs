@@ -2,7 +2,9 @@
 //! Edges that a `Chamfer` feature bevels, from the planar faces of its transition.
 
 use super::blend_spine::{edge_geometry, edge_points, plane_rows};
-use super::fillet_blends::{agrees, replaceable, treatment_faces, GroupBinding, TreatmentFaces};
+use super::fillet_blends::{
+    agrees, edges_by_sole_spec, replaceable, treatment_faces, GroupBinding, TreatmentFaces,
+};
 use crate::design::edge_resolve::group_edges::{GroupEdges, TreatmentSet, TreatmentSize};
 use crate::history_records::{AsmHistoricalTopology, AsmHistoricalTransition};
 use cadmpeg_ir::math::{Point3, Vector3};
@@ -122,24 +124,15 @@ fn transition_bevels(
 /// The edges each group bevels, sorted, by the setback distances of its
 /// bevels, or `None` when a bevel matches no group or more than one.
 fn group_edges(specs: &[Option<[f64; 2]>], bevels: &[Bevel]) -> Option<Vec<Vec<i64>>> {
-    let mut edges = vec![Vec::new(); specs.len()];
-    for bevel in bevels {
-        let mut owners = specs.iter().enumerate().filter(|(_, spec)| {
-            spec.is_some_and(|spec| {
-                spec.iter()
-                    .zip(bevel.setbacks)
-                    .all(|(want, have)| (want - have).abs() <= CHAMFER_SETBACK_TOLERANCE)
-            })
-        });
-        let (Some((owner, _)), None) = (owners.next(), owners.next()) else {
-            return None;
-        };
-        edges.get_mut(owner)?.push(bevel.edge);
-    }
-    for group in &mut edges {
-        group.sort_unstable();
-    }
-    Some(edges)
+    edges_by_sole_spec(
+        specs,
+        bevels.iter().map(|bevel| (bevel.edge, bevel.setbacks)),
+        |spec, setbacks| {
+            spec.iter()
+                .zip(setbacks)
+                .all(|(want, have)| (want - have).abs() <= CHAMFER_SETBACK_TOLERANCE)
+        },
+    )
 }
 
 /// Bind each `Chamfer` group whose operand proofs leave it native or partial

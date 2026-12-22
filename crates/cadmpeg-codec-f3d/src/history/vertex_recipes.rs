@@ -478,20 +478,15 @@ pub(super) fn boundary_vertices_for_faces(
     (!vertices.is_empty()).then_some(vertices)
 }
 
-pub(super) fn common_face_vertex<'a>(
-    face_slots: &[i64],
-    topology: &'a AsmHistoricalTopology,
-    topology_queries: &mut TopologyQueryCache<'a>,
+/// The one vertex that the boundaries of every face set share.
+fn sole_common_vertex(
+    face_sets: impl IntoIterator<Item = impl IntoIterator<Item = i64>>,
+    index: &VertexBoundaryIndex,
+    edge_endpoints: &super::topology_cache::EdgeEndpoints,
 ) -> Option<i64> {
-    let index = topology_queries
-        .vertices
-        .get(topology, VertexBoundaryIndex::new);
-    let edge_endpoints = topology_queries
-        .endpoints
-        .get(topology, super::topology_cache::endpoint_index);
     let mut common = None::<HashSet<i64>>;
-    for face in face_slots {
-        let vertices = boundary_vertices_for_faces(std::iter::once(*face), index, edge_endpoints)?;
+    for faces in face_sets {
+        let vertices = boundary_vertices_for_faces(faces, index, edge_endpoints)?;
         if let Some(common) = &mut common {
             common.retain(|vertex| vertices.contains(vertex));
         } else {
@@ -506,6 +501,24 @@ pub(super) fn common_face_vertex<'a>(
     }
 }
 
+pub(super) fn common_face_vertex<'a>(
+    face_slots: &[i64],
+    topology: &'a AsmHistoricalTopology,
+    topology_queries: &mut TopologyQueryCache<'a>,
+) -> Option<i64> {
+    let index = topology_queries
+        .vertices
+        .get(topology, VertexBoundaryIndex::new);
+    let edge_endpoints = topology_queries
+        .endpoints
+        .get(topology, super::topology_cache::endpoint_index);
+    sole_common_vertex(
+        face_slots.iter().map(|&face| std::iter::once(face)),
+        index,
+        edge_endpoints,
+    )
+}
+
 pub(super) fn recipe_reference_common_vertex<'a>(
     recipe: &crate::records::feature::work_geometry::DesignVertexRecipe,
     topology: &'a AsmHistoricalTopology,
@@ -517,26 +530,17 @@ pub(super) fn recipe_reference_common_vertex<'a>(
     let edge_endpoints = topology_queries
         .endpoints
         .get(topology, super::topology_cache::endpoint_index);
-    let mut common = None::<HashSet<i64>>;
-    for reference in &recipe.recipe_references {
-        let faces = reference
-            .candidate_faces
-            .iter()
-            .filter_map(|face| stable_ref(face.as_str()))
-            .filter(|face| index.faces.contains(face));
-        let vertices = boundary_vertices_for_faces(faces, index, edge_endpoints)?;
-        if let Some(common) = &mut common {
-            common.retain(|vertex| vertices.contains(vertex));
-        } else {
-            common = Some(vertices);
-        }
-    }
-    let common = common?;
-    if common.len() == 1 {
-        common.into_iter().next()
-    } else {
-        None
-    }
+    sole_common_vertex(
+        recipe.recipe_references.iter().map(|reference| {
+            reference
+                .candidate_faces
+                .iter()
+                .filter_map(|face| stable_ref(face.as_str()))
+                .filter(|face| index.faces.contains(face))
+        }),
+        index,
+        edge_endpoints,
+    )
 }
 
 pub(super) fn unique_historical_vertex_position(
