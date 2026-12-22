@@ -511,6 +511,42 @@ fn a_listed_body_of_an_operation_scope_has_no_scope_ordinal() {
     );
 }
 
+/// Append a scope of type `type_guid` that names the GUID records `states`.
+fn push_state_scope(
+    graph: &mut SyntheticMeshGraph,
+    type_guid: &str,
+    scope_index: u32,
+    states: &[u32],
+) {
+    graph.meta.types.push(design_type(
+        type_guid,
+        Some(super::super::MESH_CUT_SCOPE_BASE_TYPE_GUID),
+        1,
+        FUSION_MODULE,
+        vec![u64::from(scope_index)],
+    ));
+    let mut scope = Vec::new();
+    push_indexed_header(&mut scope, 271, scope_index);
+    scope.extend_from_slice(&[0; 10]);
+    for state in states {
+        push_reference(&mut scope, *state);
+    }
+    push_primary_frame(
+        &mut graph.bytes,
+        &mut graph.meta.records,
+        scope_index,
+        scope,
+    );
+}
+
+fn geometry_scopes(feature: &crate::records::mesh::DesignMeshFeature) -> Vec<Option<u32>> {
+    feature
+        .bodies()
+        .iter()
+        .map(|body| body.geometry_scope_record_index)
+        .collect()
+}
+
 /// An operation scope names the state that it makes before the state that it
 /// takes. A scope that names one state, once or twice, makes no mesh. A body
 /// that is newer than the scope holds a copy of the state.
@@ -524,39 +560,154 @@ fn an_operation_scope_changes_the_older_bodies_to_the_first_state_that_it_names(
         (99, &[116, 103][..], [None, None]),
     ] {
         let mut graph = synthetic_mesh_graph_with_body_count(false, 2);
-        graph.meta.types.push(design_type(
+        push_state_scope(
+            &mut graph,
             super::super::MESH_CUT_SCOPE_TYPE_GUID,
-            Some(super::super::MESH_CUT_SCOPE_BASE_TYPE_GUID),
-            1,
-            FUSION_MODULE,
-            vec![u64::from(scope_index)],
-        ));
-        let mut scope = Vec::new();
-        push_indexed_header(&mut scope, 271, scope_index);
-        scope.extend_from_slice(&[0; 10]);
-        for state in states {
-            push_reference(&mut scope, *state);
-        }
-        push_primary_frame(
-            &mut graph.bytes,
-            &mut graph.meta.records,
             scope_index,
-            scope,
+            states,
         );
         let parsed = parse_mesh_graph(&graph);
         let feature = &parsed.features[0];
-        let scopes = feature
-            .bodies()
-            .iter()
-            .map(|body| body.geometry_scope_record_index)
-            .collect::<Vec<_>>();
-        assert_eq!(scopes, made, "{states:?}");
+        assert_eq!(geometry_scopes(feature), made, "{states:?}");
         let wire = json::to_value(feature).unwrap();
         assert_eq!(
             json::from_value::<crate::records::mesh::DesignMeshFeature>(wire).unwrap(),
             *feature
         );
     }
+}
+
+/// The two mesh references of a face-group scope have no settled order, and an
+/// unknown scope type has no known references.
+#[test]
+fn only_a_mesh_operation_that_makes_a_state_changes_a_body() {
+    let changed = |type_guid: &str| {
+        let mut graph = synthetic_mesh_graph_with_body_count(false, 2);
+        push_state_scope(&mut graph, type_guid, 122, &[103, 116]);
+        geometry_scopes(&parse_mesh_graph(&graph).features[0])
+    };
+    for made in super::super::MESH_STATE_SCOPE_TYPE_GUIDS {
+        assert_eq!(changed(made), [Some(122), None], "{made}");
+        assert_eq!(changed(&made.to_lowercase()), [Some(122), None], "{made}");
+    }
+    for other in [
+        // GenerateFaceGroups
+        "CA2AE956-FD81-4EBD-A601-F93A0F335722",
+        // CombineFaceGroups
+        "8136D47E-3955-4682-8BD7-B353B7B45624",
+        "00000000-0000-4000-8000-000000000002",
+    ] {
+        assert_eq!(changed(other), [None, None], "{other}");
+    }
+}
+
+#[test]
+fn a_state_reference_that_crosses_the_end_of_its_scope_is_not_read() {
+    let mut graph = synthetic_mesh_graph_with_body_count(false, 2);
+    push_state_scope(
+        &mut graph,
+        super::super::MESH_CUT_SCOPE_TYPE_GUID,
+        122,
+        &[103, 116],
+    );
+    let guids = guid_records(&graph);
+    let mut frames = super::super::design_primary_frames(&graph.bytes, &graph.meta).unwrap();
+    let scopes = |frames: &[super::super::DesignPrimaryFrame<'_>]| {
+        super::super::mesh_geometry_scopes(&graph.bytes, frames, &guids)
+    };
+    assert_eq!(scopes(&frames).get(&103), Some(&122));
+    let scope = frames
+        .iter_mut()
+        .find(|frame| frame.entity_id == 122)
+        .unwrap();
+    scope.end -= 1;
+    assert!(scopes(&frames).is_empty());
+}
+
+fn guid_records(
+    graph: &SyntheticMeshGraph,
+) -> std::collections::HashMap<u32, super::super::MeshGuidRecord> {
+    typed_primary_frames(&graph.bytes, &graph.meta, MESH_GUID_TYPE_GUID, "test")
+        .unwrap()
+        .into_iter()
+        .map(|frame| {
+            let guid = super::super::parse_mesh_guid_record(&graph.bytes, frame).unwrap();
+            (guid.guid.record().record_index(), guid)
+        })
+        .collect()
+}
+
+/// Each kind of record that no mesh body uses has its own loss. The bodies of
+/// the graph keep their meshes.
+#[test]
+fn every_kind_of_leftover_mesh_record_is_charged() {
+    for (type_guid, record, message) in [
+        (
+            MESH_ENTRY_NAME_TYPE_GUID,
+            mesh_entry_record(256, 140, 103, "ParaMeshGeometry.CCCCCCCC-7777-4888-8999-AAAAAAAAAAAA.paramesh"),
+            "mesh entry-name records [140] belong to no joined mesh body and to no mesh state of their own",
+        ),
+        (
+            MESH_GUID_TYPE_GUID,
+            mesh_guid_record(257, 140, 102, "CCCCCCCC-BBBB-4CCC-8DDD-EEEEEEEEEEEE"),
+            "mesh GUID records [140] belong to no joined mesh body and to no mesh state of their own",
+        ),
+        (
+            super::super::MESH_TEXTURE_TABLE_TYPE_GUID,
+            mesh_texture_table_record(261, 140, &[], &[]),
+            "mesh texture tables [140] belong to no joined mesh collection",
+        ),
+        (
+            super::super::MESH_WRAPPER_TYPE_GUID,
+            mesh_wrapper_record(262, 140, 104),
+            "mesh wrappers [140] name no mesh body that names them back",
+        ),
+        (
+            MESH_FEATURE_SCOPE_TYPE_GUID,
+            mesh_scope_record(263, 264, 140, &[104], 141, 112),
+            "mesh feature scopes [140] list a mesh body that does not name them back",
+        ),
+    ] {
+        let mut graph = synthetic_mesh_graph_with_body_count(false, 1);
+        register(&mut graph, type_guid, 140);
+        push_primary_frame(&mut graph.bytes, &mut graph.meta.records, 140, record);
+        let parsed = parse_mesh_graph(&graph);
+        assert_eq!(parsed.features[0].bodies().len(), 1);
+        let messages = parsed
+            .losses
+            .iter()
+            .map(|loss| (loss.code.local_code(), loss.message.as_str()))
+            .collect::<Vec<_>>();
+        assert_eq!(messages, [("mesh.record-unjoined", message)]);
+        assert!(parsed.unnamed_entries.is_empty());
+    }
+}
+
+/// An import scope whose bodies are all deleted lists no body.
+#[test]
+fn an_import_scope_without_a_body_is_no_leftover() {
+    let mut graph = synthetic_mesh_graph_with_body_count(false, 1);
+    register(&mut graph, MESH_FEATURE_SCOPE_TYPE_GUID, 140);
+    push_primary_frame(
+        &mut graph.bytes,
+        &mut graph.meta.records,
+        140,
+        mesh_scope_record(263, 264, 140, &[], 141, 112),
+    );
+    assert!(parse_mesh_graph(&graph).losses.is_empty());
+}
+
+/// Add record `index` to the registered type `type_guid`.
+fn register(graph: &mut SyntheticMeshGraph, type_guid: &str, index: u64) {
+    let row = graph
+        .meta
+        .types
+        .iter_mut()
+        .find(|row| row.type_guid.as_str() == type_guid)
+        .unwrap();
+    let mut entities = row.entities.values().copied().collect::<Vec<_>>();
+    entities.push(index);
+    row.entities = crate::records::identity::ReferenceRun::unlocated(entities);
 }
 
 #[test]

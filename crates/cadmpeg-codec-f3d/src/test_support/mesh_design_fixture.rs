@@ -3,6 +3,7 @@
 //! gives the records and §1.1.2 the `.paramesh` container.
 
 use super::streams_fixture::design_metastream_with_records;
+use super::timeline_fixture::{append_timeline, TIMELINE_TYPE};
 use super::zip_fixture::f3d_with_smbh_and_instance_properties_and_design_with_metastream_and_entries as f3d_with_entries;
 use super::{indexed_header, lp_ascii, lp_utf16, push_marked_reference, write_marked_reference};
 use crate::layout::{
@@ -36,10 +37,11 @@ const AUXILIARY: usize = 11;
 const OWNER_OF_COLLECTION: usize = 12;
 const OWNER_OF_BODY: usize = 13;
 const DIRECT_STATE: usize = 14;
+const FACE_GROUPS: usize = 15;
 
 /// Type GUID, base-type GUID, version and add-in of each record type, in the
 /// order of the indices above.
-const TYPES: [(&str, &str, u32, &str); 15] = [
+const TYPES: [(&str, &str, u32, &str); 16] = [
     (
         "A1BAA3F6-4B67-4A0D-BACC-75F38A2230F3",
         "130A0711-4E92-4FCD-AADE-B9C82238BB27",
@@ -130,6 +132,12 @@ const TYPES: [(&str, &str, u32, &str); 15] = [
         0,
         "Scene",
     ),
+    (
+        "CA2AE956-FD81-4EBD-A601-F93A0F335722",
+        "90B8D2C6-05BB-4D0F-89EF-83AAC46CA1FF",
+        3,
+        "Fusion",
+    ),
 ];
 
 /// The scope that a mesh body names.
@@ -156,6 +164,9 @@ pub(crate) struct MeshBodyCase {
     pub(crate) direct_state: bool,
     /// Whether the wrapper that the body names is stored.
     pub(crate) wrapped: bool,
+    /// Whether a `GenerateFaceGroups` scope names the current state and then
+    /// the earlier one. The import scope is then the item of a timeline.
+    pub(crate) face_groups: bool,
 }
 
 impl MeshBodyCase {
@@ -168,6 +179,7 @@ impl MeshBodyCase {
             scope: BodyScope::Import,
             direct_state: false,
             wrapped: true,
+            face_groups: false,
         }
     }
 }
@@ -403,6 +415,31 @@ fn push_import_scope(stream: &mut Stream, bodies: &[u32]) {
     stream.push(SCOPE, IMPORT_SCOPE, &payload);
 }
 
+/// The `GenerateFaceGroups` scope `index`, whose first mesh reference names the
+/// GUID record `related` and whose second names `source`.
+fn push_face_groups(stream: &mut Stream, index: u32, related: u32, source: u32) {
+    let mut payload = reference_after(10, BODY_OWNER);
+    payload.extend(reference_after(1, BODY_OWNER));
+    payload.extend_from_slice(&1_u32.to_le_bytes());
+    push_marked_reference(&mut payload, related);
+    push_marked_reference(&mut payload, source);
+    payload.extend_from_slice(&0_u32.to_le_bytes());
+    push_marked_reference(&mut payload, BODY_OWNER);
+    payload.push(0);
+    lp_utf16(&mut payload, "00000000-0000-0000-0000-000000000000");
+    payload.extend_from_slice(&[0; 3]);
+    counted(&mut payload, &[BODY_OWNER]);
+    payload.extend_from_slice(&u32::MAX.to_le_bytes());
+    lp_utf16(&mut payload, "GenerateFaceGroups");
+    let mut tail = [0; 77];
+    tail[..4].copy_from_slice(&1_u32.to_le_bytes());
+    tail[31..35].copy_from_slice(&u32::MAX.to_le_bytes());
+    payload.extend_from_slice(&tail);
+    indexed_header(&mut payload, tag(SCOPE_BASE), index);
+    payload.extend(reference_after(8, BODY_OWNER));
+    stream.push(FACE_GROUPS, index, &payload);
+}
+
 /// An archive whose Design stores `cases` and the container of each state.
 pub(crate) fn f3d_with_mesh_bodies(cases: &[MeshBodyCase]) -> Vec<u8> {
     let mut stream = Stream {
@@ -452,6 +489,18 @@ pub(crate) fn f3d_with_mesh_bodies(cases: &[MeshBodyCase]) -> Vec<u8> {
         if let Some(size) = case.earlier {
             containers.push((entry_name(first + 2), container(first + 2, size)));
         }
+        if case.face_groups {
+            push_face_groups(&mut stream, first + 9, *first, first + 2);
+        }
+    }
+    let timed = cases.iter().any(|case| case.face_groups);
+    if timed {
+        append_timeline(
+            &mut stream.bulk,
+            &mut stream.records,
+            TYPES.len(),
+            u64::from(IMPORT_SCOPE),
+        );
     }
 
     let types = TYPES
@@ -460,6 +509,7 @@ pub(crate) fn f3d_with_mesh_bodies(cases: &[MeshBodyCase]) -> Vec<u8> {
         .map(|((guid, base, version, add_in), entities)| {
             (*guid, *base, *version, *add_in, entities.as_slice())
         })
+        .chain(timed.then_some(TIMELINE_TYPE))
         .collect::<Vec<_>>();
     let entries = containers
         .iter()

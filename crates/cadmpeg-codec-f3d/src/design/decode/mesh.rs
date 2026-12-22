@@ -112,6 +112,26 @@ const MESH_BODY_OWNER_BASE_TYPE_GUID: &str = "A7AEA631-985B-4DD1-8CE2-DE2C-14B54
 const MESH_BODY_OWNER_TYPE_VERSION: u32 = 4;
 const MESH_CUT_SCOPE_TYPE_GUID: &str = "E3EB3760-4362-48D6-ABF3-698B0C12C5A9";
 const MESH_CUT_SCOPE_BASE_TYPE_GUID: &str = "90B8D2C6-05BB-4D0F-89EF-83AAC46CA1FF";
+/// The scope types of the mesh operations that store the GUID record of the
+/// geometry state that they make before that of the state that they take.
+const MESH_STATE_SCOPE_TYPE_GUIDS: [&str; 8] = [
+    // MeshPlaneCut
+    MESH_CUT_SCOPE_TYPE_GUID,
+    // MeshCombine
+    "EE0E56E8-5894-4D65-BAF4-9DAAF811307F",
+    // MeshReduce
+    "BE693D4C-741E-4794-A93E-5BFED71E9E13",
+    // MeshRepair
+    "68691143-5EE3-428E-9CD3-F728E4718559",
+    // MeshRemesh
+    "828DDA62-2750-447D-8728-06C9B7C2B117",
+    // MeshSmooth
+    "F84CD988-9696-458D-8AF3-795D12E6B9EF",
+    // MeshShell
+    "1514CDB8-BB81-4895-A953-7B12F4504F99",
+    // MeshReverseNormals
+    "4AB7A6BD-C40C-4C44-B7CA-0D415B6E4412",
+];
 const MESH_OPERATION_GROUP_TYPE_GUID: &str = "22975A91-16AD-4CC9-A5E4-B4F8B4C27881";
 const MESH_OPERATION_GROUP_BASE_TYPE_GUID: &str = "2CA5A1CD-C99B-4C9B-91AF-57989148E841";
 const MESH_OPERATION_MEMBER_TYPE_GUID: &str = "1AA9CC7B-5C34-45DA-AE14-0444E7F966F2";
@@ -1848,14 +1868,25 @@ fn mesh_geometry_scopes(
 ) -> HashMap<u32, u32> {
     let mut scopes = HashMap::new();
     for frame in primary_frames {
-        if frame.design_type.module != FUSION_MODULE {
+        if frame.design_type.module != FUSION_MODULE
+            || !MESH_STATE_SCOPE_TYPE_GUIDS.iter().any(|type_guid| {
+                frame
+                    .design_type
+                    .type_guid
+                    .as_str()
+                    .eq_ignore_ascii_case(type_guid)
+            })
+        {
             continue;
         }
+        let Some(record) = bytes.get(frame.start..frame.end) else {
+            continue;
+        };
         let Ok(scope) = u32::try_from(frame.entity_id) else {
             continue;
         };
-        let mut states = (frame.start..frame.end)
-            .filter_map(|at| exact_local_record_index(bytes, at))
+        let mut states = (0..record.len())
+            .filter_map(|at| exact_local_record_index(record, at))
             .filter(|index| guids.contains_key(index));
         let Some(made) = states.next() else {
             continue;
@@ -2014,28 +2045,151 @@ impl MeshBodyParts<'_> {
     }
 }
 
-/// The losses of the mesh bodies and texture tables that no joined mesh
-/// collection takes, each kind in ascending record order.
-fn mesh_leftover_losses(
-    mut bodies: Vec<u32>,
-    mut texture_tables: Vec<u32>,
-) -> Vec<cadmpeg_ir::report::loss::LossNote> {
-    bodies.sort_unstable();
-    texture_tables.sort_unstable();
-    let mut losses = bodies
-        .into_iter()
-        .map(|index| {
-            crate::loss::F3dLossCode::MeshRecordUnjoined.note(format!(
-                "mesh body {index} is in no mesh collection, so the design states no mesh for it"
-            ))
-        })
-        .collect::<Vec<_>>();
-    if !texture_tables.is_empty() {
-        losses.push(crate::loss::F3dLossCode::MeshRecordUnjoined.note(format!(
-            "mesh texture tables {texture_tables:?} belong to no joined mesh collection"
-        )));
+/// The record indices of the mesh records that no joined mesh collection uses
+/// and that no other loss names.
+#[derive(Default)]
+struct MeshLeftovers {
+    entry_names: Vec<u32>,
+    guids: Vec<u32>,
+    bodies: Vec<u32>,
+    texture_tables: Vec<u32>,
+    wrappers: Vec<u32>,
+    scopes: Vec<u32>,
+}
+
+impl MeshLeftovers {
+    /// The wrappers and scopes that do not belong to a parsed mesh body. The
+    /// mesh or the loss of a body stands for the wrapper and the scope that
+    /// the body names back. A scope without a body imports nothing.
+    fn unowned(
+        bodies: &HashMap<u32, MeshBodyRecord>,
+        wrappers: &HashMap<u32, MeshWrapperRecord>,
+        scopes: &HashMap<u32, MeshScopeRecord>,
+    ) -> Self {
+        Self {
+            wrappers: wrappers
+                .iter()
+                .filter(|(index, wrapper)| {
+                    bodies
+                        .get(&wrapper.body_record_index)
+                        .is_none_or(|body| body.wrapper_record_index != **index)
+                })
+                .map(|(index, _)| *index)
+                .collect(),
+            scopes: scopes
+                .iter()
+                .filter(|(index, scope)| {
+                    scope.body_records.iter().any(|body| {
+                        bodies
+                            .get(body)
+                            .is_none_or(|body| body.scope_record_index != Some(**index))
+                    })
+                })
+                .map(|(index, _)| *index)
+                .collect(),
+            ..Self::default()
+        }
     }
-    losses
+
+    /// Take the GUID and entry-name records that neither a joined body nor an
+    /// earlier geometry state uses. Returns the container names of the earlier
+    /// states, in ascending order.
+    fn take_states(
+        &mut self,
+        parts: &MeshBodyParts<'_>,
+        current_guids: &HashSet<u32>,
+        operation_guids: &HashSet<u32>,
+    ) -> Vec<String> {
+        let entry_of = |index: u32| {
+            let named = parts.guids.get(&index)?.entry_name_record_index;
+            let entry = parts.entry_names.get(&named)?;
+            (entry.guid_record_index == index).then_some((named, entry.entry.name()))
+        };
+        let (mut used_entries, joined_names): (HashSet<_>, HashSet<_>) = current_guids
+            .union(operation_guids)
+            .filter_map(|index| entry_of(*index))
+            .unzip();
+        let mut earlier = Vec::new();
+        for index in parts.guids.keys().copied() {
+            if current_guids.contains(&index) {
+                continue;
+            }
+            match entry_of(index) {
+                Some((entry, name))
+                    if operation_guids.contains(&index) || !joined_names.contains(name) =>
+                {
+                    used_entries.insert(entry);
+                    earlier.push(name.to_owned());
+                }
+                _ => self.guids.push(index),
+            }
+        }
+        self.entry_names.extend(
+            parts
+                .entry_names
+                .keys()
+                .filter(|index| !used_entries.contains(index)),
+        );
+        earlier.sort_unstable();
+        earlier
+    }
+
+    /// One loss for each body and one for each other kind that has leftovers,
+    /// with the records in ascending order.
+    fn losses(mut self) -> Vec<cadmpeg_ir::report::loss::LossNote> {
+        for records in [
+            &mut self.entry_names,
+            &mut self.guids,
+            &mut self.bodies,
+            &mut self.texture_tables,
+            &mut self.wrappers,
+            &mut self.scopes,
+        ] {
+            records.sort_unstable();
+        }
+        let code = crate::loss::F3dLossCode::MeshRecordUnjoined;
+        let mut losses = self
+            .bodies
+            .iter()
+            .map(|index| {
+                code.note(format!(
+                    "mesh body {index} is in no joined mesh collection, so the design states no mesh for it"
+                ))
+            })
+            .collect::<Vec<_>>();
+        for (kind, records, reason) in [
+            (
+                "entry-name records",
+                &self.entry_names,
+                "belong to no joined mesh body and to no mesh state of their own",
+            ),
+            (
+                "GUID records",
+                &self.guids,
+                "belong to no joined mesh body and to no mesh state of their own",
+            ),
+            (
+                "texture tables",
+                &self.texture_tables,
+                "belong to no joined mesh collection",
+            ),
+            (
+                "wrappers",
+                &self.wrappers,
+                "name no mesh body that names them back",
+            ),
+            (
+                "feature scopes",
+                &self.scopes,
+                "list a mesh body that does not name them back",
+            ),
+        ] {
+            if !records.is_empty() {
+                losses.push(code.note(format!("mesh {kind} {records:?} {reason}")));
+            }
+        }
+        losses
+    }
 }
 
 fn mesh_collection_indices(collections: &[MeshCollectionRecord]) -> HashSet<u32> {
@@ -2290,7 +2444,9 @@ where
         )?,
     };
     let geometry_scopes = mesh_geometry_scopes(bytes, primary_frames, &guids);
+    let mut leftovers = MeshLeftovers::unowned(&bodies, &wrappers, &scopes);
     let mut current_guids = HashSet::new();
+    let mut operation_guids = HashSet::new();
     let mut parts = MeshBodyParts {
         bytes,
         guids,
@@ -2499,6 +2655,7 @@ where
                         continue;
                     }
                 };
+                operation_guids.insert(body.guid.record().record_index());
                 operation_bodies.push(DesignMeshOperationBody {
                     scope: relation.scope,
                     group: relation.group,
@@ -2557,21 +2714,13 @@ where
             "a {kind} record does not parse and stays in the native stream: {error}"
         )));
     }
-    losses.extend(mesh_leftover_losses(
-        bodies.into_keys().collect(),
-        texture_tables.into_keys().collect(),
-    ));
-    let mut unnamed = parts
-        .guids
-        .iter()
-        .filter(|(index, _)| !current_guids.contains(index))
-        .filter_map(|(_, guid)| parts.entry_names.get(&guid.entry_name_record_index))
-        .map(|entry| entry.entry.name().to_owned())
-        .collect::<Vec<_>>();
-    unnamed.sort_unstable();
+    leftovers.bodies = bodies.into_keys().collect();
+    leftovers.texture_tables = texture_tables.into_keys().collect();
+    let unnamed_entries = leftovers.take_states(&parts, &current_guids, &operation_guids);
+    losses.extend(leftovers.losses());
     Ok(MeshGraph {
         features,
-        unnamed_entries: unnamed,
+        unnamed_entries,
         losses,
         collections_joined,
     })

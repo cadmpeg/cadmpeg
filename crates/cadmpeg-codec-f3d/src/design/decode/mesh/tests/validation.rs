@@ -119,24 +119,40 @@ fn validation_accepts_a_collection_with_an_unjoined_body() {
 
 #[test]
 fn mesh_leftovers_are_listed_in_ascending_order() {
-    let messages = |bodies: &[u32], texture_tables: &[u32]| {
-        super::super::mesh_leftover_losses(bodies.to_vec(), texture_tables.to_vec())
+    use super::super::MeshLeftovers;
+    let messages = |leftovers: MeshLeftovers| {
+        leftovers
+            .losses()
             .into_iter()
-            .map(|note| note.message)
+            .map(|note| {
+                assert_eq!(note.code.local_code(), "mesh.record-unjoined");
+                note.message
+            })
             .collect::<Vec<_>>()
     };
-    assert!(messages(&[], &[]).is_empty());
+    assert!(messages(MeshLeftovers::default()).is_empty());
     let expected = [
-        "mesh body 7 is in no mesh collection, so the design states no mesh for it",
-        "mesh body 212 is in no mesh collection, so the design states no mesh for it",
-        "mesh body 357 is in no mesh collection, so the design states no mesh for it",
-        "mesh texture tables [211, 356] belong to no joined mesh collection",
+        "mesh body 7 is in no joined mesh collection, so the design states no mesh for it",
+        "mesh body 212 is in no joined mesh collection, so the design states no mesh for it",
+        "mesh body 357 is in no joined mesh collection, so the design states no mesh for it",
+        "mesh entry-name records [8, 213, 358] belong to no joined mesh body and to no mesh state of their own",
+        "mesh GUID records [9, 214, 359] belong to no joined mesh body and to no mesh state of their own",
+        "mesh texture tables [10, 215, 360] belong to no joined mesh collection",
+        "mesh wrappers [11, 216, 361] name no mesh body that names them back",
+        "mesh feature scopes [12, 217, 362] list a mesh body that does not name them back",
     ];
-    for (bodies, texture_tables) in [
-        ([357, 7, 212], [356, 211]),
-        ([212, 357, 7], [211, 356]),
-        ([7, 212, 357], [356, 211]),
-    ] {
-        assert_eq!(messages(&bodies, &texture_tables), expected);
+    for order in [[357, 7, 212], [212, 357, 7], [7, 212, 357]] {
+        let records = |kind: u32| order.map(|record| record + kind).to_vec();
+        assert_eq!(
+            messages(MeshLeftovers {
+                bodies: records(0),
+                entry_names: records(1),
+                guids: records(2),
+                texture_tables: records(3),
+                wrappers: records(4),
+                scopes: records(5),
+            }),
+            expected
+        );
     }
 }
