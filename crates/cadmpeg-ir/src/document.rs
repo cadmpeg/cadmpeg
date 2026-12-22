@@ -59,6 +59,10 @@ impl<T: crate::document::records::RecordWeight> crate::document::records::Record
     for UnknownProjection<T>
 {
     const HEAVY: bool = T::HEAVY;
+
+    fn weight(&self) -> usize {
+        self.0.weight()
+    }
 }
 
 /// Every neutral arena with its [`ArenaClass`] token (`model`, `design`, or
@@ -337,12 +341,48 @@ impl Serialize for SurfaceWire<'_> {
 
 impl crate::document::records::RecordWeight for SurfaceWire<'_> {
     const HEAVY: bool = false;
+
+    fn weight(&self) -> usize {
+        use crate::geometry::SolvedSurfaceGeometry;
+        let n = match &self.0.geometry {
+            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(n))
+            | SurfaceGeometry::Procedural {
+                cache: Some(SolvedSurfaceGeometry::Nurbs(n)),
+                ..
+            } => n.u_count().saturating_mul(n.v_count()),
+            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Polygonal(p))
+            | SurfaceGeometry::Procedural {
+                cache: Some(SolvedSurfaceGeometry::Polygonal(p)),
+                ..
+            } => p.vertices().len().saturating_add(p.triangles().len()),
+            _ => 0,
+        };
+        1 + n / 32
+    }
 }
 
 struct CurveWire<'a>(&'a Curve);
 
 impl crate::document::records::RecordWeight for CurveWire<'_> {
     const HEAVY: bool = false;
+
+    fn weight(&self) -> usize {
+        use crate::geometry::SolvedCurveGeometry;
+        let n = match &self.0.geometry {
+            CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(n))
+            | CurveGeometry::Procedural {
+                cache: Some(SolvedCurveGeometry::Nurbs(n)),
+                ..
+            } => n.pole_count(),
+            CurveGeometry::Solved(SolvedCurveGeometry::Polyline(p))
+            | CurveGeometry::Procedural {
+                cache: Some(SolvedCurveGeometry::Polyline(p)),
+                ..
+            } => p.point_count(),
+            _ => 0,
+        };
+        1 + n / 32
+    }
 }
 
 impl Serialize for CurveWire<'_> {
@@ -589,11 +629,37 @@ macro_rules! impl_record_weights {
     (@one evaluations, $ty:ty) => {
         impl crate::document::records::RecordWeight for $ty {
             const HEAVY: bool = true;
+
+            fn weight(&self) -> usize {
+                self.content.as_ref().map_or(1, |c| {
+                    1usize
+                        .saturating_add(c.delta.records.entity_count())
+                        .saturating_add(c.delta.removed.len())
+                        .saturating_add(c.delta.names.len())
+                        .saturating_add(c.delta.owners.len())
+                        .saturating_add(c.delta.members.len())
+                        .saturating_add(c.delta.instance_bodies.len())
+                        .saturating_add(c.delta.poses.len())
+                })
+            }
         }
     };
     (@one states, $ty:ty) => {
         impl crate::document::records::RecordWeight for $ty {
             const HEAVY: bool = true;
+
+            fn weight(&self) -> usize {
+                self.content.as_ref().map_or(1, |c| {
+                    1usize
+                        .saturating_add(c.delta.records.entity_count())
+                        .saturating_add(c.delta.removed.len())
+                        .saturating_add(c.delta.names.len())
+                        .saturating_add(c.delta.owners.len())
+                        .saturating_add(c.delta.members.len())
+                        .saturating_add(c.delta.instance_bodies.len())
+                        .saturating_add(c.delta.poses.len())
+                })
+            }
         }
     };
     (@one $other:ident, $ty:ty) => {
