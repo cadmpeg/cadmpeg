@@ -1149,6 +1149,9 @@ pub(crate) struct DesignMeshBody {
     /// The operation scope that changed the body to its current geometry. A
     /// body that is newer than the scope took that geometry as it is.
     pub(crate) geometry_scope_record_index: Option<u32>,
+    /// A scope that names the current geometry state of the body and whose
+    /// effect on that state is not settled.
+    pub(crate) unsettled_scope_record_index: Option<u32>,
     pub(crate) words: DesignMeshBodyWords,
     pub(crate) split_streams: Vec<DesignMeshSplitStream>,
     pub(crate) face_group_metadata: Option<DesignMeshFaceGroups>,
@@ -1196,6 +1199,12 @@ struct DesignMeshBodyWire {
         deserialize_with = "deserialize_geometry_scope_record_index"
     )]
     geometry_scope_record_index: Option<u32>,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_unsettled_scope_record_index"
+    )]
+    unsettled_scope_record_index: Option<u32>,
     body_words: DesignMeshBodyWords,
     body_words_offset: u64,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -1363,6 +1372,11 @@ cadmpeg_core::named_optional_field!(
     u32,
     "geometry_scope_record_index"
 );
+cadmpeg_core::named_optional_field!(
+    deserialize_unsettled_scope_record_index,
+    u32,
+    "unsettled_scope_record_index"
+);
 cadmpeg_core::named_optional_field!(deserialize_scope_record_index, u32, "scope_record_index");
 cadmpeg_core::named_optional_field!(
     deserialize_face_group_metadata,
@@ -1446,6 +1460,7 @@ impl From<DesignMeshBody> for DesignMeshBodyWire {
             scope_record_index: value.scope_record_index,
             scope_body_ordinal: value.scope_body_ordinal,
             geometry_scope_record_index: value.geometry_scope_record_index,
+            unsettled_scope_record_index: value.unsettled_scope_record_index,
             body_words_offset: value.placement.record().byte_offset()
                 + u64_from_index(crate::layout::paramesh_mesh_body_join_prefix::BODY_WORD),
             body_words: value.words,
@@ -1665,6 +1680,7 @@ impl DesignMeshBody {
             scope_record_index: value.scope_record_index,
             scope_body_ordinal: value.scope_body_ordinal,
             geometry_scope_record_index: value.geometry_scope_record_index,
+            unsettled_scope_record_index: value.unsettled_scope_record_index,
             words: value.body_words,
             split_streams: value.split_streams,
             face_group_metadata: value.face_group_metadata,

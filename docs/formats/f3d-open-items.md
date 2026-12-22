@@ -4130,7 +4130,7 @@ A compact Sketch-point termination of an Extrude is tracked in DR-480.
 
 **Conflict.** The user-facing tolerance is described as a proportion of mesh extent; the native parameter is dimensioned as length.
 
-**Note.** The design states no operation for these scopes and reports `feature.native-value-omitted`. The native records keep the method, the tolerance, the mesh references, the settings and the UUID run. A mesh import keeps the mesh of a body whose GUID record a face-group scope names.
+**Note.** The design states no operation for these scopes and reports `feature.native-value-omitted`. The native records keep the method, the tolerance, the mesh references, the settings and the UUID run. A mesh import states the current mesh of a body whose GUID record a face-group scope names, also where an earlier operation changed that mesh, and reports `feature.mesh-import-state-assumed`.
 
 ### DR-493. Partial PathPattern seed and placement semantics
 

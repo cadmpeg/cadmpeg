@@ -250,6 +250,47 @@ fn a_mesh_import_leaves_the_mesh_of_a_later_operation_to_that_operation() {
     assert!(unresolved(&import(&[0, 1])));
 }
 
+/// The import charges an assumption for the mesh that it states, and none for
+/// the mesh that it leaves to a later operation.
+#[test]
+fn a_mesh_import_assumes_the_state_that_an_unsettled_scope_names() {
+    let import = |changed: Option<usize>, unsettled: &[usize]| {
+        let mut document = Document::new([scope(DesignFeatureKind::BaseMeshFeature)]);
+        let mut feature = mesh_feature_fixture(
+            &format!("{STREAM}:design-mesh-feature#{SCOPE}"),
+            SCOPE,
+            &[
+                Some("f3d:model:tessellation#1"),
+                Some("f3d:model:tessellation#2"),
+            ],
+        );
+        if let Some(ordinal) = changed {
+            let body = feature.body_at_mut(ordinal).expect("mesh body");
+            body.geometry_scope_record_index = Some(SCOPE + 1);
+        }
+        for ordinal in unsettled {
+            let body = feature.body_at_mut(*ordinal).expect("mesh body");
+            body.unsettled_scope_record_index = Some(SCOPE + 2);
+        }
+        document.records.design_mesh_features.push(feature);
+        let stated = document.stated();
+        let FeatureOperation::Stored { tessellations, .. } = &stated.operation else {
+            panic!("expected stored geometry")
+        };
+        let charged = stated
+            .losses
+            .iter()
+            .filter(|loss| loss.code == F3dLossCode::FeatureMeshImportStateAssumed.kind())
+            .count();
+        (tessellations.len(), charged)
+    };
+    assert_eq!(import(None, &[]), (2, 0));
+    assert_eq!(import(None, &[1]), (2, 1));
+    assert_eq!(import(None, &[0, 1]), (2, 2));
+    assert_eq!(import(Some(0), &[0]), (1, 0));
+    assert_eq!(import(Some(0), &[1]), (1, 1));
+}
+
 #[test]
 fn a_form_states_its_cages_where_every_one_is_read() {
     let cage = |key: u32| SubdSurface {

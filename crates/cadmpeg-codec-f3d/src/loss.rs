@@ -445,6 +445,9 @@ pub(crate) enum F3dLossCode {
     /// No single decoded history holds a body, so changes after its last feature are not checked.
     FeatureBodyHistoryUnread,
     FeatureOwnedBodyPairingAssumed,
+    /// A mesh import states the current mesh of a body although a scope with no
+    /// settled effect names its geometry state.
+    FeatureMeshImportStateAssumed,
     FeatureDerivedInstanceComponentInsertAssumed,
     FeatureComponentInsertMembershipAssumed,
     FeatureDerivedInstanceSourcesUnresolved,
@@ -1714,6 +1717,7 @@ impl F3dLossCode {
             Self::FeatureBodyHistoryOwnerUnresolved => "feature.body-history-owner-unresolved",
             Self::FeatureBodyHistoryUnread => "feature.body-history-unread",
             Self::FeatureOwnedBodyPairingAssumed => "feature.owned-body-pairing-assumed",
+            Self::FeatureMeshImportStateAssumed => "feature.mesh-import-state-assumed",
             Self::FeatureDerivedInstanceComponentInsertAssumed => {
                 "feature.derived-instance-component-insert-assumed"
             }
@@ -2696,6 +2700,7 @@ impl F3dLossCode {
             | Self::FeatureHistoryBodyBounded
             | Self::FeatureHistoryBodyUndecoded
             | Self::FeatureOwnedBodyPairingAssumed
+            | Self::FeatureMeshImportStateAssumed
             | Self::FeatureOutputBodyUnbound
             | Self::FeatureOutputStateChainUnbound
             | Self::FeatureDerivedInstanceComponentInsertAssumed
@@ -3333,6 +3338,7 @@ impl F3dLossCode {
             | Self::FeatureHistoryBodyBounded
             | Self::FeatureHistoryBodyUndecoded
             | Self::FeatureOwnedBodyPairingAssumed
+            | Self::FeatureMeshImportStateAssumed
             | Self::FeatureOutputBodyUnbound
             | Self::FeatureOutputStateChainUnbound
             | Self::FeatureDerivedInstanceComponentInsertAssumed
@@ -4142,6 +4148,7 @@ mod tests {
                 "feature.body-history-owner-unresolved",
                 "feature.body-history-unread",
                 "feature.owned-body-pairing-assumed",
+                "feature.mesh-import-state-assumed",
                 "feature.derived-instance-component-insert-assumed",
                 "feature.component-insert-membership-assumed",
                 "feature.derived-instance-sources-unresolved",

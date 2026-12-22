@@ -175,21 +175,31 @@ fn a_body_without_its_wrapper_costs_its_own_mesh() {
 }
 
 /// The meaning of the two mesh references of a face-group scope is not
-/// settled. The import keeps the mesh of a body whose state it names.
+/// settled. The import keeps the current mesh of a body whose state it names,
+/// also after a reduce, and charges the assumption.
 #[test]
 fn a_mesh_import_keeps_the_mesh_of_a_body_that_a_face_group_scope_names() {
-    let grouped = |size, earlier| MeshBodyCase {
+    let earlier = |size, earlier| MeshBodyCase {
         earlier: Some(earlier),
-        face_groups: true,
         ..MeshBodyCase::imported(size)
+    };
+    let grouped = |size, before| MeshBodyCase {
+        face_groups: true,
+        ..earlier(size, before)
+    };
+    let reduced = MeshBodyCase {
+        reduced: Some(6.0),
+        ..grouped(2.0, 3.0)
     };
     for cases in [
         &[grouped(2.0, 3.0)][..],
+        &[reduced][..],
         &[
             MeshBodyCase::imported(2.0),
             grouped(3.0, 4.0),
             MeshBodyCase::imported(5.0),
-        ],
+        ][..],
+        &[grouped(2.0, 3.0), earlier(4.0, 5.0)][..],
     ] {
         let result = super::decode(f3d_with_mesh_bodies(cases));
         let ir = result.ir();
@@ -219,5 +229,12 @@ fn a_mesh_import_keeps_the_mesh_of_a_body_that_a_face_group_scope_names() {
             .collect::<Vec<_>>();
         imported.sort_unstable();
         assert_eq!(imported, meshes);
+        let charged = result
+            .report()
+            .losses
+            .iter()
+            .filter(|loss| loss.code.local_code() == "feature.mesh-import-state-assumed")
+            .count();
+        assert_eq!(charged, 1);
     }
 }

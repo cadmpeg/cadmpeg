@@ -38,10 +38,11 @@ const OWNER_OF_COLLECTION: usize = 12;
 const OWNER_OF_BODY: usize = 13;
 const DIRECT_STATE: usize = 14;
 const FACE_GROUPS: usize = 15;
+const REDUCE: usize = 16;
 
 /// Type GUID, base-type GUID, version and add-in of each record type, in the
 /// order of the indices above.
-const TYPES: [(&str, &str, u32, &str); 16] = [
+const TYPES: [(&str, &str, u32, &str); 17] = [
     (
         "A1BAA3F6-4B67-4A0D-BACC-75F38A2230F3",
         "130A0711-4E92-4FCD-AADE-B9C82238BB27",
@@ -138,6 +139,12 @@ const TYPES: [(&str, &str, u32, &str); 16] = [
         3,
         "Fusion",
     ),
+    (
+        "BE693D4C-741E-4794-A93E-5BFED71E9E13",
+        "90B8D2C6-05BB-4D0F-89EF-83AAC46CA1FF",
+        2,
+        "Fusion",
+    ),
 ];
 
 /// The scope that a mesh body names.
@@ -167,6 +174,9 @@ pub(crate) struct MeshBodyCase {
     /// Whether a `GenerateFaceGroups` scope names the current state and then
     /// the earlier one. The import scope is then the item of a timeline.
     pub(crate) face_groups: bool,
+    /// The leg of the state from which a `MeshReduce` scope made the earlier
+    /// one.
+    pub(crate) reduced: Option<f32>,
 }
 
 impl MeshBodyCase {
@@ -180,6 +190,7 @@ impl MeshBodyCase {
             direct_state: false,
             wrapped: true,
             face_groups: false,
+            reduced: None,
         }
     }
 }
@@ -424,20 +435,27 @@ fn push_face_groups(stream: &mut Stream, index: u32, related: u32, source: u32) 
     push_marked_reference(&mut payload, related);
     push_marked_reference(&mut payload, source);
     payload.extend_from_slice(&0_u32.to_le_bytes());
+    push_operation_scope(stream, FACE_GROUPS, "GenerateFaceGroups", index, payload);
+}
+
+/// The scope `index` of the operation `name`: its `prefix`, then the common
+/// scope payload.
+fn push_operation_scope(stream: &mut Stream, kind: usize, name: &str, index: u32, prefix: Vec<u8>) {
+    let mut payload = prefix;
     push_marked_reference(&mut payload, BODY_OWNER);
     payload.push(0);
     lp_utf16(&mut payload, "00000000-0000-0000-0000-000000000000");
     payload.extend_from_slice(&[0; 3]);
     counted(&mut payload, &[BODY_OWNER]);
     payload.extend_from_slice(&u32::MAX.to_le_bytes());
-    lp_utf16(&mut payload, "GenerateFaceGroups");
+    lp_utf16(&mut payload, name);
     let mut tail = [0; 77];
     tail[..4].copy_from_slice(&1_u32.to_le_bytes());
     tail[31..35].copy_from_slice(&u32::MAX.to_le_bytes());
     payload.extend_from_slice(&tail);
     indexed_header(&mut payload, tag(SCOPE_BASE), index);
     payload.extend(reference_after(8, BODY_OWNER));
-    stream.push(FACE_GROUPS, index, &payload);
+    stream.push(kind, index, &payload);
 }
 
 /// An archive whose Design stores `cases` and the container of each state.
@@ -488,6 +506,14 @@ pub(crate) fn f3d_with_mesh_bodies(cases: &[MeshBodyCase]) -> Vec<u8> {
         containers.push((entry_name(*first), container(*first, case.size)));
         if let Some(size) = case.earlier {
             containers.push((entry_name(first + 2), container(first + 2, size)));
+        }
+        if let Some(size) = case.reduced {
+            let oldest = first + 10;
+            push_state(&mut stream, oldest);
+            containers.push((entry_name(oldest), container(oldest, size)));
+            let mut prefix = reference_after(10, first + 2);
+            push_marked_reference(&mut prefix, oldest);
+            push_operation_scope(&mut stream, REDUCE, "MeshReduce", first + 12, prefix);
         }
         if case.face_groups {
             push_face_groups(&mut stream, first + 9, *first, first + 2);

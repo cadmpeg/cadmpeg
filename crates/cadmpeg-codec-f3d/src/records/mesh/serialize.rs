@@ -73,6 +73,8 @@ impl Serialize for BodyRef<'_> {
             scope_body_ordinal: Option<u32>,
             #[serde(skip_serializing_if = "Option::is_none")]
             geometry_scope_record_index: Option<u32>,
+            #[serde(skip_serializing_if = "Option::is_none")]
+            unsettled_scope_record_index: Option<u32>,
             body_words: &'a super::DesignMeshBodyWords,
             body_words_offset: u64,
             #[serde(skip_serializing_if = "<[super::DesignMeshSplitStream]>::is_empty")]
@@ -144,6 +146,7 @@ impl Serialize for BodyRef<'_> {
             scope_record_index: body.scope_record_index,
             scope_body_ordinal: body.scope_body_ordinal,
             geometry_scope_record_index: body.geometry_scope_record_index,
+            unsettled_scope_record_index: body.unsettled_scope_record_index,
             body_words: &body.words,
             body_words_offset: body.placement.record().byte_offset()
                 + u64_from_index(crate::layout::paramesh_mesh_body_join_prefix::BODY_WORD),

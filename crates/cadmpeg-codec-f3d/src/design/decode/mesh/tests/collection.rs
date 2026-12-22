@@ -547,6 +547,14 @@ fn geometry_scopes(feature: &crate::records::mesh::DesignMeshFeature) -> Vec<Opt
         .collect()
 }
 
+fn unsettled_scopes(feature: &crate::records::mesh::DesignMeshFeature) -> Vec<Option<u32>> {
+    feature
+        .bodies()
+        .iter()
+        .map(|body| body.unsettled_scope_record_index)
+        .collect()
+}
+
 /// An operation scope names the state that it makes before the state that it
 /// takes. A scope that names one state, once or twice, makes no mesh. A body
 /// that is newer than the scope holds a copy of the state.
@@ -569,6 +577,7 @@ fn an_operation_scope_changes_the_older_bodies_to_the_first_state_that_it_names(
         let parsed = parse_mesh_graph(&graph);
         let feature = &parsed.features[0];
         assert_eq!(geometry_scopes(feature), made, "{states:?}");
+        assert_eq!(unsettled_scopes(feature), [None, None], "{states:?}");
         let wire = json::to_value(feature).unwrap();
         assert_eq!(
             json::from_value::<crate::records::mesh::DesignMeshFeature>(wire).unwrap(),
@@ -578,17 +587,31 @@ fn an_operation_scope_changes_the_older_bodies_to_the_first_state_that_it_names(
 }
 
 /// The two mesh references of a face-group scope have no settled order, and an
-/// unknown scope type has no known references.
+/// unknown scope type has no known references. The bodies whose state such a
+/// scope names keep the scope.
 #[test]
 fn only_a_mesh_operation_that_makes_a_state_changes_a_body() {
     let changed = |type_guid: &str| {
         let mut graph = synthetic_mesh_graph_with_body_count(false, 2);
         push_state_scope(&mut graph, type_guid, 122, &[103, 116]);
-        geometry_scopes(&parse_mesh_graph(&graph).features[0])
+        let feature = parse_mesh_graph(&graph).features.remove(0);
+        let wire = json::to_value(&feature).unwrap();
+        assert_eq!(
+            json::from_value::<crate::records::mesh::DesignMeshFeature>(wire).unwrap(),
+            feature
+        );
+        (geometry_scopes(&feature), unsettled_scopes(&feature))
     };
+    let expected =
+        |made: [Option<u32>; 2], unsettled: [Option<u32>; 2]| (made.to_vec(), unsettled.to_vec());
     for made in super::super::MESH_STATE_SCOPE_TYPE_GUIDS {
-        assert_eq!(changed(made), [Some(122), None], "{made}");
-        assert_eq!(changed(&made.to_lowercase()), [Some(122), None], "{made}");
+        for spelling in [made.to_owned(), made.to_lowercase()] {
+            assert_eq!(
+                changed(&spelling),
+                expected([Some(122), None], [None, None]),
+                "{spelling}"
+            );
+        }
     }
     for other in [
         // GenerateFaceGroups
@@ -597,7 +620,28 @@ fn only_a_mesh_operation_that_makes_a_state_changes_a_body() {
         "8136D47E-3955-4682-8BD7-B353B7B45624",
         "00000000-0000-4000-8000-000000000002",
     ] {
-        assert_eq!(changed(other), [None, None], "{other}");
+        assert_eq!(
+            changed(other),
+            expected([None, None], [Some(122), Some(122)]),
+            "{other}"
+        );
+    }
+}
+
+/// A face-group scope is unsettled also where it names one state. Another scope
+/// that names one state only uses it.
+#[test]
+fn a_scope_that_names_one_state_is_unsettled_only_for_face_groups() {
+    for (type_guid, unsettled) in [
+        ("CA2AE956-FD81-4EBD-A601-F93A0F335722", Some(122)),
+        // MeshSection
+        ("8FFFCBD2-7102-4A62-BCA0-8229A3C3B9DB", None),
+    ] {
+        let mut graph = synthetic_mesh_graph_with_body_count(false, 2);
+        push_state_scope(&mut graph, type_guid, 122, &[103]);
+        let feature = parse_mesh_graph(&graph).features.remove(0);
+        assert_eq!(geometry_scopes(&feature), [None, None]);
+        assert_eq!(unsettled_scopes(&feature), [unsettled, None]);
     }
 }
 
@@ -613,7 +657,7 @@ fn a_state_reference_that_crosses_the_end_of_its_scope_is_not_read() {
     let guids = guid_records(&graph);
     let mut frames = super::super::design_primary_frames(&graph.bytes, &graph.meta).unwrap();
     let scopes = |frames: &[super::super::DesignPrimaryFrame<'_>]| {
-        super::super::mesh_geometry_scopes(&graph.bytes, frames, &guids)
+        super::super::mesh_state_scopes(&graph.bytes, frames, &guids).made
     };
     assert_eq!(scopes(&frames).get(&103), Some(&122));
     let scope = frames
