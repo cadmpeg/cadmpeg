@@ -165,6 +165,22 @@ struct StoredSet {
     padding_holds_bytes: bool,
 }
 
+/// A nullable reference of a current set frame.
+#[derive(Clone, Copy)]
+enum Nullable {
+    Absent,
+    Record(u32),
+}
+
+impl Nullable {
+    fn record(self) -> Option<u32> {
+        match self {
+            Self::Absent => None,
+            Self::Record(record) => Some(record),
+        }
+    }
+}
+
 /// Reads the members of a current set frame in stored order.
 struct Members<'a>(View<'a>);
 
@@ -178,21 +194,21 @@ impl Members<'_> {
     }
 
     /// A marked reference, or the zero byte of an absent one.
-    fn reference(&mut self) -> Option<Option<u32>> {
+    fn reference(&mut self) -> Option<Nullable> {
         match self.0.u8()? {
-            0 => return Some(None),
+            0 => return Some(Nullable::Absent),
             1 => {}
             _ => return None,
         }
         let target = self.0.u32_le()?;
         self.zeros(REFERENCE_LEN - 5)?;
-        Some(Some(target))
+        Some(Nullable::Record(target))
     }
 
     fn run(&mut self) -> Option<Vec<u32>> {
         let stored = self.0.u32_le()?;
         let count = self.0.counted(u64::from(stored), REFERENCE_LEN)?.get();
-        (0..count).map(|_| self.reference().flatten()).collect()
+        (0..count).map(|_| self.reference()?.record()).collect()
     }
 
     /// Whether four padding bytes hold a value.
@@ -220,19 +236,19 @@ fn current_set(bytes: &[u8], start: usize) -> Option<StoredSet> {
     let curvature_continuity = flag(flags::CURVATURE_CONTINUITY)?;
     let tangent_chain = flag(flags::TANGENT_CHAIN)?;
     let mut members = Members(view);
-    let chord = members.reference()?;
-    let group_record_index = members.reference()??;
+    let chord = members.reference()?.record();
+    let group_record_index = members.reference()?.record()?;
     members.zeros(1)?;
-    let offsets = [members.reference()?, members.reference()?];
+    let offsets = [members.reference()?.record(), members.reference()?.record()];
     members.zeros(4)?;
     let positions = members.run()?;
     members.zeros(4)?;
     let radii = members.run()?;
     members.zeros(4)?;
-    let radius = members.reference()?;
+    let radius = members.reference()?.record();
     let mut padding_holds_bytes = members.padding()?;
     let ordinal = members.0.u32_le()?;
-    let tangency_weight_owner_record_index = members.reference()??;
+    let tangency_weight_owner_record_index = members.reference()?.record()?;
     padding_holds_bytes |= members.padding()?;
     let law = match (
         [two_offsets, chordal, constant],

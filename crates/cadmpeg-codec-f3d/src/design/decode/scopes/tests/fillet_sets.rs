@@ -845,9 +845,9 @@ impl Current<'_> {
         let nullable = |target: Option<u32>| target.map_or_else(|| vec![0], reference);
         let run = |targets: &[u32]| {
             let mut bytes = u32::try_from(targets.len()).unwrap().to_le_bytes().to_vec();
-            targets
-                .iter()
-                .for_each(|target| bytes.extend(reference(*target)));
+            for target in targets {
+                bytes.extend(reference(*target));
+            }
             bytes
         };
         let mut frame = header(b"350", SET);

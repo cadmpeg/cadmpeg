@@ -31,6 +31,19 @@ enum Kind {
     Companion,
 }
 
+impl Kind {
+    /// The place of the kind in [`TYPES`].
+    fn place(self) -> usize {
+        match self {
+            Self::Set => 0,
+            Self::Group => 1,
+            Self::Owner => 2,
+            Self::Parameter => 3,
+            Self::Companion => 4,
+        }
+    }
+}
+
 /// The law of a set, with sizes in centimetres.
 #[derive(Clone)]
 pub(crate) enum Law {
@@ -77,12 +90,12 @@ struct Stream {
 
 impl Stream {
     fn class(&self, kind: Kind) -> [u8; 3] {
-        let class = self.first_class + kind as usize;
+        let class = self.first_class + kind.place();
         class.to_string().as_bytes().try_into().expect("class tag")
     }
 
     fn register(&mut self, kind: Kind, record: u32) {
-        self.entities[kind as usize].push(u64::from(record));
+        self.entities[kind.place()].push(u64::from(record));
     }
 
     fn append(&mut self, kind: Kind, record: u32, body: &[u8]) {

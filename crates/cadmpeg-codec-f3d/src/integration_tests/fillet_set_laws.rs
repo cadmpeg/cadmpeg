@@ -53,7 +53,7 @@ fn decoded(sets: &[Set]) -> (Value, Vec<Value>, usize) {
 
 /// The size of `set`, in millimetres, and its profile.
 fn assert_set(ir: &Value, set: &Value, kind: &str, sizes: &[f64], profile: &str) {
-    let section = &set["value"]["section"];
+    let section = &set["section"];
     let size = &section["size"];
     assert_eq!(size["kind"], kind, "{set}");
     let stated = match kind {
