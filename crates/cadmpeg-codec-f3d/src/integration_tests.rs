@@ -26,6 +26,7 @@ mod extrude_through_all;
 mod f30_placements;
 mod feature_input_geometry;
 mod fusion_box_primitives;
+mod fusion_chamfer_sides;
 mod fusion_circular_patterns;
 mod fusion_coils;
 mod fusion_combine_middle_lists;
