@@ -173,10 +173,6 @@ fn targets(source: &mut Source<'_>) -> Targets {
             ),
         );
     }
-    source.assume(
-        F3dLossCode::HoleParticipantBodiesAssumed,
-        "the members of its participant group are read as every body that the hole cuts (DR-4207)",
-    );
     Targets::Selected(source.members(Some(group), BODIES))
 }
 
