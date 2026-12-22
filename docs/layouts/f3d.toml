@@ -5697,6 +5697,42 @@ source = "spec"
 anchor = "a marked same-segment mesh-body reference at offset 21"
 
 [[record]]
+name = "inline_mesh_scope"
+parsed_by = "crates/cadmpeg-codec-f3d/src/design/decode/inline_mesh.rs"
+kind = "byte"
+section = "3.1"
+anchor = "A `Mesh` scope stores one triangle mesh in its Design stream"
+size = 36
+
+[[record.field]]
+name = "indexed_header"
+offset = 0
+type = "bytes[11]"
+source = "spec"
+anchor = "Its indexed header is followed by ten zero bytes, the u32 mesh count `1`"
+
+[[record.field]]
+name = "zero_run_10"
+offset = 11
+type = "bytes[10]"
+source = "spec"
+anchor = "Its indexed header is followed by ten zero bytes, the u32 mesh count `1`"
+
+[[record.field]]
+name = "mesh_count"
+offset = 21
+type = "u32"
+source = "spec"
+anchor = "the u32 mesh count `1` at offset 21"
+
+[[record.field]]
+name = "mesh_reference"
+offset = 25
+type = "bytes[11]"
+source = "spec"
+anchor = "the marked mesh-record reference at offset 25"
+
+[[record]]
 name = "inline_mesh_record"
 parsed_by = "crates/cadmpeg-codec-f3d/src/design/decode/inline_mesh.rs"
 kind = "byte"

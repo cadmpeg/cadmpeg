@@ -3525,6 +3525,61 @@ fn mesh_texture_asset(
     .map_err(CodecError::Malformed)
 }
 
+/// The meshes that `Mesh` scopes store in the Design streams, each a triangle
+/// list of the document root. Returns their number.
+fn project_inline_meshes(
+    ctx: &DecodeContext<'_>,
+    scan: &ContainerScan,
+    ir: &mut CadIr,
+    native: &mut F3dNative,
+    report: &mut DecodeBody,
+) -> Result<usize, CodecError> {
+    let meshes = match crate::design::decode::inline_mesh::decode_inline_meshes(ctx, scan) {
+        Ok(meshes) => meshes,
+        Err(CodecError::ResourceLimit(e)) => return Err(CodecError::ResourceLimit(e)),
+        Err(e) => {
+            push_loss_vec(
+                &mut report.losses,
+                F3dLossCode::MeshInlineUndecoded,
+                format_args!("the meshes of the Design streams could not be decoded: {e}"),
+            );
+            return Ok(0);
+        }
+    };
+    let count = meshes.len();
+    for (record, geometry) in meshes {
+        let mesh = cadmpeg_ir::tessellation::TessellationMesh::from_corner_lanes(
+            geometry.vertices,
+            geometry.triangles,
+            None,
+        )
+        .map_err(|error| {
+            CodecError::malformed(format_args!("inline mesh record {}: {error}", record.id))
+        })?;
+        let tessellation = cadmpeg_ir::tessellation::Tessellation::from_parts(
+            cadmpeg_ir::tessellation::TessellationId::mint(record.tessellation_id.clone())
+                .map_err(|error| CodecError::Malformed(error.to_string()))?,
+            mesh,
+            Vec::new(),
+        )
+        .map_err(|error| CodecError::Malformed(error.to_string()))?
+        .with_of(cadmpeg_ir::tessellation::Meshed::definition(
+            crate::tree::file_root_id(),
+        ));
+        push_loss_vec(
+            &mut report.losses,
+            F3dLossCode::MeshInlineFrameAssumed,
+            format_args!(
+                "mesh {}: its vertices are read in the frame of the design",
+                record.id
+            ),
+        );
+        ir.model.tessellations.push(tessellation);
+        native.design_inline_meshes.push(record);
+    }
+    Ok(count)
+}
+
 /// Project each mesh body's container geometry into the tessellation arena.
 ///
 /// A mesh body carries no B-rep topology: its geometry is a triangle list, and
@@ -3539,6 +3594,7 @@ fn project_mesh_bodies(
     report: &mut DecodeBody,
     given_up: &mut Vec<GivenUpPart>,
 ) -> Result<MeshProjection, CodecError> {
+    let inline = project_inline_meshes(ctx, scan, ir, native, report)?;
     let decoded = match crate::design::decode::mesh::decode_mesh_bodies(ctx, scan) {
         Ok(decoded) => decoded,
         Err(CodecError::ResourceLimit(e)) => return Err(CodecError::ResourceLimit(e)),
@@ -3564,7 +3620,7 @@ fn project_mesh_bodies(
                 );
             }
             return Ok(MeshProjection {
-                count: 0,
+                count: inline,
                 unjoined: 0,
             });
         }
@@ -3653,7 +3709,6 @@ fn project_mesh_bodies(
             }
         }
     }
-    let inline = crate::design::decode::inline_mesh::decode_inline_meshes(ctx, scan)?;
     let mut bodies = Vec::new();
     let unjoined = decoded
         .outcomes
@@ -3675,31 +3730,9 @@ fn project_mesh_bodies(
     }
     let mut unresolved = std::collections::BTreeMap::new();
     let projection = MeshProjection {
-        count: bodies.len() + inline.len(),
+        count: bodies.len() + inline,
         unjoined,
     };
-    for (record, geometry) in inline {
-        let mesh = cadmpeg_ir::tessellation::TessellationMesh::from_corner_lanes(
-            geometry.vertices,
-            geometry.triangles,
-            None,
-        )
-        .map_err(|error| {
-            CodecError::malformed(format_args!("inline mesh record {}: {error}", record.id))
-        })?;
-        let tessellation = cadmpeg_ir::tessellation::Tessellation::from_parts(
-            cadmpeg_ir::tessellation::TessellationId::mint(record.tessellation_id.clone())
-                .map_err(|error| CodecError::Malformed(error.to_string()))?,
-            mesh,
-            Vec::new(),
-        )
-        .map_err(|error| CodecError::Malformed(error.to_string()))?
-        .with_of(cadmpeg_ir::tessellation::Meshed::definition(
-            crate::tree::file_root_id(),
-        ));
-        ir.model.tessellations.push(tessellation);
-        native.design_inline_meshes.push(record);
-    }
     for mut body in bodies {
         let texture_table = texture_tables.remove(&body.id).ok_or_else(|| {
             CodecError::Malformed("F3D joined mesh body has no owning texture table".into())

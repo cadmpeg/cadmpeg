@@ -4,7 +4,9 @@
 use super::meta::{metadata_for_bulk_stream, scan_typed_primary_frames};
 use super::scopes::shared_frames::marked_record_reference;
 use crate::container::ContainerScan;
-use crate::layout::{inline_mesh_record as record, inline_mesh_topology as topology};
+use crate::layout::{
+    inline_mesh_record as record, inline_mesh_scope as scope, inline_mesh_topology as topology,
+};
 use crate::records::inline_mesh::DesignInlineMesh;
 use cadmpeg_core::container::ContainerRole;
 use cadmpeg_core::decode::{bounded_len, u64_from_index, DecodeContext, View};
@@ -12,6 +14,8 @@ use cadmpeg_core::CodecError;
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::units::FinitePoint3;
 
+const MESH_SCOPE_TYPE_GUID: &str = "6050B41C-C7D0-49DF-B5B9-DEC19A6682D2";
+const MESH_SCOPE_TYPE_VERSION: u32 = 1;
 const MESH_RECORD_TYPE_GUID: &str = "A8D4060F-FDFA-4149-B877-5D651339221E";
 const MESH_RECORD_TYPE_VERSION: u32 = 9;
 const MM_PER_CM: f64 = 10.0;
@@ -26,7 +30,8 @@ pub(crate) struct InlineMeshGeometry {
     pub(crate) triangles: Vec<[u32; 3]>,
 }
 
-/// The mesh of every mesh record that matches the layout.
+/// The mesh of every mesh record that matches the layout and that the scope it
+/// names stores.
 pub(crate) fn decode_inline_meshes(
     ctx: &DecodeContext<'_>,
     scan: &ContainerScan,
@@ -41,6 +46,23 @@ pub(crate) fn decode_inline_meshes(
             continue;
         };
         let bytes = scan.entry_bytes(&entry.name)?;
+        let mut stored = std::collections::HashMap::new();
+        for frame in
+            scan_typed_primary_frames(scan, &entry.name, &meta, MESH_SCOPE_TYPE_GUID, "mesh scope")?
+        {
+            if frame.design_type.version != MESH_SCOPE_TYPE_VERSION {
+                continue;
+            }
+            if let Some(mesh) = bytes
+                .get(frame.start..frame.end)
+                .and_then(scope_mesh_record)
+            {
+                stored.insert(frame.entity_id, mesh);
+            }
+        }
+        if stored.is_empty() {
+            continue;
+        }
         for frame in scan_typed_primary_frames(
             scan,
             &entry.name,
@@ -58,7 +80,9 @@ pub(crate) fn decode_inline_meshes(
                 continue;
             };
             ctx.retain_bytes(u64_from_index(window.len()), "retain an F3D inline mesh")?;
-            let Some(geometry) = mesh(window) else {
+            let Some(geometry) = mesh(window).filter(|geometry| {
+                stored.get(&u64::from(geometry.scope_record_index)) == Some(&record_index)
+            }) else {
                 continue;
             };
             let byte_offset = u64_from_index(frame.start);
@@ -76,6 +100,12 @@ pub(crate) fn decode_inline_meshes(
         }
     }
     Ok(out)
+}
+
+/// The mesh record of the `Mesh` scope `bytes`, which stores one mesh.
+fn scope_mesh_record(bytes: &[u8]) -> Option<u32> {
+    (View::u32_le_at(bytes, scope::MESH_COUNT)? == 1)
+        .then(|| marked_record_reference(bytes, scope::MESH_REFERENCE))?
 }
 
 /// The mesh of the record `bytes`, or `None` where a stored count, index, or

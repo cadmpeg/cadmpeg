@@ -1,0 +1,78 @@
+// SPDX-License-Identifier: Apache-2.0
+//! The mesh that a `Mesh` scope stores in its Design stream.
+
+use std::io::Cursor;
+
+use cadmpeg_ir::codec::DecodeResult;
+use cadmpeg_ir::{Codec, DecodeOptions};
+use serde_json::Value;
+
+use crate::loss::F3dLossCode;
+use crate::test_support::design_facts::{rows, wire};
+use crate::test_support::inline_mesh_fixture::{f3d_with_inline_mesh, POSITIONS, TRIANGLES};
+use crate::F3dCodec;
+
+fn decode(count: u32, named: Option<u32>) -> DecodeResult {
+    let bytes = f3d_with_inline_mesh(count, named);
+    F3dCodec
+        .decode(&mut Cursor::new(&bytes[..]), &DecodeOptions::default())
+        .expect("decode the generated design")
+}
+
+/// The one feature of `result`.
+fn feature(result: &DecodeResult) -> Value {
+    let ir = wire(result.ir());
+    let [feature] = rows(&ir["design"]["features"]) else {
+        panic!("one feature: {:#?}", result.report().losses)
+    };
+    feature.clone()
+}
+
+fn assumed_frames(result: &DecodeResult) -> usize {
+    result
+        .report()
+        .losses
+        .iter()
+        .filter(|loss| loss.code == F3dLossCode::MeshInlineFrameAssumed.kind())
+        .count()
+}
+
+#[test]
+fn a_mesh_scope_contributes_the_triangles_of_its_design_stream() {
+    let result = decode(1, None);
+    let [mesh] = result.ir().model.tessellations.as_slice() else {
+        panic!("one mesh: {:#?}", result.report().losses)
+    };
+    let vertices = mesh
+        .vertices()
+        .iter()
+        .map(|point| {
+            let point = point.get();
+            [point.x, point.y, point.z]
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(
+        vertices,
+        POSITIONS.map(|point| point.map(|value| f64::from(value) * 10.0))
+    );
+    assert_eq!(mesh.triangles(), TRIANGLES);
+    let operation = &feature(&result)["definition"]["operation"];
+    assert_eq!(operation["kind"], "stored", "{operation}");
+    assert_eq!(
+        operation["value"]["tessellations"],
+        cadmpeg_core::json!([mesh.id.as_str()]),
+        "{operation}"
+    );
+    assert_eq!(assumed_frames(&result), 1);
+}
+
+#[test]
+fn a_mesh_scope_that_does_not_name_the_mesh_record_keeps_its_native_feature() {
+    for (count, named) in [(0, None), (2, None), (1, Some(1411))] {
+        let result = decode(count, named);
+        assert!(result.ir().model.tessellations.is_empty());
+        let operation = &feature(&result)["definition"]["operation"];
+        assert_ne!(operation["kind"], "stored", "{operation}");
+        assert_eq!(assumed_frames(&result), 0);
+    }
+}

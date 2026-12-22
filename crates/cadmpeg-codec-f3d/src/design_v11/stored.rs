@@ -167,10 +167,6 @@ pub(super) fn inline_mesh(source: &mut Source<'_>) -> Option<FeatureOperation> {
         .tessellation_id
         .clone();
     let tessellation = cadmpeg_ir::tessellation::TessellationId::mint(id).ok()?;
-    source.assume(
-        F3dLossCode::MeshInlineFrameAssumed,
-        "the stored vertices are read in the design frame",
-    );
     Some(FeatureOperation::Stored {
         bodies: Some(Vec::new()),
         tessellations: vec![tessellation],

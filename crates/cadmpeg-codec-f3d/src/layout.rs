@@ -1571,6 +1571,22 @@ pub(crate) mod paramesh_operation_member_prefix {
     pub(crate) const BODY_REFERENCE: usize = 21;
 }
 
+/// Byte offsets for the `inline_mesh_scope` record.
+///
+/// Spec §3.1. Record length 36 B.
+pub(crate) mod inline_mesh_scope {
+    /// Record length in bytes. Spec §3.1.
+    pub(crate) const LEN: usize = 36;
+    /// Offset of `indexed_header` (`bytes[11]`). Spec §3.1.
+    pub(crate) const INDEXED_HEADER: usize = 0;
+    /// Offset of `zero_run_10` (`bytes[10]`). Spec §3.1.
+    pub(crate) const ZERO_RUN_10: usize = 11;
+    /// Offset of `mesh_count` (`u32`, little-endian). Spec §3.1.
+    pub(crate) const MESH_COUNT: usize = 21;
+    /// Offset of `mesh_reference` (`bytes[11]`). Spec §3.1.
+    pub(crate) const MESH_REFERENCE: usize = 25;
+}
+
 /// Byte offsets for the `inline_mesh_record` record.
 ///
 /// Spec §3.1. Record length 113 B.

@@ -1,50 +1,27 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use super::mesh;
+use super::{mesh, scope_mesh_record};
+use crate::test_support::inline_mesh_fixture::{
+    mesh_record, mesh_scope, EDGES, POSITIONS, TRIANGLES,
+};
 
 const SCOPE: u32 = 176;
-const TRIANGLES: [[u32; 3]; 4] = [[0, 2, 1], [0, 1, 3], [1, 2, 3], [2, 0, 3]];
-const EDGES: [[u32; 2]; 6] = [[0, 2], [2, 1], [1, 0], [1, 3], [3, 0], [2, 3]];
 
-/// A tetrahedron record: its fixed head, positions, topology words, triangles
-/// and edges.
 fn record(positions: &[[f32; 3]], triangles: &[[u32; 3]], edges: &[[u32; 2]]) -> Vec<u8> {
-    let count = |len: usize| u32::try_from(len).unwrap().to_le_bytes();
-    let mut bytes = vec![0_u8; 77];
-    bytes.push(1);
-    bytes.extend(SCOPE.to_le_bytes());
-    bytes.extend([0; 6]);
-    bytes.resize(109, 0);
-    bytes.extend(count(3 * positions.len()));
-    for value in positions.iter().flatten() {
-        bytes.extend(value.to_le_bytes());
-    }
-    bytes.extend(count(3 * positions.len()));
-    bytes.extend(2_u32.to_le_bytes());
-    bytes.extend(count(triangles.len()));
-    for word in [0_u32, 2, 0, 0] {
-        bytes.extend(word.to_le_bytes());
-    }
-    bytes.extend(count(3 * triangles.len()));
-    bytes.extend([0; 8]);
-    bytes.extend(count(3 * triangles.len()));
-    for index in triangles.iter().flatten() {
-        bytes.extend(index.to_le_bytes());
-    }
-    bytes.extend(count(2 * edges.len()));
-    for index in edges.iter().flatten() {
-        bytes.extend(index.to_le_bytes());
-    }
-    bytes.extend([1, 1, 0, 0]);
-    bytes
+    mesh_record(b"268", 177, SCOPE, positions, triangles, edges)
 }
 
-const POSITIONS: [[f32; 3]; 4] = [
-    [0.0, 0.0, 0.0],
-    [1.5, 0.0, 0.0],
-    [0.0, 2.0, 0.0],
-    [0.0, 0.0, 0.5],
-];
+#[test]
+fn a_mesh_scope_names_the_record_of_its_one_mesh() {
+    let scope = |count| mesh_scope(b"268", SCOPE, count, 177);
+    assert_eq!(scope_mesh_record(&scope(1)), Some(177));
+    assert_eq!(scope_mesh_record(&scope(0)), None);
+    assert_eq!(scope_mesh_record(&scope(2)), None);
+    let mut unmarked = scope(1);
+    unmarked[25] = 0;
+    assert_eq!(scope_mesh_record(&unmarked), None);
+    assert_eq!(scope_mesh_record(&scope(1)[..30]), None);
+}
 
 #[test]
 fn a_mesh_record_states_its_scope_vertices_and_triangles() {
