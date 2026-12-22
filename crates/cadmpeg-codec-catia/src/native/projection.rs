@@ -939,7 +939,7 @@ pub(crate) fn native_object_graph(
         let (storage_record, storage_design_object) =
             resolved_storage_link(storage_ref, &records, &record_indices);
         let references = resolved_payload_references(
-            &records[index].payload,
+            &records[index].stated_fields(),
             &records,
             &record_indices,
             terminal_null_entity_id,

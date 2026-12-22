@@ -6,6 +6,7 @@ use cadmpeg_ir::native::bytes::NativeBytes;
 use cadmpeg_core::decode::u64_from_index;
 
 use serde::{Deserialize, Serialize};
+use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 
@@ -3809,6 +3810,36 @@ impl CatiaObjectRecord {
         self.entity.as_ref().map(|entity| entity.id)
     }
 
+    /// The payload fields that state this record's references and field keys: the
+    /// positional tokens of a production with an exact token sequence, else the
+    /// decoded fields.
+    fn stated_fields(&self) -> Cow<'_, [PayloadField]> {
+        let tokens = self.payload.tokens();
+        if self.has_exact_token_sequence(&tokens) {
+            tokens
+        } else {
+            Cow::Borrowed(&self.payload.fields)
+        }
+    }
+
+    fn has_exact_token_sequence(&self, tokens: &[PayloadField]) -> bool {
+        let Some(entity_id) = self.entity_id() else {
+            return false;
+        };
+        if let Some([(formula, _), ..]) = formula_relation_references(tokens) {
+            return formula == entity_id;
+        }
+        match (self.lead, self.storage_ref()) {
+            (0x12, None) => {
+                relation_program_instance_lead_12(entity_id, tokens).is_some()
+                    || (self.class_ref() == Some(entity_id)
+                        && schema_configuration_references(tokens).is_some())
+            }
+            (0x54, Some(_)) => relation_program_instance_lead_54(entity_id, tokens).is_some(),
+            _ => false,
+        }
+    }
+
     fn class_ref(&self) -> Option<u32> {
         self.class.as_ref().map(|class| class.ordinal)
     }
@@ -5153,9 +5184,9 @@ pub(crate) fn design_object_id(graph_offset: u64, owner_entity_id: u32) -> Strin
 }
 
 fn payload_references(
-    payload: &ObjectPayload,
+    fields: &[PayloadField],
 ) -> impl Iterator<Item = (u32, usize, CatiaObjectRecordReferenceSource)> + '_ {
-    payload.fields.iter().flat_map(|field| {
+    fields.iter().flat_map(|field| {
         let single = match field {
             PayloadField::Reference { value, offset } => {
                 Some((*value, *offset, CatiaObjectRecordReferenceSource::Field))
@@ -5194,13 +5225,13 @@ fn payload_references(
 }
 
 fn resolved_payload_references(
-    payload: &ObjectPayload,
+    fields: &[PayloadField],
     records: &[CatiaObjectRecord],
     record_indices: &HashMap<u32, usize>,
     terminal_null_entity_id: Option<u32>,
 ) -> Vec<CatiaObjectRecordReference> {
     let mut references = Vec::new();
-    for (entity_id, payload_offset, source) in payload_references(payload) {
+    for (entity_id, payload_offset, source) in payload_references(fields) {
         let target = record_indices
             .get(&entity_id)
             .and_then(|index| records.get(*index));
@@ -6250,10 +6281,11 @@ fn relation_program_instance<'e>(
     let graph = object.parent.as_str();
     let lead_12 = object.lead == 0x12 && object.storage_ref().is_none();
     let lead_54 = object.lead == 0x54 && object.storage_ref().is_some();
+    let tokens = object.payload.tokens();
     let frame = if lead_12 {
-        relation_program_instance_lead_12(entity_id, &object.payload.fields)
+        relation_program_instance_lead_12(entity_id, &tokens)
     } else if lead_54 {
-        relation_program_instance_lead_54(entity_id, &object.payload.fields)
+        relation_program_instance_lead_54(entity_id, &tokens)
     } else {
         None
     };
@@ -6273,7 +6305,7 @@ fn relation_program_instance<'e>(
 
     let selected_expression = relation_expressions.get(&(object.parent.clone(), program_entity_id));
     let mut reference_incidences = Vec::new();
-    for field in &object.payload.fields {
+    for field in tokens.iter() {
         let PayloadField::Reference { value, offset } = field else {
             continue;
         };
@@ -6415,6 +6447,22 @@ fn derive_reference_signature_cohorts(
     cohorts
 }
 
+/// The schema ordinal and entity references of `ref, atom(2), ref, atom(129), FE`,
+/// each with its payload offset.
+fn schema_configuration_references(tokens: &[PayloadField]) -> Option<[(u32, usize); 2]> {
+    let [PayloadField::Reference {
+        value: schema,
+        offset: schema_offset,
+    }, PayloadField::Atom { value: 2, .. }, PayloadField::Reference {
+        value: entity,
+        offset: entity_offset,
+    }, PayloadField::Atom { value: 129, .. }, PayloadField::Terminator] = tokens
+    else {
+        return None;
+    };
+    Some([(*schema, *schema_offset), (*entity, *entity_offset)])
+}
+
 fn schema_configuration_record(
     ctx: &DecodeContext<'_>,
     entity_id: u32,
@@ -6431,31 +6479,25 @@ fn schema_configuration_record(
     {
         return Ok(None);
     }
-    let [PayloadField::Reference {
-        value: schema_ordinal,
-        offset: schema_offset,
-    }, PayloadField::Atom { value: 2, .. }, PayloadField::Reference {
-        value: referenced_entity_id,
-        offset: entity_offset,
-    }, PayloadField::Atom { value: 129, .. }, PayloadField::Terminator] =
-        object.payload.fields.as_slice()
+    let Some([(schema_ordinal, schema_offset), (referenced_entity_id, entity_offset)]) =
+        schema_configuration_references(&object.payload.tokens())
     else {
         return Ok(None);
     };
     let mut matching_selections = value_schema_selections
         .iter()
-        .filter(|selection| selection.ordinal == *schema_ordinal);
+        .filter(|selection| selection.ordinal == schema_ordinal);
     let (Some(selection), None) = (matching_selections.next(), matching_selections.next()) else {
         return Ok(None);
     };
     Ok(Some(CatiaSchemaConfigurationRecord {
-        schema_payload_offset: u64_from_index(*schema_offset),
-        schema_ordinal: *schema_ordinal,
+        schema_payload_offset: u64_from_index(schema_offset),
+        schema_ordinal,
         schema_entry: selection.entry.clone(),
         schema_name: selection.name.clone(),
         entity_reference: CatiaPayloadEntityReference {
-            payload_offset: u64_from_index(*entity_offset),
-            reference: entity_references.reference(ctx, &object.parent, *referenced_entity_id)?,
+            payload_offset: u64_from_index(entity_offset),
+            reference: entity_references.reference(ctx, &object.parent, referenced_entity_id)?,
         },
     }))
 }
@@ -6571,6 +6613,34 @@ fn relation_program_instance_lead_54(
     Some((*program_entity_id, *repeated_target, *trailing_entity_id))
 }
 
+/// The formula, expression, and parameter references of
+/// `atom(249), atom(4), ref, ref, ref, atom(129), FE`, each with its payload offset.
+fn formula_relation_references(tokens: &[PayloadField]) -> Option<[(u32, usize); 3]> {
+    let [PayloadField::Atom { value: 249, .. }, PayloadField::Atom { value: 4, .. }, references @ .., PayloadField::Atom { value: 129, .. }, PayloadField::Terminator] =
+        tokens
+    else {
+        return None;
+    };
+    let [PayloadField::Reference {
+        value: formula,
+        offset: formula_offset,
+    }, PayloadField::Reference {
+        value: expression,
+        offset: expression_offset,
+    }, PayloadField::Reference {
+        value: parameter,
+        offset: parameter_offset,
+    }] = references
+    else {
+        return None;
+    };
+    Some([
+        (*formula, *formula_offset),
+        (*expression, *expression_offset),
+        (*parameter, *parameter_offset),
+    ])
+}
+
 /// A formula relation without its parameter dependencies, and the expression
 /// object and source text it selects.
 fn formula_relation<'a, 'e>(
@@ -6590,18 +6660,13 @@ fn formula_relation<'a, 'e>(
     {
         return Ok(None);
     }
-    let [PayloadField::Atom { value: 249, .. }, PayloadField::Atom { value: 4, .. }, PayloadField::Reference { value: owner, .. }, PayloadField::Reference {
-        value: expression_entity_id,
-        offset: expression_offset,
-    }, PayloadField::Reference {
-        value: parameter_entity_id,
-        offset: parameter_offset,
-    }, PayloadField::Atom { value: 129, .. }, PayloadField::Terminator] =
-        object.payload.fields.as_slice()
+    let Some(
+        [(owner, _), (expression_entity_id, expression_offset), (parameter_entity_id, parameter_offset)],
+    ) = formula_relation_references(&object.payload.tokens())
     else {
         return Ok(None);
     };
-    if *owner != entity_id {
+    if owner != entity_id {
         return Ok(None);
     }
     let [owner_reference, expression_reference, parameter_reference] = object.references.as_slice()
@@ -6609,8 +6674,8 @@ fn formula_relation<'a, 'e>(
         return Ok(None);
     };
     if owner_reference.entity_id() != entity_id
-        || expression_reference.entity_id() != *expression_entity_id
-        || parameter_reference.entity_id() != *parameter_entity_id
+        || expression_reference.entity_id() != expression_entity_id
+        || parameter_reference.entity_id() != parameter_entity_id
         || owner_reference.target() != Some(object.id.as_str())
     {
         return Ok(None);
@@ -6622,21 +6687,21 @@ fn formula_relation<'a, 'e>(
         return Ok(None);
     };
     let expression_entity =
-        entity_references.reference(ctx, &object.parent, *expression_entity_id)?;
+        entity_references.reference(ctx, &object.parent, expression_entity_id)?;
     let output_reference = if parameter_reference.is_null() {
         CatiaEntityReference::Null {
-            entity_id: *parameter_entity_id,
+            entity_id: parameter_entity_id,
         }
     } else {
-        entity_references.reference(ctx, &object.parent, *parameter_entity_id)?
+        entity_references.reference(ctx, &object.parent, parameter_entity_id)?
     };
     let relation = CatiaFormulaRelation {
         expression_entity: CatiaPayloadEntityReference {
-            payload_offset: u64_from_index(*expression_offset),
+            payload_offset: u64_from_index(expression_offset),
             reference: expression_entity,
         },
         output_entity: CatiaPayloadEntityReference {
-            payload_offset: u64_from_index(*parameter_offset),
+            payload_offset: u64_from_index(parameter_offset),
             reference: output_reference,
         },
         parameter_dependencies: Vec::new(),
@@ -9249,7 +9314,7 @@ impl CatiaNative {
                         record.declared_name = feature_tree::declared_name(ctx, prefix, catalog)?;
                     }
                 }
-                let (selectors, targets) = payload_field_keys(&record.payload.fields);
+                let (selectors, targets) = payload_field_keys(&record.stated_fields());
                 record.field_keys = definition_schema_selections(ctx, &selectors, catalog)?
                     .into_iter()
                     .zip(targets)

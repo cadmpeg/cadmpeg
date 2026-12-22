@@ -1175,6 +1175,20 @@ fn object_graph_fixture_projects_nonempty_records() {
 }
 
 #[test]
+fn an_exact_token_sequence_states_references_and_no_field_keys() {
+    let file = standard_catpart_with_configuration_incidences(8, 5, 7);
+    let native = crate::native::CatiaNative::decode(&file);
+    let record = &native.object_graphs[0].records[0];
+    let entities: Vec<_> = record
+        .references
+        .iter()
+        .map(super::super::CatiaObjectRecordReference::entity_id)
+        .collect();
+    assert_eq!(entities, [8, 5]);
+    assert!(record.field_keys.is_empty());
+}
+
+#[test]
 fn incoming_incidences_list_references_to_the_entity() {
     let file = standard_catpart_with_configuration_incidences(8, 5, 7);
     let native = crate::native::CatiaNative::decode(&file);

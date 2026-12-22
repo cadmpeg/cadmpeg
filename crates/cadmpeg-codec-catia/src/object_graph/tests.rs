@@ -1814,3 +1814,177 @@ fn keyed_payload_separates_catalog_selector_from_entity() {
         }
     ));
 }
+
+#[test]
+fn incomplete_reference_after_a_fixed_width_field_keeps_the_payload() {
+    use super::PayloadField;
+    // The paged prefix has no low byte before the terminator.
+    assert_eq!(
+        decode_payload(&[0x32, 4, 0, 0, 0, 0xd1, 0xfe])
+            .unwrap()
+            .fields,
+        [
+            PayloadField::Reference {
+                value: 4,
+                offset: 0
+            },
+            PayloadField::Atom {
+                value: 0xd1,
+                offset: 5
+            },
+            PayloadField::Terminator,
+        ]
+    );
+    // The tag has no reference before the terminator.
+    assert_eq!(
+        decode_payload(&[0x32, 4, 0, 0, 0, 0x81, 0xfe])
+            .unwrap()
+            .fields,
+        [
+            PayloadField::Reference {
+                value: 4,
+                offset: 0
+            },
+            PayloadField::Atom {
+                value: 0x81,
+                offset: 5
+            },
+            PayloadField::Terminator,
+        ]
+    );
+}
+
+#[test]
+fn every_complete_reference_form_follows_a_field_key() {
+    use super::PayloadField;
+    let cases: [(&[u8], u32); 4] = [
+        (&[0x86], 5),
+        (&[0x80, 5, 0, 0, 0], 5),
+        (&[0xd9, 0x3e], 2110),
+        (&[0x81, 0xd9, 0x3e], 2110),
+    ];
+    for (reference, value) in cases {
+        let mut bytes = vec![0x32, 6, 0, 0, 0];
+        bytes.extend_from_slice(reference);
+        bytes.push(0xfe);
+        assert_eq!(
+            decode_payload(&bytes).unwrap().fields,
+            [
+                PayloadField::Scalar {
+                    tag: 0x32,
+                    value: 6,
+                    offset: 0
+                },
+                PayloadField::Reference { value, offset: 5 },
+                PayloadField::Terminator,
+            ],
+            "{reference:02x?}"
+        );
+    }
+}
+
+#[test]
+fn reference_list_count_after_a_field_key_is_not_an_entity() {
+    use super::PayloadField;
+    let key = PayloadField::Scalar {
+        tag: 0x32,
+        value: 284,
+        offset: 0,
+    };
+    // Two members with the persistent identity zero.
+    let fields = decode_payload(&[
+        0x32, 0x1c, 1, 0, 0, 0x83, 0x81, 0xd2, 0x0f, 0x81, 0xd2, 0x11, 0x81, 0xfe,
+    ])
+    .unwrap()
+    .fields;
+    assert_eq!(
+        fields[..4],
+        [
+            key.clone(),
+            PayloadField::Atom {
+                value: 3,
+                offset: 5
+            },
+            PayloadField::Reference {
+                value: 271,
+                offset: 6
+            },
+            PayloadField::Reference {
+                value: 273,
+                offset: 9
+            },
+        ]
+    );
+    // Two members with stored persistent identities.
+    let fields = decode_payload(&[
+        0x32, 0x1c, 1, 0, 0, 0x83, 0x81, 0xd2, 0x0f, 0x80, 1, 0, 0, 0, 0xd2, 0x11, 0x80, 2, 0, 0,
+        0, 0xfe,
+    ])
+    .unwrap()
+    .fields;
+    assert_eq!(
+        fields[..3],
+        [
+            key.clone(),
+            PayloadField::Atom {
+                value: 3,
+                offset: 5
+            },
+            PayloadField::Reference {
+                value: 271,
+                offset: 6
+            },
+        ]
+    );
+    // One member of two: not a list, so the compact token is the reference.
+    let fields = decode_payload(&[0x32, 0x1c, 1, 0, 0, 0x83, 0x81, 0xd2, 0x0f, 0xfe])
+        .unwrap()
+        .fields;
+    assert_eq!(
+        fields[..2],
+        [
+            key,
+            PayloadField::Reference {
+                value: 2,
+                offset: 5
+            }
+        ]
+    );
+}
+
+#[test]
+fn positional_tokens_restore_the_atom_after_a_field_key() {
+    use super::PayloadField;
+    let atom = |value| PayloadField::Atom { value, offset: 5 };
+    let reference = |value| PayloadField::Reference { value, offset: 5 };
+    let cases: [(&[u8], PayloadField); 5] = [
+        (&[0x86], atom(6)),
+        (&[0xd9, 0x3e], atom(2111)),
+        (&[0x80, 6, 0, 0, 0], atom(6)),
+        (&[0x81, 0x86], reference(5)),
+        (&[0x81, 0xd9, 0x3e], reference(2110)),
+    ];
+    for (token, expected) in cases {
+        let mut bytes = vec![0x32, 7, 0, 0, 0];
+        bytes.extend_from_slice(token);
+        // The token ends the payload, or another field follows it.
+        for tail in [&[0xfe][..], &[0x32, 9, 0, 0, 0, 0xfe]] {
+            let mut bytes = bytes.clone();
+            bytes.extend_from_slice(tail);
+            let payload = decode_payload(&bytes).unwrap();
+            assert_eq!(
+                payload.tokens()[..2],
+                [
+                    PayloadField::Reference {
+                        value: 7,
+                        offset: 0
+                    },
+                    expected.clone()
+                ],
+                "{token:02x?}"
+            );
+        }
+    }
+    let plain = decode_payload(&[0x86, 0x81, 0xd9, 0x3e, 0xfe]).unwrap();
+    assert_eq!(plain.tokens(), plain.fields.as_slice());
+}

@@ -5,6 +5,7 @@ use cadmpeg_ir::native::bytes::NativeBytes;
 
 use cadmpeg_core::decode::View;
 use serde::{Deserialize, Serialize};
+use std::borrow::Cow;
 use std::collections::HashMap;
 
 use crate::layout::outer_alias_row as alias_row;
@@ -246,6 +247,71 @@ pub(crate) struct ObjectPayload {
     pub(crate) fields: Vec<PayloadField>,
 }
 
+impl ObjectPayload {
+    /// The fields as positional tokens, for productions that state an exact
+    /// token sequence: a catalog key is `ref(key)`, and an untagged token after
+    /// it is `atom(value)`.
+    pub(crate) fn tokens(&self) -> Cow<'_, [PayloadField]> {
+        let is_key = |field: &PayloadField| matches!(field, PayloadField::Scalar { tag: 0x32, .. });
+        if !self.fields.iter().any(is_key) {
+            return Cow::Borrowed(&self.fields);
+        }
+        let terminators = self
+            .fields
+            .iter()
+            .rev()
+            .take_while(|field| matches!(field, PayloadField::Terminator))
+            .count();
+        let end = self.size.checked_sub(terminators);
+        let mut after_key = false;
+        let tokens = self
+            .fields
+            .iter()
+            .enumerate()
+            .map(|(index, field)| {
+                let follows_key = std::mem::replace(&mut after_key, is_key(field));
+                match field {
+                    PayloadField::Scalar {
+                        tag: 0x32,
+                        value,
+                        offset,
+                    } => PayloadField::Reference {
+                        value: *value,
+                        offset: *offset,
+                    },
+                    PayloadField::Reference { value, offset } if follows_key => {
+                        let next = self.fields.get(index + 1).and_then(PayloadField::offset);
+                        next.or(end)
+                            .and_then(|next| next.checked_sub(*offset))
+                            .and_then(|width| untagged_atom(*value, width))
+                            .map_or_else(
+                                || field.clone(),
+                                |value| PayloadField::Atom {
+                                    value,
+                                    offset: *offset,
+                                },
+                            )
+                    }
+                    _ => field.clone(),
+                }
+            })
+            .collect();
+        Cow::Owned(tokens)
+    }
+}
+
+/// The atom value of an untagged reference token of `width` bytes, or `None`
+/// for a tagged reference. A two-byte token is paged from atom value 81; a
+/// smaller value is a tagged compact token.
+fn untagged_atom(reference: u32, width: usize) -> Option<u32> {
+    match width {
+        1 => reference.checked_add(1),
+        2 if reference >= 80 => reference.checked_add(1),
+        5 => Some(reference),
+        _ => None,
+    }
+}
+
 /// One counted reference suffix whose reference prefix is serialized twice.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct RepeatedReferenceSuffix {
@@ -369,6 +435,22 @@ pub(crate) enum PayloadField {
     },
     /// `0xfe` payload terminator.
     Terminator,
+}
+
+impl PayloadField {
+    /// Byte offset within the payload; a terminator stores none.
+    fn offset(&self) -> Option<usize> {
+        match self {
+            Self::Atom { offset, .. }
+            | Self::Reference { offset, .. }
+            | Self::Scalar { offset, .. }
+            | Self::Blob { offset, .. }
+            | Self::BulkTable { offset, .. }
+            | Self::List { offset, .. }
+            | Self::Sentinel { offset } => Some(*offset),
+            Self::Terminator => None,
+        }
+    }
 }
 
 #[derive(Serialize, Deserialize)]
@@ -1384,9 +1466,8 @@ struct RepeatedReferenceSuffixView<'a> {
 }
 
 fn repeated_reference_suffix_view(
-    payload: &ObjectPayload,
+    fields: &[PayloadField],
 ) -> Option<RepeatedReferenceSuffixView<'_>> {
-    let fields = &payload.fields;
     let mut matches = fields
         .iter()
         .enumerate()
@@ -1466,19 +1547,22 @@ fn repeated_reference_suffix_view(
 }
 
 pub(crate) fn has_repeated_reference_suffix(payload: &ObjectPayload) -> bool {
-    repeated_reference_suffix_view(payload).is_some()
+    repeated_reference_suffix_view(&payload.tokens()).is_some()
 }
 
 pub(crate) fn repeated_reference_schema_preamble(
     payload: &ObjectPayload,
 ) -> Option<ReferenceSchemaPreamble> {
-    repeated_reference_suffix_view(payload)?.schema_preamble
+    let tokens = payload.tokens();
+    let view = repeated_reference_suffix_view(&tokens)?;
+    view.schema_preamble
 }
 
 pub(crate) fn repeated_reference_suffix(
     payload: &ObjectPayload,
 ) -> Option<RepeatedReferenceSuffix> {
-    let view = repeated_reference_suffix_view(payload)?;
+    let tokens = payload.tokens();
+    let view = repeated_reference_suffix_view(&tokens)?;
     Some(RepeatedReferenceSuffix {
         schema_preamble: view.schema_preamble,
         repeated_references: view
@@ -1595,14 +1679,47 @@ fn tagged_value(bytes: &[u8], at: usize) -> Option<(u32, usize)> {
     atom(bytes, at)
 }
 
-/// Whether a reference follows a `32 <key:u32le>` field: a paged value, a
-/// tagged reference, or a one-member list `82 81 <reference>`.
-fn is_field_key_value(bytes: &[u8], at: usize) -> bool {
-    match bytes.get(at) {
-        Some(0x81 | 0xd1..=0xe4) => true,
-        Some(0x82) => bytes.get(at + 1) == Some(&0x81),
-        _ => false,
+/// The complete reference at `at`: a compact, paged, or escaped token that
+/// leaves the framing terminator after it.
+fn complete_reference(bytes: &[u8], at: usize) -> Option<(u32, usize)> {
+    matches!(bytes.get(at), Some(0x80 | 0x82..=0xe4)).then_some(())?;
+    reference_value(bytes, at).filter(|(_, width)| at + width < bytes.len())
+}
+
+/// Whether a complete reference list `<81 + n> 81 (<entity> <persistent-id>){n}`
+/// starts at `at`. The final member can omit its persistent identity.
+fn is_reference_list(bytes: &[u8], at: usize) -> bool {
+    let Some(&count @ 0x82..=0xd0) = bytes.get(at) else {
+        return false;
+    };
+    if bytes.get(at + 1) != Some(&0x81) {
+        return false;
     }
+    let members = count - 0x81;
+    let mut at = at + 2;
+    for member in 1..=members {
+        let Some((_, width)) = complete_reference(bytes, at) else {
+            return false;
+        };
+        at += width;
+        // The byte `81` is the persistent identity zero.
+        if bytes.get(at) == Some(&0x81) {
+            at += 1;
+        } else if let Some((_, width)) = complete_reference(bytes, at) {
+            at += width;
+        } else {
+            return member == members;
+        }
+    }
+    at < bytes.len()
+}
+
+/// Whether a `32 <key:u32le>` field before `at` is a catalog key: a complete
+/// reference, a tagged reference, or a complete reference list follows it.
+fn is_field_key_value(bytes: &[u8], at: usize) -> bool {
+    is_reference_list(bytes, at)
+        || complete_reference(bytes, at).is_some()
+        || (bytes.get(at) == Some(&0x81) && complete_reference(bytes, at + 1).is_some())
 }
 
 fn reference_value(bytes: &[u8], at: usize) -> Option<(u32, usize)> {
@@ -1654,11 +1771,12 @@ fn decode_payload(bytes: &[u8]) -> Option<ObjectPayload> {
                 });
                 at += 5;
                 if matches!(fields.last(), Some(PayloadField::Scalar { tag: 0x32, .. }))
-                    && matches!(bytes.get(at), Some(0xd1..=0xe4))
+                    && !is_reference_list(bytes, at)
                 {
-                    let (value, width) = reference_value(bytes, at)?;
-                    fields.push(PayloadField::Reference { value, offset: at });
-                    at += width;
+                    if let Some((value, width)) = complete_reference(bytes, at) {
+                        fields.push(PayloadField::Reference { value, offset: at });
+                        at += width;
+                    }
                 }
                 continue;
             }

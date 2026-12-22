@@ -988,6 +988,10 @@ fn nist_ftc_07_object_graph_owners_and_field_keys() {
     assert!(keys(2167).contains(&(Some("Boundary"), 2110)));
     assert!(keys(2186).contains(&(Some("StartPoint"), 2128)));
     assert!(keys(2186).contains(&(Some("EndPoint"), 2187)));
+    // A compact reference after the key selects the solid of the part.
+    assert_eq!(record(19).class_name(), Some("Solid"));
+    assert!(keys(1202).contains(&(Some("Support"), 19)));
+    assert!(keys(2116).contains(&(Some("Support"), 19)));
     assert!(records.iter().all(|record| {
         record
             .field_keys

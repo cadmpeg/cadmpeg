@@ -439,12 +439,13 @@ impl CatiaNative {
                     .storage_ref()
                     .and_then(|identity| record_indices.get(&identity))
                     .and_then(|index| graph.records.get(*index));
-                let expected_reference_count = payload_references(&record.payload).count();
+                let fields = record.stated_fields();
+                let expected_reference_count = payload_references(&fields).count();
                 let references_match = expected_reference_count == record.references.len()
                     && record
                         .references
                         .iter()
-                        .zip(payload_references(&record.payload))
+                        .zip(payload_references(&fields))
                         .all(|(actual, (entity_id, payload_offset, source))| {
                             let target = record_indices
                                 .get(&entity_id)
