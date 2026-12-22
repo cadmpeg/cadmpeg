@@ -156,7 +156,7 @@ pub(super) fn fillet(
     }
     let controls = fillet_controls(source)?;
     let input = context.state(source);
-    let ids = picks::ids(source, "entities")?;
+    let ids = picks::references(source, "entities")?;
     stored_edges(&ids)?;
     let seeds = picks::edge_picks(source, "entities", &ids, input.as_deref())?;
     if seeds.is_empty() {
@@ -539,7 +539,7 @@ pub(super) fn chamfer(
         }
     };
     let input = context.state(source);
-    let ids = picks::ids(source, "entities")?;
+    let ids = picks::references(source, "entities")?;
     if ids.is_empty() {
         return Err(Refusal::new(
             Cause::Parameter("entities".into()),
