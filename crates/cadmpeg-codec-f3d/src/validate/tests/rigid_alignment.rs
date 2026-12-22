@@ -135,13 +135,13 @@ fn rigid_group_locator_version_mismatch_reports_a_scope_finding() {
             DesignFeatureKind::AsBuilt,
             3,
         );
-        let operands = [64, 67].map(|index| {
+        let [first, second, third] = [64, 67, 70].map(|index| {
             let locator = 1000 * u64::from(index);
             let path_at = locator + length;
             let wrapper_at = path_at + 425;
             let path = DesignAssemblyOperandPath::try_new_typed(
                 DesignAssemblyOperandPathLink {
-                    locator_reference_offset: if index == 64 { 42 } else { 53 },
+                    locator_reference_offset: 42 + 11 * u64::from((index - 64) / 3),
                     locator_record_index: index,
                     locator_class_tag: locator_tag.to_owned().try_into().unwrap(),
                     locator_byte_offset: locator,
@@ -201,6 +201,7 @@ fn rigid_group_locator_version_mismatch_reports_a_scope_finding() {
                 qualifier: DesignAssemblyOperandQualifier::OccurrencePath { path },
             }
         });
+        let operands = [first, second];
         let placement_operands = operands.clone();
         scope
             .try_edit(|draft| {
@@ -240,7 +241,7 @@ fn rigid_group_locator_version_mismatch_reports_a_scope_finding() {
                     version,
                     version_offset: 44,
                     module: "Fusion".into(),
-                    entities: ReferenceRun::unlocated(vec![64, 67]),
+                    entities: ReferenceRun::unlocated(vec![64, 67, 70]),
                 },
             )
             .unwrap()],
@@ -257,6 +258,36 @@ fn rigid_group_locator_version_mismatch_reports_a_scope_finding() {
                 findings
             };
             assert!(findings(&native).is_empty());
+            // A group of three members keeps every kind code.
+            let mut group = native.clone();
+            group.design_parameter_scopes[0]
+                .try_edit(|draft| {
+                    crate::design::test_support::lengthen_scope_frame(draft, 268);
+                    draft.payload = DesignScopePayload::AsBuilt(Some(
+                        DesignAssemblyAlignment::try_new(
+                            0.0,
+                            [0.0; 3],
+                            Vec::new(),
+                            Some(DesignAssemblyAlignmentForm::Qualified(
+                                placement_operands.clone(),
+                            )),
+                        )
+                        .unwrap()
+                        .with_additional_members(vec![third.clone()])
+                        .unwrap(),
+                    ));
+                })
+                .unwrap();
+            for code in [None, Some(0), Some(5), Some(11)] {
+                for native in [&mut native, &mut group] {
+                    native.design_parameter_scopes[0]
+                        .assembly_alignment_mut()
+                        .unwrap()
+                        .joint_code = code.map(|value| Located { value, offset: 90 });
+                    let findings = findings(native);
+                    assert!(findings.is_empty(), "{code:?}: {findings:?}");
+                }
+            }
             for wrong_version in [1, 2, 3, 4, 5, 6]
                 .into_iter()
                 .filter(|other| *other != version)

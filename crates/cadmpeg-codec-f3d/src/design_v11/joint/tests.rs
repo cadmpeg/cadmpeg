@@ -725,8 +725,26 @@ fn an_as_built_group_states_its_members_and_keeps_their_locators() {
 }
 
 #[test]
-fn an_as_built_pair_is_a_group_or_a_rigid_joint() {
-    let state = |group, group_assumed| {
+fn the_kind_of_a_rigid_as_built_scope_selects_its_operation_and_its_loss() {
+    use crate::design::assembly::RigidAsBuilt;
+    use crate::loss::F3dLossCode;
+
+    for (rigid, loss) in [
+        (RigidAsBuilt::Joint, None),
+        (
+            RigidAsBuilt::JointAssumed,
+            Some(F3dLossCode::AssemblyRigidJointAssumed),
+        ),
+        (RigidAsBuilt::Group, None),
+        (
+            RigidAsBuilt::PairAssumed,
+            Some(F3dLossCode::AssemblyRigidGroupAssumed),
+        ),
+        (
+            RigidAsBuilt::GroupAgainstCode,
+            Some(F3dLossCode::AssemblyRigidGroupAssumed),
+        ),
+    ] {
         let pair = joint(
             "pair",
             80,
@@ -740,40 +758,33 @@ fn an_as_built_pair_is_a_group_or_a_rigid_joint() {
             &[(
                 80,
                 Source {
-                    as_built: !group,
-                    group,
-                    group_assumed,
+                    as_built: !rigid.is_group(),
+                    group: rigid.is_group(),
+                    rigid: Some(rigid),
                     ..Source::default()
                 },
             )],
         );
-        let [feature] = features;
-        (feature, crate::test_support::loss_codes(&losses))
-    };
-    let (group, losses) = state(true, false);
-    assert!(matches!(
-        group.definition.operation,
-        FeatureOperation::RigidGroup(_)
-    ));
-    assert!(losses.is_empty(), "{losses:?}");
-    let (group, losses) = state(true, true);
-    assert!(matches!(
-        group.definition.operation,
-        FeatureOperation::RigidGroup(_)
-    ));
-    assert_eq!(
-        losses,
-        [crate::loss::F3dLossCode::AssemblyRigidGroupAssumed.kind()]
-    );
-    let (joint, losses) = state(false, false);
-    assert!(matches!(
-        &the_joint(&joint).kind,
-        JointKind::Motion {
-            motion: JointMotion::Rigid,
-            ..
+        assert_eq!(
+            crate::test_support::loss_codes(&losses),
+            loss.into_iter().map(F3dLossCode::kind).collect::<Vec<_>>(),
+            "{rigid:?}"
+        );
+        if matches!(rigid, RigidAsBuilt::Joint | RigidAsBuilt::JointAssumed) {
+            assert!(matches!(
+                &the_joint(&features[0]).kind,
+                JointKind::Motion {
+                    motion: JointMotion::Rigid,
+                    ..
+                }
+            ));
+        } else {
+            assert!(matches!(
+                features[0].definition.operation,
+                FeatureOperation::RigidGroup(_)
+            ));
         }
-    ));
-    assert!(losses.is_empty(), "{losses:?}");
+    }
 }
 
 #[test]
