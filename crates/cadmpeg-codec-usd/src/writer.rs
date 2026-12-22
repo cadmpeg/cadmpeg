@@ -543,7 +543,6 @@ struct Writer<'ir> {
     /// The identity index of the model.
     index: cadmpeg_ir::index::ModelIndex<'ir>,
     /// The edges that one coedge uses, counted at the first apex loop.
-    edge_uses: records::EdgeUses<'ir>,
     /// The arena position of each region, shell, face, and edge.
     positions: BTreeMap<&'ir str, usize>,
     /// The mesh bodies of each definition that states product structure, in
@@ -770,7 +769,6 @@ impl<'ir> Writer<'ir> {
                 index.warm_geometry();
                 index
             },
-            edge_uses: records::EdgeUses::default(),
             positions: positions(ir),
             definition_meshes,
             preformatted_meshes: std::collections::HashMap::with_hasher(

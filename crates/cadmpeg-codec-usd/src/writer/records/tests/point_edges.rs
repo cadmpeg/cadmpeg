@@ -23,7 +23,7 @@ use cadmpeg_ir::units::FinitePoint3;
 use cadmpeg_ir::CadIr;
 use cadmpeg_test_support::solids::{solid_cylinder, CYLINDER_HEIGHT, CYLINDER_RADIUS};
 
-use super::super::{export, EdgeUses, Exporter};
+use super::super::{export, Exporter};
 use crate::brep::convert::nurbs_only;
 use crate::brep::EdgeRecord;
 
@@ -31,8 +31,7 @@ use crate::brep::EdgeRecord;
 /// record, and whether the B-rep stays valid.
 fn exported(ir: &CadIr, key: &str) -> (EdgeRecord, usize, bool) {
     let index = ModelIndex::new_model_only(ir);
-    let edge_uses = EdgeUses::default();
-    let mut exporter = Exporter::new((&index, &edge_uses));
+    let mut exporter = Exporter::new(&index);
     let edge = ir
         .geometry
         .edges
@@ -128,8 +127,7 @@ fn a_point_edge_keeps_its_stated_range_for_its_pcurves() {
     edge.carrier = EdgeCarrier::new(edge.curve().cloned(), Some([0.0, 2.0])).expect("carrier");
     let id = edge.id.clone();
     let index = ModelIndex::new_model_only(&ir);
-    let edge_uses = EdgeUses::default();
-    let mut exporter = Exporter::new((&index, &edge_uses));
+    let mut exporter = Exporter::new(&index);
     exporter.edge(&id).expect("the edge has its vertices");
     assert_eq!(exporter.edge_ranges.get(&id), Some(&[0.0, 2.0]));
 }
@@ -313,12 +311,8 @@ fn converted(ir: &CadIr) -> Result<crate::brep::Brep, String> {
     let index = ModelIndex::new_model_only(ir);
     let mut tessellator =
         cadmpeg_tessellate::Tessellator::new(ir, cadmpeg_tessellate::Options::default());
-    let exported = export(
-        (&index, &EdgeUses::default()),
-        &ir.geometry.bodies[0],
-        &mut tessellator.batch(),
-    )
-    .expect("the sheet has a face");
+    let exported = export(&index, &ir.geometry.bodies[0], &mut tessellator.batch())
+        .expect("the sheet has a face");
     assert_eq!((exported.unwritten.faces, exported.unwritten.edges), (0, 0));
     nurbs_only(&exported.brep).map(|converted| {
         assert!(converted.trimmed);

@@ -24,7 +24,7 @@ use cadmpeg_ir::topology::{
 use cadmpeg_ir::units::FinitePoint3;
 use cadmpeg_ir::CadIr;
 
-use super::super::{export, EdgeUses, Exported};
+use super::super::{export, Exported};
 use crate::brep::convert::nurbs_only;
 
 /// Half angle of the cones of `sheet`.
@@ -336,12 +336,7 @@ fn exported(carrier: Carrier, apex: Apex) -> Exported {
     let index = ModelIndex::new_model_only(&ir);
     let mut tessellator =
         cadmpeg_tessellate::Tessellator::new(&ir, cadmpeg_tessellate::Options::default());
-    export(
-        (&index, &EdgeUses::default()),
-        &ir.geometry.bodies[0],
-        &mut tessellator.batch(),
-    )
-    .expect("the sheet has a face")
+    export(&index, &ir.geometry.bodies[0], &mut tessellator.batch()).expect("the sheet has a face")
 }
 
 /// A loop after the first loop of its face that is one coedge of a point

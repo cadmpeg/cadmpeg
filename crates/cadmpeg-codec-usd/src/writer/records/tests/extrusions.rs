@@ -20,7 +20,7 @@ use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::CadIr;
 use cadmpeg_test_support::solids::{solid_cylinder, CYLINDER_HEIGHT};
 
-use super::super::{export, Chart, EdgeUses, Exporter};
+use super::super::{export, Chart, Exporter};
 use crate::brep::{AnalyticCurve, AnalyticSurface, Reference};
 
 /// The record of a surface, its chart, and the analytic surfaces and
@@ -158,8 +158,7 @@ fn revision_form() -> RevisionSurfaceForm {
 /// surfaces and curves that the record writes.
 fn side_record(ir: &CadIr) -> Option<SideRecord> {
     let index = ModelIndex::new_model_only(ir);
-    let edge_uses = EdgeUses::default();
-    let mut exporter = Exporter::new((&index, &edge_uses));
+    let mut exporter = Exporter::new(&index);
     let side = SurfaceId::mint("test:model:surface#side".to_owned()).expect("identity");
     let (reference, chart) = exporter.surface(&side)?;
     Some((
@@ -176,12 +175,8 @@ fn unwritten_faces(ir: &CadIr) -> (usize, bool) {
     let index = ModelIndex::new_model_only(ir);
     let mut tessellator =
         cadmpeg_tessellate::Tessellator::new(ir, cadmpeg_tessellate::Options::default());
-    let exported = export(
-        (&index, &EdgeUses::default()),
-        &ir.geometry.bodies[0],
-        &mut tessellator.batch(),
-    )
-    .expect("the body has faces");
+    let exported = export(&index, &ir.geometry.bodies[0], &mut tessellator.batch())
+        .expect("the body has faces");
     (exported.unwritten.faces, exported.brep.valid)
 }
 

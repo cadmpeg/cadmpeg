@@ -123,7 +123,7 @@ pub(super) struct Prepared<'ir> {
 impl<'ir> Prepared<'ir> {
     fn build(
         job: &Job<'ir>,
-        (index, edge_uses): (&cadmpeg_ir::index::ModelIndex<'ir>, &records::EdgeUses<'ir>),
+        index: &cadmpeg_ir::index::ModelIndex<'ir>,
         batch: &mut cadmpeg_tessellate::FaceBatch<'_, 'ir>,
         units: f64,
         exact_brep: bool,
@@ -143,10 +143,9 @@ impl<'ir> Prepared<'ir> {
         let mut meshes = FaceMeshes::new();
         if exact_brep && !job.faces.is_empty() {
             batch.set_options(super::brep::pcurve_options(index, job.display));
-            if let Some(mut exported) = records::export((index, edge_uses), body, batch) {
+            if let Some(mut exported) = records::export(index, body, batch) {
                 if exported.placed_skipped && Self::joined_trims(units, &exported).is_none() {
-                    let placed =
-                        records::export_placed((index, edge_uses), body, exported.meshes.clone());
+                    let placed = records::export_placed(index, body, exported.meshes.clone());
                     if let Some(placed) =
                         placed.filter(|placed| Self::joined_trims(units, placed) == Some(true))
                     {
@@ -437,7 +436,7 @@ impl<'ir> Writer<'ir> {
                 }
             }
         }
-        let index = (&self.index, &self.edge_uses);
+        let index = &self.index;
         let units = self.millimetres_per_unit;
         let exact = self.exact_brep;
         let holding = self.out.holds_arrays();
