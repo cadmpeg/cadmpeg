@@ -450,6 +450,8 @@ Reference identifiers use a narrower grammar in `crv_array` suffixes, DEPDB suff
 
 `srf_array` row fields use the compact integers of the first table, and a `c0..df` head starts the packed tier of §3.
 
+In `crv_array` positional row headers and topology suffixes, the curve and generator identifiers and the face, successor-edge, and reference-geometry fields also accept the packed tier `c0..df XX YY` for values at least `0x4000`; a packed value below `0x4000` is not a canonical identifier.
+
 Curve-row linkage links (§4.1) have a separate link lane. In addition to the two compact-integer tiers above, a `<compact-link>` accepts the packed `c0..df XX YY` form (3 bytes, value `((head - 0xc0) << 16) | (XX << 8) | YY`), the extended `ea XX YY ZZ` form (4 bytes), and the extended `eb XX YY ZZ WW` form (5 bytes). These extended forms are valid only in that linkage lane and are not generic compact integers. The linkage check uses only the extent of each link; the value bytes of the `ea` and `eb` forms are opaque linkage identifiers (GS-39). A linkage `<count>` after `f8` is a compact integer from the first table.
 
 In `segtab`, `order_table`, and `ent_tab`, bytes `c0..ff` are single-byte null sentinels. `f6` does not begin a two-byte compact integer in those lanes.
@@ -3040,8 +3042,11 @@ The raw `type_byte` does not by itself identify a curve family.
 
 The parameter body is the byte range after the two direction flags and before
 the six-reference suffix. `F0`, `F1`, `E0`, and `E1` use the canonical
-reference-identifier lane. `R0` and `R1` replay the named prototype fields
-`ref_geom[0]` and `ref_geom[1]` through the generic compact-integer lane. The
+reference-identifier lane, extended with the packed `c0..df XX YY` tier for
+values at least `0x4000`; the positional row header uses the same three-tier
+lane for `crv_id` and `feat_id`. `R0` and `R1` replay the named prototype fields
+`ref_geom[0]` and `ref_geom[1]` through the generic compact-integer lane, which
+likewise accepts the packed tier for values at least `0x4000`. The
 common `R0 = R1 = 0` form is the exact tail `00 00 e3`; nonzero reference
 geometry values replace the corresponding zero compact integer. These fields
 are references, not curve parameters.
@@ -3057,7 +3062,8 @@ final row can then carry `e1 e0 00` or `e1 f5 05 f6 e0 00` before the next
 namespace boundary. Array-item linkage does not extend the parameter body.
 
 A suffix candidate is a sequence of four canonical topology reference
-identifiers followed by two generic compact reference-geometry values that
+identifiers (with the packed tier for values at least `0x4000`) followed by two
+generic compact reference-geometry values that
 reaches `e3`. A unique candidate is valid
 without namespace qualification. When multiple candidates exist, retain only
 candidates whose `F0` and `F1` are zero or identify rows in the enclosing
