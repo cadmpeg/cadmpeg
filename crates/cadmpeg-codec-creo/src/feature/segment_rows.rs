@@ -89,14 +89,7 @@ impl SegmentRows {
         let mut identities = BTreeMap::new();
         for (ordinal, row) in rows.iter().enumerate() {
             let external_id = row.external_id();
-            match identities.entry(external_id) {
-                std::collections::btree_map::Entry::Vacant(entry) => {
-                    entry.insert(Some(ordinal));
-                }
-                std::collections::btree_map::Entry::Occupied(mut entry) => {
-                    entry.insert(None);
-                }
-            }
+            crate::insert_unique(&mut identities, external_id, ordinal);
         }
         Self {
             rows,
@@ -120,14 +113,7 @@ impl SegmentRows {
     pub(crate) fn insert(&mut self, row: SegmentRow) {
         let id = row.external_id();
         let ordinal = self.rows.len();
-        match self.identities.entry(id) {
-            std::collections::btree_map::Entry::Vacant(entry) => {
-                entry.insert(Some(ordinal));
-            }
-            std::collections::btree_map::Entry::Occupied(mut entry) => {
-                entry.insert(None);
-            }
-        }
+        crate::insert_unique(&mut self.identities, id, ordinal);
         self.rows.push(row);
     }
 

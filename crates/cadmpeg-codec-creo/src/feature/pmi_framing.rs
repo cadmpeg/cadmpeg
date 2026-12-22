@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Typed prefixes of binary geometric-tolerance rows.
 
+use crate::psb::{compact, framing, optional};
 use cadmpeg_core::bytes::find_iter;
 use cadmpeg_core::decode::{DecodeContext, View};
 use cadmpeg_core::CodecError;
@@ -562,13 +563,6 @@ fn attachment_prefix(mut view: View<'_>) -> Option<AttachmentPrefix> {
     Some(AttachmentPrefix::Inline { reference_type, id })
 }
 
-fn optional(view: &mut View<'_>, byte: u8) -> Option<()> {
-    if view.unread().first() == Some(&byte) {
-        view.skip(1)?;
-    }
-    Some(())
-}
-
 fn nul_terminated<'a>(view: &mut View<'a>) -> Option<&'a [u8]> {
     let length = view.unread().iter().position(|byte| *byte == 0)?;
     let value = view.take(length)?;
@@ -581,25 +575,11 @@ fn class_reference(view: &mut View<'_>) -> Option<u32> {
     compact(view)
 }
 
-fn framing(view: &mut View<'_>) -> Option<()> {
-    if view.unread().first() == Some(&0xf1) {
-        view.skip(1)?;
-    }
-    Some(())
-}
-
-fn compact(view: &mut View<'_>) -> Option<u32> {
-    let local = view.read_len();
-    let (value, end) = crate::psb::packed_compact_int(view.window(), local)?;
-    view.seek(view.start().checked_add(end)?)?;
-    Some(value)
-}
-
 fn expect(view: &mut View<'_>, bytes: &[u8]) -> Option<()> {
     (view.take(bytes.len())? == bytes).then_some(())
 }
 
-fn unique_field(view: View<'_>, needle: &[u8]) -> Option<usize> {
+pub(super) fn unique_field(view: View<'_>, needle: &[u8]) -> Option<usize> {
     let mut offsets = find_iter(view.window(), needle);
     let (Some(offset), None) = (offsets.next(), offsets.next()) else {
         return None;

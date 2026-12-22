@@ -166,6 +166,18 @@ pub(super) fn section_point_locus(
     })
 }
 
+pub(super) fn section_point_locus_pair(
+    definition: &crate::feature::definitions::FeatureDefinition,
+    sketch: &SketchId,
+    first: u32,
+    second: u32,
+) -> Option<(SectionLocus, SectionLocus)> {
+    Some((
+        section_point_locus(definition, sketch, first)?,
+        section_point_locus(definition, sketch, second)?,
+    ))
+}
+
 pub(in super::super) fn unique_circle_segment(
     definition: &crate::feature::definitions::FeatureDefinition,
     external_id: u32,

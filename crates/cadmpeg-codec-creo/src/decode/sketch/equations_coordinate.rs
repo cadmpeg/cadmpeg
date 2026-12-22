@@ -11,7 +11,8 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use super::super::feature_history::dimensions::feature_dimension_table_complete;
 use super::equations_scalar::{
-    reconcile_equation_value, section_equation_scalar_equality_values, SectionScalarVariable,
+    complete_section_equations, reconcile_equation_value, section_equation_scalar_equality_values,
+    SectionScalarVariable,
 };
 use super::skamp::SectionPointSource;
 use crate::decode::quadratic::Coefficient;
@@ -78,24 +79,9 @@ pub(in crate::decode) fn section_equation_function_six_distance_rows(
     coordinates: &BTreeMap<u32, [Option<f64>; 2]>,
     ambiguous_point_ids: &BTreeSet<u32>,
 ) -> Vec<SectionFunctionSixDistance> {
-    let Some(variables) = definition
-        .variables
-        .as_ref()
-        .filter(|table| table.is_complete())
-    else {
+    let Some((variables, equations)) = complete_section_equations(definition) else {
         return Vec::new();
     };
-    let Some(equations) =
-        crate::feature::definitions::equation_table(&definition.body, 0, definition.body.len())
-    else {
-        return Vec::new();
-    };
-    let Some(declared_count) = usize::try_from(equations.declared_count).ok() else {
-        return Vec::new();
-    };
-    if declared_count != equations.rows.len() + 1 {
-        return Vec::new();
-    }
     let scalar_equality_values = section_equation_scalar_equality_values(definition);
     let row = |ordinal: Option<u32>| {
         usize::try_from(ordinal?)
@@ -253,11 +239,7 @@ pub(in crate::decode) fn section_equation_unsigned_coordinate_distance_rows(
     definition: &crate::feature::definitions::FeatureDefinition,
     ambiguous_point_ids: &BTreeSet<u32>,
 ) -> Vec<SectionUnsignedCoordinateDistance> {
-    let Some(variables) = definition
-        .variables
-        .as_ref()
-        .filter(|table| table.is_complete())
-    else {
+    let Some((variables, equations)) = complete_section_equations(definition) else {
         return Vec::new();
     };
     let Some(dimensions) = definition
@@ -267,17 +249,6 @@ pub(in crate::decode) fn section_equation_unsigned_coordinate_distance_rows(
     else {
         return Vec::new();
     };
-    let Some(equations) =
-        crate::feature::definitions::equation_table(&definition.body, 0, definition.body.len())
-    else {
-        return Vec::new();
-    };
-    let Some(declared_count) = usize::try_from(equations.declared_count).ok() else {
-        return Vec::new();
-    };
-    if declared_count != equations.rows.len() + 1 {
-        return Vec::new();
-    }
     let scalar_equality_values = section_equation_scalar_equality_values(definition);
     equations
         .rows_without_opaque_values(variables)
@@ -333,11 +304,7 @@ pub(in crate::decode) fn section_equation_unsigned_coordinate_distance_rows(
 pub(in crate::decode) fn section_equation_radius_dimensions(
     definition: &crate::feature::definitions::FeatureDefinition,
 ) -> Vec<SectionRadiusDimension> {
-    let Some(variables) = definition
-        .variables
-        .as_ref()
-        .filter(|table| table.is_complete())
-    else {
+    let Some((variables, equations)) = complete_section_equations(definition) else {
         return Vec::new();
     };
     let Some(dimensions) = definition
@@ -347,17 +314,6 @@ pub(in crate::decode) fn section_equation_radius_dimensions(
     else {
         return Vec::new();
     };
-    let Some(equations) =
-        crate::feature::definitions::equation_table(&definition.body, 0, definition.body.len())
-    else {
-        return Vec::new();
-    };
-    let Some(declared_count) = usize::try_from(equations.declared_count).ok() else {
-        return Vec::new();
-    };
-    if declared_count != equations.rows.len() + 1 {
-        return Vec::new();
-    }
     let scalar_equality_values = section_equation_scalar_equality_values(definition);
     equations
         .rows_without_opaque_values(variables)
@@ -442,24 +398,9 @@ pub(in crate::decode) fn section_equation_point_on_line_constraint_rows(
     definition: &crate::feature::definitions::FeatureDefinition,
     ambiguous_point_ids: &BTreeSet<u32>,
 ) -> Vec<SectionPointOnLineConstraint> {
-    let Some(variables) = definition
-        .variables
-        .as_ref()
-        .filter(|table| table.is_complete())
-    else {
+    let Some((variables, equations)) = complete_section_equations(definition) else {
         return Vec::new();
     };
-    let Some(equations) =
-        crate::feature::definitions::equation_table(&definition.body, 0, definition.body.len())
-    else {
-        return Vec::new();
-    };
-    let Some(declared_count) = usize::try_from(equations.declared_count).ok() else {
-        return Vec::new();
-    };
-    if declared_count != equations.rows.len() + 1 {
-        return Vec::new();
-    }
     let scalar_equality_values = section_equation_scalar_equality_values(definition);
     equations.rows_without_opaque_values(variables)
         .filter(|equation| equation.function_id == 35 && equation.arguments.len() == 9)
@@ -555,24 +496,9 @@ pub(in crate::decode) fn section_equation_equal_length_constraint_rows(
     definition: &crate::feature::definitions::FeatureDefinition,
     ambiguous_point_ids: &BTreeSet<u32>,
 ) -> Vec<SectionEqualLengthConstraint> {
-    let Some(variables) = definition
-        .variables
-        .as_ref()
-        .filter(|table| table.is_complete())
-    else {
+    let Some((variables, equations)) = complete_section_equations(definition) else {
         return Vec::new();
     };
-    let Some(equations) =
-        crate::feature::definitions::equation_table(&definition.body, 0, definition.body.len())
-    else {
-        return Vec::new();
-    };
-    let Some(declared_count) = usize::try_from(equations.declared_count).ok() else {
-        return Vec::new();
-    };
-    if declared_count != equations.rows.len() + 1 {
-        return Vec::new();
-    }
     let scalar_equality_values = section_equation_scalar_equality_values(definition);
     equations.rows_without_opaque_values(variables)
         .filter(|equation| equation.function_id == 33 && equation.arguments.len() == 9)

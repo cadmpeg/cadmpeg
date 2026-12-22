@@ -2,6 +2,7 @@
 //! Section geometry conversion from live and saved section entities.
 
 use super::axis::SectionAxis;
+use crate::vecmath::points_agree_within;
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -823,15 +824,7 @@ pub(in crate::decode) fn saved_section_missing_line_geometry(
 }
 
 fn saved_points_coincide(first: [f64; 2], second: [f64; 2]) -> bool {
-    let scale = first
-        .into_iter()
-        .chain(second)
-        .map(f64::abs)
-        .fold(1.0, f64::max);
-    first
-        .into_iter()
-        .zip(second)
-        .all(|(left, right)| (left - right).abs() <= EPS_PARAMETER_AGREEMENT * scale)
+    points_agree_within(first, second, EPS_PARAMETER_AGREEMENT)
 }
 
 pub(in crate::decode) fn saved_profile_chains(

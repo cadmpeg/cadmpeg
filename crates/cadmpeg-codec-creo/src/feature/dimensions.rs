@@ -2,6 +2,7 @@
 //! Dimension rows from the binary `FullMData` and `BasFullData` `dim_array`
 //! and the round design-radius join shared with the legacy ASCII graph.
 
+use crate::psb::framing;
 use cadmpeg_core::bytes::{find_from, find_iter};
 use cadmpeg_core::decode::View;
 use cadmpeg_ir::scalar::PositiveReal;
@@ -30,8 +31,6 @@ const CLASS_REFERENCE: u8 = 0xf7;
 const DIMENSION_TYPE: u8 = 0x08;
 /// Null `feat_id`: the dimension has no owning feature.
 const NULL_FEATURE: u8 = 0xf6;
-/// Prototype framing byte before a value; it is not part of the value.
-const PROTOTYPE_FRAMING: u8 = 0xf1;
 const ATTRIBUTE_PREFIX: u8 = 0xf5;
 /// Opener of a later element's unlabeled `symbol` compound.
 const SYMBOL_OPEN: u8 = 0xe2;
@@ -152,14 +151,7 @@ pub(crate) fn chamfer_distance(
     dimensions: &[ModelDimension],
     feature_id: u32,
 ) -> Option<PositiveReal> {
-    let mut owned = dimensions
-        .iter()
-        .filter(|row| row.feature_id == Some(feature_id));
-    let row = owned.next()?;
-    if owned.next().is_some() || row.dim_type != CHAMFER_DISTANCE_DIMENSION_KIND {
-        return None;
-    }
-    PositiveReal::new(row.value?)
+    sole_owned_dimension(dimensions, feature_id, CHAMFER_DISTANCE_DIMENSION_KIND)
 }
 
 /// Read the unique feature-owned shell wall dimension of kind 209.
@@ -167,11 +159,20 @@ pub(crate) fn shell_thickness(
     dimensions: &[ModelDimension],
     feature_id: u32,
 ) -> Option<PositiveReal> {
+    sole_owned_dimension(dimensions, feature_id, SHELL_WALL_DIMENSION_KIND)
+}
+
+/// The value of a feature's only dimension, when that dimension has `kind`.
+fn sole_owned_dimension(
+    dimensions: &[ModelDimension],
+    feature_id: u32,
+    kind: u32,
+) -> Option<PositiveReal> {
     let mut owned = dimensions
         .iter()
         .filter(|row| row.feature_id == Some(feature_id));
     let row = owned.next()?;
-    if owned.next().is_some() || row.dim_type != SHELL_WALL_DIMENSION_KIND {
+    if owned.next().is_some() || row.dim_type != kind {
         return None;
     }
     PositiveReal::new(row.value?)
@@ -412,13 +413,6 @@ fn null_feature(view: &mut View<'_>) -> Option<bool> {
 fn labeled_byte(view: &mut View<'_>, byte: u8) -> Option<()> {
     framing(view)?;
     expect(view, &[byte])
-}
-
-fn framing(view: &mut View<'_>) -> Option<()> {
-    if view.unread().first() == Some(&PROTOTYPE_FRAMING) {
-        view.skip(1)?;
-    }
-    Some(())
 }
 
 fn expect(view: &mut View<'_>, bytes: &[u8]) -> Option<()> {

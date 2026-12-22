@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Signed-basis bend compounds with positive angular lower bounds.
 
+use super::cylinder_frame_readers::rotation_radius_splits;
 use super::{PositionalCylinderFrame, EPS_SURFACE_AGREEMENT};
 use crate::{psb, scalar};
 use cadmpeg_core::decode::View;
@@ -111,30 +112,19 @@ pub(super) fn inline_body(
     let mut view = View::over_retained(body);
     view.seek(envelope.end)?;
     (view.u8()? == psb::token::COMPOUND_CLOSE).then_some(())?;
-    let start = view.read_len();
-    let mut candidates = (start..body.len()).filter_map(|radius_start| {
-        let slots = scalar::decode_compact_plane_rotation(body.get(start..radius_start)?, cache)?
-            .ok()?
-            .get();
-        let (radius, close) =
-            scalar::decode_inline_surface_suffix_scalar(body, radius_start, cache)?;
-        view.seek(close)?;
-        (view.u8() == Some(psb::token::COMPOUND_CLOSE)).then_some(())?;
-        let [u, _, v, origin] = crate::vecmath::local_system_lanes(slots);
-        let axis = <[f64; 3]>::from(
-            cadmpeg_ir::math::Vector3::from(u).cross(cadmpeg_ir::math::Vector3::from(v)),
-        );
+    let height = (envelope.axial[1] - envelope.axial[0]).abs();
+    let mut candidates = rotation_radius_splits(body, cache, view.read_len()).map(|split| {
         let frame = PositionalCylinderFrame::new(
-            origin,
-            axis,
-            u,
-            radius,
-            Some((envelope.axial[1] - envelope.axial[0]).abs()),
+            split.origin,
+            split.axis,
+            split.reference,
+            split.radius,
+            Some(height),
         );
-        Some((
+        (
             frame.filter(|frame| agrees(&envelope, *frame).is_some()),
-            close,
-        ))
+            split.close,
+        )
     });
     let result = candidates.next()?;
     candidates.next().is_none().then_some(result)

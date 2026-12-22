@@ -28,14 +28,7 @@ impl<'a, T> UniqueById<'a, T> {
     pub(crate) fn new(rows: impl IntoIterator<Item = &'a T>, id: impl Fn(&T) -> u32) -> Self {
         let mut indexed = BTreeMap::new();
         for row in rows {
-            match indexed.entry(id(row)) {
-                std::collections::btree_map::Entry::Occupied(mut entry) => {
-                    entry.insert(None);
-                }
-                std::collections::btree_map::Entry::Vacant(entry) => {
-                    entry.insert(Some(row));
-                }
-            }
+            crate::insert_unique(&mut indexed, id(row), row);
         }
         Self { rows: indexed }
     }
@@ -83,14 +76,7 @@ impl NumberedIdentityPositions {
         let Some(number) = crate::identity::numbered_identity(id, self.prefix) else {
             return;
         };
-        match self.positions.entry(number) {
-            std::collections::btree_map::Entry::Occupied(mut entry) => {
-                entry.insert(None);
-            }
-            std::collections::btree_map::Entry::Vacant(entry) => {
-                entry.insert(Some(position));
-            }
-        }
+        crate::insert_unique(&mut self.positions, number, position);
     }
 
     /// Return whether any item carries the numbered identity.
