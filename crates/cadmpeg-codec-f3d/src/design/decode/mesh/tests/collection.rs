@@ -518,10 +518,24 @@ fn push_state_scope(
     scope_index: u32,
     states: &[u32],
 ) {
+    let version = super::super::MESH_STATE_SCOPE_TYPES
+        .iter()
+        .find(|(listed, _)| listed.eq_ignore_ascii_case(type_guid))
+        .map_or(1, |(_, versions)| versions[0]);
+    push_state_scope_of_version(graph, type_guid, version, scope_index, states);
+}
+
+fn push_state_scope_of_version(
+    graph: &mut SyntheticMeshGraph,
+    type_guid: &str,
+    version: u32,
+    scope_index: u32,
+    states: &[u32],
+) {
     graph.meta.types.push(design_type(
         type_guid,
         Some(super::super::MESH_CUT_SCOPE_BASE_TYPE_GUID),
-        1,
+        version,
         FUSION_MODULE,
         vec![u64::from(scope_index)],
     ));
@@ -622,7 +636,7 @@ fn only_a_mesh_operation_that_makes_a_state_changes_a_body() {
     };
     let expected =
         |made: [Option<u32>; 2], unsettled: [Option<u32>; 2]| (made.to_vec(), unsettled.to_vec());
-    for made in super::super::MESH_STATE_SCOPE_TYPE_GUIDS {
+    for (made, _) in super::super::MESH_STATE_SCOPE_TYPES {
         for spelling in [made.to_owned(), made.to_lowercase()] {
             assert_eq!(
                 changed(&spelling),
@@ -643,6 +657,46 @@ fn only_a_mesh_operation_that_makes_a_state_changes_a_body() {
             expected([None, None], [Some(122), Some(122)]),
             "{other}"
         );
+    }
+}
+
+/// The order of the two references is known for the listed type versions. A
+/// scope of another version leaves the mesh to the import and is unsettled.
+#[test]
+fn a_mesh_operation_of_another_version_makes_no_state() {
+    for (type_guid, known) in [
+        // MeshPlaneCut
+        ("E3EB3760-4362-48D6-ABF3-698B0C12C5A9", &[1][..]),
+        // MeshCombine
+        ("EE0E56E8-5894-4D65-BAF4-9DAAF811307F", &[1, 2][..]),
+        // MeshReduce
+        ("BE693D4C-741E-4794-A93E-5BFED71E9E13", &[2][..]),
+        // MeshRepair
+        ("68691143-5EE3-428E-9CD3-F728E4718559", &[4][..]),
+        // MeshRemesh
+        ("828DDA62-2750-447D-8728-06C9B7C2B117", &[2][..]),
+        // MeshSmooth
+        ("F84CD988-9696-458D-8AF3-795D12E6B9EF", &[2][..]),
+        // MeshShell
+        ("1514CDB8-BB81-4895-A953-7B12F4504F99", &[2][..]),
+        // MeshReverseNormals
+        ("4AB7A6BD-C40C-4C44-B7CA-0D415B6E4412", &[0][..]),
+    ] {
+        for version in 0..6 {
+            for states in [&[103, 116][..], &[103][..]] {
+                let mut graph = synthetic_mesh_graph_with_body_count(false, 2);
+                push_state_scope_of_version(&mut graph, type_guid, version, 122, states);
+                let feature = parse_mesh_graph(&graph).features.remove(0);
+                let (made, unsettled) = if known.contains(&version) {
+                    ((states.len() == 2).then_some(122), [None, None])
+                } else {
+                    (None, [Some(122), (states.len() == 2).then_some(122)])
+                };
+                let case = format!("{type_guid} version {version}, states {states:?}");
+                assert_eq!(geometry_scopes(&feature), [made, None], "{case}");
+                assert_eq!(unsettled_scopes(&feature), unsettled, "{case}");
+            }
+        }
     }
 }
 
