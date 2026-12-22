@@ -2605,11 +2605,12 @@ and the projection side are independent: each of the four combinations of
 thickness side `1` or `2` with projection side `1` or `2` is stored, and
 projection side `3` is stored with either thickness side.
 
-The decoder states a readable profile, inside bend radius and finite extent as
-a typed contour flange. The extent amount is always positive.
-Projection side `1` puts it at the start of the span, against the profile
-normal, side `2` at the end, along the normal, and side `3` gives a symmetric
-total amount.
+The decoder resolves the stored profile identifier to a sketch owned by the
+feature or to a listed standalone sketch. It states a readable profile, inside
+bend radius and finite extent as a typed contour flange. The extent amount is
+always positive. Projection side `1` puts it at the start of the span, against
+the profile normal, side `2` at the end, along the normal, and side `3` gives a
+symmetric total amount.
 The stored scalar fields also remain native options. Thickness side, neutral
 factor, relief and width semantics remain incomplete and retain
 `sheet-metal.contour-flange-unread`. A field that does not read adds the same
