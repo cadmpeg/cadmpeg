@@ -288,6 +288,17 @@ pub(super) fn extrude(
         &mut native_options,
         source,
     );
+    if draft.is_some()
+        && !adds(prologue)
+        && !(prologue.operation() == DesignExtrudeOperation::Cut
+            && stored.extrude_walls.is_none()
+            && regions_without_holes(&profile))
+    {
+        losses.push(F3dLossCode::FeatureExtrudeToolTaperAssumed.note(format!(
+            "feature {}: the taper is read as the taper of an extrusion that adds material (DR-NNNN).",
+            source.feature
+        )));
+    }
     if sides == Sides::Second && measures.tapers[0].is_some() {
         losses.push(
             F3dLossCode::FeatureExtrudeZeroSideTaperIgnored.note(format!(
@@ -1130,8 +1141,29 @@ fn unused(
     }
 }
 
-/// The taper of an extrusion that adds material from its profile plane. The
-/// sign of other tapers is not established (part 11), so they are options.
+/// Whether the extrusion adds material.
+fn adds(prologue: DesignExtrudePrologue) -> bool {
+    matches!(
+        prologue.operation(),
+        DesignExtrudeOperation::NewBody | DesignExtrudeOperation::Join
+    )
+}
+
+/// Whether every pick of `profile` is a sketch region that one loop bounds.
+fn regions_without_holes(profile: &OrderedSelection) -> bool {
+    let Picks::Named(picks) = &profile.picks else {
+        return false;
+    };
+    picks.as_slice().iter().all(|pick| match &pick.target {
+        PickTarget::SketchRegion { region, .. } => region.holes.is_empty(),
+        PickTarget::SketchLoopRegion { holes, .. } => holes.is_empty(),
+        _ => false,
+    })
+}
+
+/// The taper of an extrusion from its profile plane. A positive angle widens
+/// the outer loop away from the plane. The tapers of an extrusion from another
+/// plane are options.
 fn draft(
     prologue: DesignExtrudePrologue,
     measures: &Measures,
@@ -1142,10 +1174,6 @@ fn draft(
 ) -> Option<ExtrudeDraft> {
     let [first, second] = measures.tapers.each_ref().map(Option::as_ref);
     first.or(second)?;
-    let adds = matches!(
-        prologue.operation(),
-        DesignExtrudeOperation::NewBody | DesignExtrudeOperation::Join
-    );
     let ends = match sides {
         Sides::One if second.is_none() => Some([first, None]),
         Sides::Symmetric if second.is_none() => Some(match prologue.extent() {
@@ -1156,10 +1184,10 @@ fn draft(
         Sides::Second => Some([second, None]),
         Sides::One | Sides::Symmetric | Sides::Same => None,
     };
-    if adds && ends.is_none() {
+    if ends.is_none() {
         source.unstated("the taper");
     }
-    if let Some([end, start]) = ends.filter(|_| adds && from_profile) {
+    if let Some([end, start]) = ends.filter(|_| from_profile) {
         let angle = |taper: Option<&Measure>| taper.and_then(|taper| taper.angle(-1.0));
         return Some(ExtrudeDraft {
             end: angle(end),

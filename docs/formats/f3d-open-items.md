@@ -2696,6 +2696,18 @@ The same two-edge ambiguity can remain after the candidate-boundary, deletion, a
 
 **Conflict.** None.
 
+### DR-NNNN. Taper of the inner loops of a cut and of an intersection
+
+**Question.** Does an inner loop of the profile of a drafted cut taper toward the material side, as in an Extrude that adds material, and does an intersection taper as an Extrude that adds material?
+
+**Known.** `f3d.md` §3.1 "Within an `Extrude` scope, `AlongDistance` is the signed first-side extent" gives the sign for the outer loop of a new body, a join and a cut. An Extrude that adds material narrows its holes where its outer loop widens.
+
+**Need.** A cut of an annular profile and an intersection, each with a taper of 5 degrees and with a wall thickness, and the radii of the walls that they leave.
+
+**Conflict.** None.
+
+**Note.** The decoder reads the taper of these Extrudes as the taper of added material and reports `feature.extrude-tool-taper-assumed`. A cut of sketch regions that one loop each bounds, without a wall thickness, carries no such loss.
+
 ### DR-1081. Assemble scopes with associated references
 
 **Question.** What selects the `Assemble` scope tail that stores two associated references (the scope and its second connector's construction) and a closing self-reference?
