@@ -211,6 +211,23 @@ fn maps_linear_pcurves_to_exact_analytic_carriers() {
                     = cadmpeg_core::decode::DecodeContext::from_root_bytes(
                         &[], &arena, &cadmpeg_core::decode::DecodePolicy::service()
                     ) .expect("root"); linear_pcurve_carrier(
+                        &ctx, &cylinder, [[1.0, 2.0], [2.0, 2.0 + 1.0e-12]]
+                    )
+            }
+        ).expect("build the linear pcurve carrier"),
+        Some(CurveGeometry::Solved(SolvedCurveGeometry::Circle(circle_curve)))
+    if {
+        let radius = circle_curve.radius().get();
+        radius == 2.0
+    }));
+    assert!(matches!(
+        (
+            {
+                let arena
+                = cadmpeg_core::decode::DecodeArena::new(); let (ctx, _)
+                    = cadmpeg_core::decode::DecodeContext::from_root_bytes(
+                        &[], &arena, &cadmpeg_core::decode::DecodePolicy::service()
+                    ) .expect("root"); linear_pcurve_carrier(
                         &ctx, &cone, [[1.0, 2.0], [2.0, 2.0]]
                     )
             }
@@ -377,6 +394,23 @@ fn propagates_unique_pcurve_endpoints_through_a_vertex_component() {
             &BTreeMap::new(),
         ),
         BTreeMap::from([(1, a), (2, b)])
+    );
+}
+
+#[test]
+fn stored_endpoint_within_sample_precision_survives_analytic_domain() {
+    let witness = [1.0, 0.0, 0.0];
+    let adjacent = [2.0, 0.0, 0.0];
+    let constraints = [([1, 2], [witness, adjacent])];
+    let near = BTreeMap::from([(1, vec![[1.0 + 5.0e-8, 0.0, 0.0]])]);
+    assert_eq!(
+        solve_pcurve_vertex_domains(&constraints, &BTreeMap::new(), &near, &BTreeMap::new(),),
+        BTreeMap::from([(1, witness), (2, adjacent)])
+    );
+    let far = BTreeMap::from([(1, vec![[1.0 + 1.0e-4, 0.0, 0.0]])]);
+    assert!(
+        solve_pcurve_vertex_domains(&constraints, &BTreeMap::new(), &far, &BTreeMap::new(),)
+            .is_empty()
     );
 }
 

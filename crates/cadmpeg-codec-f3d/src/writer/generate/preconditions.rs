@@ -17,6 +17,7 @@ use cadmpeg_core::CodecError;
 use cadmpeg_ir::attributes::AttributeTarget;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::geometry::{CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry};
+use cadmpeg_ir::native::NativeToken;
 
 use super::reduce::{DroppedRecords, Unwritable};
 pub(super) fn validate_source_less_procedural_carriers(target: &CadIr) -> Result<(), CodecError> {
@@ -1266,10 +1267,11 @@ pub(super) fn validate_source_less_design_ownership(native: &F3dNative) -> Resul
 }
 
 pub(super) fn validate_source_less_history_graph(
+    token: NativeToken,
     target: &CadIr,
     native: &F3dNative,
 ) -> Result<(), CodecError> {
-    let Some(namespace) = target.native.namespace("f3d") else {
+    let Some(namespace) = target.native.own(token) else {
         return Ok(());
     };
     let stored_count = |arena: &str| namespace.arenas().get(arena).map_or(0, Vec::len);

@@ -80,7 +80,10 @@ fn decode(file: &[u8]) -> Option<CadIr> {
 /// the step that refuses the source.
 pub(super) fn write_and_read_back(file: &[u8]) -> Result<Checked, &'static str> {
     let source = decode(file).ok_or("decode")?;
-    source.native.namespace("iges").ok_or("native namespace")?;
+    source
+        .native
+        .namespace_any("iges")
+        .ok_or("native namespace")?;
     let (synthesis, native, appearances) = crate::test_support::with_policy_context(
         &[],
         &cadmpeg_core::decode::DecodePolicy {
@@ -92,6 +95,7 @@ pub(super) fn write_and_read_back(file: &[u8]) -> Result<Checked, &'static str> 
                     .map_err(|_| "edge recovery")?;
             let (synthesis, native) = crate::writer::target::synthesis_and_dispositions(
                 ctx,
+                cadmpeg_ir::codec::Codec::native_token(&crate::IgesCodec),
                 &recovered.document,
                 IgesVersion::V5_3,
             )
@@ -406,7 +410,7 @@ impl<'a> Inliner<'a> {
 /// The value of each display attribute record of a decode, by id, with its
 /// colour as red, green, and blue fractions, and no ids.
 pub(super) fn display_values(ir: &CadIr) -> BTreeMap<String, Value> {
-    let namespace = ir.native.namespace("iges").unwrap();
+    let namespace = ir.native.namespace_any("iges").unwrap();
     let arena = |name: &str| {
         namespace
             .arenas()
@@ -459,7 +463,7 @@ pub(super) fn display_values(ir: &CadIr) -> BTreeMap<String, Value> {
 /// ids.
 pub(super) fn color_values(ir: &CadIr) -> BTreeMap<String, Value> {
     ir.native
-        .namespace("iges")
+        .namespace_any("iges")
         .unwrap()
         .arenas()
         .get("colors")
@@ -592,7 +596,10 @@ pub(super) struct GlobalFacts {
 
 impl GlobalFacts {
     pub(super) fn of(ir: &CadIr) -> Option<Self> {
-        let bytes = crate::writer::source_global::source_global_bytes(ir)?;
+        let bytes = crate::writer::source_global::source_global_bytes(
+            cadmpeg_ir::codec::Codec::native_token(&crate::IgesCodec),
+            ir,
+        )?;
         let fields = crate::global::source_fields(&bytes)?;
         let resolved = crate::global::resolved(&bytes)?;
         let text = TEXT_FIELDS

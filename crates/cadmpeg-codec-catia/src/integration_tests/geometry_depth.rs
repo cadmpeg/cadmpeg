@@ -54,8 +54,7 @@ fn stored_records(decoded: &EditableDecodeResult) -> BTreeSet<String> {
     decoded
         .ir()
         .native
-        .0
-        .get(&cadmpeg_ir::codec_id!("catia"))
+        .namespace_any("catia")
         .into_iter()
         .flat_map(|namespace| namespace.arenas().iter())
         .filter(|(arena, _)| arena.as_str() != "unknowns")

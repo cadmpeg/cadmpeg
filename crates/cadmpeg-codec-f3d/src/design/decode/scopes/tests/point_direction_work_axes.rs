@@ -235,7 +235,10 @@ fn read(bytes: &[u8], types: &HashMap<u64, (&str, u32)>) -> ReadAxis {
     let stated = crate::design::datum::axis::read(&ctx, &scope, &mut losses).unwrap();
     native.design_parameter_scopes.push(scope);
     native
-        .store(&ctx, ir.native.namespace_mut(cadmpeg_ir::codec_id!("f3d")))
+        .store(
+            &ctx,
+            ir.native.namespace_any_mut(cadmpeg_ir::codec_id!("f3d")),
+        )
         .unwrap();
     for part in parts {
         losses.push(part.commit(&ctx, &mut ir, &mut fidelity).unwrap());

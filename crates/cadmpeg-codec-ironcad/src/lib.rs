@@ -32,6 +32,7 @@ mod units;
 use cadmpeg_core::decode::{DecodeContext, View};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::codec::{CodecBackend, Confidence, Decoded, FormatId};
+use cadmpeg_ir::native::NativeToken;
 use cadmpeg_ir::ContainerSummary;
 
 /// Read-only `IronCAD` scene codec.
@@ -57,8 +58,13 @@ impl CodecBackend for IronCadCodec {
         container::summary(ctx, root)
     }
 
-    fn decode_impl(&self, ctx: &DecodeContext<'_>, root: View<'_>) -> Result<Decoded, CodecError> {
-        decode::decode(ctx, root)
+    fn decode_impl(
+        &self,
+        ctx: &DecodeContext<'_>,
+        token: NativeToken,
+        root: View<'_>,
+    ) -> Result<Decoded, CodecError> {
+        decode::decode(ctx, token, root)
     }
 }
 

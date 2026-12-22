@@ -219,6 +219,46 @@ fn a_closed_ellipse_edge_stays_unsampled() {
 }
 
 #[test]
+fn a_closed_ellipse_reads_its_stored_start_tangent() {
+    let mut edge = ellipse_edge([0.0, 0.0, 1.0], 0.0, std::f64::consts::TAU);
+    let derivative = [-0.02_f64, 0.01, 0.0];
+    let length = derivative[0].hypot(derivative[1]);
+    let expected = derivative.map(|value| value / length);
+    for sense in [-1.0, 1.0] {
+        edge["geometry"]["startVector"] = topology::point([0.0, sense, 0.0]);
+        let sample = topology::sample(&edge).unwrap();
+        assert_close(sample.tangent, expected.map(|value| value * sense));
+    }
+    edge["geometry"]["startVector"] = topology::point([1.0, 0.0, 0.0]);
+    assert!(topology::sample(&edge).unwrap_err().contains("not tangent"));
+}
+
+#[test]
+fn intersection_edge_uses_two_stored_cylinders_and_its_start_tangent() {
+    let y = 3.0_f64.sqrt() * 0.001;
+    let edge = json!({"id":"e","curve":{"type":"ICURVE"},
+        "geometry":{"startPoint":topology::point([0.001,y,0.0]),
+        "midPoint":topology::point([0.001,y,0.001]),
+        "endPoint":topology::point([0.001,y,0.002]),
+        "startVector":topology::point([0.0,0.0,1.0])}});
+    let face = |x| {
+        json!({"surface":{"type":"CYLINDER",
+        "origin":topology::point([x,0.0,0.0]),
+        "axis":topology::point([0.0,0.0,1.0]),"radius":0.002},
+        "loops":[{"coedges":[{"edgeId":"e"}]}]})
+    };
+    let mut faces = std::collections::BTreeMap::from([
+        ("first".to_owned(), face(0.0)),
+        ("second".to_owned(), face(0.002)),
+    ]);
+    let sample = topology::intersection_sample(&edge, &faces).unwrap();
+    assert_close(sample.tangent, [0.0, 0.0, 1.0]);
+    assert_close(sample.interior, [1.0, 3.0_f64.sqrt(), 1.0]);
+    faces.get_mut("second").unwrap()["surface"]["type"] = json!("OTHER");
+    assert!(topology::intersection_sample(&edge, &faces).is_none());
+}
+
+#[test]
 fn absent_edge_in_earlier_states_is_classified() {
     assert_eq!(
         topology::absent_edge_case(3, &[0, 2], false),

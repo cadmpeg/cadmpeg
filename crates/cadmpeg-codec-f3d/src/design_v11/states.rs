@@ -86,7 +86,7 @@ use cadmpeg_ir::geometry::{
     SurfaceGeometry,
 };
 use cadmpeg_ir::ids::{BodyId, Identity, ProductDefinitionId, UnknownId};
-use cadmpeg_ir::native::native_record_id;
+use cadmpeg_ir::native::{native_record_id, NativeToken};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::schema::{ArenaRecord, EntitySchema};
 use cadmpeg_ir::unknown::UnknownRecord;
@@ -204,20 +204,21 @@ pub(crate) enum PreparedScope {
 
 pub(crate) fn prepare_projection(
     ctx: &DecodeContext<'_>,
+    token: NativeToken,
     ir: &CadIr,
     records: &Records,
     walk: &Inputs<'_>,
     scope: &Scope,
     tails: &Tails<'_>,
 ) -> Result<PreparedScope, CodecError> {
-    prepare_projection_with_workers(
+    prepare_projection_with_workers_and_ids(
         ctx,
         ir,
         records,
         walk,
         scope,
         tails,
-        cadmpeg_core::parallelism(),
+        (cadmpeg_core::parallelism(), &SharedDocumentIds::new(token)),
     )
 }
 
@@ -302,41 +303,28 @@ impl PackedIdSet {
 
 /// Shared lazy id sets for the document's native unknown records and geometry
 /// records so concurrent projection workers index the document at most once.
-#[derive(Default)]
 pub(crate) struct SharedDocumentIds {
+    token: NativeToken,
     native: std::sync::OnceLock<PackedIdSet>,
     document: std::sync::OnceLock<PackedIdSet>,
 }
 
 impl SharedDocumentIds {
+    pub(crate) fn new(token: NativeToken) -> Self {
+        Self {
+            token,
+            native: std::sync::OnceLock::new(),
+            document: std::sync::OnceLock::new(),
+        }
+    }
+
     fn native(&self, ir: &CadIr) -> &PackedIdSet {
-        self.native.get_or_init(|| native_ids(ir))
+        self.native.get_or_init(|| native_ids(self.token, ir))
     }
 
     fn document(&self, ir: &CadIr) -> &PackedIdSet {
         self.document.get_or_init(|| geometry_id_set(&ir.geometry))
     }
-}
-
-pub(crate) fn prepare_projection_with_workers(
-    ctx: &DecodeContext<'_>,
-    ir: &CadIr,
-    records: &Records,
-    walk: &Inputs<'_>,
-    scope: &Scope,
-    tails: &Tails<'_>,
-    workers: usize,
-) -> Result<PreparedScope, CodecError> {
-    let shared_ids = SharedDocumentIds::default();
-    prepare_projection_with_workers_and_ids(
-        ctx,
-        ir,
-        records,
-        walk,
-        scope,
-        tails,
-        (workers, &shared_ids),
-    )
 }
 
 pub(crate) fn prepare_projection_with_workers_and_ids(
@@ -505,14 +493,14 @@ fn current_base(
 /// scope.
 pub(crate) fn project(
     ctx: &DecodeContext<'_>,
+    token: NativeToken,
     ir: &mut CadIr,
-    records: &Records,
-    walk: &Inputs<'_>,
+    (records, walk): (&Records, &Inputs<'_>),
     scope: &Scope,
     tails: &Tails<'_>,
     losses: &mut Vec<LossNote>,
 ) -> Result<Projection, CodecError> {
-    let prepared = prepare_projection(ctx, ir, records, walk, scope, tails)?;
+    let prepared = prepare_projection(ctx, token, ir, records, walk, scope, tails)?;
     commit_projection(ctx, ir, scope, prepared, losses)
 }
 
@@ -2331,6 +2319,8 @@ impl<'r> Reader<'r, '_> {
         current: &ResolvedStateView<'_>,
     ) -> Result<Vec<Result<Walk, String>>, CodecError> {
         const WINDOW: u64 = 64 << 20;
+        const NORMAL_WINDOW: u64 = 16 << 20;
+        const HEAVY_BYTES: usize = 4 << 20;
         struct Attempt {
             walk: Result<Walk, String>,
             items: Vec<usize>,
@@ -2462,16 +2452,16 @@ impl<'r> Reader<'r, '_> {
                 }
             }
             let outer_workers = self.workers;
-            let heavy_inner_workers = (outer_workers / 2).max(1);
             let active_outer = AtomicUsize::new(0);
             let indices = (0..parallel).collect::<Vec<_>>();
-            let options = ForkOptions {
+            let mut options = ForkOptions {
                 workers,
-                max_inflight_weight: Some(WINDOW),
+                max_inflight_weight: Some(NORMAL_WINDOW),
             }
-            .with_heavy_weight(8 << 20);
+            .with_heavy_weight(u64_from_index(HEAVY_BYTES));
+            options.max_heavy_concurrent = 1;
             let mut wave_ends = vec![workers.min(parallel)];
-            let step = (4 * workers).clamp(16, 64);
+            let step = (2 * workers).clamp(16, 32);
             let mut next = workers;
             while next < parallel {
                 next = (next + step).min(parallel);
@@ -2501,8 +2491,8 @@ impl<'r> Reader<'r, '_> {
                         );
                         let revision = Rc::new(WorkBudget::drawing_from(&revision_pool, revisions));
                         let active = active_outer.load(Relaxed).max(1);
-                        let item_workers = if histories[index].blob.len() > (8 << 20) {
-                            heavy_inner_workers
+                        let item_workers = if histories[index].blob.len() >= HEAVY_BYTES {
+                            outer_workers
                         } else if active < outer_workers && end - start < outer_workers {
                             (outer_workers / active).clamp(1, 4)
                         } else {
@@ -2541,7 +2531,7 @@ impl<'r> Reader<'r, '_> {
                     if attempt.cancelled
                         || attempt.items != reach.targets(head.as_ref(), wants, index, projected).1
                     {
-                        let fallback_workers = if histories[index].blob.len() > (8 << 20) {
+                        let fallback_workers = if histories[index].blob.len() >= HEAVY_BYTES {
                             self.workers
                         } else {
                             1
@@ -3122,10 +3112,10 @@ impl<'r, 'c> Carrying<'r, 'c> {
 }
 
 /// The ids of the document's native unknown records.
-fn native_ids(ir: &CadIr) -> PackedIdSet {
+fn native_ids(token: NativeToken, ir: &CadIr) -> PackedIdSet {
     PackedIdSet::from_iter(
         ir.native
-            .namespace("f3d")
+            .own(token)
             .and_then(|namespace| namespace.arenas().get("unknowns"))
             .into_iter()
             .flatten()
