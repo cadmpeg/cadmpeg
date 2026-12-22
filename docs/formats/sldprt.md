@@ -2094,6 +2094,7 @@ A `moWeldmentFeature_c` weldment feature writes little-endian u32 `0` and u32 `1
 `moDirectionLight_c` denotes a non-geometric directional light.
 `moPointLight_c` denotes a non-geometric point light.
 `moSpotLight_c` denotes a non-geometric spot light.
+`moSensor_c` denotes a non-geometric sensor.
 
 After the feature-object block, a `moAmbientLight_c` ambient light writes these bytes of its own:
 
