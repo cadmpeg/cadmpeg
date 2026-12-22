@@ -450,6 +450,107 @@ fn block_instance_history(source: &str) -> Vec<FeatureHistory> {
     }]
 }
 
+/// The definitions that block instances 27 and 28 bind, where instances 25 and 26 hold the
+/// definitions 650 and 700 in place and the others write `indices`. `cut` bytes are missing from
+/// the end of the stream.
+fn indexed_definitions(indices: [u16; 2], cut: usize) -> [Option<String>; 2] {
+    let instance = "moSketchBlockInst_c";
+    let definition = "moSketchBlockDef_c";
+    let objects = [
+        (25, instance, 0xffff),
+        (650, definition, 0),
+        (26, instance, 0xffff),
+        (700, definition, 0),
+        (27, instance, indices[0]),
+        (28, instance, indices[1]),
+    ];
+    let mut lane = feature_input_lane("lane", None);
+    let mut payload = Vec::new();
+    let mut features = Vec::new();
+    for (ordinal, (source, class, word)) in (0_u32..).zip(objects) {
+        let name = format!("Object{source}");
+        lane.names.push(crate::records::FeatureInputName {
+            id: format!("name-{ordinal}"),
+            parent: "lane".into(),
+            ordinal,
+            offset: u64::try_from(payload.len()).unwrap(),
+            object_id: ObjectId::from_value(source),
+            value: name.clone(),
+        });
+        payload.extend([0x04, 0x80, 0xff, 0xfe, 0xff]);
+        payload.push(u8::try_from(name.len()).unwrap());
+        payload.extend(name.encode_utf16().flat_map(u16::to_le_bytes));
+        payload.extend([0; 28]);
+        payload.extend(u16::to_le_bytes(word));
+        let mut record = feature(&name, Some(&source.to_string()), ordinal);
+        record.input_class = Some(class.into());
+        features.push(record);
+    }
+    payload.truncate(payload.len() - cut);
+    lane.native_payload = payload.into();
+    let mut histories = vec![FeatureHistory {
+        id: "history".into(),
+        part_name: None,
+        properties: BTreeMap::new(),
+        content: Vec::new(),
+        configurations: Vec::new(),
+        features,
+    }];
+    crate::resolved_features::reference_geometry::enrich_history_sketch_block_references(
+        &mut histories,
+        &[lane],
+        &[],
+    );
+    [4, 5].map(|at: usize| {
+        histories[0].features[at]
+            .properties
+            .get("BlockDefinition")
+            .cloned()
+    })
+}
+
+#[test]
+fn a_repeated_block_instance_binds_the_definition_that_its_index_names() {
+    let bound = |indices, cut| indexed_definitions(indices, cut);
+    let named = |source: &str| Some(source.to_owned());
+    assert_eq!(bound([0x20, 0x15], 0), [named("700"), named("650")]);
+    assert_eq!(bound([0x15, 0x20], 0), [named("650"), named("700")]);
+    // With one index left, neither of the two definitions is established.
+    for unread in [0, 0x7fff] {
+        assert_eq!(bound([0x20, unread], 0), [None, None], "{unread:#x}");
+    }
+    assert_eq!(bound([0x20, 0x15], 1), [None, None]);
+}
+
+#[test]
+fn a_block_instance_origin_can_hold_a_rounded_third_component() {
+    const IDENTITY: [f64; 9] = [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0];
+    for (height, placed) in [
+        (4.5e-17_f64, true),
+        (1.0e-12, true),
+        (1.1e-12, false),
+        (-1.1e-12, false),
+    ] {
+        let mut payload = block_instance_payload(25, 1, 0, IDENTITY);
+        payload[8 + 160..8 + 168].copy_from_slice(&height.to_le_bytes());
+        let mut lane = feature_input_lane("lane", None);
+        lane.native_payload = payload.into();
+        let mut histories = block_instance_history("25");
+        crate::resolved_features::reference_geometry::enrich_history_sketch_block_references(
+            &mut histories,
+            std::slice::from_ref(&lane),
+            &[],
+        );
+        assert_eq!(
+            histories[0].features[0]
+                .properties
+                .contains_key("BlockAxes"),
+            placed,
+            "{height}"
+        );
+    }
+}
+
 #[test]
 fn sketch_block_placement_reads_the_record_of_a_supplemental_lane_with_any_padding() {
     const QUARTER_TURN: [f64; 9] = [0.0, 1.0, 0.0, -1.0, 0.0, 0.0, 0.0, 0.0, 1.0];
