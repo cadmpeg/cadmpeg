@@ -9,14 +9,13 @@
 //! qualified, transferred and admitted. The records of the last state that
 //! the state does not take are those that its step compares.
 
-use cadmpeg_asm::brep::AsmBrep;
+use cadmpeg_asm::brep::units::{arena_index, DeltaDecoded, Source, StreamUnits};
 use cadmpeg_core::decode::{id_from_index, index_from_u32, u64_from_index, DecodeContext};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::document::{CadIr, Topology};
 use cadmpeg_ir::geometry::pcurve::Pcurve;
 use cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition;
 use cadmpeg_ir::geometry::{Curve, ProceduralCurve, ProceduralSurface, Surface};
-use cadmpeg_ir::ids::VertexId;
 use cadmpeg_ir::schema::rewrite::typed::{IdentityMap, RewriteIdentities};
 use cadmpeg_ir::topology::{Body, Coedge, Edge, Face, Loop, Point, Region, Shell, Vertex};
 use cadmpeg_ir::units::Tolerances;
@@ -26,8 +25,8 @@ use crate::geometry_admission::{self, Note, Projection};
 use crate::history::stored_states::{prefixed, StateRecords};
 
 use super::{
-    within, AllKept, Arena, Arenas, Candidates, DirtyArenas, FastMap, Graph, Kept, Qualify,
-    ASM_ROW, NONE,
+    within, AllKept, AllMatches, Arena, Arenas, Candidates, DirtyArenas, FastMap, Kept, Qualify,
+    ASM_ROW, NONE, NONE_U32,
 };
 
 /// The guards under which a [`Topology`] rewrites the ids of a row.
@@ -321,16 +320,20 @@ impl Positions {
         self.initialized = true;
     }
 
-    /// The kept position of the row whose key is `id`.
-    fn find(&self, graph: &Graph, arena: &Arena, kept: &Kept, id: &str) -> Option<usize> {
-        let node = graph.find(id)?;
-        let raw = *self.slots.get(node)?;
+    /// The kept position of the row whose graph node id is `node`.
+    #[inline]
+    fn find_node(&self, arena: &Arena, kept: &Kept, node: u32) -> Option<usize> {
+        if node == NONE_U32 {
+            return None;
+        }
+        let node_idx = index_from_u32(node);
+        let raw = *self.slots.get(node_idx)?;
         if raw == u32::MAX {
             return None;
         }
         let position = index_from_u32(raw);
         let row = kept.row_opt(arena, position)?;
-        (arena.keys.get(row) == Some(&node)).then_some(position)
+        (arena.keys.get(row) == Some(&node_idx)).then_some(position)
     }
 }
 
@@ -573,36 +576,124 @@ macro_rules! arenas {
         }
 
         impl Rows {
-            /// The rows of `asm` that `layouts` decodes, qualified as
-            /// [`super::Patch`] qualifies the kept rows of a graph.
+            /// The rows that `layouts` decodes, read directly from
+            /// `delta.new_rows` when `origin == NEW` and materializing rare
+            /// newly-selected clean units on demand.
             fn decode(
                 ctx: &DecodeContext<'_>,
                 qualify: &mut Qualify<'_>,
-                asm: &AsmBrep,
+                src: (
+                    &StreamUnits,
+                    &DeltaDecoded,
+                    &AllMatches,
+                    &[&cadmpeg_asm::sab::Record],
+                    Source<'_, '_>,
+                ),
                 arenas: &Arenas,
                 kept: &AllKept,
                 layouts: &Layouts,
             ) -> Result<Self, CodecError> {
+                let (units, delta, matches, table, source) = src;
+                let mut needed_units = Vec::<u32>::new();
+                let mut collect_clean = |arena_idx: usize, row: usize| -> Result<(), CodecError> {
+                    let (unit, _) = units.unit_for_row(arena_idx, row).ok_or_else(|| {
+                        CodecError::malformed("a clean ASM row maps to no live unit")
+                    })?;
+                    needed_units.push(unit);
+                    Ok(())
+                };
+                $(
+                    for position in layouts.$entity.here() {
+                        let row = kept.$entity.row(&arenas.$entity, position);
+                        if matches.$entity.sparse_index(row).is_none() {
+                            let idx = const { arena_index(stringify!($entity)).unwrap() };
+                            collect_clean(idx, row)?;
+                        }
+                    }
+                )*
+                $(
+                    for position in layouts.$procedural.here() {
+                        let row = kept.$procedural.row(&arenas.$procedural, position);
+                        if matches.$procedural.sparse_index(row).is_none() {
+                            let idx = const { arena_index(stringify!($procedural)).unwrap() };
+                            collect_clean(idx, row)?;
+                        }
+                    }
+                )*
+                for position in layouts.unknowns.here() {
+                    let row = kept.unknowns.row(&arenas.unknowns, position);
+                    if matches.unknowns.sparse_index(row).is_none() {
+                        let idx = const { arena_index("unknowns").unwrap() };
+                        collect_clean(idx, row)?;
+                    }
+                }
+                needed_units.sort_unstable();
+                needed_units.dedup();
+                let materialized = if needed_units.is_empty() {
+                    None
+                } else {
+                    Some(units.materialize_units(ctx, &needed_units, table, source)?)
+                };
                 within(ctx, &ASM_ROW, || {
                     Ok(Self {
                         $($entity: layouts.$entity.here()
                             .map(|position| {
                                 let row = kept.$entity.row(&arenas.$entity, position);
-                                qualify.row(ctx, asm.$entity[row].clone())
+                                let value = match matches.$entity.sparse_index(row) {
+                                    Some(sparse) => delta.new_rows.$entity[sparse].clone(),
+                                    None => {
+                                        let idx = const { arena_index(stringify!($entity)).unwrap() };
+                                        let (unit, local) = units
+                                            .unit_for_row(idx, row)
+                                            .ok_or_else(|| CodecError::malformed("a clean ASM row maps to no live unit"))?;
+                                        let mat = materialized
+                                            .as_ref()
+                                            .and_then(|m| m.get(unit))
+                                            .ok_or_else(|| CodecError::malformed("missing materialized ASM unit"))?;
+                                        mat.$entity[local].clone()
+                                    }
+                                };
+                                qualify.row(ctx, value)
                             })
                             .collect::<Result<_, _>>()?,)*
                         $($procedural: layouts.$procedural.here()
                             .map(|position| {
                                 let row = kept.$procedural.row(&arenas.$procedural, position);
-                                qualify
-                                    .row(ctx, asm.$procedural[row].clone())
-                                    .map(|(_, procedural)| procedural)
+                                let value = match matches.$procedural.sparse_index(row) {
+                                    Some(sparse) => delta.new_rows.$procedural[sparse].clone(),
+                                    None => {
+                                        let idx = const { arena_index(stringify!($procedural)).unwrap() };
+                                        let (unit, local) = units
+                                            .unit_for_row(idx, row)
+                                            .ok_or_else(|| CodecError::malformed("a clean ASM row maps to no live unit"))?;
+                                        let mat = materialized
+                                            .as_ref()
+                                            .and_then(|m| m.get(unit))
+                                            .ok_or_else(|| CodecError::malformed("missing materialized ASM unit"))?;
+                                        mat.$procedural[local].clone()
+                                    }
+                                };
+                                qualify.row(ctx, value).map(|(_, procedural)| procedural)
                             })
                             .collect::<Result<_, _>>()?,)*
                         unknowns: layouts.unknowns.here()
                             .map(|position| {
                                 let row = kept.unknowns.row(&arenas.unknowns, position);
-                                qualify.row(ctx, asm.unknowns[row].clone())
+                                let value = match matches.unknowns.sparse_index(row) {
+                                    Some(sparse) => delta.new_rows.unknowns[sparse].clone(),
+                                    None => {
+                                        let idx = const { arena_index("unknowns").unwrap() };
+                                        let (unit, local) = units
+                                            .unit_for_row(idx, row)
+                                            .ok_or_else(|| CodecError::malformed("a clean ASM row maps to no live unit"))?;
+                                        let mat = materialized
+                                            .as_ref()
+                                            .and_then(|m| m.get(unit))
+                                            .ok_or_else(|| CodecError::malformed("missing materialized ASM unit"))?;
+                                        mat.unknowns[local].clone()
+                                    }
+                                };
+                                qualify.row(ctx, value)
                             })
                             .collect::<Result<_, _>>()?,
                     })
@@ -683,11 +774,15 @@ pub(super) struct Inputs<'i, 'q> {
     /// The identity prefix of the document that the scope reads.
     pub(super) prefix: &'i str,
     pub(super) tolerances: &'i Tolerances,
-    pub(super) graph: &'i Graph,
+    pub(super) graph: &'i super::Graph,
     pub(super) arenas: &'i Arenas,
     pub(super) lookup: &'i mut Lookup,
     pub(super) admits_tracker: &'i mut AdmitsTracker,
-    pub(super) asm: &'i AsmBrep,
+    pub(super) units: &'i StreamUnits,
+    pub(super) delta: &'i DeltaDecoded,
+    pub(super) matches: &'i AllMatches,
+    pub(super) table: &'i [&'i cadmpeg_asm::sab::Record],
+    pub(super) source: Source<'i, 'i>,
     pub(super) kept: &'i AllKept,
     /// The candidates of the state against the last state, which the build
     /// sets to the records it decodes.
@@ -736,16 +831,15 @@ impl Undo {
 }
 
 /// Of each kept procedural record of one arena, the kept position of its
-/// owner, where `owner` gives the owner id of a row. None where an owner is
-/// not kept or owns two procedural records.
-fn owners<'a>(
+/// owner, where `owner_nodes` maps arena row index to graph node id. None where
+/// an owner is not kept or owns two procedural records.
+fn owners(
     lookup: &Positions,
-    graph: &Graph,
     arena: &Arena,
     kept: &Kept,
     procedurals: &Kept,
     proc_arena: &Arena,
-    owner: impl Fn(usize) -> &'a str,
+    owner_nodes: &[u32],
 ) -> Option<Vec<usize>> {
     if procedurals.count == 0 {
         return Some(Vec::new());
@@ -754,7 +848,7 @@ fn owners<'a>(
     owned.resize(kept.count, false);
     let mut out = Vec::with_capacity(procedurals.count);
     for row in procedurals.iter_rows(proc_arena) {
-        let position = lookup.find(graph, arena, kept, owner(row))?;
+        let position = lookup.find_node(arena, kept, owner_nodes[row])?;
         if std::mem::replace(owned.get_mut(position)?, true) {
             return None;
         }
@@ -827,7 +921,11 @@ pub(super) fn build(
         arenas,
         lookup,
         admits_tracker,
-        asm,
+        units,
+        delta,
+        matches,
+        table,
+        source,
         kept,
         dirty,
         attributes,
@@ -866,7 +964,7 @@ pub(super) fn build(
                 &arenas.procedural_curves,
                 &kept.procedural_curves,
                 &[],
-                |row| geometry_admission::cache_first(&asm.procedural_curves[row].1),
+                |row| arenas.procedural_curves_cache_first[row],
             ),
         ),
     ];
@@ -877,7 +975,14 @@ pub(super) fn build(
         return Ok(None);
     };
 
-    let mut rows = Rows::decode(ctx, qualify, asm, arenas, kept, &layouts)?;
+    let mut rows = Rows::decode(
+        ctx,
+        qualify,
+        (units, delta, matches, table, source),
+        arenas,
+        kept,
+        &layouts,
+    )?;
     if !prefix.is_empty() {
         let owned = prefix.to_owned();
         let mut map =
@@ -903,22 +1008,20 @@ pub(super) fn build(
     let unowned = || CodecError::malformed("an F3D procedural record has no unique owner");
     let curve_owners = owners(
         &lookup.curves,
-        graph,
         &arenas.curves,
         &kept.curves,
         &kept.procedural_curves,
         &arenas.procedural_curves,
-        |row| asm.procedural_curves[row].0.as_str(),
+        &arenas.procedural_curves_owner_node,
     )
     .ok_or_else(unowned)?;
     let surface_owners = owners(
         &lookup.surfaces,
-        graph,
         &arenas.surfaces,
         &kept.surfaces,
         &kept.procedural_surfaces,
         &arenas.procedural_surfaces,
-        |row| asm.procedural_surfaces[row].0.as_str(),
+        &arenas.procedural_surfaces_owner_node,
     )
     .ok_or_else(unowned)?;
     let attach_error = |error: cadmpeg_ir::document::ProceduralCarrierError| {
@@ -1100,14 +1203,10 @@ pub(super) fn build(
     let mut projections = Vec::with_capacity(rows.edges.len());
     let mut edges = std::mem::take(&mut rows.edges);
     for position in layouts.edges.here() {
-        let row = &asm.edges[kept.edges.row(&arenas.edges, position)];
-        let line = row
-            .curve()
-            .and_then(|id| {
-                lookup
-                    .curves
-                    .find(graph, &arenas.curves, &kept.curves, id.as_str())
-            })
+        let refs = arenas.edge_refs[kept.edges.row(&arenas.edges, position)];
+        let line = lookup
+            .curves
+            .find_node(&arenas.curves, &kept.curves, refs.curve)
             .and_then(|at| {
                 geometry_admission::line(layouts.curves.get(
                     &rows.curves,
@@ -1116,19 +1215,17 @@ pub(super) fn build(
                     at,
                 ))
             });
-        let end = |id: &VertexId| {
+        let end = |node: u32| {
             let at = lookup
                 .vertices
-                .find(graph, &arenas.vertices, &kept.vertices, id.as_str())?;
+                .find_node(&arenas.vertices, &kept.vertices, node)?;
             let vertex = layouts
                 .vertices
                 .get(&rows.vertices, &prior.vertices, &kept.vertices, at);
-            let point = asm.vertices[kept.vertices.row(&arenas.vertices, at)]
-                .point
-                .as_str();
+            let point_node = arenas.vertex_points[kept.vertices.row(&arenas.vertices, at)];
             let point = lookup
                 .points
-                .find(graph, &arenas.points, &kept.points, point)
+                .find_node(&arenas.points, &kept.points, point_node)
                 .map(|at| {
                     layouts
                         .points
@@ -1136,11 +1233,11 @@ pub(super) fn build(
                 });
             Some((vertex, point))
         };
-        let ends = row
-            .ends
-            .as_ref()
-            .map(|ends| [end(&ends.start), end(&ends.end)])
-            .unwrap_or_default();
+        let ends = if refs.start != NONE_U32 || refs.end != NONE_U32 {
+            [end(refs.start), end(refs.end)]
+        } else {
+            [None, None]
+        };
         let edge = &mut edges[layouts.edges.at(position)];
         projections.push(geometry_admission::project_edge(edge, linear, line, ends)?);
     }
