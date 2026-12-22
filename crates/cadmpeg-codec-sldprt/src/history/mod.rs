@@ -751,7 +751,8 @@ pub(crate) struct DesignClasses {
 }
 
 impl DesignClasses {
-    /// Give each record of no bound class the class that these sources give its own object.
+    /// Give each record of no bound class the class that these sources give its own object. The
+    /// bound classes and the classes given here go by object, so both can be a shared object's.
     fn bind_objects(&self, histories: &mut [FeatureHistory]) {
         let bind = |histories: &mut [FeatureHistory], classes: &HashMap<u32, String>| {
             for feature in histories
@@ -764,9 +765,16 @@ impl DesignClasses {
                 }
             }
         };
+        let drop_shared = |histories: &mut [FeatureHistory]| {
+            for history in histories {
+                drop_shared_object_classes(&mut history.features);
+            }
+        };
+        drop_shared(histories);
         bind(histories, &self.walked);
         enrich_scene_classes(histories, &self.scene);
         bind(histories, &self.configured);
+        drop_shared(histories);
     }
 
     /// Whether these classes leave a record of `histories` with no class and no role.
@@ -810,10 +818,42 @@ pub(crate) fn enrich_design_classes(histories: &mut [FeatureHistory], classes: &
             .iter_mut()
             .filter(|feature| feature.input_class.is_none() && !feature.kind.is_empty())
         {
-            feature.input_class = by_token.get(&feature.kind).cloned().flatten();
+            feature.input_class = by_token.get(&feature.kind).cloned().flatten().or_else(|| {
+                (feature.kind == DETAIL_FOLDER_TOKEN).then(|| DETAIL_FOLDER_CLASS.into())
+            });
         }
     }
 }
+
+/// Take the class from each `Sketch` record that shares its source object identifier, and that
+/// class, with a record of another element. A library feature's own tree numbers its objects apart
+/// from the part's, so one identifier can name two objects; the class is the class of the feature.
+fn drop_shared_object_classes(features: &mut [crate::records::Feature]) {
+    let owners = features
+        .iter()
+        .filter(|feature| feature.xml_tag != SKETCH_ELEMENT)
+        .filter_map(|feature| Some((feature.source_value()?, feature.input_class.clone()?)))
+        .collect::<std::collections::HashSet<_>>();
+    for feature in features
+        .iter_mut()
+        .filter(|feature| feature.xml_tag == SKETCH_ELEMENT)
+    {
+        let shared = feature
+            .source_value()
+            .zip(feature.input_class.clone())
+            .is_some_and(|key| owners.contains(&key));
+        if shared {
+            feature.input_class = None;
+        }
+    }
+}
+
+/// The type token of a detail folder, and its class.
+const DETAIL_FOLDER_TOKEN: &str = "Detail Folder";
+const DETAIL_FOLDER_CLASS: &str = "moDetailFolder_c";
+
+/// The history element of a sketch.
+const SKETCH_ELEMENT: &str = "Sketch";
 
 /// Give each payload-free record of no bound class the class that `scene_classes` holds for its
 /// source object.
