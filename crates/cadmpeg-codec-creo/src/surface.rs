@@ -6753,34 +6753,58 @@ fn decode_positional_torus_after_envelope(
         && minor_radius > 0.0)
         .then_some(())?;
 
-    let [first, _, second, origin] = local_system_lanes(slots.get());
-    let first_norm = first.iter().map(|value| value * value).sum::<f64>().sqrt();
-    let second_norm = second.iter().map(|value| value * value).sum::<f64>().sqrt();
-    let scale = first_norm.max(second_norm).max(1.0);
-    (first_norm.is_finite()
-        && second_norm.is_finite()
-        && first_norm > EPS_SURFACE_NONZERO
-        && second_norm > EPS_SURFACE_NONZERO
-        && (first_norm - second_norm).abs() <= EPS_FRAME_AGREEMENT * scale)
-        .then_some(())?;
-    let ref_direction = first.map(|value| value / first_norm);
-    let second = second.map(|value| value / second_norm);
-    let orthogonality = ref_direction
-        .iter()
-        .zip(second)
-        .map(|(first, second)| first * second)
-        .sum::<f64>();
-    (orthogonality.abs() <= EPS_TORUS_FRAME_COLUMN_DOT).then_some(())?;
-    let axis = [
-        ref_direction[1] * second[2] - ref_direction[2] * second[1],
-        ref_direction[2] * second[0] - ref_direction[0] * second[2],
-        ref_direction[0] * second[1] - ref_direction[1] * second[0],
+    let slots = slots.get();
+    let [ref_x, transverse_x, axis_x, ref_y, transverse_y, axis_y, ref_z, transverse_z, axis_z, origin_x, origin_y, origin_z] =
+        slots;
+    let origin = [origin_x, origin_y, origin_z];
+    let ref_direction = [ref_x, ref_y, ref_z];
+    let transverse = [transverse_x, transverse_y, transverse_z];
+    let stored_axis = [axis_x, axis_y, axis_z];
+    let norms = [ref_direction, transverse, stored_axis].map(|vector| {
+        vector
+            .into_iter()
+            .map(|value| value * value)
+            .sum::<f64>()
+            .sqrt()
+    });
+    let scale = norms.into_iter().fold(1.0, f64::max);
+    if norms
+        .into_iter()
+        .any(|norm| !norm.is_finite() || norm <= EPS_SURFACE_NONZERO)
+        || norms
+            .into_iter()
+            .any(|norm| (norm - norms[0]).abs() > EPS_FRAME_AGREEMENT * scale)
+    {
+        return None;
+    }
+    let unit = |vector: [f64; 3]| vector.map(|value| value / norms[0]);
+    let ref_direction = unit(ref_direction);
+    let transverse = unit(transverse);
+    let stored_axis = unit(stored_axis);
+    let dot = |left: [f64; 3], right: [f64; 3]| {
+        left[0] * right[0] + left[1] * right[1] + left[2] * right[2]
+    };
+    if dot(ref_direction, transverse).abs() > EPS_TORUS_FRAME_COLUMN_DOT
+        || dot(ref_direction, stored_axis).abs() > EPS_TORUS_FRAME_COLUMN_DOT
+        || dot(transverse, stored_axis).abs() > EPS_TORUS_FRAME_COLUMN_DOT
+    {
+        return None;
+    }
+    let cross = [
+        ref_direction[1] * transverse[2] - ref_direction[2] * transverse[1],
+        ref_direction[2] * transverse[0] - ref_direction[0] * transverse[2],
+        ref_direction[0] * transverse[1] - ref_direction[1] * transverse[0],
     ];
-    let axis_norm = axis.iter().map(|value| value * value).sum::<f64>().sqrt();
-    (axis_norm.is_finite() && axis_norm > EPS_SURFACE_NONZERO).then_some(())?;
-    let axis = axis.map(|value| value / axis_norm);
-
-    PositionalTorusFrame::new(origin, axis, ref_direction, major_radius, minor_radius)
+    if (0..3).any(|axis| (cross[axis] - stored_axis[axis]).abs() > EPS_FRAME_AGREEMENT) {
+        return None;
+    }
+    PositionalTorusFrame::new(
+        origin,
+        stored_axis,
+        ref_direction,
+        major_radius,
+        minor_radius,
+    )
 }
 
 fn support_apex_cone_operands<'a>(

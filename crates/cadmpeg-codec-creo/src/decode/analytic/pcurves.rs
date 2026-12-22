@@ -22,7 +22,7 @@ use crate::container::ContainerScan;
 
 use super::super::native::annotate;
 use super::super::surfaces::intersection_resolve::{
-    curve_contains_points, curve_contains_points_with_tolerance,
+    curve_contains_points, curve_contains_stored_sample,
 };
 
 use super::super::surfaces::intersections::carrier_intersection_curve;
@@ -1621,7 +1621,7 @@ pub(in crate::decode) fn linear_pcurve_carrier(
         return Ok(None);
     }
     let constant = |first: f64, second: f64| {
-        (first - second).abs() <= EPS_AGREE * first.abs().max(second.abs()).max(1.0)
+        (first - second).abs() <= EPS_CURVE_SAMPLE * first.abs().max(second.abs()).max(1.0)
     };
     Ok(match surface {
         SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(_)) => {
@@ -1761,7 +1761,7 @@ pub(in crate::decode) fn linear_pcurve_carrier(
             }
         }
         SurfaceGeometry::Solved(SolvedSurfaceGeometry::Sphere(sphere_surface))
-            if start[1] == end[1] =>
+            if constant(start[1], end[1]) =>
         {
             let center = sphere_surface.center().get();
             let axis = sphere_surface.frame().axis().as_raw();
@@ -1781,7 +1781,7 @@ pub(in crate::decode) fn linear_pcurve_carrier(
             )))
         }
         SurfaceGeometry::Solved(SolvedSurfaceGeometry::Sphere(sphere_surface))
-            if start[0] == end[0] =>
+            if constant(start[0], end[0]) =>
         {
             let axis = sphere_surface.frame().axis().as_raw();
             let ref_direction = sphere_surface.frame().reference().as_raw();
@@ -1803,7 +1803,7 @@ pub(in crate::decode) fn linear_pcurve_carrier(
             )))
         }
         SurfaceGeometry::Solved(SolvedSurfaceGeometry::Torus(torus_surface))
-            if start[1] == end[1] =>
+            if constant(start[1], end[1]) =>
         {
             let center = torus_surface.center().get();
             let axis = torus_surface.frame().axis().as_raw();
@@ -1824,7 +1824,7 @@ pub(in crate::decode) fn linear_pcurve_carrier(
             )))
         }
         SurfaceGeometry::Solved(SolvedSurfaceGeometry::Torus(torus_surface))
-            if start[0] == end[0] =>
+            if constant(start[0], end[0]) =>
         {
             let center = torus_surface.center().get();
             let axis = torus_surface.frame().axis().as_raw();
@@ -1958,11 +1958,7 @@ fn sampled_pcurve_carrier_matches(
         else {
             return Ok(SampledCarrierMatch::Unevaluable);
         };
-        if !curve_contains_points_with_tolerance(
-            carrier,
-            [[point.x, point.y, point.z]; 2],
-            tolerance,
-        ) {
+        if !curve_contains_stored_sample(carrier, [[point.x, point.y, point.z]; 2], tolerance) {
             return Ok(SampledCarrierMatch::Disagrees);
         }
     }
@@ -2288,16 +2284,14 @@ pub(in crate::decode) fn transfer_analytic_pcurve_carriers(
         } else {
             EPS_CURVE_SAMPLE
         };
-        if points.is_some_and(|points| {
-            !curve_contains_points_with_tolerance(geometry, points, tolerance)
-        }) {
+        if points.is_some_and(|points| !curve_contains_stored_sample(geometry, points, tolerance)) {
             continue;
         }
         let mut compatible = true;
         for (candidate, _) in &candidates {
-            if points.is_some_and(|points| {
-                !curve_contains_points_with_tolerance(candidate, points, tolerance)
-            }) {
+            if points
+                .is_some_and(|points| !curve_contains_stored_sample(candidate, points, tolerance))
+            {
                 compatible = false;
                 break;
             }
@@ -2307,7 +2301,7 @@ pub(in crate::decode) fn transfer_analytic_pcurve_carriers(
                         cadmpeg_ir::eval::decode::curve_point(ctx, candidate, parameter),
                     )?)?;
                 if !point.is_some_and(|point| {
-                    curve_contains_points_with_tolerance(
+                    curve_contains_stored_sample(
                         geometry,
                         [[point.x, point.y, point.z]; 2],
                         tolerance,
@@ -2517,9 +2511,9 @@ pub(super) fn solve_pcurve_vertex_domains_with_authoritative_points(
         }
         if let Some(domain) = domains.get_mut(vertex) {
             domain.retain(|candidate| {
-                curves
-                    .iter()
-                    .all(|curve| curve_contains_points(curve, [*candidate, *candidate]))
+                curves.iter().all(|curve| {
+                    curve_contains_stored_sample(curve, [*candidate, *candidate], EPS_STORED_SAMPLE)
+                })
             });
         }
     }

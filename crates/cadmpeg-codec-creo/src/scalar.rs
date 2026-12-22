@@ -1907,11 +1907,69 @@ struct LocalSystemSlotPrefix {
     saw_zero_slot_prefix: bool,
 }
 
+fn decode_positional_torus_local_system_slots(
+    body: &[u8],
+    cache: &ScalarCache,
+) -> Option<LocalSystemSlotPrefix> {
+    let mut values = [0.0; 12];
+    let mut count = 0usize;
+    let mut cursor = 0usize;
+    let mut previous: Option<f64> = None;
+    let mut saw_zero_slot_prefix = false;
+    while cursor < body.len() && count < values.len() {
+        let token = *body.get(cursor)?;
+        if let token @ 0xe4..=0xe6 = token {
+            let repeat = usize::from(token - 0xe3);
+            let value = previous?;
+            let end = count.checked_add(repeat)?;
+            values.get_mut(count..end)?.fill(value);
+            count = end;
+            cursor += 1;
+            continue;
+        }
+        let (value, next) = if token == 0x18
+            && (cursor + 1 == body.len()
+                || body.get(cursor + 1).is_some_and(|byte| {
+                    matches!(byte, 0x0e | 0x0f | 0x10 | 0x18 | 0x41 | 0xe4..=0xe7)
+                })
+                || decode_tabulated_cylinder_first_coordinate(body, cursor + 1, cache).is_some()
+                || surface_row_tiny_literal(body, cursor + 1).is_some())
+        {
+            saw_zero_slot_prefix = true;
+            (0.0, cursor + 1)
+        } else if token == 0x0e {
+            (0.5, cursor + 1)
+        } else if token == 0x0f {
+            (1.0, cursor + 1)
+        } else if token == 0x10 {
+            (-1.0, cursor + 1)
+        } else if token == 0x41 {
+            ieee8(body, cursor, 0xbf)?
+        } else {
+            decode_tabulated_cylinder_first_coordinate(body, cursor, cache)
+                .or_else(|| surface_row_tiny_literal(body, cursor))?
+        };
+        (value.is_finite() && next > cursor && next <= body.len()).then_some(())?;
+        values[count] = value;
+        previous = Some(value);
+        count += 1;
+        cursor = next;
+    }
+    (count == values.len()).then_some(LocalSystemSlotPrefix {
+        values,
+        cursor,
+        saw_zero_slot_prefix,
+    })
+}
+
 fn decode_local_system_slot_prefix(
     body: &[u8],
     cache: &ScalarCache,
     variant: LocalSystemVariant,
 ) -> Option<LocalSystemSlotPrefix> {
+    if matches!(variant, LocalSystemVariant::PositionalTorus) {
+        return decode_positional_torus_local_system_slots(body, cache);
+    }
     if matches!(variant, LocalSystemVariant::PlaneSupport) {
         if let Some(frame) = decode_plane_support_special_prefix(body, cache) {
             return Some(LocalSystemSlotPrefix {

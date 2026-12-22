@@ -13,7 +13,9 @@ use cadmpeg_ir::units::FinitePoint3;
 use crate::container::ContainerScan;
 use crate::decode::quadratic::{real_roots, Coefficient};
 
-use super::super::surfaces::intersection_resolve::curve_contains_points;
+use super::super::surfaces::intersection_resolve::{
+    curve_contains_points, curve_contains_stored_sample,
+};
 
 use super::edges::{nonperiodic_nurbs_endpoint_points, planar_conic_equation, PlanarConicEquation};
 use super::equations::{
@@ -29,6 +31,7 @@ use super::planes::{solve_carriers_with_diagnostics, CarrierSolveDiagnostics};
 use crate::vecmath::dot;
 
 const EPS_AGREE: f64 = 1.0e-9;
+const EPS_STORED_SAMPLE: f64 = 1.0e-5;
 const EPS_NEAR_ZERO: f64 = 1.0e-12;
 const CARRIER_VERTEX_SAMPLE_LIMIT: usize = 8;
 
@@ -444,7 +447,7 @@ fn incident_analytic_vertex_domain(
     candidates.retain(|point| {
         curves
             .iter()
-            .all(|curve| curve_contains_points(curve, [*point, *point]))
+            .all(|curve| curve_contains_stored_sample(curve, [*point, *point], EPS_STORED_SAMPLE))
     });
     let mut unique = Vec::new();
     for point in candidates {
@@ -1237,5 +1240,38 @@ mod tests {
             [1.0, 2.0, 3.0],
             [1.1, 2.0, 3.0],
         ]));
+    }
+
+    #[test]
+    fn curve_containment_scales_sample_tolerance_by_coordinate_scale() {
+        let line = CurveGeometry::Solved(SolvedCurveGeometry::Line(
+            cadmpeg_ir::geometry::analytic::LineCurve::try_new(
+                Point3::new(20.0, 0.0, 0.0),
+                Vector3::new(1.0, 0.0, 0.0),
+            )
+            .expect("valid line"),
+        ));
+        let off_line = [[20.0, 5.0e-6, 0.0]; 2];
+        assert!(!super::curve_contains_stored_sample(
+            &line, off_line, 1.0e-7
+        ));
+        assert!(super::curve_contains_stored_sample(&line, off_line, 1.0e-5));
+
+        let circle = CurveGeometry::Solved(SolvedCurveGeometry::Circle(
+            cadmpeg_ir::geometry::analytic::CircleCurve::try_new(
+                Point3::new(20.0, 0.0, 0.0),
+                Vector3::new(0.0, 0.0, 1.0),
+                Vector3::new(1.0, 0.0, 0.0),
+                1.0,
+            )
+            .expect("valid circle"),
+        ));
+        let off_plane = [[21.0, 0.0, 5.0e-5]; 2];
+        assert!(!super::curve_contains_stored_sample(
+            &circle, off_plane, 1.0e-7
+        ));
+        assert!(super::curve_contains_stored_sample(
+            &circle, off_plane, 1.0e-5
+        ));
     }
 }

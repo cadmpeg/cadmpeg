@@ -2067,14 +2067,18 @@ body end. The control payload does not occupy a coordinate slot.
 
 A placement-complete positional type-26 row begins with an envelope ending in
 `e3`, followed by a twelve-slot local system and two terminal radius slots.
-Every local-system slot uses the first-coordinate lane before the positional row
-lane, with `41 <tail7>` reconstructing `bf <tail7>`. Slots 0 through 2 and 6
-through 8 are equal-scale orthogonal support directions; their normalized cross
-product is the frame axis. The origin is the surface center. The two terminal
-radius slots use the type-26 radius-slot lane (`0d` for `0.25`). Nonnegative
-`radius1` and positive `radius2` define a torus when `radius1 > 0`, and a sphere
-of radius `radius2` when `radius1 = 0`. The local system and both radius slots
-consume the remainder of the bounded body.
+Slots 0 through 8 are a row-major 3x3 rotation matrix. Columns zero, one, and
+two are the reference direction, transverse direction, and signed axis of a
+right-handed orthonormal frame; the axis equals the cross product of the first
+two columns. Slots 9 through 11 are the model-space surface center. In the
+twelve slots, `18` is zero, `0e` is positive one half, `0f` is positive one,
+`10` is negative one, and `e4` through `e6` repeat the preceding scalar one,
+two, or three additional times. `41 <tail7>` reconstructs `bf <tail7>`. Other
+slot tokens use the first-coordinate lane before the positional row lane. The
+two terminal radius slots use the type-26 radius-slot lane (`0d` for `0.25`).
+Nonnegative `radius1` and positive `radius2` define a torus when `radius1 > 0`,
+and a sphere of radius `radius2` when `radius1 = 0`. The local system and both
+radius slots consume the remainder of the bounded body.
 
 A bounded type-24 rotation carrier starts with ten stateful scalars:
 `u0, v0, u1, v1, x0, y0, z0, x1, y1, z1`. The first four scalars are
@@ -3239,8 +3243,11 @@ A repeat carries across chart and sample boundaries but cannot exceed
 `4 * count` slots. In the legacy two-chart production, either chart's first
 coordinate slot defines `32 <tail7>`
 as an additional eight-byte negative sub-unit scalar that reconstructs
-IEEE-754 bytes `bc <tail7>`, as in the angular stream. The `fc 05` circle production is separate and
-does not declare five sample rows. The chart pair
+IEEE-754 bytes `bc <tail7>`, as in the angular stream. An `fc 05` body whose
+byte after the `fc 05` prefix is `46` or `2d` begins the `fc 05` cap-circle
+point production and does not declare five sample rows. An `fc 05` body whose
+byte after the prefix is another scalar token is a counted five-sample
+two-chart body. The chart pair
 for a spline face is the interpolation surface's `(u, v)` pair. A plane uses
 its stored affine `(u, v)` frame. An extrusion uses profile parameter followed
 by sweep coordinate. Other surface families use their stored surface chart.
@@ -3369,7 +3376,7 @@ production from supplying endpoints.
 | Subtype | Body family                             |
 | ------- | --------------------------------------- |
 | `fc 02` | Short pcurve-style endpoint record      |
-| `fc 05` | Cap-circle arc record family            |
+| `fc 05` | Cap-circle point record or counted five-sample body |
 | `fc 13` | Four-role parameter and coordinate path |
 
 The complete short `fc 02` endpoint body has the form

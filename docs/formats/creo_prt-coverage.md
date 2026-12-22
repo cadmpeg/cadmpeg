@@ -1074,8 +1074,25 @@ Synthetic tests assert the distinct outcomes and losses.
 Positional pcurve endpoint paths and their analytic vertex-domain
 intersections agree at the stored positional sample precision of `1e-7`
 relative. Fitted analytic carrier intersections do not discard a stored
-endpoint within that precision of every incident analytic carrier. Synthetic
-tests cover positional path agreement and analytic-domain retention.
+endpoint within that precision of every incident analytic carrier. Incident
+analytic carrier membership and endpoint-domain agreement use the stored
+sample precision of `1e-5` relative, and line and circle containment compare
+their residuals against the model coordinate scale. Synthetic tests cover
+positional path agreement and analytic-domain retention.
+
+A placement-complete positional torus local system is a row-major 3x3 rotation
+matrix followed by three center coordinates. The matrix columns are the
+reference direction, transverse direction, and signed axis of a right-handed
+orthonormal frame. Direction slots decode `0f` as positive one, `10` as
+negative one, `18` as zero, and `e4` through `e6` as repeats of the preceding
+scalar; origin slots decode `0e` as positive one half. The frame gate requires
+equal-scale columns, pairwise orthogonality, and the stored axis equal to the
+column cross product. Synthetic tests cover the rotation frame, signed origin
+repeats, near-zero slot tokens, and the `41` signed coordinate form.
+
+An `fc 05` curve body whose byte after the prefix is `46` or `2d` remains the
+cap-circle point production. Other `fc 05` bodies are counted five-sample
+two-chart frames. Synthetic tests cover both branches.
 
 
 ### Reviewed scalar productions

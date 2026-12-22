@@ -1572,6 +1572,44 @@ fn an_apex_cone_mirrors_on_every_frame_the_ir_admits() {
     assert_eq!(mirrored_support_apex_cone(&slack), Some(expected));
 }
 
+#[test]
+fn linear_pcurve_carrier_accepts_near_constant_torus_and_sphere_endpoints() {
+    let torus = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Torus(
+        cadmpeg_ir::geometry::analytic::TorusSurface::try_new(
+            Point3::new(0.0, 0.0, 0.0),
+            Vector3::new(0.0, 0.0, 1.0),
+            Vector3::new(1.0, 0.0, 0.0),
+            5.0,
+            1.0,
+        )
+        .expect("valid torus fixture"),
+    ));
+    let sphere = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Sphere(
+        cadmpeg_ir::geometry::analytic::SphereSurface::try_new(
+            Point3::new(0.0, 0.0, 0.0),
+            Vector3::new(0.0, 0.0, 1.0),
+            Vector3::new(1.0, 0.0, 0.0),
+            2.0,
+        )
+        .expect("valid sphere fixture"),
+    ));
+    crate::decode::with_service_context(|ctx| {
+        for (surface, endpoints) in [
+            (&torus, [[0.0, 0.5], [1.0, 0.5 + 1.0e-9]]),
+            (&sphere, [[0.0, 0.5], [0.5, 0.5 + 1.0e-9]]),
+        ] {
+            let carrier = super::linear_pcurve_carrier(ctx, surface, endpoints)?
+                .expect("near-constant angular endpoint produces a ring circle");
+            assert!(matches!(
+                carrier,
+                CurveGeometry::Solved(SolvedCurveGeometry::Circle(_))
+            ));
+        }
+        Ok::<(), cadmpeg_core::CodecError>(())
+    })
+    .expect("linear pcurve carriers evaluate");
+}
+
 /// A plane whose origin is the largest finite x coordinate: the pcurve
 /// point u = MAX lifts to a point without a finite x, and u = -MAX lifts
 /// onto the plane x = 0.
