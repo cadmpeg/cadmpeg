@@ -4,8 +4,9 @@
 
 use std::io::Cursor;
 
+use cadmpeg_core::json;
 use cadmpeg_ir::{Codec, DecodeOptions};
-use serde_json::{json, Value};
+use serde_json::Value;
 
 use crate::test_support::design_facts::{rows, wire};
 use crate::test_support::push_reference_u64;
