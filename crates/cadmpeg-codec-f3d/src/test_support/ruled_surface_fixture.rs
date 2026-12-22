@@ -2,8 +2,8 @@
 //! A generated design with one `SurfaceRuled` scope.
 
 use super::streams_fixture::{
-    design_metastream_with_records, generated_design_bulkstream, generated_design_types,
-    GeneratedDesignMetastreamVariant,
+    append_timeline, design_metastream_with_records, generated_design_bulkstream,
+    generated_design_types, GeneratedDesignMetastreamVariant, TIMELINE_TYPE,
 };
 use super::zip_fixture::f3d_with_smbh_and_instance_properties_and_design_with_metastream;
 use super::{indexed_header, lp_utf16, push_reference_u64};
@@ -120,7 +120,8 @@ fn point_direction(class_tag: [u8; 3], direction: [f64; 3]) -> Vec<u8> {
     out
 }
 
-/// An archive whose one `SurfaceRuled` stores `controls`.
+/// An archive whose one timeline item is a `SurfaceRuled` that stores
+/// `controls`.
 pub(crate) fn f3d_with_ruled_surface(smbh: &[u8], controls: Controls) -> Vec<u8> {
     let (mut bulk, mut records) = generated_design_bulkstream();
     let mut types = generated_design_types(GeneratedDesignMetastreamVariant::BaseFeature);
@@ -142,6 +143,8 @@ pub(crate) fn f3d_with_ruled_surface(smbh: &[u8], controls: Controls) -> Vec<u8>
             &[1440],
         ));
     }
+    append_timeline(&mut bulk, &mut records, types.len(), u64::from(SCOPE));
+    types.push(TIMELINE_TYPE);
     let metastream = design_metastream_with_records(&types, &records);
     f3d_with_smbh_and_instance_properties_and_design_with_metastream(smbh, &[], &bulk, &metastream)
 }
