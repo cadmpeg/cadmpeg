@@ -2,6 +2,7 @@
 //! The caller's destination for the canonical JSON of a decoded document.
 
 use std::fmt::Debug;
+use std::sync::Arc;
 
 use super::context::DecodeContext;
 use super::fork::ForkAccount;
@@ -18,6 +19,11 @@ pub trait Spool: Debug {
 
     /// Appends `bytes` to the rendering.
     fn append(&self, bytes: &[u8]);
+
+    /// Appends a shared immutable chunk without copying when supported.
+    fn append_shared(&self, chunk: Arc<Vec<u8>>) {
+        self.append(&chunk);
+    }
 }
 
 impl<'a> DecodeContext<'a> {

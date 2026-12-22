@@ -327,7 +327,7 @@ pub(crate) fn native_object_class(name: &str) -> NativeClassKind {
         "moNotesAreaFtrFolder_c" => NativeClassKind::TreeNode(TreeNodeRole::Notes),
         "moSelectionSetFolder_c" => NativeClassKind::TreeNode(TreeNodeRole::SelectionSets),
         "moMeasurementFolder_c" => NativeClassKind::TreeNode(TreeNodeRole::Measurements),
-        "moSensorFolder_c" => NativeClassKind::TreeNode(TreeNodeRole::Sensors),
+        "moSensorFolder_c" | "moSensor_c" => NativeClassKind::TreeNode(TreeNodeRole::Sensors),
         "moSolidBodyFolder_c" | "moFeatSolidBodyFolder_c" | "moFeatGraphicsBodyFolder_c" => {
             NativeClassKind::TreeNode(TreeNodeRole::SolidBodies)
         }
@@ -850,6 +850,8 @@ mod tests {
             ("moDetailFolder_c", TreeNodeRole::Details),
             ("moDirectionLight_c", TreeNodeRole::DirectionalLight),
             ("moEnvFolder_c", TreeNodeRole::LightsAndCameras),
+            ("moSensor_c", TreeNodeRole::Sensors),
+            ("moSensorFolder_c", TreeNodeRole::Sensors),
             ("moFtrFolder_c", TreeNodeRole::FeatureFolder),
             ("moFoldUpDownSketchFolder_c", TreeNodeRole::FeatureFolder),
             ("moRefPlaneFtrFolder_c", TreeNodeRole::FeatureFolder),

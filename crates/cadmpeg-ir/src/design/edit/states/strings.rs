@@ -16,7 +16,7 @@ pub(super) fn string_values(
     visit: &mut dyn FnMut(&str),
 ) -> Result<(), Error> {
     cadmpeg_core::serde_erase::serialize_with(&mut Values(visit), |serializer| {
-        value.erased_serialize(serializer.0)
+        serializer.serialize_erased(value)
     })
 }
 

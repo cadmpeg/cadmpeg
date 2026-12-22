@@ -25,24 +25,32 @@ use crate::loss::F3dLossCode;
 /// or `None` where they select several.
 pub(in crate::design_v11) type PairBodies = BTreeMap<(String, u64), Option<BodyId>>;
 
-/// The features whose operation [`restate`] states.
+/// The features whose operation [`restate`] states, each with the native
+/// options that it keeps.
 #[derive(Default)]
-pub(crate) struct Restated {
-    features: BTreeSet<FeatureId>,
-    /// The features of `features` that keep no native option.
-    cleared: BTreeSet<FeatureId>,
-}
+pub(crate) struct Restated(BTreeMap<FeatureId, BTreeSet<String>>);
 
 impl Restated {
-    /// Removes the restated features from `incomplete`, and adds those that
-    /// keep no native option to `cleared`.
+    /// Removes from `losses` what no longer holds for the restated features,
+    /// removes these features from `incomplete`, and adds those that keep no
+    /// native option to `cleared`.
     pub(crate) fn note(
         &self,
+        losses: &mut Vec<LossNote>,
         incomplete: &mut BTreeSet<FeatureId>,
         cleared: &mut BTreeSet<FeatureId>,
     ) {
-        incomplete.retain(|feature| !self.features.contains(feature));
-        cleared.extend(self.cleared.iter().cloned());
+        let omitted = F3dLossCode::FeatureDesignOperandOmitted.kind();
+        for (id, remaining) in &self.0 {
+            refresh_native_loss(losses, id, remaining);
+            let message =
+                format!("feature {id}: the design operation does not state {UNREAD_BODIES}.");
+            losses.retain(|loss| loss.code != omitted || loss.message != message);
+            incomplete.remove(id);
+            if remaining.is_empty() {
+                cleared.insert(id.clone());
+            }
+        }
     }
 }
 
@@ -131,7 +139,7 @@ pub(in crate::design_v11) fn restate(
         };
         let mut native_options = std::mem::take(native_options);
         native_options.remove(&suffix_option());
-        let remaining = native_options
+        let remaining: BTreeSet<String> = native_options
             .keys()
             .map(|name| name.as_str().to_owned())
             .collect();
@@ -142,19 +150,12 @@ pub(in crate::design_v11) fn restate(
             source_settings: std::mem::take(source_settings),
             native_options,
         };
-        refresh_native_loss(losses, &id, &remaining);
-        let omitted = F3dLossCode::FeatureDesignOperandOmitted.kind();
-        let message = format!("feature {id}: the design operation does not state {UNREAD_BODIES}.");
-        losses.retain(|loss| loss.code != omitted || loss.message != message);
         if assumed {
             losses.push(F3dLossCode::FeatureBaseFeatureStateBodyAssumed.note(format!(
                 "feature {id}: no body-map pair names the body entity suffix; the one body that the state after the feature adds is read as its result (DR-4190)"
             )));
         }
-        if remaining.is_empty() {
-            restated.cleared.insert(id.clone());
-        }
-        restated.features.insert(id);
+        restated.0.insert(id, remaining);
     }
     Ok(restated)
 }

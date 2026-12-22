@@ -104,7 +104,7 @@ fn parse_side_edge_prefix(prefix: &[i32]) -> Option<Vec<i32>> {
     remaining.is_empty().then_some(edges)
 }
 
-fn side_candidates<'w>(
+pub(super) fn side_candidates<'w>(
     budget: &WorkBudget,
     words: &'w [i32],
     min_faces: u32,
@@ -142,54 +142,66 @@ fn side_candidates<'w>(
         };
         remaining = tail;
     }
-    let mut candidates = Vec::new();
-    for entry_count_at in 0..remaining.len() {
-        if !budget.charge_by(entry_count_at + 1) {
-            return Vec::new();
+    let (entry_count_at, edge_ordinals) = match remaining.first().copied() {
+        Some(0) => (1usize, Vec::new()),
+        Some(count_word) => {
+            let Ok(count) = usize::try_from(count_word) else {
+                return Vec::new();
+            };
+            let Some(len) = count.checked_mul(5).and_then(|n| n.checked_add(1)) else {
+                return Vec::new();
+            };
+            let Some(prefix) = remaining.get(..len) else {
+                return Vec::new();
+            };
+            let Some(edge_ordinals) = parse_side_edge_prefix(prefix) else {
+                return Vec::new();
+            };
+            (len, edge_ordinals)
         }
-        let prefix = &remaining[..entry_count_at];
-        let Some(edge_ordinals) = parse_side_edge_prefix(prefix) else {
-            continue;
-        };
-        let Some(payload_entry_count) = remaining
-            .get(entry_count_at)
-            .and_then(|word| u32::try_from(*word).ok())
-        else {
-            continue;
-        };
-        if entry_count_at != 1 && payload_entry_count == 0 {
-            continue;
-        }
-        let Some(payload_len) = usize::try_from(payload_entry_count)
-            .ok()
-            .and_then(|count| count.checked_mul(8))
-        else {
-            continue;
-        };
-        let Some(entries_at) = entry_count_at.checked_add(1) else {
-            continue;
-        };
-        let Some(entries_end) = entries_at.checked_add(payload_len) else {
-            continue;
-        };
-        let Some(entries_words) = remaining.get(entries_at..entries_end) else {
-            continue;
-        };
-        let Some(tail) = remaining.get(entries_end..).and_then(recipe_delimiter) else {
-            continue;
-        };
-        let Some(entries) = edge_recipe_entries(entries_words) else {
-            continue;
-        };
-        let side = DesignTopologyRecipeSide {
-            header_value,
-            scalars: scalars.clone(),
-            payload_prefix: prefix.to_vec(),
-            entries,
-        };
-        candidates.push(((side, edge_ordinals), tail));
+        None => return Vec::new(),
+    };
+    if !budget.charge_by(entry_count_at) {
+        return Vec::new();
     }
-    candidates
+    let prefix = &remaining[..entry_count_at];
+    let Some(payload_entry_count) = remaining
+        .get(entry_count_at)
+        .and_then(|word| u32::try_from(*word).ok())
+    else {
+        return Vec::new();
+    };
+    if entry_count_at != 1 && payload_entry_count == 0 {
+        return Vec::new();
+    }
+    let Some(payload_len) = usize::try_from(payload_entry_count)
+        .ok()
+        .and_then(|count| count.checked_mul(8))
+    else {
+        return Vec::new();
+    };
+    let Some(entries_at) = entry_count_at.checked_add(1) else {
+        return Vec::new();
+    };
+    let Some(entries_end) = entries_at.checked_add(payload_len) else {
+        return Vec::new();
+    };
+    let Some(entries_words) = remaining.get(entries_at..entries_end) else {
+        return Vec::new();
+    };
+    let Some(tail) = remaining.get(entries_end..).and_then(recipe_delimiter) else {
+        return Vec::new();
+    };
+    let Some(entries) = edge_recipe_entries(entries_words) else {
+        return Vec::new();
+    };
+    let side = DesignTopologyRecipeSide {
+        header_value,
+        scalars,
+        payload_prefix: prefix.to_vec(),
+        entries,
+    };
+    vec![((side, edge_ordinals), tail)]
 }
 
 fn side_sequences<'w>(

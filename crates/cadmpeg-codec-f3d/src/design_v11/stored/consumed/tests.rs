@@ -127,8 +127,13 @@ fn run(ir: &mut CadIr, scope: &Scope, pairs: &[(u64, &str)]) -> (Restated, Vec<L
     for (suffix, key) in pairs {
         pair(&mut held, STREAM, *suffix, &body(key));
     }
+    // The losses of an archive member's states join the document's losses
+    // only after the states are committed.
+    let mut found = Vec::new();
+    let restated = restate(&ctx, ir, scope, &held, &mut found).unwrap();
     let mut losses = losses();
-    let restated = restate(&ctx, ir, scope, &held, &mut losses).unwrap();
+    restated.note(&mut losses, &mut BTreeSet::new(), &mut BTreeSet::new());
+    losses.extend(found);
     (restated, losses)
 }
 
@@ -153,7 +158,7 @@ fn a_base_feature_states_the_consumed_bodies_that_the_state_after_it_adds() {
     assert!(losses.is_empty());
     let mut incomplete = BTreeSet::from([id("base"), id("before")]);
     let mut cleared = BTreeSet::new();
-    restated.note(&mut incomplete, &mut cleared);
+    restated.note(&mut Vec::new(), &mut incomplete, &mut cleared);
     assert_eq!(incomplete, BTreeSet::from([id("before")]));
     assert_eq!(cleared, BTreeSet::from([id("base")]));
 }
@@ -177,7 +182,7 @@ fn a_base_feature_that_keeps_other_native_options_is_not_cleared() {
     };
     assert_eq!(native_options.len(), 1);
     let mut cleared = BTreeSet::new();
-    restated.note(&mut BTreeSet::new(), &mut cleared);
+    restated.note(&mut Vec::new(), &mut BTreeSet::new(), &mut cleared);
     assert!(cleared.is_empty());
 }
 
@@ -203,7 +208,7 @@ fn a_base_feature_stays_native_where_the_states_do_not_prove_its_bodies() {
         let before = ir.design.features[1].clone();
         let (restated, found) = run(&mut ir, &scope, pairs);
         assert_eq!(ir.design.features[1], before);
-        assert!(restated.features.is_empty());
+        assert!(restated.0.is_empty());
         assert_eq!(found, losses());
     }
 }
@@ -214,7 +219,7 @@ fn a_listed_body_that_the_state_after_the_feature_lacks_keeps_the_whole_list_nat
     let before = ir.design.features[1].clone();
     let (restated, found) = run(&mut ir, &scope, &[(7, "a"), (8, "b")]);
     assert_eq!(ir.design.features[1], before);
-    assert!(restated.features.is_empty());
+    assert!(restated.0.is_empty());
     assert_eq!(found, losses());
 }
 
