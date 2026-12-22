@@ -41,6 +41,7 @@ use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::ids::OccurrenceId;
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::native::bytes::NativeBytes;
+use cadmpeg_ir::native::NativeToken;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::units::{FinitePoint3, UnitVector3};
@@ -911,8 +912,8 @@ fn read_relation(
 /// and a native record per relation.
 pub(super) fn project(
     ctx: &DecodeContext<'_>,
-    cluster: &Cluster<'_>,
-    types: &TypeTable,
+    token: NativeToken,
+    (cluster, types): (&Cluster<'_>, &TypeTable),
     placements: &Placements,
     root: &cadmpeg_ir::ids::ProductDefinitionId,
     ir: &mut CadIr,
@@ -1111,7 +1112,7 @@ pub(super) fn project(
     if relations.is_empty() {
         return Ok(());
     }
-    let namespace = ir.native.namespace_mut(cadmpeg_ir::codec_id!("solidedge"));
+    let namespace = ir.native.own_mut(token);
     namespace.set_arena_from(
         ctx,
         "assembly_relations",

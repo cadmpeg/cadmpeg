@@ -70,7 +70,9 @@ impl TestEncode for F3dCodec {
 pub(crate) fn f3d_native(ir: &cadmpeg_ir::document::CadIr) -> crate::native::F3dNative {
     crate::native::F3dNative::load_inner(
         &cadmpeg_core::decode::test_support::service_decode_context(),
-        ir.native.namespace("f3d").expect("F3D native namespace"),
+        ir.native
+            .namespace_any("f3d")
+            .expect("F3D native namespace"),
     )
     .unwrap()
 }
@@ -97,8 +99,12 @@ pub(crate) fn decode_full_with_options(
     .map_err(cadmpeg_ir::codec::DecodeFailure::Codec)?;
     let scan = crate::container::scan_for_write(&ctx, root)
         .map_err(cadmpeg_ir::codec::DecodeFailure::Codec)?;
-    let decoded =
-        crate::f3z::decode_scanned(&ctx, &scan).map_err(cadmpeg_ir::codec::DecodeFailure::Codec)?;
+    let decoded = crate::f3z::decode_scanned(
+        &ctx,
+        cadmpeg_ir::codec::Codec::native_token(&crate::F3dCodec),
+        &scan,
+    )
+    .map_err(cadmpeg_ir::codec::DecodeFailure::Codec)?;
     cadmpeg_ir::codec::DecodeResult::from_decoded(
         &ctx,
         decoded,
@@ -131,7 +137,9 @@ impl Drop for F3dNativeMut<'_> {
         self.native
             .store(
                 &cadmpeg_core::decode::test_support::service_decode_context(),
-                self.ir.native.namespace_mut(cadmpeg_ir::codec_id!("f3d")),
+                self.ir
+                    .native
+                    .namespace_any_mut(cadmpeg_ir::codec_id!("f3d")),
             )
             .unwrap();
     }
@@ -140,7 +148,7 @@ impl Drop for F3dNativeMut<'_> {
 pub(crate) fn f3d_native_mut(ir: &mut cadmpeg_ir::document::CadIr) -> F3dNativeMut<'_> {
     let native = ir
         .native
-        .namespace("f3d")
+        .namespace_any("f3d")
         .map(|namespace| {
             crate::native::F3dNative::load_inner(
                 &cadmpeg_core::decode::test_support::service_decode_context(),
@@ -156,11 +164,11 @@ pub(crate) fn f3d_native_mut(ir: &mut cadmpeg_ir::document::CadIr) -> F3dNativeM
 /// Give `ir`, which holds no F3D native namespace, an empty one, as a
 /// decoded design with no native record holds.
 pub(crate) fn add_empty_f3d_native(ir: &mut cadmpeg_ir::document::CadIr) {
-    assert!(ir.native.namespace("f3d").is_none());
+    assert!(ir.native.namespace_any("f3d").is_none());
     crate::native::F3dNative::default()
         .store(
             &cadmpeg_core::decode::test_support::service_decode_context(),
-            ir.native.namespace_mut(cadmpeg_ir::codec_id!("f3d")),
+            ir.native.namespace_any_mut(cadmpeg_ir::codec_id!("f3d")),
         )
         .unwrap();
 }

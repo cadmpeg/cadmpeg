@@ -1619,6 +1619,14 @@ The first closing reference run identifies a direct contained child by its local
 
 **Note.** The zero-count path selects the current document root. Its identity GUIDs remain native.
 
+### DR-4277. Rigid as-built joint of a version-4 joint record
+
+**Question.** Which field tells a rigid `As-built` joint from a rigid group of two members when the joint record has type version 4? What do kind codes other than `0` and `11` mean?
+
+**Known.** `f3d.md` "Assembly operands" gives the kind codes `0` of a joint and `11` of a rigid group for joint records of versions 5 and 6. A version-4 joint record stores the u32 joint ordinal before its six freedom slots, and a zero byte and the u32 member count after them. The decoder states a two-member scope without a kind code, or with another code, as a rigid group and charges `assembly.rigid-group-assumed`. It charges the same loss for a scope of more than two members with a kind code other than `11`, and keeps the code in the native record.
+
+**Need.** Saves with a version-4 joint record of one rigid as-built joint and of one rigid group of the same two components.
+
 ### DR-110. Version-4 rigid-group member locators
 
 **Question.** What is the version-4 member-locator grammar, including construction-reference presence, transform form, and path-wrapper reference width?
@@ -3836,6 +3844,30 @@ The bounded-face programs of these groups have 13, 23, and 12 nodes. The first t
 **Conflict.** None.
 
 **Note.** The decoder uses a unique parameter backlink when its owner is absent. It uses a stored owner or fixed scalar when the parameter definition is absent, with `feature.chamfer-parameter-value-assumed`. Explicit slots select the most likely role and canonical unit, with `feature.chamfer-parameter-unit-assumed` for a unit discrepancy. Ambiguous definitions retain the identified form and raw parameters with `feature.design-operand-omitted`. Explicit set references survive an owner-order conflict with `feature.chamfer-set-conflict`.
+
+### DR-4208. Control fields of a through-all Extrude side
+
+**Question.** What does control word `2` of a through-all `Extrude` side select in addition to the extent? Does the side extend through all with control word `2` in a symmetric form, beside a side that ends at a face, before a distance second side, and in the typed-reference and legacy shifted spellings, and with control prefix `1`? Does a thin-wall block with thin flag `1` keep its place behind a nonzero control field of the second side?
+
+**Known.** `f3d.md` §3.1 "The extent form is carried by two further u32 values" gives the position of the fields and settles the extent for control word `0`, and for control word `2` in the plain reference spelling when the Extrude is one-sided, goes through all on both sides of a two-sided form, or has a distance first side and a through-all second side. In these forms control word `2` stands on each through-all side, for each travel direction, with a start offset, and with a taper. The wall block of the two-sided forms has thin flag `0` and stands behind the control fields. A one-sided cut that separates its body into two bodies can store control word `0`. A two-sided distance and through-all Extrude with target option `0` can store control prefix `1` and control word `0`.
+
+**Need.** Two through-all cuts of one body that each leave one body and store control words `0` and `2`, with the option that differs between them. A two-sided distance and through-all Extrude that stores control prefix `1`, with its evaluated extent. Typed-reference and legacy shifted through-all Extrudes that store control word `2`, with their evaluated extents. A symmetric through-all Extrude, and one that ends at a face on its second side, with control word `2`. A thin two-sided through-all Extrude with control word `2`. A through-all Join.
+
+**Conflict.** One-sided through-all Extrudes store control word `0` or `2` in the same extent form, and the other fields of the extent form do not separate the two.
+
+**Note.** The decoder keeps each nonzero field in the native scope record and as a native option of the feature. It reads control prefix `1`, and control word `2` with other side extents or in the typed-reference and legacy shifted spellings, as through all, and charges `feature.extrude-side-control-assumed`. It charges the same loss for a block with thin flag `1` behind a nonzero control field of the second side. A field with a value outside `f3d.md` §3.1 leaves a reference-aware prologue unread on the first side, and on the second side with target option `1`. On the second side with target option `0` or in a typed-reference scope, and on the first side of a legacy shifted prologue, the decoder keeps the value and charges the same loss.
+
+### DR-4208A. Shape target at scope-reference ordinal 4
+
+**Question.** Does an `Extrude` to a body store a scope-reference ordinal before its first-side value `2`, and can that ordinal be `4`?
+
+**Known.** The ordinal `4`, its zero byte, and the first-side value `2` of the shape-target form are equal to the through-all extent value `4`, its zero byte, and control word `2`. In the direct form, first-side value `2` stands directly after the seventh slot, and the marked offset reference follows it. An Extrude to a body, whose seventh slot names a target group at ordinal `2`, stores the direct form. The bytes of the ordinal form occur only with ordinal `4`, and only in through-all Extrudes. A through-all cut whose affected-body group stands at ordinal `4` stores them; the same cut with a taper has the group at ordinal `5` and stores the same extent value and control word. After these nine bytes a through-all side stores target option `0` or `1`, where the target payload of a shape target starts with a marked reference.
+
+**Need.** An `Extrude` to a body that stores the ordinal form, with its scope frame.
+
+**Conflict.** None.
+
+**Note.** The decoder reads the bytes as a through-all side. Where the seventh slot names the group at ordinal `4`, it keeps the shape-target reading in the native scope record and charges `feature.extrude-shape-target-ordinal-assumed`.
 
 ### DR-360. One-sided face-target Extrude without a termination group
 

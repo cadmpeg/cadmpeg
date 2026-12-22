@@ -33,7 +33,7 @@ fn decode_resolves_legacy_text_node_font_pointer() {
             &DecodeOptions::default(),
         )
         .unwrap();
-    let text = result.ir().native.namespace("iges").unwrap().arenas()["associativities"]
+    let text = result.ir().native.namespace_any("iges").unwrap().arenas()["associativities"]
         .iter()
         .find(|value| value.fields().unwrap()["kind"] == "legacy_text_node")
         .unwrap();
@@ -57,7 +57,8 @@ fn decode_preserves_recalculable_dimension_geometry_points() {
             &DecodeOptions::default(),
         )
         .unwrap();
-    let associativity = result.ir().native.namespace("iges").unwrap().arenas()["associativities"]
+    let associativity = result.ir().native.namespace_any("iges").unwrap().arenas()
+        ["associativities"]
         .iter()
         .find(|value| value.fields().unwrap()["kind"] == "recalculable_dimension")
         .unwrap();
@@ -130,7 +131,7 @@ fn decode_types_fundamental_units_and_property_owner() {
             &DecodeOptions::default(),
         )
         .unwrap();
-    let units = &result.ir().native.namespace("iges").unwrap().arenas()["units_data"][0];
+    let units = &result.ir().native.namespace_any("iges").unwrap().arenas()["units_data"][0];
     assert_eq!(
         units.fields().unwrap()["units"].as_array().unwrap().len(),
         3
@@ -154,7 +155,7 @@ fn decode_types_fundamental_units_and_property_owner() {
         units.fields().unwrap()["owners"][0],
         "iges:entity:directory#1"
     );
-    let owner = &result.ir().native.namespace("iges").unwrap().arenas()["entities"][0];
+    let owner = &result.ir().native.namespace_any("iges").unwrap().arenas()["entities"][0];
     assert_eq!(
         owner.fields().unwrap()["property_links"][0],
         "iges:entity:directory#3"
@@ -204,7 +205,7 @@ fn type316_scale_is_scoped_to_the_property_owner() {
             &DecodeOptions::default(),
         )
         .unwrap();
-    let native = result.ir().native.namespace("iges").unwrap();
+    let native = result.ir().native.namespace_any("iges").unwrap();
     let units = &native.arenas()["units_data"][0];
     assert_eq!(
         units.fields().unwrap()["owners"],
@@ -228,7 +229,8 @@ fn decode_preserves_ordered_solid_assembly_member_placements() {
             &DecodeOptions::default(),
         )
         .unwrap();
-    let assemblies = &result.ir().native.namespace("iges").unwrap().arenas()["solid_assemblies"];
+    let assemblies =
+        &result.ir().native.namespace_any("iges").unwrap().arenas()["solid_assemblies"];
     assert_eq!(assemblies.len(), 1);
     let assembly_fields = assemblies[0].fields().unwrap();
     let items = assembly_fields["items"].as_array().unwrap();
@@ -273,7 +275,7 @@ fn decode_rejects_cyclic_solid_assembly_definitions() {
         .decode(&mut Cursor::new(bytes.clone()), &DecodeOptions::default())
         .unwrap();
     assert_eq!(
-        result.ir().native.namespace("iges").unwrap().arenas()["solid_assemblies"].len(),
+        result.ir().native.namespace_any("iges").unwrap().arenas()["solid_assemblies"].len(),
         2
     );
     assert_eq!(
@@ -306,7 +308,7 @@ fn decode_preserves_nested_subfigure_definitions_and_instances() {
             &DecodeOptions::default(),
         )
         .unwrap();
-    let native = result.ir().native.namespace("iges").unwrap();
+    let native = result.ir().native.namespace_any("iges").unwrap();
     let definitions = &native.arenas()["subfigure_definitions"];
     assert_eq!(definitions.len(), 2);
     let parent = definitions
@@ -390,7 +392,7 @@ fn v5_applies_definition_transformations_to_subfigure_occurrences() {
                 &DecodeOptions::default(),
             )
             .unwrap();
-        let native = result.ir().native.namespace("iges").unwrap();
+        let native = result.ir().native.namespace_any("iges").unwrap();
         assert_eq!(native.arenas()[definition_arena].len(), 1);
         assert_eq!(
             native.arenas()[definition_arena][0].fields().unwrap()["transformation"],
@@ -444,7 +446,7 @@ fn v5_preserves_label_display_links_on_subfigure_definitions() {
                 &DecodeOptions::default(),
             )
             .unwrap();
-        let native = result.ir().native.namespace("iges").unwrap();
+        let native = result.ir().native.namespace_any("iges").unwrap();
         assert_eq!(
             native.arenas()[definition_arena][0].fields().unwrap()["label_display"],
             "iges:structure:associativity#D9"
@@ -502,7 +504,7 @@ fn rejects_wrong_subfigure_definition_pointers_in_v4_and_v5_profiles() {
                     "{version} {definition_type} wrong {pointer_kind}: {:#?}",
                     result.report().losses
                 );
-                assert!(result.ir().native.namespace("iges").unwrap().arenas()
+                assert!(result.ir().native.namespace_any("iges").unwrap().arenas()
                     ["product_occurrences"]
                     .is_empty());
             }
@@ -530,7 +532,7 @@ fn v4_preserves_label_display_links_on_subfigure_definitions() {
                 &DecodeOptions::default(),
             )
             .unwrap();
-        let native = result.ir().native.namespace("iges").unwrap();
+        let native = result.ir().native.namespace_any("iges").unwrap();
         assert_eq!(native.arenas()[definition_arena].len(), 1);
         assert!(
             native.arenas()[definition_arena][0].fields().unwrap()["label_display"]
@@ -575,7 +577,7 @@ fn v4_applies_definition_transformations_to_subfigure_occurrences() {
                 &DecodeOptions::default(),
             )
             .unwrap();
-        let native = result.ir().native.namespace("iges").unwrap();
+        let native = result.ir().native.namespace_any("iges").unwrap();
         assert_eq!(native.arenas()[definition_arena].len(), 1);
         assert_eq!(
             native.arenas()[definition_arena][0].fields().unwrap()["transformation"],
@@ -609,7 +611,7 @@ fn decode_omits_occurrence_with_malformed_placement_and_reports_it() {
             &DecodeOptions::default(),
         )
         .unwrap();
-    let native = result.ir().native.namespace("iges").unwrap();
+    let native = result.ir().native.namespace_any("iges").unwrap();
 
     assert_eq!(native.arenas()["subfigure_instances"].len(), 1);
     assert!(native.arenas()["product_occurrences"].is_empty());
@@ -656,7 +658,7 @@ fn decode_bounds_product_occurrence_expansion_with_a_named_loss() {
             occurrence_limits(100),
         )
         .unwrap();
-        let native = result.ir().native.namespace("iges").unwrap();
+        let native = result.ir().native.namespace_any("iges").unwrap();
 
         assert_eq!(native.arenas()["product_occurrences"].len(), 100);
         let expansion = &native.arenas()["product_occurrence_expansion"][0];
@@ -692,7 +694,7 @@ fn decode_bounds_product_occurrence_member_output_with_a_named_loss() {
         occurrence_limits(1),
     )
     .unwrap();
-    let native = result.ir().native.namespace("iges").unwrap();
+    let native = result.ir().native.namespace_any("iges").unwrap();
 
     assert_eq!(native.arenas()["product_occurrences"].len(), 1);
     let expansion = &native.arenas()["product_occurrence_expansion"][0];
@@ -713,7 +715,7 @@ fn decode_reports_product_occurrence_depth_truncation() {
         let result = IgesCodec
             .decode(&mut Cursor::new(occurrence_depth_limit_file()), &options)
             .unwrap();
-        let native = result.ir().native.namespace("iges").unwrap();
+        let native = result.ir().native.namespace_any("iges").unwrap();
 
         assert_eq!(native.arenas()["product_occurrences"].len(), 64);
         let expansion = &native.arenas()["product_occurrence_expansion"][0];
@@ -768,7 +770,7 @@ fn decode_does_not_infer_roots_from_malformed_definition_members() {
             &DecodeOptions::default(),
         )
         .unwrap();
-    let native = result.ir().native.namespace("iges").unwrap();
+    let native = result.ir().native.namespace_any("iges").unwrap();
 
     assert_eq!(native.arenas()["subfigure_definitions"].len(), 3);
     assert_eq!(native.arenas()["subfigure_instances"].len(), 1);
@@ -821,7 +823,7 @@ fn decode_does_not_infer_roots_from_malformed_network_definition_members() {
             &DecodeOptions::default(),
         )
         .unwrap();
-    let native = result.ir().native.namespace("iges").unwrap();
+    let native = result.ir().native.namespace_any("iges").unwrap();
 
     assert_eq!(native.arenas()["network_definitions"].len(), 1);
     assert_eq!(native.arenas()["network_instances"].len(), 1);
@@ -863,7 +865,7 @@ fn decode_rejects_non_decreasing_subfigure_nesting_depth() {
             )
     }));
     assert_eq!(
-        result.ir().native.namespace("iges").unwrap().arenas()["subfigure_definitions"].len(),
+        result.ir().native.namespace_any("iges").unwrap().arenas()["subfigure_definitions"].len(),
         2
     );
 }
@@ -939,7 +941,7 @@ fn decode_omits_occurrences_for_rejected_structure_entities() {
             &DecodeOptions::default(),
         )
         .unwrap();
-    let native = result.ir().native.namespace("iges").unwrap();
+    let native = result.ir().native.namespace_any("iges").unwrap();
 
     assert_eq!(native.arenas()["subfigure_definitions"].len(), 1);
     assert_eq!(native.arenas()["subfigure_instances"].len(), 2);
@@ -977,7 +979,7 @@ fn decode_does_not_promote_subfigure_instance_in_rejected_definition() {
             &DecodeOptions::default(),
         )
         .unwrap();
-    let native = rejected.ir().native.namespace("iges").unwrap();
+    let native = rejected.ir().native.namespace_any("iges").unwrap();
     assert!(native.arenas()["product_occurrences"].is_empty());
     let expansion = &native.arenas()["product_occurrence_expansion"][0];
     assert_eq!(expansion.fields().unwrap()["emitted"], 0);
@@ -994,7 +996,7 @@ fn decode_does_not_promote_subfigure_instance_in_rejected_definition() {
         )
         .unwrap();
     assert_eq!(
-        admitted.ir().native.namespace("iges").unwrap().arenas()["product_occurrences"].len(),
+        admitted.ir().native.namespace_any("iges").unwrap().arenas()["product_occurrences"].len(),
         2
     );
 
@@ -1011,7 +1013,7 @@ fn decode_does_not_promote_subfigure_instance_in_rejected_definition() {
         container_only
             .ir()
             .native
-            .namespace("iges")
+            .namespace_any("iges")
             .unwrap()
             .arenas()["product_occurrences"]
             .len(),
@@ -1027,7 +1029,7 @@ fn decode_does_not_promote_network_instance_in_rejected_definition() {
             &DecodeOptions::default(),
         )
         .unwrap();
-    let native = rejected.ir().native.namespace("iges").unwrap();
+    let native = rejected.ir().native.namespace_any("iges").unwrap();
     assert!(native.arenas()["product_occurrences"].is_empty());
     let expansion = &native.arenas()["product_occurrence_expansion"][0];
     assert_eq!(expansion.fields().unwrap()["emitted"], 0);
@@ -1044,7 +1046,7 @@ fn decode_does_not_promote_network_instance_in_rejected_definition() {
         )
         .unwrap();
     assert_eq!(
-        admitted.ir().native.namespace("iges").unwrap().arenas()["product_occurrences"].len(),
+        admitted.ir().native.namespace_any("iges").unwrap().arenas()["product_occurrences"].len(),
         2
     );
 
@@ -1061,7 +1063,7 @@ fn decode_does_not_promote_network_instance_in_rejected_definition() {
         container_only
             .ir()
             .native
-            .namespace("iges")
+            .namespace_any("iges")
             .unwrap()
             .arenas()["product_occurrences"]
             .len(),
@@ -1080,7 +1082,7 @@ fn container_only_preserves_raw_occurrence_expansion_without_structure_admission
             },
         )
         .unwrap();
-    let native = result.ir().native.namespace("iges").unwrap();
+    let native = result.ir().native.namespace_any("iges").unwrap();
 
     assert!(!result.report().geometry_transferred());
     assert_eq!(native.arenas()["product_occurrences"].len(), 3);
@@ -1106,7 +1108,7 @@ fn decode_preserves_network_definition_and_anisotropic_instance() {
             &DecodeOptions::default(),
         )
         .unwrap();
-    let native = result.ir().native.namespace("iges").unwrap();
+    let native = result.ir().native.namespace_any("iges").unwrap();
     let definition = &native.arenas()["network_definitions"][0];
     assert_eq!(definition.id(), "iges:product:network-definition#D1");
     assert_eq!(definition.fields().unwrap()["type_flag"], 1);
@@ -1310,7 +1312,7 @@ fn network_null_instance_connect_point_is_v5_only() {
             .contains("network instance definition or count is invalid")
     }));
     assert_eq!(
-        v5.ir().native.namespace("iges").unwrap().arenas()["network_instances"].len(),
+        v5.ir().native.namespace_any("iges").unwrap().arenas()["network_instances"].len(),
         1
     );
 }
@@ -1357,7 +1359,7 @@ fn decode_preserves_owned_network_connect_points() {
             &DecodeOptions::default(),
         )
         .unwrap();
-    let native = result.ir().native.namespace("iges").unwrap();
+    let native = result.ir().native.namespace_any("iges").unwrap();
     let points = &native.arenas()["connect_points"];
     assert_eq!(points.len(), 2);
     assert_eq!(points[0].fields().unwrap()["type_flag"], 101);
@@ -1474,7 +1476,7 @@ fn invalid_network_metadata_does_not_hide_a_rejected_definition() {
     let result = IgesCodec
         .decode(&mut Cursor::new(source), &DecodeOptions::default())
         .unwrap();
-    let native = result.ir().native.namespace("iges").unwrap();
+    let native = result.ir().native.namespace_any("iges").unwrap();
     assert!(native.arenas()["product_occurrences"].is_empty());
     assert_eq!(
         native.arenas()["product_occurrence_expansion"][0]

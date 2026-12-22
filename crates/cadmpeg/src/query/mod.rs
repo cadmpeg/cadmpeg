@@ -1492,13 +1492,12 @@ fn summary_document(
         rows.push((format!("{name}_arenas"), matched.len().to_string().into()));
         rows.push((format!("{name}_entities"), entities.to_string().into()));
     }
-    for (codec, namespace) in &ir.native.0 {
+    for (codec, namespace) in ir.native.iter_any() {
         let arenas = namespace.arenas();
         let entities = arenas
             .values()
             .map(|records| cadmpeg_core::decode::u64_from_index(records.len()))
             .sum::<u64>();
-        let codec = codec.as_str();
         rows.push((
             format!("native.{codec}.arenas"),
             arenas.len().to_string().into(),

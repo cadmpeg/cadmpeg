@@ -12,6 +12,7 @@ use cadmpeg_ir::design::expr::Expression;
 use cadmpeg_ir::design::ids::ParameterId;
 use cadmpeg_ir::design::parameter::{DesignParameter, ParameterDefinition};
 use cadmpeg_ir::document::{CadIr, Design};
+use cadmpeg_ir::native::NativeToken;
 use cadmpeg_ir::report::loss::LossNote;
 
 use crate::container::ContainerScan;
@@ -236,6 +237,7 @@ impl Parameters {
     pub(super) fn verify(
         &self,
         ctx: &DecodeContext<'_>,
+        token: NativeToken,
         archive: &[u8],
         target: &CadIr,
         losses: &mut Vec<LossNote>,
@@ -245,8 +247,8 @@ impl Parameters {
         }
         let arena = DecodeArena::new();
         let decoded = ctx.with_arena(&arena, |ctx| {
-            let decoded = RetainedArchive::read(ctx, archive)?.decoded;
-            let native = f3d_native(ctx, decoded.ir())?.unwrap_or_default();
+            let decoded = RetainedArchive::read(ctx, token, archive)?.decoded;
+            let native = f3d_native(ctx, token, decoded.ir())?.unwrap_or_default();
             Ok((decoded, native))
         });
         let (decoded, native) = match decoded {
