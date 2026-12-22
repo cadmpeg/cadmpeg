@@ -39,9 +39,12 @@ pub(super) struct History {
 impl History {
     /// The variables in force.
     pub(super) fn variables(&self) -> impl Iterator<Item = &Parameter> {
+        let mut names = BTreeSet::new();
         self.parameters
             .iter()
+            .rev()
             .filter(|parameter| parameter.is_active_variable())
+            .filter(move |parameter| names.insert(parameter.name.as_str()))
     }
 
     /// Leaves every variable in force without a read binding.

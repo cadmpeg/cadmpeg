@@ -1013,8 +1013,13 @@ An `assignVariable` feature with `mode` `ASSIGNED` stores its identifier in
 `ANGLE`, `numberValue` for `NUMBER`, and `anyValue` for `ANY`. Each selected
 quantity stores an `expression`; a numeric cache uses `value` and `units`.
 `ANY` can state a scalar, a length, an angle, or a value of another type.
-A `#name` term reads the preceding assignment of that name. Arithmetic
+Each assignment keeps a separate design parameter. A `#name` term reads the
+last preceding assignment of that name, including in a reassignment expression. Arithmetic
 operators `+`, `-`, `*`, and `/` and parentheses compose quantity expressions.
+When `mode` is explicitly `ASSIGNED`, measurement selectors, operands, and
+results have no effect. They do not charge a parameter loss. A `value` row
+with the same expression, stored value, and units as the selected quantity
+is an alias of that quantity.
 
 ### Face edit controls
 
