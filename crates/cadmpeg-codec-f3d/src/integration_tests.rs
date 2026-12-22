@@ -35,6 +35,7 @@ mod fusion_cylinder_489;
 mod fusion_extrude_distance_sign;
 mod fusion_extrude_start_offset;
 mod fusion_gated_occurrence_carriers;
+mod fusion_hems;
 mod fusion_hidden_contained;
 mod fusion_join_participants;
 mod fusion_joint_record_lanes;

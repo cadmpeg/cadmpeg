@@ -169,6 +169,18 @@ Built through the Fusion API in Fusion `2706.1.17`. Each design converts a 60 x 
 | `sheet_rule_radius.f3d` | bend radius `5 mm` | one edge flange, 20 mm high | `6593.98` | 14 |
 | `sheet_rule_k_factor.f3d` | K factor `0.3` | two edge flanges and an unfold | `8013.45` | 22 |
 
+### Hems
+
+Built through the Fusion API in Fusion `2706.1.17`. Each design converts a 60 x 40 x 2 mm plate to sheet metal and adds one hem on the top edge at `x = 60`. Every fixture yields `1 body`.
+
+| File | Hem | Volume (mm³) | Faces |
+| --- | --- | ---: | ---: |
+| `hem_flat.f3d` | a flat hem, length 8 mm | `5533.04` | 14 |
+| `hem_open_tangent.f3d` | an open hem, gap 2 mm, length 8 mm, bend position tangent to side | `5462.65` | 14 |
+| `hem_rolled.f3d` | a rolled hem, radius 3 mm, angle 270 degrees | `6307.96` | 10 |
+| `hem_teardrop_flipped.f3d` | a flipped teardrop hem, radius 2 mm, gap 0.5 mm, length 12 mm | `6226.3` | 14 |
+| `hem_double.f3d` | a double hem, gap 1 mm, length 8 mm, setback 2 mm | `6153.98` | 30 |
+
 ### Coils
 
 Placed through the Fusion UI in Fusion `2706.1.17`, type `Revolution and Height`, angle `0°`, circular `2 mm` section on center.

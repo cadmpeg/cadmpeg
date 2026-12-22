@@ -8,7 +8,7 @@ use crate::loss::F3dLossCode;
 use crate::records::feature::scope::{
     DesignFeatureKind, DesignParameterScope, DesignScopePayload, DesignScopePayloadMut,
 };
-use crate::records::feature::sheet_metal::DesignBaseFlangeOperation;
+use crate::records::feature::sheet_metal::{DesignBaseFlangeOperation, DesignHemParameterOwners};
 use crate::records::sheet_metal_settings::DesignSheetMetalSettings;
 use crate::test_support::real;
 use cadmpeg_core::serde_erase::json;
@@ -811,9 +811,13 @@ fn a_reference_framed_flange_keeps_its_boundaries_as_options() {
     assert_eq!(boundaries, [111, 120]);
 }
 
-fn hem_of(owners: DesignHemParameterOwners, gap_form: Option<DesignHemGapForm>) -> Stated {
+fn hem_of(
+    form: DesignHemForm,
+    owners: DesignHemParameterOwners,
+    gap_form: Option<DesignHemGapForm>,
+) -> Stated {
     let mut document = flange_document(DesignScopePayload::Hem(Some(DesignHemOperation {
-        bend_position: crate::records::feature::sheet_metal::SheetMetalHemBendPosition::Adjacent,
+        bend_position: SheetMetalHemBendPosition::Tangent,
         flipped: true,
         edge_wrapper_record_index: 90,
         edge_group_record_index: 100.try_into().unwrap(),
@@ -822,102 +826,139 @@ fn hem_of(owners: DesignHemParameterOwners, gap_form: Option<DesignHemGapForm>) 
         settings_record_index: SETTINGS,
         thickness_copy: PositiveReal::new(0.25).unwrap(),
         thickness_copy_offset: 0,
+        form,
         gap_form,
     })));
     document.records.design_sheet_metal_settings = vec![settings(None)];
     document.stated()
 }
 
-fn form(stated: &Stated) -> &HemForm {
+fn hem_form(stated: &Stated) -> &HemForm {
     let SheetMetalKind::Hem(hem) = &sheet(stated).kind else {
         panic!("expected a hem")
     };
     assert_eq!(names(&hem.edges), [101]);
     assert_eq!(hem.side, Some(HemSide::OppositeFace));
-    assert_eq!(hem.position, Some(BendPosition::AtEdge));
+    assert_eq!(hem.position, Some(BendPosition::TangentToSide));
     assert_eq!(hem.rule, Some(rule_id()));
     &hem.form
 }
 
+const GAP_LENGTH: DesignHemParameterOwners = DesignHemParameterOwners {
+    angle: None,
+    gap: Some(40),
+    length: Some(50),
+    radius: None,
+    setback: None,
+};
+
+fn assert_hem_options(stated: &Stated, values: &[(cadmpeg_ir::design::names::CodecName, f64)]) {
+    for (name, value) in values {
+        assert_eq!(
+            sheet(stated).native_options[name],
+            NativeOption::Length(mm(*value, Length::new).unwrap())
+        );
+    }
+}
+
 #[test]
-fn a_hem_states_the_form_that_its_owners_and_bends_show() {
-    let owners = || DesignHemParameterOwners::GapLength {
-        gap_owner_record_index: 40,
-        length_owner_record_index: 50,
+fn a_flat_or_open_hem_takes_its_stored_form_or_the_one_its_bends_show() {
+    let length_basis = Some(HemLengthBasis::OuterApex);
+    let flat = HemForm::Flat {
+        length: length_mm(2.0),
+        length_basis,
+        gap: mm(1.0, NonNegativeLength::new),
     };
-    let (gap, length) = (length_mm(1.0), length_mm(2.0));
-    for (gap_form, expected) in [
-        (
-            DesignHemGapForm::Flat,
-            HemForm::Flat {
-                length: length.clone(),
-                length_basis: None,
-                gap: mm(1.0, NonNegativeLength::new),
-            },
-        ),
-        (
-            DesignHemGapForm::Open,
-            HemForm::Open {
-                length: length.clone(),
-                length_basis: None,
-                gap: gap.clone(),
-            },
-        ),
+    let open = HemForm::Open {
+        length: length_mm(2.0),
+        length_basis,
+        gap: length_mm(1.0),
+    };
+    for (stored, shown, expected) in [
+        (DesignHemForm::Flat, DesignHemGapForm::Flat, flat),
+        (DesignHemForm::Open, DesignHemGapForm::Open, open),
     ] {
-        let stated = hem_of(owners(), Some(gap_form));
+        let stated = hem_of(stored, GAP_LENGTH, None);
+        assert!(stated.complete() && stated.marks.is_empty());
+        assert_eq!(*hem_form(&stated), expected);
+
+        let stated = hem_of(DesignHemForm::Unstated, GAP_LENGTH, Some(shown));
         assert!(stated.complete());
-        assert_eq!(*form(&stated), expected);
+        assert_eq!(*hem_form(&stated), expected);
         let form = json::to_value(expected).unwrap();
         assert_eq!(stated.inexact(), [(form, Exactness::Derived)]);
     }
-    let stated = hem_of(owners(), None);
-    assert!(stated.marks.is_empty());
-    assert!(stated.lost("a flat or an open hem") && stated.marked);
-    assert!(matches!(form(&stated), HemForm::Native(_)));
-    let options = &sheet(&stated).native_options;
-    for (name, value) in [
+}
+
+#[test]
+fn a_hem_without_a_known_form_keeps_its_values() {
+    let lengths = [
         (cadmpeg_ir::codec_name!("f3d:hem_gap"), 1.0),
         (cadmpeg_ir::codec_name!("f3d:hem_length"), 2.0),
+    ];
+    let double = DesignHemParameterOwners {
+        setback: Some(60),
+        ..GAP_LENGTH
+    };
+    for (form, owners, lost) in [
+        (DesignHemForm::Unstated, GAP_LENGTH, "a flat or an open hem"),
+        (DesignHemForm::Double, double, "the profile of a double hem"),
+        (DesignHemForm::Unknown(5), GAP_LENGTH, "the form of the hem"),
     ] {
+        let stated = hem_of(form, owners, None);
+        assert!(stated.marks.is_empty());
+        assert!(stated.lost(lost) && stated.marked);
+        assert!(matches!(hem_form(&stated), HemForm::Native(_)));
+        assert_hem_options(&stated, &lengths);
+        if form == DesignHemForm::Double {
+            assert_hem_options(
+                &stated,
+                &[(cadmpeg_ir::codec_name!("f3d:hem_setback"), 3.0)],
+            );
+        }
+        if form == DesignHemForm::Unknown(5) {
+            assert_eq!(
+                sheet(&stated).native_options[&cadmpeg_ir::codec_name!("f3d:hem_form")],
+                NativeOption::Integer(Dimension::Literal(5))
+            );
+        }
+    }
+}
+
+#[test]
+fn a_rolled_or_teardrop_hem_states_its_radius() {
+    let rolled = DesignHemParameterOwners {
+        angle: Some(30),
+        radius: Some(40),
+        ..Default::default()
+    };
+    let teardrop = DesignHemParameterOwners {
+        radius: Some(80),
+        ..GAP_LENGTH
+    };
+    for form in [DesignHemForm::Rolled, DesignHemForm::Unstated] {
+        let stated = hem_of(form, rolled, None);
+        assert!(stated.complete());
         assert_eq!(
-            options[&name],
-            NativeOption::Length(mm(value, Length::new).unwrap())
+            *hem_form(&stated),
+            HemForm::Rolled {
+                radius: length_mm(1.0),
+                angle: mm(1.5, Angle::new),
+            }
         );
     }
-
-    let stated = hem_of(
-        DesignHemParameterOwners::RadiusAngle {
-            radius_owner_record_index: 40,
-            angle_owner_record_index: 30,
-        },
-        None,
-    );
-    assert!(stated.complete());
-    assert_eq!(
-        *form(&stated),
-        HemForm::Rolled {
-            radius: gap.clone(),
-            angle: mm(1.5, Angle::new),
-        }
-    );
-
-    let stated = hem_of(
-        DesignHemParameterOwners::GapLengthRadius {
-            gap_owner_record_index: 40,
-            length_owner_record_index: 50,
-            radius_owner_record_index: 80,
-        },
-        None,
-    );
-    assert!(stated.lost("the radius") && stated.marked);
-    assert_eq!(
-        *form(&stated),
-        HemForm::Teardrop {
-            radius: None,
-            length,
-            gap,
-        }
-    );
+    for form in [DesignHemForm::Teardrop, DesignHemForm::Unstated] {
+        let stated = hem_of(form, teardrop, None);
+        assert!(stated.lost("the radius") && stated.marked);
+        assert_eq!(
+            *hem_form(&stated),
+            HemForm::Teardrop {
+                radius: None,
+                length: length_mm(2.0),
+                gap: length_mm(1.0),
+            }
+        );
+    }
 }
 
 #[test]
