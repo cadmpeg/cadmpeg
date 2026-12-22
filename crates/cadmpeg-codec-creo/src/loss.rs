@@ -841,12 +841,7 @@ impl CreoLossCode {
     #[must_use]
     pub(crate) fn kind(self) -> LossKind {
         NamespacedLossKind::new(
-            const {
-                match cadmpeg_ir::report::loss::LossNamespace::new("creo") {
-                    Ok(namespace) => namespace,
-                    Err(_) => panic!("reserved codec namespace"),
-                }
-            },
+            cadmpeg_ir::loss_namespace!("creo"),
             self.code(),
             self.shared_taxonomy(),
         )

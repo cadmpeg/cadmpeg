@@ -4,6 +4,7 @@
 use crate::loss::Diagnostics;
 use cadmpeg_core::decode::u64_from_index;
 use cadmpeg_ir::codec::{DecodeBody, Decoded};
+use cadmpeg_ir::disjoint_set;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::draft::{DraftAccounting, ModelCheckpoint, ModelDraft};
 use cadmpeg_ir::geometry::nurbs::NurbsCurve;
@@ -5466,14 +5467,14 @@ fn face_components(
             *face = resolved.loops[resolved.trims[*trim].loop_index].face;
         }
         for pair in faces.windows(2) {
-            let left = disjoint_root(&mut parent, pair[0]);
-            let right = disjoint_root(&mut parent, pair[1]);
+            let left = disjoint_set::root(&mut parent, pair[0]);
+            let right = disjoint_set::root(&mut parent, pair[1]);
             parent[left] = right;
         }
     }
     let mut roots = ctx.alloc_filled(parent.len(), 0usize, "Rhino Brep face roots")?;
     for (index, root) in roots.iter_mut().enumerate() {
-        *root = disjoint_root(&mut parent, index);
+        *root = disjoint_set::root(&mut parent, index);
     }
     let mut labels = ctx.alloc_filled(parent.len(), None, "Rhino Brep face labels")?;
     let mut components = ctx.alloc_filled(parent.len(), 0usize, "Rhino Brep face components")?;
@@ -5641,14 +5642,6 @@ fn ordered_group_faces<K: Ord>(groups: HashMap<K, Vec<usize>>) -> Vec<(K, Vec<us
     let mut ordered: Vec<_> = groups.into_iter().collect();
     ordered.sort_unstable_by(|left, right| left.0.cmp(&right.0));
     ordered
-}
-
-fn disjoint_root(parent: &mut [usize], mut value: usize) -> usize {
-    while parent[value] != value {
-        parent[value] = parent[parent[value]];
-        value = parent[value];
-    }
-    value
 }
 
 fn append_curve_warnings<P: std::fmt::Display + Copy>(

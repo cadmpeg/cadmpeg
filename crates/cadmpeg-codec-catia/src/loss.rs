@@ -567,12 +567,7 @@ impl CatiaLossCode {
     #[must_use]
     pub(crate) fn kind(self) -> LossKind {
         LossKind::namespaced(
-            const {
-                match cadmpeg_ir::report::loss::LossNamespace::new("catia") {
-                    Ok(namespace) => namespace,
-                    Err(_) => panic!("reserved codec namespace"),
-                }
-            },
+            cadmpeg_ir::loss_namespace!("catia"),
             self.code(),
             self.shared_taxonomy(),
         )

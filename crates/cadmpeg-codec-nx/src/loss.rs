@@ -270,12 +270,7 @@ impl NxLossCode {
     #[must_use]
     pub(crate) fn kind(self) -> LossKind {
         cadmpeg_ir::report::loss::NamespacedLossKind::new(
-            const {
-                match cadmpeg_ir::report::loss::LossNamespace::new("nx") {
-                    Ok(namespace) => namespace,
-                    Err(_) => panic!("reserved codec namespace"),
-                }
-            },
+            cadmpeg_ir::loss_namespace!("nx"),
             self.code(),
             self.shared_taxonomy(),
         )

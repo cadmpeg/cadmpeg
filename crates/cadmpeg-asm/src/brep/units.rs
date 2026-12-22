@@ -20,6 +20,7 @@
 //! The rows of each arena take the order that the decode of the whole table
 //! gives them: the order of the passes that emit them, then of the records.
 
+use cadmpeg_ir::disjoint_set;
 use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
 
@@ -776,15 +777,6 @@ fn references(record: &Record) -> impl Iterator<Item = usize> + '_ {
         Token::Ref(target) => usize::try_from(target).ok(),
         _ => None,
     })
-}
-
-fn find(parent: &mut [usize], mut at: usize) -> usize {
-    while parent[at] != at {
-        let up = parent[parent[at]];
-        parent[at] = up;
-        at = up;
-    }
-    at
 }
 
 fn malformed(what: &'static str) -> CodecError {
@@ -2156,7 +2148,10 @@ impl StreamUnits {
                 let Ok(local_target) = local_target else {
                     return Err(malformed("an ASM record refers into a unit it is not in"));
                 };
-                let (a, b) = (find(&mut parent, local_at), find(&mut parent, local_target));
+                let (a, b) = (
+                    disjoint_set::root(&mut parent, local_at),
+                    disjoint_set::root(&mut parent, local_target),
+                );
                 if a != b {
                     parent[a.max(b)] = a.min(b);
                 }
@@ -2164,12 +2159,12 @@ impl StreamUnits {
         }
         let dangling = dangling
             .into_iter()
-            .map(|local_at| find(&mut parent, local_at))
+            .map(|local_at| disjoint_set::root(&mut parent, local_at))
             .collect::<FastSet<_>>();
         let mut members = BTreeMap::<usize, Vec<usize>>::new();
         for (local_at, &at) in dirty_positions.iter().enumerate() {
             members
-                .entry(find(&mut parent, local_at))
+                .entry(disjoint_set::root(&mut parent, local_at))
                 .or_default()
                 .push(at);
         }

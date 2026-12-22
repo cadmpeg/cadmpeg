@@ -7,6 +7,7 @@
 //! the two documents by multiplicity in ID order and leaves the surplus
 //! unmatched. A class that is not clean is ambiguous.
 
+use cadmpeg_ir::disjoint_set;
 use std::collections::BTreeMap;
 
 /// One class of bodies, by index into the bodies of both documents.
@@ -20,15 +21,6 @@ pub(super) enum Class {
     Unmeasured(usize),
     /// The members of a class that is not clean.
     Ambiguous(Vec<usize>),
-}
-
-/// The root of `index` in a union-find forest, halving the path to it.
-fn root(parent: &mut [usize], mut index: usize) -> usize {
-    while parent[index] != index {
-        parent[index] = parent[parent[index]];
-        index = parent[index];
-    }
-    index
 }
 
 /// The classes of the bodies whose sides are `sides` (`false` for the first
@@ -51,7 +43,10 @@ pub(super) fn classes(
     }
     for &(first, second) in edges {
         if measurable[first] && measurable[second] {
-            let (from, to) = (root(&mut parent, first), root(&mut parent, second));
+            let (from, to) = (
+                disjoint_set::root(&mut parent, first),
+                disjoint_set::root(&mut parent, second),
+            );
             if from != to {
                 parent[to.max(from)] = to.min(from);
             }
@@ -63,7 +58,7 @@ pub(super) fn classes(
         if !measured {
             continue;
         }
-        let label = root(&mut parent, index);
+        let label = disjoint_set::root(&mut parent, index);
         let members = components.entry(label).or_default();
         if members.is_empty() {
             order.push(label);

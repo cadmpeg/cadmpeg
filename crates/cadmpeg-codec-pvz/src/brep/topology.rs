@@ -11,6 +11,7 @@
 //! of a face's outer loop in its pcurve domain relates the loop direction to
 //! the domain normal.
 
+use cadmpeg_ir::disjoint_set;
 use std::collections::BTreeSet;
 
 use cadmpeg_core::decode::WorkBudget;
@@ -890,7 +891,7 @@ fn join_vertices(model: &ExactModel, topology: &mut Topology, slots: usize) {
     let mut slot_vertex = vec![0; parent.len()];
     let mut members: Vec<Vec<Vec3>> = Vec::new();
     for slot in 0..parent.len() {
-        let root = find(&mut parent, slot);
+        let root = disjoint_set::compressed_root(&mut parent, slot);
         let vertex = *vertex_of_root[root].get_or_insert_with(|| {
             members.push(Vec::new());
             members.len() - 1
@@ -924,22 +925,11 @@ fn join_vertices(model: &ExactModel, topology: &mut Topology, slots: usize) {
     topology.split_junctions = split;
 }
 
-fn find(parent: &mut [usize], slot: usize) -> usize {
-    let mut root = slot;
-    while parent[root] != root {
-        root = parent[root];
-    }
-    let mut current = slot;
-    while parent[current] != root {
-        let next = parent[current];
-        parent[current] = root;
-        current = next;
-    }
-    root
-}
-
 fn union(parent: &mut [usize], a: usize, b: usize) {
-    let (a, b) = (find(parent, a), find(parent, b));
+    let (a, b) = (
+        disjoint_set::compressed_root(parent, a),
+        disjoint_set::compressed_root(parent, b),
+    );
     if a != b {
         parent[a.max(b)] = a.min(b);
     }

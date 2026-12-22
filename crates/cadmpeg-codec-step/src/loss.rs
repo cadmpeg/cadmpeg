@@ -18,10 +18,7 @@ use cadmpeg_ir::report::{
     Severity,
 };
 
-const NAMESPACE: LossNamespace<'static> = match LossNamespace::new("step") {
-    Ok(namespace) => namespace,
-    Err(_) => panic!("reserved codec namespace"),
-};
+const NAMESPACE: LossNamespace<'static> = cadmpeg_ir::loss_namespace!("step");
 
 cadmpeg_ir::loss_codes! {
 /// A stable, machine-readable identifier for one STEP / `.stp` transfer loss.

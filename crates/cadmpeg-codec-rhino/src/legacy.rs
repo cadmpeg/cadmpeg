@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Rhino V1 flat geometry and direct-record decoding.
 
+use cadmpeg_ir::disjoint_set;
 use cadmpeg_ir::native::bytes::NativeBytes;
 use cadmpeg_ir::native::NativeToken;
 
@@ -1568,17 +1569,9 @@ fn curve_domain(curve: &NurbsCurve) -> Result<[f64; 2], CodecError> {
     Ok([curve.knots()[degree], curve.knots()[end]])
 }
 
-fn find_root(parents: &mut [usize], mut index: usize) -> usize {
-    while parents[index] != index {
-        parents[index] = parents[parents[index]];
-        index = parents[index];
-    }
-    index
-}
-
 fn union(parents: &mut [usize], left: usize, right: usize) {
-    let left = find_root(parents, left);
-    let right = find_root(parents, right);
+    let left = disjoint_set::root(parents, left);
+    let right = disjoint_set::root(parents, right);
     if left != right {
         parents[right] = left;
     }
@@ -1673,7 +1666,7 @@ fn append_legacy_brep(
     }
     let mut roots = Vec::new();
     for index in 0..trim_paths.len() {
-        roots.push(find_root(&mut parents, index));
+        roots.push(disjoint_set::root(&mut parents, index));
     }
     let mut group_roots = roots.clone();
     group_roots.sort_unstable();
@@ -1804,7 +1797,7 @@ fn append_legacy_brep(
             .copied()
             .ok_or_else(|| CodecError::malformed("V1 edge group has no recorded tolerance"))?;
         for (slot, point) in points.into_iter().enumerate() {
-            let class = find_root(&mut endpoint_parents, root * 2 + slot);
+            let class = disjoint_set::root(&mut endpoint_parents, root * 2 + slot);
             class_samples
                 .entry(class)
                 .or_default()
@@ -1889,8 +1882,8 @@ fn append_legacy_brep(
 
     let mut group_vertices = BTreeMap::new();
     for root in &group_roots {
-        let start_class = find_root(&mut endpoint_parents, root * 2);
-        let end_class = find_root(&mut endpoint_parents, root * 2 + 1);
+        let start_class = disjoint_set::root(&mut endpoint_parents, root * 2);
+        let end_class = disjoint_set::root(&mut endpoint_parents, root * 2 + 1);
         let start = vertex_by_class.get(&start_class).cloned().ok_or_else(|| {
             CodecError::malformed("V1 edge start endpoint has no admitted vertex")
         })?;

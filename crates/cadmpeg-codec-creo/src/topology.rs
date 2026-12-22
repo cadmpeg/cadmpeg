@@ -8,6 +8,7 @@
 
 use cadmpeg_core::decode::id_from_index;
 use cadmpeg_core::CodecError;
+use cadmpeg_ir::disjoint_set;
 use std::collections::{BTreeMap, BTreeSet};
 use std::num::NonZeroU32;
 
@@ -376,8 +377,8 @@ pub(crate) fn vertex_orbits(edges: &[HalfEdge]) -> Result<VertexOrbits, CodecErr
         let Some(&other) = by_id.get(&twin_previous) else {
             continue;
         };
-        let mut left = vertex_component_root(&mut parents, position);
-        let mut right = vertex_component_root(&mut parents, other);
+        let mut left = disjoint_set::root(&mut parents, position);
+        let mut right = disjoint_set::root(&mut parents, other);
         if left != right {
             if sizes[left] < sizes[right] {
                 std::mem::swap(&mut left, &mut right);
@@ -390,7 +391,7 @@ pub(crate) fn vertex_orbits(edges: &[HalfEdge]) -> Result<VertexOrbits, CodecErr
     let mut group_by_root: Vec<Option<usize>> = edges.iter().map(|_| None).collect();
     let mut groups: Vec<Vec<HalfEdgeId>> = Vec::new();
     for (&half_edge, &position) in &by_id {
-        let root = vertex_component_root(&mut parents, position);
+        let root = disjoint_set::root(&mut parents, position);
         let group = match group_by_root[root] {
             Some(group) => group,
             None => {
@@ -415,7 +416,7 @@ pub(crate) fn vertex_orbits(edges: &[HalfEdge]) -> Result<VertexOrbits, CodecErr
     }
     let mut start_vertex: Vec<Option<NonZeroU32>> = edges.iter().map(|_| None).collect();
     for &position in by_id.values() {
-        let root = vertex_component_root(&mut parents, position);
+        let root = disjoint_set::root(&mut parents, position);
         start_vertex[position] = group_by_root[root]
             .and_then(id_from_index)
             .and_then(|group| group.checked_add(1))
@@ -439,15 +440,6 @@ pub(crate) fn vertex_orbits(edges: &[HalfEdge]) -> Result<VertexOrbits, CodecErr
         incidence,
         unstatable_orbits,
     })
-}
-
-fn vertex_component_root(parents: &mut [usize], mut position: usize) -> usize {
-    while parents[position] != position {
-        let parent = parents[position];
-        parents[position] = parents[parent];
-        position = parent;
-    }
-    position
 }
 
 /// Group bounded face references connected by uniquely identified curve

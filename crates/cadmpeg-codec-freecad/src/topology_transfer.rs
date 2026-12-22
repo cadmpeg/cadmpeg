@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Occurrence-aware transfer of exact-shape topology into neutral CADIR.
 
+use cadmpeg_ir::disjoint_set;
 use cadmpeg_ir::index::FastBuildHasher;
 type HashMap<K, V> = std::collections::HashMap<K, V, FastBuildHasher>;
 type HashSet<T> = std::collections::HashSet<T, FastBuildHasher>;
@@ -2163,8 +2164,8 @@ fn connected_components(
         for key in keys {
             match first_face_by_key.entry(key.as_str()) {
                 std::collections::hash_map::Entry::Occupied(first) => {
-                    let left = component_root(&mut parent, *first.get());
-                    let right = component_root(&mut parent, face);
+                    let left = disjoint_set::root(&mut parent, *first.get());
+                    let right = disjoint_set::root(&mut parent, face);
                     parent[left.max(right)] = left.min(right);
                 }
                 std::collections::hash_map::Entry::Vacant(first) => {
@@ -2180,7 +2181,7 @@ fn connected_components(
     )?;
     let mut components = Vec::<Vec<usize>>::new();
     for face in 0..connectivity.len() {
-        let root = component_root(&mut parent, face);
+        let root = disjoint_set::root(&mut parent, face);
         let component = if let Some(component) = component_by_root[root] {
             component
         } else {
@@ -2192,15 +2193,6 @@ fn connected_components(
         components[component].push(face);
     }
     Ok(components)
-}
-
-/// Root of `face` in a union-find forest, halving the path on the way.
-fn component_root(parent: &mut [usize], mut face: usize) -> usize {
-    while parent[face] != face {
-        parent[face] = parent[parent[face]];
-        face = parent[face];
-    }
-    face
 }
 
 /// The pcurve placed onto its support's parameter frame.
