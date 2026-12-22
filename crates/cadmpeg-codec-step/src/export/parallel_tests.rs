@@ -1001,6 +1001,19 @@ fn parallel_region_shell_omission_losses_interleave_like_serial() {
         .map(|l| (format!("{:?}", l.code), l.message.as_str()))
         .collect();
     assert_eq!(par_losses, serial_losses);
+    assert_eq!(par_outcome.losses, serial_outcome.losses);
+    for code in [
+        StepLossCode::RegionNoWritableOuterShell,
+        StepLossCode::RegionOmittedVoidShell,
+    ] {
+        let mut named = par_outcome
+            .losses
+            .iter()
+            .filter(|loss| loss.code == code.kind())
+            .peekable();
+        assert!(named.peek().is_some(), "{code:?}");
+        assert!(named.all(|loss| loss.entity.as_deref() == Some(reg0_id.as_str())));
+    }
 
     let outer_idx = par_losses
         .iter()
@@ -1492,4 +1505,79 @@ fn self_contained_regions_with_intersections_surfaces_and_helices_match_1t_and_1
         text.contains("B_SPLINE_CURVE_WITH_KNOTS('',3,"),
         "self-contained intersection curve should be emitted in parallel"
     );
+}
+
+/// Drops the shape of the first face's surface in the region's only shell.
+fn remove_first_face_surface(ir: &mut CadIr, region: usize) -> RegionId {
+    let region = &ir.geometry.regions[region];
+    let id = region.id.clone();
+    let shell = region.stated_shells().next().expect("shell").clone();
+    let surface = ir
+        .geometry
+        .faces
+        .iter()
+        .find(|face| face.shell == shell)
+        .expect("face")
+        .surface
+        .clone();
+    ir.geometry
+        .surfaces
+        .iter_mut()
+        .find(|carrier| carrier.id == surface)
+        .expect("surface")
+        .geometry = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Unknown { record: None });
+    id
+}
+
+/// Writes the model serially and in parallel, and returns the text after
+/// checking that the only reduced solid is `reduced`.
+fn text_with_one_reduced_region(ir: &CadIr, reduced: &RegionId) -> String {
+    let ctx = write_context();
+    let (serial_bytes, serial) =
+        write_with_workers(ir, StepSchema::Ap214, 1, ctx).expect("serial write");
+    for workers in [2, 4, 8] {
+        let (bytes, outcome) =
+            write_with_workers(ir, StepSchema::Ap214, workers, ctx).expect("parallel write");
+        assert_eq!(bytes, serial_bytes, "workers={workers}");
+        assert_eq!(outcome.losses, serial.losses, "workers={workers}");
+    }
+    let entities: Vec<_> = serial
+        .losses
+        .iter()
+        .filter(|loss| loss.code == StepLossCode::RegionSolidReducedToSheet.kind())
+        .map(|loss| loss.entity.as_deref())
+        .collect();
+    assert_eq!(entities, [Some(reduced.as_str())]);
+    String::from_utf8(serial_bytes).expect("Part 21 text")
+}
+
+#[test]
+fn a_reduced_solid_names_its_region_and_leaves_the_other_solid() {
+    let mut ir = CadIr::empty();
+    append_self_contained_cubes(&mut ir, 0, 2);
+    let reduced = remove_first_face_surface(&mut ir, 0);
+
+    let text = text_with_one_reduced_region(&ir, &reduced);
+    assert_eq!(text.matches("= SHELL_BASED_SURFACE_MODEL(").count(), 1);
+    assert_eq!(text.matches("= MANIFOLD_SOLID_BREP(").count(), 1);
+    assert!(text.contains("= MANIFOLD_SOLID_BREP('SelfContained_1',"));
+}
+
+#[test]
+fn a_reduced_solid_leaves_the_closed_void_of_another_solid() {
+    let mut ir = CadIr::empty();
+    append_self_contained_cubes(&mut ir, 0, 3);
+    let hollow = ir.geometry.regions[1].id.clone();
+    let void = ir.geometry.shells[2].id.clone();
+    ir.geometry.shells[2].region = hollow;
+    ir.geometry.regions[1].push_shell(void);
+    ir.geometry.regions.truncate(2);
+    ir.geometry.bodies.truncate(2);
+    let reduced = remove_first_face_surface(&mut ir, 0);
+
+    let text = text_with_one_reduced_region(&ir, &reduced);
+    assert_eq!(text.matches("= SHELL_BASED_SURFACE_MODEL(").count(), 1);
+    assert_eq!(text.matches("= BREP_WITH_VOIDS(").count(), 1);
+    assert!(text.contains("= BREP_WITH_VOIDS('SelfContained_1',"));
+    assert!(!text.contains("= MANIFOLD_SOLID_BREP("));
 }
