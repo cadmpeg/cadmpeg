@@ -15,8 +15,9 @@
 use crate::math::portable::Portable;
 use std::cmp::Ordering;
 use surface_local::{
-    nurbs_surface_first_order, nurbs_surface_jet, nurbs_surface_jet_with_hint,
-    nurbs_surface_point_only,
+    nurbs_surface_first_order, nurbs_surface_first_order_with_hint,
+    nurbs_surface_foot_jet_with_hint as nurbs_surface_foot_jet_local_with_hint, nurbs_surface_jet,
+    nurbs_surface_jet_with_hint, nurbs_surface_point_only,
 };
 
 use crate::geometry::helix::HelixCurveConstruction;
@@ -3176,6 +3177,22 @@ impl SurfacePartials<FinitePoint3, FiniteVector3> {
     }
 }
 
+/// Point, first partials, and optional approximate binary64 second partials
+/// (`[duu, duv, dvv]`) for Newton Hessian formation during foot projection.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct SurfaceFootJet<P = Point3, V = Vector3> {
+    /// Surface point at `(u, v)`.
+    pub point: P,
+    /// First partial derivative with respect to `u`.
+    pub du: V,
+    /// First partial derivative with respect to `v`.
+    pub dv: V,
+    /// Approximate second partials `[duu, duv, dvv]`, absent when the fast
+    /// rounding sanity check rejects or the evaluator fell back to exact first
+    /// partials.
+    pub second: Option<[V; 3]>,
+}
+
 /// Point, first partials, and second partials of a surface in its stored
 /// parameterization. An evaluator that admits every lane returns the
 /// `SurfaceSecondPartials<FinitePoint3, FiniteVector3>` instantiation.
@@ -3333,6 +3350,38 @@ pub fn nurbs_surface_partials<'ctx, 'arena: 'ctx>(
 ) -> Result<SurfacePartials<FinitePoint3, FiniteVector3>, EvaluationFailure<Point3>> {
     let scratch = decode::Scratch::new(admission);
     let result = (|| nurbs_surface_first_order(&scratch, surface, u_at, v_at)?.partials())();
+    scratch.settle(result)
+}
+
+/// [`nurbs_surface_partials`] reusing and updating a caller-supplied NURBS
+/// span hint.
+pub fn nurbs_surface_partials_with_hint<'ctx, 'arena: 'ctx>(
+    admission: impl Into<admission::EvaluationAdmission<'ctx, 'arena>>,
+    surface: &NurbsSurface,
+    u_at: f64,
+    v_at: f64,
+    span_hint: &mut Option<[usize; 2]>,
+) -> Result<SurfacePartials<FinitePoint3, FiniteVector3>, EvaluationFailure<Point3>> {
+    let scratch = decode::Scratch::new(admission);
+    let result = (|| {
+        nurbs_surface_first_order_with_hint(&scratch, surface, u_at, v_at, span_hint)?.partials()
+    })();
+    scratch.settle(result)
+}
+
+/// Evaluate a tensor-product NURBS surface's point and first partials (within
+/// the fast `2^-40` bound or exact fallback) together with optional binary64
+/// second partials `[duu, duv, dvv]` for approximate Newton Hessian formation,
+/// reusing and updating `span_hint`.
+pub fn nurbs_surface_foot_jet_with_hint<'ctx, 'arena: 'ctx>(
+    admission: impl Into<admission::EvaluationAdmission<'ctx, 'arena>>,
+    surface: &NurbsSurface,
+    u_at: f64,
+    v_at: f64,
+    span_hint: &mut Option<[usize; 2]>,
+) -> Result<SurfaceFootJet<FinitePoint3, FiniteVector3>, EvaluationFailure<Point3>> {
+    let scratch = decode::Scratch::new(admission);
+    let result = nurbs_surface_foot_jet_local_with_hint(&scratch, surface, u_at, v_at, span_hint);
     scratch.settle(result)
 }
 

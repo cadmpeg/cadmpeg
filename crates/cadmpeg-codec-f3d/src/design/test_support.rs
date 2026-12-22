@@ -394,3 +394,80 @@ pub(crate) fn name_scope_references(
         })
         .expect("the scope fixture admits its extended reference table");
 }
+
+/// The references and counterparts of one synthetic dimension annotation
+/// frame with the null locus and one measured member.
+pub(crate) struct AnnotationFrameSpec<'a> {
+    pub(crate) stream: &'a str,
+    /// The frame stores 51-byte typed references in place of eleven-byte
+    /// references.
+    pub(crate) typed: bool,
+    /// The companion whose payload holds the frame.
+    pub(crate) container: u32,
+    pub(crate) governed_companion: u32,
+    pub(crate) governing_owner: u32,
+    /// The Sketch container that the paired part names.
+    pub(crate) sketch: u32,
+    pub(crate) member: u32,
+}
+
+/// A dimension annotation frame at byte 100 of `spec.stream` whose offsets
+/// agree with its reference form.
+pub(crate) fn annotation_frame(
+    spec: &AnnotationFrameSpec<'_>,
+) -> crate::records::dimensions::DesignDimensionAnnotationFrame {
+    use crate::records::dimensions::{
+        DesignDimensionAnnotationFrame, DesignDimensionAnnotationFrameDraft,
+        DesignDimensionAnnotationOperand,
+    };
+    use std::num::NonZeroU32;
+
+    let reference: u64 = if spec.typed { 51 } else { 11 };
+    let base = 100;
+    let operand = |ordinal: u64| base + 24 + ordinal * (reference + 4);
+    let annotation_byte_offset =
+        operand(2) + u64_from_index(crate::layout::dimension_annotation_absent_metadata::LEN);
+    let governing_owner_reference_offset = annotation_byte_offset + 2 + 1;
+    let draft = DesignDimensionAnnotationFrameDraft {
+        id: format!("{}:design-dimension-annotation-frame#{base}", spec.stream),
+        companion_record_index: Some(spec.container),
+        governing_companion_record_index: spec.governed_companion,
+        byte_offset: base,
+        class_tag: "263".to_owned().try_into().unwrap(),
+        record_index: 3,
+        frame_length: 400,
+        operands: [None, NonZeroU32::new(spec.member)]
+            .into_iter()
+            .zip(0..)
+            .map(
+                |(geometry_record_index, ordinal)| DesignDimensionAnnotationOperand {
+                    geometry_record_index,
+                    geometry_reference_offset: operand(ordinal) + 1,
+                    role: 1,
+                    role_offset: operand(ordinal) + reference,
+                },
+            )
+            .collect(),
+        entity_genesis: None,
+        metadata_absent: true,
+        annotation_bytes: vec![7, 8],
+        annotation_byte_offset,
+        governing_owner_record_index: spec.governing_owner,
+        governing_owner_reference_offset,
+        return_members: vec![crate::records::identity::Located {
+            value: NonZeroU32::new(spec.member).unwrap(),
+            offset: governing_owner_reference_offset + reference + 4,
+        }],
+        paired_class_tag: "259".to_owned().try_into().unwrap(),
+        paired_byte_offset: base + 400,
+        owner_reference: spec.sketch,
+        owner_reference_offset: base + 420,
+    };
+    if spec.typed {
+        DesignDimensionAnnotationFrame::try_new_typed(draft, 0).unwrap()
+    } else {
+        DesignDimensionAnnotationFrame::try_new(draft).unwrap()
+    }
+}
+
+pub(crate) mod typed_dimension_frame;

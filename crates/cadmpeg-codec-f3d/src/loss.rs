@@ -115,6 +115,12 @@ pub(crate) enum F3dLossCode {
     OperationPoseNative,
     /// Payload-bearing Design dimension companions have no typed locus frame.
     DimensionCompanionUntyped,
+    /// A typed-reference dimension frame stores paired flag byte `1`, and its
+    /// dimension is read as with flag byte `0`.
+    DimensionPairedFlagAssumed,
+    /// A typed-reference dimension frame states a relation other than the
+    /// kept relation of its parameter, and the companion relation is kept.
+    DimensionCompanionRelationAssumed,
     /// A whole-body reference tail has no admitted standard reference-run frame.
     BodyReferenceTailUntyped,
     BodyRecipeSerializationFormAssumed,
@@ -160,6 +166,10 @@ pub(crate) enum F3dLossCode {
     /// Planar sketch-curve tails with two opaque bytes read a u32 lane of `1`
     /// as construction geometry.
     SketchCurveTailConstructionAssumed,
+    /// Planar sketch-line tails after two inline-typed point references, other
+    /// than the spline control-frame tail, are read with the pad and fields of
+    /// the eleven-byte reference tail.
+    SketchTypedCurveTailAssumed,
     /// Elliptical sketch curves without the tail form that states their
     /// construction lane are read as profile geometry.
     SketchEllipseConstructionAssumed,
@@ -1520,6 +1530,8 @@ impl F3dLossCode {
             Self::OperationPoseDisagrees => "assembly.operation-table-pose-disagrees",
             Self::OperationPoseNative => "assembly.operation-table-pose-native",
             Self::DimensionCompanionUntyped => "dimension.companion-untyped",
+            Self::DimensionPairedFlagAssumed => "dimension.paired-flag-assumed",
+            Self::DimensionCompanionRelationAssumed => "dimension.companion-relation-assumed",
             Self::BodyReferenceTailUntyped => "body-reference.tail-untyped",
             Self::BodyRecipeSerializationFormAssumed => "body-recipe.serialization-form-assumed",
             Self::PlacementConstructionUntyped => "placement.construction-untyped",
@@ -1545,6 +1557,7 @@ impl F3dLossCode {
             Self::SketchFixedPointAssumed => "sketch.fixed-point-assumed",
             Self::SketchCurveTailMarkerAssumed => "sketch.curve-tail-marker-assumed",
             Self::SketchCurveTailConstructionAssumed => "sketch.curve-tail-construction-assumed",
+            Self::SketchTypedCurveTailAssumed => "sketch.typed-curve-tail-assumed",
             Self::SketchEllipseConstructionAssumed => "sketch.ellipse-construction-assumed",
             Self::SketchFixedLineAssumed => "sketch.fixed-line-assumed",
             Self::SketchOriginAssumed => "sketch.origin-assumed",
@@ -2566,8 +2579,11 @@ impl F3dLossCode {
             | Self::SketchFixedPointAssumed
             | Self::SketchCurveTailMarkerAssumed
             | Self::SketchCurveTailConstructionAssumed
+            | Self::SketchTypedCurveTailAssumed
             | Self::SketchEllipseConstructionAssumed
             | Self::SketchFixedLineAssumed
+            | Self::DimensionPairedFlagAssumed
+            | Self::DimensionCompanionRelationAssumed
             | Self::SketchOriginAssumed
             | Self::SketchOffsetOneOperandAssumed
             | Self::ChamferEdgeRoleAssumed
@@ -3196,8 +3212,11 @@ impl F3dLossCode {
             | Self::SketchFixedPointAssumed
             | Self::SketchCurveTailMarkerAssumed
             | Self::SketchCurveTailConstructionAssumed
+            | Self::SketchTypedCurveTailAssumed
             | Self::SketchEllipseConstructionAssumed
             | Self::SketchFixedLineAssumed
+            | Self::DimensionPairedFlagAssumed
+            | Self::DimensionCompanionRelationAssumed
             | Self::SketchOriginAssumed
             | Self::SketchOffsetOneOperandAssumed
             | Self::ChamferEdgeRoleAssumed
@@ -3947,6 +3966,8 @@ mod tests {
                 "assembly.operation-table-pose-disagrees",
                 "assembly.operation-table-pose-native",
                 "dimension.companion-untyped",
+                "dimension.paired-flag-assumed",
+                "dimension.companion-relation-assumed",
                 "body-reference.tail-untyped",
                 "body-recipe.serialization-form-assumed",
                 "placement.construction-untyped",
@@ -3971,6 +3992,7 @@ mod tests {
                 "sketch.fixed-point-assumed",
                 "sketch.curve-tail-marker-assumed",
                 "sketch.curve-tail-construction-assumed",
+                "sketch.typed-curve-tail-assumed",
                 "sketch.ellipse-construction-assumed",
                 "sketch.fixed-line-assumed",
                 "sketch.origin-assumed",

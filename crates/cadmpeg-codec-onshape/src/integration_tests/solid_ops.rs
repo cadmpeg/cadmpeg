@@ -415,3 +415,130 @@ fn feature_mirror_seeds_plane_refusals_and_replay() {
         review::validate(result);
     }
 }
+
+#[test]
+fn mirror_plane_frames_follow_plane_equations() {
+    for (name, normal, axis) in [
+        ("Top", [0.0, 0.0, 1.0], [1.0, 0.0, 0.0]),
+        ("Front", [0.0, -1.0, 0.0], [1.0, 0.0, 0.0]),
+        ("Right", [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]),
+        ("dummy", [0.0, 0.0, 1.0], [1.0, 0.0, 0.0]),
+        ("offset", [0.0, 0.0, 1.0], [1.0, 0.0, 0.0]),
+        ("face", [0.0, 0.0, 1.0], [1.0, 0.0, 0.0]),
+    ] {
+        let bytes = review::edit(&fixture("plate-fillet"), |path, value| {
+            if path.ends_with("bodydetails/2.json") && name == "face" {
+                value["bodies"][0]["faces"] = json!([{"id":"support-face","loops":[],
+                    "surface":{"type":"PLANE","origin":[0.0,0.0,0.007],"normal":[0.0,0.0,1.0]}}]);
+            }
+            if !path.ends_with("features.json") {
+                return;
+            }
+            let plane = if name == "face" {
+                json!({"deterministicIds":["support-face"]})
+            } else if name == "dummy" {
+                json!({"queryString":"query=dummyQuery(id+\"Top.planeOp\",EntityType.FACE);","deterministicIds":["synthetic-plane"]})
+            } else if name == "offset" {
+                json!({"featureId":name})
+            } else {
+                json!({"queryString":format!("query=qCreatedBy(makeId(\"{name}\"), EntityType.FACE);"),"deterministicIds":["synthetic-plane"]})
+            };
+            value["features"][2]["featureType"] = json!("mirror");
+            value["features"][2]["parameters"] = json!([
+                selected("entities"), {"parameterId":"patternType","value":"PART"},
+                {"parameterId":"operationType","value":"NEW"},
+                {"parameterId":"mirrorPlane","queries":[plane]}
+            ]);
+            if name == "offset" {
+                value["features"][1] = json!({"btType":"BTMFeature-134","featureId":"offset","name":"Offset",
+                    "featureType":"cPlane","parameters":[
+                    {"parameterId":"cplaneType","value":"OFFSET"},
+                    {"parameterId":"entities","queries":[{"featureId":"Top"}]},
+                    {"parameterId":"offset","expression":"7 mm"},
+                    {"parameterId":"oppositeDirection","value":false}]});
+            }
+        });
+        let result = review::decode(&bytes);
+        let op = review::design_operation(result.ir(), "Corner round");
+        assert_eq!(op["kind"], "pattern", "{name}");
+        let frame = &op["value"]["layout"]["value"]["plane"]["resolved"];
+        let point = |v: [f64; 3]| json!({"x":v[0],"y":v[1],"z":v[2]});
+        assert_eq!(
+            frame["origin"],
+            point([
+                0.0,
+                0.0,
+                if name == "offset" || name == "face" {
+                    7.0
+                } else {
+                    0.0
+                }
+            ]),
+            "{name}"
+        );
+        assert_eq!(frame["normal"], point(normal), "{name}");
+        assert_eq!(frame["x_axis"], point(axis), "{name}");
+        review::validate(result);
+    }
+}
+
+#[test]
+fn mirror_plane_without_a_source_reference_is_an_unsupported_form() {
+    for query in [json!({}), json!({"queryString": ""})] {
+        let bytes = bundle(
+            "mirror",
+            &json!([
+                selected("entities"), {"parameterId":"patternType","value":"PART"},
+                {"parameterId":"operationType","value":"NEW"},
+                {"parameterId":"mirrorPlane","queries":[query]}
+            ]),
+        );
+        let result = review::decode(&bytes);
+        let codes: Vec<_> = result
+            .report()
+            .losses
+            .iter()
+            .map(|loss| loss.code.to_string())
+            .collect();
+        assert!(
+            codes.contains(&"onshape/mirror.form-unsupported".to_owned()),
+            "{query}: {codes:?}"
+        );
+        assert!(
+            !codes.contains(&"onshape/history.design-operation-unresolved".to_owned()),
+            "{query}: {codes:?}"
+        );
+        review::validate(result);
+    }
+}
+
+#[test]
+fn mirror_unknown_plane_keeps_named_refusal() {
+    let bytes = bundle(
+        "mirror",
+        &json!([
+            selected("entities"), {"parameterId":"patternType","value":"PART"},
+            {"parameterId":"operationType","value":"NEW"},
+            {"parameterId":"mirrorPlane","queries":[{"queryType":"SYNTHETIC_UNKNOWN","deterministicIds":["selected"]}]}
+        ]),
+    );
+    let result = review::decode(&bytes);
+    assert_eq!(
+        review::design_operation(result.ir(), "Corner round")["kind"],
+        "pattern"
+    );
+    let op = review::design_operation(result.ir(), "Corner round");
+    assert!(op["value"]["layout"]["value"]["plane"]["resolved"].is_null());
+    assert!(op["value"]["layout"]["value"]["plane"]["inputs"]
+        .to_string()
+        .contains("selected"));
+    assert!(result
+        .report()
+        .losses
+        .iter()
+        .any(
+            |loss| loss.code.to_string() == "onshape/mirror.plane-unresolved"
+                && loss.message.contains("SYNTHETIC_UNKNOWN")
+        ));
+    review::validate(result);
+}

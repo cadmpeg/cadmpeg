@@ -506,7 +506,8 @@ pub(crate) fn dump(
         ) {
             let input = loaded
                 .encode_input()
-                .with_limits(args.options().policy.limits);
+                .with_limits(args.options().policy.limits)
+                .with_bounds_clean(loaded.bounds_clean);
             let plan = cadmpeg_ir::codec::write::CadirEncoder
                 .plan_stream(input)
                 .map_err(|error| {
@@ -520,7 +521,8 @@ pub(crate) fn dump(
             let encoder = build_encoder(Format::Cadir);
             let mut input = loaded
                 .encode_input()
-                .with_limits(args.options().policy.limits);
+                .with_limits(args.options().policy.limits)
+                .with_borrowed_annotations();
             if let Some(spool) = &spool {
                 input = input.with_spool(spool, loaded.rendering.as_ref());
             }
