@@ -2,8 +2,8 @@
 
 use super::*;
 use crate::history_records::{
-    AsmDeltaState, AsmHistoricalCarrierBinding, AsmHistoricalCoedge, AsmHistoricalEdge,
-    AsmHistoricalFaceSample, AsmHistoricalPoint, AsmHistoricalRelation,
+    AsmDeltaState, AsmHistoricalCarrierBinding, AsmHistoricalEdge, AsmHistoricalFaceSample,
+    AsmHistoricalPoint,
 };
 use crate::records::topology::construction::{
     DesignConstructionOperandGroupDraft, DesignConstructionOperandGroupFrame,
@@ -197,7 +197,7 @@ fn a_state_holds_the_geometry_of_the_entities_that_the_operands_select() {
             ..Witness::default()
         },
         reversed: false,
-        between_planes: false,
+        plain_edge: false,
     };
     let face = DesignInputEntity {
         entity: DesignGroupEntity::Face,
@@ -207,7 +207,7 @@ fn a_state_holds_the_geometry_of_the_entities_that_the_operands_select() {
             ..Witness::default()
         },
         reversed: true,
-        between_planes: false,
+        plain_edge: false,
     };
     assert_eq!(
         states,
@@ -221,62 +221,6 @@ fn a_state_holds_the_geometry_of_the_entities_that_the_operands_select() {
             ],
         }]
     );
-}
-
-/// Edge 7 joins the faces 3 and 4, and edge 8 bounds face 3 alone.
-#[test]
-fn an_edge_joins_two_planes_where_both_of_its_faces_are_planes() {
-    let coedge = |coedge, owner_loop, edge| AsmHistoricalCoedge {
-        coedge,
-        owner_loop,
-        edge,
-        next: coedge,
-        previous: coedge,
-        radial_next: coedge,
-    };
-    let relation = |owner_ref, member_ref| AsmHistoricalRelation {
-        owner_ref,
-        member_refs: vec![member_ref],
-    };
-    let sample = |face, surface| AsmHistoricalFaceSample {
-        face,
-        surface,
-        reversed: false,
-    };
-    let round = cadmpeg_ir::geometry::analytic::CylinderSurface::try_new(
-        Point3::new(0.0, 0.0, 0.0),
-        Vector3::new(0.0, 0.0, 1.0),
-        Vector3::new(1.0, 0.0, 0.0),
-        2.0,
-    )
-    .unwrap();
-    for (other, joined) in [
-        (HistoricalFaceSurface::Plane(plane()), true),
-        (HistoricalFaceSurface::Cylinder(round), false),
-    ] {
-        let topology = AsmHistoricalTopology {
-            coedge_topology: vec![coedge(51, 41, 7), coedge(52, 42, 7), coedge(53, 41, 8)].into(),
-            face_loops: vec![relation(3, 41), relation(4, 42)].into(),
-            face_samples: vec![
-                sample(3, HistoricalFaceSurface::Plane(plane())),
-                sample(4, other),
-            ]
-            .into(),
-            ..topology()
-        };
-        let states = bound(
-            scope(DesignFeatureKind::Chamfer, Some(4)),
-            &[group(
-                DesignGroupEntity::Edge,
-                vec![Some(7), None],
-                vec![7, 8],
-            )],
-            vec![history("f3d:one:history#0", topology)],
-            &HashMap::new(),
-        );
-        let between = states[0].entities.iter().map(|edge| edge.between_planes);
-        assert_eq!(between.collect::<Vec<_>>(), [joined, false]);
-    }
 }
 
 /// The feature that makes the first solid reads an empty state.

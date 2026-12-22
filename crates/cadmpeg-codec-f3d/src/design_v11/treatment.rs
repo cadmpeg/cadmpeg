@@ -524,11 +524,11 @@ fn bevel_set(set: BevelSet<'_>, source: &mut Source<'_>) -> ChamferSet {
     let sided = matches!(bevel, Bevel::Distances(_) | Bevel::DistanceAngle(_));
     let settled = !shared
         && reversed.is_some()
-        && group.is_some_and(|group| source.read.one_edge_between_planes(source.scope, group));
+        && group.is_some_and(|group| source.read.one_plain_edge(source.scope, group));
     if sided && !settled {
         source.assume(
             F3dLossCode::ChamferReferenceFaceAssumed,
-            "the first size of a set that is not known to treat one edge between two planes is read as the size on its reference face (DR-341)",
+            "the first size of a set that is not known to treat one convex edge between two unsplit plane faces is read as the size on its reference face (DR-341)",
         );
     }
     let rotate_angle = !source.held("Rotate Angle").is_empty()

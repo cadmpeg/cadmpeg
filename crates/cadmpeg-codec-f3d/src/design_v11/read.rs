@@ -1953,9 +1953,10 @@ impl<'a> Read<'a> {
         Self::input(scope, state, DesignGroupEntity::Edge, slot)
     }
 
-    /// Whether `group` selects one edge, which joins two plane faces in the
-    /// state before the feature.
-    pub(super) fn one_edge_between_planes(
+    /// Whether `group` selects one edge, which is plain in the state before
+    /// the feature: convex, between two plane faces that no other face shares
+    /// a plane with.
+    pub(super) fn one_plain_edge(
         &self,
         scope: &'a DesignParameterScope,
         group: &DesignConstructionOperandGroup,
@@ -1968,7 +1969,7 @@ impl<'a> Read<'a> {
             return false;
         }
         self.edge(scope, member.value)
-            .is_some_and(|edge| edge.between_planes)
+            .is_some_and(|edge| edge.plain_edge)
     }
 
     /// The face slot that the face selection of the Hole `scope` at `record`
@@ -2384,7 +2385,7 @@ mod tests {
                 slot: 7,
                 witness: Witness::default(),
                 reversed: false,
-                between_planes: false,
+                plain_edge: false,
             }],
         )];
         let mut missing = stored.clone();
@@ -2483,7 +2484,7 @@ mod tests {
                 slot: 7,
                 witness: Witness::default(),
                 reversed: false,
-                between_planes: false,
+                plain_edge: false,
             }],
         )];
         let mut document = Document::new([stored]);

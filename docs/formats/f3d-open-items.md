@@ -3705,17 +3705,17 @@ The bounded-face programs of these groups have 13, 23, and 12 nodes. The first t
 
 **Conflict.** None.
 
-### DR-341. Chamfer reference side of chains, curved faces and face selections
+### DR-341. Chamfer reference side of chains, concave edges, split and curved faces, and face selections
 
-**Question.** On which support face does the first distance of a two-distance chamfer, or the distance of a distance-angle chamfer, lie for a set that treats several edges, for an edge of a curved face, for the edges that a selected face adds, and in a scope without a set list?
+**Question.** On which support face does the first distance of a two-distance chamfer, or the distance of a distance-angle chamfer, lie for a set that treats several edges, for a concave edge, for an edge of a face that an earlier operation split, for an edge of a curved face, for the edges that a selected face adds, and in a scope without a set list?
 
-**Known.** `f3d.md` §3.1 "The scope reference names the Chamfer scope" gives the side for a set that treats one edge between two plane faces. A set stores one reversal byte for all of its edges, and the edges of one tangent chain can run against each other.
+**Known.** `f3d.md` §3.1 "The scope reference names the Chamfer scope" gives the side for a set that treats one convex edge between two plane faces, each of which is the only face in its plane. A set stores one reversal byte for all of its edges, and the edges of one tangent chain can run against each other.
 
-**Need.** A two-distance chamfer of 1 mm and 2 mm on each of: a tangent chain whose edges run against each other, an edge between a plane and a cylinder, an edge of a face that a Split Face divided, and a selected face of a box. Each case needs the setback on every support face.
+**Need.** A two-distance chamfer of 1 mm and 2 mm on each of: a tangent chain whose edges run against each other, the inner edge of an L-shaped block, an edge of a face that a Split Face divided, an edge between a plane and a cylinder, and a selected face of a box. Each case needs the setback on every support face, with the reversal off and on.
 
 **Conflict.** None.
 
-**Note.** The decoder applies the rule of the single edge to these sets and reports `feature.chamfer-reference-face-assumed`. It reports the same code where the state before the feature does not show the two faces of the edge.
+**Note.** The decoder applies the rule of the single convex edge to these sets and reports `feature.chamfer-reference-face-assumed`. It reports the same code where the state before the feature does not show the two faces of the edge, where another face lies in the plane of a support face, and where a support face reaches past the plane of the other.
 
 ### DR-342. Chamfer recipes with conflicting transition selections
 

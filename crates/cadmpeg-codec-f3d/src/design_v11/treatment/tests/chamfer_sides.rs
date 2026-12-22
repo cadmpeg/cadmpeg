@@ -8,13 +8,13 @@ struct Treated {
     /// The edge slots that the set treats: the member alone, or with the edges
     /// of its tangent chain.
     slots: &'static [i64],
-    between_planes: bool,
+    plain_edge: bool,
     face_group: bool,
 }
 
 const ONE: Treated = Treated {
     slots: &[7],
-    between_planes: true,
+    plain_edge: true,
     face_group: false,
 };
 
@@ -31,7 +31,7 @@ fn sided(treated: Treated, spec: &Value, angle_role: Option<&str>) -> Stated {
     let interior = |x| FinitePoint3::new(Point3::new(x, 0.0, 0.0)).unwrap();
     let mut edges = vec![edge_at(7, interior(7.0)), edge_at(8, interior(8.0))];
     for edge in &mut edges {
-        edge.between_planes = treated.between_planes;
+        edge.plain_edge = treated.plain_edge;
     }
     scope.input_states = vec![state(4, edges)];
     let mut edges = group(0, 100, &[101], EDGES);
@@ -60,7 +60,7 @@ fn sided(treated: Treated, spec: &Value, angle_role: Option<&str>) -> Stated {
 }
 
 #[test]
-fn the_reference_side_of_one_edge_between_planes_is_no_assumption() {
+fn the_reference_side_of_one_plain_edge_is_no_assumption() {
     let distances = cadmpeg_core::json!({
         "kind": "two_distances",
         "first_owner_record_index": 20, "second_owner_record_index": 24
@@ -76,7 +76,7 @@ fn the_reference_side_of_one_edge_between_planes_is_no_assumption() {
         ),
         (
             Treated {
-                between_planes: false,
+                plain_edge: false,
                 ..ONE
             },
             true,
@@ -104,7 +104,7 @@ fn the_reference_side_of_one_edge_between_planes_is_no_assumption() {
 }
 
 #[test]
-fn a_rotate_angle_at_one_edge_between_planes_is_no_assumption() {
+fn a_rotate_angle_at_one_plain_edge_is_no_assumption() {
     let angle = cadmpeg_core::json!({
         "kind": "distance_angle",
         "distance_owner_record_index": 20, "angle_owner_record_index": 24
