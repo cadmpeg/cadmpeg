@@ -73,7 +73,11 @@ fn template_defaults_reference_the_projected_parameters_and_apply_the_rule() {
         if id == &rule.id
     ));
     // The rule states both values, so the operation does not repeat them.
-    assert!(sheet.native_options.is_empty(), "{:?}", sheet.native_options);
+    assert!(
+        sheet.native_options.is_empty(),
+        "{:?}",
+        sheet.native_options
+    );
     // `D2` has no unit without a readable allowance form.
     assert!(decoded.report().losses.iter().any(|loss| {
         loss.code == crate::loss::SldprtLossCode::DesignNativeValueOmitted.kind()

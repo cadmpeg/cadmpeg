@@ -1040,11 +1040,11 @@ pub(crate) fn project(
         histories,
         parameter_histories,
         &entries,
-        &native_values::BlockInstances {
-            stated: stated_instances,
-            complete: complete_instances,
+        &native_values::Stated {
+            instances: stated_instances,
+            complete_instances,
+            rules: &sheet_metal_rules,
         },
-        &sheet_metal_rules,
         losses,
     );
     let roots = containers

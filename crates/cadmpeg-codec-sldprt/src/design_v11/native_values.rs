@@ -23,11 +23,14 @@ use crate::records::FeatureHistory;
 /// Property that marks a net blend whose reference cells were read.
 const NET_BLEND_FIRST_CELL: &str = "NetBlendReferenceCell1";
 
-/// Sketch block instances by native record id: those the design states, and
-/// those whose insertion, angle and scale are all stated.
-pub(super) struct BlockInstances<'a> {
-    pub(super) stated: HashSet<&'a str>,
-    pub(super) complete: HashSet<&'a str>,
+/// What the typed design already states, so that it is not repeated as native values.
+pub(super) struct Stated<'a> {
+    /// Sketch block instances, by native record id.
+    pub(super) instances: HashSet<&'a str>,
+    /// Of those, the ones whose insertion, angle and scale are all stated.
+    pub(super) complete_instances: HashSet<&'a str>,
+    /// Sheet-metal rules, whose thickness, bend radius and K-factor are typed.
+    pub(super) rules: &'a [SheetMetalRule],
 }
 
 /// The parameters a sheet-metal rule states as its thickness, bend radius or
@@ -62,11 +65,10 @@ pub(super) fn project(
     histories: &[FeatureHistory],
     parameter_histories: &[FeatureHistory],
     entries: &Entries<'_>,
-    instances: &BlockInstances<'_>,
-    rules: &[SheetMetalRule],
+    typed: &Stated<'_>,
     losses: &mut Vec<LossNote>,
 ) {
-    let ruled = rule_parameters(rules);
+    let ruled = rule_parameters(typed.rules);
     for history in histories {
         let roles = crate::history::classify::HistoryRoles::new(&history.features);
         for record in &history.features {
@@ -200,12 +202,12 @@ pub(super) fn project(
         let missing = match classify(record) {
             Some(FeatureClass::SketchBlockDefinition) => Some("the block definition operands"),
             Some(FeatureClass::SketchBlockInstance)
-                if instances.complete.contains(record.id.as_str()) =>
+                if typed.complete_instances.contains(record.id.as_str()) =>
             {
                 None
             }
             Some(FeatureClass::SketchBlockInstance)
-                if instances.stated.contains(record.id.as_str()) =>
+                if typed.instances.contains(record.id.as_str()) =>
             {
                 Some("the full instance placement")
             }
