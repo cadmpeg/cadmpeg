@@ -217,6 +217,51 @@ fn a_word_one_freedom_entry_keeps_its_word_and_value() {
     assert!(read.entry_words.is_empty());
 }
 
+/// Two occurrences of a component each have a motion record of one joint.
+#[test]
+fn a_further_occurrence_of_a_joint_keeps_its_own_values() {
+    let record = |bytes: &mut Vec<u8>, index: u32, value: f64| {
+        header(bytes, *b"309", index);
+        bytes.extend_from_slice(&[0; 13]);
+        reference(bytes, 10);
+        bytes.extend_from_slice(&[0; 9]);
+        bytes.extend_from_slice(&FREEDOM_ENTRY_PREFIX);
+        bytes.extend_from_slice(&1u32.to_le_bytes());
+        bytes.extend_from_slice(&2u32.to_le_bytes());
+        bytes.extend_from_slice(&value.to_le_bytes());
+        bytes.extend_from_slice(&[0; 8]);
+    };
+    let read = |second: f64| {
+        let mut bytes = Vec::new();
+        joint(&mut bytes, 10, None);
+        scope(&mut bytes, 11, 10);
+        record(&mut bytes, 20, 0.25);
+        record(&mut bytes, 21, second);
+        let [motion]: [_; 1] = decode_stream(
+            &bytes,
+            "Design/BulkStream.dat",
+            &HashMap::from([(11, true)]),
+        )
+        .try_into()
+        .unwrap();
+        assert_eq!(motion.motion_record_index, 20);
+        assert_eq!(motion.entry_words[0].value, Some(0.25));
+        motion
+    };
+    assert!(read(0.25).instances.is_empty());
+    let motion = read(0.5);
+    let [instance] = motion.instances.as_slice() else {
+        panic!("one other occurrence: {:?}", motion.instances)
+    };
+    assert_eq!(instance.motion_record_index, 21);
+    assert_eq!(instance.entry_words[0].value, Some(0.5));
+    let stored = json::to_value(&motion).unwrap();
+    assert_eq!(
+        json::from_value::<super::DesignJointMotion>(stored).unwrap(),
+        motion
+    );
+}
+
 /// A word-`1` entry can store `0` where other entries store π; such an entry
 /// is read only in a record without π entries, and only with word `1`. The
 /// joint record's rest flag follows its limit flags and its rest value
@@ -403,6 +448,7 @@ fn malformed_rest_lanes_keep_limits() {
                 entry_words: Vec::new(),
                 lanes: Vec::new(),
                 lanes_malformed: false,
+                instances: Vec::new(),
                 limits: Some(lanes.clone()),
             };
             let projection = crate::design::assembly::project_assembly_joints(
@@ -475,7 +521,7 @@ fn a_malformed_lane_keeps_the_lanes_that_read() {
             [2, 8]
         );
         assert_eq!(motion.lanes.len(), 2);
-        assert!(motion.lanes.iter().all(|lane| !lane.is_set()));
+        assert!(motion.lanes.iter().flatten().all(|lane| !lane.is_set()));
         assert!(motion.lanes_malformed);
         assert_eq!(json::to_value(motion).unwrap()["lanes_malformed"], true);
     }
@@ -538,6 +584,7 @@ fn only_an_aligned_scope_of_the_stream_without_a_motion_takes_its_kinds_motion()
         entry_words: Vec::new(),
         lanes: Vec::new(),
         lanes_malformed: false,
+        instances: Vec::new(),
         limits: None,
     };
     assert_eq!(

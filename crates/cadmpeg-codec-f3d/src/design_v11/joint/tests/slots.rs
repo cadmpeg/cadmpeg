@@ -16,8 +16,8 @@ const MOTION_TYPE: &str = "8C188F11-5D1B-4E1C-8E87-AF7214CA3C83";
 const JOINT: u32 = 10;
 const SCOPE: u32 = 11;
 const MOTION: u32 = 20;
-/// The freedom code of each slot of a joint that is not a ball joint.
-const CODES: [u32; 6] = [0, 1, 2, 6, 7, 8];
+/// The freedom codes of each slot: the second is that of a ball joint.
+const CODES: [&[u32]; 6] = [&[0, 3], &[1, 4], &[2, 5], &[6], &[7], &[8]];
 
 /// One freedom, with values in radians or centimetres.
 #[derive(Clone, Copy, Default)]
@@ -25,6 +25,9 @@ struct Freedom {
     code: u32,
     /// The minimum, the maximum and the rest of an enabled range.
     range: Option<[f64; 3]>,
+    /// The two limit flags and the rest flag, where they are not those of
+    /// `range`.
+    flags: Option<[u8; 3]>,
     /// The expression that drives the freedom, and its value.
     driven: Option<(&'static str, f64)>,
 }
@@ -49,8 +52,10 @@ fn parents(out: &mut Vec<u8>, parent: u32) {
 
 /// The six slots, where `lane` writes the content of a filled slot.
 fn slots(out: &mut Vec<u8>, freedoms: &[Freedom], lane: impl Fn(&mut Vec<u8>, Freedom)) {
-    for code in CODES {
-        let freedom = freedoms.iter().find(|freedom| freedom.code == code);
+    for codes in CODES {
+        let freedom = freedoms
+            .iter()
+            .find(|freedom| codes.contains(&freedom.code));
         out.extend_from_slice(&u32::from(freedom.is_some()).to_le_bytes());
         if let Some(freedom) = freedom {
             lane(out, *freedom);
@@ -65,7 +70,7 @@ fn joint_record(out: &mut Vec<u8>, freedoms: &[Freedom]) {
     slots(out, freedoms, |out, freedom| {
         push_reference_u64(out, u64::from(JOINT));
         let enabled = u8::from(freedom.range.is_some());
-        out.extend_from_slice(&[enabled; 3]);
+        out.extend_from_slice(&freedom.flags.unwrap_or([enabled; 3]));
         out.extend_from_slice(&[0; 9]);
         let [minimum, maximum, rest] = freedom.range.unwrap_or_default();
         for value in [maximum, minimum, rest] {
@@ -90,7 +95,7 @@ fn motion_record(out: &mut Vec<u8>, freedoms: &[Freedom]) {
         let (expression, value) = freedom.driven.unwrap_or_default();
         lp_utf16(out, expression);
         let maximum = match freedom.range {
-            Some([_, maximum, _]) if freedom.code < 3 => maximum,
+            Some([_, maximum, _]) if freedom.code < 6 => maximum,
             _ => PI,
         };
         out.extend_from_slice(&maximum.to_le_bytes());
@@ -118,8 +123,8 @@ fn record_type(offset: u64, guid: &str, version: u32, entity: u32) -> SegmentTyp
     .unwrap()
 }
 
-/// The motion and the limits that the joint feature states.
-fn stated(freedoms: &[Freedom]) -> (JointMotion, Vec<AxisLimits>) {
+/// The motions that the records of one joint of `freedoms` state.
+fn motions(freedoms: &[Freedom]) -> Vec<DesignJointMotion> {
     let mut bulk = Vec::new();
     joint_record(&mut bulk, freedoms);
     indexed_header(&mut bulk, *b"285", SCOPE);
@@ -144,10 +149,16 @@ fn stated(freedoms: &[Freedom]) -> (JointMotion, Vec<AxisLimits>) {
         record_type(0, JOINT_TYPE, 5, JOINT),
         record_type(1, MOTION_TYPE, 3, MOTION),
     ];
-    let (motions, _) = crate::test_support::zip_fixture::with_scan(&archive, |scan| {
+    crate::test_support::zip_fixture::with_scan(&archive, |scan| {
         crate::design::decode::joint_motion::decode_joint_motions(scan, &scopes, &types)
     })
-    .unwrap();
+    .unwrap()
+    .0
+}
+
+/// The motion and the limits that the joint feature states, with the losses.
+fn projected(freedoms: &[Freedom]) -> (JointMotion, Vec<AxisLimits>, Vec<LossNote>) {
+    let motions = motions(freedoms);
     let [motion] = motions.as_slice() else {
         panic!("one motion: {motions:?}")
     };
@@ -165,7 +176,7 @@ fn stated(freedoms: &[Freedom]) -> (JointMotion, Vec<AxisLimits>) {
     };
     let joint = joint("slots", SCOPE, fixed, [origin("a"), origin("b")]);
     let mut features = [unresolved("slots", &joint)];
-    restate(
+    let losses = restate(
         &mut features,
         &[joint],
         &[(
@@ -179,7 +190,14 @@ fn stated(freedoms: &[Freedom]) -> (JointMotion, Vec<AxisLimits>) {
     let JointKind::Motion { motion, limits, .. } = &the_joint(&features[0]).kind else {
         panic!("a motion")
     };
-    (motion.clone(), limits.clone())
+    (motion.clone(), limits.clone(), losses)
+}
+
+/// The motion and the limits of a joint that charges no loss.
+fn stated(freedoms: &[Freedom]) -> (JointMotion, Vec<AxisLimits>) {
+    let (motion, limits, losses) = projected(freedoms);
+    assert!(losses.is_empty(), "{losses:?}");
+    (motion, limits)
 }
 
 fn rotation(axis: FrameAxis, minimum: f64, maximum: f64, rest: f64) -> AxisLimits {
@@ -211,6 +229,7 @@ fn translation(axis: FrameAxis, minimum: f64, maximum: f64, rest: f64) -> AxisLi
 const LIMITED_ROTATION: Freedom = Freedom {
     code: 2,
     range: Some([-0.5, 1.25, 0.25]),
+    flags: None,
     driven: None,
 };
 
@@ -276,5 +295,144 @@ fn a_joint_with_one_freedom_names_its_axis() {
         (8, JointMotion::Slider { axis: FrameAxis::Z }),
     ] {
         assert_eq!(stated(&[free(code)]), (motion, Vec::new()), "code {code}");
+    }
+}
+
+#[test]
+fn a_refused_rest_keeps_the_kind_and_the_range_of_a_slider() {
+    let slider = limited_translation(8);
+    let AxisLimits::Translation { limits, .. } = translation(FrameAxis::Z, -2.5, 7.5, 0.0) else {
+        panic!("a translation")
+    };
+    for refused in [
+        Freedom {
+            flags: Some([1, 1, 2]),
+            ..slider
+        },
+        Freedom {
+            range: Some([-0.25, 0.75, f64::NAN]),
+            ..slider
+        },
+    ] {
+        let [motion]: [_; 1] = motions(&[refused]).try_into().unwrap();
+        assert!(motion.limits.unwrap().rest_malformed);
+        assert_eq!(
+            stated(&[refused]),
+            (
+                JointMotion::Slider { axis: FrameAxis::Z },
+                vec![AxisLimits::Translation {
+                    axis: FrameAxis::Z,
+                    limits: limits.clone(),
+                    rest: None,
+                }]
+            )
+        );
+    }
+}
+
+#[test]
+fn a_refused_lane_keeps_the_kind_and_the_other_range() {
+    let refused = Freedom {
+        flags: Some([2, 1, 0]),
+        ..limited_translation(8)
+    };
+    let (motion, limits, losses) = projected(&[LIMITED_ROTATION, refused]);
+    assert_eq!(motion, JointMotion::Cylindrical { axis: FrameAxis::Z });
+    assert_eq!(limits, [rotation(FrameAxis::Z, -0.5, 1.25, 0.25)]);
+    assert_eq!(
+        crate::test_support::loss_codes(&losses),
+        [F3dLossCode::AssemblyJointLimitsUnread.kind()]
+    );
+}
+
+#[test]
+fn a_ball_joint_with_ranges_charges_that_they_stay_native() {
+    let ball = |range| {
+        [3, 4, 5].map(|code| Freedom {
+            range,
+            ..free(code)
+        })
+    };
+    let (motion, limits, losses) = projected(&ball(Some([-0.5, 0.5, 0.0])));
+    assert_eq!(motion, JointMotion::Ball);
+    assert!(limits.is_empty());
+    assert_eq!(
+        crate::test_support::loss_codes(&losses),
+        [F3dLossCode::AssemblyJointAngularLimitsNative.kind()]
+    );
+    assert_eq!(stated(&ball(None)), (JointMotion::Ball, Vec::new()));
+}
+
+/// The scope after the joint record binds the motion, and a slide along x
+/// turns the connector frames so that x becomes z.
+#[test]
+fn a_slide_along_x_binds_to_its_scope_and_turns_its_connector_frames() {
+    use crate::records::feature::assembly::{
+        DesignAssemblyAlignment, DesignAssemblyAlignmentForm, DesignAssemblyAxialOperandTarget,
+        DesignAssemblyOperandFrame, DesignAssemblyOperandQualifier,
+    };
+    use crate::records::feature::scope::DesignScopePayload;
+    use crate::records::sketch_placement::SketchPlacementMatrix;
+
+    let matrix = SketchPlacementMatrix::try_from([
+        [1.0, 0.0, 0.0, 1.0],
+        [0.0, 1.0, 0.0, 2.0],
+        [0.0, 0.0, 1.0, 3.0],
+        [0.0, 0.0, 0.0, 1.0],
+    ])
+    .unwrap();
+    let mut scopes = Vec::new();
+    for index in [1, 2] {
+        let mut origin =
+            DesignParameterScope::empty(&scope(index), DesignFeatureKind::JointOrigin, index);
+        origin.with_joint_origin_transform(matrix);
+        scopes.push(origin);
+    }
+    let mut assemble =
+        DesignParameterScope::empty(&scope(SCOPE), DesignFeatureKind::Assemble, SCOPE);
+    assemble
+        .try_edit(|draft| {
+            let form = DesignAssemblyAlignmentForm::qualified(
+                [1, 2].map(|index| DesignAssemblyOperandFrame {
+                    reference_record_index: index,
+                    reference_offset: 0,
+                    transform: matrix,
+                    transform_offset: 0,
+                }),
+                [1, 2].map(
+                    |scope_record_index| DesignAssemblyOperandQualifier::AxialTarget {
+                        target: DesignAssemblyAxialOperandTarget::DocumentRootJointOrigin {
+                            scope_record_index,
+                        },
+                    },
+                ),
+            );
+            draft.payload = DesignScopePayload::Assemble(Some(
+                DesignAssemblyAlignment::try_new(0.0, [0.0; 3], Vec::new(), Some(form)).unwrap(),
+            ));
+        })
+        .unwrap();
+    scopes.push(assemble);
+    let projection = crate::design::assembly::project_assembly_joints(
+        &scopes,
+        &[],
+        &crate::design::components::ComponentInserts::default(),
+        &motions(&[free(6)]),
+    );
+    let [joint] = projection.joints.as_slice() else {
+        panic!("one joint: {:?}", projection.joints)
+    };
+    assert!(
+        matches!(joint.form, JointForm::Slider { .. }),
+        "{:?}",
+        joint.form
+    );
+    let turned = frame([
+        [0.0, 0.0, 1.0, 10.0],
+        [1.0, 0.0, 0.0, 20.0],
+        [0.0, 1.0, 0.0, 30.0],
+    ]);
+    for connector in &joint.connectors {
+        assert_eq!(connector.frame, turned);
     }
 }

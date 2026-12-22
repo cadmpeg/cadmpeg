@@ -1004,17 +1004,15 @@ pub(crate) fn project_assembly_joints_with_paths(
                     undecoded_motion_count += 1;
                     undecoded_motions.insert(reason);
                 }
-                if motion
-                    .and_then(|motion| motion.limits.as_ref())
-                    .is_some_and(|lanes| lanes.rest_malformed)
-                {
+                let lanes = || {
+                    motion.into_iter().flat_map(|motion| {
+                        motion.limits.iter().chain(motion.lanes.iter().flatten())
+                    })
+                };
+                if lanes().any(|lanes| lanes.rest_malformed) {
                     malformed_rest_joints += 1;
                 }
-                if motion
-                    .and_then(|motion| motion.limits.as_ref())
-                    .and_then(|lanes| lanes.rest)
-                    .is_some_and(|rest| rest.flag == 1)
-                {
+                if lanes().any(|lanes| lanes.rest.is_some_and(|rest| rest.flag == 1)) {
                     resting_joints += 1;
                 }
                 joints.entry(joint.id.as_str().to_owned()).or_insert(joint);
@@ -1243,7 +1241,7 @@ enum JointMotionKind {
 pub(crate) fn conflicting_rotation_limits(
     motion: &crate::records::feature::joint_motion::DesignJointMotion,
 ) -> bool {
-    matches!(motion.freedoms.as_slice(), [freedom] if matches!(freedom.value, 1 | 2))
+    matches!(motion.freedoms.as_slice(), [freedom] if matches!(freedom.value, 0..=2))
         && motion.limits.as_ref().is_some_and(|lanes| {
             lanes.first_flag == 1
                 && lanes.second_flag == 1
@@ -1260,7 +1258,11 @@ pub(crate) fn conflicting_rotation_limits(
 pub(crate) fn unlimited_lanes(
     motion: &crate::records::feature::joint_motion::DesignJointMotion,
 ) -> bool {
-    !motion.lanes.is_empty() && motion.lanes.iter().all(|lane| !lane.is_set())
+    !motion.lanes.is_empty()
+        && motion
+            .lanes
+            .iter()
+            .all(|lane| lane.as_ref().is_some_and(|lane| !lane.is_set()))
 }
 
 /// The joint kind a decoded motion selects.
@@ -2994,6 +2996,7 @@ mod tests {
             entry_words: Vec::new(),
             lanes: Vec::new(),
             lanes_malformed: false,
+            instances: Vec::new(),
             limits: Some(DesignJointLimitLanes {
                 flags_offset: 811,
                 first_flag: flags[0],
@@ -3220,6 +3223,7 @@ mod tests {
             // alone would be revolute.
             DesignJointMotion {
                 lanes_malformed: true,
+                instances: Vec::new(),
                 ..motion(&[2], [0, 0])
             },
         ] {

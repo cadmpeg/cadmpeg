@@ -310,8 +310,13 @@ pub(crate) enum F3dLossCode {
     /// stream.
     AssemblyJointMotionAssumedRigid,
     /// Rotation limits retained natively because the freedom entry and the
-    /// joint record store different maxima.
+    /// joint record store different maxima, or because they are the limits of
+    /// a ball joint.
     AssemblyJointAngularLimitsNative,
+    /// Joint features with a freedom whose lane in the joint record is absent
+    /// or holds a refused flag or value. The feature states no range for that
+    /// freedom.
+    AssemblyJointLimitsUnread,
     /// Projected Design assembly joints whose operand paths carry occurrence
     /// identity pairs of unknown effect on the joint, retained natively.
     AssemblyOperandPathPairsNative,
@@ -1618,6 +1623,7 @@ impl F3dLossCode {
             Self::AssemblyJointSuppressionConflict => "assembly.joint-suppression-conflict",
             Self::AssemblyJointMotionAssumedRigid => "assembly.joint-motion-assumed-rigid",
             Self::AssemblyJointAngularLimitsNative => "assembly.joint-angular-limits-native",
+            Self::AssemblyJointLimitsUnread => "assembly.joint-limits-unread",
             Self::AssemblyOperandPathPairsNative => "assembly.operand-path-pairs-native",
             Self::AssemblyRootPathIdentitiesNative => "assembly.root-path-identities-native",
             Self::AssemblyOperandDescentAmbiguous => "assembly.operand-descent-ambiguous",
@@ -2615,6 +2621,7 @@ impl F3dLossCode {
             | Self::AssemblyJointUnprojected
             | Self::AssemblyJointMotionUndecoded
             | Self::AssemblyJointAngularLimitsNative
+            | Self::AssemblyJointLimitsUnread
             | Self::AssemblyJointRestUnprojected
             | Self::AssemblyDesignJointUnprojected
             | Self::AssemblyRigidGroupMajorityAssumed
@@ -3651,6 +3658,7 @@ impl F3dLossCode {
             | Self::AssemblyJointUnprojected
             | Self::AssemblyJointMotionUndecoded
             | Self::AssemblyJointAngularLimitsNative
+            | Self::AssemblyJointLimitsUnread
             | Self::AssemblyJointRestUnprojected
             | Self::AssemblyDesignJointUnprojected
             | Self::AssemblyRigidGroupMajorityAssumed
@@ -4026,6 +4034,7 @@ mod tests {
                 "assembly.joint-suppression-conflict",
                 "assembly.joint-motion-assumed-rigid",
                 "assembly.joint-angular-limits-native",
+                "assembly.joint-limits-unread",
                 "assembly.operand-path-pairs-native",
                 "assembly.root-path-identities-native",
                 "assembly.operand-descent-ambiguous",

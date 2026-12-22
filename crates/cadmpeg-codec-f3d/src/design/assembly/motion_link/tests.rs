@@ -69,6 +69,7 @@ fn motion_link_binds_the_projected_revolute_joints_in_record_order() {
         entry_words: Vec::new(),
         lanes: Vec::new(),
         lanes_malformed: false,
+        instances: Vec::new(),
         limits: None,
     });
     let scopes = [first, second, scope];

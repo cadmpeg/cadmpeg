@@ -186,6 +186,7 @@ fn motion(ordinal: u32, codes: &[u32], lanes: Option<DesignJointLimitLanes>) -> 
         entry_words: Vec::new(),
         lanes: Vec::new(),
         lanes_malformed: false,
+        instances: Vec::new(),
         limits: lanes,
     }
 }

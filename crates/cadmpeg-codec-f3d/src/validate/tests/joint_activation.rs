@@ -29,6 +29,7 @@ fn motion(locked: u64, suppressed: u64, light_bulb: u64) -> DesignJointMotion {
         entry_words: Vec::new(),
         lanes: Vec::new(),
         lanes_malformed: false,
+        instances: Vec::new(),
         limits: None,
     }
 }

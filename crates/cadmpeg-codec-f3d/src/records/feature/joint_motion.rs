@@ -33,11 +33,15 @@ pub(crate) struct DesignJointMotion {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub(crate) entry_words: Vec<DesignJointFreedomWord>,
     /// The limits and the rest of each freedom, one per freedom in the same
-    /// order, from the lanes of the joint record. Empty when the joint record
-    /// stores no lanes for these freedoms.
+    /// order, from the lanes of the joint record: `None` for a freedom whose
+    /// lane is absent or refused. Empty when the joint record stores no lanes.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub(crate) lanes: Vec<DesignJointLimitLanes>,
-    /// For a joint record that stores its freedoms in lanes, a self-reference
+    pub(crate) lanes: Vec<Option<DesignJointLimitLanes>>,
+    /// The motion records of the other occurrences of the joint whose entry
+    /// words differ from `entry_words`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(crate) instances: Vec<DesignJointInstance>,
+    /// For a joint record that states its freedoms itself, a self-reference
     /// opens a lane that is truncated or fails a gate: a flag byte above `1`,
     /// a non-finite value, a code above `8`, or no u32 `1` before it. The
     /// lanes that read are kept in `freedoms`; the motion is not decoded.
@@ -59,6 +63,19 @@ pub(crate) struct DesignJointMotion {
         deserialize_with = "deserialize_activation"
     )]
     pub(crate) activation: Option<DesignJointActivation>,
+}
+
+/// The entry words of the motion record of a further occurrence of a joint.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub(crate) struct DesignJointInstance {
+    /// Record index of the motion record.
+    pub(crate) motion_record_index: u32,
+    /// Byte offset of the motion record's primary header.
+    pub(crate) motion_byte_offset: u64,
+    /// The word of each freedom entry with the values around it. Empty when
+    /// every entry stores word `3` and π.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(crate) entry_words: Vec<DesignJointFreedomWord>,
 }
 
 /// The lock byte of a joint's freedom entries and the suppression and

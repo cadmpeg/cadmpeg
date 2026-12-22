@@ -21,8 +21,8 @@ use crate::layout::assembly_motion_suffix as suffix;
 use crate::loss::F3dLossCode;
 use crate::records::entity_header::SegmentType;
 use crate::records::feature::joint_motion::{
-    DesignJointActivation, DesignJointFreedomWord, DesignJointLimitLanes, DesignJointMotion,
-    DesignJointRest,
+    DesignJointActivation, DesignJointFreedomWord, DesignJointInstance, DesignJointLimitLanes,
+    DesignJointMotion, DesignJointRest,
 };
 use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
 use crate::records::feature::scope_joint::ScopeJoint;
@@ -411,23 +411,13 @@ fn decode_stream(
         let usual = words
             .iter()
             .all(|entry| entry.word == UNDRIVEN_WORD && entry.maximum.is_none());
-        // The lanes of the joint record state the limits of each freedom, and
-        // fill the slots that the motion record fills.
-        let (lanes, malformed) =
-            joint_lanes(bytes, joint_start, record_end(joint_start), joint_index)
-                .unwrap_or_default();
-        let lanes_malformed = !searched
-            && (malformed
-                || !lanes.is_empty()
-                    && !lanes
-                        .iter()
-                        .map(|lane| lane.code.value)
-                        .eq(freedoms.iter().map(|code| code.value)));
-        let lanes = if lanes_malformed || lanes.len() != freedoms.len() {
-            Vec::new()
-        } else {
-            lanes.into_iter().map(|lane| lane.limits).collect()
-        };
+        let lanes = freedom_lanes(
+            bytes,
+            joint_start,
+            record_end(joint_start),
+            joint_index,
+            &freedoms,
+        );
         out.push(DesignJointMotion {
             id: crate::ids::native_scoped_id(entry_name, "design-joint-motion", motion_start),
             activation,
@@ -438,7 +428,8 @@ fn decode_stream(
             freedoms,
             entry_words: if usual { Vec::new() } else { words },
             lanes,
-            lanes_malformed,
+            lanes_malformed: false,
+            instances: Vec::new(),
             limits: joint_limits(bytes, joint_start, record_end(joint_start), joint_index),
         });
     }
@@ -485,7 +476,7 @@ fn decode_stream(
         }
         let (freedoms, lanes) = lanes
             .into_iter()
-            .map(|lane| (lane.code, lane.limits))
+            .map(|lane| (lane.code, Some(lane.limits)))
             .unzip();
         out.push(DesignJointMotion {
             id: crate::ids::native_scoped_id(entry_name, "design-joint-motion", joint_start),
@@ -497,6 +488,7 @@ fn decode_stream(
             lanes,
             entry_words: Vec::new(),
             lanes_malformed,
+            instances: Vec::new(),
             limits: joint_limits(bytes, joint_start, joint_end, joint_index),
             activation: None,
         });
@@ -507,7 +499,8 @@ fn decode_stream(
 /// Keep the first of several motion records that name one joint and store the
 /// same freedom codes. A joint inside a component that several occurrences
 /// place has one motion record for each of them. The kept motion states an
-/// activation only where every record stores the same one.
+/// activation only where every record stores the same one, and holds the entry
+/// words of each record that differ from its own.
 fn merge_instances(motions: &mut Vec<DesignJointMotion>) {
     let codes = |motion: &DesignJointMotion| {
         motion
@@ -550,6 +543,17 @@ fn merge_instances(motions: &mut Vec<DesignJointMotion>) {
         {
             motions[*first].activation = None;
         }
+        let instances = rest
+            .iter()
+            .map(|index| &motions[*index])
+            .filter(|motion| motion.entry_words != motions[*first].entry_words)
+            .map(|motion| DesignJointInstance {
+                motion_record_index: motion.motion_record_index,
+                motion_byte_offset: motion.motion_byte_offset,
+                entry_words: motion.entry_words.clone(),
+            })
+            .collect();
+        motions[*first].instances = instances;
         dropped.extend(rest.iter().copied());
     }
     let mut index = 0;
@@ -635,6 +639,55 @@ fn joint_lanes(
     }
     // A record none of whose self-references opens a lane states no lanes.
     Some((lanes, opened && malformed))
+}
+
+/// The lane of the joint record that states the limits of each of `freedoms`,
+/// matched by its code: the one self-reference after u32 `1` whose code is
+/// that of the freedom. `None` where no such lane reads or its limit flags or
+/// values are refused. Empty when no self-reference opens a lane.
+fn freedom_lanes(
+    bytes: &[u8],
+    joint_start: usize,
+    joint_end: usize,
+    joint_index: u32,
+    freedoms: &[Located<u32>],
+) -> Vec<Option<DesignJointLimitLanes>> {
+    let first = joint_start + 11;
+    let Some((bytes, window)) = bytes
+        .get(..joint_end)
+        .and_then(|bytes| Some((bytes, bytes.get(first..)?)))
+    else {
+        return Vec::new();
+    };
+    let mut needle = [0u8; 5];
+    needle[0] = 1;
+    needle[1..].copy_from_slice(&joint_index.to_le_bytes());
+    let opened = memchr::memmem::find_iter(window, &needle)
+        .filter_map(|at| Some((first + at, self_reference(window, at, joint_index)?)))
+        .filter(|(marker, _)| View::u32_le_at(bytes, marker - 4) == Some(1))
+        .map(|(marker, typed)| {
+            let marker = marker + typed;
+            (
+                View::u32_le_at(bytes, marker + LANE_CODE_AFTER_SELF_REFERENCE),
+                marker,
+            )
+        })
+        .collect::<Vec<_>>();
+    if opened.is_empty() {
+        return Vec::new();
+    }
+    freedoms
+        .iter()
+        .map(|freedom| {
+            let mut stored = opened
+                .iter()
+                .filter(|(code, _)| *code == Some(freedom.value));
+            match (stored.next(), stored.next()) {
+                (Some((_, marker)), None) => limits_at(bytes, *marker),
+                _ => None,
+            }
+        })
+        .collect()
 }
 
 /// The lane whose self-reference ends eleven bytes after `marker`, when its flags are

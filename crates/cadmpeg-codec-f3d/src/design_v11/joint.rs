@@ -281,6 +281,8 @@ pub(super) fn project(
     let mut unprojected = Vec::new();
     let mut assumed = Vec::new();
     let mut unframed = Vec::new();
+    let mut native_ranges = Vec::new();
+    let mut unread_ranges = Vec::new();
     for feature in features.iter_mut() {
         if !matches!(
             feature.definition.operation,
@@ -355,6 +357,22 @@ pub(super) fn project(
                 JointKind::Motion { motion: JointMotion::Rigid, .. }
             )
         );
+        let lanes = source
+            .motion
+            .map_or(&[][..], |motion| motion.lanes.as_slice());
+        let ball = matches!(
+            &operation,
+            FeatureOperation::Joint(design) if matches!(
+                design.kind,
+                JointKind::Motion { motion: JointMotion::Ball, .. }
+            )
+        );
+        if ball && lanes.iter().flatten().any(DesignJointLimitLanes::is_set) {
+            native_ranges.push(format!("{} (assembly joint {})", feature.id, joint.id));
+        }
+        if lanes.iter().any(Option::is_none) {
+            unread_ranges.push(format!("{} (assembly joint {})", feature.id, joint.id));
+        }
         if rigid && source.ambiguous {
             assumed.push(format!("{} (assembly joint {})", feature.id, joint.id));
         }
@@ -372,6 +390,20 @@ pub(super) fn project(
             "{} Fusion joint feature(s) have a connector without a frame value: {}",
             unframed.len(),
             unframed.join(", ")
+        )));
+    }
+    if !native_ranges.is_empty() {
+        losses.push(F3dLossCode::AssemblyJointAngularLimitsNative.note(format!(
+            "{} Fusion ball joint feature(s) keep the ranges and the rests of their rotations as native options, because the joint record does not state the pitch and yaw directions: {}",
+            native_ranges.len(),
+            native_ranges.join(", ")
+        )));
+    }
+    if !unread_ranges.is_empty() {
+        losses.push(F3dLossCode::AssemblyJointLimitsUnread.note(format!(
+            "{} Fusion joint feature(s) have a freedom whose range is not stated, because its lane in the joint record is absent or holds a refused flag or value: {}",
+            unread_ranges.len(),
+            unread_ranges.join(", ")
         )));
     }
     if !assumed.is_empty() {
@@ -1067,6 +1099,9 @@ fn limits(
     match motion {
         Some(motion) if codes.len() > 1 && motion.lanes.len() == codes.len() => {
             for (code, lanes) in codes.iter().zip(&motion.lanes) {
+                let Some(lanes) = lanes else {
+                    continue;
+                };
                 let axis = FreeAxis::of(*code).filter(|_| !matches!(freedom, Freedom::Native(_)));
                 let prefix = format!("freedom_{code}_");
                 entries.extend(lane_limits(
@@ -1085,7 +1120,12 @@ fn limits(
                 Freedom::Translation(axis) => Some(FreeAxis::Translation(*axis)),
                 _ => None,
             };
-            if let Some(lanes) = &motion.limits {
+            let lanes = match motion.lanes.as_slice() {
+                [] => motion.limits.as_ref(),
+                [lane] => lane.as_ref(),
+                _ => None,
+            };
+            if let Some(lanes) = lanes {
                 entries.extend(lane_limits(
                     axis,
                     lanes,

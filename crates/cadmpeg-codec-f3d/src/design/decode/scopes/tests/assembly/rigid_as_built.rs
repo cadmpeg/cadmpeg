@@ -295,6 +295,7 @@ fn assert_compact_slider(
         entry_words: Vec::new(),
         lanes: Vec::new(),
         lanes_malformed: false,
+        instances: Vec::new(),
         limits: Some(DesignJointLimitLanes {
             flags_offset: 2931,
             first_flag: 0,
@@ -1783,6 +1784,7 @@ fn assert_ownerless_connectors(
         entry_words: Vec::new(),
         lanes: Vec::new(),
         lanes_malformed: false,
+        instances: Vec::new(),
         limits: (count == 2).then_some(
             crate::records::feature::joint_motion::DesignJointLimitLanes {
                 flags_offset: 0,
