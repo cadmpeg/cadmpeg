@@ -35,6 +35,12 @@ pub(crate) enum InventorLossCode {
     GeometryKernelCarrierNotTransferred,
     /// Faces use procedural surfaces without a decoded carrier.
     GeometryProceduralSurfaceNotTransferred,
+    /// The faces on a spindle torus do not select one sheet, so the surface
+    /// carries no sheet selection.
+    SurfaceTorusSheetUnresolved,
+    /// The boundary of the faces on a spindle torus lies outside its tolerance
+    /// of both sheets; the nearer sheet is assumed.
+    SurfaceTorusSheetAssumed,
     /// A helix curve record stores the zero vector as its axis; the axis is
     /// stated as the unit normal of the radial plane.
     GeometryHelixAxisAssumed,
@@ -427,6 +433,8 @@ pub(crate) enum InventorLossCode {
     /// A loft section keeps a non-free condition native; the condition meaning
     /// is unresolved (DE-54).
     FeatureLoftSectionConditionNative,
+    /// An interior loft section condition 1 is read as free interpolation (DE-54).
+    FeatureLoftInteriorConditionFreeAssumed,
     /// A typed sweep retains unread section and path selections and unresolved
     /// construction controls.
     FeatureSweepDefinitionPartial,
@@ -665,6 +673,8 @@ impl InventorLossCode {
             Self::GeometryProceduralSurfaceNotTransferred => {
                 "geometry.procedural-surface-not-transferred"
             }
+            Self::SurfaceTorusSheetUnresolved => "surface.torus-sheet-unresolved",
+            Self::SurfaceTorusSheetAssumed => "surface.torus-sheet-assumed",
             Self::GeometryHelixAxisAssumed => "geometry.helix-axis-assumed",
             Self::GeometryTolerantCoedgeExtensionUnsettled => {
                 "geometry.tolerant-coedge-extension-unsettled"
@@ -899,6 +909,9 @@ impl InventorLossCode {
             Self::FeatureLoftPointMapPairingUnresolved => {
                 "feature.loft-point-map-pairing-unresolved"
             }
+            Self::FeatureLoftInteriorConditionFreeAssumed => {
+                "feature.loft-interior-condition-free-assumed"
+            }
             Self::FeatureLoftSectionConditionNative => "feature.loft-section-condition-native",
             Self::FeatureSweepDefinitionPartial => "feature.sweep-definition-partial",
             Self::FeatureSweepGuideRailNative => "feature.sweep-guide-rail-native",
@@ -1002,6 +1015,7 @@ impl InventorLossCode {
             }
             Self::GeometryKernelCarrierNotTransferred
             | Self::GeometryProceduralSurfaceNotTransferred
+            | Self::SurfaceTorusSheetUnresolved
             | Self::AssemblyChangedSolidNative
             | Self::AssemblyCosmeticWeldNative => LossTaxonomy::GeometryNotTransferred,
             Self::TopologyFaceBoundaryUnstated | Self::TopologyBodyOutsideFinalSolid => {
@@ -1021,7 +1035,8 @@ impl InventorLossCode {
             | Self::AssemblyOccurrenceRecordUnread
             | Self::GeometryHelixAxisAssumed
             | Self::GeometryTolerantCoedgeExtensionUnsettled
-            | Self::GeometryTolerantCoedgeExtensionTailUnread => LossTaxonomy::DecodeDiagnostic,
+            | Self::GeometryTolerantCoedgeExtensionTailUnread
+            | Self::SurfaceTorusSheetAssumed => LossTaxonomy::DecodeDiagnostic,
             Self::KernelCarrierUnparseable => LossTaxonomy::RecordNotTyped,
             Self::KernelHeaderMetadataUnresolved
             | Self::ContainerNoncanonical
@@ -1188,6 +1203,7 @@ impl InventorLossCode {
             | Self::FeatureLoftClosedLoopAssumed
             | Self::FeatureLoftPointMapNative
             | Self::FeatureLoftPointMapPairingUnresolved
+            | Self::FeatureLoftInteriorConditionFreeAssumed
             | Self::FeatureLoftSectionConditionNative
             | Self::FeatureSweepDefinitionPartial
             | Self::FeatureSweepGuideRailNative
@@ -1293,6 +1309,8 @@ mod tests {
             [
                 "geometry.kernel-carrier-not-transferred",
                 "geometry.procedural-surface-not-transferred",
+                "surface.torus-sheet-unresolved",
+                "surface.torus-sheet-assumed",
                 "geometry.helix-axis-assumed",
                 "geometry.tolerant-coedge-extension-unsettled",
                 "geometry.tolerant-coedge-extension-tail-unread",
@@ -1466,6 +1484,7 @@ mod tests {
                 "feature.loft-point-map-native",
                 "feature.loft-point-map-pairing-unresolved",
                 "feature.loft-section-condition-native",
+                "feature.loft-interior-condition-free-assumed",
                 "feature.sweep-definition-partial",
                 "feature.sweep-guide-rail-native",
                 "feature.sweep-guide-rail-effect-unresolved",

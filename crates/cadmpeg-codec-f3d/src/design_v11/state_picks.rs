@@ -270,6 +270,7 @@ fn resolve_inner(
             slots: &slots,
             tails: &tails,
             assumed_tail: std::cell::Cell::new(false),
+            assumed_body: std::cell::Cell::new(false),
             prefix: &prefix,
             brep_source,
             feature: &feature.id,
@@ -316,6 +317,12 @@ fn resolve_inner(
         if walker.assumed_tail.get() {
             losses.push(F3dLossCode::FeatureBodyTailSlotAssumed.note(format!(
                 "feature {}: a body browser node of its whole-body reference tail is assumed to name the one body that the transition into the state of its creating scope inserts; when the consuming state is unavailable or belongs to a new component, the pick is assumed to read that body after its creating scope",
+                feature.id
+            )));
+        }
+        if walker.assumed_body.get() {
+            losses.push(F3dLossCode::FeatureBodyDesignLinkAssumed.note(format!(
+                "feature {}: the design link and the face clauses of a body operand name two different bodies; the pick is assumed to select one of them, and no body browser node names that body",
                 feature.id
             )));
         }
@@ -894,7 +901,7 @@ fn groups_by_scope(
     map
 }
 
-fn refresh_native_loss(
+pub(super) fn refresh_native_loss(
     losses: &mut Vec<LossNote>,
     feature: &FeatureId,
     remaining: &BTreeSet<String>,
@@ -1023,6 +1030,9 @@ type SiblingDerivationCandidates<'a> = (Vec<DerivationSlot<'a>>, &'a [u32]);
 struct OperandSlots<'a> {
     datum_face_candidates: HashMap<OperandKey<'a>, Option<Vec<i64>>>,
     bodies: HashMap<OperandKey<'a>, Option<BodyRecipeSlots>>,
+    /// Every body operand whose design link and agreeing face clauses name two
+    /// bodies.
+    disputed_bodies: HashSet<OperandKey<'a>>,
     faces: HashMap<OperandKey<'a>, Option<(Vec<i64>, bool)>>,
     edges: HashMap<OperandKey<'a>, Option<(Vec<i64>, bool)>>,
     edge_sources: HashMap<OperandKey<'a>, Option<&'a str>>,
@@ -1155,6 +1165,16 @@ impl<'a> OperandSlots<'a> {
                     ))
                 }),
         );
+
+        let disputed_bodies = records
+            .design_body_recipe_operands
+            .iter()
+            .filter(|operand| operand.disputed_body_slot.is_some())
+            .filter_map(|operand| {
+                let stream = native_stream(&operand.id)?;
+                Some((stream, operand.scope_record_index, operand.record_index()))
+            })
+            .collect();
 
         let mut faces: HashMap<OperandKey<'a>, Option<(Vec<i64>, bool)>> =
             unique(records.design_face_operands.iter().filter_map(|operand| {
@@ -1502,6 +1522,7 @@ impl<'a> OperandSlots<'a> {
         Self {
             datum_face_candidates,
             bodies,
+            disputed_bodies,
             faces,
             edges,
             edge_sources,
@@ -3825,6 +3846,9 @@ struct FeatureWalker<'a, 'b> {
     tails: &'a TailBodies<'a>,
     /// Whether a tail node bound through an assumed slot.
     assumed_tail: std::cell::Cell<bool>,
+    /// Whether a pick took one of the two bodies that the design link and the
+    /// face clauses of its operand name, with no browser node that names it.
+    assumed_body: std::cell::Cell<bool>,
     prefix: &'a str,
     brep_source: Option<&'a str>,
     feature: &'a FeatureId,
@@ -4123,7 +4147,22 @@ impl FeatureWalker<'_, '_> {
                 self.assumed_datum.set(true);
             }
         }
-        let exactness = if inferred || self.datum_element {
+        let body_confirmed = tail.zip(tail_key).is_some_and(|(tail, key)| {
+            historical_brep_source(&tail.history) == self.brep_source
+                && self
+                    .slots
+                    .bodies
+                    .get(&key)
+                    .and_then(Option::as_ref)
+                    .is_some_and(|recipe| recipe.body == Some(tail.slot))
+        });
+        let body_assumed = kind == EntityKind::Body
+            && !body_confirmed
+            && tail_key.is_some_and(|key| self.slots.disputed_bodies.contains(&key));
+        if body_assumed {
+            self.assumed_body.set(true);
+        }
+        let exactness = if inferred || body_assumed || self.datum_element {
             Exactness::Inferred
         } else {
             Exactness::Derived

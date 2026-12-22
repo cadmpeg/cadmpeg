@@ -154,7 +154,7 @@ impl Between {
         for regions in &self.regions {
             annotations.derived_field(
                 &regions.feature,
-                FieldName::from_static("definition.operation.value.profile"),
+                cadmpeg_ir::field_name!("definition.operation.value.profile"),
             );
         }
         self.annotations = annotations.build();

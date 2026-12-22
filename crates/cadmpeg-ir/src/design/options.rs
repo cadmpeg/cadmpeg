@@ -113,7 +113,11 @@ impl JsonSchema for BlankText {
     }
 
     fn json_schema(_: &mut schemars::SchemaGenerator) -> schemars::Schema {
-        schemars::json_schema!({ "type": "string", "pattern": "^\\s*$" })
+        schemars::json_schema!({
+            "description": "A text of white space only, the empty text included.",
+            "type": "string",
+            "pattern": "^\\s*$"
+        })
     }
 }
 

@@ -313,7 +313,7 @@ pub(crate) struct XrefReference {
         deserialize_with = "deserialize_current_pose"
     )]
     pub(crate) current_pose: Option<XrefCurrentPose>,
-    /// The definition-local pose retained from a direct operation table.
+    /// The pose retained from a direct operation table, in the root component frame.
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",

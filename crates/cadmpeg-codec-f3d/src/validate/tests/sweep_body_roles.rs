@@ -22,6 +22,7 @@ fn sweep_body_roles_preserve_group_frames_and_operation_contracts() {
                     .try_edit(|draft| {
                         draft.payload = DesignScopePayload::Sweep(Some(DesignSweepScope {
                             construction: Some(DesignSweepConstruction {
+                                profile_scaling: None,
                                 operation,
                                 operation_offset: 31,
                                 values: crate::test_support::reals([1.0, 1.0, 1.0, 1.0, 0.0, 0.0])
@@ -108,6 +109,7 @@ fn sweep_findings_with_unclosed(
             .try_edit(|draft| {
                 draft.payload = DesignScopePayload::Sweep(Some(DesignSweepScope {
                     construction: Some(DesignSweepConstruction {
+                        profile_scaling: None,
                         operation,
                         operation_offset: 31,
                         values: crate::test_support::reals([1.0, 1.0, 1.0, 1.0, 0.0, 0.0]).to_vec(),

@@ -292,6 +292,56 @@ items in order. A feature is an object of class `CLSID_JMPart` or
 
 ### 4.2 Feature kind
 
+Older type declarations use `PartObject`, `GrouFeatureObject`,
+`JMPartOwner` and `JMPartReference Object` for `CLSID_JMPart`,
+`CLSID_JMGroup`, `CLSID_JMPartOwner` and `CLSID_JMPartReference`.
+`ReferencePlaneObject` keeps its name.
+`Pattern Profile Object`, `JDim Object`, `Hole Data Holder` and
+`TopologyProxyObject` use `CLSID_JPatternProfile`, `CLSID_JDim`,
+`CLSID_JMHolePropData` and `CLSID_JMTopologyProxy` layouts under
+`feature.legacy-operands-assumed`.
+`Profile Object`, `Profile2d Object`, `Line Object`, `Circle Object`,
+`Arc Object`, `Hole2d Object`, `ReferenceAxisObject` and
+`Rectangular Pattern Object` use `CLSID_JProfile`, `CLSID_JProfile2d`,
+`CLSID_JLine2d`, `CLSID_JCircle2d`, `CLSID_JArc2d`,
+`CLSID_JHole2d`, `CLSID_JMRefAxis` and `CLSID_JPattern2d` layouts under
+that assumption. The decoder charges the code when an object of one of
+these classes is in the features, assembly patterns or drawing dimensions
+that it reads, with or without a `PartObject` declaration.
+The older base-tab profile, thickness and side slots are four bytes before
+the corresponding slots in §5.3 and §15.2. The decoder applies this shift
+under the same assumption code.
+
+The little-endian `u32` at function-name end + 40 is the predecessor
+object identifier. Zero starts the chain. When the document has no part
+navigator, or when its navigator does not parse and its parts have the older
+class `PartObject`, the decoder uses this chain under `feature.chain-assumed`.
+Another navigator that does not parse charges `feature.storage-unread` and
+states no order. Each part must
+occur once in one chain, with one root and no missing target, branch or
+cycle. An invalid chain charges `feature.storage-unread` and states no
+order. For older feature storage, the loss identifies an absent predecessor
+target, a missing or repeated root, a branch, a disconnected cycle, or an
+ambiguous carrier. The owner
+list does not state tree order. The rollback position comes
+from the `CLSID_JMPartOwner` object (§4.3). When that object does not state it,
+the decoder charges `feature.rollback-unread`. The decoder reads the
+suppressed state of an older object at the offsets of §4.3 under
+`feature.legacy-operands-assumed`.
+
+A group replaces its carrier part in the chain. In the navigator form,
+the carrier identifier is at group offset 106 (§8.1). Older group forms
+use offset 107 for a fast pattern and offset 125 for a fast mirror.
+Other part references occur at 98, 111, 261, 289, 349 and 377, or at
+104, 120, 288, 320, 340 and 368. These references do not select a carrier. A slot
+must name a part with a mirror or pattern function:
+`JMMirrorCopyFunction`, `JMUserDefinedPatternFunction`, `JMFastPatternFunction`,
+`JMSmartPatternFunction`, `JMFastMirrorFunction` or
+`JMGroupDummyFastPatternFunction`. The decoder assumes the unique matching
+carrier under `feature.chain-assumed`. Conflicting carriers leave the chain
+unread. References to groups in predecessor slots resolve through their carriers.
+
+
 A `JMPartCopyFunction` reads as a linked stored body under the assumption in §6.6. Unread operands mark the feature unstated. See DR-1017.
 
 The `u32` at object offset 8 of a `CLSID_JMPart` object is its state word.
@@ -307,6 +357,7 @@ byte. The function names are:
 | `JMProtrusionFunction` | extruded protrusion |
 | `JMCutoutFunction` | extruded cutout |
 | `JMRevolvedProtrusionFunction` | revolved protrusion |
+| `JMRevolvedCutoutFunction` | revolved cutout |
 | `JMMultiSweepProtrusionFunction` | swept protrusion |
 | `JMHelixProtrusionFunction` | helical protrusion |
 | `JMLoftedProtrusionFunction` | lofted protrusion |
@@ -372,6 +423,21 @@ A `CLSID_JProfile` object stores the sketch frame:
 | 127 | `u32` identifier of the `CLSID_JProfile2d` object |
 | 292 | `u32` `0x10`, `u32` `0x80000000`, `u32` identifier of the plane |
 
+An extended profile has the same frame fields and these references:
+
+| Offset | Field |
+| ---: | --- |
+| 148 | `u32` identifier of the `CLSID_JProfile2d` object |
+| 300 | `u32` `0x10`, `u32` `0x80000000`, `u32` identifier of the plane |
+
+The decoder uses the reference at 127 when it names a profile-2d object.
+Otherwise it uses the extended reference when both plane markers match
+and the reference at 148 names a profile-2d object. It charges
+`feature.legacy-operands-assumed`. The extended plane identifier is retained
+as the integer native option `solidedge:profile-plane-object`. Sketch placement
+uses the stored frame without a dependency on that plane. The loss names
+the feature, profile and plane reference.
+
 The local y axis is `A` × `B`. A point (x, y) of the profile is the model
 point origin + x·`B` + y·(`A` × `B`).
 
@@ -428,7 +494,7 @@ profile items.
 ### 5.3 Feature profile
 
 A `CLSID_JMPart` feature with function `JMProtrusionFunction`,
-`JMCutoutFunction`, `JMRevolvedProtrusionFunction` or
+`JMCutoutFunction`, `JMRevolvedProtrusionFunction`, `JMRevolvedCutoutFunction` or
 `JMBaseTabFunction` stores the identifier of its profile as the `u32` 72
 bytes after the end of its function name (§4.2). A feature with function
 `JMHoleFunction`, `JMFlangeFunction`, `JMBaseContourFlangeFunction` or
