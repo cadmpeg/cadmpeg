@@ -9,9 +9,11 @@ use cadmpeg_ir::design::selection::StepRef;
 use cadmpeg_test_support::EditableDecodeResult;
 
 use super::decode;
-use crate::records::presentation::{APPEARANCE_LIBRARY_ID, MODERN_APPEARANCE_LIBRARY_IDS};
+use crate::records::presentation::{
+    APPEARANCE_LIBRARY_ID, MODERN_APPEARANCE_LIBRARY_IDS, PHYSICAL_MATERIAL_LIBRARY_ID,
+};
 use crate::test_support::occurrence_appearance_fixture::{
-    f3d_with_occurrence_appearances, Record, StoredPath,
+    f3d_with_occurrence_appearances, BodyRecord, Record, StoredPath,
 };
 
 const RED: &str = "11111111-2222-3333-4444-555555555555";
@@ -21,7 +23,7 @@ const USER_LIBRARY: &str = "9A127FB1-0000-4000-8000-000000000000";
 const NATIVE: &str = "appearance.occurrence-appearance-native";
 const ASSUMED: &str = "appearance.occurrence-appearance-assumed";
 
-fn design(own: Option<(&str, &str)>, appearances: &[Record]) -> EditableDecodeResult {
+fn design(own: Option<BodyRecord>, appearances: &[Record]) -> EditableDecodeResult {
     let result = decode(f3d_with_occurrence_appearances(own, appearances));
     let validation = cadmpeg_ir::validate_neutral(result.ir()).expect("validate the design");
     assert!(validation.is_ok(), "{validation:#?}");
@@ -162,12 +164,49 @@ fn the_appearance_of_a_body_holds_in_every_instance() {
         (MODERN_APPEARANCE_LIBRARY_IDS[0], 1),
         (USER_LIBRARY, 1),
     ] {
-        let result = design(Some((BLUE, library)), &[Record::set(&[401], RED)]);
+        let result = design(
+            Some(BodyRecord {
+                material: "PrismMaterial-018",
+                visual: BLUE,
+                library,
+            }),
+            &[Record::set(&[401], RED)],
+        );
         assert!(bound(&result).iter().all(|(_, visual)| visual != RED));
         assert_eq!(native_losses(&result), 0);
         assert_eq!(count_losses(&result, ASSUMED), assumed);
         assert_eq!(count_losses(&result, "material.body-appearance-unread"), 1);
     }
+}
+
+/// The physical-material library id does not say whether the appearance of a
+/// body is that of its material or set on it.
+#[test]
+fn a_body_with_an_appearance_of_the_material_library_charges_the_assumption() {
+    // A user library can store a name in place of a numbered material.
+    for material in ["PrismMaterial-018", "Acrylic black mat"] {
+        let own = BodyRecord {
+            material,
+            visual: BLUE,
+            library: PHYSICAL_MATERIAL_LIBRARY_ID,
+        };
+        let result = design(Some(own), &[Record::set(&[401], RED)]);
+        let shown = [at(&["401", "402"], RED), at(&["401", "403"], RED)];
+        assert_eq!(bound(&result), shown, "{material}");
+        assert_eq!(count_losses(&result, ASSUMED), 1, "{material}");
+        assert_eq!(native_losses(&result), 0, "{material}");
+    }
+}
+
+#[test]
+fn an_unread_nearer_appearance_hides_the_outer_one() {
+    let nearer = Record {
+        library: USER_LIBRARY,
+        ..Record::set(&[401, 402], RED)
+    };
+    let result = design(None, &[Record::set(&[401], BLUE), nearer]);
+    assert_eq!(bound(&result), [at(&["401", "403"], BLUE)]);
+    assert_eq!(native_losses(&result), 1);
 }
 
 #[test]
@@ -182,6 +221,11 @@ fn an_unread_occurrence_appearance_charges_a_loss() {
         },
         Record {
             version: 3,
+            ..set.clone()
+        },
+        // A member that is neither an occurrence nor a component.
+        Record {
+            component: 900,
             ..set.clone()
         },
         // Occurrences that form no path.
@@ -200,7 +244,7 @@ fn an_unread_occurrence_appearance_charges_a_loss() {
 #[test]
 fn an_occurrence_that_shows_the_material_charges_the_assumption() {
     let record = Record {
-        library: crate::records::presentation::PHYSICAL_MATERIAL_LIBRARY_ID,
+        library: PHYSICAL_MATERIAL_LIBRARY_ID,
         ..Record::set(&[401], RED)
     };
     let result = design(None, &[record]);

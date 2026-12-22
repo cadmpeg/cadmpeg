@@ -2024,7 +2024,7 @@ struct BodyAppearances {
     material: Vec<(u64, DesignVisualToken)>,
     /// The bodies whose record stores a visual token.
     stored: Vec<u64>,
-    /// The bodies with an appearance of their own.
+    /// The bodies that have, or can have, an appearance of their own.
     own: Vec<(u64, occurrences::OwnAppearance)>,
     /// The members of `set` and `material` from a record of a type version
     /// without a settled meaning.
@@ -2067,7 +2067,6 @@ fn collect_body_appearances(
     }
     let nodes = crate::design::decode::body::scanned_browser_node_entities(bytes);
     let mut owned = BTreeSet::new();
-    let mut shared = Vec::new();
     for frame in crate::metastream::primary_record_frames(metadata, bytes.len())? {
         if let Some(version) = bodies.get(&frame.entity_id) {
             let settled = SETTLED_BODY_APPEARANCE_VERSIONS.contains(version);
@@ -2098,15 +2097,6 @@ fn collect_body_appearances(
             {
                 continue;
             }
-            match material_source(&record, visual) {
-                Some(MaterialSource::OtherMaterial) => out
-                    .own
-                    .push((frame.entity_id, occurrences::OwnAppearance::Assumed)),
-                Some(MaterialSource::Asset(asset)) => {
-                    shared.push((frame.entity_id, asset.to_owned(), record[visual].1.clone()));
-                }
-                None => {}
-            }
             if let Ok(token) = DesignVisualToken::try_from(record[visual].1.clone()) {
                 if !settled {
                     out.version_assumed.push((frame.entity_id, token.clone()));
@@ -2116,50 +2106,21 @@ fn collect_body_appearances(
         }
     }
     out.owner_assumed.retain(|given| !owned.contains(given));
-    out.own.extend(
-        bodies_beside_another_appearance(&shared)
-            .into_iter()
-            .map(|entity| (entity, occurrences::OwnAppearance::Unclear)),
-    );
     Ok(out)
 }
 
-/// What a visual token of the physical-material library in a body record is.
-#[derive(Debug, PartialEq, Eq)]
-enum MaterialSource<'a> {
-    /// Its preset names another material than that of the body, so it is not
-    /// the appearance of that material.
-    OtherMaterial,
-    /// The physical-material asset of the body.
-    Asset(&'a str),
-}
-
-fn material_source(strings: &[(usize, String)], visual: usize) -> Option<MaterialSource<'_>> {
-    let library = named_physical_library(strings)?;
-    let (_, material) = strings.get(library + 1)?;
+/// Whether the preset of an appearance of the physical-material library names
+/// another material than that of the body, so that it is not the appearance of
+/// that material.
+fn preset_names_another_material(strings: &[(usize, String)], visual: usize) -> bool {
+    let material =
+        named_physical_library(strings).and_then(|library| strings.get(library.checked_add(1)?));
     let preset_material = strings
         .get(visual + 2)
-        .and_then(|(_, preset)| preset.split_once("_physmat_aspects"))
-        .map(|(material, _)| material);
-    if preset_material.is_some_and(|named| named != material) {
-        return Some(MaterialSource::OtherMaterial);
-    }
-    let (_, asset) = strings.get(library.checked_sub(1)?)?;
-    Some(MaterialSource::Asset(asset))
-}
-
-/// The bodies whose material shows more than one appearance among `bodies`,
-/// each with its material asset and its visual token.
-fn bodies_beside_another_appearance(bodies: &[(u64, String, String)]) -> Vec<u64> {
-    let mut tokens = BTreeMap::<&str, BTreeSet<&str>>::new();
-    for (_, asset, token) in bodies {
-        tokens.entry(asset).or_default().insert(token);
-    }
-    bodies
-        .iter()
-        .filter(|(_, asset, _)| tokens[asset.as_str()].len() > 1)
-        .map(|(entity, _, _)| *entity)
-        .collect()
+        .and_then(|(_, preset)| preset.split_once("_physmat_aspects"));
+    preset_material
+        .zip(material)
+        .is_some_and(|((named, _), (_, material))| named != material)
 }
 
 /// The bodies to which the body-presentation record of `entity` gives an
@@ -2172,7 +2133,13 @@ fn own_appearances(
     use occurrences::OwnAppearance;
 
     let stored = match stored_appearance(strings) {
-        Some((_, crate::records::presentation::PHYSICAL_MATERIAL_LIBRARY_ID)) => None,
+        Some((visual, crate::records::presentation::PHYSICAL_MATERIAL_LIBRARY_ID)) => {
+            Some(if preset_names_another_material(strings, visual) {
+                OwnAppearance::Assumed
+            } else {
+                OwnAppearance::Unclear
+            })
+        }
         Some((visual, APPEARANCE_LIBRARY_ID))
             if record_node_candidate(strings, visual, nodes)
                 .is_none_or(|named| named == entity) =>

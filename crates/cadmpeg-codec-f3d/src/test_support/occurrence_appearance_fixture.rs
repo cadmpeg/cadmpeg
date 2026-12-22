@@ -34,6 +34,8 @@ pub(crate) struct Record {
     pub(crate) visual: &'static str,
     pub(crate) library: &'static str,
     pub(crate) version: u32,
+    /// The first member of the record.
+    pub(crate) component: u32,
 }
 
 impl Record {
@@ -45,6 +47,7 @@ impl Record {
             visual,
             library: APPEARANCE_LIBRARY_ID,
             version: 2,
+            component: 300,
         }
     }
 
@@ -52,13 +55,12 @@ impl Record {
         Self { stored, ..self }
     }
 
-    /// The bytes after the indexed header. `component` is the record of the
-    /// component that the last occurrence places.
-    pub(crate) fn payload(&self, component: u64) -> Vec<u8> {
+    /// The bytes after the indexed header.
+    pub(crate) fn payload(&self) -> Vec<u8> {
         // The indexed header ends with eight zero bytes.
         let mut out = vec![0; 8];
         out.push(1);
-        let members = std::iter::once(component)
+        let members = std::iter::once(u64::from(self.component))
             .chain(self.path.iter().rev().copied())
             .chain(self.beside)
             .collect::<Vec<_>>();
@@ -107,19 +109,28 @@ impl Record {
     }
 }
 
+/// The strings of the body-presentation record of the generated body.
+#[derive(Clone, Copy)]
+pub(crate) struct BodyRecord {
+    /// The token of the physical material.
+    pub(crate) material: &'static str,
+    pub(crate) visual: &'static str,
+    /// The library id after the visual token.
+    pub(crate) library: &'static str,
+}
+
 /// The nested module design, whose body belongs to component `300`, with
-/// `appearances`. `own` is the visual token of the body-presentation record and
-/// the library id after it.
+/// `appearances` and with the strings `own` in the record of the body.
 pub(crate) fn f3d_with_occurrence_appearances(
-    own: Option<(&str, &str)>,
+    own: Option<BodyRecord>,
     appearances: &[Record],
 ) -> Vec<u8> {
     let mut body = Vec::new();
-    if let Some((own, library)) = own {
+    if let Some(own) = own {
         lp_utf16(&mut body, PHYSICAL_MATERIAL_LIBRARY_ID);
-        lp_utf16(&mut body, "PrismMaterial-018");
-        lp_utf16(&mut body, own);
-        lp_utf16(&mut body, library);
+        lp_utf16(&mut body, own.material);
+        lp_utf16(&mut body, own.visual);
+        lp_utf16(&mut body, own.library);
     }
     let extra = (600_u32..)
         .zip(appearances)
@@ -127,7 +138,7 @@ pub(crate) fn f3d_with_occurrence_appearances(
             type_guid: TYPE_GUID,
             version: record.version,
             entity,
-            payload: record.payload(300),
+            payload: record.payload(),
         })
         .collect::<Vec<_>>();
     let (bulk, meta) = nested_local_component_design_with(&[300], &body, &extra);

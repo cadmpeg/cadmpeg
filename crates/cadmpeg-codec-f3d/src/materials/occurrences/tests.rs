@@ -41,8 +41,8 @@ fn a_binding_for_every_instance_keeps_the_source_entity_and_channels() {
     bind_in_every_instance(None, 0);
 }
 
-/// A body whose material shows several appearances takes the appearance of
-/// the occurrence under a charged assumption.
+/// A body with an appearance of the physical-material library takes the
+/// appearance of the occurrence under a charged assumption.
 #[test]
 fn an_unclear_material_appearance_yields_to_the_occurrence() {
     bind_in_every_instance(Some(OwnAppearance::Unclear), 1);
@@ -91,7 +91,7 @@ fn bind_in_every_instance(own: Option<OwnAppearance>, unclear: usize) {
             entity: 600,
             occurrences: NamedOccurrences::Path(vec![1]),
             path_assumed: false,
-            visual: RED.to_owned().try_into().expect("visual token"),
+            visual: Some(RED.to_owned().try_into().expect("visual token")),
         }],
         ..OccurrenceAppearances::default()
     };
@@ -155,7 +155,7 @@ fn an_instance_below_an_occurrence_without_a_native_record_is_counted() {
             entity: 600,
             occurrences: NamedOccurrences::Path(vec![1]),
             path_assumed: false,
-            visual: RED.to_owned().try_into().expect("visual token"),
+            visual: Some(RED.to_owned().try_into().expect("visual token")),
         }],
         ..OccurrenceAppearances::default()
     };
@@ -184,6 +184,58 @@ fn an_instance_below_an_occurrence_without_a_native_record_is_counted() {
         panic!("one occurrence")
     };
     assert_eq!(step.occurrence, StepRef::Occurrence(above.id));
+}
+
+/// A record names occurrences of its own Design stream by their record index.
+/// An occurrence of another document can have the same index.
+#[test]
+fn a_record_names_no_occurrence_of_another_stream() {
+    const NESTED: &str = "f3d:Design/BulkStream.dat:design-component-occurrence#2";
+    for (stream, bindings) in [(STREAM, 1), ("f3d:Other/BulkStream.dat", 0)] {
+        let mut ir = cadmpeg_ir::examples::unit_cube().expect("synthetic cube");
+        let body = ir.geometry.bodies[0].id.clone();
+        ir.model.appearances = vec![appearance(RED, 1.0)];
+        let definition = |key: &str| {
+            let id = ProductDefinitionId::mint(format!("test:model:product-definition#{key}"));
+            ProductDefinition::new(id.expect("identity"), Storage::Embedded)
+        };
+        let (outer, mut inner) = (definition("outer"), definition("inner"));
+        inner.bodies.push(body);
+        let occurrence = |key: &str, of: &ProductDefinition, native: &str| {
+            let id = OccurrenceId::mint(format!("test:model:occurrence#{key}")).expect("identity");
+            let mut occurrence = Occurrence::new(id, of.id.clone(), None);
+            occurrence.native_ref =
+                Some(cadmpeg_ir::ids::Identity::new(native.to_owned()).expect("identity"));
+            occurrence
+        };
+        let above = occurrence("1", &outer, CARRIER);
+        let below = occurrence("2", &inner, NESTED);
+        let parents = BTreeMap::from([(below.id.clone(), above.id.clone())]);
+        ir.model.product_definitions = vec![outer, inner];
+        ir.model.occurrences = vec![above, below];
+        let appearances = OccurrenceAppearances {
+            set: vec![OccurrenceAppearance {
+                stream: STREAM.to_owned(),
+                entity: 600,
+                occurrences: NamedOccurrences::Members(vec![2, 1]),
+                path_assumed: false,
+                visual: Some(RED.to_owned().try_into().expect("visual token")),
+            }],
+            ..OccurrenceAppearances::default()
+        };
+        let unstated = crate::test_support::with_decode_context(|ctx| {
+            bind(
+                ctx,
+                &mut ir,
+                &parents,
+                &HashMap::from([(CARRIER, (STREAM, 1)), (NESTED, (stream, 2))]),
+                &appearances,
+            )
+        })
+        .expect("bind the occurrence appearance");
+        assert_eq!(ir.model.appearance_bindings.len(), bindings, "{stream}");
+        assert_eq!(unstated.native, 1 - bindings, "{stream}");
+    }
 }
 
 /// The greater origin holds in either order.

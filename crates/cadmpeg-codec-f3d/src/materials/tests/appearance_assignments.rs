@@ -295,12 +295,11 @@ fn modern_body_appearance_is_not_a_face_assignment() {
     assert!(crate::materials::face_appearance_assignments(&bytes).is_empty());
 }
 
-/// A body-presentation record gives its body an appearance of its own unless
-/// the token of the body names the appearance of the material. That it does is
-/// stated by the appearance library id alone.
+/// The appearance library id alone states that a body has an appearance of its
+/// own. The physical-material library id leaves open whether it has one.
 #[test]
 fn a_body_record_states_or_assumes_an_appearance_of_the_body() {
-    use super::super::occurrences::OwnAppearance::{Assumed, Set};
+    use super::super::occurrences::OwnAppearance::{Assumed, Set, Unclear};
     use crate::records::presentation::{
         APPEARANCE_LIBRARY_ID, MODERN_APPEARANCE_LIBRARY_IDS, PHYSICAL_MATERIAL_LIBRARY_ID,
     };
@@ -318,7 +317,8 @@ fn a_body_record_states_or_assumes_an_appearance_of_the_body() {
         ),
         (MODERN_APPEARANCE_LIBRARY_IDS[0], 985, vec![(985, Assumed)]),
         (USER_LIBRARY, 985, vec![(985, Assumed)]),
-        (PHYSICAL_MATERIAL_LIBRARY_ID, 985, Vec::new()),
+        (PHYSICAL_MATERIAL_LIBRARY_ID, 985, vec![(985, Unclear)]),
+        (PHYSICAL_MATERIAL_LIBRARY_ID, 986, vec![(986, Unclear)]),
     ] {
         let strings = [
             PHYSICAL_MATERIAL_LIBRARY_ID,
@@ -344,13 +344,12 @@ fn a_body_record_states_or_assumes_an_appearance_of_the_body() {
 /// the body.
 #[test]
 fn a_preset_of_another_material_is_not_the_appearance_of_the_material() {
-    use super::super::MaterialSource::{Asset, OtherMaterial};
     use crate::records::presentation::PHYSICAL_MATERIAL_LIBRARY_ID;
 
     const ASSET: &str = "99999999-8888-8777-A666-555555555555";
     for (preset, expected) in [
-        ("PrismMaterial-018_physmat_aspects:Prism-256", Asset(ASSET)),
-        ("PrismMaterial-080_physmat_aspects:Prism-115", OtherMaterial),
+        ("PrismMaterial-018_physmat_aspects:Prism-256", false),
+        ("PrismMaterial-080_physmat_aspects:Prism-115", true),
     ] {
         let strings = [
             ASSET,
@@ -363,21 +362,7 @@ fn a_preset_of_another_material_is_not_the_appearance_of_the_material() {
         .into_iter()
         .map(|value| (0, value.to_owned()))
         .collect::<Vec<_>>();
-        assert_eq!(super::super::material_source(&strings, 3), Some(expected));
+        let other = super::super::preset_names_another_material(&strings, 3);
+        assert_eq!(other, expected, "{preset}");
     }
-}
-
-#[test]
-fn bodies_of_one_material_with_two_appearances_are_unclear() {
-    let body = |entity: u64, asset: &str, token: &str| (entity, asset.to_owned(), token.to_owned());
-    let bodies = [
-        body(1, "steel", "a"),
-        body(2, "steel", "b"),
-        body(3, "brass", "a"),
-        body(4, "brass", "a"),
-    ];
-    assert_eq!(
-        super::super::bodies_beside_another_appearance(&bodies),
-        [1, 2]
-    );
 }

@@ -16,6 +16,7 @@ use cadmpeg_ir::CadIr;
 use super::AppearanceIndex;
 use crate::bytes::{lp_utf16_bounded, take_reference, Reference};
 use crate::loss::F3dLossCode;
+use crate::records::body_ownership::COMPONENT_GUID;
 use crate::records::feature::assembly_features::OCCURRENCE_PLACEMENT_TYPE_GUID;
 use crate::records::presentation::{APPEARANCE_LIBRARY_ID, PHYSICAL_MATERIAL_LIBRARY_ID};
 use crate::records::references::DesignVisualToken;
@@ -24,6 +25,8 @@ use crate::records::references::DesignVisualToken;
 pub(super) const TYPE_GUID: &str = "10506394-5BEB-4090-9B33-CF4AC5EBF26D";
 /// The type version whose record grammar is settled.
 const TYPE_VERSION: u32 = 2;
+/// The type version of an occurrence record that a record names.
+const OCCURRENCE_TYPE_VERSION: u32 = 2;
 /// Bytes of the indexed header.
 const RECORD_INDEX_END: usize = 11;
 /// Bytes of the indexed header and the eight zero bytes after it.
@@ -48,14 +51,15 @@ struct OccurrenceAppearance {
     /// The members of the record are other occurrences than those of its
     /// path. That the path alone counts is assumed.
     path_assumed: bool,
-    visual: DesignVisualToken,
+    /// `None` for an appearance of a library that the decoder does not read.
+    visual: Option<DesignVisualToken>,
 }
 
 /// Whether a body has an appearance of its own. The greater one of two holds.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum OwnAppearance {
-    /// Bodies with one material show several appearances. That this one is the
-    /// appearance of the material is assumed.
+    /// The physical-material library id follows the visual token of the body.
+    /// That the appearance is that of the material is assumed.
     Unclear,
     /// Another library id follows it, or the record names another body. That
     /// the appearance is set on the body is assumed.
@@ -94,7 +98,7 @@ impl Unstated {
         }
         if self.unclear != 0 {
             losses.push(F3dLossCode::OccurrenceAppearanceAssumed.note(format!(
-                "{} body or bodies take the appearance of an occurrence, although bodies with their material show several appearances; that none is set on them is assumed (DR-4246).",
+                "{} body or bodies take the appearance of an occurrence in place of one of the physical-material library; that this is the appearance of their material, and none is set on them, is assumed (DR-4246).",
                 self.unclear
             )));
         }
@@ -128,7 +132,7 @@ pub(crate) struct OccurrenceAppearances {
     unread: usize,
     /// Records that name the physical-material library.
     materials: usize,
-    /// Bodies with an appearance of their own.
+    /// Bodies that have, or can have, an appearance of their own.
     own: BTreeMap<BodyId, OwnAppearance>,
 }
 
@@ -155,7 +159,7 @@ enum Statement {
     Set {
         occurrences: NamedOccurrences,
         path_assumed: bool,
-        visual: DesignVisualToken,
+        visual: Option<DesignVisualToken>,
     },
     /// The occurrence shows the appearance of the material.
     Material,
@@ -182,23 +186,29 @@ pub(super) fn read_stream(
     if versions.is_empty() {
         return Ok(out);
     }
-    let placements = metadata
-        .types
-        .iter()
-        .filter(|row| {
-            row.type_guid
-                .as_str()
-                .eq_ignore_ascii_case(OCCURRENCE_PLACEMENT_TYPE_GUID)
-        })
-        .flat_map(|row| row.entities.values().copied())
-        .collect::<HashSet<u64>>();
+    let records_of = |guid: &str, version: Option<u32>| {
+        metadata
+            .types
+            .iter()
+            .filter(|row| row.type_guid.as_str().eq_ignore_ascii_case(guid))
+            .filter(|row| version.is_none_or(|version| row.version == version))
+            .flat_map(|row| row.entities.values().copied())
+            .collect::<HashSet<u64>>()
+    };
+    let named = NamedRecords {
+        occurrences: records_of(
+            OCCURRENCE_PLACEMENT_TYPE_GUID,
+            Some(OCCURRENCE_TYPE_VERSION),
+        ),
+        components: records_of(COMPONENT_GUID, None),
+    };
     let stream = crate::ids::native_scope(stream_name);
     for frame in crate::metastream::primary_record_frames(metadata, bytes.len())? {
         let Some(version) = versions.get(&frame.entity_id) else {
             continue;
         };
         let statement = (*version == TYPE_VERSION)
-            .then(|| read_record(&bytes[frame.start..frame.end], &placements))
+            .then(|| read_record(&bytes[frame.start..frame.end], &named))
             .flatten();
         match statement {
             Some(Statement::Set {
@@ -239,9 +249,14 @@ fn text(record: &[u8], at: &mut usize, least: usize) -> Option<String> {
     Some(value)
 }
 
-/// Read one version-2 record. `placements` are the occurrence records of the
-/// stream.
-fn read_record(record: &[u8], placements: &HashSet<u64>) -> Option<Statement> {
+/// The records of a stream that an occurrence-appearance record can name.
+struct NamedRecords {
+    occurrences: HashSet<u64>,
+    components: HashSet<u64>,
+}
+
+/// Read one version-2 record. `named` are the records of its stream.
+fn read_record(record: &[u8], named: &NamedRecords) -> Option<Statement> {
     let mut at = HEADER_LEN;
     if record.get(RECORD_INDEX_END..at)? != [0; HEADER_LEN - RECORD_INDEX_END]
         || record.get(at) != Some(&1)
@@ -253,8 +268,10 @@ fn read_record(record: &[u8], placements: &HashSet<u64>) -> Option<Statement> {
     for _ in 0..u32_at(record, &mut at)? {
         let target = local_target(record, &mut at)?;
         u32_at(record, &mut at)?;
-        if placements.contains(&target) {
+        if named.occurrences.contains(&target) {
             members.push(u32::try_from(target).ok()?);
+        } else if !named.components.contains(&target) {
+            return None;
         }
     }
     // Two zero bytes and an RGBA colour.
@@ -265,11 +282,11 @@ fn read_record(record: &[u8], placements: &HashSet<u64>) -> Option<Statement> {
     local_target(record, &mut at)?;
     at += 1;
     let visual = DesignVisualToken::try_from(text(record, &mut at, 1)?).ok()?;
-    match text(record, &mut at, 1)?.as_str() {
-        APPEARANCE_LIBRARY_ID => {}
+    let visual = match text(record, &mut at, 1)?.as_str() {
+        APPEARANCE_LIBRARY_ID => Some(visual),
         PHYSICAL_MATERIAL_LIBRARY_ID => return Some(Statement::Material),
-        _ => return None,
-    }
+        _ => None,
+    };
     // The display name and the preset.
     text(record, &mut at, 0)?;
     text(record, &mut at, 0)?;
@@ -327,7 +344,12 @@ impl<'a> Named<'a> {
             let first = *map
                 .entry((appearance.stream.as_str(), path))
                 .or_insert(record);
-            if first != record && set[first].visual.matches(&appearance.visual) {
+            let repeats_first = set[first]
+                .visual
+                .as_ref()
+                .zip(appearance.visual.as_ref())
+                .is_some_and(|(first, visual)| first.matches(visual));
+            if first != record && repeats_first {
                 repeats.insert(record);
             }
         }
@@ -372,7 +394,7 @@ fn instance<'a>(
 
 /// Bind each occurrence appearance to the body instances that show it: those
 /// inside the occurrence whose body has no appearance of its own, and whose
-/// path holds no nearer occurrence with an appearance. Where every instance of
+/// path holds no nearer occurrence with an appearance, read or not. Where every instance of
 /// a body shows one appearance, the body takes one binding without a path.
 ///
 /// The occurrences of `ir` are the expanded instances, whose `parents` name
@@ -401,7 +423,10 @@ pub(crate) fn bind(
         .set
         .iter()
         .map(|set| {
-            let appearance = index.visual_token(&ir.model.appearances, &set.visual, None)?;
+            let Some(visual) = &set.visual else {
+                return Ok(None);
+            };
+            let appearance = index.visual_token(&ir.model.appearances, visual, None)?;
             Ok(appearance.map(|appearance| appearance.id.clone()))
         })
         .collect::<Result<Vec<Option<AppearanceId>>, CodecError>>()?;
@@ -446,7 +471,12 @@ pub(crate) fn bind(
         let Some(&(stream, _)) = keys.first() else {
             continue;
         };
-        let records = keys.iter().map(|(_, record)| *record).collect::<Vec<_>>();
+        // A record names occurrences of its own stream.
+        let records = keys
+            .iter()
+            .take_while(|(of, _)| *of == stream)
+            .map(|(_, record)| *record)
+            .collect::<Vec<_>>();
         // The records at or above the instance, nearest first.
         let above = (1..=records.len())
             .rev()
