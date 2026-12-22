@@ -34,7 +34,7 @@ fn a_helix_names_the_circle_of_its_input_sketch() {
     );
     let (ir, read) = super::super::state_zero::read_fixture_for(ir);
     let mut native = crate::test_support::native::load_under(
-        ir.native.namespace("sldprt").unwrap(),
+        ir.native.namespace_any("sldprt").unwrap(),
         cadmpeg_core::decode::ResourceLimits::default(),
         ir.tolerances.linear,
     )
