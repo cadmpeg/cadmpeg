@@ -3241,7 +3241,7 @@ pub(crate) mod loft_rail_list_trailer {
 /// Spec §3.1. Record length 12 B.
 ///
 /// ```text
-/// Offsets are relative to the first byte of the Loft scope body. A reference follows the head at offset 12.
+/// Offsets are relative to the first byte of an end condition of the Loft scope body. A reference follows the head at offset 12.
 /// ```
 pub(crate) mod loft_scope_body_head {
     /// Record length in bytes. Spec §3.1.
