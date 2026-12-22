@@ -109,6 +109,9 @@ pub(crate) struct Frame {
     pub(crate) owner_registration: &'static str,
     /// The record index of the companion that holds the frame.
     pub(crate) holding_companion: u32,
+    /// Bytes that the owned payload of the holding companion stops short
+    /// of the parameter owner.
+    pub(crate) payload_shortfall: u64,
     pub(crate) stored_member_count: Option<u32>,
     pub(crate) returns: Vec<u32>,
     pub(crate) return_type: &'static str,
@@ -144,6 +147,7 @@ impl Default for Frame {
             owner_type: OWNER_TYPE,
             owner_registration: OWNER_TYPE,
             holding_companion: COMPANION,
+            payload_shortfall: 0,
             stored_member_count: None,
             returns: vec![SECOND, FIRST],
             return_type: POINT,
@@ -323,7 +327,7 @@ impl Frame {
         let (bytes, owner_offset) = self.stream();
         let dimension = parameter(owner_offset, self.kind);
         let owners = [owner(owner_offset, dimension.record_index)];
-        let companions = [companion(self.holding_companion)];
+        let companions = [self.holder()];
         let points = [point(FIRST), point(SECOND)];
         let parameters = [dimension];
         let headers = self
@@ -358,7 +362,7 @@ impl Frame {
         let (bytes, owner_offset) = self.stream();
         let dimension = parameter(owner_offset, self.kind);
         let owners = [owner(owner_offset, dimension.record_index)];
-        let companions = [companion(self.holding_companion)];
+        let companions = [self.holder()];
         let points = [point(FIRST), point(SECOND)];
         let parameters = [dimension];
         let headers = [sketch(SKETCH)];
@@ -378,6 +382,31 @@ impl Frame {
             decode_typed_dimension_frames(&inputs, &headers, &mut losses).unwrap();
             losses.into_iter().map(|loss| loss.code).collect()
         })
+    }
+
+    /// The companion that holds the frame, with its owned payload.
+    fn holder(&self) -> DesignParameterCompanion {
+        let (_, owner_offset) = self.stream();
+        companion(
+            self.holding_companion,
+            owner_offset - self.payload_shortfall,
+        )
+    }
+
+    /// The native records of the fixture document with the frames that the
+    /// reader admits.
+    pub(crate) fn native(&self) -> crate::native::F3dNative {
+        let (_, owner_offset) = self.stream();
+        let dimension = parameter(owner_offset, self.kind);
+        crate::native::F3dNative {
+            design_parameter_owners: vec![owner(owner_offset, dimension.record_index)],
+            design_parameters: vec![dimension],
+            design_parameter_companions: vec![self.holder()],
+            sketch_points: vec![point(FIRST), point(SECOND)],
+            design_entity_headers: vec![sketch(SKETCH)],
+            design_dimension_annotation_frames: self.decode(),
+            ..Default::default()
+        }
     }
 
     pub(crate) fn is_refused(&self) -> bool {
@@ -419,7 +448,10 @@ pub(crate) fn owner(owner_offset: u64, parameter_record_index: u32) -> DesignPar
     .unwrap()
 }
 
-pub(crate) fn companion(record_index: u32) -> DesignParameterCompanion {
+/// Companion `record_index`, whose owned payload runs from the end of the
+/// stream prefix to the parameter owner at `owner_offset`.
+pub(crate) fn companion(record_index: u32, owner_offset: u64) -> DesignParameterCompanion {
+    let start = u64::try_from(PAYLOAD).unwrap();
     DesignParameterCompanion::unbound(
         format!(
             "{}:parameter-companion#{record_index}",
@@ -432,6 +464,11 @@ pub(crate) fn companion(record_index: u32) -> DesignParameterCompanion {
         std::num::NonZeroU64::MIN,
         0,
     )
+    .bound(crate::records::parameters::DesignCompanionPayload::new(
+        start,
+        owner_offset - start,
+        Vec::new(),
+    ))
 }
 
 /// The annotation part of a frame of `kind`: the measurement, the 18-byte

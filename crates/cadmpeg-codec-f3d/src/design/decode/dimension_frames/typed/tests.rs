@@ -471,3 +471,60 @@ fn a_paired_part_off_its_fixed_values_keeps_the_native_dimension() {
         assert!(frame.is_refused());
     }
 }
+
+/// The native-link findings that validation gives the annotation frames of
+/// `native`.
+fn frame_findings(native: crate::native::F3dNative) -> Vec<cadmpeg_ir::report::check::Finding> {
+    let frames = native
+        .design_dimension_annotation_frames
+        .iter()
+        .map(|frame| frame.id.clone())
+        .collect::<Vec<_>>();
+    let mut ir = cadmpeg_ir::CadIr::empty();
+    crate::test_support::native_fixture::add_empty_f3d_native(&mut ir);
+    crate::test_support::native_fixture::update_f3d_native(&mut ir, |stored| *stored = native);
+    crate::test_support::with_decode_context(|decode| {
+        crate::validate::validate_native(decode, &ir).unwrap()
+    })
+    .into_iter()
+    .filter(|finding| {
+        finding.check == cadmpeg_ir::report::check::Check::NativeLinks
+            && finding
+                .entity
+                .as_ref()
+                .is_some_and(|entity| frames.contains(entity))
+    })
+    .collect()
+}
+
+#[test]
+fn a_typed_frame_that_the_reader_admits_passes_native_validation() {
+    for frame in [
+        Frame::of_kind(Kind::Linear),
+        Frame::of_kind(Kind::Angular),
+        Frame::of_kind(Kind::Diameter),
+        Frame::of_kind(Kind::Radial),
+        Frame {
+            flag: 1,
+            ..Frame::default()
+        },
+    ] {
+        let native = frame.native();
+        assert_eq!(native.design_dimension_annotation_frames.len(), 1);
+        let findings = frame_findings(native);
+        assert!(findings.is_empty(), "{findings:#?}");
+    }
+    let mut native = Frame::default().native();
+    native.design_dimension_annotation_frames[0].owner_reference = UNDECODED_POINT;
+    assert_eq!(frame_findings(native).len(), 1);
+}
+
+#[test]
+fn a_paired_part_past_the_owned_payload_keeps_the_native_dimension() {
+    assert!(!Frame::default().is_refused());
+    assert!(Frame {
+        payload_shortfall: 1,
+        ..Frame::default()
+    }
+    .is_refused());
+}

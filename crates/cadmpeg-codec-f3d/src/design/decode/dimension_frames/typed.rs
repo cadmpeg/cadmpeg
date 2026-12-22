@@ -10,8 +10,8 @@ use cadmpeg_core::CodecError;
 
 use super::{
     annotation_property_block, dimension_companion_keys, dimension_geometry_indices,
-    dimension_parameter_index, sketch_entity_indices, CompanionBounds, DimensionDecodeInputs,
-    NullLocus, DIMENSION_PRESENTATION_V3_PAIR_TYPE_GUID, DIMENSION_PRESENTATION_V3_TYPE_GUID,
+    dimension_parameter_index, sketch_entity_indices, DimensionDecodeInputs, NullLocus,
+    DIMENSION_PRESENTATION_V3_PAIR_TYPE_GUID, DIMENSION_PRESENTATION_V3_TYPE_GUID,
 };
 use crate::bytes::{lp_ascii_filtered_view, typed_local_reference, TYPED_LOCAL_REFERENCE_LEN};
 use crate::design::decode::meta::{
@@ -142,15 +142,12 @@ pub(crate) fn decode_typed_dimension_frames(
         parameters,
         owners,
         companions,
-        scopes,
-        headers,
         points,
         curves,
         ..
     } = inputs;
     let parameters = dimension_parameter_index(parameters);
     let dimension_companions = dimension_companion_keys(owners, &parameters);
-    let bounds = CompanionBounds::new(parameters.values().copied(), owners, scopes, headers);
     let geometry = dimension_geometry_indices(points, curves);
     let entities = sketch_entity_indices(entities);
     let types = decode_types(scan)?;
@@ -214,7 +211,17 @@ pub(crate) fn decode_typed_dimension_frames(
         let bytes = scan.entry_bytes(&entry.name)?;
         let mut decoded = HashSet::new();
         for companion in stream_companions {
-            let Some((start, end)) = bounds.interval(companion, bytes.len()) else {
+            let Some(payload) = companion.payload() else {
+                continue;
+            };
+            let Some(start) = usize::try_from(payload.byte_offset()).ok() else {
+                continue;
+            };
+            let Some(end) = usize::try_from(payload.byte_length())
+                .ok()
+                .and_then(|length| start.checked_add(length))
+                .filter(|end| *end <= bytes.len())
+            else {
                 continue;
             };
             let scan_bytes = &bytes[..end
