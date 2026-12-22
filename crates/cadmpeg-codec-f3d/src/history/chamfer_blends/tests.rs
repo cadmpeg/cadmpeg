@@ -137,13 +137,13 @@ fn input() -> AsmHistoricalTopology {
 fn output(first: f64, second: f64) -> AsmHistoricalTopology {
     let mut topology = faces(&[(10, &[30]), (11, &[31]), (12, &[32]), (20, &[30, 31, 32])]);
     let normal = Vector3::new(0.0, first, second);
-    plane(&mut topology, 120, Point3::new(0.0, second, 0.0), normal);
     plane(
         &mut topology,
         110,
         Point3::new(0.0, 0.0, 0.0),
         Vector3::new(0.0, 1.0, 0.0),
     );
+    plane(&mut topology, 120, Point3::new(0.0, second, 0.0), normal);
     topology
 }
 
