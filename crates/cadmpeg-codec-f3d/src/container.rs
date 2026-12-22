@@ -1209,6 +1209,8 @@ fn scan_in<'a, 'h: 'a>(
     mut buffers: Option<&mut ProjectionBuffers<'a, 'h>>,
     workers: usize,
 ) -> Result<ContainerScan<'a>, CodecError> {
+    const WAVE_BYTES: u64 = 64 * 1024 * 1024;
+    const WAVE_ENTRIES: usize = 64;
     #[cfg(test)]
     crate::test_support::scan_counts::record(root);
     let source_image = root.window();
@@ -1243,369 +1245,398 @@ fn scan_in<'a, 'h: 'a>(
     } else {
         1
     };
-    let mut pending = ctx
-        .fork_each_with(
-            cadmpeg_core::decode::ForkOptions {
-                workers,
-                max_inflight_weight: Some(64 * 1024 * 1024),
-            },
-            files,
-            |file| file.compressed_size,
-            |local, file| {
-                let role = classify(&file.name);
-                if skip(role, &file.name) {
-                    stored_payload(source_image, file).ok()?;
-                    return Some((local.take_trace(), Payload::Discard, None));
-                }
-                let view = archive.open(local, &file.name).ok()?;
-                let cache_history_header = scope == ScanScope::Full && !geometry;
-                let framing = matches!(role, ContainerRole::BrepSmbh | ContainerRole::BrepSmb)
-                    .then(|| inspect_brep_with_header(view.window(), cache_history_header));
-                let payload = if scan_only(role, &file.name) {
-                    Payload::Discard
-                } else if file.compression == cadmpeg_container::ZipCompression::Stored {
-                    Payload::Stored(stored_payload(source_image, file).ok()?.window())
-                } else {
-                    let bytes = view.window();
-                    match &framing {
-                        Some(facts) if geometry => Payload::Expanded(facts.solved(bytes).into()),
-                        Some(facts) if defer_history && facts.has_history() => {
-                            Payload::DeferredHistory {
-                                solved: facts.solved(bytes).into(),
-                                len: bytes.len(),
-                            }
-                        }
-                        _ => Payload::Expanded(bytes.into()),
-                    }
-                };
-                // The view stays in the fork's arena. Replay its space allocation at
-                // the directory position where the owned payload gets its new view.
-                Some((local.take_trace(), payload, framing))
-            },
-        )
-        .into_iter();
-
-    for file in files {
-        let role = classify(&file.name);
-        if scope == ScanScope::Configurations
-            && !matches!(role, ContainerRole::Manifest | ContainerRole::DesignConfig)
-            && !(matches!(role, ContainerRole::Bulkstream | ContainerRole::Metastream)
-                && file.name.rsplit('/').nth(1).is_some_and(is_design_segment))
-        {
-            continue;
-        }
-        let name = file.name.clone();
-        if let Ok(range) = file.stored_range() {
-            stored_ranges.insert(name.clone(), range);
-        }
-        let compression = file.compression;
-        let compressed_size = file.compressed_size;
-        let uncompressed_size = file.uncompressed_size;
-        let mut attributes = BTreeMap::new();
-        if let cadmpeg_container::ZipCompression::Unsupported(method) = compression {
-            attributes.insert("compression".to_owned(), format!("{method}"));
-        }
-        if file.encrypted {
-            attributes.insert("encrypted".to_owned(), "true".to_owned());
-        }
-
-        let is_brep = role == ContainerRole::BrepSmbh || role == ContainerRole::BrepSmb;
-        let deferred = defer_members
-            && (is_f3d_name(&name)
-                || std::path::Path::new(&name)
-                    .extension()
-                    .is_some_and(|extension| extension.eq_ignore_ascii_case("f2d")));
-        let discard = scope == ScanScope::Full && !defer_members && scan_only(role, &name);
-        let checkpoint = ctx.checkpoint();
-        let temporary = DecodeArena::new();
-        let staged = pending.next().and_then(|fork| {
-            let (trace, payload, framing) = fork.value;
-            if ctx.accept_trace_rebinding(&trace, |_| true) {
-                Some((payload, framing))
-            } else {
-                pending = Vec::new().into_iter();
-                None
+    let mut wave_start = 0;
+    while wave_start < files.len() {
+        let mut wave_end = wave_start + 1;
+        let mut wave_weight = files[wave_start].uncompressed_size;
+        while wave_end < files.len() && wave_end - wave_start < WAVE_ENTRIES {
+            let next_weight = files[wave_end].uncompressed_size;
+            if wave_weight.saturating_add(next_weight) > WAVE_BYTES {
+                break;
             }
-        });
-        let mut framing = None;
-        let mut solved = None;
-        let opened = if let (Some((payload, facts)), Some(buffers)) =
-            (staged, buffers.as_deref_mut())
-        {
-            framing = facts;
-            let bytes = match payload {
-                Payload::Discard => None,
-                Payload::Stored(bytes) => {
-                    if is_brep {
-                        buffers
-                            .breps
-                            .insert(name.clone(), BrepSource::Borrowed(bytes));
+            wave_weight = wave_weight.saturating_add(next_weight);
+            wave_end += 1;
+        }
+        let wave_files = &files[wave_start..wave_end];
+        let mut pending = ctx
+            .fork_each_with(
+                cadmpeg_core::decode::ForkOptions {
+                    workers,
+                    max_inflight_weight: Some(WAVE_BYTES),
+                },
+                wave_files,
+                |file| file.uncompressed_size,
+                |local, file| {
+                    let role = classify(&file.name);
+                    if skip(role, &file.name) {
+                        stored_payload(source_image, file).ok()?;
+                        return Some((local.take_trace(), Payload::Discard, None));
                     }
-                    Some(bytes)
-                }
-                Payload::Expanded(bytes) if is_brep && geometry => {
-                    solved = Some(bytes);
+                    let view = archive.open(local, &file.name).ok()?;
+                    let cache_history_header = scope == ScanScope::Full && !geometry;
+                    let framing = matches!(role, ContainerRole::BrepSmbh | ContainerRole::BrepSmb)
+                        .then(|| inspect_brep_with_header(view.window(), cache_history_header));
+                    let payload = if scan_only(role, &file.name) {
+                        Payload::Discard
+                    } else if file.compression == cadmpeg_container::ZipCompression::Stored {
+                        Payload::Stored(stored_payload(source_image, file).ok()?.window())
+                    } else {
+                        let bytes = view.window();
+                        match &framing {
+                            Some(facts) if geometry => {
+                                Payload::Expanded(facts.solved(bytes).into())
+                            }
+                            Some(facts) if defer_history && facts.has_history() => {
+                                Payload::DeferredHistory {
+                                    solved: facts.solved(bytes).into(),
+                                    len: bytes.len(),
+                                }
+                            }
+                            _ => Payload::Expanded(bytes.into()),
+                        }
+                    };
+                    // The view stays in the fork's arena. Replay its space allocation at
+                    // the directory position where the owned payload gets its new view.
+                    Some((local.take_trace(), payload, framing))
+                },
+            )
+            .into_iter();
+
+        for file in wave_files {
+            let role = classify(&file.name);
+            if scope == ScanScope::Configurations
+                && !matches!(role, ContainerRole::Manifest | ContainerRole::DesignConfig)
+                && !(matches!(role, ContainerRole::Bulkstream | ContainerRole::Metastream)
+                    && file.name.rsplit('/').nth(1).is_some_and(is_design_segment))
+            {
+                continue;
+            }
+            let name = file.name.clone();
+            if let Ok(range) = file.stored_range() {
+                stored_ranges.insert(name.clone(), range);
+            }
+            let compression = file.compression;
+            let compressed_size = file.compressed_size;
+            let uncompressed_size = file.uncompressed_size;
+            let mut attributes = BTreeMap::new();
+            if let cadmpeg_container::ZipCompression::Unsupported(method) = compression {
+                attributes.insert("compression".to_owned(), format!("{method}"));
+            }
+            if file.encrypted {
+                attributes.insert("encrypted".to_owned(), "true".to_owned());
+            }
+
+            let is_brep = role == ContainerRole::BrepSmbh || role == ContainerRole::BrepSmb;
+            let deferred = defer_members
+                && (is_f3d_name(&name)
+                    || std::path::Path::new(&name)
+                        .extension()
+                        .is_some_and(|extension| extension.eq_ignore_ascii_case("f2d")));
+            let discard = scope == ScanScope::Full && !defer_members && scan_only(role, &name);
+            let checkpoint = ctx.checkpoint();
+            let temporary = DecodeArena::new();
+            let staged = pending.next().and_then(|fork| {
+                let (trace, payload, framing) = fork.value;
+                if ctx.accept_trace_rebinding(&trace, |_| true) {
+                    Some((payload, framing))
+                } else {
+                    pending = Vec::new().into_iter();
                     None
                 }
-                Payload::DeferredHistory {
-                    solved: solved_bytes,
-                    len,
-                } => {
-                    solved = Some(solved_bytes);
-                    buffers.breps.insert(
-                        name.clone(),
-                        BrepSource::deferred(
-                            Arc::clone(&archive),
-                            name.clone(),
-                            checkpoint.clone(),
-                            len,
-                        ),
-                    );
-                    deferred_breps.insert(name.clone(), checkpoint.clone());
-                    None
-                }
-                Payload::Expanded(bytes) => Some(buffers.design.alloc(bytes)),
-            };
-            let view = bytes
-                .map(|bytes| {
-                    checkpoint.resume(&temporary).register_slice(
-                        View::over_retained(bytes),
-                        cadmpeg_core::decode::ByteRange {
-                            start: 0,
-                            end: u64_from_index(bytes.len()),
-                        },
-                    )
-                })
-                .transpose()?;
-            Ok(view)
-        } else {
-            ctx.run_part(|| {
-                if skip(role, &name) {
-                    stored_payload(source_image, file).map(|_| None)
-                } else if geometry
-                    && is_brep
-                    && compression != cadmpeg_container::ZipCompression::Stored
-                {
-                    ctx.with_arena(&temporary, |local| {
-                        let view = archive.open(local, &name)?;
-                        let facts = inspect_brep(view.window());
-                        solved = Some(facts.solved(view.window()).into());
-                        framing = Some(facts);
-                        Ok(None)
-                    })
-                } else if deferred || discard {
-                    ctx.with_arena(&temporary, |local| {
-                        archive.open(local, &file.name).map(|_| None)
-                    })
-                } else if let Some(buffers) = buffers.as_deref_mut() {
-                    if is_brep {
-                        if file.compression == cadmpeg_container::ZipCompression::Stored {
-                            let view = archive.open(ctx, &file.name)?;
+            });
+            let mut framing = None;
+            let mut solved = None;
+            let opened = if let (Some((payload, facts)), Some(buffers)) =
+                (staged, buffers.as_deref_mut())
+            {
+                framing = facts;
+                let bytes = match payload {
+                    Payload::Discard => None,
+                    Payload::Stored(bytes) => {
+                        if is_brep {
                             buffers
                                 .breps
-                                .insert(name.clone(), BrepSource::Borrowed(view.window()));
-                            Ok(Some(view))
-                        } else {
-                            let view = ctx
-                                .with_arena(&temporary, |local| archive.open(local, &file.name))?;
-                            let cache_history_header = scope == ScanScope::Full && !geometry;
-                            let facts =
-                                inspect_brep_with_header(view.window(), cache_history_header);
-                            if facts.has_history() {
-                                let bytes = view.window();
-                                let len = bytes.len();
-                                solved = Some(facts.solved(bytes).into());
-                                buffers.breps.insert(
-                                    name.clone(),
-                                    BrepSource::deferred(
-                                        Arc::clone(&archive),
-                                        name.clone(),
-                                        checkpoint.clone(),
-                                        len,
-                                    ),
-                                );
-                                deferred_breps.insert(name.clone(), checkpoint.clone());
-                                framing = Some(facts);
-                                Ok(None)
-                            } else {
-                                let stored = buffers.design.alloc(view.window().into());
-                                let local = checkpoint.resume(&temporary);
-                                let view = local.register_slice(
-                                    View::over_retained(stored),
-                                    cadmpeg_core::decode::ByteRange {
-                                        start: 0,
-                                        end: u64_from_index(stored.len()),
-                                    },
-                                )?;
-                                local.take_trace();
-                                framing = Some(facts);
+                                .insert(name.clone(), BrepSource::Borrowed(bytes));
+                        }
+                        Some(bytes)
+                    }
+                    Payload::Expanded(bytes) if is_brep && geometry => {
+                        solved = Some(bytes);
+                        None
+                    }
+                    Payload::Expanded(bytes) if is_brep && defer_history => {
+                        solved = Some(bytes);
+                        None
+                    }
+                    Payload::DeferredHistory {
+                        solved: solved_bytes,
+                        len,
+                    } => {
+                        solved = Some(solved_bytes);
+                        buffers.breps.insert(
+                            name.clone(),
+                            BrepSource::deferred(
+                                Arc::clone(&archive),
+                                name.clone(),
+                                checkpoint.clone(),
+                                len,
+                            ),
+                        );
+                        deferred_breps.insert(name.clone(), checkpoint.clone());
+                        None
+                    }
+                    Payload::Expanded(bytes) => Some(buffers.design.alloc(bytes)),
+                };
+                let view = bytes
+                    .map(|bytes| {
+                        checkpoint.resume(&temporary).register_slice(
+                            View::over_retained(bytes),
+                            cadmpeg_core::decode::ByteRange {
+                                start: 0,
+                                end: u64_from_index(bytes.len()),
+                            },
+                        )
+                    })
+                    .transpose()?;
+                Ok(view)
+            } else {
+                ctx.run_part(|| {
+                    if skip(role, &name) {
+                        stored_payload(source_image, file).map(|_| None)
+                    } else if geometry
+                        && is_brep
+                        && compression != cadmpeg_container::ZipCompression::Stored
+                    {
+                        ctx.with_arena(&temporary, |local| {
+                            let view = archive.open(local, &name)?;
+                            let facts = inspect_brep(view.window());
+                            solved = Some(facts.solved(view.window()).into());
+                            framing = Some(facts);
+                            Ok(None)
+                        })
+                    } else if deferred || discard {
+                        ctx.with_arena(&temporary, |local| {
+                            archive.open(local, &file.name).map(|_| None)
+                        })
+                    } else if let Some(buffers) = buffers.as_deref_mut() {
+                        if is_brep {
+                            if file.compression == cadmpeg_container::ZipCompression::Stored {
+                                let view = archive.open(ctx, &file.name)?;
+                                buffers
+                                    .breps
+                                    .insert(name.clone(), BrepSource::Borrowed(view.window()));
                                 Ok(Some(view))
+                            } else {
+                                let view = ctx.with_arena(&temporary, |local| {
+                                    archive.open(local, &file.name)
+                                })?;
+                                let cache_history_header = scope == ScanScope::Full && !geometry;
+                                let facts =
+                                    inspect_brep_with_header(view.window(), cache_history_header);
+                                if facts.has_history() {
+                                    let bytes = view.window();
+                                    let len = bytes.len();
+                                    solved = Some(facts.solved(bytes).into());
+                                    buffers.breps.insert(
+                                        name.clone(),
+                                        BrepSource::deferred(
+                                            Arc::clone(&archive),
+                                            name.clone(),
+                                            checkpoint.clone(),
+                                            len,
+                                        ),
+                                    );
+                                    deferred_breps.insert(name.clone(), checkpoint.clone());
+                                    framing = Some(facts);
+                                    Ok(None)
+                                } else if defer_history {
+                                    solved = Some(view.window().into());
+                                    framing = Some(facts);
+                                    Ok(None)
+                                } else {
+                                    let stored = buffers.design.alloc(view.window().into());
+                                    let local = checkpoint.resume(&temporary);
+                                    let view = local.register_slice(
+                                        View::over_retained(stored),
+                                        cadmpeg_core::decode::ByteRange {
+                                            start: 0,
+                                            end: u64_from_index(stored.len()),
+                                        },
+                                    )?;
+                                    local.take_trace();
+                                    framing = Some(facts);
+                                    Ok(Some(view))
+                                }
                             }
+                        } else {
+                            ctx.with_arena(buffers.design, |local| {
+                                archive.open(local, &file.name).map(Some)
+                            })
                         }
                     } else {
-                        ctx.with_arena(buffers.design, |local| {
-                            archive.open(local, &file.name).map(Some)
-                        })
+                        archive.open(ctx, &file.name).map(Some)
                     }
-                } else {
-                    archive.open(ctx, &file.name).map(Some)
+                })?
+            };
+            let view = match opened {
+                Ok(view) => {
+                    if deferred {
+                        deferred_members.insert(name.clone(), checkpoint);
+                    } else if discard {
+                        scanned_names.push(name.clone());
+                    }
+                    view
                 }
-            })?
-        };
-        let view = match opened {
-            Ok(view) => {
-                if deferred {
-                    deferred_members.insert(name.clone(), checkpoint);
-                } else if discard {
-                    scanned_names.push(name.clone());
-                }
-                view
-            }
-            Err(error)
-                if matches!(
-                    role,
-                    ContainerRole::Preview
-                        | ContainerRole::Image
-                        | ContainerRole::OgsCache
-                        | ContainerRole::Other
-                        | ContainerRole::BrepSmb
-                        | ContainerRole::BrepSmbh
-                ) || matches!(
-                    error,
-                    CodecError::ResourceLimit(ResourceLimit {
-                        scope: LimitScope::Part,
-                        ..
-                    })
-                ) =>
-            {
-                let stored = stored_payload(source_image, file)?;
-                attributes.insert("payload_error".to_owned(), error.to_string());
-                // The source image record keeps every stored byte of the archive.
-                let mut part = Part::new(
-                    "f3d",
-                    ENTRY_PART,
-                    stored,
-                    held_classes(role).iter().copied(),
-                )
-                .named(name.as_str())
-                .digest_only();
-                if let Some(stream) = stream {
-                    part = part.in_stream(stream.clone());
-                }
-                let cause = Cause::Unreadable.of(&error);
-                let part = ctx.give_up_part(part, cause, error)?;
-                // Two directory entries can name one stored span.
-                if given_up
-                    .iter()
-                    .all(|kept: &GivenUpPart| kept.id() != part.id())
+                Err(error)
+                    if matches!(
+                        role,
+                        ContainerRole::Preview
+                            | ContainerRole::Image
+                            | ContainerRole::OgsCache
+                            | ContainerRole::Other
+                            | ContainerRole::BrepSmb
+                            | ContainerRole::BrepSmbh
+                    ) || matches!(
+                        error,
+                        CodecError::ResourceLimit(ResourceLimit {
+                            scope: LimitScope::Part,
+                            ..
+                        })
+                    ) =>
                 {
-                    given_up.push(part);
+                    let stored = stored_payload(source_image, file)?;
+                    attributes.insert("payload_error".to_owned(), error.to_string());
+                    // The source image record keeps every stored byte of the archive.
+                    let mut part = Part::new(
+                        "f3d",
+                        ENTRY_PART,
+                        stored,
+                        held_classes(role).iter().copied(),
+                    )
+                    .named(name.as_str())
+                    .digest_only();
+                    if let Some(stream) = stream {
+                        part = part.in_stream(stream.clone());
+                    }
+                    let cause = Cause::Unreadable.of(&error);
+                    let part = ctx.give_up_part(part, cause, error)?;
+                    // Two directory entries can name one stored span.
+                    if given_up
+                        .iter()
+                        .all(|kept: &GivenUpPart| kept.id() != part.id())
+                    {
+                        given_up.push(part);
+                    }
+                    None
                 }
-                None
-            }
-            Err(error) => return Err(error),
-        };
-        if let Some(buf) = solved
-            .as_deref()
-            .or_else(|| view.filter(|_| is_brep).map(View::window))
-        {
-            let InspectedBrep {
-                kernel,
-                sha,
-                empty_history,
-                history_boundary,
-                cached_history_header,
-            } = framing.unwrap_or_else(|| {
-                inspect_brep_with_header(buf, scope == ScanScope::Full && !geometry)
-            });
-            let solved_record_limit = kernel.as_ref().and_then(KernelFraming::solved_record_limit);
-            attributes.insert("asm_magic".to_owned(), asm_magic_label(buf));
-            if let Some(h) = kernel.as_ref().and_then(KernelFraming::asm_header) {
-                attributes.insert("asm_width".to_owned(), h.width.to_string());
-                if let Some(v) = h.metadata.save_format_version {
-                    attributes.insert("acis_save_format_version".to_owned(), v.to_string());
+                Err(error) => return Err(error),
+            };
+            if let Some(buf) = solved
+                .as_deref()
+                .or_else(|| view.filter(|_| is_brep).map(View::window))
+            {
+                let InspectedBrep {
+                    kernel,
+                    sha,
+                    empty_history,
+                    history_boundary,
+                    cached_history_header,
+                } = framing.unwrap_or_else(|| {
+                    inspect_brep_with_header(buf, scope == ScanScope::Full && !geometry)
+                });
+                let solved_record_limit =
+                    kernel.as_ref().and_then(KernelFraming::solved_record_limit);
+                attributes.insert("asm_magic".to_owned(), asm_magic_label(buf));
+                if let Some(h) = kernel.as_ref().and_then(KernelFraming::asm_header) {
+                    attributes.insert("asm_width".to_owned(), h.width.to_string());
+                    if let Some(v) = h.metadata.save_format_version {
+                        attributes.insert("acis_save_format_version".to_owned(), v.to_string());
+                    }
+                    if let Some(v) = asm_header::record_count(buf) {
+                        attributes.insert("asm_record_count".to_owned(), v.to_string());
+                    }
+                    if let Some(v) = h.metadata.entity_count {
+                        attributes.insert("asm_entity_count".to_owned(), v.to_string());
+                    }
+                    if let Some(v) = h.metadata.flags {
+                        attributes.insert("asm_flags".to_owned(), v.to_string());
+                    }
+                    if let Some(pf) = &h.metadata.product_family {
+                        attributes.insert("product_family".to_owned(), pf.to_owned());
+                    }
+                    if let Some(pv) = &h.metadata.product_version {
+                        attributes.insert("product_version".to_owned(), pv.to_owned());
+                    }
+                    if let Some(sd) = &h.metadata.save_date {
+                        attributes.insert("save_date".to_owned(), sd.to_owned());
+                    }
+                    if let Some(s) = h.metadata.scale {
+                        attributes.insert("scale".to_owned(), format!("{s}"));
+                    }
+                    if let Some(r) = h.metadata.linear {
+                        attributes.insert("resabs".to_owned(), format!("{r}"));
+                    }
+                    if let Some(r) = h.metadata.angular {
+                        attributes.insert("resnor".to_owned(), format!("{r}"));
+                    }
                 }
-                if let Some(v) = asm_header::record_count(buf) {
-                    attributes.insert("asm_record_count".to_owned(), v.to_string());
+                match solved_record_limit {
+                    Some(offset) => {
+                        attributes
+                            .insert("history_partition_offset".to_owned(), offset.to_string());
+                        attributes.insert("solved_record_len".to_owned(), offset.to_string());
+                    }
+                    None => {
+                        attributes
+                            .insert("history_partition_offset".to_owned(), "none".to_string());
+                    }
                 }
-                if let Some(v) = h.metadata.entity_count {
-                    attributes.insert("asm_entity_count".to_owned(), v.to_string());
-                }
-                if let Some(v) = h.metadata.flags {
-                    attributes.insert("asm_flags".to_owned(), v.to_string());
-                }
-                if let Some(pf) = &h.metadata.product_family {
-                    attributes.insert("product_family".to_owned(), pf.to_owned());
-                }
-                if let Some(pv) = &h.metadata.product_version {
-                    attributes.insert("product_version".to_owned(), pv.to_owned());
-                }
-                if let Some(sd) = &h.metadata.save_date {
-                    attributes.insert("save_date".to_owned(), sd.to_owned());
-                }
-                if let Some(s) = h.metadata.scale {
-                    attributes.insert("scale".to_owned(), format!("{s}"));
-                }
-                if let Some(r) = h.metadata.linear {
-                    attributes.insert("resabs".to_owned(), format!("{r}"));
-                }
-                if let Some(r) = h.metadata.angular {
-                    attributes.insert("resnor".to_owned(), format!("{r}"));
-                }
-            }
-            match solved_record_limit {
-                Some(offset) => {
-                    attributes.insert("history_partition_offset".to_owned(), offset.to_string());
-                    attributes.insert("solved_record_len".to_owned(), offset.to_string());
-                }
-                None => {
-                    attributes.insert("history_partition_offset".to_owned(), "none".to_string());
-                }
-            }
-            attributes.insert("sha256".to_owned(), sha.as_str().to_owned());
+                attributes.insert("sha256".to_owned(), sha.as_str().to_owned());
 
-            breps.push(BrepFacts {
+                breps.push(BrepFacts {
+                    name: name.clone(),
+                    uncompressed_len: uncompressed_size,
+                    kernel,
+                    sha256: sha,
+                    empty_history,
+                    history_boundary,
+                    cached_history_header,
+                });
+                if let (Some(bytes), Some(buffers)) = (solved, buffers.as_deref_mut()) {
+                    scanned_names.push(name.clone());
+                    buffers.solved.insert(name.clone(), bytes);
+                }
+            }
+
+            let declared_storage = if file.encrypted {
+                Ok(EntryStorage::payload_only(
+                    VerbatimLabel::None,
+                    compressed_size,
+                ))
+            } else {
+                compression.storage(compressed_size, uncompressed_size)
+            };
+            let storage = match declared_storage {
+                Ok(storage) => storage,
+                Err(message) => {
+                    attributes.insert(
+                        "storage_declaration".to_owned(),
+                        format!("{message}: {compressed_size}/{uncompressed_size}"),
+                    );
+                    EntryStorage::payload_only(VerbatimLabel::Stored, uncompressed_size)
+                }
+            };
+            entries.push(ContainerEntry {
                 name: name.clone(),
-                uncompressed_len: uncompressed_size,
-                kernel,
-                sha256: sha,
-                empty_history,
-                history_boundary,
-                cached_history_header,
+                role,
+                storage,
+                attributes,
             });
-            if let (Some(bytes), Some(buffers)) = (solved, buffers.as_deref_mut()) {
-                scanned_names.push(name.clone());
-                buffers.solved.insert(name.clone(), bytes);
+            if let Some(view) = view {
+                inflated_entries.insert(name, view);
             }
         }
-
-        let declared_storage = if file.encrypted {
-            Ok(EntryStorage::payload_only(
-                VerbatimLabel::None,
-                compressed_size,
-            ))
-        } else {
-            compression.storage(compressed_size, uncompressed_size)
-        };
-        let storage = match declared_storage {
-            Ok(storage) => storage,
-            Err(message) => {
-                attributes.insert(
-                    "storage_declaration".to_owned(),
-                    format!("{message}: {compressed_size}/{uncompressed_size}"),
-                );
-                EntryStorage::payload_only(VerbatimLabel::Stored, uncompressed_size)
-            }
-        };
-        entries.push(ContainerEntry {
-            name: name.clone(),
-            role,
-            storage,
-            attributes,
-        });
-        if let Some(view) = view {
-            inflated_entries.insert(name, view);
-        }
+        wave_start = wave_end;
     }
 
     // The parse strategy and the dialect row are chosen together, from the same

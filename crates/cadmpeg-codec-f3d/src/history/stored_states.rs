@@ -934,6 +934,7 @@ impl StateReader {
                 head = Some(Err("the state revision work bound is reached".to_owned()));
             }
         }
+        drop(head_decoder);
 
         let Some(Ok((head_id, found))) = head else {
             if head.is_some() {
