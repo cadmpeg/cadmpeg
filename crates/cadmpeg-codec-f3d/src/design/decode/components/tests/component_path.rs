@@ -220,6 +220,7 @@ fn unread_paths_of(records: &[Vec<u8>]) -> usize {
         context_uuid_offset: 12,
         name: None,
         name_offset: None,
+        body_context: None,
     };
     let streams = crate::test_support::zip_fixture::with_scan(&archive, |scan| {
         super::super::decode_local_components(scan, std::slice::from_ref(&space)).unwrap()

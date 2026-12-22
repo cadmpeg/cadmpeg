@@ -784,11 +784,19 @@ fn ambiguous_history_state_ids(histories: &[&AsmHistory]) -> HashSet<i64> {
     ambiguous
 }
 
+/// Whether the BREP stream with the basename `blob` stores `history`.
+pub(super) fn history_of_blob(history: &AsmHistory, blob: &str) -> bool {
+    crate::ids::native_stream(&history.id)
+        .and_then(|stream| stream.strip_prefix(crate::ids::SCHEME_PREFIX))
+        .and_then(|entry| entry.rsplit('/').next())
+        .is_some_and(|basename| crate::ids::encoded_identity_key_component_matches(basename, blob))
+}
+
 /// Select the complete BREP-history set owned by one component context.
 /// `None` means the stream predates component naming-space registrations and
 /// retains the aggregate compatibility path. `Some(empty)` is a known
 /// component with no history-bearing BREP.
-pub(super) fn component_histories<'a>(
+fn component_histories<'a>(
     context_id: &str,
     naming_spaces: &[DesignComponentNamingSpace],
     body_bindings: &[DesignBodyBinding],
@@ -831,21 +839,7 @@ pub(super) fn component_histories<'a>(
     }
     let mut selected = Vec::new();
     for history in histories {
-        let Some(encoded_basename) = crate::ids::native_stream(&history.id)
-            .and_then(|stream| stream.strip_prefix(crate::ids::SCHEME_PREFIX))
-            .and_then(|entry| entry.rsplit('/').next())
-        else {
-            continue;
-        };
-        let mut matches_blob = false;
-        for blob in &blobs {
-            {}
-            if crate::ids::encoded_identity_key_component_matches(encoded_basename, blob) {
-                matches_blob = true;
-                break;
-            }
-        }
-        if matches_blob {
+        if blobs.iter().any(|blob| history_of_blob(history, blob)) {
             selected.push(history);
         }
     }

@@ -464,6 +464,8 @@ struct BodyMapRecord {
     blob_name: String,
     /// Byte offset of the BREP blob name's UTF-16LE code units.
     blob_name_offset: usize,
+    /// The Body container that the typed reference tail names.
+    container: Option<u64>,
     bindings: Vec<BodyBinding>,
 }
 
@@ -758,6 +760,7 @@ fn parse_snapshot_body_map_frame(
             return Ok(Some(BodyMapRecord {
                 blob_name,
                 blob_name_offset: name_at + 4,
+                container: None,
                 bindings,
             }));
         }
@@ -915,6 +918,24 @@ fn body_map_carriers(
         }
     }
     Ok(out)
+}
+
+/// The Body container and the BREP basename of each body map whose tail names
+/// both.
+pub(super) fn container_blobs(
+    bytes: &[u8],
+    meta: &crate::metastream::MetaStream,
+) -> Result<Vec<(u64, String)>, CodecError> {
+    let BodyMapCarriers {
+        maps,
+        zero_pair_named,
+    } = body_map_carriers(bytes, meta)?;
+    Ok(maps
+        .into_iter()
+        .chain(zero_pair_named)
+        .filter(|record| !record.blob_name.is_empty())
+        .filter_map(|record| Some((record.container?, record.blob_name)))
+        .collect())
 }
 
 pub(crate) fn body_bindings(
@@ -1188,7 +1209,7 @@ fn parse_body_map_frame(
             continue;
         }
         if let Some(name) = decode_name(reference.end)? {
-            if typed_name.replace(name).is_some() {
+            if typed_name.replace((name, reference.target)).is_some() {
                 return Err(CodecError::malformed(
                     "F3D Design body-map frame has ambiguous typed reference tails",
                 ));
@@ -1206,7 +1227,8 @@ fn parse_body_map_frame(
     } else {
         None
     };
-    let Some((name_at, blob_name)) = typed_name.or(fixed_name) else {
+    let container = typed_name.as_ref().map(|(_, target)| *target);
+    let Some((name_at, blob_name)) = typed_name.map(|(name, _)| name).or(fixed_name) else {
         return Ok(None);
     };
 
@@ -1230,6 +1252,7 @@ fn parse_body_map_frame(
     Ok(Some(BodyMapRecord {
         blob_name,
         blob_name_offset: name_at + 4,
+        container,
         bindings,
     }))
 }
@@ -1939,6 +1962,7 @@ mod tests {
         BodyMapRecord {
             blob_name: name.to_owned(),
             blob_name_offset: 0,
+            container: None,
             bindings: entities
                 .iter()
                 .enumerate()

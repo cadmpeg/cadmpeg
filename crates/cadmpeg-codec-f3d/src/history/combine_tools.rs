@@ -2,23 +2,24 @@
 //! Bind the tools of a `Combine` that belong to another component than its
 //! target.
 
-use super::binding_histories::scope_index;
+use super::body_recipe_operands::body_link_length_assumed;
 use super::face_resolution::historical_brep_source;
-use super::{projection_was_finalized, selection};
+use super::projection_was_finalized;
+use super::selection::history_of_blob;
 use crate::history_records::fast_map::FastMap;
 use crate::history_records::AsmHistory;
-use crate::records::bodies::DesignBodyBinding;
 use crate::records::feature::scope::DesignParameterScope;
 use crate::records::recipes::{
     ConstructionRecipe, ConstructionRecipeKind, DesignComponentNamingSpace,
 };
 use crate::records::topology::body_recipe::{DesignBodyRecipeOperand, DesignComponentBody};
+use cadmpeg_ir::report::loss::LossNote;
 
 /// Take from each `Combine` tool the body slot that the tool cannot select.
 ///
 /// The context of a body operand names the component that holds its body. A
-/// tool whose context names the history of another component selects no slot
-/// of the history of the `Combine`; it selects the body of that component
+/// tool of another component than the target selects no slot of the history of
+/// the `Combine`; it selects the body of the one history of its component
 /// whose last design link the recipe of the tool stores. No tool selects the
 /// slot of the target.
 pub(crate) fn bind_combine_tools(
@@ -26,13 +27,12 @@ pub(crate) fn bind_combine_tools(
     recipes: &[ConstructionRecipe],
     scopes: &[DesignParameterScope],
     naming_spaces: &[DesignComponentNamingSpace],
-    body_bindings: &[DesignBodyBinding],
     histories: &[AsmHistory],
-) {
+) -> Vec<LossNote> {
+    let mut losses = Vec::new();
     if projection_was_finalized(histories) {
-        return;
+        return losses;
     }
-    let scopes_by_key = scope_index(scopes);
     for operand in operands.iter_mut() {
         operand.component_body = None;
     }
@@ -55,53 +55,44 @@ pub(crate) fn bind_combine_tools(
         };
         let stream = crate::ids::native_stream(&scope.id);
         let find = |record: u32| {
-            positions
+            let position = positions
                 .get(&(stream, scope.record_index, record))
                 .copied()
-                .flatten()
+                .flatten()?;
+            Some((position, operands.get(position)?))
         };
-        let target = find(combine.target_record_index)
-            .and_then(|position| operands.get(position)?.resolved_body_slot);
+        let Some((_, target)) = find(combine.target_record_index) else {
+            continue;
+        };
+        let target_component = component(target, naming_spaces);
         for tool in combine.tools.iter() {
-            let Some(position) = find(tool.record_index) else {
+            let Some((position, operand)) = find(tool.record_index) else {
                 continue;
             };
-            let Some(operand) = operands.get(position) else {
-                continue;
-            };
-            let own = super::body_recipe_operands::body_recipe_operand_state_indexes(
-                operand,
-                &scopes_by_key,
-                histories,
-            )
-            .and_then(|(history, _, _)| histories.get(history));
-            let other = own.and_then(|own| {
-                let named = selection::component_histories(
-                    operand.context_id.as_str(),
-                    naming_spaces,
-                    body_bindings,
-                    histories,
-                )?;
-                match named.as_slice() {
-                    [history] if history.id != own.id => Some(*history),
-                    _ => None,
-                }
+            let other = component(operand, naming_spaces).filter(|tool| {
+                target_component
+                    .as_ref()
+                    .is_some_and(|target| target.record_index != tool.record_index)
             });
-            if let Some(history) = other {
+            if let Some(other) = other {
                 let body = recipe_design_link(operand, recipes).and_then(|link| {
-                    let slot = links
+                    let history = other.history(histories)?;
+                    let (slot, length_assumed) = links
                         .entry(history.id.as_str())
                         .or_insert_with(|| last_design_links(history))
                         .get(&link)
                         .copied()
                         .flatten()?;
-                    Some(DesignComponentBody {
-                        brep_source: historical_brep_source(&history.id)?.to_owned(),
-                        slot,
-                    })
+                    let brep_source = historical_brep_source(&history.id)?.to_owned();
+                    if length_assumed {
+                        losses.push(body_link_length_assumed(&operand.id));
+                    }
+                    Some(DesignComponentBody { brep_source, slot })
                 });
                 separated.push((position, body));
-            } else if target.is_some() && operand.resolved_body_slot == target {
+            } else if operand.resolved_body_slot.is_some()
+                && operand.resolved_body_slot == target.resolved_body_slot
+            {
                 separated.push((position, None));
             }
         }
@@ -117,6 +108,51 @@ pub(crate) fn bind_combine_tools(
         operand.resolved_body_face_slots.clear();
         operand.component_body = body;
     }
+    losses
+}
+
+/// The component that the context of a body operand names.
+struct OperandComponent<'a> {
+    record_index: u64,
+    blob_names: &'a [String],
+}
+
+impl OperandComponent<'_> {
+    /// The history of the component, when it has exactly one.
+    fn history<'h>(&self, histories: &'h [AsmHistory]) -> Option<&'h AsmHistory> {
+        let [blob] = self.blob_names else {
+            return None;
+        };
+        let mut matching = histories
+            .iter()
+            .filter(|history| history_of_blob(history, blob));
+        let history = matching.next()?;
+        matching.next().is_none().then_some(history)
+    }
+}
+
+fn component<'a>(
+    operand: &DesignBodyRecipeOperand,
+    naming_spaces: &'a [DesignComponentNamingSpace],
+) -> Option<OperandComponent<'a>> {
+    let stream = crate::ids::native_stream(&operand.id);
+    let mut matching = naming_spaces
+        .iter()
+        .filter(|space| crate::ids::native_stream(&space.id) == stream)
+        .filter_map(|space| Some((space.component_record_index, space.body_context.as_ref()?)))
+        .filter(|(_, context)| {
+            context
+                .uuid
+                .as_str()
+                .eq_ignore_ascii_case(operand.context_id.as_str())
+        });
+    let (record_index, context) = matching.next()?;
+    matching
+        .all(|(other, _)| other == record_index)
+        .then_some(OperandComponent {
+            record_index,
+            blob_names: &context.blob_names,
+        })
 }
 
 /// The Design id and the selector that the body recipe of `operand` stores.
@@ -139,9 +175,10 @@ fn recipe_design_link(
 }
 
 /// The one body of `history` that has each design link as its last link in
-/// some state, or `None` where several bodies have it.
-fn last_design_links(history: &AsmHistory) -> FastMap<(String, i64), Option<i64>> {
-    let mut links = FastMap::default();
+/// some state, or `None` where several bodies have it, and whether a group of
+/// that link states another length than that of its Design id.
+fn last_design_links(history: &AsmHistory) -> FastMap<(String, i64), Option<(i64, bool)>> {
+    let mut links = FastMap::<(String, i64), Option<(i64, bool)>>::default();
     for link in history
         .states()
         .iter()
@@ -150,12 +187,11 @@ fn last_design_links(history: &AsmHistory) -> FastMap<(String, i64), Option<i64>
     {
         links
             .entry((link.design_id.clone(), link.design_reference))
-            .and_modify(|body| {
-                if *body != Some(link.body) {
-                    *body = None;
-                }
+            .and_modify(|held| match held {
+                Some((body, assumed)) if *body == link.body => *assumed |= link.length_assumed,
+                _ => *held = None,
             })
-            .or_insert(Some(link.body));
+            .or_insert(Some((link.body, link.length_assumed)));
     }
     links
 }

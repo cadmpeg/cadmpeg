@@ -3330,6 +3330,15 @@ fn named_entities<O: MemberOrder>(selection: &Selection<O>) -> Vec<EntityRef> {
         .collect()
 }
 
+/// Whether an entity id names the BREP stream `source`. The id of an entity of
+/// the only model BREP can name no stream.
+fn id_names_brep(id: &str, source: &str) -> bool {
+    id.split_once(":entity#")
+        .and_then(|(namespace, _)| namespace.strip_suffix("/brep"))
+        .and_then(|namespace| namespace.strip_suffix(source))
+        .is_some_and(|namespace| namespace.ends_with("brep/"))
+}
+
 fn entity_matches_slot(id: &str, prefix: &str, brep_source: Option<&str>, slot: i64) -> bool {
     let Some(rest) = id.strip_prefix("f3d:") else {
         return false;
@@ -4130,7 +4139,7 @@ impl FeatureWalker<'_, '_> {
                     EntityKind::Body,
                     slot,
                 )?;
-                return Some((vec![body], Exactness::Derived));
+                return id_names_brep(body.id(), source).then(|| (vec![body], Exactness::Derived));
             }
         }
         let (kind, slots, inferred) = slot_resolution?;

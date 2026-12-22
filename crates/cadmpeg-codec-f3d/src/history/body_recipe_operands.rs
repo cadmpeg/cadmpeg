@@ -313,12 +313,17 @@ pub(crate) fn bind_body_recipe_operand_history_candidates(
         .into_iter()
         .filter_map(|position| operands.get(position))
     {
-        losses.push(F3dLossCode::BodyLinkLengthAssumed.note(format!(
-            "body operand {}: a body group that states a length other than the length of its Design id is assumed to link that Design entity; the operand names its body by this link",
-            operand.id
-        )));
+        losses.push(body_link_length_assumed(&operand.id));
     }
     Ok(losses)
+}
+
+/// The loss of a body operand that names its body by a link whose group
+/// states another length than that of its Design id.
+pub(super) fn body_link_length_assumed(operand: &str) -> LossNote {
+    F3dLossCode::BodyLinkLengthAssumed.note(format!(
+        "body operand {operand}: a body group that states a length other than the length of its Design id is assumed to link that Design entity; the operand names its body by this link"
+    ))
 }
 
 /// The one body slot that a (Design id, Design reference) pair links, and
@@ -467,7 +472,7 @@ fn body_recipe_operand_history_pair_for_scope<'a>(
 }
 
 /// History, state and previous-state indexes of a body recipe operand.
-pub(super) fn body_recipe_operand_state_indexes(
+fn body_recipe_operand_state_indexes(
     operand: &crate::records::topology::body_recipe::DesignBodyRecipeOperand,
     scopes_by_key: &FastMap<(Option<&str>, u32), Option<&DesignParameterScope>>,
     histories: &[AsmHistory],

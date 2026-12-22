@@ -24,6 +24,7 @@ fn space(record: u64, uuid: &str) -> DesignComponentNamingSpace {
         context_uuid_offset: 0,
         name: None,
         name_offset: None,
+        body_context: None,
     }
 }
 

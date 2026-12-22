@@ -4,7 +4,6 @@ use super::bind_combine_tools;
 use crate::history_records::{
     AsmDeltaState, AsmHistoricalBodyDesignLink, AsmHistoricalTopology, AsmHistory,
 };
-use crate::records::bodies::{DesignBodyBinding, DesignBodyBindingWire};
 use crate::records::feature::combine::{
     BooleanKind, DesignCombineBodySelection, DesignCombineDestination, DesignCombineForm,
     DesignCombineOperation, DesignCombineTools,
@@ -15,7 +14,7 @@ use crate::records::feature::scope::{
 use crate::records::identity::RecordedValue;
 use crate::records::recipes::{
     ConstructionRecipe, ConstructionRecipeDesign, ConstructionRecipeKind,
-    ConstructionRecipeSelector, DesignComponentNamingSpace,
+    ConstructionRecipeSelector, DesignComponentBodyContext, DesignComponentNamingSpace,
 };
 use crate::records::topology::body_recipe::{
     DesignBodyRecipeOperand, DesignBodyRecipeOperandDraft, DesignBodyRecipeReference,
@@ -73,6 +72,7 @@ fn history(source: &str, states: &[(i64, Links<'_>)]) -> AsmHistory {
                                     body,
                                     design_id: design_id.into(),
                                     design_reference,
+                                    length_assumed: false,
                                 }
                             })
                             .collect(),
@@ -185,38 +185,26 @@ fn combine() -> DesignParameterScope {
     scope
 }
 
-fn naming_space(record: u64, context: &str) -> DesignComponentNamingSpace {
+fn naming_space(record: u64, context: &str, blobs: &[&str]) -> DesignComponentNamingSpace {
     DesignComponentNamingSpace {
         id: format!("{STREAM}:component-naming-space#{record}"),
         byte_offset: 0,
         component_record_index: record,
-        context_uuid: context.to_owned().try_into().unwrap(),
+        context_uuid: format!("{record:08}-3333-3333-3333-333333333333")
+            .try_into()
+            .unwrap(),
         context_uuid_offset: 0,
         name: None,
         name_offset: None,
+        body_context: Some(DesignComponentBodyContext {
+            uuid: context.to_owned().try_into().unwrap(),
+            uuid_offset: 0,
+            blob_names: blobs
+                .iter()
+                .map(|blob| format!("BREP.{blob}.smbh"))
+                .collect(),
+        }),
     }
-}
-
-fn binding(entity_suffix: u64, source: &str) -> DesignBodyBinding {
-    DesignBodyBinding::try_from(DesignBodyBindingWire {
-        component_owner: None,
-        component_owner_unresolved: false,
-        history_only: false,
-        selector_ordinal: false,
-        consumers: Vec::new(),
-        id: format!("{STREAM}:design-body-binding#0"),
-        stream: "Design/BulkStream.dat".into(),
-        pair_count: 1,
-        pair_ordinal: 0,
-        asm_body_key: 1,
-        asm_body_key_offset: 0,
-        entity_suffix,
-        entity_suffix_offset: 8,
-        blob_name: format!("BREP.{source}.smbh"),
-        blob_name_offset: 16,
-        body: None,
-    })
-    .unwrap()
 }
 
 /// The target and the tool of a `Combine` in the history `a`, after the tool
@@ -242,14 +230,16 @@ fn bound(
         &[recipe(TARGET, "301", 7), recipe(TOOL, "1092", selector)],
         &[combine()],
         naming_spaces,
-        &[binding(20, "a"), binding(40, "b")],
         &histories,
     );
     operands
 }
 
 fn components() -> [DesignComponentNamingSpace; 2] {
-    [naming_space(10, CONTEXTS[0]), naming_space(30, CONTEXTS[1])]
+    [
+        naming_space(10, CONTEXTS[0], &["a"]),
+        naming_space(30, CONTEXTS[1], &["b"]),
+    ]
 }
 
 #[test]
@@ -300,4 +290,29 @@ fn a_tool_of_the_component_of_the_target_selects_another_slot_than_the_target() 
             assert_eq!(tool.component_body, None);
         }
     }
+}
+
+#[test]
+fn a_tool_of_a_component_without_one_history_selects_no_body() {
+    for blobs in [&[][..], &["b", "c"][..], &["c"][..]] {
+        let spaces = [
+            naming_space(10, CONTEXTS[0], &["a"]),
+            naming_space(30, CONTEXTS[1], blobs),
+        ];
+        for slot in [1, 4] {
+            let [_, tool] = bound(CONTEXTS[1], slot, 7, &[(5, "1092", 7)], &spaces);
+            assert_eq!(tool.resolved_body_slot, None);
+            assert_eq!(tool.component_body, None);
+        }
+    }
+}
+
+#[test]
+fn a_context_that_no_definition_stores_leaves_the_slot_of_the_tool() {
+    let mut spaces = components();
+    spaces[1].body_context = None;
+    let [_, tool] = bound(CONTEXTS[1], 4, 7, &[(5, "1092", 7)], &spaces);
+    assert_eq!(tool.resolved_body_slot, Some(4));
+    let [_, tool] = bound(CONTEXTS[1], 1, 7, &[(5, "1092", 7)], &spaces);
+    assert_eq!(tool.resolved_body_slot, None);
 }

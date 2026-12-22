@@ -114,7 +114,6 @@ pub(super) fn validate_body_recipe_operands<'a>(
         &native.construction_recipes,
         &native.design_parameter_scopes,
         &native.design_component_naming_spaces,
-        &native.design_body_bindings,
         &native.asm_histories,
     );
     let expected_operands = expected_operands

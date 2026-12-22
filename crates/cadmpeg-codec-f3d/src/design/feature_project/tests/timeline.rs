@@ -87,6 +87,7 @@ fn history_state_predecessors_are_component_qualified() {
             context_uuid_offset: component_record_index + 12,
             name: None,
             name_offset: None,
+            body_context: None,
         }
     };
     let naming_spaces = [
