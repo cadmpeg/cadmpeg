@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use super::{derived_base_groups, DesignDerivedBaseOwner};
+use super::{derived_base_groups, derived_base_result_scopes, DesignDerivedBaseOwner};
+use crate::records::entity_header::{DesignFeatureTimeline, DesignTimelineFrame};
 use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
 use crate::records::identity::Located;
 use cadmpeg_core::serde_erase::json;
@@ -79,6 +80,56 @@ fn derived_base_scopes_group_by_owner_when_their_states_chain() {
         derived(10, 2, 3, Some(5)),
     ];
     assert_eq!(grouped(&chained), [vec![10], vec![70, 79, 88]]);
+}
+
+/// A timeline of [`STREAM`] whose items are the records `items`.
+fn timeline(items: &[u64]) -> DesignFeatureTimeline {
+    DesignFeatureTimeline::try_new(
+        format!("{STREAM}:design-feature-timeline#0"),
+        DesignTimelineFrame::test_items(
+            0,
+            items
+                .iter()
+                .map(|value| Located {
+                    value: *value,
+                    offset: 0,
+                })
+                .collect(),
+        ),
+        crate::records::references::DesignClassTag::try_from("256".to_owned()).unwrap(),
+        std::num::NonZeroU64::new(1).unwrap(),
+        0,
+        std::num::NonZeroU64::new(1).unwrap(),
+    )
+    .unwrap()
+}
+
+#[test]
+fn a_derive_operation_of_several_scopes_results_in_the_state_of_its_last_scope() {
+    let scopes = [
+        derived(88, 78, 79, Some(50)),
+        derived(70, 62, 77, Some(50)),
+        derived(79, 77, 78, Some(50)),
+        derived(10, 2, 3, Some(5)),
+    ];
+    let results = |items: &[u64]| {
+        derived_base_result_scopes(&scopes, &[timeline(items)])
+            .into_iter()
+            .map(|((stream, first), last)| {
+                assert_eq!(stream, STREAM);
+                (first, last.record_index, last.history_state_id())
+            })
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(results(&[5, 50]), [(70, 88, Some(79))]);
+    assert!(
+        results(&[5]).is_empty(),
+        "the owner of the group is no timeline item"
+    );
+    assert!(
+        results(&[5, 50, 79]).is_empty(),
+        "a scope of the group is a timeline item itself"
+    );
 }
 
 #[test]

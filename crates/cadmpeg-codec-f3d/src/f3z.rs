@@ -539,6 +539,13 @@ fn finalize_result(
                                 .map_err(CodecError::malformed)
                         })
                         .transpose()?;
+                    owner.container_owner = owner
+                        .container_owner
+                        .map(|id| {
+                            cadmpeg_ir::ids::ProductDefinitionId::mint(map(id.as_str()))
+                                .map_err(CodecError::malformed)
+                        })
+                        .transpose()?;
                     Ok((map(id), owner))
                 })
                 .collect::<Result<std::collections::HashMap<_, _>, CodecError>>()?;
