@@ -230,7 +230,7 @@ fn elided_native(native: &cadmpeg_ir::Native) -> serde_json::Value {
     let mut counts = serde_json::Map::new();
     let mut digests = serde_json::Map::new();
     let mut values = serde_json::Map::new();
-    for (format, namespace) in &native.0 {
+    for (format, namespace) in native.iter_any() {
         let mut namespace_counts = serde_json::Map::new();
         let mut namespace_digests = serde_json::Map::new();
         let mut namespace_values = serde_json::Map::new();
@@ -597,7 +597,7 @@ mod native_elision {
     fn one_object_native(name: &str) -> cadmpeg_ir::Native {
         let mut native = cadmpeg_ir::Native::default();
         native
-            .namespace_mut(cadmpeg_ir::codec_id!("fcstd"))
+            .namespace_any_mut(cadmpeg_ir::codec_id!("fcstd"))
             .arenas_mut()
             .insert(
                 cadmpeg_core::nonblank_literal!("objects"),
@@ -611,7 +611,7 @@ mod native_elision {
     fn two_arena_native(object_name: &str, property_name: &str) -> cadmpeg_ir::Native {
         let mut native = one_object_native(object_name);
         native
-            .namespace_mut(cadmpeg_ir::codec_id!("fcstd"))
+            .namespace_any_mut(cadmpeg_ir::codec_id!("fcstd"))
             .arenas_mut()
             .insert(
                 cadmpeg_core::nonblank_literal!("properties"),
@@ -631,7 +631,7 @@ mod native_elision {
     /// other member.
     fn identity_shape(native: &cadmpeg_ir::Native) -> serde_json::Value {
         let mut shape = serde_json::Map::new();
-        for (format, namespace) in &native.0 {
+        for (format, namespace) in native.iter_any() {
             let mut arenas = serde_json::Map::new();
             for (arena, records) in namespace.arenas() {
                 let mut ids = records
@@ -685,7 +685,7 @@ mod native_elision {
         let native = two_arena_native("Box", "Length");
         let block = elided_native(&native);
         for arena in ["objects", "properties"] {
-            let records = &native.0["fcstd"].arenas()[arena];
+            let records = &native.namespace_any("fcstd").unwrap().arenas()[arena];
             assert_eq!(
                 arena_digest(&block, arena),
                 cadmpeg_core::json!(cadmpeg_ir::hash::canonical_json_sha256(
@@ -725,7 +725,7 @@ mod native_elision {
             )
             .unwrap();
             native
-                .namespace_mut(cadmpeg_ir::codec_id!("fcstd"))
+                .namespace_any_mut(cadmpeg_ir::codec_id!("fcstd"))
                 .arenas_mut()
                 .insert(
                     cadmpeg_core::text::NonBlankString::new(arena).unwrap(),
@@ -736,7 +736,7 @@ mod native_elision {
             assert_eq!(before["__arena_counts"]["fcstd"][arena], 1);
             assert_eq!(
                 before["__arena_values"]["fcstd"][arena],
-                json::to_value(&native.0["fcstd"].arenas()[arena]).unwrap()
+                json::to_value(&native.namespace_any("fcstd").unwrap().arenas()[arena]).unwrap()
             );
             let mut after = before.clone();
             after["__arena_values"]["fcstd"][arena][0][frame_field][0][0] =

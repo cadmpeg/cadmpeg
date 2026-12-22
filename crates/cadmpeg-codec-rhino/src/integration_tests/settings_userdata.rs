@@ -91,7 +91,7 @@ fn render_settings_userdata_future_payload_retains_complete_record() {
     let result = decode(bytes);
 
     let render_settings =
-        &result.ir().native.namespace("rhino").unwrap().arenas()["render_settings"];
+        &result.ir().native.namespace_any("rhino").unwrap().arenas()["render_settings"];
     assert_eq!(render_settings.len(), 1);
     let retained = result
         .source_fidelity()
@@ -125,7 +125,7 @@ fn document_length_render_settings_are_retained_without_a_physical_binding() {
             ],
         );
         let result = decode(bytes);
-        let namespace = result.ir().native.namespace("rhino").unwrap();
+        let namespace = result.ir().native.namespace_any("rhino").unwrap();
         assert!(namespace.arenas()["render_settings"].is_empty());
         let retained = result
             .source_fidelity()

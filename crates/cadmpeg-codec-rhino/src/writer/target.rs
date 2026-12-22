@@ -7,6 +7,7 @@ use cadmpeg_ir::codec::write::{
     output_empty, target::ResolvedWrite, ArenaCoverage, ArenaDisposition, ArenaDispositions,
     Consumption, EncodeInput, ExportBody, NativeDisposition, NativeDispositions, WritePath,
 };
+use cadmpeg_ir::native::NativeToken;
 
 use crate::loss::RhinoLossCode;
 use crate::RhinoArchiveVersion;
@@ -40,6 +41,7 @@ fn unjoined_regions(ir: &cadmpeg_ir::CadIr) -> std::collections::BTreeSet<&str> 
 /// catalog is written as the catalog default (§3.4, Refusals, `Inherit`).
 pub(crate) fn plan(
     ctx: &DecodeContext<'_>,
+    token: NativeToken,
     input: EncodeInput<'_>,
     target: &ResolvedWrite<'_>,
 ) -> Result<ExportBody, CodecError> {
@@ -233,7 +235,7 @@ pub(crate) fn plan(
                 consumption: Consumption::NotConsumed,
             },
             ArenaCoverage::Declared(COVERAGE),
-            native_dispositions(input.ir),
+            native_dispositions(token, input.ir),
         );
         body.losses = losses;
         body.notes = vec![format!("3DM archive version {}", version.value())];
@@ -244,10 +246,10 @@ pub(crate) fn plan(
 /// What the archive does with each native record (§3.4, Rule W3): it
 /// regenerates the `rhino` records [`super::omitted_native_records`] does not
 /// name, and holds no record of another format.
-fn native_dispositions(ir: &cadmpeg_ir::CadIr) -> NativeDispositions {
+fn native_dispositions(token: NativeToken, ir: &cadmpeg_ir::CadIr) -> NativeDispositions {
     let mut native = NativeDispositions::dropped("which the Rhino writer does not write");
     native.namespace("rhino", NativeDisposition::Regenerated);
-    if let Some(namespace) = ir.native.namespace("rhino") {
+    if let Some(namespace) = ir.native.own(token) {
         native.drop_records(
             "rhino",
             "that the 3DM writer does not regenerate",

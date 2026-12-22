@@ -7,6 +7,7 @@ use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::expr::Expression;
 use cadmpeg_ir::design::parameter::ParameterDefinition;
+use cadmpeg_ir::native::NativeToken;
 use cadmpeg_ir::CadIr;
 
 use super::frames::DesignRecords;
@@ -34,9 +35,10 @@ pub(in crate::writer::generate) struct Source {
 impl Source {
     pub(in crate::writer::generate) fn new(
         ctx: &DecodeContext<'_>,
+        token: NativeToken,
         target: &CadIr,
     ) -> Result<Self, CodecError> {
-        let Some(namespace) = target.native.namespace("f3d") else {
+        let Some(namespace) = target.native.own(token) else {
             return Ok(Self::default());
         };
         let documents: Vec<DesignConfiguration> =

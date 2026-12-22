@@ -62,7 +62,7 @@ fn f3z_form_evidence_survives_shared_and_distinct_occurrences() {
     let collision = probe
         .ir()
         .native
-        .namespace("f3d")
+        .namespace_any("f3d")
         .unwrap()
         .arenas()
         .values()
@@ -98,7 +98,7 @@ fn f3z_form_evidence_survives_shared_and_distinct_occurrences() {
     assert!(unmerged
         .ir()
         .native
-        .namespace("f3d")
+        .namespace_any("f3d")
         .unwrap()
         .arenas()
         .values()
@@ -207,7 +207,7 @@ fn f3z_form_evidence_survives_shared_and_distinct_occurrences() {
         assert!(decoded
             .ir()
             .native
-            .namespace("f3d")
+            .namespace_any("f3d")
             .unwrap()
             .arenas()
             .values()
@@ -230,7 +230,7 @@ fn f3z_form_evidence_survives_shared_and_distinct_occurrences() {
         assert!(!decoded
             .ir()
             .native
-            .namespace("f3d")
+            .namespace_any("f3d")
             .unwrap()
             .arenas()
             .values()

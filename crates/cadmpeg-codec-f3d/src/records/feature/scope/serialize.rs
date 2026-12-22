@@ -124,6 +124,10 @@ impl Serialize for DesignParameterScope {
         if let Some(extrude) = self.extrude() {
             emit_opt!("extrude_prologue", extrude.extrude_prologue.as_ref());
             emit_opt!(
+                "extrude_side_controls",
+                extrude.extrude_side_controls.as_ref()
+            );
+            emit_opt!(
                 "fixed_extrude_parameters",
                 extrude.fixed_extrude_parameters.as_ref()
             );
