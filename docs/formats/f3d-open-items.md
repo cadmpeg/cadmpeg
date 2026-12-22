@@ -1900,7 +1900,7 @@ A Form scope that fails a condition keeps the membership that the other cage rul
 
 **Need.** A controlled Bend with a changed stationary region and a document-rule radius change, and one with its bend relief off.
 
-**Note.** The decoder takes the angle of each line from its bend-line record. Where a scope has no bend-line records that read, or they disagree with the reference table, it takes the angle from the owner that follows the line group in the table and reports `feature.bend-line-owner-order-assumed`. The native record keeps the control bytes and the position of each line.
+**Note.** The decoder takes the angle of each line from its bend-line record. Where a scope has no bend-line records that read, or they disagree with the reference table, it takes the angle from the owner that follows the line group in the table and reports `feature.bend-line-owner-order-assumed`. The native record keeps the control bytes and the position of each line. The position is the `zone` of the neutral Bend; a Bend whose lines store different positions or a position above 2, or whose bend-line records do not read, has no zone and reports `feature.design-operand-omitted`.
 
 ### DR-160. EdgeFlange corner controls
 

@@ -981,11 +981,40 @@ fn a_refold_names_the_operations_of_its_group() {
     assert_eq!(names(group), [5, i64::from(SCOPE)]);
 }
 
+/// A Bend scope with one bend-line record for each line group, angle owner and
+/// line position of `links`. No link leaves the records unread.
+fn bend_scope(references: &[u32], links: &[(u32, u32, u32)]) -> DesignParameterScope {
+    use crate::records::feature::sheet_metal::fold::{DesignBendLine, DesignBendOperation};
+    let mut bend = scope(DesignFeatureKind::Bend);
+    if !references.is_empty() {
+        bend = referring(bend, references);
+    }
+    let DesignScopePayloadMut::Bend(slot) = bend.payload_mut() else {
+        panic!("a bend scope")
+    };
+    let at = |value| Located { value, offset: 0 };
+    let lines = links
+        .iter()
+        .map(|(line_group, angle_owner, position)| DesignBendLine {
+            record: at(line_group + 8),
+            control_bytes: Located {
+                value: [1, 0].into(),
+                offset: 0,
+            },
+            line_position: at(*position),
+            angle_owner: at(*angle_owner),
+            line_group: at(*line_group),
+        })
+        .collect::<Vec<_>>();
+    *slot = (!lines.is_empty()).then_some(DesignBendOperation { lines });
+    bend
+}
+
 #[test]
 fn a_bend_states_its_line_and_one_positive_angle() {
     let angle = ValueKind::Quantity(Quantity::ANGLE);
     let document = |angles: &[f64]| {
-        let document = Document::new([scope(DesignFeatureKind::Bend)])
+        let document = Document::new([bend_scope(&[], &[(100, 105, 1)])])
             .groups([
                 group(0, 100, &[101], DesignOperandRole::ROLE_0X21),
                 group(1, 110, &[111], DesignOperandRole::ROLE_0X10),
@@ -1052,28 +1081,9 @@ fn two_line_bend(
     links: Option<[(u32, u32); 2]>,
 ) -> Stated {
     use crate::design_v11::parameters::OwnerPlace;
-    use crate::records::feature::sheet_metal::fold::{DesignBendLine, DesignBendOperation};
-    use crate::records::identity::Located;
-    let mut bend = referring(scope(DesignFeatureKind::Bend), references);
-    let DesignScopePayloadMut::Bend(slot) = bend.payload_mut() else {
-        panic!("a bend scope")
-    };
-    let at = |value| Located { value, offset: 0 };
-    *slot = links.map(|links| DesignBendOperation {
-        lines: links
-            .map(|(line_group, angle_owner)| DesignBendLine {
-                record: at(line_group + 8),
-                control_bytes: Located {
-                    value: [1, 0].into(),
-                    offset: 0,
-                },
-                line_position: at(1),
-                angle_owner: at(angle_owner),
-                line_group: at(line_group),
-            })
-            .to_vec(),
-    });
-    let mut document = Document::new([bend]).groups([
+    let links = links.map(|links| links.map(|(group, owner)| (group, owner, 1)));
+    let links = links.as_ref().map_or(&[][..], |links| &links[..]);
+    let mut document = Document::new([bend_scope(references, links)]).groups([
         group(0, 110, &[111], DesignOperandRole::ROLE_0X10),
         group(2, 200, &[203], DesignOperandRole::ROLE_0X21),
         group(5, 300, &[103], DesignOperandRole::ROLE_0X21),
@@ -1103,6 +1113,44 @@ fn two_line_bend(
             ParameterValue::Number(real(2.0)),
         )
         .stated()
+}
+
+/// The operand that a bend without one known position of its lines leaves out.
+const POSITION: &str = "the position of the lines in the bend";
+
+#[test]
+fn a_bend_states_its_zone_where_its_lines_store_one_known_position() {
+    let bend = |positions: &[u32]| {
+        let groups = [(200, 203), (300, 303)].into_iter().zip(0..);
+        let groups = groups
+            .take(positions.len().max(1))
+            .map(|((record, pick), ordinal)| {
+                group(ordinal, record, &[pick], DesignOperandRole::ROLE_0X21)
+            })
+            .chain([group(5, 110, &[111], DesignOperandRole::ROLE_0X10)]);
+        let links = [(200, 205), (300, 305)].into_iter().zip(positions);
+        let links = links
+            .map(|((group, owner), position)| (group, owner, *position))
+            .collect::<Vec<_>>();
+        let stated = Document::new([bend_scope(&[], &links)])
+            .groups(groups)
+            .stated();
+        let SheetMetalKind::Bend { zone, .. } = &sheet(&stated).kind else {
+            panic!("expected a bend")
+        };
+        (*zone, stated.lost(POSITION))
+    };
+    for (position, zone) in [
+        (0, BendZone::MovingSide),
+        (1, BendZone::Centered),
+        (2, BendZone::FixedSide),
+    ] {
+        assert_eq!(bend(&[position]), (Some(zone), false));
+        assert_eq!(bend(&[position; 2]), (Some(zone), false));
+    }
+    for unstated in [&[][..], &[3], &[0, 2], &[1, 3], &[3, 3]] {
+        assert_eq!(bend(unstated), (None, true), "{unstated:?}");
+    }
 }
 
 /// The parameter ids that `f3d:bend_angle` lists.
@@ -1149,7 +1197,8 @@ fn each_angle_of_a_two_line_bend_stands_with_its_line() {
         Some([(200, 205), (300, 306)]),
     ] {
         let assumed = two_line_bend(&references, owners, links);
-        assert!(assumed.complete());
+        assert_eq!(assumed.complete(), links.is_some());
+        assert_eq!(assumed.lost(POSITION), links.is_none());
         assert!(assumed.noted(F3dLossCode::BendLineOwnerOrderAssumed));
         assert_eq!(listed_angles(&assumed), listed_angles(&stated));
     }

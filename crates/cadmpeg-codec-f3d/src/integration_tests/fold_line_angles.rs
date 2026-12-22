@@ -97,6 +97,30 @@ fn a_fold_along_one_line_types_its_angle() {
 }
 
 #[test]
+fn a_fold_states_its_zone_from_the_position_of_its_lines() {
+    let zone = |positions: &[u32], links: Links| {
+        let lines = [1551, 1552]
+            .into_iter()
+            .zip(positions)
+            .map(|(pick, position)| Line {
+                pick,
+                degrees: 30.0,
+                position: *position,
+            })
+            .collect::<Vec<_>>();
+        let (_, bend) = fold(&lines, links, links == Links::Missing && lines.len() > 1);
+        bend["kind"]["value"]["zone"].clone()
+    };
+    for (position, stated) in [(0, "moving_side"), (1, "centered"), (2, "fixed_side")] {
+        assert_eq!(zone(&[position], Links::Agreeing), stated);
+        assert_eq!(zone(&[position; 2], Links::Agreeing), stated);
+    }
+    assert!(zone(&[0, 2], Links::Agreeing).is_null());
+    assert!(zone(&[3], Links::Agreeing).is_null());
+    assert!(zone(&[1], Links::Missing).is_null());
+}
+
+#[test]
 fn a_fold_keeps_the_position_of_each_line_in_its_bend() {
     let lines = [(1551, 0), (1552, 2)].map(|(pick, position)| Line {
         pick,

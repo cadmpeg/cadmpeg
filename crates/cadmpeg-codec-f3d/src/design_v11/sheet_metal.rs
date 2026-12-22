@@ -10,8 +10,8 @@ use cadmpeg_ir::design::feature::FeatureOperation;
 use cadmpeg_ir::design::ids::ParameterId;
 use cadmpeg_ir::design::ids::SheetMetalRuleId;
 use cadmpeg_ir::design::ops::sheet_metal::{
-    BendPosition, BendSet, BendSpec, Flange, FlangeHeight, FlangeWidth, HeightDatum, Hem, HemForm,
-    HemSide, NormalSide, RadiusSide, SheetMetal, SheetMetalKind, SheetMetalRule,
+    BendPosition, BendSet, BendSpec, BendZone, Flange, FlangeHeight, FlangeWidth, HeightDatum, Hem,
+    HemForm, HemSide, NormalSide, RadiusSide, SheetMetal, SheetMetalKind, SheetMetalRule,
 };
 use cadmpeg_ir::design::options::{NativeOption, NativeOptions};
 use cadmpeg_ir::design::parameter::{DesignParameter, ParameterValue};
@@ -35,7 +35,9 @@ use crate::records::feature::sheet_metal::contour::DesignContourFlangeOperation;
 use crate::records::feature::sheet_metal::edge::{
     DesignEdgeFlangeScope, DesignReferenceEdgeFlange, DesignReferenceFlangeEdge,
 };
-use crate::records::feature::sheet_metal::fold::{DesignRefoldOperation, DesignUnfoldOperation};
+use crate::records::feature::sheet_metal::fold::{
+    DesignBendLine, DesignRefoldOperation, DesignUnfoldOperation,
+};
 use crate::records::feature::sheet_metal::{
     DesignBendPosition, DesignEdgeFlangeHeightExtent, DesignEdgeFlangeOperation,
     DesignEdgeFlangeShape, DesignEdgeFlangeWidthParameterSource, DesignFlangeSide,
@@ -1051,6 +1053,32 @@ pub(super) fn refold(
     sheet_metal(SheetMetalKind::Refold { bends: None }, native_options)
 }
 
+/// The bend-line record that names the line group `line`.
+fn bend_line_of<'a>(
+    line: &DesignConstructionOperandGroup,
+    links: &'a [DesignBendLine],
+) -> Option<&'a DesignBendLine> {
+    links
+        .iter()
+        .find(|link| link.line_group.value == line.record_index)
+}
+
+/// Where the bend lies against its lines, where the bend-line record of every
+/// line stores the same known position.
+fn bend_zone(lines: &[&DesignConstructionOperandGroup], source: &Source<'_>) -> Option<BendZone> {
+    let links = &source.scope.bend_operation()?.lines;
+    let mut zones = lines.iter().map(|line| {
+        bend_line_of(line, links).and_then(|link| match link.line_position.value {
+            0 => Some(BendZone::MovingSide),
+            1 => Some(BendZone::Centered),
+            2 => Some(BendZone::FixedSide),
+            _ => None,
+        })
+    });
+    let first = zones.next()??;
+    zones.all(|zone| zone == Some(first)).then_some(first)
+}
+
 /// The angle that the bend-line record of each line names, where every line has
 /// one member and one record.
 fn linked_angles<'a>(
@@ -1068,9 +1096,7 @@ fn linked_angles<'a>(
             let [_] = line.members() else {
                 return None;
             };
-            let link = links
-                .iter()
-                .find(|link| link.line_group.value == line.record_index)?;
+            let link = bend_line_of(line, links)?;
             source
                 .owner(link.angle_owner.value, &kind)
                 .filter(|parameter| pattern::has_role(parameter, "BendAngle"))
@@ -1191,6 +1217,10 @@ pub(super) fn bend(source: &mut Source<'_>) -> FeatureOperation {
             None
         }
     };
+    let zone = bend_zone(&lines, source);
+    if zone.is_none() {
+        source.unstated("the position of the lines in the bend");
+    }
     let stationary = source.group(DesignOperandRole::ROLE_0X10);
     native_options.insert(
         cadmpeg_ir::codec_name!("f3d:bend_stationary"),
@@ -1209,7 +1239,7 @@ pub(super) fn bend(source: &mut Source<'_>) -> FeatureOperation {
             radius,
             radius_side: Some(RadiusSide::Inside),
             flat_length: None,
-            zone: None,
+            zone,
             line_face: None,
             fixed_side: None,
         },

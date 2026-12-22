@@ -60,7 +60,9 @@ fn folds(bytes: &[u8]) -> Vec<(f64, f64)> {
     });
     assert!(stored.eq([([1, 0], CENTER); 2]));
     let ir = wire(result.ir());
-    let options = &operation(feature(&ir, "Fold1"), "sheet_metal")["native_options"];
+    let fold = operation(feature(&ir, "Fold1"), "sheet_metal");
+    assert_eq!(fold["kind"]["value"]["zone"], "centered");
+    let options = &fold["native_options"];
     let lines = picks(&options["f3d:bend_lines"]["value"]);
     let angles = rows(&options["f3d:bend_angle"]["value"]);
     assert_eq!(lines.len(), angles.len());
