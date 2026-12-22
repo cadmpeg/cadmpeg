@@ -54,7 +54,12 @@ fn the_design_timeline_fits_within_the_measured_entity_budget() {
         DecodeDepth::Design,
     )
     .expect("fixture root");
-    let required = crate::f3z::decode_input(&ctx, root).expect("decode the timeline");
+    let required = crate::f3z::decode_input(
+        &ctx,
+        cadmpeg_ir::codec::Codec::native_token(&crate::F3dCodec),
+        root,
+    )
+    .expect("decode the timeline");
     let Err(CodecError::ResourceLimit(limit)) = ctx.charge_entities(u64::MAX, "measure charge")
     else {
         panic!("session use is measurable");
@@ -65,8 +70,12 @@ fn the_design_timeline_fits_within_the_measured_entity_budget() {
     let (bounded, root) =
         DecodeContext::from_root_bytes_at(bytes, &arena, &policy, DecodeDepth::Design)
             .expect("bounded fixture root");
-    let decoded =
-        crate::f3z::decode_input(&bounded, root).expect("the measured budget admits the timeline");
+    let decoded = crate::f3z::decode_input(
+        &bounded,
+        cadmpeg_ir::codec::Codec::native_token(&crate::F3dCodec),
+        root,
+    )
+    .expect("the measured budget admits the timeline");
     assert_eq!(decoded.ir, required.ir);
     assert_eq!(decoded.body.losses, required.body.losses);
 }

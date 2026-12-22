@@ -1034,7 +1034,7 @@ impl GivenUpPart {
         fidelity.insert_retained_record(stub.id, retained)?;
         let arena = ir
             .native
-            .namespace_mut(codec)
+            .namespace_any_mut(codec)
             .arenas_mut()
             .entry(cadmpeg_core::nonblank_literal!("unknowns"))
             .or_default();

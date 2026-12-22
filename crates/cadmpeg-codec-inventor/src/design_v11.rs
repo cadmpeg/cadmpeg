@@ -13,6 +13,7 @@ use cadmpeg_ir::design::evaluation::{CurrentState, EvaluationStatus, StateBase};
 use cadmpeg_ir::design::feature::{Feature, FeatureDefinition, FeatureOperation, OperationFamily};
 use cadmpeg_ir::design::ids::ContainerId;
 use cadmpeg_ir::design::ops::datum::{Datum, DatumElement};
+use cadmpeg_ir::design::ops::sheet_metal::{SheetMetal, SheetMetalKind};
 use cadmpeg_ir::design::options::{NativeOption, NativeOptions};
 use cadmpeg_ir::design::refs::{Member, Position};
 use cadmpeg_ir::design::scope::DesignScope;
@@ -471,6 +472,21 @@ fn project_history(
                 node.id
             )));
         }
+        if matches!(node.kind, NodeKind::FlatPattern) {
+            losses.push(
+                InventorLossCode::FeatureFlatPatternFixedFaceUnstated.note(format!(
+                    "Flat pattern {} has no decoded fixed-face reference; fixed is unstated.",
+                    node.id
+                )),
+            );
+        }
+        if matches!(&node.kind, NodeKind::Feature(family) if family == crate::feature::FLAT_PATTERN_DEFINITION_KIND)
+        {
+            losses.push(InventorLossCode::FeatureFlatPatternDefinitionAssumed.note(format!(
+                "Flat-pattern definition {} reads as a flat-pattern operation: decoded references do not establish whether it is a settings record or a separate step, and neither reading changes the folded part.",
+                node.id
+            )));
+        }
         let operation = node_operation(node, reads.nodes, &ir.tolerances)?;
         ir.design.features.push(Feature {
             unstated: None,
@@ -679,8 +695,16 @@ fn node_operation(
         NodeKind::Feature(family) if family == crate::feature::face_draft::KIND => {
             Ok(FeatureOperation::unresolved(OperationFamily::Draft))
         }
-        NodeKind::Feature(family) => native(family),
-        NodeKind::FlatPattern => native(crate::design::scope::FLAT_PATTERN_KIND),
+        NodeKind::Feature(family) if family != crate::feature::FLAT_PATTERN_DEFINITION_KIND => {
+            native(family)
+        }
+        NodeKind::Feature(_) | NodeKind::FlatPattern => {
+            Ok(FeatureOperation::SheetMetal(Box::new(SheetMetal {
+                kind: SheetMetalKind::FlatPattern { fixed: None },
+                native_options: BTreeMap::default(),
+                source_settings: BTreeMap::default(),
+            })))
+        }
     }
 }
 

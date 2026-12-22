@@ -220,6 +220,91 @@ fn flat_pattern_has_a_second_root_timeline() {
     assert_eq!(ir.design.scopes[0].current.len(), 1);
 }
 
+#[test]
+fn flat_pattern_states_operation_and_reports_unresolved_definition() {
+    let folded = feature("folded", 1);
+    let mut definition = feature("definition", 2);
+    definition.kind = NodeKind::Feature("FlatPatternDefinition".into());
+    definition.flat_pattern = true;
+    let mut model = feature("flat-model", 3);
+    model.kind = NodeKind::FlatPattern;
+    model.flat_pattern = true;
+    let mut detail = feature("flat-detail", 4);
+    detail.flat_pattern = true;
+    let mut ir = part(vec![
+        folded.clone(),
+        definition.clone(),
+        model.clone(),
+        detail.clone(),
+    ]);
+    let arena = DecodeArena::new();
+    let policy = DecodePolicy::service();
+    let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).expect("context");
+    let reads = Reads {
+        nodes: Nodes {
+            nodes: &ir.nodes,
+            operations: &crate::feature::operation::NO_OPERATIONS,
+        },
+        ..Reads::EMPTY
+    };
+    let mut losses = Vec::new();
+    project_history(&ctx, &mut ir.ir, reads, false, &mut losses).expect("projection");
+    let operation = |id: &FeatureId| {
+        &ir.design
+            .features
+            .iter()
+            .find(|f| &f.id == id)
+            .expect("feature")
+            .definition
+            .operation
+    };
+    assert!(
+        matches!(operation(&model.id), FeatureOperation::SheetMetal(op)
+        if matches!(op.kind, SheetMetalKind::FlatPattern { fixed: None }))
+    );
+    assert!(
+        matches!(operation(&definition.id), FeatureOperation::SheetMetal(op)
+        if matches!(op.kind, SheetMetalKind::FlatPattern { fixed: None }))
+    );
+    assert!(matches!(
+        operation(&detail.id),
+        FeatureOperation::Unresolved { .. }
+    ));
+    assert_eq!(timeline(&ir).0, &[Member::Feature(folded.id.clone())]);
+    let flat = ir
+        .design
+        .containers
+        .iter()
+        .find(|c| c.id().as_str() == "inventor:document:timeline#flat-pattern")
+        .expect("flat timeline");
+    assert!(
+        matches!(flat, Container::Ordered { members, .. } if members == &vec![
+            Member::Feature(definition.id), Member::Feature(model.id), Member::Feature(detail.id)
+        ])
+    );
+    assert_eq!(ir.design.scopes[0].current.len(), 1);
+    assert_eq!(
+        ir.design.scopes[0].current[0].at,
+        Position::After(Member::Feature(folded.id))
+    );
+    for code in [
+        InventorLossCode::FeatureFlatPatternFixedFaceUnstated,
+        InventorLossCode::FeatureFlatPatternDefinitionAssumed,
+    ] {
+        assert!(losses
+            .iter()
+            .any(|loss| loss.code == code.note(String::new()).code));
+    }
+    assert_eq!(losses.len(), 2);
+    assert!(ir
+        .nodes
+        .iter()
+        .find(|node| matches!(node.kind, NodeKind::FlatPattern))
+        .expect("model node")
+        .native(&crate::feature::operation::NO_OPERATIONS)
+        .is_none());
+}
+
 /// A node without read operands states the native family of its label class,
 /// and a sketch or work plane without a read frame states its family.
 #[test]
@@ -426,7 +511,7 @@ fn reports_feature_output_only_when_no_design_state_names_it() {
     };
     ir.ir
         .native
-        .namespace_mut(cadmpeg_ir::codec_id!("inventor"))
+        .namespace_any_mut(cadmpeg_ir::codec_id!("inventor"))
         .arenas_mut()
         .insert(
             cadmpeg_core::nonblank_literal!("pm_dc_feature_properties"),
@@ -446,10 +531,10 @@ fn reports_feature_output_only_when_no_design_state_names_it() {
     };
     let mut losses = Vec::new();
     omissions::charge(
+        cadmpeg_ir::codec::Codec::native_token(&crate::InventorCodec),
         &ir,
         reads,
-        std::slice::from_ref(&result),
-        &bodies,
+        (std::slice::from_ref(&result), &bodies),
         &[],
         omissions::ResultKeys {
             history: &[],
@@ -473,10 +558,10 @@ fn reports_feature_output_only_when_no_design_state_names_it() {
     };
     losses.clear();
     omissions::charge(
+        cadmpeg_ir::codec::Codec::native_token(&crate::InventorCodec),
         &ir,
         reads,
-        std::slice::from_ref(&result),
-        &bodies,
+        (std::slice::from_ref(&result), &bodies),
         &[],
         omissions::ResultKeys {
             history: &[],
@@ -491,10 +576,10 @@ fn reports_feature_output_only_when_no_design_state_names_it() {
         .edges
         .push(cadmpeg_core::text::NonBlankString::new("edge-1").expect("edge"));
     omissions::charge(
+        cadmpeg_ir::codec::Codec::native_token(&crate::InventorCodec),
         &ir,
         reads,
-        &[missing],
-        &bodies,
+        (&[missing], &bodies),
         &[],
         omissions::ResultKeys {
             history: &[],

@@ -194,7 +194,11 @@ fn native_namespace_types_and_validates_generic_entity_suffix_values() {
         0
     );
     let native = crate::native::CatiaNative::load(
-        decoded.ir().native.namespace("catia").expect("namespace"),
+        decoded
+            .ir()
+            .native
+            .namespace_any("catia")
+            .expect("namespace"),
     )
     .expect("load generic entity suffix");
 
@@ -253,7 +257,7 @@ fn native_namespace_types_and_validates_generic_entity_suffix_values() {
         wide_scalar
             .ir()
             .native
-            .namespace("catia")
+            .namespace_any("catia")
             .expect("namespace"),
     )
     .expect("load wide-prefix scalar suffix");
@@ -401,7 +405,11 @@ fn native_namespace_types_and_validates_generic_entity_suffix_values() {
         0
     );
     let control = crate::native::CatiaNative::load(
-        control.ir().native.namespace("catia").expect("namespace"),
+        control
+            .ir()
+            .native
+            .namespace_any("catia")
+            .expect("namespace"),
     )
     .expect("load generic control suffix");
     assert!(matches!(
@@ -449,7 +457,7 @@ fn native_namespace_types_and_validates_generic_entity_suffix_values() {
         control_e9
             .ir()
             .native
-            .namespace("catia")
+            .namespace_any("catia")
             .expect("namespace"),
     )
     .expect("load E9 control suffix");
@@ -502,7 +510,11 @@ fn native_namespace_types_and_validates_generic_entity_suffix_values() {
         1
     );
     let separator = crate::native::CatiaNative::load(
-        separator.ir().native.namespace("catia").expect("namespace"),
+        separator
+            .ir()
+            .native
+            .namespace_any("catia")
+            .expect("namespace"),
     )
     .expect("load generic separator suffix");
     assert!(matches!(
@@ -535,9 +547,10 @@ fn native_namespace_types_and_validates_generic_entity_suffix_values() {
         ),
         1
     );
-    let atom =
-        crate::native::CatiaNative::load(atom.ir().native.namespace("catia").expect("namespace"))
-            .expect("load generic atom suffix");
+    let atom = crate::native::CatiaNative::load(
+        atom.ir().native.namespace_any("catia").expect("namespace"),
+    )
+    .expect("load generic atom suffix");
     assert!(matches!(
         atom.entity_records[0]
             .suffix_value()
@@ -595,7 +608,7 @@ fn native_namespace_types_and_validates_generic_entity_suffix_values() {
         schema_selected_atom
             .ir()
             .native
-            .namespace("catia")
+            .namespace_any("catia")
             .expect("namespace"),
     )
     .expect("load schema-selected atom suffix");
@@ -672,7 +685,7 @@ fn native_namespace_types_and_validates_generic_entity_suffix_values() {
         selected_scalar
             .ir()
             .native
-            .namespace("catia")
+            .namespace_any("catia")
             .expect("namespace"),
     )
     .expect("load schema-selected scalar suffix");
@@ -762,7 +775,7 @@ fn native_namespace_types_and_validates_generic_entity_suffix_values() {
         selected_control
             .ir()
             .native
-            .namespace("catia")
+            .namespace_any("catia")
             .expect("namespace"),
     )
     .expect("load schema-selected control suffix");

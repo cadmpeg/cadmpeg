@@ -1170,7 +1170,7 @@ mod tests {
                 "point_parameters": [0.0, 0.0], "point_parameter_offsets": [5, 6],
                 "reference_type": reference_type, "reference_type_offset": 7,
                 "input_record_indices": inputs,
-                "input_record_offsets": vec![9; inputs.len()],
+                "input_record_offsets": inputs.iter().map(|_| 9).collect::<Vec<_>>(),
                 "plane_selection": {
                     "record_index": selection, "byte_offset": 2, "class_tag": "451",
                     "asset_id": "11111111-1111-1111-1111-111111111111",

@@ -147,9 +147,21 @@ ANY_ATTRIBUTE = re.compile(r"#\s*!?\s*\[")
 CLAMP_CALL_HINT = re.compile(
     r"\b(?:unwrap_or|unwrap_or_else|map_or|map_or_else)\s*(?:::\s*<[^;{}]*>)?\s*\("
 )
-NAMESPACE_OR_NATIVE_HINT = re.compile(
-    r"\.\s*(?:namespace(?:_mut)?\s*\(|native\s*\.\s*0\b)"
+# The accessors of any native namespace, for code that is not a codec.
+NATIVE_ESCAPE = re.compile(r"\b(?:namespace_any|namespace_any_mut|iter_any)\b")
+# A codec's registry declares FORMAT as &str. Every other FORMAT constant names a backend's format.
+BACKEND_FORMAT = re.compile(r"\bconst\s+(?:r#)?FORMAT\s*:(?!\s*&)[^=;]*=([^;]*);")
+OWN_FORMAT_PATH = r"(?:crate::)?(?:dialect::(?:registry_ids::)?)?FORMAT"
+# Matched without whitespace.
+OWN_BACKEND_FORMAT = re.compile(
+    r"(?:::)?cadmpeg_ir::format_id!"
+    rf"(?:\({OWN_FORMAT_PATH}\)|\[{OWN_FORMAT_PATH}\]|\{{{OWN_FORMAT_PATH}\}})"
+    r"|<(Self|SolidcraftCodec)as(?:(?:::)?cadmpeg_ir::codec::)?CodecBackend>::FORMAT"
 )
+FORMAT_MODULE = re.compile(
+    r"((?:#\s*\[[^\]]*\]\s*)+)(?:pub(?:\([^)]*\))?\s+)?mod\s+(?:r#)?(dialect|registry_ids)\s*[;{]"
+)
+PATH_VALUE = re.compile(r'\s*(?:r#*)?"([^"]*)"')
 HUB_WIRE_READ_HINT = re.compile(
     r"\b(?:CadIr|Annotations|AsmBrep|Topology|Model|Design)\s*::\s*deserialize\b"
 )
@@ -958,7 +970,7 @@ def scan_patterns(path: Path, source: str) -> list[Finding]:
     need_lint = "#" in source and LINT_SUPPRESSION_HINT.search(source) is not None
     need_libm = rel.startswith(PORTABLE_MATH_ROOTS) and PLATFORM_LIBM_CALL.search(source) is not None
     need_writer = codec is not None and (codec[2] == "writer.rs" or codec[2].startswith("writer/")) and ("ExpressionDialect" in source or '"' in source)
-    need_namespace = codec is not None and ("namespace" in source or "native" in source) and NAMESPACE_OR_NATIVE_HINT.search(source) is not None
+    need_namespace = codec is not None and ("_any" in source or "FORMAT" in source or "path" in source)
     need_measure = codec is not None and not rel.startswith(MEASUREMENT_WRITER_ROOT) and "cadmpeg_measure" in source
     need_size = source.count("\n") + source.count("\r") + 1 > PRODUCTION_LINE_LIMIT
     need_endian = "endian-exception:" in source or (
@@ -1022,43 +1034,7 @@ def scan_patterns(path: Path, source: str) -> list[Finding]:
         if need_writer and ("ExpressionDialect" in code or '"' in source):
             findings.extend(scan_writer_semantics(path, source, code, CODEC_FORMATS.get(codec[1])))
         if need_namespace:
-            namespace_calls = list(re.finditer(r"\.\s*namespace(?:_mut)?\s*\(", code)) if "namespace" in code else []
-            native_maps = list(re.finditer(r"\.\s*native\s*\.\s*0\b", code)) if "native" in code else []
-            if namespace_calls or native_maps:
-                # Keep literals for argument checks, but find calls only in production code.
-                arguments = list(code)
-                for start, end in rust_non_code_spans(source):
-                    if re.match(r'(?:r#{0,255})?"', source[start:end]):
-                        arguments[start:end] = source[start:end]
-                arguments = "".join(arguments)
-                format_id = codec_native_format(ROOT / "crates" / codec[1])
-                def own_text(group: str) -> str:
-                    return (
-                        r'(?:"' + re.escape(format_id or "")
-                        + r'"|r(?P<' + group + r'>#{0,255})"' + re.escape(format_id or "")
-                        + r'"(?P=' + group + r'))'
-                    )
-                own_literal = re.compile(
-                    r'\s*(?:' + own_text("hashes")
-                    + r'|(?:(?:::)?cadmpeg_(?:ir|core)::)?codec_id!\s*\(\s*' + own_text("id_hashes")
-                    + r'\s*\))\s*(?=[,)])'
-                )
-                for call in namespace_calls:
-                    # Other APIs use namespace() with no argument.
-                    if re.match(r"\s*\)", arguments[call.end():]):
-                        continue
-                    if format_id is None or own_literal.match(arguments, call.end()) is None:
-                        report("foreign_native_namespace", code.count("\n", 0, call.start()) + 1,
-                               "Codec crates read only their own native namespace; the convert gate assumes it (ExportPlan::carried_errors).")
-                for access in native_maps:
-                    method = re.match(
-                        r"\s*\.\s*(?:get|get_mut|remove|insert|entry|contains_key)\s*\(",
-                        code[access.end():],
-                    )
-                    if (format_id is None or method is None
-                            or own_literal.match(arguments, access.end() + method.end()) is None):
-                        report("foreign_native_namespace", code.count("\n", 0, access.start()) + 1,
-                               "Codec crates read only their own native namespace; the convert gate assumes it (ExportPlan::carried_errors).")
+            findings.extend(scan_native_ownership(rel, source, code, codec[1]))
 
     if need_measure and "cadmpeg_measure" in code:
         for use in re.finditer(r"\bcadmpeg_measure\b", code):
@@ -1135,19 +1111,30 @@ def scan_patterns(path: Path, source: str) -> list[Finding]:
     return findings
 
 
-@cached_analysis
-def codec_native_format(crate_root: Path) -> str | None:
-    """Read the format id from the codec's generated dialect registry."""
-    registry = crate_root / "src/dialect/registry_ids.rs"
-    if not registry.is_file():
-        return None
-    source = source_text(registry)
-    code, _ = production_source(source)
-    for declaration in re.finditer(r"\bconst\s+FORMAT\s*:\s*&str\s*=", code):
-        literal = re.match(r'\s*"([a-z0-9]+)"\s*;', source[declaration.end():])
-        if literal is not None:
-            return literal[1]
-    return None
+def scan_native_ownership(rel: str, source: str, code: str, crate: str) -> list[Finding]:
+    """Find what `NativeToken` cannot refuse: the any-namespace accessors, and a foreign FORMAT."""
+    findings: list[Finding] = []
+
+    def report(offset: int, message: str) -> None:
+        findings.append(Finding(
+            "foreign_native_namespace", rel, code.count("\n", 0, offset) + 1, message))
+
+    for match in NATIVE_ESCAPE.finditer(code):
+        report(match.start(), f"`{match[0]}` reaches any codec's records; a codec reads its own "
+               "with `Native::own` and the `NativeToken` its backend method receives.")
+    for match in BACKEND_FORMAT.finditer(code):
+        own = OWN_BACKEND_FORMAT.fullmatch("".join(match[1].split()))
+        if own is None or (own[1] == "SolidcraftCodec" and crate != "cadmpeg-codec-solidcraft"):
+            report(match.start(), "FORMAT selects the native namespace of a backend's token; take it "
+                   "from the FORMAT constant of the codec's own dialect registry.")
+    for match in FORMAT_MODULE.finditer(code):
+        for attribute in re.finditer(r"\bpath\s*=", match[1]):
+            offset = match.start(1) + attribute.end()
+            value = PATH_VALUE.match(source, offset)
+            if match[2] == "dialect" or value is None or value[1] != "dialect/registry_ids.rs":
+                report(offset, f"`#[path]` moves `mod {match[2]}`, which declares the codec's FORMAT, "
+                       "to another file.")
+    return findings
 
 
 def source_format_before(words: list[str], end: int) -> bool:

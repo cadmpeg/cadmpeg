@@ -57,7 +57,7 @@ fn shape_entries(bytes: &[u8]) -> Vec<(String, usize)> {
 
 fn objects(ir: &cadmpeg_ir::CadIr) -> Vec<ObjectRecord> {
     ir.native
-        .namespace("fcstd")
+        .namespace_any("fcstd")
         .unwrap()
         .arena_as::<ObjectRecord>("objects")
         .unwrap()
@@ -65,7 +65,7 @@ fn objects(ir: &cadmpeg_ir::CadIr) -> Vec<ObjectRecord> {
 
 fn properties(ir: &cadmpeg_ir::CadIr) -> Vec<PropertyRecord> {
     ir.native
-        .namespace("fcstd")
+        .namespace_any("fcstd")
         .unwrap()
         .arena_as::<PropertyRecord>("properties")
         .unwrap()

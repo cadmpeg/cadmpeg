@@ -333,8 +333,14 @@ fn a_route_that_refuses_and_falls_through_states_both_notes_in_the_report() {
     let (ctx, root) = cadmpeg_core::decode::DecodeContext::from_root_bytes(&bytes, &arena, &policy)
         .expect("a context over the synthetic container");
     let mut refusal = crate::nurbs::LaneRefusals::new();
-    let decoded = super::decode_over_routes(&ctx, root, ROUTES, &mut refusal)
-        .expect("the metadata fallback finishes the decode");
+    let decoded = super::decode_over_routes(
+        &ctx,
+        cadmpeg_ir::codec::Codec::native_token(&crate::CatiaCodec),
+        root,
+        ROUTES,
+        &mut refusal,
+    )
+    .expect("the metadata fallback finishes the decode");
 
     let messages: Vec<&str> = decoded
         .body

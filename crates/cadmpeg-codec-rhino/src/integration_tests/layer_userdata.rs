@@ -267,7 +267,7 @@ fn document_with_stamp(
 }
 
 fn assert_layer_record_retained(result: &EditableDecodeResult, layer: &[u8], message: &str) {
-    let layers = &result.ir().native.namespace("rhino").unwrap().arenas()["layers"];
+    let layers = &result.ir().native.namespace_any("rhino").unwrap().arenas()["layers"];
     assert_eq!(layers.len(), 1);
     let fields = layers[0].fields().unwrap();
     assert_eq!(
@@ -342,7 +342,7 @@ fn unstamped_layer_carries_the_parent_link_typed_loss_code() {
     // The same record under a stamp: the parent link is read, so nothing is
     // charged and the layer still reaches the native arena.
     let stamped = decode(document(archive, layer));
-    let layers = &stamped.ir().native.namespace("rhino").unwrap().arenas()["layers"];
+    let layers = &stamped.ir().native.namespace_any("rhino").unwrap().arenas()["layers"];
     assert_eq!(layers.len(), 1);
     assert!(
         !stamped
@@ -370,7 +370,7 @@ fn obsolete_layer_settings_are_consumed_without_typed_layer_fields() {
         let userdata = obsolete_layer_userdata(archive, OBSOLETE_LAYER_SETTINGS, major);
         let layer = layer_record_with_userdata(archive, &userdata);
         let result = decode(document(archive, layer));
-        let layers = &result.ir().native.namespace("rhino").unwrap().arenas()["layers"];
+        let layers = &result.ir().native.namespace_any("rhino").unwrap().arenas()["layers"];
         assert_eq!(layers.len(), 1);
         let fields = layers[0].fields().unwrap();
         assert_eq!(
@@ -395,7 +395,7 @@ fn malformed_obsolete_layer_settings_are_discarded_without_altering_the_layer() 
     let userdata = malformed_obsolete_layer_userdata(archive, OBSOLETE_LAYER_SETTINGS);
     let layer = layer_record_with_userdata(archive, &userdata);
     let result = decode(document(archive, layer));
-    let layers = &result.ir().native.namespace("rhino").unwrap().arenas()["layers"];
+    let layers = &result.ir().native.namespace_any("rhino").unwrap().arenas()["layers"];
     assert_eq!(layers.len(), 1);
     let fields = layers[0].fields().unwrap();
     assert_eq!(
@@ -420,7 +420,7 @@ fn complete_decode_admits_nonempty_obsolete_mapping_channels() {
     let layer = layer_record_with_rendering_and_extensions(archive, &rendering, &[0]);
     let result = decode(document(archive, layer));
 
-    let layers = &result.ir().native.namespace("rhino").unwrap().arenas()["layers"];
+    let layers = &result.ir().native.namespace_any("rhino").unwrap().arenas()["layers"];
     assert_eq!(layers.len(), 1);
     assert!(!result.report().losses.iter().any(|loss| {
         loss.message
@@ -434,7 +434,7 @@ fn complete_decode_keeps_nil_layer_uuid_absent_and_source_record() {
     let archive = ArchiveVersion::V8;
     let layer = layer_record_with_id(archive, [0; 16]);
     let result = decode(document(archive, layer.clone()));
-    let layers = &result.ir().native.namespace("rhino").unwrap().arenas()["layers"];
+    let layers = &result.ir().native.namespace_any("rhino").unwrap().arenas()["layers"];
     assert_eq!(layers.len(), 1);
     assert!(layers[0]
         .id()
@@ -469,7 +469,7 @@ fn complete_decode_admits_unset_and_future_embedded_linetype_tags() {
     let layer = layer_record_with_rendering_and_extensions(archive, &rendering, &extension);
     let result = decode(document(archive, layer.clone()));
 
-    let layers = &result.ir().native.namespace("rhino").unwrap().arenas()["layers"];
+    let layers = &result.ir().native.namespace_any("rhino").unwrap().arenas()["layers"];
     assert_eq!(layers.len(), 1);
     assert!(!result.report().losses.iter().any(|loss| {
         loss.message.contains("metadata record 0x20008050") && loss.message.contains("degraded")
@@ -489,7 +489,7 @@ fn complete_decode_retains_malformed_obsolete_mapping_child() {
     let layer = layer_record_with_rendering_and_extensions(archive, &rendering, &[0]);
     let result = decode(document(archive, layer.clone()));
 
-    let layers = &result.ir().native.namespace("rhino").unwrap().arenas()["layers"];
+    let layers = &result.ir().native.namespace_any("rhino").unwrap().arenas()["layers"];
     assert!(layers.is_empty());
     assert!(result.report().losses.iter().any(|loss| {
         loss.message.contains("metadata record 0x20008050") && loss.message.contains("rendering")
@@ -517,7 +517,7 @@ fn complete_decode_retains_negative_obsolete_mapping_minor() {
     let layer = layer_record_with_rendering_and_extensions(archive, &rendering, &[0]);
     let result = decode(document(archive, layer.clone()));
 
-    let layers = &result.ir().native.namespace("rhino").unwrap().arenas()["layers"];
+    let layers = &result.ir().native.namespace_any("rhino").unwrap().arenas()["layers"];
     assert!(layers.is_empty());
     assert!(result.report().losses.iter().any(|loss| {
         loss.message.contains("metadata record 0x20008050")

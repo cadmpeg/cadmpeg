@@ -143,7 +143,7 @@ impl StateCache {
     fn sized(&mut self, states: usize) -> &mut Self {
         if self.held.len() != states {
             self.held = std::iter::repeat_with(Weak::new).take(states).collect();
-            self.failed = vec![false; self.held.len()];
+            self.failed = self.held.iter().map(|_| false).collect();
             self.recent.clear();
             self.checkpoints.clear();
             self.checkpoint_pos.clear();
@@ -278,7 +278,10 @@ impl<'a> HeldTopologies<'a> {
     pub(crate) fn new(histories: &'a [AsmHistory]) -> Self {
         Self {
             histories,
-            held: vec![std::cell::OnceCell::new(); histories.len()],
+            held: histories
+                .iter()
+                .map(|_| std::cell::OnceCell::new())
+                .collect(),
         }
     }
 
@@ -296,10 +299,13 @@ impl<'a> HeldTopologies<'a> {
             .states
             .iter()
             .position(|member| std::ptr::eq(member, state))?;
-        let slots = self
-            .held
-            .get(position)?
-            .get_or_init(|| vec![std::cell::OnceCell::new(); history.states.len()]);
+        let slots = self.held.get(position)?.get_or_init(|| {
+            history
+                .states
+                .iter()
+                .map(|_| std::cell::OnceCell::new())
+                .collect()
+        });
         slots
             .get(index)?
             .get_or_init(|| history.topology(state))
@@ -2095,8 +2101,8 @@ impl AsmHistory {
     }
 
     fn walk_memberships(&self, order: &[usize]) -> (Vec<bool>, Vec<bool>) {
-        let mut validity = vec![false; self.states.len()];
-        let mut retained = vec![false; self.states.len()];
+        let mut validity: Vec<_> = self.states.iter().map(|_| false).collect();
+        let mut retained: Vec<_> = self.states.iter().map(|_| false).collect();
         let mut versions = HashMap::new();
         let mut membership = Memberships::default();
         for &index in order.iter().rev() {

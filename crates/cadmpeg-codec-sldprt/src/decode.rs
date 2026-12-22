@@ -29,6 +29,7 @@ use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
 use cadmpeg_ir::hash::digest::Sha256Digest;
 use cadmpeg_ir::ids::{AppearanceBindingId, AppearanceId, FaceId, ProductDefinitionId, UnknownId};
 use cadmpeg_ir::index::FastBuildHasher;
+use cadmpeg_ir::native::NativeToken;
 use cadmpeg_ir::topology::Color;
 
 use crate::design_read::configurations::Configuration;
@@ -79,10 +80,11 @@ struct DecodedBrep {
 /// through the decode body when a partial result can be represented.
 pub(crate) fn decode_without_digests(
     ctx: &DecodeContext<'_>,
+    token: NativeToken,
     root: View<'_>,
 ) -> Result<Decoded, CodecError> {
     let mut scan = container::scan(ctx, root)?;
-    let (decoded, _) = decode_scanned(ctx, ScannedPart::Owned(&mut scan))?;
+    let (decoded, _) = decode_scanned(ctx, token, ScannedPart::Owned(&mut scan))?;
     Ok(decoded)
 }
 
@@ -100,6 +102,7 @@ pub(crate) fn record_digests(
 /// comparison, skipping local-digest and canonical-JSON digest calculation
 /// that read-back ignores.
 pub(crate) fn decode_for_read_back(
+    token: NativeToken,
     bytes: &[u8],
     limits: cadmpeg_core::decode::ResourceLimits,
 ) -> Result<cadmpeg_ir::codec::DecodeResult, cadmpeg_ir::codec::DecodeFailure> {
@@ -115,7 +118,7 @@ pub(crate) fn decode_for_read_back(
         &options.policy,
         options.demand,
     )?;
-    let result = decode_without_digests(&ctx, root)
+    let result = decode_without_digests(&ctx, token, root)
         .map_err(Into::into)
         .and_then(|decoded| {
             cadmpeg_ir::codec::DecodeResult::from_decoded_without_digests(
@@ -132,9 +135,10 @@ pub(crate) fn decode_for_read_back(
 /// The decode of a retained source, with what it read of the design.
 pub(crate) fn decode_retained(
     ctx: &DecodeContext<'_>,
+    token: NativeToken,
     source: &crate::writer::RetainedImage<'_>,
 ) -> Result<(Decoded, DesignRead), CodecError> {
-    decode_scanned(ctx, ScannedPart::Retained(source))
+    decode_scanned(ctx, token, ScannedPart::Retained(source))
 }
 
 enum ScannedPart<'s, 'a> {
@@ -164,6 +168,7 @@ impl ScannedPart<'_, '_> {
 
 fn decode_scanned(
     ctx: &DecodeContext<'_>,
+    token: NativeToken,
     scan: ScannedPart<'_, '_>,
 ) -> Result<(Decoded, DesignRead), CodecError> {
     let assembly = crate::assembly::read(ctx, &scan)?;
@@ -172,9 +177,9 @@ fn decode_scanned(
         .map(crate::assembly::AssemblyProjection::virtual_site_keys)
         .unwrap_or_default();
     let part = assembly.is_none();
-    let (mut decoded, read) = decode_scan(ctx, scan, &placed_virtual, part)?;
+    let (mut decoded, read) = decode_scan(ctx, token, scan, &placed_virtual, part)?;
     if let Some(assembly) = assembly {
-        assembly.apply(ctx, &mut decoded)?;
+        assembly.apply(ctx, token, &mut decoded)?;
     }
     // The root is stated once, after the assembly projection has added its
     // definitions, so an assembly states its own root and no bare part root.
@@ -224,11 +229,19 @@ fn decode_scanned(
 
 fn decode_scan(
     ctx: &DecodeContext<'_>,
+    token: NativeToken,
     scan: ScannedPart<'_, '_>,
     placed_virtual: &BTreeSet<String>,
     part: bool,
 ) -> Result<(Decoded, DesignRead), CodecError> {
-    decode_scan_with_workers(ctx, scan, placed_virtual, part, cadmpeg_core::parallelism())
+    decode_scan_with_workers(
+        ctx,
+        token,
+        scan,
+        placed_virtual,
+        part,
+        cadmpeg_core::parallelism(),
+    )
 }
 
 /// Decode the part content of one scanned document with at most `max_workers`
@@ -237,6 +250,7 @@ fn decode_scan(
 /// whose design the decode states.
 fn decode_scan_with_workers(
     ctx: &DecodeContext<'_>,
+    token: NativeToken,
     mut scan: ScannedPart<'_, '_>,
     placed_virtual: &BTreeSet<String>,
     part: bool,
@@ -345,10 +359,10 @@ fn decode_scan_with_workers(
         native,
     } = build_ir(
         ctx,
+        token,
         &mut scan,
         &classification,
-        (decoded, overlapped),
-        &given_up,
+        (decoded, overlapped, &given_up),
         &mut admitted_entities,
         part,
     )?;
@@ -629,7 +643,7 @@ pub(crate) fn append_design_losses(
     read: &DesignRead,
     report: &mut DecodeBody,
 ) -> Result<(), CodecError> {
-    let native = match ir.native.namespace("sldprt") {
+    let native = match ir.native.namespace_any("sldprt") {
         None => None,
         Some(namespace) => match crate::native::SldprtNative::load_with_context(
             ctx,
@@ -3092,10 +3106,14 @@ fn build_overlapped_prefix(
 /// records, and no topology.
 fn build_ir(
     ctx: &DecodeContext<'_>,
+    token: NativeToken,
     scan: &mut ScannedPart<'_, '_>,
     classification: &crate::dialect::LayerClassification,
-    (decoded, overlapped): (Option<DecodedBrep>, Option<OverlappedScanPrefix>),
-    given_up: &[GivenUpPart],
+    (decoded, overlapped, given_up): (
+        Option<DecodedBrep>,
+        Option<OverlappedScanPrefix>,
+        &[GivenUpPart],
+    ),
     admitted_entities: &mut u64,
     part: bool,
 ) -> Result<BuiltIr, CodecError> {
@@ -3379,6 +3397,7 @@ fn build_ir(
     )?;
     let mut read = std::mem::take(&mut design_history.read);
     read.flag_fields.clone_from(&exact_profiles.flag_fields);
+    read.walked_starts = walked_starts;
     let refined_lengths = crate::pmi::apply_to_parameters(
         &mut read.parameters,
         &read.nodes,
@@ -3782,10 +3801,7 @@ fn build_ir(
         "admit SLDPRT entities",
     )?;
     if ctx.wants_native("sldprt") {
-        native.store(
-            ctx,
-            ir.native.namespace_mut(cadmpeg_ir::codec_id!("sldprt")),
-        )?;
+        native.store(ctx, ir.native.own_mut(token))?;
     }
     let mut appearance_ids: HashSet<AppearanceId, FastBuildHasher> = ir
         .model
@@ -4177,7 +4193,7 @@ fn build_ir(
     drop(solves);
     drop(stored_marks);
     if !ctx.wants_native("sldprt") {
-        store_referenced(ctx, &mut ir, &native, &mut referenced_annotations)?;
+        store_referenced(ctx, token, &mut ir, &native, &mut referenced_annotations)?;
         annotations
             .append(referenced_annotations)
             .map_err(CodecError::from)?;
@@ -4428,6 +4444,7 @@ fn has_profile_input(
 /// Keep the records that back neutral references even on a foreign write.
 fn store_referenced(
     ctx: &DecodeContext<'_>,
+    token: NativeToken,
     ir: &mut CadIr,
     native: &crate::native::SldprtNative,
     annotations: &mut Annotations,
@@ -4456,7 +4473,7 @@ fn store_referenced(
     if ids.is_empty() {
         return Ok(());
     }
-    let namespace = ir.native.namespace_mut(cadmpeg_ir::codec_id!("sldprt"));
+    let namespace = ir.native.own_mut(token);
     let histories = &native.feature_histories;
     let lanes = &native.feature_input_lanes;
     macro_rules! keep {

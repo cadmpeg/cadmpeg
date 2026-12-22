@@ -1916,7 +1916,7 @@ fn source_native_record_reduction_is_reported() {
     let mut ir = unit_cube().expect("unit cube fixture is admitted");
     let arenas = ir
         .native
-        .namespace_mut(cadmpeg_ir::codec_id!("f3d"))
+        .namespace_any_mut(cadmpeg_ir::codec_id!("f3d"))
         .arenas_mut();
     for (arena, id) in [
         (nonblank_literal!("asm_histories"), "f3d:test:asm-history#0"),

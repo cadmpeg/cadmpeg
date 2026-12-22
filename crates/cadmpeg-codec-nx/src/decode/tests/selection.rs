@@ -1252,7 +1252,7 @@ fn decode_typed_saved_toggle_stream_is_not_retained_as_opaque() {
     let namespace = result
         .ir()
         .native
-        .namespace("nx")
+        .namespace_any("nx")
         .expect("NX native namespace");
     assert_eq!(namespace.arenas()["saved_toggle_streams"].len(), 1);
     assert_eq!(namespace.arenas()["saved_toggle_entries"].len(), 1);

@@ -16,6 +16,7 @@ use crate::document::CadIr;
 use crate::hash::digest::Sha256Digest;
 use crate::hash::Rendering;
 use crate::ids::ProductDefinitionId;
+use crate::native::NativeToken;
 use crate::products::{ProductDefinition, RepresentationRef, Storage};
 use crate::report::{
     check::{Finding, ValidationReport},
@@ -172,6 +173,7 @@ pub trait EncoderBackend {
     fn plan_resolved(
         &self,
         ctx: &DecodeContext<'_>,
+        token: NativeToken,
         input: EncodeInput<'_>,
         target: <Self::Target as TargetDomain>::Resolved<'_>,
     ) -> Result<ExportBody, CodecError>;
@@ -326,7 +328,7 @@ fn plan_output<E: EncoderBackend>(
         .resolve(input.ir, input.target, E::FORMAT)
         .map_err(EncodeError::from_backend)?;
     let body = encoder
-        .plan_resolved(ctx, input, target.clone())
+        .plan_resolved(ctx, NativeToken::new(E::FORMAT), input, target.clone())
         .map_err(EncodeError::from_backend)?;
     Ok(finish_plan_output::<E>(input, &target, body))
 }
@@ -493,11 +495,7 @@ fn finish_plan_output<E: EncoderBackend>(
         &coverage,
         E::FORMAT.as_str(),
     ));
-    let same_format = input
-        .ir
-        .source
-        .as_ref()
-        .is_some_and(|source| source.format() == E::FORMAT.as_str());
+    let same_format = input.is_same_format_source(E::FORMAT);
     if same_format && matches!(write_path, WritePath::Synthesized { .. }) {
         losses.extend(loss::dropped_source_loss(input.fidelity));
     }
@@ -1303,6 +1301,15 @@ impl<'a> EncodeInput<'a> {
             borrowed_annotations: false,
             bounds_clean: false,
         }
+    }
+
+    /// Whether the document's source states `format`.
+    #[must_use]
+    pub fn is_same_format_source(&self, format: FormatId) -> bool {
+        self.ir
+            .source
+            .as_ref()
+            .is_some_and(|source| source.format() == format.as_str())
     }
 
     /// Selects the target of the export.
@@ -2190,6 +2197,7 @@ impl EncoderBackend for CadirEncoder {
     fn plan_resolved(
         &self,
         ctx: &DecodeContext<'_>,
+        _token: NativeToken,
         input: EncodeInput<'_>,
         (): (),
     ) -> Result<ExportBody, CodecError> {

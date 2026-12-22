@@ -616,7 +616,7 @@ fn type125_flash_forms_project_reference_points_and_retain_shape_parameters() {
             cadmpeg_ir::math::Point3::new(x, y, 0.0)
         );
     }
-    let flashes = &result.ir().native.namespace("iges").unwrap().arenas()["flashes"];
+    let flashes = &result.ir().native.namespace_any("iges").unwrap().arenas()["flashes"];
     assert_eq!(flashes.len(), 5);
     assert_eq!(flashes[0].fields().unwrap()["form"], 0);
     assert_eq!(
@@ -657,7 +657,7 @@ fn type125_flash_is_admitted_in_v4_and_v5() {
             .unwrap();
         assert_eq!(result.ir().geometry.points.len(), 1);
         assert_eq!(
-            result.ir().native.namespace("iges").unwrap().arenas()["flashes"].len(),
+            result.ir().native.namespace_any("iges").unwrap().arenas()["flashes"].len(),
             1
         );
         assert!(!result.report().losses.iter().any(|loss| {
@@ -733,7 +733,7 @@ fn flash_form0_display_losses(targets: &[(i64, i64, &str)]) -> (usize, bool, boo
         .points
         .iter()
         .any(|point| point.id.as_str() == "iges:model:point#D1");
-    let flashes = &result.ir().native.namespace("iges").unwrap().arenas()["flashes"];
+    let flashes = &result.ir().native.namespace_any("iges").unwrap().arenas()["flashes"];
     let reference_kept =
         flashes[0].fields().unwrap()["reference_entity"] == "iges:entity:directory#3";
     (losses, point_kept, reference_kept)
@@ -973,7 +973,7 @@ fn type_123_accepts_a_finite_non_unit_direction() {
             &DecodeOptions::default(),
         )
         .unwrap();
-    let direction = &result.ir().native.namespace("iges").unwrap().arenas()["directions"][0];
+    let direction = &result.ir().native.namespace_any("iges").unwrap().arenas()["directions"][0];
     assert_eq!(
         direction.fields().unwrap()["components"],
         cadmpeg_core::json!([2.0, -3.0, 4.0])
@@ -1452,7 +1452,7 @@ fn decode_preserves_semi_bounded_and_unbounded_line_domains_natively() {
             "D1"
         );
         assert!(result.report().losses.is_empty());
-        let native = result.ir().native.namespace("iges").unwrap();
+        let native = result.ir().native.namespace_any("iges").unwrap();
         assert_eq!(
             native.arenas()["entities"][0].fields().unwrap()["form"],
             form
@@ -1477,7 +1477,7 @@ fn decode_applies_nested_transforms_reflection_units_and_model_scale_once() {
     assert_eq!(result.ir().geometry.points[0].position().get().y, 80.0);
     assert_eq!(result.ir().geometry.points[0].position().get().z, 60.0);
     assert_eq!(
-        result.ir().native.namespace("iges").unwrap().arenas()["transformations"].len(),
+        result.ir().native.namespace_any("iges").unwrap().arenas()["transformations"].len(),
         2
     );
     assert!(result.report().losses.is_empty());

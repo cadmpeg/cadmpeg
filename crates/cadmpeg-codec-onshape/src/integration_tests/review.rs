@@ -97,7 +97,7 @@ fn admission_only(
             source_fidelity: cadmpeg_ir::SourceFidelity::for_root(root),
         })
     });
-    backend.decode_impl(ctx, root)
+    backend.decode_impl(ctx, cadmpeg_ir::codec::Codec::native_token(&backend), root)
 }
 
 /// A stored JSON member's tree is charged to the session's expanded bytes
@@ -872,7 +872,9 @@ fn rollback_boundary_rows_are_admitted_before_topology_or_step_construction() {
             "STEP callback reached before topology admission",
         ))
     });
-    let error = codec.decode_impl(&ctx, root).unwrap_err();
+    let error = codec
+        .decode_impl(&ctx, cadmpeg_ir::codec::Codec::native_token(&codec), root)
+        .unwrap_err();
     assert!(matches!(error, CodecError::ResourceLimit(_)));
     let CodecError::ResourceLimit(limit) = &error else {
         panic!("unexpected branch")
@@ -903,7 +905,10 @@ fn embedded_step_consumes_the_parent_entity_allowance() {
     policy.limits.max_entities = 3;
     let arena = DecodeArena::new();
     let (ctx, root) = DecodeContext::from_root_bytes(&bytes, &arena, &policy).unwrap();
-    let CodecError::ResourceLimit(limit) = codec().decode_impl(&ctx, root).unwrap_err() else {
+    let CodecError::ResourceLimit(limit) = codec()
+        .decode_impl(&ctx, cadmpeg_ir::codec::Codec::native_token(&codec()), root)
+        .unwrap_err()
+    else {
         panic!("the embedded STEP member must exhaust the caller's entity allowance");
     };
     assert_eq!(
