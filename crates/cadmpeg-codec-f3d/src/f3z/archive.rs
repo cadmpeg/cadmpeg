@@ -181,6 +181,21 @@ impl ArchiveSession {
         }
     }
 
+    pub(super) fn with_member_scan_history_breps<T>(
+        &self,
+        outer: &ContainerScan<'_>,
+        path: &str,
+        work: impl FnOnce(&ContainerScan<'_>) -> Result<T, CodecError>,
+    ) -> Result<T, CodecError> {
+        let arena = DecodeArena::new();
+        let root = outer.member_view(&arena, path)?;
+        let local = self.member_checkpoint(path)?.resume(&arena);
+        local.take_trace();
+        let mut scan = crate::container::scan_member_history_breps(&local, root, path)?;
+        scan.set_lineage_members(self.lineage.clone());
+        work(&scan)
+    }
+
     pub(super) fn with_member_scan<T>(
         &self,
         outer: &ContainerScan<'_>,

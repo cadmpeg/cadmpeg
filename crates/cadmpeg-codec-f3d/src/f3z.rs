@@ -524,6 +524,13 @@ fn finalize_result(
             .map(|namespace| crate::design_v11::records::Records::load(ctx, namespace))
             .transpose()?
             .unwrap_or_default();
+        if compact {
+            crate::decode::compact_source_backed_native_except(
+                &mut ir,
+                &mut source_fidelity,
+                &["asm_delta_states", "design_parameter_scopes"],
+            );
+        }
         records.body_states.clone_from(&root.body_states);
         records
             .body_slots
@@ -628,7 +635,7 @@ fn finalize_result(
             let (_, scope) = &projected.member_scopes[job.scope_index];
             session
                 .archive
-                .with_member_scan(&session.scan, &job.path, |scan| {
+                .with_member_scan_history_breps(&session.scan, &job.path, |scan| {
                     let walk = crate::design_v11::Walk {
                         histories: crate::design_v11::states::HistorySource::Member(scan),
                         scope_histories: &job.scopes,

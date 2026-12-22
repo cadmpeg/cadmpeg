@@ -986,6 +986,18 @@ pub(crate) fn scan_member<'a>(
     scan_in(ctx, root, Some(&stream), ScanScope::Full, None, 1)
 }
 
+/// [`scan_member`] keeping only entries required to locate and read
+/// history-bearing BREP streams, skipping SHA-256 and history-header caching.
+pub(crate) fn scan_member_history_breps<'a>(
+    ctx: &DecodeContext<'a>,
+    root: View<'a>,
+    path: &str,
+) -> Result<ContainerScan<'a>, CodecError> {
+    let stream = StreamName::try_from(path.to_owned())
+        .map_err(|_| CodecError::malformed("F3Z member path is empty"))?;
+    scan_in(ctx, root, Some(&stream), ScanScope::HistoryBreps, None, 1)
+}
+
 /// Read only the container members needed by the configuration decoder.
 pub(crate) fn scan_configurations<'a>(
     ctx: &DecodeContext<'a>,
@@ -998,11 +1010,23 @@ fn is_design_segment(segment: &str) -> bool {
     segment == "Design1" || is_numbered_segment(segment, "FusionDesignSegmentType")
 }
 
+fn in_history_breps_scope(role: ContainerRole, name: &str) -> bool {
+    matches!(
+        role,
+        ContainerRole::Manifest
+            | ContainerRole::DesignConfig
+            | ContainerRole::BrepSmbh
+            | ContainerRole::BrepSmb
+    ) || (matches!(role, ContainerRole::Bulkstream | ContainerRole::Metastream)
+        && name.rsplit('/').nth(1).is_some_and(is_design_segment))
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum ScanScope {
     Full,
     Write,
     Configurations,
+    HistoryBreps,
 }
 
 pub(crate) fn scan_for_write<'a>(
@@ -1138,6 +1162,27 @@ fn inspect_brep(buf: &[u8]) -> InspectedBrep {
     inspect_brep_with_header(buf, false)
 }
 
+fn inspect_brep_history_only(buf: &[u8]) -> InspectedBrep {
+    let kernel = if asm_header::has_asm_magic(buf) {
+        asm_header::parse(buf).map(|header| KernelFraming::Asm {
+            solved_record_limit: asm_header::solved_record_limit_with_header(buf, &header),
+            header,
+        })
+    } else {
+        acis_header::parse(buf).map(KernelFraming::Acis)
+    };
+    let history_boundary = kernel.as_ref().and_then(KernelFraming::solved_record_limit);
+    let empty_history =
+        history_boundary.and_then(|limit| buf.get(limit..)) == Some(EMPTY_HISTORY_TAIL.as_slice());
+    InspectedBrep {
+        kernel,
+        sha: Sha256Digest::digest(&[]),
+        empty_history,
+        history_boundary,
+        cached_history_header: None,
+    }
+}
+
 fn inspect_brep_with_header(buf: &[u8], cache_history_header: bool) -> InspectedBrep {
     let kernel = if asm_header::has_asm_magic(buf) {
         asm_header::parse(buf).map(|header| KernelFraming::Asm {
@@ -1243,16 +1288,21 @@ fn scan_in<'a, 'h: 'a>(
     } else {
         1
     };
+    let history_breps_only = scope == ScanScope::HistoryBreps;
+    let staged_files = if history_breps_only { &[][..] } else { files };
     let mut pending = ctx
         .fork_each_with(
             cadmpeg_core::decode::ForkOptions {
                 workers,
                 max_inflight_weight: Some(64 * 1024 * 1024),
             },
-            files,
+            staged_files,
             |file| file.compressed_size,
             |local, file| {
                 let role = classify(&file.name);
+                if history_breps_only && !in_history_breps_scope(role, &file.name) {
+                    return Some((local.take_trace(), Payload::Discard, None));
+                }
                 if skip(role, &file.name) {
                     stored_payload(source_image, file).ok()?;
                     return Some((local.take_trace(), Payload::Discard, None));
@@ -1260,8 +1310,16 @@ fn scan_in<'a, 'h: 'a>(
                 let view = archive.open(local, &file.name).ok()?;
                 let cache_history_header = scope == ScanScope::Full && !geometry;
                 let framing = matches!(role, ContainerRole::BrepSmbh | ContainerRole::BrepSmb)
-                    .then(|| inspect_brep_with_header(view.window(), cache_history_header));
-                let payload = if scan_only(role, &file.name) {
+                    .then(|| {
+                        if history_breps_only {
+                            inspect_brep_history_only(view.window())
+                        } else {
+                            inspect_brep_with_header(view.window(), cache_history_header)
+                        }
+                    });
+                let payload = if scan_only(role, &file.name)
+                    || (history_breps_only && framing.as_ref().is_some_and(|f| !f.has_history()))
+                {
                     Payload::Discard
                 } else if file.compression == cadmpeg_container::ZipCompression::Stored {
                     Payload::Stored(stored_payload(source_image, file).ok()?.window())
@@ -1292,6 +1350,9 @@ fn scan_in<'a, 'h: 'a>(
             && !(matches!(role, ContainerRole::Bulkstream | ContainerRole::Metastream)
                 && file.name.rsplit('/').nth(1).is_some_and(is_design_segment))
         {
+            continue;
+        }
+        if history_breps_only && !in_history_breps_scope(role, &file.name) {
             continue;
         }
         let name = file.name.clone();
@@ -1447,6 +1508,17 @@ fn scan_in<'a, 'h: 'a>(
                             archive.open(local, &file.name).map(Some)
                         })
                     }
+                } else if history_breps_only && is_brep {
+                    let view =
+                        ctx.with_arena(&temporary, |local| archive.open(local, &file.name))?;
+                    let facts = inspect_brep_history_only(view.window());
+                    let keep = facts.has_history();
+                    framing = Some(facts);
+                    if keep {
+                        archive.open(ctx, &file.name).map(Some)
+                    } else {
+                        Ok(None)
+                    }
                 } else {
                     archive.open(ctx, &file.name).map(Some)
                 }
@@ -1516,7 +1588,11 @@ fn scan_in<'a, 'h: 'a>(
                 history_boundary,
                 cached_history_header,
             } = framing.unwrap_or_else(|| {
-                inspect_brep_with_header(buf, scope == ScanScope::Full && !geometry)
+                if history_breps_only {
+                    inspect_brep_history_only(buf)
+                } else {
+                    inspect_brep_with_header(buf, scope == ScanScope::Full && !geometry)
+                }
             });
             let solved_record_limit = kernel.as_ref().and_then(KernelFraming::solved_record_limit);
             attributes.insert("asm_magic".to_owned(), asm_magic_label(buf));
