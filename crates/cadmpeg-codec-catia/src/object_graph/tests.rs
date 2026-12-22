@@ -3,6 +3,8 @@
 
 #![allow(clippy::doc_markdown)]
 
+mod aliases;
+
 use super::{HeadOwner, ObjectRecord};
 use cadmpeg_core::serde_erase::json;
 
@@ -14,8 +16,9 @@ fn payload_field_borrowed_wire_preserves_json_bytes() {
             offset: 4,
         },
         super::PayloadField::List {
-            declared_count: 0,
+            declared_count: 1,
             items: Vec::new(),
+            unclosed: true,
             offset: 5,
         },
         super::PayloadField::BulkTable {
@@ -65,7 +68,6 @@ fn payload_field_retained_limit_refuses_json_record() {
             .expect("store the native arena");
     });
 }
-use crate::test_support::test_container::surface_alias_stream;
 use crate::test_support::test_object_graph::{
     catalog_stream, entity_backed_object_graph, inline_object_graph_record,
     object_graph_ambiguous_3c_stream, object_graph_bulk_table_stream, object_graph_from_records,
@@ -78,8 +80,6 @@ use super::parse;
 use super::parse_all;
 
 use super::parse_all_with_paired_roots;
-
-use super::surface_aliases;
 
 use super::decode_payload;
 
@@ -248,7 +248,7 @@ fn object_graph_payload_reads_tagged_fixed_width_references() {
 }
 
 #[test]
-fn object_graph_lists_retain_direct_fixed_width_references() {
+fn empty_object_list_leaves_the_next_field_to_the_payload() {
     let bytes = object_graph_from_records(&[
         object_graph_record(
             &separator_head(0x04, 0xa1, 1, None),
@@ -264,13 +264,15 @@ fn object_graph_lists_retain_direct_fixed_width_references() {
             crate::object_graph::PayloadField::List {
                 declared_count: 1,
                 items,
+                unclosed: false,
                 ..
             },
+            crate::object_graph::PayloadField::Reference {
+                value: 2,
+                offset: 2,
+            },
             crate::object_graph::PayloadField::Terminator,
-        ] if items == &[crate::object_graph::ListItem::Reference {
-            value: 2,
-            offset: 2,
-        }]
+        ] if items.is_empty()
     ));
     assert_eq!(
         native.object_graphs[0].records[0].references[0].entity_id(),
@@ -390,26 +392,44 @@ fn paired_entity_table_admits_an_opaque_childless_object_record() {
 }
 
 #[test]
-fn object_graph_payload_lists_keep_direct_fixed_width_atoms() {
+fn object_graph_payload_lists_keep_persistent_identities() {
     let bytes = object_graph_from_records(&[object_graph_record(
         &separator_head(0x04, 0xa1, 1, None),
-        &[0x3b, 0x81, 0x80, 0x78, 0x56, 0x34, 0x12, 0xfe],
+        &[
+            0x3b, 0x83, 0x81, 0xd7, 0xc2, 0x80, 0x78, 0x56, 0x34, 0x12, 0x84, 0x80, 0x21, 0x43,
+            0x65, 0x07, 0xfe,
+        ],
     )]);
-    let graph = parse(&bytes).expect("fixed-width list atom");
+    let graph = parse(&bytes).expect("list of keyed members");
 
     assert!(matches!(
         graph.records[0].payload().fields.as_slice(),
         [
             crate::object_graph::PayloadField::List {
-                declared_count: 1,
+                declared_count: 3,
                 items,
+                unclosed: false,
                 ..
             },
             crate::object_graph::PayloadField::Terminator,
-        ] if items == &[crate::object_graph::ListItem::Atom {
-            value: 0x1234_5678,
-            offset: 2,
-        }]
+        ] if items == &[
+            crate::object_graph::ListItem::Reference {
+                value: 1730,
+                offset: 2,
+            },
+            crate::object_graph::ListItem::Atom {
+                value: 0x1234_5678,
+                offset: 5,
+            },
+            crate::object_graph::ListItem::Reference {
+                value: 3,
+                offset: 10,
+            },
+            crate::object_graph::ListItem::Atom {
+                value: 0x0765_4321,
+                offset: 11,
+            },
+        ]
     ));
 }
 
@@ -436,31 +456,33 @@ fn object_graph_payload_preserves_nonterminal_fe_atoms() {
 }
 
 #[test]
-fn object_graph_payload_lists_preserve_nonterminal_fe_atoms() {
+fn list_tag_without_a_member_run_is_an_atom() {
     let bytes = object_graph_from_records(&[object_graph_record(
         &separator_head(0x04, 0xa1, 1, None),
         &[0x3b, 0x82, 0xfe, 0x85, 0xfe],
     )]);
-    let graph = parse(&bytes).expect("interior FE list atom");
+    let graph = parse(&bytes).expect("list tag before an interior FE");
 
     assert!(matches!(
         graph.records[0].payload().fields.as_slice(),
         [
-            crate::object_graph::PayloadField::List {
-                declared_count: 2,
-                items,
-                ..
+            crate::object_graph::PayloadField::Atom {
+                value: 0x3b,
+                offset: 0,
             },
-            crate::object_graph::PayloadField::Terminator,
-        ] if items == &[
-            crate::object_graph::ListItem::Atom {
+            crate::object_graph::PayloadField::Atom {
+                value: 2,
+                offset: 1,
+            },
+            crate::object_graph::PayloadField::Atom {
                 value: 0xfe,
                 offset: 2,
             },
-            crate::object_graph::ListItem::Atom {
+            crate::object_graph::PayloadField::Atom {
                 value: 5,
                 offset: 3,
             },
+            crate::object_graph::PayloadField::Terminator,
         ]
     ));
 }
@@ -1102,7 +1124,7 @@ fn incomplete_object_list_tags_do_not_consume_the_payload_terminator() {
     let bytes = object_graph_from_records(&[
         object_graph_record(
             &separator_head(0x04, 0xa1, 1, None),
-            &[0x3b, 0x82, 0x81, 0x83, 0x81, 0xfe],
+            &[0x3b, 0x83, 0x81, 0x83, 0x81, 0xfe],
         ),
         object_graph_record(&separator_head(0x04, 0xa1, 2, None), &[0xfe]),
     ]);
@@ -1115,7 +1137,7 @@ fn incomplete_object_list_tags_do_not_consume_the_payload_terminator() {
         record.payload.fields.as_slice(),
         [
             crate::object_graph::PayloadField::List {
-                declared_count: 2,
+                declared_count: 3,
                 items,
                 ..
             },
@@ -1125,6 +1147,80 @@ fn incomplete_object_list_tags_do_not_consume_the_payload_terminator() {
             offset: 2,
         }]
     ));
+}
+
+#[test]
+fn closed_object_list_leaves_the_next_field_key_to_the_payload() {
+    let bytes = object_graph_from_records(&[object_graph_record(
+        &separator_head(0x14, 0xa1, 1, None),
+        &[
+            0x3b, 0x83, 0x81, 0x83, 0x81, 0x84, 0x81, 0x32, 0x01, 0x02, 0x00, 0x00, 0xd7, 0xc3,
+            0xfe,
+        ],
+    )]);
+    let native = crate::native::CatiaNative::decode(&bytes);
+    let record = &native.object_graphs[0].records[0];
+
+    assert!(matches!(
+        record.payload.fields.as_slice(),
+        [
+            crate::object_graph::PayloadField::List {
+                declared_count: 3,
+                unclosed: false,
+                ..
+            },
+            crate::object_graph::PayloadField::Scalar {
+                tag: 0x32,
+                value: 513,
+                offset: 7,
+            },
+            crate::object_graph::PayloadField::Reference {
+                value: 1731,
+                offset: 12,
+            },
+            crate::object_graph::PayloadField::Terminator,
+        ]
+    ));
+    assert_eq!(
+        record
+            .references
+            .iter()
+            .map(crate::native::CatiaObjectRecordReference::entity_id)
+            .collect::<Vec<_>>(),
+        [2, 3, 1731]
+    );
+}
+
+#[test]
+fn object_list_without_its_closing_token_keeps_the_final_member() {
+    for (payload, unclosed) in [
+        (&[0x3b, 0x82, 0x81, 0x83, 0x81, 0xfe][..], false),
+        (&[0x3b, 0x82, 0x81, 0x83, 0xfe], true),
+    ] {
+        let stream = object_graph_from_records(&[object_graph_record(
+            &separator_head(0x04, 0xa1, 1, None),
+            payload,
+        )]);
+        let native = crate::native::CatiaNative::decode(&stream);
+        let record = &native.object_graphs[0].records[0];
+        assert_eq!(record.references.len(), 1, "{payload:x?}");
+        assert_eq!(record.references[0].entity_id(), 2);
+
+        let (part, _) = crate::test_support::test_container::outer_container_catpart(&stream);
+        let decoded = cadmpeg_ir::codec::Codec::decode(
+            &crate::CatiaCodec,
+            &mut std::io::Cursor::new(part),
+            &cadmpeg_ir::codec::DecodeOptions::default(),
+        )
+        .expect("decode the part");
+        assert_eq!(
+            decoded.report().losses.iter().any(|loss| {
+                loss.code == crate::loss::CatiaLossCode::HistoryObjectListEndAssumed.kind()
+            }),
+            unclosed,
+            "{payload:x?}"
+        );
+    }
 }
 
 #[test]
@@ -1358,12 +1454,16 @@ fn outer_object_graph_vm_reads_lists_paged_atoms_and_null_handles() {
                     offset: 2,
                 },
                 ListItem::Atom {
-                    value: 6,
+                    value: 0x1234_5678,
                     offset: 4,
                 },
-                ListItem::Atom {
-                    value: 10,
-                    offset: 6,
+                ListItem::Reference {
+                    value: 9,
+                    offset: 9,
+                },
+                ListItem::Reference {
+                    value: 6,
+                    offset: 11,
                 },
             ]
     ));
@@ -1432,126 +1532,6 @@ fn object_graph_payload_keeps_3c_as_literal_when_no_bulk_extent_is_possible() {
             PayloadField::Terminator,
         ]
     );
-}
-
-#[test]
-fn outer_surface_alias_parser_reads_fixed_core() {
-    use crate::object_graph::AliasLead;
-
-    let rows = surface_aliases(&surface_alias_stream(), &[]);
-    assert_eq!(rows.len(), 1);
-    assert_eq!(rows[0].lead(), AliasLead::SurfaceSupportStorage);
-    assert_eq!(rows[0].tag(), 0x0012_3456);
-    assert_eq!(rows[0].tag_raw, 0xab12_3456);
-    assert_eq!(rows[0].entity_record_ordinal(), 7);
-    assert_eq!((rows[0].f2, rows[0].f3), (0x1122_3344, 0x5566_7788));
-}
-
-#[test]
-fn outer_alias_parser_classifies_both_ordinal_linked_storage_leads() {
-    use crate::object_graph::AliasLead;
-
-    for (lead, expected) in [
-        (0x8eu32, AliasLead::E5LinkedSurfaceStorage),
-        (0x8fu32, AliasLead::OrdinalLinkedStorage8f),
-    ] {
-        let mut bytes = surface_alias_stream();
-        bytes[..4].copy_from_slice(&lead.to_le_bytes());
-        let [row] = surface_aliases(&bytes, &[])
-            .try_into()
-            .expect("one ordinal-linked alias row");
-        assert_eq!(row.lead(), expected);
-        assert_eq!(row.entity_record_ordinal(), 7);
-    }
-}
-
-#[test]
-fn outer_alias_parser_rejects_0133_without_nullable_storage_framing() {
-    let mut bytes = surface_alias_stream();
-    bytes[..4].copy_from_slice(&0x0000_0133u32.to_le_bytes());
-    assert!(surface_aliases(&bytes, &[]).is_empty());
-}
-
-#[test]
-fn outer_alias_parser_rejects_marker_literals_without_an_alias_lead() {
-    for lead in [0u32, 0x15] {
-        let mut bytes = surface_alias_stream();
-        bytes[..4].copy_from_slice(&lead.to_le_bytes());
-        assert!(surface_aliases(&bytes, &[]).is_empty());
-    }
-}
-
-#[test]
-fn outer_alias_parser_closes_group_header_and_overlapping_target_slot() {
-    let mut bytes = vec![0x02, 0x00];
-    bytes.extend_from_slice(&0xafu32.to_le_bytes());
-    bytes.extend_from_slice(&0x148u32.to_le_bytes());
-    bytes.extend_from_slice(&[0x00, 0x05, 0x00, 0x01, 0x00, 0x00, 0x00, 0x30, 0x00, 0x00]);
-    let mut alias = surface_alias_stream();
-    alias[15..19].copy_from_slice(&0x0000_017bu32.to_le_bytes());
-    bytes.extend(alias);
-
-    let [row] = surface_aliases(&bytes, &[])
-        .try_into()
-        .expect("one grouped alias row");
-    let group = row.group.as_ref().expect("exact group header");
-    assert_eq!(group.prototype, 0xaf);
-    assert_eq!(group.group_id, 0x148);
-    assert_eq!(group.target_slot, 0x17b);
-    assert_eq!(group.storage_prefix, [0x01, 0x00, 0x00, 0x00]);
-    assert_eq!(row.entity_record_ordinal(), 0x7b);
-
-    bytes[10] = 1;
-    let [row] = surface_aliases(&bytes, &[])
-        .try_into()
-        .expect("one ungrouped alias row");
-    assert!(row.group.is_none());
-}
-
-#[test]
-fn outer_alias_group_parser_accepts_each_bounded_storage_prefix() {
-    for storage in [
-        &[0x00, 0x00, 0x00][..],
-        &[0x01, 0x00, 0x00, 0x00],
-        &[0x01, 0x01, 0x00, 0x7c, 0x02, 0x00, 0x00],
-        &[0x01, 0x00, 0x01, 0x00, 0x7c, 0x02, 0x00, 0x00],
-    ] {
-        let mut bytes = vec![0x02, 0x00];
-        bytes.extend_from_slice(&0xafu32.to_le_bytes());
-        bytes.extend_from_slice(&0x147u32.to_le_bytes());
-        bytes.extend_from_slice(&[0x00, 0x05, 0x00, 0x01, 0x00, 0x00, 0x00, 0x30, 0x00, 0x00]);
-        bytes.extend_from_slice(storage);
-        let mut alias = surface_alias_stream();
-        alias.drain(..4);
-        alias[11..15].copy_from_slice(&0x0000_017du32.to_le_bytes());
-        bytes.extend(alias);
-
-        let [row] = surface_aliases(&bytes, &[])
-            .try_into()
-            .expect("one grouped alias row");
-        let group = row.group.expect("bounded group storage");
-        assert_eq!(group.storage_prefix, storage);
-        assert_eq!(group.target_slot, 0x17d);
-    }
-}
-
-#[test]
-fn outer_surface_alias_parser_retains_zero_low_tag_bits() {
-    let mut bytes = surface_alias_stream();
-    bytes[8..12].copy_from_slice(&0xab00_0000u32.to_le_bytes());
-
-    let rows = surface_aliases(&bytes, &[]);
-    assert_eq!(rows.len(), 1);
-    assert_eq!(rows[0].tag(), 0);
-    assert_eq!(rows[0].tag_raw, 0xab00_0000);
-    assert_eq!(rows[0].entity_record_ordinal(), 7);
-    assert_eq!((rows[0].f2, rows[0].f3), (0x1122_3344, 0x5566_7788));
-}
-
-#[test]
-fn outer_surface_alias_parser_requires_the_lead_word() {
-    let bytes = surface_alias_stream();
-    assert!(surface_aliases(&bytes[4..], &[]).is_empty());
 }
 
 #[test]
@@ -1724,17 +1704,6 @@ fn bulk_table_rows_parse_one_row() {
 }
 
 #[test]
-fn grouped_alias_storage_yields_one_surface_alias() {
-    let mut bytes = vec![0x02, 0x00];
-    bytes.extend_from_slice(&0xafu32.to_le_bytes());
-    bytes.extend_from_slice(&0x148u32.to_le_bytes());
-    bytes.extend_from_slice(&[0x00, 0x05, 0x00, 0x01, 0x00, 0x00, 0x00, 0x30, 0x00, 0x00]);
-    bytes.extend(surface_alias_stream());
-
-    assert_eq!(surface_aliases(&bytes, &[]).len(), 1);
-}
-
-#[test]
 fn separator_owner_uses_entity_identity_and_keeps_kind_code() {
     use super::{decode_head, head_roles, HeadToken};
     let definition_suffix = [0x03_u8, 0xa1];
@@ -1755,6 +1724,24 @@ fn separator_owner_uses_entity_identity_and_keeps_kind_code() {
         head_roles(0x14, &escaped).owner,
         Some(HeadOwner::Entity(2110))
     );
+}
+
+#[test]
+fn separator_storage_uses_the_entity_identity_encoding_of_the_owner() {
+    use super::{decode_head, head_roles};
+    for (head, owner, storage) in [
+        (&[0x54, 0x01, 0xab, 0xd9, 0x3e, 0xd9, 0x3e][..], 2110, 2110),
+        (&[0x54, 0x01, 0xa0, 0xd7, 0x90, 0x83], 1680, 2),
+        (
+            &[0x54, 0x01, 0xa0, 0xd7, 0x90, 0x80, 0x3e, 0x08, 0, 0],
+            1680,
+            2110,
+        ),
+    ] {
+        let roles = head_roles(0x54, &decode_head(head));
+        assert_eq!(roles.owner, Some(HeadOwner::Entity(owner)), "{head:x?}");
+        assert_eq!(roles.storage_ref, Some(storage), "{head:x?}");
+    }
 }
 
 #[test]
