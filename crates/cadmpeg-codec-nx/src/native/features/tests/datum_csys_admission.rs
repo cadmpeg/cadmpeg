@@ -2,6 +2,7 @@
 
 use crate::native::features::feature_datum_csys_constructions;
 use crate::native::features::feature_input_blocks;
+use crate::native::features::OperationStores;
 use crate::test_support::test_om::composed_feature_history_payload_over_sort_scratch;
 use crate::test_support::test_prt::prt_with_named_payloads;
 
@@ -27,7 +28,7 @@ fn datum_csys_admits_fixture() {
     }
     .expect("synthetic datum CSYS container");
     let inputs = feature_input_blocks(&container).expect("datum CSYS input blocks");
-    let admitted = feature_datum_csys_constructions(&container, &inputs)
+    let admitted = feature_datum_csys_constructions(&container, &OperationStores::new(&inputs))
         .expect("admitted datum CSYS constructions");
     assert_eq!(admitted.len(), 1);
     assert_eq!(admitted[0].frame.members().len(), 8);

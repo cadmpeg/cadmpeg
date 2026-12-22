@@ -5,6 +5,7 @@ use crate::native::features::feature_datum_csys_block_uses;
 use crate::native::features::feature_datum_csys_constructions;
 use crate::native::features::feature_datum_plane_block_uses;
 use crate::native::features::feature_input_blocks;
+use crate::native::features::OperationStores;
 
 #[derive(Clone, Copy)]
 enum DatumBlockUseRoute {
@@ -20,8 +21,8 @@ fn assert_datum_block_use_admits(route: DatumBlockUseRoute) {
     let (constructions, headers, inputs) = crate::test_support::with_decode_context(|ctx| {
         let inputs = feature_input_blocks(&container)?;
         Ok::<_, cadmpeg_core::CodecError>((
-            feature_datum_csys_constructions(&container, &inputs)?,
-            feature_datum_plane_headers(ctx, &container, &inputs)?,
+            feature_datum_csys_constructions(&container, &OperationStores::new(&inputs))?,
+            feature_datum_plane_headers(ctx, &container, &OperationStores::new(&inputs))?,
             inputs,
         ))
     })

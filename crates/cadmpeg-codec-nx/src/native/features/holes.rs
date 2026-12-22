@@ -10,9 +10,9 @@ use super::operation_record::FeatureOperationRecord;
 use super::reference::ConstructionReference;
 use super::unique_offset_data_block_id;
 use super::visit_feature_history_operation_records;
-use super::FeatureInputBlock;
 use super::FeatureOperationLabel;
 use super::FeaturePayloadString;
+use super::OperationStores;
 use crate::container::Container;
 
 use crate::native::om::DataBlock;
@@ -985,7 +985,7 @@ fn simple_hole_reference_pair(
 
 pub(in crate::native) fn feature_simple_hole_repeated_scalar_lane_block_references(
     container: &Container,
-    inputs: &[FeatureInputBlock],
+    stores: &OperationStores<'_>,
     blocks: &[DataBlock],
 ) -> Result<Vec<FeatureSimpleHoleRepeatedScalarLaneBlockReferences>, cadmpeg_core::CodecError> {
     let mut references = Vec::new();
@@ -994,24 +994,7 @@ pub(in crate::native) fn feature_simple_hole_repeated_scalar_lane_block_referenc
         |_section, section_key, entry_offset, operation_ordinal, record| {
             let operation_label =
                 format_feature_history_id("operation-label", section_key, operation_ordinal, None);
-            let mut prefix = None;
-            for input in inputs {
-                if input.operation_label != operation_label {
-                    continue;
-                }
-                let Some(candidate) = input
-                    .data_block
-                    .rsplit_once(":block#")
-                    .map(|(owner, _)| owner)
-                else {
-                    continue;
-                };
-                if prefix.is_some_and(|first| first != candidate) {
-                    return;
-                }
-                prefix = Some(candidate);
-            }
-            let Some(prefix) = prefix else {
+            let Some(prefix) = stores.unique(&operation_label) else {
                 return;
             };
             let Some(decoded) = crate::om::simple_hole_references::simple_hole_repeated_scalar_lane_block_references(record.payload_view()) else {

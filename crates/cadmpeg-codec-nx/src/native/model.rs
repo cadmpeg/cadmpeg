@@ -152,7 +152,7 @@ use super::features::{
     FeatureSketchPayloadScalarLane, FeatureSketchPoint, FeatureSketchPointGroup,
     FeatureSketchPointUse, FeatureSketchPrecedingNamedPointUse, FeatureSketchRecord,
     FeatureSketchReference, FeatureSurfaceConstructionReference, FeatureSurfaceConstructionString,
-    FeatureThruCurveConstructionEnvelope, OffsetStoreNamedPoint,
+    FeatureThruCurveConstructionEnvelope, OffsetStoreNamedPoint, OperationStores,
 };
 use super::om::{
     audit_trail_rows, class_definitions, configuration_attribute_uses, configurations,
@@ -721,7 +721,7 @@ pub(crate) fn extract_segment_lineage(
     let operands = feature_operation_body_operands(
         &members,
         &body_reference_occurrences,
-        &inputs,
+        &OperationStores::new(&inputs),
         &blocks,
         &bindings,
     );
@@ -815,6 +815,7 @@ impl NativeModel {
             Some(lineage) => lineage,
             None => extract_segment_lineage(ctx, container, streams)?,
         };
+        let operation_stores = OperationStores::new(&feature_input_blocks);
         let data_block_object_frames = data_block_object_frames(ctx, container)?;
         let segment_index_rows = segment_index_rows(ctx, container)?;
         let om_index = super::om::OmLinkIndex::new(container)?;
@@ -976,7 +977,7 @@ impl NativeModel {
         let feature_simple_hole_repeated_scalar_lane_block_references =
             feature_simple_hole_repeated_scalar_lane_block_references(
                 container,
-                &feature_input_blocks,
+                &operation_stores,
                 &data_blocks,
             )?;
         let feature_simple_hole_construction_groups = feature_simple_hole_construction_groups(
@@ -1158,7 +1159,7 @@ impl NativeModel {
         )?;
         drop(jt_inflations);
         let feature_datum_csys_constructions =
-            feature_datum_csys_constructions(container, &feature_input_blocks)?;
+            feature_datum_csys_constructions(container, &operation_stores)?;
         let feature_datum_csys_payloads =
             feature_datum_csys_payloads(container, &feature_datum_csys_constructions)?;
         let feature_datum_csys_payload_scalar_pairs =
@@ -1170,7 +1171,7 @@ impl NativeModel {
         let feature_datum_csys_descriptors =
             feature_datum_csys_descriptors(container, &feature_datum_csys_constructions)?;
         let feature_datum_plane_headers =
-            feature_datum_plane_headers(ctx, container, &feature_input_blocks)?;
+            feature_datum_plane_headers(ctx, container, &operation_stores)?;
         let feature_datum_plane_block_uses =
             feature_datum_plane_block_uses(&feature_datum_plane_headers, &feature_input_blocks)?;
         let feature_datum_plane_payloads =

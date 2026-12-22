@@ -471,7 +471,9 @@ fn repeated_scalar_block_reference_route_admits_one_reference() {
     let blocks = crate::native::om::data_blocks(&container).expect("data blocks");
     let admitted = {
         crate::native::features::holes::feature_simple_hole_repeated_scalar_lane_block_references(
-            &container, &inputs, &blocks,
+            &container,
+            &crate::native::features::OperationStores::new(&inputs),
+            &blocks,
         )
     }
     .expect("admitted repeated scalar block references");

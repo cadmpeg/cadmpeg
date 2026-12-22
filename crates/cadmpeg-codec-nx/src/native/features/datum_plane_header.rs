@@ -5,7 +5,7 @@ use cadmpeg_ir::native::bytes::NativeBytes;
 
 use super::{
     format_feature_history_id, unique_offset_data_block_id,
-    visit_feature_history_operation_records, DatumPlaneBlockLane, FeatureInputBlock,
+    visit_feature_history_operation_records, DatumPlaneBlockLane, OperationStores,
 };
 use crate::container::Container;
 use crate::om::compact::CompactIndexAtom;
@@ -17,7 +17,6 @@ use serde::{
     ser::{SerializeSeq, SerializeStruct},
     Deserialize, Serialize,
 };
-use std::collections::BTreeSet;
 
 /// A retained common header with an optional decoded construction branch.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -66,7 +65,7 @@ impl FeatureDatumPlaneHeader {
 pub(in crate::native) fn feature_datum_plane_headers(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     container: &Container,
-    inputs: &[FeatureInputBlock],
+    stores: &OperationStores<'_>,
 ) -> Result<Vec<FeatureDatumPlaneHeader>, cadmpeg_core::CodecError> {
     let indexed = container.indexed_om_sections();
     let mut headers = Vec::new();
@@ -109,23 +108,8 @@ pub(in crate::native) fn feature_datum_plane_headers(
                     operation_ordinal,
                     None,
                 );
-                let mut input_prefixes = BTreeSet::new();
-                for input in inputs
-                    .iter()
-                    .filter(|input| input.operation_label == operation_label)
-                {
-                    let Some((prefix, _)) = input.data_block.rsplit_once(":block#") else {
-                        continue;
-                    };
-                    input_prefixes.insert(prefix);
-                }
                 let branch = branch.map(|branch| {
-                    let single_prefix = if input_prefixes.len() == 1 {
-                        input_prefixes.first().copied()
-                    } else {
-                        None
-                    };
-                    let resolved = single_prefix.and_then(|input_prefix| {
+                    let resolved = stores.unique(&operation_label).and_then(|input_prefix| {
                         branch.resolve(|index| {
                             unique_offset_data_block_id(&indexed, index).filter(|data_block| {
                                 data_block
@@ -542,7 +526,11 @@ mod tests {
         .expect("composed datum plane container");
         let headers = crate::test_support::with_decode_context(|ctx| {
             let inputs = crate::native::features::feature_input_blocks(&container)?;
-            super::feature_datum_plane_headers(ctx, &container, &inputs)
+            super::feature_datum_plane_headers(
+                ctx,
+                &container,
+                &super::OperationStores::new(&inputs),
+            )
         })
         .expect("admitted datum plane headers");
         assert!(headers
@@ -572,7 +560,11 @@ mod tests {
         let container = datum_plane_container();
         let headers = crate::test_support::with_decode_context(|ctx| {
             let inputs = crate::native::features::feature_input_blocks(&container)?;
-            super::feature_datum_plane_headers(ctx, &container, &inputs)
+            super::feature_datum_plane_headers(
+                ctx,
+                &container,
+                &super::OperationStores::new(&inputs),
+            )
         })
         .unwrap();
         assert_eq!(headers.len(), 1);
