@@ -1466,6 +1466,11 @@ pub(super) fn map(
         "loft" => Err(Refusal::form(
             "loft: stored geometry replay is unresolved; design sections are projected separately",
         )),
+        "sheetMetalStart" | "sheetMetalFlange" | "sheetMetalHem" | "sheetMetalCornerBreak" => {
+            Err(Refusal::form(
+                "sheet-metal stored geometry replay is unresolved; design controls are projected separately",
+            ))
+        }
         other => Err(format!("{other} features are not supported yet").into()),
     }
 }
