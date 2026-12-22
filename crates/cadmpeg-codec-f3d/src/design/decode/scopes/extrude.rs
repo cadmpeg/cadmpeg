@@ -1557,8 +1557,7 @@ fn exact_current_extrude_prologue_with(
     }
     let first_side_target_ordinal = final_slot_reference.and_then(|record_index| {
         let scope_reference_ordinal = View::u32_le_at(bytes, extent_cursor)?;
-        // A through-all side and its control word have the bytes of this form.
-        if scope_reference_ordinal == THROUGH_ALL {
+        if !shape_target_ordinal_admitted(scope_reference_ordinal) {
             return None;
         }
         let ordinal = usize::try_from(scope_reference_ordinal).ok()?;
@@ -1911,6 +1910,13 @@ pub(crate) fn assumes_tapered_through_all(prologue: DesignExtrudePrologue) -> bo
 }
 
 const THROUGH_ALL: u32 = 4;
+
+/// Whether `ordinal` can stand before the extent of a shape target. In that
+/// place a through-all side and its control word have the bytes of the ordinal
+/// [`THROUGH_ALL`] and its target extent.
+pub(crate) fn shape_target_ordinal_admitted(ordinal: u32) -> bool {
+    ordinal != THROUGH_ALL
+}
 
 /// Whether a side of extent `extent` can store the control word `control`.
 fn side_control_admitted(extent: u32, control: u32) -> bool {

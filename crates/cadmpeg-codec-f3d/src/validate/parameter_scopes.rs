@@ -16,7 +16,7 @@ use super::{
 use crate::design::decode::scopes::extrude::{
     is_class_296_legacy_one_sided_distance_layout, is_class_296_legacy_one_sided_to_face_layout,
     is_class_296_one_sided_to_face_layout, is_class_296_symmetric_distance_layout,
-    is_class_296_two_sided_to_faces_layout, through_all,
+    is_class_296_two_sided_to_faces_layout, shape_target_ordinal_admitted, through_all,
 };
 use crate::design::decode::scopes::legacy_class_397::Class397SymmetricFrame;
 use crate::design::decode::scopes::legacy_class_415;
@@ -41,6 +41,35 @@ use cadmpeg_core::CodecError;
 use cadmpeg_ir::report::check::{Check, Finding};
 use cadmpeg_ir::report::Severity;
 use std::collections::{HashMap, HashSet};
+
+/// Whether the ordinal before a shape target stands five bytes before the
+/// first-side extent and names the one role-`0x05` group of `scope` in
+/// `groups` at its place in the reference table.
+pub(super) fn shape_target_ordinal_valid<'a>(
+    scope: &DesignParameterScope,
+    target: records::feature::extrude::DesignExtrudeTargetOrdinal,
+    first_side_extent_offset: u64,
+    groups: impl Iterator<Item = &'a records::topology::construction::DesignConstructionOperandGroup>,
+) -> bool {
+    let named = usize::try_from(target.scope_reference_ordinal)
+        .ok()
+        .and_then(|ordinal| scope.reference_members().values().nth(ordinal).copied());
+    let Some(record_index) = named else {
+        return false;
+    };
+    let mut groups = groups.filter(|group| {
+        design_stream(&group.id) == design_stream(&scope.id)
+            && group.scope_record_index == scope.record_index
+            && group.record_index == record_index
+            && group.scope_reference_ordinal == target.scope_reference_ordinal
+            && group.role() == DesignOperandRole::ROLE_0X5
+            && group.extrude_role().is_none()
+    });
+    shape_target_ordinal_admitted(target.scope_reference_ordinal)
+        && target.scope_reference_ordinal_offset.checked_add(5) == Some(first_side_extent_offset)
+        && groups.next().is_some()
+        && groups.next().is_none()
+}
 
 /// Validate feature parameter scopes and their paired feature-operation frames.
 /// The links resolve into design-intent records, so a document without them
@@ -1867,26 +1896,12 @@ pub(super) fn validate_parameter_scopes(
                     },
                 );
                 let target_ordinal_valid = first_side_target_ordinal.is_none_or(|target| {
-                    usize::try_from(target.scope_reference_ordinal)
-                        .ok()
-                        .and_then(|ordinal| {
-                            scope.reference_members().values().nth(ordinal).copied()
-                        })
-                        .is_some_and(|record_index| {
-                            let mut groups = scope_groups.clone().filter(|group| {
-                                design_stream(&group.id) == native_stream
-                                    && group.scope_record_index == scope.record_index
-                                    && group.record_index == record_index
-                                    && group.scope_reference_ordinal
-                                        == target.scope_reference_ordinal
-                                    && group.role() == DesignOperandRole::ROLE_0X5
-                                    && group.extrude_role().is_none()
-                            });
-                            target.scope_reference_ordinal_offset.checked_add(5)
-                                == Some(side_extent_discriminator_offsets[0])
-                                && groups.next().is_some()
-                                && groups.next().is_none()
-                        })
+                    shape_target_ordinal_valid(
+                        scope,
+                        target,
+                        side_extent_discriminator_offsets[0],
+                        scope_groups.clone(),
+                    )
                 });
                 let target_prefix_length = if first_side_target_ordinal.is_some() {
                     5
