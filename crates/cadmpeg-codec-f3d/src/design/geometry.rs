@@ -463,6 +463,18 @@ impl ProfileGeometryWork {
         work
     }
 
+    /// Note for the open selection each search that `other`, a tracker with a
+    /// budget of its own, skipped at a work cap.
+    pub(super) fn note_skips_of(&self, other: &Self) {
+        for (flag, skipped) in [
+            (&self.arrangement_skipped, &other.arrangement_skipped),
+            (&self.crossing_run_skipped, &other.crossing_run_skipped),
+            (&self.densification_skipped, &other.densification_skipped),
+        ] {
+            flag.set(flag.get() || skipped.get());
+        }
+    }
+
     pub(crate) fn with_arrangement_work(limit: usize) -> Self {
         Self {
             join_envelope_limit: Cell::new(None),
