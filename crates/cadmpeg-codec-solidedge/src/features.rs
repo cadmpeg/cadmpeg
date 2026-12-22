@@ -3,7 +3,7 @@
 //! projected as one timeline of features that state their operation family
 //! and no operands.
 
-mod part_copy;
+pub(crate) mod part_copy;
 
 use std::collections::{BTreeMap, BTreeSet};
 

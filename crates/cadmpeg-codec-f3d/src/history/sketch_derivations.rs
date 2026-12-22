@@ -73,6 +73,9 @@ const CARRIER_LINE_GUID: &str = "50AEE8B4-9456-4DD7-847D-6F6C909BBB9D";
 /// `EntityTracking` carrier GUID for a direct sketch arc/circle pick.
 const CARRIER_ARC_GUID: &str = "B0B3FA59-C374-444F-B424-24AA5DE41645";
 
+/// `EntityTracking` carrier GUID for a direct sketch spline/NURBS curve pick.
+const CARRIER_SPLINE_GUID: &str = "2319971D-8E07-441A-8F16-11C8F6F862D4";
+
 /// `EntityTracking` wrapper GUID pointing to a sketch point or curve identity.
 const TRACKING_WRAPPER_GUID: &str = "CB4F4CC2-9D6F-48BA-9B1F-20C1992C9C9C";
 
@@ -643,17 +646,19 @@ fn parse_curve_identity(
     if bytes.get(start.checked_add(11)?..start.checked_add(21)?)? != [0; 10] {
         return None;
     }
-    let zero = View::u64_le_at(bytes, start.checked_add(21)?)?;
-    if zero != 0 {
-        return None;
-    }
+    let secondary_lead = View::u64_le_at(bytes, start.checked_add(21)?)?;
     let owner = View::u64_le_at(bytes, start.checked_add(29)?)?;
     let primary_id = View::u32_le_at(bytes, start.checked_add(37)?)?;
-    let secondary_id = View::u32_le_at(bytes, start.checked_add(41)?)?;
+    let secondary_tail = View::u32_le_at(bytes, start.checked_add(41)?)?;
+    let secondary_id = match (secondary_lead, secondary_tail) {
+        (0, tail) => u64::from(tail),
+        (lead, 0) => lead,
+        _ => return None,
+    };
     Some(TrackingIdentity::Curve {
         owner: u32::try_from(owner).ok()?,
         primary_id: u64::from(primary_id),
-        secondary_id: u64::from(secondary_id),
+        secondary_id,
     })
 }
 
@@ -729,7 +734,21 @@ fn resolve_direct_selection_member(
         CARRIER_POINT_GUID,
         0,
     ) {
-        let identity = if bytes.get(start.checked_add(174)?) == Some(&1) {
+        let identity = if end.checked_sub(start) == Some(57)
+            && bytes.get(start.checked_add(11)?..start.checked_add(21)?) == Some(&[0; 10])
+            && View::f64_le_at(bytes, start.checked_add(21)?).is_some_and(f64::is_finite)
+            && View::f64_le_at(bytes, start.checked_add(29)?).is_some_and(f64::is_finite)
+            && View::f64_le_at(bytes, start.checked_add(37)?).is_some_and(f64::is_finite)
+            && bytes.get(start.checked_add(45)?) == Some(&1)
+        {
+            let mut cursor = start.checked_add(46)?;
+            let wrapper_rid =
+                u32::try_from(take_reference(bytes, &mut cursor)?.into_local()?.0).ok()?;
+            if cursor != end {
+                return None;
+            }
+            parse_wrapper_identity(bytes, offsets, meta_types, wrapper_rid)?
+        } else if bytes.get(start.checked_add(174)?) == Some(&1) {
             let mut cursor = start.checked_add(174)?;
             let wrapper_rid =
                 u32::try_from(take_reference(bytes, &mut cursor)?.into_local()?.0).ok()?;
@@ -766,7 +785,7 @@ fn resolve_direct_selection_member(
             owner,
         ));
     }
-    if let Some((start, _)) = unique_typed_frame(
+    if let Some((start, end)) = unique_typed_frame(
         offsets,
         meta_types,
         bytes.len(),
@@ -774,55 +793,91 @@ fn resolve_direct_selection_member(
         CARRIER_LINE_GUID,
         0,
     ) {
-        let mut c1 = start.checked_add(69)?;
-        let w1 = u32::try_from(take_reference(bytes, &mut c1)?.into_local()?.0).ok()?;
-        let mut c2 = start.checked_add(81)?;
-        let w2 = u32::try_from(take_reference(bytes, &mut c2)?.into_local()?.0).ok()?;
-        let (
-            TrackingIdentity::Point {
-                owner: o1,
-                persistent_id: p1,
-            },
-            TrackingIdentity::Point {
-                owner: o2,
-                persistent_id: p2,
-            },
-        ) = (
-            parse_wrapper_identity(bytes, offsets, meta_types, w1)?,
-            parse_wrapper_identity(bytes, offsets, meta_types, w2)?,
-        )
+        if let (Some(c1_start), Some(c2_start)) = (start.checked_add(69), start.checked_add(81)) {
+            let two_point = (|| {
+                let mut c1 = c1_start;
+                let w1 = u32::try_from(take_reference(bytes, &mut c1)?.into_local()?.0).ok()?;
+                let mut c2 = c2_start;
+                let w2 = u32::try_from(take_reference(bytes, &mut c2)?.into_local()?.0).ok()?;
+                let (
+                    TrackingIdentity::Point {
+                        owner: o1,
+                        persistent_id: p1,
+                    },
+                    TrackingIdentity::Point {
+                        owner: o2,
+                        persistent_id: p2,
+                    },
+                ) = (
+                    parse_wrapper_identity(bytes, offsets, meta_types, w1)?,
+                    parse_wrapper_identity(bytes, offsets, meta_types, w2)?,
+                )
+                else {
+                    return None;
+                };
+                if o1 != o2 || !strictly_before(o1) {
+                    return None;
+                }
+                let pt1 = points_by_owner_pid
+                    .get(&(stream, o1, p1))
+                    .copied()
+                    .flatten()?;
+                let pt2 = points_by_owner_pid
+                    .get(&(stream, o1, p2))
+                    .copied()
+                    .flatten()?;
+                let mut shared = None;
+                for &cid in pt1.companion().incident_curves {
+                    if pt2.companion().incident_curves.contains(&cid) {
+                        if shared.is_some() {
+                            return None;
+                        }
+                        shared = Some(cid);
+                    }
+                }
+                let cid = shared?;
+                let curve = curves_by_owner_record
+                    .get(&(stream, o1, cid))
+                    .copied()
+                    .flatten()?;
+                Some((
+                    SketchDerivationSketchEntityKind::Curve,
+                    curve.id.clone(),
+                    o1,
+                ))
+            })();
+            if two_point.is_some() {
+                return two_point;
+            }
+        }
+        if end.checked_sub(start)? < 22 {
+            return None;
+        }
+        let mut cursor = end.checked_sub(11)?;
+        let wrapper_rid =
+            u32::try_from(take_reference(bytes, &mut cursor)?.into_local()?.0).ok()?;
+        if cursor != end {
+            return None;
+        }
+        let TrackingIdentity::Curve {
+            owner,
+            primary_id,
+            secondary_id,
+        } = parse_wrapper_identity(bytes, offsets, meta_types, wrapper_rid)?
         else {
             return None;
         };
-        if o1 != o2 || !strictly_before(o1) {
+        if !strictly_before(owner) {
             return None;
         }
-        let pt1 = points_by_owner_pid
-            .get(&(stream, o1, p1))
-            .copied()
-            .flatten()?;
-        let pt2 = points_by_owner_pid
-            .get(&(stream, o1, p2))
-            .copied()
-            .flatten()?;
-        let mut shared = None;
-        for &cid in pt1.companion().incident_curves {
-            if pt2.companion().incident_curves.contains(&cid) {
-                if shared.is_some() {
-                    return None;
-                }
-                shared = Some(cid);
-            }
-        }
-        let cid = shared?;
-        let curve = curves_by_owner_record
-            .get(&(stream, o1, cid))
+        let curve = curves_by_owner_id
+            .get(&(stream, owner, primary_id, secondary_id))
             .copied()
             .flatten()?;
         return Some((
             SketchDerivationSketchEntityKind::Curve,
             curve.id.clone(),
-            o1,
+            owner,
         ));
     }
     if let Some((start, end)) = unique_typed_frame(
@@ -832,7 +887,17 @@ fn resolve_direct_selection_member(
         carrier_rid,
         CARRIER_ARC_GUID,
         0,
-    ) {
+    )
+    .or_else(|| {
+        unique_typed_frame(
+            offsets,
+            meta_types,
+            bytes.len(),
+            carrier_rid,
+            CARRIER_SPLINE_GUID,
+            2,
+        )
+    }) {
         if end.checked_sub(start)? < 22 {
             return None;
         }
@@ -1933,6 +1998,7 @@ mod tests {
             (TRACKING_WRAPPER_GUID.to_owned(), 2), // tag 260
             (POINT_IDENTITY_GUID.to_owned(), 0),   // tag 261
             (CURVE_IDENTITY_GUID.to_owned(), 0),   // tag 262
+            (CARRIER_SPLINE_GUID.to_owned(), 2),   // tag 263
         ]
     }
 
@@ -2375,6 +2441,216 @@ mod tests {
                 },
                 &header,
                 100,
+                2,
+            ),
+            None
+        );
+    }
+
+    #[test]
+    fn direct_point_carrier_short_57_resolves_and_rejects_bad_flag_or_non_finite() {
+        let stream = "Design1/BulkStream.dat";
+        let meta_types = synth_meta_types();
+        let pt = synth_sketch_point(stream, 500, 100, 101, vec![]);
+        let mut points = HashMap::new();
+        points.insert((stream, 100, 101), Some(&pt));
+        let curves_id = HashMap::new();
+        let curves_rec = HashMap::new();
+        let mut ordinals = HashMap::new();
+        ordinals.insert((stream, 100), 1u64);
+
+        let build = |x: f64, flag: u8| {
+            let mut bytes = Vec::new();
+            let header = write_direct_member(&mut bytes, 657, 664);
+            let c_start = write_header(&mut bytes, "257", 664);
+            bytes.extend_from_slice(&[0; 10]);
+            bytes.extend_from_slice(&x.to_le_bytes());
+            bytes.extend_from_slice(&1.25f64.to_le_bytes());
+            bytes.extend_from_slice(&0.0f64.to_le_bytes());
+            bytes.push(flag);
+            write_local_ref(&mut bytes, 665);
+            assert_eq!(bytes.len() - c_start, 57);
+            write_wrapper(&mut bytes, 665, 666, false);
+            write_point_id(&mut bytes, 666, 100, 101);
+            let offsets = IndexedRecordOffsets::build(&bytes);
+            (bytes, offsets, header)
+        };
+
+        let (bytes, offsets, header) = build(0.5, 1);
+        assert_eq!(
+            resolve_direct_selection_member(
+                &DirectSelectionContext {
+                    bytes: &bytes,
+                    offsets: &offsets,
+                    meta_types: &meta_types,
+                    stream,
+                    source_ordinals: &ordinals,
+                    points_by_owner_pid: &points,
+                    curves_by_owner_id: &curves_id,
+                    curves_by_owner_record: &curves_rec,
+                },
+                &header,
+                200,
+                2,
+            ),
+            Some((SketchDerivationSketchEntityKind::Point, pt.id.clone(), 100))
+        );
+        // Forward-ordered sketch -> rejected.
+        assert_eq!(
+            resolve_direct_selection_member(
+                &DirectSelectionContext {
+                    bytes: &bytes,
+                    offsets: &offsets,
+                    meta_types: &meta_types,
+                    stream,
+                    source_ordinals: &ordinals,
+                    points_by_owner_pid: &points,
+                    curves_by_owner_id: &curves_id,
+                    curves_by_owner_record: &curves_rec,
+                },
+                &header,
+                200,
+                1,
+            ),
+            None
+        );
+
+        for (x, flag) in [(0.5, 0), (f64::NAN, 1)] {
+            let (bad_bytes, bad_offsets, bad_header) = build(x, flag);
+            assert_eq!(
+                resolve_direct_selection_member(
+                    &DirectSelectionContext {
+                        bytes: &bad_bytes,
+                        offsets: &bad_offsets,
+                        meta_types: &meta_types,
+                        stream,
+                        source_ordinals: &ordinals,
+                        points_by_owner_pid: &points,
+                        curves_by_owner_id: &curves_id,
+                        curves_by_owner_record: &curves_rec,
+                    },
+                    &bad_header,
+                    200,
+                    2,
+                ),
+                None
+            );
+        }
+    }
+
+    #[test]
+    fn direct_line_carrier_resolves_trailing_curve_wrapper() {
+        let stream = "Design1/BulkStream.dat";
+        let meta_types = synth_meta_types();
+        let curve = synth_sketch_curve(stream, 710, 100, 115, 0);
+        let mut curves_id = HashMap::new();
+        curves_id.insert((stream, 100, 115, 0), Some(&curve));
+        let curves_rec = HashMap::new();
+        let points = HashMap::new();
+        let mut ordinals = HashMap::new();
+        ordinals.insert((stream, 100), 1u64);
+
+        let mut bytes = Vec::new();
+        let header = write_direct_member(&mut bytes, 6234, 7023);
+        let c_start = write_header(&mut bytes, "258", 7023);
+        bytes.resize(c_start + 221, 0);
+        write_local_ref(&mut bytes, 7024);
+        write_wrapper(&mut bytes, 7024, 7025, false);
+        write_curve_id(&mut bytes, 7025, 100, 115, 0);
+        let offsets = IndexedRecordOffsets::build(&bytes);
+
+        assert_eq!(
+            resolve_direct_selection_member(
+                &DirectSelectionContext {
+                    bytes: &bytes,
+                    offsets: &offsets,
+                    meta_types: &meta_types,
+                    stream,
+                    source_ordinals: &ordinals,
+                    points_by_owner_pid: &points,
+                    curves_by_owner_id: &curves_id,
+                    curves_by_owner_record: &curves_rec,
+                },
+                &header,
+                200,
+                2,
+            ),
+            Some((
+                SketchDerivationSketchEntityKind::Curve,
+                curve.id.clone(),
+                100
+            ))
+        );
+    }
+
+    #[test]
+    fn direct_spline_carrier_resolves_leading_secondary_and_rejects_both_nonzero() {
+        let stream = "Design1/BulkStream.dat";
+        let meta_types = synth_meta_types();
+        let curve = synth_sketch_curve(stream, 720, 100, 3438, 3422);
+        let mut curves_id = HashMap::new();
+        curves_id.insert((stream, 100, 3438, 3422), Some(&curve));
+        let curves_rec = HashMap::new();
+        let points = HashMap::new();
+        let mut ordinals = HashMap::new();
+        ordinals.insert((stream, 100), 1u64);
+
+        let build = |lead: u64, tail: u32| {
+            let mut bytes = Vec::new();
+            let header = write_direct_member(&mut bytes, 62806, 62868);
+            let c_start = write_header(&mut bytes, "263", 62868);
+            bytes.resize(c_start + 120, 0);
+            write_local_ref(&mut bytes, 62869);
+            write_wrapper(&mut bytes, 62869, 62870, false);
+            write_header(&mut bytes, "262", 62870);
+            bytes.extend_from_slice(&[0; 10]);
+            bytes.extend_from_slice(&lead.to_le_bytes());
+            bytes.extend_from_slice(&100u64.to_le_bytes());
+            bytes.extend_from_slice(&3438u32.to_le_bytes());
+            bytes.extend_from_slice(&tail.to_le_bytes());
+            let offsets = IndexedRecordOffsets::build(&bytes);
+            (bytes, offsets, header)
+        };
+
+        let (bytes, offsets, header) = build(3422, 0);
+        assert_eq!(
+            resolve_direct_selection_member(
+                &DirectSelectionContext {
+                    bytes: &bytes,
+                    offsets: &offsets,
+                    meta_types: &meta_types,
+                    stream,
+                    source_ordinals: &ordinals,
+                    points_by_owner_pid: &points,
+                    curves_by_owner_id: &curves_id,
+                    curves_by_owner_record: &curves_rec,
+                },
+                &header,
+                200,
+                2,
+            ),
+            Some((
+                SketchDerivationSketchEntityKind::Curve,
+                curve.id.clone(),
+                100
+            ))
+        );
+
+        let (bad_bytes, bad_offsets, bad_header) = build(3422, 9);
+        assert_eq!(
+            resolve_direct_selection_member(
+                &DirectSelectionContext {
+                    bytes: &bad_bytes,
+                    offsets: &bad_offsets,
+                    meta_types: &meta_types,
+                    stream,
+                    source_ordinals: &ordinals,
+                    points_by_owner_pid: &points,
+                    curves_by_owner_id: &curves_id,
+                    curves_by_owner_record: &curves_rec,
+                },
+                &bad_header,
+                200,
                 2,
             ),
             None

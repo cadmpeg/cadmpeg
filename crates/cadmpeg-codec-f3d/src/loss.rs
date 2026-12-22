@@ -166,6 +166,10 @@ pub(crate) enum F3dLossCode {
     /// Planar sketch-curve tails with two opaque bytes read a u32 lane of `1`
     /// as construction geometry.
     SketchCurveTailConstructionAssumed,
+    /// Planar sketch-line tails after two inline-typed point references, other
+    /// than the spline control-frame tail, are read with the pad and fields of
+    /// the eleven-byte reference tail.
+    SketchTypedCurveTailAssumed,
     /// Elliptical sketch curves without the tail form that states their
     /// construction lane are read as profile geometry.
     SketchEllipseConstructionAssumed,
@@ -344,6 +348,10 @@ pub(crate) enum F3dLossCode {
     AssemblyAdditionalOwnerMotionAssumed,
     AssemblyExtendedTailAssumed,
     AssemblyExtendedTypedTailAssumed,
+    /// A registered `Assemble` scope with a reference in its tail slot that the
+    /// version-three grammar does not read; the decoder keeps the scope
+    /// without the reference.
+    AssemblyTailSlotUnverified,
     /// A joint operand path continues inside an unmerged inserted document; the
     /// remaining keys stay a nested occurrence path.
     AssemblyOperandNestedPathRetained,
@@ -455,13 +463,15 @@ pub(crate) enum F3dLossCode {
     /// A Revolve plane target is read from the `WorkPlane` scope at the record after its selection identity.
     FeatureRevolvePlaneWorkPlaneAssumed,
     FeatureMirrorPlaneWorkPlaneAssumed,
-    /// A circular pattern assumes equal spacing because its spacing control is unread.
+    /// A circular pattern assumes equal spacing and, on a partial turn or a
+    /// suppressed full turn with a 130-byte axis record, a separator byte that
+    /// does not reverse the direction of travel.
     FeatureCircularPatternControlsAssumed,
     /// A rectangular-pattern payload's seed kind or body references disagree
     /// with its seed group, whose seeds are kept.
     FeaturePatternPayloadSeedUnconfirmed,
-    /// A rectangular-pattern direction record of distance type 10 without a
-    /// readable distribution block is read as a seed-to-final-instance extent.
+    /// The distances of a rectangular pattern without a readable distribution
+    /// block or generated instances are read as spacings.
     FeatureRectangularPatternDistanceFormAssumed,
     /// A rectangular pattern of features with the Optimized Compute option is
     /// read as the Adjust method.
@@ -1099,14 +1109,12 @@ pub(crate) enum F3dLossCode {
     FeatureModifyTableAssumed,
     /// A projected `Modify` commits a current history state.
     FeatureModifyStateAssumed,
-    /// A standard `Loft` scope stores a non-null marked reference whose target and setting are unresolved.
-    FeatureLoftReferenceUnresolved,
     /// A three-flag `Loft` scope stores flag bytes whose Loft settings are unresolved.
     FeatureLoftSettingsAssumed,
     /// A `Loft` scope body has no unique reading of its section and rail lists, and the scope stays native.
     FeatureLoftListsUnresolved,
-    /// A `Loft` projects the one role-`0x7` group of its rail list as a centerline.
-    FeatureLoftCenterlineAssumed,
+    /// A `Loft` projects the one role-`0x7` group of its rail list as a rail.
+    FeatureLoftRailRoleAssumed,
     /// A `Loft` section stays native because its selection is ambiguous across multiple loops or branches in its input state.
     FeatureLoftSectionAmbiguous,
     /// A `Loft` section stays native because its operand does not resolve in its input state.
@@ -1549,6 +1557,7 @@ impl F3dLossCode {
             Self::SketchFixedPointAssumed => "sketch.fixed-point-assumed",
             Self::SketchCurveTailMarkerAssumed => "sketch.curve-tail-marker-assumed",
             Self::SketchCurveTailConstructionAssumed => "sketch.curve-tail-construction-assumed",
+            Self::SketchTypedCurveTailAssumed => "sketch.typed-curve-tail-assumed",
             Self::SketchEllipseConstructionAssumed => "sketch.ellipse-construction-assumed",
             Self::SketchFixedLineAssumed => "sketch.fixed-line-assumed",
             Self::SketchOriginAssumed => "sketch.origin-assumed",
@@ -1645,6 +1654,7 @@ impl F3dLossCode {
             }
             Self::AssemblyExtendedTailAssumed => "assembly.extended-tail-assumed",
             Self::AssemblyExtendedTypedTailAssumed => "assembly.extended-typed-tail-assumed",
+            Self::AssemblyTailSlotUnverified => "assembly.tail-slot-unverified",
             Self::AssemblyOperandNestedPathRetained => "assembly.operand-nested-path-retained",
             Self::AssemblyLocatorPrefixFrameAssumed => "assembly.locator-prefix-frame-assumed",
             Self::AssemblyOperandPathWordAssumed => "assembly.operand-path-word-assumed",
@@ -2212,10 +2222,9 @@ impl F3dLossCode {
             Self::FeatureModifyUnlistedGroupsAssumed => "feature.modify-unlisted-groups-assumed",
             Self::FeatureModifyTableAssumed => "feature.modify-table-assumed",
             Self::FeatureModifyStateAssumed => "feature.modify-state-assumed",
-            Self::FeatureLoftReferenceUnresolved => "feature.loft-reference-unresolved",
             Self::FeatureLoftSettingsAssumed => "feature.loft-settings-assumed",
             Self::FeatureLoftListsUnresolved => "feature.loft-lists-unresolved",
-            Self::FeatureLoftCenterlineAssumed => "feature.loft-centerline-assumed",
+            Self::FeatureLoftRailRoleAssumed => "feature.loft-rail-role-assumed",
             Self::FeatureLoftSectionAmbiguous => "feature.loft-section-ambiguous",
             Self::FeatureLoftSectionUnresolved => "feature.loft-section-unresolved",
             Self::FeatureLoftPointUnresolved => "feature.loft-point-unresolved",
@@ -2570,6 +2579,7 @@ impl F3dLossCode {
             | Self::SketchFixedPointAssumed
             | Self::SketchCurveTailMarkerAssumed
             | Self::SketchCurveTailConstructionAssumed
+            | Self::SketchTypedCurveTailAssumed
             | Self::SketchEllipseConstructionAssumed
             | Self::SketchFixedLineAssumed
             | Self::DimensionPairedFlagAssumed
@@ -2647,6 +2657,7 @@ impl F3dLossCode {
             | Self::AssemblyAdditionalOwnerMotionAssumed
             | Self::AssemblyExtendedTailAssumed
             | Self::AssemblyExtendedTypedTailAssumed
+            | Self::AssemblyTailSlotUnverified
             | Self::AssemblyOperandNestedPathRetained
             | Self::AssemblyLocatorPrefixFrameAssumed
             | Self::AssemblyOperandPathWordAssumed
@@ -2990,10 +3001,9 @@ impl F3dLossCode {
             | Self::FeatureModifyUnlistedGroupsAssumed
             | Self::FeatureModifyTableAssumed
             | Self::FeatureModifyStateAssumed
-            | Self::FeatureLoftReferenceUnresolved
             | Self::FeatureLoftSettingsAssumed
             | Self::FeatureLoftListsUnresolved
-            | Self::FeatureLoftCenterlineAssumed
+            | Self::FeatureLoftRailRoleAssumed
             | Self::FeatureLoftSectionAmbiguous
             | Self::FeatureLoftSectionUnresolved
             | Self::FeatureLoftPointUnresolved
@@ -3202,6 +3212,7 @@ impl F3dLossCode {
             | Self::SketchFixedPointAssumed
             | Self::SketchCurveTailMarkerAssumed
             | Self::SketchCurveTailConstructionAssumed
+            | Self::SketchTypedCurveTailAssumed
             | Self::SketchEllipseConstructionAssumed
             | Self::SketchFixedLineAssumed
             | Self::DimensionPairedFlagAssumed
@@ -3630,10 +3641,9 @@ impl F3dLossCode {
             | Self::FeatureModifyUnlistedGroupsAssumed
             | Self::FeatureModifyTableAssumed
             | Self::FeatureModifyStateAssumed
-            | Self::FeatureLoftReferenceUnresolved
             | Self::FeatureLoftSettingsAssumed
             | Self::FeatureLoftListsUnresolved
-            | Self::FeatureLoftCenterlineAssumed
+            | Self::FeatureLoftRailRoleAssumed
             | Self::FeatureLoftSectionAmbiguous
             | Self::FeatureLoftSectionUnresolved
             | Self::FeatureLoftPointUnresolved
@@ -3686,6 +3696,7 @@ impl F3dLossCode {
             | Self::AssemblyAdditionalOwnerMotionAssumed
             | Self::AssemblyExtendedTailAssumed
             | Self::AssemblyExtendedTypedTailAssumed
+            | Self::AssemblyTailSlotUnverified
             | Self::AssemblyOperandNestedPathRetained
             | Self::AssemblyLocatorPrefixFrameAssumed
             | Self::AssemblyOperandPathWordAssumed
@@ -3981,6 +3992,7 @@ mod tests {
                 "sketch.fixed-point-assumed",
                 "sketch.curve-tail-marker-assumed",
                 "sketch.curve-tail-construction-assumed",
+                "sketch.typed-curve-tail-assumed",
                 "sketch.ellipse-construction-assumed",
                 "sketch.fixed-line-assumed",
                 "sketch.origin-assumed",
@@ -4060,6 +4072,7 @@ mod tests {
                 "assembly.additional-owner-motion-assumed",
                 "assembly.extended-tail-assumed",
                 "assembly.extended-typed-tail-assumed",
+                "assembly.tail-slot-unverified",
                 "assembly.operand-nested-path-retained",
                 "assembly.operand-path-word-assumed",
                 "assembly.locator-prefix-frame-assumed",
@@ -4434,10 +4447,9 @@ mod tests {
                 "feature.modify-unlisted-groups-assumed",
                 "feature.modify-table-assumed",
                 "feature.modify-state-assumed",
-                "feature.loft-reference-unresolved",
                 "feature.loft-settings-assumed",
                 "feature.loft-lists-unresolved",
-                "feature.loft-centerline-assumed",
+                "feature.loft-rail-role-assumed",
                 "feature.loft-section-ambiguous",
                 "feature.loft-section-unresolved",
                 "feature.loft-point-unresolved",

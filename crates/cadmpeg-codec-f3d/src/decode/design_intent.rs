@@ -2246,6 +2246,7 @@ fn extend_related_design_records(
             scan,
             &mut design.design_parameter_scopes,
             &design.design_record_headers,
+            &prereqs.design_types,
         )?;
     crate::design::decode::scopes::pipe::bind_constructions(
         scan,
