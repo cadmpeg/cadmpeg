@@ -14829,14 +14829,14 @@ Parsed by:
 
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
-| 0 | 1 | `marker` | `u8` | little | spec | byte `1`, eight lock bytes · value `1` |
+| 0 | 1 | `marker` | `u8` | little | spec | Each slot is a u32 count, `0` or `1` · value `1` |
 | 4 | 1 | `locked` | `u8` | little | spec | stores the lock byte at entry offset 4 |
 | 21 | 4 | `code` | `u32` | little | spec | Entry offset 21 stores the u32 freedom code |
 
 Unstated regions:
 
-- `1..4` (3 B): Lock bytes before the lock byte at offset 4; zero.
-- `5..21` (16 B): Zero lock bytes after offset 4, the f64 π, and the u32 word. A word-`1` entry stores an f64 after the code.
+- `1..4` (3 B): High bytes of the u32 slot count; zero.
+- `5..21` (16 B): The empty expression, the first f64, and the u32 word. An f64 value follows the code.
 
 ## `assembly_motion_suffix`
 
@@ -17663,7 +17663,9 @@ The one-input form. Each further input reference adds 11 bytes after the first o
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
 | 48 | 1 | `prefix_marker` | `u8` | little | spec | The version-16 placement carrier stores 37 zero bytes |
 | 49 | 11 | `construction_reference` | `bytes[11]` | little | spec | The version-16 placement carrier stores 37 zero bytes |
-| 60 | 9 | `reference_suffix` | `bytes[9]` | little | spec | The version-16 placement carrier stores 37 zero bytes · value `[0, 0, 0, 0, 0, 0, 0, 0, 0]` |
+| 60 | 7 | `reference_suffix` | `bytes[7]` | little | spec | The version-16 placement carrier stores 37 zero bytes · value `[0, 0, 0, 0, 0, 0, 0]` |
+| 67 | 1 | `z_flip` | `u8` | little | spec | The version-16 placement carrier stores 37 zero bytes |
+| 68 | 1 | `identity_marker` | `u8` | little | spec | The version-16 placement carrier stores 37 zero bytes · value `0` |
 | 69 | 128 | `matrix` | `f64[16]` | little | spec | The version-16 placement carrier stores 37 zero bytes |
 | 285 | 4 | `input_count` | `u32` | little | spec | It stores a u32 input count `C` at offset 285 |
 | 289 | 11 | `first_input_reference` | `bytes[11]` | little | spec | It stores a u32 input count `C` at offset 285 |
@@ -17674,6 +17676,28 @@ Unstated regions:
 - `0..48` (48 B): Carrier fields outside the solved-frame prefix, the input run and the backlink.
 - `197..285` (88 B): Carrier fields outside the solved-frame prefix, the input run and the backlink.
 - `300..377` (77 B): Carrier fields outside the solved-frame prefix, the input run and the backlink.
+
+## `coordinate_system_direct_carrier_v16`
+
+Spec §3.1 · layout: byte offsets · size: 410 B
+
+The one-input form. Each further input reference adds 11 bytes after the first one, and the scope backlink is the final 11 bytes.
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 48 | 1 | `prefix_marker` | `u8` | little | spec | A `CoordinateSystem` scope stores its solved frame in a version-16 placement carrier |
+| 49 | 11 | `construction_reference` | `bytes[11]` | little | spec | A `CoordinateSystem` scope stores its solved frame in a version-16 placement carrier |
+| 60 | 9 | `reference_suffix` | `bytes[9]` | little | spec | A `CoordinateSystem` scope stores its solved frame in a version-16 placement carrier · value `[0, 0, 0, 0, 0, 0, 0, 0, 0]` |
+| 69 | 128 | `matrix` | `f64[16]` | little | spec | A `CoordinateSystem` scope stores its solved frame in a version-16 placement carrier |
+| 307 | 4 | `input_count` | `u32` | little | spec | A `CoordinateSystem` scope stores its solved frame in a version-16 placement carrier |
+| 311 | 11 | `first_input_reference` | `bytes[11]` | little | spec | A `CoordinateSystem` scope stores its solved frame in a version-16 placement carrier |
+| 399 | 11 | `scope_backlink` | `bytes[11]` | little | derived | The one-input carrier length 399 + 11 minus 11. |
+
+Unstated regions:
+
+- `0..48` (48 B): Carrier fields outside the solved-frame prefix, the input run and the backlink.
+- `197..307` (110 B): Carrier fields outside the solved-frame prefix, the input run and the backlink.
+- `322..399` (77 B): Carrier fields outside the solved-frame prefix, the input run and the backlink.
 
 ## `assembly_ownerless_as_built_scope_378`
 
