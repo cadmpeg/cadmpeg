@@ -2288,34 +2288,33 @@ pub(super) fn parasolid_attribute_field_names(
     strings: &[ParasolidEntity54StringRecord],
     unicode: &[ParasolidEntity62UnicodeRecord],
 ) -> Result<Vec<ParasolidAttributeFieldNames>, CodecError> {
-    let mut definitions_by_identity =
-        BTreeMap::<(u32, u32), Option<&ParasolidAttributeDefinition>>::new();
-    for definition in definitions {
-        insert_unique_value(
-            &mut definitions_by_identity,
+    let definitions_by_identity = unique_by_identity(definitions.iter().map(|definition| {
+        (
             (definition.stream_ordinal, u32::from(definition.xmt)),
             definition,
-        );
-    }
-    let mut lists = BTreeMap::<(u32, u32), Option<&ParasolidFieldNamesRecord>>::new();
-    for list in field_names {
-        insert_unique_value(&mut lists, (list.stream_ordinal, u32::from(list.xmt)), list);
-    }
-    let mut names_by_xmt = BTreeMap::<(u32, u32), Option<(&str, &str)>>::new();
-    for string in strings {
-        insert_unique_value(
-            &mut names_by_xmt,
-            (string.stream_ordinal, u32::from(string.xmt)),
-            (string.id.as_str(), string.value.as_str()),
-        );
-    }
-    for value in unicode {
-        insert_unique_value(
-            &mut names_by_xmt,
-            (value.stream_ordinal, u32::from(value.xmt)),
-            (value.id.as_str(), value.value.as_str()),
-        );
-    }
+        )
+    }));
+    let lists = unique_by_identity(
+        field_names
+            .iter()
+            .map(|list| ((list.stream_ordinal, u32::from(list.xmt)), list)),
+    );
+    let names_by_xmt = unique_by_identity(
+        strings
+            .iter()
+            .map(|string| {
+                (
+                    (string.stream_ordinal, u32::from(string.xmt)),
+                    (string.id.as_str(), string.value.as_str()),
+                )
+            })
+            .chain(unicode.iter().map(|value| {
+                (
+                    (value.stream_ordinal, u32::from(value.xmt)),
+                    (value.id.as_str(), value.value.as_str()),
+                )
+            })),
+    );
     let mut relations = Vec::new();
     for definition in definitions_by_identity.values().filter_map(|value| *value) {
         let Some(field_names_xmt) = definition.field_names_xmt else {
@@ -2394,14 +2393,12 @@ pub(super) fn parasolid_topology_attribute_list_references(
     parsed: &ParsedStreams,
     entity_records: &[ParasolidEntity51Record],
 ) -> Result<Vec<ParasolidTopologyAttributeListReference>, CodecError> {
-    let mut records_by_identity = BTreeMap::<(u32, u32), Option<&str>>::new();
-    for record in entity_records {
-        insert_unique_value(
-            &mut records_by_identity,
+    let records_by_identity = unique_by_identity(entity_records.iter().map(|record| {
+        (
             (record.stream_ordinal, u32::from(record.xmt)),
             record.id.as_str(),
-        );
-    }
+        )
+    }));
     let mut references = Vec::new();
     for (stream_ordinal, stream) in parsed.iter() {
         let graph = &stream.graph;
@@ -2700,17 +2697,20 @@ pub(super) fn parasolid_entity_value_records_with_parsed(
 }
 
 /// Join type-81 reference slots to unique same-stream numeric value records.
-fn insert_unique_value<T: Copy>(
-    values: &mut BTreeMap<(u32, u32), Option<T>>,
-    key: (u32, u32),
-    value: T,
-) {
-    match values.entry(key) {
-        std::collections::btree_map::Entry::Occupied(mut entry) => *entry.get_mut() = None,
-        std::collections::btree_map::Entry::Vacant(entry) => {
-            entry.insert(Some(value));
+/// Index values by `(stream ordinal, XMT)`; an identity seen twice maps to `None`.
+fn unique_by_identity<T: Copy>(
+    entries: impl IntoIterator<Item = ((u32, u32), T)>,
+) -> BTreeMap<(u32, u32), Option<T>> {
+    let mut values = BTreeMap::new();
+    for (key, value) in entries {
+        match values.entry(key) {
+            std::collections::btree_map::Entry::Occupied(mut entry) => *entry.get_mut() = None,
+            std::collections::btree_map::Entry::Vacant(entry) => {
+                entry.insert(Some(value));
+            }
         }
     }
+    values
 }
 
 fn entity_51_use_id(
@@ -2731,30 +2731,30 @@ pub(super) fn parasolid_entity_51_numeric_uses(
     integers: &[ParasolidEntity52IntegerRecord],
     doubles: &[ParasolidEntity53DoubleRecord],
 ) -> Vec<ParasolidEntity51NumericUse> {
-    let mut values =
-        BTreeMap::<(u32, u32), Option<(ParasolidEntity51NumericKind, NonNullXmt, &str)>>::new();
-    for record in integers {
-        insert_unique_value(
-            &mut values,
-            (record.stream_ordinal, u32::from(record.xmt)),
-            (
-                ParasolidEntity51NumericKind::UnsignedIntegers,
-                record.xmt,
-                &record.id,
-            ),
-        );
-    }
-    for record in doubles {
-        insert_unique_value(
-            &mut values,
-            (record.stream_ordinal, u32::from(record.xmt)),
-            (
-                ParasolidEntity51NumericKind::Doubles,
-                record.xmt,
-                &record.id,
-            ),
-        );
-    }
+    let values = unique_by_identity(
+        integers
+            .iter()
+            .map(|record| {
+                (
+                    (record.stream_ordinal, u32::from(record.xmt)),
+                    (
+                        ParasolidEntity51NumericKind::UnsignedIntegers,
+                        record.xmt,
+                        &record.id,
+                    ),
+                )
+            })
+            .chain(doubles.iter().map(|record| {
+                (
+                    (record.stream_ordinal, u32::from(record.xmt)),
+                    (
+                        ParasolidEntity51NumericKind::Doubles,
+                        record.xmt,
+                        &record.id,
+                    ),
+                )
+            })),
+    );
     let mut uses = Vec::new();
     for entity in entities {
         for (position, &referenced_xmt) in entity.trailing_references.fields() {
@@ -2785,15 +2785,11 @@ pub(super) fn parasolid_entity_51_string_uses(
     entities: &[ParasolidEntity51Record],
     strings: &[ParasolidEntity54StringRecord],
 ) -> Vec<ParasolidEntity51StringUse> {
-    let mut strings_by_identity =
-        BTreeMap::<(u32, u32), Option<&ParasolidEntity54StringRecord>>::new();
-    for string in strings {
-        insert_unique_value(
-            &mut strings_by_identity,
-            (string.stream_ordinal, u32::from(string.xmt)),
-            string,
-        );
-    }
+    let strings_by_identity = unique_by_identity(
+        strings
+            .iter()
+            .map(|string| ((string.stream_ordinal, u32::from(string.xmt)), string)),
+    );
     let mut uses = Vec::new();
     for entity in entities {
         for (position, &referenced_xmt) in entity.trailing_references.fields() {
@@ -2826,52 +2822,48 @@ pub(super) fn parasolid_entity_51_structured_uses(
     tags: &[ParasolidEntity58TagRecord],
     unicode: &[ParasolidEntity62UnicodeRecord],
 ) -> Vec<ParasolidEntity51StructuredUse> {
-    let mut values = BTreeMap::<(u32, u32), Option<(StructuredValueKind, NonNullXmt, &str)>>::new();
-    for record in vectors {
-        let kind = match record.kind {
-            ParasolidVectorValueKind::Points => StructuredValueKind::Points,
-            ParasolidVectorValueKind::Vectors => StructuredValueKind::Vectors,
-            ParasolidVectorValueKind::Directions => StructuredValueKind::Directions,
-        };
-        insert_unique_value(
-            &mut values,
-            (record.stream_ordinal, u32::from(record.xmt)),
-            (kind, record.xmt, record.id.as_str()),
-        );
-    }
-    for (kind, stream_ordinal, xmt, id) in axes
-        .iter()
-        .map(|record| {
-            (
-                StructuredValueKind::Axes,
-                record.stream_ordinal,
-                record.xmt,
-                record.id.as_str(),
+    let values = unique_by_identity(
+        vectors
+            .iter()
+            .map(|record| {
+                let kind = match record.kind {
+                    ParasolidVectorValueKind::Points => StructuredValueKind::Points,
+                    ParasolidVectorValueKind::Vectors => StructuredValueKind::Vectors,
+                    ParasolidVectorValueKind::Directions => StructuredValueKind::Directions,
+                };
+                (kind, record.stream_ordinal, record.xmt, record.id.as_str())
+            })
+            .chain(
+                axes.iter()
+                    .map(|record| {
+                        (
+                            StructuredValueKind::Axes,
+                            record.stream_ordinal,
+                            record.xmt,
+                            record.id.as_str(),
+                        )
+                    })
+                    .chain(tags.iter().map(|record| {
+                        (
+                            StructuredValueKind::Tags,
+                            record.stream_ordinal,
+                            record.xmt,
+                            record.id.as_str(),
+                        )
+                    }))
+                    .chain(unicode.iter().map(|record| {
+                        (
+                            StructuredValueKind::Unicode,
+                            record.stream_ordinal,
+                            record.xmt,
+                            record.id.as_str(),
+                        )
+                    })),
             )
-        })
-        .chain(tags.iter().map(|record| {
-            (
-                StructuredValueKind::Tags,
-                record.stream_ordinal,
-                record.xmt,
-                record.id.as_str(),
-            )
-        }))
-        .chain(unicode.iter().map(|record| {
-            (
-                StructuredValueKind::Unicode,
-                record.stream_ordinal,
-                record.xmt,
-                record.id.as_str(),
-            )
-        }))
-    {
-        insert_unique_value(
-            &mut values,
-            (stream_ordinal, u32::from(xmt)),
-            (kind, xmt, id),
-        );
-    }
+            .map(|(kind, stream_ordinal, xmt, id)| {
+                ((stream_ordinal, u32::from(xmt)), (kind, xmt, id))
+            }),
+    );
     let mut uses = Vec::new();
     for entity in entities {
         for (position, &referenced_xmt) in entity.trailing_references.fields() {
@@ -2903,14 +2895,11 @@ pub(super) fn parasolid_topology_attribute_class_uses(
     entity_records: &[ParasolidEntity51Record],
     class_uses: &[ParasolidAttributeClassUse],
 ) -> Vec<ParasolidTopologyAttributeClassUse> {
-    let mut records_by_identity = BTreeMap::<(u32, u32), Option<&ParasolidEntity51Record>>::new();
-    for record in entity_records {
-        insert_unique_value(
-            &mut records_by_identity,
-            (record.stream_ordinal, u32::from(record.xmt)),
-            record,
-        );
-    }
+    let records_by_identity = unique_by_identity(
+        entity_records
+            .iter()
+            .map(|record| ((record.stream_ordinal, u32::from(record.xmt)), record)),
+    );
     let mut records_by_owner = BTreeMap::<(u32, u32), Vec<&ParasolidEntity51Record>>::new();
     for record in entity_records {
         let owner_xmt = record.leading_references[0];
@@ -2998,15 +2987,12 @@ pub(super) fn parasolid_attribute_class_uses(
     entities: &[ParasolidEntity51Record],
     definitions: &[ParasolidAttributeDefinition],
 ) -> Vec<ParasolidAttributeClassUse> {
-    let mut definitions_by_identity =
-        BTreeMap::<(u32, u32), Option<&ParasolidAttributeDefinition>>::new();
-    for definition in definitions {
-        insert_unique_value(
-            &mut definitions_by_identity,
+    let definitions_by_identity = unique_by_identity(definitions.iter().map(|definition| {
+        (
             (definition.stream_ordinal, u32::from(definition.xmt)),
             definition,
-        );
-    }
+        )
+    }));
     let mut uses = Vec::new();
     for entity in entities {
         let Some(Some(definition)) =

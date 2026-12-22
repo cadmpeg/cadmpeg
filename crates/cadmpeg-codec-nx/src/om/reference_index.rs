@@ -223,21 +223,13 @@ impl serde::Serialize for ReferenceIndexToken {
 
 impl serde::Serialize for FeatureReferenceToken {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        ReferenceIndexRef {
-            object_index: self.value(),
-            raw_object_index: (self.raw()).into(),
-        }
-        .serialize(serializer)
+        self.0.serialize(serializer)
     }
 }
 
 impl serde::Serialize for PayloadIndexToken {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        ReferenceIndexRef {
-            object_index: self.value(),
-            raw_object_index: (self.raw()).into(),
-        }
-        .serialize(serializer)
+        self.0.serialize(serializer)
     }
 }
 

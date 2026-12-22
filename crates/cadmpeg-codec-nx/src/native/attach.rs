@@ -111,17 +111,7 @@ fn attach_container_payloads(
         {
             continue;
         }
-        let Some((offset, byte_len)) = entry.file_span() else {
-            continue;
-        };
-        let (Ok(start), Ok(byte_len_usize)) = (usize::try_from(offset), usize::try_from(byte_len))
-        else {
-            continue;
-        };
-        let Some(end) = start.checked_add(byte_len_usize) else {
-            continue;
-        };
-        let Some(bytes) = scan.container.data.get(start..end) else {
+        let Some((offset, bytes)) = entry.payload_in(&scan.container.data) else {
             continue;
         };
         let id: UnknownId = IdScope::native(cadmpeg_ir::identity_component!("container-entry"))
@@ -998,19 +988,7 @@ fn attach_jpeg_family(
         .filter(|entry| entry.content() == family.content())
         .enumerate()
     {
-        let Some((source_offset, source_byte_len)) = entry.file_span() else {
-            continue;
-        };
-        let (Ok(start), Ok(byte_len)) = (
-            usize::try_from(source_offset),
-            usize::try_from(source_byte_len),
-        ) else {
-            continue;
-        };
-        let Some(bytes) = start
-            .checked_add(byte_len)
-            .and_then(|end| scan.container.data.get(start..end))
-        else {
+        let Some((source_offset, bytes)) = entry.payload_in(&scan.container.data) else {
             continue;
         };
         let preview = family.id(ordinal);

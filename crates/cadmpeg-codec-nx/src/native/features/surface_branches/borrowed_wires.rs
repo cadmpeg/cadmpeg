@@ -1,19 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Borrowed surface branch references and suffix.
 
+use super::super::borrowed_wires::{serialize_references, ReferenceView};
 use super::FeatureSurfaceConstructionBranch;
-use serde::ser::{SerializeMap, SerializeSeq};
+use serde::ser::SerializeMap;
 use serde::Serialize;
-
-#[derive(Serialize)]
-struct ReferenceView<'a> {
-    ordinal: u32,
-    #[serde(flatten)]
-    token: &'a crate::om::reference_index::PayloadIndexToken,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    data_block: Option<&'a str>,
-    source_offset: u64,
-}
 
 struct MembersView<'a>(&'a FeatureSurfaceConstructionBranch);
 
@@ -21,20 +12,14 @@ impl Serialize for MembersView<'_> {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         let branch = self.0;
         let members = branch.references.members().as_slice();
-        let mut sequence = serializer.serialize_seq(Some(members.len()))?;
-        for (ordinal, ((token, data_block), source_offset)) in members
-            .iter()
-            .zip(branch.references.member_offsets())
-            .enumerate()
-        {
-            sequence.serialize_element(&ReferenceView {
-                ordinal: u32::try_from(ordinal).map_err(serde::ser::Error::custom)?,
-                token,
-                data_block: data_block.as_deref(),
-                source_offset,
-            })?;
-        }
-        sequence.end()
+        serialize_references(
+            serializer,
+            members.len(),
+            members
+                .iter()
+                .zip(branch.references.member_offsets())
+                .map(|((token, data_block), offset)| (token, data_block.as_deref(), offset)),
+        )
     }
 }
 

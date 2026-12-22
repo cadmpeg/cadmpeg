@@ -3,6 +3,7 @@
 
 use cadmpeg_ir::native::bytes::NativeBytes;
 
+use super::super::borrowed_wires::serialize_scalar_lane;
 use super::{
     FeatureDraftConstructionBinary32Lane, FeatureDraftConstructionBinary64Lane,
     FeatureDraftConstructionIdentityFrame, FeatureDraftConstructionIndexLane,
@@ -62,27 +63,12 @@ impl Serialize for FeatureDraftConstructionBinary64Lane {
         wire.serialize_entry("operation_label", &self.operation_label)?;
         wire.serialize_entry("graph_payload", &self.graph_payload)?;
         wire.serialize_entry("ordinal", &self.ordinal)?;
-        wire.serialize_entry(
-            "values",
-            &IterWire(self.lane.iter().map(|(_, atom, _)| atom.value().get())),
-        )?;
-        wire.serialize_entry(
-            "raw_values",
-            &IterWire(
-                self.lane
-                    .iter()
-                    .map(|(_, atom, _)| cadmpeg_ir::native::bytes::NativeBytes::from(atom.raw())),
-            ),
-        )?;
-        wire.serialize_entry("payload_offset", &self.lane.offset())?;
-        wire.serialize_entry(
-            "value_payload_offsets",
-            &IterWire(self.lane.iter().map(|(offset, _, _)| offset)),
-        )?;
-        wire.serialize_entry("source_offset", &self.source_offset)?;
-        wire.serialize_entry(
-            "value_source_offsets",
-            &IterWire(self.lane.iter().map(|(_, _, source)| *source)),
+        serialize_scalar_lane(
+            &mut wire,
+            &self.lane,
+            self.source_offset,
+            |atom| atom.value().get(),
+            |atom| NativeBytes::from(atom.raw()),
         )?;
         wire.end()
     }
@@ -100,27 +86,12 @@ impl Serialize for FeatureDraftConstructionBinary32Lane {
             &NativeBytes::from(self.lane.form().discriminator()),
         )?;
         wire.serialize_entry("branch", &u8::from(self.lane.form()))?;
-        wire.serialize_entry(
-            "values",
-            &IterWire(self.lane.iter().map(|(_, atom, _)| atom.value().get())),
-        )?;
-        wire.serialize_entry(
-            "raw_values",
-            &IterWire(
-                self.lane
-                    .iter()
-                    .map(|(_, atom, _)| cadmpeg_ir::native::bytes::NativeBytes::from(atom.raw())),
-            ),
-        )?;
-        wire.serialize_entry("payload_offset", &self.lane.offset())?;
-        wire.serialize_entry(
-            "value_payload_offsets",
-            &IterWire(self.lane.iter().map(|(offset, _, _)| offset)),
-        )?;
-        wire.serialize_entry("source_offset", &self.source_offset)?;
-        wire.serialize_entry(
-            "value_source_offsets",
-            &IterWire(self.lane.iter().map(|(_, _, source)| *source)),
+        serialize_scalar_lane(
+            &mut wire,
+            &self.lane,
+            self.source_offset,
+            |atom| atom.value().get(),
+            |atom| NativeBytes::from(atom.raw()),
         )?;
         wire.end()
     }

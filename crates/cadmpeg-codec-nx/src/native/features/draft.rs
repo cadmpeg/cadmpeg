@@ -3,6 +3,7 @@
 
 use cadmpeg_ir::native::bytes::NativeBytes;
 
+use super::binary64_lane_from_wire;
 use super::joined_payload::JoinedPayload;
 use super::payload_content::FeaturePayloadBlock;
 use super::payload_content::FeaturePayloadContent;
@@ -33,6 +34,7 @@ use super::construction_records::format_offset_data_block_id;
 use super::construction_records::resolved_feature_payload_references;
 use super::construction_records::unique_offset_data_store;
 
+use super::construction_payload_frames;
 use super::format_feature_child_id;
 use super::format_feature_history_id;
 use super::visit_feature_history_operation_records;
@@ -302,40 +304,14 @@ impl From<FeatureDraftConstructionBinary64Lane> for FeatureDraftConstructionBina
 impl TryFrom<FeatureDraftConstructionBinary64LaneWire> for FeatureDraftConstructionBinary64Lane {
     type Error = String;
     fn try_from(wire: FeatureDraftConstructionBinary64LaneWire) -> Result<Self, Self::Error> {
-        let count = wire.values.len();
-        if wire.raw_values.len() != count
-            || wire.value_payload_offsets.len() != count
-            || wire.value_source_offsets.len() != count
-        {
-            return Err(
-                "FeatureDraftConstructionBinary64Lane scalar columns must have equal lengths"
-                    .into(),
-            );
-        }
-        let values = wire
-            .values
-            .into_iter()
-            .zip(wire.raw_values)
-            .zip(wire.value_source_offsets)
-            .map(|((value, raw), source)| {
-                Ok((
-                    ConstructionBinary64Frame::atom_from_wire(value, *raw)?,
-                    source,
-                ))
-            })
-            .collect::<Result<Vec<_>, String>>()?;
-        let lane = FramedScalarRun::new(
-            ConstructionBinary64Frame,
+        let lane = binary64_lane_from_wire(
+            wire.values,
+            wire.raw_values,
             wire.payload_offset,
-            NonEmpty::from_admitted_vec(values).ok_or("values must contain a binary64 atom")?,
+            wire.value_payload_offsets,
+            wire.value_source_offsets,
+            "FeatureDraftConstructionBinary64Lane scalar columns must have equal lengths",
         )?;
-        if !lane
-            .iter()
-            .map(|(offset, _, _)| offset)
-            .eq(wire.value_payload_offsets)
-        {
-            return Err("value_payload_offsets must follow the contiguous binary64 atoms".into());
-        }
         Ok(Self {
             id: wire.id,
             operation_label: wire.operation_label,
@@ -867,22 +843,18 @@ pub(in crate::native) fn feature_draft_construction_binary64_lanes(
     container: &Container,
     payloads: &[FeatureDraftConstructionGraphPayload],
 ) -> Result<Vec<FeatureDraftConstructionBinary64Lane>, cadmpeg_core::CodecError> {
-    let blocks = offset_data_block_bytes(container)?;
-    let mut lanes = Vec::new();
-    for payload in payloads {
-        let Some(joined) = JoinedPayload::from_source(payload.content.block_ids(), &blocks) else {
-            continue;
-        };
-        for (ordinal, lane) in crate::om::construction_binary64_lanes(joined.bytes())
-            .into_iter()
-            .enumerate()
-        {
+    construction_payload_frames(
+        container,
+        payloads,
+        |payload| payload.content.blocks(),
+        crate::om::construction_binary64_lanes,
+        |payload, ordinal, lane, joined| {
             let payload_offset = lane.offset();
             let Some(lane) = lane.map_locations(|offset, ()| joined.source_offset(offset)) else {
-                continue;
+                return Ok(None);
             };
             let Some(source_offset) = joined.source_offset(payload_offset) else {
-                continue;
+                return Ok(None);
             };
             let id = format_feature_child_id(&payload.id, "-binary64-lane-", ordinal);
             let operation_label = payload.operation_label.clone();
@@ -893,17 +865,16 @@ pub(in crate::native) fn feature_draft_construction_binary64_lanes(
                     "NX draft binary64 lane ordinal"
                 ))
             })?;
-            lanes.push(FeatureDraftConstructionBinary64Lane {
+            Ok(Some(FeatureDraftConstructionBinary64Lane {
                 id,
                 operation_label,
                 graph_payload,
                 ordinal,
                 lane,
                 source_offset,
-            });
-        }
-    }
-    Ok(lanes)
+            }))
+        },
+    )
 }
 
 /// Decode complete shifted-binary32 lanes from reconstructed draft graph payloads.
@@ -911,40 +882,34 @@ pub(in crate::native) fn feature_draft_construction_binary32_lanes(
     container: &Container,
     payloads: &[FeatureDraftConstructionGraphPayload],
 ) -> Result<Vec<FeatureDraftConstructionBinary32Lane>, cadmpeg_core::CodecError> {
-    let blocks = offset_data_block_bytes(container)?;
-    let mut lanes = Vec::new();
-    for payload in payloads {
-        let Some(joined) = JoinedPayload::from_source(payload.content.block_ids(), &blocks) else {
-            continue;
-        };
-        for (ordinal, lane) in crate::om::draft_construction_binary32_lanes(joined.bytes())
-            .into_iter()
-            .enumerate()
-        {
+    construction_payload_frames(
+        container,
+        payloads,
+        |payload| payload.content.blocks(),
+        crate::om::draft_construction_binary32_lanes,
+        |payload, ordinal, lane, joined| {
             let payload_offset = lane.offset();
             let Some(lane) = lane.map_locations(|offset, ()| joined.source_offset(offset)) else {
-                continue;
+                return Ok(None);
             };
             let Some(source_offset) = joined.source_offset(payload_offset) else {
-                continue;
+                return Ok(None);
             };
             let id = format_feature_child_id(&payload.id, "-binary32-lane-", ordinal);
             let operation_label = payload.operation_label.clone();
             let graph_payload = payload.id.clone();
             let ordinal = u32::try_from(ordinal)
                 .map_err(|_| CodecError::malformed("NX draft binary32 lane ordinal exceeds u32"))?;
-
-            lanes.push(FeatureDraftConstructionBinary32Lane {
+            Ok(Some(FeatureDraftConstructionBinary32Lane {
                 id,
                 operation_label,
                 graph_payload,
                 ordinal,
                 lane,
                 source_offset,
-            });
-        }
-    }
-    Ok(lanes)
+            }))
+        },
+    )
 }
 
 /// Decode canonical printable strings from reconstructed draft graph payloads.
@@ -993,31 +958,26 @@ pub(in crate::native) fn feature_draft_construction_identity_frames(
     container: &Container,
     payloads: &[FeatureConstructionPayload],
 ) -> Result<Vec<FeatureDraftConstructionIdentityFrame>, cadmpeg_core::CodecError> {
-    let blocks = offset_data_block_bytes(container)?;
-    let mut output = Vec::new();
-    for payload in payloads {
-        let Some(joined) = JoinedPayload::from_source(payload.content.block_ids(), &blocks) else {
-            continue;
-        };
-        for (ordinal, frame) in crate::om::draft_construction_identity_frames(joined.bytes())
-            .into_iter()
-            .enumerate()
-        {
+    construction_payload_frames(
+        container,
+        payloads,
+        |payload| payload.content.blocks(),
+        crate::om::draft_construction_identity_frames,
+        |payload, ordinal, frame, joined| {
             let payload_offset = frame.offset();
             let identity_payload_offset = frame.identity_offset();
             let (Some(source_offset), Some(identity_source_offset)) = (
                 joined.source_offset(payload_offset),
                 joined.source_offset(identity_payload_offset),
             ) else {
-                continue;
+                return Ok(None);
             };
             let id = format_feature_child_id(&payload.id, "-identity-frame-", ordinal);
             let operation_label = payload.operation_label.clone();
             let draft_construction_payload = payload.id.clone();
             let ordinal = u32::try_from(ordinal)
                 .map_err(|_| CodecError::malformed("NX draft identity ordinal exceeds u32"))?;
-
-            output.push(FeatureDraftConstructionIdentityFrame {
+            Ok(Some(FeatureDraftConstructionIdentityFrame {
                 id,
                 operation_label,
                 draft_construction_payload,
@@ -1025,10 +985,9 @@ pub(in crate::native) fn feature_draft_construction_identity_frames(
                 frame,
                 source_offset,
                 identity_source_offset,
-            });
-        }
-    }
-    Ok(output)
+            }))
+        },
+    )
 }
 
 /// Decode complete end-anchored terminal lanes from draft construction payloads.

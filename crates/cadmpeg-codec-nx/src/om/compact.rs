@@ -79,6 +79,19 @@ pub(crate) struct CompactIndexTarget<T> {
     pub(crate) target: T,
 }
 
+impl<T> CompactIndexTarget<T> {
+    /// The same atom with the target `resolve` finds for it.
+    pub(crate) fn try_resolve<U>(
+        self,
+        resolve: impl FnOnce(CompactIndexAtom) -> Option<U>,
+    ) -> Option<CompactIndexTarget<U>> {
+        Some(CompactIndexTarget {
+            atom: self.atom,
+            target: resolve(self.atom)?,
+        })
+    }
+}
+
 impl From<CompactIndexAtom> for CompactIndexTarget<()> {
     fn from(atom: CompactIndexAtom) -> Self {
         Self { atom, target: () }

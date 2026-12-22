@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! ENLARGE native fields without inferred authored construction roles.
 
-use super::{format_feature_history_id, visit_feature_history_operation_records};
+use super::{format_feature_history_id, try_visit_feature_history_operation_records};
 use crate::container::Container;
 use crate::om::enlarge::{EnlargeEnvelope, PARAMETER_CLASS};
 use crate::om::reference_index::{FeatureReferenceToken, PayloadIndexToken};
@@ -103,15 +103,11 @@ pub(in crate::native) fn feature_enlarge_construction_envelopes(
     container: &Container,
 ) -> Result<Vec<FeatureEnlargeConstructionEnvelope>, CodecError> {
     let mut envelopes = Vec::new();
-    let mut failure = None;
-    visit_feature_history_operation_records(
+    try_visit_feature_history_operation_records(
         container,
         |section, section_key, entry_offset, operation_ordinal, record| {
-            if failure.is_some() {
-                return;
-            }
             let Some(field) = EnlargeEnvelope::read(record.payload_view()) else {
-                return;
+                return Ok(());
             };
             let projected = (|| -> Result<Option<_>, CodecError> {
                 if section
@@ -149,16 +145,12 @@ pub(in crate::native) fn feature_enlarge_construction_envelopes(
                 };
                 Ok(Some(envelope))
             })();
-            match projected {
-                Ok(Some(envelope)) => envelopes.push(envelope),
-                Ok(None) => {}
-                Err(error) => failure = Some(error),
+            if let Some(envelope) = projected? {
+                envelopes.push(envelope);
             }
+            Ok(())
         },
     )?;
-    if let Some(error) = failure {
-        return Err(error);
-    }
     Ok(envelopes)
 }
 
