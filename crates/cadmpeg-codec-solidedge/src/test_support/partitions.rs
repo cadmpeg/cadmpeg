@@ -128,7 +128,17 @@ pub(crate) fn role_partition_with_identifier(
 /// A `PartsLiteData` body entry (`solidedge.md` §12.2) with the given flag
 /// word, entry kind, body identifier and body name.
 pub(crate) fn body_entry(flags: u32, kind: u32, identifier: u32, name: &str) -> Vec<u8> {
-    let feature: Vec<u16> = "Feature_1".encode_utf16().chain([0]).collect();
+    body_entry_created_by(flags, kind, identifier, name, "Feature_1")
+}
+
+pub(crate) fn body_entry_created_by(
+    flags: u32,
+    kind: u32,
+    identifier: u32,
+    name: &str,
+    creator: &str,
+) -> Vec<u8> {
+    let feature: Vec<u16> = creator.encode_utf16().chain([0]).collect();
     let mut bytes = b"QQQQ".to_vec();
     for word in [
         8,

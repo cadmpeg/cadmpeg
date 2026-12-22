@@ -66,3 +66,85 @@ fn part_copy_linked_stored_and_wrong_class() {
         );
     }
 }
+
+#[test]
+fn part_copy_result_body_requires_a_unique_link_or_a_single_feature_body() {
+    use cadmpeg_ir::design::feature::FeatureOperation;
+    for (count, copies, linked, expected) in [(1, 1, false, 1), (2, 1, false, 0), (2, 2, true, 2)] {
+        let mut features = (0..copies)
+            .map(|_| test_support::Feature::PartCopy {
+                plane: false,
+                valid_source: true,
+                linked: false,
+            })
+            .collect::<Vec<_>>();
+        features.push(test_support::Feature::Other("ReferencePlaneObject"));
+        let mut streams = (0..count)
+            .map(|index| {
+                let name = if index == 0 {
+                    "PARASOLID/STREAM0.P_B"
+                } else {
+                    "PARASOLID/STREAM1.P_B"
+                };
+                (
+                    name,
+                    test_support::role_partition_with_identifier(
+                        "MONIKER/BODY_ID_ATTRIB",
+                        "SE 7.0.0.1 Type86",
+                        Some(f64::from(index + 1)),
+                    ),
+                )
+            })
+            .collect::<Vec<_>>();
+        if linked {
+            streams.push((
+                "PartsLiteData",
+                [
+                    test_support::body_entry_created_by(0x0030_0803, 1, 2, "Second", "CopyB"),
+                    test_support::body_entry_created_by(0x0030_0803, 15, 1, "First", "CopyA"),
+                ]
+                .concat(),
+            ));
+        }
+        let bytes = test_support::feature_document_streams(
+            &features,
+            None,
+            &[(10, "CopyA"), (11, "CopyB")],
+            &streams,
+        );
+        let result = SolidEdgeCodec
+            .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
+            .unwrap();
+        let resolved = result
+            .ir()
+            .design
+            .features
+            .iter()
+            .filter_map(|feature| {
+                let FeatureOperation::Stored { bodies, .. } = &feature.definition.operation else {
+                    return None;
+                };
+                bodies.as_ref()
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(resolved.len(), expected);
+        if expected == 2 {
+            assert_eq!(
+                resolved[0],
+                &vec![result.ir().geometry.bodies[0].id.clone()]
+            );
+            assert_eq!(
+                resolved[1],
+                &vec![result.ir().geometry.bodies[1].id.clone()]
+            );
+        }
+        if expected == 0 {
+            assert!(result
+                .report()
+                .losses
+                .iter()
+                .any(|loss| loss.code.local_code() == "feature.part-copy-unread"
+                    && loss.message.contains("result body")));
+        }
+    }
+}

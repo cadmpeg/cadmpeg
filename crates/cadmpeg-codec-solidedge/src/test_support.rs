@@ -406,6 +406,15 @@ pub(crate) fn feature_document_named(
     last: Option<u32>,
     names: &[(u32, &str)],
 ) -> Vec<u8> {
+    feature_document_streams(features, last, names, &[])
+}
+
+pub(crate) fn feature_document_streams(
+    features: &[Feature<'_>],
+    last: Option<u32>,
+    names: &[(u32, &str)],
+    extra: &[(&str, Vec<u8>)],
+) -> Vec<u8> {
     let mut classes = vec![
         "ReferencePlaneObject",
         "CLSID_JMPart",
@@ -544,8 +553,18 @@ pub(crate) fn feature_document_named(
         ));
     }
     if !names.is_empty() {
-        streams.push(("PartsLiteData", names_stream(names)));
+        let mut data = names_stream(names);
+        for (_, bytes) in extra.iter().filter(|(name, _)| *name == "PartsLiteData") {
+            data.extend_from_slice(bytes);
+        }
+        streams.push(("PartsLiteData", data));
     }
+    streams.extend(
+        extra
+            .iter()
+            .filter(|(name, _)| names.is_empty() || *name != "PartsLiteData")
+            .cloned(),
+    );
     document(&streams)
 }
 
@@ -1431,12 +1450,12 @@ pub(crate) fn break_stream(mut file: Vec<u8>, value: &str) -> Vec<u8> {
 
 mod partitions;
 pub(crate) use partitions::{
-    body_entry, construction_tolerant_partition, cube_partition, disc_partition, edge_sp_partition,
-    intersection_ring_partition, intersection_swept_support_partition, role_partition,
-    role_partition_with_identifier, solid_regions_with_void_shell_partition,
-    solid_with_cavity_partition, sphere_partition, spun_partition, swept_ring_partition,
-    two_solid_regions_partition, uncarried_ring_partition, uncarried_swept_ring_partition,
-    wire_members_partition,
+    body_entry, body_entry_created_by, construction_tolerant_partition, cube_partition,
+    disc_partition, edge_sp_partition, intersection_ring_partition,
+    intersection_swept_support_partition, role_partition, role_partition_with_identifier,
+    solid_regions_with_void_shell_partition, solid_with_cavity_partition, sphere_partition,
+    spun_partition, swept_ring_partition, two_solid_regions_partition, uncarried_ring_partition,
+    uncarried_swept_ring_partition, wire_members_partition,
 };
 use partitions::{integer, node, pointer, pointers, real, vector};
 

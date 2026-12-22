@@ -101,7 +101,6 @@ pub(super) fn project(
             "associativity",
             "link health",
             "mirror controls",
-            "separate result body",
         ];
         if document.is_none() {
             unread.push("external document");
@@ -151,10 +150,10 @@ pub(super) fn project(
         };
         feature.unstated = Some(cadmpeg_ir::topology::Unstated::Members);
         losses.push(SolidEdgeLossCode::FeaturePartCopyAssumed.note("part copy is read as a linked stored body; the first three double slots are assumed to be x, y and z scale factors; equal positive factors state uniform scale"));
-        losses.push(SolidEdgeLossCode::FeaturePartCopyUnread.note(format!(
-            "part-copy operands unread: {}; the feature has no separate result body",
-            unread.join(", ")
-        )));
+        losses.push(
+            SolidEdgeLossCode::FeaturePartCopyUnread
+                .note(format!("part-copy operands unread: {}", unread.join(", "))),
+        );
     }
     for entry in listed {
         if entry.kind != Kind::Function(Some("JMPartCopyFunction".to_owned())) {
@@ -170,4 +169,79 @@ pub(super) fn project(
         }
     }
     Ok(())
+}
+
+pub(crate) fn resolve_bodies(
+    ctx: &DecodeContext<'_>,
+    snapshot: &crate::container::DocStreams<'_, '_>,
+    keys: &BTreeMap<u32, cadmpeg_ir::ids::BodyId>,
+    ir: &mut CadIr,
+    losses: &mut Vec<LossNote>,
+) {
+    let entries = snapshot
+        .stream(crate::parts_lite::STREAM)
+        .and_then(|entry| snapshot.open(ctx, entry).ok())
+        .map(|view| crate::parts_lite::entries(view.window()))
+        .unwrap_or_default();
+    let design_bodies = ir
+        .model
+        .product_definitions
+        .iter()
+        .find(|definition| definition.is_root())
+        .map(|definition| definition.bodies.as_slice())
+        .unwrap_or_default();
+    let single_feature = ir
+        .design
+        .features
+        .iter()
+        .filter(|feature| !feature.definition.operation.cannot_change_state())
+        .count()
+        == 1;
+    let mut names = BTreeMap::new();
+    for feature in &ir.design.features {
+        if let Some(name) = &feature.name {
+            *names.entry(name.as_str()).or_insert(0_usize) += 1;
+        }
+    }
+    let resolved = ir
+        .design
+        .features
+        .iter()
+        .map(|feature| {
+            let named = feature
+                .name
+                .as_deref()
+                .filter(|name| names.get(name) == Some(&1));
+            let links = entries
+                .iter()
+                .filter(|(_, entry)| Some(entry.creator.as_str()) == named)
+                .collect::<Vec<_>>();
+            if let [(identifier, _)] = links.as_slice() {
+                keys.get(*identifier)
+                    .filter(|body| design_bodies.contains(body))
+                    .cloned()
+            } else if links.is_empty() && single_feature && design_bodies.len() == 1 {
+                design_bodies
+                    .first()
+                    .filter(|body| keys.values().any(|key| key == *body))
+                    .cloned()
+            } else {
+                None
+            }
+        })
+        .collect::<Vec<_>>();
+    for (feature, body) in ir.design.features.iter_mut().zip(resolved) {
+        if let FeatureOperation::Stored {
+            bodies,
+            origin: StoredOrigin::Linked(_),
+            ..
+        } = &mut feature.definition.operation
+        {
+            *bodies = body.map(|body| vec![body]);
+            if bodies.is_none() {
+                losses.push(SolidEdgeLossCode::FeaturePartCopyUnread.note(
+                    "part-copy result body is unresolved: no unique creator link or sole-feature body"));
+            }
+        }
+    }
 }
