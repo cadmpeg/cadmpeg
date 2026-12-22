@@ -1874,6 +1874,24 @@ features are all suppressed; that entry has no ordinal field, its name count
 is at offset 24, and it is not read as a body entry. No other bit of the flag word changes with the display
 state. The state is the same for a construction body and for a design body.
 
+A Boolean feature and a hole store no target body that the decoder reads. The
+target is all bodies in the input state when that state has one design body.
+The decoder states this target when no feature is rolled back and one of these
+conditions holds:
+
+- The stream has one body entry, its kind is 1, and its feature name names one
+  listed feature.
+- The stream has no body entry, and the document stores one body, in one
+  region, without the construction role. The first listed feature that can
+  change a body is the creator.
+
+The creator is an active protrusion, base tab or base contour flange. A
+protrusion or a pattern after the creator keeps one design body when its input
+state has one design body and no later active feature has an unread effect on
+bodies. A cut, hole or thin wall can divide a body, but one design body in the
+final state shows that it did not add a design body. In all other cases the
+target stays unread.
+
 ### 12.3 Body records of CLSID_JMPartOwner
 
 A `CLSID_JMPartOwner` object that owns bodies holds a `u32` count `N` at

@@ -34,7 +34,7 @@ pub(crate) fn decode(ctx: &DecodeContext<'_>, root: View<'_>) -> Result<Decoded,
             SolidEdgeLossCode::ContainerNoncanonical.note(deviation.description())
         }),
     );
-    let mut body_keys = std::collections::BTreeMap::new();
+    let mut stored_bodies = brep::StoredBodies::default();
     let mut stored_resolutions = std::collections::BTreeMap::new();
     let drawing = crate::drawing::is_drawing(ctx, &snapshot)?;
     if !ctx.container_only() && drawing {
@@ -114,6 +114,7 @@ pub(crate) fn decode(ctx: &DecodeContext<'_>, root: View<'_>) -> Result<Decoded,
         let mut found = false;
         let mut kernels = Vec::new();
         let mut given_up = Vec::new();
+        let mut all_design_bodies_read = true;
         for (ordinal, entry) in snapshot.entries().iter().enumerate() {
             let CompoundEntry::Stream(entry) = entry else {
                 continue;
@@ -133,6 +134,7 @@ pub(crate) fn decode(ctx: &DecodeContext<'_>, root: View<'_>) -> Result<Decoded,
             let source = match ctx.run_part(|| snapshot.open(ctx, entry))? {
                 Ok(source) => source,
                 Err(error) => {
+                    all_design_bodies_read = false;
                     let stream = cadmpeg_ir::ids::Identity::compose(
                         &cadmpeg_ir::identity_namespace!("solidedge", "container", "stream"),
                         cadmpeg_ir::ids::IdentityKey::encode_key_text(entry.path()),
@@ -238,13 +240,16 @@ pub(crate) fn decode(ctx: &DecodeContext<'_>, root: View<'_>) -> Result<Decoded,
                     candidate.native,
                     |_| Ok(Ok::<_, CodecError>(())),
                 )??;
-                body_keys.extend(brep::body_keys(&records, stream));
+                stored_bodies.keys.extend(brep::body_keys(&records, stream));
+                all_design_bodies_read &=
+                    records.is_terminated() && !brep::has_construction_body(&records);
                 stored_resolutions.extend(resolutions);
                 Ok::<_, CodecError>(())
             })?;
             match result {
                 Ok(()) => body.losses.extend(partition_losses),
                 Err(error) => {
+                    all_design_bodies_read = false;
                     let part = Part::at(
                         "solidedge",
                         "partition",
@@ -264,12 +269,15 @@ pub(crate) fn decode(ctx: &DecodeContext<'_>, root: View<'_>) -> Result<Decoded,
         }
         if let Ok(cluster) = cluster {
             if design {
+                stored_bodies.sole = all_design_bodies_read
+                    && ir.geometry.bodies.len() == 1
+                    && ir.geometry.regions.len() == 1;
                 features::project(
                     ctx,
                     &member,
                     cluster,
                     &definition,
-                    &body_keys,
+                    &stored_bodies,
                     &mut ir,
                     &mut body.losses,
                 )?;

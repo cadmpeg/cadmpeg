@@ -63,7 +63,7 @@ fn join_and_cut_targets_use_the_shared_input_body_proof() {
             },
         ];
         let names = BTreeMap::from([(0, "First".to_owned())]);
-        crate::body_targets::project(&listed, "First", &names, &mut ir);
+        crate::body_targets::project(&listed, Some("First"), &names, &mut ir);
         let FeatureOperation::Extrude(op) = &ir.design.features[0].definition.operation else {
             panic!("expected extrusion");
         };

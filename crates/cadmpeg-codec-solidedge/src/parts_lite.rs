@@ -63,35 +63,54 @@ pub(crate) fn entries(bytes: &[u8]) -> BTreeMap<u32, Entry> {
     states
 }
 
-/// The creating feature name when all marked entries state one first design body.
-pub(crate) fn sole_design_creator(bytes: &[u8]) -> Option<String> {
+/// What the body entries state about the design bodies of the document.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum DesignEntries {
+    /// The stream holds no body entry.
+    Absent,
+    /// All body entries state one first design body, created by the feature
+    /// of this name.
+    Sole(String),
+    /// The entries state another body, or one of them does not read.
+    Unproved,
+}
+
+/// The design bodies that the marked body entries state.
+pub(crate) fn design_entries(bytes: &[u8]) -> DesignEntries {
     let mut marker = [0_u8; 8];
     marker[..4].copy_from_slice(&entry::MAGIC_VALUE);
     marker[4..].copy_from_slice(&entry::MARKER_WORD_VALUE.to_le_bytes());
-    let mut creator = None;
+    let mut found = DesignEntries::Absent;
     let mut from = 0;
     while let Some(start) = next_entry(bytes, from, marker) {
-        let kind = View::u32_le_at(bytes, start.checked_add(entry::KIND)?)?;
-        if matches!(kind, KIND_DESIGN | KIND_ADDED_DESIGN | KIND_CONSTRUCTION) {
-            body_entry(bytes, start)?;
-            if kind != KIND_DESIGN || creator.is_some() {
-                return None;
+        match View::u32_le_at(bytes, start + entry::KIND) {
+            Some(KIND_DESIGN) if found == DesignEntries::Absent => {
+                let Some(creator) = creator_name(bytes, start) else {
+                    return DesignEntries::Unproved;
+                };
+                found = DesignEntries::Sole(creator);
             }
-            let count = usize::try_from(View::u32_le_at(
-                bytes,
-                start.checked_add(entry::NAME_COUNT)?,
-            )?)
-            .ok()?;
-            let at = start.checked_add(entry::LEN)?;
-            let text = bytes.get(at..at.checked_add(count.checked_mul(2)?)?)?;
-            let units = (0..count)
-                .map(|index| View::u16_le_at(text, index * 2))
-                .collect::<Option<Vec<_>>>()?;
-            creator = Some(String::from_utf16(units.get(..units.len().checked_sub(1)?)?).ok()?);
+            Some(KIND_DESIGN | KIND_ADDED_DESIGN | KIND_CONSTRUCTION) | None => {
+                return DesignEntries::Unproved;
+            }
+            Some(_) => {}
         }
-        from = start.checked_add(1)?;
+        from = start + 1;
     }
-    creator
+    found
+}
+
+/// The feature name of the body entry at `start`, when the entry reads.
+fn creator_name(bytes: &[u8], start: usize) -> Option<String> {
+    body_entry(bytes, start)?;
+    let count = View::u32_le_at(bytes, start.checked_add(entry::NAME_COUNT)?)?;
+    let units = usize::try_from(count).ok()?.checked_sub(1)?;
+    let at = start.checked_add(entry::LEN)?;
+    let text = bytes.get(at..at.checked_add(units.checked_mul(2)?)?)?;
+    let name = (0..units)
+        .map(|index| View::u16_le_at(text, index * 2))
+        .collect::<Option<Vec<_>>>()?;
+    String::from_utf16(&name).ok()
 }
 
 /// The start of the first entry marker at or after `from`.
@@ -141,7 +160,7 @@ fn body_name_at(bytes: &[u8], tail: usize) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
-    use super::{display_states, entries, sole_design_creator};
+    use super::{design_entries, display_states, entries, DesignEntries};
     use crate::test_support::body_entry;
 
     #[test]
@@ -209,7 +228,11 @@ mod tests {
     #[test]
     fn one_design_entry_states_its_creator() {
         let bytes = body_entry(0x0010_0800, 1, 1, "Body");
-        assert_eq!(sole_design_creator(&bytes).as_deref(), Some("Feature_1"));
+        assert_eq!(
+            design_entries(&bytes),
+            DesignEntries::Sole("Feature_1".to_owned())
+        );
+        assert_eq!(design_entries(b""), DesignEntries::Absent);
     }
 
     #[test]
@@ -217,7 +240,7 @@ mod tests {
         for kind in [2, 15] {
             let mut bytes = body_entry(0x0010_0800, 1, 1, "Body");
             bytes.extend(body_entry(0x0010_0800, kind, 2, "Other"));
-            assert_eq!(sole_design_creator(&bytes), None);
+            assert_eq!(design_entries(&bytes), DesignEntries::Unproved);
         }
     }
 }
