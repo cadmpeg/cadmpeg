@@ -2,8 +2,8 @@
 //! Preserve a complete exterior loop across subdivisions by other sketch curves.
 
 use super::{
-    bounds_meet, curve_arrangement_faces, CodecError, DecodeContext, ExcludedIsland, Point2,
-    ProfileGeometryWork, SketchArrangementFace,
+    bounds_meet, box_holds, curve_arrangement_faces, CodecError, DecodeContext, ExcludedIsland,
+    Point2, ProfileGeometryWork, SketchArrangementFace,
 };
 use crate::design::sketches::SketchGeometry;
 use cadmpeg_ir::design::ops::sketch::PlanarCurve;
@@ -147,7 +147,7 @@ pub(in crate::design) fn resolve_rings(
     let mut exteriors = Vec::new();
     for (index, outer) in ring_faces.iter().enumerate() {
         let others = || (0..ring_faces.len()).filter(move |other| *other != index);
-        if !others().all(|other| box_holds(boxes[index], boxes[other])) {
+        if !others().all(|other| box_holds(boxes[index], boxes[other], 0.0)) {
             continue;
         }
         for other in others() {
@@ -172,7 +172,7 @@ pub(in crate::design) fn resolve_rings(
         .collect::<Vec<_>>();
     for (index, (left, left_box, left_loop)) in holes.iter().enumerate() {
         for (right, right_box, right_loop) in &holes[index + 1..] {
-            if !boxes_meet(*left_box, *right_box) {
+            if !bounds_meet(*left_box, *right_box, 0.0) {
                 continue;
             }
             if !charge_pair(work, &left.polyline, &right.polyline, 5) {
@@ -393,22 +393,6 @@ fn resolve_program(
         }
     }
     Ok((!regions.is_empty()).then_some((regions, reading)))
-}
-
-/// Whether box `outer` holds box `inner`.
-fn box_holds(outer: [Point2; 2], inner: [Point2; 2]) -> bool {
-    outer[0].u <= inner[0].u
-        && outer[0].v <= inner[0].v
-        && inner[1].u <= outer[1].u
-        && inner[1].v <= outer[1].v
-}
-
-/// Whether boxes `left` and `right` share a point.
-fn boxes_meet(left: [Point2; 2], right: [Point2; 2]) -> bool {
-    left[0].u <= right[1].u
-        && right[0].u <= left[1].u
-        && left[0].v <= right[1].v
-        && right[0].v <= left[1].v
 }
 
 /// Charge `passes` vertex-by-vertex passes over `left` and `right`. A refused

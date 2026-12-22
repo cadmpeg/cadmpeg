@@ -1,3 +1,4 @@
+use super::super::MeshReference as CombineReference;
 use super::*;
 
 fn reference(target: u32) -> [u8; 11] {

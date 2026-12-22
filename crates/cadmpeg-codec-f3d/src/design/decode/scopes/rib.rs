@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The prefix of a `Rib` or `Web` scope (f3d.md §3.1).
 
+use super::shared_frames::located_flag;
 use super::shared_frames::marked_record_reference;
 use crate::design::decode::text::fixed_relaxed_guid_text;
 use crate::layout::{
@@ -136,7 +137,7 @@ pub(super) fn decode(
         return None;
     }
     let extended = match head.extended {
-        Some(offset) => Some(flag(bytes, at(offset)?)?),
+        Some(offset) => Some(located_flag(bytes, at(offset)?)?),
         None => None,
     };
     let first_curve = Located {
@@ -161,8 +162,8 @@ pub(super) fn decode(
     {
         return None;
     }
-    let flipped = flag(bytes, cursor + wall::FLIPPED)?;
-    let symmetric = flag(bytes, cursor + wall::SYMMETRIC)?;
+    let flipped = located_flag(bytes, cursor + wall::FLIPPED)?;
+    let symmetric = located_flag(bytes, cursor + wall::SYMMETRIC)?;
     cursor += wall::LEN;
 
     let depth_owner = if *bytes.get(cursor)? == NULL_REFERENCE {
@@ -214,19 +215,6 @@ pub(super) fn decode(
         fillet_owner,
         thickness_owner,
         body_group,
-    })
-}
-
-/// The byte at `at` read as `0` or `1`.
-fn flag(bytes: &[u8], at: usize) -> Option<Located<bool>> {
-    let value = match *bytes.get(at)? {
-        0 => false,
-        1 => true,
-        _ => return None,
-    };
-    Some(Located {
-        value,
-        offset: u64_from_index(at),
     })
 }
 

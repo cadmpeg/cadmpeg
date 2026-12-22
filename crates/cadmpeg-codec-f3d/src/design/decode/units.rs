@@ -13,14 +13,14 @@ use cadmpeg_core::container::ContainerRole;
 use crate::bytes::{local_reference_target, typed_local_reference};
 use crate::container::ContainerScan;
 use crate::design::decode::meta::{asset_settings_registration, AssetSettingsRegistration};
+use crate::design::decode::scopes::shared_frames::marked_record_reference;
+use crate::design::decode::scopes::shared_frames::MARKED_REFERENCE_LEN;
 use crate::metastream::IndexedRecordOffsets;
 use cadmpeg_core::decode::View;
 use cadmpeg_ir::report::loss::LossNote;
 
 use crate::loss::F3dLossCode;
 
-/// One reference slot: `01`, a `u32` record index, and six zero bytes.
-const REFERENCE_LEN: usize = 11;
 /// The collection names six unit systems.
 const UNIT_SYSTEM_COUNT: u32 = 6;
 /// Seventeen quantity families plus `ModelingLength` and `ModelingMass`.
@@ -70,23 +70,13 @@ fn expect_zero_quad(bytes: &[u8], at: usize) -> Option<usize> {
     (bytes.get(at..at.checked_add(4)?)? == [0u8; 4]).then_some(at + 4)
 }
 
-/// Read the record index out of one `01 + u32 index + six zero bytes` slot.
-fn reference_at(bytes: &[u8], at: usize) -> Option<u32> {
-    if bytes.get(at) != Some(&1)
-        || bytes.get(at.checked_add(5)?..at.checked_add(REFERENCE_LEN)?)? != [0u8; 6]
-    {
-        return None;
-    }
-    View::u32_le_at(bytes, at + 1)
-}
-
 /// Read a `u32 expected` count followed by that many reference slots.
 fn references<const N: usize>(bytes: &[u8], at: usize) -> Option<[u32; N]> {
     let mut position = expect_u32(bytes, at, u32::try_from(N).ok()?)?;
     let mut out = [0; N];
     for slot in &mut out {
-        *slot = reference_at(bytes, position)?;
-        position = position.checked_add(REFERENCE_LEN)?;
+        *slot = marked_record_reference(bytes, position)?;
+        position = position.checked_add(MARKED_REFERENCE_LEN)?;
     }
     Some(out)
 }

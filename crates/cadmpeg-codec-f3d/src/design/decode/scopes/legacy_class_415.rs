@@ -3,13 +3,11 @@
 
 use cadmpeg_core::decode::{index_from_u32, u64_from_index};
 
-use crate::bytes::f64s_at;
+use super::prologue_fields::{u32_pair_at, unit_normal_at, FieldOffsets};
 use crate::layout::legacy_class_415_one_sided_distance_extrude_prefix as distance;
 use crate::layout::legacy_class_415_one_sided_to_face_extrude_prefix as to_face;
 use crate::layout::legacy_class_415_symmetric_extrude_prefix as symmetric;
-use crate::records::feature::extrude::{
-    DesignExtrudeOperation, DesignExtrudePrologue, DesignExtrudeStart,
-};
+use crate::records::feature::extrude::DesignExtrudePrologue;
 use cadmpeg_core::decode::View;
 
 #[derive(Clone, Copy)]
@@ -74,7 +72,6 @@ pub(super) fn exact_one_sided_extrude_prologue(
     reference_count_at: usize,
     reference_members: &[u32],
 ) -> Option<DesignExtrudePrologue> {
-    const PROFILE_NORMAL_UNIT_EPS: f64 = 1.0e-12;
     let reference_count_delta = reference_count_at.checked_sub(start)?;
     let variant = variant(
         class_tag,
@@ -129,61 +126,24 @@ pub(super) fn exact_one_sided_extrude_prologue(
     {
         return None;
     }
-    let operation_offset = start.checked_add(to_face::OPERATION)?;
-    let operation = match View::u32_le_at(bytes, operation_offset)? {
-        1 => DesignExtrudeOperation::Join,
-        2 => DesignExtrudeOperation::Cut,
-        3 => DesignExtrudeOperation::Intersect,
-        4 => DesignExtrudeOperation::NewBody,
-        _ => return None,
+    let offsets = FieldOffsets {
+        operation: to_face::OPERATION,
+        direction: to_face::DIRECTION,
+        face_extend: to_face::FACE_EXTEND,
+        direction_reversed: to_face::DIRECTION_REVERSED,
+        geometry_kind: to_face::GEOMETRY_KIND,
+        start_support: to_face::START_SUPPORT,
     };
-    let direction_offset = start.checked_add(to_face::DIRECTION)?;
-    let face_extend_offset = start.checked_add(to_face::FACE_EXTEND)?;
-    let direction_face_extend_values = [
-        View::u32_le_at(bytes, direction_offset)?,
-        View::u32_le_at(bytes, face_extend_offset)?,
-    ];
+    let fields = offsets.read(bytes, start)?;
+    let direction_face_extend_values = fields.direction_face_extend_values;
     if direction_face_extend_values != [to_face::DIRECTION_VALUE, face_extend] {
         return None;
     }
-    let direction_reversed_offset = start.checked_add(to_face::DIRECTION_REVERSED)?;
-    let direction_reversed = match bytes.get(direction_reversed_offset)? {
-        0 => false,
-        1 => true,
-        _ => return None,
-    };
-    let solid_operation_offset = start.checked_add(to_face::GEOMETRY_KIND)?;
-    let solid_operation = match bytes.get(solid_operation_offset)? {
-        0 => false,
-        1 => true,
-        _ => return None,
-    };
-    let start_offset = start.checked_add(to_face::START_SUPPORT)?;
-    let start_support = match bytes.get(start_offset)? {
-        0 => DesignExtrudeStart::ProfilePlane,
-        1 => DesignExtrudeStart::OffsetProfilePlane,
-        2 => DesignExtrudeStart::FromFace,
-        _ => return None,
-    };
-    let profile_normal_offset = start.checked_add(to_face::PROFILE_NORMAL)?;
-    let profile_normal = f64s_at::<3>(bytes, profile_normal_offset)?;
-    let profile_normal_squared = profile_normal
-        .iter()
-        .map(|component| component * component)
-        .sum::<f64>();
-    if profile_normal
-        .iter()
-        .any(|component| !component.is_finite())
-        || (profile_normal_squared - 1.0).abs() > PROFILE_NORMAL_UNIT_EPS
-    {
-        return None;
-    }
+    unit_normal_at(bytes, start.checked_add(to_face::PROFILE_NORMAL)?)?;
     let first_side_extent_offset = start.checked_add(first_side_extent_offset)?;
     let second_side_extent_offset = reference_count_at.checked_sub(4)?;
-    let side_extent_discriminators = [
-        View::u32_le_at(bytes, first_side_extent_offset)?,
-        View::u32_le_at(bytes, second_side_extent_offset)?,
-    ];
+    let side_extent_discriminators =
+        u32_pair_at(bytes, [first_side_extent_offset, second_side_extent_offset])?;
     if side_extent_discriminators != [first_side_extent, 0]
         || second_side_extent_offset.checked_add(4)? != reference_count_at
     {
@@ -212,27 +172,24 @@ pub(super) fn exact_one_sided_extrude_prologue(
     }
     Some(DesignExtrudePrologue::ReferenceAware {
         reference: None,
-        operation,
-        operation_offset: u64::try_from(operation_offset).ok()?,
+        operation: fields.operation,
+        operation_offset: u64_from_index(fields.operation_offset),
         direction_face_extend_values,
         side_extent_discriminators,
         side_extent_discriminator_offsets: [
-            u64::try_from(first_side_extent_offset).ok()?,
-            u64::try_from(second_side_extent_offset).ok()?,
+            u64_from_index(first_side_extent_offset),
+            u64_from_index(second_side_extent_offset),
         ],
         first_side_target_ordinal: None,
         distance_tail: None,
         opaque_distance_word: None,
         extent,
-        direction_face_extend_offsets: [
-            u64::try_from(direction_offset).ok()?,
-            u64::try_from(face_extend_offset).ok()?,
-        ],
-        direction_reversed,
-        direction_reversed_offset: u64::try_from(direction_reversed_offset).ok()?,
-        solid_operation,
-        solid_operation_offset: u64::try_from(solid_operation_offset).ok()?,
-        start: start_support,
-        start_offset: u64::try_from(start_offset).ok()?,
+        direction_face_extend_offsets: fields.direction_face_extend_offsets.map(u64_from_index),
+        direction_reversed: fields.direction_reversed,
+        direction_reversed_offset: u64_from_index(fields.direction_reversed_offset),
+        solid_operation: fields.solid_operation,
+        solid_operation_offset: u64_from_index(fields.solid_operation_offset),
+        start: fields.start,
+        start_offset: u64_from_index(fields.start_offset),
     })
 }

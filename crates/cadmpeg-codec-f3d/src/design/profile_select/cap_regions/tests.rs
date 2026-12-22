@@ -1247,10 +1247,12 @@ fn compact_cut_certificate_checks_region_side_carriers_and_stored_travel() {
                 Vector3::new(vector.x, 0.0, vector.y)
             }
         };
-        let loops = super::relation(&after.face_loops, face).unwrap();
+        let loops = crate::history_records::sole_relation_members(&after.face_loops, face).unwrap();
         let coedges: Vec<_> = loops
             .iter()
-            .flat_map(|loop_| super::relation(&after.loop_coedges, *loop_).unwrap())
+            .flat_map(|loop_| {
+                crate::history_records::sole_relation_members(&after.loop_coedges, *loop_).unwrap()
+            })
             .copied()
             .collect();
         let edges: Vec<_> = after
