@@ -120,7 +120,7 @@ fn native_namespace_types_dimension_constraint_ranges() {
 
     let referenced_file = |reference_count: usize, storage_reference: bool| {
         let value = [
-            0x32, 4, 0, 0, 0, 0x82, 0xe8, 0xe0, 0x07, 0x37, 0x81, 0xfe, 0x32, 5, 0, 0, 0, 0xfe,
+            0x32, 5, 0, 0, 0, 0x82, 0xe8, 0xe0, 0x07, 0x37, 0x81, 0xfe, 0x32, 6, 0, 0, 0, 0xfe,
         ];
         let range_field = SeparatorField::new(0x04, 0xa4, 1, 4, None);
         let mut range_entity = range_field.entity_record(1, &value);
