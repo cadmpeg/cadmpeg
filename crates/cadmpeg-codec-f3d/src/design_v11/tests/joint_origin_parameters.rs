@@ -152,6 +152,28 @@ fn the_design_states_the_operand_parameters_of_a_joint_on_the_joint() {
             ("d120", owner, None),
         ]
     );
+    let [cadmpeg_ir::design::feature::Feature { definition, .. }] = &ir.design.features[..] else {
+        panic!("one feature")
+    };
+    let (cadmpeg_ir::design::feature::FeatureOperation::Native { native_options, .. }
+    | cadmpeg_ir::design::feature::FeatureOperation::Unresolved { native_options, .. }) =
+        &definition.operation
+    else {
+        panic!("a native joint")
+    };
+    for parameter in &ir.design.parameters {
+        let option = cadmpeg_ir::design::options::NativeOption::Length(
+            cadmpeg_ir::design::dimension::Dimension::Parameter(parameter.id.clone()),
+        );
+        assert_eq!(
+            native_options
+                .values()
+                .filter(|held| **held == option)
+                .count(),
+            1,
+            "{native_options:?}"
+        );
+    }
     let codes = crate::test_support::loss_codes(&losses);
     assert!(codes.contains(&F3dLossCode::ParameterJointOriginOwnerAssumed.kind()));
     for omitted in [
