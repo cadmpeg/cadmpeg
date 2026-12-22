@@ -63,14 +63,16 @@ fn member_edge(
         let lanes = crate::records::dimensions::reference_lanes(&operand.recipe_references);
         let edge_lane = lanes.get(edge_ordinal)?;
         let boundary_edges = support_edges(operand, face_ordinal, boundaries)?;
-        let mut candidates = edge_lane
-            .iter()
-            .flat_map(|reference| &reference.candidate_edges)
-            .filter(|edge| {
-                super::stable_edge_slot(edge).is_some_and(|slot| boundary_edges.contains(&slot))
-            });
-        let edge = candidates.next()?;
-        return candidates.next().is_none().then(|| edge.clone());
+        let candidates =
+            crate::records::dimensions::common_or_all(edge_lane.iter().map(|reference| {
+                reference.candidate_edges.iter().filter(|edge| {
+                    super::stable_edge_slot(edge).is_some_and(|slot| boundary_edges.contains(&slot))
+                })
+            }));
+        let [edge] = candidates.as_slice() else {
+            return None;
+        };
+        return Some((*edge).clone());
     }
     let structure = operand.recipe_structure.as_ref()?;
     let first = structure.sides.first()?;

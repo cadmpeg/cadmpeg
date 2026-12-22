@@ -4999,6 +4999,18 @@ In the leading-flag form, a placement set when the occurrence is created is its 
 
 **Conflict.** None.
 
+### DR-4352. Two-clause edge recipes whose clauses share no single edge and face
+
+**Question.** Which edge does a `SurfacePatch` or `SurfaceExtend` operand with the two-clause recipe tail select when its clauses share no edge ordinal or several face ordinals, or when the shared edge does not bound the shared face? Do the clause ordinals of a `SurfacePatch` recipe count prefix references or Design references, where a name has several Design references?
+
+**Known.** `f3d.md` §3.1 "An edge operand of a `SurfacePatch` or `SurfaceExtend` scope can use an alternate recipe tail" gives the tail and the rule for one shared edge and one shared face. The words of the tail can also match the grammar of the standard two-side tail. The two grammars read the same ordinals differently: the clause ordinals are zero-based, and the first-side values are one-based.
+
+**Need.** A `SurfaceExtend` and a `SurfacePatch` that each select one edge of a face with two or more faces around an end vertex of the edge, saved with the picked edge known, and the same pick after an edit that splits the supporting face.
+
+**Conflict.** None.
+
+**Note.** When the two-clause rule selects no edge, the decoder keeps the result of the standard rules. For a `SurfacePatch` operand, the reading by Design reference comes first.
+
 ### DR-4065Q. Untyped T-spline record kinds and unresolved radial symmetry pairs
 
 **Question.** What are the binary layout and semantics of untyped T-spline cage records such as `105isolate`, and how do radial symmetry pair identifiers map unambiguously to cage topology?

@@ -476,8 +476,8 @@ pub(crate) struct DesignEdgeOperand {
     /// of the recipe bind, for a treatment operand whose support faces select
     /// no edge. Decode-only, omitted from the wire representation.
     pub(crate) clause_edge_slots: Vec<i64>,
-    /// Alternate two-clause structure decoded from a `SurfacePatch` edge
-    /// recipe program.
+    /// Alternate two-clause structure decoded from a `SurfacePatch` or
+    /// `SurfaceExtend` edge recipe program.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) surface_patch_recipe_structure: Option<DesignSurfacePatchRecipeStructure>,
     /// Ordered local topology references when every nonzero root and side scalar
@@ -900,8 +900,8 @@ pub(crate) struct DesignEdgeOperandDraft {
         deserialize_with = "deserialize_recipe_structure"
     )]
     pub(crate) recipe_structure: Option<DesignEdgeRecipeStructure>,
-    /// Alternate two-clause structure decoded from a `SurfacePatch` edge
-    /// recipe program.
+    /// Alternate two-clause structure decoded from a `SurfacePatch` or
+    /// `SurfaceExtend` edge recipe program.
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",

@@ -197,7 +197,7 @@ pub(crate) struct DesignEdgeRecipeStructure {
     pub(crate) sides: Vec<DesignTopologyRecipeSide>,
 }
 
-/// The alternate two-clause structure used by a fixed-path `SurfacePatch`
+/// The alternate two-clause structure of a `SurfacePatch` or `SurfaceExtend`
 /// edge recipe.
 #[derive(Debug, PartialEq, Deserialize)]
 #[serde(try_from = "DesignSurfacePatchRecipeStructureWire")]

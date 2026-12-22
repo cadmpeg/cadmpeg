@@ -16,7 +16,12 @@ fn findings(records: Decoded) -> Vec<String> {
     crate::test_support::with_decode_context(|decode| {
         let mut ir = cadmpeg_ir::examples::unit_cube().unwrap();
         ir.fragment = true;
-        let ctx = super::super::Ctx::new(&ir, &native, decode);
+        let ctx = super::super::Ctx::new(
+            &ir,
+            &native,
+            decode,
+            cadmpeg_ir::codec::Codec::native_token(&crate::F3dCodec),
+        );
         let mut findings = Vec::new();
         super::super::edge_operands::validate_edge_operands(
             &ctx,
@@ -56,7 +61,11 @@ fn a_dropped_two_clause_tail_is_a_finding() {
 #[test]
 fn a_clause_ordinal_past_the_last_name_reads_no_tail() {
     let names: [(&str, &[u32]); 3] = [("8", &[301, 302]), ("6", &[301]), ("-3", &[301])];
-    let records = decoded_with(DesignFeatureKind::SurfaceExtend, &names);
+    let records = decoded_with(
+        DesignFeatureKind::SurfaceExtend,
+        &names,
+        &crate::test_support::two_clause_edge_recipe::PROGRAM,
+    );
     assert_eq!(records.operand.recipe_references.len(), 4);
     assert!(records.operand.surface_patch_recipe_structure.is_none());
     assert!(findings(records).is_empty());

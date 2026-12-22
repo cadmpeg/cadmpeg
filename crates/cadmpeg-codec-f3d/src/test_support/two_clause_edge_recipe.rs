@@ -26,6 +26,13 @@ pub(crate) const PROGRAM: [i32; 55] = [
     3, -1, 1, 1, -1, 2, 0, -1, 0, 0, -1, 3, -1, 0, 0, -1, 1, 0, 4, 3, 2, 3, 4, 3, 4, -1,
 ];
 
+/// Two clauses that share face names 1 and 2 and edge name 3. The words also
+/// have the standard grammar, whose first side names references 0 and 1.
+pub(crate) const TWO_FACE_PROGRAM: [i32; 43] = [
+    0, -1, 1, 1, -1, 2, -1, 2, 1, -1, 2, -1, 2, 3, -1, 0, 0, -1, 4, -1, 0, 0, -1, 0, -1, 2, 1, -1,
+    2, -1, 2, 3, -1, 0, 0, -1, 5, -1, 0, 0, -1, 0, -1,
+];
+
 /// The records that own one decoded edge operand.
 pub(crate) struct Decoded {
     pub(crate) scope: DesignParameterScope,
@@ -36,7 +43,7 @@ pub(crate) struct Decoded {
 }
 
 /// `names` pairs each prefix name with its Design references.
-fn stream_bytes(names: &[(&str, &[u32])]) -> (Vec<u8>, usize) {
+fn stream_bytes(names: &[(&str, &[u32])], program: &[i32]) -> (Vec<u8>, usize) {
     let mut bytes = Vec::new();
     for index in [OPERAND, OPERAND, OPERAND + 1, OPERAND + 2, OPERAND + 3] {
         indexed_header(&mut bytes, *b"777", index);
@@ -60,7 +67,7 @@ fn stream_bytes(names: &[(&str, &[u32])]) -> (Vec<u8>, usize) {
     bytes.extend_from_slice(&16u32.to_le_bytes());
     let recipe_at = bytes.len();
     bytes.extend_from_slice(b"edge_recipe_data");
-    for value in PROGRAM {
+    for value in program {
         bytes.extend_from_slice(&value.to_le_bytes());
     }
     indexed_header(&mut bytes, *b"777", OPERAND + 4);
@@ -69,14 +76,19 @@ fn stream_bytes(names: &[(&str, &[u32])]) -> (Vec<u8>, usize) {
 
 /// Decodes the operand as the one member of a group of a `kind` scope.
 pub(crate) fn decoded(kind: DesignFeatureKind) -> Decoded {
-    let decoded = decoded_with(kind, &NAMES.map(|name| (name, &[DESIGN_REFERENCE][..])));
+    let names = NAMES.map(|name| (name, &[DESIGN_REFERENCE][..]));
+    let decoded = decoded_with(kind, &names, &PROGRAM);
     assert_eq!(decoded.operand.recipe_references.len(), NAMES.len());
     decoded
 }
 
-/// `decoded` with other prefix names.
-pub(crate) fn decoded_with(kind: DesignFeatureKind, names: &[(&str, &[u32])]) -> Decoded {
-    let (bytes, recipe_at) = stream_bytes(names);
+/// `decoded` with other prefix names and another program.
+pub(crate) fn decoded_with(
+    kind: DesignFeatureKind,
+    names: &[(&str, &[u32])],
+    program: &[i32],
+) -> Decoded {
+    let (bytes, recipe_at) = stream_bytes(names, program);
     let mut scope = DesignParameterScope::empty(
         &format!("{STREAM}:design-parameter-scope#{SCOPE}"),
         kind,
@@ -148,7 +160,7 @@ pub(crate) fn decoded_with(kind: DesignFeatureKind, names: &[(&str, &[u32])]) ->
         })
     });
     let [operand] = <[DesignEdgeOperand; 1]>::try_from(operands).expect("one edge operand");
-    assert_eq!(operand.recipe_program, PROGRAM);
+    assert_eq!(operand.recipe_program, program);
     Decoded {
         scope,
         group,

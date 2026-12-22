@@ -786,7 +786,7 @@ fn alternate_patch_operand() -> (
 }
 
 #[test]
-fn a_two_clause_operand_resolves_only_through_its_own_tail() {
+fn a_two_clause_operand_prefers_the_edge_of_its_own_tail() {
     let (mut operand, _) = alternate_patch_operand();
     operand.recipe_program = vec![1];
     operand.recipe_structure = None;
@@ -814,9 +814,21 @@ fn a_two_clause_operand_resolves_only_through_its_own_tail() {
     );
     operand.terminal_reference_edge_slots = vec![vec![25, 38], vec![25, 35], vec![35, 39]];
     operand.terminal_boundary_edge_slots = vec![25, 35, 38, 39];
-    assert_eq!(resolved_edge_operand(&operand), None);
-    operand.surface_patch_recipe_structure = None;
     assert_eq!(resolved_edge_operand(&operand), Some(25));
+}
+
+#[test]
+fn a_patch_member_counts_an_edge_that_two_design_references_list_once() {
+    let (mut operand, boundary) = alternate_patch_operand();
+    let expected = surface_patch_grouped_recipe_edges(&[&operand], std::slice::from_ref(&boundary));
+    assert!(matches!(expected, SurfacePatchRecipeEdges::Resolved(_)));
+    operand.recipe_references[0].operand_offset = Some(1);
+    let repeated = operand.recipe_references[0].clone();
+    operand.recipe_references.insert(1, repeated);
+    assert_eq!(
+        surface_patch_grouped_recipe_edges(&[&operand], &[boundary]),
+        expected
+    );
 }
 
 #[test]
