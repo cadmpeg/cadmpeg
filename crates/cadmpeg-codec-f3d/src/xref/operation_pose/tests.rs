@@ -667,7 +667,7 @@ fn operation_pose_cannot_move_a_carrier_selected_descendant() {
 fn operation_pose_registration_refuses_other_versions_and_duplicate_targets() {
     let ctx = cadmpeg_core::decode::test_support::service_decode_context();
     let stream = "Design/BulkStream.dat";
-    for version in [None, Some(4), Some(5)] {
+    for version in [None, Some(0), Some(5)] {
         let mut table = OperationTables::default();
         register(&ctx, &mut table, stream, &frame(6, true), version).unwrap();
         assert!(table.poses.is_empty());
@@ -938,7 +938,12 @@ fn direct_table_targets_follow_the_zero_run_of_each_version() {
         direct_table_targets([(4, four.as_slice())]),
         std::collections::HashSet::from([10])
     );
-    assert!(direct_table_targets([(4, six.as_slice()), (3, four.as_slice())]).is_empty());
+    // Version 4 can omit the path-ordinal field, which no earlier version stores.
+    assert_eq!(
+        direct_table_targets([(4, six.as_slice())]),
+        std::collections::HashSet::from([10])
+    );
+    assert!(direct_table_targets([(3, four.as_slice())]).is_empty());
     assert!(direct_table_targets([(0, six.as_slice()), (5, six.as_slice())]).is_empty());
 }
 
