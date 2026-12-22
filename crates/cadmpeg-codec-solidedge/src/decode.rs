@@ -34,6 +34,7 @@ pub(crate) fn decode(ctx: &DecodeContext<'_>, root: View<'_>) -> Result<Decoded,
             SolidEdgeLossCode::ContainerNoncanonical.note(deviation.description())
         }),
     );
+    let mut design_bodies = Vec::new();
     let mut body_keys = std::collections::BTreeMap::new();
     let mut stored_resolutions = std::collections::BTreeMap::new();
     let drawing = crate::drawing::is_drawing(ctx, &snapshot)?;
@@ -239,6 +240,7 @@ pub(crate) fn decode(ctx: &DecodeContext<'_>, root: View<'_>) -> Result<Decoded,
                     |_| Ok(Ok::<_, CodecError>(())),
                 )??;
                 body_keys.extend(brep::body_keys(&records, stream));
+                design_bodies.extend(brep::design_bodies(&records, stream));
                 stored_resolutions.extend(resolutions);
                 Ok::<_, CodecError>(())
             })?;
@@ -296,6 +298,7 @@ pub(crate) fn decode(ctx: &DecodeContext<'_>, root: View<'_>) -> Result<Decoded,
             std::collections::BTreeMap::default(),
         ));
         ir.state_root_definition(ctx, root_definition(), ExternalDocument::default())?;
+        features::part_copy::resolve_bodies(&design_bodies, &mut ir, &mut body.losses);
         features::state_current_bodies(&mut ir);
         for part in given_up {
             body.losses.push(part.commit(ctx, &mut ir, &mut fidelity)?);
