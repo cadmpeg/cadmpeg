@@ -5046,7 +5046,7 @@ fn oriented_annotation_point_dimension(
     use crate::design::sketches::SketchConstraintDefinition as Definition;
     use crate::layout::dimension_annotation_payload_points as payload_points;
 
-    if frame.kind_mask() == Some(LINEAR_DIAMETER_KIND) || frame.kind_mask() == Some(ALIGNED_KIND) {
+    if frame.kind_mask() == Some(LINEAR_DIAMETER_KIND) {
         return None;
     }
     if !parameter.source_kind_str().starts_with("Linear Dimension")

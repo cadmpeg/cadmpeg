@@ -1700,7 +1700,7 @@ fn an_aligned_point_dimension_is_a_euclidean_distance() {
     };
     assert!(matches!(
         on_a_diagonal(0x4000).as_slice(),
-        [SketchConstraintDefinition::Native { .. }]
+        [SketchConstraintDefinition::HorizontalDistance { .. }]
     ));
     assert!(matches!(
         on_a_diagonal(0x40_0000).as_slice(),
