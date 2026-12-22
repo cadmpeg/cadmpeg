@@ -465,3 +465,73 @@ fn attach_history_container_owners_resolves_single_and_multi_component_streams()
         Some(doc_root)
     );
 }
+
+#[test]
+fn a_body_owned_through_a_roster_takes_its_definition_with_an_assumed_owner() {
+    use crate::loss::F3dLossCode;
+    let components = two_component_stream(Some(276));
+    let body = cadmpeg_ir::ids::BodyId::mint(super::COMPONENT_BODY).unwrap();
+    let bodies = BTreeSet::from([body.clone()]);
+    let reference = |target: u64| {
+        let mut bytes = [0; 11];
+        bytes[0] = 1;
+        bytes[1..9].copy_from_slice(&target.to_le_bytes());
+        cadmpeg_ir::native::bytes::NativeBytes::new(bytes)
+    };
+    let direct = super::binding(1000, 194, super::COMPONENT_BODY);
+    let component = direct
+        .component_owner
+        .as_ref()
+        .and_then(|owner| owner.component_for(194))
+        .unwrap();
+    let mut through_roster = direct.clone();
+    through_roster.component_owner = Some(crate::records::body_ownership::BodyOwnership {
+        container_record_index: 900,
+        byte_offset: 0,
+        byte_end: 26,
+        body_count: 1,
+        body_ordinal: 0,
+        references: crate::records::body_ownership::BodyOwnershipReferences::LocalSingle {
+            body: reference(194),
+            owner: reference(950),
+        },
+        roster: Some(crate::records::body_ownership::roster::OwnerRoster {
+            record_index: 960,
+            owner: reference(950),
+            component: reference(component),
+        }),
+    });
+    let project = |binding: crate::records::bodies::DesignBodyBinding| {
+        super::super::project_local_components(&super::super::LocalComponentSources {
+            hidden_bodies: None,
+            scopes: &[],
+            occurrences: &[],
+            paths: &[],
+            components: &components,
+            body_bindings: &[binding],
+            bodies: Some(&bodies),
+            limits: cadmpeg_core::decode::ResourceLimits::default(),
+        })
+        .unwrap()
+    };
+    let (direct, through_roster) = (project(direct), project(through_roster));
+    assert_eq!(through_roster.definitions, direct.definitions);
+    assert!(through_roster
+        .definitions
+        .iter()
+        .any(|definition| definition.bodies.contains(&body)));
+    for (projection, assumed) in [(&direct, false), (&through_roster, true)] {
+        assert_eq!(
+            has_loss(projection, F3dLossCode::ComponentBodyOwnerRosterAssumed),
+            assumed
+        );
+        assert!(!has_loss(
+            projection,
+            F3dLossCode::ComponentBodyOwnerUnresolved
+        ));
+        assert!(!has_loss(
+            projection,
+            F3dLossCode::ComponentBodyOwnerFallback
+        ));
+    }
+}

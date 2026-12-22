@@ -1900,6 +1900,18 @@ impl<'a> Projector<'a> {
             .iter()
             .filter(|binding| binding.body.is_some() && binding.component_owner_unresolved)
             .count();
+        let roster_owners = self
+            .sources
+            .body_bindings
+            .iter()
+            .filter(|binding| {
+                binding.body.is_some()
+                    && binding
+                        .component_owner
+                        .as_ref()
+                        .is_some_and(|owner| owner.roster.is_some())
+            })
+            .count();
         let mut losses: Vec<LossNote> = self
             .unplaced
             .into_iter()
@@ -1982,6 +1994,11 @@ impl<'a> Projector<'a> {
         if unresolved_owners != 0 {
             losses.push(F3dLossCode::ComponentBodyOwnerUnresolved.note(format!(
                 "{unresolved_owners} solved body binding(s) have no unique admitted Body-container component owner."
+            )));
+        }
+        if roster_owners != 0 {
+            losses.push(F3dLossCode::ComponentBodyOwnerRosterAssumed.note(format!(
+                "{roster_owners} solved body binding(s) are in a Body container whose owner is not a component definition; the component definition of the roster that lists that owner is assumed to own them (DR-114)"
             )));
         }
         if stored_frame_occurrences != 0 {

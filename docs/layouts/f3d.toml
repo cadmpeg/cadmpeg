@@ -38602,6 +38602,162 @@ anchor = "A single untyped membership can store one zero u32"
 note = "A u32 body count, a zero u32 after the body list, and an eleven-byte untyped owner reference enclose the body list."
 
 [[record]]
+name = "body_container_owner"
+kind = "byte"
+section = "3.1"
+anchor = "A paired or single untyped membership can name a Body-container owner record"
+size = 126
+note = "A Body-container owner record that a Body container names."
+parsed_by = "crates/cadmpeg-codec-f3d/src/records/body_ownership/roster.rs"
+
+[[record.field]]
+name = "header"
+offset = 0
+type = "bytes[11]"
+source = "spec"
+anchor = "the indexed header"
+
+[[record.field]]
+name = "zero_a"
+offset = 11
+type = "bytes[8]"
+value = [0, 0, 0, 0, 0, 0, 0, 0]
+source = "spec"
+anchor = "eight zero bytes"
+
+[[record.field]]
+name = "control"
+offset = 19
+type = "bytes[5]"
+source = "spec"
+anchor = "five control bytes"
+
+[[record.field]]
+name = "tracking"
+offset = 24
+type = "bytes[11]"
+source = "spec"
+anchor = "a tracking reference"
+
+[[record.field]]
+name = "zero_b"
+offset = 35
+type = "bytes[8]"
+value = [0, 0, 0, 0, 0, 0, 0, 0]
+source = "spec"
+anchor = "eight zero bytes"
+
+[[record.field]]
+name = "ordinal"
+offset = 43
+type = "u32"
+source = "spec"
+anchor = "the u32 owner ordinal"
+
+[[record.field]]
+name = "body_container"
+offset = 47
+type = "bytes[11]"
+source = "spec"
+anchor = "the reference to the Body container"
+
+[[record.field]]
+name = "second_tracking"
+offset = 58
+type = "bytes[11]"
+source = "spec"
+anchor = "a second tracking reference"
+
+[[record.field]]
+name = "sketch_collection"
+offset = 69
+type = "bytes[11]"
+source = "spec"
+anchor = "the reference to the sketch collection"
+
+[[record.field]]
+name = "construction_collection"
+offset = 80
+type = "bytes[11]"
+source = "spec"
+anchor = "the reference to the construction collection"
+
+[[record.field]]
+name = "zero_c"
+offset = 91
+type = "u32"
+value = 0
+source = "spec"
+anchor = "u32 `0`"
+
+[[record.field]]
+name = "paired_header"
+offset = 95
+type = "bytes[20]"
+source = "spec"
+anchor = "a paired header"
+
+[[record.field]]
+name = "roster"
+offset = 115
+type = "bytes[11]"
+source = "spec"
+anchor = "the reference to the owner roster"
+
+[[record]]
+name = "body_container_owner_roster_head"
+kind = "byte"
+section = "3.1"
+anchor = "A paired or single untyped membership can name a Body-container owner record"
+size = 50
+note = "The owner references and the component-definition reference follow."
+parsed_by = "crates/cadmpeg-codec-f3d/src/records/body_ownership/roster.rs"
+
+[[record.field]]
+name = "header"
+offset = 0
+type = "bytes[11]"
+source = "spec"
+anchor = "the indexed header"
+
+[[record.field]]
+name = "zero_a"
+offset = 11
+type = "bytes[10]"
+value = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+source = "spec"
+anchor = "ten zero bytes"
+
+[[record.field]]
+name = "flag"
+offset = 21
+type = "u8"
+value = 1
+source = "spec"
+anchor = "a flag byte `1`"
+
+[[record.field]]
+name = "last_ordinal"
+offset = 22
+type = "u32"
+source = "spec"
+anchor = "the u32 highest owner ordinal"
+
+[[record.field]]
+name = "paired_header"
+offset = 26
+type = "bytes[20]"
+source = "spec"
+anchor = "a second paired header"
+
+[[record.field]]
+name = "owner_count"
+offset = 46
+type = "u32"
+source = "spec"
+anchor = "the u32 owner count"
+
+[[record]]
 name = "operation_table_header"
 kind = "byte"
 section = "1.4"

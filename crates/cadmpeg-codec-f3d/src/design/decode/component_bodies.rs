@@ -6,6 +6,10 @@ use std::collections::BTreeMap;
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 
+use crate::records::body_ownership::roster::{
+    names_once, owner_links, roster_links, OwnerRoster, OWNER_BASE_GUID, OWNER_GUID,
+    ROSTER_BASE_GUID, ROSTER_GUID,
+};
 use crate::records::body_ownership::{
     back_reference_proof, membership, terminal_membership_for_bodies, BodyOwnership,
     CONTAINER_BASE_GUID, CONTAINER_GUID,
@@ -47,6 +51,8 @@ pub(crate) fn ownership_type(data: &SegmentTypeData) -> bool {
         CONTAINER_GUID,
         crate::records::body_ownership::COMPONENT_GUID,
         crate::records::presentation::BODY_PRESENTATION_TYPE_GUID,
+        OWNER_GUID,
+        ROSTER_GUID,
     ]
     .iter()
     .any(|guid| data.type_guid.as_str().eq_ignore_ascii_case(guid))
@@ -62,6 +68,30 @@ pub(crate) fn supported_container(data: &SegmentTypeData) -> bool {
             .is_some_and(|base| base.as_str().eq_ignore_ascii_case(CONTAINER_BASE_GUID))
 }
 
+fn fusion_type(data: &SegmentTypeData, guid: &str, base: &str, version: u32) -> bool {
+    data.module == "Fusion"
+        && data.version == version
+        && data.type_guid.as_str().eq_ignore_ascii_case(guid)
+        && data
+            .base_type_guid
+            .value()
+            .is_some_and(|actual| actual.as_str().eq_ignore_ascii_case(base))
+}
+
+fn container_owner(data: &SegmentTypeData) -> bool {
+    fusion_type(data, OWNER_GUID, OWNER_BASE_GUID, 1)
+}
+
+fn owner_roster(data: &SegmentTypeData) -> bool {
+    fusion_type(data, ROSTER_GUID, ROSTER_BASE_GUID, 0)
+}
+
+fn component_definition(data: &SegmentTypeData) -> bool {
+    data.type_guid
+        .as_str()
+        .eq_ignore_ascii_case(crate::records::body_ownership::COMPONENT_GUID)
+}
+
 pub(crate) fn valid_owner<'a>(
     owner: &BodyOwnership,
     body: u64,
@@ -71,16 +101,82 @@ pub(crate) fn valid_owner<'a>(
         return false;
     };
     lookup(owner.container_record_index).is_some_and(supported_container)
-        && lookup(component).is_some_and(|data| {
-            data.type_guid
-                .as_str()
-                .eq_ignore_ascii_case(crate::records::body_ownership::COMPONENT_GUID)
+        && lookup(component).is_some_and(component_definition)
+        && owner.roster.as_ref().is_none_or(|roster| {
+            lookup(roster.record_index).is_some_and(owner_roster)
+                && roster
+                    .owner()
+                    .and_then(&lookup)
+                    .is_some_and(container_owner)
         })
         && lookup(body).is_some_and(|data| {
             data.type_guid
                 .as_str()
                 .eq_ignore_ascii_case(crate::records::presentation::BODY_PRESENTATION_TYPE_GUID)
         })
+}
+
+/// The roster proof of each owner record that exactly one roster lists, where
+/// the roster and its component definition name each other and no other roster
+/// names that component definition.
+fn owner_rosters<'a>(
+    ctx: &DecodeContext<'_>,
+    bytes: &[u8],
+    frames: &[super::meta::DesignPrimaryFrame<'_>],
+    lookup: impl Fn(u64) -> Option<&'a SegmentTypeData>,
+) -> Result<BTreeMap<u64, Option<OwnerRoster>>, CodecError> {
+    let mut rosters = Vec::new();
+    let mut roster_by_component = BTreeMap::<u64, Option<u64>>::new();
+    for frame in frames
+        .iter()
+        .filter(|frame| owner_roster(frame.design_type))
+    {
+        let Some(links) = roster_links(&bytes[frame.start..frame.end]) else {
+            continue;
+        };
+        ctx.retain_bytes(
+            cadmpeg_core::decode::u64_from_index(std::mem::size_of_val(links.owners())),
+            "Fusion Body-container owner roster",
+        )?;
+        roster_by_component
+            .entry(links.component())
+            .and_modify(|entry| *entry = None)
+            .or_insert(Some(frame.entity_id));
+        rosters.push((frame.entity_id, links));
+    }
+    let mut linked = BTreeMap::<u64, bool>::new();
+    for frame in frames
+        .iter()
+        .filter(|frame| component_definition(frame.design_type))
+    {
+        let Some(Some(roster)) = roster_by_component.get(&frame.entity_id) else {
+            continue;
+        };
+        let named = names_once(&bytes[frame.start..frame.end], *roster);
+        linked
+            .entry(frame.entity_id)
+            .and_modify(|entry| *entry = false)
+            .or_insert(named);
+    }
+    let mut owners = BTreeMap::new();
+    for (roster, links) in &rosters {
+        let admitted = linked.get(&links.component()) == Some(&true)
+            && lookup(*roster).is_some_and(owner_roster);
+        for (ordinal, owner) in links.owners().iter().enumerate() {
+            ctx.retain_bytes(
+                cadmpeg_core::decode::u64_from_index(
+                    std::mem::size_of::<(u64, Option<OwnerRoster>)>(),
+                ),
+                "Fusion Body-container owner roster",
+            )?;
+            let proof = admitted.then(|| links.proof(*roster, ordinal)).flatten();
+            owners
+                .entry(*owner)
+                .and_modify(|entry| *entry = None)
+                .or_insert(proof);
+        }
+    }
+    Ok(owners)
 }
 
 /// Body-container memberships of one Design stream.
@@ -194,6 +290,26 @@ fn owners_with_frames(
         }
     }
     let lookup = |entity| registered.get(&entity).copied().flatten();
+    let rosters = owner_rosters(ctx, bytes, frames, lookup)?;
+    let mut owner_frames: BTreeMap<u64, Option<(u64, u64)>> = BTreeMap::new();
+    for frame in frames
+        .iter()
+        .filter(|frame| rosters.contains_key(&frame.entity_id))
+    {
+        let links = container_owner(frame.design_type)
+            .then(|| owner_links(&bytes[frame.start..frame.end]))
+            .flatten();
+        owner_frames
+            .entry(frame.entity_id)
+            .and_modify(|entry| *entry = None)
+            .or_insert(links);
+    }
+    let roster_of = |container: u64, owner: u64| {
+        let (named_container, named_roster) = owner_frames.get(&owner).copied().flatten()?;
+        let roster = rosters.get(&owner)?.as_ref()?;
+        (named_container == container && named_roster == roster.record_index)
+            .then(|| roster.clone())
+    };
     let mut container_frames: BTreeMap<u64, Option<&[u8]>> = BTreeMap::new();
     for frame in frames {
         if !supported_container(frame.design_type) {
@@ -221,7 +337,7 @@ fn owners_with_frames(
         };
         admitted_containers += 1;
         for (ordinal, body) in join.bodies().enumerate() {
-            let Some(owner) = join.proof(
+            let Some(mut owner) = join.proof(
                 frame.entity_id,
                 cadmpeg_core::decode::u64_from_index(frame.start + start),
                 ordinal,
@@ -229,12 +345,16 @@ fn owners_with_frames(
                 complete = false;
                 continue;
             };
-            let incoming = if valid_owner(&owner, body, lookup)
-                && owner.component_for(body) == Some(join.component)
+            let direct = owner.component_for(body) == Some(join.component)
+                && valid_owner(&owner, body, lookup);
+            if !direct {
+                complete = false;
+                owner.roster = roster_of(frame.entity_id, join.component);
+            }
+            let incoming = if direct || owner.roster.is_some() && valid_owner(&owner, body, lookup)
             {
                 OwnerResolution::Admitted(owner)
             } else {
-                complete = false;
                 OwnerResolution::Unadmitted
             };
             ctx.retain_bytes(
@@ -300,3 +420,6 @@ fn owners_with_frames(
             && admitted_containers == registered_containers,
     })
 }
+
+#[cfg(test)]
+mod tests;

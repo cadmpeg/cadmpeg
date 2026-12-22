@@ -214,6 +214,9 @@ pub(crate) enum F3dLossCode {
     LocalOccurrenceOwnerUnbound,
     /// A solved body has no unique explicit component owner.
     ComponentBodyOwnerUnresolved,
+    /// A Body container names an owner record that a roster joins to a component
+    /// definition; the bodies take that component definition.
+    ComponentBodyOwnerRosterAssumed,
     /// A body without explicit membership uses entity-cluster component ownership.
     ComponentBodyOwnerFallback,
     /// A body without explicit membership has several candidate component
@@ -1617,6 +1620,7 @@ impl F3dLossCode {
                 "assembly.local-occurrence-instance-name-assumed"
             }
             Self::ComponentBodyOwnerUnresolved => "assembly.component-body-owner-unresolved",
+            Self::ComponentBodyOwnerRosterAssumed => "assembly.component-body-owner-roster-assumed",
             Self::LocalOccurrenceOwnerCycle => "assembly.local-occurrence-owner-cycle",
             Self::LocalOccurrenceExpansionLimit => "assembly.local-occurrence-expansion-limit",
             Self::FeatureOccurrencePathUnresolved => "feature.occurrence-path-unresolved",
@@ -2651,6 +2655,7 @@ impl F3dLossCode {
             | Self::ConfigurationActiveRowUnbound
             | Self::ActComponentLinkUnresolved
             | Self::ComponentBodyOwnerUnresolved
+            | Self::ComponentBodyOwnerRosterAssumed
             | Self::ComponentBodyOwnerFallback
             | Self::StoredFrameOccurrence
             | Self::LocalOccurrenceInstanceNameAssumed
@@ -3774,6 +3779,7 @@ impl F3dLossCode {
             | Self::BodyOverrideSuperseded => LossTaxonomy::AppearanceReduced,
             Self::XrefOwnerUnresolved
             | Self::ComponentBodyOwnerUnresolved
+            | Self::ComponentBodyOwnerRosterAssumed
             | Self::ComponentBodyOwnerFallback
             | Self::ComponentBodyOwnerPlacementAgreed
             | Self::StoredFrameOccurrence
@@ -4081,6 +4087,7 @@ mod tests {
                 "assembly.local-occurrence-unplaced",
                 "assembly.local-occurrence-owner-unbound",
                 "assembly.component-body-owner-unresolved",
+                "assembly.component-body-owner-roster-assumed",
                 "assembly.component-body-owner-fallback",
                 "assembly.component-body-owner-placement-agreed",
                 "assembly.stored-frame-occurrence",
