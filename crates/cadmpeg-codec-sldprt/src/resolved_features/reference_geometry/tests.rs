@@ -168,3 +168,43 @@ fn repeated_block_instances_pair_definition_indices_with_definitions_in_stream_o
     // One index cannot tell which of two definitions it names.
     assert!(definitions_by_index(&[0x20], &[650, 700]).is_empty());
 }
+
+/// The type token of a block instance is the name of its definition and `-`. A name that two
+/// definitions share names neither.
+#[test]
+fn a_block_instance_names_its_definition_by_its_type_token() {
+    use std::collections::BTreeMap;
+
+    let record =
+        |ordinal: u32, source: u32, name: &str, kind: &str, class: &str| crate::records::Feature {
+            id: format!("sldprt:history:feature#{ordinal}"),
+            parent: "history".into(),
+            xml_tag: "Feature".into(),
+            tree_parent: None,
+            source_id: crate::records::FeatureSource::from_value(source),
+            ordinal,
+            name: name.into(),
+            kind: kind.into(),
+            input_class: Some(class.into()),
+            suppressed: false,
+            parameters: BTreeMap::new(),
+            dimension_properties: BTreeMap::new(),
+            properties: BTreeMap::new(),
+            text: None,
+            content: Vec::new(),
+        };
+    let definition =
+        |ordinal, source, name| record(ordinal, source, name, "Block", "moSketchBlockDef_c");
+    let instance =
+        |ordinal, source, kind| record(ordinal, source, "Node", kind, "moSketchBlockInst_c");
+    let features = [
+        definition(0, 10, "Slot"),
+        definition(1, 11, "Twin"),
+        definition(2, 12, "Twin"),
+        instance(3, 20, "Slot-"),
+        instance(4, 21, "Twin-"),
+        instance(5, 22, "Slot"),
+        record(6, 23, "Node", "Slot-", "moExtrusion_c"),
+    ];
+    assert_eq!(super::definitions_by_type_token(&features), [(3, 10)]);
+}
