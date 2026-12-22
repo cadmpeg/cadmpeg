@@ -13,6 +13,7 @@ use cadmpeg_ir::units::{FinitePoint3, UnitVector3};
 use cadmpeg_parasolid::xt::emitted::carrier::LINEAR_RESOLUTION_MM;
 
 use crate::brep::attrib::NativeIdentity;
+use crate::design_v11::ops::axis_of_surface;
 
 #[cfg(test)]
 mod tests;
@@ -219,7 +220,10 @@ pub(super) fn unstated_axis(
     for members in &groups.members {
         let Some(lines) = members
             .iter()
-            .map(|face| axis_line(groups.surface_of.get(face)?))
+            .map(|face| {
+                let (point, axis) = axis_of_surface(groups.surface_of.get(face)?)?;
+                Some((point, *axis.as_raw()))
+            })
             .collect::<Option<Vec<_>>>()
         else {
             continue;
@@ -257,22 +261,6 @@ pub(super) fn unstated_axis(
         direction: UnitVector3::normalized(direction)?,
     };
     (!contradicted(&axis, source, wrapped, identities, faces, surfaces)).then_some(axis)
-}
-
-/// The axis point and unit axis direction of a cylinder, cone or torus.
-fn axis_line(surface: &SolvedSurfaceGeometry) -> Option<(Point3, Vector3)> {
-    match surface {
-        SolvedSurfaceGeometry::Cylinder(cylinder) => {
-            Some((cylinder.origin().get(), *cylinder.frame().axis().as_raw()))
-        }
-        SolvedSurfaceGeometry::Cone(cone) => {
-            Some((cone.origin().get(), *cone.frame().axis().as_raw()))
-        }
-        SolvedSurfaceGeometry::Torus(torus) => {
-            Some((torus.center().get(), *torus.frame().axis().as_raw()))
-        }
-        _ => None,
-    }
 }
 
 /// `along` or its opposite: the direction about which a right-hand turn

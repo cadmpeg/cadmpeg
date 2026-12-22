@@ -230,11 +230,17 @@ pub(super) fn label_declarations(declarations: &Declarations<'_>) -> Vec<&'stati
     }
 }
 
-pub(super) fn mill_dimensions(
+/// The values that `read` takes from the `class` record. `None` without that
+/// record, or when the record does not hold them.
+fn read_declared<T>(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     declarations: &Declarations<'_>,
-) -> Result<Option<(u32, [f64; 3])>, cadmpeg_core::CodecError> {
-    let Some(record) = declarations.declared("CMillcStruct") else {
+    class: &str,
+    read: impl FnOnce(
+        &mut crate::carchive::reader::Reader<'_>,
+    ) -> Result<T, crate::carchive::reader::Stop>,
+) -> Result<Option<T>, cadmpeg_core::CodecError> {
+    let Some(record) = declarations.declared(class) else {
         return Ok(None);
     };
     let mut reader = crate::carchive::reader::Reader::new(
@@ -245,21 +251,26 @@ pub(super) fn mill_dimensions(
         1,
         None,
     );
-    let read = (|| {
-        let selector = reader.u32()?;
-        reader.cstring()?;
-        let values = [reader.f64()?, reader.f64()?, reader.f64()?];
-        Ok::<_, crate::carchive::reader::Stop>((selector, values))
-    })();
-    match read {
-        Ok((selector, values)) if values.iter().all(|v| v.is_finite() && *v > 0.) => {
-            Ok(Some((selector, values)))
-        }
+    match read(&mut reader) {
+        Ok(values) => Ok(Some(values)),
         Err(crate::carchive::reader::Stop::Refused(limit)) => {
             Err(cadmpeg_core::CodecError::ResourceLimit(limit))
         }
-        _ => Ok(None),
+        Err(_) => Ok(None),
     }
+}
+
+pub(super) fn mill_dimensions(
+    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
+    declarations: &Declarations<'_>,
+) -> Result<Option<(u32, [f64; 3])>, cadmpeg_core::CodecError> {
+    let read = read_declared(ctx, declarations, "CMillcStruct", |reader| {
+        let selector = reader.u32()?;
+        reader.cstring()?;
+        let values = [reader.f64()?, reader.f64()?, reader.f64()?];
+        Ok((selector, values))
+    })?;
+    Ok(read.filter(|(_, values)| values.iter().all(|v| v.is_finite() && *v > 0.)))
 }
 
 /// A mill tail: its three selector words and its four scalars.
@@ -269,18 +280,7 @@ pub(super) fn mill_tail(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     declarations: &Declarations<'_>,
 ) -> Result<Option<MillTail>, cadmpeg_core::CodecError> {
-    let Some(record) = declarations.declared("CMillcStruct") else {
-        return Ok(None);
-    };
-    let mut reader = crate::carchive::reader::Reader::new(
-        ctx,
-        record.body,
-        0,
-        std::collections::HashMap::new(),
-        1,
-        None,
-    );
-    let read = (|| {
+    let read = read_declared(ctx, declarations, "CMillcStruct", |reader| {
         reader.u32()?;
         reader.cstring()?;
         for _ in 0..3 {
@@ -292,17 +292,9 @@ pub(super) fn mill_tail(
         let scalar = reader.f64()?;
         reader.cstring()?;
         let values = [scalar, reader.f64()?, reader.f64()?, reader.f64()?];
-        Ok::<_, crate::carchive::reader::Stop>((selectors, values))
-    })();
-    match read {
-        Ok((selectors, values)) if values.iter().all(|value| value.is_finite()) => {
-            Ok(Some((selectors, values)))
-        }
-        Err(crate::carchive::reader::Stop::Refused(limit)) => {
-            Err(cadmpeg_core::CodecError::ResourceLimit(limit))
-        }
-        _ => Ok(None),
-    }
+        Ok((selectors, values))
+    })?;
+    Ok(read.filter(|(_, values)| values.iter().all(|value| value.is_finite())))
 }
 
 #[cfg(test)]

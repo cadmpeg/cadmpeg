@@ -16,7 +16,9 @@ use super::reference_geometry::explicit_reference_plane_frame;
 use super::relation_geometry::LaneIds;
 use super::relation_table::{handle_declarations, lane_tables, SketchTable};
 use super::scalars::FeatureObjectNames;
-use super::sketch_lists::{unchecked_record_conflict, ChordConflict, SketchRecordLists};
+use super::sketch_lists::{
+    entity_markers, unchecked_record_conflict, ChordConflict, SketchRecordLists,
+};
 
 type PlaneFrame = (Point3, Vector3, Vector3);
 
@@ -80,18 +82,8 @@ impl<'a> CachedLane<'a> {
     /// The markers whose record is a curve or point record of a sketch
     /// ([`super::sketch_lists::record_markers`]).
     pub(crate) fn record_markers(&self) -> &HashSet<&'a str> {
-        self.record_markers.get_or_init(|| {
-            let lists = self.record_lists();
-            self.lane
-                .sketch_entities
-                .iter()
-                .filter(|marker| {
-                    usize::try_from(marker.offset())
-                        .is_ok_and(|offset| lists.is_entity(&self.lane.native_payload, offset))
-                })
-                .map(SketchInputEntity::id)
-                .collect()
-        })
+        self.record_markers
+            .get_or_init(|| entity_markers(self.lane, self.record_lists()))
     }
 
     pub(crate) fn feature_ranges(&self) -> &HashMap<&'a str, (usize, usize, usize)> {

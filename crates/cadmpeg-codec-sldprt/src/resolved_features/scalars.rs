@@ -510,6 +510,23 @@ pub(crate) struct FeatureObjectNames<'a> {
 }
 
 impl<'a> FeatureObjectNames<'a> {
+    /// The name offset of each feature of `histories` that has a name here,
+    /// with its history and feature indexes, in history order.
+    pub(crate) fn feature_offsets(
+        &self,
+        histories: &[crate::records::FeatureHistory],
+    ) -> Vec<(u64, usize, usize)> {
+        let mut offsets = Vec::new();
+        for (history_index, history) in histories.iter().enumerate() {
+            for (feature_index, feature) in history.features.iter().enumerate() {
+                if let Some(name) = self.of(feature) {
+                    offsets.push((name.offset, history_index, feature_index));
+                }
+            }
+        }
+        offsets
+    }
+
     pub(crate) fn new(names: &'a [FeatureInputName]) -> Self {
         let mut by_source = HashMap::new();
         let mut by_value = HashMap::<&str, Option<&FeatureInputName>>::new();

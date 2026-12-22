@@ -179,14 +179,7 @@ pub(crate) fn move_face_directions(
     let mut candidates = BTreeMap::<(usize, usize), Vec<Option<UnitVector3>>>::new();
     for lane in lanes {
         let names = FeatureObjectNames::new(&lane.names);
-        let mut starts = Vec::new();
-        for (history_index, history) in histories.iter().enumerate() {
-            for (feature_index, feature) in history.features.iter().enumerate() {
-                if let Some(name) = names.of(feature) {
-                    starts.push((name.offset, history_index, feature_index));
-                }
-            }
-        }
+        let mut starts = names.feature_offsets(histories);
         starts.sort_unstable_by_key(|left| left.0);
         for (index, &(start, history_index, feature_index)) in starts.iter().enumerate() {
             let feature = &histories[history_index].features[feature_index];
@@ -322,14 +315,7 @@ pub(crate) fn move_body_translations(
     let mut candidates = BTreeMap::<(usize, usize), Vec<Option<FiniteVector3>>>::new();
     for lane in lanes {
         let names = FeatureObjectNames::new(&lane.names);
-        let mut starts = Vec::new();
-        for (history_index, history) in histories.iter().enumerate() {
-            for (feature_index, feature) in history.features.iter().enumerate() {
-                if let Some(name) = names.of(feature) {
-                    starts.push((name.offset, history_index, feature_index));
-                }
-            }
-        }
+        let mut starts = names.feature_offsets(histories);
         starts.sort_unstable_by_key(|left| left.0);
         for (index, &(start, history_index, feature_index)) in starts.iter().enumerate() {
             let feature = &histories[history_index].features[feature_index];

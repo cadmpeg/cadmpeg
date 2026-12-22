@@ -97,7 +97,7 @@ pub(crate) fn enrich_history_hole_constructions(
     for history in histories {
         let profiles = hole_profiles(history, lanes)
             .into_iter()
-            .map(|(hole, profile)| (hole, hole_profile_source(profile)))
+            .map(|(hole, profile)| (hole, profile.source_text()))
             .collect::<Vec<_>>();
         for (hole, profile) in profiles {
             history.features[hole].properties.insert(
@@ -147,7 +147,7 @@ pub(crate) fn hole_profiles<'a>(
         }
     }
     let claims = |claimed: &HashSet<String>, profile: &crate::records::Feature| {
-        claimed.contains(&hole_profile_source(profile))
+        claimed.contains(&profile.source_text())
     };
     let mut profiles = found
         .iter()
@@ -157,11 +157,7 @@ pub(crate) fn hole_profiles<'a>(
         })
         .map(|(hole, profile, _)| (*hole, *profile))
         .collect::<Vec<_>>();
-    claimed_profiles.extend(
-        profiles
-            .iter()
-            .map(|(_, profile)| hole_profile_source(profile)),
-    );
+    claimed_profiles.extend(profiles.iter().map(|(_, profile)| profile.source_text()));
     let mut interval = Vec::new();
     for (feature_index, feature) in history.features.iter().enumerate() {
         if classify(feature) != Some(FeatureClass::Hole)
@@ -217,14 +213,6 @@ pub(crate) fn hole_profiles<'a>(
             .filter(|(_, profile)| interval_claim_counts.get(profile.id.as_str()) == Some(&1)),
     );
     profiles
-}
-
-fn hole_profile_source(profile: &crate::records::Feature) -> String {
-    match profile.source_id {
-        Some(FeatureSource::Reserved) => "-1".to_owned(),
-        Some(FeatureSource::Id(source)) => source.value().to_string(),
-        None => profile.id.clone(),
-    }
 }
 
 fn claimed_hole_profiles(features: &[crate::records::Feature]) -> HashSet<String> {
@@ -437,7 +425,7 @@ pub(crate) fn serialized_hole_profiles<'a>(
             if !between && !preceding && !following && !following_position {
                 return None;
             }
-            (!claimed.contains(&hole_profile_source(profile)) && !claimed.contains(&profile.id))
+            (!claimed.contains(&profile.source_text()) && !claimed.contains(&profile.id))
                 .then_some((hole, profile))
         })
         .collect::<Vec<_>>();

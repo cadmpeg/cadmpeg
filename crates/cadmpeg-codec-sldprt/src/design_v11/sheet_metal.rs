@@ -34,6 +34,45 @@ use crate::resolved_features::edge_flanges::EdgeFlange;
 use crate::resolved_features::sheet_classes::{BODY_CLASS, TEMPLATE_CLASS};
 use crate::resolved_features::template_dimensions::{same_length, TemplateDimensions};
 
+/// The position in `features` of the feature that the record `native_ref`
+/// names, when its operation is still native.
+pub(super) fn native_position(features: &[Feature], native_ref: &str) -> Option<usize> {
+    features
+        .iter()
+        .position(|feature| {
+            feature
+                .native_ref
+                .as_ref()
+                .map(cadmpeg_ir::ids::Identity::as_str)
+                == Some(native_ref)
+        })
+        .filter(|&at| {
+            matches!(
+                features[at].definition.operation,
+                FeatureOperation::Native { .. }
+            )
+        })
+}
+
+/// Restate a native `operation` as a sheet-metal one of `kind` that keeps its
+/// native values. `false` for another operation.
+pub(super) fn restate_native(operation: &mut FeatureOperation, kind: SheetMetalKind) -> bool {
+    let FeatureOperation::Native {
+        native_options,
+        source_settings,
+        ..
+    } = operation
+    else {
+        return false;
+    };
+    *operation = FeatureOperation::SheetMetal(Box::new(SheetMetal {
+        kind,
+        native_options: std::mem::take(native_options),
+        source_settings: std::mem::take(source_settings),
+    }));
+    true
+}
+
 /// What the sheet-metal features are typed from besides the timeline.
 #[derive(Default)]
 pub(super) struct Inputs<'a> {

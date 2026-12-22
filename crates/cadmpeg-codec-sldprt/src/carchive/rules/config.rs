@@ -6,7 +6,7 @@
 mod tests;
 
 use super::super::reader::{bad, Reader, Res, Stop, V};
-use super::feature::{feature, isblob, isclass, named, objat};
+use super::feature::{f64s, feature, isblob, isclass, named, objat};
 
 /// The first `swVersion` whose marker block writes a leading u32.
 const MARKER_COUNTED_SINCE: u32 = 12_000;
@@ -134,10 +134,6 @@ fn count(r: &mut Reader<'_>, what: &str) -> Res<u32> {
 
 fn entries(n: u32) -> Res<usize> {
     usize::try_from(n).map_err(|_| bad("configuration: count exceeds address space"))
-}
-
-fn f64s(r: &mut Reader<'_>, n: usize) -> Res<Vec<V>> {
-    (0..n).map(|_| r.f64().map(V::from)).collect()
 }
 
 /// `moPart_c`: the part's head, its properties, units, component, curvature,

@@ -3,7 +3,6 @@
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_ir::design::feature::{Feature, FeatureOperation};
 use cadmpeg_ir::design::ops::sheet_metal::{SheetMetal, SheetMetalKind};
-use cadmpeg_ir::ids::Identity;
 use cadmpeg_ir::report::loss::LossNote;
 
 use crate::loss::SldprtLossCode;
@@ -108,15 +107,9 @@ pub(super) fn project(
             let Some(kind) = kind_of(record, &history.features) else {
                 continue;
             };
-            let mut matching = features.iter_mut().filter(|feature| {
-                feature.native_ref.as_ref().map(Identity::as_str) == Some(record.id.as_str())
-            });
-            let Some(feature) = matching.next() else {
+            let Some(feature) = super::sole_feature_of_record(features, record.id.as_str()) else {
                 continue;
             };
-            if matching.next().is_some() {
-                continue;
-            }
             if state(&mut feature.definition.operation, kind) {
                 stated.push(feature.id.as_str().to_owned());
             }

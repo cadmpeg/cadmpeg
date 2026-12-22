@@ -54,6 +54,16 @@ pub(super) enum ProfileAxis {
     V,
 }
 
+impl ProfileAxis {
+    /// The distance between two points along this axis.
+    pub(super) fn separation(self, first: Point2, second: Point2) -> f64 {
+        match self {
+            Self::U => (second.u - first.u).abs(),
+            Self::V => (second.v - first.v).abs(),
+        }
+    }
+}
+
 impl MarkerTransform {
     pub(super) fn identity() -> Self {
         Self {
