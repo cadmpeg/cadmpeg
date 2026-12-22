@@ -209,7 +209,23 @@ fn unresolved_dimension_companion_count(
             pair.governing_companion_record_index,
         ));
     }
-    for frame in sources.annotation_frames {
+    let related = sketches
+        .constraints
+        .iter()
+        .map(|constraint| constraint.native_ref.as_deref())
+        .chain(
+            sketches
+                .spatial_constraints
+                .iter()
+                .map(|constraint| constraint.native_ref.as_deref()),
+        )
+        .flatten()
+        .collect::<HashSet<_>>();
+    for frame in sources
+        .annotation_frames
+        .iter()
+        .filter(|frame| frame.typed_paired_flag().is_none() || related.contains(frame.id.as_str()))
+    {
         insert_typed((
             crate::ids::native_stream(&frame.id).unwrap_or(crate::ids::DEFAULT_STREAM),
             frame.governing_companion_record_index,

@@ -1169,6 +1169,7 @@ fn recipe_reference_retains_token_integer_and_joins_equal_pair() {
 mod metadata;
 mod null_locus;
 mod registered_null_locus;
+mod typed_spelling;
 
 #[test]
 fn recipe_reference_unframed_token_integer_uses_the_complete_operand_frame() {
