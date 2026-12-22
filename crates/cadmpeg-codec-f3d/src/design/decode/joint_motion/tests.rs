@@ -775,258 +775,78 @@ fn the_assumed_motion_loss_names_the_scopes_that_project_a_joint() {
     assert!(super::assumed_motion_loss(&scopes, &[], &unbound, &[]).is_none());
 }
 
-/// A motion record's freedom entries and the bytes after them.
-struct Activation {
-    /// The lock byte of each entry, with its freedom code.
-    entries: &'static [(u8, u32)],
-    /// The word of every entry; a word-`1` entry stores f64 `0` after its code.
-    word: u32,
-    /// Bytes between the last entry and the suffix.
-    gap: usize,
-    suppressed: u8,
-    joint_type: u8,
-    zero_run: u8,
-    light_bulb: u8,
-}
-
-const REVOLUTE: Activation = Activation {
-    entries: &[(0, 2)],
-    word: 3,
-    gap: 20,
-    suppressed: 0,
-    joint_type: 1,
-    zero_run: 0,
-    light_bulb: 1,
-};
-
-/// Joint 10, then its `Assemble` scope 11 and motion record 20 naming it at
-/// offset 24, or, for an earlier generation, motion record 11 naming it
-/// elsewhere. The header of record 21 closes the motion record.
-fn activation_stream(current: bool, record: &Activation) -> Vec<u8> {
+/// The state of a registered motion record goes to the joint of an `Assemble`
+/// scope. A rigid joint has a state and no freedom.
+#[test]
+fn a_rigid_joint_takes_the_state_of_its_registered_motion_record() {
     let mut bytes = Vec::new();
-    joint(&mut bytes, 10, None);
-    if current {
-        scope(&mut bytes, 11, 10);
-        header(&mut bytes, *b"328", 20);
-        bytes.extend_from_slice(&[0; 13]);
-        reference(&mut bytes, 10);
-    } else {
-        header(&mut bytes, *b"328", 11);
-        bytes.extend_from_slice(&[0; 24]);
-        reference(&mut bytes, 10);
-    }
+    joint(&mut bytes, 10, Some((1.5, -1.5)));
+    scope(&mut bytes, 11, 10);
+    header(&mut bytes, *b"368", 20);
+    bytes.extend_from_slice(&[0; 8]);
+    // One parent, no property, no child.
+    bytes.push(1);
+    bytes.extend_from_slice(&1_u32.to_le_bytes());
+    reference(&mut bytes, 10);
+    bytes.extend_from_slice(&[0; 4]);
     bytes.extend_from_slice(&[0; 9]);
-    for (index, &(lock, code)) in record.entries.iter().enumerate() {
-        if index != 0 {
-            bytes.extend_from_slice(&[0; 8]);
-        }
-        let mut prefix = FREEDOM_ENTRY_PREFIX;
-        prefix[4] = lock;
-        bytes.extend_from_slice(&prefix);
-        bytes.extend_from_slice(&record.word.to_le_bytes());
-        bytes.extend_from_slice(&code.to_le_bytes());
-        if record.word == 1 {
-            bytes.extend_from_slice(&0f64.to_le_bytes());
-        }
-    }
-    bytes.extend_from_slice(&vec![0; record.gap]);
-    let mut suffix = [0; 64];
-    suffix[0] = record.suppressed;
-    suffix[1] = record.joint_type;
-    suffix[3] = record.zero_run;
-    suffix[5] = record.light_bulb;
-    bytes.extend_from_slice(&suffix);
+    bytes.extend_from_slice(&[0; 24]);
+    let state_at = u64::try_from(bytes.len()).unwrap();
+    bytes.extend_from_slice(&[1, 2, 0, 0, 0, 0]);
+    bytes.extend_from_slice(&[0; 58]);
     header(&mut bytes, *b"350", 21);
-    bytes
-}
 
-fn activation(
-    current: bool,
-    record: &Activation,
-) -> (Vec<u32>, Option<super::DesignJointActivation>) {
-    let scopes = if current {
-        HashMap::from([(11, true)])
-    } else {
-        HashMap::new()
-    };
-    let [motion] = decode_stream(
-        &activation_stream(current, record),
-        "Design/BulkStream.dat",
-        &scopes,
-    )
-    .try_into()
-    .unwrap();
-    (
-        motion
-            .freedoms
-            .iter()
-            .map(|freedom| freedom.value)
-            .collect(),
-        motion.activation,
-    )
-}
-
-#[test]
-fn a_locked_joint_keeps_its_freedoms_and_its_activation_bytes() {
-    let bytes = activation_stream(true, &REVOLUTE);
-    let suffix = bytes.len() - 11 - 64;
-    let entry = suffix - REVOLUTE.gap - 25;
-    let (codes, stated) = activation(true, &REVOLUTE);
-    assert_eq!(codes, [2]);
-    let located = |value, at: usize| crate::records::identity::Located {
-        value,
-        offset: u64::try_from(at).unwrap(),
-    };
-    assert_eq!(
-        stated.map(|stated| (stated.locked, stated.suppressed, stated.light_bulb)),
-        Some((
-            located(false, entry + 4),
-            located(false, suffix),
-            located(true, suffix + 5),
-        ))
-    );
-    assert_eq!(LOCKED_FREEDOM_ENTRY_PREFIX[4], 1);
-
-    let cylindrical = Activation {
-        entries: &[(1, 2), (1, 8)],
-        gap: 8,
-        joint_type: 3,
-        ..REVOLUTE
-    };
-    let (codes, stated) = activation(true, &cylindrical);
-    assert_eq!(codes, [2, 8]);
-    assert!(stated.expect("activation bytes").locked.value);
-
-    let (_, stated) = activation(
-        true,
-        &Activation {
-            suppressed: 1,
-            light_bulb: 0,
-            ..REVOLUTE
-        },
-    );
-    let stated = stated.expect("activation bytes");
-    assert!(stated.suppressed.value && !stated.light_bulb.value);
-}
-
-#[test]
-fn a_record_outside_the_suffix_layout_states_no_activation() {
-    for record in [
-        Activation {
-            joint_type: 0,
-            ..REVOLUTE
-        },
-        Activation {
-            joint_type: 7,
-            ..REVOLUTE
-        },
-        Activation {
-            zero_run: 1,
-            ..REVOLUTE
-        },
-        Activation {
-            suppressed: 2,
-            ..REVOLUTE
-        },
-        Activation {
-            light_bulb: 2,
-            ..REVOLUTE
-        },
-        Activation {
-            joint_type: 3,
-            ..REVOLUTE
-        },
-        Activation {
-            word: 1,
-            ..REVOLUTE
-        },
-    ] {
-        let (codes, stated) = activation(true, &record);
-        assert_eq!(codes, [2]);
-        assert!(stated.is_none());
-    }
-    let (codes, stated) = activation(
-        true,
-        &Activation {
-            entries: &[(1, 2), (0, 8)],
-            gap: 8,
-            joint_type: 3,
-            ..REVOLUTE
-        },
-    );
-    assert_eq!(codes, [8]);
-    assert!(stated.is_none());
-    let bytes = activation_stream(true, &Activation { gap: 0, ..REVOLUTE });
-    let suffix = bytes.len() - 11 - 64;
-    let short = [&bytes[..suffix], &bytes[suffix + 1..]].concat();
-    let [motion] = decode_stream(
-        &short,
-        "Design/BulkStream.dat",
-        &HashMap::from([(11, true)]),
-    )
-    .try_into()
-    .unwrap();
-    assert!(motion.activation.is_none());
-
-    let (codes, stated) = activation(false, &REVOLUTE);
-    assert_eq!(codes, [2]);
-    assert!(stated.is_none());
-
-    // An earlier-generation motion record 11, with no `Assemble` scope, that
-    // names its joint at offset 24.
-    let mut prefix = Vec::new();
-    joint(&mut prefix, 10, None);
-    let joint_end = prefix.len();
-    scope(&mut prefix, 11, 10);
-    let current = activation_stream(true, &REVOLUTE);
-    let mut earlier = current[..joint_end].to_vec();
-    header(&mut earlier, *b"328", 11);
-    earlier.extend_from_slice(&current[prefix.len() + 11..]);
-    let [motion] = decode_stream(&earlier, "Design/BulkStream.dat", &HashMap::new())
-        .try_into()
-        .unwrap();
-    assert_eq!(motion.joint_record_index, 10);
-    assert!(motion.activation.is_none());
-}
-
-#[test]
-fn a_locked_entry_outside_a_stated_suffix_is_not_a_freedom() {
-    let locked = Activation {
-        entries: &[(1, 2)],
-        ..REVOLUTE
-    };
-    let read = |current, record: &Activation, assemble| {
-        decode_stream(
-            &activation_stream(current, record),
-            "Design/BulkStream.dat",
-            &HashMap::from([(11, assemble)]),
-        )
-    };
-    assert_eq!(read(true, &locked, true).len(), 1);
-    assert!(read(false, &locked, true).is_empty());
-    assert!(read(true, &locked, false).is_empty());
-    assert!(read(
-        true,
-        &Activation {
-            joint_type: 0,
-            ..locked
-        },
-        true
-    )
-    .is_empty());
-    let bytes = activation_stream(true, &locked);
-    let as_built_scope = AsBuiltJoints {
-        scopes: [11].into(),
+    let as_built = AsBuiltJoints {
+        types: HashMap::from([(10, (JOINT_TYPE_GUID, 5)), (20, (MOTION_TYPE_GUID, 3))]),
         ..AsBuiltJoints::default()
     };
-    let (motions, _) = super::decode_stream(
-        &bytes,
-        "Design/BulkStream.dat",
-        &crate::metastream::IndexedRecordOffsets::build(&bytes),
-        &HashMap::from([(11, true)]),
-        &as_built_scope,
+    let records = crate::metastream::IndexedRecordOffsets::build(&bytes);
+    let read = |scopes: HashMap<u32, bool>| {
+        let [motion]: [_; 1] = super::decode_stream(
+            &bytes,
+            "Design/BulkStream.dat",
+            &records,
+            &scopes,
+            &as_built,
+        )
+        .0
+        .try_into()
+        .unwrap();
+        motion
+    };
+    let motion = read(HashMap::from([(11, true)]));
+    assert_eq!(motion.joint_record_index, 10);
+    assert!(motion.freedoms.is_empty());
+    assert!(motion.limits.is_none());
+    let state = motion.activation.expect("a state");
+    assert!(state.locked.is_none());
+    assert_eq!(
+        (state.suppressed.value, state.suppressed.offset),
+        (true, state_at)
     );
-    assert!(motions.is_empty());
+    assert_eq!(
+        (state.light_bulb.value, state.light_bulb.offset),
+        (false, state_at + 5)
+    );
+    assert!(read(HashMap::from([(11, false)])).activation.is_none());
+}
+
+/// A locked entry is read only in a registered motion record.
+#[test]
+fn a_locked_entry_found_by_its_bytes_is_not_a_freedom() {
+    let mut bytes = Vec::new();
+    joint(&mut bytes, 10, None);
+    scope(&mut bytes, 11, 10);
+    header(&mut bytes, *b"328", 20);
+    bytes.extend_from_slice(&[0; 13]);
+    reference(&mut bytes, 10);
+    bytes.extend_from_slice(&[0; 9]);
+    bytes.extend_from_slice(&LOCKED_FREEDOM_ENTRY_PREFIX);
+    bytes.extend_from_slice(&3_u32.to_le_bytes());
+    bytes.extend_from_slice(&2_u32.to_le_bytes());
+    bytes.extend_from_slice(&[0; 84]);
+    header(&mut bytes, *b"350", 21);
+    assert!(codes(&bytes, &HashMap::from([(11, true)])).is_empty());
 }
 
 #[test]
@@ -1042,41 +862,4 @@ fn a_freedom_entry_reads_its_word_and_code_inside_its_record() {
     bytes.extend_from_slice(&3_u32.to_le_bytes());
     header(&mut bytes, *b"350", 21);
     assert!(codes(&bytes, &HashMap::from([(11, true)])).is_empty());
-}
-
-#[test]
-fn an_as_built_motion_states_no_activation() {
-    let mut bytes = Vec::new();
-    joint(&mut bytes, 10, None);
-    scope(&mut bytes, 11, 10);
-    header(&mut bytes, *b"368", 20);
-    bytes.extend_from_slice(&[0; 9]);
-    bytes.extend_from_slice(&1_u32.to_le_bytes());
-    reference(&mut bytes, 10);
-    bytes.extend_from_slice(&0_u32.to_le_bytes());
-    freedom(&mut bytes, 8);
-    let mut suffix = [0; 64];
-    suffix[1] = 2;
-    suffix[5] = 1;
-    bytes.extend_from_slice(&suffix);
-    header(&mut bytes, *b"350", 21);
-    let as_built = AsBuiltJoints {
-        types: HashMap::from([(10, (JOINT_TYPE_GUID, 5)), (20, (MOTION_TYPE_GUID, 3))]),
-        joints: [10].into(),
-        ..AsBuiltJoints::default()
-    };
-    let records = crate::metastream::IndexedRecordOffsets::build(&bytes);
-    let scopes = HashMap::from([(11, true)]);
-    let [motion]: [_; 1] = super::decode_stream(
-        &bytes,
-        "Design/BulkStream.dat",
-        &records,
-        &scopes,
-        &as_built,
-    )
-    .0
-    .try_into()
-    .unwrap();
-    assert_eq!(motion.joint_record_index, 10);
-    assert!(motion.activation.is_none());
 }

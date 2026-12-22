@@ -189,6 +189,7 @@ fn terminal_references(frame: &CatiaObjectRecord) -> Option<[u32; 14]> {
         [PayloadField::List {
             declared_count: 15,
             items,
+            unclosed: false,
             offset,
         }, PayloadField::Terminator],
     ) = fields.len().checked_sub(2).and_then(|p| fields.get(p..))

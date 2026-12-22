@@ -17,7 +17,6 @@ use crate::design::{design_feature_family, DesignFeatureFamily};
 use crate::layout::assembly_freedom_entry as entry;
 use crate::layout::assembly_motion_parent_entry as parent_entry;
 use crate::layout::assembly_motion_parent_run as parents;
-use crate::layout::assembly_motion_suffix as suffix;
 use crate::loss::F3dLossCode;
 use crate::records::entity_header::SegmentType;
 use crate::records::feature::joint_motion::{
@@ -60,7 +59,7 @@ const FREEDOM_ENTRY_WORDS: [u32; 2] = [1, 3];
 struct FreedomEntry {
     code: Located<u32>,
     word: DesignJointFreedomWord,
-    locked: bool,
+    locked: Located<bool>,
 }
 /// The freedom entries of one record.
 type FreedomEntries = Vec<FreedomEntry>;
@@ -76,8 +75,12 @@ struct EntryRecord {
 /// How the freedom entries of a record were found.
 #[derive(Clone, Copy, PartialEq)]
 enum EntrySource {
-    /// By the grammar of a registered motion record, which names `joint`.
-    Grammar { joint: Option<u32> },
+    /// By the grammar of a registered motion record, which names `joint` and
+    /// states `activation`.
+    Grammar {
+        joint: Option<u32>,
+        activation: Option<DesignJointActivation>,
+    },
     /// By a search for the bytes of an entry.
     Search,
 }
@@ -334,7 +337,10 @@ fn decode_stream(
                 maximum: zero_second_value.then_some(0.0),
                 value,
             },
-            locked: bytes.get(at + entry::LOCKED) == Some(&1),
+            locked: Located {
+                value: bytes.get(at + entry::LOCKED) == Some(&1),
+                offset: u64_from_index(at + entry::LOCKED),
+            },
         };
         match by_record.last_mut() {
             Some(record) if record.start == record_start => record.entries.push(entry),
@@ -364,59 +370,45 @@ fn decode_stream(
             end: record_end(motion_start),
             index: motion_index,
         };
-        // A current-generation record names its joint at offset 24, and the
-        // joint's `Assemble` scope follows the joint record.
-        let current = |joint: u32| {
-            marked_record_reference(bytes, motion.start + MOTION_JOINT_REFERENCE) == Some(joint)
-                && joint.checked_add(1).is_some_and(|scope| {
+        // A record found by its bytes that holds π entries stores no zero-lane
+        // entry, and none of its locked entries is read.
+        let full = !searched || entries.iter().any(|entry| entry.word.maximum.is_none());
+        let entries = entries
+            .into_iter()
+            .filter(|entry| {
+                !searched || !(entry.locked.value || full && entry.word.maximum.is_some())
+            })
+            .collect::<FreedomEntries>();
+        if searched && entries.is_empty() {
+            continue;
+        }
+        let as_built_joint = as_built_motion_joint(bytes, &motion, &entries, as_built);
+        let joint = as_built_joint.or_else(|| {
+            match source {
+                EntrySource::Grammar { joint, .. } => joint,
+                EntrySource::Search => {
+                    motion_joint(bytes, records, &record_end, assemble_scopes, &motion)
+                }
+            }
+            .filter(|joint| !as_built.joints.contains(joint))
+        });
+        // The state of the record belongs to the joint of an `Assemble` scope.
+        let activation = match source {
+            EntrySource::Grammar { activation, .. } if as_built_joint.is_none() => activation,
+            _ => None,
+        }
+        .filter(|_| {
+            joint
+                .and_then(|joint| joint.checked_add(1))
+                .is_some_and(|scope| {
                     assemble_scopes.get(&scope) == Some(&true) && !as_built.scopes.contains(&scope)
                 })
-        };
-        let read = |mut entries: FreedomEntries| {
-            // A record found by its bytes that holds π entries stores no
-            // zero-lane entry.
-            let full = !searched || entries.iter().any(|entry| entry.word.maximum.is_none());
-            if full && searched {
-                entries.retain(|entry| entry.word.maximum.is_none());
-            }
-            let (joint, activation) =
-                match as_built_motion_joint(bytes, &motion, &entries, as_built) {
-                    Some(joint) => (Some(joint), None),
-                    None => {
-                        let joint = match source {
-                            EntrySource::Grammar { joint } => joint,
-                            EntrySource::Search => {
-                                motion_joint(bytes, records, &record_end, assemble_scopes, &motion)
-                            }
-                        }
-                        .filter(|joint| !as_built.joints.contains(joint));
-                        let activation = joint
-                            .filter(|joint| current(*joint))
-                            .and_then(|_| activation(bytes, &entries, motion.end));
-                        (joint, activation)
-                    }
-                };
-            (entries, full, joint, activation)
-        };
-        let mut stated = read(entries.clone());
-        // A locked entry found by its bytes is read only where the record's
-        // suffix states the lock.
-        if searched && stated.3.is_none() && stated.0.iter().any(|entry| entry.locked) {
-            let free = entries
-                .into_iter()
-                .filter(|entry| !entry.locked)
-                .collect::<FreedomEntries>();
-            if free.is_empty() {
-                continue;
-            }
-            stated = read(free);
-        }
-        let (entries, full, joint, activation) = stated;
+        });
         let Some(joint_index) = joint else {
             // A partner record repeats the entries and names a scope.
             let partner = marked_record_reference(bytes, motion.start + MOTION_JOINT_REFERENCE)
                 .is_some_and(|scope| assemble_scopes.contains_key(&scope));
-            if full && !partner {
+            if full && !partner && !entries.is_empty() {
                 unbound.push((motion_start, motion.end, motion_index));
             }
             continue;
@@ -438,6 +430,12 @@ fn decode_stream(
             joint_index,
             &freedoms,
         );
+        // Only a freedom has limits.
+        let limits = if freedoms.is_empty() {
+            None
+        } else {
+            joint_limits(bytes, joint_start, record_end(joint_start), joint_index)
+        };
         out.push(DesignJointMotion {
             id: crate::ids::native_scoped_id(entry_name, "design-joint-motion", motion_start),
             activation,
@@ -450,7 +448,7 @@ fn decode_stream(
             lanes,
             lanes_malformed: false,
             instances: Vec::new(),
-            limits: joint_limits(bytes, joint_start, record_end(joint_start), joint_index),
+            limits,
         });
     }
     merge_instances(&mut out);
@@ -532,7 +530,7 @@ fn merge_instances(motions: &mut Vec<DesignJointMotion>) {
     let state = |motion: &DesignJointMotion| {
         motion.activation.map(|activation| {
             (
-                activation.locked.value,
+                activation.locked.map(|lock| lock.value),
                 activation.suppressed.value,
                 activation.light_bulb.value,
             )
@@ -583,9 +581,8 @@ fn merge_instances(motions: &mut Vec<DesignJointMotion>) {
     });
 }
 
-/// The registered motion records of a stream that hold freedom entries, in
-/// record index order. A record that does not follow the grammar is left to
-/// the search for its entries.
+/// The registered motion records of a stream, in record order. A record that
+/// does not follow the grammar is left to the search for its entries.
 fn registered_records(
     bytes: &[u8],
     records: &IndexedRecordOffsets,
@@ -603,12 +600,13 @@ fn registered_records(
                 entries::registered_motion(bytes, start, record_end(start), *version, |target| {
                     as_built.types.get(&target).map(|(guid, _)| *guid)
                 })?;
-            (!motion.entries.is_empty()).then_some(EntryRecord {
+            Some(EntryRecord {
                 start,
                 index,
                 entries: motion.entries,
                 source: EntrySource::Grammar {
                     joint: motion.joint,
+                    activation: motion.activation,
                 },
             })
         })
@@ -935,65 +933,6 @@ fn limits_at(bytes: &[u8], marker: usize) -> Option<DesignJointLimitLanes> {
         values_offset: u64_from_index(values_at),
         rest,
         rest_malformed,
-    })
-}
-
-/// The number of freedom entries of each joint type that a motion record's
-/// suffix stores: revolute and slider one, cylindrical and pin-slot two,
-/// planar and ball three.
-fn joint_type_freedoms(joint_type: u8) -> Option<usize> {
-    match joint_type {
-        1 | 2 => Some(1),
-        3 | 4 => Some(2),
-        5 | 6 => Some(3),
-        _ => None,
-    }
-}
-
-/// The lock, suppression, and light-bulb bytes of a motion record that ends
-/// at `end` and whose freedom entries each store word `3`.
-fn activation(bytes: &[u8], entries: &[FreedomEntry], end: usize) -> Option<DesignJointActivation> {
-    if entries.iter().any(|entry| entry.word.word != UNDRIVEN_WORD) {
-        return None;
-    }
-    let flag = |at: usize| {
-        let value = match bytes.get(at)? {
-            0 => false,
-            1 => true,
-            _ => return None,
-        };
-        Some(Located {
-            value,
-            offset: u64_from_index(at),
-        })
-    };
-    let mut locks = Vec::new();
-    let mut entries_end = 0;
-    for entry in entries {
-        let entry_start = usize::try_from(entry.code.offset)
-            .ok()?
-            .checked_sub(entry::CODE)?;
-        locks.push(flag(entry_start.checked_add(entry::LOCKED)?)?);
-        entries_end = entry_start.checked_add(entry::LEN)?;
-    }
-    let (&locked, rest) = locks.split_first()?;
-    let suffix_start = end.checked_sub(suffix::LEN)?;
-    let suffix = bytes.get(suffix_start..end)?;
-    if suffix_start < entries_end
-        || rest.iter().any(|lock| lock.value != locked.value)
-        || suffix
-            .get(suffix::JOINT_TYPE)
-            .is_none_or(|joint_type| joint_type_freedoms(*joint_type) != Some(entries.len()))
-        || !suffix
-            .get(suffix::JOINT_TYPE + 1..suffix::LIGHT_BULB)
-            .is_some_and(|run| run.iter().all(|byte| *byte == 0))
-    {
-        return None;
-    }
-    Some(DesignJointActivation {
-        locked,
-        suppressed: flag(suffix_start + suffix::SUPPRESSED)?,
-        light_bulb: flag(suffix_start + suffix::LIGHT_BULB)?,
     })
 }
 

@@ -111,11 +111,7 @@ fn schema_path(
         return None;
     }
     let catalog = catalog?;
-    let selected = [outer, field, member].map(|ordinal| {
-        usize::try_from(ordinal)
-            .ok()
-            .and_then(|i| catalog.entries.get(i))
-    });
+    let selected = [outer, field, member].map(|selector| catalog.selected_entry(selector));
     let [Some(outer), Some(field), Some(member)] = selected else {
         return None;
     };

@@ -120,6 +120,7 @@ fn document(extent: DesignHoleExtent) -> Document {
     let mut document = Document::new([hole_scope(extent)]);
     document.records.design_face_operands.push(face());
     document
+        .groups([group(1, 80, &[81], DesignOperandRole::BODIES_A)])
         .parameter("HoleDiameter", LENGTH, number(4.0))
         .parameter("HoleDepth", LENGTH, number(10.0))
         .parameter("TipAngle", ANGLE, number(std::f64::consts::PI))
@@ -164,7 +165,123 @@ fn a_simple_hole_states_its_point_travel_diameter_and_depth() {
     assert!(matches!(bore.diameter, Some(Dimension::Parameter(_))));
     assert_eq!(bore.head, Some(HoleHead::Plain));
     assert_eq!(bore.bottom, Some(HoleBottom::Flat));
-    assert_eq!(held.targets, Some(Targets::unread(Anchor::Input)));
+    let Some(Targets::Selected(targets)) = &held.targets else {
+        panic!("expected selected bodies")
+    };
+    assert_eq!(targets.at, Anchor::Input);
+    assert_eq!(names(targets), [81]);
+}
+
+/// The type-table row that registers `entities` under `type_guid`.
+fn type_row(
+    type_guid: &str,
+    version: u32,
+    entities: &[u32],
+) -> crate::records::entity_header::SegmentType {
+    use crate::records::entity_header::{BaseTypeGuid, SegmentType, SegmentTypeData};
+    use crate::records::identity::ReferenceRun;
+    SegmentType::try_new(
+        "f3d:Design/MetaStream.dat:design-type#0".into(),
+        SegmentTypeData {
+            byte_offset: 0,
+            type_guid: type_guid.to_owned().try_into().unwrap(),
+            type_guid_offset: 0,
+            base_type_guid: BaseTypeGuid::Absent,
+            version,
+            version_offset: 0,
+            module: "Fusion".into(),
+            entities: ReferenceRun::located(
+                entities
+                    .iter()
+                    .map(|&entity| located(u64::from(entity)))
+                    .collect(),
+            ),
+        },
+    )
+    .unwrap()
+}
+
+/// The target records of a hole with `groups`, `None` where they are unread,
+/// and whether the hole notes an unverified participant body and an assumed
+/// body group.
+fn target_records(
+    groups: Vec<DesignConstructionOperandGroup>,
+    row: Option<crate::records::entity_header::SegmentType>,
+) -> (Option<Vec<i64>>, [bool; 2]) {
+    let mut document = Document::new([hole_scope(extent())])
+        .groups(groups)
+        .parameter("HoleDiameter", LENGTH, number(4.0))
+        .parameter("HoleDepth", LENGTH, number(10.0))
+        .parameter("TipAngle", ANGLE, number(std::f64::consts::PI));
+    document.records.design_face_operands.push(face());
+    document.records.design_types.extend(row);
+    let stated = document.stated();
+    let targets = hole(&stated).targets.as_ref().unwrap();
+    let records = if *targets == Targets::unread(Anchor::Input) {
+        assert!(stated.lost("the target bodies"));
+        None
+    } else {
+        let Targets::Selected(selection) = targets else {
+            panic!("expected selected bodies")
+        };
+        assert!(stated.complete(), "{:?}", stated.losses);
+        Some(names(selection))
+    };
+    (
+        records,
+        [
+            F3dLossCode::HoleParticipantBodyUnverified,
+            F3dLossCode::HoleParticipantBodiesAssumed,
+        ]
+        .map(|code| stated.noted(code)),
+    )
+}
+
+#[test]
+fn a_hole_names_every_member_of_its_body_group_as_a_target() {
+    use crate::records::feature::path_features::pipe::BODY_GUID;
+    for (role, assumed) in [
+        (DesignOperandRole::BODIES_A, false),
+        (DesignOperandRole::BODIES_B, true),
+    ] {
+        let groups = || vec![group(1, 80, &[81, 91], role)];
+        assert_eq!(
+            target_records(groups(), Some(type_row(BODY_GUID, 1, &[81, 91]))),
+            (Some(vec![81, 91]), [false, assumed])
+        );
+        // The type table does not register body 91.
+        assert_eq!(
+            target_records(groups(), Some(type_row(BODY_GUID, 1, &[81]))),
+            (Some(vec![81, 91]), [true, assumed])
+        );
+    }
+}
+
+#[test]
+fn a_hole_without_one_group_of_whole_bodies_keeps_its_targets_unread() {
+    use crate::records::feature::path_features::pipe::BODY_GUID;
+    let bodies = |ordinal, record, role| group(ordinal, record, &[record + 1], role);
+    let one = || vec![bodies(1, 80, DesignOperandRole::BODIES_A)];
+    let other = "5662F619-2281-4AD9-93DC-1FCFDA1062E7";
+    for (groups, row) in [
+        (Vec::new(), None),
+        (vec![bodies(1, 80, DesignOperandRole::ROLE_0X5)], None),
+        (
+            vec![
+                bodies(1, 80, DesignOperandRole::BODIES_A),
+                bodies(2, 90, DesignOperandRole::BODIES_B),
+            ],
+            Some(type_row(BODY_GUID, 1, &[81, 91])),
+        ),
+        (one(), Some(type_row(other, 1, &[81]))),
+        (one(), Some(type_row(BODY_GUID, 2, &[81]))),
+        (
+            vec![bodies(1, 80, DesignOperandRole::BODIES_B)],
+            Some(type_row(other, 1, &[81])),
+        ),
+    ] {
+        assert_eq!(target_records(groups, row), (None, [false, false]));
+    }
 }
 
 /// The Design type table of the stream.
@@ -220,6 +337,7 @@ fn plane_point_document(
         .design_types
         .push(crate::test_support::origin_types::component_row(META, [1]));
     document
+        .groups([group(1, 80, &[81], DesignOperandRole::BODIES_A)])
         .parameter("HoleDiameter", LENGTH, number(4.0))
         .parameter("HoleDepth", LENGTH, number(10.0))
         .parameter("TipAngle", ANGLE, number(std::f64::consts::PI))
@@ -1229,6 +1347,7 @@ fn a_blind_pointed_hole_measures_its_depth_to_the_shoulder() {
     let mut document = Document::new([hole_scope(extent())]);
     document.records.design_face_operands.push(face());
     let stated = document
+        .groups([group(1, 80, &[81], DesignOperandRole::BODIES_A)])
         .parameter("HoleDiameter", LENGTH, number(4.0))
         .parameter("HoleDepth", LENGTH, number(10.0))
         .parameter("TipAngle", ANGLE, number(118f64.to_radians()))

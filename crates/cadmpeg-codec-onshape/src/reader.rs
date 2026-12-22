@@ -921,13 +921,6 @@ fn studio_in(
             } else {
                 Vec::new()
             };
-        if suppressed.as_ref().is_ok_and(|s| !s) {
-            for name in &bindings {
-                if history.variables().any(|p| p.name == *name) {
-                    history.unresolved.insert((*name).to_owned());
-                }
-            }
-        }
         admit_history(ctx, feature)?;
         let usage = parameter_usage::ParameterUsage::new(feature);
         let mut staged = history::Staged::default();
@@ -1067,6 +1060,13 @@ fn studio_in(
                 }
             }
         }
+        let assigned_value_read = staged
+            .parameters
+            .iter()
+            .any(|parameter| parameter.is_active_variable() && parameter.value.is_some());
+        if dependencies.producers.is_empty() {
+            dependencies.producers = features::plane_bounds(feature, &history);
+        }
         if mapped.is_ok() {
             plane = staged.commit(&mut history, &inputs);
         }
@@ -1119,7 +1119,11 @@ fn studio_in(
                 read = design::Read::Frozen(snapshot);
             }
         }
-        if matches!(read, design::Read::Refused) && suppressed != Ok(true) {
+        let assignment =
+            feature.get("featureType").and_then(Value::as_str) == Some("assignVariable");
+        if suppressed != Ok(true)
+            && (matches!(read, design::Read::Refused) || assignment && !assigned_value_read)
+        {
             if bindings.is_empty()
                 && feature.get("featureType").and_then(Value::as_str) == Some("assignVariable")
             {
@@ -1129,7 +1133,10 @@ fn studio_in(
                 history.unresolved.insert((*name).to_owned());
             }
         }
-        if suppressed == Ok(false) && matches!(read, design::Read::Variable) {
+        if suppressed == Ok(false)
+            && matches!(read, design::Read::Variable)
+            && (!assignment || assigned_value_read)
+        {
             for name in &bindings {
                 history.unresolved.remove(*name);
             }

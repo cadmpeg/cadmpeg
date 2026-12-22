@@ -53,7 +53,7 @@ use super::super::sweep::surfaces::{
 };
 use crate::decode::analytic::carriers::{
     periodic_twin_partners, report_non_visible_carriers, retain_unresolved_surface_carriers,
-    transfer_topology_bound_planes,
+    transfer_topology_bound_cylinders, transfer_topology_bound_planes,
 };
 use crate::decode::analytic::pcurves::{
     reconcile_support_apex_cone_parameter_branches, transfer_analytic_pcurve_carriers,
@@ -260,6 +260,14 @@ pub(super) fn transfer_and_record_scanned_geometry(
     )?;
     append_borrowed_curve_ids(&mut derived_intersection_curves, &nurbs_boundary_curves.ids);
     let topology_bound_plane_count = transfer_topology_bound_planes(
+        ctx,
+        scan,
+        ir,
+        annotations,
+        &nurbs_boundary_curves.endpoint_witnesses,
+        source_carriers,
+    )?;
+    let topology_bound_cylinder_count = transfer_topology_bound_cylinders(
         ctx,
         scan,
         ir,
@@ -588,6 +596,10 @@ pub(super) fn transfer_and_record_scanned_geometry(
         coverage.record(
             crate::coverage::TRANSFERRED_TOPOLOGY_BOUND_PLANE_SURFACE_COUNT,
             topology_bound_plane_count,
+        );
+        coverage.record(
+            crate::coverage::TRANSFERRED_TOPOLOGY_BOUND_CYLINDER_SURFACE_COUNT,
+            topology_bound_cylinder_count,
         );
         coverage.record(
             crate::coverage::TRANSFERRED_FEATURE_REVOLUTION_SURFACE_COUNT,

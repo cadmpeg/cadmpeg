@@ -177,6 +177,7 @@ pub(crate) struct Projected {
 /// incomplete.
 pub(crate) use body::restate_split_tool_faces;
 pub(crate) use sketch::restate_derivation_sources as restate_sketch_derivation_sources;
+pub(crate) use stored::consumed::Restated;
 pub(crate) fn restate_incomplete(
     records: &Records,
     design: &cadmpeg_ir::document::Design,
@@ -909,7 +910,7 @@ pub(crate) fn project_with_states(
             let projection = states::project(ctx, ir, records, walk, &root, &tails, losses)?;
             (carried, projected_ends) = (projection.carried, projection.projected_ends);
             marks.extend(projection.marks);
-            let cleared = state_picks::resolve_with_head_consumed(
+            let mut cleared = state_picks::resolve_with_head_consumed(
                 ir,
                 records,
                 &root.definition,
@@ -922,6 +923,9 @@ pub(crate) fn project_with_states(
                 &mut marks,
                 losses,
             )?;
+            projection
+                .restated
+                .note(losses, &mut incomplete, &mut cleared);
             restate_incomplete(
                 records,
                 &ir.design,
@@ -993,6 +997,7 @@ fn drop_pre_state_records(records: &mut Records) {
     records.design_canvas_images = Vec::new();
     records.design_decal_images = Vec::new();
     records.design_mesh_features = Vec::new();
+    records.design_inline_meshes = Vec::new();
     records.design_component_naming_spaces = Vec::new();
     records.xref_references = Vec::new();
     records.body_visibilities = Vec::new();
