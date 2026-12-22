@@ -1259,10 +1259,13 @@ fn scan_in<'a, 'h: 'a>(
         let mut wave_weight = files[wave_start].uncompressed_size;
         while wave_end < files.len() && wave_end - wave_start < WAVE_ENTRIES {
             let next_weight = files[wave_end].uncompressed_size;
-            if wave_weight.saturating_add(next_weight) > WAVE_BYTES {
+            let Some(sum) = wave_weight.checked_add(next_weight) else {
+                break;
+            };
+            if sum > WAVE_BYTES {
                 break;
             }
-            wave_weight = wave_weight.saturating_add(next_weight);
+            wave_weight = sum;
             wave_end += 1;
         }
         let wave_files = &files[wave_start..wave_end];

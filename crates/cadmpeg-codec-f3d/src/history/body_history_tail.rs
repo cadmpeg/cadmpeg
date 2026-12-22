@@ -446,7 +446,11 @@ fn precompute_touch_cache<'h>(
         });
         let results = crate::scoped::ordered(chunks.len(), |chunk_idx| {
             if let Some(&(first_pos, _, _)) = chunks[chunk_idx].first() {
-                let needed = first_pos.saturating_sub(1) / spacing;
+                let needed = if first_pos > 0 {
+                    (first_pos - 1) / spacing
+                } else {
+                    0
+                };
                 if needed > 0 {
                     let (lock, cvar) = &ready;
                     let mut cur = lock

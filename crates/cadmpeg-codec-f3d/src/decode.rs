@@ -5821,10 +5821,13 @@ impl SelectedBreps {
             let mut weight = breps[pos].uncompressed_len;
             while end < breps.len() {
                 let next_w = breps[end].uncompressed_len;
-                if weight.saturating_add(next_w) > WAVE_BYTES {
+                let Some(sum) = weight.checked_add(next_w) else {
+                    break;
+                };
+                if sum > WAVE_BYTES {
                     break;
                 }
-                weight = weight.saturating_add(next_w);
+                weight = sum;
                 end += 1;
             }
             let wave = &breps[pos..end];
@@ -5877,7 +5880,6 @@ impl SelectedBreps {
         Ok(if all_committed { pending } else { None })
     }
 
-    #[cfg_attr(not(test), allow(dead_code))]
     fn decode<'a>(
         &'a self,
         ctx: &'a DecodeContext<'a>,

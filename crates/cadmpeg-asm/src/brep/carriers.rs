@@ -57,7 +57,6 @@ pub struct FrozenCarriers {
 type FrozenMap<T> = super::FastMap<CarrierKey, FrozenKept<T>>;
 
 struct FrozenKept<T> {
-    #[allow(dead_code)]
     keep_alive: TokenSlice,
     value: Option<T>,
     trace: DecodeTrace,
@@ -404,6 +403,9 @@ fn decode<T: Clone>(
     };
     let key = (tokens.as_slice().as_ptr().cast::<Token>().addr(), selector);
     if let Some(kept) = frozen.and_then(|map| map.get(&key)) {
+        if kept.keep_alive.as_slice().is_empty() {
+            return run();
+        }
         if ctx.accept_trace(&kept.trace) {
             return kept.value.clone().map(Ok);
         }

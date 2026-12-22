@@ -2434,6 +2434,7 @@ impl StreamUnits {
             let mut handles = Vec::new();
             macro_rules! reclaim_same {
                 (annotation_records, $rows:expr, $seg:expr, $new_r:expr, $stale_rows:expr, $stale_orig:expr, $stale_r:expr, $rec:expr) => {
+                    // discarded-value: annotation records have no stale reclamation path.
                     let _ = (
                         $rows,
                         $seg,
