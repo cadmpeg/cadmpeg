@@ -811,7 +811,7 @@ impl StateReader {
         let head_decoder = factory.make(&self.work, 0, head_unit_workers);
         let wave_width = workers.max(2);
         let seg_min = 16;
-        let seg_size = wanted.len().div_ceil(wave_width).clamp(seg_min, 48);
+        let seg_size = wanted.len().div_ceil(wave_width).max(seg_min);
         let wanted_states: FastSet<i64> = wanted.iter().map(|want| want.state).collect();
         let mut state_want_counts: FastMap<i64, usize> = FastMap::default();
         for want in wanted {
@@ -2148,14 +2148,12 @@ impl Ambiguous {
 
 fn parallel_wave_plan(active_count: i64, max_workers: usize) -> (usize, Option<usize>) {
     let active_records = usize::try_from(active_count).ok();
-    let mem_budget: usize = 720 << 20;
+    let mem_budget: usize = 256 << 20;
     let wave_width =
         active_records
-            .and_then(|n| n.checked_mul(768))
+            .and_then(|n| n.checked_mul(4096))
             .map_or(1, |est_worker_bytes| {
-                let wave_cap = if active_records.is_some_and(|n| n > 100_000) {
-                    max_workers.min(4)
-                } else if active_records.is_some_and(|n| n > 10_000) {
+                let wave_cap = if active_records.is_some_and(|n| n > 10_000) {
                     max_workers.min(8)
                 } else {
                     max_workers
@@ -2172,15 +2170,12 @@ mod wave_plan_tests {
 
     #[test]
     fn large_active_histories_respect_memory_budget() {
-        let (w1m, _) = parallel_wave_plan(1_000_000, 16);
-        assert_eq!(w1m, 0);
+        let (w200, _) = parallel_wave_plan(200_000, 16);
+        assert_eq!(w200, 0);
 
-        let (w300, _) = parallel_wave_plan(300_000, 16);
-        assert_eq!(w300, 3);
-
-        let (w200, min200) = parallel_wave_plan(200_000, 16);
-        assert_eq!(w200, 4);
-        assert_eq!(min200, Some(24));
+        let (w50, min50) = parallel_wave_plan(50_000, 16);
+        assert_eq!(w50, 1);
+        assert_eq!(min50, Some(24));
 
         let (w1, _) = parallel_wave_plan(10_000, 1);
         assert_eq!(w1, 1);
