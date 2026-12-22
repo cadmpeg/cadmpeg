@@ -28047,6 +28047,88 @@ source = "spec"
 anchor = "The bytes from indexed-header offset 11 through 20 are zero"
 
 [[record]]
+name = "surface_ruled_scope_header"
+parsed_by = "crates/cadmpeg-codec-f3d/src/design/decode/scopes/surface_ruled.rs"
+kind = "byte"
+section = "Assembly operands"
+anchor = "A `SurfaceRuled` scope starts with the [SurfaceRuled scope header]"
+size = 21
+note = "Offsets are relative to the primary indexed header."
+
+[[record.field]]
+name = "indexed_header"
+offset = 0
+type = "bytes[11]"
+source = "spec"
+anchor = "nine zero bytes at offsets 11 through 19 after its indexed header"
+
+[[record.field]]
+name = "zero_run"
+offset = 11
+type = "bytes[9]"
+source = "spec"
+anchor = "nine zero bytes at offsets 11 through 19 after its indexed header"
+
+[[record.field]]
+name = "property_flag"
+offset = 20
+type = "u8"
+source = "spec"
+anchor = "a property-block presence byte at offset 20"
+
+[[record]]
+name = "surface_ruled_controls"
+parsed_by = "crates/cadmpeg-codec-f3d/src/design/decode/scopes/surface_ruled.rs"
+kind = "byte"
+section = "Assembly operands"
+anchor = "The [SurfaceRuled controls](../layouts/f3d.md#surface_ruled_controls) follow the header"
+size = 29
+note = "Offsets are relative to the end of the SurfaceRuled scope header."
+
+[[record.field]]
+name = "alternate_face"
+offset = 0
+type = "u8"
+source = "spec"
+anchor = "The alternate-face byte at control offset 0"
+
+[[record.field]]
+name = "mitered_corner"
+offset = 1
+type = "u8"
+source = "spec"
+anchor = "The mitered-corner byte at control offset 1"
+
+[[record.field]]
+name = "zero_byte"
+offset = 2
+type = "u8"
+source = "spec"
+anchor = "Control offset 2 stores a zero byte"
+
+[[record.field]]
+name = "angle_owner_reference"
+offset = 3
+type = "bytes[11]"
+source = "spec"
+anchor = "Marked references at control offsets 3 and 14 name the ruled-angle and ruled-distance parameter owners"
+
+[[record.field]]
+name = "distance_owner_reference"
+offset = 14
+type = "bytes[11]"
+source = "spec"
+anchor = "Marked references at control offsets 3 and 14 name the ruled-angle and ruled-distance parameter owners"
+
+[[record.field]]
+name = "ruled_type"
+offset = 25
+type = "u32"
+endianness = "little"
+source = "spec"
+anchor = "The ruled-type u32 at control offset 25"
+
+[[record]]
 name = "surface_extend_scope_prologue"
 kind = "byte"
 section = "3.1"

@@ -62,7 +62,7 @@ use super::sheet_metal::exact_base_flange_operation;
 use super::sheet_metal::exact_edge_flange_operation;
 use super::sheet_metal::flange_side;
 use super::solid_primitive::exact_solid_primitive;
-use super::surfaces::exact_ruled_surface_operation;
+use super::surface_ruled::exact_ruled_surface_operation;
 use super::surfaces::exact_surface_extend_operation;
 use super::surfaces::exact_surface_offset_operation;
 use super::surfaces::exact_surface_stitch_operation;
@@ -636,6 +636,19 @@ fn decode_header_chunk(
                 super::silhouette_split::decode(ctx, bytes, records, &scope, stream_types, losses)?;
             if let scope::DesignScopePayloadMut::SilhouetteSplit(slot) = scope.payload_mut() {
                 *slot = operation;
+            }
+        }
+        if let scope::DesignScopePayload::SurfaceRuled(operation) = scope.payload() {
+            let direction = super::surface_ruled::direction(
+                ctx,
+                bytes,
+                records,
+                &scope,
+                operation,
+                stream_types,
+            )?;
+            if let Some(operation) = scope.ruled_surface_operation_mut() {
+                operation.direction = direction;
             }
         }
         if matches!(
@@ -2747,16 +2760,13 @@ pub(in crate::design::decode) fn parse_parameter_scope_with_type_guid(
             None
         };
         let ruled_surface_operation = if kind == scope::DesignFeatureKind::SurfaceRuled {
-            match exact_ruled_surface_operation(
+            exact_ruled_surface_operation(
                 bytes,
                 start,
                 paired_at,
                 *reference_count_at,
                 reference_members,
-            ) {
-                Ok(operation) => operation,
-                Err(error) => return Some(Err(error)),
-            }
+            )
         } else {
             None
         };

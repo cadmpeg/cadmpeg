@@ -367,7 +367,9 @@ pub(super) fn validate_construction_operand_groups(ctx: &Ctx, findings: &mut Vec
                         && scope.ruled_surface_operation().is_some_and(|operation| {
                             operation
                                 .edge_group_record_indices
-                                .contains(&group.record_index)
+                                .iter()
+                                .chain(&operation.input_record_indices)
+                                .any(|record_index| *record_index == group.record_index)
                         })
                 }
                 Some(design::DesignFeatureFamily::BoundaryFill) => {

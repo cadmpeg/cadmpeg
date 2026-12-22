@@ -7,7 +7,7 @@ use cadmpeg_core::text::NonBlankString;
 use cadmpeg_ir::design::construction::{kinds, Construction, Relation, Subject};
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::FeatureOperation;
-use cadmpeg_ir::design::names::{NameKind, NativeName, NativeNameValue};
+use cadmpeg_ir::design::names::NameKind;
 use cadmpeg_ir::design::ops::body::{Extract, Kept, PieceForm, Split, SplitMode, SplitTool};
 use cadmpeg_ir::design::ops::shared::Law;
 use cadmpeg_ir::design::ops::surface::{
@@ -386,21 +386,21 @@ fn direction(
     stored: &DesignRuledSurfaceOperation,
     source: &mut Source<'_>,
 ) -> Construction<kinds::Direction> {
-    let pick = stored
-        .direction_entity_id
-        .as_ref()
-        .and_then(|id| NonBlankString::new(id.as_str()))
-        .map(|id| Picked {
-            native: Some(NativeName {
-                codec: cadmpeg_ir::codec_id!("f3d"),
-                value: NativeNameValue::Text(id),
-            }),
-            ..selections::picked(PickTarget::Native { within: None })
-        });
-    let selection = source.selection(pick.into_iter().collect(), "the direction");
+    let direction = stored.direction.as_ref();
+    let selector = source.records(
+        direction.map(|direction| direction.selector_record_index),
+        "the direction",
+    );
+    let resolved = direction.and_then(|direction| {
+        let [x, y, z] = direction.vector.map(FiniteReal::get);
+        UnitVector3::normalized(Vector3::new(x, y, z))
+    });
+    if resolved.is_none() {
+        source.unstated("the vector of the direction");
+    }
     construction(
-        vec![input(selection, Some((Subject::Whole, Relation::Parallel)))],
-        None,
+        vec![input(selector, Some((Subject::Whole, Relation::Parallel)))],
+        resolved,
     )
 }
 
