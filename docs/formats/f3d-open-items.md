@@ -2636,7 +2636,7 @@ The same two-edge ambiguity can remain after the candidate-boundary, deletion, a
 
 **Note.** The decoder retains these members in the native table document. A `default` or `isCustom` value `true` and each member of `cachedRevIds` emit `configuration.member-unassigned`.
 
-### DR-1286. Empty part-number cell of a configuration row
+### DR-4343. Empty part-number cell of a configuration row
 
 **Question.** Does an empty `Part Number` cell of a configuration row state that the part number of the row is the row name?
 
@@ -2648,7 +2648,7 @@ The same two-edge ambiguity can remain after the candidate-boundary, deletion, a
 
 **Note.** The decoder reports `configuration.part-number-name-assumed` for each empty `Part Number` cell of a row that is not active. An empty cell of the active row with a stored part number other than the row name reports `configuration.property-unprojected`.
 
-### DR-1287. Component property sets with a name
+### DR-4343A. Component property sets with a name
 
 **Question.** What do the properties of a component property group with a nonempty set name state, and what do the properties of the empty set name other than `Part Number` and `Description` state?
 
@@ -2660,7 +2660,7 @@ The same two-edge ambiguity can remain after the candidate-boundary, deletion, a
 
 **Note.** The decoder reports `assembly.component-property-unassigned` for each property of a named set, and for each property of the empty set name other than `Part Number` and `Description`.
 
-### DR-1289. Text in the head of a component aggregate
+### DR-4343B. Text in the head of a component aggregate
 
 **Question.** What does the LP-UTF16 text in the head of a component aggregate of type version `20` or `21` state?
 
