@@ -2792,7 +2792,8 @@ mod tests {
         ] {
             let mut scope = null_group[0].clone();
             let alignment = scope.assembly_alignment_mut().unwrap();
-            alignment.joint_code = code.map(|value| Located { value, offset: 90 });
+            alignment.joint_code =
+                code.map(|value| crate::records::identity::Located { value, offset: 90 });
             assert_eq!(super::joint_code_holds(&scope), group_holds, "{code:?}");
             assert_eq!(
                 super::rigid_as_built_kind(&scope),
