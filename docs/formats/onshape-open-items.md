@@ -138,6 +138,11 @@ revolute assembly with a lower angular limit, then an upper angular limit,
 then an angular offset. Repeat with a slider's lower and upper travel limits.
 Compare feature parameters and evaluated connector frames after each change.
 
+Note: Limit rows are visible by mate type. The remaining limit question is
+which connector end owns the bound sign. Bounds use the first-to-second
+reading and charge `assembly.mate-limits-assumed`. No captured file establishes
+an enabled bound.
+
 Note: Nested frames use the part-local reading and charge
 `assembly.mate-frame-assumed`. Unresolved solved sense charges
 `assembly.mate-frame-unresolved`; a planar mate then retains its native

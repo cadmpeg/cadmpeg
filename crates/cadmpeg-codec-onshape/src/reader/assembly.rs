@@ -1512,12 +1512,42 @@ impl Structure<'_, '_> {
             }) {
                 self.report.push_coded(&native, OnshapeLossCode::ExternalReferenceMismatch, "fetched reference version, configuration or final part identity does not match");
             }
+            let diagnostic_key = if local_document {
+                eid
+            } else {
+                fetched
+                    .or_else(|| {
+                        super::external::entries(self.index.manifest).find_map(|(entry, prefix)| {
+                            (entry.get("documentId") == instance.get("documentId")
+                                && entry.get("elementId") == instance.get("elementId"))
+                            .then_some(prefix)
+                        })
+                    })
+                    .unwrap_or(eid)
+            };
             self.report.push_coded(
                 &native,
                 OnshapeLossCode::AssemblyReferenceUnresolved,
                 format!(
-                    "part identity remains unbound at the pinned default configuration; {}",
-                    index::description(instance)
+                    "Part remains unresolved; the Part Studio {}; the requested part id {}; {}.",
+                    if self.studio_infos.contains_key(diagnostic_key) {
+                        "was captured"
+                    } else {
+                        "was not captured"
+                    },
+                    if self
+                        .bodies
+                        .contains_key(&(diagnostic_key.to_owned(), part_id.to_owned()))
+                    {
+                        "is among its final bodies"
+                    } else {
+                        "is not among its final bodies"
+                    },
+                    if local_document {
+                        "the local reference cannot bind a unique final body".to_owned()
+                    } else {
+                        super::external::unresolved(self.index.manifest, instance)
+                    }
                 ),
             );
             product.unstated = Some(cadmpeg_ir::topology::Unstated::Members);

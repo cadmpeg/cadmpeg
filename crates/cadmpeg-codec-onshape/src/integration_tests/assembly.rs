@@ -510,11 +510,12 @@ fn a_repeated_mate_id_is_given_up_only_where_its_content_differs() {
 #[test]
 fn fetched_external_part_binds_final_part_id() {
     use std::io::{Cursor, Write};
-    for (version, fetched, format, bound) in [
-        ("v", true, 1, true),
-        ("other", true, 1, false),
-        ("v", false, 1, false),
-        ("v", true, 0, false),
+    for (version, fetched, format, part_id, bound) in [
+        ("v", true, 1, "part", true),
+        ("other", true, 1, "part", false),
+        ("v", false, 1, "part", false),
+        ("v", true, 0, "part", false),
+        ("v", true, 1, "different-part", false),
     ] {
         let mut definition = definition();
         for pointer in ["/rootAssembly/instances", "/parts"] {
@@ -524,6 +525,7 @@ fn fetched_external_part_binds_final_part_id() {
                 .as_array_mut()
                 .unwrap()
             {
+                row["partId"] = json!(part_id);
                 row["documentId"] = json!("remote");
                 row["documentVersion"] = json!(version);
                 row["configuration"] = json!("Yj0yO2E9MQ==");

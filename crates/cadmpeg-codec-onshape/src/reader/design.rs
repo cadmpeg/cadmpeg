@@ -39,7 +39,7 @@ pub(in crate::reader) mod assembly;
 mod constraints;
 mod operation;
 mod options;
-mod parameters;
+pub(super) mod parameters;
 mod sketches;
 
 /// What the reader reads of a feature record.
