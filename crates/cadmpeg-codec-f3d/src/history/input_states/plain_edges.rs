@@ -122,6 +122,9 @@ pub(super) struct PlainEdges {
     /// The faces that share their surface with no other face.
     alone: HashSet<i64>,
     planes: PlaneOrder,
+    /// Whether the surface of a face of the state is not known. Such a face can
+    /// lie in any plane.
+    has_unread_face: bool,
 }
 
 impl PlainEdges {
@@ -146,6 +149,12 @@ impl PlainEdges {
                 edges.push(coedge.edge);
             }
         }
+        let sampled = topology
+            .face_samples
+            .iter()
+            .map(|sample| sample.face)
+            .collect::<HashSet<_>>();
+        index.has_unread_face = topology.faces.iter().any(|face| !sampled.contains(face));
         for sample in &topology.face_samples {
             if let HistoricalFaceSurface::Plane(plane) = &sample.surface {
                 let side = Side::new(plane, sample.reversed);
@@ -203,7 +212,8 @@ impl PlainEdges {
         let (Some(first), Some(second)) = (self.sides.get(one), self.sides.get(other)) else {
             return false;
         };
-        if one == other
+        if self.has_unread_face
+            || one == other
             || !self.closed.contains(one)
             || !self.closed.contains(other)
             || !self.alone.contains(one)

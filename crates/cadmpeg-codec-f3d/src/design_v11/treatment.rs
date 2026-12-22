@@ -490,6 +490,13 @@ fn assume_bevels(stored: &DesignChamferScope, sets: &[BevelSet<'_>], source: &mu
     }
 }
 
+/// Whether the feature has parameters of each of the roles `current` and none
+/// of the roles `older`.
+fn holds_only(source: &Source<'_>, current: &[&str], older: &[&str]) -> bool {
+    current.iter().all(|role| !source.held(role).is_empty())
+        && older.iter().all(|role| source.held(role).is_empty())
+}
+
 fn bevel_set(set: BevelSet<'_>, source: &mut Source<'_>) -> ChamferSet {
     let BevelSet {
         group,
@@ -522,19 +529,29 @@ fn bevel_set(set: BevelSet<'_>, source: &mut Source<'_>) -> ChamferSet {
         source.unstated("the size of a set");
     }
     let sided = matches!(bevel, Bevel::Distances(_) | Bevel::DistanceAngle(_));
-    let settled = !shared
+    let rotate_angle = holds_only(source, &["Rotate Angle"], &["rotateAngle", "Angle"]);
+    let named = match bevel {
+        Bevel::Distances(_) => holds_only(
+            source,
+            &["Distance 1", "Distance 2"],
+            &["leftDistance", "rightDistance"],
+        ),
+        Bevel::DistanceAngle(_) => {
+            rotate_angle && holds_only(source, &["Distance"], &["leftDistance"])
+        }
+        Bevel::Distance(_) | Bevel::Unread => false,
+    };
+    let settled = named
+        && !shared
         && reversed.is_some()
         && group.is_some_and(|group| source.read.one_plain_edge(source.scope, group));
     if sided && !settled {
         source.assume(
             F3dLossCode::ChamferReferenceFaceAssumed,
-            "the first size of a set that is not known to treat one convex edge between two unsplit plane faces is read as the size on its reference face (DR-341)",
+            "the first size of a set that is not known to treat one convex edge between two unsplit plane faces, or whose parameters do not have the current names, is read as the size on its reference face (DR-341)",
         );
     }
-    let rotate_angle = !source.held("Rotate Angle").is_empty()
-        && source.held("rotateAngle").is_empty()
-        && source.held("Angle").is_empty();
-    if matches!(size, Some(ChamferSize::DistanceAngle { .. })) && !(settled && rotate_angle) {
+    if matches!(size, Some(ChamferSize::DistanceAngle { .. })) && !settled {
         source.assume(
             F3dLossCode::ChamferAngleReferenceAssumed,
             "the stored angle is read as the angle from the face of the distance (DR-343)",

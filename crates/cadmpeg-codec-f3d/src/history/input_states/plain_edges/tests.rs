@@ -58,6 +58,7 @@ fn prism(outline: &[[f64; 2]]) -> AsmHistoricalTopology {
     };
     let held = (0..points.len()).map(id);
     AsmHistoricalTopology {
+        faces: (0..faces.len()).map(id).collect(),
         coedge_topology: coedges.collect::<Vec<_>>().into(),
         face_loops: (0..faces.len())
             .map(|face| relation(id(face), vec![id(face)]))
@@ -224,7 +225,9 @@ fn two_bodies(one: &[[f64; 2]], other: &[[f64; 2]]) -> AsmHistoricalTopology {
         held.point += SHIFT;
         held
     }));
+    let more_faces = second.faces.iter().map(|face| face + SHIFT);
     AsmHistoricalTopology {
+        faces: first.faces.iter().copied().chain(more_faces).collect(),
         coedge_topology: coedges.into(),
         face_loops: relations(&first.face_loops, &second.face_loops).into(),
         shell_faces: relations(&first.shell_faces, &second.shell_faces).into(),
@@ -279,6 +282,24 @@ fn a_far_face_with_a_normal_in_tolerance_shares_the_plane() {
     ];
     let state = two_bodies(&block(0.0, 15.0, 0.0, 10.0), &far);
     assert_eq!(plain(&state, 4), [0, 1]);
+}
+
+/// A face of another body whose surface is not read can lie in the plane of any
+/// face.
+#[test]
+fn no_edge_is_plain_beside_a_face_of_an_unread_surface() {
+    let first = block(0.0, 15.0, 0.0, 10.0);
+    let mut state = two_bodies(&first, &block(25.0, 40.0, -5.0, 12.0));
+    assert_eq!(plain(&state, 4), [0, 1, 2, 3]);
+    // Face 1002 is the top of the second block.
+    state.face_samples = state
+        .face_samples
+        .iter()
+        .filter(|sample| sample.face != 1002)
+        .cloned()
+        .collect::<Vec<_>>()
+        .into();
+    assert!(plain(&state, 4).is_empty());
 }
 
 /// A boundary edge on a curved face can leave the hull of its ends.

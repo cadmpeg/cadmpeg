@@ -18,9 +18,25 @@ const ONE: Treated = Treated {
     face_group: false,
 };
 
-/// A Chamfer of one set of `spec`, whose angle has the source kind
-/// `angle_role`.
-fn sided(treated: Treated, spec: &Value, angle_role: Option<&str>) -> Stated {
+const DISTANCES: [&str; 2] = ["Distance 1", "Distance 2"];
+
+fn two_distances() -> Value {
+    cadmpeg_core::json!({
+        "kind": "two_distances",
+        "first_owner_record_index": 20, "second_owner_record_index": 24
+    })
+}
+
+fn distance_angle() -> Value {
+    cadmpeg_core::json!({
+        "kind": "distance_angle",
+        "distance_owner_record_index": 20, "angle_owner_record_index": 24
+    })
+}
+
+/// A Chamfer of one set of `spec`, whose parameters have the source kinds
+/// `roles`.
+fn sided(treated: Treated, spec: &Value, roles: [&str; 2]) -> Stated {
     let mut scope = chamfer_scope(&cadmpeg_core::json!([bevel(200, 100, spec)]));
     scope
         .try_edit(|draft| {
@@ -49,10 +65,15 @@ fn sided(treated: Treated, spec: &Value, angle_role: Option<&str>) -> Stated {
     let mut document = Document::new([scope])
         .groups(std::iter::once(edges).chain(faces))
         .owners([(20, 0.1), (24, 0.5)]);
-    if let Some(role) = angle_role {
+    for role in roles {
+        let quantity = if role.ends_with("Angle") {
+            Quantity::ANGLE
+        } else {
+            Quantity::LENGTH
+        };
         document = document.parameter(
             role,
-            ValueKind::Quantity(Quantity::ANGLE),
+            ValueKind::Quantity(quantity),
             cadmpeg_ir::design::parameter::ParameterValue::Number(FiniteReal::new(0.5).unwrap()),
         );
     }
@@ -61,10 +82,6 @@ fn sided(treated: Treated, spec: &Value, angle_role: Option<&str>) -> Stated {
 
 #[test]
 fn the_reference_side_of_one_plain_edge_is_no_assumption() {
-    let distances = cadmpeg_core::json!({
-        "kind": "two_distances",
-        "first_owner_record_index": 20, "second_owner_record_index": 24
-    });
     for (treated, assumed) in [
         (ONE, false),
         (
@@ -89,7 +106,7 @@ fn the_reference_side_of_one_plain_edge_is_no_assumption() {
             true,
         ),
     ] {
-        let stated = sided(treated, &distances, None);
+        let stated = sided(treated, &two_distances(), DISTANCES);
         assert_eq!(
             stated.noted(F3dLossCode::ChamferReferenceFaceAssumed),
             assumed,
@@ -105,10 +122,6 @@ fn the_reference_side_of_one_plain_edge_is_no_assumption() {
 
 #[test]
 fn a_rotate_angle_at_one_plain_edge_is_no_assumption() {
-    let angle = cadmpeg_core::json!({
-        "kind": "distance_angle",
-        "distance_owner_record_index": 20, "angle_owner_record_index": 24
-    });
     let chained = Treated {
         slots: &[7, 8],
         ..ONE
@@ -119,11 +132,36 @@ fn a_rotate_angle_at_one_plain_edge_is_no_assumption() {
         (ONE, "Angle", true),
         (chained, "Rotate Angle", true),
     ] {
-        let stated = sided(treated, &angle, Some(role));
+        let stated = sided(treated, &distance_angle(), ["Distance", role]);
         assert_eq!(
             stated.noted(F3dLossCode::ChamferAngleReferenceAssumed),
             assumed,
             "{treated:?} {role}"
+        );
+    }
+}
+
+/// The saves that show the side have the current parameter names.
+#[test]
+fn the_reference_side_under_older_parameter_names_is_an_assumption() {
+    for (spec, roles, assumed) in [
+        (two_distances(), DISTANCES, false),
+        (two_distances(), ["leftDistance", "rightDistance"], true),
+        (distance_angle(), ["Distance", "Rotate Angle"], false),
+        (distance_angle(), ["leftDistance", "Rotate Angle"], true),
+        (distance_angle(), ["leftDistance", "rotateAngle"], true),
+        (distance_angle(), ["Distance", "Angle"], true),
+    ] {
+        let stated = sided(ONE, &spec, roles);
+        assert_eq!(
+            stated.noted(F3dLossCode::ChamferReferenceFaceAssumed),
+            assumed,
+            "{roles:?}"
+        );
+        assert_eq!(
+            chamfer(&stated).sets[0].flip,
+            Some(Dimension::Literal(true)),
+            "{roles:?}"
         );
     }
 }
