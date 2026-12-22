@@ -285,6 +285,8 @@ pub(crate) enum SldprtLossCode {
     FeatureMirroredPartLinkUnread,
     /// A saved body's source part, configuration and placement are unread.
     FeatureSavedBodyLinkUnread,
+    /// An inserted part's source part, configuration and placement are unread.
+    FeatureInsertedPartLinkUnread,
     /// Imported base-body readings disagree between lanes or histories, or the feature already holds a value.
     FeatureImportedHeadLaneDisagreement,
     /// The attribute feature has no complete design operation.
@@ -481,6 +483,12 @@ pub(crate) enum SldprtLossCode {
     FeatureBodyPathAmbiguous,
     /// Face or procedural construction references an untyped support surface.
     GeometryFaceSupportSurfaceUntyped,
+    /// The faces on a spindle torus do not select one sheet, so the surface
+    /// carries no sheet selection.
+    SurfaceTorusSheetUnresolved,
+    /// The boundary of the faces on a spindle torus lies outside its tolerance
+    /// of both sheets; the nearer sheet is assumed.
+    SurfaceTorusSheetAssumed,
     /// A rolling-ball blend face has no solved cache; it keeps its construction.
     GeometryBlendCacheUnsolved,
     /// Edge references an untyped support curve carried opaque.
@@ -1229,6 +1237,7 @@ impl SldprtLossCode {
             Self::FeatureImportedSurfaceAssumed => "feature.imported-surface-assumed",
             Self::FeatureMirroredPartLinkUnread => "feature.mirrored-part-link-unread",
             Self::FeatureSavedBodyLinkUnread => "feature.saved-body-link-unread",
+            Self::FeatureInsertedPartLinkUnread => "feature.inserted-part-link-unread",
             Self::FeatureImportedHeadLaneDisagreement => "feature.imported-head-lane-disagreement",
             Self::FeatureAttributeNativeRetained => "feature.attribute-native-retained",
             Self::FeatureSketchPictureNativeRetained => "feature.sketch-picture-native-retained",
@@ -1303,6 +1312,8 @@ impl SldprtLossCode {
             Self::FeatureEdgeTerminalUnresolved => "feature.edge-terminal-unresolved",
             Self::FeatureBodyPathAmbiguous => "feature.body-path-ambiguous",
             Self::GeometryFaceSupportSurfaceUntyped => "geometry.face-support-surface-untyped",
+            Self::SurfaceTorusSheetUnresolved => "surface.torus-sheet-unresolved",
+            Self::SurfaceTorusSheetAssumed => "surface.torus-sheet-assumed",
             Self::GeometryBlendCacheUnsolved => "geometry.blend-cache-unsolved",
             Self::GeometryEdgeSupportCurveUntyped => "geometry.edge-support-curve-untyped",
             Self::GeometryChartSeamCrossingAssumed => "geometry.chart-seam-crossing-assumed",
@@ -1684,6 +1695,7 @@ impl SldprtLossCode {
             | Self::FeatureImportedSurfaceAssumed
             | Self::FeatureMirroredPartLinkUnread
             | Self::FeatureSavedBodyLinkUnread
+            | Self::FeatureInsertedPartLinkUnread
             | Self::FeatureImportedHeadLaneDisagreement
             | Self::FeatureAttributeNativeRetained
             | Self::FeatureSketchPictureNativeRetained
@@ -1750,6 +1762,8 @@ impl SldprtLossCode {
             | Self::FeatureEdgeTerminalUnresolved
             | Self::FeatureBodyPathAmbiguous
             | Self::GeometryFaceSupportSurfaceUntyped
+            | Self::SurfaceTorusSheetUnresolved
+            | Self::SurfaceTorusSheetAssumed
             | Self::GeometryBlendCacheUnsolved
             | Self::GeometryEdgeSupportCurveUntyped
             | Self::GeometryChartSeamCrossingAssumed
@@ -2138,9 +2152,12 @@ impl SldprtLossCode {
             Self::GeometryCarrierApproximated | Self::GeometryIntersectionTerminatorAbsent => {
                 LossTaxonomy::ProceduralReduced
             }
-            Self::GeometryBlendCacheUnsolved => LossTaxonomy::DecodeDiagnostic,
+            Self::GeometryBlendCacheUnsolved | Self::SurfaceTorusSheetAssumed => {
+                LossTaxonomy::DecodeDiagnostic
+            }
             Self::TopologyGraphNotTransferred => LossTaxonomy::TopologyNotTransferred,
             Self::GeometryFaceSupportSurfaceUntyped
+            | Self::SurfaceTorusSheetUnresolved
             | Self::GeometryEdgeSupportCurveUntyped
             | Self::GeometryChartSeamCrossingAssumed
             | Self::GeometryTolerantEdgeCurveUnread
@@ -2253,6 +2270,7 @@ impl SldprtLossCode {
             | Self::FeatureImportedSurfaceAssumed
             | Self::FeatureMirroredPartLinkUnread
             | Self::FeatureSavedBodyLinkUnread
+            | Self::FeatureInsertedPartLinkUnread
             | Self::FeatureImportedHeadLaneDisagreement
             | Self::FeatureAttributeNativeRetained
             | Self::FeatureSketchPictureNativeRetained
@@ -2571,6 +2589,7 @@ mod tests {
                 "feature.imported-surface-assumed",
                 "feature.mirrored-part-link-unread",
                 "feature.saved-body-link-unread",
+                "feature.inserted-part-link-unread",
                 "feature.imported-head-lane-disagreement",
                 "feature.attribute-native-retained",
                 "feature.sketch-picture-native-retained",
@@ -2639,6 +2658,8 @@ mod tests {
                 "feature.edge-terminal-unresolved",
                 "feature.body-path-ambiguous",
                 "geometry.face-support-surface-untyped",
+                "surface.torus-sheet-unresolved",
+                "surface.torus-sheet-assumed",
                 "geometry.blend-cache-unsolved",
                 "geometry.edge-support-curve-untyped",
                 "geometry.chart-seam-crossing-assumed",

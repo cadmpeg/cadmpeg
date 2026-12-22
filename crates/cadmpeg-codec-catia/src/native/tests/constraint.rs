@@ -15,8 +15,7 @@ use crate::test_support::test_formula::{
     standard_catpart_with_range_interval, standard_catpart_with_two_selector_value,
 };
 use crate::test_support::test_object_graph::{
-    catalog_stream, entity_table_record_with_definition_and_value, object_graph_from_records,
-    object_graph_record,
+    catalog_stream, paired_object_graph, payload_reference, SeparatorField,
 };
 use crate::CatiaCodec;
 
@@ -123,29 +122,22 @@ fn native_namespace_types_dimension_constraint_ranges() {
         let value = [
             0x32, 4, 0, 0, 0, 0x82, 0xe8, 0xe0, 0x07, 0x37, 0x81, 0xfe, 0x32, 5, 0, 0, 0, 0xfe,
         ];
-        let mut range_entity = entity_table_record_with_definition_and_value(1, &[0x01], &value);
+        let range_field = SeparatorField::new(0x04, 0xa4, 1, 4, None);
+        let mut range_entity = range_field.entity_record(1, &value);
         range_entity[6] = 2;
         range_entity.extend_from_slice(&suffix);
         let range_len = u32::try_from(range_entity.len()).expect("bounded range entity");
         range_entity[2..6].copy_from_slice(&range_len.to_le_bytes());
-        let mut stream = range_entity;
-        stream.extend(entity_table_record_with_definition_and_value(
-            2,
-            &[0x01],
-            &[0xfe],
-        ));
-        let mut reference_payload = [0x81, 0x81].repeat(reference_count);
+        let mut reference_payload = payload_reference(1).repeat(reference_count);
         reference_payload.push(0xfe);
-        let reference_head = if storage_reference {
-            vec![0x04, 0x01, 0x82, 0x84, 0x81]
-        } else {
-            vec![0x04, 0x01, 0x82, 0x84]
-        };
-        stream.push(0xde);
-        stream.extend(object_graph_from_records(&[
-            object_graph_record(&[0x04, 0x01, 0x81, 0x84], &[0xfe]),
-            object_graph_record(&reference_head, &reference_payload),
-        ]));
+        let reference_field = SeparatorField::new(0x04, 0xa4, 2, 4, storage_reference.then_some(1));
+        let mut stream = paired_object_graph(
+            [range_entity, reference_field.entity_record(2, &[0xfe])],
+            &[
+                range_field.object_record(&[0xfe]),
+                reference_field.object_record(&reference_payload),
+            ],
+        );
         stream.extend(catalog_stream(&[
             "CATCatalogManager",
             "catalogManager",
