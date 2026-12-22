@@ -2,6 +2,7 @@
 use super::feature_sources::{FeatureSources, SourcedFeature};
 use super::operations::feature_inline_operation_fields;
 use super::scalars::FeatureObjectNames;
+use super::selections::edge_owners::OwnerFeatures;
 use crate::classification::{native_object_class, NativeClassKind};
 use crate::design_read::nodes::{Node, Role};
 use crate::records::{
@@ -68,15 +69,6 @@ pub(super) fn component_path_features<'a>(
     result
 }
 
-pub(super) fn component_path_consumer<'a>(
-    features: &FeatureSources<'a>,
-    consumer_ref: &str,
-) -> Option<SourcedFeature<'a>> {
-    features
-        .iter()
-        .find(|consumer| consumer.feature.id == consumer_ref)
-}
-
 pub(super) fn component_feature_precedes(
     feature: SourcedFeature<'_>,
     consumer: SourcedFeature<'_>,
@@ -93,31 +85,30 @@ pub(super) fn component_feature_precedes(
     }
 }
 
+/// The features that `components` name and that precede the consumer, in path
+/// order.
 pub(super) fn component_path_input_features(
     components: &[FeatureInputComponentPathEntry],
-    features: &FeatureSources<'_>,
+    features: &OwnerFeatures<'_>,
     consumer_ref: &str,
 ) -> Vec<String> {
-    let mut producers = component_path_features(components, features.iter());
-    if producers.is_empty() {
-        return producers;
-    }
-    let Some(consumer) = component_path_consumer(features, consumer_ref) else {
+    let Some(consumer) = features.first_by_id(consumer_ref) else {
         return Vec::new();
     };
-    let mut retained = 0;
-    for index in 0..producers.len() {
-        let found = features
-            .iter()
-            .find(|feature| feature.feature.id == producers[index]);
-        if let Some(feature) = found {
-            if component_feature_precedes(feature, consumer) {
-                producers.swap(retained, index);
-                retained += 1;
-            }
+    let mut producers: Vec<String> = Vec::new();
+    for component in components {
+        let Some(producer) = View::u32_le_at(component.type_signature.as_ref(), 4)
+            .and_then(|source| features.unique_by_source(source))
+            .and_then(|producer| features.first_by_id(producer.feature.id.as_str()))
+        else {
+            continue;
+        };
+        if component_feature_precedes(producer, consumer)
+            && !producers.contains(&producer.feature.id)
+        {
+            producers.push(producer.feature.id.clone());
         }
     }
-    producers.truncate(retained);
     producers
 }
 

@@ -12,18 +12,18 @@
 //! transformation whose steps bind a dependent parameter. An override with
 //! no expression whose value it clears states nothing, so it is removed.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use super::eval::{
     cache_value, check_types, evaluate, kind_type, kind_value, EvalError, ExpressionSite, Type,
     Value,
 };
 use super::history::{currents, Context, Currents, Dependents, Graph, History};
-use super::resolve::ParameterOverrides;
+use super::resolve::{ParameterOverrides, ParameterRecords};
 use super::wire::{clear_measures, clear_transformations, reads, rewrite};
 use super::{DependencyNode, EditError, Literal, ParameterDrivers};
 use crate::design::configuration::{
-    ArrangementRef, DesignConfiguration, Overrides, ParameterOverride, Stated,
+    ArrangementRef, DesignConfiguration, ParameterOverride, Stated,
 };
 use crate::design::dimension::{ParameterRef, RefTarget};
 use crate::design::evaluation::EvaluationStatus;
@@ -40,8 +40,10 @@ use crate::CadIr;
 
 /// The outcome of one attempt to recompute a cache.
 enum Attempt {
-    /// A reference names a cache that is itself still to be recomputed.
-    Blocked,
+    /// A reference names a cache that is itself still to be recomputed: the
+    /// first such parameter that the evaluation reads. The attempt has the
+    /// same outcome until that cache is recomputed.
+    Blocked(ParameterId),
     /// The recomputed cache, or `None` where it cannot be recomputed.
     Done(Option<ParameterValue>),
 }
@@ -99,21 +101,21 @@ fn attempt(
     let (Expression::Neutral(Neutral(node)), Some(kind)) = (expression, kind) else {
         return Attempt::Done(None);
     };
-    let mut blocked = false;
+    let mut blocked = None;
     let result = evaluate(
         node,
         &mut |reference: &ParameterRef| match &reference.target {
             RefTarget::Parameter(_) if reference.through.is_some() => None,
             RefTarget::Parameter(target) if pending.contains(target) => {
-                blocked = true;
+                blocked = Some(target.clone());
                 None
             }
             RefTarget::Parameter(target) => value_of(target),
             RefTarget::External { .. } => None,
         },
     );
-    if blocked {
-        return Attempt::Blocked;
+    if let Some(target) = blocked {
+        return Attempt::Blocked(target);
     }
     Attempt::Done(result.ok().and_then(|value| kind_value(kind, value).ok()))
 }
@@ -182,25 +184,9 @@ impl CadIr {
         cache_value(record.kind.as_ref()?, cache)
     }
 
-    /// A parameter's cache as an expression value, where `levels` are the
-    /// parameter overrides that apply, nearest first, and `stated` what else
-    /// they state (§5.13).
-    fn cache_over_levels(
-        &self,
-        parameter: &ParameterId,
-        levels: &[&ParameterOverrides],
-        stated: Stated,
-    ) -> Option<Value> {
-        let record = self.design_parameter(parameter).ok()?;
-        cache_value(
-            record.kind.as_ref()?,
-            self.cache_over(record, levels, stated)?,
-        )
-    }
-
     /// A configuration and its ancestors, nearest first; none for the base.
     /// `None` where the configuration does not resolve.
-    fn chain_of(
+    pub(super) fn chain_of(
         &self,
         configuration: Option<&ConfigurationId>,
     ) -> Option<Vec<&DesignConfiguration>> {
@@ -219,12 +205,13 @@ impl CadIr {
     /// parameter's scope does not hold.
     fn occurrence_cache(
         &self,
+        records: &ParameterRecords<'_>,
         scope: &DesignScope,
         occurrence: &OccurrenceId,
         parameter: &ParameterId,
         entries: &ParameterOverrides,
     ) -> Option<Value> {
-        let record = self.design_parameter(parameter).ok()?;
+        let record = records.parameter(parameter)?;
         let prototype = &record.scope;
         let configuration = match self.occurrence_configuration(scope, occurrence).ok()? {
             None => self.active_configuration_of(prototype).ok()?.cloned(),
@@ -276,7 +263,7 @@ impl CadIr {
                     .iter()
                     .any(|arrangement| !arrangement.overrides.occurrences.is_empty()),
         };
-        self.cache_over_levels(parameter, &levels, stated)
+        cache_over_levels(records, parameter, &levels, stated)
     }
 
     /// [`Editor::set_dimension`](super::Editor::set_dimension) on the
@@ -576,30 +563,36 @@ impl CadIr {
             .filter(|parameter| index.contains_key(*parameter))
             .cloned()
             .collect();
-        loop {
+        let mut first: HashMap<ParameterId, usize> = HashMap::with_capacity(index.len());
+        for (at, parameter) in self.design.parameters.iter().enumerate() {
+            first.entry(parameter.id.clone()).or_insert(at);
+        }
+        let mut round: Vec<ParameterId> = pending.iter().cloned().collect();
+        let mut waiting: BTreeMap<ParameterId, Vec<ParameterId>> = BTreeMap::new();
+        while !round.is_empty() {
             let mut done = Vec::new();
-            for parameter in &pending {
-                let record = &self.design.parameters[index[parameter]];
+            for parameter in round.drain(..) {
+                let record = &self.design.parameters[index[&parameter]];
                 let outcome = match &record.definition {
                     ParameterDefinition::Expression(expression) => {
                         attempt(expression, record.kind.as_ref(), &pending, &|target| {
-                            self.cache_in(target, None)
+                            let record = &self.design.parameters[*first.get(target)?];
+                            cache_value(record.kind.as_ref()?, record.value.as_ref()?)
                         })
                     }
                     ParameterDefinition::Driven
                     | ParameterDefinition::Assigned(_)
                     | ParameterDefinition::Unset => Attempt::Done(None),
                 };
-                if let Attempt::Done(value) = outcome {
-                    done.push((parameter.clone(), value));
+                match outcome {
+                    Attempt::Done(value) => done.push((parameter, value)),
+                    Attempt::Blocked(by) => waiting.entry(by).or_default().push(parameter),
                 }
-            }
-            if done.is_empty() {
-                break;
             }
             for (parameter, value) in done {
                 self.design.parameters[index[&parameter]].value = value;
                 pending.remove(&parameter);
+                round.extend(waiting.remove(&parameter).into_iter().flatten());
             }
         }
         for parameter in pending {
@@ -611,31 +604,44 @@ impl CadIr {
     /// that has a neutral expression it can evaluate, clears the value of
     /// every other one, and removes an override left with neither.
     fn recompute_overrides(&mut self, targets: &BTreeSet<ParameterId>) {
-        let mut order: Vec<(usize, usize)> = Vec::new();
+        let records = ParameterRecords::new(&self.design.parameters, &self.design.programs);
+        let mut position = HashMap::with_capacity(self.design.configurations.len());
         for (at, configuration) in self.design.configurations.iter().enumerate() {
-            let depth = self
-                .design
-                .configuration_chain(&configuration.id)
-                .map_or(0, |chain| chain.len());
-            order.push((depth, at));
+            position.entry(&configuration.id).or_insert(at);
+        }
+        // Settling changes no parent, so each chain keeps its places.
+        let mut order: Vec<(usize, usize, Option<Vec<usize>>)> = Vec::new();
+        for (at, configuration) in self.design.configurations.iter().enumerate() {
+            let chain = self.design.configuration_chain(&configuration.id).ok();
+            let places: Option<Vec<usize>> =
+                chain.map(|chain| chain.iter().map(|level| position[&level.id]).collect());
+            order.push((places.as_ref().map_or(0, Vec::len), at, places));
         }
         order.sort_unstable();
-        for (_, at) in order {
-            let configuration = &self.design.configurations[at];
-            let chain = self.chain_of(Some(&configuration.id));
-            let updated =
-                self.settle_overrides(&configuration.overrides, targets, &|target, entries| {
+        for (_, at, places) in order {
+            let configurations = &self.design.configurations;
+            let chain: Option<Vec<&DesignConfiguration>> =
+                places.map(|places| places.into_iter().map(|at| &configurations[at]).collect());
+            let updated = Self::settle_overrides(
+                &records,
+                &configurations[at].overrides.parameters,
+                targets,
+                &|target, entries| {
                     let (_, parents) = chain.as_deref()?.split_first()?;
                     let levels = stack(entries, &parameter_levels(parents));
-                    self.cache_over_levels(target, &levels, Stated::of(chain.as_deref()?))
-                });
+                    cache_over_levels(&records, target, &levels, Stated::of(chain.as_deref()?))
+                },
+            );
             self.design.configurations[at].overrides.parameters = updated;
         }
         for at in 0..self.design.arrangements.len() {
             let arrangement = &self.design.arrangements[at];
             let chain = self.chain_of(arrangement.configuration.as_ref());
-            let updated =
-                self.settle_overrides(&arrangement.overrides, targets, &|target, entries| {
+            let updated = Self::settle_overrides(
+                &records,
+                &arrangement.overrides.parameters,
+                targets,
+                &|target, entries| {
                     let chain = chain.as_deref()?;
                     let stated = Stated {
                         anything: true,
@@ -643,8 +649,9 @@ impl CadIr {
                             || !arrangement.overrides.occurrences.is_empty(),
                     };
                     let levels = stack(entries, &parameter_levels(chain));
-                    self.cache_over_levels(target, &levels, stated)
-                });
+                    cache_over_levels(&records, target, &levels, stated)
+                },
+            );
             self.design.arrangements[at].overrides.parameters = updated;
         }
         for scope in 0..self.design.scopes.len() {
@@ -654,16 +661,15 @@ impl CadIr {
                 .cloned()
                 .collect();
             for occurrence in occurrences {
-                let overrides = Overrides {
-                    parameters: self.design.scopes[scope].occurrences[&occurrence]
-                        .parameters
-                        .clone(),
-                    ..Overrides::default()
-                };
                 let holder = &self.design.scopes[scope];
-                let updated = self.settle_overrides(&overrides, targets, &|target, own| {
-                    self.occurrence_cache(holder, &occurrence, target, own)
-                });
+                let updated = Self::settle_overrides(
+                    &records,
+                    &holder.occurrences[&occurrence].parameters,
+                    targets,
+                    &|target, own| {
+                        self.occurrence_cache(&records, holder, &occurrence, target, own)
+                    },
+                );
                 if let Some(design) = self.design.scopes[scope].occurrences.get_mut(&occurrence) {
                     design.parameters = updated;
                 }
@@ -676,12 +682,12 @@ impl CadIr {
     /// it stands: the map's own entry where it states the parameter, else the
     /// value the map's level resolves over (§5.13).
     fn settle_overrides(
-        &self,
-        overrides: &Overrides,
+        records: &ParameterRecords<'_>,
+        overrides: &ParameterOverrides,
         targets: &BTreeSet<ParameterId>,
         cache: &dyn Fn(&ParameterId, &ParameterOverrides) -> Option<Value>,
     ) -> BTreeMap<ParameterId, ParameterOverride> {
-        let mut map = overrides.parameters.clone();
+        let mut map = overrides.clone();
         let mut pending: BTreeSet<ParameterId> = map
             .keys()
             .filter(|parameter| targets.contains(*parameter))
@@ -692,37 +698,38 @@ impl CadIr {
             .filter_map(|parameter| {
                 Some((
                     parameter.clone(),
-                    self.design_parameter(parameter).ok()?.kind.clone()?,
+                    records.parameter(parameter)?.kind.clone()?,
                 ))
             })
             .collect();
-        loop {
+        let mut round: Vec<ParameterId> = pending.iter().cloned().collect();
+        let mut waiting: BTreeMap<ParameterId, Vec<ParameterId>> = BTreeMap::new();
+        while !round.is_empty() {
             let mut done = Vec::new();
-            for parameter in &pending {
-                let Some(kind) = kinds.get(parameter) else {
-                    done.push((parameter.clone(), None));
+            for parameter in round.drain(..) {
+                let Some(kind) = kinds.get(&parameter) else {
+                    done.push((parameter, None));
                     continue;
                 };
                 let Some(expression) = map
-                    .get(parameter)
+                    .get(&parameter)
                     .and_then(|entry| entry.expression.as_ref())
                 else {
-                    done.push((parameter.clone(), None));
+                    done.push((parameter, None));
                     continue;
                 };
                 let value_of = |target: &ParameterId| cache(target, &map);
-                if let Attempt::Done(value) = attempt(expression, Some(kind), &pending, &value_of) {
-                    done.push((parameter.clone(), value));
+                match attempt(expression, Some(kind), &pending, &value_of) {
+                    Attempt::Done(value) => done.push((parameter, value)),
+                    Attempt::Blocked(by) => waiting.entry(by).or_default().push(parameter),
                 }
-            }
-            if done.is_empty() {
-                break;
             }
             for (parameter, value) in done {
                 if let Some(entry) = map.get_mut(&parameter) {
                     entry.value = value;
                 }
                 pending.remove(&parameter);
+                round.extend(waiting.remove(&parameter).into_iter().flatten());
             }
             map.retain(|_, entry| entry.expression.is_some() || entry.value.is_some());
         }
@@ -736,6 +743,22 @@ impl CadIr {
     }
 }
 
+/// A parameter's cache as an expression value, where `levels` are the
+/// parameter overrides that apply, nearest first, and `stated` what else they
+/// state (§5.13).
+fn cache_over_levels(
+    records: &ParameterRecords<'_>,
+    parameter: &ParameterId,
+    levels: &[&ParameterOverrides],
+    stated: Stated,
+) -> Option<Value> {
+    let record = records.parameter(parameter)?;
+    cache_value(
+        record.kind.as_ref()?,
+        records.cache_over(record, levels, stated)?,
+    )
+}
+
 /// `own` above `below`, nearest first.
 fn stack<'a>(
     own: &'a ParameterOverrides,
@@ -747,7 +770,9 @@ fn stack<'a>(
 }
 
 /// The parameter overrides of a configuration chain, nearest first.
-fn parameter_levels<'a>(chain: &[&'a DesignConfiguration]) -> Vec<&'a ParameterOverrides> {
+pub(super) fn parameter_levels<'a>(
+    chain: &[&'a DesignConfiguration],
+) -> Vec<&'a ParameterOverrides> {
     chain
         .iter()
         .map(|level| &level.overrides.parameters)

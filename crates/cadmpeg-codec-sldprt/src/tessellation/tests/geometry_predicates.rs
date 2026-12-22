@@ -66,7 +66,7 @@ fn planar_trim_accepts_concave_simple_loops_and_rejects_crossings() {
     ];
     assert!(is_simple_polygon(&concave, CONTAINMENT_TOLERANCE));
     assert!(PlanarHole::polygon(
-        concave.clone(),
+        super::super::TrimPolygon::new(concave.clone()),
         CONTAINMENT_TOLERANCE,
         &WorkBudget::new(usize::MAX)
     )
@@ -174,4 +174,46 @@ fn circular_planar_bounds_choose_one_enclosing_outer() {
         },
     ];
     assert!(circular_outer_and_holes(&ambiguous, EPS_DISPLAY_QUANTIZATION).is_none());
+}
+
+#[test]
+fn boundaries_meet_where_an_edge_pair_intersects() {
+    let ring = |center: Point2, radius: f64, ripple: f64, count: u32| {
+        (0..count)
+            .map(|index| {
+                let angle = f64::from(index) * std::f64::consts::TAU / f64::from(count);
+                let reach = radius * (1.0 + ripple * (5.0 * angle).sin());
+                Point2::new(
+                    center.u + reach * angle.cos(),
+                    center.v + reach * angle.sin(),
+                )
+            })
+            .collect::<Vec<_>>()
+    };
+    let first = ring(Point2::new(0.0, 0.0), 1.0, 0.2, 37);
+    let mut answers = [0, 0];
+    for step in 0..24_u32 {
+        for radius in [0.1, 0.5, 1.0, 1.4, 3.0] {
+            let center = Point2::new(f64::from(step) * 0.11, f64::from(step) * 0.07);
+            let second = ring(center, radius, 0.1, 23);
+            for tolerance in [0.0, EPS_DISTANCE, 0.05] {
+                let edges = |ring: &[Point2]| {
+                    (0..ring.len())
+                        .map(|index| [ring[index], ring[(index + 1) % ring.len()]])
+                        .collect::<Vec<_>>()
+                };
+                let expected = edges(&first).iter().any(|[a, b]| {
+                    edges(&second)
+                        .iter()
+                        .any(|[c, d]| segments_intersect(*a, *b, *c, *d, tolerance))
+                });
+                assert_eq!(
+                    super::super::boundaries_meet(&first, &second, tolerance),
+                    expected
+                );
+                answers[usize::from(expected)] += 1;
+            }
+        }
+    }
+    assert!(answers.iter().all(|count| *count > 0));
 }

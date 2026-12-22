@@ -1794,26 +1794,21 @@ pub(crate) fn enrich_history_sketch_block_references(
             let properties = &mut history.features[feature_index].properties;
             properties.insert(cadmpeg_core::nonblank_literal!("BlockDefinition"), value);
         }
+        let placements = block_instance_placements(
+            lanes.iter().chain(supplemental_lanes),
+            &by_source
+                .iter()
+                .filter(|(_, identity)| {
+                    matches!(identity, Some((_, NativeClassKind::SketchBlockInstance)))
+                })
+                .map(|(&source, _)| source)
+                .collect(),
+        );
         for (source, identity) in &by_source {
             let Some((feature_index, NativeClassKind::SketchBlockInstance)) = identity else {
                 continue;
             };
-            let mut placements = lanes
-                .iter()
-                .chain(supplemental_lanes)
-                .flat_map(|lane| {
-                    lane.native_payload
-                        .windows(256)
-                        .enumerate()
-                        .filter_map(|(at, record)| {
-                            let id_at = at.checked_sub(4)?;
-                            (View::u32_le_at(&lane.native_payload, id_at) == Some(*source))
-                                .then(|| block_instance_fields(record))?
-                        })
-                })
-                .collect::<Vec<_>>();
-            placements.dedup();
-            let [fields] = placements.as_slice() else {
+            let Some([fields]) = placements.get(source).map(Vec::as_slice) else {
                 continue;
             };
             let properties = &mut history.features[*feature_index].properties;
@@ -1888,6 +1883,33 @@ fn definitions_by_index(indices: &[u16], definitions: &[u32]) -> HashMap<u16, u3
         .into_iter()
         .zip(definitions.iter().copied())
         .collect()
+}
+
+/// The placement fields of the instance records of `sources` in `lanes`, by the
+/// object id before each record, without consecutive repeats.
+fn block_instance_placements<'a>(
+    lanes: impl Iterator<Item = &'a FeatureInputLane>,
+    sources: &HashSet<u32>,
+) -> HashMap<u32, Vec<[f64; 13]>> {
+    let mut placements = HashMap::<u32, Vec<[f64; 13]>>::new();
+    if sources.is_empty() {
+        return placements;
+    }
+    for lane in lanes {
+        for window in lane.native_payload.windows(4 + 256) {
+            let Some(source) = View::u32_le_at(window, 0).filter(|id| sources.contains(id)) else {
+                continue;
+            };
+            let Some(fields) = block_instance_fields(&window[4..]) else {
+                continue;
+            };
+            let found = placements.entry(source).or_default();
+            if found.last() != Some(&fields) {
+                found.push(fields);
+            }
+        }
+    }
+    placements
 }
 
 fn block_instance_fields(record: &[u8]) -> Option<[f64; 13]> {

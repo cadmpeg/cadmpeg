@@ -91,7 +91,15 @@ struct Placed {
 
 fn table(ir: &CadIr, choices: &[ScopeChoice], config_selected: bool) -> Result<Table> {
     let dependencies = ir.design_dependencies()?;
-    let by_id = evaluation_index(ir);
+    let mut depths = BaseDepths {
+        by_id: ir
+            .design
+            .evaluations
+            .iter()
+            .map(|record| (record.id.clone(), record))
+            .collect(),
+        known: BTreeMap::new(),
+    };
     let mut resolver = ir.evaluation_resolver();
     let mut placed = Vec::new();
     for (scope_index, choice) in choices.iter().enumerate() {
@@ -108,7 +116,7 @@ fn table(ir: &CadIr, choices: &[ScopeChoice], config_selected: bool) -> Result<T
                 scope_index,
                 evaluation,
                 &ranks,
-                &by_id,
+                &mut depths,
             ));
         }
         if !keep_current(choice, config_selected) {
@@ -158,7 +166,7 @@ fn evaluation_row(
     scope_index: usize,
     evaluation: &Evaluation,
     ranks: &Ranks,
-    by_id: &BTreeMap<EvaluationId, &Evaluation>,
+    depths: &mut BaseDepths<'_>,
 ) -> Placed {
     let position = evaluated_text(&evaluation.of);
     let feature = match &evaluation.of {
@@ -186,7 +194,9 @@ fn evaluation_row(
         Cell::text(status_text(evaluation.status)),
         Cell::optional(base_text(evaluation.content.as_ref())),
         bodies.map_or_else(Cell::null, Cell::count),
-        base_depth(by_id, &evaluation.id).map_or_else(Cell::null, Cell::count),
+        depths
+            .of(&evaluation.id)
+            .map_or_else(Cell::null, Cell::count),
     ];
     Placed {
         scope_index,
@@ -388,32 +398,40 @@ fn position_rank(position: &Position, ranks: &Ranks) -> i64 {
     }
 }
 
-fn evaluation_index(ir: &CadIr) -> BTreeMap<EvaluationId, &Evaluation> {
-    ir.design
-        .evaluations
-        .iter()
-        .map(|record| (record.id.clone(), record))
-        .collect()
+/// The base depths of evaluations, each read once.
+struct BaseDepths<'a> {
+    by_id: BTreeMap<EvaluationId, &'a Evaluation>,
+    known: BTreeMap<&'a EvaluationId, Option<usize>>,
 }
 
-fn base_depth(by_id: &BTreeMap<EvaluationId, &Evaluation>, id: &EvaluationId) -> Option<usize> {
-    depth_of(by_id, id, &mut BTreeSet::new())
-}
-
-fn depth_of(
-    by_id: &BTreeMap<EvaluationId, &Evaluation>,
-    id: &EvaluationId,
-    seen: &mut BTreeSet<EvaluationId>,
-) -> Option<usize> {
-    let evaluation = by_id.get(id)?;
-    let Some(content) = &evaluation.content else {
-        return Some(0);
-    };
-    if !seen.insert(id.clone()) {
-        return None;
-    }
-    match &content.base {
-        StateBase::Empty | StateBase::Current(_) => Some(1),
-        StateBase::Evaluation(base) => depth_of(by_id, base, seen)?.checked_add(1),
+impl BaseDepths<'_> {
+    fn of(&mut self, id: &EvaluationId) -> Option<usize> {
+        let mut chain = Vec::new();
+        let mut next = self.by_id.get(id).copied();
+        let mut depth = loop {
+            // A missing base.
+            let Some(evaluation) = next else {
+                break None;
+            };
+            if let Some(known) = self.known.get(&evaluation.id) {
+                break *known;
+            }
+            let Some(content) = &evaluation.content else {
+                break Some(0);
+            };
+            // The depth holds for an evaluation that this chain reaches
+            // again, whose base chain is a cycle.
+            self.known.insert(&evaluation.id, None);
+            chain.push(&evaluation.id);
+            match &content.base {
+                StateBase::Empty | StateBase::Current(_) => break Some(0),
+                StateBase::Evaluation(base) => next = self.by_id.get(base).copied(),
+            }
+        };
+        for id in chain.into_iter().rev() {
+            depth = depth.and_then(|depth| depth.checked_add(1));
+            self.known.insert(id, depth);
+        }
+        depth
     }
 }

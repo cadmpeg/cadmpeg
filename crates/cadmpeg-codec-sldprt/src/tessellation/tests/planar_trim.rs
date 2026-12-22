@@ -384,13 +384,13 @@ fn planar_boundary_pairs_detect_outside_and_shared_edge() {
     ];
     let shared_edge = [polygon[0], polygon[1], Point2::new(10.0, 10.0)];
     assert!(!super::super::polygon_inside_polygon(
-        &polygon,
-        &outside,
+        &TrimPolygon::new(polygon.clone()),
+        &TrimPolygon::new(outside.to_vec()),
         super::EPS_DISPLAY_QUANTIZATION,
     ));
     assert!(super::super::polygons_overlap(
-        &polygon,
-        &shared_edge,
+        &TrimPolygon::new(polygon),
+        &TrimPolygon::new(shared_edge.to_vec()),
         super::EPS_DISPLAY_QUANTIZATION,
     ));
 }
@@ -408,8 +408,8 @@ fn disjoint_planar_boundaries_do_not_overlap() {
     let first = polygon(0.0);
     let second = polygon(4.0);
     assert!(!super::super::polygons_overlap(
-        &first,
-        &second,
+        &TrimPolygon::new(first),
+        &TrimPolygon::new(second),
         super::EPS_DISPLAY_QUANTIZATION
     ));
 }
@@ -427,8 +427,8 @@ fn convex_outer_box_proves_inner_boundary_containment() {
     let inner = polygon(1.0);
     let outer = polygon(4.0);
     assert!(super::super::polygon_inside_polygon(
-        &inner,
-        &outer,
+        &TrimPolygon::new(inner),
+        &TrimPolygon::new(outer),
         super::EPS_DISPLAY_QUANTIZATION
     ));
 }

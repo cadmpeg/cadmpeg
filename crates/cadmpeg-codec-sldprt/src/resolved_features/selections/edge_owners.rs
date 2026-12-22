@@ -5,16 +5,23 @@ use cadmpeg_core::CodecError;
 
 use super::super::component_paths::component_feature_precedes;
 use super::super::feature_sources::{FeatureSources, SourcedFeature};
-use super::{
-    compact_component_reference_list_at, compact_edge_component_path, ComponentPathReference,
-};
+use super::{CompactEdgePath, ComponentPathReference};
 use crate::layout::component_edge_type_signature as signature;
 use crate::records::{FeatureHistory, FeatureInputComponentPathEntry, FeatureInputLane};
 
 #[derive(Clone, Copy)]
 enum Lookup<'a> {
     Unique(SourcedFeature<'a>),
-    Ambiguous,
+    /// Several features; holds the first.
+    Ambiguous(SourcedFeature<'a>),
+}
+
+impl<'a> Lookup<'a> {
+    fn first(self) -> SourcedFeature<'a> {
+        match self {
+            Self::Unique(feature) | Self::Ambiguous(feature) => feature,
+        }
+    }
 }
 
 pub(crate) struct OwnerFeatures<'a> {
@@ -35,21 +42,34 @@ impl<'a> OwnerFeatures<'a> {
     }
 
     pub(crate) fn new(features: &FeatureSources<'a>) -> Self {
-        let mut by_source = HashMap::new();
-        let mut by_id = HashMap::new();
+        let mut by_source = HashMap::<u32, Lookup<'a>>::new();
+        let mut by_id = HashMap::<&str, Lookup<'a>>::new();
         for feature in features.iter() {
             by_id
                 .entry(feature.feature.id.as_str())
-                .and_modify(|entry| *entry = Lookup::Ambiguous)
+                .and_modify(|entry| *entry = Lookup::Ambiguous(entry.first()))
                 .or_insert(Lookup::Unique(feature));
             if let Some(source) = feature.source_value() {
                 by_source
                     .entry(source)
-                    .and_modify(|entry| *entry = Lookup::Ambiguous)
+                    .and_modify(|entry| *entry = Lookup::Ambiguous(entry.first()))
                     .or_insert(Lookup::Unique(feature));
             }
         }
         Self { by_source, by_id }
+    }
+
+    /// The first feature with the id `id`.
+    pub(crate) fn first_by_id(&self, id: &str) -> Option<SourcedFeature<'a>> {
+        self.by_id.get(id).map(|entry| entry.first())
+    }
+
+    /// The only feature with the object source `source`.
+    pub(crate) fn unique_by_source(&self, source: u32) -> Option<SourcedFeature<'a>> {
+        match self.by_source.get(&source) {
+            Some(Lookup::Unique(feature)) => Some(*feature),
+            Some(Lookup::Ambiguous(_)) | None => None,
+        }
     }
 }
 
@@ -87,37 +107,36 @@ pub(crate) fn resolve(
     features: &OwnerFeatures<'_>,
     consumer_ref: &str,
 ) -> Result<OwnerResolution, CodecError> {
-    let count = marker
-        .checked_sub(12)
-        .and_then(|offset| View::u32_le_at(payload, offset))
-        .and_then(|count| usize::try_from(count).ok());
-    let Some(count) = count else {
-        return Ok(OwnerResolution::Absent);
-    };
-    let owner_source = if compact_component_reference_list_at(payload, marker).is_some() {
-        None
-    } else {
-        let Some(ComponentPathReference(_, owner)) =
-            compact_edge_component_path(ctx, payload, marker, count)?
-        else {
-            return Ok(OwnerResolution::Absent);
-        };
-        owner
+    let path = CompactEdgePath::at(ctx, payload, marker)?;
+    Ok(resolve_path(&path, components, features, consumer_ref))
+}
+
+/// [`resolve`] of the path that a selection vector states.
+pub(crate) fn resolve_path(
+    path: &CompactEdgePath,
+    components: &[FeatureInputComponentPathEntry],
+    features: &OwnerFeatures<'_>,
+    consumer_ref: &str,
+) -> OwnerResolution {
+    let owner_source = match path {
+        CompactEdgePath::References(_) => None,
+        CompactEdgePath::Path(ComponentPathReference(_, owner)) => *owner,
+        CompactEdgePath::Unresolved => return OwnerResolution::Absent,
     };
     let consumer = match features.by_id.get(consumer_ref) {
         Some(Lookup::Unique(feature)) => *feature,
-        Some(Lookup::Ambiguous) => {
-            return Ok(OwnerResolution::Refused(OwnerRefusal::ConsumerAmbiguous));
+        Some(Lookup::Ambiguous(_)) => {
+            return OwnerResolution::Refused(OwnerRefusal::ConsumerAmbiguous);
         }
-        None => return Ok(OwnerResolution::Refused(OwnerRefusal::ConsumerMissing)),
+        None => return OwnerResolution::Refused(OwnerRefusal::ConsumerMissing),
     };
     let producer = if let Some(source) = owner_source {
         match features.by_source.get(&source) {
             Some(Lookup::Unique(feature)) => *feature,
-            Some(Lookup::Ambiguous) => {
-                return Ok(OwnerResolution::Refused(OwnerRefusal::OwnerAmbiguous));
+            Some(Lookup::Ambiguous(_)) => {
+                return OwnerResolution::Refused(OwnerRefusal::OwnerAmbiguous);
             }
-            None => return Ok(OwnerResolution::Refused(OwnerRefusal::ExplicitOwnerMissing)),
+            None => return OwnerResolution::Refused(OwnerRefusal::ExplicitOwnerMissing),
         }
     } else {
         let mut terminal = None;
@@ -133,24 +152,24 @@ pub(crate) fn resolve(
                     terminal = Some(*feature);
                     break;
                 }
-                Some(Lookup::Ambiguous) => {
-                    return Ok(OwnerResolution::Refused(OwnerRefusal::OwnerAmbiguous));
+                Some(Lookup::Ambiguous(_)) => {
+                    return OwnerResolution::Refused(OwnerRefusal::OwnerAmbiguous);
                 }
                 None => {}
             }
         }
         let Some(terminal) = terminal else {
-            return Ok(OwnerResolution::Absent);
+            return OwnerResolution::Absent;
         };
         terminal
     };
     if producer.feature.parent != consumer.feature.parent {
-        return Ok(OwnerResolution::Refused(OwnerRefusal::DifferentHistory));
+        return OwnerResolution::Refused(OwnerRefusal::DifferentHistory);
     }
     if !component_feature_precedes(producer, consumer) {
-        return Ok(OwnerResolution::Refused(OwnerRefusal::NonPreceding));
+        return OwnerResolution::Refused(OwnerRefusal::NonPreceding);
     }
-    Ok(OwnerResolution::Resolved(producer.feature.id.clone()))
+    OwnerResolution::Resolved(producer.feature.id.clone())
 }
 
 pub(crate) fn refused_selection_count(

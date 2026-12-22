@@ -672,8 +672,9 @@ fn spine_parameter(
     domain: [f64; 2],
     point: Point3,
 ) -> Result<Option<f64>, EvaluationFailure<Point3>> {
-    let plane_distance = |u: f64| -> Result<(f64, f64), EvaluationFailure<Point3>> {
-        let (seed, tangent) = spine_seed(admission, index, spine, u)?;
+    let mut chart = None;
+    let mut plane_distance = |u: f64| -> Result<(f64, f64), EvaluationFailure<Point3>> {
+        let (seed, tangent) = spine_seed_cached(admission, index, spine, u, &mut chart)?;
         let arm = difference(point, seed);
         let tangent = unit(tangent).ok_or(EvaluationFailure::NoValue)?;
         Ok((arm.dot(tangent), arm.norm()))
@@ -1237,16 +1238,30 @@ fn spine_seed(
     spine: &CurveId,
     u: f64,
 ) -> Result<(Point3, Vector3), EvaluationFailure<Point3>> {
+    spine_seed_cached(admission, index, spine, u, &mut None)
+}
+
+fn spine_seed_cached(
+    admission: admission::EvaluationAdmission<'_, '_>,
+    index: &crate::index::ModelIndex<'_>,
+    spine: &CurveId,
+    u: f64,
+    cache: &mut Option<SmoothChart>,
+) -> Result<(Point3, Vector3), EvaluationFailure<Point3>> {
     let curve = index
         .curves(spine.as_str(), admission)
         .map_err(EvaluationFailure::from)?
         .ok_or(EvaluationFailure::NoValue)?;
     if let Some(SolvedCurveGeometry::Nurbs(nurbs)) = curve.geometry.solved() {
         if nurbs.degree() == 1 {
-            let points = nurbs.pole_rows().raw_points();
+            if let Some(chart) = cache {
+                return Ok(chart.sample(u));
+            }
             let parameters = chart_node_parameters(nurbs.knots().as_slice())
                 .ok_or(EvaluationFailure::NoValue)?;
-            return smooth_chart_point(parameters, &points, u).ok_or(EvaluationFailure::NoValue);
+            let chart = SmoothChart::new(parameters, &nurbs.pole_rows().raw_points())
+                .ok_or(EvaluationFailure::NoValue)?;
+            return Ok(cache.insert(chart).sample(u));
         }
     }
     let differential = model_curve_differential_by_id_inner(admission, index, spine, u)?;
@@ -1267,21 +1282,41 @@ fn chart_node_parameters(knots: &[f64]) -> Option<&[f64]> {
 /// The point and derivative at `u` of the natural cubic spline through chart
 /// nodes. Its continuous curvature keeps a solved section smooth across the nodes.
 fn smooth_chart_point(parameters: &[f64], points: &[Point3], u: f64) -> Option<(Point3, Vector3)> {
-    if parameters.len() != points.len() || parameters.len() < 2 {
-        return None;
+    Some(SmoothChart::new(parameters, points)?.sample(u))
+}
+struct SmoothChart {
+    parameters: Vec<f64>,
+    axes: [(Vec<f64>, Vec<f64>); 3],
+}
+impl SmoothChart {
+    fn new(parameters: &[f64], points: &[Point3]) -> Option<Self> {
+        if parameters.len() != points.len() || parameters.len() < 2 {
+            return None;
+        }
+        if parameters.windows(2).any(|pair| pair[0] >= pair[1]) {
+            return None;
+        }
+        let coordinate = |select: fn(&Point3) -> f64| {
+            let values = points.iter().map(select).collect::<Vec<_>>();
+            let curvatures = natural_spline_curvatures(parameters, &values);
+            (values, curvatures)
+        };
+        Some(Self {
+            parameters: parameters.to_vec(),
+            axes: [
+                coordinate(|p| p.x),
+                coordinate(|p| p.y),
+                coordinate(|p| p.z),
+            ],
+        })
     }
-    if parameters.windows(2).any(|pair| pair[0] >= pair[1]) {
-        return None;
+    fn sample(&self, u: f64) -> (Point3, Vector3) {
+        let [(x, dx), (y, dy), (z, dz)] = self
+            .axes
+            .each_ref()
+            .map(|(values, curvatures)| spline_value(&self.parameters, values, curvatures, u));
+        (Point3::new(x, y, z), Vector3::new(dx, dy, dz))
     }
-    let coordinate = |select: fn(&Point3) -> f64| {
-        let values = points.iter().map(select).collect::<Vec<_>>();
-        let curvatures = natural_spline_curvatures(parameters, &values);
-        spline_value(parameters, &values, &curvatures, u)
-    };
-    let (x, dx) = coordinate(|point| point.x);
-    let (y, dy) = coordinate(|point| point.y);
-    let (z, dz) = coordinate(|point| point.z);
-    Some((Point3::new(x, y, z), Vector3::new(dx, dy, dz)))
 }
 
 /// Second derivatives of a natural cubic spline at its nodes, by the tridiagonal

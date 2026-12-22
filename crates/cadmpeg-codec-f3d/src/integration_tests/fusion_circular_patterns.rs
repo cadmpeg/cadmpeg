@@ -3,19 +3,13 @@
 //! suppressed instances.
 
 use cadmpeg_core::serde_erase::json;
-use std::io::Cursor;
-
-use cadmpeg_ir::{Codec, DecodeOptions};
 
 use crate::test_support::design_facts::{feature, operation, rows, scalar, wire};
-use crate::F3dCodec;
 
 /// The IR as JSON and the loss codes of a corpus file, after checking that
 /// the neutral model validates.
-fn decoded(bytes: &[u8]) -> (serde_json::Value, Vec<String>) {
-    let result = F3dCodec
-        .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
-        .expect("decode the corpus file");
+fn decoded(bytes: &'static [u8]) -> (serde_json::Value, Vec<String>) {
+    let result = super::default_corpus_decode(bytes);
     let validation = cadmpeg_ir::validate_neutral(result.ir()).unwrap();
     assert!(validation.is_ok(), "{validation:#?}");
     let mut codes = Vec::new();

@@ -174,8 +174,8 @@ pub fn surface_cache_fit_tolerance_resolving_refs(
     toks: &[Token],
     table: &toks::SubtypeTable,
 ) -> Option<f64> {
-    if surface_cache(toks).is_some() {
-        return surface_cache_fit_tolerance(toks);
+    if let Some((_, tolerance)) = surface_cache_block(toks) {
+        return tolerance;
     }
     cache_from_subtype_refs(toks, table, |scope| {
         Ok::<_, std::convert::Infallible>(

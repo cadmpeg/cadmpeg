@@ -339,14 +339,7 @@ fn native_field_path_resolves(
     for component in components {
         value = match value {
             serde_json::Value::Object(object) => {
-                let mut next = None;
-                for (key, child) in object {
-                    if key == component {
-                        next = Some(child);
-                        break;
-                    }
-                }
-                let Some(child) = next else {
+                let Some(child) = object.get(component) else {
                     return false;
                 };
                 child

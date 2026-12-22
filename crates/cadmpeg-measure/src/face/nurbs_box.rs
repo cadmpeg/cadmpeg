@@ -337,6 +337,16 @@ fn patches(eval: &Eval<'_, '_>, chart: &NurbsChart<'_>) -> Measure<Vec<Patch>> {
     Ok(result)
 }
 
+/// Whether the region reaches into a patch domain, with what its test read.
+#[derive(Clone, Copy)]
+struct Activity {
+    active: bool,
+    /// Whether the middle of the domain is in the region.
+    middle: bool,
+    /// Loop polygons tested against the domain, in loop order.
+    tested: usize,
+}
+
 fn crosses(domain: [[f64; 2]; 2], a: [f64; 2], b: [f64; 2]) -> bool {
     let mut range = [0.0_f64, 1.0_f64];
     for axis in 0..2 {
@@ -410,14 +420,17 @@ fn refine(
     if boundary.is_some_and(|inner| within(hull, inner, precision)) {
         return Ok((boundary.ok_or_else(no_bound)?, precision));
     }
-    let member = |uv| -> Measure<bool> {
+    let charge_member = || {
         eval.charge(
             shapes
                 .iter()
                 .flatten()
                 .try_fold(0_usize, |sum, shape| sum.checked_add(shape.points.len()))
                 .ok_or_else(no_bound)?,
-        )?;
+        )
+    };
+    let member = |uv| -> Measure<bool> {
+        charge_member()?;
         let mut indicator = region.exterior;
         for (shape, role) in shapes.iter().zip(&region.loops) {
             if let Some(shape) = shape {
@@ -432,24 +445,43 @@ fn refine(
             indicator == 1.0
         })
     };
-    let active = |domain: [[f64; 2]; 2]| -> Measure<bool> {
-        if member(domain.map(|range| range[0].midpoint(range[1])))? {
-            return Ok(true);
+    let bounding = || {
+        shapes
+            .iter()
+            .zip(&region.loops)
+            .filter(|(_, role)| role.factor != 0.0)
+            .filter_map(|(shape, _)| shape.as_ref())
+    };
+    let activity = |domain: [[f64; 2]; 2]| -> Measure<Activity> {
+        let middle = member(domain.map(|range| range[0].midpoint(range[1])))?;
+        let mut found = Activity {
+            active: middle,
+            middle,
+            tested: 0,
+        };
+        if middle {
+            return Ok(found);
         }
-        for (shape, role) in shapes.iter().zip(&region.loops) {
-            if role.factor == 0.0 {
-                continue;
-            }
-            if let Some(shape) = shape {
-                eval.charge(shape.points.len())?;
-                if shape.points.iter().enumerate().any(|(index, a)| {
-                    crosses(domain, *a, shape.points[(index + 1) % shape.points.len()])
-                }) {
-                    return Ok(true);
-                }
+        for shape in bounding() {
+            eval.charge(shape.points.len())?;
+            found.tested += 1;
+            if shape.points.iter().enumerate().any(|(index, a)| {
+                crosses(domain, *a, shape.points[(index + 1) % shape.points.len()])
+            }) {
+                found.active = true;
+                break;
             }
         }
-        Ok(false)
+        Ok(found)
+    };
+    // A known activity charges what its test charged, so the work a bound
+    // costs does not depend on which tests are kept.
+    let charge_activity = |known: Activity| -> Measure<Activity> {
+        charge_member()?;
+        for shape in bounding().take(known.tested) {
+            eval.charge(shape.points.len())?;
+        }
+        Ok(known)
     };
     let mut pending = patches(eval, nurbs)?;
     let mut scratch = SplitScratch::default();
@@ -473,26 +505,39 @@ fn refine(
         }
         pending = clipped;
     }
+    let mut pending: Vec<(Patch, Option<Activity>)> =
+        pending.into_iter().map(|patch| (patch, None)).collect();
     let mut result = boundary;
     let mut visited = 0;
-    while let Some(patch) = pending.pop() {
+    while let Some((patch, known)) = pending.pop() {
         visited += 1;
         if visited > MAX_NURBS_BOX_PATCHES {
             return Err(no_bound());
         }
         patch.charge(eval)?;
         let middle = patch.domain.map(|range| range[0].midpoint(range[1]));
-        if !active(patch.domain)? {
+        let found = match known {
+            Some(known) => charge_activity(known)?,
+            None => activity(patch.domain)?,
+        };
+        if !found.active {
             continue;
         }
-        for uv in [
-            middle,
-            [patch.domain[0][0], patch.domain[1][0]],
-            [patch.domain[0][0], patch.domain[1][1]],
-            [patch.domain[0][1], patch.domain[1][0]],
-            [patch.domain[0][1], patch.domain[1][1]],
+        for (uv, known) in [
+            (middle, Some(found.middle)),
+            ([patch.domain[0][0], patch.domain[1][0]], None),
+            ([patch.domain[0][0], patch.domain[1][1]], None),
+            ([patch.domain[0][1], patch.domain[1][0]], None),
+            ([patch.domain[0][1], patch.domain[1][1]], None),
         ] {
-            if member(uv)? {
+            let inside = match known {
+                Some(inside) => {
+                    charge_member()?;
+                    inside
+                }
+                None => member(uv)?,
+            };
+            if inside {
                 let point = chart.point(eval, uv[0], uv[1])?;
                 result = Some(result.map_or_else(
                     || Aabb::of_point(point),
@@ -516,11 +561,12 @@ fn refine(
         alternate.axis = 1 - patch.axis;
         let first = patch.split(&mut scratch)?;
         let second = alternate.split(&mut scratch)?;
-        let score = |pair: &(Patch, Patch)| -> Measure<f64> {
+        let score = |pair: &(Patch, Patch)| -> Measure<(f64, [Activity; 2])> {
             let inner = result.unwrap_or(hull);
             let mut score = 0.0_f64;
-            for child in [&pair.0, &pair.1] {
-                if active(child.domain)? {
+            let found = [activity(pair.0.domain)?, activity(pair.1.domain)?];
+            for (child, found) in [&pair.0, &pair.1].into_iter().zip(found) {
+                if found.active {
                     let outer = child.hull();
                     let excess = (0..3)
                         .map(|axis| {
@@ -531,15 +577,17 @@ fn refine(
                     score = score.max(excess);
                 }
             }
-            Ok(score)
+            Ok((score, found))
         };
-        let (a, b) = if score(&second)? < score(&first)? {
-            second
+        let (second_score, second_found) = score(&second)?;
+        let (first_score, first_found) = score(&first)?;
+        let ((a, b), [a_found, b_found]) = if second_score < first_score {
+            (second, second_found)
         } else {
-            first
+            (first, first_found)
         };
-        pending.push(a);
-        pending.push(b);
+        pending.push((a, Some(a_found)));
+        pending.push((b, Some(b_found)));
     }
     Ok((result.ok_or_else(no_bound)?, precision))
 }

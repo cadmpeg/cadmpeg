@@ -7,7 +7,7 @@
 //! the user activates independently of a configuration. A publication is a
 //! named entry point into a scope.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use cadmpeg_core::text::NonBlankString;
 #[cfg(feature = "schema")]
@@ -154,68 +154,152 @@ pub(crate) fn own_value_holds<'a>(
     let mut seen = BTreeSet::from([&record.id]);
     let mut pending = vec![record];
     while let Some(record) = pending.pop() {
-        let mut nodes = Vec::new();
-        match &record.definition {
-            ParameterDefinition::Driven
-            | ParameterDefinition::Unset
-            | ParameterDefinition::Expression(Expression::Source { .. }) => return false,
-            ParameterDefinition::Expression(Expression::Neutral(Neutral(node))) => {
-                nodes.push(node);
-            }
-            ParameterDefinition::Assigned(id) => {
-                let Some(ParameterProgram {
-                    body: ProgramBody::Neutral(statements),
-                    ..
-                }) = program(id)
-                else {
-                    return false;
-                };
-                let mut statements: Vec<&Statement> = statements.iter().collect();
-                while let Some(statement) = statements.pop() {
-                    match statement {
-                        Statement::Assign { value, .. } => nodes.push(&value.0),
-                        Statement::If {
-                            condition,
-                            then,
-                            otherwise,
-                        } => {
-                            nodes.push(&condition.0);
-                            statements.extend(then.iter().chain(otherwise));
-                        }
-                    }
-                }
-            }
-        }
-        for node in nodes {
-            let Ok(printed) = print(node) else {
+        let Some(targets) = own_reads(record, stated, overridden, program) else {
+            return false;
+        };
+        for target in targets {
+            let Some(next) = parameter(&target) else {
                 return false;
             };
-            if !printed.measures.is_empty() {
-                return false;
+            if seen.insert(&next.id) {
+                pending.push(next);
             }
-            for reference in printed.refs {
-                if reference.through.is_some() {
-                    return false;
-                }
-                match &reference.target {
-                    RefTarget::External { .. } if stated.occurrences => return false,
-                    RefTarget::External { .. } => {}
-                    RefTarget::Parameter(target) => {
-                        if overridden(target) {
-                            return false;
-                        }
-                        let Some(next) = parameter(target) else {
-                            return false;
-                        };
-                        if seen.insert(&next.id) {
-                            pending.push(next);
-                        }
+        }
+    }
+    true
+}
+
+/// The parameters that the definition of `record` reads itself, or `None`
+/// where the definition alone keeps the record's own value from holding, as
+/// [`own_value_holds`] states.
+fn own_reads<'a>(
+    record: &'a DesignParameter,
+    stated: Stated,
+    overridden: &dyn Fn(&ParameterId) -> bool,
+    program: &dyn Fn(&ParameterProgramId) -> Option<&'a ParameterProgram>,
+) -> Option<Vec<ParameterId>> {
+    let mut nodes = Vec::new();
+    match &record.definition {
+        ParameterDefinition::Driven
+        | ParameterDefinition::Unset
+        | ParameterDefinition::Expression(Expression::Source { .. }) => return None,
+        ParameterDefinition::Expression(Expression::Neutral(Neutral(node))) => {
+            nodes.push(node);
+        }
+        ParameterDefinition::Assigned(id) => {
+            let ParameterProgram {
+                body: ProgramBody::Neutral(statements),
+                ..
+            } = program(id)?
+            else {
+                return None;
+            };
+            let mut statements: Vec<&Statement> = statements.iter().collect();
+            while let Some(statement) = statements.pop() {
+                match statement {
+                    Statement::Assign { value, .. } => nodes.push(&value.0),
+                    Statement::If {
+                        condition,
+                        then,
+                        otherwise,
+                    } => {
+                        nodes.push(&condition.0);
+                        statements.extend(then.iter().chain(otherwise));
                     }
                 }
             }
         }
     }
-    true
+    let mut targets = Vec::new();
+    for node in nodes {
+        let printed = print(node).ok()?;
+        if !printed.measures.is_empty() {
+            return None;
+        }
+        for reference in printed.refs {
+            if reference.through.is_some() {
+                return None;
+            }
+            match reference.target {
+                RefTarget::External { .. } if stated.occurrences => return None,
+                RefTarget::External { .. } => {}
+                RefTarget::Parameter(target) if overridden(&target) => return None,
+                RefTarget::Parameter(target) => targets.push(target),
+            }
+        }
+    }
+    Some(targets)
+}
+
+/// Whether the own values of parameters hold where one set of overrides
+/// applies, as [`own_value_holds`] states for one. The definition of each
+/// parameter is read once.
+pub(crate) struct OwnValues<'a, 'f> {
+    pub(crate) stated: Stated,
+    pub(crate) overridden: &'f dyn Fn(&ParameterId) -> bool,
+    pub(crate) parameter: &'f dyn Fn(&ParameterId) -> Option<&'a DesignParameter>,
+    pub(crate) program: &'f dyn Fn(&ParameterProgramId) -> Option<&'a ParameterProgram>,
+    pub(crate) found: HashMap<&'a ParameterId, bool>,
+}
+
+impl<'a> OwnValues<'a, '_> {
+    /// Whether the own value of `record` holds.
+    pub(crate) fn hold(&mut self, record: &'a DesignParameter) -> bool {
+        if !self.stated.anything {
+            return true;
+        }
+        if !(self.parameter)(&record.id).is_some_and(|found| std::ptr::eq(found, record)) {
+            return own_value_holds(
+                record,
+                self.stated,
+                self.overridden,
+                self.parameter,
+                self.program,
+            );
+        }
+        if let Some(holds) = self.found.get(&record.id) {
+            return *holds;
+        }
+        let mut records = vec![record];
+        let mut at = HashMap::from([(&record.id, 0)]);
+        let mut readers: Vec<Vec<usize>> = vec![Vec::new()];
+        let mut failed = Vec::new();
+        let mut next = 0;
+        while let Some(record) = records.get(next).copied() {
+            let targets = own_reads(record, self.stated, self.overridden, self.program);
+            let holds = targets.is_some_and(|targets| {
+                targets.iter().all(|target| {
+                    let Some(read) = (self.parameter)(target) else {
+                        return false;
+                    };
+                    if let Some(holds) = self.found.get(&read.id) {
+                        return *holds;
+                    }
+                    let index = *at.entry(&read.id).or_insert_with(|| {
+                        records.push(read);
+                        readers.push(Vec::new());
+                        records.len() - 1
+                    });
+                    readers[index].push(next);
+                    true
+                })
+            });
+            if !holds {
+                failed.push(next);
+            }
+            next += 1;
+        }
+        let mut holding = vec![true; records.len()];
+        while let Some(index) = failed.pop() {
+            if std::mem::replace(&mut holding[index], false) {
+                failed.append(&mut readers[index]);
+            }
+        }
+        let holds = holding[0];
+        self.found
+            .extend(records.iter().map(|record| &record.id).zip(holding));
+        holds
+    }
 }
 
 /// A configuration's or an arrangement's own values.

@@ -1,23 +1,17 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use std::io::Cursor;
-
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
 use cadmpeg_ir::design::feature::FeatureOperation;
 use cadmpeg_ir::design::selection::{PickTarget, Picks};
 use cadmpeg_ir::topology::BodyKind;
-use cadmpeg_ir::{Codec, DecodeOptions, DecodeResult};
+use cadmpeg_ir::DecodeResult;
 use cadmpeg_measure::{MeasureInput, MeasureOptions, Measurer, Selection};
-
-use crate::F3dCodec;
 
 /// Both checks read one decode of the 1.28 MB controller.
 #[test]
 fn controller_1wire_rgbw_corpus_decode() {
     let bytes = include_bytes!("../../../../corpus/f3d/1WireRGBWController.f3d");
-    let decoded = F3dCodec
-        .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
-        .unwrap();
+    let decoded = super::default_corpus_decode(bytes);
     controller_manifest_feature_families_and_closed_bodies(&decoded);
     controller_1wire_rgbw_corpus_decodes_display_names(&decoded);
 }

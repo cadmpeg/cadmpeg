@@ -8,6 +8,7 @@ use crate::resolved_features::component_paths::{
     surface_selection_producer_features,
 };
 use crate::resolved_features::scalars::FeatureObjectNames;
+use crate::resolved_features::selections::edge_owners::OwnerFeatures;
 use crate::resolved_features::selections::enrich_feature_object_sources;
 use std::collections::BTreeMap;
 
@@ -121,8 +122,12 @@ fn lane_sources_match_single_lane_enrichment_and_selection_resolution() {
                 let enriched = FeatureSources::new(&enriched);
                 for path in &paths {
                     assert_eq!(
-                        component_path_input_features(path, &view, "consumer"),
-                        component_path_input_features(path, &enriched, "consumer")
+                        component_path_input_features(path, &OwnerFeatures::new(&view), "consumer"),
+                        component_path_input_features(
+                            path,
+                            &OwnerFeatures::new(&enriched),
+                            "consumer"
+                        )
                     );
                     assert_eq!(
                         component_path_terminal_feature(path, view.iter()),

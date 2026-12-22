@@ -2189,24 +2189,11 @@ enum PlanarHole {
 }
 
 impl PlanarHole {
-    fn polygon(boundary: Vec<Point2>, tolerance: f64, work: &WorkBudget) -> Option<Self> {
-        let triangles = triangulate_polygon_checked(&boundary, tolerance, work, true)?;
-        Some(Self::from_triangulated(
-            TrimPolygon::new(boundary),
-            triangles,
-        ))
-    }
-
-    fn polygon_presumed_simple(
-        boundary: Vec<Point2>,
-        tolerance: f64,
-        work: &WorkBudget,
-    ) -> Option<Self> {
-        let triangles = triangulate_polygon_checked(&boundary, tolerance, work, false)?;
-        Some(Self::from_triangulated(
-            TrimPolygon::new_simple_at(boundary, tolerance),
-            triangles,
-        ))
+    fn polygon(boundary: TrimPolygon, tolerance: f64, work: &WorkBudget) -> Option<Self> {
+        let check_simplicity = !boundary.known_simple(tolerance);
+        let triangles =
+            triangulate_polygon_checked(&boundary.points, tolerance, work, check_simplicity)?;
+        Some(Self::from_triangulated(boundary, triangles))
     }
 
     fn from_triangulated(boundary: TrimPolygon, triangles: Vec<[Point2; 3]>) -> Self {
@@ -2927,6 +2914,15 @@ fn planar_trim(
         {
             return None;
         }
+        let mut trims = Vec::new();
+        for polygon in polygons {
+            trims.push(if presumed_simple {
+                TrimPolygon::new_simple_at(polygon, sampling_tolerance)
+            } else {
+                TrimPolygon::new(polygon)
+            });
+        }
+        let mut polygons = trims;
         let mut outer_index = None;
         for (index, outer) in polygons.iter().enumerate() {
             let mut contains_all = true;
@@ -2934,7 +2930,7 @@ fn planar_trim(
                 if index == inner_index {
                     continue;
                 }
-                if !charge_product(work, inner.len(), outer.len()) {
+                if !charge_product(work, inner.points.len(), outer.points.len()) {
                     return None;
                 }
                 if !polygon_inside_polygon(inner, outer, sampling_tolerance) {
@@ -2944,10 +2940,10 @@ fn planar_trim(
             }
             if contains_all {
                 for circle in &circles {
-                    if !work.charge_by(outer.len()) {
+                    if !work.charge_by(outer.points.len()) {
                         return None;
                     }
-                    if !circle_inside_polygon(outer, *circle, sampling_tolerance) {
+                    if !circle_inside_polygon(&outer.points, *circle, sampling_tolerance) {
                         contains_all = false;
                         break;
                     }
@@ -2958,24 +2954,19 @@ fn planar_trim(
             }
         }
         let outer_index = outer_index?;
-        let outer_polygon = &polygons[outer_index];
-        let mut polygon_holes = Vec::new();
-        for (index, polygon) in polygons.iter().enumerate() {
-            if index != outer_index {
-                polygon_holes.push(polygon);
-            }
-        }
+        let outer_trim = polygons.remove(outer_index);
+        let polygon_holes = polygons;
         for (index, left) in polygon_holes.iter().enumerate() {
             for right in &polygon_holes[index + 1..] {
-                if !charge_product(work, left.len(), right.len())
+                if !charge_product(work, left.points.len(), right.points.len())
                     || polygons_overlap(left, right, sampling_tolerance)
                 {
                     return None;
                 }
             }
             for circle in &circles {
-                if !work.charge_by(left.len())
-                    || circle_overlaps_polygon(*circle, left, sampling_tolerance)
+                if !work.charge_by(left.points.len())
+                    || circle_overlaps_polygon(*circle, &left.points, sampling_tolerance)
                 {
                     return None;
                 }
@@ -2998,22 +2989,8 @@ fn planar_trim(
             holes.push(PlanarHole::Circle(circle));
         }
         for polygon in polygon_holes {
-            let mut boundary = Vec::new();
-            boundary.extend_from_slice(polygon);
-            let hole = if presumed_simple {
-                PlanarHole::polygon_presumed_simple(boundary, sampling_tolerance, work)?
-            } else {
-                PlanarHole::polygon(boundary, sampling_tolerance, work)?
-            };
-            holes.push(hole);
+            holes.push(PlanarHole::polygon(polygon, sampling_tolerance, work)?);
         }
-        let mut outer = Vec::new();
-        outer.extend_from_slice(outer_polygon);
-        let outer_trim = if presumed_simple {
-            TrimPolygon::new_simple_at(outer, sampling_tolerance)
-        } else {
-            TrimPolygon::new(outer)
-        };
         (PlanarOuter::Polygon(outer_trim), holes)
     };
     Some(PlanarTrim {
@@ -3778,6 +3755,11 @@ impl TrimPolygon {
         }
     }
 
+    /// Whether an earlier test at `tolerance` found the polygon simple.
+    fn known_simple(&self, tolerance: f64) -> bool {
+        self.simple_at.get() == Some(&(tolerance.to_bits(), true))
+    }
+
     fn is_simple(&self, tolerance: f64) -> bool {
         let key = tolerance.to_bits();
         let cached = self
@@ -4187,14 +4169,15 @@ fn polygon_bounds(polygon: &[Point2]) -> Option<(Point2, Point2)> {
 }
 
 /// Both polygons passed the owning trim's simplicity check.
-fn polygon_inside_polygon(inner: &[Point2], outer: &[Point2], tolerance: f64) -> bool {
+fn polygon_inside_polygon(inner: &TrimPolygon, outer: &TrimPolygon, tolerance: f64) -> bool {
+    let inner = &inner.points;
     let Some(first) = inner.first() else {
         return true;
     };
-    if !polygon_contains(outer, *first, tolerance) {
+    if !outer.contains(*first, tolerance) {
         return false;
     }
-    if tolerance.is_finite() && tolerance >= 0.0 && polygon_is_convex(outer) {
+    if tolerance.is_finite() && tolerance >= 0.0 && polygon_is_convex(&outer.points) {
         if let Some((minimum, maximum)) = polygon_bounds(inner) {
             let corners = [
                 minimum,
@@ -4204,7 +4187,7 @@ fn polygon_inside_polygon(inner: &[Point2], outer: &[Point2], tolerance: f64) ->
             ];
             let mut contained = true;
             for corner in corners {
-                if !polygon_strictly_contains(outer, corner, tolerance) {
+                if !outer.strictly_contains(corner, tolerance) {
                     contained = false;
                     break;
                 }
@@ -4216,27 +4199,68 @@ fn polygon_inside_polygon(inner: &[Point2], outer: &[Point2], tolerance: f64) ->
         }
     }
     for point in &inner[1..] {
-        if !polygon_contains(outer, *point, tolerance) {
+        if !outer.contains(*point, tolerance) {
             return false;
         }
     }
-    for (left_index, left) in inner.iter().enumerate() {
-        for (right_index, right) in outer.iter().enumerate() {
-            if segments_intersect(
-                *left,
-                inner[(left_index + 1) % inner.len()],
-                *right,
-                outer[(right_index + 1) % outer.len()],
-                tolerance,
-            ) {
-                return false;
+    !boundaries_meet(inner, &outer.points, tolerance)
+}
+
+/// Whether an edge of `first` meets an edge of `second`, as
+/// [`segments_intersect`] answers.
+fn boundaries_meet(first: &[Point2], second: &[Point2], tolerance: f64) -> bool {
+    struct Edge {
+        start: Point2,
+        end: Point2,
+        u: (f64, f64),
+        v: (f64, f64),
+    }
+    fn edges(polygon: &[Point2]) -> Vec<Edge> {
+        let mut edges = polygon
+            .iter()
+            .zip(polygon.iter().cycle().skip(1))
+            .map(|(&start, &end)| Edge {
+                start,
+                end,
+                u: (start.u.min(end.u), start.u.max(end.u)),
+                v: (start.v.min(end.v), start.v.max(end.v)),
+            })
+            .collect::<Vec<_>>();
+        edges.sort_by(|left, right| left.u.0.total_cmp(&right.u.0));
+        edges
+    }
+
+    if !tolerance.is_finite() || tolerance < 0.0 {
+        return false;
+    }
+    let (first, second) = (edges(first), edges(second));
+    let (mut first, mut second) = (first.as_slice(), second.as_slice());
+    // The edge that starts at the lowest `u` meets only later edges that start
+    // within its own `u` range.
+    while let (Some(left), Some(right)) = (first.first(), second.first()) {
+        let (edge, others) = if left.u.0.total_cmp(&right.u.0).is_le() {
+            first = &first[1..];
+            (left, second)
+        } else {
+            second = &second[1..];
+            (right, first)
+        };
+        let u_limit = edge.u.1 + tolerance;
+        for other in others.iter().take_while(|other| other.u.0 <= u_limit) {
+            if other.v.0 <= edge.v.1 + tolerance
+                && edge.v.0 <= other.v.1 + tolerance
+                && segments_intersect(edge.start, edge.end, other.start, other.end, tolerance)
+            {
+                return true;
             }
         }
     }
-    true
+    false
 }
 
-fn polygons_overlap(first: &[Point2], second: &[Point2], tolerance: f64) -> bool {
+fn polygons_overlap(first: &TrimPolygon, second: &TrimPolygon, tolerance: f64) -> bool {
+    let (first_trim, second_trim) = (first, second);
+    let (first, second) = (&first.points, &second.points);
     // Preserve the first-pair early exit before the linear bounds pass.
     if let Some((first_start, second_start)) = first.first().zip(second.first()) {
         if segments_intersect(
@@ -4262,25 +4286,12 @@ fn polygons_overlap(first: &[Point2], second: &[Point2], tolerance: f64) -> bool
             }
         }
     }
-    for (first_index, first_start) in first.iter().enumerate() {
-        for (second_index, second_start) in second.iter().enumerate() {
-            if first_index == 0 && second_index == 0 {
-                continue;
-            }
-            if segments_intersect(
-                *first_start,
-                first[(first_index + 1) % first.len()],
-                *second_start,
-                second[(second_index + 1) % second.len()],
-                tolerance,
-            ) {
-                return true;
-            }
-        }
+    if boundaries_meet(first, second, tolerance) {
+        return true;
     }
-    for (points, boundary) in [(first, second), (second, first)] {
+    for (points, boundary) in [(first, second_trim), (second, first_trim)] {
         for point in points {
-            if polygon_strictly_contains(boundary, *point, tolerance) {
+            if boundary.strictly_contains(*point, tolerance) {
                 return true;
             }
         }

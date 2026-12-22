@@ -9,8 +9,8 @@ use crate::loss::F3dLossCode;
 use crate::test_support::design_facts::{history_graph, operation, pick_records, rows, wire};
 
 /// A decode whose neutral model validates.
-fn decoded(bytes: &[u8]) -> DecodeResult {
-    let result = crate::test_support::native_fixture::decode_full(bytes);
+fn decoded(bytes: &'static [u8]) -> std::sync::Arc<DecodeResult> {
+    let result = super::corpus_decode(bytes);
     let validation = cadmpeg_ir::validate_neutral(result.ir()).unwrap();
     assert!(validation.is_ok(), "{validation:#?}");
     result
@@ -20,7 +20,7 @@ fn decoded(bytes: &[u8]) -> DecodeResult {
 /// Revolves, in Revolve order, and depends on every Revolve.
 fn assert_reverse_selects_revolve_bodies(
     result: &DecodeResult,
-    bytes: &[u8],
+    bytes: &'static [u8],
     revolve_count: usize,
 ) {
     let wire = wire(result.ir());
@@ -131,8 +131,8 @@ fn a_reverse_normal_of_two_revolved_bodies_selects_both_bodies() {
 /// The IR of a corpus file as JSON, and whether the report charges
 /// `history.body-recipe-history-inferred`, after checking that the neutral
 /// model validates.
-fn decoded_with_inferred_history(bytes: &[u8]) -> (Value, bool) {
-    let result = crate::test_support::native_fixture::decode_full(bytes);
+fn decoded_with_inferred_history(bytes: &'static [u8]) -> (Value, bool) {
+    let result = super::corpus_decode(bytes);
     let validation = cadmpeg_ir::validate_neutral(result.ir()).unwrap();
     assert!(validation.is_ok(), "{validation:#?}");
     let inferred = result
@@ -324,7 +324,7 @@ fn each_linked_scope_after_another_follower_charges_the_assumed_order() {
             2,
         ),
     ] {
-        let result = crate::test_support::native_fixture::decode_full(bytes);
+        let result = super::corpus_decode(bytes);
         assert_eq!(
             result
                 .report()

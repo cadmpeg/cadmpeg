@@ -787,19 +787,12 @@ impl State {
         }
     }
 
-    fn apply(&mut self, delta: &StateDelta) {
-        let removed: BTreeSet<String> = delta
-            .removed
-            .iter()
-            .map(|record| record_ref_id(record).to_owned())
-            .collect();
-        remove(&mut self.records, &removed);
-        upsert(&mut self.records, delta.records.clone());
-        apply_map(&mut self.names, &delta.names);
-        apply_map(&mut self.owners, &delta.owners);
-        apply_map(&mut self.members, &delta.members);
-        apply_map(&mut self.instance_bodies, &delta.instance_bodies);
-        apply_map(&mut self.poses, &delta.poses);
+    /// Applies `deltas` in order.
+    fn apply_all<'d>(&mut self, deltas: impl Iterator<Item = &'d StateDelta>) {
+        let mut deltas = deltas.peekable();
+        if deltas.peek().is_some() {
+            *self = super::state_view::apply_chain(std::mem::take(self), deltas);
+        }
     }
 }
 
@@ -1046,13 +1039,13 @@ impl CadIr {
     /// hold its position.
     pub(crate) fn process_base_records(&self, id: &str) -> Option<Topology> {
         use crate::process::state::ProcessBase;
-        let content = |id: &str| {
-            self.process
-                .states
-                .iter()
-                .find(|state| state.id.as_str() == id)
-                .and_then(|state| state.content.as_ref())
-        };
+        let mut states = HashMap::with_capacity(self.process.states.len());
+        for state in &self.process.states {
+            states
+                .entry(state.id.as_str())
+                .or_insert(state.content.as_ref());
+        }
+        let content = |id: &str| states.get(id).copied().flatten();
         let mut deltas = Vec::new();
         let mut base = &content(id)?.base;
         let mut state = loop {
@@ -1082,19 +1075,19 @@ impl CadIr {
                 }
             }
         };
-        for delta in deltas.into_iter().rev() {
-            state.apply(delta);
-        }
+        state.apply_all(deltas.into_iter().rev());
         Some(state.records)
     }
 
     /// An evaluation's state: its chain of bases with each delta applied.
     pub(super) fn resolved(&self, id: &EvaluationId) -> Result<State, EditError> {
         let mut chain: Vec<&Evaluation> = Vec::new();
+        let mut seen = HashSet::new();
+        let mut by_id: Option<HashMap<&EvaluationId, &Evaluation>> = None;
         let mut next = self.evaluation(id);
         let mut root = State::default();
         while let Some(evaluation) = next {
-            if chain.iter().any(|seen| seen.id == evaluation.id) {
+            if !seen.insert(&evaluation.id) {
                 return Err(malformed(format!(
                     "evaluation {} is its own ancestor",
                     evaluation.id
@@ -1106,7 +1099,16 @@ impl CadIr {
                     base: StateBase::Evaluation(base),
                     ..
                 }) => {
-                    let found = self.evaluation(base);
+                    let found = by_id
+                        .get_or_insert_with(|| {
+                            let mut by_id = HashMap::new();
+                            for evaluation in &self.design.evaluations {
+                                by_id.entry(&evaluation.id).or_insert(evaluation);
+                            }
+                            by_id
+                        })
+                        .get(base)
+                        .copied();
                     if found.is_none() {
                         root = State::default();
                     }
@@ -1119,11 +1121,12 @@ impl CadIr {
                 None => None,
             };
         }
-        for evaluation in chain.into_iter().rev() {
-            if let Some(content) = &evaluation.content {
-                root.apply(&content.delta);
-            }
-        }
+        root.apply_all(
+            chain
+                .into_iter()
+                .rev()
+                .filter_map(|evaluation| Some(&evaluation.content.as_ref()?.delta)),
+        );
         Ok(root)
     }
 }

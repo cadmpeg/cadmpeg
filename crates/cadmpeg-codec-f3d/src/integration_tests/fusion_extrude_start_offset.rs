@@ -11,8 +11,8 @@ use crate::test_support::design_facts::{pick_records, picks, rows, scalar, wire}
 
 /// The document, and the second Extrude. The decode charges no assumed
 /// start-offset direction.
-fn tool_extrude(bytes: &[u8]) -> (Value, Value) {
-    let result = crate::test_support::native_fixture::decode_full(bytes);
+fn tool_extrude(bytes: &'static [u8]) -> (Value, Value) {
+    let result = super::corpus_decode(bytes);
     assert!(
         !result
             .report()
@@ -44,7 +44,7 @@ fn sense(extrude: &Value) -> f64 {
     }
 }
 
-fn assert_from_face(bytes: &[u8], expected: f64) {
+fn assert_from_face(bytes: &'static [u8], expected: f64) {
     let (ir, extrude) = tool_extrude(bytes);
     assert_eq!(sense(&extrude), 1.0);
     let origin = &extrude["origin"];
@@ -87,7 +87,7 @@ fn assert_from_face(bytes: &[u8], expected: f64) {
 }
 
 /// The start of the Extrude lies `expected` along the profile normal.
-fn assert_offset_profile_plane(bytes: &[u8], direction: f64, expected: f64) {
+fn assert_offset_profile_plane(bytes: &'static [u8], direction: f64, expected: f64) {
     let (ir, extrude) = tool_extrude(bytes);
     assert_eq!(sense(&extrude), direction);
     let origin = &extrude["origin"];

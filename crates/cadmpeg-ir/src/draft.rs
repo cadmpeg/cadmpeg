@@ -780,20 +780,26 @@ impl<'ctx, D: BorrowMut<CadIr>> CommitSession<'ctx, D> {
             .admission
             .as_ref()
             .is_some_and(|state| state.annotations_admitted);
+        let rebuilt;
         let annotation_owners = if annotations_admitted && !accounting.exactness.is_empty() {
-            Some(index_model_identities(&staged))
+            if let Some(index) = insertion_index.as_ref() {
+                Some(index)
+            } else {
+                rebuilt = index_model_identities(&staged);
+                rebuilt.as_ref().ok()
+            }
         } else {
             None
         };
         for (key, exactness) in accounting.exactness {
-            if let Some(Ok(owners)) = &annotation_owners {
+            if let Some(owners) = annotation_owners {
                 annotations_admitted &= identity_index_contains(
                     &staged,
                     owners,
                     identity_hash(key.as_str()),
                     key.as_str(),
                 );
-            } else if annotation_owners.is_some() {
+            } else {
                 annotations_admitted = false;
             }
             transaction.exactness(key, exactness);

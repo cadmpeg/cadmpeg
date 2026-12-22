@@ -4,20 +4,14 @@
 //! The expected frames come from the end caps of the stored coil bodies: each
 //! cap centre lies one radius from the axis along the start direction.
 
-use std::io::Cursor;
-
-use cadmpeg_ir::{Codec, DecodeOptions};
 use serde_json::Value;
 
 use crate::test_support::design_facts::{feature, operation, wire};
-use crate::F3dCodec;
 
 const TOLERANCE_MM: f64 = 1e-3;
 
-fn coil(bytes: &[u8]) -> Value {
-    let result = F3dCodec
-        .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
-        .expect("decode the corpus file");
+fn coil(bytes: &'static [u8]) -> Value {
+    let result = super::default_corpus_decode(bytes);
     let validation = cadmpeg_ir::validate_neutral(result.ir()).unwrap();
     assert!(validation.is_ok(), "{validation:#?}");
     operation(

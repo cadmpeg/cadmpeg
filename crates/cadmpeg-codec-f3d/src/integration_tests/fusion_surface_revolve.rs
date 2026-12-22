@@ -1,22 +1,17 @@
 // SPDX-License-Identifier: Apache-2.0
 //! CC0 Fusion API saves of symmetric surface Revolves about the Z origin axis.
 
-use std::io::Cursor;
-
 use cadmpeg_core::json;
-use cadmpeg_ir::{Codec, DecodeOptions};
+
 use serde_json::Value;
 
 use crate::test_support::design_facts::{picks, rows, scalar, wire};
-use crate::F3dCodec;
 
 /// The document and its one Revolve, after checking that the neutral model
 /// validates and that the Revolve has the fields that both saves share: the Z
 /// origin axis, a symmetric 90-degree angle, and a new surface body.
-fn symmetric_surface_revolve(bytes: &[u8]) -> Value {
-    let result = F3dCodec
-        .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
-        .expect("decode the corpus file");
+fn symmetric_surface_revolve(bytes: &'static [u8]) -> Value {
+    let result = super::default_corpus_decode(bytes);
     let validation = cadmpeg_ir::validate_neutral(result.ir()).unwrap();
     assert!(validation.is_ok(), "{validation:#?}");
     let ir = wire(result.ir());

@@ -1,7 +1,7 @@
 //! Compact body, edge and surface selection decoding.
 
 use super::component_paths::{
-    component_path_consumer, component_path_input_features, component_path_terminal_feature,
+    component_path_input_features, component_path_terminal_feature,
     surface_selection_producer_features,
 };
 use super::endpoints::{
@@ -281,9 +281,16 @@ pub(crate) fn compact_edge_reference_list_for_feature(
     offset: usize,
     variable_fillet: bool,
 ) -> Option<Vec<Vec<FeatureInputComponentPathEntry>>> {
-    if let Some(references) = compact_component_reference_list_at(payload, offset) {
-        return Some(references);
-    }
+    compact_component_reference_list_at(payload, offset)
+        .or_else(|| unpadded_edge_reference_list(payload, offset, variable_fillet))
+}
+
+/// The count-framed unpadded roster form, which a variable-radius fillet uses.
+fn unpadded_edge_reference_list(
+    payload: &[u8],
+    offset: usize,
+    variable_fillet: bool,
+) -> Option<Vec<Vec<FeatureInputComponentPathEntry>>> {
     if !variable_fillet {
         return None;
     }
@@ -362,17 +369,22 @@ pub(super) fn compact_edge_selections(
         selections.extend(interval);
         selections.sort_unstable_by_key(|left| left.0);
         selections.dedup_by_key(|selection| selection.0);
-        let consumer_source = unique_consumer_source(&selection_features, &feature.id);
+        let owner_features = owner_features
+            .get_or_insert_with(|| edge_owners::OwnerFeatures::new(&selection_features));
+        let consumer_source = unique_consumer_source(owner_features, &feature.id);
         let mut feature_selections = Vec::new();
         for (offset, local_edge_ids) in selections {
-            let owner_features = owner_features
-                .get_or_insert_with(|| edge_owners::OwnerFeatures::new(&selection_features));
-            let references = compact_edge_reference_list_for_feature(
-                &lane.native_payload,
-                offset,
-                crate::history::project::modify::variable_fillet(feature),
-            )
-            .unwrap_or_default();
+            let listed = compact_component_reference_list_at(&lane.native_payload, offset);
+            let references = listed
+                .clone()
+                .or_else(|| {
+                    unpadded_edge_reference_list(
+                        &lane.native_payload,
+                        offset,
+                        crate::history::project::modify::variable_fillet(feature),
+                    )
+                })
+                .unwrap_or_default();
             if bounds_a_consumer_face(&references, consumer_source) {
                 continue;
             }
@@ -381,25 +393,19 @@ pub(super) fn compact_edge_selections(
             // reference is excluded as a whole from `components`; its
             // lineage must not leak into the edge path merely because the
             // roster fallback retained the reference itself.
-            let components = compact_edge_component_path_at(ctx, &lane.native_payload, offset)?
+            let path = CompactEdgePath::with_listed(ctx, &lane.native_payload, offset, listed)?;
+            let components = path
+                .components(&lane.native_payload, offset)
                 .unwrap_or_default();
-            let terminal_feature_ref = compact_edge_owner_feature_at(
-                ctx,
-                &lane.native_payload,
-                offset,
+            let terminal_feature_ref =
+                edge_owners::resolve_path(&path, &components, owner_features, &feature.id)
+                    .into_feature();
+            let producer_feature_refs = compact_edge_producer_features(
                 &components,
                 owner_features,
                 &feature.id,
-            )?;
-            let producer_feature_refs = compact_edge_producer_features_at(
-                ctx,
-                &lane.native_payload,
-                offset,
-                &components,
-                &selection_features,
-                owner_features,
-                &feature.id,
-            )?;
+                terminal_feature_ref.as_deref(),
+            );
             let id = format!("sldprt:feature-input:edge-selection#{lane_key}:{offset}");
             let parent = lane.id.clone();
             let object_name_ref = name.id.clone();
@@ -430,13 +436,12 @@ pub(super) fn compact_edge_selections(
 
 /// The native object id of the feature `consumer`, where no other feature of
 /// `features` carries it.
-fn unique_consumer_source(features: &FeatureSources<'_>, consumer: &str) -> Option<u32> {
-    let source = component_path_consumer(features, consumer)?.source_value()?;
-    let mut carriers = features
-        .iter()
-        .filter(|feature| feature.source_value() == Some(source));
-    carriers.next()?;
-    carriers.next().is_none().then_some(source)
+fn unique_consumer_source(
+    features: &edge_owners::OwnerFeatures<'_>,
+    consumer: &str,
+) -> Option<u32> {
+    let source = features.first_by_id(consumer)?.source_value()?;
+    features.unique_by_source(source).map(|_| source)
 }
 
 /// Whether the first hop of the first or the second reference of `references`,
@@ -2736,7 +2741,16 @@ pub(crate) fn compact_edge_component_path_at(
     payload: &[u8],
     marker: usize,
 ) -> Result<Option<Vec<FeatureInputComponentPathEntry>>, CodecError> {
-    let count = (|| {
+    if !states_edge_component_path(payload, marker) {
+        return Ok(None);
+    }
+    Ok(CompactEdgePath::at(ctx, payload, marker)?.components(payload, marker))
+}
+
+/// Whether the vector at `marker` has the framing and an entry count of a
+/// component path.
+fn states_edge_component_path(payload: &[u8], marker: usize) -> bool {
+    (|| {
         let count_start = marker.checked_sub(12)?;
         let kind_start = marker.checked_sub(8)?;
         if payload.get(marker..marker + 16)? != COMPACT_EDGE_VECTOR_MARKER
@@ -2745,30 +2759,78 @@ pub(crate) fn compact_edge_component_path_at(
         {
             return None;
         }
-        usize::try_from(View::u32_le_at(payload, count_start)?)
-            .ok()
-            .filter(|count| (1..=64).contains(count))
-    })();
-    let Some(count) = count else {
-        return Ok(None);
-    };
-    if let Some(references) = compact_component_reference_list_at(payload, marker) {
-        let mut components = Vec::new();
-        for reference in references {
-            if reference
-                .iter()
-                .any(|component| component.instance == Some(0x8083))
-            {
-                continue;
-            }
-            for component in reference {
-                components.push(component);
-            }
-        }
-        return Ok(Some(components));
+        usize::try_from(View::u32_le_at(payload, count_start)?).ok()
+    })()
+    .is_some_and(|count| (1..=64).contains(&count))
+}
+
+/// The path that a compact edge selection vector states.
+pub(crate) enum CompactEdgePath {
+    /// A list of component references.
+    References(Vec<Vec<FeatureInputComponentPathEntry>>),
+    /// One component path.
+    Path(ComponentPathReference),
+    /// No path, or several readings of one.
+    Unresolved,
+}
+
+impl CompactEdgePath {
+    pub(crate) fn at(
+        ctx: &DecodeContext<'_>,
+        payload: &[u8],
+        marker: usize,
+    ) -> Result<Self, CodecError> {
+        let listed = compact_component_reference_list_at(payload, marker);
+        Self::with_listed(ctx, payload, marker, listed)
     }
-    Ok(compact_edge_component_path(ctx, payload, marker, count)?
-        .map(|ComponentPathReference(components, _)| components))
+
+    /// The path at `marker`, whose reference list reads as `listed`.
+    fn with_listed(
+        ctx: &DecodeContext<'_>,
+        payload: &[u8],
+        marker: usize,
+        listed: Option<Vec<Vec<FeatureInputComponentPathEntry>>>,
+    ) -> Result<Self, CodecError> {
+        if let Some(references) = listed {
+            return Ok(Self::References(references));
+        }
+        let count = marker
+            .checked_sub(12)
+            .and_then(|offset| View::u32_le_at(payload, offset))
+            .and_then(|count| usize::try_from(count).ok());
+        let Some(count) = count else {
+            return Ok(Self::Unresolved);
+        };
+        Ok(compact_edge_component_path(ctx, payload, marker, count)?
+            .map_or(Self::Unresolved, Self::Path))
+    }
+
+    /// The components of the path. A reference with a vertex hop gives none.
+    pub(crate) fn components(
+        &self,
+        payload: &[u8],
+        marker: usize,
+    ) -> Option<Vec<FeatureInputComponentPathEntry>> {
+        if !states_edge_component_path(payload, marker) {
+            return None;
+        }
+        match self {
+            Self::References(references) => Some(
+                references
+                    .iter()
+                    .filter(|reference| {
+                        !reference
+                            .iter()
+                            .any(|component| component.instance == Some(0x8083))
+                    })
+                    .flatten()
+                    .cloned()
+                    .collect(),
+            ),
+            Self::Path(ComponentPathReference(components, _)) => Some(components.clone()),
+            Self::Unresolved => None,
+        }
+    }
 }
 
 fn compact_component_reference_list_at(
@@ -2996,7 +3058,7 @@ pub(super) fn compact_component_path_end_at(
 }
 
 #[derive(Debug, PartialEq)]
-pub(super) struct ComponentPathReference(pub Vec<FeatureInputComponentPathEntry>, pub Option<u32>);
+pub(crate) struct ComponentPathReference(pub Vec<FeatureInputComponentPathEntry>, pub Option<u32>);
 
 fn compact_edge_component_path(
     ctx: &DecodeContext<'_>,
@@ -3114,6 +3176,7 @@ fn unique_candidate<T: PartialEq>(candidates: impl IntoIterator<Item = T>) -> Op
     }
 }
 
+#[cfg(test)]
 pub(crate) fn compact_edge_owner_feature_at(
     ctx: &DecodeContext<'_>,
     payload: &[u8],
@@ -3128,31 +3191,21 @@ pub(crate) fn compact_edge_owner_feature_at(
     )
 }
 
-pub(crate) fn compact_edge_producer_features_at(
-    ctx: &DecodeContext<'_>,
-    payload: &[u8],
-    marker: usize,
+/// The features that a path of an edge selection takes as inputs, with the
+/// owner of its terminal edge last where the path does not name it.
+pub(crate) fn compact_edge_producer_features(
     components: &[FeatureInputComponentPathEntry],
-    features: &FeatureSources<'_>,
-    owners: &edge_owners::OwnerFeatures<'_>,
+    features: &edge_owners::OwnerFeatures<'_>,
     consumer_ref: &str,
-) -> Result<Vec<String>, CodecError> {
+    owner: Option<&str>,
+) -> Vec<String> {
     let mut producers = component_path_input_features(components, features, consumer_ref);
-    if let Some(owner) =
-        compact_edge_owner_feature_at(ctx, payload, marker, components, owners, consumer_ref)?
-    {
-        let mut duplicate = false;
-        for producer in &producers {
-            if producer == &owner {
-                duplicate = true;
-                break;
-            }
-        }
-        if !duplicate {
-            producers.push(owner);
+    if let Some(owner) = owner {
+        if !producers.iter().any(|producer| producer == owner) {
+            producers.push(owner.to_owned());
         }
     }
-    Ok(producers)
+    producers
 }
 
 pub(crate) fn surface_selection_terminal_feature_at(

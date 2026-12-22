@@ -34,15 +34,12 @@ pub(crate) fn hop_at(r: &Reader<'_>, at: usize) -> bool {
             return false;
         };
         r.slice(at + 6, usize::from(count))
-            .iter()
-            .map(|&byte| char::from(byte))
-            .collect::<String>()
     } else if let Some(class) = r.tagged_class_at(at) {
-        class.to_string()
+        class.as_bytes()
     } else {
         return false;
     };
-    class.ends_with("IdRep_c") || class.ends_with("IdRep2_c")
+    class.ends_with(b"IdRep_c") || class.ends_with(b"IdRep2_c")
 }
 
 /// Whether a back-reference (a u16 index) to an earlier identity object stands at `at`.

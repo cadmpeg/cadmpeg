@@ -1,17 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 //! CC0 Fusion API saves of a new-body surface Loft.
 
-use std::io::Cursor;
-
-use cadmpeg_ir::{Codec, DecodeOptions};
-
 use crate::test_support::design_facts::{bodies_after, rows, wire};
-use crate::F3dCodec;
 
-fn assert_surface_loft(bytes: &[u8]) {
-    let result = F3dCodec
-        .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
-        .expect("decode the corpus file");
+fn assert_surface_loft(bytes: &'static [u8]) {
+    let result = super::default_corpus_decode(bytes);
     let validation = cadmpeg_ir::validate_neutral(result.ir()).unwrap();
     assert!(validation.is_ok(), "{validation:#?}");
     assert!(!result

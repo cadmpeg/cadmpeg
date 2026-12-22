@@ -436,3 +436,21 @@ fn offset_plane_does_not_bind_a_record_that_is_no_plane() {
     );
     assert_eq!(datums.offsets["offset"].reference, None);
 }
+
+#[test]
+fn offset_planes_listed_before_their_references_bind_along_the_chain() {
+    let datums = read(
+        vec![
+            plane_record("top", 32, 2, Some("14mm")),
+            plane_record("middle", 31, 1, Some("6mm")),
+            plane_record("reference", 30, 0, None),
+        ],
+        [
+            ("top", storing(frame([20.0, 0.0, 0.0], X, Z))),
+            ("middle", storing(frame([6.0, 0.0, 0.0], X, Z))),
+            ("reference", storing(frame(ORIGIN, X, BACK))),
+        ],
+    );
+    assert_eq!(datums.offsets["middle"], offset_from("reference", 6.0));
+    assert_eq!(datums.offsets["top"], offset_from("middle", 14.0));
+}

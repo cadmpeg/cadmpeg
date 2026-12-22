@@ -2,21 +2,15 @@
 //! CC0 Fusion API saves of suppressed and rolled-back timeline items.
 
 use std::collections::BTreeMap;
-use std::io::Cursor;
 
 use cadmpeg_ir::design::container::{Container, Rollback};
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::refs::Member;
-use cadmpeg_ir::{Codec, DecodeOptions};
-
-use crate::F3dCodec;
 
 /// The suppression state of each named feature, the name of the timeline
 /// item the rollback marker precedes, and the decode loss codes.
-fn timeline_state(bytes: &[u8]) -> (BTreeMap<String, bool>, Option<String>, Vec<String>) {
-    let result = F3dCodec
-        .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
-        .expect("decode the corpus file");
+fn timeline_state(bytes: &'static [u8]) -> (BTreeMap<String, bool>, Option<String>, Vec<String>) {
+    let result = super::default_corpus_decode(bytes);
     let codes = result
         .report()
         .losses
@@ -112,14 +106,9 @@ fn a_suppressed_timeline_group_suppresses_its_items() {
 /// feature (f3d.md §3.1 "A timeline group has type GUID").
 #[test]
 fn a_timeline_group_is_a_folder_over_its_items() {
-    let result = F3dCodec
-        .decode(
-            &mut Cursor::new(include_bytes!(
-                "../../../../corpus/f3d/timeline_group_suppressed.f3d"
-            )),
-            &DecodeOptions::default(),
-        )
-        .expect("decode the corpus file");
+    let result = super::default_corpus_decode(include_bytes!(
+        "../../../../corpus/f3d/timeline_group_suppressed.f3d"
+    ));
     let ir = result.ir();
     let [Container::Ordered {
         members, folders, ..

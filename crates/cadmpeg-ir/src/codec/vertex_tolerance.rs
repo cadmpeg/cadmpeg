@@ -178,8 +178,13 @@ fn widen_on(
         }
     };
     let mut written = Vec::new();
-    for delta in deltas {
-        let Some((key, inserted)) = write_into_delta(ir, &delta.holder, delta.vertex) else {
+    let mut deltas = deltas.into_iter().peekable();
+    let mut added = 0;
+    while let Some(delta) = deltas.next() {
+        let last = deltas.peek().is_none_or(|next| next.holder != delta.holder);
+        let Some((key, inserted)) =
+            write_into_delta(ir, &delta.holder, delta.vertex, &mut added, last)
+        else {
             continue;
         };
         if inserted {
@@ -307,7 +312,7 @@ struct StateWidening<'w> {
     measured: Measured,
     /// For each vertex, each evaluation or process state that widens it,
     /// with the tolerance it states there.
-    by_state: HashMap<String, Vec<(String, PositiveLength)>>,
+    by_state: HashMap<String, HashMap<String, PositiveLength>>,
     /// The evaluations and process states whose resolved state the pass
     /// measured until a measure widened nothing.
     measured_states: HashSet<String>,
@@ -475,9 +480,7 @@ impl<'w> StateWidening<'w> {
                         continue;
                     };
                     for &at in &job.bases {
-                        if let Some((_, tolerance)) =
-                            raised.iter().find(|(base, _)| base == &pending[at])
-                        {
+                        if let Some(tolerance) = raised.get(&pending[at]) {
                             stale |= vertex.tolerance != Some(*tolerance);
                             vertex.tolerance = Some(*tolerance);
                             break;
@@ -527,7 +530,7 @@ impl<'w> StateWidening<'w> {
         }
         if let Some(widened) = self.by_state.get(id) {
             for base in state.bases() {
-                if let Some((_, tolerance)) = widened.iter().find(|(holder, _)| holder == base) {
+                if let Some(tolerance) = widened.get(base) {
                     return Some(*tolerance);
                 }
                 if source == Some(base) {
@@ -605,7 +608,8 @@ impl<'w> StateWidening<'w> {
             self.by_state
                 .entry(vertex.id.as_str().to_owned())
                 .or_default()
-                .push((holder.to_owned(), tolerance));
+                .entry(holder.to_owned())
+                .or_insert(tolerance);
             self.widened.push(DeltaWidening {
                 holder: holder.to_owned(),
                 source: key(vertex.id.as_str()),
@@ -658,6 +662,7 @@ impl<'w> StateWidening<'w> {
             return Ok(Some((Topology::default(), settled)));
         }
         let mut geometry = Topology::default();
+        let mut distances = CarrierDistances::default();
         let mut measure_at = |vertices: &BTreeSet<&'a str>,
                               widened: &BTreeMap<String, f64>|
          -> Result<Option<BTreeMap<String, f64>>, ResourceLimit> {
@@ -666,14 +671,7 @@ impl<'w> StateWidening<'w> {
             };
             let alone = self.alone(ir, state, topology);
             let index = ModelIndex::new_model_only(&alone);
-            let mut measured = measure(
-                ctx,
-                &index,
-                widened,
-                read,
-                &mut CarrierDistances::default(),
-                workers,
-            )?;
+            let mut measured = measure(ctx, &index, widened, read, &mut distances, workers)?;
             measured.retain(|vertex, _| vertices.contains(vertex.as_str()));
             geometry = alone.geometry;
             Ok(Some(measured))
@@ -785,7 +783,13 @@ fn settle_whole(
 /// vertex's annotation key in that delta and whether the delta gained the
 /// record; `None` where no evaluation or process state of that id has
 /// content.
-fn write_into_delta(ir: &mut CadIr, holder: &str, vertex: Vertex) -> Option<(AnnotationKey, bool)> {
+fn write_into_delta(
+    ir: &mut CadIr,
+    holder: &str,
+    vertex: Vertex,
+    added: &mut usize,
+    last: bool,
+) -> Option<(AnnotationKey, bool)> {
     let (key, delta) = if let Ok(at) = ir
         .design
         .evaluations
@@ -804,17 +808,23 @@ fn write_into_delta(ir: &mut CadIr, holder: &str, vertex: Vertex) -> Option<(Ann
         (key, &mut state.content.as_mut()?.delta)
     };
     let vertices = &mut delta.records.vertices;
-    let inserted =
-        match vertices.binary_search_by(|stated| stated.id.as_str().cmp(vertex.id.as_str())) {
-            Ok(at) => {
-                vertices[at] = vertex;
-                false
-            }
-            Err(at) => {
-                vertices.insert(at, vertex);
-                true
-            }
-        };
+    let inserted = match vertices[..vertices.len() - *added]
+        .binary_search_by(|stated| stated.id.as_str().cmp(vertex.id.as_str()))
+    {
+        Ok(at) => {
+            vertices[at] = vertex;
+            false
+        }
+        Err(_) => {
+            vertices.push(vertex);
+            *added += 1;
+            true
+        }
+    };
+    if last && *added != 0 {
+        vertices.sort_by(|a, b| a.id.as_str().cmp(b.id.as_str()));
+        *added = 0;
+    }
     Some((key, inserted))
 }
 
@@ -909,31 +919,42 @@ fn build_computed_keys(
     set
 }
 
-/// The distance of each vertex from each carrier it was measured from, by
-/// vertex id and the carrier's address. A pass raises the tolerances of one
-/// document between its measures and moves no vertex and no carrier, so a
-/// distance holds for each measure of the document.
+/// The distance of each vertex from each carrier it was measured from, by the
+/// ids of both. A pass raises the tolerances of one geometry between its
+/// measures and moves no vertex and no carrier, so a distance holds for each
+/// measure of the geometry.
 #[derive(Default)]
-struct CarrierDistances(HashMap<String, Vec<(CarrierAddress, Option<f64>)>>);
+struct CarrierDistances(HashMap<String, Vec<(CarrierId, Option<f64>)>>);
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum CarrierAddress {
-    Curve(usize),
-    Surface(usize),
+#[derive(Clone, PartialEq, Eq)]
+enum CarrierId {
+    Curve(String),
+    Surface(String),
 }
 
-impl From<ComparedCarrier<'_>> for CarrierAddress {
+impl CarrierId {
+    fn names(&self, carrier: ComparedCarrier<'_>) -> bool {
+        match (self, carrier) {
+            (Self::Curve(id), ComparedCarrier::Curve(curve)) => id == curve.id.as_str(),
+            (Self::Surface(id), ComparedCarrier::Surface(surface, _)) => id == surface,
+            _ => false,
+        }
+    }
+}
+
+impl From<ComparedCarrier<'_>> for CarrierId {
     fn from(carrier: ComparedCarrier<'_>) -> Self {
         match carrier {
-            ComparedCarrier::Curve(curve) => Self::Curve(std::ptr::from_ref(curve).addr()),
-            ComparedCarrier::Surface(surface) => Self::Surface(std::ptr::from_ref(surface).addr()),
+            ComparedCarrier::Curve(curve) => Self::Curve(curve.id.as_str().to_owned()),
+            ComparedCarrier::Surface(surface, _) => Self::Surface(surface.to_owned()),
         }
     }
 }
 
 /// The tolerance each vertex of `ir`'s geometry states after one measure,
 /// for the vertices it widens, measuring only between the records `read`
-/// admits. `distances` holds the distances of earlier measures of `ir`.
+/// admits. `distances` holds the distances of earlier measures of the
+/// geometry.
 fn measure<'ir>(
     ctx: &DecodeContext<'_>,
     index: &ModelIndex<'ir>,
@@ -1027,19 +1048,18 @@ fn measure<'ir>(
                 let mut known = cached.clone();
                 let mut near = true;
                 for &(distance, carrier) in missed {
-                    let address = CarrierAddress::from(carrier);
-                    let carrier = match known.iter().find(|(seen, _)| *seen == address) {
+                    let carrier = match known.iter().find(|(seen, _)| seen.names(carrier)) {
                         Some(&(_, measure)) => measure,
                         None => {
                             let measure = match carrier {
                                 ComparedCarrier::Curve(curve) => {
                                     curve_distance(ctx, curve, position)?
                                 }
-                                ComparedCarrier::Surface(surface) => {
+                                ComparedCarrier::Surface(_, surface) => {
                                     surface_distance(ctx, surface, position)?
                                 }
                             };
-                            known.push((address, measure));
+                            known.push((carrier.into(), measure));
                             measure
                         }
                     };

@@ -358,17 +358,18 @@ fn a_count_matched_map_needs_the_resolved_count() {
 fn a_seeded_walk_takes_the_seed_counter_and_map() {
     let ctx = test_context();
     let payload = vec![0x11; 16];
+    let stream = super::ObjectStream::new(&payload, &[], &ctx);
     let seed = |next| super::Seed {
         at: payload.len(),
         known: std::collections::BTreeMap::new(),
         next,
     };
     assert_eq!(
-        super::seeded_class_index_map(&payload, 7, &[], &ctx, seed(7)).unwrap(),
+        super::seeded_class_index_map(&stream, 7, seed(7)).unwrap(),
         Some(std::collections::BTreeMap::new())
     );
     assert_eq!(
-        super::seeded_class_index_map(&payload, 8, &[], &ctx, seed(7)).unwrap(),
+        super::seeded_class_index_map(&stream, 8, seed(7)).unwrap(),
         None
     );
 }

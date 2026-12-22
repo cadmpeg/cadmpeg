@@ -12,7 +12,7 @@ use crate::directory::{DirectoryEntry, Hierarchy, UseFlag};
 use crate::global::{GlobalTable, ProjectedGlobal};
 use crate::loss::IgesLossCode;
 use crate::parameter::ParameterRecord;
-use cadmpeg_core::decode::DecodeContext;
+use cadmpeg_core::decode::{u64_from_index, DecodeContext};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::eval::finite_or_refusal;
 use cadmpeg_ir::geometry::nurbs::{NurbsCurve, NurbsError, NurbsPoles3, WeightedPole3};
@@ -1351,6 +1351,10 @@ fn bounded_edge_for_curve(
     select_composite_edge(ctx, ir, index, geometry, &edge_candidates, tolerance)
 }
 
+/// The flattened carrier of each nested composite, with the deepest nesting at
+/// which it flattened.
+type FlattenedComposites = HashMap<CurveId, (usize, (NurbsCurve, [f64; 2]))>;
+
 fn bounded_nurbs_for_id(
     ir: &CadIr,
     curve_id: &CurveId,
@@ -1358,6 +1362,7 @@ fn bounded_nurbs_for_id(
     join_tolerance: Option<f64>,
     ctx: &DecodeContext<'_>,
     index: Option<&CompositeIndex>,
+    flattened: &mut FlattenedComposites,
 ) -> Result<Option<(NurbsCurve, [f64; 2])>, CompositeCurveError> {
     let _nested = ctx.enter_nested("iges_composite_flatten")?;
     if depth >= MAX_COMPOSITE_DEPTH {
@@ -1380,10 +1385,25 @@ fn bounded_nurbs_for_id(
         return Ok(None);
     };
     if let Some(SolvedCurveGeometry::Composite { segments, .. }) = curve.geometry.solved() {
+        if let Some((_, (nurbs, range))) = flattened
+            .get(curve_id)
+            .filter(|(flattened_at, _)| depth <= *flattened_at)
+        {
+            // A repeated composite can double the poles at each level.
+            ctx.charge_entities(u64_from_index(nurbs.pole_count()), "iges_composite_flatten")?;
+            return Ok(Some((nurbs.clone(), *range)));
+        }
         let mut children = Vec::new();
         for segment in segments {
-            let Some(child) =
-                bounded_nurbs_for_id(ir, &segment.curve, depth + 1, join_tolerance, ctx, index)?
+            let Some(child) = bounded_nurbs_for_id(
+                ir,
+                &segment.curve,
+                depth + 1,
+                join_tolerance,
+                ctx,
+                index,
+                flattened,
+            )?
             else {
                 return Ok(None);
             };
@@ -1398,6 +1418,12 @@ fn bounded_nurbs_for_id(
             return Ok(None);
         };
         let range = [0.0, concatenated.segments.end()];
+        if depth > 0 {
+            flattened.insert(
+                curve_id.clone(),
+                (depth, (concatenated.nurbs.clone(), range)),
+            );
+        }
         return Ok(Some((concatenated.nurbs, range)));
     }
     let Some(edge) =
@@ -1518,7 +1544,15 @@ fn bounded_nurbs(
     join_tolerance: f64,
     ctx: &DecodeContext<'_>,
 ) -> Result<Option<(NurbsCurve, [f64; 2])>, CompositeCurveError> {
-    bounded_nurbs_for_id(ir, curve_id, 0, Some(join_tolerance), ctx, Some(index))
+    bounded_nurbs_for_id(
+        ir,
+        curve_id,
+        0,
+        Some(join_tolerance),
+        ctx,
+        Some(index),
+        &mut HashMap::new(),
+    )
 }
 
 pub(super) fn bounded_nurbs_for_curve(
@@ -1527,7 +1561,7 @@ pub(super) fn bounded_nurbs_for_curve(
     ctx: &DecodeContext<'_>,
     index: Option<&CompositeIndex>,
 ) -> Result<Option<(NurbsCurve, [f64; 2])>, CompositeCurveError> {
-    bounded_nurbs_for_id(ir, curve_id, 0, None, ctx, index)
+    bounded_nurbs_for_id(ir, curve_id, 0, None, ctx, index, &mut HashMap::new())
 }
 
 pub(super) fn bounded_parameter_range_for_curve(
@@ -1555,6 +1589,7 @@ pub(super) fn bounded_nurbs_for_curve_with_tolerance(
         tolerance.filter(|tolerance| tolerance.is_finite() && *tolerance >= 0.0),
         ctx,
         index,
+        &mut HashMap::new(),
     )
 }
 

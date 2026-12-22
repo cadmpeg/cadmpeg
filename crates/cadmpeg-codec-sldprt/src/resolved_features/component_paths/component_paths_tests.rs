@@ -7,6 +7,7 @@ use super::{
 use crate::records::FeatureSource;
 use crate::records::{Feature, FeatureInputComponentPathEntry};
 use crate::resolved_features::feature_sources::FeatureSources;
+use crate::resolved_features::selections::edge_owners::OwnerFeatures;
 use std::collections::BTreeMap;
 
 #[test]
@@ -112,7 +113,7 @@ fn component_path_type_identities_name_ordered_features() {
     assert_eq!(
         component_path_input_features(
             &path,
-            &FeatureSources::new(&[prior, consumer, future]),
+            &OwnerFeatures::new(&FeatureSources::new(&[prior, consumer, future])),
             "consumer"
         ),
         ["prior"]

@@ -105,6 +105,11 @@ impl IndexedPolygon {
 }
 type FacePcurve = (PcurveId, Option<[FiniteReal; 2]>);
 
+/// One parameter curve of an edge representation: the 1-based index of the
+/// edge `TShape`, the representation index, and whether it is the second curve
+/// of a pair.
+type PcurveRepresentation = (usize, usize, bool);
+
 pub(crate) struct TopologyOccurrence {
     pub(crate) property: String,
     pub(crate) indexed_name: &'static str,
@@ -423,6 +428,7 @@ struct Builder<'a, 'c, 'r, 'p> {
     emitted_curves: HashSet<CurveId>,
     emitted_surfaces: HashSet<SurfaceId>,
     emitted_triangulations: HashSet<usize>,
+    pcurve_ranges: HashMap<PcurveRepresentation, Option<[FiniteReal; 2]>>,
     body_scope: Located,
     locations: Locations,
     root_discriminator: Option<usize>,
@@ -456,6 +462,7 @@ impl<'a, 'c, 'r, 'p> Builder<'a, 'c, 'r, 'p> {
             emitted_curves: HashSet::default(),
             emitted_surfaces: HashSet::default(),
             emitted_triangulations: HashSet::default(),
+            pcurve_ranges: HashMap::default(),
             body_scope: Located::identity(),
             root_discriminator: None,
             face_uses: HashMap::default(),
@@ -547,6 +554,12 @@ impl<'a, 'c, 'r, 'p> Builder<'a, 'c, 'r, 'p> {
                             continue;
                         }
                     };
+                if let Some(geometry) = &primary_read {
+                    self.pcurve_ranges.insert(
+                        (position + 1, representation_index, false),
+                        normalize_pcurve_parameter_range(geometry, Some(parameter_range)),
+                    );
+                }
                 let Some(primary_geometry) = primary_read
                     .and_then(|geometry| transformed_pcurve_geometry(geometry, parameter_affine))
                 else {
@@ -575,6 +588,12 @@ impl<'a, 'c, 'r, 'p> Builder<'a, 'c, 'r, 'p> {
                                 continue;
                             }
                         };
+                    if let Some(geometry) = &secondary_read {
+                        self.pcurve_ranges.insert(
+                            (position + 1, representation_index, true),
+                            normalize_pcurve_parameter_range(geometry, Some(parameter_range)),
+                        );
+                    }
                     let Some(secondary_geometry) = secondary_read.and_then(|geometry| {
                         transformed_pcurve_geometry(geometry, parameter_affine)
                     }) else {
@@ -1938,21 +1957,29 @@ impl<'a, 'c, 'r, 'p> Builder<'a, 'c, 'r, 'p> {
             }
             _ => return Ok(None),
         };
-        let read = match pcurve_geometry(self.ctx, &self.tables.curve2ds[curve_index - 1]) {
-            Ok(geometry) => geometry,
-            Err(PcurveGeometryError::Resource(error)) => return Err(error),
-            Err(error) => {
+        let emitted = self
+            .pcurve_ranges
+            .get(&(edge_use.shape, index, secondary))
+            .copied();
+        let parameter_range = if let Some(range) = emitted {
+            range
+        } else {
+            let read = match pcurve_geometry(self.ctx, &self.tables.curve2ds[curve_index - 1]) {
+                Ok(geometry) => geometry,
+                Err(PcurveGeometryError::Resource(error)) => return Err(error),
+                Err(error) => {
+                    self.losses
+                        .push(pcurve_loss(&self.payload.id, curve_index, Some(&error)));
+                    return Ok(None);
+                }
+            };
+            let Some(geometry) = read else {
                 self.losses
-                    .push(pcurve_loss(&self.payload.id, curve_index, Some(&error)));
+                    .push(pcurve_loss(&self.payload.id, curve_index, None));
                 return Ok(None);
-            }
+            };
+            normalize_pcurve_parameter_range(&geometry, Some(parameter_range))
         };
-        let Some(geometry) = read else {
-            self.losses
-                .push(pcurve_loss(&self.payload.id, curve_index, None));
-            return Ok(None);
-        };
-        let parameter_range = normalize_pcurve_parameter_range(&geometry, Some(parameter_range));
         Ok(Some((
             self.pcurve_id(edge_use.shape, index, secondary)?,
             bounded_pcurve_range(*degenerated, parameter_range),

@@ -1,18 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 //! CC0 Fusion API saves of a box shelled with no, one, and two removed faces.
 
-use std::io::Cursor;
-
-use cadmpeg_ir::{Codec, DecodeOptions};
 use serde_json::Value;
 
 use crate::test_support::design_facts::{feature, operation, picks, rows, wire};
-use crate::F3dCodec;
 
-fn shell(bytes: &[u8]) -> Value {
-    let result = F3dCodec
-        .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
-        .expect("decode the corpus file");
+fn shell(bytes: &'static [u8]) -> Value {
+    let result = super::default_corpus_decode(bytes);
     let validation = cadmpeg_ir::validate_neutral(result.ir()).unwrap();
     assert!(validation.is_ok(), "{validation:#?}");
     assert_eq!(result.ir().geometry.bodies.len(), 1);

@@ -23,7 +23,7 @@ fn a_join_combine_selects_its_target_and_tools_in_the_state_before_it() {
         ),
     ];
     for (bytes, tools) in files {
-        let result = crate::test_support::native_fixture::decode_full(bytes);
+        let result = super::corpus_decode(bytes);
         let ir = result.ir();
         let native = crate::test_support::native_fixture::f3d_native(ir);
         let mut scopes = native

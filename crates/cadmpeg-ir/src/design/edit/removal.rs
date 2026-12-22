@@ -13,7 +13,7 @@
 //! the result only a deleted member produced is removed with the model-class
 //! records that target only it.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 
 use serde::Serialize;
 use serde_json::Value as Json;
@@ -353,11 +353,11 @@ impl CadIr {
             })
             .collect();
         let mut gone = removal.records.clone();
-        let mut states = Vec::new();
+        let mut states = HashSet::new();
         for (id, state) in keyed {
             self.delete_evaluation(&id)?;
             gone.insert(id.as_str().to_owned());
-            states.push(crate::hash::finite_json::to_json_value(&state).map_err(malformed)?);
+            states.insert(crate::hash::finite_json::to_json_value(&state).map_err(malformed)?);
         }
         let lost = self.delete_current_states(&doomed)?;
         let from = positions(&removal.positions)?;
@@ -538,7 +538,7 @@ impl CadIr {
     fn delete_model_targets(
         &mut self,
         lost: &BTreeSet<String>,
-        states: &[Json],
+        states: &HashSet<Json>,
         stored: &BTreeSet<String>,
     ) -> Result<BTreeSet<String>, EditError> {
         let mut gone = BTreeSet::new();

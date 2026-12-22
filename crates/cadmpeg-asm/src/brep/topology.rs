@@ -101,6 +101,29 @@ pub(super) struct TopologyContext<'a, 'ctx, 'record> {
     pub(super) format: IdFormat,
 }
 
+/// The positions of the spline surfaces that more than one face references.
+fn surfaces_of_several_faces(
+    records: &[impl AsRef<Record>],
+    view: &RecordTableView,
+) -> super::FastSet<usize> {
+    let mut seen = super::FastSet::default();
+    let mut repeated = super::FastSet::default();
+    for &pos in &view.faces {
+        let Some(surface) = view
+            .ref_at(pos, records[pos].as_ref(), 7)
+            .and_then(|surface| view.pos_of(surface))
+        else {
+            continue;
+        };
+        if (view.flags[surface] & (FLAG_HAS_SUBTYPE_OPEN | FLAG_HAS_BSPLINE_MARKER)) != 0
+            && !seen.insert(surface)
+        {
+            repeated.insert(surface);
+        }
+    }
+    repeated
+}
+
 /// Pass 2 (faces): keep every face whose surface reference resolves, decoding
 /// or classifying its carrier and recording surface reachability.
 pub(super) fn keep_faces_and_carriers_dense(
@@ -134,6 +157,12 @@ pub(super) fn keep_faces_and_carriers_dense(
         procedural_surface_defs,
         ..
     } = &mut *carriers;
+    let repeated = if shared.is_none() {
+        surfaces_of_several_faces(records, view)
+    } else {
+        super::FastSet::default()
+    };
+    let kept = super::carriers::StreamCarriers::new(token_table);
     for &pos in &view.faces {
         let r = records[pos].as_ref();
         out.mark(super::units::Pass::Faces, r.index);
@@ -154,6 +183,10 @@ pub(super) fn keep_faces_and_carriers_dense(
         let surf_rec = records[surf_pos].as_ref();
         let surf_kind = view.kinds[surf_pos];
         let surf_flags = view.flags[surf_pos];
+        let decodes = super::carriers::CarrierDecodes {
+            shared: shared.or_else(|| repeated.contains(&surf_pos).then_some(&kept)),
+            ..decodes
+        };
         reach.mark_face(view.canon_pos(pos));
         if purpose == DecodePurpose::History {
             let native_kind = (surf_kind == RecordKind::Spline

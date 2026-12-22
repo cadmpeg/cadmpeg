@@ -2527,6 +2527,9 @@ struct LegacyFacePathSearch<'a, 'b> {
     entries: Vec<FeatureInputComponentPathEntry>,
     complete: Option<Vec<FeatureInputComponentPathEntry>>,
     ambiguous: bool,
+    /// The cursor, remaining entry count and slot form of each state from
+    /// which no terminal is reachable.
+    failed: HashSet<(usize, usize, bool)>,
 }
 
 impl LegacyFacePathSearch<'_, '_> {
@@ -2554,21 +2557,27 @@ impl LegacyFacePathSearch<'_, '_> {
             })
     }
 
+    /// Collects the complete paths from `cursor`. Returns whether any path
+    /// from it reaches a terminal.
     fn visit(
         &mut self,
         cursor: usize,
         remaining: usize,
         has_path_slots: bool,
-    ) -> Result<(), cadmpeg_core::CodecError> {
+    ) -> Result<bool, cadmpeg_core::CodecError> {
         const OPERATION: &str = "decode SLDPRT legacy face component path";
         if self.ambiguous {
-            return Ok(());
+            return Ok(true);
+        }
+        let state = (cursor, remaining, has_path_slots);
+        if self.failed.contains(&state) {
+            return Ok(false);
         }
         let ctx = self.ctx;
         let _depth = ctx.enter_nested(OPERATION)?;
         if remaining == 0 {
             if !self.terminal_at(cursor) {
-                return Ok(());
+                return Ok(false);
             }
             if let Some(complete) = &self.complete {
                 if complete != &self.entries {
@@ -2579,11 +2588,12 @@ impl LegacyFacePathSearch<'_, '_> {
                 complete.extend_from_slice(&self.entries);
                 self.complete = Some(complete);
             }
-            return Ok(());
+            return Ok(true);
         }
         let Some(entry) = self.entry_at(cursor) else {
-            return Ok(());
+            return Ok(false);
         };
+        let mut reached = false;
         for with_local_id in [true, false] {
             let mut entry = entry.clone();
             let end = if with_local_id {
@@ -2612,13 +2622,16 @@ impl LegacyFacePathSearch<'_, '_> {
                         .get(next..next + gap)
                         .is_some_and(|bytes| bytes.iter().all(|byte| *byte == 0))
                     {
-                        self.visit(next + gap, remaining - 1, has_path_slots)?;
+                        reached |= self.visit(next + gap, remaining - 1, has_path_slots)?;
                     }
                 }
             }
             self.entries.truncate(entry_count);
         }
-        Ok(())
+        if !reached {
+            self.failed.insert(state);
+        }
+        Ok(reached)
     }
 }
 
@@ -2653,6 +2666,7 @@ fn legacy_single_face_reference_path_at(
         entries: Vec::new(),
         complete: None,
         ambiguous: false,
+        failed: HashSet::new(),
     };
     for control in [body + 44, body + 48, body + 84, body + 88] {
         let Some(prefix) = payload.get(control..control + 40) else {

@@ -9,8 +9,8 @@ use cadmpeg_ir::DecodeResult;
 
 use crate::records::feature::combine::DesignCombineBodyNode;
 
-fn decoded(bytes: &[u8]) -> DecodeResult {
-    let result = crate::test_support::native_fixture::decode_full(bytes);
+fn decoded(bytes: &'static [u8]) -> std::sync::Arc<DecodeResult> {
+    let result = super::corpus_decode(bytes);
     let validation = cadmpeg_ir::validate_neutral(result.ir()).unwrap();
     assert!(validation.is_ok(), "{validation:#?}");
     result

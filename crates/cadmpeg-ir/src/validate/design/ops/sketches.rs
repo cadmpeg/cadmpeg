@@ -1147,7 +1147,44 @@ fn check_constraint<S: Space>(
             crate::rule!("design.dimension-constraint-binds-parameter-states-name", "a dimension constraint that binds a parameter states a name; the parameter's name is its name"),
         );
     }
-    check_bound_scope(index, sketches, id, sketch, &constraint.relation, findings);
+    if may_bind(&constraint.relation) {
+        check_bound_scope(index, sketches, id, sketch, &constraint.relation, findings);
+    }
+}
+
+/// Whether a relation has a place that can bind a parameter: a dimension of
+/// its own, or one of a model selection it names.
+fn may_bind<S: Space>(relation: &SketchRelation<S>) -> bool {
+    let model = |operand: &Operand<S>| matches!(operand, Operand::Model(_));
+    match relation {
+        SketchRelation::Coincident { a, b }
+        | SketchRelation::Concentric { a, b }
+        | SketchRelation::Collinear { a, b }
+        | SketchRelation::Parallel { a, b }
+        | SketchRelation::Perpendicular { a, b }
+        | SketchRelation::Tangent { a, b, contact: _ }
+        | SketchRelation::Curvature { a, b, contact: _ } => model(a) || model(b),
+        SketchRelation::Horizontal { a, b } | SketchRelation::Vertical { a, b } => {
+            model(a) || b.as_ref().is_some_and(model)
+        }
+        SketchRelation::Midpoint { point: _, of } | SketchRelation::Fixed { of } => model(of),
+        SketchRelation::Symmetric { a, b, about } => model(a) || model(b) || model(about),
+        SketchRelation::Equal { members } => members.iter().any(model),
+        SketchRelation::EqualDistance { first, second } => first.iter().chain(second).any(model),
+        SketchRelation::Pierce { point: _, curve } => model(curve),
+        SketchRelation::Polygon(_)
+        | SketchRelation::Slot(_)
+        | SketchRelation::FixedLength { .. }
+        | SketchRelation::FixedAngle { .. } => false,
+        SketchRelation::Distance { .. }
+        | SketchRelation::Angle { .. }
+        | SketchRelation::Radial { .. }
+        | SketchRelation::Length { .. }
+        | SketchRelation::Offset(_)
+        | SketchRelation::Pattern(_)
+        | SketchRelation::Weight { .. }
+        | SketchRelation::Native { .. } => true,
+    }
 }
 
 /// A sketch dimension binds only design parameters of the sketch owner's

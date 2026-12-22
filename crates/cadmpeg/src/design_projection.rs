@@ -10,8 +10,10 @@
 //! Numbers print in the parameter's stated unit, rounded to
 //! [`SIGNIFICANT_DIGITS`] significant digits.
 
-use std::collections::BTreeMap;
+use std::cell::OnceCell;
+use std::collections::{BTreeMap, HashMap};
 
+use cadmpeg_ir::attributes::SourceAttribute;
 use cadmpeg_ir::design::configuration::DesignConfiguration;
 use cadmpeg_ir::design::container::Container;
 use cadmpeg_ir::design::dimension::{ParameterRef, RefTarget};
@@ -24,7 +26,7 @@ use cadmpeg_ir::design::parameter::{
     DesignParameter, ParameterDefinition, ParameterOwner, ParameterValue,
 };
 use cadmpeg_ir::design::units::{Quantity, Unit, ValueKind};
-use cadmpeg_ir::ids::ProductDefinitionId;
+use cadmpeg_ir::ids::{AttributeId, ProductDefinitionId};
 use cadmpeg_ir::CadIr;
 
 use crate::selection::{select, Candidate, Selector};
@@ -105,14 +107,10 @@ pub(crate) fn project<'a>(
     let mut configured = ir.configured_parameters(scope, configuration)?;
     let mut states = ir.configured_feature_states(scope, configuration)?;
     let records = parameter_order(ir, scope);
+    let index = OwnerIndex::new(ir);
     let owners: Vec<Option<String>> = records
         .iter()
-        .map(|record| {
-            record
-                .owner
-                .as_ref()
-                .and_then(|owner| owner_label(ir, owner))
-        })
+        .map(|record| record.owner.as_ref().and_then(|owner| index.label(owner)))
         .collect();
     let keys = parameter_keys(&records, &owners);
     let mut parameters = Vec::with_capacity(records.len());
@@ -137,11 +135,10 @@ pub(crate) fn project<'a>(
     }
     let mut features = Vec::new();
     for entry in dependencies.scope_timeline(scope) {
-        let feature = ir
-            .design
+        let feature = index
             .features
-            .iter()
-            .find(|feature| feature.id == entry.feature)
+            .get(&entry.feature)
+            .copied()
             .ok_or_else(|| EditError::UnknownFeature(entry.feature.clone()))?;
         let configured = states.remove(&entry.feature);
         features.push(ProjectedFeature {
@@ -159,7 +156,7 @@ pub(crate) fn project<'a>(
 }
 
 fn parameter_order<'a>(ir: &'a CadIr, scope: &ProductDefinitionId) -> Vec<&'a DesignParameter> {
-    let mut groups: Vec<Option<&ParameterOwner>> = Vec::new();
+    let mut groups: HashMap<Option<&ParameterOwner>, usize> = HashMap::new();
     let mut records: Vec<(usize, usize, &DesignParameter)> = Vec::new();
     for (index, record) in ir
         .design
@@ -168,14 +165,8 @@ fn parameter_order<'a>(ir: &'a CadIr, scope: &ProductDefinitionId) -> Vec<&'a De
         .filter(|record| &record.scope == scope)
         .enumerate()
     {
-        let owner = record.owner.as_ref();
-        let group = groups
-            .iter()
-            .position(|held| *held == owner)
-            .unwrap_or_else(|| {
-                groups.push(owner);
-                groups.len() - 1
-            });
+        let next = groups.len();
+        let group = *groups.entry(record.owner.as_ref()).or_insert(next);
         records.push((group, index, record));
     }
     records.sort_by_key(|(group, index, record)| {
@@ -234,38 +225,57 @@ fn base_expression(definition: &ParameterDefinition) -> Option<Expression> {
     }
 }
 
-/// The name of a parameter's owner: a feature, container, or attribute.
-pub(crate) fn owner_label(ir: &CadIr, owner: &ParameterOwner) -> Option<String> {
-    let raw = match owner {
-        ParameterOwner::Feature(id) => ir
-            .design
-            .features
-            .iter()
-            .find(|feature| &feature.id == id)
-            .and_then(|feature| feature.name.as_deref()),
-        ParameterOwner::Container(id) => container_label(ir, id),
-        ParameterOwner::Attribute(id) => ir
-            .model
-            .attributes
-            .iter()
-            .find(|attribute| &attribute.id == id)
-            .map(|attribute| attribute.name.as_str()),
-    };
-    raw.map(str::trim)
-        .filter(|name| !name.is_empty())
-        .map(str::to_owned)
+/// The records that can own a parameter, by id. The first record of an id
+/// answers for it.
+struct OwnerIndex<'a> {
+    ir: &'a CadIr,
+    features: HashMap<&'a FeatureId, &'a Feature>,
+    containers: HashMap<&'a ContainerId, &'a Container>,
+    /// Built for the first parameter that an attribute owns.
+    attributes: OnceCell<HashMap<&'a AttributeId, &'a SourceAttribute>>,
 }
 
-fn container_label<'a>(ir: &'a CadIr, id: &ContainerId) -> Option<&'a str> {
-    match ir
-        .design
-        .containers
-        .iter()
-        .find(|container| container.id() == id)?
-    {
-        Container::Ordered { name, .. } | Container::Unordered { name, .. } => name.as_deref(),
-        Container::Unstated { .. } => None,
+impl<'a> OwnerIndex<'a> {
+    fn new(ir: &'a CadIr) -> Self {
+        Self {
+            ir,
+            features: first_by_id(&ir.design.features, |feature| &feature.id),
+            containers: first_by_id(&ir.design.containers, Container::id),
+            attributes: OnceCell::new(),
+        }
     }
+
+    /// The name of a parameter's owner: a feature, container, or attribute.
+    fn label(&self, owner: &ParameterOwner) -> Option<String> {
+        let raw = match owner {
+            ParameterOwner::Feature(id) => self.features.get(id)?.name.as_deref(),
+            ParameterOwner::Container(id) => match self.containers.get(id)? {
+                Container::Ordered { name, .. } | Container::Unordered { name, .. } => {
+                    name.as_deref()
+                }
+                Container::Unstated { .. } => None,
+            },
+            ParameterOwner::Attribute(id) => self
+                .attributes
+                .get_or_init(|| first_by_id(&self.ir.model.attributes, |attribute| &attribute.id))
+                .get(id)
+                .map(|attribute| attribute.name.as_str()),
+        };
+        raw.map(str::trim)
+            .filter(|name| !name.is_empty())
+            .map(str::to_owned)
+    }
+}
+
+fn first_by_id<'a, I: Eq + std::hash::Hash, T>(
+    records: &'a [T],
+    id: impl Fn(&'a T) -> &'a I,
+) -> HashMap<&'a I, &'a T> {
+    let mut index = HashMap::with_capacity(records.len());
+    for record in records {
+        index.entry(id(record)).or_insert(record);
+    }
+    index
 }
 
 /// The definition's label, or its source name when it has no label.
@@ -284,14 +294,14 @@ pub(crate) fn definition_label(ir: &CadIr, id: &ProductDefinitionId) -> Option<S
 
 /// The parameter names that select `record`: its name, and its owner-
 /// qualified name where the owner has a name.
-pub(crate) fn parameter_names(ir: &CadIr, record: &DesignParameter) -> Vec<String> {
+fn parameter_names(owners: &OwnerIndex<'_>, record: &DesignParameter) -> Vec<String> {
     let Some(name) = record.name.as_ref().map(|name| name.as_str().to_owned()) else {
         return Vec::new();
     };
     let qualified = record
         .owner
         .as_ref()
-        .and_then(|owner| owner_label(ir, owner))
+        .and_then(|owner| owners.label(owner))
         .map(|owner| format!("{owner}.{name}"));
     std::iter::once(name).chain(qualified).collect()
 }
@@ -749,10 +759,11 @@ pub(crate) fn select_parameter(
         .iter()
         .filter(|record| scope.is_none_or(|scope| &record.scope == scope))
         .collect();
+    let owners = OwnerIndex::new(ir);
     let candidates: Vec<Candidate> = records
         .iter()
         .map(|record| {
-            let mut names = parameter_names(ir, record).into_iter();
+            let mut names = parameter_names(&owners, record).into_iter();
             Candidate::labeled(record.id.as_str(), names.next()).with_aliases(names)
         })
         .collect();

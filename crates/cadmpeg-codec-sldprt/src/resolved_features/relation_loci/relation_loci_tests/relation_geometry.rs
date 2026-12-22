@@ -30,7 +30,7 @@ use cadmpeg_ir::design::ids::{FeatureId, ParameterId};
 use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
 use cadmpeg_ir::math::Point2;
 use cadmpeg_ir::scalar::{Angle, Length};
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap};
 
 #[test]
 fn binary_relations_require_matching_evaluated_geometry() {
@@ -1260,7 +1260,6 @@ fn linked_locus_disambiguates_a_coordinate_collision() {
             ambiguous.id(),
             &markers,
             &loci,
-            &mut HashSet::new()
         )
         .unwrap(),
         Some(expected)
@@ -1322,9 +1321,55 @@ fn point_handle_does_not_inherit_a_constraint_sibling_locus() {
             point.id(),
             &markers,
             &loci,
-            &mut HashSet::new()
         )
         .unwrap(),
         None
     );
+}
+
+#[test]
+fn layered_marker_links_resolve_to_their_only_locus() {
+    const LAYERS: usize = 40;
+    let id = |layer: usize, side: usize| format!("marker-{layer}-{side}");
+    let mut layered = Vec::new();
+    for layer in 0..LAYERS {
+        for side in 0..2 {
+            let mut entry = marker(&id(layer, side), None);
+            if layer + 1 < LAYERS {
+                entry.links = crate::records::SketchInputLinks::new(
+                    0,
+                    (0..2)
+                        .map(|next| SketchInputLink {
+                            local_id: 2,
+                            entity_ref: id(layer + 1, next),
+                        })
+                        .collect(),
+                );
+            }
+            layered.push(entry);
+        }
+    }
+    let markers = layered
+        .iter()
+        .map(|entry| (entry.id(), entry))
+        .collect::<HashMap<_, _>>();
+    let locus = |name: &str| {
+        SketchLocus::Start(SketchEntityId::mint(format!("synthetic:test:id#{name}")).unwrap())
+    };
+    let resolve = |last: [SketchLocus; 2]| {
+        let loci = last
+            .into_iter()
+            .enumerate()
+            .map(|(side, locus)| (id(LAYERS - 1, side), vec![locus]))
+            .collect::<HashMap<_, _>>();
+        resolved_marker_locus(
+            &cadmpeg_core::decode::test_support::service_decode_context(),
+            &id(0, 0),
+            &markers,
+            &loci,
+        )
+        .unwrap()
+    };
+    assert_eq!(resolve([locus("a"), locus("a")]), Some(locus("a")));
+    assert_eq!(resolve([locus("a"), locus("b")]), None);
 }

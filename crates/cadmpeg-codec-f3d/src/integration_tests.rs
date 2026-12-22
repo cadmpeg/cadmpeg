@@ -111,12 +111,34 @@ use crate::test_support::zip_fixture::{
 use crate::F3dCodec;
 
 fn corpus_decode(bytes: &'static [u8]) -> Arc<cadmpeg_ir::codec::DecodeResult> {
-    type Entry = Arc<OnceLock<Arc<cadmpeg_ir::codec::DecodeResult>>>;
-    static CACHE: LazyLock<Mutex<HashMap<&'static [u8], Entry>>> = LazyLock::new(Mutex::default);
-    let entry = CACHE.lock().unwrap().entry(bytes).or_default().clone();
-    entry
-        .get_or_init(|| Arc::new(crate::test_support::native_fixture::decode_full(bytes)))
-        .clone()
+    static CACHE: CorpusCache = LazyLock::new(Mutex::default);
+    cached_corpus(
+        &CACHE,
+        bytes,
+        crate::test_support::native_fixture::decode_full,
+    )
+}
+
+// Public codec decodes must not reuse the write-ready native projection.
+fn default_corpus_decode(bytes: &'static [u8]) -> Arc<cadmpeg_ir::codec::DecodeResult> {
+    static CACHE: CorpusCache = LazyLock::new(Mutex::default);
+    cached_corpus(&CACHE, bytes, |input| {
+        F3dCodec
+            .decode(&mut Cursor::new(input), &DecodeOptions::default())
+            .expect("decode corpus fixture")
+    })
+}
+
+type Entry = Arc<OnceLock<Arc<cadmpeg_ir::codec::DecodeResult>>>;
+type CorpusCache = LazyLock<Mutex<HashMap<&'static [u8], Entry>>>;
+
+fn cached_corpus(
+    cache: &CorpusCache,
+    bytes: &'static [u8],
+    decode: fn(&[u8]) -> cadmpeg_ir::codec::DecodeResult,
+) -> Arc<cadmpeg_ir::codec::DecodeResult> {
+    let entry = cache.lock().unwrap().entry(bytes).or_default().clone();
+    entry.get_or_init(|| Arc::new(decode(bytes))).clone()
 }
 use cadmpeg_ir::geometry::{SolvedCurveGeometry, SolvedSurfaceGeometry};
 

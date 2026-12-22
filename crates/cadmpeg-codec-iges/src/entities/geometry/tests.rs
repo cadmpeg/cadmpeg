@@ -105,6 +105,66 @@ fn composite_coplanarity_refuses_recursion_depth() {
     .unwrap());
 }
 
+#[test]
+fn composite_coplanarity_reads_a_repeated_member_once() {
+    use cadmpeg_ir::geometry::{
+        CompositeCurveSegment, CompositeCurveSegments, CompositeCurveTransition, Curve,
+        CurveGeometry,
+    };
+    use cadmpeg_ir::ids::CurveId;
+    use cadmpeg_ir::index::ModelIndex;
+    use cadmpeg_ir::math::Point3;
+    use cadmpeg_ir::transform::Transform;
+    use cadmpeg_ir::CadIr;
+
+    let id = |level: u32| CurveId::mint(format!("iges:model:curve#D{}", 2 * level + 1)).unwrap();
+    let mut ir = CadIr::empty();
+    ir.geometry.curves.push(Curve {
+        parameter_range: None,
+        id: id(0),
+        geometry: CurveGeometry::Solved(SolvedCurveGeometry::Line(
+            cadmpeg_ir::geometry::analytic::LineCurve::try_new(
+                Point3::new(0.0, 0.0, 0.0),
+                Vector3::new(1.0, 0.0, 0.0),
+            )
+            .unwrap(),
+        )),
+        source_object: None,
+    });
+    for level in 1..=60 {
+        let segment = CompositeCurveSegment {
+            curve: id(level - 1),
+            same_sense: true,
+            transition: CompositeCurveTransition::Continuous,
+        };
+        ir.geometry.curves.push(Curve {
+            parameter_range: None,
+            id: id(level),
+            geometry: CurveGeometry::Solved(SolvedCurveGeometry::Composite {
+                segments: CompositeCurveSegments::try_from(vec![segment.clone(), segment]).unwrap(),
+                self_intersect: None,
+            }),
+            source_object: None,
+        });
+    }
+    let index = ModelIndex::build(&ir);
+    let ctx = cadmpeg_core::decode::test_support::service_decode_context();
+    let coplanar = |height: f64| {
+        super::curve_geometry_coplanar(
+            ir.geometry.curves[60].geometry.solved().unwrap(),
+            &index,
+            Transform::identity(),
+            (Point3::new(0.0, 0.0, height), Vector3::new(0.0, 0.0, 1.0)),
+            0.001,
+            &mut BTreeSet::new(),
+            &ctx,
+        )
+        .unwrap()
+    };
+    assert!(coplanar(0.0));
+    assert!(!coplanar(1.0));
+}
+
 use crate::global::GlobalTable;
 use crate::loss::IgesLossCode;
 use crate::test_support::test_curves_and_surfaces::{

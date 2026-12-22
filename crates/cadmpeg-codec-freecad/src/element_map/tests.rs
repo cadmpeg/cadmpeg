@@ -455,14 +455,17 @@ fn rejects_legacy_element_count_and_side_entry_errors() {
                 .children()
                 .find(|node| node.has_tag_name("ElementMap"))
                 .unwrap();
-            super::parse_legacy_element_map(
-                marker,
-                Some(1),
-                &std::collections::HashMap::new(),
-                &direct.id,
-                &mut Vec::new(),
-            )
-            .map(|_| ())
+            in_decode_context(|ctx| {
+                super::parse_legacy_element_map(
+                    ctx,
+                    marker,
+                    Some(1),
+                    &std::collections::HashMap::new(),
+                    &direct.id,
+                    &mut Vec::new(),
+                )
+                .map(|_| ())
+            })
         },
         Err(cadmpeg_core::CodecError::Malformed(_))
     ));
@@ -479,14 +482,17 @@ fn rejects_legacy_element_count_and_side_entry_errors() {
                 .children()
                 .find(|node| node.has_tag_name("ElementMap"))
                 .unwrap();
-            super::parse_legacy_element_map(
-                marker,
-                Some(1),
-                &std::collections::HashMap::new(),
-                &missing.id,
-                &mut Vec::new(),
-            )
-            .map(|_| ())
+            in_decode_context(|ctx| {
+                super::parse_legacy_element_map(
+                    ctx,
+                    marker,
+                    Some(1),
+                    &std::collections::HashMap::new(),
+                    &missing.id,
+                    &mut Vec::new(),
+                )
+                .map(|_| ())
+            })
         },
         Err(cadmpeg_core::CodecError::Malformed(_))
     ));
@@ -503,16 +509,47 @@ fn rejects_legacy_element_count_and_side_entry_errors() {
                 .children()
                 .find(|node| node.has_tag_name("ElementMap"))
                 .unwrap();
-            super::parse_legacy_element_map(
-                marker,
-                Some(2),
-                &std::collections::HashMap::new(),
-                &trailing.id,
-                &mut Vec::new(),
-            )
-            .map(|_| ())
+            in_decode_context(|ctx| {
+                super::parse_legacy_element_map(
+                    ctx,
+                    marker,
+                    Some(2),
+                    &std::collections::HashMap::new(),
+                    &trailing.id,
+                    &mut Vec::new(),
+                )
+                .map(|_| ())
+            })
         },
         Err(cadmpeg_core::CodecError::Malformed(_))
+    ));
+}
+
+#[test]
+fn legacy_index_gaps_are_charged_to_the_retained_budget() {
+    let parse_map = |record: &str| {
+        let property = test_property(
+            "Part::PropertyPartShape",
+            &format!(r#"<Property><Part/><ElementMap count="1">{record}</ElementMap></Property>"#),
+        );
+        let arena = DecodeArena::new();
+        let mut policy = DecodePolicy::service();
+        policy.limits.max_retained_bytes = 1 << 16;
+        let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).unwrap();
+        parse(
+            &ctx,
+            br#"<Document FileVersion="2"/>"#,
+            Some(2),
+            &[property],
+            &[],
+            &mut Vec::new(),
+        )
+        .map(|(_, maps)| maps.len())
+    };
+    assert_eq!(parse_map("Face3 stable 0").unwrap(), 1);
+    assert!(matches!(
+        parse_map("Face900000 stable 0"),
+        Err(CodecError::ResourceLimit(_))
     ));
 }
 

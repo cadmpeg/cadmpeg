@@ -891,13 +891,7 @@ impl SldprtNative {
                     lane,
                 );
             for record in &lane.edge_selections {
-                if edge_selection_disagrees_with_payload(
-                    ctx,
-                    lane,
-                    record,
-                    &lane_features,
-                    &edge_owners,
-                )? {
+                if edge_selection_disagrees_with_payload(ctx, lane, record, &edge_owners)? {
                     return Err(cadmpeg_ir::NativeConvertError::InvalidOwner(format!(
                         "feature-input edge selection {} disagrees with its payload",
                         record.id
@@ -1049,13 +1043,7 @@ impl SldprtNative {
                     || !feature_ids.contains(record.feature_ref.as_str())
                     || record.local_edge_ids.is_empty();
                 if invalid
-                    || edge_selection_disagrees_with_payload(
-                        ctx,
-                        lane,
-                        record,
-                        &lane_features,
-                        &edge_owners,
-                    )?
+                    || edge_selection_disagrees_with_payload(ctx, lane, record, &edge_owners)?
                 {
                     return Err(cadmpeg_ir::NativeConvertError::InvalidOwner(format!(
                         "feature-input edge selection {} has inconsistent ownership",
@@ -1304,57 +1292,42 @@ fn body_selection_disagrees_with_payload(
 
 /// `true` when an edge selection disagrees with the compact selection in its lane payload.
 ///
-/// `edge_features` are the history features with this lane's object sources.
+/// `edge_owners` indexes the history features with this lane's object sources.
 fn edge_selection_disagrees_with_payload(
     ctx: &DecodeContext<'_>,
     lane: &FeatureInputLane,
     record: &FeatureInputEdgeSelection,
-    edge_features: &FeatureSources<'_>,
     edge_owners: &crate::resolved_features::selections::edge_owners::OwnerFeatures<'_>,
 ) -> Result<bool, cadmpeg_ir::NativeConvertError> {
-    Ok(match usize::try_from(record.offset) {
-        Ok(offset) => crate::resolved_features::selections::compact_edge_selection_at(
-            ctx,
-            &lane.native_payload,
-            offset,
-        )?,
-        Err(_) => None,
-    }
-    .as_ref()
+    use crate::resolved_features::selections;
+
+    let payload = &lane.native_payload;
+    let Ok(offset) = usize::try_from(record.offset) else {
+        return Ok(true);
+    };
+    if selections::compact_edge_selection_at(ctx, payload, offset)?.as_ref()
         != Some(&record.local_edge_ids)
-        || match usize::try_from(record.offset) {
-            Ok(offset) => crate::resolved_features::selections::compact_edge_component_path_at(
-                ctx,
-                &lane.native_payload,
-                offset,
-            )?,
-            Err(_) => None,
-        }
-        .unwrap_or_default()
-            != record.components
-        || match usize::try_from(record.offset) {
-            Ok(offset) => crate::resolved_features::selections::compact_edge_producer_features_at(
-                ctx,
-                &lane.native_payload,
-                offset,
-                &record.components,
-                edge_features,
-                edge_owners,
-                &record.feature_ref,
-            )?,
-            Err(_) => Vec::new(),
-        } != record.producer_feature_refs
-        || match usize::try_from(record.offset) {
-            Ok(offset) => crate::resolved_features::selections::compact_edge_owner_feature_at(
-                ctx,
-                &lane.native_payload,
-                offset,
-                &record.components,
-                edge_owners,
-                &record.feature_ref,
-            )?,
-            Err(_) => None,
-        } != record.terminal_feature_ref)
+    {
+        return Ok(true);
+    }
+    let path = selections::CompactEdgePath::at(ctx, payload, offset)?;
+    if path.components(payload, offset).unwrap_or_default() != record.components {
+        return Ok(true);
+    }
+    let owner = selections::edge_owners::resolve_path(
+        &path,
+        &record.components,
+        edge_owners,
+        &record.feature_ref,
+    )
+    .into_feature();
+    Ok(owner != record.terminal_feature_ref
+        || selections::compact_edge_producer_features(
+            &record.components,
+            edge_owners,
+            &record.feature_ref,
+            owner.as_deref(),
+        ) != record.producer_feature_refs)
 }
 
 /// `true` when a surface selection disagrees with the compact reference in its lane payload.

@@ -2,26 +2,19 @@
 //! CC0 Fusion API saves whose Extrudes select regions through nested
 //! profile-region selections. Fusion reported the selected profiles of each.
 
-use std::io::Cursor;
-
-use cadmpeg_ir::{Codec, DecodeOptions};
-
 use crate::test_support::design_facts::{feature, operation, picks, rows, wire};
-use crate::F3dCodec;
 
 /// The decoded IR of a corpus file as JSON, after checking that the neutral
 /// model validates.
-fn decoded(bytes: &[u8]) -> serde_json::Value {
-    let result = F3dCodec
-        .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
-        .expect("decode the corpus file");
+fn decoded(bytes: &'static [u8]) -> serde_json::Value {
+    let result = super::default_corpus_decode(bytes);
     let validation = cadmpeg_ir::validate_neutral(result.ir()).unwrap();
     assert!(validation.is_ok(), "{validation:#?}");
     wire(result.ir())
 }
 
 /// The hole count of each region that the Extrude named `name` selects.
-fn region_holes(bytes: &[u8], name: &str) -> Vec<usize> {
+fn region_holes(bytes: &'static [u8], name: &str) -> Vec<usize> {
     let ir = decoded(bytes);
     let extrude = operation(feature(&ir, name), "extrude");
     picks(&extrude["profile"])
