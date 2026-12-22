@@ -2303,6 +2303,7 @@ impl<'a> F3dDecodeSession<'a> {
         self.native.act_component_links = act.component_links;
         self.native.act_table_references = act.table_references;
 
+        let mut occurrence_appearances = materials::occurrences::OccurrenceAppearances::default();
         let finalize_path = match path {
             SessionPath::Geometry(geometry_path) => {
                 let GeometrySessionPath { index } = *geometry_path;
@@ -2325,6 +2326,7 @@ impl<'a> F3dDecodeSession<'a> {
                     materials.untyped_distance_properties,
                 );
                 self.given_up.extend(materials.given_up);
+                occurrence_appearances = materials.occurrence_appearances;
                 self.ir.model.appearances = materials.appearances;
                 self.ir.model.appearance_bindings = materials.bindings;
                 self.ir.model.physical_materials = materials.physical_materials;
@@ -2522,6 +2524,22 @@ impl<'a> F3dDecodeSession<'a> {
         if native_visibility != 0 {
             self.report.losses.push(F3dLossCode::OccurrenceVisibilityNative.note(format!(
                 "{native_visibility} hidden occurrence path(s) retain unbound carriers in native records; admitted occurrence visibility is projected."
+            )));
+        }
+        let native_appearances = materials::occurrences::bind(
+            self.ctx,
+            &mut self.ir,
+            &crate::design::decode::hidden_occurrences::carrier_records(
+                &prereqs.design_component_occurrences,
+                prereqs
+                    .xref_table()
+                    .map_or(&[], |table| table.references.as_slice()),
+            ),
+            &occurrence_appearances,
+        )?;
+        if native_appearances != 0 {
+            self.report.losses.push(F3dLossCode::OccurrenceAppearanceNative.note(format!(
+                "{native_appearances} appearance(s) set on a component or an occurrence are retained natively, in whole or for some of the bodies inside."
             )));
         }
         self.report.losses.extend(local.losses);
