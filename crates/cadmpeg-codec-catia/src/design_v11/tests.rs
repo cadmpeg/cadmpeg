@@ -11,6 +11,7 @@ use cadmpeg_ir::design::feature::FeatureOperation;
 use cadmpeg_ir::design::ops::datum::DatumElement;
 use cadmpeg_ir::design::ops::shared::ToolDisposition;
 use cadmpeg_ir::design::ops::sketch::{SketchPlane, SketchRelation};
+use cadmpeg_ir::design::ops::swept::Extrude;
 use cadmpeg_ir::design::options::{Boolean, BooleanOp};
 use cadmpeg_ir::design::refs::{Member, Position};
 use cadmpeg_ir::design::selection::{Anchor, MemberOrder, PickTarget, Picks, PrincipalEntity};
@@ -20,6 +21,7 @@ use cadmpeg_ir::topology::Unstated;
 use cadmpeg_ir::{CadIr, ReadOptions};
 use cadmpeg_test_support::EditableDecodeResult;
 
+use super::selections;
 use crate::loss::CatiaLossCode;
 use crate::operation::{Operation, Record};
 use crate::test_support::test_container::outer_container_catpart;
@@ -29,7 +31,8 @@ use crate::test_support::test_feature_tree::{
 };
 use crate::test_support::test_formula::standard_catpart_with_formula_relation;
 use crate::test_support::test_object_graph::{
-    catalog_stream, entity_backed_object_graph, SeparatorField,
+    catalog_stream, entity_backed_object_graph, entity_table_record_with_definition_and_value,
+    object_graph_record, paired_object_graph, SeparatorField,
 };
 use crate::test_support::test_sketch_bindings::placed_sketch_catpart;
 use crate::CatiaCodec;
@@ -1575,4 +1578,228 @@ fn a_geometry_decode_states_no_design_record() {
     assert!(ir.design.scopes.is_empty());
     assert!(ir.design.parameters.is_empty());
     assert_root_owns_every_body(ir);
+}
+
+/// Zero-based ordinals of the classes a profile part appends to [`CATALOG`].
+const SKETCH_CLASS: u32 = 15;
+const PROFILE_CLASS: u32 = 16;
+const PROFILE_LIST_CLASS: u32 = 17;
+const PAD_CLASS: u32 = 12;
+const POCKET_TAG: u8 = 0x34 + 18;
+
+/// A record of the part, with the definition of its entity.
+struct ProfileRecord {
+    entity: u32,
+    definition: Vec<u8>,
+    object: Vec<u8>,
+}
+
+/// A record of `class` that entity `owner` owns.
+fn owned(entity: u32, owner: u32, class: u32, payload: &[u8]) -> ProfileRecord {
+    let field = SeparatorField::new(0x14, 0xa4, owner, class, None);
+    ProfileRecord {
+        entity,
+        definition: field.entity_record(entity, &[]),
+        object: field.object_record(payload),
+    }
+}
+
+/// An object list of `members`.
+fn object_list(members: &[u8]) -> Vec<u8> {
+    let count = u8::try_from(members.len()).unwrap();
+    let mut list = vec![0x3b, 0x81 + count];
+    if count != 0 {
+        list.push(0x81);
+        for member in members {
+            list.extend([0x81 + member, 0x81]);
+        }
+    }
+    list.push(0xfe);
+    list
+}
+
+/// A part whose main body lists `members`, among them entity 5 of compact
+/// class tag `solid`; entity 9 is a decoded sketch with `roster` as the
+/// payload of its owner record. `records` are added to the graph.
+fn profile_part(
+    members: &[u8],
+    solid: u8,
+    roster: &[u8],
+    records: Vec<ProfileRecord>,
+) -> EditableDecodeResult {
+    let mut tree = part();
+    tree.remove(4);
+    let mut body = vec![FTR_LIST, 0x81 + u8::try_from(members.len()).unwrap(), 0x81];
+    for member in members {
+        body.push(0x81 + member);
+        body.extend(escaped(0x2000 + u32::from(*member)));
+    }
+    body.push(0xfe);
+    tree[1].2 = body;
+    tree[3].1 = compact(0x08, solid);
+
+    let mut all = tree
+        .into_iter()
+        .map(|(entity, prefix, payload)| ProfileRecord {
+            entity,
+            definition: entity_table_record_with_definition_and_value(entity, &prefix, &[]),
+            object: object_graph_record(&[0x12, 0x82, 0x84], &payload),
+        })
+        .collect::<Vec<_>>();
+    all.push(owned(9, 3, SKETCH_CLASS, roster));
+    all.push(owned(10, 9, SKETCH_CLASS, &[0xfe]));
+    for record in records {
+        all.retain(|held| held.entity != record.entity);
+        all.push(record);
+    }
+    all.sort_by_key(|record| record.entity);
+    let (entities, objects): (Vec<_>, Vec<_>) = all
+        .into_iter()
+        .map(|record| (record.definition, record.object))
+        .unzip();
+    let mut bytes = paired_object_graph(entities, &objects);
+    let mut catalog = CATALOG.to_vec();
+    catalog.extend(["PRTSketch", "Profile", "ProfileList", "Pocket"]);
+    bytes.extend(catalog_stream(&catalog));
+    let result = decode(outer_container_catpart(&bytes).0, &DecodeOptions::default());
+    assert_eq!(result.ir().design.sketches.len(), 1);
+    assert_eq!(design_findings(&result), Vec::<String>::new());
+    result
+}
+
+/// Entity 11 is the `Profile` of entity 5 and entity 12 its `ProfileList`.
+fn profile_of_five(members: &[u8]) -> Vec<ProfileRecord> {
+    vec![
+        owned(11, 5, PROFILE_CLASS, &[0xfe]),
+        owned(12, 11, PROFILE_LIST_CLASS, &object_list(members)),
+    ]
+}
+
+fn extrude_of(result: &EditableDecodeResult) -> &Extrude {
+    result
+        .ir()
+        .design
+        .features
+        .iter()
+        .find_map(|feature| match &feature.definition.operation {
+            FeatureOperation::Extrude(extrude) => Some(&**extrude),
+            _ => None,
+        })
+        .unwrap()
+}
+
+fn assert_takes_whole_sketch(result: &EditableDecodeResult) {
+    let sketch = result.ir().design.sketches[0].id.clone();
+    assert_eq!(
+        extrude_of(result).profile,
+        selections::named(
+            Anchor::Input,
+            vec![selections::picked(PickTarget::Sketch(sketch))]
+        )
+        .unwrap()
+    );
+    assert!(has_loss(
+        result,
+        CatiaLossCode::DesignProfileContoursAssumed,
+        "entity 5"
+    ));
+    assert_design_survives_cadir(result.ir());
+}
+
+/// A Pad and a Pocket take the sketch that the `ProfileList` of their
+/// `Profile` holds.
+#[test]
+fn a_pad_and_a_pocket_take_the_sketch_of_their_profile_list() {
+    for (solid, boolean) in [(PAD, "Extrude NewBody"), (POCKET_TAG, "Extrude Cut")] {
+        let result = profile_part(&[9, 5], solid, &[0xfe], profile_of_five(&[9]));
+        assert_takes_whole_sketch(&result);
+        let feature = result
+            .ir()
+            .design
+            .features
+            .iter()
+            .find(|feature| entity(feature.id.as_str()) == 5)
+            .unwrap();
+        assert_eq!(operation(&feature.definition.operation), boolean);
+        assert_eq!(feature.unstated, Some(Unstated::Members));
+    }
+}
+
+/// The contour a feature uses is not read: a sketch of several members is
+/// taken whole, and the loss names that reading.
+#[test]
+fn a_sketch_of_several_members_is_taken_whole() {
+    let result = profile_part(&[9, 5], PAD, &object_list(&[20, 21]), profile_of_five(&[9]));
+    assert_takes_whole_sketch(&result);
+}
+
+/// A sketch the body does not list before the feature is named by its design
+/// object.
+#[test]
+fn a_profile_sketch_outside_the_body_is_a_native_pick() {
+    let result = profile_part(&[5], PAD, &[0xfe], profile_of_five(&[9]));
+    let sketch = &result.ir().design.sketches[0];
+    let object = sketch.native_ref.as_ref().unwrap().as_str();
+    let pick = selections::picked_record(PickTarget::Native { within: None }, object).unwrap();
+    assert_eq!(
+        extrude_of(&result).profile,
+        selections::named(Anchor::Input, vec![pick]).unwrap()
+    );
+    assert!(has_loss(
+        &result,
+        CatiaLossCode::DesignProfileContoursAssumed,
+        "entity 5"
+    ));
+}
+
+#[test]
+fn a_profile_that_is_not_one_owned_sketch_is_unread() {
+    let profile = |owner| owned(11, owner, PROFILE_CLASS, &[0xfe]);
+    let list = |entity, owner, members: &[u8]| {
+        owned(entity, owner, PROFILE_LIST_CLASS, &object_list(members))
+    };
+    let cases = [
+        ("no Profile", vec![]),
+        (
+            "two Profiles",
+            vec![
+                profile(5),
+                list(12, 11, &[9]),
+                owned(13, 5, PROFILE_CLASS, &[0xfe]),
+                list(14, 13, &[9]),
+            ],
+        ),
+        ("no ProfileList", vec![profile(5)]),
+        (
+            "two ProfileLists",
+            vec![profile(5), list(12, 11, &[9]), list(13, 11, &[9])],
+        ),
+        ("no member", profile_of_five(&[])),
+        ("two members", profile_of_five(&[9, 4])),
+        ("a member that is no sketch", profile_of_five(&[4])),
+        (
+            "a Profile another entity owns",
+            vec![profile(3), list(12, 11, &[9])],
+        ),
+        (
+            "an ownership cycle",
+            vec![
+                owned(5, 11, PAD_CLASS, &[0xfe]),
+                profile(5),
+                list(12, 11, &[9]),
+            ],
+        ),
+    ];
+    for (case, records) in cases {
+        let result = profile_part(&[9, 5], PAD, &[0xfe], records);
+        assert_eq!(
+            extrude_of(&result).profile,
+            selections::unread(Anchor::Input),
+            "{case}"
+        );
+        assert!(
+            !has_loss(&result, CatiaLossCode::DesignProfileContoursAssumed, ""),
+            "{case}"
+        );
+    }
 }
