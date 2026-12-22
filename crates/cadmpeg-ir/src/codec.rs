@@ -160,6 +160,7 @@ pub struct DecodeResult {
     report: DecodeReport,
     source_fidelity: SourceFidelity,
     rendering: Option<crate::hash::Rendering>,
+    bounds_clean: bool,
 }
 
 /// A decode refused by the caller's [`Strictness`], bound to the loss in its
@@ -510,6 +511,7 @@ impl DecodeResult {
             report: DecodeReport::from_body(classification, body),
             source_fidelity,
             rendering: None,
+            bounds_clean: false,
         })
     }
 
@@ -682,10 +684,12 @@ impl DecodeResult {
                 )));
         }
         let Some(rendering) = digest.map_err(CodecError::from)? else {
+            self.bounds_clean = measured.records.is_empty() && measured.outside.is_empty();
             return Ok(());
         };
         self.source_fidelity.content_digest = Some(rendering.content_digest());
-        if spool.is_some() && measured.records.is_empty() && measured.outside.is_empty() {
+        self.bounds_clean = measured.records.is_empty() && measured.outside.is_empty();
+        if spool.is_some() && self.bounds_clean {
             self.rendering = Some(rendering);
         }
         Ok(())
@@ -795,6 +799,14 @@ impl DecodeResult {
     /// which a CADIR write does not write as the decode rendered it.
     pub fn rendering(&self) -> Option<&crate::hash::Rendering> {
         self.rendering.as_ref()
+    }
+
+    /// Whether the decode's canonical-bounds walk succeeded with no records or
+    /// outside values past a bound, letting a streaming CADIR write skip a
+    /// duplicate bounds walk on the unchanged document.
+    #[must_use]
+    pub fn bounds_clean(&self) -> bool {
+        self.bounds_clean
     }
 
     /// Consume into IR, report, and source fidelity.

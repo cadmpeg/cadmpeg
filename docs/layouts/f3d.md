@@ -15657,6 +15657,38 @@ Offsets are relative to the paired indexed header. The offsets hold when both re
 | 46 | 2 | `zero_run_3` | `bytes[2]` | little | spec | twelve zero bytes, the f32 `1.0`, two zero bytes · value `[0, 0]` |
 | 48 | 11 | `container_closing` | `bytes[11]` | little | spec | two zero bytes, and the sketch container reference |
 
+## `sketch_item_dimension_frame_head_typed`
+
+Spec §Records of a Sketch item · layout: byte offsets · size: 79 B
+
+Offsets are relative to the frame's indexed header in the container generation that writes typed references. Derived: each measured member, the typed reference and its u32 relation ordinal, is 55 bytes and the first starts at 79.
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 11 | `indexed_header` | `bytes[11]` | little | spec | a dimension frame stores, in order: the indexed header, eight zero bytes, `u8 1`, the u32 operand count `n` |
+| 11 | 8 | `zero_run` | `bytes[8]` | little | spec | a dimension frame stores, in order: the indexed header, eight zero bytes, `u8 1`, the u32 operand count `n` · value `[0, 0, 0, 0, 0, 0, 0, 0]` |
+| 19 | 1 | `marker` | `u8` | little | spec | a dimension frame stores, in order: the indexed header, eight zero bytes, `u8 1`, the u32 operand count `n` · value `1` |
+| 20 | 4 | `operand_count` | `u32` | little | spec | a dimension frame stores, in order: the indexed header, eight zero bytes, `u8 1`, the u32 operand count `n` |
+| 24 | 51 | `null_locus` | `bytes[51]` | little | spec | Its null locus is the typed reference to record index `0` |
+| 75 | 4 | `null_locus_ordinal` | `u32` | little | spec | the u32 relation ordinal follows each operand |
+
+## `sketch_item_dimension_frame_paired_typed`
+
+Spec §Records of a Sketch item · layout: byte offsets · size: 139 B
+
+Offsets are relative to the paired indexed header in the container generation that writes typed references.
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 11 | `paired_header` | `bytes[11]` | little | spec | the paired indexed header, eight zero bytes, the typed sketch container reference, twelve zero bytes, the f32 `1.0` |
+| 11 | 8 | `zero_run` | `bytes[8]` | little | spec | the paired indexed header, eight zero bytes, the typed sketch container reference, twelve zero bytes, the f32 `1.0` · value `[0, 0, 0, 0, 0, 0, 0, 0]` |
+| 19 | 51 | `container` | `bytes[51]` | little | spec | the paired indexed header, eight zero bytes, the typed sketch container reference, twelve zero bytes, the f32 `1.0` |
+| 70 | 12 | `zero_run_2` | `bytes[12]` | little | spec | the paired indexed header, eight zero bytes, the typed sketch container reference, twelve zero bytes, the f32 `1.0` · value `[0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]` |
+| 82 | 4 | `scale` | `f32` | little | spec | the paired indexed header, eight zero bytes, the typed sketch container reference, twelve zero bytes, the f32 `1.0` · value `1.0` |
+| 86 | 1 | `flag` | `u8` | little | spec | the paired flag byte `0` or `1` |
+| 87 | 1 | `zero` | `u8` | little | spec | the paired flag byte `0` or `1`, a zero byte · value `0` |
+| 88 | 51 | `container_closing` | `bytes[51]` | little | spec | a zero byte, and the typed sketch container reference |
+
 ## `sketch_item_dimension_owner`
 
 Spec §Records of a Sketch item · layout: byte offsets · size: 134 B

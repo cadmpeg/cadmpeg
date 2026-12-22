@@ -189,6 +189,10 @@ pub(crate) fn bind_source_outputs(
             let chunk_count = workers.min(8).min(order.len() / 16).max(1);
             let chunk_len = order.len().div_ceil(chunk_count);
             let history_ref: &AsmHistory = &history;
+            let last_rank = order.len() - 1;
+            if !history_ref.has_checkpoints_through(last_rank) {
+                history_ref.warm_checkpoints_streaming(last_rank, |_| {});
+            }
             let chunks = crate::scoped::ordered(chunk_count, |chunk_idx| {
                 let start = chunk_idx * chunk_len;
                 let end = ((chunk_idx + 1) * chunk_len).min(order.len());
@@ -222,7 +226,13 @@ pub(crate) fn bind_source_outputs(
                                 && transition.apply_topology_without_envelopes(topo).is_ok()
                             {
                                 *cached_idx = index;
-                                body_cache = None;
+                                match &mut body_cache {
+                                    Some((cached, cache)) if Some(*cached) == previous => {
+                                        cache.advance(transition, topo);
+                                        *cached = index;
+                                    }
+                                    _ => body_cache = None,
+                                }
                                 continue;
                             }
                         }
