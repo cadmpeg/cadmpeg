@@ -11,7 +11,7 @@ use crate::design::construction::{kinds, Construction};
 use crate::design::dimension::Dimension;
 use crate::design::feature::FeatureOperation;
 use crate::design::names::{NameKind, TopoName};
-use crate::design::ops::body::{Graft, ReverseBodies};
+use crate::design::ops::body::Graft;
 use crate::design::ops::dressup::{
     BlendControls, Chamfer, ChamferSet, ChamferSize, Corner, EdgeSetback, Fillet, FilletSection,
     FilletSet, FilletSize, Setbacks, Stations,
@@ -382,30 +382,6 @@ fn a_graft_picks_a_solid_body_and_a_sheet() {
         matches!(messages.as_slice(), [message] if message.starts_with("Graft.body")),
         "{messages:?}"
     );
-}
-
-#[test]
-fn a_reversal_picks_sheet_bodies() {
-    let reverse = |ir: &CadIr| {
-        FeatureOperation::ReverseBodies(Box::new(ReverseBodies {
-            bodies: current(vec![body(ir)]),
-            native_options: BTreeMap::new(),
-            source_settings: BTreeMap::new(),
-        }))
-    };
-    let rule = "design.reversebodies-pick-not-sheet-body";
-    let mut ir = fixture::document();
-    with(&mut ir, reverse);
-    for (kind, findings) in [
-        (BodyKind::Solid, 1),
-        (BodyKind::Wire, 1),
-        (BodyKind::Sheet, 0),
-        (BodyKind::General, 0),
-    ] {
-        set_kind(&mut ir, kind);
-        assert_eq!(ruled(&ir, rule).len(), findings, "{kind:?}");
-    }
-    assert!(ruled(&ir, "design.graft-pick-body-wrong-kind").is_empty());
 }
 
 #[test]

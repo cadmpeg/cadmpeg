@@ -248,7 +248,7 @@ pub enum FeatureOperation {
     Split(Box<Split>),
     /// A deletion of bodies (§6.5).
     DeleteBodies(Box<DeleteBodies>),
-    /// A reversal of sheet bodies (§6.5).
+    /// A reversal of surface bodies (§6.5).
     ReverseBodies(Box<ReverseBodies>),
     /// An extraction (§6.5).
     Extract(Box<Extract>),
@@ -620,7 +620,7 @@ pub enum OperationFamily {
     Split,
     /// A deletion of bodies.
     DeleteBodies,
-    /// A reversal of sheet bodies.
+    /// A reversal of surface bodies.
     ReverseBodies,
     /// An extraction.
     Extract,

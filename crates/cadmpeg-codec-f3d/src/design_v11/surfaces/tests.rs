@@ -830,6 +830,33 @@ fn a_read_reverse_normal_reverses_its_bodies_and_an_unread_one_stays_native() {
 }
 
 #[test]
+fn a_reverse_normal_without_a_read_body_group_names_no_body() {
+    let stored = DesignReverseNormalOperation {
+        body_group: Located {
+            value: 100,
+            offset: 0,
+        },
+        link: None,
+    };
+    for groups in [vec![], vec![group(0, 100, &[], BODIES)]] {
+        let stated = Document::new([scope(DesignScopePayload::ReverseNormal(Some(
+            stored.clone(),
+        )))])
+        .groups(groups)
+        .stated();
+        let FeatureOperation::ReverseBodies(reverse) = &stated.operation else {
+            panic!("expected a reversal of bodies")
+        };
+        assert!(matches!(
+            reverse.bodies.picks,
+            cadmpeg_ir::design::selection::Picks::Unread
+        ));
+        assert!(stated.lost("the reversed bodies"));
+        assert!(!stated.noted(F3dLossCode::FeatureReverseNormalBodyUnverified));
+    }
+}
+
+#[test]
 fn a_body_copy_extracts_the_bodies_that_its_relation_names() {
     let copies = || {
         serde_json::from_str(

@@ -18982,7 +18982,7 @@
           "additionalProperties": false
         },
         {
-          "description": "A reversal of sheet bodies (§6.5).",
+          "description": "A reversal of surface bodies (§6.5).",
           "type": "object",
           "properties": {
             "kind": {
@@ -35657,7 +35657,7 @@
           "const": "delete_bodies"
         },
         {
-          "description": "A reversal of sheet bodies.",
+          "description": "A reversal of surface bodies.",
           "type": "string",
           "const": "reverse_bodies"
         },
@@ -50065,11 +50065,11 @@
       ]
     },
     "ReverseBodies": {
-      "description": "A reversal of sheet bodies in place: every face normal of each picked body\nchanges direction. The bodies keep their identity, and no copy is made.",
+      "description": "A reversal of surface bodies in place: every face normal of each picked body\nchanges direction. The bodies keep their identity, and no copy is made.",
       "type": "object",
       "properties": {
         "bodies": {
-          "description": "The picked sheet bodies.",
+          "description": "The picked surface bodies.",
           "$ref": "#/$defs/UnorderedSelection"
         },
         "native_options": {

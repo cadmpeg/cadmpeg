@@ -550,8 +550,15 @@ pub(super) fn reverse_normal(
     let (bodies, group) = match stored {
         Some(stored) => {
             let record = stored.body_group.value;
-            let group = source.read.group_at(source.scope, record);
-            (source.listed([record], BODIES), group)
+            let group = source
+                .read
+                .group_at(source.scope, record)
+                .filter(|group| !group.members().is_empty());
+            let bodies = match group {
+                Some(_) => source.listed([record], BODIES),
+                None => source.unread(BODIES),
+            };
+            (bodies, group)
         }
         None => {
             let group = source.group(DesignOperandRole::BODIES_A);

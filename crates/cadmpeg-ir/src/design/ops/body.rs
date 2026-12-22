@@ -4,9 +4,9 @@
 //! A [`Pattern`] repeats seeds along a layout, and a mirror is a pattern whose
 //! layout is one reflection. A [`TemplateInstance`] is a group of features
 //! created from a template. The body operations combine, split, delete,
-//! extract, move, and copy bodies, edit faces directly, graft a sheet onto a
-//! body, and flex bodies: [`Combine`], [`Split`], [`DeleteBodies`],
-//! [`Extract`], [`TransformBodies`], [`MoveFaces`], [`DeleteFaces`],
+//! reverse, extract, move, and copy bodies, edit faces directly, graft a sheet
+//! onto a body, and flex bodies: [`Combine`], [`Split`], [`DeleteBodies`],
+//! [`ReverseBodies`], [`Extract`], [`TransformBodies`], [`MoveFaces`], [`DeleteFaces`],
 //! [`ReplaceFaces`], [`Graft`], and [`Flex`].
 
 use std::collections::BTreeMap;
@@ -660,14 +660,14 @@ pub enum Retention {
     KeepSelected,
 }
 
-/// A reversal of sheet bodies in place: every face normal of each picked body
+/// A reversal of surface bodies in place: every face normal of each picked body
 /// changes direction. The bodies keep their identity, and no copy is made.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
 #[derive(cadmpeg_derive::OneZero)]
 pub struct ReverseBodies {
-    /// The picked sheet bodies.
+    /// The picked surface bodies.
     pub bodies: SetSelection,
     /// Source options whose meaning is not established, and the values of
     /// typed facts whose carrier is unread.
