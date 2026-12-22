@@ -7,6 +7,7 @@ use super::*;
 
 const MODULE: u64 = 100;
 const CHILD: u64 = 200;
+const SECOND_MODULE: u64 = 400;
 const UNKNOWN: u64 = 999;
 const ROOT_INSTANCES: [u64; 2] = [30, 31];
 
@@ -24,7 +25,7 @@ fn new_pose() -> [[f64; 4]; 4] {
 /// A path of record `record` with the elements that name `target` alone and
 /// the closing chain `chain`.
 fn chained(record: u64, target: u64, chain: &[u64], rows: [[f64; 4]; 4]) -> DesignComponentPath {
-    let component = if target == MODULE { 100 } else { 159 };
+    let component = if target == LEAF { 159 } else { 100 };
     closing_frame(
         path(
             record,
@@ -184,20 +185,27 @@ fn a_root_instance_in_front_of_the_chain_leaves_the_outer_instance_selected() {
 
 #[test]
 fn a_root_contained_occurrence_ignores_the_pose_of_a_former_container() {
-    for (chain, posed) in [(&[MODULE][..], true), (&[SUB_MODULE, MODULE][..], false)] {
-        let (mut carriers, components) = fixture(1);
+    for (chain, posed) in [
+        (&[SECOND_MODULE][..], true),
+        (&[SUB_MODULE, SECOND_MODULE][..], false),
+    ] {
+        let (mut carriers, components) = fixture(2);
+        let at = carriers
+            .iter()
+            .position(|carrier| u64::from(carrier.record_index) == SECOND_MODULE)
+            .unwrap();
         let stored = project(&carriers, &components, &[]);
-        let path = chained(900, MODULE, chain, old_pose());
-        carriers[0].current_pose = Some(crate::records::xref::XrefCurrentPose {
+        let path = chained(900, SECOND_MODULE, chain, old_pose());
+        carriers[at].current_pose = Some(crate::records::xref::XrefCurrentPose {
             carrier_record_index: 900,
             frame_bytes: path.frame_bytes.clone(),
             transform: Some(old_pose().try_into().unwrap()),
         });
         let paths = [path];
         let superseded = superseded_paths(&paths, &carriers, &components);
-        assert_eq!(current_pose(&carriers[0], &superseded).is_some(), posed);
+        assert_eq!(current_pose(&carriers[at], &superseded).is_some(), posed);
         let projection = project(&carriers, &components, &paths);
-        let id = instance(&carriers, &[100]);
+        let id = instance(&carriers, &[SECOND_MODULE]);
         let expected = if posed {
             millimetres(old_pose())
         } else {
