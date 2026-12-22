@@ -1452,6 +1452,7 @@ fn try_decode_text_model(
                 sha256: cadmpeg_ir::hash::digest::Sha256Digest::digest(bytes),
                 history_boundary: None,
                 cached_history_header: None,
+                lazy: false,
             },
             decoded,
         ));
@@ -2949,10 +2950,16 @@ pub(crate) fn finish_standalone(
         decoded,
         body_tails,
         crate::design_v11::states::HistorySource::Standalone(&histories),
+        Some(compact_root_source_backed_for_states),
     )?;
     drop(histories);
     decoded.clear_projection_inputs();
-    decoded.retain_image(source_image)?;
+    if ctx.wants_native("f3d")
+        || ctx.wants(Product::ModelingHistory)
+        || ctx.wants(Product::StoredStates)
+    {
+        decoded.retain_image(source_image)?;
+    }
     compact_source_backed_native(token, &mut decoded.ir, &mut decoded.source_fidelity);
     Ok(decoded.into_decoded())
 }
@@ -2980,6 +2987,7 @@ pub(crate) fn decode_scanned_single(
         decoded,
         body_tails,
         crate::design_v11::states::HistorySource::Member(scan),
+        None,
     )?;
     decoded.retain_image(scan.source_image)?;
     Ok(decoded.into_decoded())
@@ -3086,6 +3094,7 @@ fn project_document(
     mut decoded: AuthoredDecoded,
     body_tails: ProjectionTails,
     histories: crate::design_v11::states::HistorySource<'_>,
+    pre_compact: Option<fn(NativeToken, &mut CadIr) -> Vec<String>>,
 ) -> Result<AuthoredDecoded, CodecError> {
     let depth = decoded.body.transfer.depth();
     let mut projected = crate::design_v11::Projected::default();
@@ -3119,6 +3128,7 @@ fn project_document(
                     walk: Some(&walk),
                     retain_member_scopes: false,
                     member_scope_histories: None,
+                    pre_compact,
                     ..Default::default()
                 },
                 losses,
@@ -3133,6 +3143,13 @@ fn project_document(
         decoded
             .body
             .omit(cadmpeg_core::decode::Product::StoredStates);
+    }
+    for id in &projected.pre_compact_dropped {
+        decoded
+            .source_fidelity
+            .annotations
+            .provenance
+            .remove(id.as_str());
     }
     crate::geometry_admission::record_projected(
         &mut decoded.body.coverage,
@@ -3333,6 +3350,7 @@ fn decode_scanned_document<'a>(
     let mut brep_given_up = Vec::new();
     if !model_breps.is_empty() {
         let mut primary_model_brep = None;
+        let mut primary_kernel: Option<crate::container::KernelFraming> = None;
         let qualify_ids = model_selection.blob_names.len() > 1;
         let mut brep = Brep::default();
         let mut body_visibilities = Vec::new();
@@ -3362,7 +3380,7 @@ fn decode_scanned_document<'a>(
                 binding.asm_body_key,
             );
         }
-        let selected = SelectedBreps {
+        let mut selected = SelectedBreps {
             solved,
             prereq_mode: prereq_mode(ctx, scan, &report_scope),
             selected_body_keys,
@@ -3371,35 +3389,52 @@ fn decode_scanned_document<'a>(
             qualify_ids,
             only_history_bodies,
         };
-        let (streams, pending) =
-            selected.decode(ctx, scan, &model_breps, cadmpeg_core::parallelism());
-        let mut total_capacities = (model_breps.len() > 1).then(|| total_brep_capacities(&streams));
-        for (&candidate, stream) in model_breps.iter().zip(streams) {
-            let stream = stream?;
-            brep_given_up.extend(stream.given_up);
-            if matches!(stream.outcome, ModelBrepOutcome::Failed { .. })
-                || !matches!(brep_outcome, ModelBrepOutcome::Failed { .. })
-            {
-                brep_outcome = stream.outcome;
-            }
-            if let Some(part) = stream.part {
-                if decoded_brep_count == 1 {
-                    if let Some(totals) = total_capacities.take() {
-                        reserve_remaining_brep_capacities(&mut brep, &totals);
+        let pending = selected.decode_waves(
+            ctx,
+            scan,
+            &model_breps,
+            cadmpeg_core::parallelism(),
+            &mut |wave_breps, streams| {
+                let mut total_capacities =
+                    (wave_breps.len() > 1).then(|| total_brep_capacities(&streams));
+                for (&candidate, stream) in wave_breps.iter().zip(streams) {
+                    let stream = stream?;
+                    brep_given_up.extend(stream.given_up);
+                    if matches!(stream.outcome, ModelBrepOutcome::Failed { .. })
+                        || !matches!(brep_outcome, ModelBrepOutcome::Failed { .. })
+                    {
+                        brep_outcome = stream.outcome;
+                    }
+                    if let Some(part) = stream.part {
+                        if decoded_brep_count == 1 {
+                            if let Some(totals) = total_capacities.take() {
+                                reserve_remaining_brep_capacities(&mut brep, &totals);
+                            }
+                        }
+                        if primary_model_brep.is_none() {
+                            primary_model_brep = Some(candidate);
+                            primary_kernel = stream.resolved_kernel;
+                        }
+                        body_visibilities.extend(stream.visibilities);
+                        brep.append(part);
+                        decoded_brep_count += 1;
                     }
                 }
-                primary_model_brep.get_or_insert(candidate);
-                body_visibilities.extend(stream.visibilities);
-                brep.append(part);
-                decoded_brep_count += 1;
-            }
-        }
+                Ok(())
+            },
+        )?;
         drop(selected);
         if let Some(primary_model_brep) = primary_model_brep {
+            let resolved_primary = primary_kernel.map(|kernel| {
+                let mut facts = primary_model_brep.clone();
+                facts.kernel = Some(kernel);
+                facts
+            });
+            let primary_ref = resolved_primary.as_ref().unwrap_or(primary_model_brep);
             let (session, path) = F3dDecodeSession::from_geometry(
                 ctx,
                 scan,
-                primary_model_brep,
+                primary_ref,
                 brep,
                 body_visibilities,
                 model_breps.len() - decoded_brep_count,
@@ -4561,10 +4596,16 @@ fn decode_result(
         cam::capture(ctx, token, scan, &mut ir)?;
     }
     report.losses.extend(saved_free_edge_bodies_loss(&ir));
-    let mut source_fidelity = cadmpeg_ir::SourceFidelity::with_annotations(
-        retained.annotations,
-        cadmpeg_ir::hash::digest::Sha256Digest::digest(scan.source_image),
-    );
+    let decode_digest = if ctx.wants_native("f3d")
+        || ctx.wants(Product::ModelingHistory)
+        || ctx.wants(Product::StoredStates)
+    {
+        cadmpeg_ir::hash::digest::Sha256Digest::digest(scan.source_image)
+    } else {
+        cadmpeg_ir::hash::digest::Sha256Digest::from_bytes([0; 32])
+    };
+    let mut source_fidelity =
+        cadmpeg_ir::SourceFidelity::with_annotations(retained.annotations, decode_digest);
     source_fidelity.attach_native_unknown_records(&mut ir, "f3d", retained.unknowns, ctx)?;
     // `header_losses` reported the losses of the scan's parts.
     commit_parts(
@@ -5343,6 +5384,50 @@ fn collect_native_refs<'a>(
     linked
 }
 
+fn compact_root_source_backed_for_states(token: NativeToken, ir: &mut CadIr) -> Vec<String> {
+    compact_root_source_backed_except(token, ir, &["asm_delta_states", "design_parameter_scopes"])
+}
+
+/// Remove unlinked root-scope source-backed native records except in arenas
+/// listed in `except`, returning the dropped record IDs.
+pub(crate) fn compact_root_source_backed_except(
+    token: NativeToken,
+    ir: &mut CadIr,
+    except: &[&str],
+) -> Vec<String> {
+    let linked = collect_native_refs(&ir.model, &ir.design, &ir.process);
+    let mut dropped_ids = Vec::new();
+    if let Some(namespace) = ir.native.own_get_mut(token) {
+        namespace.arenas_mut().retain(|name, records| {
+            let arena_name = name.as_str();
+            if !F3dNative::is_source_backed_arena(arena_name) || except.contains(&arena_name) {
+                return true;
+            }
+            records.retain(|record| {
+                let id = record.id();
+                let is_root = id
+                    .strip_prefix("f3d:")
+                    .is_some_and(|rest| !rest.contains('@'));
+                if is_root && !linked.contains(id) {
+                    dropped_ids.push(id.to_owned());
+                    false
+                } else {
+                    true
+                }
+            });
+            !records.is_empty()
+        });
+    }
+    if ir
+        .native
+        .own(token)
+        .is_some_and(|namespace| namespace.arenas().is_empty())
+    {
+        ir.native.own_remove(token);
+    }
+    dropped_ids
+}
+
 /// Remove unlinked source-backed native records (and their provenance entries)
 /// for every document scope whose `source_image` is retained in
 /// `source_fidelity`.
@@ -5553,6 +5638,15 @@ fn prereq_mode(
 /// historical record. Every other declared history tail remains conservative.
 pub(crate) fn source_has_history_records(scan: &ContainerScan<'_>) -> bool {
     container::history_breps(scan).any(|brep| !brep.empty_history)
+        || container::design_breps(scan).any(|brep| {
+            brep.lazy
+                && brep.name.to_ascii_lowercase().ends_with(".smbh")
+                && scan
+                    .with_entry_bytes(&brep.name, |bytes| {
+                        Ok(container::has_non_empty_history(bytes))
+                    })
+                    .unwrap_or(false)
+        })
 }
 
 struct BesidePrereqs {
@@ -5795,6 +5889,7 @@ struct ModelStream {
     given_up: Vec<GivenUpPart>,
     part: Option<Brep>,
     visibilities: Vec<crate::records::bodies::BodyVisibility>,
+    resolved_kernel: Option<crate::container::KernelFraming>,
 }
 
 #[cfg_attr(test, derive(Default))]
@@ -5814,6 +5909,93 @@ struct SelectedBreps {
 }
 
 impl SelectedBreps {
+    fn decode_waves<'a>(
+        &mut self,
+        ctx: &'a DecodeContext<'a>,
+        scan: &'a ContainerScan<'a>,
+        breps: &'a [&'a BrepFacts],
+        workers: usize,
+        merge: &mut impl FnMut(
+            &[&'a BrepFacts],
+            Vec<Result<ModelStream, CodecError>>,
+        ) -> Result<(), CodecError>,
+    ) -> Result<Option<PendingBeside>, CodecError> {
+        const WAVE_BYTES: u64 = 128 << 20;
+        const INFLIGHT_BYTES: u64 = 64 << 20;
+        if breps.len() == 1 && workers >= 2 {
+            let (streams, pending) = self.decode(ctx, scan, breps, workers);
+            merge(breps, streams)?;
+            self.solved.remove(&breps[0].name);
+            return Ok(pending);
+        }
+        let mut pending = None;
+        let mut all_committed = true;
+        let mut pos = 0;
+        let mut wave_index = 0;
+        while pos < breps.len() {
+            let mut end = pos + 1;
+            let mut weight = breps[pos].uncompressed_len;
+            while end < breps.len() {
+                let next_w = breps[end].uncompressed_len;
+                let Some(sum) = weight.checked_add(next_w) else {
+                    break;
+                };
+                if sum > WAVE_BYTES {
+                    break;
+                }
+                weight = sum;
+                end += 1;
+            }
+            let wave = &breps[pos..end];
+            let schedule = cadmpeg_core::decode::ForkOptions {
+                workers,
+                max_inflight_weight: Some(INFLIGHT_BYTES),
+            };
+            let (forks, wave_pending) = if wave_index == 0 {
+                ctx.fork_each_with_beside(
+                    schedule,
+                    wave,
+                    |candidate| candidate.uncompressed_len,
+                    |local, candidate| self.stream(local, scan, candidate).ok(),
+                    Some(|local: &DecodeContext<'_>| {
+                        decode_beside(local, scan, self.prereq_mode).ok()
+                    }),
+                )
+            } else {
+                (
+                    ctx.fork_each_with(
+                        schedule,
+                        wave,
+                        |candidate| candidate.uncompressed_len,
+                        |local, candidate| self.stream(local, scan, candidate).ok(),
+                    ),
+                    None,
+                )
+            };
+            let mut streams = forks
+                .into_iter()
+                .map_while(|fork| ctx.commit_fork(&fork).then_some(Ok(fork.value)))
+                .collect::<Vec<_>>();
+            let done = streams.len();
+            if done < wave.len() {
+                all_committed = false;
+            }
+            for candidate in &wave[done..] {
+                streams.push(self.stream(ctx, scan, candidate));
+            }
+            merge(wave, streams)?;
+            for candidate in wave {
+                self.solved.remove(&candidate.name);
+            }
+            if wave_index == 0 {
+                pending = wave_pending.map(PendingBeside::Direct);
+            }
+            pos = end;
+            wave_index += 1;
+        }
+        Ok(if all_committed { pending } else { None })
+    }
+
     fn decode<'a>(
         &'a self,
         ctx: &'a DecodeContext<'a>,
@@ -5896,14 +6078,15 @@ impl SelectedBreps {
             only_history_bodies,
             ..
         } = self;
-        let Some(mut part) = try_decode_brep(
+        let (decoded_part, resolved_kernel) = try_decode_brep(
             ctx,
             scan,
             candidate,
             self.solved.get(&candidate.name).map(AsRef::as_ref),
-        )?
-        else {
-            let (cause, reason) = match candidate.kernel {
+        )?;
+        let Some(mut part) = decoded_part else {
+            let kernel = resolved_kernel.as_ref().or(candidate.kernel.as_ref());
+            let (cause, reason) = match kernel {
                 Some(crate::container::KernelFraming::Asm { .. }) => (
                     Cause::Unreadable,
                     "F3D BREP entry: its ASM record stream does not frame",
@@ -5934,6 +6117,7 @@ impl SelectedBreps {
                 given_up: given_up.into_iter().collect(),
                 part: None,
                 visibilities: Vec::new(),
+                resolved_kernel,
             });
         };
         let blob_name = candidate.name.rsplit('/').next().unwrap_or(&candidate.name);
@@ -5993,6 +6177,7 @@ impl SelectedBreps {
                 given_up,
                 part: None,
                 visibilities,
+                resolved_kernel,
             });
         }
         let mut body_selectors = match selected_body_keys.get(blob_name) {
@@ -6053,6 +6238,7 @@ impl SelectedBreps {
             given_up,
             part: Some(part),
             visibilities,
+            resolved_kernel,
         })
     }
 }
@@ -6065,13 +6251,64 @@ fn try_decode_brep(
     scan: &ContainerScan,
     brep_entry: &BrepFacts,
     solved: Option<&[u8]>,
-) -> Result<Option<Brep>, CodecError> {
+) -> Result<(Option<Brep>, Option<crate::container::KernelFraming>), CodecError> {
+    if brep_entry.lazy {
+        return scan.with_entry_bytes(&brep_entry.name, |bytes| {
+            let kernel = if asm_header::has_asm_magic(bytes) {
+                asm_header::parse(bytes).map(|header| crate::container::KernelFraming::Asm {
+                    solved_record_limit: asm_header::solved_record_limit_with_header(
+                        bytes, &header,
+                    ),
+                    header,
+                })
+            } else {
+                cadmpeg_asm::acis_header::parse(bytes).map(crate::container::KernelFraming::Acis)
+            };
+            let Some(crate::container::KernelFraming::Asm {
+                header,
+                solved_record_limit,
+            }) = kernel.as_ref()
+            else {
+                return Ok((None, kernel));
+            };
+            let Some(start) = asm_header::record_stream_start(bytes) else {
+                return Ok((None, kernel));
+            };
+            let framed = sab::frame_for_header(
+                ctx,
+                bytes,
+                start,
+                solved_record_limit.unwrap_or(bytes.len()),
+                header.width,
+                &header.metadata,
+                solved_record_limit.is_none(),
+            );
+            let records = match framed {
+                Ok(r) if !r.is_empty() => r,
+                Err(cadmpeg_asm::stream_error::StreamFailure::Resource(error)) => {
+                    return Err(error.into());
+                }
+                Err(cadmpeg_asm::stream_error::StreamFailure::Operation(error)) => {
+                    return Err(error.into_codec_error());
+                }
+                _ => return Ok((None, kernel)),
+            };
+            let decoded = brep::decode(
+                ctx,
+                &records,
+                bytes,
+                &brep_entry.name,
+                crate::ids::ID_FORMAT,
+            )?;
+            Ok((Some(decoded), kernel))
+        });
+    }
     let Some(crate::container::KernelFraming::Asm {
         header,
         solved_record_limit,
     }) = &brep_entry.kernel
     else {
-        return Ok(None);
+        return Ok((None, None));
     };
     let width = header.width;
 
@@ -6080,7 +6317,7 @@ fn try_decode_brep(
         None => scan.entry_bytes(&brep_entry.name)?,
     };
     let Some(start) = asm_header::record_stream_start(bytes) else {
-        return Ok(None);
+        return Ok((None, None));
     };
     // A stream without a delta-state boundary is history-less: its final
     // `End-of-ASM-data` record ends at EOF without the `0x11` terminator, so
@@ -6100,7 +6337,7 @@ fn try_decode_brep(
         Err(cadmpeg_asm::stream_error::StreamFailure::Operation(error)) => {
             return Err(error.into_codec_error());
         }
-        _ => return Ok(None),
+        _ => return Ok((None, None)),
     };
 
     brep::decode(
@@ -6110,7 +6347,7 @@ fn try_decode_brep(
         &brep_entry.name,
         crate::ids::ID_FORMAT,
     )
-    .map(Some)
+    .map(|decoded| (Some(decoded), None))
 }
 
 /// Assemble the IR document from the decoded B-rep graph.

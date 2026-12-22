@@ -3397,6 +3397,7 @@ fn build_ir(
     )?;
     let mut read = std::mem::take(&mut design_history.read);
     read.flag_fields.clone_from(&exact_profiles.flag_fields);
+    read.walked_starts = walked_starts;
     let refined_lengths = crate::pmi::apply_to_parameters(
         &mut read.parameters,
         &read.nodes,
@@ -4593,6 +4594,12 @@ fn project_design(
             ir.design = std::mem::take(&mut projection.design);
             if let Some(root) = projection.root.take() {
                 ir.model.product_definitions.push(root);
+            }
+            for external in std::mem::take(&mut projection.external) {
+                let definitions = &mut ir.model.product_definitions;
+                if !definitions.iter().any(|held| held.id == external.id) {
+                    definitions.push(external);
+                }
             }
             Ok(projection)
         }

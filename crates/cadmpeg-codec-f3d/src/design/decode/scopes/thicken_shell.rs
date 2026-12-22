@@ -246,7 +246,7 @@ fn materialize_thicken_references(
     ) else {
         return Ok(None);
     };
-    let mut values = ctx.alloc_filled(count.get(), 0u32, "F3D Thicken references")?;
+    let mut values = ctx.alloc_filled_bounded(count, 0u32, "F3D Thicken references")?;
     for (value, chunk) in values.iter_mut().zip(bytes.chunks_exact(width)) {
         let Some(reference) = crate::bytes::local_reference_target(chunk, 0, typed) else {
             return Ok(None);
