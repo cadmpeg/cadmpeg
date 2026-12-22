@@ -7394,6 +7394,12 @@ fn scalar_surface_body_compound_close(
         if body[cursor] == psb::token::COMPOUND_CLOSE {
             return Some(cursor);
         }
+        if body[cursor] == psb::token::ENTITY_REF {
+            if let Ok((_, next)) = psb::reference_id(body, cursor + 1) {
+                cursor = next;
+                continue;
+            }
+        }
         if let Some((_, next)) = decode_row_scalar(kind, body, cursor, cache) {
             cursor = next;
         } else {
@@ -8120,12 +8126,10 @@ fn complete_plane_envelope_slots<'a>(
     count: usize,
     cache: &scalar::ScalarCache,
 ) -> Option<ScalarTokenTable<'a>> {
-    let slots = plane_envelope_stateful_scalar_slots_with_tokens_and_end(body, count, cache)
-        .or_else(|| {
-            (count == 10).then(|| {
-                plane_envelope_angular_scalar_slots_with_tokens_and_end(body, count, cache)
-            })?
-        })?;
+    let slots = (count == 10)
+        .then(|| plane_envelope_angular_scalar_slots_with_tokens_and_end(body, count, cache))
+        .flatten()
+        .or_else(|| plane_envelope_stateful_scalar_slots_with_tokens_and_end(body, count, cache))?;
     // The helper states every other condition. This is the caller's own: the
     // envelope owns the whole body, so a table that stops short of its end
     // leaves bytes no slot accounts for.

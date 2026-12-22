@@ -11,6 +11,10 @@ rustc that exits or crashes returns its share with its process.
 Cargo's job count only bounds how many rustc run at once. The heaviest crates
 peak above 4 GiB and most others below 1 GiB, so no single job count both fits
 the 7 GiB macOS runner and keeps the 16 GiB runners' cores busy.
+
+`CI_RUSTC_EMPTY_HARNESS` names a crate whose unit tests another job runs. Cargo
+cannot leave one package's test harness out of a build without also changing the
+features it unifies, so the wrapper compiles that harness from an empty source.
 """
 
 from __future__ import annotations
@@ -86,6 +90,11 @@ def peak_gib(argv: list[str], manifest_dir: str) -> float:
     return DEPENDENCY_GIB
 
 
+def empty_harness(argv: list[str]) -> list[str]:
+    """Return a test harness's rustc command with an empty crate root."""
+    return [*(os.devnull if arg.endswith('.rs') else arg for arg in argv), '--cap-lints', 'allow']
+
+
 def slots(gib: float, budget_gib: float) -> int:
     """Return the quarter-GiB slots a unit claims, at most the whole budget."""
     return max(1, min(math.ceil(gib / SLOT_GIB), int(budget_gib / SLOT_GIB)))
@@ -143,7 +152,11 @@ def main() -> int:
     budget_gib = float(os.environ.get('CI_RUSTC_MEMORY_GIB') or 0)
     if crate_name(rustc_argv[1:]) is None or not lock_path or budget_gib <= 0:
         return subprocess.run(rustc_argv, close_fds=False).returncode
-    gib = peak_gib(rustc_argv[1:], os.environ.get('CARGO_MANIFEST_DIR', ''))
+    if '--test' in rustc_argv and crate_name(rustc_argv[1:]) == os.environ.get('CI_RUSTC_EMPTY_HARNESS'):
+        rustc_argv = empty_harness(rustc_argv)
+        gib = DEPENDENCY_GIB
+    else:
+        gib = peak_gib(rustc_argv[1:], os.environ.get('CARGO_MANIFEST_DIR', ''))
     needed = slots(gib, budget_gib)
     env = None
     if gib * 2 > budget_gib:
