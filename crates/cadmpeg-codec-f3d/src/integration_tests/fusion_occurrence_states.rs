@@ -52,20 +52,35 @@ const BETA: Steps<'static> = &[
     (12, [[0.0, 50.0, 0.0], Y, MINUS_X]),
 ];
 
+/// Checks the poses of a save whose states take every pose from its
+/// operation tables.
+fn check(bytes: &[u8], expected: &[Instance<'_>], marker: usize, evaluated: &[usize]) {
+    let result = check_poses(bytes, expected, marker, evaluated);
+    assert!(!charges(&result, F3dLossCode::HistoryStatePosesAssumed));
+}
+
+fn charges(result: &cadmpeg_ir::DecodeResult, code: F3dLossCode) -> bool {
+    result
+        .report()
+        .losses
+        .iter()
+        .any(|loss| loss.code == code.kind())
+}
+
 /// Checks the pose of each occurrence in every evaluation and in the current
 /// state against `expected`, and that the evaluations after the items
 /// `evaluated` exist.
-fn check(bytes: &[u8], expected: &[Instance<'_>], marker: usize, evaluated: &[usize]) {
+fn check_poses(
+    bytes: &[u8],
+    expected: &[Instance<'_>],
+    marker: usize,
+    evaluated: &[usize],
+) -> cadmpeg_ir::DecodeResult {
     let result = F3dCodec
         .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
         .expect("decode the corpus file");
     let validation = cadmpeg_ir::validate_neutral(result.ir()).unwrap();
     assert!(validation.is_ok(), "{validation:#?}");
-    assert!(result
-        .report()
-        .losses
-        .iter()
-        .all(|loss| loss.code != F3dLossCode::HistoryStatePosesAssumed.kind()));
     let ir = result.ir();
     let Some(Container::Ordered { members, .. }) = ir.design.containers.first() else {
         panic!("no timeline");
@@ -132,6 +147,7 @@ fn check(bytes: &[u8], expected: &[Instance<'_>], marker: usize, evaluated: &[us
             "no evaluation after item {after}: {found:?}"
         );
     }
+    result
 }
 
 /// The content of `evaluation` and of each state below it, the base that
@@ -478,12 +494,15 @@ fn a_rolled_back_timeline_takes_the_current_pose_at_its_marker() {
 
 #[test]
 fn a_suppressed_move_changes_no_pose() {
-    check(
+    let result = check_poses(
         save!("occurrence_states_suppressed_move"),
         &[(&[1], ALPHA_ONE_MOVE), (&[4], BETA)],
         12,
         &[6, 9, 11],
     );
+    // The suppression of the capture position is not read, so the item counts
+    // as one whose move no table states.
+    assert!(charges(&result, F3dLossCode::HistoryStatePosesAssumed));
 }
 
 #[test]
@@ -580,11 +599,7 @@ fn a_body_that_moves_to_a_new_component_changes_its_owner_at_its_item() {
     // gives P1 to a new component.
     let (_, losses, result) = evaluated(save!("occurrence_states_body_to_component"));
     assert!(losses.is_empty(), "{losses:?}");
-    assert!(result
-        .report()
-        .losses
-        .iter()
-        .any(|loss| loss.code == F3dLossCode::ComponentBodyOwnerFallback.kind()));
+    assert!(charges(&result, F3dLossCode::ComponentBodyOwnerFallback));
     let ir = result.ir();
     let [occurrence] = ir.model.occurrences.as_slice() else {
         panic!("one occurrence");
