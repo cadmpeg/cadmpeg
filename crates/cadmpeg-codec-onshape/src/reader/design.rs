@@ -695,6 +695,9 @@ pub(super) fn project<'a>(
         let projected = typed.is_ok();
         let operation = match typed {
             Ok((operation, assumed)) => {
+                if let Some(reason) = operation::mirror_plane_unresolved(source, &operation) {
+                    note(notes, OnshapeLossCode::MirrorPlaneUnresolved, name, &reason);
+                }
                 if matches!(operation, FeatureOperation::Split(_)) {
                     if let Some(assumed) = operation::split_side_assumed(source) {
                         note(notes, OnshapeLossCode::SplitSideAssumed, name, assumed);

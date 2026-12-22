@@ -399,6 +399,16 @@ pub(crate) fn typed_cross_document_reference(
     bytes
 }
 
+/// Append a typed local reference: `01`, the u64 target, the LP-ASCII 36 type
+/// GUID, and two zero bytes.
+pub(crate) fn typed_local_reference(bytes: &mut Vec<u8>, target: u64, type_guid: &str) {
+    bytes.push(1);
+    bytes.extend_from_slice(&target.to_le_bytes());
+    bytes.extend_from_slice(&36u32.to_le_bytes());
+    bytes.extend_from_slice(type_guid.as_bytes());
+    bytes.extend_from_slice(&[0, 0]);
+}
+
 /// Append an indexed record header: the three-byte class tag behind its
 /// little-endian `u32` length, then the little-endian record index.
 pub(crate) fn indexed_header(bytes: &mut Vec<u8>, class_tag: [u8; 3], record_index: u32) {
