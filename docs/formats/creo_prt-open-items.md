@@ -604,8 +604,10 @@ axis separation equals the difference of their radii. It also defines the
 elliptic arc for equal-radius cylinders with intersecting, nonparallel axes,
 selected by paired chart samples or bounded cylinder domains, and the sampled
 clamped cubic B-spline carrier for other nonparallel, non-tangent cylinder
-pairs selected by paired chart samples with one monotone smaller-cylinder
-angle branch and solved edge endpoints.
+pairs selected by paired chart samples with one monotone angle branch about
+the smaller-radius cylinder or either equal-radius cylinder and solved edge
+endpoints. A first or last sample whose chart images differ uses the solved
+edge endpoint matched by one chart image.
 
 **Need.** Establish complete carrier and branch selection for cylinder
 intersections without a complete paired chart sample path and solved endpoints,

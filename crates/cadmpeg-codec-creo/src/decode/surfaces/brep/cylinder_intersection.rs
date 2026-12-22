@@ -516,6 +516,24 @@ fn general_cylinder_curve(
     } else {
         (second_frame, first_frame)
     };
+    let equal_radius = (parameter.radius - other.radius).abs()
+        <= EPS_POSITION * parameter.radius.max(other.radius).max(1.0);
+    if let Some(curve) = general_cylinder_curve_on(ctx, parameter, other, samples, endpoints)? {
+        return Ok(Some(curve));
+    }
+    if equal_radius {
+        return general_cylinder_curve_on(ctx, other, parameter, samples, endpoints);
+    }
+    Ok(None)
+}
+
+fn general_cylinder_curve_on(
+    ctx: &DecodeContext<'_>,
+    parameter: CylinderFrame,
+    other: CylinderFrame,
+    samples: &[[f64; 3]],
+    endpoints: [[f64; 3]; 2],
+) -> Result<Option<NurbsCurve>, CodecError> {
     let axis_dot = dot(parameter.axis, other.axis);
     let a: [f64; 3] =
         std::array::from_fn(|index| parameter.axis[index] - axis_dot * other.axis[index]);
@@ -743,7 +761,7 @@ pub(super) fn carrier(
         [0.0; 3],
         "Creo paired cylinder samples",
     )?;
-    for (sample, point) in record.samples.iter().zip(&mut mapped) {
+    for (sample_index, (sample, point)) in record.samples.iter().zip(&mut mapped).enumerate() {
         let mut values = [[0.0; 3]; 2];
         for index in 0..2 {
             let Some(value) = cadmpeg_ir::eval::finite_or_refusal(
@@ -760,7 +778,17 @@ pub(super) fn carrier(
             values[index] = value.get().into();
         }
         if !agrees(values[0], values[1]) {
-            return Ok(None);
+            let at_endpoint = sample_index == 0 || sample_index + 1 == record.samples.len();
+            let endpoint = at_endpoint.then(|| {
+                endpoints
+                    .into_iter()
+                    .find(|endpoint| agrees(values[0], *endpoint) || agrees(values[1], *endpoint))
+            });
+            let Some(Some(endpoint)) = endpoint else {
+                return Ok(None);
+            };
+            *point = endpoint;
+            continue;
         }
         *point = values[0];
     }
@@ -1283,6 +1311,114 @@ mod tests {
         let nonmonotone = [samples[0], samples[2], samples[1], samples[2]];
         assert!(bounded_curve(&small, &large, &nonmonotone, ends).is_none());
         assert!(bounded_curve(&small, &large, &samples, [samples[0], samples[1]]).is_none());
+    }
+
+    struct SkewCylinderFixture {
+        cylinders: [CylinderSurface; 2],
+        samples: Vec<[[f64; 2]; 2]>,
+        points: Vec<[f64; 3]>,
+    }
+
+    fn skew_equal_cylinder_samples() -> SkewCylinderFixture {
+        let first = CylinderSurface::try_new(
+            Point3::new(2.5, 10.0, -1.5),
+            Vector3::new(0.0, -1.0, 0.0),
+            Vector3::new(0.0, 0.0, -1.0),
+            1.5,
+        )
+        .expect("first cylinder");
+        let second = CylinderSurface::try_new(
+            Point3::new(1.3, 4.0, 0.0),
+            Vector3::new(0.0, 0.0, 1.0),
+            Vector3::new(1.0, 0.0, 0.0),
+            1.5,
+        )
+        .expect("second cylinder");
+        let half_angle = 0.8_f64.acos();
+        let mut samples = Vec::new();
+        let mut points = Vec::new();
+        for index in 0..9_u32 {
+            let theta = -half_angle + 2.0 * half_angle * f64::from(index) / 8.0;
+            let x = 1.3 + 1.5 * theta.cos();
+            let y = 4.0 + 1.5 * theta.sin();
+            let z = -1.5 - (2.25 - (x - 2.5) * (x - 2.5)).sqrt();
+            points.push([x, y, z]);
+            let first_u = (x - 2.5).atan2(-(z + 1.5));
+            let first_v = 10.0 - y;
+            samples.push([[first_u, first_v], [theta, z]]);
+        }
+        SkewCylinderFixture {
+            cylinders: [first, second],
+            samples,
+            points,
+        }
+    }
+
+    #[test]
+    fn equal_radius_skew_cylinders_retry_the_second_angle_parameter() {
+        let SkewCylinderFixture {
+            cylinders,
+            samples,
+            points,
+        } = skew_equal_cylinder_samples();
+        let surfaces = cylinders
+            .map(|cylinder| SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(cylinder)));
+        let endpoints = [points[0], points[8]];
+        let record = TwoChartPcurveSamples {
+            curve_id: 77,
+            faces: [10, 11],
+            samples,
+            offset: 0,
+        };
+        let geometry = crate::decode::with_service_context(|ctx| {
+            carrier(ctx, &record, [&surfaces[0], &surfaces[1]], endpoints)
+        })
+        .expect("carrier evaluation")
+        .expect("equal-radius skew cylinder intersection carrier");
+        assert!(matches!(
+            geometry,
+            CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(_))
+        ));
+    }
+
+    #[test]
+    fn paired_cylinder_carrier_uses_solved_endpoints_for_endpoint_chart_mismatch() {
+        let SkewCylinderFixture {
+            cylinders,
+            mut samples,
+            points,
+        } = skew_equal_cylinder_samples();
+        let surfaces = cylinders
+            .map(|cylinder| SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(cylinder)));
+        let endpoints = [points[0], points[8]];
+        samples[0][0][1] += 1.0e-4;
+        let record = TwoChartPcurveSamples {
+            curve_id: 77,
+            faces: [10, 11],
+            samples: samples.clone(),
+            offset: 0,
+        };
+        let admitted = crate::decode::with_service_context(|ctx| {
+            carrier(ctx, &record, [&surfaces[0], &surfaces[1]], endpoints)
+        })
+        .expect("carrier evaluation")
+        .expect("endpoint mismatch reconciled by solved endpoint");
+        assert!(matches!(
+            admitted,
+            CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(_))
+        ));
+        samples[4][0][1] += 1.0e-4;
+        let interior_record = TwoChartPcurveSamples { samples, ..record };
+        assert!(crate::decode::with_service_context(|ctx| {
+            carrier(
+                ctx,
+                &interior_record,
+                [&surfaces[0], &surfaces[1]],
+                endpoints,
+            )
+        })
+        .expect("carrier evaluation")
+        .is_none());
     }
 
     #[test]

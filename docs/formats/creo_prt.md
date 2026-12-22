@@ -2803,9 +2803,14 @@ the selected arc; its cylindrical pcurves are polar projections.
 
 Any other pair of placed cylinders with nonparallel axes can meet on a sampled
 carrier selected from a complete two-chart path. The axes must satisfy
-`1 - (axis1 . axis2)^2 > 1e-12`. Both charts must map every sample to the same
-point, and the samples must have strictly monotone angles about the
-smaller-radius cylinder's axis with positive step greater than `1e-10` in one
+`1 - (axis1 . axis2)^2 > 1e-12`. Both charts must map every interior sample to
+the same point. At the first and last samples, when the two chart images differ,
+one chart image must agree with a solved edge endpoint and that solved edge
+endpoint is the sample's model point. The angle parameter is taken about the
+smaller-radius cylinder's axis; when the radii are equal within `1e-9` scaled
+by the larger radius, the other cylinder's axis is tried when the first axis
+does not satisfy the sample conditions. The samples must have strictly monotone
+angles about the selected axis with positive step greater than `1e-10` in one
 consistent direction. Evaluating the cylinder equation of the other cylinder
 at each angle gives two axial roots; exactly one root branch must match every
 sample within `4e-9` scaled by the largest model coordinate, and the sample
@@ -4348,7 +4353,10 @@ chart, endpoint geometry, and face-surface sense are separate bindings.
 
 A native planar face can have multiple disjoint outer cycles. An outer cycle
 can contain lines and circular arcs, including arcs whose stored interval
-exceeds a half-turn. Each inner cycle lies inside one outer cycle. A planar face
+exceeds a half-turn. Each inner cycle lies inside one outer cycle. Disjoint
+outer cycles have disjoint axis-aligned bounds. A circular arc contributes
+bounds over its stored interval, including the circle's axis extrema that lie
+inside that interval. A planar face
 region has one outer boundary and zero or more inner boundaries. A planar face with one closed loop, and a
 non-planar face admitted under the one-loop rule, has one outer boundary.
 

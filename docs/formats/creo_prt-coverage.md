@@ -1135,6 +1135,20 @@ pcurve endpoints, strict perimeter containment, and pairwise disk separation
 remain required. Synthetic coverage admits separated holes and refuses
 boundary tangency and intersecting holes.
 
+Planar face regions with multiple disjoint outer cycles compare axis-aligned
+bounds of each bounded boundary. A circular arc contributes only the bounds of
+its stored angular interval, including circle axis extrema inside that
+interval. Synthetic coverage separates two arc-bounded outer cycles whose
+complete-circle bounds overlap.
+
+Equal-radius cylinder pairs try either cylinder's angle parameter when the
+first lacks a monotone sample progression. At a first or last two-chart sample
+whose chart images differ, one chart image must match a solved edge endpoint
+and that endpoint is the sample's model point; an interior sample disagreement
+still refuses the carrier. Synthetic coverage admits an equal-radius
+skew-cylinder intersection and an endpoint-only chart mismatch, and refuses an
+interior mismatch.
+
 ### Bounded rotation carriers and cap charts
 
 The reader shares the complete rotation-frame gate across named parameters,
