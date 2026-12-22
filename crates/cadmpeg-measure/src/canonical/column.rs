@@ -2927,13 +2927,13 @@ pub(crate) fn nurbs_surface_second_partials_fast_in_domain_with_hint(
             SP_DU,
             axis,
             ls[SP_DU] - weights[SP_DU] * pt.0,
-            ms[SP_DU] + w_scales[SP_DU] * pt.0.abs() + weights[SP_DU].abs() * pt.1,
+            ms[SP_DU] + w_scales[SP_DU] * pt.1,
         );
         let dv = quotient(
             SP_DV,
             axis,
             ls[SP_DV] - weights[SP_DV] * pt.0,
-            ms[SP_DV] + w_scales[SP_DV] * pt.0.abs() + weights[SP_DV].abs() * pt.1,
+            ms[SP_DV] + w_scales[SP_DV] * pt.1,
         );
         for (idx, lw, lval, rw, rval) in [
             (SP_DUU, SP_DU, du, SP_DU, du),
@@ -2944,13 +2944,7 @@ pub(crate) fn nurbs_surface_second_partials_fast_in_domain_with_hint(
                 idx,
                 axis,
                 ls[idx] - weights[idx] * pt.0 - weights[lw] * lval.0 - weights[rw] * rval.0,
-                ms[idx]
-                    + w_scales[idx] * pt.0.abs()
-                    + weights[idx].abs() * pt.1
-                    + w_scales[lw] * lval.0.abs()
-                    + weights[lw].abs() * lval.1
-                    + w_scales[rw] * rval.0.abs()
-                    + weights[rw].abs() * rval.1,
+                ms[idx] + w_scales[idx] * pt.1 + w_scales[lw] * lval.1 + w_scales[rw] * rval.1,
             );
         }
     }

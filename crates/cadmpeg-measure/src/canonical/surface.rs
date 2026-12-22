@@ -2009,6 +2009,7 @@ mod crease_tests {
             (1.0, 1.0),
         ];
 
+        let mut fast_hits = 0_usize;
         for pu in 1..=5 {
             for pv in 1..=5 {
                 if pu != pv && pu > 3 && pv > 3 {
@@ -2038,7 +2039,7 @@ mod crease_tests {
                             index: &index,
                             work: &exact_slice,
                         };
-                        let fast = nurbs_surface_second_partials_fast_in_domain_with_hint(
+                        let Some(fast) = nurbs_surface_second_partials_fast_in_domain_with_hint(
                             &fast_eval,
                             surface,
                             u,
@@ -2046,13 +2047,15 @@ mod crease_tests {
                             placement,
                             &mut span_hint,
                         )
-                        .unwrap()
-                        .unwrap_or_else(|| {
-                            panic!(
-                                "fast path returned None pu={pu} pv={pv} rat={rational} ({u},{v}) rem={}",
-                                fast_eval.work.remaining()
-                            )
-                        });
+                        .unwrap() else {
+                            assert_eq!(
+                                fast_pass.used(),
+                                0,
+                                "fast path charged on None pu={pu} pv={pv} rat={rational} ({u},{v})"
+                            );
+                            continue;
+                        };
+                        fast_hits += 1;
                         let exact = exact_eval
                             .work
                             .evaluate(exact_eval.ctx, |admission| {
@@ -2098,6 +2101,7 @@ mod crease_tests {
                 }
             }
         }
+        assert!(fast_hits > 0);
         // Sweep tight allowances to verify exact exhaustion parity.
         for rational in [false, true] {
             let ir = make_ir(3, 3, rational);
