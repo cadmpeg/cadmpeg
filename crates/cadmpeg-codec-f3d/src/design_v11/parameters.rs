@@ -39,7 +39,7 @@ use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::{FiniteReal, NonNegativeReal};
 
 use crate::design::parameters::DESIGN_LENGTH_TO_MILLIMETRE;
-use crate::design::parameters::{Display, Owner, Parameter, Value};
+use crate::design::parameters::{design_no_unit, Display, Owner, Parameter, Value};
 use crate::ids::{document_prefix, native_stream};
 use crate::loss::F3dLossCode;
 use crate::records::parameters::{
@@ -284,6 +284,7 @@ fn record(
                 ),
                 (None, unit) => (
                     unit.as_ref()
+                        .filter(|unit| !design_no_unit(unit))
                         .and_then(|unit| NonBlankString::new(format!("f3d:{unit}")))
                         .map_or(ValueKind::Quantity(Quantity::REAL), ValueKind::Native),
                     1.0,

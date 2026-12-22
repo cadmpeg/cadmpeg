@@ -1402,3 +1402,20 @@ fn broken_shell_edge_chain_keeps_read_members_and_marks_partial() {
     assert_eq!(result.ir().geometry.shells[0].wire_edges().count(), 1);
     assert_geometry_valid(result.ir());
 }
+
+#[test]
+fn a_part_without_body_storage_decodes_with_an_explicit_absence_message() {
+    let bytes = test_support::document(&[]);
+    let result = SolidEdgeCodec
+        .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
+        .unwrap();
+    assert!(result.ir().geometry.bodies.is_empty());
+    assert!(result
+        .report()
+        .losses
+        .iter()
+        .any(|loss| loss.code.local_code() == "body.decode-pending"
+            && loss
+                .message
+                .contains("stores no primary body partition stream")));
+}

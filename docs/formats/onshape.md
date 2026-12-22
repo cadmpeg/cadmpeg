@@ -1110,8 +1110,12 @@ by `targets` with the `tool` query. `keepTools` retains the tool, and
 `extendToCompletion` extends the tool through the targets. An absent
 `keepTools` means false. With false retention, sheet and wire body tools are
 consumed. Plane and sketch tools remain because they are construction entities.
-Face and edge tools select subentities; their owning bodies remain. A solid or
-unclassified tool requires `keepTools` true. An absent `keepBothSides` keeps
+Face and edge tools select subentities; their owning bodies remain.
+Without a tool-class hint, the decoder accepts face tools only when every
+`tool` ID resolves to a face and every `targets` ID resolves to a body at the
+feature input. Other selections remain unresolved and name `tool` or `targets`.
+A solid tool, or an unclassified tool that is not a face, requires `keepTools`
+true. An absent `keepBothSides` keeps
 both sides. `keepBothSides` false keeps the front side when `keepFront` is true
 and the opposite side when it is false; an absent `keepFront` is then read as
 false. The decoder reads the front side as the side the tool's oriented
@@ -1209,7 +1213,14 @@ copy. A `transformType` other than `TRANSLATION_3D` or `ROTATION` charges
 
 `mirror` stores `patternType` as `PART`, `FACE`, or `FEATURE`. The seed query is
 `entities` for parts and `faces` for faces. `mirrorPlane` selects the
-reflection plane. A part mirror with `operationType=NEW` creates separate
+reflection plane. The reader resolves default planes, earlier active mapped
+`cPlane` frames, and planar faces in rollback body details. Face origins use
+model millimetres. An in-plane axis is selected perpendicular to the surface
+normal; rotation about this normal does not change the reflection. Queries
+with readable picks and no resolved frame retain the typed mirror
+and charge `mirror.plane-unresolved` with the query kind. A query with no
+source reference charges `mirror.form-unsupported`.
+A part mirror with `operationType=NEW` creates separate
 bodies. FEATURE mirrors select preceding typed, unsuppressed features through
 `instanceFunction` and create one reflected instance about `mirrorPlane`.
 The feature seeds use the identical pattern method. `reapplyFeatures=true`

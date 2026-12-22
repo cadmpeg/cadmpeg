@@ -68,6 +68,19 @@ fn typed_v11_units_clear_only_their_own_untyped_unit_diagnostic() {
     });
 }
 
+#[test]
+fn a_parameter_in_no_units_has_a_settled_quantity_kind() {
+    use crate::design::decode::parameters::parse_design_parameter_record;
+    use crate::design::parameters::untyped_parameter_unit_count;
+    use crate::design::test_support::parameter_record;
+    let count = |unit| {
+        let record = parameter_record(None, "4", "User Parameter", Some(unit), "Steps", 4.0);
+        untyped_parameter_unit_count(&[parse_design_parameter_record(&record).unwrap()])
+    };
+    assert_eq!(count("No Units"), 0);
+    assert_eq!(count("custom"), 1);
+}
+
 use crate::records::{
     bodies::DesignBodyBinding,
     dimensions::{DesignDimensionLocusPair, DesignDimensionRecipeRecord},
