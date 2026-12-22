@@ -99,8 +99,10 @@ pub(crate) enum F3dLossCode {
     OperationPoseApplied,
     /// A version-four operation table is applied with its path-ordinal value read as leaving the pose unchanged.
     OperationPosePathOrdinalAssumed,
-    /// A version-two or version-three operation table is applied with the pose semantics of version one.
+    /// A version-two or version-three operation table of an unsettled form is applied with the pose semantics of version one.
     OperationPoseVersionAssumed,
+    /// The pose of a table of an unsettled form that names containing occurrences is read in the root component frame, and the stored placement does not confirm it.
+    OperationPoseFrameAssumed,
     /// A scope namespace has no unique neutral product definition.
     ScopeOwnerUnresolved,
     /// A history output body belongs to another product definition.
@@ -1545,6 +1547,7 @@ impl F3dLossCode {
                 "assembly.operation-table-path-ordinal-assumed"
             }
             Self::OperationPoseVersionAssumed => "assembly.operation-table-version-assumed",
+            Self::OperationPoseFrameAssumed => "assembly.operation-table-frame-assumed",
             Self::OperationPoseDisagrees => "assembly.operation-table-pose-disagrees",
             Self::OperationPoseNative => "assembly.operation-table-pose-native",
             Self::DimensionCompanionUntyped => "dimension.companion-untyped",
@@ -2540,6 +2543,7 @@ impl F3dLossCode {
             | Self::OperationPoseApplied
             | Self::OperationPosePathOrdinalAssumed
             | Self::OperationPoseVersionAssumed
+            | Self::OperationPoseFrameAssumed
             | Self::OperationPoseNative
             | Self::BodylessDesignCarrier
             | Self::EmptyDesign
@@ -3266,6 +3270,7 @@ impl F3dLossCode {
             | Self::OperationPoseApplied
             | Self::OperationPosePathOrdinalAssumed
             | Self::OperationPoseVersionAssumed
+            | Self::OperationPoseFrameAssumed
             | Self::OperationPoseDisagrees
             | Self::OperationPoseNative
             | Self::ConfigurationMemberUnassigned
@@ -3999,6 +4004,7 @@ mod tests {
                 "assembly.operation-table-pose",
                 "assembly.operation-table-path-ordinal-assumed",
                 "assembly.operation-table-version-assumed",
+                "assembly.operation-table-frame-assumed",
                 "scope.owner-unresolved",
                 "scope.output-owner-mismatch",
                 "scope.output-owner-unresolved",

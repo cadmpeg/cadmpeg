@@ -735,7 +735,7 @@ fn an_operation_projected_direct_member_keeps_its_pose_outside_the_majority_fram
     for in_members in [false, true] {
         let mut ir = ir.clone();
         let mut losses = Vec::new();
-        let (_, protected) = if in_members {
+        let protected = if in_members {
             crate::xref_compose::operation_pose::project_in_members_protected(
                 &ctx,
                 &mut ir,
@@ -743,7 +743,10 @@ fn an_operation_projected_direct_member_keeps_its_pose_outside_the_majority_fram
                 &BTreeSet::new(),
                 &mut losses,
                 &BTreeMap::new(),
+                &BTreeMap::new(),
             )
+            .unwrap()
+            .occurrences
         } else {
             crate::xref_compose::operation_pose::project_protected(
                 &ctx,
@@ -752,8 +755,9 @@ fn an_operation_projected_direct_member_keeps_its_pose_outside_the_majority_fram
                 &BTreeSet::new(),
                 &mut losses,
             )
-        }
-        .unwrap();
+            .unwrap()
+            .1
+        };
         assert_eq!(protected, BTreeSet::from([occ_id("holder")]));
         assert_transform_close(ir.model.occurrences[2].transform.unwrap(), placed);
         assert_eq!(state_kept(&mut ir, &joints, &protected, &mut losses), 0);
