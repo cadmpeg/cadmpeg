@@ -54,11 +54,11 @@ enum ParsedTable {
 /// Grammar of an operation table between its name and its entry run.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum TableForm {
-    /// A two-byte zero run and a one-reference path.
+    /// A two-byte zero run and a path.
     ShortRun,
-    /// A six-byte zero run and a one-reference path.
+    /// A six-byte zero run and a path.
     LongRun,
-    /// A six-byte zero run, a one- or two-reference path, the path-ordinal field, and an
+    /// A six-byte zero run, a path, the path-ordinal field, and an
     /// optional cross-segment reference.
     PathOrdinals,
 }

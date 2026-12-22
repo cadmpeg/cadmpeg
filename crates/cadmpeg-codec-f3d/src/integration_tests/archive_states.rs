@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
-//! The stored states of the root document of a `.f3z` archive.
+//! The stored states of the documents of a `.f3z` archive.
 
-use std::io::Cursor;
+use std::io::{Cursor, Read};
 
 use cadmpeg_core::decode::test_support::charged_at;
 use cadmpeg_core::decode::{
@@ -227,6 +227,58 @@ fn an_archive_member_states_the_evaluation_chain_that_its_document_states_alone(
     assert!(unread.is_empty(), "{unread:#?}");
 }
 
+/// The root component of a member is the definition that its archive states
+/// for the member, and owns the bodies that its timeline consumed.
+#[test]
+fn an_archive_member_keeps_the_consumed_bodies_of_its_root_component() {
+    const MEMBER: &str = "ac2fc58b-0603-450c-92c1-0229de7d6590.f3d";
+    const CONSUMED_BLOB: &str = "500dbf5c-41ed-4b37-a0b6-03f2f01d278f";
+
+    let archive = include_bytes!("../../../../corpus/f3d/hidden_part_in_linked_design.f3z");
+    let mut document = Vec::new();
+    zip::ZipArchive::new(Cursor::new(&archive[..]))
+        .unwrap()
+        .by_name(MEMBER)
+        .unwrap()
+        .read_to_end(&mut document)
+        .unwrap();
+    let alone = decode(&document);
+    let archived = decode(archive);
+    let chain = &alone.ir().design.evaluations;
+    let consumed = chain
+        .iter()
+        .filter_map(|evaluation| evaluation.content.as_ref())
+        .flat_map(|content| &content.delta.records.bodies)
+        .filter(|body| body.id.as_str().contains(CONSUMED_BLOB))
+        .map(|body| &body.id)
+        .collect::<std::collections::BTreeSet<_>>();
+    assert_eq!(consumed.len(), 3);
+    let prefix = format!("f3d:{MEMBER}@");
+    let member = archived
+        .ir()
+        .design
+        .evaluations
+        .iter()
+        .filter(|evaluation| evaluation.id.as_str().starts_with(&prefix))
+        .collect::<Vec<_>>();
+    assert_eq!(member.len(), chain.len());
+    for (member, alone) in member.iter().zip(chain) {
+        assert_eq!(
+            evaluation_value(member, &member.scope),
+            in_member(
+                &evaluation_value(alone, &member.scope),
+                MEMBER,
+                &[(alone.scope.as_str(), member.scope.as_str())]
+            )
+        );
+    }
+    assert!(!archived
+        .report()
+        .losses
+        .iter()
+        .any(|loss| loss.code == F3dLossCode::HistoryStateBodyOmitted.kind()));
+}
+
 /// `evaluation` as a JSON value, with its scope set to `definition`.
 fn evaluation_value(
     evaluation: &cadmpeg_ir::design::evaluation::Evaluation,
@@ -240,15 +292,35 @@ fn evaluation_value(
 /// `value` with each F3D identity of the root document given the identity
 /// prefix of the archive member `part.f3d`.
 fn prefixed(value: &serde_json::Value) -> serde_json::Value {
+    in_member(value, "part.f3d", &[])
+}
+
+/// `value` with each F3D identity of the root document given the identity
+/// prefix of the archive member `member`, or the identity that `stated` pairs
+/// with it.
+fn in_member(
+    value: &serde_json::Value,
+    member: &str,
+    stated: &[(&str, &str)],
+) -> serde_json::Value {
+    let renamed = |id: &str| {
+        if let Some((_, kept)) = stated.iter().find(|(alone, _)| *alone == id) {
+            return (*kept).to_owned();
+        }
+        match id.strip_prefix("f3d:") {
+            Some(local) if !local.starts_with("xref:") => format!("f3d:{member}@{local}"),
+            _ => id.to_owned(),
+        }
+    };
     match value {
-        serde_json::Value::String(id) => serde_json::Value::String(match id.strip_prefix("f3d:") {
-            Some(local) if !local.starts_with("xref:") => format!("f3d:part.f3d@{local}"),
-            _ => id.clone(),
-        }),
-        serde_json::Value::Array(items) => items.iter().map(prefixed).collect(),
+        serde_json::Value::String(id) => serde_json::Value::String(renamed(id)),
+        serde_json::Value::Array(items) => items
+            .iter()
+            .map(|item| in_member(item, member, stated))
+            .collect(),
         serde_json::Value::Object(fields) => fields
             .iter()
-            .map(|(key, value)| (key.clone(), prefixed(value)))
+            .map(|(key, value)| (renamed(key), in_member(value, member, stated)))
             .collect(),
         other => other.clone(),
     }

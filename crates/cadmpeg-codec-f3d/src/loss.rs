@@ -101,6 +101,8 @@ pub(crate) enum F3dLossCode {
     OperationPosePathOrdinalAssumed,
     /// A version-two or version-three operation table is applied with the pose semantics of version one.
     OperationPoseVersionAssumed,
+    /// The pose of a table that names containing occurrences is read in the root component frame, and the stored placement does not confirm it.
+    OperationPoseFrameAssumed,
     /// A scope namespace has no unique neutral product definition.
     ScopeOwnerUnresolved,
     /// A history output body belongs to another product definition.
@@ -319,12 +321,14 @@ pub(crate) enum F3dLossCode {
     /// where a record of freedom entries binds no joint record of its
     /// stream.
     AssemblyJointMotionAssumedRigid,
-    /// Design assembly joints whose freedom code 6 is read as a translation
-    /// along the joint's local x axis; the stored value does not settle x
-    /// over y.
-    AssemblyJointSlideAxisAssumed,
-    /// Rotation limits retained natively because the zero-lane freedom value is unsettled.
+    /// Rotation limits retained natively because the freedom entry and the
+    /// joint record store different maxima, or because they are the limits of
+    /// a ball joint.
     AssemblyJointAngularLimitsNative,
+    /// Joint features with a freedom whose lane in the joint record is absent
+    /// or holds a refused flag or value. The feature states no range for that
+    /// freedom.
+    AssemblyJointLimitsUnread,
     /// Projected Design assembly joints whose operand paths carry occurrence
     /// identity pairs of unknown effect on the joint, retained natively.
     AssemblyOperandPathPairsNative,
@@ -721,6 +725,9 @@ pub(crate) enum F3dLossCode {
     HistoryMemberComponentUnstated,
     /// A coordinate frame retains its source construction references and expressions.
     CoordinateSystemConstructionNative,
+    /// A `CoordinateSystem` carrier with three or four inputs, read by the
+    /// layout of the forms with one and two inputs.
+    CoordinateSystemInputCountAssumed,
     /// A coordinate-system scope has an unresolved solved frame.
     CoordinateSystemFrameUnresolved,
     /// A `Fillet` edge is inferred from blend geometry; no two supports share it.
@@ -1527,6 +1534,7 @@ impl F3dLossCode {
                 "assembly.operation-table-path-ordinal-assumed"
             }
             Self::OperationPoseVersionAssumed => "assembly.operation-table-version-assumed",
+            Self::OperationPoseFrameAssumed => "assembly.operation-table-frame-assumed",
             Self::OperationPoseDisagrees => "assembly.operation-table-pose-disagrees",
             Self::OperationPoseNative => "assembly.operation-table-pose-native",
             Self::DimensionCompanionUntyped => "dimension.companion-untyped",
@@ -1637,8 +1645,8 @@ impl F3dLossCode {
             Self::AssemblyJointStateNative => "assembly.joint-state-native",
             Self::AssemblyJointSuppressionConflict => "assembly.joint-suppression-conflict",
             Self::AssemblyJointMotionAssumedRigid => "assembly.joint-motion-assumed-rigid",
-            Self::AssemblyJointSlideAxisAssumed => "assembly.joint-slide-axis-assumed",
             Self::AssemblyJointAngularLimitsNative => "assembly.joint-angular-limits-native",
+            Self::AssemblyJointLimitsUnread => "assembly.joint-limits-unread",
             Self::AssemblyOperandPathPairsNative => "assembly.operand-path-pairs-native",
             Self::AssemblyRootPathIdentitiesNative => "assembly.root-path-identities-native",
             Self::AssemblyOperandDescentAmbiguous => "assembly.operand-descent-ambiguous",
@@ -1895,6 +1903,9 @@ impl F3dLossCode {
             Self::HistoryStateInferred => "history.state-inferred",
             Self::HistorySketchOwnerAssumed => "history.sketch-owner-assumed",
             Self::HistoryMemberComponentUnstated => "history.member-component-unstated",
+            Self::CoordinateSystemInputCountAssumed => {
+                "feature.coordinate-system-input-count-assumed"
+            }
             Self::CoordinateSystemConstructionNative => {
                 "feature.coordinate-system-construction-native"
             }
@@ -2510,6 +2521,7 @@ impl F3dLossCode {
             | Self::OperationPoseApplied
             | Self::OperationPosePathOrdinalAssumed
             | Self::OperationPoseVersionAssumed
+            | Self::OperationPoseFrameAssumed
             | Self::OperationPoseNative
             | Self::BodylessDesignCarrier
             | Self::EmptyDesign
@@ -2639,6 +2651,7 @@ impl F3dLossCode {
             | Self::AssemblyJointUnprojected
             | Self::AssemblyJointMotionUndecoded
             | Self::AssemblyJointAngularLimitsNative
+            | Self::AssemblyJointLimitsUnread
             | Self::AssemblyJointRestUnprojected
             | Self::AssemblyDesignJointUnprojected
             | Self::AssemblyRigidGroupMajorityAssumed
@@ -2646,7 +2659,6 @@ impl F3dLossCode {
             | Self::AssemblyJointStateNative
             | Self::AssemblyJointSuppressionConflict
             | Self::AssemblyJointMotionAssumedRigid
-            | Self::AssemblyJointSlideAxisAssumed
             | Self::AssemblyOperandPathPairsNative
             | Self::AssemblyOperandDescentUnresolved
             | Self::AssemblyJointSourceBindingAssumed
@@ -2802,6 +2814,7 @@ impl F3dLossCode {
             | Self::HistorySketchOwnerAssumed
             | Self::HistoryMemberComponentUnstated
             | Self::CoordinateSystemConstructionNative
+            | Self::CoordinateSystemInputCountAssumed
             | Self::CoordinateSystemFrameUnresolved
             | Self::HistoricalFilletEdgeInferred
             | Self::HistoricalSweepWireReferenceAssumed
@@ -3232,6 +3245,7 @@ impl F3dLossCode {
             | Self::OperationPoseApplied
             | Self::OperationPosePathOrdinalAssumed
             | Self::OperationPoseVersionAssumed
+            | Self::OperationPoseFrameAssumed
             | Self::OperationPoseDisagrees
             | Self::OperationPoseNative
             | Self::ConfigurationMemberUnassigned
@@ -3447,6 +3461,7 @@ impl F3dLossCode {
             | Self::HistorySketchOwnerAssumed
             | Self::HistoryMemberComponentUnstated
             | Self::CoordinateSystemConstructionNative
+            | Self::CoordinateSystemInputCountAssumed
             | Self::CoordinateSystemFrameUnresolved
             | Self::HistoricalFilletEdgeInferred
             | Self::HistoricalSweepWireReferenceAssumed
@@ -3678,6 +3693,7 @@ impl F3dLossCode {
             | Self::AssemblyJointUnprojected
             | Self::AssemblyJointMotionUndecoded
             | Self::AssemblyJointAngularLimitsNative
+            | Self::AssemblyJointLimitsUnread
             | Self::AssemblyJointRestUnprojected
             | Self::AssemblyDesignJointUnprojected
             | Self::AssemblyRigidGroupMajorityAssumed
@@ -3685,7 +3701,6 @@ impl F3dLossCode {
             | Self::AssemblyJointStateNative
             | Self::AssemblyJointSuppressionConflict
             | Self::AssemblyJointMotionAssumedRigid
-            | Self::AssemblyJointSlideAxisAssumed
             | Self::AssemblyOperandPathPairsNative
             | Self::AssemblyOperandDescentUnresolved
             | Self::AssemblyJointSourceBindingAssumed
@@ -3959,6 +3974,7 @@ mod tests {
                 "assembly.operation-table-pose",
                 "assembly.operation-table-path-ordinal-assumed",
                 "assembly.operation-table-version-assumed",
+                "assembly.operation-table-frame-assumed",
                 "scope.owner-unresolved",
                 "scope.output-owner-mismatch",
                 "scope.output-owner-unresolved",
@@ -4057,8 +4073,8 @@ mod tests {
                 "assembly.joint-state-native",
                 "assembly.joint-suppression-conflict",
                 "assembly.joint-motion-assumed-rigid",
-                "assembly.joint-slide-axis-assumed",
                 "assembly.joint-angular-limits-native",
+                "assembly.joint-limits-unread",
                 "assembly.operand-path-pairs-native",
                 "assembly.root-path-identities-native",
                 "assembly.operand-descent-ambiguous",
@@ -4245,6 +4261,7 @@ mod tests {
                 "history.sketch-owner-assumed",
                 "history.member-component-unstated",
                 "feature.coordinate-system-construction-native",
+                "feature.coordinate-system-input-count-assumed",
                 "feature.coordinate-system-frame-unresolved",
                 "history.fillet-edge-inferred",
                 "history.edge-selection-inferred",
