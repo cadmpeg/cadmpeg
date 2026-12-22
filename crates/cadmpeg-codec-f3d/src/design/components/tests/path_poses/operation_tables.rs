@@ -84,6 +84,17 @@ fn decide(
     paths: &[DesignComponentPath],
     tables: &[(&[u64], [[f64; 4]; 4])],
 ) -> Decided {
+    decide_beside_unread(carriers, components, paths, tables, &[])
+}
+
+/// [`decide`] beside one operation table without a pose for each path of `unread`.
+fn decide_beside_unread(
+    carriers: &[DesignComponentOccurrence],
+    components: &BTreeMap<String, StreamComponents>,
+    paths: &[DesignComponentPath],
+    tables: &[(&[u64], [[f64; 4]; 4])],
+    unread: &[&[u64]],
+) -> Decided {
     let ctx = cadmpeg_core::decode::test_support::service_decode_context();
     let mut ir = cadmpeg_ir::CadIr::empty();
     crate::tree::assemble(
@@ -114,6 +125,11 @@ fn decide(
                 }),
             )
         })
+        .chain(
+            unread
+                .iter()
+                .map(|chain| ((STREAM.to_owned(), chain.to_vec()), None)),
+        )
         .collect();
     let tables = OperationTables { poses, native: 0 };
     let mut losses = Vec::new();
@@ -199,6 +215,63 @@ fn a_record_without_a_table_below_a_moved_container_is_reported() {
         let decided = decide(&carriers, &components, paths, &[(container, table)]);
         assert!(decided.notes(F3dLossCode::OperationPoseNative).is_empty());
     }
+}
+
+#[test]
+fn a_container_that_keeps_its_place_shields_the_record_from_an_outer_move() {
+    let (carriers, components) = fixture(1);
+    let leaf = instance(&carriers, &[100, 500, 600]);
+    let sub = instance(&carriers, &[100, 500]);
+    let moved = pose(EYE, [-1.0, 0.5, 9.0]);
+    let placed = pose(EYE, [3.0, 1.0, 2.0]);
+    let sub_record = closing_frame(
+        path(
+            901,
+            &[
+                (SUB_COMPONENT, Kind::Component),
+                (MODULE, Kind::Occurrence),
+                (SUB_MODULE, Kind::Occurrence),
+            ],
+            placed,
+        ),
+        &LEAF_CHAIN[..2],
+    )
+    .0;
+    let paths = [leaf_path(900, &LEAF_CHAIN, recorded()), sub_record];
+    for table in [placed, tabled()] {
+        let decided = decide(
+            &carriers,
+            &components,
+            &paths,
+            &[(&LEAF_CHAIN[..1], moved), (&LEAF_CHAIN[..2], table)],
+        );
+        assert_close(
+            decided.world(&instance(&carriers, &[100])),
+            millimetres(moved),
+        );
+        assert_close(decided.world(&sub), millimetres(placed));
+        assert_close(decided.world(&leaf), millimetres(recorded()));
+        assert!(decided
+            .notes(F3dLossCode::OperationPoseNative)
+            .iter()
+            .all(|note| !note.contains("away from its record")));
+    }
+}
+
+#[test]
+fn a_record_whose_own_table_is_unread_below_a_moved_container_is_reported() {
+    let (carriers, components) = fixture(1);
+    let paths = [leaf_path(900, &LEAF_CHAIN, recorded())];
+    let container = &LEAF_CHAIN[..2];
+    let decided = decide_beside_unread(
+        &carriers,
+        &components,
+        &paths,
+        &[(container, pose(EYE, [-1.0, 0.5, 9.0]))],
+        &[&LEAF_CHAIN],
+    );
+    let notes = decided.notes(F3dLossCode::OperationPoseNative);
+    assert!(matches!(notes[..], [note] if note.contains("away from its record")));
 }
 
 #[test]

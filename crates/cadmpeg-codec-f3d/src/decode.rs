@@ -1674,6 +1674,8 @@ struct F3dDecodeSession<'a> {
     /// The owner that the component-ownership rule gives each history-only
     /// body-map pair, by pair id.
     history_owners: std::collections::HashMap<String, crate::design::components::HistoryPairOwner>,
+    /// The local occurrence carriers whose two-element component path gives no pose.
+    superseded_poses: std::collections::BTreeSet<String>,
     sketches: crate::design::sketches::Sketches,
     tail_nodes: Option<Vec<crate::design::decode::body_reference_tails::TailBodyNodes>>,
     joints: Vec<ScopeJoint>,
@@ -1816,6 +1818,7 @@ impl<'a> F3dDecodeSession<'a> {
                 scope_histories: std::collections::HashMap::new(),
                 parameters: Vec::new(),
                 history_owners: std::collections::HashMap::new(),
+                superseded_poses: std::collections::BTreeSet::new(),
                 sketches: crate::design::sketches::Sketches::default(),
                 tail_nodes: None,
                 joints: Vec::new(),
@@ -1890,6 +1893,7 @@ impl<'a> F3dDecodeSession<'a> {
                 scope_histories: std::collections::HashMap::new(),
                 parameters: Vec::new(),
                 history_owners: std::collections::HashMap::new(),
+                superseded_poses: std::collections::BTreeSet::new(),
                 sketches: crate::design::sketches::Sketches::default(),
                 tail_nodes: None,
                 joints: Vec::new(),
@@ -2469,6 +2473,11 @@ impl<'a> F3dDecodeSession<'a> {
             &local_sources,
             &prereqs.design_types,
         )?;
+        self.superseded_poses = crate::design::components::paths::superseded_poses(
+            &prereqs.design_component_paths,
+            &prereqs.design_component_occurrences,
+            &local_components,
+        );
         self.history_owners = crate::design::components::history_pair_owners(
             &prereqs.design_body_bindings,
             &local_components,
@@ -2886,6 +2895,7 @@ impl<'a> F3dDecodeSession<'a> {
                 scope_histories: self.scope_histories,
                 parameters: self.parameters,
                 history_owners: self.history_owners,
+                superseded_poses: self.superseded_poses,
                 sketches: self.sketches,
                 tail_nodes: self.tail_nodes,
                 joints: self.joints,
@@ -3041,7 +3051,7 @@ fn standalone(
         token,
         &mut decoded.ir,
         &decoded.joints,
-        &operation_protected,
+        (&operation_protected, &decoded.superseded_poses),
         &std::collections::BTreeMap::new(),
         &mut decoded.body.losses,
     )?;
@@ -3305,6 +3315,7 @@ fn decode_scanned_document<'a>(
                 scope_histories: std::collections::HashMap::new(),
                 parameters: Vec::new(),
                 history_owners: std::collections::HashMap::new(),
+                superseded_poses: std::collections::BTreeSet::new(),
                 sketches: crate::design::sketches::Sketches::default(),
                 tail_nodes: None,
                 joints: Vec::new(),
@@ -4522,6 +4533,8 @@ pub(crate) struct AuthoredDecoded {
     /// body-map pair, by pair id.
     pub(crate) history_owners:
         std::collections::HashMap<String, crate::design::components::HistoryPairOwner>,
+    /// The local occurrence carriers whose two-element component path gives no pose.
+    pub(crate) superseded_poses: std::collections::BTreeSet<String>,
     pub(crate) sketches: crate::design::sketches::Sketches,
     pub(crate) tail_nodes: Option<Vec<crate::design::decode::body_reference_tails::TailBodyNodes>>,
     /// The stored records that the design reads.
@@ -4575,6 +4588,8 @@ struct RetainedArtifacts {
     /// The owner that the component-ownership rule gives each history-only
     /// body-map pair, by pair id.
     history_owners: std::collections::HashMap<String, crate::design::components::HistoryPairOwner>,
+    /// The local occurrence carriers whose two-element component path gives no pose.
+    superseded_poses: std::collections::BTreeSet<String>,
     sketches: crate::design::sketches::Sketches,
     tail_nodes: Option<Vec<crate::design::decode::body_reference_tails::TailBodyNodes>>,
     /// The stored records that the design reads.
@@ -4668,6 +4683,7 @@ fn decode_result(
         scope_histories: retained.scope_histories,
         parameters: retained.parameters,
         history_owners: retained.history_owners,
+        superseded_poses: retained.superseded_poses,
         sketches: retained.sketches,
         tail_nodes: retained.tail_nodes,
         records: retained.records,

@@ -44,7 +44,7 @@ pub(super) fn merge_archive(
     session: &F3zSession<'_>,
     decoded: &mut std::collections::BTreeMap<String, F3zDecodedMember>,
     placement: (
-        super::session::OperationPoses,
+        super::session::OccurrencePoses,
         &mut crate::scene::Sources,
         Vec<ScopeJoint>,
         &mut super::derives::Followed,
@@ -53,7 +53,7 @@ pub(super) fn merge_archive(
     report: &mut cadmpeg_ir::codec::DecodeBody,
     fidelity: &mut cadmpeg_ir::SourceFidelity,
 ) -> Result<(usize, Stated), CodecError> {
-    let (operation_poses, scene_sources, joints, followed) = placement;
+    let (occurrence_poses, scene_sources, joints, followed) = placement;
     let scan = &session.scan;
     let table = xref_table_from_ir(ctx, session.token, ir)?;
 
@@ -69,7 +69,7 @@ pub(super) fn merge_archive(
         stack,
         members: std::collections::BTreeMap::new(),
         failed: std::collections::BTreeSet::new(),
-        operation_poses,
+        occurrence_poses,
         scene_sources,
         operation_protected: std::collections::BTreeSet::new(),
         component_path_tables: Vec::new(),
@@ -214,7 +214,7 @@ struct MergeSession<'r, 'a> {
     /// Members given up, by path. A member is given up once, and its one
     /// give-up states the failure for every reference to it.
     failed: std::collections::BTreeSet<String>,
-    operation_poses: std::collections::BTreeMap<String, crate::xref::operation_pose::OperationPose>,
+    occurrence_poses: super::session::OccurrencePoses,
     scene_sources: &'r mut crate::scene::Sources,
     operation_protected: std::collections::BTreeSet<cadmpeg_ir::ids::OccurrenceId>,
     component_path_tables: Vec<(cadmpeg_ir::ids::OccurrenceId, XrefTable)>,
@@ -314,7 +314,7 @@ impl MergeSession<'_, '_> {
             ctx,
             self.session.token,
             parent_ir,
-            (&self.operation_poses, instance_scopes),
+            (&self.occurrence_poses.operation, instance_scopes),
             &mut self.operation_protected,
             &mut parent_report.losses,
             |parent_ir, protected, losses| {
@@ -358,7 +358,7 @@ impl MergeSession<'_, '_> {
             self.session.token,
             parent_ir,
             &self.joints,
-            &self.operation_protected,
+            (&self.operation_protected, &self.occurrence_poses.superseded),
             self.instance_scopes,
             &mut parent_report.losses,
         )?;
@@ -477,12 +477,7 @@ impl MergeSession<'_, '_> {
                             })?;
                             self.scene_sources.insert(key, pair);
                         }
-                        for (key, pose) in &component_poses {
-                            let key = rescope(key, &occurrence).ok_or_else(|| {
-                                CodecError::malformed("invalid F3Z operation-pose identity")
-                            })?;
-                            self.operation_poses.insert(key, pose.clone());
-                        }
+                        self.occurrence_poses.merge(component_poses, &occurrence)?;
                         (component, component_joints)
                     }
                     Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
@@ -798,12 +793,7 @@ impl MergeSession<'_, '_> {
                         })?;
                         self.scene_sources.insert(key, pair);
                     }
-                    for (key, pose) in &component_poses {
-                        let key = rescope(key, &occurrence).ok_or_else(|| {
-                            CodecError::malformed("invalid F3Z operation-pose identity")
-                        })?;
-                        self.operation_poses.insert(key, pose.clone());
-                    }
+                    self.occurrence_poses.merge(component_poses, &occurrence)?;
                     (component, component_joints)
                 }
                 Err(error @ CodecError::ResourceLimit(_)) => return Err(error),

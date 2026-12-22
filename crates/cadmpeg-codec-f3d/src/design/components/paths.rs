@@ -96,6 +96,41 @@ pub(crate) fn current_pose<'c>(
         .filter(|pose| !superseded.contains(&(stream, pose.carrier_record_index)))
 }
 
+/// The carriers, by native record, that have a two-element component path and no
+/// pose from a record: that path is superseded, and no other record with a
+/// chain that is not superseded closes with the carrier.
+pub(crate) fn superseded_poses(
+    paths: &[DesignComponentPath],
+    occurrences: &[DesignComponentOccurrence],
+    components: &BTreeMap<String, StreamComponents>,
+) -> BTreeSet<String> {
+    let superseded = superseded_paths(paths, occurrences, components);
+    if superseded.is_empty() {
+        return BTreeSet::new();
+    }
+    let posed = paths
+        .iter()
+        .filter_map(|path| {
+            let stream = crate::ids::native_stream(&path.id)?;
+            if superseded.contains(&(stream, path.carrier_record_index)) {
+                return None;
+            }
+            Some((stream, *super::closing_references(path)?.last()?))
+        })
+        .collect::<BTreeSet<_>>();
+    occurrences
+        .iter()
+        .filter(|carrier| {
+            carrier.current_pose.is_some()
+                && current_pose(carrier, &superseded).is_none()
+                && crate::ids::native_stream(&carrier.id).is_some_and(|stream| {
+                    !posed.contains(&(stream, u64::from(carrier.record_index)))
+                })
+        })
+        .map(|carrier| carrier.id.clone())
+        .collect()
+}
+
 #[derive(Default)]
 pub(crate) struct LocalOccurrencePaths {
     paths: BTreeMap<(String, Vec<String>), Option<OccurrenceId>>,
