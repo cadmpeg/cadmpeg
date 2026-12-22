@@ -575,3 +575,40 @@ fn every_topology_rule_states_the_references_it_reads() {
         "state each rule of check_topology_rules in RULE_REFERENCES with the references it reads"
     );
 }
+
+#[test]
+fn compared_of_skips_base_when_now_is_clean_and_preserves_inherited_suppression() {
+    use super::Compared;
+    let ir = document();
+    let ctx = cadmpeg_core::decode::test_support::service_decode_context();
+    let doc = crate::native::view::NativeView::new(&ir, None);
+    let empty = Topology::default();
+    let clean = Compared::of(&ctx, doc, (empty.clone(), empty.clone()), false, None).unwrap();
+    assert!(clean.inherited.is_empty());
+    assert!(clean.found.is_empty());
+    let mut out = Vec::new();
+    clean.report("clean", &mut out);
+    assert!(out.is_empty());
+
+    // Inherited breach present in both base and now is still suppressed.
+    let mut broken = Topology::default();
+    let mut ghost = ir.geometry.edges[0].clone();
+    let ends = ghost.ends.clone().unwrap();
+    ghost.ends = Some(EdgeEnds::new(id("vertex", "ghost"), ends.end));
+    broken.edges.push(ghost);
+    let suppressed =
+        Compared::of(&ctx, doc, (broken.clone(), broken.clone()), false, None).unwrap();
+    assert!(!suppressed.found.is_empty());
+    assert_eq!(suppressed.inherited.len(), suppressed.found.len());
+    let mut out = Vec::new();
+    suppressed.report("suppressed", &mut out);
+    assert!(out.is_empty());
+
+    // New breach absent from base is still reported.
+    let reported = Compared::of(&ctx, doc, (empty, broken), false, None).unwrap();
+    assert!(reported.inherited.is_empty());
+    assert!(!reported.found.is_empty());
+    let mut out = Vec::new();
+    reported.report("reported", &mut out);
+    assert!(!out.is_empty());
+}
