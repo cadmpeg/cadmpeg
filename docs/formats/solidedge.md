@@ -586,6 +586,10 @@ Extent kind `72` ends at a key point. Its slot at name-end + 184 names a
 | 280 | `f64` finite depth in metres |
 | 288 | three `f64` direction components |
 
+The limiting object can also have class `CLSID_JExtRefObject` with the
+vertex geometry class of §7.6. The same point record applies. A link without
+that geometry record does not state a point.
+
 The topology proxy has the vertex geometry class of §7.6. Its geometry
 record stores the model point in metres. The key-point object does not
 store a second model point. The feature keeps its side value at name-end
@@ -907,6 +911,10 @@ bytes of the identifier give the geometry class:
 | `92 DA 66 66 16 3A` | circular edge | `u8` `15`, `f64` center (3), `f64` unit axis (3), `f64` start vector (3), `f64` `1`, `f64` `0` |
 | `BE DA BE 91 16 3A` | cylindrical face | `u8` `23`, `f64` point on the axis (3), `f64` unit axis (3), `f64` radius vector (3) |
 | `16 66 43 6B 16 3A` | circular arc | `u8` `16`, `f64` center (3), `f64` unit axis (3), `f64` start vector (3), `f64` `1`, `f64` `0`, `f64` end angle |
+
+The fields at record offsets 1, 25 and 49 have the same positions as
+the center, normal and radius vector of the arc record in §15.6. The arc
+end angle is at record offset 89. These offsets are relative to the kind byte.
 
 The start vector of a circle or an arc is perpendicular to the axis, and its
 length is the radius. The point of the arc at angle `t` is the center plus the
