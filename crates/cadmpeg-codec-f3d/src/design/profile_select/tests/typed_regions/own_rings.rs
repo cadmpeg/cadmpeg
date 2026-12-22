@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use super::super::super::own_rings::{resolve_group, OwnRings};
+use super::super::super::own_rings::resolve_group;
 use super::*;
 use crate::design::profiles::PlanarProfileRef;
 
@@ -25,13 +25,6 @@ const SIDES: [Shape; 4] = [
     Shape::Line((0.0, 10.0), (0.0, 0.0)),
 ];
 
-#[derive(Debug, PartialEq)]
-enum Reading {
-    Area { regions: usize, assumed: bool },
-    OlderShape,
-    Native,
-}
-
 fn entry(primary_id: u64, at: u64, entry_fields: [u32; 3]) -> DesignProfileCurveEntry {
     DesignProfileCurveEntry {
         primary_id,
@@ -44,7 +37,7 @@ fn entry(primary_id: u64, at: u64, entry_fields: [u32; 3]) -> DesignProfileCurve
 /// Read a selection of `sides`, given as identity and stored fields, and the
 /// `hole` circle of identity 9, in a Sketch of the rectangle and `extra`
 /// shapes with identities from 5 and the given record indices.
-fn read(sides: [(u64, [u32; 3]); 4], hole: Option<Shape>, extra: &[(Shape, u32)]) -> Reading {
+fn read(sides: [(u64, [u32; 3]); 4], hole: Option<Shape>, extra: &[(Shape, u32)]) -> Option<usize> {
     let placements = [placement()];
     let sketch_id = neutral_sketch_id(&placements[0]);
     let mut shapes = (1u64..)
@@ -123,21 +116,13 @@ fn read(sides: [(u64, [u32; 3]); 4], hole: Option<Shape>, extra: &[(Shape, u32)]
             ctx,
         }
         .scoped(&[]);
-        resolve_group(&group(), &resolution, &curves, scoped)
+        resolve_group(&group(), &resolution, scoped)
     })
     .unwrap();
-    match own {
-        Some(OwnRings::Area {
-            profile: PlanarProfileRef::SketchRegions { regions, .. },
-            assumed,
-        }) => Reading::Area {
-            regions: regions.iter().count(),
-            assumed,
-        },
-        Some(OwnRings::Area { .. }) => panic!("an area of whole sketches"),
-        Some(OwnRings::OlderShape) => Reading::OlderShape,
-        None => Reading::Native,
-    }
+    own.map(|profile| match profile {
+        PlanarProfileRef::SketchRegions { regions, .. } => regions.iter().count(),
+        other => panic!("sketch regions: {other:?}"),
+    })
 }
 
 const WHOLE_SIDES: [(u64, [u32; 3]); 4] = [
@@ -148,68 +133,40 @@ const WHOLE_SIDES: [(u64, [u32; 3]); 4] = [
 ];
 
 #[test]
-fn an_unlisted_open_curve_does_not_divide_the_stored_ring() {
-    for line in [
-        Shape::Line((8.0, 0.0), (8.0, 10.0)),
-        Shape::Line((8.0, -4.0), (8.0, 14.0)),
-        Shape::Line((0.0, 5.0), (8.0, 5.0)),
-        Shape::Line((8.0, 0.0), (8.0, -6.0)),
+fn an_unlisted_curve_neither_divides_the_stored_rings_nor_cuts_a_hole_in_them() {
+    let hole = Shape::Circle((10.0, 5.0), 2.0);
+    for (hole, shapes) in [
+        (
+            None,
+            vec![
+                Shape::Line((8.0, 0.0), (8.0, 10.0)),
+                Shape::Line((8.0, -4.0), (8.0, 14.0)),
+                Shape::Line((0.0, 5.0), (8.0, 5.0)),
+                Shape::Line((8.0, 0.0), (8.0, -6.0)),
+                Shape::Circle((14.0, 5.0), 2.0),
+                Shape::Circle((20.0, 10.0), 4.0),
+            ],
+        ),
+        (
+            Some(hole),
+            vec![
+                Shape::Line((10.0, 0.0), (10.0, 10.0)),
+                Shape::Circle((10.0, 5.0), 3.0),
+                Shape::Line((0.0, 5.0), (8.0, 5.0)),
+                Shape::Circle((4.0, 5.0), 1.0),
+            ],
+        ),
     ] {
-        for record in [OLDER, LATER] {
-            assert_eq!(
-                read(WHOLE_SIDES, None, &[(line, record)]),
-                Reading::Area {
-                    regions: 1,
-                    assumed: false
-                }
-            );
-        }
-    }
-}
-
-#[test]
-fn a_later_closed_shape_makes_no_hole_and_an_older_one_keeps_the_profile_native() {
-    let inside = Shape::Circle((14.0, 5.0), 2.0);
-    assert_eq!(
-        read(WHOLE_SIDES, None, &[(inside, LATER)]),
-        Reading::Area {
-            regions: 1,
-            assumed: false
-        }
-    );
-    assert_eq!(
-        read(WHOLE_SIDES, None, &[(inside, OLDER)]),
-        Reading::OlderShape
-    );
-    for outside in [
-        Shape::Circle((30.0, 5.0), 2.0),
-        Shape::Circle((20.0, 10.0), 4.0),
-    ] {
-        assert_eq!(
-            read(WHOLE_SIDES, None, &[(outside, OLDER)]),
-            Reading::Area {
-                regions: 1,
-                assumed: false
+        for (number, shape) in shapes.into_iter().enumerate() {
+            for record in [OLDER, LATER] {
+                assert_eq!(
+                    read(WHOLE_SIDES, hole, &[(shape, record)]),
+                    Some(1),
+                    "hole {}, shape {number}, record {record}",
+                    hole.is_some()
+                );
             }
-        );
-    }
-}
-
-#[test]
-fn a_ring_with_a_hole_that_an_unlisted_curve_reaches_is_assumed() {
-    let hole = Some(Shape::Circle((10.0, 5.0), 2.0));
-    for (line, assumed) in [
-        (Shape::Line((10.0, 0.0), (10.0, 10.0)), true),
-        (Shape::Line((8.0, 0.0), (8.0, -6.0)), false),
-        (Shape::Circle((10.0, 5.0), 1.0), false),
-    ] {
-        assert_eq!(
-            read(WHOLE_SIDES, hole, &[(line, LATER)]),
-            Reading::Area {
-                regions: 1,
-                assumed
-            }
-        );
+        }
     }
 }
 
@@ -218,14 +175,14 @@ fn a_changed_ring_keeps_the_profile_native() {
     let divider = [(Shape::Line((8.0, 0.0), (8.0, 10.0)), LATER)];
     let mut missing = WHOLE_SIDES;
     missing[3].0 = 77;
-    assert_eq!(read(missing, None, &divider), Reading::Native);
+    assert_eq!(read(missing, None, &divider), None);
     let mut pieces = WHOLE_SIDES;
     pieces[0].1 = [0, 1, 2];
-    assert_eq!(read(pieces, None, &divider), Reading::Native);
+    assert_eq!(read(pieces, None, &divider), None);
     let mut open = WHOLE_SIDES;
     open[3] = (5, [0, 1, 1]);
     assert_eq!(
         read(open, None, &[(Shape::Line((0.0, 9.0), (0.0, 0.0)), LATER)]),
-        Reading::Native
+        None
     );
 }

@@ -1529,25 +1529,8 @@ fn bind_one_extrude_profile_selection_indexed(
             let assumed_before = scoped.profile_work.assumed_flags();
             let own = own_rings::of_extrude(scope, curve_resolution, scoped)?;
             scoped.profile_work.set_assumed_flags(assumed_before);
-            match own {
-                Some(own_rings::OwnRings::Area {
-                    profile: selected,
-                    assumed,
-                }) => {
-                    *profile = ProfileRef::Planar(selected);
-                    if assumed {
-                        *inferred = true;
-                        losses.push(crate::loss::F3dLossCode::FeatureProfileOwnRingAreaAssumed.note(
-                            format!("Feature {feature_id} takes the area that its stored profile rings enclose; a Sketch curve that they do not list reaches into it and is read as no boundary (DR-4294).")
-                        ));
-                    }
-                }
-                Some(own_rings::OwnRings::OlderShape) => {
-                    losses.push(crate::loss::F3dLossCode::FeatureProfileOlderShapeUnlisted.note(
-                        format!("Feature {feature_id} keeps its native profile: a closed shape that its stored profile rings do not list lies inside them and is older than the selection (DR-4294).")
-                    ));
-                }
-                None => {}
+            if let Some(selected) = own {
+                *profile = ProfileRef::Planar(selected);
             }
         }
         if let Some(reason) = native_profile_reason(

@@ -128,15 +128,15 @@ This document uses ASD-STE100 Simplified Technical English. Record names, field 
 
 **Need.** A stored replacement or feature-time revision join for the absent hole circle, and a material-selection rule for the initial region and its descendants. The rule must bind the compact incidence operands to directed curve intervals and identify the selected holes.
 
-### DR-4294. Area of stored profile rings with unlisted curves inside
+### DR-4294. Area of a stored profile ring with a missing curve
 
-**Question.** Which area does an Extrude take when its stored rings have holes and an unlisted Sketch curve reaches into the area, or when an unlisted closed shape inside the rings is older than the selection?
+**Question.** Which area does an Extrude take when its stored profile rings name a curve that its Sketch no longer holds?
 
-**Known.** `f3d.md` §3.1 "The stored rings of a planar Extrude profile state the picked area by themselves" gives the rule. An Extrude of one rectangle keeps the whole rectangle when its Sketch gains a line across it, a line that leaves it, a dangling line, a circle inside it, or a circle over its corner, and when a construction line across it becomes a normal line. An Extrude of one part of a divided rectangle takes the whole rectangle after its dividing line is deleted, while its stored ring still names that line. A typed-reference selection whose region a later line divides beside its hole keeps the area of its stored rings.
+**Known.** `f3d.md` §3.1 "The stored rings of a planar Extrude profile state the picked area by themselves" gives the area of rings whose curves are all present. An Extrude of one part of a rectangle that a line divides takes the whole rectangle after that line is deleted. Its stored ring still names the deleted line and the pieces of the two sides that the line divided.
 
-**Need.** An Extrude of a rectangle with a hole whose Sketch gains a line across the hole, a circle around it, or a line that joins the hole and the exterior; and the same rectangle with a second circle that is construction geometry at the pick and a normal curve afterwards.
+**Need.** Extrudes of one part, and of several parts, of a divided profile after one dividing curve is deleted, where the remaining curves close more than one candidate area.
 
-**Note.** The decoder applies the rule when no other reading resolves the profile. It charges `feature.profile-own-ring-area-assumed` when an unlisted curve enters the area of rings with holes. With an older unlisted closed shape inside, the profile stays native and `feature.profile-older-shape-unlisted` names the reason.
+**Note.** A profile whose rings name a missing curve does not take the area of its stored rings. The decoder also does not apply the rule when a listed curve is construction geometry now, when rings run along coincident curves, or when a named piece ends between two cuts of the complete Sketch.
 
 ### DR-1076. Unnamed boundary curves of a counted region
 

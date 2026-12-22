@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Resolve stored profile rings as the area that their own curves enclose.
 
-use super::cap_regions::overlap::{an_outline_lies_inside, curve_enters_region_interior};
 use super::{
     native_stream, profile_curve_selection_curves, sketch_profile_member_entity, DesignOperandRole,
     DesignParameterScope, EntitySelectionPathResolution, ScopedExtrudeProfileResolution,
@@ -20,32 +19,12 @@ use std::collections::HashSet;
 /// ordinal and piece count.
 type Ring = Vec<(SketchEntityUse, [u32; 2])>;
 
-/// The loops of the selected regions, with the record that stores them.
-struct StoredRings {
-    /// One exterior ring and its hole rings per region.
-    regions: Vec<Vec<Ring>>,
-    /// The lowest record index of the selection records.
-    record_index: u32,
-}
-
-/// What the stored rings of a profile state.
-pub(super) enum OwnRings {
-    /// The area that the rings enclose. `assumed` holds when an unlisted
-    /// curve reaches into it and a region has holes.
-    Area {
-        profile: PlanarProfileRef,
-        assumed: bool,
-    },
-    /// An unlisted closed shape inside the area is older than the selection.
-    OlderShape,
-}
-
 /// Read the rings of the one profile that `scope` stores.
 pub(super) fn of_extrude(
     scope: &DesignParameterScope,
     selection: &SketchCurveSelectionResolution<'_>,
     resolution: ScopedExtrudeProfileResolution<'_>,
-) -> Result<Option<OwnRings>, CodecError> {
+) -> Result<Option<PlanarProfileRef>, CodecError> {
     let Some(stream) = native_stream(&scope.id) else {
         return Ok(None);
     };
@@ -91,12 +70,7 @@ pub(super) fn of_extrude(
     let (Some(group), None) = (groups.next(), groups.next()) else {
         return Ok(None);
     };
-    resolve_group(
-        group,
-        &selection.path_resolution(),
-        selection.curve_identities,
-        resolution,
-    )
+    resolve_group(group, &selection.path_resolution(), resolution)
 }
 
 /// Read the rings of a sketch-profile operand's nested region selection.
@@ -106,7 +80,7 @@ fn resolve_operand(
     sketch: &Sketch,
     curves: &[SketchCurveIdentity],
     resolution: ScopedExtrudeProfileResolution<'_>,
-) -> Result<Option<OwnRings>, CodecError> {
+) -> Result<Option<PlanarProfileRef>, CodecError> {
     let (Some(selection), Ok(owner)) = (
         operand.planar_region_selection(),
         u32::try_from(operand.entity_id.suffix()),
@@ -155,25 +129,15 @@ fn resolve_operand(
             regions.push(holes);
         }
     }
-    resolve(
-        stream,
-        &StoredRings {
-            regions,
-            record_index: operand.record_index,
-        },
-        sketch,
-        curves,
-        resolution,
-    )
+    resolve(&regions, sketch, resolution)
 }
 
 /// Read the rings of the profile curve selections of `group`.
 pub(super) fn resolve_group(
     group: &DesignConstructionOperandGroup,
     path: &EntitySelectionPathResolution<'_>,
-    curves: &[SketchCurveIdentity],
     resolution: ScopedExtrudeProfileResolution<'_>,
-) -> Result<Option<OwnRings>, CodecError> {
+) -> Result<Option<PlanarProfileRef>, CodecError> {
     let Some(stream) = native_stream(&group.id) else {
         return Ok(None);
     };
@@ -185,7 +149,6 @@ pub(super) fn resolve_group(
     };
     let mut named = named.into_iter();
     let mut regions = Vec::new();
-    let mut record_index = u32::MAX;
     for (ordinal, member) in group.members().iter().enumerate() {
         let Some(selection) = path.profile_curves.iter().find(|selection| {
             native_stream(&selection.id) == Some(stream)
@@ -196,7 +159,6 @@ pub(super) fn resolve_group(
         }) else {
             return Ok(None);
         };
-        record_index = record_index.min(selection.record_index);
         for stored in &selection.groups {
             for (position, loops) in std::iter::once(&stored.region)
                 .chain(&stored.further)
@@ -241,25 +203,17 @@ pub(super) fn resolve_group(
     if named.next().is_some() {
         return Ok(None);
     }
-    resolve(
-        stream,
-        &StoredRings {
-            regions,
-            record_index,
-        },
-        sketch,
-        curves,
-        resolution,
-    )
+    resolve(&regions, sketch, resolution)
 }
 
+/// The areas that `stored` encloses, one exterior ring and its hole rings per
+/// region. `None` when the curves of a region do not close its rings with the
+/// stored pieces.
 fn resolve(
-    stream: &str,
-    stored: &StoredRings,
+    stored: &[Vec<Ring>],
     sketch: &Sketch,
-    curves: &[SketchCurveIdentity],
     resolution: ScopedExtrudeProfileResolution<'_>,
-) -> Result<Option<OwnRings>, CodecError> {
+) -> Result<Option<PlanarProfileRef>, CodecError> {
     let ScopedExtrudeProfileResolution {
         entities,
         linear_tolerance: tolerance,
@@ -267,43 +221,9 @@ fn resolve(
         ctx,
         ..
     } = resolution;
-    let listed = stored
-        .regions
-        .iter()
-        .flatten()
-        .flatten()
-        .map(|(use_, _)| &use_.entity)
-        .collect::<HashSet<_>>();
-    if listed.is_empty() {
-        return Ok(None);
-    }
-    let older = curves
-        .iter()
-        .filter(|curve| {
-            native_stream(&curve.id) == Some(stream) && curve.record_index < stored.record_index
-        })
-        .map(|curve| curve.id.as_str())
-        .collect::<HashSet<_>>();
-    let unlisted = |entity: &&crate::design::sketches::SketchEntity| {
-        entity.sketch == sketch.id && !entity.construction && !listed.contains(entity.id())
-    };
-    let older_shapes = entities
-        .iter()
-        .filter(unlisted)
-        .filter(|entity| {
-            entity
-                .native_ref
-                .as_deref()
-                .is_some_and(|native| older.contains(native))
-        })
-        .cloned()
-        .collect::<Vec<_>>();
     let empty = HashSet::<SketchEntityId>::new();
     let mut regions = Vec::new();
-    let mut holed = false;
-    let mut reached = false;
-    for rings in &stored.regions {
-        holed |= rings.len() > 1;
+    for rings in stored {
         let own = entities
             .iter()
             .filter(|entity| {
@@ -360,41 +280,9 @@ fn resolve(
         {
             return Ok(None);
         }
-        if !older_shapes.is_empty() {
-            let Some(outlines) = crate::design::geometry::closed_shape_outlines(
-                sketch,
-                &older_shapes,
-                tolerance,
-                work,
-                ctx,
-            )?
-            else {
-                return Ok(None);
-            };
-            match an_outline_lies_inside(&outlines, &selected.regions, entities, tolerance, ctx)? {
-                Some(false) => {}
-                Some(true) => return Ok(Some(OwnRings::OlderShape)),
-                None => return Ok(None),
-            }
-        }
-        for entity in entities.iter().filter(unlisted) {
-            reached = reached
-                || curve_enters_region_interior(
-                    entity,
-                    &selected.regions,
-                    entities,
-                    tolerance,
-                    ctx,
-                )?;
-        }
         if !regions.contains(region) {
             regions.push(region.clone());
         }
     }
-    Ok(PlanarProfileRef::sketch_regions(sketch.id.clone(), regions)
-        .ok()
-        .map(|profile| OwnRings::Area {
-            profile,
-            assumed: holed && reached,
-        }))
+    Ok(PlanarProfileRef::sketch_regions(sketch.id.clone(), regions).ok())
 }

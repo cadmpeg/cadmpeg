@@ -3195,21 +3195,6 @@ fn curve_arrangement_faces_with_mode(
     sketch_arrangement_faces_with_nodes(sketch, entities, tolerance, work, ctx, nodes, mode)
 }
 
-/// The outlines of the bounded faces that `entities` form by themselves.
-/// `None` when their arrangement is undefined.
-pub(super) fn closed_shape_outlines(
-    sketch: &crate::design::sketches::Sketch,
-    entities: &[crate::design::sketches::SketchEntity],
-    tolerance: f64,
-    work: &ProfileGeometryWork,
-    ctx: &DecodeContext<'_>,
-) -> Result<Option<Vec<Vec<Point2>>>, CodecError> {
-    Ok(
-        curve_arrangement_faces(sketch, entities, tolerance, work, ctx, true)?
-            .map(|faces| faces.into_iter().map(|face| face.polyline).collect()),
-    )
-}
-
 /// A region that one arrangement face bounds.
 pub(super) struct ArrangementRegion {
     pub(super) region: crate::design::profiles::SketchProfileRegion,
