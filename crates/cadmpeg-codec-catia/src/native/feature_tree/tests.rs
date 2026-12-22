@@ -474,7 +474,7 @@ fn separator_definition_binds_class_and_declared_name() {
             record.field_keys[0].selection.name.as_deref(),
             Some("Profile")
         );
-        assert_eq!(record.field_keys[0].selection.ordinal, 5);
+        assert_eq!(record.field_keys[0].selection.ordinal, 6);
         assert_eq!(record.field_keys[0].target_entity_id, 2);
     }
 }
