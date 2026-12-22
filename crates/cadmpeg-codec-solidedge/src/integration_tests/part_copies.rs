@@ -17,6 +17,7 @@ fn part_copy_linked_stored_and_wrong_class() {
             plane,
             valid_source,
             linked,
+            suppressed: false,
         }]);
         let result = SolidEdgeCodec
             .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
@@ -70,20 +71,33 @@ fn part_copy_linked_stored_and_wrong_class() {
 #[test]
 fn part_copy_result_body_needs_one_design_body_and_no_other_body_feature() {
     use cadmpeg_ir::design::feature::FeatureOperation;
-    let copy = || test_support::Feature::PartCopy {
+    let copy_state = |suppressed| test_support::Feature::PartCopy {
         plane: false,
         valid_source: true,
         linked: false,
+        suppressed,
     };
+    let copy = || copy_state(false);
     let change = || test_support::Feature::Part("JMProtrusionFunction");
     let design = "SE 7.0.0.1 Type86";
-    for (features, roles, resolved) in [
-        (vec![copy()], vec![design], true),
-        (vec![copy()], vec![design, design], false),
-        (vec![copy()], vec!["SE 7.0.0.1 Type96"], false),
-        (vec![copy(), copy()], vec![design], false),
-        (vec![copy(), change()], vec![design], false),
-        (vec![change(), copy()], vec![design], false),
+    let suppressed_change = || test_support::Feature::PartState("JMProtrusionFunction", 0x10);
+    // The features, the last built feature, the body roles and the result.
+    for (features, last, roles, resolved) in [
+        (vec![copy()], None, vec![design], true),
+        (vec![copy()], None, vec![design, design], false),
+        (vec![copy()], None, vec!["SE 7.0.0.1 Type96"], false),
+        (vec![copy(), copy()], None, vec![design], false),
+        (vec![copy(), change()], None, vec![design], false),
+        (vec![change(), copy()], None, vec![design], false),
+        (vec![copy_state(true)], None, vec![design], false),
+        (vec![copy(), suppressed_change()], None, vec![design], true),
+        (vec![suppressed_change(), copy()], None, vec![design], true),
+        (
+            vec![suppressed_change(), copy()],
+            Some(10),
+            vec![design],
+            false,
+        ),
     ] {
         let streams = ["PARASOLID/STREAM0.P_B", "PARASOLID/STREAM1.P_B"]
             .into_iter()
@@ -99,7 +113,7 @@ fn part_copy_result_body_needs_one_design_body_and_no_other_body_feature() {
                 )
             })
             .collect::<Vec<_>>();
-        let bytes = test_support::feature_document_streams(&features, None, &[], &streams);
+        let bytes = test_support::feature_document_streams(&features, last, &[], &streams);
         let result = SolidEdgeCodec
             .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
             .unwrap();

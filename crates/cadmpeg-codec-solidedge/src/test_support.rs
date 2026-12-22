@@ -371,6 +371,7 @@ pub(crate) enum Feature<'a> {
         plane: bool,
         valid_source: bool,
         linked: bool,
+        suppressed: bool,
     },
     /// A `CLSID_JMPart` with this function name and state word.
     PartState(&'a str, u32),
@@ -442,8 +443,9 @@ pub(crate) fn feature_document_streams(
                 plane,
                 valid_source,
                 linked,
+                suppressed,
             } => {
-                let mut body = part_body("JMPartCopyFunction");
+                let mut body = part_body_state("JMPartCopyFunction", u32::from(*suppressed) * 0x10);
                 let end = body.len();
                 body.resize(end + crate::layout::part_copy::SECOND_SOURCE + 4, 0);
                 let source_id = 1000 + id * 10;

@@ -6,6 +6,7 @@ use std::collections::BTreeMap;
 
 use cadmpeg_core::decode::{DecodeContext, View};
 use cadmpeg_core::CodecError;
+use cadmpeg_ir::design::container::{Container, Rollback};
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::{FeatureOperation, Link, StoredOrigin};
 use cadmpeg_ir::design::names::CodecName;
@@ -172,8 +173,9 @@ pub(super) fn project(
     Ok(())
 }
 
-/// State the result body of a part copy that is the only feature that can
-/// change a body, when the document has one design body.
+/// State the result body of an unsuppressed part copy that is the only feature
+/// that can change a body, when the document has one design body and the
+/// timeline is built to its end.
 pub(crate) fn resolve_bodies(designed: &[BodyId], ir: &mut CadIr, losses: &mut Vec<LossNote>) {
     let root = ir
         .model
@@ -184,17 +186,24 @@ pub(crate) fn resolve_bodies(designed: &[BodyId], ir: &mut CadIr, losses: &mut V
         Some([body]) if designed.contains(body) => Some(body.clone()),
         _ => None,
     };
+    let built = ir.design.containers.iter().all(|container| {
+        !matches!(container, Container::Ordered { rollback, .. } if *rollback != Some(Rollback::End))
+    });
     let mut changing = ir
         .design
         .features
         .iter()
         .enumerate()
-        .filter(|(_, feature)| !feature.definition.operation.cannot_change_state());
+        .filter(|(_, feature)| {
+            feature.suppressed != Some(Dimension::Literal(true))
+                && !feature.definition.operation.cannot_change_state()
+        });
     let sole_feature = match (changing.next(), changing.next()) {
         (Some((position, _)), None) => Some(position),
         _ => None,
     };
     for (position, feature) in ir.design.features.iter_mut().enumerate() {
+        let active = feature.suppressed == Some(Dimension::Literal(false));
         if let FeatureOperation::Stored {
             bodies,
             origin: StoredOrigin::Linked(_),
@@ -203,11 +212,11 @@ pub(crate) fn resolve_bodies(designed: &[BodyId], ir: &mut CadIr, losses: &mut V
         {
             *bodies = sole_body
                 .clone()
-                .filter(|_| sole_feature == Some(position))
+                .filter(|_| built && active && sole_feature == Some(position))
                 .map(|body| vec![body]);
             if bodies.is_none() {
                 losses.push(SolidEdgeLossCode::FeaturePartCopyUnread.note(
-                    "part-copy result body is unresolved: another feature can change a body, or the document does not store one design body",
+                    "part-copy result body is unresolved: the copy is not built, another feature can change a body, or the document does not store one design body",
                 ));
             }
         }
