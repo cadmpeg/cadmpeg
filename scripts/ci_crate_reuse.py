@@ -118,7 +118,7 @@ def restore() -> None:
         shutil.rmtree(DEBUG)
         return
     for file in keyed():
-        os.utime(file, (OLD, OLD))
+        os.utime(file, (OLD, OLD), follow_symlinks=False)
 
 
 if __name__ == '__main__':

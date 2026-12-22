@@ -97,6 +97,13 @@ class ReuseTests(unittest.TestCase):
         self.assertEqual(old, {path for path in FILES if path.endswith('.toml')} | {'crates/low/src/lib.rs'})
         self.assertTrue(kept[0].exists())
 
+    def test_a_link_in_a_crate_below_does_not_make_the_codec_old(self):
+        os.symlink('../../cadmpeg-codec-f3d/src/lib.rs', 'crates/low/src/linked.rs')
+        subprocess.run(['git', 'add', 'crates/low/src/linked.rs'], check=True)
+        reuse.restore()
+        self.assertEqual(os.lstat('crates/low/src/linked.rs').st_mtime, reuse.OLD)
+        self.assertNotEqual(os.stat(CODEC).st_mtime, reuse.OLD)
+
     def test_a_save_that_holds_a_harness_is_refused(self):
         self.unit('low-0123456789abcdef', 'lib')
         self.unit('cadmpeg-codec-f3d-2123456789abcdef', 'test-lib')
