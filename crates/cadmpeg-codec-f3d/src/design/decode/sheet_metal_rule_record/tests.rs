@@ -1,5 +1,6 @@
 use super::{read, RuleValues, ALLOWANCE_GUID};
 use crate::metastream::IndexedRecordOffsets;
+use crate::records::sheet_metal_settings::SETTINGS_GUID;
 use crate::test_support::sheet_metal_rule::Rule;
 use cadmpeg_core::decode::View;
 use std::collections::HashMap;
@@ -87,6 +88,31 @@ fn the_gap_of_a_rule_is_not_its_thickness() {
         assert_eq!(values.thickness.unwrap().value.get(), 0.125);
         assert_eq!(values.k_factor.unwrap().value.get(), 0.3);
     }
+}
+
+#[test]
+fn the_reference_run_of_a_version_zero_rule_names_settings_records() {
+    let mut bytes = vec![0; 11];
+    bytes.extend(Rule::new(0).body());
+    let read = |guid| {
+        let types = HashMap::from([(30, (guid, 2))]);
+        read(View::over_retained(&bytes), 0, &types, |_| None)
+    };
+    assert!(read(SETTINGS_GUID).is_some());
+    assert!(read(ALLOWANCE_GUID).is_none());
+}
+
+#[test]
+fn a_version_zero_rule_stores_a_uuid_before_its_k_factor() {
+    let mut bytes = vec![0; 11];
+    bytes.extend(Rule::new(0).body());
+    let types = HashMap::new();
+    let read = |bytes: &[u8]| read(View::over_retained(bytes), 0, &types, |_| None).is_some();
+    assert!(read(&bytes));
+    let uuid = [b'0', 0].repeat(8);
+    let at = bytes.windows(uuid.len()).position(|part| part == uuid);
+    bytes[at.expect("the UUID")] = b'z';
+    assert!(!read(&bytes));
 }
 
 #[test]
