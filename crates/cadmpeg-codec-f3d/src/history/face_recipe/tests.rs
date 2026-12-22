@@ -1312,3 +1312,14 @@ fn mixed_edge_face_open_sheet_node_binds_unique_face_and_rejects_wrong_edge_pair
         None
     );
 }
+
+#[test]
+fn mixed_nodes_side_candidates_is_linear_in_prefix_not_remaining_len() {
+    let mut words = vec![2, 0, -1, 1, -1, 0, 0, -1];
+    words.extend(std::iter::repeat_n(0, 5000));
+    let budget = cadmpeg_core::decode::WorkBudget::new(32);
+    let candidates = super::mixed_nodes::side_candidates(&budget, &words, 2);
+    assert_eq!(candidates.len(), 1);
+    assert_eq!(candidates[0].0 .1, Vec::<i32>::new());
+    assert!(!budget.exhausted());
+}
