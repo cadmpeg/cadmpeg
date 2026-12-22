@@ -174,6 +174,7 @@ fn archive_entries_do_not_hide_new_model_entities() {
         crate::test_support::with_decode_policy(&policy, |ctx| {
             let error = super::super::decode_scanned_document(
                 ctx,
+                cadmpeg_ir::codec::Codec::native_token(&crate::F3dCodec),
                 &scan,
                 crate::report::ReportScope::Standalone,
                 std::collections::BTreeMap::new(),

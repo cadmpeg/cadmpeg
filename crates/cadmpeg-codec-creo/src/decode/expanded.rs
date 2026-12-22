@@ -4,6 +4,7 @@
 use crate::decode::native::CreoArena;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::document::CadIr;
+use cadmpeg_ir::native::NativeToken;
 use cadmpeg_ir::{AnnotationBuilder, Exactness};
 
 use crate::container::ContainerScan;
@@ -20,6 +21,7 @@ use super::uniqueness::UniqueById;
 
 pub(super) fn attach_expanded_sections(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
+    token: NativeToken,
     scan: &ContainerScan,
     ir: &mut CadIr,
     annotations: &mut AnnotationBuilder,
@@ -33,6 +35,7 @@ pub(super) fn attach_expanded_sections(
     }
     emit_uniform(
         ctx,
+        token,
         ir,
         annotations,
         &UniformArena {
@@ -48,6 +51,7 @@ pub(super) fn attach_expanded_sections(
     let tables = double_xar_records(scan);
     emit_uniform(
         ctx,
+        token,
         ir,
         annotations,
         &UniformArena {
@@ -61,7 +65,13 @@ pub(super) fn attach_expanded_sections(
         },
     )?;
     let primitive_arrays = primitive_scalar_array_records(scan);
-    store_arena(ctx, ir, CreoArena::PrimitiveScalarArrays, &primitive_arrays)?;
+    store_arena(
+        ctx,
+        token,
+        ir,
+        CreoArena::PrimitiveScalarArrays,
+        &primitive_arrays,
+    )?;
     Ok(())
 }
 

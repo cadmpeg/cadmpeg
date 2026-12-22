@@ -5,6 +5,7 @@ use std::collections::{HashMap, HashSet};
 
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::document::CadIr;
+use cadmpeg_ir::native::NativeToken;
 use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::unknown::part::GivenUpPart;
 use serde::Serialize;
@@ -172,6 +173,7 @@ fn external_record(definition_uuid: Uuid, link: &LinkSource) -> Option<ExternalR
 /// and returns the given-up occurrence objects.
 pub(crate) fn install(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
+    token: NativeToken,
     scan: &Scan<'_>,
     ir: &mut CadIr,
 ) -> Result<Vec<GivenUpPart>, CodecError> {
@@ -316,7 +318,7 @@ pub(crate) fn install(
         });
     }
 
-    let namespace = ir.native.namespace_mut(cadmpeg_ir::codec_id!("rhino"));
+    let namespace = ir.native.own_mut(token);
     namespace.set_arena(ctx, "product_definitions", &definitions)?;
     namespace.set_arena(ctx, "product_occurrences", &occurrences)?;
     namespace.set_arena(ctx, "external_references", &external)?;
@@ -350,6 +352,7 @@ mod tests {
         let mut ir = CadIr::empty();
         let given_up = install(
             &cadmpeg_core::decode::test_support::service_decode_context(),
+            cadmpeg_ir::codec::Codec::native_token(&crate::RhinoCodec),
             &scan,
             &mut ir,
         )
@@ -370,7 +373,9 @@ mod tests {
         assert!(loss.message.contains(&source_id));
         assert!(loss.message.contains(&format!("at offset {source_offset}")));
         assert!(loss.message.contains("could not be transferred"));
-        assert!(ir.native.namespace("rhino").unwrap().arenas()["product_occurrences"].is_empty());
+        assert!(
+            ir.native.namespace_any("rhino").unwrap().arenas()["product_occurrences"].is_empty()
+        );
     }
 
     #[test]
@@ -441,7 +446,7 @@ mod tests {
             .expect("occurrence CADIR admission");
             let namespace = ir
                 .native
-                .namespace("rhino")
+                .namespace_any("rhino")
                 .expect("Rhino native namespace");
             let occurrences = &namespace.arenas()["product_occurrences"];
             assert_eq!(occurrences.len(), 1, "unit={unit:?}");
@@ -531,7 +536,7 @@ mod tests {
             json::from_slice(&json::to_vec(decoded.ir()).expect("product CADIR serialization"))
                 .expect("product CADIR admission");
         assert_eq!(ir.geometry.points.len(), 1);
-        let records = &ir.native.namespace("rhino").unwrap().arenas()["product_occurrences"];
+        let records = &ir.native.namespace_any("rhino").unwrap().arenas()["product_occurrences"];
         assert_eq!(records.len(), 1);
         assert_eq!(
             records[0].field("source_offset"),

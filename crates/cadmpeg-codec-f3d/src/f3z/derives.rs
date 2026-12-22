@@ -15,6 +15,7 @@ use cadmpeg_ir::design::selection::{
     Anchor, DefinitionRef, Members, PickContext, PickTarget, Picked, Picks, SetSelection,
 };
 use cadmpeg_ir::ids::{Identity, ProductDefinitionId};
+use cadmpeg_ir::native::NativeToken;
 use cadmpeg_ir::products::{ExternalDocument, ProductDefinition, Storage};
 use cadmpeg_ir::report::loss::LossNote;
 use serde::Deserialize;
@@ -186,10 +187,11 @@ pub(super) fn resolve(
 /// member (`None` for the root) and record index.
 fn scope_ids(
     ctx: &DecodeContext<'_>,
+    token: NativeToken,
     ir: &cadmpeg_ir::CadIr,
 ) -> Result<BTreeMap<Option<String>, BTreeMap<u64, String>>, CodecError> {
     let mut scopes = BTreeMap::<Option<String>, BTreeMap<u64, String>>::new();
-    let Some(namespace) = ir.native.namespace("f3d") else {
+    let Some(namespace) = ir.native.own(token) else {
         return Ok(scopes);
     };
     let rows: Vec<ScopeRow> = namespace
@@ -381,6 +383,7 @@ fn link_features(
 /// definition of its source member.
 pub(super) fn apply(
     ctx: &DecodeContext<'_>,
+    token: NativeToken,
     ir: &mut cadmpeg_ir::CadIr,
     followed: &Followed,
     losses: &mut Vec<LossNote>,
@@ -410,7 +413,7 @@ pub(super) fn apply(
         }
         definitions.insert(path.clone(), id);
     }
-    let scopes = scope_ids(ctx, ir)?;
+    let scopes = scope_ids(ctx, token, ir)?;
     for (from, derives) in &followed.documents {
         let member = if *from == followed.root {
             Some(None)

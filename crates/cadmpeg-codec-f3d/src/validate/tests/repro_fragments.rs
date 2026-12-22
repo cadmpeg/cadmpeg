@@ -22,13 +22,31 @@ fn repro_fragment_skips_external_body_keys_and_checks_local_binding_frames() {
     let ctx = cadmpeg_core::decode::DecodeContext::for_loaded_input(&arena, &policy, 0).unwrap();
     let mut document = CadIr::empty();
     let mut findings = Vec::new();
-    validate_body_bindings(&Ctx::new(&document, &native, &ctx), &mut findings).unwrap();
+    validate_body_bindings(
+        &Ctx::new(
+            &document,
+            &native,
+            &ctx,
+            cadmpeg_ir::codec::Codec::native_token(&crate::F3dCodec),
+        ),
+        &mut findings,
+    )
+    .unwrap();
     assert!(findings
         .iter()
         .any(|finding| finding.check == Check::NativeLinks));
     document.fragment = true;
     findings.clear();
-    validate_body_bindings(&Ctx::new(&document, &native, &ctx), &mut findings).unwrap();
+    validate_body_bindings(
+        &Ctx::new(
+            &document,
+            &native,
+            &ctx,
+            cadmpeg_ir::codec::Codec::native_token(&crate::F3dCodec),
+        ),
+        &mut findings,
+    )
+    .unwrap();
     assert!(findings
         .iter()
         .any(|finding| finding.check == Check::FragmentSkipped));
@@ -39,7 +57,16 @@ fn repro_fragment_skips_external_body_keys_and_checks_local_binding_frames() {
         .design_body_bindings
         .push(native.design_body_bindings[0].clone());
     findings.clear();
-    validate_body_bindings(&Ctx::new(&document, &native, &ctx), &mut findings).unwrap();
+    validate_body_bindings(
+        &Ctx::new(
+            &document,
+            &native,
+            &ctx,
+            cadmpeg_ir::codec::Codec::native_token(&crate::F3dCodec),
+        ),
+        &mut findings,
+    )
+    .unwrap();
     assert!(findings
         .iter()
         .any(|finding| finding.check == Check::NativeLinks));

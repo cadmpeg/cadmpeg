@@ -96,7 +96,7 @@ pub(super) fn attributes<'a>(
     {
         return Ok(Err(header));
     }
-    let mut rows = ctx.alloc_filled(count.get(), None, "Creo neutral attribute rows")?;
+    let mut rows = ctx.alloc_filled_bounded(count, None, "Creo neutral attribute rows")?;
     if rows.is_empty() {
         return Ok(Ok(rows));
     }

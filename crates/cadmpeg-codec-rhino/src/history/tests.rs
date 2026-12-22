@@ -136,6 +136,7 @@ fn projection_links_unique_prior_producers_and_preserves_native_parameters() {
     assert_eq!(
         project(
             &cadmpeg_core::decode::test_support::service_decode_context(),
+            cadmpeg_ir::codec::Codec::native_token(&crate::RhinoCodec),
             &records,
             &mut ir,
         )
@@ -144,7 +145,7 @@ fn projection_links_unique_prior_producers_and_preserves_native_parameters() {
     );
     let records = ir
         .native
-        .namespace("rhino")
+        .namespace_any("rhino")
         .expect("rhino namespace")
         .arenas()
         .get("history_records")
@@ -163,6 +164,7 @@ fn projection_keeps_a_dependency_on_a_later_producer() {
     assert_eq!(
         project(
             &cadmpeg_core::decode::test_support::service_decode_context(),
+            cadmpeg_ir::codec::Codec::native_token(&crate::RhinoCodec),
             &records,
             &mut ir,
         )
@@ -182,6 +184,7 @@ fn projection_counts_dependency_with_ambiguous_producers() {
     assert_eq!(
         project(
             &cadmpeg_core::decode::test_support::service_decode_context(),
+            cadmpeg_ir::codec::Codec::native_token(&crate::RhinoCodec),
             &records,
             &mut ir,
         )
@@ -423,6 +426,7 @@ fn projection_preserves_duplicate_values_and_same_record_descendants() {
     assert_eq!(
         project(
             &cadmpeg_core::decode::test_support::service_decode_context(),
+            cadmpeg_ir::codec::Codec::native_token(&crate::RhinoCodec),
             &records,
             &mut ir,
         )
@@ -431,7 +435,7 @@ fn projection_preserves_duplicate_values_and_same_record_descendants() {
     );
     assert_eq!(
         ir.native
-            .namespace("rhino")
+            .namespace_any("rhino")
             .expect("rhino namespace")
             .arenas()
             .get("history_records")

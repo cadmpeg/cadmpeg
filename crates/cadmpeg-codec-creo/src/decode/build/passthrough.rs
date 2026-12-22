@@ -9,6 +9,7 @@ use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::ids::UnknownId;
+use cadmpeg_ir::native::NativeToken;
 use cadmpeg_ir::AnnotationBuilder;
 use cadmpeg_ir::Exactness;
 use serde::Serialize;
@@ -195,22 +196,22 @@ fn legacy_source_stream<'a>(scan: &'a ContainerScan<'_>, offset: usize) -> &'a s
 
 fn emit_legacy_value_arena<K: crate::legacy::LegacyCode>(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
+    token: NativeToken,
     scan: &ContainerScan,
     ir: &mut CadIr,
     annotations: &mut AnnotationBuilder,
-    key: CreoArena,
+    (key, tag): (CreoArena, &str),
     records: &[crate::legacy::ValueRecord<K>],
-    tag: &str,
 ) -> Result<(), CodecError>
 where
     K::Payload: Serialize + crate::legacy::canonical::CanonicalValue,
 {
     emit_canonical_arena(
         ctx,
+        token,
         ir,
         annotations,
-        key,
-        records,
+        (key, records),
         crate::legacy::ValueRecord::canonical,
         |annotations, record| {
             annotate(
@@ -228,6 +229,7 @@ where
 
 pub(super) fn emit_legacy_arenas(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
+    token: NativeToken,
     scan: &ContainerScan,
     ir: &mut CadIr,
     annotations: &mut AnnotationBuilder,
@@ -237,10 +239,10 @@ pub(super) fn emit_legacy_arenas(
     };
     emit_canonical_arena(
         ctx,
+        token,
         ir,
         annotations,
-        CreoArena::LegacyObjects,
-        &legacy.persistence.objects,
+        (CreoArena::LegacyObjects, &legacy.persistence.objects),
         crate::legacy::ObjectRecord::canonical,
         |annotations, record| {
             annotate(
@@ -256,97 +258,98 @@ pub(super) fn emit_legacy_arenas(
     )?;
     emit_legacy_value_arena(
         ctx,
+        token,
         scan,
         ir,
         annotations,
-        CreoArena::LegacyIntegerValues,
+        (CreoArena::LegacyIntegerValues, "legacy_type_1_integer"),
         &legacy.persistence.integer_values.rows,
-        "legacy_type_1_integer",
     )?;
     emit_legacy_value_arena(
         ctx,
+        token,
         scan,
         ir,
         annotations,
-        CreoArena::LegacyRealValues,
+        (CreoArena::LegacyRealValues, "legacy_type_2_real"),
         &legacy.persistence.real_values.rows,
-        "legacy_type_2_real",
     )?;
     emit_legacy_value_arena(
         ctx,
+        token,
         scan,
         ir,
         annotations,
-        CreoArena::LegacyType3Values,
+        (CreoArena::LegacyType3Values, "legacy_type_3_value"),
         &legacy.persistence.type_3_values.rows,
-        "legacy_type_3_value",
     )?;
     emit_legacy_value_arena(
         ctx,
+        token,
         scan,
         ir,
         annotations,
-        CreoArena::LegacyType4Values,
+        (CreoArena::LegacyType4Values, "legacy_type_4_value"),
         &legacy.persistence.type_4_values.rows,
-        "legacy_type_4_value",
     )?;
     emit_legacy_value_arena(
         ctx,
+        token,
         scan,
         ir,
         annotations,
-        CreoArena::LegacyStringValues,
+        (CreoArena::LegacyStringValues, "legacy_type_10_string"),
         &legacy.persistence.string_values,
-        "legacy_type_10_string",
     )?;
     emit_legacy_value_arena(
         ctx,
+        token,
         scan,
         ir,
         annotations,
-        CreoArena::LegacyType5Values,
+        (CreoArena::LegacyType5Values, "legacy_type_5_value"),
         &legacy.persistence.type_5_values.rows,
-        "legacy_type_5_value",
     )?;
     emit_legacy_value_arena(
         ctx,
+        token,
         scan,
         ir,
         annotations,
-        CreoArena::LegacyType6Values,
+        (CreoArena::LegacyType6Values, "legacy_type_6_value"),
         &legacy.persistence.type_6_values.rows,
-        "legacy_type_6_value",
     )?;
     emit_legacy_value_arena(
         ctx,
+        token,
         scan,
         ir,
         annotations,
-        CreoArena::LegacyType7Values,
+        (CreoArena::LegacyType7Values, "legacy_type_7_value"),
         &legacy.persistence.type_7_values.rows,
-        "legacy_type_7_value",
     )?;
     emit_legacy_value_arena(
         ctx,
+        token,
         scan,
         ir,
         annotations,
-        CreoArena::LegacyType9Values,
+        (CreoArena::LegacyType9Values, "legacy_type_9_value"),
         &legacy.persistence.type_9_values.rows,
-        "legacy_type_9_value",
     )?;
     emit_legacy_value_arena(
         ctx,
+        token,
         scan,
         ir,
         annotations,
-        CreoArena::LegacyType11Values,
+        (CreoArena::LegacyType11Values, "legacy_type_11_value"),
         &legacy.persistence.type_11_values.rows,
-        "legacy_type_11_value",
     )?;
     if let Some(table) = &scan.framing.legacy_family_table {
         emit_arena(
             ctx,
+            token,
             ir,
             annotations,
             CreoArena::ConfigurationDriverTables,
