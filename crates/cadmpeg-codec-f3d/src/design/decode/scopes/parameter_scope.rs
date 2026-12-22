@@ -95,7 +95,7 @@ use crate::layout::typed_reference_parameter_scope_tail as typed_tail;
 use crate::metastream::IndexedRecordOffsets;
 use crate::records::feature::scope_layout::{
     fixed_tail_previous_history_offset, parameter_scope_tail_length_is_valid,
-    typed_scope_previous_history_offset, OptionalTailReference, OrdinaryRigidGroupTail,
+    typed_scope_previous_history_offset, sole, OptionalTailReference, OrdinaryRigidGroupTail,
     RigidGroupLayout,
 };
 use crate::records::feature::{assembly, coil, direct_face, scope, scope::DesignParameterScope};
@@ -3414,9 +3414,9 @@ fn plain_scope_tail(
         state,
         slot_at: cursor,
     };
-    OptionalTailReference::ALL.into_iter().find_map(|slot| {
+    sole(OptionalTailReference::ALL.into_iter().filter_map(|slot| {
         plain_scope_tail_after_slot(bytes, kind_end, paired_at, assemble, &head, slot)
-    })
+    }))
 }
 
 /// The fields of a plain scope tail before the reference slot.

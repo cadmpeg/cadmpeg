@@ -146,6 +146,12 @@ pub(crate) struct OrdinaryRigidGroupTail {
     end: usize,
 }
 
+/// The only item of `items`, or `None` when it has no item or more than one.
+pub(crate) fn sole<T>(mut items: impl Iterator<Item = T>) -> Option<T> {
+    let item = items.next()?;
+    items.next().is_none().then_some(item)
+}
+
 /// The reference slot that follows the first tail reference: omitted, a null
 /// byte, or a plain local reference.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -210,9 +216,7 @@ impl OrdinaryRigidGroupTail {
     }
 
     fn unique_closed(length: usize, candidates: impl Iterator<Item = Self>) -> Option<Self> {
-        let mut closed = candidates.filter(|candidate| candidate.end == length);
-        let candidate = closed.next()?;
-        closed.next().is_none().then_some(candidate)
+        sole(candidates.filter(|candidate| candidate.end == length))
     }
 
     fn forms() -> impl Iterator<Item = Self> {
@@ -450,6 +454,14 @@ mod tests {
             &[19, 30, 61, 74],
             72,
         );
+    }
+
+    #[test]
+    fn sole_keeps_only_the_one_item() {
+        use super::sole;
+        assert_eq!(sole(std::iter::empty::<u8>()), None);
+        assert_eq!(sole([1].into_iter()), Some(1));
+        assert_eq!(sole([1, 2].into_iter()), None);
     }
 
     #[test]

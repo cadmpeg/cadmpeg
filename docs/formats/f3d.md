@@ -2712,9 +2712,8 @@ tail is 108 bytes, and the previous history word is at tail offset 52; what
 selects `S = 0` is open (DR-1042). With `A = 2`, `C = 1` and the added
 reference of the extended tail below, the tail is 119 bytes, and the previous
 history word is at tail offset 63. The 108-, 109- and 119-byte tails store no
-byte `1` before the two boolean bytes. A null slot and a reference start with
-different bytes, and a tail without the slot ends at another offset, so at most
-one of these readings ends at the paired header. Only the version-3 grammar
+byte `1` before the two boolean bytes. A tail is read only when exactly one of
+these readings ends at the paired header. Only the version-3 grammar
 checks the type of the slot reference. When it does not read a 119-byte tail of
 the registered `Assemble` type, the decoder keeps the scope without the slot
 reference and reports `assembly.tail-slot-unverified`. The paired indexed
