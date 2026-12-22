@@ -1715,7 +1715,17 @@ The unchanged corner form has one or more selected attachment edges and the shar
 | true | 501:103 | 501:303 |
 | false | 501:100 | 501:303 |
 
-The plate, bend, and corner occupy active positions in the document model history. The corner source index occurs in no generated-name attribute in the current carrier or its stored construction-history revisions. The record framing covers the carrier and archive, and each generated name uses a source-name prefix defined in this section or section 13. The corner leaves the input body geometry and topology unchanged. Its gap, size, Jacobi radius, and other control operands remain stored values. The paired bend must select the same number of resolved attachment edges as the corner operands. Empty and unresolved attachments do not supply this proof. Complete absence of the corner source from generated names covers all selected attachments, not only the first. For one edge this absence settles the form. For more than one edge the unchanged body is the most likely reading: the reader applies it and charges `feature.corner-unchanged-edges-assumed`, because the pairing of each edge with a bend region is open (DE-08). A generated face or edge name for the corner prevents this reading. The number of generic bend children alone does not identify this form. A corner between two walls requires stored selections for both walls and a stored seam form, gap, relief, and overlap side before it can become `CornerSeam`; the attachment-edge count alone does not identify a seam.
+The same form also reads with these control and relief enumerations:
+
+| Control | Relief form | Secondary form |
+| --- | --- | --- |
+| true | 501:7 | 501:301 |
+| false | 501:102 | 501:303 |
+| true | 501:7 | 501:303 |
+
+For these three rows the unchanged body is the most likely reading. The reader applies it and charges `feature.corner-treatment-assumed` for each corner, because the construction that these forms select is open (DE-08). All other conditions of the form apply to them.
+
+The plate, bend, and corner occupy active positions in the document model history. The corner source index occurs in no generated-name attribute in the current carrier or its stored construction-history revisions. The record framing covers the carrier and archive, and each generated name uses a source-name prefix defined in this section or section 13. The corner leaves the input body geometry and topology unchanged. Its gap, size, Jacobi radius, and other control operands remain stored values. The paired bend must select the same number of resolved attachment edges as the corner operands. Empty and unresolved attachments do not supply this proof. Complete absence of the corner source from generated names covers all selected attachments, not only the first. For one edge this absence settles the form of the first table. For more than one edge the unchanged body is the most likely reading: the reader applies it and charges `feature.corner-unchanged-edges-assumed`, because the pairing of each edge with a bend region is open (DE-08). A generated face or edge name for the corner prevents this reading. The number of generic bend children alone does not identify this form. A corner between two walls requires stored selections for both walls and a stored seam form, gap, relief, and overlap side before it can become `CornerSeam`; the attachment-edge count alone does not identify a seam.
 
 The ten-property hem form uses slots 0 through 9 for plate-profile selection, direction, thickness parameter, control `e5b810b3d411a37a600050aa9dccefb0`, edge collection, bend relief, body selector `83aadad54f4375dacd1003b260a8a422`, feature dimensions, transition, and bend scalar control. The hem is a separate labeled generic feature.
 
