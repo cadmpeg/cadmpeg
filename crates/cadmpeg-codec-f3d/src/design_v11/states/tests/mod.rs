@@ -817,6 +817,7 @@ fn run_stopping(
         bindings: &[],
         body_states: &BTreeSet::new(),
         losses: &mut losses,
+        consumed_bodies: BTreeMap::new(),
     };
     stops.extend(
         reader

@@ -580,6 +580,9 @@ fn finalize_result(
                     projected.carried.extend(projection.carried);
                     projected.line_endpoints += projection.projected_ends;
                     projected.marks.extend(projection.marks);
+                    projection
+                        .restated
+                        .note(&mut projected.incomplete, &mut cleared);
                     let pick_inputs = crate::design_v11::state_picks::Inputs {
                         scope_histories: &job.scopes,
                         body_tails: &[],

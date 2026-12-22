@@ -48,6 +48,7 @@ fn an_admitted_suppressed_group_scope_keeps_the_preceding_evaluation() {
             bindings: &[],
             body_states: &BTreeSet::new(),
             losses: &mut losses,
+            consumed_bodies: BTreeMap::new(),
         };
         let entries = design
             .scope

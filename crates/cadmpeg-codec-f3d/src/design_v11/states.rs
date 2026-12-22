@@ -127,6 +127,7 @@ macro_rules! topology_arenas {
 
 pub(crate) mod steps;
 
+use super::stored::consumed;
 use steps::{Change, Current, Source, StepStop, Stepper, Steps, Target};
 
 /// The root scope whose stored states are read.
@@ -140,6 +141,25 @@ pub(crate) struct Scope {
     pub(super) members: Vec<Member>,
     /// The stream and scope record of the item of each feature.
     pub(super) items: BTreeMap<FeatureId, (String, u64)>,
+}
+
+#[cfg(test)]
+impl Scope {
+    /// The scope of `definition` with the timeline `members`, whose current
+    /// state is after the last member and holds no body.
+    pub(super) fn of_items(
+        definition: ProductDefinitionId,
+        members: Vec<Member>,
+        items: BTreeMap<FeatureId, (String, u64)>,
+    ) -> Self {
+        Self {
+            definition,
+            at: Position::After(members.last().expect("a member").clone()),
+            bodies: BTreeSet::new(),
+            members,
+            items,
+        }
+    }
 }
 
 /// The state fields of the scope tail of one timeline item.
@@ -162,6 +182,8 @@ pub(crate) struct Projection {
     pub(crate) carried: Vec<UnknownRecord>,
     pub(crate) projected_ends: usize,
     pub(crate) marks: Vec<super::exactness::Mark>,
+    /// The Base Features whose bodies the stored states give.
+    pub(crate) restated: consumed::Restated,
 }
 
 pub(crate) struct PreparedScopeProjection {
@@ -169,6 +191,7 @@ pub(crate) struct PreparedScopeProjection {
     carried: Vec<UnknownRecord>,
     projected_ends: usize,
     losses: Vec<LossNote>,
+    pairs: consumed::PairBodies,
 }
 
 pub(crate) enum PreparedScope {
@@ -221,9 +244,21 @@ pub(crate) fn prepare_projection_with_workers(
         bindings: &records.design_body_bindings,
         body_states: &records.body_states,
         losses: &mut found,
+        consumed_bodies: BTreeMap::new(),
     };
     let read = reader.read(walk.histories, &mut evaluations, &mut carried);
     let projected_ends = reader.projected_ends;
+    let consumed_bodies = std::mem::take(&mut reader.consumed_bodies);
+    let mut pairs = consumed::PairBodies::new();
+    for binding in &records.design_body_bindings {
+        let body = binding
+            .body
+            .as_ref()
+            .or_else(|| consumed_bodies.get(binding.id().as_str()));
+        if let (Some(body), Some(stream)) = (body, crate::ids::native_stream(binding.id())) {
+            consumed::pair(&mut pairs, stream, binding.entity_suffix, body);
+        }
+    }
     let read = match read {
         Ok(Ok(())) => current_base(&local, ir, scope, &mut evaluations).map(|()| Ok(())),
         other => other,
@@ -243,6 +278,7 @@ pub(crate) fn prepare_projection_with_workers(
             carried,
             projected_ends,
             losses: found,
+            pairs,
         }),
         Err(reason) => PreparedScope::Unread(F3dLossCode::HistoryStatesUnread.note(format!(
             "scope {}: the states after its timeline items are not stated: {reason}.",
@@ -264,15 +300,18 @@ pub(crate) fn commit_projection(
             carried,
             projected_ends,
             losses: found,
+            pairs,
         }) => {
             losses.extend(found);
             ir.design.evaluations.extend(evaluations);
+            let restated = consumed::restate(ctx, ir, scope, &pairs, losses)?;
             let mut marks = Vec::new();
             super::input_faces::resolve(ctx, ir, scope, &mut marks, losses)?;
             Ok(Projection {
                 carried,
                 projected_ends,
                 marks,
+                restated,
             })
         }
         PreparedScope::Unread(loss) => {
@@ -1764,6 +1803,9 @@ struct Reader<'r, 'c> {
     /// The native ids of the states that hold a body.
     body_states: &'r BTreeSet<String>,
     losses: &'r mut Vec<LossNote>,
+    /// The body of the head of its history that each history-only body-map
+    /// pair selects, by pair id.
+    consumed_bodies: BTreeMap<String, BodyId>,
 }
 
 impl<'r> Reader<'r, '_> {
@@ -1895,6 +1937,17 @@ impl<'r> Reader<'r, '_> {
                     &walk.read,
                     owner.as_ref(),
                 ));
+            }
+        }
+        for (consumed, read) in consumed.iter().zip(&reads) {
+            let Ok(walk) = read else {
+                continue;
+            };
+            for (key, pairs) in &consumed.pairs {
+                if let Some(body) = walk.read.head_consumed.get(key) {
+                    self.consumed_bodies
+                        .extend(pairs.iter().map(|pair| (pair.clone(), body.clone())));
+                }
             }
         }
         let chain = Chain {

@@ -890,7 +890,7 @@ pub(crate) fn project_with_states(
             let projection = states::project(ctx, ir, records, walk, &root, &tails, losses)?;
             (carried, projected_ends) = (projection.carried, projection.projected_ends);
             marks.extend(projection.marks);
-            let cleared = state_picks::resolve(
+            let mut cleared = state_picks::resolve(
                 ir,
                 records,
                 &root.definition,
@@ -902,6 +902,7 @@ pub(crate) fn project_with_states(
                 &mut marks,
                 losses,
             )?;
+            projection.restated.note(&mut incomplete, &mut cleared);
             restate_incomplete(
                 records,
                 &ir.design,

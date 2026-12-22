@@ -352,6 +352,7 @@ fn head_reads(
         bindings: &[],
         body_states: &BTreeSet::new(),
         losses: &mut losses,
+        consumed_bodies: BTreeMap::new(),
     };
     let head = heads[0].map(|state| want(state, &[]));
     reader
@@ -540,6 +541,7 @@ fn parallel_walks_retry_the_same_history_at_the_retained_limit() {
                 bindings: &[],
                 body_states: &BTreeSet::new(),
                 losses: &mut Vec::new(),
+                consumed_bodies: BTreeMap::new(),
             };
             let outcomes = reader
                 .reads(&histories, &held, &heads, &consumed, &wants, &current)
@@ -613,6 +615,7 @@ fn parallel_walks_match_serial_when_reach_shrinks_mid_wave() {
                 bindings: &[],
                 body_states: &BTreeSet::new(),
                 losses: &mut Vec::new(),
+                consumed_bodies: BTreeMap::new(),
             };
             reader
                 .reads(&histories, &held, &heads, &consumed, &wants, &current)
@@ -707,6 +710,7 @@ fn nested_worker_pool_decodes_light_histories_with_many_states_matching_serial()
                 bindings: &[],
                 body_states: &BTreeSet::new(),
                 losses: &mut losses,
+                consumed_bodies: BTreeMap::new(),
             };
             let walks = reader
                 .reads(&histories, &held, &heads, &consumed, &wants, &current)

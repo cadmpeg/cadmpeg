@@ -626,7 +626,7 @@ fn groups_by_scope(
     map
 }
 
-fn refresh_native_loss(
+pub(super) fn refresh_native_loss(
     losses: &mut Vec<LossNote>,
     feature: &FeatureId,
     remaining: &BTreeSet<String>,
