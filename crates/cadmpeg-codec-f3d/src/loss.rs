@@ -323,6 +323,10 @@ pub(crate) enum F3dLossCode {
     /// Rigid groups whose component has no path to each member: the member
     /// paths start at the scope's definition and the component is left out.
     AssemblyRigidGroupComponentOmitted,
+    /// Rigid groups that connect the origin of a component that several
+    /// occurrences place, where no single one of them holds the other members:
+    /// the origin is no anchor of the group.
+    AssemblyRigidGroupOriginUnplaced,
     /// Projected Design assembly joints whose motion record stores a
     /// suppression, a lock, or a light bulb that is off, which the assembly
     /// joint does not state.
@@ -1716,6 +1720,7 @@ impl F3dLossCode {
             Self::AssemblyRigidGroupAssumed => "assembly.rigid-group-assumed",
             Self::AssemblyJointOwnerUnread => "assembly.joint-owner-unread",
             Self::AssemblyRigidGroupComponentOmitted => "assembly.rigid-group-component-omitted",
+            Self::AssemblyRigidGroupOriginUnplaced => "assembly.rigid-group-origin-unplaced",
             Self::AssemblyJointActivationAssumed => "assembly.joint-activation-assumed",
             Self::AssemblyJointStateNative => "assembly.joint-state-native",
             Self::AssemblyJointSuppressionConflict => "assembly.joint-suppression-conflict",
@@ -2769,6 +2774,7 @@ impl F3dLossCode {
             | Self::AssemblyRigidGroupAssumed
             | Self::AssemblyJointOwnerUnread
             | Self::AssemblyRigidGroupComponentOmitted
+            | Self::AssemblyRigidGroupOriginUnplaced
             | Self::AssemblyJointActivationAssumed
             | Self::AssemblyJointStateNative
             | Self::AssemblyJointSuppressionConflict
@@ -3846,6 +3852,7 @@ impl F3dLossCode {
             | Self::AssemblyRigidGroupAssumed
             | Self::AssemblyJointOwnerUnread
             | Self::AssemblyRigidGroupComponentOmitted
+            | Self::AssemblyRigidGroupOriginUnplaced
             | Self::AssemblyJointActivationAssumed
             | Self::AssemblyJointStateNative
             | Self::AssemblyJointSuppressionConflict
@@ -4229,6 +4236,7 @@ mod tests {
                 "assembly.rigid-group-assumed",
                 "assembly.joint-owner-unread",
                 "assembly.rigid-group-component-omitted",
+                "assembly.rigid-group-origin-unplaced",
                 "assembly.joint-state-native",
                 "assembly.joint-suppression-conflict",
                 "assembly.joint-motion-assumed-rigid",

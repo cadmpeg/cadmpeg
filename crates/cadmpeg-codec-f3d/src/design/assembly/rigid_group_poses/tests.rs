@@ -830,21 +830,148 @@ fn the_origin_of_the_component_that_owns_a_group_stands_where_the_component_does
     }
 }
 
-#[test]
-fn an_origin_of_a_component_placed_twice_that_holds_no_member_is_no_anchor() {
-    let (mut ir, joints) = group_in_component(
-        &[translate(50.0, 0.0, 0.0), translate(90.0, 0.0, 0.0)],
-        translate(5.0, 0.0, 0.0),
-    );
-    // The member is a part of the root, and `sub` is empty.
+/// Move the member of [`group_in_component`] into the root.
+fn move_member_to_root(ir: &mut CadIr) {
     ir.model.product_definitions[1].occurrences.clear();
     ir.model.product_definitions[0]
         .occurrences
         .push(occ_id("inside"));
+}
+
+#[test]
+fn an_origin_of_a_component_placed_twice_that_holds_no_member_is_a_charged_loss() {
+    let (mut ir, mut joints) = group_in_component(
+        &[translate(50.0, 0.0, 0.0), translate(90.0, 0.0, 0.0)],
+        translate(5.0, 0.0, 0.0),
+    );
+    move_member_to_root(&mut ir);
     let mut losses = Vec::new();
-    assert_eq!(state(&mut ir, &joints, &mut losses), 0);
+    // A second pass over the merged design states the loss once.
+    for _ in 0..2 {
+        assert_eq!(state(&mut ir, &joints, &mut losses), 0);
+        assert_transform_close(
+            ir.model.occurrences[0].transform.unwrap(),
+            Transform::identity(),
+        );
+        assert_eq!(losses.len(), 1, "{losses:?}");
+        let loss = &mut losses[0];
+        assert_eq!(
+            loss.code,
+            F3dLossCode::AssemblyRigidGroupOriginUnplaced.kind()
+        );
+        assert!(loss.message.contains(joints[0].scope.as_str()));
+        loss.message = format!("xref member: {}", loss.message);
+    }
+
+    // A group that does not connect the origin needs no placement of it.
+    joints[0].connectors[0] = member("sub-0", translate(5.0, 0.0, 0.0));
+    losses.clear();
+    state(&mut ir, &joints, &mut losses);
+    assert!(losses.is_empty(), "{losses:?}");
+}
+
+#[test]
+fn an_origin_of_a_component_placed_twice_stands_in_the_placement_that_holds_the_member() {
+    let (mut ir, mut joints) = group_in_component(
+        &[translate(50.0, 0.0, 0.0), translate(90.0, 0.0, 0.0)],
+        translate(5.0, 0.0, 0.0),
+    );
+    let nested = crate::ids::nested_occurrence_id(&occ_id("sub-1"), &occ_id("inside"));
+    ir.model.occurrences[0].id = nested.clone();
+    ir.model.product_definitions[1].occurrences = vec![nested.clone()];
+    joints[0].connectors[1].operand = Operand::occurrence(nested, "inside".into(), Vec::new());
+    let mut losses = Vec::new();
+    assert_eq!(state(&mut ir, &joints, &mut losses), 1);
     assert_transform_close(
         ir.model.occurrences[0].transform.unwrap(),
+        translate(5.0, 0.0, 0.0),
+    );
+    assert!(losses.is_empty(), "{losses:?}");
+}
+
+/// An archive member that two occurrences of the root place, with the
+/// component `sub` placed once in it. The instances share their definitions.
+#[test]
+fn an_origin_of_a_component_of_an_archive_member_stands_in_the_instance_of_the_group() {
+    let instance = |scope: &str, name: &str| -> OccurrenceId {
+        format!("f3d:{scope}@model:occurrence#{name}")
+            .try_into()
+            .unwrap()
+    };
+    let (mut ir, _) = group_in_component(&[], Transform::identity());
+    let [root, sub, part] = ["root", "sub", "part"].map(def_id);
+    let linked = def_id("linked");
+    ir.model.occurrences = vec![
+        Occurrence::new(
+            occ_id("place-1"),
+            linked.clone(),
+            Some(translate(1000.0, 0.0, 0.0)),
+        ),
+        Occurrence::new(
+            occ_id("place-2"),
+            linked.clone(),
+            Some(translate(2000.0, 0.0, 0.0)),
+        ),
+    ];
+    let mut document = ProductDefinition::new(linked, Storage::Embedded);
+    for scope in ["k1", "k2"] {
+        for (name, definition, pose) in [
+            ("sub", &sub, translate(50.0, 0.0, 0.0)),
+            ("part", &part, Transform::identity()),
+        ] {
+            let id = instance(scope, name);
+            document.occurrences.push(id.clone());
+            ir.model
+                .occurrences
+                .push(Occurrence::new(id, definition.clone(), Some(pose)));
+        }
+    }
+    let mut top = ProductDefinition::new(root, Storage::Embedded);
+    top.occurrences = vec![occ_id("place-1"), occ_id("place-2")];
+    ir.model.product_definitions = vec![
+        top,
+        document,
+        ProductDefinition::new(sub.clone(), Storage::Embedded),
+        ProductDefinition::new(part, Storage::Embedded),
+    ];
+    let scope_id = "f3d:k1@Design1/BulkStream.dat:design-parameter-scope#100";
+    let mut scope = rigid_scope(scope_id, None);
+    scope.product_owner = Some(DesignScopeOwner::Component(sub));
+    ir.native
+        .namespace_any_mut(cadmpeg_ir::codec_id!("f3d"))
+        .set_arena(
+            &service_decode_context(),
+            "design_parameter_scopes",
+            &[scope],
+        )
+        .unwrap();
+    let origin = connector(
+        Operand::root("00000000-0000-0000-0000-000000000000".into(), Vec::new()),
+        translate(5.0, 0.0, 0.0),
+    );
+    let other = connector(
+        Operand::occurrence(instance("k1", "part"), "part".into(), Vec::new()),
         Transform::identity(),
     );
+    let joints = group(scope_id, &origin, &[other]);
+    let mut losses = Vec::new();
+    let updated = state_member_poses(
+        &service_decode_context(),
+        cadmpeg_ir::codec::Codec::native_token(&crate::F3dCodec),
+        &mut ir,
+        &joints,
+        &BTreeSet::new(),
+        &BTreeMap::from([
+            (occ_id("place-1"), "f3d:k1".to_owned()),
+            (occ_id("place-2"), "f3d:k2".to_owned()),
+        ]),
+        &mut losses,
+    )
+    .unwrap();
+    assert_eq!(updated, 1);
+    assert_transform_close(
+        ir.model.occurrences[3].transform.unwrap(),
+        translate(55.0, 0.0, 0.0),
+    );
+    assert!(losses.is_empty(), "{losses:?}");
 }
