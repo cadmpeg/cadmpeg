@@ -160,6 +160,15 @@ Built through the Fusion API in Fusion `2706.1.17` for the removed faces of a `S
 | `shell_two_faces.f3d` | top and bottom | `5280` | 10 | 1 |
 | `shell_two_faces_tangent_chain_off.f3d` | top and bottom, `isTangentChaining = False` | `5280` | 10 | 1 |
 
+### Folds
+
+Built through the Fusion API in Fusion `2706.1.17`. Each design converts a 60 x 40 x 2 mm plate to sheet metal and folds it along two sketch lines in one `Fold`: 30° at x = 20 mm and 60° at x = 40 mm. Every fixture yields `1 body` of `4815.08 mm³` with 22 faces.
+
+| File | Line added first |
+| --- | --- |
+| `fold_two_angles.f3d` | x = 20 mm |
+| `fold_two_angles_rev.f3d` | x = 40 mm |
+
 ### Coils
 
 Placed through the Fusion UI in Fusion `2706.1.17`, type `Revolution and Height`, angle `0°`, circular `2 mm` section on center.
