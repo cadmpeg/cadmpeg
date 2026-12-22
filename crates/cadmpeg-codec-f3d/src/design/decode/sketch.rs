@@ -4537,6 +4537,7 @@ fn decode_sketch_curve_identities_with_frames(
     let mut unlisted = Vec::new();
     let mut short_tails = 0usize;
     let mut typed_tails = 0usize;
+    let mut pad_byte_tails = 0usize;
     let mut ellipses = 0usize;
     let mut unread_fixed_tails = 0usize;
     let mut out = Vec::new();
@@ -4631,6 +4632,9 @@ fn decode_sketch_curve_identities_with_frames(
             });
         if planar_tail.is_some_and(|tail| tail.short) {
             short_tails += 1;
+        }
+        if planar_tail.is_some_and(|tail| tail.pad_byte_assumed) {
+            pad_byte_tails += 1;
         }
         if planar_tail.is_some_and(|tail| tail.typed_assumed) {
             typed_tails += 1;
@@ -4739,6 +4743,11 @@ fn decode_sketch_curve_identities_with_frames(
         )));
         losses.push(F3dLossCode::SketchCurveTailConstructionAssumed.note(format!(
             "{short_tails} planar sketch curve(s) in {stream} store two opaque bytes in the tail; a u32 lane of 1 is read as construction geometry, and a first pad byte of 1 carries no reading (DR-898)."
+        )));
+    }
+    if pad_byte_tails != 0 {
+        losses.push(F3dLossCode::SketchCurveTailConstructionAssumed.note(format!(
+            "{pad_byte_tails} planar sketch curve(s) in {stream} store three opaque bytes, u32 0 and flag byte 1 in the tail; a first pad byte of 1 is read as construction geometry (DR-898)."
         )));
     }
     if typed_tails != 0 {
@@ -5244,6 +5253,9 @@ pub(crate) struct PlanarCurveTail {
     /// The tail follows two inline-typed point references and is read at the
     /// DR-463 field positions.
     pub(crate) typed_assumed: bool,
+    /// The construction state is the first pad byte of a tail with three
+    /// opaque bytes, u32 `0` and flag byte `1`.
+    pub(crate) pad_byte_assumed: bool,
 }
 
 /// Read the planar analytic tail that follows the payload at
@@ -5301,20 +5313,21 @@ fn planar_curve_tail_for_payload(
             short: true,
             fixed: (references == 2).then_some(pad.third == 1),
             typed_assumed: false,
+            pad_byte_assumed: false,
         });
     }
     let fields = long_tail_fields(tail, pad.fields)?;
     Some(PlanarCurveTail {
         marker: fields.marker,
         construction: fields.lane.zip(fields.flag).and_then(|pair| match pair {
-            (1, 0) => Some(pad.first == 1),
-            (0, 1) => Some(false),
+            (0, 1) | (1, 0) => Some(pad.first == 1),
             (1, 1) => Some(true),
             _ => None,
         }),
         short: false,
         fixed: (references == 2).then_some(pad.third == 1),
         typed_assumed: false,
+        pad_byte_assumed: pad.first == 1 && (fields.lane, fields.flag) == (Some(0), Some(1)),
     })
 }
 
@@ -5425,6 +5438,7 @@ fn typed_point_reference_tail(payload: &[u8], start: usize) -> Option<PlanarCurv
         short: false,
         fixed: Some(false),
         typed_assumed: true,
+        pad_byte_assumed: false,
     })
 }
 
@@ -5454,6 +5468,7 @@ fn inline_guid_control_frame_tail(payload: &[u8], start: usize) -> Option<Planar
         short: false,
         fixed: Some(false),
         typed_assumed: false,
+        pad_byte_assumed: false,
     })
 }
 

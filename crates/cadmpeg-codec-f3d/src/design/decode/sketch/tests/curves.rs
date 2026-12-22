@@ -768,22 +768,57 @@ fn the_first_pad_byte_of_a_two_opaque_byte_tail_states_no_construction() {
 }
 
 #[test]
-fn the_first_pad_byte_states_construction_only_before_u32_one_and_a_zero_flag() {
+fn a_three_opaque_byte_tail_reads_its_u32_flag_and_first_pad_byte() {
     let first_pad = 133 + 96 + 22;
-    for (lane, flag, construction) in [(1u8, 0, true), (0, 1, false), (1, 1, true)] {
+    for (pad, lane, flag, construction, assumed) in [
+        (0, 1u8, 0, false, false),
+        (1, 1, 0, true, false),
+        (0, 0, 1, false, false),
+        (1, 0, 1, true, true),
+        (0, 1, 1, true, false),
+        (1, 1, 1, true, false),
+    ] {
         let mut bytes = planar_tail(133, 2, 0);
-        bytes[first_pad] = 1;
+        bytes[first_pad] = pad;
         bytes[first_pad + 7] = lane;
         bytes[first_pad + 11] = flag;
         let tail = crate::design::decode::sketch::planar_curve_tail(&bytes, 133)
-            .expect("a three-opaque-byte line tail");
+            .expect("a three-opaque-byte tail");
         assert!(!tail.short);
-        assert_eq!(
-            tail.construction,
-            Some(construction),
-            "lane {lane} flag {flag}"
-        );
+        let case = format!("pad {pad} u32 {lane} flag {flag}");
+        assert_eq!(tail.construction, Some(construction), "{case}");
+        assert_eq!(tail.pad_byte_assumed, assumed, "{case}");
     }
+}
+
+#[test]
+fn a_first_pad_byte_read_as_construction_before_u32_zero_is_charged() {
+    let build = |record_index: u32, pad: u8| {
+        let mut bytes = curve_record(record_index);
+        let tail = planar_tail(133, 2, 0);
+        bytes.extend_from_slice(&tail[133 + 96..]);
+        let first_pad = bytes.len() - 12;
+        bytes[first_pad] = pad;
+        bytes[first_pad + 7] = 0;
+        bytes[first_pad + 11] = 1;
+        bytes
+    };
+    let mut bytes = build(41, 1);
+    let sibling_start = bytes.len();
+    bytes.extend_from_slice(&build(42, 0));
+    let (curves, losses, _) = decode_two_curves(&bytes, sibling_start, [41, 42]);
+    assert_eq!(curves[0].construction, Some(true));
+    assert_eq!(curves[1].construction, Some(false));
+    let charged = losses
+        .iter()
+        .filter(|loss| {
+            loss.code == crate::loss::F3dLossCode::SketchCurveTailConstructionAssumed.kind()
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(charged.len(), 1);
+    assert!(charged[0]
+        .message
+        .starts_with("1 planar sketch curve(s) in Design/BulkStream.dat store three opaque bytes"));
 }
 
 #[test]
@@ -844,7 +879,8 @@ fn a_planar_tail_with_two_opaque_bytes_moves_its_lane_one_byte_earlier() {
                 construction: Some(construction),
                 short: false,
                 fixed: Some(false),
-                typed_assumed: false
+                typed_assumed: false,
+                pad_byte_assumed: false
             })
         );
         assert_eq!(
@@ -854,7 +890,8 @@ fn a_planar_tail_with_two_opaque_bytes_moves_its_lane_one_byte_earlier() {
                 construction: Some(construction),
                 short: true,
                 fixed: Some(false),
-                typed_assumed: false
+                typed_assumed: false,
+                pad_byte_assumed: false
             })
         );
     }
@@ -867,7 +904,8 @@ fn a_planar_tail_with_two_opaque_bytes_moves_its_lane_one_byte_earlier() {
             construction: Some(true),
             short: true,
             fixed: Some(false),
-            typed_assumed: false
+            typed_assumed: false,
+            pad_byte_assumed: false
         })
     );
 }
