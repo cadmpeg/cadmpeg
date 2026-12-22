@@ -1,7 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 import contextlib
 import io
-import json
 import os
 import re
 import subprocess
@@ -16,26 +15,26 @@ import ci_crate_reuse as reuse
 import ci_scope
 
 ROOT = Path(__file__).resolve().parent.parent
+MANIFEST = '[package]\nname = "{0}"\nversion = "0.1.0"\n[features]\nf3d = []\nsldprt = []\n[dependencies]\n'
+CODEC = 'crates/cadmpeg-codec-f3d/src/lib.rs'
 FILES = {
     'Cargo.toml': '[workspace]\nresolver = "2"\nmembers = ["crates/*"]\n',
     'README.md': 'Read by no build.\n',
-    'crates/low/Cargo.toml': '[package]\nname = "low"\nversion = "0.1.0"\n',
+    'crates/low/Cargo.toml': MANIFEST.format('low'),
     'crates/low/src/lib.rs': '//! Low.\n',
-    'crates/cadmpeg-codec-f3d/Cargo.toml':
-        '[package]\nname = "cadmpeg-codec-f3d"\nversion = "0.1.0"\n[dependencies]\nlow = { path = "../low" }\n',
-    'crates/cadmpeg-codec-f3d/src/lib.rs': '//! Codec.\npub use low;\n',
+    **{f'crates/{name}/Cargo.toml': MANIFEST.format(name) + 'low = { path = "../low" }\n'
+       for name in reuse.UNDER_TEST},
+    **{f'crates/{name}/src/lib.rs': '//! Under test.\n' for name in reuse.UNDER_TEST},
 }
 
 
 class ReuseTests(unittest.TestCase):
-    """Each test runs in a workspace whose codec depends on the crate `low`."""
+    """Each test runs in a workspace where every package under test depends on the crate `low`."""
 
     def setUp(self):
         directory = tempfile.TemporaryDirectory()
         self.addCleanup(directory.cleanup)
         self.enterContext(contextlib.chdir(directory.name))
-        self.enterContext(patch.dict(os.environ, {'CI_PACKAGES': '["cadmpeg-codec-f3d"]',
-                                                  'CI_CODEC_FEATURES': '["f3d"]'}))
         subprocess.run(['git', 'init', '-q'], check=True)
         for path, text in FILES.items():
             self.write(path, text)
@@ -53,24 +52,32 @@ class ReuseTests(unittest.TestCase):
             path.touch()
         return paths
 
-    def test_the_key_follows_every_input_of_the_crates_below_the_codec(self):
-        before = reuse.key()
-        self.assertTrue(before.startswith('crates-f3d-'))
-        self.write('crates/cadmpeg-codec-f3d/src/lib.rs', '//! Changed.\n')
+    def printed(self, action, **environment: str) -> str:
+        with patch.dict(os.environ, environment), contextlib.redirect_stdout(io.StringIO()) as out:
+            action()
+        return out.getvalue()
+
+    def test_the_key_follows_every_input_of_the_crates_below_the_codecs(self):
+        before = self.printed(reuse.key)
+        self.assertRegex(before, r'^key=crates-[0-9a-f]{32}\n$')
+        self.write(CODEC, '//! Changed.\n')
         self.write('README.md', 'Changed.\n')
-        self.assertEqual(reuse.key(), before)
+        self.assertEqual(self.printed(reuse.key, CI_CODEC_FEATURES='["f3d"]'), before)
+        self.assertNotEqual(self.printed(reuse.key, CARGO_PROFILE_DEV_DEBUG='7'), before)
         for path in ('crates/low/src/lib.rs', 'crates/low/src/new.rs', 'crates/cadmpeg-codec-f3d/Cargo.toml'):
             with self.subTest(path=path):
                 self.write(path, FILES.get(path, '') + '\n')
-                self.assertNotEqual(reuse.key(), before)
-                before = reuse.key()
-        with patch.dict(os.environ, {'CARGO_PROFILE_DEV_DEBUG': '1'}):
-            self.assertNotEqual(reuse.key(), before)
+                after = self.printed(reuse.key)
+                self.assertNotEqual(after, before)
+                before = after
+
+    def test_a_codec_without_a_save_gets_no_key(self):
+        self.assertEqual(self.printed(reuse.key, CI_CODEC_FEATURES='["creo"]'), '')
 
     def test_a_save_is_built_without_the_files_outside_its_key(self):
         reuse.isolate()
         self.assertEqual(Path('crates/low/src/lib.rs').read_text(), FILES['crates/low/src/lib.rs'])
-        self.assertEqual(Path('crates/cadmpeg-codec-f3d/src/lib.rs').read_text(), '//! Stub.\n')
+        self.assertEqual(Path(CODEC).read_text(), '//! Stub.\n')
         self.assertFalse(Path('README.md').exists())
 
     def test_a_crate_with_a_build_script_is_not_saved(self):
@@ -87,16 +94,13 @@ class ReuseTests(unittest.TestCase):
         self.assertEqual([path.exists() for path in dropped], [False] * 4)
         reuse.restore()
         old = {path for path in FILES if os.stat(path).st_mtime == reuse.OLD}
-        self.assertEqual(old, set(FILES) - {'README.md', 'crates/cadmpeg-codec-f3d/src/lib.rs'})
+        self.assertEqual(old, {path for path in FILES if path.endswith('.toml')} | {'crates/low/src/lib.rs'})
         self.assertTrue(kept[0].exists())
 
     def test_a_save_that_holds_a_harness_is_refused(self):
         self.unit('low-0123456789abcdef', 'lib')
         self.unit('cadmpeg-codec-f3d-2123456789abcdef', 'test-lib')
-        printed = io.StringIO()
-        with contextlib.redirect_stdout(printed):
-            reuse.restore()
-        self.assertIn('cadmpeg-codec-f3d-2123456789abcdef', printed.getvalue())
+        self.assertIn('cadmpeg-codec-f3d-2123456789abcdef', self.printed(reuse.restore))
         self.assertFalse(reuse.DEBUG.exists())
         self.assertNotIn(reuse.OLD, [os.stat(path).st_mtime for path in FILES])
 
@@ -108,12 +112,9 @@ class WorkflowTests(unittest.TestCase):
         save, ci = ((ROOT / '.github/workflows' / name).read_text() for name in ('crate-saves.yml', 'ci.yml'))
         for pattern in (r'^  CARGO_\w+: .*', r'^          path: \|\n(?: {12}target/debug/.*\n)+'):
             self.assertEqual(set(re.findall(pattern, save, re.M)), set(re.findall(pattern, ci, re.M)))
-        packages = re.search(r"CI_PACKAGES: '(.*)'", save)[1]
-        for codec in re.search(r'codec: \[(.*)\]', save)[1].split(', '):
+        for codec in reuse.CODECS:
             scope = ci_scope.select(ROOT, [f'crates/cadmpeg-codec-{codec}/src/lib.rs'])
-            self.assertEqual(scope['codec_scope'], [codec])
-            self.assertEqual(scope['packages'],
-                             json.loads(packages.replace('${{ matrix.codec }}', codec)))
+            self.assertEqual((scope['codec_scope'], scope['packages']), ([codec], reuse.selection(codec)))
 
     def test_every_shared_input_exists(self):
         for path in reuse.SHARED:
