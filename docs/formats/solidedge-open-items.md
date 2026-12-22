@@ -370,7 +370,7 @@ fields. Use separate views with repeated geometry to compare ownership routes.
 
 **Question.** Which absent profile member identifiers state an empty entry, and what do the spline fields outside the poles and knots state?
 
-**Known.** Section 5.2 states the poles and knots of `CLSID_JBspCurve2d`. A `u32` at offset 10, the `u32` at offset 14 and the bytes after the last knot are not read. No field that states weights is known, so each spline is read as polynomial with `sketch.polynomial-assumed`. The identifier `0xFFFFFFFD` is read as an empty entry with `sketch.empty-member-assumed`. An identifier that the cluster does not hold and whose serial is in the free list of the space map is read as a deleted member with `sketch.deleted-member-assumed`. Another identifier that the cluster does not hold is an unread curve with `sketch.unread`.
+**Known.** Section 5.2 states the poles and knots of `CLSID_JBspCurve2d`. A `u32` at offset 10, the `u32` at offset 14 and the bytes after the last knot are not read. No field that states weights is known, so each spline is read as polynomial with `sketch.polynomial-assumed`. A direction byte of `CLSID_JArc2d` other than `0` or `1` is read as `1` with `sketch.arc-direction-assumed`. The identifier `0xFFFFFFFD` is read as an empty entry with `sketch.empty-member-assumed`. An identifier that the cluster does not hold and whose serial is in the free list of the space map is read as a deleted member with `sketch.deleted-member-assumed`. Another identifier that the cluster does not hold is an unread curve with `sketch.unread`.
 
 **Need.** Save a sketch with one spline and a closing line. Save one variant per change: the pole count, the closure, one fit point, and a curve projected from a model edge. Save the same sketch with one curve deleted, with that curve restored, and with that curve changed to construction geometry. Reopen each save and compare the member list, the spline bytes and the STEP region.
 
@@ -402,7 +402,7 @@ fields. Use separate views with repeated geometry to compare ownership routes.
 
 **Question.** Does a null profile-side slot always mean no profile-side selection?
 
-**Known.** The side and extent operands remain present when the profile-side slot is null. The profile side does not affect the feature geometry (§6.2). The decoder assumes no selection and charges `feature.profile-side-assumed`. A nonzero slot still requires a readable scalar object.
+**Known.** The side and extent operands remain present when the profile-side slot is null. For a closed profile, the profile side does not affect the feature geometry (§6.2). The decoder assumes no selection and charges `feature.profile-side-assumed`. A nonzero slot still requires a readable scalar object.
 
 **Need.** Save a base protrusion with two profiles and no selected profile side. Save one copy with only the profile-side selection changed and one with only the extent side changed. Compare the profile-side reference and exported geometry.
 
@@ -419,6 +419,8 @@ fields. Use separate views with repeated geometry to compare ownership routes.
 **Question.** Which navigator entry layout fails the fixed `features.rs` parser and drops the entire feature order?
 
 **Known.** `solidedge.md` §4.1 states the navigator entry-pair layout and the optional 0-, 4-, or 32-byte tail. Saved parts carry a navigator object whose entry region fails `entries()` at the counted entry boundary, leaving the entire feature timeline undecoded with `feature.storage-unread` ("unsupported entry form").
+
+**Note.** Section 4.2 defines a predecessor chain for documents without a readable navigator. The decoder rejects branches, cycles, missing targets and multiple roots. Older operand classes use the corresponding layouts under `feature.legacy-operands-assumed`. The same code covers the suppressed-state bit of older objects.
 
 **Need.** Save a part with a minimal feature tree, then add one feature of each non-basic kind (folder, assembly copy, sheet-metal rule, or body-level command) per copy. Compare the bytes at the navigator entry boundary to locate the alternate entry record size or tag.
 
@@ -453,3 +455,31 @@ fields. Use separate views with repeated geometry to compare ownership routes.
 **Known.** The Solid Edge decoder reads the primary unit settings and reports the six secondary/tertiary distance and angle unit/precision settings as `settings.not-transferred`.
 
 **Need.** Save a part template and change only one of the six settings per copy. Compare the settings stream and neutral document metadata to confirm the enum values and whether secondary/tertiary settings affect stored numeric values.
+
+### DR-4247. Material side of an open profile
+
+**Question.** Which direction do left and right refer to for an open profile?
+Is the selected side the removed material of a cutout and the added material
+of a protrusion? With separate chains in one profile, do the selected regions
+intersect? Which direction applies when a chain contains arcs, or members
+whose stored directions or list order do not connect head to tail? What does
+an empty profile-side reference select for an open protrusion?
+
+**Known.** The slot, its class and its values are in section 6.2. A closed
+profile needs no material side. The decoder assumes the stored start to end of
+line members for chains that connect head to tail in member-list order, and
+charges `feature.open-profile-side-assumed`. It leaves other open profiles
+without a side and charges `feature.open-profile-side-unread` with the reason.
+
+**Need.** Save a body with an open line cutout and a copy with only the
+material side changed. Repeat with an arc, a connected line and arc, two
+separate chains, reversed member direction, reversed member order and
+reversed profile normal.
+Compare arc endpoints with cylindrical trimmed walls and establish the
+traversal direction about the profile normal. For chains that require
+member reversal, compare profile, group and constraint order and orientation
+fields. Require one direction rule that explains every matched trimmed
+wall. A plane or cylinder carrier alone does not prove a wall match.
+Save an open protrusion with an empty side reference and a copy with an
+explicit side. Compare the side reference, dependent records and trimmed
+walls to establish the meaning of the empty reference.

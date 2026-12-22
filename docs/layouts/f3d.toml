@@ -11256,9 +11256,35 @@ type = "u8"
 source = "spec"
 anchor = "the next byte is the solid flag"
 
-[[record.gap]]
+[[record.field]]
+name = "rail_scaling_first"
 offset = 12
-size = 116
+type = "u8"
+source = "spec"
+anchor = "The bytes at 12 and 13 then give the profile scaling"
+
+[[record.field]]
+name = "rail_scaling_second"
+offset = 13
+type = "u8"
+source = "spec"
+anchor = "The bytes at 12 and 13 then give the profile scaling"
+
+[[record.gap]]
+offset = 14
+size = 80
+note = "Marked references of the scope body."
+
+[[record.field]]
+name = "rail_reference"
+offset = 94
+type = "u8"
+source = "spec"
+anchor = "a nullable reference at 94 bytes after the result-operation u32 names the guide-rail group"
+
+[[record.gap]]
+offset = 95
+size = 33
 note = "Marked references of the scope body."
 
 [[record.field]]
@@ -50837,28 +50863,23 @@ anchor = "Entry offset 21 stores the u32 freedom code"
 name = "assembly_motion_suffix"
 kind = "byte"
 section = "Assembly operands"
-anchor = "ends with a 64-byte suffix"
-size = 64
-parsed_by = "crates/cadmpeg-codec-f3d/src/design/decode/joint_motion.rs"
+anchor = "stores its state directly after the six slots"
+size = 6
+parsed_by = "crates/cadmpeg-codec-f3d/src/design/decode/joint_motion/entries.rs"
 
 [[record.field]]
 name = "suppressed"
 offset = 0
 type = "u8"
 source = "spec"
-anchor = "Suffix offset 0 stores the"
+anchor = "State offset 0 stores the"
 
 [[record.field]]
-name = "joint_type"
+name = "ordinal"
 offset = 1
-type = "u8"
+type = "u32"
 source = "spec"
-anchor = "stores the joint type"
-
-[[record.gap]]
-offset = 2
-size = 3
-note = "Zero bytes."
+anchor = "stores the u32 joint ordinal"
 
 [[record.field]]
 name = "light_bulb"
@@ -50866,11 +50887,6 @@ offset = 5
 type = "u8"
 source = "spec"
 anchor = "Offset 5 stores the light-bulb byte"
-
-[[record.gap]]
-offset = 6
-size = 58
-note = "Suffix remainder after the light-bulb byte."
 
 [[record]]
 name = "motion_link_rotation_scope"

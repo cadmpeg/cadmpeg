@@ -683,18 +683,103 @@ fn inspection_inventory_names_cache_cell_entry() {
 
 #[test]
 fn oversized_block_candidate_is_skipped_without_fusing_the_session() {
+    let ctx = cadmpeg_core::decode::test_support::service_decode_context();
     let mut source = outer_header();
     let mut block = make_block(0x20, "PreviewPNG", b"png");
-    let declared = u32::try_from(super::MAX_UNCOMP).unwrap() + 1;
+    let declared = u32::try_from(ctx.per_expand_allowance()).unwrap() + 1;
     block[super::block_hdr::UNCOMP_SZ..super::block_hdr::UNCOMP_SZ + 4]
         .copy_from_slice(&declared.to_le_bytes());
     source.extend(block);
     source.extend(make_block(0x21, "Kept", b"kept payload"));
-    let ctx = cadmpeg_core::decode::test_support::service_decode_context();
     let scan = container::scan(&ctx, cadmpeg_core::decode::View::over_retained(&source)).unwrap();
     assert_eq!(scan.blocks.len(), 1);
     assert_eq!(scan.blocks[0].type_id, 0x21);
     assert!(ctx.finish_session().is_ok());
+}
+
+#[test]
+fn directory_block_follows_policy_per_expand_limit_and_reports_limit() {
+    let mut raw = outer_header();
+    raw.extend(make_block(0x20, "Small", b"small payload"));
+    let payload = vec![b'x'; 20_000];
+    raw.extend(make_block(0x21, "Large", &payload));
+    let source = crate::test_support::container::native_envelope_fixture(&raw);
+
+    let arena = DecodeArena::new();
+    let mut tight = DecodePolicy::service();
+    tight.limits.max_decompressed_bytes_per_expand = 16 * 1024;
+    let (ctx, root) = DecodeContext::from_root_bytes(&source, &arena, &tight).unwrap();
+    let Err(CodecError::ResourceLimit(limit)) = container::scan(&ctx, root) else {
+        panic!("directory-referenced oversized block must report ResourceLimit");
+    };
+    assert_eq!(limit.dimension, ResourceDimension::DecompressedBytes);
+    assert_eq!(limit.limit, 16 * 1024);
+    assert_eq!(limit.additional, u64_from_index(payload.len()));
+
+    let mut roomy = DecodePolicy::service();
+    roomy.limits.max_decompressed_bytes_per_expand = 64 * 1024;
+    let (ctx, root) = DecodeContext::from_root_bytes(&source, &arena, &roomy).unwrap();
+    let scan = container::scan(&ctx, root).expect("raised policy limit admits the block");
+    assert_eq!(scan.blocks.len(), 2);
+    assert_eq!(scan.blocks[1].payload, payload);
+}
+
+#[test]
+fn directory_block_over_512_mib_reports_limit_or_follows_desktop_allowance() {
+    use cadmpeg_core::decode::View;
+    let declared = 650_u32 * 1024 * 1024;
+    let mut raw = outer_header();
+    raw.extend(make_block(0x20, "Small", b"small payload"));
+    raw.extend(make_block(0x21, "Huge", b"stub"));
+    let mut source = crate::test_support::container::native_envelope_fixture(&raw);
+    let initial = crate::test_support::container::scan(&source);
+    assert_eq!(initial.blocks.len(), 2);
+    let local_at = initial.blocks[1].offset + super::block_hdr::UNCOMP_SZ;
+    let central_at = initial.directory[1].offset + super::block_hdr::UNCOMP_SZ;
+    source[local_at..local_at + 4].copy_from_slice(&declared.to_le_bytes());
+    source[central_at..central_at + 4].copy_from_slice(&declared.to_le_bytes());
+
+    let arena = DecodeArena::new();
+    let (service_ctx, root) =
+        DecodeContext::from_root_bytes(&source, &arena, &DecodePolicy::service()).unwrap();
+    let Err(CodecError::ResourceLimit(limit)) = container::scan(&service_ctx, root) else {
+        panic!("service policy must report ResourceLimit for 650 MiB directory block");
+    };
+    assert_eq!(limit.dimension, ResourceDimension::DecompressedBytes);
+    assert_eq!(limit.limit, service_ctx.per_expand_allowance());
+    assert_eq!(limit.additional, u64::from(declared));
+
+    // With 8 MiB of input accounted under desktop policy, per_expand_allowance
+    // reaches 2 GiB, so the block is no longer blocked by the former 512 MiB cap.
+    let (desktop_ctx, root) =
+        DecodeContext::from_root_bytes(&source, &arena, &DecodePolicy::desktop()).unwrap();
+    desktop_ctx
+        .charge_input(8 * 1024 * 1024, "test input allowance")
+        .unwrap();
+    assert!(desktop_ctx.per_expand_allowance() > u64::from(declared));
+    assert_eq!(View::u32_le_at(&source, local_at), Some(declared));
+    let scan = container::scan(&desktop_ctx, root)
+        .expect("desktop allowance admits the frame to inflation validation");
+    assert_eq!(scan.blocks.len(), 1);
+    assert_eq!(scan.given_up.len(), 1);
+
+    // Single-block directory with no admitted blocks still reports ResourceLimit.
+    let mut single_raw = outer_header();
+    single_raw.extend(make_block(0x22, "OnlyHuge", b"stub"));
+    let mut single = crate::test_support::container::native_envelope_fixture(&single_raw);
+    let single_initial = crate::test_support::container::scan(&single);
+    let local_at = single_initial.blocks[0].offset + super::block_hdr::UNCOMP_SZ;
+    let central_at = single_initial.directory[0].offset + super::block_hdr::UNCOMP_SZ;
+    single[local_at..local_at + 4].copy_from_slice(&declared.to_le_bytes());
+    single[central_at..central_at + 4].copy_from_slice(&declared.to_le_bytes());
+    let (single_ctx, single_root) =
+        DecodeContext::from_root_bytes(&single, &arena, &DecodePolicy::service()).unwrap();
+    let Err(CodecError::ResourceLimit(limit)) = container::scan(&single_ctx, single_root) else {
+        panic!("single-block oversized directory must report ResourceLimit");
+    };
+    assert_eq!(limit.dimension, ResourceDimension::DecompressedBytes);
+    assert_eq!(limit.limit, single_ctx.per_expand_allowance());
+    assert_eq!(limit.additional, u64::from(declared));
 }
 
 #[test]

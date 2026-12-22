@@ -671,6 +671,8 @@ struct LossProbe {
     message: Option<String>,
     #[serde(default)]
     count: Option<u64>,
+    #[serde(default)]
+    entity: Option<String>,
 }
 
 /// Wire loss code: `{ kind: "namespaced", value: { namespace, code, kind } }`
@@ -1921,6 +1923,9 @@ fn losses(artifact: &Artifact, json_output: bool) -> Result<()> {
                 });
                 if let Some(count) = loss.count {
                     row["count"] = count.into();
+                }
+                if let Some(entity) = &loss.entity {
+                    row["entity"] = entity.as_str().into();
                 }
                 row
             })
