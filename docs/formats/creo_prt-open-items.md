@@ -621,7 +621,10 @@ outside the paired constant-angle generator case?
 
 **Known.** `creo_prt.md` §3.4 defines the straight generator selected by
 unique constant-angle paths on both incident cone charts and agreeing solved
-vertices and midpoints.
+vertices and midpoints. It also defines the sampled clamped cubic B-spline
+carrier for a parallel-axis circular cylinder and cone pair selected by a
+complete paired chart sample path with monotone cylinder angles and solved
+edge endpoints.
 
 **Need.** Establish carrier and branch selection for other cone chart paths
 and face pairs through independent chart and topology witnesses.

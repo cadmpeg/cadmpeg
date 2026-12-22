@@ -50,6 +50,7 @@ const EPS_ORTHO: f64 = 1.0e-10;
 const EPS_NEAR_ZERO: f64 = 1.0e-12;
 const EPS_SAMPLED_PLANAR_CIRCLE: f64 = 1.0e-7;
 const EPS_ANGULAR_SAMPLE: f64 = 1.0e-5;
+const EPS_STORED_SAMPLE: f64 = 1.0e-5;
 const EPS_CURVE_SAMPLE: f64 = 1.0e-7;
 const SAMPLED_PLANAR_CIRCLE_ASPECT_LIMIT: f64 = 1.0e3;
 const PCURVE_MISMATCH_SAMPLE_LIMIT: usize = 4;
@@ -342,15 +343,7 @@ fn map_two_chart_endpoint_sets(
     let missing_surface_paths = usize::from(!mapped[0]) + usize::from(!mapped[1]);
     let mut unevaluable_paths = 0;
     let mut mismatch = false;
-    let angular = scan
-        .curves
-        .angular_two_chart_curve_ids
-        .contains(&pcurve.curve_id);
-    let agreement_tolerance = if angular {
-        EPS_ANGULAR_SAMPLE
-    } else {
-        EPS_AGREE
-    };
+    let agreement_tolerance = EPS_STORED_SAMPLE;
     // A sample that leaves the finite range is a mapped sample; it agrees
     // with no sample on the other chart.
     for sample in &pcurve.samples {
@@ -1402,15 +1395,7 @@ pub(super) fn pcurve_edge_endpoint_evidence_with_carriers(
         {
             paths.push(path);
         }
-        let endpoint_tolerance = if scan
-            .curves
-            .angular_two_chart_curve_ids
-            .contains(&pcurve.curve_id)
-        {
-            EPS_ANGULAR_SAMPLE
-        } else {
-            EPS_AGREE
-        };
+        let endpoint_tolerance = EPS_STORED_SAMPLE;
         process_paths(
             pcurve.curve_id,
             faces,
@@ -2454,7 +2439,9 @@ pub(super) fn solve_pcurve_vertex_domains_with_authoritative_points(
     let agree = |first: [f64; 3], second: [f64; 3]| {
         finite_model_point(first)
             .zip(finite_model_point(second))
-            .is_some_and(|(first, second)| model_points_agree(first, second))
+            .is_some_and(|(first, second)| {
+                model_points_agree_within(first, second, EPS_STORED_SAMPLE)
+            })
     };
     let mut domains = BTreeMap::<u32, Vec<[f64; 3]>>::new();
     for (vertices, points) in constraints {

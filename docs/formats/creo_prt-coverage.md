@@ -1004,6 +1004,15 @@ never reaches admission leaves the loss in place. Synthetic coverage admits a
 sampled line, refuses an endpoint chord with a displaced interior sample, and
 checks the paired-cylinder loss withdrawal and retention cases.
 
+Sampled two-chart mapping, endpoint evidence, and vertex-domain agreement use
+a `1e-5` relative tolerance on the largest coordinate, including non-angular
+paths whose stored chart samples carry rounding. A parallel-axis circular
+cylinder and cone pair with a complete paired sample path transfers by the
+sampled clamped cubic B-spline cone carrier and its polar cylinder and cone
+pcurves. Synthetic coverage checks stored sample rounding in mapping, endpoint
+evidence, and vertex domains, the parallel-axis cylinder-cone carrier, and the
+projected pcurves on both surfaces.
+
 A model curve from a row that only a complete sample count frames takes its
 placement from its incident surface charts alone. Each such transfer emits
 `creo/geometry.count-framed-curve-carrier-unverified` with the curve

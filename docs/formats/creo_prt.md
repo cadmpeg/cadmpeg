@@ -2824,6 +2824,24 @@ cylindrical polar pcurves must project successfully; a pole on the negative
 radial seam is kept when the arc's poles stay on one sign side. A refused pair
 or sample path leaves the edge carrier unresolved.
 
+A placed circular cone and a placed cylinder with parallel axes can meet on a
+sampled carrier selected from a complete two-chart path. The cone must have
+ratio one and both axes must be parallel within `1e-9`. Both charts must map
+every sample to the same point within `1e-5` relative to the largest
+coordinate. The samples must have strictly monotone angles about the cylinder
+axis with positive step greater than `1e-10` in one consistent direction.
+Exactly one sign branch of
+`radius + axial * tan(half_angle) = ±distance_to_cone_axis` must match every
+sample within the same stored-sample tolerance, and the sample order must
+match the solved edge endpoints in one order. The carrier is a clamped cubic
+B-spline interpolating that branch at 129, 257, or 513 uniform cylinder-angle
+stations, with endpoint tangents scaled by the angle span. The first station
+count is accepted when every stored sample agrees with the spline within the
+scaled model tolerance and every interval midpoint lies on the cylinder and
+the cone within `1e-10` scaled by the midpoint coordinates. Both polar surface
+pcurves must project successfully; a refused pair or sample path leaves the
+edge carrier unresolved.
+
 The two cylinder parameter envelopes also select an elliptic arc when each
 angular interval spans less than half a turn, both solved edge endpoints lie
 on both bounded cylinders, and exactly one arc shorter than half a turn stays
@@ -3174,7 +3192,9 @@ preference that matches only the low byte of a reference. Matrix extent and
 parameter-class identity do not assign numeric signs or chart coordinates.
 
 Each chart sample at one index describes the same spatial point. All sample
-indices belong to the stored curve.
+indices belong to the stored curve. For two-chart paths, chart agreement,
+endpoint evidence, and vertex-domain agreement use a `1e-5` relative
+tolerance on the largest coordinate to accommodate stored sample rounding.
 
 The pcurve and cylinder-rotation scalar streams define `11` as positive pi
 and `13` as positive two pi. The pcurve and two-chart scalar streams also read
