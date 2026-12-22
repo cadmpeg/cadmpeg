@@ -562,8 +562,9 @@ profile plane.
 
 The profile side is a `Double Value Object` of an extruded feature. Value `1`
 is the left side of the profile and value `2` is the right side. The slot
-names no object in the first feature of a document. The profile side does
-not change the extent, the side or the geometry of the feature.
+names no object in the first feature of a document. For a closed profile,
+the profile side does not change the extent, the side or the geometry of
+the feature.
 For a feature with several profiles, a null profile-side reference is read
 as no profile-side selection with `feature.profile-side-assumed`. A nonzero
 reference must name a readable `Double Value Object`. If it does not read,

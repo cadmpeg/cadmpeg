@@ -401,7 +401,7 @@ fields. Use separate views with repeated geometry to compare ownership routes.
 
 **Question.** Does a null profile-side slot always mean no profile-side selection?
 
-**Known.** The side and extent operands remain present when the profile-side slot is null. The profile side does not affect the feature geometry (§6.2). The decoder assumes no selection and charges `feature.profile-side-assumed`. A nonzero slot still requires a readable scalar object.
+**Known.** The side and extent operands remain present when the profile-side slot is null. For a closed profile, the profile side does not affect the feature geometry (§6.2). The decoder assumes no selection and charges `feature.profile-side-assumed`. A nonzero slot still requires a readable scalar object.
 
 **Need.** Save a base protrusion with two profiles and no selected profile side. Save one copy with only the profile-side selection changed and one with only the extent side changed. Compare the profile-side reference and exported geometry.
 
@@ -452,3 +452,24 @@ fields. Use separate views with repeated geometry to compare ownership routes.
 **Known.** The Solid Edge decoder reads the primary unit settings and reports the six secondary/tertiary distance and angle unit/precision settings as `settings.not-transferred`.
 
 **Need.** Save a part template and change only one of the six settings per copy. Compare the settings stream and neutral document metadata to confirm the enum values and whether secondary/tertiary settings affect stored numeric values.
+
+### DR-3813. Open-profile material side and chain direction
+
+**Question.** Which directed chain defines left and right for an open
+protrusion or cutout profile, and how does the selection apply to two
+separate chains?
+
+**Known.** An extruded feature stores a profile-side reference at name-end
+plus 156 bytes, shifted by 20 bytes for each additional profile. The reference
+names a `Double Value Object`; its `f64` at object offset 8 has value 1 for
+left and 2 for right. Profile members name directed line segments and arcs.
+Endpoint connectivity can require reversal of member curves to make one
+directed chain. A profile can contain two separate chains with four open
+ends. The closed-profile geometry rule does not establish the material side
+of an open chain.
+
+**Need.** Save a body with a cutout from one open chain. Save a second copy
+with only the profile-side selection changed. Repeat with reversed curve
+directions, reversed member order, reversed profile normal, and two separate
+open chains. Compare each profile-side reference, curve direction, member
+order, profile frame, and exported body geometry.
