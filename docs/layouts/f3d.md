@@ -14923,21 +14923,16 @@ Unstated regions:
 
 ## `assembly_motion_suffix`
 
-Spec §Assembly operands · layout: byte offsets · size: 64 B
+Spec §Assembly operands · layout: byte offsets · size: 6 B
 
 Parsed by:
-- `crates/cadmpeg-codec-f3d/src/design/decode/joint_motion.rs`
+- `crates/cadmpeg-codec-f3d/src/design/decode/joint_motion/entries.rs`
 
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
-| 0 | 1 | `suppressed` | `u8` | little | spec | Suffix offset 0 stores the |
-| 1 | 1 | `joint_type` | `u8` | little | spec | stores the joint type |
+| 0 | 1 | `suppressed` | `u8` | little | spec | State offset 0 stores the |
+| 1 | 4 | `ordinal` | `u32` | little | spec | stores the u32 joint ordinal |
 | 5 | 1 | `light_bulb` | `u8` | little | spec | Offset 5 stores the light-bulb byte |
-
-Unstated regions:
-
-- `2..5` (3 B): Zero bytes.
-- `6..64` (58 B): Suffix remainder after the light-bulb byte.
 
 ## `motion_link_rotation_scope`
 
