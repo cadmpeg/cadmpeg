@@ -6,6 +6,7 @@
 //! Stored lengths are metres; the design states millimetres.
 
 use cadmpeg_core::decode::View;
+use cadmpeg_ir::design::names::{NativeName, NativeNameValue};
 use cadmpeg_ir::design::selection::{
     Anchor, MemberOrder, Members, PickTarget, Picked, Picks, Selection, Witness,
 };
@@ -251,41 +252,58 @@ pub(crate) fn face_witness(bytes: &[u8]) -> Option<Witness> {
 }
 
 pub(crate) fn face_selection<O: MemberOrder>(proxy: &Object<'_>) -> (Selection<O>, bool) {
-    selection(face_witness(proxy.bytes).into_iter().collect(), true)
+    selection(
+        face_witness(proxy.bytes)
+            .map(|witness| native_pick(None, Some(witness)))
+            .into_iter()
+            .collect(),
+        true,
+    )
 }
 
 /// The edges a proxy selects, and whether each of them reads. A selection is
-/// unread when none reads. When only some read, one pick without geometry
-/// stands for the others.
+/// unread when none reads. When only some read, each other record is a pick
+/// named by its object and its index in the proxy.
 pub(crate) fn edge_selection<O: MemberOrder>(proxy: &Object<'_>) -> (Selection<O>, bool) {
-    let mut witnesses: Vec<Witness> = Vec::new();
-    let mut complete = true;
-    for at in geometry_records(proxy.bytes) {
+    let mut picks: Vec<Picked> = Vec::new();
+    let mut unread: Vec<Picked> = Vec::new();
+    for (index, at) in (0_i64..).zip(geometry_records(proxy.bytes)) {
         match edge_witness(proxy.bytes, at) {
-            Some(witness) if witnesses.contains(&witness) => {}
-            Some(witness) => witnesses.push(witness),
-            None => complete = false,
+            Some(witness) => {
+                let pick = native_pick(None, Some(witness));
+                if !picks.contains(&pick) {
+                    picks.push(pick);
+                }
+            }
+            None => unread.push(native_pick(
+                Some(NativeName {
+                    codec: cadmpeg_ir::codec_id!("solidedge"),
+                    value: NativeNameValue::Integers(vec![i64::from(proxy.id), index]),
+                }),
+                None,
+            )),
         }
     }
-    selection(witnesses, complete)
+    let complete = unread.is_empty();
+    if !picks.is_empty() {
+        picks.append(&mut unread);
+    }
+    selection(picks, complete)
 }
 
-fn selection<O: MemberOrder>(witnesses: Vec<Witness>, complete: bool) -> (Selection<O>, bool) {
-    let missing = (!complete && !witnesses.is_empty()).then_some(None);
-    let picks: Vec<Picked> = witnesses
-        .into_iter()
-        .map(Some)
-        .chain(missing)
-        .map(|witness| Picked {
-            target: PickTarget::Native { within: None },
-            context: None,
-            native: None,
-            domain: None,
-            witness,
-            resolved: None,
-            resolution: None,
-        })
-        .collect();
+fn native_pick(native: Option<NativeName>, witness: Option<Witness>) -> Picked {
+    Picked {
+        target: PickTarget::Native { within: None },
+        context: None,
+        native,
+        domain: None,
+        witness,
+        resolved: None,
+        resolution: None,
+    }
+}
+
+fn selection<O: MemberOrder>(picks: Vec<Picked>, complete: bool) -> (Selection<O>, bool) {
     let read = (!picks.is_empty())
         .then(|| Members::new(picks).ok())
         .flatten();

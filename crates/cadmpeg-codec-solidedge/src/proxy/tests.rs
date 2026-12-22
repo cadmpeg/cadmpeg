@@ -250,17 +250,23 @@ fn each_geometry_record_of_an_edge_proxy_is_one_pick() {
 }
 
 #[test]
-fn an_edge_record_that_does_not_read_leaves_a_pick_without_geometry() {
+fn each_edge_record_that_does_not_read_is_a_named_pick() {
     let mut bytes = proxy(185, [0.0; 3], [1.0, 0.0, 0.0], 0.010);
     bytes.extend(analytic(17));
     bytes.extend(analytic(17));
     let (picks, read) = picks_of(&bytes);
     assert!(!read);
-    assert_eq!(picks.len(), 2);
-    assert_eq!(
-        picks.iter().filter(|pick| pick.witness.is_none()).count(),
-        1
-    );
+    let names: Vec<_> = picks
+        .iter()
+        .map(|pick| pick.native.as_ref().map(|name| name.value.clone()))
+        .collect();
+    let named = |index| {
+        Some(cadmpeg_ir::design::names::NativeNameValue::Integers(vec![
+            1, index,
+        ]))
+    };
+    assert_eq!(names, [None, named(1), named(2)]);
+    assert!(picks[0].witness.is_some());
 }
 
 #[test]
