@@ -227,7 +227,7 @@ fn an_unknown_flag_three_unit_name_suppresses_geometry_and_charges_one_length_lo
     assert!(!result
         .ir()
         .native
-        .namespace("iges")
+        .namespace_any("iges")
         .expect("native iges namespace")
         .arenas()
         .is_empty());

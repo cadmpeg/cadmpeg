@@ -869,6 +869,7 @@
       "transferred_tabulated_cylinder_spline_extrusion_count": 0,
       "transferred_thicken_feature_count": 0,
       "transferred_topological_point_count": 0,
+      "transferred_topology_bound_cylinder_surface_count": 0,
       "transferred_topology_bound_plane_surface_count": 0,
       "transferred_typed_feature_count": 1,
       "transferred_typed_feature_relation_constraint_count": 0,

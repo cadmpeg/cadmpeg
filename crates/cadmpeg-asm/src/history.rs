@@ -1084,16 +1084,26 @@ fn resolve_revisions(
             return None;
         }
     }
-    for (slot, record) in slots.iter().zip(&mut records) {
-        record.index = usize::try_from((*slot)?).ok()?;
+    let parallel = records.len() >= 4_096 && cadmpeg_core::parallelism() > 1;
+    let remap_record = |slot: &Option<i64>, record: &mut Record| -> bool {
+        let Some(index) = slot.and_then(|s| usize::try_from(s).ok()) else {
+            return false;
+        };
+        record.index = index;
         if !record.tokens.has_ref() {
-            continue;
+            return true;
         }
         let mut any_changed = false;
         for token in &*record.tokens {
             if let Token::Ref(reference) = token {
                 if *reference >= 0 {
-                    let mapped = (*slots.get(usize::try_from(*reference).ok()?)?)?;
+                    let Some(mapped) = usize::try_from(*reference)
+                        .ok()
+                        .and_then(|i| slots.get(i))
+                        .and_then(|s| *s)
+                    else {
+                        return false;
+                    };
                     if mapped != *reference {
                         any_changed = true;
                     }
@@ -1115,8 +1125,40 @@ fn resolve_revisions(
                 }
             });
         }
-    }
-    Some(records)
+        true
+    };
+    let ok = if parallel {
+        let workers = cadmpeg_core::parallelism().min(8);
+        let chunk_len = records.len().div_ceil(workers);
+        std::thread::scope(|scope| {
+            let mut handles = Vec::with_capacity(workers);
+            for (slot_chunk, rec_chunk) in
+                slots.chunks(chunk_len).zip(records.chunks_mut(chunk_len))
+            {
+                handles.push(scope.spawn(move || {
+                    for (slot, record) in slot_chunk.iter().zip(rec_chunk) {
+                        if !remap_record(slot, record) {
+                            return false;
+                        }
+                    }
+                    true
+                }));
+            }
+            let mut all_ok = true;
+            for handle in handles {
+                all_ok &= handle
+                    .join()
+                    .unwrap_or_else(|err| std::panic::resume_unwind(err));
+            }
+            all_ok
+        })
+    } else {
+        slots
+            .iter()
+            .zip(&mut records)
+            .all(|(slot, record)| remap_record(slot, record))
+    };
+    ok.then_some(records)
 }
 
 /// Re-key the framed records of a history stream by revision identifier, with

@@ -95,7 +95,7 @@ fn authored_assembly_keeps_prototypes_occurrences_and_joints() {
     let nodes = decoded
         .ir()
         .native
-        .namespace("fcstd")
+        .namespace_any("fcstd")
         .unwrap()
         .arena_as::<crate::native::ProductNodeRecord>("product_nodes")
         .unwrap();

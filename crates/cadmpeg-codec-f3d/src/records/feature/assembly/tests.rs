@@ -532,7 +532,7 @@ fn assembly_path_wire_pairs_guid_locations() {
         for identities in [false, true] {
             let mut wire = wire.clone();
             if identities {
-                wire["identity_guids"] = cadmpeg_core::json!(vec![values[0].clone(); 4]);
+                wire["identity_guids"] = cadmpeg_core::json!([(); 4].map(|()| values[0].clone()));
                 wire["identity_guid_offsets"] = cadmpeg_core::json!([700, 780, 860, 940]);
             }
             let path: crate::records::feature::assembly::DesignAssemblyOperandPath =

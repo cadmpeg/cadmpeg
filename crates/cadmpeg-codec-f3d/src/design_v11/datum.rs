@@ -396,7 +396,7 @@ fn offset_known_parent(
                     (
                         Point3::new(0.0, 0.0, 0.0),
                         Vector3::new(normal[0], normal[1], normal[2]),
-                        source.read.origin_pick(source.scope, record, entity),
+                        read::origin_pick(record, entity),
                     )
                 } else {
                     let parent_scope = source
@@ -1060,7 +1060,7 @@ fn angle_rule(source: &mut Source<'_>) -> Option<Result<RuleReading, &'static st
         .map(|(position, (record, entity))| {
             let reference = match entity {
                 Some(entity) => {
-                    let pick = source.read.origin_pick(source.scope, record, entity);
+                    let pick = read::origin_pick(record, entity);
                     source.selection(vec![pick], "an input of the plane")
                 }
                 None => source.records([record], "an input of the plane"),
@@ -1284,7 +1284,7 @@ fn path_rule(source: &mut Source<'_>) -> Option<Result<RuleReading, &'static str
     Some(Ok((
         PATH_REF_TYPE,
         inputs,
-        Some("the plane states the roles of its input from placement refType 13 for every path: it takes the PathDistance value as a fraction of the arc length of the path from its start and the plane as normal to the path at that point, along the path direction, which DR-1259 keeps open for a path other than one line edge and which the stored frame on a closed circle edge contradicts; it does not resolve the path to check those roles against its solved frame".to_owned()),
+        Some("the plane states the roles of its input from placement refType 13 for every path: it takes the PathDistance value as a fraction of the arc length of the path from its start and the plane as normal to the path at that point, along the path direction, which DR-1259 keeps open for a path other than one line edge or one sketch arc and which the stored frame on a closed circle edge contradicts; it does not resolve the path to check those roles against its solved frame".to_owned()),
     )))
 }
 
@@ -1473,7 +1473,7 @@ fn point_reference(
                     let point = position.get();
                     let coords = [point.x, point.y, point.z];
                     (coords[normal_axis].abs() <= source.read.tolerances.linear.get())
-                        .then(|| source.read.origin_pick(source.scope, record, entity))
+                        .then(|| read::origin_pick(record, entity))
                 }
                 _ => None,
             }),

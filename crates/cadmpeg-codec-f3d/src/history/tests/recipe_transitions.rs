@@ -266,6 +266,7 @@ fn thread_face_group_uses_first_reference_transition_candidates() {
             diameters: crate::records::feature::thread::DesignThreadDiameters::new(0.4, 0.2, 0.3)
                 .unwrap(),
             modeled: false,
+            full_length: None,
             extended: None,
         });
     }
@@ -489,13 +490,13 @@ fn an_external_thread_face_may_exceed_the_major_radius_before_the_resize() {
                     "major_diameter": 0.7866, "minor_diameter": 0.6466,
                     "pitch_diameter": 0.7188, "pitch": 0.125, "modeled": true,
                     "angle": 60.0, "face_group_record_indices": [100],
-                    "extended": {"external": true, "full_length": true, "right_handed": true}
+                    "full_length": true,
+                    "extended": {"external": true, "right_handed": true}
                 }))
                 .unwrap();
             construction.diameters = DesignThreadDiameters::new(0.7866, 0.6466, 0.7188).unwrap();
             construction.extended = external.map(|external| DesignThreadExtended {
                 external,
-                full_length: None,
                 right_handed: None,
             });
             *slot = Some(construction);
@@ -593,7 +594,7 @@ fn legacy_extrude_face_lane_prefers_history_then_source_identity() {
 }
 
 #[test]
-fn delete_face_resolves_changed_bounded_face_candidates_and_rejects_unchanged_ones() {
+fn delete_face_resolves_deleted_bounded_face_candidates_and_rejects_kept_ones() {
     use crate::history_records::{
         AsmDeltaState, AsmHistoricalCoedge, AsmHistoricalRelation, AsmHistoricalTopology,
     };
@@ -752,6 +753,50 @@ fn delete_face_resolves_changed_bounded_face_candidates_and_rejects_unchanged_on
     })
     .unwrap();
     assert_eq!(resolved[0].resolved_face_slots, [10]);
+
+    // Healing changes candidate face 10 and keeps it, and deletes face 30.
+    let revised = |state_id, faces, next_ref, record_ref| {
+        let (state, topology, _) = make_state(state_id, faces, next_ref);
+        let versions = vec![crate::history_records::AsmEntityVersion {
+            entity_ref: 10,
+            record_ref,
+        }];
+        (state, topology, versions)
+    };
+    let kept_history = crate::test_support::history::history(
+        "history".into(),
+        0,
+        None,
+        false,
+        vec![
+            revised(8, vec![10, 20], Some(7), 2),
+            revised(7, vec![10, 20, 30], None, 1),
+        ],
+    );
+    let faces = &kept_history.states()[0]
+        .transition
+        .as_ref()
+        .unwrap()
+        .topology
+        .faces;
+    assert_eq!(
+        (&faces.updated[..], &faces.deleted[..]),
+        (&[10][..], &[30][..])
+    );
+    let mut kept = vec![operand.clone()];
+    crate::test_support::with_decode_context(|decode_ctx| {
+        bind_face_operand_history_candidates(
+            decode_ctx,
+            &mut kept,
+            &[scope.clone()],
+            std::slice::from_ref(&group),
+            &[],
+            BindingHistories::Shared(std::slice::from_ref(&kept_history)),
+            &scope_histories,
+        )
+    })
+    .unwrap();
+    assert!(kept[0].resolved_face_slots.is_empty());
 
     // Negative: when an unrelated face changed instead of candidate face 10, keep unresolved.
     let unrelated_history = crate::test_support::history::history(

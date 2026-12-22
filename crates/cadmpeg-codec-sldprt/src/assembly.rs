@@ -25,6 +25,7 @@ use cadmpeg_ir::design::ids::ContainerId;
 use cadmpeg_ir::design::refs::Member;
 use cadmpeg_ir::design::scope::DesignScope;
 use cadmpeg_ir::ids::{IdentityKey, OccurrenceId, ProductDefinitionId};
+use cadmpeg_ir::native::NativeToken;
 use cadmpeg_ir::products::{Occurrence, ProductDefinition};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::transform::Transform;
@@ -47,7 +48,7 @@ use self::solved::{Arrangement, DisplayPlacements};
 mod joints;
 mod mates;
 mod mirror;
-mod native;
+pub(crate) mod native;
 mod solved;
 
 /// Section that holds the component instance tree.
@@ -114,6 +115,7 @@ impl AssemblyProjection {
     pub(crate) fn apply(
         mut self,
         ctx: &DecodeContext<'_>,
+        token: NativeToken,
         decoded: &mut Decoded,
     ) -> Result<(), CodecError> {
         let mut bodiless = Vec::new();
@@ -175,7 +177,7 @@ impl AssemblyProjection {
             decoded
                 .ir
                 .native
-                .namespace_mut(cadmpeg_ir::codec_id!("sldprt"))
+                .own_mut(token)
                 .set_arena(ctx, "assembly_links", &self.links)?;
         }
         if !ctx.wants_native("sldprt") {
@@ -192,7 +194,7 @@ impl AssemblyProjection {
             decoded
                 .ir
                 .native
-                .namespace_mut(cadmpeg_ir::codec_id!("sldprt"))
+                .own_mut(token)
                 .set_arena(ctx, mates::ARENA, &self.mates)?;
         }
         if let Some(root) = root {

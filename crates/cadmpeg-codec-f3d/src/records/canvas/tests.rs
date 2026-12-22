@@ -278,10 +278,13 @@ fn canvas_image_wire_derives_visibility_and_geometry_values() {
     cleared["second_boundary_flag"] = cadmpeg_core::json!(false);
     let image: crate::records::canvas::DesignCanvasImage =
         json::from_value(cleared).expect("modern Canvas with a cleared flag");
-    assert!(image.geometry().flag_assumed());
-    assert!(!crate::test_support::canvas::canvas_image_fixture()
-        .geometry()
-        .flag_assumed());
+    assert_eq!(image.geometry().display_through(), Some(false));
+    assert_eq!(
+        crate::test_support::canvas::canvas_image_fixture()
+            .geometry()
+            .display_through(),
+        Some(true)
+    );
     let mut repeated_record = base.clone();
     repeated_record["asset_record_index"] = cadmpeg_core::json!(101);
     let error = json::from_value::<crate::records::canvas::DesignCanvasImage>(repeated_record)
