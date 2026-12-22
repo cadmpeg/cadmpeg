@@ -269,7 +269,7 @@ fn consumed_of(
         space: "f3d:brep:".to_owned(),
         states: BTreeMap::new(),
     };
-    let shared_ids = SharedDocumentIds::default();
+    let shared_ids = crate::design_v11::states::SharedDocumentIds::default();
     let consumed = crate::test_support::with_decode_policy(&DecodePolicy::desktop(), |ctx| {
         let reader = Reader {
             workers: 1,
