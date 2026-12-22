@@ -1005,26 +1005,14 @@ impl<'a> DecodeContext<'a> {
             return Ok(());
         };
         let identity = &object.identity;
-        let mut hatch = match crate::hatch::decode(
+        let decoded = crate::hatch::decode(
             self.expand,
             object.class_data_range.clone(),
             scale,
             self.archive(),
-        ) {
-            Ok(hatch) => hatch,
-            Err(crate::curves::GeometryError::Codec(error)) => return Err(error),
-            Err(error @ crate::curves::GeometryError::UnsupportedVersion { .. }) => {
-                self.scan_warning(source_order, format_args!("hatch retained: {error}"));
-                return Ok(());
-            }
-            Err(error) => {
-                self.mark_failed(
-                    source_order,
-                    error.cause(),
-                    format_args!("hatch failed: {error}"),
-                );
-                return Ok(());
-            }
+        );
+        let Some(mut hatch) = self.decoded_payload(source_order, "hatch", decoded)? else {
+            return Ok(());
         };
         let duplicate_count =
             duplicate_userdata_count(&object.userdata, crate::hatch::V5_HATCH_EXTRA);
@@ -1136,6 +1124,31 @@ impl<'a> DecodeContext<'a> {
         Ok(())
     }
 
+    /// The decoded payload of a retained object, or `None` after its failure is
+    /// recorded on the object.
+    fn decoded_payload<T>(
+        &mut self,
+        source_order: usize,
+        label: &str,
+        decoded: Result<T, crate::curves::GeometryError>,
+    ) -> Result<Option<T>, cadmpeg_core::CodecError> {
+        match decoded {
+            Ok(value) => return Ok(Some(value)),
+            Err(crate::curves::GeometryError::Codec(error)) => return Err(error),
+            Err(error @ crate::curves::GeometryError::UnsupportedVersion { .. }) => {
+                self.scan_warning(source_order, format_args!("{label} retained: {error}"));
+            }
+            Err(error) => {
+                self.mark_failed(
+                    source_order,
+                    error.cause(),
+                    format_args!("{label} failed: {error}"),
+                );
+            }
+        }
+        Ok(None)
+    }
+
     fn decode_polyedge(
         &mut self,
         source_order: usize,
@@ -1191,26 +1204,14 @@ impl<'a> DecodeContext<'a> {
             return Ok(());
         };
         let identity = &object.identity;
-        let cage = match crate::cage::decode(
+        let decoded = crate::cage::decode(
             self.expand,
             object.class_data_range.clone(),
             scale,
             self.archive(),
-        ) {
-            Ok(cage) => cage,
-            Err(crate::curves::GeometryError::Codec(error)) => return Err(error),
-            Err(error @ crate::curves::GeometryError::UnsupportedVersion { .. }) => {
-                self.scan_warning(source_order, format_args!("NURBS cage retained: {error}"));
-                return Ok(());
-            }
-            Err(error) => {
-                self.mark_failed(
-                    source_order,
-                    error.cause(),
-                    format_args!("NURBS cage failed: {error}"),
-                );
-                return Ok(());
-            }
+        );
+        let Some(cage) = self.decoded_payload(source_order, "NURBS cage", decoded)? else {
+            return Ok(());
         };
         let Some(key) = self.checked_object_key(identity, source_order) else {
             return Ok(());
@@ -1235,29 +1236,14 @@ impl<'a> DecodeContext<'a> {
             return Ok(());
         };
         let identity = &object.identity;
-        let morph = match crate::morph::decode(
+        let decoded = crate::morph::decode(
             self.expand,
             object.class_data_range.clone(),
             scale,
             self.archive(),
-        ) {
-            Ok(morph) => morph,
-            Err(crate::curves::GeometryError::Codec(error)) => return Err(error),
-            Err(error @ crate::curves::GeometryError::UnsupportedVersion { .. }) => {
-                self.scan_warning(
-                    source_order,
-                    format_args!("morph control retained: {error}"),
-                );
-                return Ok(());
-            }
-            Err(error) => {
-                self.mark_failed(
-                    source_order,
-                    error.cause(),
-                    format_args!("morph control failed: {error}"),
-                );
-                return Ok(());
-            }
+        );
+        let Some(morph) = self.decoded_payload(source_order, "morph control", decoded)? else {
+            return Ok(());
         };
         let Some(key) = self.checked_object_key(identity, source_order) else {
             return Ok(());
@@ -1287,31 +1273,17 @@ impl<'a> DecodeContext<'a> {
             return Ok(());
         };
         let identity = &object.identity;
-        let construction = match crate::curve_on_surface::decode(
+        let decoded = crate::curve_on_surface::decode(
             self.expand.ctx(),
             self.scan.data,
             object.class_data_range.clone(),
             scale,
             self.archive(),
             0,
-        ) {
-            Ok(value) => value,
-            Err(crate::curves::GeometryError::Codec(error)) => return Err(error),
-            Err(error @ crate::curves::GeometryError::UnsupportedVersion { .. }) => {
-                self.scan_warning(
-                    source_order,
-                    format_args!("curve-on-surface retained: {error}"),
-                );
-                return Ok(());
-            }
-            Err(error) => {
-                self.mark_failed(
-                    source_order,
-                    error.cause(),
-                    format_args!("curve-on-surface failed: {error}"),
-                );
-                return Ok(());
-            }
+        );
+        let Some(construction) = self.decoded_payload(source_order, "curve-on-surface", decoded)?
+        else {
+            return Ok(());
         };
         let Some(key) = self.checked_object_key(identity, source_order) else {
             return Ok(());
@@ -3441,7 +3413,7 @@ impl<'a> DecodeContext<'a> {
         source_order: usize,
         object: &ObjectDescriptor,
     ) -> Result<(), cadmpeg_core::CodecError> {
-        let parsed = crate::brep::parse(
+        let decoded = crate::brep::parse(
             self.expand.ctx(),
             self.scan.data,
             object.class_data_range.clone(),
@@ -3449,21 +3421,8 @@ impl<'a> DecodeContext<'a> {
             self.scan.metadata.properties.writer_version,
             &object.userdata,
         );
-        let parsed = match parsed {
-            Ok(value) => value,
-            Err(crate::curves::GeometryError::Codec(error)) => return Err(error),
-            Err(error @ crate::curves::GeometryError::UnsupportedVersion { .. }) => {
-                self.scan_warning(source_order, format_args!("Brep retained: {error}"));
-                return Ok(());
-            }
-            Err(error) => {
-                self.mark_failed(
-                    source_order,
-                    error.cause(),
-                    format_args!("Brep failed: {error}"),
-                );
-                return Ok(());
-            }
+        let Some(parsed) = self.decoded_payload(source_order, "Brep", decoded)? else {
+            return Ok(());
         };
         let raw = match &parsed {
             crate::brep::BrepParse::Valid(value) => value.raw(),

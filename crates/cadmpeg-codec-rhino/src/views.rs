@@ -14,8 +14,8 @@ use cadmpeg_ir::SourceProvenance;
 use serde::Serialize;
 
 use crate::chunks::{
-    chunk_at, direct_checksum_ranges, verify_checksum_ranges, ArchiveVersion, BoundedReader,
-    ChecksumStatus, FramingError, TCODE_CLASS_END, TCODE_ENDOFTABLE,
+    checksum_note, chunk_at, direct_checksum_note, ArchiveVersion, BoundedReader, FramingError,
+    TCODE_CLASS_END, TCODE_ENDOFTABLE,
 };
 use crate::container::{
     give_up_retained, give_up_table_record, NativeInstall, OpaqueRecord, Record, Scan,
@@ -23,7 +23,7 @@ use crate::container::{
 };
 use crate::instances::hex;
 use crate::objects::parse_userdata;
-use crate::settings::{plane, utf16_deferred, utf16_retained, MillimeterScale, Plane, UnitBinding};
+use crate::settings::{plane, utf16_deferred, utf16_retained, MillimeterScale, UnitBinding};
 use crate::wire::{flag_i32, scaled_coordinate, uuid};
 
 pub(crate) mod layouts;
@@ -324,24 +324,6 @@ fn scaled3_coordinate(
     })
 }
 
-fn scaled_plane(
-    mut value: Plane,
-    scale: MillimeterScale,
-    offset: usize,
-) -> Result<Plane, FramingError> {
-    value.origin = crate::settings::CoordinateLane::Admitted(
-        scaled3(value.origin.get(), scale, offset)?.into(),
-    );
-    let constant = scaled_coordinate(value.equation[3], scale).map_err(|unscaled| {
-        unscaled.charge(FramingError::structural(
-            offset,
-            "scaled plane equation is invalid",
-        ))
-    })?;
-    value.equation = value.equation.with_fourth(constant);
-    Ok(value)
-}
-
 fn image_reference<'a>(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     data: &'a [u8],
@@ -392,7 +374,12 @@ fn parse_trace_image(
             "trace height is invalid",
         ))
     })?;
-    let plane = scaled_plane(plane(&mut reader)?, scale, body.start)?;
+    let plane = plane(&mut reader)?.scaled(
+        scale,
+        body.start,
+        "scaled view coordinate is invalid",
+        "scaled plane equation is invalid",
+    )?;
     let grayscale = minor < 1 || reader.bool()?;
     let hidden = minor >= 2 && reader.bool()?;
     let filtered = minor >= 3 && reader.bool()?;
@@ -601,7 +588,12 @@ fn parse_cplane(
             "construction-plane version is unsupported",
         ));
     }
-    let value = scaled_plane(plane(&mut reader)?, scale, body.start)?;
+    let value = plane(&mut reader)?.scaled(
+        scale,
+        body.start,
+        "scaled view coordinate is invalid",
+        "scaled plane equation is invalid",
+    )?;
     let grid_spacing_mm = scaled_coordinate(reader.f64()?, scale).map_err(|unscaled| {
         unscaled.charge(FramingError::structural(
             reader.position() - 8,
@@ -1054,40 +1046,6 @@ fn parse_attributes(
     Ok((result, checksum_children))
 }
 
-fn view_child_checksum_warning<I, R>(
-    data: &[u8],
-    child: &crate::chunks::Chunk,
-    direct_ranges: I,
-) -> Result<Option<String>, FramingError>
-where
-    I: Clone + IntoIterator<Item = R>,
-    R: std::borrow::Borrow<std::ops::Range<usize>>,
-{
-    match verify_checksum_ranges(data, child, direct_ranges)? {
-        ChecksumStatus::Mismatch { expected, actual } => Ok(Some(format!(
-            "CRC mismatch at offset {} for typecode {:#x}: expected {expected:#x}, got {actual:#x}",
-            child.header_start, child.typecode
-        ))),
-        _ => Ok(None),
-    }
-}
-
-fn direct_view_child_checksum_warning(
-    data: &[u8],
-    child: &crate::chunks::Chunk,
-) -> Result<Option<String>, FramingError> {
-    view_child_checksum_warning(data, child, std::iter::once(child.body()))
-}
-
-fn view_child_checksum_warning_excluding(
-    data: &[u8],
-    child: &crate::chunks::Chunk,
-    nested_children: &[std::ops::Range<usize>],
-) -> Result<Option<String>, FramingError> {
-    let direct = direct_checksum_ranges(&child.body(), nested_children)?;
-    view_child_checksum_warning(data, child, &direct)
-}
-
 fn scan_viewport_userdata(
     data: &[u8],
     body: std::ops::Range<usize>,
@@ -1187,15 +1145,7 @@ fn parse_view(
         slot,
         (losses, &mut children),
     )?;
-    let direct = direct_checksum_ranges(&record.body(), &children)?;
-    let checksum_warning = match verify_checksum_ranges(data, record, &direct)? {
-        ChecksumStatus::Mismatch { expected, actual } => Some(format!(
-            "CRC mismatch at offset {} for typecode {:#x}: expected {expected:#x}, got {actual:#x}",
-            record.header_start, record.typecode
-        )),
-        _ => None,
-    };
-    if let Some(warning) = checksum_warning {
+    if let Some(warning) = direct_checksum_note(data, record, &children)? {
         push_view_loss(
             losses,
             crate::loss::RhinoLossCode::IntegrityFailure,
@@ -1246,7 +1196,7 @@ fn parse_view_children(
             child.typecode,
             VIEW_VIEWPORT | VIEW_CPLANE | VIEW_TARGET | VIEW_POSITION | VIEW_NAME | VIEW_WALLPAPER
         ) {
-            if let Some(warning) = direct_view_child_checksum_warning(data, &child)? {
+            if let Some(warning) = checksum_note(data, &child)? {
                 push_view_loss(
                     losses,
                     crate::loss::RhinoLossCode::IntegrityFailure,
@@ -1284,9 +1234,7 @@ fn parse_view_children(
                 let (value, file_reference_range) =
                     parse_trace_image(ctx, data, child.body().clone(), archive, scale, losses)?;
                 let nested_children = file_reference_range.as_slice();
-                if let Some(warning) =
-                    view_child_checksum_warning_excluding(data, &child, nested_children)?
-                {
+                if let Some(warning) = direct_checksum_note(data, &child, nested_children)? {
                     push_view_loss(
                         losses,
                         crate::loss::RhinoLossCode::IntegrityFailure,
@@ -1312,9 +1260,7 @@ fn parse_view_children(
                 let (value, file_reference_range) =
                     parse_wallpaper(ctx, data, child.body().clone(), archive, losses)?;
                 let nested_children = file_reference_range.as_slice();
-                if let Some(warning) =
-                    view_child_checksum_warning_excluding(data, &child, nested_children)?
-                {
+                if let Some(warning) = direct_checksum_note(data, &child, nested_children)? {
                     push_view_loss(
                         losses,
                         crate::loss::RhinoLossCode::IntegrityFailure,
@@ -1355,9 +1301,7 @@ fn parse_view_children(
             VIEW_ATTRIBUTES if !child.short() => {
                 let (attributes, nested_children) =
                     parse_attributes(ctx, data, child.body().clone(), archive, scale)?;
-                if let Some(warning) =
-                    view_child_checksum_warning_excluding(data, &child, &nested_children)?
-                {
+                if let Some(warning) = direct_checksum_note(data, &child, &nested_children)? {
                     push_view_loss(
                         losses,
                         crate::loss::RhinoLossCode::IntegrityFailure,
@@ -1390,7 +1334,7 @@ fn parse_view_children(
                     ) {
                         Ok(scan) => {
                             if let Some(warning) =
-                                view_child_checksum_warning_excluding(data, &child, &scan.children)?
+                                direct_checksum_note(data, &child, &scan.children)?
                             {
                                 push_view_loss(
                                     losses,

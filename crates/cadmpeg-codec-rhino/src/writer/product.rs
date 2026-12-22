@@ -277,21 +277,16 @@ impl<'a> ProductPlan<'a> {
     }
 
     pub(super) fn record_body_object(&mut self, body_id: &str, object_id: [u8; 16], bbox: BBox) {
-        let Some(&def_id) = self.body_to_def.get(body_id) else {
-            return;
-        };
-        if self.idef_set.contains(def_id) {
-            if let Some(members) = self.idef_members.get_mut(def_id) {
-                members.push(object_id);
-            }
-            if let Some(box_) = self.idef_boxes.get_mut(def_id) {
-                box_.union(bbox);
-            }
-        }
+        self.record_member(self.body_owner(body_id), object_id, bbox);
     }
 
     pub(super) fn record_mesh_object(&mut self, mesh_id: &str, object_id: [u8; 16], bbox: BBox) {
-        let Some(&def_id) = self.mesh_to_def.get(mesh_id) else {
+        self.record_member(self.mesh_owner(mesh_id), object_id, bbox);
+    }
+
+    /// Adds an object that `def_id` owns to that instance definition.
+    fn record_member(&mut self, def_id: Option<&str>, object_id: [u8; 16], bbox: BBox) {
+        let Some(def_id) = def_id else {
             return;
         };
         if self.idef_set.contains(def_id) {

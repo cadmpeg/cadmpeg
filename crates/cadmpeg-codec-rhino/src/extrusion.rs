@@ -16,7 +16,7 @@ use cadmpeg_ir::units::FinitePoint3;
 use cadmpeg_ir::units::FiniteVector3;
 use cadmpeg_ir::units::{FiniteVector, UnitVector3};
 
-use crate::chunks::{chunk_at, ArchiveVersion, BoundedReader, ChecksumStatus, Chunk};
+use crate::chunks::{chunk_at, ArchiveVersion, BoundedReader, Chunk};
 use crate::curves::{
     decode_embedded_curve_2d, error, exact_nurbs, points_coincident, DecodedCurve, GeometryError,
 };
@@ -253,7 +253,14 @@ pub(crate) fn decode(
     for mesh in &meshes {
         warnings.extend(mesh.warnings.iter().cloned());
     }
-    finish_payload(data, &outer, reader, &payload_children, &mut warnings)?;
+    reader.skip_remaining()?;
+    crate::chunks::warn_direct_checksum(
+        data,
+        &outer,
+        &payload_children,
+        "extrusion payload",
+        &mut warnings,
+    )?;
 
     let path_delta = path_to.vector_from(path_from);
     let path_length = path_delta.norm();
@@ -905,44 +912,8 @@ fn finish_anonymous(
     warnings: &mut Diagnostics,
 ) -> Result<(), GeometryError> {
     child.skip_remaining()?;
-    let direct = crate::chunks::direct_checksum_ranges(&chunk.body(), checksum.children)?;
-    if matches!(
-        crate::chunks::verify_checksum_ranges(data, chunk, &direct)?,
-        ChecksumStatus::Mismatch { .. }
-    ) {
-        warnings.push_coded(
-            crate::loss::RhinoLossCode::IntegrityFailure,
-            format_args!(
-                "{} CRC mismatch at offset {}",
-                checksum.name, chunk.header_start
-            ),
-        );
-    }
+    crate::chunks::warn_direct_checksum(data, chunk, checksum.children, checksum.name, warnings)?;
     parent.skip(chunk.next_offset() - parent.position())?;
-    Ok(())
-}
-
-fn finish_payload(
-    data: &[u8],
-    chunk: &Chunk,
-    mut reader: BoundedReader<'_>,
-    children: &[std::ops::Range<usize>],
-    warnings: &mut Diagnostics,
-) -> Result<(), GeometryError> {
-    reader.skip_remaining()?;
-    let direct = crate::chunks::direct_checksum_ranges(&chunk.body(), children)?;
-    if matches!(
-        crate::chunks::verify_checksum_ranges(data, chunk, &direct)?,
-        ChecksumStatus::Mismatch { .. }
-    ) {
-        warnings.push_coded(
-            crate::loss::RhinoLossCode::IntegrityFailure,
-            format_args!(
-                "extrusion payload CRC mismatch at offset {}",
-                chunk.header_start
-            ),
-        );
-    }
     Ok(())
 }
 

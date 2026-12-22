@@ -1128,6 +1128,40 @@ fn inflate<'a>(
     .map_err(|refusal| expansion_refused(base, refusal))
 }
 
+/// Reads the version 1 chunk at the reader position with `read`, which takes the
+/// minor version, then advances past the chunk.
+fn read_sidecar_chunk<T>(
+    reader: &mut BoundedReader<'_>,
+    archive: ArchiveVersion,
+    checksum_label: &str,
+    version_refusal: &str,
+    warnings: &mut Diagnostics,
+    read: impl FnOnce(&mut BoundedReader<'_>, i32) -> Result<T, GeometryError>,
+) -> Result<T, GeometryError> {
+    let chunk = chunk_at(
+        reader.backing_bytes(),
+        reader.position(),
+        reader.end(),
+        archive,
+        false,
+    )?;
+    crate::chunks::warn_checksum(reader.backing_bytes(), &chunk, checksum_label, warnings)?;
+    let mut child =
+        BoundedReader::new(reader.backing_bytes(), chunk.body().start, chunk.body().end)?;
+    let major = child.i32()?;
+    let minor = child.i32()?;
+    if major != 1 || minor < 0 {
+        return Err(GeometryError::unsupported(
+            child.position() - 8,
+            version_refusal,
+        ));
+    }
+    let value = read(&mut child, minor)?;
+    child.skip_remaining()?;
+    reader.skip(chunk.next_offset() - reader.position())?;
+    Ok(value)
+}
+
 fn read_ngons(
     reader: &mut BoundedReader<'_>,
     archive: ArchiveVersion,
@@ -1135,43 +1169,32 @@ fn read_ngons(
     faces: usize,
     warnings: &mut Diagnostics,
 ) -> Result<usize, GeometryError> {
-    let chunk = chunk_at(
-        reader.backing_bytes(),
-        reader.position(),
-        reader.end(),
+    read_sidecar_chunk(
+        reader,
         archive,
-        false,
-    )?;
-    crate::chunks::warn_checksum(reader.backing_bytes(), &chunk, "mesh ngon", warnings)?;
-    let mut child =
-        BoundedReader::new(reader.backing_bytes(), chunk.body().start, chunk.body().end)?;
-    let major = child.i32()?;
-    let minor = child.i32()?;
-    if major != 1 || minor < 0 {
-        return Err(GeometryError::unsupported(
-            child.position() - 8,
-            "unsupported ngon version",
-        ));
-    }
-    let count = checked_u32(&mut child, 1 << 20)?;
+        "mesh ngon",
+        "unsupported ngon version",
+        warnings,
+        |child, _| {
+            let count = checked_u32(child, 1 << 20)?;
 
-    for _ in 0..count {
-        let boundary = checked_u32(&mut child, vertices)?;
-        if boundary == 0 {
-            continue;
-        }
-        let face_count = checked_u32(&mut child, faces)?;
+            for _ in 0..count {
+                let boundary = checked_u32(child, vertices)?;
+                if boundary == 0 {
+                    continue;
+                }
+                let face_count = checked_u32(child, faces)?;
 
-        for _ in 0..boundary {
-            checked_u32(&mut child, vertices)?;
-        }
-        for _ in 0..face_count {
-            checked_u32(&mut child, faces)?;
-        }
-    }
-    child.skip_remaining()?;
-    reader.skip(chunk.next_offset() - reader.position())?;
-    Ok(count)
+                for _ in 0..boundary {
+                    checked_u32(child, vertices)?;
+                }
+                for _ in 0..face_count {
+                    checked_u32(child, faces)?;
+                }
+            }
+            Ok(count)
+        },
+    )
 }
 
 fn read_mapping_tag(
@@ -1179,41 +1202,30 @@ fn read_mapping_tag(
     archive: ArchiveVersion,
     warnings: &mut Diagnostics,
 ) -> Result<(), GeometryError> {
-    let chunk = chunk_at(
-        reader.backing_bytes(),
-        reader.position(),
-        reader.end(),
+    read_sidecar_chunk(
+        reader,
         archive,
-        false,
-    )?;
-    crate::chunks::warn_checksum(reader.backing_bytes(), &chunk, "mesh mapping tag", warnings)?;
-    let mut child =
-        BoundedReader::new(reader.backing_bytes(), chunk.body().start, chunk.body().end)?;
-    let major = child.i32()?;
-    let minor = child.i32()?;
-    if major != 1 || minor < 0 {
-        return Err(GeometryError::unsupported(
-            child.position() - 8,
-            "unsupported mapping-tag version",
-        ));
-    }
-    uuid(&mut child)?;
-    child.i32()?;
-    for _ in 0..16 {
-        let value = child.f64()?;
-        if !value.is_finite() {
-            return Err(error(
-                child.position() - 8,
-                "mapping transform is not finite",
-            ));
-        }
-    }
-    if minor >= 1 {
-        child.u32()?;
-    }
-    child.skip_remaining()?;
-    reader.skip(chunk.next_offset() - reader.position())?;
-    Ok(())
+        "mesh mapping tag",
+        "unsupported mapping-tag version",
+        warnings,
+        |child, minor| {
+            uuid(child)?;
+            child.i32()?;
+            for _ in 0..16 {
+                let value = child.f64()?;
+                if !value.is_finite() {
+                    return Err(error(
+                        child.position() - 8,
+                        "mapping transform is not finite",
+                    ));
+                }
+            }
+            if minor >= 1 {
+                child.u32()?;
+            }
+            Ok(())
+        },
+    )
 }
 
 /// A decoded double-vertex chunk: the declared vertex count, and the buffer

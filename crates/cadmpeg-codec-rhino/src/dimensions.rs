@@ -9,7 +9,7 @@ use crate::loss::Diagnostics;
 use std::ops::Range;
 
 use crate::chunks::{checked_count_bytes, chunk_at, ArchiveVersion, BoundedReader, FramingError};
-use crate::objects::{parse_class_wrapper, UserdataDescriptor};
+use crate::objects::{next_class_wrapper, UserdataDescriptor};
 use crate::settings::{plane, utf16_retained, CoordinateLane, MillimeterScale, Plane};
 use crate::wire::{scaled_coordinate, uuid, Uuid};
 use cadmpeg_ir::math::portable::Portable;
@@ -190,32 +190,6 @@ pub(crate) fn supported_class(class: Uuid) -> bool {
     )
 }
 
-fn scale_plane(
-    mut value: Plane,
-    scale: MillimeterScale,
-    offset: usize,
-) -> Result<Plane, FramingError> {
-    let origin = value.origin.get();
-    let mut scaled = [FiniteReal::ZERO; 3];
-    for index in 0..3 {
-        scaled[index] = scaled_coordinate(origin[index], scale).map_err(|unscaled| {
-            unscaled.charge(FramingError::structural(
-                offset,
-                "scaled dimension plane is invalid",
-            ))
-        })?;
-    }
-    value.origin = crate::settings::CoordinateLane::Admitted(scaled.into());
-    let constant = scaled_coordinate(value.equation[3], scale).map_err(|unscaled| {
-        unscaled.charge(FramingError::structural(
-            offset,
-            "scaled dimension plane is invalid",
-        ))
-    })?;
-    value.equation = value.equation.with_fourth(constant);
-    Ok(value)
-}
-
 fn anonymous(
     data: &[u8],
     offset: usize,
@@ -312,15 +286,7 @@ pub(crate) fn annotation(
             anonymous(data, annotation.position(), annotation.end(), archive)?;
         if overrides.bool()? {
             override_present = true;
-            let wrapper = chunk_at(data, overrides.position(), overrides.end(), archive, false)?;
-            let mut warnings = Diagnostics::new();
-            parse_class_wrapper(
-                data,
-                overrides.position()..wrapper.next_offset(),
-                archive,
-                &mut warnings,
-            )?;
-            overrides.skip(wrapper.next_offset() - overrides.position())?;
+            next_class_wrapper(data, &mut overrides, archive, &mut Diagnostics::new())?;
         }
         overrides.skip_remaining()?;
         annotation.skip(override_next - annotation.position())?;
@@ -434,7 +400,12 @@ fn legacy_annotation_fields(
     let kind = annotation.i32()?;
     let text_display_mode = annotation.i32()?;
     let plane_offset = annotation.position();
-    let plane = scale_plane(plane(annotation)?, scale, plane_offset)?;
+    let plane = plane(annotation)?.scaled(
+        scale,
+        plane_offset,
+        "scaled dimension plane is invalid",
+        "scaled dimension plane is invalid",
+    )?;
     let point_count_offset = annotation.position();
     let point_count = annotation.i32()?;
     let point_count = usize::try_from(point_count)
@@ -618,7 +589,12 @@ pub(crate) fn v2_annotation_direct(
             "V2 annotation plane origin is outside the source bound",
         ));
     }
-    let plane = scale_plane(raw_plane, scale, plane_offset)?;
+    let plane = raw_plane.scaled(
+        scale,
+        plane_offset,
+        "scaled dimension plane is invalid",
+        "scaled dimension plane is invalid",
+    )?;
     let point_count_offset = reader.position();
     let point_count = reader.i32()?;
     let point_bytes = checked_count_bytes(
@@ -1139,7 +1115,12 @@ pub(crate) fn decode(
     let (mut common, common_next, common_version) =
         anonymous(data, outer.position(), outer.end(), archive)?;
     let mut annotation = annotation(ctx, data, &mut common, archive)?;
-    annotation.plane = scale_plane(annotation.plane, scale, range.start)?;
+    annotation.plane = annotation.plane.scaled(
+        scale,
+        range.start,
+        "scaled dimension plane is invalid",
+        "scaled dimension plane is invalid",
+    )?;
     let user_text = utf16_retained(ctx, &mut common, "Rhino dimension user text")?;
     if !common.f64()?.is_finite() {
         return Err(FramingError::structural(

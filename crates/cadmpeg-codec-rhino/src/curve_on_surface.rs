@@ -5,9 +5,9 @@ use crate::loss::Diagnostics;
 use cadmpeg_core::decode::DecodeContext;
 use std::ops::Range;
 
-use crate::chunks::{chunk_at, ArchiveVersion, BoundedReader};
+use crate::chunks::{ArchiveVersion, BoundedReader};
 use crate::curves::{DecodedCurve, DecodedGeometry, GeometryError};
-use crate::objects::parse_class_wrapper;
+use crate::objects::next_class_wrapper;
 use crate::settings::MillimeterScale;
 use crate::surfaces::DecodedSurface;
 use crate::wire::Uuid;
@@ -27,19 +27,6 @@ pub(crate) struct CurveOnSurface {
     pub(crate) warnings: Diagnostics,
 }
 
-fn class(
-    data: &[u8],
-    reader: &mut BoundedReader<'_>,
-    archive: ArchiveVersion,
-    warnings: &mut Diagnostics,
-) -> Result<crate::objects::ClassDescriptor, GeometryError> {
-    let start = reader.position();
-    let wrapper = chunk_at(data, start, reader.end(), archive, false)?;
-    let class = parse_class_wrapper(data, start..wrapper.next_offset(), archive, warnings)?;
-    reader.skip(wrapper.next_offset() - start)?;
-    Ok(class)
-}
-
 pub(crate) fn decode(
     ctx: &DecodeContext<'_>,
     data: &[u8],
@@ -50,7 +37,7 @@ pub(crate) fn decode(
 ) -> Result<CurveOnSurface, GeometryError> {
     let mut reader = BoundedReader::new(data, range.start, range.end)?;
     let mut warnings = Diagnostics::new();
-    let c2 = class(data, &mut reader, archive, &mut warnings)?;
+    let c2 = next_class_wrapper(data, &mut reader, archive, &mut warnings)?;
     let decoded = crate::curves::decode_inner_2d(
         ctx,
         data,
@@ -79,7 +66,7 @@ pub(crate) fn decode(
         }
     };
     let model_curve = if has_model_curve {
-        let c3 = class(data, &mut reader, archive, &mut warnings)?;
+        let c3 = next_class_wrapper(data, &mut reader, archive, &mut warnings)?;
         if c3.class_uuid == CLASS {
             return Err(GeometryError::malformed(
                 reader.position(),
@@ -105,7 +92,7 @@ pub(crate) fn decode(
     } else {
         None
     };
-    let support = class(data, &mut reader, archive, &mut warnings)?;
+    let support = next_class_wrapper(data, &mut reader, archive, &mut warnings)?;
     if !crate::curves::surface_class(support.class_uuid) {
         return Err(GeometryError::malformed(
             reader.position(),

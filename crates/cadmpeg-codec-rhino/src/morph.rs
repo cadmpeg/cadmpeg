@@ -11,13 +11,12 @@ use cadmpeg_ir::scalar::NonNegativeReal;
 use cadmpeg_ir::units::FiniteVector;
 
 use crate::cage::Cage;
-use crate::chunks::{checked_count_bytes, chunk_at, ArchiveVersion, BoundedReader};
+use crate::chunks::{checked_count_bytes, ArchiveVersion, BoundedReader};
 use crate::curves::GeometryError;
 use crate::mesh::MeshExpand;
 use crate::settings::{interval, point, vector, xform, MillimeterScale, Xform};
-use crate::wire::{scaled_coordinate, uuid, Unscaled, Uuid};
+use crate::wire::{anonymous_record, scaled_coordinate, uuid, Unscaled, Uuid};
 
-const ANONYMOUS: u32 = 0x4000_8000;
 // resource-cap: MAX_LOCALIZERS = 2
 const MAX_LOCALIZERS: usize = 1 << 16;
 // resource-cap: MAX_CAPTIVES = 2
@@ -106,26 +105,6 @@ pub(crate) struct MorphSettings {
     pub(crate) preserve_structure: bool,
 }
 
-fn anonymous<'a>(
-    data: &'a [u8],
-    offset: usize,
-    end: usize,
-    archive: ArchiveVersion,
-    family: &str,
-) -> Result<(BoundedReader<'a>, usize, i32, i32), GeometryError> {
-    let chunk = chunk_at(data, offset, end, archive, false)?;
-    if chunk.typecode != ANONYMOUS || chunk.short() {
-        return Err(GeometryError::malformed(
-            offset,
-            format!("{family} is not anonymous"),
-        ));
-    }
-    let mut reader = BoundedReader::new(data, chunk.body().start, chunk.body().end)?;
-    let major = reader.i32()?;
-    let minor = reader.i32()?;
-    Ok((reader, chunk.next_offset(), major, minor))
-}
-
 fn count(
     reader: &mut BoundedReader<'_>,
     element_size: usize,
@@ -143,27 +122,21 @@ fn captive_ids(
     reader: &mut BoundedReader<'_>,
     archive: ArchiveVersion,
 ) -> Result<Vec<Uuid>, GeometryError> {
-    let (mut ids, next, major, minor) = anonymous(
+    versioned_child(
         data,
-        reader.position(),
-        reader.end(),
+        reader,
         archive,
         "captive UUID list",
-    )?;
-    if major != 1 || minor < 0 {
-        return Err(GeometryError::UnsupportedVersion {
-            offset: ids.position() - 8,
-            message: format!("unsupported captive UUID-list version {major}.{minor}"),
-        });
-    }
-    let count = count(&mut ids, 16, MAX_CAPTIVES)?;
-    let mut values = Vec::new();
-    for _ in 0..count {
-        values.push(uuid(&mut ids)?);
-    }
-    ids.skip_remaining()?;
-    reader.skip(next - reader.position())?;
-    Ok(values)
+        "captive UUID-list",
+        |ids| {
+            let count = count(ids, 16, MAX_CAPTIVES)?;
+            let mut values = Vec::new();
+            for _ in 0..count {
+                values.push(uuid(ids)?);
+            }
+            Ok(values)
+        },
+    )
 }
 
 fn scale_point(
@@ -210,23 +183,14 @@ fn optional_localizer<T>(
     kind: &str,
     parse: impl FnOnce(&mut BoundedReader<'_>) -> Result<T, GeometryError>,
 ) -> Result<Option<T>, GeometryError> {
-    let (mut child, next, major, minor) = anonymous(
+    versioned_child(
         data,
-        reader.position(),
-        reader.end(),
+        reader,
         archive,
         &format!("localizer {kind}"),
-    )?;
-    if major != 1 || minor < 0 {
-        return Err(GeometryError::UnsupportedVersion {
-            offset: child.position() - 8,
-            message: format!("unsupported localizer-{kind} version {major}.{minor}"),
-        });
-    }
-    let value = child.bool()?.then(|| parse(&mut child)).transpose()?;
-    child.skip_remaining()?;
-    reader.skip(next - reader.position())?;
-    Ok(value)
+        format_args!("localizer-{kind}"),
+        |child| child.bool()?.then(|| parse(child)).transpose(),
+    )
 }
 
 fn localizer(
@@ -235,35 +199,27 @@ fn localizer(
     scale: MillimeterScale,
     archive: ArchiveVersion,
 ) -> Result<Localizer, GeometryError> {
-    let (mut value, next, major, minor) =
-        anonymous(data, reader.position(), reader.end(), archive, "localizer")?;
-    if major != 1 || minor < 0 {
-        return Err(GeometryError::UnsupportedVersion {
-            offset: value.position() - 8,
-            message: format!("unsupported localizer version {major}.{minor}"),
-        });
-    }
-    let kind = LocalizerKind(value.i32()?);
-    let offset = value.position();
-    let point = scale_point(point(&mut value)?, scale, offset)?;
-    let vector = vector(&mut value)?.0;
-    let offset = value.position();
-    let interval = scale_interval(interval(&mut value)?.0.get(), scale, offset)?;
-    let curve = optional_localizer(data, &mut value, archive, "curve", |child| {
-        crate::surfaces::read_nurbs_curve(child, scale)
-    })?;
-    let surface = optional_localizer(data, &mut value, archive, "surface", |child| {
-        crate::surfaces::read_nurbs_surface(child, scale)
-    })?;
-    value.skip_remaining()?;
-    reader.skip(next - reader.position())?;
-    Ok(Localizer {
-        kind,
-        point,
-        vector,
-        interval,
-        curve,
-        surface,
+    versioned_child(data, reader, archive, "localizer", "localizer", |value| {
+        let kind = LocalizerKind(value.i32()?);
+        let offset = value.position();
+        let point = scale_point(point(value)?, scale, offset)?;
+        let vector = vector(value)?.0;
+        let offset = value.position();
+        let interval = scale_interval(interval(value)?.0.get(), scale, offset)?;
+        let curve = optional_localizer(data, value, archive, "curve", |child| {
+            crate::surfaces::read_nurbs_curve(child, scale)
+        })?;
+        let surface = optional_localizer(data, value, archive, "surface", |child| {
+            crate::surfaces::read_nurbs_surface(child, scale)
+        })?;
+        Ok(Localizer {
+            kind,
+            point,
+            vector,
+            interval,
+            curve,
+            surface,
+        })
     })
 }
 
@@ -274,12 +230,25 @@ fn control_child<T>(
     label: &str,
     read: impl FnOnce(&mut BoundedReader<'_>) -> Result<T, GeometryError>,
 ) -> Result<T, GeometryError> {
+    versioned_child(data, reader, archive, label, label, read)
+}
+
+/// Reads one anonymous child of major version one and advances past it. A
+/// version refusal calls the child `version_name`.
+fn versioned_child<T>(
+    data: &[u8],
+    reader: &mut BoundedReader<'_>,
+    archive: ArchiveVersion,
+    family: &str,
+    version_name: impl fmt::Display,
+    read: impl FnOnce(&mut BoundedReader<'_>) -> Result<T, GeometryError>,
+) -> Result<T, GeometryError> {
     let (mut child, next, major, minor) =
-        anonymous(data, reader.position(), reader.end(), archive, label)?;
+        anonymous_record(data, reader.position(), reader.end(), archive, family)?;
     if major != 1 || minor < 0 {
         return Err(GeometryError::UnsupportedVersion {
             offset: child.position() - 8,
-            message: format!("unsupported {label} version {major}.{minor}"),
+            message: format!("unsupported {version_name} version {major}.{minor}"),
         });
     }
     let value = read(&mut child)?;
@@ -320,7 +289,7 @@ pub(crate) fn decode(
 ) -> Result<Morph, GeometryError> {
     let data = expand.data();
     let (mut outer, _next, major, minor) =
-        anonymous(data, range.start, range.end, archive, "morph control")?;
+        anonymous_record(data, range.start, range.end, archive, "morph control")?;
     if !matches!(major, 1 | 2) || minor < 0 {
         return Err(GeometryError::UnsupportedVersion {
             offset: range.start,
@@ -412,32 +381,26 @@ fn localizers(
     scale: MillimeterScale,
     archive: ArchiveVersion,
 ) -> Result<Vec<Localizer>, GeometryError> {
-    let (mut list, list_next, list_major, list_minor) = anonymous(
+    versioned_child(
         data,
-        outer.position(),
-        outer.end(),
+        outer,
         archive,
         "morph localizers",
-    )?;
-    if list_major != 1 || list_minor < 0 {
-        return Err(GeometryError::UnsupportedVersion {
-            offset: list.position() - 8,
-            message: format!("unsupported morph-localizer-list version {list_major}.{list_minor}"),
-        });
-    }
-    let localizer_count = count(&mut list, 12, MAX_LOCALIZERS)?;
-    let mut localizers = Vec::new();
-    for _ in 0..localizer_count {
-        localizers.push(localizer(data, &mut list, scale, archive)?);
-    }
-    list.skip_remaining()?;
-    outer.skip(list_next - outer.position())?;
-    Ok(localizers)
+        "morph-localizer-list",
+        |list| {
+            let localizer_count = count(list, 12, MAX_LOCALIZERS)?;
+            let mut localizers = Vec::new();
+            for _ in 0..localizer_count {
+                localizers.push(localizer(data, list, scale, archive)?);
+            }
+            Ok(localizers)
+        },
+    )
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{decode, localizer, Control, LocalizerKind, ANONYMOUS};
+    use super::{decode, localizer, Control, LocalizerKind};
     use crate::chunks::{ArchiveVersion, BoundedReader};
     use crate::curves::GeometryError;
     use crate::settings::MillimeterScale;
@@ -462,6 +425,8 @@ mod tests {
         set_test_units(&mut scan, 10.0);
         crate::decode::decode_for_test(&scan)
     }
+
+    const ANONYMOUS: u32 = 0x4000_8000;
 
     fn anonymous(major: i32, minor: i32, suffix: &[u8]) -> Vec<u8> {
         let mut body = major.to_le_bytes().to_vec();

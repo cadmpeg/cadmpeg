@@ -314,32 +314,6 @@ fn parse_v5_text_extra(
     })
 }
 
-fn scaled_plane(
-    mut plane: Plane,
-    scale: MillimeterScale,
-    offset: usize,
-) -> Result<Plane, FramingError> {
-    let origin = plane.origin.get();
-    let mut scaled = [cadmpeg_ir::scalar::FiniteReal::ZERO; 3];
-    for index in 0..3 {
-        scaled[index] = scaled_coordinate(origin[index], scale).map_err(|unscaled| {
-            unscaled.charge(FramingError::structural(
-                offset,
-                "scaled annotation plane is invalid",
-            ))
-        })?;
-    }
-    plane.origin = crate::settings::CoordinateLane::Admitted(scaled.into());
-    let constant = scaled_coordinate(plane.equation[3], scale).map_err(|unscaled| {
-        unscaled.charge(FramingError::structural(
-            offset,
-            "scaled annotation equation is invalid",
-        ))
-    })?;
-    plane.equation = plane.equation.with_fourth(constant);
-    Ok(plane)
-}
-
 fn plane_horizontal_direction(plane: Plane) -> CoordinateLane<2> {
     let x = plane.xaxis.finite_components();
     let y = plane.yaxis.finite_components();
@@ -356,7 +330,12 @@ fn decode_annotation(
 ) -> Result<(crate::dimensions::Annotation, Vec<[FiniteReal; 2]>), FramingError> {
     let mut outer = anonymous(data, range.clone(), archive, i32::from(leader))?;
     let mut annotation = crate::dimensions::annotation(ctx, data, &mut outer, archive)?;
-    annotation.plane = scaled_plane(annotation.plane, scale, range.start)?;
+    annotation.plane = annotation.plane.scaled(
+        scale,
+        range.start,
+        "scaled annotation plane is invalid",
+        "scaled annotation equation is invalid",
+    )?;
     annotation.text_rectangle_width =
         scaled_coordinate(annotation.text_rectangle_width.get(), scale).map_err(|unscaled| {
             unscaled.charge(FramingError::structural(
