@@ -4756,7 +4756,7 @@ In the leading-flag form, a placement set when the occurrence is created is its 
 
 **Question.** Why does a solved body that a `RemoveBody` scope names stay visible in the BREP blob of the design?
 
-**Known.** A `RemoveBody` scope stores no history state. The second reference run of the reference tail of its body group names body browser nodes, and the body-map pair of each node entity suffix has a solved body. In one design with 41 such nodes, 24 solved bodies have a body-visibility record that hides them and 17 have no visibility record. The records do not settle which body a node names when the transition into the state of its creating scope inserts several bodies and its body-map pair is history-only, nor which body a node with a solved pair names when the transition inserts one body of another number.
+**Known.** A `RemoveBody` scope stores no history state. The second reference run of the reference tail of its body group names body browser nodes, and the body-map pair of each node entity suffix has a solved body. In one design with 41 such nodes, 24 solved bodies have a body-visibility record that hides them and 17 have no visibility record. The records do not settle which body a node names when the transition into the state of its creating scope inserts several bodies and its body-map pair is history-only, nor which body a node with a solved pair names when the transition inserts one body of another number that does not survive in the preceding or creating state.
 
 **Need.** A saved design in which a `RemoveBody` removes a body that no later feature restores, with the final BREP and its body-visibility records, and a design in which the removed body is absent from the final BREP.
 
