@@ -60,6 +60,7 @@ fn project_in(
 ) -> (cadmpeg_ir::CadIr, Vec<LossNote>) {
     let mut ir = cadmpeg_ir::CadIr::empty();
     ir.model.product_definitions = definitions;
+    cadmpeg_ir::examples::add_document_root(&mut ir);
     let mut losses = Vec::new();
     crate::test_support::with_decode_context(|ctx| {
         let parameters = records
@@ -88,6 +89,12 @@ fn name(parameter: &cadmpeg_ir::design::parameter::DesignParameter) -> &str {
     parameter.name.as_ref().map_or("", |name| name.as_str())
 }
 
+/// Asserts that `ir` passes neutral validation with no error finding.
+fn assert_valid(ir: &cadmpeg_ir::CadIr) {
+    let report = cadmpeg_ir::validate::validate_neutral(ir).unwrap();
+    assert!(report.is_ok(), "findings: {:?}", report.findings);
+}
+
 fn unprojected(losses: &[LossNote]) -> usize {
     losses
         .iter()
@@ -107,6 +114,7 @@ fn a_text_user_parameter_of_a_design_with_no_history_is_stated() {
     assert_eq!(ir.design.scopes[0].definition, parameter.scope);
     assert!(ir.design.features.is_empty());
     assert_eq!(unprojected(&losses), 0, "{losses:?}");
+    assert_valid(&ir);
 }
 
 #[test]
@@ -122,6 +130,7 @@ fn a_length_user_parameter_of_a_design_with_no_history_is_stated() {
         parameter.value
     );
     assert_eq!(unprojected(&losses), 0, "{losses:?}");
+    assert_valid(&ir);
 }
 
 #[test]
@@ -135,6 +144,7 @@ fn text_and_length_user_parameters_share_one_design_scope() {
         ["tp", "w"]
     );
     assert_eq!(ir.design.scopes.len(), 1);
+    assert_valid(&ir);
 }
 
 #[test]
