@@ -19,6 +19,11 @@ const AXES: [[f64; 4]; 4] = [
 
 /// The solved frame of the one frame datum of the design, if it states one.
 fn frame(placement: Placement) -> Option<FrameValue> {
+    read(placement).0
+}
+
+/// The solved frame of the design and whether its input count is assumed.
+fn read(placement: Placement) -> (Option<FrameValue>, bool) {
     let result = decode(f3d_with_placement(&synthetic_geometry_smbh(), placement));
     let validation = cadmpeg_ir::validate_neutral(result.ir()).unwrap();
     assert!(validation.is_ok(), "{validation:#?}");
@@ -39,7 +44,11 @@ fn frame(placement: Placement) -> Option<FrameValue> {
         });
     let frame = frames.next().flatten();
     assert!(frames.next().is_none(), "one frame datum");
-    frame
+    let assumed =
+        result.report().losses.iter().any(|loss| {
+            loss.code.to_string() == "f3d/feature.coordinate-system-input-count-assumed"
+        });
+    (frame, assumed)
 }
 
 fn close(actual: [f64; 3], expected: [f64; 3]) {
@@ -90,7 +99,9 @@ fn a_coordinate_system_states_its_turned_axes_and_its_unturned_offsets() {
             flip: 0,
             matrix,
         };
-        assert_frame(frame(placement), [41.0, 32.0, 13.0], x, z);
+        let (frame, assumed) = read(placement);
+        assert_frame(frame, [41.0, 32.0, 13.0], x, z);
+        assert_eq!(assumed, inputs > 2, "{inputs} inputs");
     }
 }
 

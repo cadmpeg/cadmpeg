@@ -184,6 +184,13 @@ impl DirectJointOriginCarrier {
         })
     }
 
+    /// The input count of a `CoordinateSystem` carrier with more than two
+    /// inputs.
+    pub(crate) fn assumed_inputs(&self) -> Option<u32> {
+        self.inputs
+            .filter(|inputs| self.scope_type == COORDINATE_SYSTEM_TYPE && *inputs > 2)
+    }
+
     /// Whether `frame` stores the input count that the length of this form
     /// implies, followed by that many marked references to records, for a
     /// form whose input run is checked.
