@@ -15,12 +15,15 @@ use cadmpeg_ir::geometry::helix::{HelixCurveConstruction, HelixSurfaceConstructi
 use cadmpeg_ir::geometry::nurbs::{NurbsCurve, NurbsSurface};
 use cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition;
 use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
-use cadmpeg_ir::geometry::{CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry};
+use cadmpeg_ir::geometry::surface_payloads::ExtrusionSurfaceConstruction;
+use cadmpeg_ir::geometry::{
+    CurveGeometry, ProceduralSurface, SolvedCurveGeometry, SolvedSurfaceGeometry,
+};
 use cadmpeg_ir::ids::{
     AppearanceBindingId, AppearanceId, EdgeId, LayerId, OccurrenceId, ProductDefinitionId, ShellId,
     VertexId,
 };
-use cadmpeg_ir::index::FastBuildHasher;
+use cadmpeg_ir::index::{FastBuildHasher, ModelIndex};
 use cadmpeg_ir::pmi::{PmiDefinition, PmiTarget};
 use cadmpeg_ir::presentation::PresentationItem;
 use cadmpeg_ir::products::{ProductDefinition, Storage};
@@ -587,6 +590,9 @@ pub(crate) struct Builder<'a> {
 
     surface_refs: FastMap<&'a str, WrittenSurface>,
     curve_refs: FastMap<&'a str, Ref>,
+    /// Curves a written record states in another chart, so no record of
+    /// their own stands in `curve_refs`.
+    consumed_curves: BTreeSet<&'a str>,
     edge_refs: FastMap<&'a str, Vec<Ref>>,
     edge_midpoints: FastMap<&'a str, Ref>,
     /// The encode's evaluation session, under the caller's limits.
@@ -1348,6 +1354,7 @@ impl<'a> Builder<'a> {
                 geom.curves.len(),
                 FastBuildHasher::default(),
             ),
+            consumed_curves: BTreeSet::new(),
             edge_refs: FastMap::with_capacity_and_hasher(
                 geom.edges.len(),
                 FastBuildHasher::default(),
@@ -4168,11 +4175,14 @@ impl<'a> Builder<'a> {
             if !self.curve_refs.contains_key(curve.id.as_str())
                 && !self.point_loop_curves.contains(curve.id.as_str())
                 && (owned_curves.contains(curve.id.as_str())
-                    || ownership::is_support(
-                        curve.id.as_str(),
-                        curve.source_object.as_ref(),
-                        &self.construction_supports,
-                    ))
+                    // A moved copy stands for a support curve. An edge
+                    // still needs the curve's own record.
+                    || (!self.consumed_curves.contains(curve.id.as_str())
+                        && ownership::is_support(
+                            curve.id.as_str(),
+                            curve.source_object.as_ref(),
+                            &self.construction_supports,
+                        )))
             {
                 self.unwritten_geometry_carriers
                     .insert(curve.id.as_str().to_owned());
@@ -4665,7 +4675,12 @@ impl<'a> Builder<'a> {
                 let solved = carrier.geometry.solved();
                 if let Some(procedural) = self.tables.procedural_surfaces.get(surface).copied() {
                     let definition = procedural.definition();
-                    if will_emit_procedural_surface(solved, definition) {
+                    if will_emit_procedural_surface(
+                        &self.tables.model_index,
+                        solved,
+                        definition,
+                        Some(procedural),
+                    ) {
                         match definition {
                             ProceduralSurfaceDefinition::LinearSweep(payload) => {
                                 self.visit_curve(payload.directrix().as_str(), depth + 1);
@@ -4976,6 +4991,10 @@ impl<'a> face_emit::EmitStore<'a> for Builder<'a> {
 
     fn insert_curve(&mut self, id: &'a str, r: Ref) {
         self.curve_refs.insert(id, r);
+    }
+
+    fn note_consumed_curve(&mut self, id: &'a str) {
+        self.consumed_curves.insert(id);
     }
 
     fn get_edge(&mut self, id: &'a str) -> Option<Vec<Ref>> {
@@ -6397,14 +6416,24 @@ impl Builder<'_> {
     }
 }
 
+/// Whether `payload` states no source field that could move its chart away from
+/// its directrix.
+fn is_neutral_extrusion(payload: &ExtrusionSurfaceConstruction) -> bool {
+    payload.parameter_interval().is_none()
+        && payload.native_position().is_none()
+        && payload.revision_form().is_none()
+}
+
 /// Whether `Builder::emit_procedural_surface` states `definition`, over the
 /// carrier's `solved` geometry, as a STEP construction. A replica under a
 /// transform that is not a similarity has no `SURFACE_REPLICA`; the solved
 /// carrier is written in its place, or the face is left out as on an
 /// unsupported surface.
-fn will_emit_procedural_surface(
+fn will_emit_procedural_surface<'ir>(
+    index: &ModelIndex<'ir>,
     solved: Option<&SolvedSurfaceGeometry>,
     definition: &ProceduralSurfaceDefinition,
+    source: Option<&'ir ProceduralSurface>,
 ) -> bool {
     match definition {
         ProceduralSurfaceDefinition::LinearSweep(_)
@@ -6412,9 +6441,14 @@ fn will_emit_procedural_surface(
         | ProceduralSurfaceDefinition::ParallelOffset(_)
         | ProceduralSurfaceDefinition::Subset(_) => true,
         ProceduralSurfaceDefinition::Extrusion(payload) => {
-            payload.parameter_interval().is_none()
-                && payload.native_position().is_none()
-                && payload.revision_form().is_none()
+            // A source extrusion is a STEP sweep when it has no solved carrier,
+            // which has its own chart, and its directrix can be stated in the
+            // chart the model evaluator uses.
+            is_neutral_extrusion(payload)
+                || (matches!(solved, None | Some(SolvedSurfaceGeometry::Unknown { .. }))
+                    && source.is_some_and(|source| {
+                        approximation::linear_sweep_directrix(index, source).is_some()
+                    }))
         }
         ProceduralSurfaceDefinition::Offset(payload) => {
             payload.asm().is_none() && payload.linear_support_extension() != Some(true)

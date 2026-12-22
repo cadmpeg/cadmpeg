@@ -1619,6 +1619,20 @@ placement, and a replica surface with neither form, have no STEP record: each
 face on the surface is left out with `geometry.unknown-surface-face-omitted`,
 and the surface with `geometry.carrier-not-written`.
 
+CADIR export decision: an extrusion construction that states no source
+directrix interval, position or serializer form is written as
+`SURFACE_OF_LINEAR_EXTRUSION` of its directrix and extrusion vector. A source
+extrusion is written this way when it has no solved carrier and its directrix is
+a nonperiodic B-spline with no construction of its own, not parallel to the
+extrusion vector, and the stated directrix interval lies inside the knot domain
+of that spline. An extrusion that states an interval outside the knot domain is
+not written as this construction. The written directrix is in the chart the model evaluates: its
+knots are mapped affinely where the model maps the record U bounds onto the
+directrix interval, and reversed for a reversed directrix. This applies to the extrusions
+of every source format, F3D, ASM, CATIA and Creo among them. Another source
+extrusion with a solved carrier is written as that carrier, which has its own
+chart.
+
 ISO 10303-42 defines each surface as `σ(u,v)` with independent parameters. For
 `SURFACE_OF_LINEAR_EXTRUSION`, if the directrix is `λ(u)` and the extrusion axis
 is `V`, the surface is `σ(u,v) = λ(u) + v V`; U follows the directrix

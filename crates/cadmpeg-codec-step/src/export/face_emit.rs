@@ -7,6 +7,7 @@
 use std::collections::{BTreeSet, HashSet};
 
 use cadmpeg_core::decode::{DecodeContext, ResourceLimit};
+use cadmpeg_ir::codec::write::approximation;
 use cadmpeg_ir::geometry::helix::{HelixCurveConstruction, HelixSurfaceConstruction};
 use cadmpeg_ir::geometry::nurbs::{NurbsCurve, NurbsSurface};
 use cadmpeg_ir::geometry::pcurve::{Pcurve, PcurveGeometry};
@@ -23,6 +24,7 @@ use cadmpeg_ir::topology::{
     Body, ChildLists, Coedge, Edge, Face, Loop, LoopBoundary, LoopBoundaryRole, Point, Sense,
     Shell, Vertex,
 };
+use cadmpeg_ir::units::DirectionAboveEpsilon;
 use cadmpeg_ir::CadIr;
 
 use super::closed_surfaces;
@@ -31,8 +33,8 @@ use super::edge_split;
 use super::implicit_outer::{self, OuterBound};
 use super::pcurves;
 use super::{
-    single_vertex, will_emit_procedural_curve, will_emit_procedural_surface, FastMap, FastSet,
-    PcurveEnds, PcurveUse, SeamRing, WrittenAnalyticSurface, WrittenSurface,
+    is_neutral_extrusion, single_vertex, will_emit_procedural_curve, will_emit_procedural_surface,
+    FastMap, FastSet, PcurveEnds, PcurveUse, SeamRing, WrittenAnalyticSurface, WrittenSurface,
 };
 use crate::geometry;
 use crate::loss::StepLossCode;
@@ -1132,6 +1134,7 @@ pub(super) trait EmitStore<'a> {
 
     fn get_curve(&mut self, id: &'a str) -> Option<Ref>;
     fn insert_curve(&mut self, id: &'a str, r: Ref);
+    fn note_consumed_curve(&mut self, id: &'a str);
 
     fn get_edge(&mut self, id: &'a str) -> Option<Vec<Ref>>;
     fn insert_edge(&mut self, id: &'a str, refs: Vec<Ref>);
@@ -2091,7 +2094,8 @@ pub(super) fn emit_surface_with<'a, S: EmitStore<'a>>(
         let solved = surf.geometry.solved();
         let emitted = procedural.and_then(|(id, definition)| {
             let mark = s.emitter().non_finite_mark();
-            let reference = emit_procedural_surface_with(s, solved, definition);
+            let source = s.tables().procedural_surfaces.get(surface_id).copied();
+            let reference = emit_procedural_surface_with(s, solved, definition, source);
             if s.emitter().take_non_finite_since(mark) {
                 s.record_non_finite_construction(id);
                 return None;
@@ -2222,7 +2226,7 @@ pub(super) fn emit_spindle_surface_with<'a, S: EmitStore<'a>>(
     let def = ProceduralSurfaceDefinition::DegenerateTorus {
         select_outer: spindle.outer(),
     };
-    let reference = emit_procedural_surface_with(s, Some(solved), &def)?;
+    let reference = emit_procedural_surface_with(s, Some(solved), &def, None)?;
     s.insert_surface(
         surface_id,
         WrittenSurface {
@@ -2237,55 +2241,85 @@ pub(super) fn emit_spindle_surface_with<'a, S: EmitStore<'a>>(
     Some(reference)
 }
 
+/// The record of the stored directrix curve `curve_id`.
+fn emit_directrix<'a, S: EmitStore<'a>>(s: &mut S, curve_id: &str) -> Option<Ref> {
+    let curve_id = s.tables().curves.get(curve_id).copied()?.id.as_str();
+    emit_curve_with(s, curve_id)
+}
+
+/// `SURFACE_OF_LINEAR_EXTRUSION` of `directrix` along `direction`, whose
+/// magnitude scales the second parameter.
+fn emit_linear_sweep<'a, S: EmitStore<'a>>(
+    s: &mut S,
+    directrix: Ref,
+    direction: DirectionAboveEpsilon,
+) -> Ref {
+    let direction_ref = geometry::direction(s.emitter(), direction);
+    let norm = direction.norm();
+    let vector = s.emitter().emit_entity("VECTOR", |out| {
+        out.push_str("'',");
+        push_ref(out, direction_ref);
+        out.push(',');
+        Emitter::push_real(out, norm);
+    });
+    s.emitter()
+        .emit_entity("SURFACE_OF_LINEAR_EXTRUSION", |out| {
+            out.push_str("'',");
+            push_ref(out, directrix);
+            out.push(',');
+            push_ref(out, vector);
+        })
+}
+
 pub(super) fn emit_procedural_surface_with<'a, S: EmitStore<'a>>(
     s: &mut S,
     solved: Option<&'a SolvedSurfaceGeometry>,
     definition: &ProceduralSurfaceDefinition,
+    source: Option<&'a ProceduralSurface>,
 ) -> Option<Ref> {
-    if !will_emit_procedural_surface(solved, definition) {
+    if !will_emit_procedural_surface(&s.tables().model_index, solved, definition, source) {
         return None;
     }
     match definition {
         ProceduralSurfaceDefinition::LinearSweep(definition_payload) => {
-            let direction = definition_payload.direction();
-            let directrix_id = s
-                .tables()
-                .curves
-                .get(definition_payload.directrix().as_str())
-                .copied()?
-                .id
-                .as_str();
-            let directrix = emit_curve_with(s, directrix_id)?;
-            let direction_ref = geometry::direction(s.emitter(), *direction);
-            let norm = direction.norm();
-            let vector = s.emitter().emit_entity("VECTOR", |out| {
-                out.push_str("'',");
-                push_ref(out, direction_ref);
-                out.push(',');
-                Emitter::push_real(out, norm);
-            });
-            Some(
-                s.emitter()
-                    .emit_entity("SURFACE_OF_LINEAR_EXTRUSION", |out| {
-                        out.push_str("'',");
-                        push_ref(out, directrix);
-                        out.push(',');
-                        push_ref(out, vector);
-                    }),
-            )
+            let directrix = emit_directrix(s, definition_payload.directrix().as_str())?;
+            Some(emit_linear_sweep(
+                s,
+                directrix,
+                *definition_payload.direction(),
+            ))
         }
         ProceduralSurfaceDefinition::Extrusion(payload) => {
+            let directrix_id = payload.directrix().as_str();
+            let directrix = if is_neutral_extrusion(payload) {
+                emit_directrix(s, directrix_id)?
+            } else {
+                let moved =
+                    approximation::linear_sweep_directrix(&s.tables().model_index, source?)?;
+                let stored = s.tables().curves.get(directrix_id).copied()?;
+                // An unmoved directrix keeps the record of the stored curve.
+                if matches!(
+                    stored.geometry.solved(),
+                    Some(SolvedCurveGeometry::Nurbs(stored)) if *stored == moved
+                ) {
+                    emit_directrix(s, directrix_id)?
+                } else {
+                    // The moved copy stands for the stored curve, but is
+                    // not the record other users of that curve reference.
+                    let reference =
+                        geometry::curve(s.emitter(), &SolvedCurveGeometry::Nurbs(moved))?;
+                    let consumed = s.tables().curves.get(directrix_id).copied()?;
+                    s.note_consumed_curve(consumed.id.as_str());
+                    reference
+                }
+            };
             let sweep =
                 cadmpeg_ir::geometry::surface_payloads::LinearSweepSurfaceConstruction::try_new(
                     payload.directrix().clone(),
                     payload.direction().get(),
                 )
                 .ok()?;
-            emit_procedural_surface_with(
-                s,
-                solved,
-                &ProceduralSurfaceDefinition::LinearSweep(sweep),
-            )
+            Some(emit_linear_sweep(s, directrix, *sweep.direction()))
         }
         ProceduralSurfaceDefinition::AxisRevolution(definition_payload) => {
             let directrix_id = s
