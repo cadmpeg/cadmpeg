@@ -61,7 +61,8 @@ pub(super) fn ruled_surface_operation_valid(
             .byte_offset()
             .checked_add(u64_from_index(operation.controls_offset() + field))
     };
-    at(ruled_controls::ALTERNATE_FACE) == Some(operation.alternate_face_offset)
+    operation.header_holds()
+        && at(ruled_controls::ALTERNATE_FACE) == Some(operation.alternate_face_offset)
         && at(ruled_controls::MITERED_CORNER) == Some(operation.corner_offset)
         && at(ruled_controls::RULED_TYPE) == Some(operation.method_offset)
         && operation.distance_owner_record_index != operation.angle_owner_record_index

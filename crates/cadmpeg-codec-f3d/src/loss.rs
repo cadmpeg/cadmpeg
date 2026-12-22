@@ -1193,8 +1193,8 @@ pub(crate) enum F3dLossCode {
     FeatureSurfaceBoundaryFlagRecordAssumed,
     FeaturePathPatternFeatureSeedAssumed,
     FeaturePathPatternReorderedSettingsAssumed,
-    /// A `SurfaceRuled` scope stores property-block presence byte `0`, which is
-    /// read as the end of its header.
+    /// A `SurfaceRuled` scope stores another property-block presence byte than
+    /// `1`, and its controls are read where they fit.
     SurfaceRuledHeaderAssumed,
     /// The selection inputs of a `SurfaceRuled` scope do not repeat the first
     /// ruled edge, or hold an input that is read as adding nothing, or a

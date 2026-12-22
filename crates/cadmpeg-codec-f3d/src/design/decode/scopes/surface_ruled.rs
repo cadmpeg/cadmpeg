@@ -19,7 +19,10 @@ const LOCAL_REFERENCE_LEN: usize = 11;
 const NULL_GUID: &str = "00000000-0000-0000-0000-000000000000";
 
 /// The operation that the prefix of a `SurfaceRuled` scope stores, without the
-/// solved direction, which [`direction`] reads from its carrier record.
+/// solved direction, which [`direction`] reads from its carrier record. A zero
+/// u32 follows the presence byte, and after presence byte `0` it can be absent.
+/// Its last byte stands in the place of the marker byte of the angle-owner
+/// reference, so at most one of the two headers fits.
 pub(super) fn exact_ruled_surface_operation(
     bytes: &[u8],
     start: usize,
@@ -31,17 +34,29 @@ pub(super) fn exact_ruled_surface_operation(
         return None;
     }
     let bytes = bytes.get(..reference_count_at)?;
+    [true, false].into_iter().find_map(|property_block| {
+        ruled_surface_at(bytes, start, property_block, reference_members)
+    })
+}
+
+/// The operation of the scope at `start`, when a zero u32 follows its presence
+/// byte exactly if `property_block`.
+fn ruled_surface_at(
+    bytes: &[u8],
+    start: usize,
+    property_block: bool,
+    reference_members: &[u32],
+) -> Option<DesignRuledSurfaceOperation> {
     let fixed_header = bytes.get(start..)?.get(..header::LEN)?;
     if fixed_header[header::ZERO_RUN..header::PROPERTY_FLAG] != [0; 9] {
         return None;
     }
     let mut view = View::over_retained(bytes);
     view.seek(start.checked_add(header::LEN)?)?;
-    let property_block = match fixed_header[header::PROPERTY_FLAG] {
-        0 => false,
-        1 if view.u32_le()? == 0 => true,
-        _ => return None,
-    };
+    let property_flag = fixed_header[header::PROPERTY_FLAG];
+    if property_block && view.u32_le()? != 0 {
+        return None;
+    }
     let controls_at = view.position();
     let fixed = view.take(controls::LEN)?;
     if fixed[controls::ZERO_BYTE] != 0 {
@@ -81,6 +96,7 @@ pub(super) fn exact_ruled_surface_operation(
     }
     let offset = |field: usize| controls_at.checked_add(field).map(u64_from_index);
     let operation = DesignRuledSurfaceOperation {
+        property_flag,
         property_block,
         method,
         method_offset: offset(controls::RULED_TYPE)?,
@@ -96,9 +112,7 @@ pub(super) fn exact_ruled_surface_operation(
         entity_guid: Some(entity_guid).filter(|guid| guid.as_str() != NULL_GUID),
         direction: None,
     };
-    operation
-        .references_hold(reference_members)
-        .then_some(operation)
+    (operation.header_holds() && operation.references_hold(reference_members)).then_some(operation)
 }
 
 fn boolean(byte: u8) -> Option<bool> {

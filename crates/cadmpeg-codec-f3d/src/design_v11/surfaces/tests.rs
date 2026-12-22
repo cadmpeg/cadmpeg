@@ -469,6 +469,7 @@ fn an_untrim_with_an_unread_frame_does_not_state_its_loops() {
 
 fn ruling(method: DesignRuledSurfaceMethod, direction: bool) -> DesignRuledSurfaceOperation {
     DesignRuledSurfaceOperation {
+        property_flag: 1,
         property_block: true,
         method,
         method_offset: 0,

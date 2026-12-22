@@ -8,6 +8,7 @@ use crate::records::feature::surface_ops::{
 const MEMBERS: [u32; 6] = [11, 12, 13, 14, 15, 16];
 
 struct Prefix {
+    property_flag: u8,
     property_block: bool,
     alternate_face: u8,
     mitered: u8,
@@ -16,6 +17,7 @@ struct Prefix {
 
 impl Prefix {
     const NORMAL: Self = Self {
+        property_flag: 1,
         property_block: true,
         alternate_face: 0,
         mitered: 0,
@@ -24,7 +26,7 @@ impl Prefix {
 
     fn bytes(&self) -> Vec<u8> {
         let mut bytes = vec![0; 20];
-        bytes.push(u8::from(self.property_block));
+        bytes.push(self.property_flag);
         if self.property_block {
             bytes.extend([0; 4]);
         }
@@ -60,13 +62,21 @@ fn reference(bytes: &mut Vec<u8>, record: u32) {
 
 #[test]
 fn a_prefix_names_its_owners_and_reference_runs() {
-    for (property_block, controls_at) in [(false, 21), (true, 25)] {
+    for (property_flag, property_block, controls_at) in [
+        (0, false, 21),
+        (0, true, 25),
+        (1, true, 25),
+        (2, true, 25),
+        (255, true, 25),
+    ] {
         let operation = Prefix {
+            property_flag,
             property_block,
             ..Prefix::NORMAL
         }
         .read()
         .unwrap();
+        assert_eq!(operation.property_flag, property_flag);
         assert_eq!(operation.property_block, property_block);
         assert_eq!(
             operation.controls_offset(),
@@ -96,6 +106,7 @@ fn each_control_states_one_setting() {
         (0, 0, 2, (false, Rounded, Direction)),
     ] {
         let operation = Prefix {
+            property_flag: 1,
             property_block: true,
             alternate_face,
             mitered,
@@ -123,6 +134,15 @@ fn a_control_outside_its_values_leaves_the_operation_unread() {
         },
         Prefix {
             ruled_type: 3,
+            ..Prefix::NORMAL
+        },
+        Prefix {
+            property_block: false,
+            ..Prefix::NORMAL
+        },
+        Prefix {
+            property_flag: 2,
+            property_block: false,
             ..Prefix::NORMAL
         },
     ] {

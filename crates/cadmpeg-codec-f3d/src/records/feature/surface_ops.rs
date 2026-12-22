@@ -451,6 +451,8 @@ pub(crate) enum DesignRuledSurfaceCorner {
 /// Fixed construction carried by a `SurfaceRuled` scope.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub(crate) struct DesignRuledSurfaceOperation {
+    /// Property-block presence byte of the scope header.
+    pub(crate) property_flag: u8,
     /// Whether the scope header stores a property block, which is empty.
     pub(crate) property_block: bool,
     /// Ruled type.
@@ -498,6 +500,12 @@ impl DesignRuledSurfaceOperation {
     pub(crate) fn controls_offset(&self) -> usize {
         let property_block = if self.property_block { 4 } else { 0 };
         crate::layout::surface_ruled_scope_header::LEN + property_block
+    }
+
+    /// Whether the scope header is one that the decoder reads: only presence
+    /// byte `0` can omit the property block.
+    pub(crate) fn header_holds(&self) -> bool {
+        self.property_block || self.property_flag == 0
     }
 
     /// Whether the scope reference table `members` starts with the distance

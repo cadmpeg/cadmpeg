@@ -320,10 +320,14 @@ pub(super) fn ruled(
     stored: &DesignRuledSurfaceOperation,
     source: &mut Source<'_>,
 ) -> FeatureOperation {
-    if !stored.property_block {
+    if stored.property_flag != 1 {
         source.assume(
             F3dLossCode::SurfaceRuledHeaderAssumed,
-            "property-block presence byte 0 is read as the end of the header, so the controls start at offset 21 (DR-4209)",
+            format_args!(
+                "the property-block presence byte is {}; the controls that fit at offset {} are read (DR-4209)",
+                stored.property_flag,
+                stored.controls_offset()
+            ),
         );
     }
     let mut native_options = NativeOptions::new();

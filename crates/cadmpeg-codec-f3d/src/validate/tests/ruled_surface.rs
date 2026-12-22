@@ -22,6 +22,7 @@ const FACES: DesignOperandRole = DesignOperandRole::ROLE_0X10;
 /// An operation whose controls start at byte `controls_at`.
 fn operation(property_block: bool, controls_at: u64) -> DesignRuledSurfaceOperation {
     DesignRuledSurfaceOperation {
+        property_flag: u8::from(property_block),
         property_block,
         method: DesignRuledSurfaceMethod::Tangent,
         method_offset: controls_at + 25,
@@ -190,6 +191,18 @@ fn the_controls_start_after_the_header_that_the_property_block_gives() {
     assert!(valid(&operation(true, 25)));
     assert!(!valid(&operation(false, 25)));
     assert!(!valid(&operation(true, 21)));
+    for (property_flag, property_block, held) in [
+        (0, true, true),
+        (2, true, true),
+        (1, false, false),
+        (2, false, false),
+    ] {
+        let stored = DesignRuledSurfaceOperation {
+            property_flag,
+            ..operation(property_block, if property_block { 25 } else { 21 })
+        };
+        assert_eq!(valid(&stored), held, "{property_flag} {property_block}");
+    }
 }
 
 #[test]

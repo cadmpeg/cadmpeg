@@ -21,8 +21,8 @@ fn ruled(controls: Controls) -> Value {
     decoded(controls).0
 }
 
-/// The operation of the one ruled surface, and whether the decode assumes
-/// where its controls start.
+/// The operation of the one ruled surface, and whether the decode charges the
+/// presence byte of its header.
 fn decoded(controls: Controls) -> (Value, bool) {
     let bytes = f3d_with_ruled_surface(&synthetic_geometry_smbh(), controls);
     let result = F3dCodec
@@ -106,6 +106,21 @@ fn a_header_without_a_property_block_charges_its_assumed_end() {
         });
         assert_surface(&ruled, "tangent", "round", false);
         assert_eq!(assumed, no_property_block);
+    }
+}
+
+#[test]
+fn a_header_with_another_presence_byte_keeps_the_type_and_charges_the_byte() {
+    for (property_flag, charged) in [(0, true), (1, false), (2, true)] {
+        for (ruled_type, from) in [(0, "normal"), (TANGENT, "tangent")] {
+            let (ruled, assumed) = decoded(Controls {
+                property_flag: Some(property_flag),
+                ruled_type,
+                ..Controls::default()
+            });
+            assert_surface(&ruled, from, "round", false);
+            assert_eq!(assumed, charged, "presence byte {property_flag}");
+        }
     }
 }
 

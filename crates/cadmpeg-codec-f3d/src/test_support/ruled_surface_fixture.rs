@@ -24,8 +24,11 @@ const CREATED_BODY_NODE: u64 = 1450;
 /// The header and the controls of the scope.
 #[derive(Clone, Copy, Default)]
 pub(crate) struct Controls {
-    /// Whether the presence byte `0` omits the property block.
+    /// Whether the header omits the property block.
     pub(crate) no_property_block: bool,
+    /// The presence byte, where it is not `0` for an omitted block and `1` for
+    /// a stored one.
+    pub(crate) property_flag: Option<u8>,
     /// The GUID after the reference runs, in place of the null GUID.
     pub(crate) guid: Option<&'static str>,
     pub(crate) alternate_face: bool,
@@ -57,10 +60,9 @@ fn scope(controls: Controls) -> Vec<u8> {
     let mut out = Vec::new();
     indexed_header(&mut out, *b"268", SCOPE);
     out.extend_from_slice(&[0; 9]);
-    if controls.no_property_block {
-        out.push(0);
-    } else {
-        out.push(1);
+    let stored = !controls.no_property_block;
+    out.push(controls.property_flag.unwrap_or(u8::from(stored)));
+    if stored {
         out.extend_from_slice(&0_u32.to_le_bytes());
     }
     out.extend_from_slice(&[
