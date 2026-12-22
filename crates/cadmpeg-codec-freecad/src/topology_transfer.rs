@@ -3184,6 +3184,9 @@ mod face_connectivity_tests;
 mod numerical_range_tests;
 
 #[cfg(test)]
+mod given_up_shape_tests;
+
+#[cfg(test)]
 mod located_geometry_tests;
 
 #[cfg(test)]
