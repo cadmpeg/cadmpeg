@@ -451,6 +451,30 @@ fn block_instance_history(source: &str) -> Vec<FeatureHistory> {
 }
 
 #[test]
+fn a_block_instance_origin_can_hold_a_rounded_third_component() {
+    const IDENTITY: [f64; 9] = [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0];
+    for (height, placed) in [(4.5e-17_f64, true), (1.0e-6, false)] {
+        let mut payload = block_instance_payload(25, 1, 0, IDENTITY);
+        payload[8 + 160..8 + 168].copy_from_slice(&height.to_le_bytes());
+        let mut lane = feature_input_lane("lane", None);
+        lane.native_payload = payload.into();
+        let mut histories = block_instance_history("25");
+        crate::resolved_features::reference_geometry::enrich_history_sketch_block_references(
+            &mut histories,
+            std::slice::from_ref(&lane),
+            &[],
+        );
+        assert_eq!(
+            histories[0].features[0]
+                .properties
+                .contains_key("BlockAxes"),
+            placed,
+            "{height}"
+        );
+    }
+}
+
+#[test]
 fn sketch_block_placement_reads_the_record_of_a_supplemental_lane_with_any_padding() {
     const QUARTER_TURN: [f64; 9] = [0.0, 1.0, 0.0, -1.0, 0.0, 0.0, 0.0, 0.0, 1.0];
     let main = feature_input_lane("lane", None);
