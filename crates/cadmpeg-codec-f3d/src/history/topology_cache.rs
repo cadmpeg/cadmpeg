@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Cache the topology indexes used by historical face and edge recipes.
 use super::cache::SnapshotCache;
+use super::face_recipe::FaceRecipeIndex;
 use super::loop_index::LoopIndex;
 use super::selection::EdgeContextIndex;
 use crate::history_records::{AsmHistoricalRelation, AsmHistoricalRow, AsmHistoricalTopology};
@@ -17,6 +18,7 @@ pub(super) struct TopologyQueryCache<'a> {
     pub(super) boundaries: SnapshotCache<'a, AsmHistoricalTopology, FaceBoundaries>,
     pub(super) loops: SnapshotCache<'a, AsmHistoricalTopology, LoopIndex<'a>>,
     pub(super) edge_contexts: SnapshotCache<'a, AsmHistoricalTopology, EdgeContextIndex<'a>>,
+    pub(super) face_recipes: SnapshotCache<'a, AsmHistoricalTopology, FaceRecipeIndex>,
 }
 
 pub(super) struct VertexBoundaryIndex {

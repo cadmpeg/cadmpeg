@@ -3,6 +3,7 @@ use super::{fan_matches, FaceRecipeIndex};
 use crate::history_records::{
     AsmHistoricalCoedge, AsmHistoricalEdge, AsmHistoricalRelation, AsmHistoricalTopology,
 };
+use crate::records::topology::edge_recipe::DesignEdgeRecipeStructure;
 use crate::records::topology::face::{DesignFaceOperand, DesignFaceRecipeNode};
 use cadmpeg_core::serde_erase::json;
 use std::collections::BTreeSet;
@@ -125,6 +126,64 @@ fn bounded_face_nodes_resolve_the_complete_referenced_boundary() {
     assert_eq!(FaceRecipeIndex::new(&topology).resolve(&operand), Some(100));
     assert!(operand.preceding_candidate_faces.is_empty());
     assert!(operand.candidate_faces.is_empty());
+}
+
+/// The standard edge recipe whose end vertices have the face fans `sides`.
+fn edge_recipe(sides: &[&[i32]]) -> DesignEdgeRecipeStructure {
+    let mut program = vec![
+        -1,
+        -1,
+        2,
+        0,
+        -1,
+        1,
+        -1,
+        i32::try_from(sides.len()).unwrap(),
+        -1,
+    ];
+    for side in sides {
+        program.push(i32::try_from(side.len()).unwrap());
+        for ordinal in *side {
+            program.extend([*ordinal, -1]);
+        }
+        program.extend([0, 0, -1]);
+    }
+    crate::test_support::with_decode_context(|ctx| {
+        crate::design::decode::operands::recipe_structure::edge_recipe_structure(ctx, &program)
+            .unwrap()
+            .unwrap()
+    })
+}
+
+#[test]
+fn an_edge_recipe_binds_the_edge_of_operands_zero_and_one_by_its_end_fans() {
+    let index = FaceRecipeIndex::new(&topology());
+    let mut references = operand().recipe_references;
+    // Faces 100 and 101 meet at edge 10, which ends at faces 102 and 103.
+    for (sides, expected) in [
+        ([&[1, 0, 2][..], &[1, 3, 0][..]], &[10][..]),
+        ([&[1, 3, 0][..], &[2, 1, 0][..]], &[10][..]),
+        ([&[1, 0, 2][..], &[1, 0, 2][..]], &[][..]),
+        ([&[1, 0][..], &[1, 3, 0][..]], &[][..]),
+        ([&[1, 0, 4][..], &[1, 3, 0][..]], &[][..]),
+    ] {
+        assert_eq!(
+            index.recipe_edges(&edge_recipe(&sides), &references),
+            expected,
+            "{sides:?}"
+        );
+    }
+    // Faces 102 and 103 meet at edge 15, which ends at faces 100 and 101.
+    references.rotate_left(2);
+    assert_eq!(
+        index.recipe_edges(&edge_recipe(&[&[1, 0, 2], &[1, 3, 0]]), &references),
+        [15]
+    );
+    // An operand that names no live face binds no fan.
+    references[2].candidate_faces.clear();
+    assert!(index
+        .recipe_edges(&edge_recipe(&[&[1, 0, 2], &[1, 3, 0]]), &references)
+        .is_empty());
 }
 
 fn topology_with_four_face_edge() -> AsmHistoricalTopology {

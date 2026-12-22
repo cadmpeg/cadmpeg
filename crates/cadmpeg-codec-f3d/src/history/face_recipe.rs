@@ -3,7 +3,9 @@
 
 use super::cache::SnapshotCache;
 use crate::history_records::{AsmHistoricalRelation, AsmHistoricalTopology};
+use crate::records::dimensions::DesignRecipeReference;
 use crate::records::feature::scope::DesignFeatureKind;
+use crate::records::topology::edge_recipe::DesignEdgeRecipeStructure;
 use crate::records::topology::face::{
     prefix_operand_ordinals, DesignFaceOperand, DesignFaceRecipeStructure,
 };
@@ -464,15 +466,16 @@ impl FaceRecipeIndex {
         Some((ordinals, nodes))
     }
 
-    fn prepare<'a>(
+    /// The faces with a complete boundary that each prefix operand supplies.
+    fn lanes(
         &self,
-        operand: &'a DesignFaceOperand,
+        references: &[DesignRecipeReference],
+        ordinals: &[usize],
         reading: Lanes,
-    ) -> Option<BoundaryRecipe<'a>> {
-        let (ordinals, nodes) = Self::counted(operand)?;
+    ) -> Option<Vec<BTreeSet<i64>>> {
         let mut lanes = Vec::<BTreeSet<i64>>::new();
         let mut named = Vec::<bool>::new();
-        for (reference, &ordinal) in operand.recipe_references.iter().zip(&ordinals) {
+        for (reference, &ordinal) in references.iter().zip(ordinals) {
             if ordinal == lanes.len() {
                 lanes.push(BTreeSet::new());
                 named.push(false);
@@ -493,6 +496,48 @@ impl FaceRecipeIndex {
             }
             named[ordinal] = true;
         }
+        Some(lanes)
+    }
+
+    /// The edges that an edge recipe binds. The recipe is one face-recipe
+    /// node: its edge bounds a face of operand zero and a face of operand
+    /// one, and each side clause is the face fan of one end vertex.
+    pub(super) fn recipe_edges(
+        &self,
+        structure: &DesignEdgeRecipeStructure,
+        references: &[DesignRecipeReference],
+    ) -> Vec<i64> {
+        let node = DesignFaceRecipeStructure {
+            root: 0,
+            prelude: [1, structure.root],
+            sides: structure.sides.clone(),
+            postlude_value: None,
+        };
+        if !node.has_valid_boundary_edge_ordinals(references) {
+            return Vec::new();
+        }
+        let Some(lanes) = prefix_operand_ordinals(references)
+            .and_then(|ordinals| self.lanes(references, &ordinals, Lanes::Any))
+        else {
+            return Vec::new();
+        };
+        let mut edges = self
+            .edge_faces
+            .keys()
+            .copied()
+            .filter(|edge| self.node_matches(&node, *edge, &lanes))
+            .collect::<Vec<_>>();
+        edges.sort_unstable();
+        edges
+    }
+
+    fn prepare<'a>(
+        &self,
+        operand: &'a DesignFaceOperand,
+        reading: Lanes,
+    ) -> Option<BoundaryRecipe<'a>> {
+        let (ordinals, nodes) = Self::counted(operand)?;
+        let lanes = self.lanes(&operand.recipe_references, &ordinals, reading)?;
         let mut candidates = None::<BTreeSet<i64>>;
         for node in &nodes {
             let mut incident = lanes[usize::try_from(node.root).ok()?].clone();
