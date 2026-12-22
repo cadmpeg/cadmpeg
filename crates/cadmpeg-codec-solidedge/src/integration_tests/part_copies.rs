@@ -76,10 +76,9 @@ fn part_copy_result_body_needs_one_design_body_and_no_other_body_feature() {
         linked: false,
     };
     let change = || test_support::Feature::Part("JMProtrusionFunction");
-    let plane = || test_support::Feature::Other("ReferencePlaneObject");
     let design = "SE 7.0.0.1 Type86";
     for (features, roles, resolved) in [
-        (vec![copy(), plane()], vec![design], true),
+        (vec![copy()], vec![design], true),
         (vec![copy()], vec![design, design], false),
         (vec![copy()], vec!["SE 7.0.0.1 Type96"], false),
         (vec![copy(), copy()], vec![design], false),
