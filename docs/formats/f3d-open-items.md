@@ -388,6 +388,18 @@ The class-290 primary paired with class-261 uses the same six-byte fields on its
 
 **Note.** The decoder reports `feature.timeline-owner-competing` or `feature.timeline-owner-unpaired` for the respective cases.
 
+### DR-4284A. Item that consumes the bodies of an unlisted `RemoveBody` scope without one owner
+
+**Question.** Which timeline item consumes the bodies that a `RemoveBody` scope selects when no timeline record lists the scope, and no item, or more than one item, names it?
+
+**Known.** `f3d.md` §3.1 "A `RemoveBody` scope that no timeline record lists" gives the owner of the scope: the one item whose primary record names it by a same-segment reference.
+
+**Need.** A save with an unlisted `RemoveBody` scope that no item or several items name, with the bodies that Fusion lists after each timeline item.
+
+**Conflict.** None.
+
+**Note.** The decoder keeps the bodies in each state of their history that stores their records, and reports `history.state-body-consumer-unresolved`.
+
 ### DR-260. Placement of a pasted copy
 
 **Question.** Where does a pasted copy sit relative to its source body?
