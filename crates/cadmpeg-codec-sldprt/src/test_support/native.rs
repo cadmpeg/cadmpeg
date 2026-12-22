@@ -19,7 +19,7 @@ pub(crate) fn load_under(
 pub(crate) fn sldprt_native(ir: &cadmpeg_ir::CadIr) -> crate::native::SldprtNative {
     load_under(
         ir.native
-            .namespace("sldprt")
+            .namespace_any("sldprt")
             .expect("SLDPRT native namespace"),
         cadmpeg_core::decode::ResourceLimits::default(),
         ir.tolerances.linear,
@@ -36,7 +36,7 @@ pub(crate) fn update_sldprt_native<R>(
     native
         .store(
             &cadmpeg_core::decode::test_support::service_decode_context(),
-            ir.native.namespace_mut(cadmpeg_ir::codec_id!("sldprt")),
+            ir.native.namespace_any_mut(cadmpeg_ir::codec_id!("sldprt")),
         )
         .unwrap();
     result

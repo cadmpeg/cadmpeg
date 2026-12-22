@@ -474,6 +474,7 @@ mod tests {
         fn decode_impl(
             &self,
             ctx: &DecodeContext<'_>,
+            _token: cadmpeg_ir::native::NativeToken,
             _root: View<'_>,
         ) -> Result<Decoded, CodecError> {
             Ok((self.0)(ctx.depth()))

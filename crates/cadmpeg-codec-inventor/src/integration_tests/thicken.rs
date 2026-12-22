@@ -110,7 +110,7 @@ fn thicken_selection_validation_checks_both_references() {
         let mut changed = ir.clone();
         let namespace = changed
             .native
-            .namespace_mut(cadmpeg_ir::codec_id!("inventor"));
+            .namespace_any_mut(cadmpeg_ir::codec_id!("inventor"));
         let mut properties: Vec<serde_json::Value> = namespace
             .arena_as("pm_dc_feature_properties")
             .expect("native properties");
@@ -168,7 +168,7 @@ fn thicken_validation_rejects_control_families_on_the_wrong_classes() {
         let mut changed = ir.clone();
         let namespace = changed
             .native
-            .namespace_mut(cadmpeg_ir::codec_id!("inventor"));
+            .namespace_any_mut(cadmpeg_ir::codec_id!("inventor"));
         let mut properties: Vec<serde_json::Value> = namespace
             .arena_as("pm_dc_feature_properties")
             .expect("native properties");
@@ -319,11 +319,11 @@ fn offset_slot_16_pair_changes_the_boolean_and_preserves_the_length() {
     let backward = &pair[1].1;
     let native = forward
         .native
-        .namespace("inventor")
+        .namespace_any("inventor")
         .expect("forward native");
     let reversed = backward
         .native
-        .namespace("inventor")
+        .namespace_any("inventor")
         .expect("backward native");
     for arena in [
         "pm_dc_features",

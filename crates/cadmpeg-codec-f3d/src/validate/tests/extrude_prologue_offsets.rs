@@ -152,6 +152,43 @@ fn plain_scope_frame_rejects_an_opaque_distance_word_at_23_only() {
 }
 
 #[test]
+fn scope_frame_rejects_side_controls_that_its_extents_cannot_store() {
+    use crate::records::feature::extrude::DesignExtrudeSideControls;
+
+    let with = |extent: DesignExtrudeExtent, value: u32, first: u32| {
+        let mut scope = plain_one_sided_scope(28);
+        let Some(DesignExtrudePrologue::ReferenceAware {
+            side_extent_discriminators,
+            extent: stored,
+            ..
+        }) = scope.extrude_prologue_mut()
+        else {
+            panic!("a reference-aware prologue");
+        };
+        *side_extent_discriminators = [value, 0];
+        *stored = extent;
+        scope
+            .extrude_mut()
+            .expect("an Extrude scope")
+            .extrude_side_controls = Some(DesignExtrudeSideControls {
+            first,
+            second_prefix: 0,
+            second: 0,
+            shape_target: None,
+        });
+        scope
+    };
+    let through_all = DesignExtrudeExtent::OneSidedThroughAll;
+    assert!(!has_invalid_frame(with(through_all, 4, 2)));
+    assert!(has_invalid_frame(with(through_all, 4, 3)));
+    assert!(has_invalid_frame(with(
+        DesignExtrudeExtent::OneSidedDistance,
+        1,
+        2
+    )));
+}
+
+#[test]
 fn typed_scope_starts_its_operation_at_22_or_26() {
     assert!(direct_extrude_operation_valid(100, true, 122));
     assert!(direct_extrude_operation_valid(100, true, 126));

@@ -73,7 +73,7 @@ fn a_profile_normal_part_extrusion_on_an_unresolved_sketch_frame_keeps_its_direc
             let properties = result
                 .ir()
                 .native
-                .namespace("fcstd")
+                .namespace_any("fcstd")
                 .unwrap()
                 .arena_as::<crate::native::PropertyRecord>("properties")
                 .unwrap();

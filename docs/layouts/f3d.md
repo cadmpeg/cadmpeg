@@ -1771,6 +1771,59 @@ Offsets are relative to the mesh operation member's indexed header.
 | 11 | 10 | `zero_run_10` | `bytes[10]` | little | spec | Its indexed header is followed by ten zero bytes and a marked same-segment mesh-body reference at offset 21. |
 | 21 | 11 | `body_reference` | `bytes[11]` | little | spec | a marked same-segment mesh-body reference at offset 21 |
 
+## `inline_mesh_scope`
+
+Spec §3.1 · layout: byte offsets · size: 36 B
+
+Parsed by:
+- `crates/cadmpeg-codec-f3d/src/design/decode/inline_mesh.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 11 | `indexed_header` | `bytes[11]` | little | spec | Its indexed header is followed by ten zero bytes, the u32 mesh count `1` |
+| 11 | 10 | `zero_run_10` | `bytes[10]` | little | spec | Its indexed header is followed by ten zero bytes, the u32 mesh count `1` |
+| 21 | 4 | `mesh_count` | `u32` | little | spec | the u32 mesh count `1` at offset 21 |
+| 25 | 11 | `mesh_reference` | `bytes[11]` | little | spec | the marked mesh-record reference at offset 25 |
+
+## `inline_mesh_record`
+
+Spec §3.1 · layout: byte offsets · size: 113 B
+
+Parsed by:
+- `crates/cadmpeg-codec-f3d/src/design/decode/inline_mesh.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 21 | 48 | `box_corners` | `bytes[48]` | little | spec | as six f64 values at offset 21 |
+| 77 | 11 | `scope_reference` | `bytes[11]` | little | spec | the marked scope reference at offset 77 |
+| 109 | 4 | `coordinate_count` | `u32` | little | spec | the u32 coordinate count `3v` at offset 109 |
+
+Unstated regions:
+
+- `0..21` (21 B): Bytes that the decoder does not read.
+- `69..77` (8 B): Bytes that the decoder does not read.
+- `88..109` (21 B): Bytes that the decoder does not read.
+
+## `inline_mesh_topology`
+
+Spec §3.1 · layout: byte offsets · size: 44 B
+
+Parsed by:
+- `crates/cadmpeg-codec-f3d/src/design/decode/inline_mesh.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 4 | `coordinate_count_copy` | `u32` | little | spec | the coordinate count again at block offset 0 |
+| 8 | 4 | `triangle_count` | `u32` | little | spec | the triangle count `t` at block offset 8 |
+| 28 | 4 | `corner_count` | `u32` | little | spec | the corner count `3t` at block offsets 28 and 40 |
+| 40 | 4 | `corner_count_copy` | `u32` | little | spec | the corner count `3t` at block offsets 28 and 40 |
+
+Unstated regions:
+
+- `4..8` (4 B): Bytes that the decoder does not read.
+- `12..28` (16 B): Bytes that the decoder does not read.
+- `32..40` (8 B): Bytes that the decoder does not read.
+
 ## `mesh_face_groups_scope_prefix`
 
 Spec §3.1 · layout: byte offsets · size: 21 B
@@ -2094,25 +2147,6 @@ Spec §3.1 · layout: byte offsets · size: 51 B
 | 32 | 11 | `offset_owner` | `bytes[11]` | little | spec | the offset owner reference at offset 32 |
 | 43 | 4 | `rebuild_mode` | `u32` | little | spec | a u32 rebuild selector at offset 43 |
 | 47 | 4 | `method` | `u32` | little | spec | a u32 method selector at offset 47 |
-
-Unstated regions:
-
-- `0..21` (21 B): Mesh operation scope prefix.
-
-## `mesh_remesh_scope_fields`
-
-Spec §3.1 · layout: byte offsets · size: 54 B
-
-Offsets are those of the form with a non-null shape-preservation reference.
-
-| Offset | Size | Field | Type | Endian | Src | Meaning |
-| -----: | ---: | ----- | ---- | ------ | --- | ------- |
-| 21 | 2 | `zero_run_2` | `bytes[2]` | little | spec | A `MeshRemesh` scope stores two zero bytes at offset 21 |
-| 23 | 4 | `distribution` | `u32` | little | spec | a u32 distribution selector at offset 23 |
-| 27 | 11 | `shape_preservation_owner` | `bytes[11]` | little | spec | the shape-preservation owner reference at offset 27 |
-| 38 | 1 | `zero_byte` | `u8` | little | spec | a zero byte at offset 38 · value `0` |
-| 39 | 11 | `edge_length_owner` | `bytes[11]` | little | spec | the edge-length owner reference at offset 39 |
-| 50 | 4 | `one_word` | `u32` | little | spec | a u32 `1` at offset 50 · value `1` |
 
 Unstated regions:
 
@@ -3701,12 +3735,16 @@ Offsets are relative to the result-operation u32 of the Sweep scope.
 | 5 | 4 | `lead_word` | `u32` | little | spec | a u32 `3` · value `3` |
 | 9 | 2 | `zero_pair` | `bytes[2]` | little | spec | two zero bytes follow the result-operation u32 · value `[0, 0]` |
 | 11 | 1 | `solid_flag` | `u8` | little | spec | the next byte is the solid flag |
+| 12 | 1 | `rail_scaling_first` | `u8` | little | spec | The bytes at 12 and 13 then give the profile scaling |
+| 13 | 1 | `rail_scaling_second` | `u8` | little | spec | The bytes at 12 and 13 then give the profile scaling |
+| 94 | 1 | `rail_reference` | `u8` | little | spec | a nullable reference at 94 bytes after the result-operation u32 names the guide-rail group |
 | 128 | 4 | `orientation` | `u32` | little | spec | stores the section orientation as a u32 at 128 bytes after |
 | 132 | 4 | `orientation_follow` | `u32` | little | spec | A u32 `1` follows the orientation u32 · value `1` |
 
 Unstated regions:
 
-- `12..128` (116 B): Marked references of the scope body.
+- `14..94` (80 B): Marked references of the scope body.
+- `95..128` (33 B): Marked references of the scope body.
 
 ## `two_lane_sweep_controls`
 
@@ -4140,7 +4178,7 @@ Parsed by:
 | 0 | 11 | `indexed_header` | `bytes[11]` | little | spec | An indexed Design record header is `u32 class_tag_length` |
 | 11 | 10 | `zero_run_10` | `bytes[10]` | little | spec | In the plain form of a group, bytes 11 through 20 of the primary record are zero |
 | 21 | 4 | `ordinal` | `u32` | little | spec | offset 21 stores the u32 group ordinal |
-| 25 | 1 | `flag` | `u8` | little | spec | A one-byte flag, `0` or `1`, follows the ordinal |
+| 25 | 1 | `flag` | `u8` | little | spec | A one-byte flag follows the ordinal |
 | 26 | 4 | `member_count` | `u32` | little | spec | A u32 member count `N`, `N` not zero, follows the flag |
 
 ## `timeline_group_marked_prefix`
@@ -4157,7 +4195,7 @@ Parsed by:
 | 20 | 1 | `marker` | `u8` | little | spec | byte 20 is `0x01` |
 | 21 | 4 | `zero_u32` | `bytes[4]` | little | spec | bytes 21 through 24 are zero |
 | 25 | 4 | `ordinal` | `u32` | little | spec | offset 25 stores the u32 group ordinal |
-| 29 | 1 | `flag` | `u8` | little | spec | A one-byte flag, `0` or `1`, follows the ordinal |
+| 29 | 1 | `flag` | `u8` | little | spec | A one-byte flag follows the ordinal |
 | 30 | 4 | `member_count` | `u32` | little | spec | A u32 member count `N`, `N` not zero, follows the flag |
 
 ## `timeline_owned_base_feature_typed_body_entry`
@@ -5612,7 +5650,8 @@ Parsed by:
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
 | 0 | 4 | `first_side_extent` | `u32` | little | spec | A first-side value other than `2` |
-| 4 | 5 | `zero_run_5` | `bytes[5]` | little | spec | is followed by five zero bytes |
+| 4 | 1 | `separator` | `u8` | little | spec | is followed by one zero byte, a u32 control word at first-side offset `+5` |
+| 5 | 4 | `control` | `u32` | little | spec | is followed by one zero byte, a u32 control word at first-side offset `+5` |
 | 9 | 4 | `target_option` | `u32` | little | spec | the u32 target option at first-side offset `+9` |
 | 13 | 4 | `second_side_extent` | `u32` | little | spec | the second-side value at first-side offset `+13` |
 
@@ -9558,14 +9597,14 @@ Unstated regions:
 
 Spec §3.1 · layout: byte offsets · size: 40 B
 
-The entry kind is 2 with typed references, and 3 or 2 with compact references. The traversal flag is the first of the three operands; DR-124 tracks its reading in typed entries.
+The entry kind is 0 or 2 with typed references, and 3 or 2 with compact references. The traversal flag is the first of the three operands; DR-124 tracks its reading in typed entries.
 
 Parsed by:
 - `crates/cadmpeg-codec-f3d/src/design/decode/operands.rs`
 
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
-| 0 | 4 | `kind` | `u32` | little | spec | Each entry is u32 `2`, the u64 sketch-curve primary identity |
+| 0 | 4 | `kind` | `u32` | little | spec | Each entry is u32 `0` or `2`, the u64 sketch-curve primary identity |
 | 4 | 8 | `primary_id` | `u64` | little | spec | the u64 sketch-curve primary identity |
 | 12 | 8 | `secondary_id` | `u64` | little | spec | the u64 sketch-curve secondary identity |
 | 20 | 4 | `traversal_flag` | `u32` | little | spec | The first operand of a compact entry is its traversal flag. |
@@ -13379,6 +13418,38 @@ Parsed by:
 | 183 | 1 | `scope_separator` | `u8` | little | spec | The compact spacing direction form is a 195-byte frame. |
 | 184 | 11 | `scope_reference` | `bytes[11]` | little | spec | The compact spacing direction form is a 195-byte frame. |
 
+## `rectangular_pattern_typed_compact_spacing_direction_record`
+
+Spec §Assembly operands · layout: byte offsets · size: 395 B
+
+Parsed by:
+- `crates/cadmpeg-codec-f3d/src/design/decode/scopes/pattern.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 11 | `indexed_header` | `bytes[11]` | little | spec | The typed compact spacing direction form is a 395-byte frame. |
+| 11 | 10 | `zero_run_10` | `bytes[10]` | little | spec | The typed compact spacing direction form is a 395-byte frame. |
+| 21 | 4 | `selection_kind` | `u32` | little | spec | The typed compact spacing direction form is a 395-byte frame. |
+| 25 | 24 | `origin` | `f64[3]` | little | spec | The typed compact spacing direction form is a 395-byte frame. |
+| 49 | 24 | `displacement` | `f64[3]` | little | spec | The typed compact spacing direction form is a 395-byte frame. |
+| 73 | 16 | `zero_run_16` | `bytes[16]` | little | spec | The typed compact spacing direction form is a 395-byte frame. |
+| 89 | 4 | `entity_kind` | `u32` | little | spec | The typed compact spacing direction form is a 395-byte frame. |
+| 93 | 4 | `selection_count` | `u32` | little | spec | The typed compact spacing direction form is a 395-byte frame. |
+| 97 | 51 | `selection_reference` | `bytes[51]` | little | spec | The typed compact spacing direction form is a 395-byte frame. |
+| 148 | 2 | `zero_run_2` | `bytes[2]` | little | spec | The typed compact spacing direction form is a 395-byte frame. |
+| 150 | 4 | `auxiliary_count` | `u32` | little | spec | The typed compact spacing direction form is a 395-byte frame. |
+| 154 | 51 | `auxiliary_reference` | `bytes[51]` | little | spec | The typed compact spacing direction form is a 395-byte frame. |
+| 205 | 8 | `role` | `u64` | little | spec | The typed compact spacing direction form is a 395-byte frame. |
+| 213 | 10 | `zero_run_after_role` | `bytes[10]` | little | spec | The typed compact spacing direction form is a 395-byte frame. |
+| 223 | 4 | `opaque_index` | `u32` | little | spec | The typed compact spacing direction form is a 395-byte frame. |
+| 227 | 8 | `opaque_scalar` | `f64` | little | spec | The typed compact spacing direction form is a 395-byte frame. |
+| 235 | 4 | `opaque_index_repeat` | `u32` | little | spec | The typed compact spacing direction form is a 395-byte frame. |
+| 239 | 51 | `index_plus_two_reference` | `bytes[51]` | little | spec | The typed compact spacing direction form is a 395-byte frame. |
+| 290 | 2 | `separator_zero_run` | `bytes[2]` | little | spec | The typed compact spacing direction form is a 395-byte frame. |
+| 292 | 51 | `index_plus_one_reference` | `bytes[51]` | little | spec | The typed compact spacing direction form is a 395-byte frame. |
+| 343 | 1 | `scope_separator` | `u8` | little | spec | The typed compact spacing direction form is a 395-byte frame. |
+| 344 | 51 | `scope_reference` | `bytes[51]` | little | spec | The typed compact spacing direction form is a 395-byte frame. |
+
 ## `rectangular_pattern_compact_extent_direction_record`
 
 Spec §Assembly operands · layout: byte offsets · size: 196 B
@@ -14908,32 +14979,27 @@ Parsed by:
 
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
-| 0 | 1 | `marker` | `u8` | little | spec | byte `1`, eight lock bytes · value `1` |
+| 0 | 1 | `marker` | `u8` | little | spec | Each slot is a u32 count, `0` or `1` · value `1` |
 | 4 | 1 | `locked` | `u8` | little | spec | stores the lock byte at entry offset 4 |
 | 21 | 4 | `code` | `u32` | little | spec | Entry offset 21 stores the u32 freedom code |
 
 Unstated regions:
 
-- `1..4` (3 B): Lock bytes before the lock byte at offset 4; zero.
-- `5..21` (16 B): Zero lock bytes after offset 4, the f64 π, and the u32 word. A word-`1` entry stores an f64 after the code.
+- `1..4` (3 B): High bytes of the u32 slot count; zero.
+- `5..21` (16 B): The empty expression, the first f64, and the u32 word. An f64 value follows the code.
 
 ## `assembly_motion_suffix`
 
-Spec §Assembly operands · layout: byte offsets · size: 64 B
+Spec §Assembly operands · layout: byte offsets · size: 6 B
 
 Parsed by:
-- `crates/cadmpeg-codec-f3d/src/design/decode/joint_motion.rs`
+- `crates/cadmpeg-codec-f3d/src/design/decode/joint_motion/entries.rs`
 
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
-| 0 | 1 | `suppressed` | `u8` | little | spec | Suffix offset 0 stores the |
-| 1 | 1 | `joint_type` | `u8` | little | spec | stores the joint type |
+| 0 | 1 | `suppressed` | `u8` | little | spec | State offset 0 stores the |
+| 1 | 4 | `ordinal` | `u32` | little | spec | stores the u32 joint ordinal |
 | 5 | 1 | `light_bulb` | `u8` | little | spec | Offset 5 stores the light-bulb byte |
-
-Unstated regions:
-
-- `2..5` (3 B): Zero bytes.
-- `6..64` (58 B): Suffix remainder after the light-bulb byte.
 
 ## `motion_link_rotation_scope`
 
@@ -17742,7 +17808,9 @@ The one-input form. Each further input reference adds 11 bytes after the first o
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
 | 48 | 1 | `prefix_marker` | `u8` | little | spec | The version-16 placement carrier stores 37 zero bytes |
 | 49 | 11 | `construction_reference` | `bytes[11]` | little | spec | The version-16 placement carrier stores 37 zero bytes |
-| 60 | 9 | `reference_suffix` | `bytes[9]` | little | spec | The version-16 placement carrier stores 37 zero bytes · value `[0, 0, 0, 0, 0, 0, 0, 0, 0]` |
+| 60 | 7 | `reference_suffix` | `bytes[7]` | little | spec | The version-16 placement carrier stores 37 zero bytes · value `[0, 0, 0, 0, 0, 0, 0]` |
+| 67 | 1 | `z_flip` | `u8` | little | spec | The version-16 placement carrier stores 37 zero bytes |
+| 68 | 1 | `identity_marker` | `u8` | little | spec | The version-16 placement carrier stores 37 zero bytes · value `0` |
 | 69 | 128 | `matrix` | `f64[16]` | little | spec | The version-16 placement carrier stores 37 zero bytes |
 | 285 | 4 | `input_count` | `u32` | little | spec | It stores a u32 input count `C` at offset 285 |
 | 289 | 11 | `first_input_reference` | `bytes[11]` | little | spec | It stores a u32 input count `C` at offset 285 |
@@ -17753,6 +17821,28 @@ Unstated regions:
 - `0..48` (48 B): Carrier fields outside the solved-frame prefix, the input run and the backlink.
 - `197..285` (88 B): Carrier fields outside the solved-frame prefix, the input run and the backlink.
 - `300..377` (77 B): Carrier fields outside the solved-frame prefix, the input run and the backlink.
+
+## `coordinate_system_direct_carrier_v16`
+
+Spec §3.1 · layout: byte offsets · size: 410 B
+
+The one-input form. Each further input reference adds 11 bytes after the first one, and the scope backlink is the final 11 bytes.
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 48 | 1 | `prefix_marker` | `u8` | little | spec | A `CoordinateSystem` scope stores its solved frame in a version-16 placement carrier |
+| 49 | 11 | `construction_reference` | `bytes[11]` | little | spec | A `CoordinateSystem` scope stores its solved frame in a version-16 placement carrier |
+| 60 | 9 | `reference_suffix` | `bytes[9]` | little | spec | A `CoordinateSystem` scope stores its solved frame in a version-16 placement carrier · value `[0, 0, 0, 0, 0, 0, 0, 0, 0]` |
+| 69 | 128 | `matrix` | `f64[16]` | little | spec | A `CoordinateSystem` scope stores its solved frame in a version-16 placement carrier |
+| 307 | 4 | `input_count` | `u32` | little | spec | A `CoordinateSystem` scope stores its solved frame in a version-16 placement carrier |
+| 311 | 11 | `first_input_reference` | `bytes[11]` | little | spec | A `CoordinateSystem` scope stores its solved frame in a version-16 placement carrier |
+| 399 | 11 | `scope_backlink` | `bytes[11]` | little | derived | The one-input carrier length 399 + 11 minus 11. |
+
+Unstated regions:
+
+- `0..48` (48 B): Carrier fields outside the solved-frame prefix, the input run and the backlink.
+- `197..307` (110 B): Carrier fields outside the solved-frame prefix, the input run and the backlink.
+- `322..399` (77 B): Carrier fields outside the solved-frame prefix, the input run and the backlink.
 
 ## `assembly_ownerless_as_built_scope_378`
 

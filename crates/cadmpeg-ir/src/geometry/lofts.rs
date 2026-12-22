@@ -672,6 +672,10 @@ where
 
     fn json_schema(generator: &mut schemars::SchemaGenerator) -> schemars::Schema {
         let mut schema = Vec::<CompoundLoftScale<R, V>>::json_schema(generator);
+        schema.insert(
+            "description".into(),
+            "A bounded list of compound-loft scales.".into(),
+        );
         schema.insert("maxItems".into(), CAPACITY.into());
         schema
     }
