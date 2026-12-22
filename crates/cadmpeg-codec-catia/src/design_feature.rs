@@ -365,6 +365,7 @@ fn principal_plane_candidate<'a>(
         .all(|record| {
             record.class_name() == Some(class_name)
                 && record.class_entry() == Some(class_entry)
+                && record.declared_name == first.declared_name
                 && complete_empty_declaration(record, &object.id, object.owner_entity_id)
         })
         .then_some(PrincipalPlaneCandidate {

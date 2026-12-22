@@ -427,6 +427,14 @@ impl CatiaNative {
                     .owner_entity_id()
                     .map(|owner| design_object_id(graph.byte_offset, owner));
                 let paired_entity = graph_entities.get(ordinal).copied();
+                let expected_class_ref =
+                    if object_graph::separator_kind_code(&record.head).is_some() {
+                        paired_entity
+                            .and_then(|entity| entity.compact_class.as_ref())
+                            .map(|class| class.ordinal)
+                    } else {
+                        expected_head_roles.class_ref
+                    };
                 let expected_storage = record
                     .storage_ref()
                     .and_then(|identity| record_indices.get(&identity))
@@ -452,10 +460,7 @@ impl CatiaNative {
                 if usize::try_from(record.ordinal).ok() != Some(ordinal)
                     || record.owner != expected_owner
                     || (record.class_ref(), record.storage_ref())
-                        != (
-                            expected_head_roles.class_ref,
-                            expected_head_roles.storage_ref,
-                        )
+                        != (expected_class_ref, expected_head_roles.storage_ref)
                     || record.design_object != expected_design_object
                     || record.entity_record() != paired_entity.map(|entity| entity.id.as_str())
                     || record.entity_id() != paired_entity.map(|entity| entity.entity_id)

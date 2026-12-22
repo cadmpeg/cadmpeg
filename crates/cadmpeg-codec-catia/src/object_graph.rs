@@ -1541,7 +1541,11 @@ fn decode_head(bytes: &[u8]) -> Vec<HeadToken> {
             tokens.push(HeadToken::NullHandle);
             at += 4;
         } else if let Some(reference) = wide_reference {
-            tokens.push(HeadToken::Reference(reference));
+            tokens.push(if reference == u32::MAX {
+                HeadToken::NullHandle
+            } else {
+                HeadToken::Reference(reference)
+            });
             at += 5;
         } else if (0xd1..=0xe4).contains(&byte) && at + 1 < bytes.len() {
             tokens.push(HeadToken::Reference(

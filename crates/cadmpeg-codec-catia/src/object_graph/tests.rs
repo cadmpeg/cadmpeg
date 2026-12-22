@@ -67,10 +67,10 @@ fn payload_field_retained_limit_refuses_json_record() {
 }
 use crate::test_support::test_container::surface_alias_stream;
 use crate::test_support::test_object_graph::{
-    catalog_stream, entity_table_record, inline_object_graph_record,
+    catalog_stream, entity_backed_object_graph, inline_object_graph_record,
     object_graph_ambiguous_3c_stream, object_graph_bulk_table_stream, object_graph_from_records,
-    object_graph_record, object_graph_stream, object_graph_vm_stream,
-    sequential_entity_backed_object_graph, value_block_stream,
+    object_graph_record, object_graph_stream, object_graph_vm_stream, owned_separator_fields,
+    separator_head, sequential_entity_backed_object_graph, value_block_stream,
 };
 
 use super::parse;
@@ -97,7 +97,7 @@ fn outer_object_graph_parser_reads_nested_heads_and_payload_fields() {
     let graph = parse(&object_graph_stream()).unwrap();
     assert_eq!(graph.records.len(), 2);
     assert_eq!(owner_ref(&graph.records[0]), Some(2));
-    assert_eq!(graph.records[0].roles().class_ref, Some(3));
+    assert_eq!(graph.records[0].roles().class_ref, None);
     assert_eq!(graph.records[0].roles().storage_ref, Some(4));
     assert_eq!(graph.records[0].subtype(), PayloadSubtype::Mixed);
     assert!(matches!(
@@ -122,7 +122,7 @@ fn outer_object_graph_uses_the_unique_length_closing_child_frame() {
             &[0x04, 0x01, 0x7c, 0x0a, 0xff, 0xff, 0xff, 0xff, 0x82, 0x83],
             &[0xfe],
         ),
-        object_graph_record(&[0x04, 0x01, 0x82, 0x84], &[0xfe]),
+        object_graph_record(&separator_head(0x04, 0xa4, 2, None), &[0xfe]),
     ];
     let graph = parse(&object_graph_from_records(&records)).expect("length-closing object payload");
     assert_eq!(graph.records.len(), 2);
@@ -139,7 +139,7 @@ fn outer_object_graph_uses_the_unique_length_closing_child_frame() {
 
 #[test]
 fn outer_object_graph_rejects_ambiguous_length_closing_child_frames() {
-    let mut first = object_graph_record(&[0x04, 0x01, 0x82, 0x83], &[0xfe]);
+    let mut first = object_graph_record(&separator_head(0x04, 0xa3, 2, None), &[0xfe]);
     let fake = 8;
     first.splice(fake..fake, [0x7c, 0x0a, 0, 0, 0, 0]);
     let closing_len = u32::try_from(first.len() - fake).expect("fixture child length");
@@ -147,7 +147,7 @@ fn outer_object_graph_rejects_ambiguous_length_closing_child_frames() {
     let record_len = u32::try_from(first.len()).expect("fixture record length");
     first[2..6].copy_from_slice(&record_len.to_le_bytes());
 
-    let second = object_graph_record(&[0x04, 0x01, 0x82, 0x84], &[0xfe]);
+    let second = object_graph_record(&separator_head(0x04, 0xa4, 2, None), &[0xfe]);
     assert!(parse(&object_graph_from_records(&[first, second])).is_none());
 }
 
@@ -164,8 +164,10 @@ fn outer_object_graph_requires_records_to_cover_the_root_extent() {
 #[test]
 fn outer_object_graph_requires_a_final_payload_terminator() {
     for payload in [&[0xfe, 0xaa][..], &[0xe5, 1, 0, 0, 0, 0xfe][..]] {
-        let bytes =
-            object_graph_from_records(&[object_graph_record(&[0x04, 0x01, 0x81, 0x81], payload)]);
+        let bytes = object_graph_from_records(&[object_graph_record(
+            &separator_head(0x04, 0xa1, 1, None),
+            payload,
+        )]);
         assert!(parse(&bytes).is_none());
     }
 }
@@ -249,10 +251,10 @@ fn object_graph_payload_reads_tagged_fixed_width_references() {
 fn object_graph_lists_retain_direct_fixed_width_references() {
     let bytes = object_graph_from_records(&[
         object_graph_record(
-            &[0x04, 0x01, 0x81, 0x81],
+            &separator_head(0x04, 0xa1, 1, None),
             &[0x3b, 0x81, 0x32, 2, 0, 0, 0, 0xfe],
         ),
-        object_graph_record(&[0x04, 0x01, 0x82, 0x81], &[0xfe]),
+        object_graph_record(&separator_head(0x04, 0xa1, 2, None), &[0xfe]),
     ]);
     let native = crate::native::CatiaNative::decode(&bytes);
 
@@ -284,13 +286,15 @@ fn outer_object_graph_requires_a_stored_head_lead() {
 
 #[test]
 fn outer_object_graph_accepts_one_length_closed_record() {
-    let bytes =
-        object_graph_from_records(&[object_graph_record(&[0x04, 0x01, 0x81, 0x81], &[0xfe])]);
+    let bytes = object_graph_from_records(&[object_graph_record(
+        &separator_head(0x04, 0xa1, 1, None),
+        &[0xfe],
+    )]);
     let graph = parse(&bytes).expect("one-record object graph");
 
     assert_eq!(graph.records.len(), 1);
     assert_eq!(owner_ref(&graph.records[0]), Some(1));
-    assert_eq!(graph.records[0].roles().class_ref, Some(1));
+    assert_eq!(graph.records[0].roles().class_ref, None);
     assert_eq!(
         graph.records[0].subtype(),
         crate::object_graph::PayloadSubtype::Empty
@@ -299,7 +303,7 @@ fn outer_object_graph_accepts_one_length_closed_record() {
 
 #[test]
 fn outer_object_graph_preserves_inline_records() {
-    let nested = object_graph_record(&[0x04, 0x01, 0x81, 0x81], &[0xfe]);
+    let nested = object_graph_record(&separator_head(0x04, 0xa1, 1, None), &[0xfe]);
     let inline = inline_object_graph_record(&[
         0x10, 0xfe, 0xd3, 0x77, 0x82, 0xf2, 0xf0, 0x82, 0xd3, 0x5f, 0x81, 0x06,
     ]);
@@ -388,7 +392,7 @@ fn paired_entity_table_admits_an_opaque_childless_object_record() {
 #[test]
 fn object_graph_payload_lists_keep_direct_fixed_width_atoms() {
     let bytes = object_graph_from_records(&[object_graph_record(
-        &[0x04, 0x01, 0x81, 0x81],
+        &separator_head(0x04, 0xa1, 1, None),
         &[0x3b, 0x81, 0x80, 0x78, 0x56, 0x34, 0x12, 0xfe],
     )]);
     let graph = parse(&bytes).expect("fixed-width list atom");
@@ -412,7 +416,7 @@ fn object_graph_payload_lists_keep_direct_fixed_width_atoms() {
 #[test]
 fn object_graph_payload_preserves_nonterminal_fe_atoms() {
     let bytes = object_graph_from_records(&[object_graph_record(
-        &[0x04, 0x01, 0x81, 0x81],
+        &separator_head(0x04, 0xa1, 1, None),
         &[0x85, 0x81, 0xfe, 0x81, 0xfe],
     )]);
     let graph = parse(&bytes).expect("interior FE atom");
@@ -422,7 +426,7 @@ fn object_graph_payload_preserves_nonterminal_fe_atoms() {
         [
             crate::object_graph::PayloadField::Atom { value: 5, .. },
             crate::object_graph::PayloadField::Reference {
-                value: 0xfe,
+                value: 0xfd,
                 offset: 1,
             },
             crate::object_graph::PayloadField::Atom { value: 0x81, .. },
@@ -434,7 +438,7 @@ fn object_graph_payload_preserves_nonterminal_fe_atoms() {
 #[test]
 fn object_graph_payload_lists_preserve_nonterminal_fe_atoms() {
     let bytes = object_graph_from_records(&[object_graph_record(
-        &[0x04, 0x01, 0x81, 0x81],
+        &separator_head(0x04, 0xa1, 1, None),
         &[0x3b, 0x82, 0xfe, 0x85, 0xfe],
     )]);
     let graph = parse(&bytes).expect("interior FE list atom");
@@ -464,20 +468,20 @@ fn object_graph_payload_lists_preserve_nonterminal_fe_atoms() {
 #[test]
 fn outer_object_graph_keeps_adjacent_compact_head_references_separate() {
     let bytes = object_graph_from_records(&[object_graph_record(
-        &[0x04, 0x01, 0x81, 0x83, 0x84],
+        &separator_head(0x04, 0xa3, 1, Some(4)),
         &[0xfe],
     )]);
     let graph = parse(&bytes).expect("compact object head");
     let record = &graph.records[0];
 
     assert_eq!(owner_ref(record), Some(1));
-    assert_eq!(record.roles().class_ref, Some(3));
+    assert_eq!(record.roles().class_ref, None);
     assert_eq!(record.roles().storage_ref, Some(4));
     assert_eq!(
         &record.head()[2..],
         [
+            crate::object_graph::HeadToken::Reference(0x23),
             crate::object_graph::HeadToken::Reference(1),
-            crate::object_graph::HeadToken::Reference(3),
             crate::object_graph::HeadToken::Reference(4),
         ]
     );
@@ -486,7 +490,7 @@ fn outer_object_graph_keeps_adjacent_compact_head_references_separate() {
 #[test]
 fn outer_object_graph_does_not_slide_head_roles_across_null_handles() {
     let bytes = object_graph_from_records(&[object_graph_record(
-        &[0x04, 0x01, 0x82, 0xff, 0xff, 0xff, 0xff, 0x83],
+        &[0x04, 0x01, 0xa3, 0x83, 0xff, 0xff, 0xff, 0xff, 0x83],
         &[0xfe],
     )]);
     let graph = parse(&bytes).expect("null-interrupted object head");
@@ -987,12 +991,12 @@ fn object_graph_payload_reads_fixed_width_escaped_values() {
 
     let records = [
         object_graph_record(
-            &[0x04, 0x01, 0x81, 0x83],
+            &separator_head(0x04, 0xa3, 1, None),
             &[
                 0x80, 0x78, 0x56, 0x34, 0x12, 0x32, 2, 0, 0, 0, 0x32, 0xef, 0xcd, 0xab, 0x89, 0xfe,
             ],
         ),
-        object_graph_record(&[0x04, 0x01, 0x81, 0x84], &[0xfe]),
+        object_graph_record(&separator_head(0x04, 0xa4, 1, None), &[0xfe]),
     ];
     let bytes = object_graph_from_records(&records);
     let graph = parse(&bytes).expect("fixed-width object payload");
@@ -1043,7 +1047,7 @@ fn object_graph_payload_reads_fixed_width_escaped_values() {
 fn incomplete_object_payload_tags_do_not_consume_the_terminator() {
     for tag in [0x81, 0x3a, 0x39, 0x7a] {
         let bytes = object_graph_from_records(&[object_graph_record(
-            &[0x04, 0x01, 0x81, 0x81],
+            &separator_head(0x04, 0xa1, 1, None),
             &[tag, 0xfe],
         )]);
         let graph = parse(&bytes).expect("terminated tagged payload");
@@ -1070,8 +1074,11 @@ fn incomplete_object_payload_tags_do_not_consume_the_terminator() {
 #[test]
 fn incomplete_object_lists_do_not_assert_reference_links() {
     let bytes = object_graph_from_records(&[
-        object_graph_record(&[0x04, 0x01, 0x81, 0x81], &[0x3b, 0x83, 0x81, 0x82, 0xfe]),
-        object_graph_record(&[0x04, 0x01, 0x82, 0x81], &[0xfe]),
+        object_graph_record(
+            &separator_head(0x04, 0xa1, 1, None),
+            &[0x3b, 0x83, 0x81, 0x83, 0xfe],
+        ),
+        object_graph_record(&separator_head(0x04, 0xa1, 2, None), &[0xfe]),
     ]);
     let native = crate::native::CatiaNative::decode(&bytes);
 
@@ -1094,10 +1101,10 @@ fn incomplete_object_lists_do_not_assert_reference_links() {
 fn incomplete_object_list_tags_do_not_consume_the_payload_terminator() {
     let bytes = object_graph_from_records(&[
         object_graph_record(
-            &[0x04, 0x01, 0x81, 0x81],
-            &[0x3b, 0x82, 0x81, 0x82, 0x81, 0xfe],
+            &separator_head(0x04, 0xa1, 1, None),
+            &[0x3b, 0x82, 0x81, 0x83, 0x81, 0xfe],
         ),
-        object_graph_record(&[0x04, 0x01, 0x82, 0x81], &[0xfe]),
+        object_graph_record(&separator_head(0x04, 0xa1, 2, None), &[0xfe]),
     ]);
     let native = crate::native::CatiaNative::decode(&bytes);
     let record = &native.object_graphs[0].records[0];
@@ -1123,7 +1130,7 @@ fn incomplete_object_list_tags_do_not_consume_the_payload_terminator() {
 #[test]
 fn incomplete_object_list_headers_do_not_consume_the_payload_terminator() {
     let bytes = object_graph_from_records(&[object_graph_record(
-        &[0x04, 0x01, 0x81, 0x81],
+        &separator_head(0x04, 0xa1, 1, None),
         &[0x3b, 0xfe],
     )]);
     let native = crate::native::CatiaNative::decode(&bytes);
@@ -1160,12 +1167,10 @@ fn outer_object_graph_resolves_class_names_from_following_schema() {
     let graph = parse(&bytes).expect("object graph with schema");
     assert_eq!(graph.total_len, graph_len);
     assert_eq!(graph.catalog_pos, Some(catalog_pos));
-    assert_eq!(graph.records[0].roles().class_ref, Some(3));
-    assert_eq!(graph.records[1].roles().class_ref, Some(4));
-    let mut native_bytes = entity_table_record(1);
-    native_bytes.extend(entity_table_record(2));
-    native_bytes.push(0xde);
-    native_bytes.extend_from_slice(&bytes);
+    assert_eq!(graph.records[0].roles().class_ref, None);
+    assert_eq!(graph.records[1].roles().class_ref, None);
+    let mut native_bytes = entity_backed_object_graph(&owned_separator_fields(), &[1, 2]);
+    native_bytes.extend_from_slice(&bytes[graph_len..]);
     let native = crate::native::CatiaNative::decode(&native_bytes);
     assert_eq!(
         native.object_graphs[0].catalog,
@@ -1215,8 +1220,10 @@ fn outer_object_graph_parser_preserves_every_root() {
 
 #[test]
 fn outer_object_graph_suppresses_roots_inside_framed_payloads() {
-    let nested =
-        object_graph_from_records(&[object_graph_record(&[0x04, 0x01, 0x81, 0x81], &[0xfe])]);
+    let nested = object_graph_from_records(&[object_graph_record(
+        &separator_head(0x04, 0xa1, 1, None),
+        &[0xfe],
+    )]);
     let mut payload = vec![0xe5];
     payload.extend_from_slice(
         &u32::try_from(nested.len())
@@ -1225,8 +1232,10 @@ fn outer_object_graph_suppresses_roots_inside_framed_payloads() {
     );
     payload.extend_from_slice(&nested);
     payload.push(0xfe);
-    let outer =
-        object_graph_from_records(&[object_graph_record(&[0x04, 0x01, 0x81, 0x81], &payload)]);
+    let outer = object_graph_from_records(&[object_graph_record(
+        &separator_head(0x04, 0xa1, 1, None),
+        &payload,
+    )]);
 
     let graphs = parse_all(&outer);
     assert_eq!(graphs.len(), 1);
@@ -1236,8 +1245,8 @@ fn outer_object_graph_suppresses_roots_inside_framed_payloads() {
 #[test]
 fn outer_object_graph_resolves_paged_class_ordinals() {
     let records = [
-        object_graph_record(&[0x14, 0x01, 0x82, 0xd1, 0x88], &[0xfe]),
-        object_graph_record(&[0x04, 0x01, 0x82], &[0xfe]),
+        object_graph_record(&[0x12, 0x82, 0xd1, 0x88], &[0xfe]),
+        object_graph_record(&separator_head(0x04, 0xa3, 2, None), &[0xfe]),
     ];
     let mut bytes = object_graph_from_records(&records);
     let mut names = vec!["field"; 138];
@@ -1263,8 +1272,8 @@ fn object_graph_payload_does_not_consume_terminator_as_fixed_width_atom_data() {
     use crate::object_graph::PayloadField;
 
     let bytes = object_graph_from_records(&[object_graph_record(
-        &[0x04, 0x01, 0x81, 0x83],
-        &[0x8d, 0x80, 0x8f, 0x81, 0x8b, 0xfe],
+        &separator_head(0x04, 0xa3, 1, None),
+        &[0x8d, 0x80, 0x8f, 0x81, 0x8c, 0xfe],
     )]);
     let graph = parse(&bytes).expect("terminator-bounded object payload");
 
@@ -1297,7 +1306,7 @@ fn object_graph_payload_does_not_consume_terminator_as_paged_atom_data() {
     use crate::object_graph::PayloadField;
 
     let bytes = object_graph_from_records(&[object_graph_record(
-        &[0x04, 0x01, 0x81, 0x83],
+        &separator_head(0x04, 0xa3, 1, None),
         &[0x8d, 0xd2, 0xfe],
     )]);
     let graph = parse(&bytes).expect("terminator-bounded paged atom");
@@ -1316,6 +1325,21 @@ fn object_graph_payload_does_not_consume_terminator_as_paged_atom_data() {
             PayloadField::Terminator,
         ]
     );
+}
+
+#[test]
+fn separator_head_with_a_null_owner_handle_has_no_owner() {
+    use crate::object_graph::{head_roles, HeadToken};
+
+    let bytes = object_graph_record(
+        &[0x14, 0x01, 0xa3, 0x80, 0xff, 0xff, 0xff, 0xff, 0x83],
+        &[0xfe],
+    );
+    let graph = parse(&object_graph_from_records(&[bytes])).expect("null owner record");
+    let head = graph.records[0].head();
+    assert_eq!(head.get(3), Some(&HeadToken::NullHandle));
+    let roles = head_roles(0x14, head);
+    assert_eq!((roles.owner, roles.storage_ref), (None, None));
 }
 
 #[test]
@@ -1394,7 +1418,7 @@ fn object_graph_payload_keeps_3c_as_literal_when_no_bulk_extent_is_possible() {
     use crate::object_graph::PayloadField;
 
     let bytes = object_graph_from_records(&[object_graph_record(
-        &[0x04, 0x01, 0x81, 0x83],
+        &separator_head(0x04, 0xa3, 1, None),
         &[0x3c, 0xfe],
     )]);
     let graph = parse(&bytes).expect("literal 3c payload");
