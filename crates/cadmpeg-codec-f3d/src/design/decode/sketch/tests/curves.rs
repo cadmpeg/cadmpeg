@@ -1286,6 +1286,9 @@ fn an_inline_guid_control_frame_line_decodes_as_construction() {
     let control = crate::design::decode::sketch::planar_curve_tail_for_test(&frame, 133, 72)
         .expect("a control-frame tail");
     assert!(!control.typed_assumed);
+    let typed = crate::design::decode::sketch::planar_curve_tail_for_test(&centerline, 133, 72)
+        .expect("a typed tail");
+    assert!(typed.typed_assumed);
 
     for rejected in [
         build(53, 10, point_guid, [0, 0, 0], 0, 0, 1),
@@ -1535,7 +1538,7 @@ fn an_inline_typed_reference_names_a_sketch_point_record_below_two_to_the_32() {
 }
 
 #[test]
-fn an_inline_typed_tail_followed_by_a_third_inline_typed_reference_is_not_read() {
+fn an_inline_typed_tail_followed_by_a_damaged_third_reference_is_not_read() {
     let point_guid = crate::design::decode::sketch::SKETCH_POINT_TYPE_GUID;
     let three = TypedTail {
         references: 3,

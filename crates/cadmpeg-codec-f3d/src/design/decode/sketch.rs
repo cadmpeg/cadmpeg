@@ -13,7 +13,9 @@ use cadmpeg_core::container::ContainerRole;
 
 use super::record::{DesignRecord, GivenUpFrame, RecordFrame};
 use crate::bytes::lp_ascii_filtered_view;
-use crate::bytes::{f64s_at, take_reference, Reference};
+use crate::bytes::{
+    f64s_at, take_reference, typed_local_reference, Reference, TYPED_LOCAL_REFERENCE_LEN,
+};
 use crate::container::ContainerScan;
 use crate::design::decode::text::design_record_id;
 
@@ -4741,7 +4743,7 @@ fn decode_sketch_curve_identities_with_frames(
     }
     if typed_tails != 0 {
         losses.push(F3dLossCode::SketchTypedCurveTailAssumed.note(format!(
-            "{typed_tails} planar sketch-line tail(s) in {stream} after two inline-typed point references are read at the field positions of the eleven-byte reference tail: the zero byte in the marker position is read as the tail marker, the first pad byte as the construction state where the lane is 1, and the zero third pad byte as a line that is not fixed; the opaque bytes and the lanes 0x101 and 0x201 carry no reading (DR-463)."
+            "{typed_tails} planar sketch-line tail(s) in {stream} after two inline-typed point references are read at the field positions of the eleven-byte reference tail: the zero byte in the marker position is read as the tail marker, the first pad byte as the construction state where the lane is 1, as the stored Extrude region loops leave out the lines that store 1 there, and the zero third pad byte as a line that is not fixed; the opaque bytes and the lanes 0x101 and 0x201 carry no reading (DR-463)."
         )));
     }
     if conics != 0 {
@@ -5228,11 +5230,6 @@ fn decode_sketch_curve_identity_variant(
 const PLANAR_ANALYTIC_PAYLOAD_LEN: usize = 96;
 /// Bytes of the planar tail that the reference run, pad, and marker occupy.
 const PLANAR_TAIL_WINDOW_LEN: usize = 80;
-/// Bytes of an inline-typed sketch-point reference: `0x01`, the u64 record
-/// index, the u32 GUID length `36`, the ASCII type GUID, and two zero bytes.
-const TYPED_POINT_REFERENCE_LEN: usize = 51;
-/// Byte length of the ASCII sketch-point type GUID.
-const SKETCH_POINT_TYPE_GUID_LEN: u32 = 36;
 
 /// Fields of the planar analytic tail after its reference run and pad.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -5374,15 +5371,11 @@ fn long_tail_fields(tail: &[u8], fields: usize) -> Option<LongTailFields> {
     })
 }
 
-/// Whether `entry` is an inline-typed reference to a sketch point whose record
-/// index is a nonzero u32.
-fn typed_point_reference(entry: &[u8; TYPED_POINT_REFERENCE_LEN]) -> bool {
-    entry[0] == 1
-        && View::u32_le_at(entry, 1).is_some_and(|index| index != 0)
-        && entry[5..9] == [0; 4]
-        && View::u32_le_at(entry, 9) == Some(SKETCH_POINT_TYPE_GUID_LEN)
-        && &entry[13..49] == SKETCH_POINT_TYPE_GUID.as_bytes()
-        && entry[49..51] == [0; 2]
+/// Whether `tail[at..at + 51]` is an inline-typed local reference to a sketch
+/// point whose record index is a nonzero u32.
+fn typed_point_reference(tail: &[u8], at: usize) -> bool {
+    typed_local_reference(tail, at)
+        .is_some_and(|(index, guid)| index != 0 && guid == SKETCH_POINT_TYPE_GUID)
 }
 
 /// The number of consecutive inline-typed point references at the start of
@@ -5390,13 +5383,9 @@ fn typed_point_reference(entry: &[u8; TYPED_POINT_REFERENCE_LEN]) -> bool {
 fn typed_point_reference_run(tail: &[u8]) -> (usize, usize) {
     let mut references = 0usize;
     let mut cursor = 0usize;
-    while tail
-        .get(cursor..cursor + TYPED_POINT_REFERENCE_LEN)
-        .and_then(|entry| <&[u8; TYPED_POINT_REFERENCE_LEN]>::try_from(entry).ok())
-        .is_some_and(typed_point_reference)
-    {
+    while typed_point_reference(tail, cursor) {
         references += 1;
-        cursor += TYPED_POINT_REFERENCE_LEN;
+        cursor += TYPED_LOCAL_REFERENCE_LEN;
     }
     (references, cursor)
 }
