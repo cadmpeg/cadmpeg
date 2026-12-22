@@ -2364,6 +2364,10 @@ impl<'a> F3dDecodeSession<'a> {
                 );
                 self.report.losses.extend(materials.losses);
                 self.report.losses.extend(face_losses);
+                self.report.losses.extend(unread_face_appearance_loss(
+                    &self.ir,
+                    &materials.unread_faces,
+                ));
                 self.report.losses.extend(name_losses);
                 annotate_docstruct(self.ctx, &mut self.source_attributes, scan)?;
                 match &prereqs.xref {
@@ -6785,6 +6789,42 @@ pub(crate) fn resolve_face_appearance_bindings(
         )));
     }
     Ok(losses)
+}
+
+/// Charge the faces with an appearance entry that is not read. The face GUID
+/// of such an entry joins as in [`resolve_face_appearance_bindings`].
+pub(crate) fn unread_face_appearance_loss(
+    ir: &CadIr,
+    unread: &std::collections::BTreeSet<String>,
+) -> Option<cadmpeg_ir::report::loss::LossNote> {
+    use cadmpeg_ir::attributes::{AttributeTarget, AttributeValue};
+
+    if unread.is_empty() {
+        return None;
+    }
+    let mut faces = std::collections::BTreeSet::new();
+    for attribute in &ir.model.attributes {
+        let AttributeTarget::Face(face) = &attribute.target.entity else {
+            continue;
+        };
+        let strings = || {
+            attribute.values.iter().filter_map(|value| match value {
+                Some(AttributeValue::String(value)) => Some(value),
+                _ => None,
+            })
+        };
+        if strings().any(|value| value == "NEUTRON_Material_attrib_def")
+            && strings().any(|value| unread.contains(value))
+        {
+            faces.insert(face);
+        }
+    }
+    (!faces.is_empty()).then(|| {
+        F3dLossCode::FaceAppearanceUnread.note(format!(
+            "{} face(s) have an appearance entry that is not read: the version of its record, its library, or its selector has no known meaning, or its colour differs from that of its appearance (@DR@). The entries remain in the source image.",
+            faces.len()
+        ))
+    })
 }
 
 /// Fill absent explicit topology colors from uniquely bound appearance assets.
