@@ -24781,159 +24781,48 @@ source = "spec"
 anchor = "marked role-`0x08` group reference starts at"
 
 [[record]]
-name = "hem_gap_length_fixed_operation_section"
+name = "hem_operation_tail"
+parsed_by = "crates/cadmpeg-codec-f3d/src/design/decode/scopes/sheet_metal/hem.rs"
 kind = "byte"
 section = "3.1"
-anchor = "The gap-and-length frame is"
-size = 79
-note = "Offsets are relative to the section base `85 + S`, where `S` is the header shift. The aggregate and role-`0x08` group references follow this fixed section at offsets 108 and 135."
-
-[[record.gap]]
-offset = 0
-size = 4
-note = "The fixed section begins with a retained u32 outside the typed owner and thickness fields."
+anchor = "The [Hem operation tail](../layouts/f3d.md) starts at the form word"
+size = 23
+note = "Offsets are relative to the form word, which follows the five nullable owner references. Version 7 inserts a u32 control code after the thickness copy and shifts the later fields by four bytes."
 
 [[record.field]]
-name = "edge_count"
-offset = 4
+name = "form"
+offset = 0
 type = "u32"
 source = "spec"
-anchor = "the u32 edge count `1` at offset"
+anchor = "The u32 form word follows them"
 
 [[record.field]]
-name = "edge_wrapper_reference"
-offset = 8
-type = "bytes[11]"
+name = "zero"
+offset = 4
+type = "u8"
 source = "spec"
-anchor = "the marked edge-wrapper reference at"
+anchor = "starts at the form word: a zero byte"
 
 [[record.field]]
-name = "settings_reference"
+name = "thickness_copy"
+offset = 5
+type = "f64"
+source = "spec"
+anchor = "the positive f64 sheet-thickness copy in centimetres, six zero bytes"
+
+[[record.field]]
+name = "extent_zero"
+offset = 13
+type = "bytes[6]"
+source = "spec"
+anchor = "six zero bytes and the u32 result-record count"
+
+[[record.field]]
+name = "result_count"
 offset = 19
-type = "bytes[11]"
+type = "u32"
 source = "spec"
-anchor = "the marked settings reference at"
-
-[[record.gap]]
-offset = 30
-size = 12
-note = "The fixed section retains the direction, reversal, and reference-side fields between the settings and owner references."
-
-[[record.field]]
-name = "gap_owner_reference"
-offset = 42
-type = "bytes[11]"
-source = "spec"
-anchor = "the marked gap-owner"
-
-[[record.field]]
-name = "length_owner_reference"
-offset = 53
-type = "bytes[11]"
-source = "spec"
-anchor = "length-owner references at"
-
-[[record.gap]]
-offset = 64
-size = 7
-note = "The fixed section has seven bytes between the length-owner reference and the thickness copy."
-
-[[record.field]]
-name = "thickness_copy"
-offset = 71
-type = "f64"
-source = "spec"
-anchor = "a positive f64 sheet-thickness copy in centimetres at"
-
-[[record]]
-name = "hem_rolled_fixed_operation_section"
-kind = "byte"
-section = "3.1"
-anchor = "A rolled frame has the same"
-size = 79
-note = "Offsets are relative to the section base `85 + S`. The angle owner precedes the radius owner in the fixed section; source kinds assign their semantic roles."
-
-[[record.gap]]
-offset = 0
-size = 41
-note = "The fixed section begins with the retained fields and common envelope before the angle-owner reference."
-
-[[record.field]]
-name = "angle_owner_reference"
-offset = 41
-type = "bytes[11]"
-source = "spec"
-anchor = "the first owner is the angle input"
-
-[[record.gap]]
-offset = 52
-size = 2
-note = "The rolled owner references are separated by two bytes in the fixed section."
-
-[[record.field]]
-name = "radius_owner_reference"
-offset = 54
-type = "bytes[11]"
-source = "spec"
-anchor = "the second is the radius input"
-
-[[record.gap]]
-offset = 65
-size = 6
-note = "The fixed section has six bytes between the radius-owner reference and the thickness copy."
-
-[[record.field]]
-name = "thickness_copy"
-offset = 71
-type = "f64"
-source = "spec"
-anchor = "its sheet-thickness copy remains at"
-
-[[record]]
-name = "hem_teardrop_fixed_operation_section"
-kind = "byte"
-section = "3.1"
-anchor = "A teardrop frame is"
-size = 89
-note = "Offsets are relative to the section base `85 + S`; the aggregate and role-`0x08` group references lie at offsets 118 and 145 after the third owner slot."
-
-[[record.gap]]
-offset = 0
-size = 42
-note = "The fixed section begins with the retained fields and common envelope before the gap-owner reference."
-
-[[record.field]]
-name = "gap_owner_reference"
-offset = 42
-type = "bytes[11]"
-source = "spec"
-anchor = "marked gap-owner"
-
-[[record.field]]
-name = "length_owner_reference"
-offset = 53
-type = "bytes[11]"
-source = "spec"
-anchor = "length-owner"
-
-[[record.field]]
-name = "radius_owner_reference"
-offset = 64
-type = "bytes[11]"
-source = "spec"
-anchor = "radius-owner references"
-
-[[record.gap]]
-offset = 75
-size = 6
-note = "The fixed section has six bytes between the radius-owner reference and the thickness copy."
-
-[[record.field]]
-name = "thickness_copy"
-offset = 81
-type = "f64"
-source = "spec"
-anchor = "its sheet-thickness copy starts"
+anchor = "six zero bytes and the u32 result-record count"
 
 [[record]]
 name = "move_face_marker_zero_prologue"
@@ -28076,14 +27965,14 @@ kind = "byte"
 section = "3.1"
 anchor = "The common Hem controls start"
 size = 41
-note = "Offsets are relative to C = 85 + S, shared by gap-and-length, rolled and teardrop Hem frames."
+note = "Offsets are relative to C = 85 + S, shared by every Hem form."
 
 [[record.field]]
 name = "bend_position"
 offset = 0
 type = "u32"
 source = "spec"
-anchor = "code `3` selects Adjacent"
+anchor = "The u32 at `C+0` is the bend position"
 
 [[record.gap]]
 offset = 4
@@ -28102,7 +27991,7 @@ name = "legacy_references"
 offset = 34
 type = "bytes[2]"
 source = "spec"
-anchor = "`C+34` and `C+35` are null optional legacy references"
+anchor = "`C+34` and `C+35` are null optional references"
 
 [[record.field]]
 name = "compatibility_four"

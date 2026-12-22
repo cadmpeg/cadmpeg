@@ -6,12 +6,14 @@ use crate::history_records::AsmHistory;
 use crate::ids::native_stream;
 use crate::records::feature::scope::{DesignParameterScope, DesignScopePayloadMut};
 use crate::records::feature::sheet_metal::edge::DesignEdgeFlangeScope;
-use crate::records::feature::sheet_metal::{DesignEdgeFlangeOperation, DesignHemOperation};
+use crate::records::feature::sheet_metal::{
+    DesignEdgeFlangeOperation, DesignHemForm, DesignHemOperation,
+};
 use crate::records::sheet_metal_settings::DesignSheetMetalSettings;
 use crate::records::topology::edge_identity::DesignEdgeOperand;
 
 /// Give each corner flange its inside bend radius, and each gap-and-length hem
-/// its form.
+/// that stores no form the form that its bends show.
 pub(crate) fn bind(
     scopes: &mut [DesignParameterScope],
     edges: &[DesignEdgeOperand],
@@ -24,6 +26,7 @@ pub(crate) fn bind(
             .and_then(|operation| radius(scope, operation, edges, settings, histories));
         let form = scope
             .hem_operation()
+            .filter(|operation| operation.form == DesignHemForm::Unstated)
             .and_then(|operation| form(scope, operation, edges, histories));
         match scope.payload_mut() {
             DesignScopePayloadMut::EdgeFlange(DesignEdgeFlangeScope::Legacy(operation)) => {

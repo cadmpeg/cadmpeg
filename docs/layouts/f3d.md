@@ -7362,62 +7362,22 @@ Unstated regions:
 - `135..139` (4 B): Four zero bytes precede the structural u32 value `1` at offset 139.
 - `154..166` (12 B): Twelve zero bytes precede the structural u32 value `1` at offset 166.
 
-## `hem_gap_length_fixed_operation_section`
+## `hem_operation_tail`
 
-Spec §3.1 · layout: byte offsets · size: 79 B
+Spec §3.1 · layout: byte offsets · size: 23 B
 
-Offsets are relative to the section base `85 + S`, where `S` is the header shift. The aggregate and role-`0x08` group references follow this fixed section at offsets 108 and 135.
+Offsets are relative to the form word, which follows the five nullable owner references. Version 7 inserts a u32 control code after the thickness copy and shifts the later fields by four bytes.
 
-| Offset | Size | Field | Type | Endian | Src | Meaning |
-| -----: | ---: | ----- | ---- | ------ | --- | ------- |
-| 4 | 4 | `edge_count` | `u32` | little | spec | the u32 edge count `1` at offset |
-| 8 | 11 | `edge_wrapper_reference` | `bytes[11]` | little | spec | the marked edge-wrapper reference at |
-| 19 | 11 | `settings_reference` | `bytes[11]` | little | spec | the marked settings reference at |
-| 42 | 11 | `gap_owner_reference` | `bytes[11]` | little | spec | the marked gap-owner |
-| 53 | 11 | `length_owner_reference` | `bytes[11]` | little | spec | length-owner references at |
-| 71 | 8 | `thickness_copy` | `f64` | little | spec | a positive f64 sheet-thickness copy in centimetres at |
-
-Unstated regions:
-
-- `0..4` (4 B): The fixed section begins with a retained u32 outside the typed owner and thickness fields.
-- `30..42` (12 B): The fixed section retains the direction, reversal, and reference-side fields between the settings and owner references.
-- `64..71` (7 B): The fixed section has seven bytes between the length-owner reference and the thickness copy.
-
-## `hem_rolled_fixed_operation_section`
-
-Spec §3.1 · layout: byte offsets · size: 79 B
-
-Offsets are relative to the section base `85 + S`. The angle owner precedes the radius owner in the fixed section; source kinds assign their semantic roles.
+Parsed by:
+- `crates/cadmpeg-codec-f3d/src/design/decode/scopes/sheet_metal/hem.rs`
 
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
-| 41 | 11 | `angle_owner_reference` | `bytes[11]` | little | spec | the first owner is the angle input |
-| 54 | 11 | `radius_owner_reference` | `bytes[11]` | little | spec | the second is the radius input |
-| 71 | 8 | `thickness_copy` | `f64` | little | spec | its sheet-thickness copy remains at |
-
-Unstated regions:
-
-- `0..41` (41 B): The fixed section begins with the retained fields and common envelope before the angle-owner reference.
-- `52..54` (2 B): The rolled owner references are separated by two bytes in the fixed section.
-- `65..71` (6 B): The fixed section has six bytes between the radius-owner reference and the thickness copy.
-
-## `hem_teardrop_fixed_operation_section`
-
-Spec §3.1 · layout: byte offsets · size: 89 B
-
-Offsets are relative to the section base `85 + S`; the aggregate and role-`0x08` group references lie at offsets 118 and 145 after the third owner slot.
-
-| Offset | Size | Field | Type | Endian | Src | Meaning |
-| -----: | ---: | ----- | ---- | ------ | --- | ------- |
-| 42 | 11 | `gap_owner_reference` | `bytes[11]` | little | spec | marked gap-owner |
-| 53 | 11 | `length_owner_reference` | `bytes[11]` | little | spec | length-owner |
-| 64 | 11 | `radius_owner_reference` | `bytes[11]` | little | spec | radius-owner references |
-| 81 | 8 | `thickness_copy` | `f64` | little | spec | its sheet-thickness copy starts |
-
-Unstated regions:
-
-- `0..42` (42 B): The fixed section begins with the retained fields and common envelope before the gap-owner reference.
-- `75..81` (6 B): The fixed section has six bytes between the radius-owner reference and the thickness copy.
+| 0 | 4 | `form` | `u32` | little | spec | The u32 form word follows them |
+| 4 | 1 | `zero` | `u8` | little | spec | starts at the form word: a zero byte |
+| 5 | 8 | `thickness_copy` | `f64` | little | spec | the positive f64 sheet-thickness copy in centimetres, six zero bytes |
+| 13 | 6 | `extent_zero` | `bytes[6]` | little | spec | six zero bytes and the u32 result-record count |
+| 19 | 4 | `result_count` | `u32` | little | spec | six zero bytes and the u32 result-record count |
 
 ## `move_face_marker_zero_prologue`
 
@@ -8427,13 +8387,13 @@ Type versions 6 and 7. Offsets are relative to the end of the last interior refe
 
 Spec §3.1 · layout: byte offsets · size: 41 B
 
-Offsets are relative to C = 85 + S, shared by gap-and-length, rolled and teardrop Hem frames.
+Offsets are relative to C = 85 + S, shared by every Hem form.
 
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
-| 0 | 4 | `bend_position` | `u32` | little | spec | code `3` selects Adjacent |
+| 0 | 4 | `bend_position` | `u32` | little | spec | The u32 at `C+0` is the bend position |
 | 30 | 4 | `compatibility_one` | `u32` | little | spec | The u32 at `C+30` is the compatibility value `1` |
-| 34 | 2 | `legacy_references` | `bytes[2]` | little | spec | `C+34` and `C+35` are null optional legacy references |
+| 34 | 2 | `legacy_references` | `bytes[2]` | little | spec | `C+34` and `C+35` are null optional references |
 | 36 | 4 | `compatibility_four` | `u32` | little | spec | the u32 at `C+36` is the compatibility value `4` |
 | 40 | 1 | `flip` | `u8` | little | spec | The Flip byte at `C+40` |
 

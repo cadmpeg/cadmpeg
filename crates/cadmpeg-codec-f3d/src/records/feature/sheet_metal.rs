@@ -745,33 +745,98 @@ impl From<DesignEdgeFlangeOperation> for DesignEdgeFlangeOperationSerde {
     }
 }
 
-/// Parameter-owner layout carried by a sheet-metal `Hem` scope.
-#[derive(Debug, Clone, Copy, PartialEq, Serialize, cadmpeg_derive::DeserializeTagged)]
-#[serde(tag = "kind", rename_all = "snake_case")]
-pub(crate) enum DesignHemParameterOwners {
-    /// Flat and open forms own a gap and a length.
-    GapLength {
-        /// Gap parameter-owner record.
-        gap_owner_record_index: u32,
-        /// Length parameter-owner record.
-        length_owner_record_index: u32,
-    },
-    /// Rolled form owns a radius and an angle.
-    RadiusAngle {
-        /// Radius parameter-owner record.
-        radius_owner_record_index: u32,
-        /// Angle parameter-owner record.
-        angle_owner_record_index: u32,
-    },
-    /// Teardrop form owns a gap, a length, and a radius.
-    GapLengthRadius {
-        /// Gap parameter-owner record.
-        gap_owner_record_index: u32,
-        /// Length parameter-owner record.
-        length_owner_record_index: u32,
-        /// Radius parameter-owner record.
-        radius_owner_record_index: u32,
-    },
+/// The parameter owners of a sheet-metal `Hem` scope, by role.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct DesignHemParameterOwners {
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_hem_angle"
+    )]
+    pub(crate) angle: Option<u32>,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_hem_gap"
+    )]
+    pub(crate) gap: Option<u32>,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_hem_length"
+    )]
+    pub(crate) length: Option<u32>,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_hem_radius"
+    )]
+    pub(crate) radius: Option<u32>,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_hem_setback"
+    )]
+    pub(crate) setback: Option<u32>,
+}
+
+cadmpeg_core::named_optional_field!(deserialize_hem_angle, u32, "angle");
+cadmpeg_core::named_optional_field!(deserialize_hem_gap, u32, "gap");
+cadmpeg_core::named_optional_field!(deserialize_hem_length, u32, "length");
+cadmpeg_core::named_optional_field!(deserialize_hem_radius, u32, "radius");
+cadmpeg_core::named_optional_field!(deserialize_hem_setback, u32, "setback");
+
+impl DesignHemParameterOwners {
+    /// The owners in the order of their slots.
+    pub(crate) fn slots(&self) -> [Option<u32>; 5] {
+        [self.angle, self.gap, self.length, self.radius, self.setback]
+    }
+}
+
+/// The form word of a sheet-metal `Hem` scope.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum DesignHemForm {
+    /// The word is zero, so the owners alone select the form.
+    Unstated,
+    Open,
+    Rolled,
+    Double,
+    Teardrop,
+    Flat,
+    /// A word with no known form.
+    Unknown(u32),
+}
+
+impl DesignHemForm {
+    pub(crate) fn from_code(code: u32) -> Self {
+        match code {
+            0 => Self::Unstated,
+            1 => Self::Open,
+            2 => Self::Rolled,
+            3 => Self::Double,
+            4 => Self::Teardrop,
+            6 => Self::Flat,
+            code => Self::Unknown(code),
+        }
+    }
+
+    /// Whether the scope of a hem of this form names exactly `owners`.
+    pub(crate) fn admits(self, owners: &DesignHemParameterOwners) -> bool {
+        let present = owners.slots().map(|owner| owner.is_some());
+        let gap_length = [false, true, true, false, false];
+        let rolled = [true, false, false, true, false];
+        let teardrop = [false, true, true, true, false];
+        match self {
+            Self::Flat | Self::Open => present == gap_length,
+            Self::Rolled => present == rolled,
+            Self::Teardrop => present == teardrop,
+            Self::Double => present == [false, true, true, false, true],
+            Self::Unstated => [gap_length, rolled, teardrop].contains(&present),
+            Self::Unknown(_) => true,
+        }
+    }
 }
 
 /// Fixed operation section and parameter-owner layout carried by a sheet-metal
@@ -797,7 +862,10 @@ pub(crate) struct DesignHemOperation {
     pub(crate) thickness_copy: PositiveReal,
     /// Byte offset of `thickness_copy`.
     pub(crate) thickness_copy_offset: u64,
-    /// The form of a gap-and-length hem that the bends of its state show.
+    /// The stored form.
+    pub(crate) form: DesignHemForm,
+    /// The form that the bends of its state show, for a gap-and-length hem
+    /// that stores none.
     pub(crate) gap_form: Option<DesignHemGapForm>,
 }
 
@@ -834,7 +902,9 @@ struct DesignHemOperationWire {
     thickness_copy: f64,
     /// Byte offset of `thickness_copy`.
     thickness_copy_offset: u64,
-    /// The form of a gap-and-length hem that the bends of its state show.
+    form: DesignHemForm,
+    /// The form that the bends of its state show, for a gap-and-length hem
+    /// that stores none.
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
@@ -856,8 +926,11 @@ impl TryFrom<DesignHemOperationWire> for DesignHemOperation {
     type Error = String;
 
     fn try_from(wire: DesignHemOperationWire) -> Result<Self, Self::Error> {
-        if wire.bend_position != SheetMetalHemBendPosition::Adjacent {
-            return Err("unsupported native Hem bend position".into());
+        if !wire.form.admits(&wire.parameter_owners) {
+            return Err("the Hem parameter owners disagree with its form".into());
+        }
+        if wire.gap_form.is_some() && wire.form != DesignHemForm::Unstated {
+            return Err("a Hem with a stored form has no derived form".into());
         }
         if Some(wire.edge_operand_record_index) != wire.edge_group_record_index.checked_add(3) {
             return Err("edge_operand_record_index must equal edge_group_record_index + 3".into());
@@ -880,6 +953,7 @@ impl TryFrom<DesignHemOperationWire> for DesignHemOperation {
             thickness_copy: PositiveReal::new(wire.thickness_copy)
                 .ok_or("thickness_copy must be positive and finite")?,
             thickness_copy_offset: wire.thickness_copy_offset,
+            form: wire.form,
             gap_form: wire.gap_form,
         })
     }
@@ -899,6 +973,7 @@ impl From<DesignHemOperation> for DesignHemOperationWire {
             settings_record_index: record.settings_record_index,
             thickness_copy: record.thickness_copy.get(),
             thickness_copy_offset: record.thickness_copy_offset,
+            form: record.form,
             gap_form: record.gap_form,
         }
     }
@@ -911,7 +986,7 @@ impl From<DesignHemOperation> for DesignHemOperationWire {
 pub(crate) enum SheetMetalHemBendPosition {
     /// The bend starts at the selected edge.
     Adjacent,
-    /// The bend is tangent to the source sheet face.
+    /// The bend is tangent to the side plane of the selected edge.
     Tangent,
 }
 

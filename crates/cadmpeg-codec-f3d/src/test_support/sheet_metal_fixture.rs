@@ -12,8 +12,8 @@ const UNFOLD_GUID: &str = "EC187027-FF97-48A3-8031-F923807E630B";
 const GROUP_GUID: &str = "2CA5A1CD-C99B-4C9B-91AF-57989148E841";
 const WRAPPER_GUID: &str = "2E3AC990-483D-4A55-8662-C064B976A957";
 
-const SCOPE: u32 = 1500;
-const SETTINGS: u32 = 1510;
+pub(crate) const SCOPE: u32 = 1500;
+pub(crate) const SETTINGS: u32 = 1510;
 const PRESENTATION: u32 = 1511;
 const BEND_GROUP: u32 = 1520;
 const STATIONARY_GROUP: u32 = 1521;
@@ -21,7 +21,7 @@ const WRAPPER: u32 = 1522;
 
 /// Append the settings record of the scope, its presentation record, the rule
 /// and the allowance record of the rule.
-fn append_settings(records: &mut RecordArchive, rule: Rule) {
+pub(crate) fn append_settings(records: &mut RecordArchive, rule: Rule) {
     let mut settings = vec![0; 10 + 4 + 9];
     push_reference_u64(&mut settings, u64::from(rule.index));
     settings.extend_from_slice(&[0; 2]);
