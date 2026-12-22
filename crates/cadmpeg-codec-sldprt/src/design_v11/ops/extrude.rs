@@ -20,6 +20,7 @@ use cadmpeg_ir::scalar::{Angle, Length, PositiveLength};
 use cadmpeg_ir::units::{FinitePoint3, UnitVector3};
 
 use super::super::profile_check::Unchecked;
+use super::super::read::selections::Stored;
 use super::super::swept::suppressed;
 use super::super::typed::{listed, profile_unchecked, sketch_empty};
 use super::picks::{coincident, named, text};
@@ -33,7 +34,7 @@ use crate::history::literals::{parse_vector3, valid_direction};
 use crate::loss::SldprtLossCode;
 use crate::resolved_features::extrusion_start::StartCondition;
 use crate::resolved_features::terminations::{
-    EndSpec, FaceCondition, SecondDirection, Termination,
+    EndSpec, FaceCondition, SecondDirection, Termination, WalkedFace,
 };
 
 /// What the extrudes of a part state with a loss.
@@ -825,6 +826,7 @@ impl Reader<'_> {
                 condition,
                 reference,
                 selection,
+                walked,
                 ..
             }) => {
                 if *condition == FaceCondition::OffsetFromFace {
@@ -841,7 +843,7 @@ impl Reader<'_> {
                     }
                 }
                 Some(Limit::ToGeometry {
-                    target: self.face(selection.as_deref(), reference.as_str()),
+                    target: self.face(selection.as_deref(), walked.as_ref(), reference.as_str()),
                     offset: None,
                     extend: None,
                     far: None,
@@ -1009,11 +1011,35 @@ impl Reader<'_> {
         Some(Limit::ToPoint(vertex))
     }
 
-    /// The face that the surface selection `selection` holds, whose reference
-    /// in the lanes is `reference`.
-    fn face(&mut self, selection: Option<&str>, reference: Option<&str>) -> SetSelection {
+    /// The face that the surface selection `selection` holds, else the face `walked`,
+    /// whose reference in the lanes is `reference`.
+    fn face(
+        &mut self,
+        selection: Option<&str>,
+        walked: Option<&WalkedFace>,
+        reference: Option<&str>,
+    ) -> SetSelection {
+        if let Some(WalkedFace {
+            list,
+            foreign: Some(foreign),
+        }) = walked
+        {
+            if let Some(picks) = named(std::iter::once(self.foreign(list, foreign))) {
+                return self.selection(picks);
+            }
+        }
         let read = self.context.read;
-        let stored = selection.and_then(|selection| read.face(selection));
+        let own = walked.filter(|walked| walked.foreign.is_none());
+        let stored = selection
+            .and_then(|selection| read.face(selection))
+            .or_else(|| {
+                Some(Stored {
+                    hops: std::slice::from_ref(&own?.list),
+                    path: String::new(),
+                    owner: None,
+                    producers: &[],
+                })
+            });
         let faces = stored.and_then(|face| self.faces(std::iter::once(&face)));
         faces.unwrap_or_else(|| {
             let mut unread = self.unread_picks("the face an extrude ends at");

@@ -60,6 +60,7 @@ mod regions;
 
 const EPS_PARAMETER_AGREE: f64 = 1.0e-9;
 const EPS_GEOMETRY_AGREE: f64 = 1.0e-9;
+const CHORD_ARC_SAMPLE_COUNT: u32 = 16;
 const FACE_REJECTION_SAMPLE_LIMIT: usize = 4;
 
 #[derive(Clone, Copy)]
@@ -1635,7 +1636,7 @@ fn ordered_chart_polygon_hole_loops<'a>(
     curve_evidence: NativeCurveEvidence<'_>,
 ) -> Result<Option<Vec<&'a crate::topology::Loop>>, cadmpeg_core::CodecError> {
     let mut polygons = Vec::new();
-    let mut circles = Vec::new();
+    let mut circle_loops = Vec::new();
     for (index, lp) in loops.iter().enumerate() {
         if lp.half_edges().len() != 2 {
             let Some(polygon) = chart_loop_polygon(lp, face.1, incidence, solved_vertices) else {
@@ -1651,7 +1652,7 @@ fn ordered_chart_polygon_hole_loops<'a>(
             incidence,
             solved_vertices,
             native_pcurves,
-            curve_evidence.typed_nonlinear_curve_ids,
+            curve_evidence,
         )?
         .or_else(|| {
             projected_circle_loop_polygon(
@@ -1669,23 +1670,70 @@ fn ordered_chart_polygon_hole_loops<'a>(
         else {
             return Ok(None);
         };
-        circles.push(circle);
+        circle_loops.push((index, circle));
     }
-    if circles.is_empty() {
+    if circle_loops.is_empty() {
         return Ok(None);
     }
-    let Some(outer) = exactly_one(
-        polygons
-            .iter()
-            .filter(|(index, polygon)| {
-                polygons.iter().all(|(other, inner)| {
-                    other == index || polygon_strictly_contains_polygon(polygon, inner)
-                }) && crate::decode::sweep::revolution_cap::polygon_contains_circles(
-                    polygon, &circles,
-                )
+    let circles: Vec<_> = circle_loops.iter().map(|(_, circle)| *circle).collect();
+    let circle_scale = circles
+        .iter()
+        .map(|(center, radius)| radius.max(1.0).max(center[0].abs()).max(center[1].abs()))
+        .fold(1.0_f64, f64::max);
+    let tolerance = EPS_GEOMETRY_AGREE * circle_scale;
+    let circle_contains_circle = |outer: ([f64; 2], f64), inner: ([f64; 2], f64)| {
+        let distance = (outer.0[0] - inner.0[0]).hypot(outer.0[1] - inner.0[1]);
+        distance.is_finite()
+            && inner.1.is_finite()
+            && outer.1.is_finite()
+            && distance + inner.1 + tolerance < outer.1
+    };
+    let circle_contains_polygon = |outer: ([f64; 2], f64), polygon: &[[f64; 2]]| {
+        polygon.len() >= 3
+            && polygon.iter().flatten().all(|value| value.is_finite())
+            && polygon.iter().all(|point| {
+                let distance = (point[0] - outer.0[0]).hypot(point[1] - outer.0[1]);
+                distance.is_finite() && distance + tolerance < outer.1
             })
-            .map(|(index, _)| *index),
-    ) else {
+    };
+    let circles_are_disjoint = |indices: &[usize]| {
+        indices.iter().enumerate().all(|(position, first)| {
+            let (center, radius) = circles[*first];
+            indices.iter().skip(position + 1).all(|second| {
+                let (other_center, other_radius) = circles[*second];
+                (center[0] - other_center[0]).hypot(center[1] - other_center[1])
+                    > radius + other_radius + tolerance
+            })
+        })
+    };
+    let mut outer_candidates = Vec::new();
+    for (index, polygon) in &polygons {
+        let contains_polygons = polygons.iter().all(|(other, inner)| {
+            other == index || polygon_strictly_contains_polygon(polygon, inner)
+        });
+        if contains_polygons
+            && crate::decode::sweep::revolution_cap::polygon_contains_circles(polygon, &circles)
+        {
+            outer_candidates.push(*index);
+        }
+    }
+    for (position, (index, circle)) in circle_loops.iter().enumerate() {
+        let contains_polygons = polygons
+            .iter()
+            .all(|(_, polygon)| circle_contains_polygon(*circle, polygon));
+        let contains_circles = circle_loops.iter().enumerate().all(|(other, (_, inner))| {
+            other == position || circle_contains_circle(*circle, *inner)
+        });
+        let holes_are_disjoint = circles_are_disjoint(
+            &(0..circle_loops.len())
+                .filter(|other| *other != position)
+                .collect::<Vec<_>>(),
+        );
+        if contains_polygons && contains_circles && holes_are_disjoint {
+            outer_candidates.push(*index);
+        }
+    }
+    let Some(outer) = exactly_one(outer_candidates.into_iter()) else {
         return Ok(None);
     };
     let mut ordered = vec![loops[outer]];
@@ -1821,26 +1869,226 @@ fn projected_circle_loop_polygon(
     Some(polygon)
 }
 
-fn native_parameter_loop_polygon(
+struct ProvedChordArcLoop {
+    inscribed: Vec<[f64; 2]>,
+    circumscribed: Vec<[f64; 2]>,
+}
+
+fn proved_chord_arc_loop(
+    lp: &crate::topology::Loop,
+    surface: &SurfaceGeometry,
+    pcurve_segments: Option<&[[[f64; 2]; 2]]>,
+    world: &[[[f64; 3]; 2]],
+    evidence: NativeCurveEvidence<'_>,
+) -> Option<ProvedChordArcLoop> {
+    let [first_edge, second_edge] = lp.half_edges() else {
+        return None;
+    };
+    if world.len() != 2
+        || world
+            .iter()
+            .flatten()
+            .flatten()
+            .any(|value| !value.is_finite())
+        || first_edge.curve_id == second_edge.curve_id
+    {
+        return None;
+    }
+    let SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(plane)) = surface else {
+        return None;
+    };
+    let first_curve = evidence.model_curve(first_edge.curve_id)?;
+    let second_curve = evidence.model_curve(second_edge.curve_id)?;
+    let first_geometry = evidence.source_carriers.curve_geometry(first_curve);
+    let second_geometry = evidence.source_carriers.curve_geometry(second_curve);
+    let (circle_index, circle, line_index, line) = match (first_geometry, second_geometry) {
+        (
+            CurveGeometry::Solved(SolvedCurveGeometry::Circle(circle)),
+            CurveGeometry::Solved(SolvedCurveGeometry::Line(line)),
+        ) => (0, circle, 1, line),
+        (
+            CurveGeometry::Solved(SolvedCurveGeometry::Line(line)),
+            CurveGeometry::Solved(SolvedCurveGeometry::Circle(circle)),
+        ) => (1, circle, 0, line),
+        _ => return None,
+    };
+    let origin = plane.origin().get();
+    let normal = plane.frame().axis().as_raw();
+    let normal_length = normal.norm();
+    if !normal_length.is_finite() || normal_length <= 0.0 {
+        return None;
+    }
+    let mut world_uv = [[[0.0; 2]; 2]; 2];
+    for (edge_index, segment) in world.iter().enumerate() {
+        for (end_index, point) in segment.iter().enumerate() {
+            let point = Point3::from(*point);
+            let delta = point.vector_from(origin);
+            let scale = delta.norm().max(1.0);
+            if delta.dot(*normal).abs() > EPS_GEOMETRY_AGREE * scale * normal_length {
+                return None;
+            }
+            let projected = cadmpeg_ir::eval::analytic_surface_parameters(surface, point)?.get();
+            world_uv[edge_index][end_index] = [projected.u, projected.v];
+        }
+    }
+    if !parameter_points_agree(world_uv[0][1], world_uv[1][0])
+        || !parameter_points_agree(world_uv[1][1], world_uv[0][0])
+    {
+        return None;
+    }
+    if let Some(segments) = pcurve_segments {
+        if segments.len() != 2
+            || segments
+                .iter()
+                .flatten()
+                .flatten()
+                .any(|value| !value.is_finite())
+            || !parameter_points_agree(segments[0][1], segments[1][0])
+            || !parameter_points_agree(segments[1][1], segments[0][0])
+        {
+            return None;
+        }
+        for edge_index in 0..2 {
+            for end_index in 0..2 {
+                if !parameter_points_agree(
+                    segments[edge_index][end_index],
+                    world_uv[edge_index][end_index],
+                ) {
+                    return None;
+                }
+            }
+        }
+    }
+    let center = circle.center().get();
+    let axis = *circle.frame().axis().as_raw();
+    let radius = circle.radius().get();
+    if !radius.is_finite() || radius <= 0.0 || !vectors_are_parallel(axis, *normal) {
+        return None;
+    }
+    let center_scale = radius
+        .max(1.0)
+        .max(center.x.abs())
+        .max(center.y.abs())
+        .max(center.z.abs());
+    if center.vector_from(origin).dot(*normal).abs()
+        > EPS_GEOMETRY_AGREE * normal_length * center_scale
+    {
+        return None;
+    }
+    let circle_curve = evidence.model_curve(lp.half_edges()[circle_index].curve_id)?;
+    let [start_angle, end_angle] = circle_curve.parameter_range?.endpoints();
+    let span = end_angle - start_angle;
+    if !span.is_finite()
+        || span <= EPS_PARAMETER_AGREE
+        || span >= std::f64::consts::TAU - EPS_PARAMETER_AGREE
+    {
+        return None;
+    }
+    let reference = circle.frame().reference().as_raw();
+    let transverse = axis.cross(*reference);
+    let project_angle = |angle: f64| -> Option<[f64; 2]> {
+        let radial = reference.scale(angle.cos()) + transverse.scale(angle.sin());
+        let point = center.translated(radial, radius);
+        let uv = cadmpeg_ir::eval::analytic_surface_parameters(surface, point)?.get();
+        Some([uv.u, uv.v])
+    };
+    let arc_start = project_angle(start_angle)?;
+    let arc_end = project_angle(end_angle)?;
+    let circle_segment = world_uv[circle_index];
+    let (traversal_start, traversal_end) = if parameter_points_agree(arc_start, circle_segment[0])
+        && parameter_points_agree(arc_end, circle_segment[1])
+    {
+        (start_angle, end_angle)
+    } else if parameter_points_agree(arc_end, circle_segment[0])
+        && parameter_points_agree(arc_start, circle_segment[1])
+    {
+        (end_angle, start_angle)
+    } else {
+        return None;
+    };
+    if parameter_points_agree(circle_segment[0], circle_segment[1])
+        || parameter_points_agree(world_uv[line_index][0], world_uv[line_index][1])
+    {
+        return None;
+    }
+    let line_origin = line.origin().get();
+    let line_direction = *line.direction().as_raw();
+    let line_direction_length = line_direction.norm();
+    if !line_direction_length.is_finite()
+        || line_direction_length <= 0.0
+        || line_direction.dot(*normal).abs()
+            > EPS_GEOMETRY_AGREE * normal_length * line_direction_length
+    {
+        return None;
+    }
+    for point in world[line_index] {
+        let point = Point3::from(point);
+        let delta = point.vector_from(line_origin);
+        if delta.cross(line_direction).norm()
+            > EPS_GEOMETRY_AGREE * delta.norm().max(1.0) * line_direction_length
+        {
+            return None;
+        }
+    }
+    let circle_points = (0..CHORD_ARC_SAMPLE_COUNT)
+        .map(|index| {
+            let fraction = f64::from(index) / f64::from(CHORD_ARC_SAMPLE_COUNT);
+            project_angle(traversal_start + fraction * (traversal_end - traversal_start))
+        })
+        .collect::<Option<Vec<_>>>()?;
+    let line_point = world_uv[line_index][0];
+    let mut inscribed = Vec::with_capacity(circle_points.len() + 1);
+    if circle_index == 0 {
+        inscribed.extend(circle_points);
+        inscribed.push(line_point);
+    } else {
+        inscribed.push(line_point);
+        inscribed.extend(circle_points);
+    }
+    let tangent_points = (0..CHORD_ARC_SAMPLE_COUNT)
+        .map(|index| {
+            let step = span / f64::from(CHORD_ARC_SAMPLE_COUNT);
+            let middle = start_angle + (f64::from(index) + 0.5) * step;
+            let radial = reference.scale(middle.cos()) + transverse.scale(middle.sin());
+            let point = center.translated(radial, radius / (step / 2.0).cos());
+            let uv = cadmpeg_ir::eval::analytic_surface_parameters(surface, point)?.get();
+            Some([uv.u, uv.v])
+        })
+        .collect::<Option<Vec<_>>>()?;
+    let mut circumscribed = Vec::with_capacity(tangent_points.len() + 2);
+    circumscribed.push(arc_start);
+    circumscribed.extend(tangent_points);
+    circumscribed.push(arc_end);
+    Some(ProvedChordArcLoop {
+        inscribed,
+        circumscribed,
+    })
+}
+
+struct NativeParameterLoopPolygon {
+    polygon: Vec<[f64; 2]>,
+    conservative: Option<Vec<[f64; 2]>>,
+}
+
+fn native_parameter_loop_polygons(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     lp: &crate::topology::Loop,
     face: (u32, &SurfaceGeometry),
     incidence: &BTreeMap<HalfEdgeId, &crate::topology::HalfEdgeVertexIncidence>,
     solved_vertices: &BTreeMap<u32, [f64; 3]>,
     native_pcurves: &NativePcurveCandidates,
-    typed_nonlinear_curve_ids: &BTreeSet<u32>,
-) -> Result<Option<Vec<[f64; 2]>>, cadmpeg_core::CodecError> {
+    curve_evidence: NativeCurveEvidence<'_>,
+) -> Result<Option<NativeParameterLoopPolygon>, cadmpeg_core::CodecError> {
     let (face_id, surface) = face;
 
     let mut segments = Vec::new();
+    let mut world_segments = Vec::new();
+    let mut all_pcurves = true;
     for half_edge in lp.half_edges() {
         let Some(binding) = incidence.get(half_edge) else {
             return Ok(None);
         };
         let Some(end_vertex_id) = binding.end_vertex_id else {
-            return Ok(None);
-        };
-        let Some(candidates) = native_pcurves.get(&(half_edge.curve_id, face_id)) else {
             return Ok(None);
         };
         let [Some(start), Some(end)] = [
@@ -1849,6 +2097,11 @@ fn native_parameter_loop_polygon(
         ] else {
             return Ok(None);
         };
+        world_segments.push([start, end]);
+        let Some(candidates) = native_pcurves.get(&(half_edge.curve_id, face_id)) else {
+            all_pcurves = false;
+            continue;
+        };
         let Some(crate::decode::analytic::pcurves::OrientedNativePcurve { endpoints, .. }) =
             unique_oriented_native_pcurve(ctx, surface, candidates, [start, end])?
         else {
@@ -1856,13 +2109,32 @@ fn native_parameter_loop_polygon(
         };
         segments.push(endpoints);
     }
+    if !all_pcurves && lp.half_edges().len() != 2 {
+        return Ok(None);
+    }
+    if lp.half_edges().len() == 2 {
+        let pcurve_segments = (all_pcurves && segments.len() == 2).then_some(segments.as_slice());
+        if let Some(chord_arc) = proved_chord_arc_loop(
+            lp,
+            surface,
+            pcurve_segments,
+            &world_segments,
+            curve_evidence,
+        ) {
+            return Ok(Some(NativeParameterLoopPolygon {
+                polygon: chord_arc.inscribed,
+                conservative: Some(chord_arc.circumscribed),
+            }));
+        }
+    }
     if segments.len() < 3
         && (segments.len() != 2
             || lp.half_edges()[0].curve_id == lp.half_edges()[1].curve_id
-            || lp
-                .half_edges()
-                .iter()
-                .any(|half_edge| !typed_nonlinear_curve_ids.contains(&half_edge.curve_id))
+            || lp.half_edges().iter().any(|half_edge| {
+                !curve_evidence
+                    .typed_nonlinear_curve_ids
+                    .contains(&half_edge.curve_id)
+            })
             || segments
                 .iter()
                 .any(|segment| parameter_points_agree(segment[0], segment[1])))
@@ -1882,7 +2154,71 @@ fn native_parameter_loop_polygon(
     for segment in segments {
         polygon.push(segment[0]);
     }
-    Ok(Some(polygon))
+    Ok(Some(NativeParameterLoopPolygon {
+        polygon,
+        conservative: None,
+    }))
+}
+
+fn native_parameter_loop_polygon(
+    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
+    lp: &crate::topology::Loop,
+    face: (u32, &SurfaceGeometry),
+    incidence: &BTreeMap<HalfEdgeId, &crate::topology::HalfEdgeVertexIncidence>,
+    solved_vertices: &BTreeMap<u32, [f64; 3]>,
+    native_pcurves: &NativePcurveCandidates,
+    curve_evidence: NativeCurveEvidence<'_>,
+) -> Result<Option<Vec<[f64; 2]>>, cadmpeg_core::CodecError> {
+    Ok(native_parameter_loop_polygons(
+        ctx,
+        lp,
+        face,
+        incidence,
+        solved_vertices,
+        native_pcurves,
+        curve_evidence,
+    )?
+    .map(|polygon| polygon.polygon))
+}
+
+fn ordered_parameter_loops_with_bounds<'a>(
+    loops: &[&'a crate::topology::Loop],
+    polygons: &[Vec<[f64; 2]>],
+    conservative: &[Option<Vec<[f64; 2]>>],
+) -> Option<Vec<&'a crate::topology::Loop>> {
+    if loops.len() == 1 {
+        return Some(loops.to_vec());
+    }
+    if loops.len() < 2 || loops.len() != polygons.len() || loops.len() != conservative.len() {
+        return None;
+    }
+    let outer_bounds: Vec<_> = polygons
+        .iter()
+        .zip(conservative)
+        .map(|(polygon, conservative)| conservative.as_ref().unwrap_or(polygon))
+        .collect();
+    if polygons
+        .iter()
+        .zip(&outer_bounds)
+        .any(|(inner, outer)| !valid_parameter_polygon(inner) || !valid_parameter_polygon(outer))
+    {
+        return None;
+    }
+    let outer = exactly_one((0..loops.len()).filter(|candidate| {
+        (0..loops.len()).all(|inner| {
+            inner == *candidate
+                || polygon_strictly_contains_polygon(&polygons[*candidate], outer_bounds[inner])
+        })
+    }))?;
+    let mut ordered = Vec::with_capacity(loops.len());
+    ordered.push(loops[outer]);
+    ordered.extend(
+        loops
+            .iter()
+            .enumerate()
+            .filter_map(|(index, lp)| (index != outer).then_some(*lp)),
+    );
+    Some(ordered)
 }
 
 fn ordered_native_parameter_face_loops<'a>(
@@ -1897,16 +2233,18 @@ fn ordered_native_parameter_face_loops<'a>(
     let (face_id, surface) = face;
 
     let mut polygons = Vec::new();
+    let mut conservative = Vec::new();
     for lp in loops {
-        let Some(polygon) = native_parameter_loop_polygon(
+        let Some(polygon) = native_parameter_loop_polygons(
             ctx,
             lp,
             (face_id, surface),
             incidence,
             solved_vertices,
             native_pcurves,
-            curve_evidence.typed_nonlinear_curve_ids,
+            curve_evidence,
         )?
+        .map(|polygon| (polygon.polygon, polygon.conservative))
         .or_else(|| {
             projected_circle_loop_polygon(
                 lp,
@@ -1916,13 +2254,22 @@ fn ordered_native_parameter_face_loops<'a>(
                 native_pcurves,
                 curve_evidence,
             )
+            .map(|polygon| (polygon, None))
         }) else {
             return Ok(None);
         };
-        polygons.push(polygon);
+        polygons.push(polygon.0);
+        conservative.push(polygon.1);
     }
     let mut copied_loops = Vec::new();
     copied_loops.extend_from_slice(loops);
+    if conservative.iter().any(Option::is_some) {
+        return Ok(ordered_parameter_loops_with_bounds(
+            loops,
+            &polygons,
+            &conservative,
+        ));
+    }
     if let Some(ordered) = ordered_parameter_face_loops(copied_loops, &polygons) {
         Ok(Some(ordered))
     } else {
@@ -3080,7 +3427,13 @@ pub(in super::super) fn transfer_native_brep(
             diagnostics.reject_face(FaceAdmissionRejection::MissingSurfaceCarrier, face_id);
             continue;
         };
-        if !face_orientations.contains_key(&face_id) {
+        let topology_bound_cylinder_sense = match &face_surface {
+            NamedSurfaces::Unique(position) => {
+                source_carriers.topology_bound_cylinder_sense(&ir.geometry.surfaces[*position].id)
+            }
+            NamedSurfaces::Duplicate => None,
+        };
+        if !face_orientations.contains_key(&face_id) && topology_bound_cylinder_sense.is_none() {
             diagnostics.reject_face(FaceAdmissionRejection::MissingOrientation, face_id);
             continue;
         }
@@ -3121,6 +3474,12 @@ pub(in super::super) fn transfer_native_brep(
             continue;
         }
         let surface = &ir.geometry.surfaces[face_surface];
+        let curve_evidence = NativeCurveEvidence {
+            typed_nonlinear_curve_ids: &typed_nonlinear_curve_ids,
+            model_curves: &ir.geometry.curves,
+            curve_positions: &model_curves,
+            source_carriers,
+        };
         let mut two_edge_loops_are_proven = true;
         for lp in loops.iter().filter(|lp| lp.half_edges().len() == 2) {
             if native_parameter_loop_polygon(
@@ -3130,7 +3489,7 @@ pub(in super::super) fn transfer_native_brep(
                 &incidence,
                 solved_vertices,
                 &native_pcurves,
-                &typed_nonlinear_curve_ids,
+                curve_evidence,
             )?
             .or_else(|| {
                 projected_circle_loop_polygon(
@@ -3139,12 +3498,7 @@ pub(in super::super) fn transfer_native_brep(
                     &incidence,
                     solved_vertices,
                     &native_pcurves,
-                    NativeCurveEvidence {
-                        typed_nonlinear_curve_ids: &typed_nonlinear_curve_ids,
-                        model_curves: &ir.geometry.curves,
-                        curve_positions: &model_curves,
-                        source_carriers,
-                    },
+                    curve_evidence,
                 )
             })
             .is_none()
@@ -3163,12 +3517,6 @@ pub(in super::super) fn transfer_native_brep(
             &incidence,
             solved_vertices,
         );
-        let curve_evidence = NativeCurveEvidence {
-            typed_nonlinear_curve_ids: &typed_nonlinear_curve_ids,
-            model_curves: &ir.geometry.curves,
-            curve_positions: &model_curves,
-            source_carriers,
-        };
         let ordered = if ordered.is_some() {
             ordered
         } else {
@@ -3795,10 +4143,13 @@ pub(in super::super) fn transfer_native_brep(
                     ir.geometry.surfaces.len() - 1,
                 );
             }
-            let stored_sense = if face_orientations[face_id] {
-                Sense::Reversed
-            } else {
-                Sense::Forward
+            let stored_sense = match face_orientations
+                .get(face_id)
+                .copied()
+                .or_else(|| source_carriers.topology_bound_cylinder_sense(&surface))
+            {
+                Some(true) => Sense::Reversed,
+                Some(false) | None => Sense::Forward,
             };
             let face_sense =
                 if source_carriers.is_topology_bound_plane(&surface) && native_loops.len() == 1 {

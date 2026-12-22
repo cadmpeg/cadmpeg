@@ -14,10 +14,14 @@ pub(super) mod source;
 mod surface;
 mod swept;
 
+use std::collections::BTreeMap;
+
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_ir::design::feature::{Feature, FeatureOperation, OperationFamily};
 use cadmpeg_ir::design::ids::{FeatureId, ParameterId, SketchId};
 use cadmpeg_ir::design::units::ValueKind;
+use cadmpeg_ir::ids::ProductDefinitionId;
+use cadmpeg_ir::products::ProductDefinition;
 use cadmpeg_ir::report::loss::LossNote;
 
 use super::profile_check::Difference;
@@ -25,6 +29,17 @@ use super::swept::{changes_body, Context};
 use super::typed::listed;
 use crate::loss::SldprtLossCode;
 use crate::records;
+
+/// What the operations pick in other documents.
+#[derive(Default)]
+pub(super) struct Foreign {
+    /// The assemblies that the picks run through, by id.
+    pub(super) definitions: BTreeMap<ProductDefinitionId, ProductDefinition>,
+    /// The feature of each such pick.
+    picked: Vec<FeatureId>,
+    /// The features of the picks that name a configuration.
+    configured: Vec<FeatureId>,
+}
 
 /// What the readers of a part's operations state besides the operations.
 #[derive(Default)]
@@ -57,6 +72,7 @@ pub(super) struct Out {
     unread: Vec<(FeatureId, &'static str)>,
     /// The features that pick what the decoder does not resolve.
     native: Vec<FeatureId>,
+    pub(super) foreign: Foreign,
     /// The holes whose start face a face reference of the placement sketch
     /// names, where the decoder cannot measure that face against the
     /// placement.
@@ -289,6 +305,26 @@ impl Out {
                 )),
             );
         }
+        let mut foreign = |code: SldprtLossCode, features: &[FeatureId], what: &str| {
+            if !features.is_empty() {
+                notes.push(code.note(format!(
+                    "{} operands are entities of another document of the assembly that the part \
+                     is edited in; {what}: {}",
+                    features.len(),
+                    listed(features.iter().map(|feature| feature.as_str().to_owned()))
+                )));
+            }
+        };
+        foreign(
+            SldprtLossCode::DesignInContextCopyUnread,
+            &self.foreign.picked,
+            "the geometry that the part backs up with the reference stays in the native stream",
+        );
+        foreign(
+            SldprtLossCode::DesignInContextConfigurationAssumed,
+            &self.foreign.configured,
+            "the configuration that the reference names is taken as that of the assembly",
+        );
         if !self.native.is_empty() {
             let features = self.native.iter();
             notes.push(SldprtLossCode::DesignOperandNative.note(format!(

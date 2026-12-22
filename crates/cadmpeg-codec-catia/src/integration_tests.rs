@@ -43,7 +43,7 @@ fn assert_valid(result: &EditableDecodeResult) {
     let validation = cadmpeg_ir::validate_neutral(result.ir()).expect("validate the neutral model");
     assert!(validation.is_ok(), "findings: {:?}", validation.findings);
     assert_source_annotations(&result.source_fidelity().annotations);
-    assert!(result.ir().native.namespace("catia").is_some());
+    assert!(result.ir().native.namespace_any("catia").is_some());
 }
 
 #[test]
@@ -393,7 +393,7 @@ fn container_only_pipeline_retains_each_variant_without_semantic_transfer() {
         assert!(result.ir().geometry.surfaces.is_empty());
         assert!(result.ir().geometry.faces.is_empty());
         assert!(result.ir().source.is_some());
-        assert!(result.ir().native.namespace("catia").is_some());
+        assert!(result.ir().native.namespace_any("catia").is_some());
         assert_valid(&result);
     }
 }
@@ -588,7 +588,7 @@ fn sketch_geometry_without_construction_state_stays_native() {
     let native = result
         .ir()
         .native
-        .namespace("catia")
+        .namespace_any("catia")
         .expect("native namespace");
     let records: Vec<crate::native::CatiaObjectRecord> = native
         .arena_as("object_graph_records")
@@ -662,7 +662,7 @@ fn operation_schema_buckets_stay_native_without_feature_ownership() {
         let namespace = result
             .ir()
             .native
-            .namespace("catia")
+            .namespace_any("catia")
             .expect("native namespace");
         let objects: Vec<crate::native::CatiaDesignObject> = namespace
             .arena_as("design_objects")
@@ -752,7 +752,7 @@ fn scoped_standalone_definition_chains_stay_native() {
     let namespace = result
         .ir()
         .native
-        .namespace("catia")
+        .namespace_any("catia")
         .expect("native namespace");
     let entities: Vec<crate::native::entity_record::CatiaEntityRecord> = namespace
         .arena_as("entity_records")

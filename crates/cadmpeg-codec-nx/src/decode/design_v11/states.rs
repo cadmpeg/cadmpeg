@@ -8,6 +8,7 @@
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::document::CadIr;
+use cadmpeg_ir::native::NativeToken;
 use cadmpeg_ir::report::loss::LossNote;
 
 use crate::loss::NxLossCode;
@@ -19,10 +20,11 @@ mod tests;
 /// Charges each stored Parasolid state of `ir` by its mark.
 pub(in crate::decode) fn charge(
     ctx: &DecodeContext<'_>,
+    token: NativeToken,
     ir: &CadIr,
     losses: &mut Vec<LossNote>,
 ) -> Result<(), CodecError> {
-    let Some(namespace) = ir.native.namespace("nx") else {
+    let Some(namespace) = ir.native.own(token) else {
         return Ok(());
     };
     let states = stored_states(ctx, namespace)?;

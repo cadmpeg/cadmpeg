@@ -342,7 +342,13 @@ fn cam_dangling_setup_is_a_reference_finding() {
     let operation = cam.operations[0].id.to_string();
     cam.setups.clear();
     crate::test_support::with_decode_context(|ctx| {
-        crate::cam::project::store(ctx, &mut ir, &cam).unwrap();
+        crate::cam::project::store(
+            ctx,
+            cadmpeg_ir::codec::Codec::native_token(&crate::F3dCodec),
+            &mut ir,
+            &cam,
+        )
+        .unwrap();
     });
     let findings = crate::test_support::with_decode_context(|ctx| {
         crate::validate::validate_native(ctx, &ir).unwrap()
@@ -544,7 +550,7 @@ fn cam_tool_document_preserves_xml_bytes() {
         "Toolpath[Active]/Iron.Document/theIronDoc.irondoc",
         xml,
     ));
-    let namespace = decoded.ir().native.namespace("f3d").unwrap();
+    let namespace = decoded.ir().native.namespace_any("f3d").unwrap();
     let records: Vec<serde_json::Value> = namespace.arena_as("cam_tool_documents").unwrap();
     assert_eq!(records.len(), 1);
     assert_eq!(
@@ -577,7 +583,7 @@ fn cam_tool_document_absent_adds_no_arena() {
     assert!(!decoded
         .ir()
         .native
-        .namespace("f3d")
+        .namespace_any("f3d")
         .unwrap()
         .arenas()
         .keys()
@@ -616,7 +622,7 @@ fn cam_documents_use_each_asset_folder() {
     let records: Vec<crate::records::cam::CamToolDocument> = decoded
         .ir()
         .native
-        .namespace("f3d")
+        .namespace_any("f3d")
         .unwrap()
         .arena_as("cam_tool_documents")
         .unwrap();
@@ -656,7 +662,7 @@ fn cam_member_documents_keep_occurrence_identities() {
     let records: Vec<crate::records::cam::CamToolDocument> = decoded
         .ir()
         .native
-        .namespace("f3d")
+        .namespace_any("f3d")
         .unwrap()
         .arena_as("cam_tool_documents")
         .unwrap();

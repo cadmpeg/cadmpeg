@@ -43,6 +43,7 @@ use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::geometry::{
     CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry,
 };
+use cadmpeg_ir::native::NativeToken;
 use cadmpeg_ir::scalar::{FiniteReal, PositiveLength};
 use cadmpeg_ir::schema::EntityKind;
 use cadmpeg_ir::source_fidelity::CodecDigests;
@@ -263,8 +264,12 @@ impl<'a> SourceInput<'a> {
             .map_err(|error| error.clone().into())
     }
 
-    pub(crate) fn baseline(&self, ctx: &DecodeContext<'_>) -> Result<&RetainedSource, CodecError> {
-        self.image(ctx)?.baseline(ctx)
+    pub(crate) fn baseline(
+        &self,
+        ctx: &DecodeContext<'_>,
+        token: NativeToken,
+    ) -> Result<&RetainedSource, CodecError> {
+        self.image(ctx)?.baseline(ctx, token)
     }
 }
 
@@ -321,17 +326,22 @@ impl RetainedImage<'_> {
             .map_err(Into::into)
     }
 
-    pub(crate) fn baseline(&self, ctx: &DecodeContext<'_>) -> Result<&RetainedSource, CodecError> {
+    pub(crate) fn baseline(
+        &self,
+        ctx: &DecodeContext<'_>,
+        token: NativeToken,
+    ) -> Result<&RetainedSource, CodecError> {
         self.baseline
             .get_or_init(|| {
                 let arena = DecodeArena::new();
-                let (mut decoded, read) =
-                    ctx.with_arena(&arena, |ctx| crate::decode::decode_retained(ctx, self))?;
+                let (mut decoded, read) = ctx.with_arena(&arena, |ctx| {
+                    crate::decode::decode_retained(ctx, token, self)
+                })?;
                 sort_arenas(&mut decoded.ir);
                 let native = decoded
                     .ir
                     .native
-                    .namespace("sldprt")
+                    .own(token)
                     .map(|namespace| {
                         SldprtNative::load_in(ctx, namespace, decoded.ir.tolerances.linear)
                     })
@@ -354,15 +364,17 @@ impl RetainedImage<'_> {
 /// decode recorded, and `source_image` is the retained source image.
 pub(crate) fn write_semantic_with_records(
     patch: patch::Patch,
-    annotations: &Annotations,
-    digests: &CodecDigests,
+    (annotations, digests): (&Annotations, &CodecDigests),
     retained_records: &[SourceRecord<'_>],
     ctx: &DecodeContext<'_>,
+    token: NativeToken,
     source_image: Option<&RetainedImage<'_>>,
     writer: &mut dyn Write,
 ) -> Result<SemanticOutput, CodecError> {
     let synthesized = retained_records.is_empty();
-    let source = source_image.map(|image| image.baseline(ctx)).transpose()?;
+    let source = source_image
+        .map(|image| image.baseline(ctx, token))
+        .transpose()?;
     let patch::Patch {
         ir: patched,
         read,
@@ -822,6 +834,7 @@ pub(crate) fn write_semantic_with_records(
             source: source_image,
             member_reads: &saved_properties,
             ctx,
+            token,
         },
     )?;
     losses.extend(opaque.kept_edits);
@@ -1917,6 +1930,7 @@ struct RetainedBlockPatches<'a> {
     source: Option<&'a RetainedImage<'a>>,
     member_reads: &'a default_properties::PropertyReads,
     ctx: &'a DecodeContext<'a>,
+    token: NativeToken,
 }
 
 /// The retained blocks the output holds as stored, and the retained blocks it
@@ -2003,6 +2017,7 @@ fn opaque_blocks(
                 &mut payload,
                 &|id| patches.edited_parameters.contains(id),
                 patches.ctx,
+                patches.token,
             )?);
         }
         if let Some(active_name) = active_name {

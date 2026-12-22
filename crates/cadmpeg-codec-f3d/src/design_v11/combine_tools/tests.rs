@@ -264,7 +264,7 @@ fn archive(
     }
     let timelines = synthetic_feature_timelines(&scopes);
     crate::test_support::with_decode_context(|ctx| {
-        let namespace = ir.native.namespace_mut(cadmpeg_ir::codec_id!("f3d"));
+        let namespace = ir.native.namespace_any_mut(cadmpeg_ir::codec_id!("f3d"));
         namespace
             .set_arena(ctx, "design_parameter_scopes", &scopes)
             .unwrap();
@@ -288,9 +288,9 @@ fn projected(mut ir: cadmpeg_ir::CadIr) -> (Vec<Picked>, Vec<LossNote>) {
     crate::test_support::with_decode_context(|ctx| {
         super::super::project(
             ctx,
+            cadmpeg_ir::codec::Codec::native_token(&crate::F3dCodec),
             &mut ir,
             DecodeDepth::Design,
-            &[],
             &HashMap::new(),
             crate::design_v11::Reads::default(),
             &mut losses,
@@ -543,7 +543,7 @@ fn a_legacy_tool_beside_the_component_of_the_combine_is_named_in_context() {
     let member = DesignParameterScope::empty(MEMBER_SCOPE, DesignFeatureKind::Extrude, 10);
     crate::test_support::with_decode_context(|ctx| {
         ir.native
-            .namespace_mut(cadmpeg_ir::codec_id!("f3d"))
+            .namespace_any_mut(cadmpeg_ir::codec_id!("f3d"))
             .set_arena(ctx, "design_parameter_scopes", &[host, member])
             .unwrap();
     });
@@ -590,7 +590,7 @@ fn a_modern_cross_document_tool_states_no_body_and_charges_a_loss() {
     let member = DesignParameterScope::empty(MEMBER_SCOPE, DesignFeatureKind::Extrude, 10);
     crate::test_support::with_decode_context(|ctx| {
         ir.native
-            .namespace_mut(cadmpeg_ir::codec_id!("f3d"))
+            .namespace_any_mut(cadmpeg_ir::codec_id!("f3d"))
             .set_arena(ctx, "design_parameter_scopes", &[host, member])
             .unwrap();
     });
