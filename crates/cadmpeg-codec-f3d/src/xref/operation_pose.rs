@@ -30,6 +30,8 @@ pub(crate) struct OperationPose {
     pub(crate) path_ordinal: Option<u32>,
     /// The type version of the table.
     pub(crate) table_version: Option<u32>,
+    /// The world pose of the component-path record that overrules the table.
+    pub(crate) record: Option<Transform>,
 }
 
 impl OperationPose {
@@ -403,6 +405,7 @@ fn register(
                 path_record_indices: pose.path_record_indices,
                 path_ordinal: pose.path_ordinal,
                 table_version: version,
+                record: None,
             }));
         }
         std::collections::btree_map::Entry::Occupied(mut entry) => {

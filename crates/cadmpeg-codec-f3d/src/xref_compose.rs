@@ -356,8 +356,7 @@ pub(crate) mod operation_pose {
     struct PathRecords {
         /// The poses of the records of one stream and chain.
         by_chain: BTreeMap<(String, Vec<u64>), Vec<Transform>>,
-        /// The world poses of the instances of a native occurrence that stand at the
-        /// pose of every record of their chain.
+        /// The record poses at which instances of a native occurrence stand.
         followed: BTreeMap<String, Vec<Transform>>,
     }
 
@@ -389,24 +388,37 @@ pub(crate) mod operation_pose {
             })
         }
 
-        /// Record that the instance of `id` below `chain` stands at `world`.
+        /// Keep the record pose of the instance of `id` below `chain` that stands at
+        /// `world`, where every record of the chain states that pose.
         fn follow(&mut self, id: &str, stream: &str, chain: &[u64], world: Transform) {
             let key = (stream.to_owned(), chain.to_vec());
-            if let Some(poses) = self.by_chain.get(&key) {
+            if let Some(poses @ [pose, ..]) = self.by_chain.get(&key).map(Vec::as_slice) {
                 if poses.iter().all(|pose| agree(*pose, world)) {
-                    self.followed.entry(id.to_owned()).or_default().push(world);
+                    self.followed.entry(id.to_owned()).or_default().push(*pose);
                 }
             }
         }
 
-        /// Whether an instance of `id` stands at the pose of its record and `table`
-        /// would move it away.
-        fn overrules(&self, id: &str, table: &OperationPose) -> Result<bool, CodecError> {
-            let table = neutral_transform(table.matrix)?;
-            Ok(self
-                .followed
-                .get(id)
-                .is_some_and(|poses| poses.iter().any(|pose| !agree(*pose, table))))
+        /// `table`, with the pose of the record that overrules it. `None` where only
+        /// some of the `instances` of `id` can stand at a record.
+        fn decide(
+            &self,
+            id: &str,
+            mut table: OperationPose,
+            instances: usize,
+            losses: &mut Vec<LossNote>,
+        ) -> Result<Option<OperationPose>, CodecError> {
+            let pose = neutral_transform(table.matrix)?;
+            let followed = self.followed.get(id).map_or(&[][..], Vec::as_slice);
+            let Some(record) = followed.iter().find(|record| !agree(**record, pose)) else {
+                return Ok(Some(table));
+            };
+            losses.push(F3dLossCode::OperationPoseNative.note(format!(
+                "occurrence {id}: the component-path record of its containing chain states another pose than its operation table and takes precedence; {} of {instances} instance(s) stand at such a record, any other keeps its stored placement",
+                followed.len()
+            )));
+            table.record = Some(*record);
+            Ok((instances == 1).then_some(table))
         }
     }
 
@@ -605,9 +617,11 @@ pub(crate) mod operation_pose {
                 continue;
             }
             if let Some(pose) = selection.pose(&r.id, stream, u64::from(r.record_index), losses) {
-                if path_records.overrules(&r.id, &pose)? {
-                    losses.push(F3dLossCode::OperationPoseNative.note(format!("occurrence {}: the component-path record of its containing chain states another pose than its operation table and takes precedence", r.id)));
-                } else {
+                let instances = selection
+                    .instance_paths
+                    .get(r.id.as_str())
+                    .map_or(0, BTreeSet::len);
+                if let Some(pose) = path_records.decide(&r.id, pose, instances, losses)? {
                     result.insert(r.id, pose);
                 }
             }
@@ -952,9 +966,14 @@ pub(crate) mod operation_pose {
                 continue;
             }
             groups.entry(key).or_default().push(i);
-            placement
-                .candidates
-                .insert(i, (boundary, neutral_transform(pose.matrix)?));
+            placement.candidates.insert(
+                i,
+                (
+                    boundary,
+                    pose.record
+                        .map_or_else(|| neutral_transform(pose.matrix), Ok)?,
+                ),
+            );
         }
         for key in &unbound {
             if let Some(instances) = groups.remove(key) {
@@ -1058,12 +1077,16 @@ pub(crate) mod operation_pose {
             }
             if assumed_frame
                 && poses.get(key).is_some_and(|pose| {
-                    pose.outer_record_index.is_some() && !pose.has_settled_form()
+                    pose.record.is_none()
+                        && pose.outer_record_index.is_some()
+                        && !pose.has_settled_form()
                 })
             {
                 projection.assumed_frames.insert(key.to_owned());
             }
-            applied.insert(key.to_owned());
+            if poses.get(key).is_some_and(|pose| pose.record.is_none()) {
+                applied.insert(key.to_owned());
+            }
         }
         for key in poses
             .keys()
@@ -1079,6 +1102,11 @@ pub(crate) mod operation_pose {
                 ir.model
                     .occurrences
                     .get(*i)
+                    .filter(|o| {
+                        o.native_ref
+                            .as_ref()
+                            .is_some_and(|key| applied.contains(key.as_str()))
+                    })
                     .is_some_and(|o| !agree(*transform, o.transform.unwrap_or_default()))
             })
             .count();
@@ -1175,6 +1203,7 @@ pub(crate) mod operation_pose {
                 path_record_indices: vec![12, 10],
                 path_ordinal: None,
                 table_version: Some(1),
+                record: None,
             }
         }
 

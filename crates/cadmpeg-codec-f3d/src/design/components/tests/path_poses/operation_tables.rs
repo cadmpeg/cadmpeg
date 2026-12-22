@@ -40,29 +40,48 @@ fn leaf_path(record: u64, chain: &[u64], rows: [[f64; 4]; 4]) -> DesignComponent
 }
 
 struct Decided {
-    world: [[f64; 4]; 4],
+    ir: cadmpeg_ir::CadIr,
     losses: Vec<LossNote>,
-    /// Whether the native occurrence retains the table as its applied pose.
-    applied: bool,
+    /// The number of tables that give their own pose.
+    applied: usize,
+    /// The occurrences that a later step must not move.
+    protected: BTreeSet<OccurrenceId>,
 }
 
 impl Decided {
-    fn count(&self, code: F3dLossCode) -> usize {
+    fn notes(&self, code: F3dLossCode) -> Vec<&str> {
         self.losses
             .iter()
             .filter(|loss| loss.code == code.kind())
-            .count()
+            .map(|loss| loss.message.as_str())
+            .collect()
+    }
+
+    fn world(&self, id: &OccurrenceId) -> [[f64; 4]; 4] {
+        let model = &self.ir.model;
+        let parents = crate::tree::parent_ids(&model.product_definitions, &model.occurrences);
+        let mut at = Some(id);
+        let mut world = cadmpeg_ir::transform::Transform::identity();
+        while let Some(id) = at {
+            let occurrence = model
+                .occurrences
+                .iter()
+                .find(|occurrence| &occurrence.id == id)
+                .unwrap();
+            world = occurrence.transform.unwrap().compose(world).unwrap();
+            at = parents.get(id);
+        }
+        world.rows()
     }
 }
 
-/// Place the occurrence at `chain` from `paths` and from a table with that path
-/// and the pose `table`.
+/// Place the occurrences from `paths` and from one operation table for each of
+/// `tables`, a path with its final pose.
 fn decide(
     carriers: &[DesignComponentOccurrence],
     components: &BTreeMap<String, StreamComponents>,
     paths: &[DesignComponentPath],
-    chain: &[u64],
-    table: [[f64; 4]; 4],
+    tables: &[(&[u64], [[f64; 4]; 4])],
 ) -> Decided {
     let ctx = cadmpeg_core::decode::test_support::service_decode_context();
     let mut ir = cadmpeg_ir::CadIr::empty();
@@ -78,77 +97,108 @@ fn decide(
     namespace
         .set_arena(&ctx, "design_component_paths", paths)
         .unwrap();
-    let tables = OperationTables {
-        poses: BTreeMap::from([(
-            (STREAM.to_owned(), chain.to_vec()),
-            Some(OperationPose {
-                matrix: table,
-                frame: Vec::new(),
-                carrier: 950,
-                source_root_record_index: components[STREAM].root_component.unwrap(),
-                outer_record_index: (chain.len() > 1).then(|| chain[0]),
-                path_record_indices: chain.to_vec(),
-                path_ordinal: None,
-                table_version: Some(2),
-            }),
-        )]),
-        native: 0,
-    };
+    let poses = tables
+        .iter()
+        .zip(950..)
+        .map(|((chain, matrix), carrier)| {
+            (
+                (STREAM.to_owned(), chain.to_vec()),
+                Some(OperationPose {
+                    matrix: *matrix,
+                    frame: Vec::new(),
+                    carrier,
+                    source_root_record_index: components[STREAM].root_component.unwrap(),
+                    outer_record_index: (chain.len() > 1).then(|| chain[0]),
+                    path_record_indices: chain.to_vec(),
+                    path_ordinal: None,
+                    table_version: Some(2),
+                    record: None,
+                }),
+            )
+        })
+        .collect();
+    let tables = OperationTables { poses, native: 0 };
     let mut losses = Vec::new();
     let poses = select_tables(&ctx, tables, components, &ir, &mut losses).unwrap();
-    let applied = !poses.is_empty();
-    project_protected(&ctx, &mut ir, &poses, &BTreeSet::new(), &mut losses).unwrap();
-    let records = chain
-        .iter()
-        .map(|record| u32::try_from(*record).unwrap())
-        .collect::<Vec<_>>();
-    let parents = crate::tree::parent_ids(&ir.model.product_definitions, &ir.model.occurrences);
-    let mut at = Some(instance(carriers, &records));
-    let mut world = cadmpeg_ir::transform::Transform::identity();
-    while let Some(id) = at {
-        let occurrence = ir
-            .model
-            .occurrences
-            .iter()
-            .find(|occurrence| occurrence.id == id)
-            .unwrap();
-        world = occurrence.transform.unwrap().compose(world).unwrap();
-        at = parents.get(&id).cloned();
-    }
+    let applied = poses.values().filter(|pose| pose.record.is_none()).count();
+    let (_, protected) =
+        project_protected(&ctx, &mut ir, &poses, &BTreeSet::new(), &mut losses).unwrap();
     Decided {
-        world: world.rows(),
+        ir,
         losses,
         applied,
+        protected,
     }
 }
 
 #[test]
 fn the_record_of_the_present_chain_decides_against_the_operation_table() {
     let (carriers, components) = fixture(1);
+    let leaf = instance(&carriers, &[100, 500, 600]);
     let paths = [leaf_path(900, &LEAF_CHAIN, recorded())];
-    let decided = decide(&carriers, &components, &paths, &LEAF_CHAIN, tabled());
-    assert_close(decided.world, millimetres(recorded()));
-    assert_eq!(decided.count(F3dLossCode::OperationPoseNative), 1);
-    assert!(!decided.applied);
+    let decided = decide(&carriers, &components, &paths, &[(&LEAF_CHAIN, tabled())]);
+    assert_close(decided.world(&leaf), millimetres(recorded()));
+    assert_eq!(decided.notes(F3dLossCode::OperationPoseNative).len(), 1);
+    assert!(decided.notes(F3dLossCode::OperationPoseApplied).is_empty());
+    assert_eq!(decided.applied, 0);
+    assert_eq!(decided.protected, BTreeSet::from([leaf.clone()]));
 
-    let agreeing = decide(&carriers, &components, &paths, &LEAF_CHAIN, recorded());
-    assert_close(agreeing.world, millimetres(recorded()));
-    assert_eq!(agreeing.count(F3dLossCode::OperationPoseNative), 0);
-    assert!(agreeing.applied);
+    let agreeing = decide(&carriers, &components, &paths, &[(&LEAF_CHAIN, recorded())]);
+    assert_close(agreeing.world(&leaf), millimetres(recorded()));
+    assert!(agreeing.notes(F3dLossCode::OperationPoseNative).is_empty());
+    assert_eq!(agreeing.applied, 1);
+}
+
+#[test]
+fn a_table_that_moves_the_container_leaves_the_occurrence_at_its_record() {
+    let (carriers, components) = fixture(1);
+    let paths = [leaf_path(900, &LEAF_CHAIN, recorded())];
+    let moved = pose(EYE, [-1.0, 0.5, 9.0]);
+    let decided = decide(
+        &carriers,
+        &components,
+        &paths,
+        &[(&LEAF_CHAIN[..2], moved), (&LEAF_CHAIN, tabled())],
+    );
+    assert_close(
+        decided.world(&instance(&carriers, &[100, 500])),
+        millimetres(moved),
+    );
+    assert_close(
+        decided.world(&instance(&carriers, &[100, 500, 600])),
+        millimetres(recorded()),
+    );
+}
+
+#[test]
+fn an_instance_without_a_record_keeps_its_placement_with_a_loss() {
+    let (carriers, components) = fixture(2);
+    let paths = [leaf_path(900, &LEAF_CHAIN, recorded())];
+    let other = instance(&carriers, &[400, 500, 600]);
+    let before = decide(&carriers, &components, &paths, &[]);
+    let decided = decide(&carriers, &components, &paths, &[(&LEAF_CHAIN, tabled())]);
+    assert_close(
+        decided.world(&instance(&carriers, &[100, 500, 600])),
+        millimetres(recorded()),
+    );
+    assert_close(decided.world(&other), before.world(&other));
+    let notes = decided.notes(F3dLossCode::OperationPoseNative);
+    assert!(matches!(notes[..], [note] if note.contains("1 of 2 instance(s)")));
 }
 
 #[test]
 fn the_operation_table_decides_without_one_record_pose_of_the_present_chain() {
     let (carriers, components) = fixture(1);
+    let leaf = instance(&carriers, &[100, 500, 600]);
     let older = leaf_path(900, &[LEAF], recorded());
     let unknown = leaf_path(900, &[UNKNOWN, LEAF], recorded());
     let present = leaf_path(900, &LEAF_CHAIN, recorded());
     let other = leaf_path(901, &LEAF_CHAIN, pose(EYE, [8.0, 8.0, 8.0]));
     for paths in [vec![], vec![older], vec![unknown], vec![present, other]] {
-        let decided = decide(&carriers, &components, &paths, &LEAF_CHAIN, tabled());
-        assert_close(decided.world, millimetres(tabled()));
-        assert_eq!(decided.count(F3dLossCode::OperationPoseNative), 0);
-        assert!(decided.applied);
+        let decided = decide(&carriers, &components, &paths, &[(&LEAF_CHAIN, tabled())]);
+        assert_close(decided.world(&leaf), millimetres(tabled()));
+        assert!(decided.notes(F3dLossCode::OperationPoseNative).is_empty());
+        assert_eq!(decided.applied, 1);
     }
 }
 
@@ -169,8 +219,11 @@ fn a_two_element_record_decides_against_the_operation_table() {
         frame_bytes: path.frame_bytes.clone(),
         transform: Some(recorded().try_into().unwrap()),
     });
-    let decided = decide(&carriers, &components, &[path], &[MODULE], tabled());
-    assert_close(decided.world, millimetres(recorded()));
-    assert_eq!(decided.count(F3dLossCode::OperationPoseNative), 1);
-    assert!(!decided.applied);
+    let decided = decide(&carriers, &components, &[path], &[(&[MODULE], tabled())]);
+    assert_close(
+        decided.world(&instance(&carriers, &[100])),
+        millimetres(recorded()),
+    );
+    assert_eq!(decided.notes(F3dLossCode::OperationPoseNative).len(), 1);
+    assert_eq!(decided.applied, 0);
 }
