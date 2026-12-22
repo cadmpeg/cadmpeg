@@ -36,6 +36,7 @@ use cadmpeg_ir::units::FinitePoint3;
 
 mod named_delete_face;
 mod shell;
+mod split_compact_selection;
 mod split_sketch_tool;
 mod split_tool_resolution;
 mod stored_form;
@@ -388,6 +389,11 @@ impl Document {
         );
         index.body_tails = self.body_tails.clone();
         let mut read = Read::new(&index, &self.sketches, &ids, scope);
+        if !self.ir.design.containers.is_empty() {
+            read.order = Some(super::super::read::FeatureOrder::new(
+                &self.ir.design.containers,
+            ));
+        }
         read.tolerances = self.ir.tolerances;
         let mut features = [Feature {
             unstated: None,
@@ -1233,10 +1239,16 @@ fn a_seed_record_of_a_listed_scope_seeds_that_feature() {
 
 #[test]
 fn mirror_states_its_plane_and_its_stitch_tolerance() {
-    use crate::records::feature::mirror::{DesignMirrorConstruction, DesignMirrorToleranceSource};
+    use crate::records::feature::mirror::{DesignMirrorConstruction, DesignMirrorStitchTolerance};
     let origin = FinitePoint3::new(Point3::new(1.0, 2.0, 3.0)).unwrap();
     let plane = work_plane(73);
-    for (by_datum, by_assumption) in [(false, false), (true, false), (false, true)] {
+    for (by_datum, by_assumption, owned) in [
+        (false, false, true),
+        (true, false, true),
+        (false, true, true),
+        (false, false, false),
+        (true, false, false),
+    ] {
         let mut scope = scope(DesignFeatureKind::Mirror);
         let DesignScopePayloadMut::Mirror(slot) = scope.payload_mut() else {
             panic!("mirror scope")
@@ -1244,9 +1256,11 @@ fn mirror_states_its_plane_and_its_stitch_tolerance() {
         *slot = Some(DesignMirrorConstruction {
             count_record_index: 11,
             count_offset: 0,
-            stitch_tolerance: cadmpeg_ir::scalar::PositiveReal::new(0.001).unwrap(),
-            stitch_tolerance_offset: 0,
-            tolerance_source: DesignMirrorToleranceSource::Owner { record_index: 12 },
+            stitch_tolerance: owned.then(|| DesignMirrorStitchTolerance {
+                value: cadmpeg_ir::scalar::PositiveReal::new(0.001).unwrap(),
+                offset: 0,
+                owner_record_index: 12,
+            }),
             seed_group_record_index: 20,
             plane_group_record_index: 30,
             seed_feature_scope_record_index: None,
@@ -1275,7 +1289,7 @@ fn mirror_states_its_plane_and_its_stitch_tolerance() {
         let stated = Document::new([scope, plane.clone()])
             .groups([group(0, 20, &[21], DesignOperandRole::BODIES_B)])
             .stated();
-        assert!(stated.complete());
+        assert_eq!(stated.complete(), owned);
         assert_eq!(
             stated.noted(F3dLossCode::FeatureMirrorPlaneWorkPlaneAssumed),
             by_assumption
@@ -1288,7 +1302,7 @@ fn mirror_states_its_plane_and_its_stitch_tolerance() {
         };
         assert_eq!(
             mirror.stitch_tolerance,
-            Length::new(0.01).map(Dimension::Literal)
+            Length::new(0.01).map(Dimension::Literal).filter(|_| owned)
         );
         let selection = reference(&mirror.plane.inputs[0]);
         let pick = &picks(selection)[0];

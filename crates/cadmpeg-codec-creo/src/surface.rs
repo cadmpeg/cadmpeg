@@ -7394,6 +7394,12 @@ fn scalar_surface_body_compound_close(
         if body[cursor] == psb::token::COMPOUND_CLOSE {
             return Some(cursor);
         }
+        if body[cursor] == psb::token::ENTITY_REF {
+            if let Ok((_, next)) = psb::reference_id(body, cursor + 1) {
+                cursor = next;
+                continue;
+            }
+        }
         if let Some((_, next)) = decode_row_scalar(kind, body, cursor, cache) {
             cursor = next;
         } else {
