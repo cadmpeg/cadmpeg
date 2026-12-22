@@ -26,16 +26,12 @@ struct StoredRings {
     regions: Vec<Vec<Ring>>,
     /// The lowest record index of the selection records.
     record_index: u32,
-    /// The records use typed references, whose reading no Fusion readback
-    /// confirms.
-    typed: bool,
 }
 
 /// What the stored rings of a profile state.
 pub(super) enum OwnRings {
     /// The area that the rings enclose. `assumed` holds when an unlisted
-    /// curve reaches into it and the stored form is one that no Fusion
-    /// readback confirms.
+    /// curve reaches into it and a region has holes.
     Area {
         profile: PlanarProfileRef,
         assumed: bool,
@@ -164,7 +160,6 @@ fn resolve_operand(
         &StoredRings {
             regions,
             record_index: operand.record_index,
-            typed: false,
         },
         sketch,
         curves,
@@ -191,7 +186,6 @@ pub(super) fn resolve_group(
     let mut named = named.into_iter();
     let mut regions = Vec::new();
     let mut record_index = u32::MAX;
-    let mut typed = false;
     for (ordinal, member) in group.members().iter().enumerate() {
         let Some(selection) = path.profile_curves.iter().find(|selection| {
             native_stream(&selection.id) == Some(stream)
@@ -203,7 +197,6 @@ pub(super) fn resolve_group(
             return Ok(None);
         };
         record_index = record_index.min(selection.record_index);
-        typed |= !selection.compact_references();
         for stored in &selection.groups {
             for (position, loops) in std::iter::once(&stored.region)
                 .chain(&stored.further)
@@ -253,7 +246,6 @@ pub(super) fn resolve_group(
         &StoredRings {
             regions,
             record_index,
-            typed,
         },
         sketch,
         curves,
@@ -308,10 +300,10 @@ fn resolve(
         .collect::<Vec<_>>();
     let empty = HashSet::<SketchEntityId>::new();
     let mut regions = Vec::new();
-    let mut inferred_form = stored.typed;
+    let mut holed = false;
     let mut reached = false;
     for rings in &stored.regions {
-        inferred_form |= rings.len() > 1;
+        holed |= rings.len() > 1;
         let own = entities
             .iter()
             .filter(|entity| {
@@ -403,6 +395,6 @@ fn resolve(
         .ok()
         .map(|profile| OwnRings::Area {
             profile,
-            assumed: inferred_form && reached,
+            assumed: holed && reached,
         }))
 }

@@ -902,7 +902,7 @@ pub(crate) enum F3dLossCode {
     FeatureProfileCoincidentDirectionAssumed,
     FeatureProfileCoincidentBoundaryAssumed,
     FeatureProfileUnnamedSplitIgnored,
-    /// A typed or holed Extrude profile took the area of its own stored rings, although a curve that the selection does not list reaches into it.
+    /// An Extrude profile with holes took the area of its own stored rings, although a curve that the selection does not list reaches into it.
     FeatureProfileOwnRingAreaAssumed,
     /// An Extrude profile stays native: a closed shape that the selection does not list, older than the selection, lies inside its stored rings.
     FeatureProfileOlderShapeUnlisted,
