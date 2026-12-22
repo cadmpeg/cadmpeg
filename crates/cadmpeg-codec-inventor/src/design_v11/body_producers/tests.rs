@@ -215,3 +215,82 @@ fn unread_wrapper_resolves_but_an_opaque_collection_stays_unread() {
         }
     }
 }
+
+#[test]
+fn split_surface_tool_uses_only_an_unambiguous_active_earlier_sheet() {
+    use cadmpeg_ir::design::ops::body::{SplitMode, SplitTool};
+    use cadmpeg_ir::design::options::BodyForm;
+    for case in ["unique", "ambiguous", "suppressed", "rollback", "later"] {
+        let (mut ir, _) = part(Boolean::NewBody, join());
+        let mut sheet = extrude(Boolean::NewBody);
+        let FeatureOperation::Extrude(value) = &mut sheet else {
+            unreachable!()
+        };
+        value.output.body = Some(BodyForm::Sheet);
+        value.output.boolean = None;
+        ir.design.features[0].definition.operation = sheet;
+        let first = ir.design.features[0].id.clone();
+        let second = ir.design.features[1].id.clone();
+        ir.design.features[1].definition.operation =
+            FeatureOperation::Split(Box::new(cadmpeg_ir::design::ops::body::Split {
+                mode: SplitMode::ByTools {
+                    targets: Some(
+                        super::super::operations::selections::native("target").expect("target"),
+                    ),
+                    tools: SplitTool::Geometry {
+                        tools: super::super::operations::selections::native("sheet").expect("tool"),
+                        extend: None,
+                    },
+                    method: None,
+                    kept: None,
+                },
+                native_options: BTreeMap::new(),
+                source_settings: BTreeMap::new(),
+            }));
+        let mut results = vec![result("first", "sheet")];
+        match case {
+            "ambiguous" => {
+                let mut other = ir.design.features[0].clone();
+                other.id = FeatureId::mint("inventor:design:feature#other").expect("id");
+                for container in &mut ir.design.containers {
+                    if let Container::Ordered { members, .. } = container {
+                        members.insert(1, Member::Feature(other.id.clone()));
+                    }
+                }
+                results.push(result("other", "sheet"));
+                ir.design.features.push(other);
+            }
+            "suppressed" => ir.design.features[0].suppressed = Some(Dimension::Literal(true)),
+            "rollback" => {
+                for container in &mut ir.design.containers {
+                    if let Container::Ordered { rollback, .. } = container {
+                        *rollback = Some(Rollback::Before(Member::Feature(first.clone())));
+                    }
+                }
+            }
+            "later" => {
+                for container in &mut ir.design.containers {
+                    if let Container::Ordered { members, .. } = container {
+                        members.reverse();
+                    }
+                }
+            }
+            _ => {}
+        }
+        project(&mut ir, &results).expect("project");
+        let FeatureOperation::Split(value) = &ir.design.features[1].definition.operation else {
+            panic!("split")
+        };
+        let SplitMode::ByTools {
+            tools: SplitTool::Geometry { tools, .. },
+            ..
+        } = &value.mode
+        else {
+            panic!("surface tool")
+        };
+        assert_eq!(tools.native.as_ref().expect("native")[0], "sheet");
+        let resolved = matches!(&tools.picks, Picks::Named(picks)
+            if picks.as_slice()[0].target == PickTarget::FeatureResult(first.clone()));
+        assert_eq!(resolved, case == "unique", "{case}: {second}");
+    }
+}

@@ -28,6 +28,38 @@ fn boolean(operation: &FeatureOperation) -> Option<&Boolean> {
     }
 }
 
+fn creates_body(operation: &FeatureOperation) -> bool {
+    use cadmpeg_ir::design::ops::dressup::OffsetResult;
+    use cadmpeg_ir::design::options::{BodyForm, Solidify};
+    if matches!(boolean(operation), Some(Boolean::NewBody)) {
+        return true;
+    }
+    let output = match operation {
+        FeatureOperation::Extrude(v) => Some(&v.output),
+        FeatureOperation::Revolve(v) => Some(&v.output),
+        FeatureOperation::Sweep(v) => Some(&v.output),
+        FeatureOperation::Loft(v) => Some(&v.output),
+        FeatureOperation::HelicalSweep(v) => Some(&v.output),
+        _ => None,
+    };
+    if let Some(output) = output {
+        return output.body == Some(BodyForm::Sheet) && output.boolean.is_none();
+    }
+    match operation {
+        FeatureOperation::Offset(v) => matches!(
+            &v.result,
+            OffsetResult::Copy(output)
+                if output.solid == Some(Solidify::Sheet)
+                    && matches!(output.boolean, None | Some(Boolean::NewBody))
+        ),
+        FeatureOperation::Knit(v) => {
+            matches!(v.output.solid, None | Some(Solidify::Sheet))
+                && matches!(v.output.boolean, None | Some(Boolean::NewBody))
+        }
+        _ => false,
+    }
+}
+
 /// Where each feature stands in the design history, and which ones create a body.
 struct Timeline<'a> {
     /// The timeline and position of each feature, or none when it is held more than once.
@@ -71,12 +103,7 @@ impl<'a> Timeline<'a> {
             .design
             .features
             .iter()
-            .filter(|feature| {
-                matches!(
-                    boolean(&feature.definition.operation),
-                    Some(Boolean::NewBody)
-                )
-            })
+            .filter(|feature| creates_body(&feature.definition.operation))
             .map(|feature| {
                 let active = matches!(feature.suppressed, None | Some(Dimension::Literal(false)))
                     && reached.contains(&feature.id);
@@ -207,13 +234,21 @@ pub(crate) fn project(ir: &mut CadIr, results: &[FeatureResult]) -> Result<(), C
             }
             FeatureOperation::Split(v) => {
                 if let cadmpeg_ir::design::ops::body::SplitMode::ByTools {
-                    targets: Some(targets),
-                    ..
+                    targets, tools, ..
                 } = &mut v.mode
                 {
-                    resolve(targets)?;
+                    if let Some(targets) = targets {
+                        resolve(targets)?;
+                    }
+                    if let cadmpeg_ir::design::ops::body::SplitTool::Geometry { tools, .. } = tools
+                    {
+                        resolve(tools)?;
+                    }
                 }
             }
+            FeatureOperation::Knit(v) => resolve_selection(&mut v.elements, |w| {
+                claims.get(&(id.clone(), w.to_owned())).cloned()
+            })?,
             FeatureOperation::TransformBodies(v) => resolve(&mut v.bodies)?,
             FeatureOperation::Shell(v) => {
                 if let Some(bodies) = &mut v.bodies {
