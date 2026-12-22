@@ -752,7 +752,8 @@ impl Refusals {
         }
     }
 
-    /// One loss note for each plate that stays native in the final features.
+    /// One loss note for each plate that stays native, and for each wall
+    /// whose attachment stays unread, in the final features.
     pub(in crate::feature) fn losses(
         &self,
         nodes: crate::feature::node::Nodes<'_>,
@@ -760,15 +761,23 @@ impl Refusals {
         nodes
             .nodes
             .iter()
-            .filter(|node| {
-                node.native(nodes.operations).is_some()
-                    || matches!(
-                        node.operation(nodes.operations),
-                        Some(Operation::WallWithUnreadAttachment { .. })
-                    )
-            })
             .filter_map(|node| {
                 let refusal = self.0.get(node.record.as_str())?;
+                if matches!(
+                    node.operation(nodes.operations),
+                    Some(Operation::WallWithUnreadAttachment { .. })
+                ) {
+                    return Some(
+                        crate::loss::InventorLossCode::FeatureSheetMetalWallAttachmentRefused.note(
+                            format!(
+                                "Projected {} as a wall with an unread attachment: the first refused attached-plate check is {}.",
+                                node.id,
+                                refusal.detail()
+                            ),
+                        ),
+                    );
+                }
+                node.native(nodes.operations)?;
                 if *refusal == PlateRefusal::AttachmentNotStored {
                     return Some(
                         crate::loss::InventorLossCode::FeatureSheetMetalPlateAttachmentNotStored

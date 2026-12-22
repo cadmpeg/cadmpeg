@@ -1457,6 +1457,36 @@ fn a_fifteen_property_plate_stores_no_attachment_selection() {
     assert!(!wire.contains("feature.sheet-metal-plate-refused"));
 }
 
+#[test]
+fn a_wall_with_a_refused_attachment_is_not_reported_as_native() {
+    let fixture = Fixture::new();
+    let mut plate = attached(&fixture);
+    plate.operation = Some(Operation::WallWithUnreadAttachment {
+        profile: ProfileRead::Native("profile".to_owned()),
+        thickness: fixture.values().thickness,
+        side: Some(fixture.values().side),
+        attachment: "attachment".to_owned(),
+        selection: None,
+    });
+    for refusal in [PlateRefusal::AttachmentNotStored, PlateRefusal::Relief] {
+        let detail = refusal.detail();
+        let mut refusals = Refusals::default();
+        refusals.insert(fixture.plate.id(), refusal);
+        let notes = plate_notes(
+            &refusals,
+            &[node(&plate)],
+            &records(std::slice::from_ref(&plate)),
+        );
+        assert_eq!(notes.len(), 1);
+        assert_eq!(
+            notes[0].code,
+            crate::loss::InventorLossCode::FeatureSheetMetalWallAttachmentRefused.kind()
+        );
+        assert!(notes[0].message.contains(detail));
+        assert!(!notes[0].message.contains("as native"));
+    }
+}
+
 fn native_attachment_selector(source: u32, body: u32) -> historical::StoredSelector {
     use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy, View};
     let mut bytes = Vec::new();

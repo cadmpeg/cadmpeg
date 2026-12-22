@@ -283,6 +283,8 @@ pub(crate) enum InventorLossCode {
     FeatureSheetMetalPlateRefused,
     /// A plate-and-bend face record stores no attachment selection; the plate stays native.
     FeatureSheetMetalPlateAttachmentNotStored,
+    /// A plate projects as a wall with an unread attachment; the note names the first refused attachment check.
+    FeatureSheetMetalWallAttachmentRefused,
     /// Projected contour flanges retain construction controls and their bend and corner records natively.
     FeatureSheetMetalContourControlsRetained,
     /// An attached contour keeps its setback and width controls unresolved.
@@ -823,6 +825,9 @@ impl InventorLossCode {
             Self::FeatureSheetMetalPlateAttachmentNotStored => {
                 "feature.sheet-metal-plate-attachment-not-stored"
             }
+            Self::FeatureSheetMetalWallAttachmentRefused => {
+                "feature.sheet-metal-wall-attachment-refused"
+            }
             Self::FeatureSheetMetalContourControlsRetained => {
                 "feature.sheet-metal-contour-controls-retained"
             }
@@ -1105,6 +1110,7 @@ impl InventorLossCode {
             | Self::FeatureSheetMetalStyleFactorAssumed
             | Self::FeatureSheetMetalPlateRefused
             | Self::FeatureSheetMetalPlateAttachmentNotStored
+            | Self::FeatureSheetMetalWallAttachmentRefused
             | Self::FeatureSheetMetalContourControlsRetained
             | Self::FeatureSheetMetalContourPositionUnresolved
             | Self::FeatureSheetMetalContourFlangeRefused
@@ -1409,6 +1415,7 @@ mod tests {
                 "feature.sheet-metal-style-factor-assumed",
                 "feature.sheet-metal-plate-refused",
                 "feature.sheet-metal-plate-attachment-not-stored",
+                "feature.sheet-metal-wall-attachment-refused",
                 "feature.sheet-metal-contour-controls-retained",
                 "feature.sheet-metal-contour-position-unresolved",
                 "feature.sheet-metal-contour-flange-refused",
