@@ -2,11 +2,12 @@
 //! Variable edge-fillet sets and their station operands.
 
 use super::super::{
-    content_header, edge_selection, length_reference, parse_references, property, reference_list,
-    resolve_property, FilletSet, PmDcFeature, PmDcFeatureEnumFamily, PmDcFeaturePropertyKind,
+    content_header, length_reference, parse_references, property, reference_list, resolve_property,
+    FilletSet, PmDcFeature, PmDcFeatureEnumFamily, PmDcFeaturePropertyKind,
     PmDcFeaturePropertyPayload, PmDcFeatureReferenceFamily, ProjectionIndex,
 };
 use super::NativeReason;
+use crate::feature::operation::operands::EdgeRead;
 use crate::pmdc::Cursor;
 use cadmpeg_core::{
     decode::{DecodeContext, View},
@@ -196,7 +197,9 @@ pub(in crate::feature) fn read(
             stations.push((point, value, parameter.id()));
         }
         sets.push(FilletSet {
-            edges: edge_selection::resolve(collection, index),
+            // The stations compare with the stored input edge, which a
+            // generated name does not carry.
+            edges: EdgeRead::Native(collection.id()),
             radius: stations[0].1,
             stations,
         });

@@ -1375,8 +1375,9 @@ positive length and keeps its parameter binding. The station edge item
 must equal the sole member of the set edge collection. Several edges are
 refused because chain order is not proved.
 
-The edge uses the existing persistent edge selection path and input-state
-witness. A station is stated as a CADIR point only when it equals a picked
+The edge selector joins its stored edge revision in the input state, as the
+selector of a constant edge fillet does. A generated edge name alone does not
+state the edge ends, so it does not replace this join. A station is stated as a CADIR point only when it equals a picked
 input-edge endpoint within 1e-5 mm. Other points are refused; an interior
 curve membership proof is not implemented. One station, an invalid list
 count, unresolved operands, and unproved chain order retain the feature
