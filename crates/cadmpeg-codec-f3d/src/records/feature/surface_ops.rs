@@ -564,8 +564,9 @@ impl DesignRuledSurfaceOperation {
             .enumerate()
             .filter(|(ordinal, input)| {
                 let last = ordinal + 1 == self.input_record_indices.len();
-                !(last && Some(**input) == carrier)
-                    && !(*ordinal == 0 && repeats_first_edge(**input))
+                let direction = last && Some(**input) == carrier;
+                let repeated = *ordinal == 0 && repeats_first_edge(**input);
+                !(direction || repeated)
             })
             .count();
         (unexplained != 0).then_some(RuledInputDeviation::Unexplained(unexplained))

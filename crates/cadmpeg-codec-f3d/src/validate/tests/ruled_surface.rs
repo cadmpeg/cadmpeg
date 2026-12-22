@@ -156,7 +156,12 @@ fn a_group_of_another_role_is_no_error_where_the_operation_names_it() {
             native.design_construction_operand_groups[0].operand_role =
                 DesignConstructionOperandRole::Other(role);
             let ir = cadmpeg_ir::examples::unit_cube().unwrap();
-            let ctx = super::super::Ctx::new(&ir, &native, decode);
+            let ctx = super::super::Ctx::new(
+                &ir,
+                &native,
+                decode,
+                cadmpeg_ir::codec::Codec::native_token(&crate::F3dCodec),
+            );
             let mut findings = Vec::new();
             super::super::construction_operands::validate_construction_operand_groups(
                 &ctx,
