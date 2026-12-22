@@ -570,7 +570,10 @@ fn decode_histories(
             self.0.fetch_sub(1, Relaxed);
         }
     }
-    const WINDOW: u64 = 128 * 1024 * 1024;
+    const PARALLEL_WINDOW: u64 = 128 * 1024 * 1024;
+    const NORMAL_INFLIGHT: u64 = 32 * 1024 * 1024;
+    const HEAVY_BYTES: u64 = 8 << 20;
+    const WAVE_LIMIT: usize = 32;
     // Only a single-pair history-only result can supply a Derived Base snapshot.
     let snapshots = bindings
         .iter()
@@ -584,91 +587,89 @@ fn decode_histories(
     // and the whole pool for its inner steps, without a speculative walk.
     let end = breps
         .iter()
-        .rposition(|brep| brep.uncompressed_len <= WINDOW)
+        .rposition(|brep| brep.uncompressed_len <= PARALLEL_WINDOW)
         .map_or(0, |last| last + 1);
-    let heavy_count = breps
-        .iter()
-        .filter(|brep| brep.uncompressed_len > (8 << 20))
-        .count();
-    let heavy_inner_workers = (workers / 2).max(1);
-    let started_outer = AtomicUsize::new(0);
-    let active_outer = AtomicUsize::new(0);
-    let mut order: Vec<usize> = (0..end).collect();
-    order.sort_by_key(|&index| (std::cmp::Reverse(breps[index].uncompressed_len), index));
-    let work_pool = Arc::new(AtomicWorkPool::new(budget.work, workers.min(end)));
-    let retained_pool = AtomicU64::new(budget.retained);
-    let runs = ctx.fork_each_with(
-        ForkOptions {
-            workers,
-            max_inflight_weight: Some(WINDOW),
-        }
-        .with_heavy_weight(8 << 20)
-        .with_concurrent_heavy(),
-        &order,
-        |&index| breps[index].uncompressed_len,
-        |local, &index| {
-            let started = started_outer.fetch_add(1, Relaxed) + 1;
-            let active = active_outer.fetch_add(1, Relaxed) + 1;
-            let _guard = OuterGuard(&active_outer);
-            let remaining = order.len() - started.min(order.len());
-            let brep = &breps[index];
-            let work = WorkBudget::drawing_from(&work_pool, budget.work);
-            let mut retained = budget.retained;
-            let mut run = Histories::default();
-            let item_workers = if brep.uncompressed_len > (8 << 20) {
-                if heavy_count <= 1 || (active == 1 && remaining == 0) {
-                    workers
-                } else {
-                    heavy_inner_workers
-                }
-            } else if active < workers && remaining < workers {
-                (workers / active).clamp(1, 4)
-            } else {
-                1
-            };
-            let result = run.read_one(
-                local,
-                scan,
-                brep,
-                &mut BindingBudget {
-                    retained: &mut retained,
-                    work: &work,
-                    pool: Some(&retained_pool),
-                    workers: item_workers,
-                },
-                &snapshots,
-            );
-            result.ok()?;
-            if run.unbound != 0
-                || run
-                    .decoded
-                    .iter()
-                    .any(|history| history.binding_budget_exceeded)
-            {
-                return None;
-            }
-            Some((run, work.consumed(), budget.retained - retained))
-        },
-    );
-    let mut slots: Vec<Option<_>> = (0..end).map(|_| None).collect();
-    for (fork, &index) in runs.into_iter().zip(&order) {
-        slots[index] = Some(fork);
-    }
     let mut committed = 0;
-    for slot in &mut slots {
-        let Some(fork) = slot.take() else {
-            break;
-        };
-        let (_, work, retained) = &fork.value;
-        if *work > budget.work || *retained > budget.retained || !ctx.commit_fork(&fork) {
-            break;
+    let mut wave_start = 0;
+    'waves: while wave_start < end {
+        let wave_end = (wave_start + WAVE_LIMIT).min(end);
+        let wave_len = wave_end - wave_start;
+        let mut order: Vec<usize> = (wave_start..wave_end).collect();
+        order.sort_by_key(|&index| (std::cmp::Reverse(breps[index].uncompressed_len), index));
+        let work_pool = Arc::new(AtomicWorkPool::new(budget.work, workers.min(wave_len)));
+        let retained_pool = AtomicU64::new(budget.retained);
+        let active_outer = AtomicUsize::new(0);
+        let started_outer = AtomicUsize::new(0);
+        let mut schedule = ForkOptions {
+            workers,
+            max_inflight_weight: Some(NORMAL_INFLIGHT),
         }
-        budget.work -= work;
-        budget.retained -= retained;
-        let (run, _, _) = fork.value;
-        histories.decoded.extend(run.decoded);
-        histories.given_up.extend(run.given_up);
-        committed += 1;
+        .with_heavy_weight(HEAVY_BYTES);
+        schedule.max_heavy_concurrent = 1;
+        let runs = ctx.fork_each_with(
+            schedule,
+            &order,
+            |&index| breps[index].uncompressed_len,
+            |local, &index| {
+                let started = started_outer.fetch_add(1, Relaxed) + 1;
+                let active = active_outer.fetch_add(1, Relaxed) + 1;
+                let _guard = OuterGuard(&active_outer);
+                let remaining = order.len() - started.min(order.len());
+                let brep = &breps[index];
+                let work = WorkBudget::drawing_from(&work_pool, budget.work);
+                let mut retained = budget.retained;
+                let mut run = Histories::default();
+                let item_workers = if brep.uncompressed_len >= HEAVY_BYTES {
+                    workers
+                } else if active < workers && remaining < workers {
+                    (workers / active).clamp(1, 4)
+                } else {
+                    1
+                };
+                let result = run.read_one(
+                    local,
+                    scan,
+                    brep,
+                    &mut BindingBudget {
+                        retained: &mut retained,
+                        work: &work,
+                        pool: Some(&retained_pool),
+                        workers: item_workers,
+                    },
+                    &snapshots,
+                );
+                result.ok()?;
+                if run.unbound != 0
+                    || run
+                        .decoded
+                        .iter()
+                        .any(|history| history.binding_budget_exceeded)
+                {
+                    return None;
+                }
+                Some((run, work.consumed(), budget.retained - retained))
+            },
+        );
+        let mut slots: Vec<Option<_>> = (0..wave_len).map(|_| None).collect();
+        for (fork, &index) in runs.into_iter().zip(&order) {
+            slots[index - wave_start] = Some(fork);
+        }
+        for slot in &mut slots {
+            let Some(fork) = slot.take() else {
+                break 'waves;
+            };
+            let (_, work, retained) = &fork.value;
+            if *work > budget.work || *retained > budget.retained || !ctx.commit_fork(&fork) {
+                break 'waves;
+            }
+            budget.work -= work;
+            budget.retained -= retained;
+            let (run, _, _) = fork.value;
+            histories.decoded.extend(run.decoded);
+            histories.given_up.extend(run.given_up);
+            committed += 1;
+        }
+        wave_start = wave_end;
     }
     histories.read(
         ctx,
@@ -2727,7 +2728,7 @@ fn extend_related_design_records(
         )?;
         (body_recipe_res, Ok(operands), Ok(owner_sources))
     };
-    body_recipe_res?;
+    profile_losses.extend(body_recipe_res?);
     design.design_edge_operands = edge_res?;
     let mut scope_history_losses = Vec::new();
     let mut scope_histories = crate::history::scope_histories::bind_scope_histories(

@@ -1,7 +1,7 @@
 //! The end specification blocks: an extrusion end up to a body (its handle block) and up to a
 //! face (its face reference block).
 
-use super::super::reader::{bad, Reader, Res, WalkedEndSpec, WalkedEndTarget, V};
+use super::super::reader::{bad, ForeignEntity, Reader, Res, WalkedEndSpec, WalkedEndTarget, V};
 use super::feature::extrusion_block::EXTRUSION_OVERLAP_VERSION;
 use super::feature::{
     f64s, flag_run_end, is76, isblob, isclass, isver, list, objat, two_handle_at, ver_or, FFFEFF,
@@ -312,11 +312,11 @@ fn extrusion_block_lead(r: &Reader<'_>, at: usize) -> bool {
 
 /// `moEndSpec_c`.
 pub(crate) fn endspec(r: &mut Reader<'_>) -> Res<V> {
-    let (objects, faces) = (r.trace.len(), r.face_refs.len());
+    let (objects, faces, contexts) = (r.trace.len(), r.face_refs.len(), r.contexts.len());
     let mut place = [r.p; 2];
     let value = endspec_body(r, &mut place)?;
     let [header, kind_at] = place;
-    let target = end_target(r, objects, faces, &value);
+    let target = end_target(r, [objects, faces, contexts], &value);
     let end = r.p;
     r.end_specs.push(WalkedEndSpec {
         header,
@@ -328,8 +328,12 @@ pub(crate) fn endspec(r: &mut Reader<'_>) -> Res<V> {
 }
 
 /// What the end that `value` summarises ends at: the objects read from `objects` on and the face
-/// references from `faces` on are its own. A direction's reference stands before the target's.
-fn end_target(r: &Reader<'_>, objects: usize, faces: usize, value: &V) -> Option<WalkedEndTarget> {
+/// references from `faces` and the context components from `contexts` on are its own. A direction's reference stands before the target's.
+fn end_target(
+    r: &Reader<'_>,
+    [objects, faces, contexts]: [usize; 3],
+    value: &V,
+) -> Option<WalkedEndTarget> {
     let V::List(fields) = value else {
         return None;
     };
@@ -348,9 +352,21 @@ fn end_target(r: &Reader<'_>, objects: usize, faces: usize, value: &V) -> Option
     let at = objects[first].at;
     let foreign = objects[first..]
         .iter()
-        .any(|object| &*object.class == "moContextChainComponent_c");
+        .any(|object| &*object.class == "moContextChainComponent_c")
+        .then(|| {
+            let place = |own| {
+                let mut contexts = r.contexts.iter().skip(contexts);
+                contexts
+                    .find(|context| context.at > at && context.own == own)
+                    .map(|context| context.path.clone())
+            };
+            ForeignEntity {
+                target: place(false),
+                own: place(true),
+            }
+        });
     if class != "moSingleFaceRef_w" {
-        return Some(WalkedEndTarget::Vertex { at, foreign });
+        return Some(WalkedEndTarget::Vertex { at });
     }
     let mut faces = r
         .face_refs

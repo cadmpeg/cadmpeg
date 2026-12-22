@@ -36,7 +36,7 @@ pub(super) fn exact_replace_face_operation(
         let count = View::over_retained(run)
             .counted(u64_from_index(run.len() / 11), 11)
             .ok_or_else(|| CodecError::malformed("replacement group bounds"))?;
-        let mut values = ctx.alloc_filled(count.get(), 0u32, "F3D replacement groups")?;
+        let mut values = ctx.alloc_filled_bounded(count, 0u32, "F3D replacement groups")?;
         for (value, reference) in values.iter_mut().zip(run.chunks_exact(11)) {
             *value = View::u32_le_at(reference, 1)
                 .ok_or_else(|| CodecError::malformed("replacement reference"))?;
