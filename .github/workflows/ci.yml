@@ -189,6 +189,9 @@ jobs:
           # from the two registries. --check re-renders and compares byte for
           # byte, so a registry edit without a re-render fails here.
           python3 scripts/render-format-support.py --check
+          # Keep committed `corpus/` fixtures within the size budget; bulk
+          # datasets and systematic control sets live in `cadmpeg/corpus`.
+          python3 scripts/check-corpus-budget.py
           CHECKS
           if [ "$PROSE_ONLY" = true ]; then
             launch <<'CHECKS'
