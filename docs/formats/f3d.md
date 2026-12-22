@@ -3016,9 +3016,10 @@ reference at 208, discriminator at 219, and two zero tail bytes at 223.
 
 An `As-built` joint of two members without freedoms has the scope layout of a
 two-member rigid group. The kind code of the joint record tells them
-apart: `0` is a joint and `11` is a rigid group. A joint record stores, after
-its indexed header, eight zero bytes and the parent run, the property block, the
-version fields, and the six freedom slots of "**Joint freedoms.**". In type
+apart: `11` is a rigid group, and `0` is a joint in type versions 4 to 6. A
+joint record stores, after its indexed header, eight zero bytes and the parent
+run, the property block, the version fields, and the six freedom slots of
+"**Joint freedoms.**". In type
 versions 5 and 6 the u32 kind code follows six zero slots. In type versions 3
 and 4 the u32 connector count follows the slots. Each connector is an identity
 flag byte, a 128-byte row-major matrix where that flag is `0`, a u32 path count,

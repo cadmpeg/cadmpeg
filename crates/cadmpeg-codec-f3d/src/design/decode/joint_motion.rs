@@ -99,6 +99,26 @@ pub(crate) const JOINT_TYPE_GUID: &str = "7F5A0426-1D2A-4DC4-9F06-58631F69D2F5";
 const MOTION_TYPE_GUID: &str = "8C188F11-5D1B-4E1C-8E87-AF7214CA3C83";
 const OCCURRENCE_TYPE_GUID: &str = "CE2913AA-CFE0-4F04-9102-24424ED3BCFA";
 
+/// The type version of the joint record before `scope`.
+pub(crate) fn joint_record_version(
+    scope: &DesignParameterScope,
+    types: &[SegmentType],
+) -> Option<u32> {
+    let joint = u64::from(scope.record_index.checked_sub(1)?);
+    let entry = crate::ids::native_stream(&scope.id)?
+        .strip_prefix("f3d:")
+        .and_then(crate::ids::decode_identity_key_component)?;
+    types
+        .iter()
+        .find(|row| {
+            row.type_guid.as_str().eq_ignore_ascii_case(JOINT_TYPE_GUID)
+                && row.entities.values().any(|entity| *entity == joint)
+                && crate::ids::native_stream(row.id())
+                    .is_some_and(|stream| super::meta::meta_scope_matches_bulk(stream, &entry))
+        })
+        .map(|row| row.version)
+}
+
 /// A record of freedom entries that binds no joint record.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct UnboundMotion {
