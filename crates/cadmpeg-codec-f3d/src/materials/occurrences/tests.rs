@@ -282,6 +282,58 @@ fn an_appearance_of_the_root_component_applies_without_occurrences() {
     assert_eq!(ir.geometry.bodies[0].color, red.base_color);
 }
 
+/// The occurrences of a design can be records of another Design stream than the
+/// record of the root component. Which bodies it reaches is then unknown.
+#[test]
+fn a_root_appearance_beside_occurrences_of_another_stream_is_counted() {
+    const OTHER: &str = "f3d:Other/BulkStream.dat";
+    for (second, native) in [(STREAM, 0), (OTHER, 1)] {
+        for bodies_in_root in [true, false] {
+            let mut ir = cadmpeg_ir::examples::unit_cube().expect("synthetic cube");
+            let body = ir.geometry.bodies[0].id.clone();
+            ir.model.appearances = vec![appearance(RED, 1.0)];
+            ir.model.appearance_bindings = Vec::new();
+            let definition = |key: &str, holds: bool| {
+                let id = ProductDefinitionId::mint(format!("test:model:product-definition#{key}"));
+                let mut definition =
+                    ProductDefinition::new(id.expect("identity"), Storage::Embedded);
+                definition.bodies.extend(holds.then(|| body.clone()));
+                definition
+            };
+            let (root, part) = (
+                definition("root", bodies_in_root),
+                definition("part", !bodies_in_root),
+            );
+            let occurrence = |key: &str, of: &ProductDefinition| {
+                let id =
+                    OccurrenceId::mint(format!("test:model:occurrence#{key}")).expect("identity");
+                Occurrence::new(id, of.id.clone(), None)
+            };
+            let (whole, mut placed) = (occurrence("root-1", &root), occurrence("1", &part));
+            placed.native_ref =
+                Some(cadmpeg_ir::ids::Identity::new(CARRIER.to_owned()).expect("identity"));
+            let parents = BTreeMap::from([(placed.id.clone(), whole.id.clone())]);
+            ir.model.product_definitions = vec![root, part];
+            ir.model.occurrences = vec![whole, placed];
+            let unstated = bind(
+                &mut ir,
+                &parents,
+                &HashMap::from([(CARRIER, (second, 1))]),
+                &root_appearance(),
+                MAX_BOUND_INSTANCES,
+            )
+            .expect("bind the root appearance");
+            let expected = Unstated {
+                native,
+                root_bodies: usize::from(native == 0 && bodies_in_root),
+                ..Unstated::default()
+            };
+            assert_eq!(unstated, expected, "{second}, {bodies_in_root}");
+            assert_eq!(ir.model.appearance_bindings.len(), 1 - native);
+        }
+    }
+}
+
 /// The instances past the limit take no appearance, and the record is counted.
 #[test]
 fn an_instance_past_the_limit_is_counted() {

@@ -98,6 +98,9 @@ pub(crate) struct Unstated {
     /// Bodies directly in the root component that take the appearance set on
     /// it.
     pub(crate) root_bodies: usize,
+    /// Bodies that show the appearance of an occurrence, or keep their own,
+    /// in place of the one set on the root component.
+    pub(crate) root_hidden: usize,
     /// Records that name the physical-material library.
     pub(crate) materials: usize,
 }
@@ -133,6 +136,12 @@ impl Unstated {
             losses.push(F3dLossCode::OccurrenceAppearanceAssumed.note(format!(
                 "{} body or bodies directly in the root component take the appearance set on that component; that it applies to them as it does to the bodies of its occurrences is assumed (DR-4246).",
                 self.root_bodies
+            )));
+        }
+        if self.root_hidden != 0 {
+            losses.push(F3dLossCode::OccurrenceAppearanceAssumed.note(format!(
+                "{} body or bodies show an appearance set on an occurrence or on the body in place of the one set on the root component; that the nearer one holds is assumed (DR-4246).",
+                self.root_hidden
             )));
         }
         if self.materials != 0 {
@@ -415,6 +424,14 @@ impl<'a> Named<'a> {
             .copied()
     }
 
+    /// The records that name the root component.
+    fn roots(&self) -> Vec<usize> {
+        let paths = self.paths.iter();
+        paths
+            .filter_map(|((_, path), record)| path.is_empty().then_some(*record))
+            .collect()
+    }
+
     /// The Design stream of the records that name the root component, when
     /// there is one and the occurrences are records of it.
     fn root_stream(&self, carriers: &HashMap<&str, (&'a str, u32)>) -> Option<&'a str> {
@@ -464,15 +481,16 @@ fn instance<'a>(
 
 /// Bind each occurrence appearance to the body instances that show it: those
 /// inside the occurrence whose body has no appearance of its own, and whose
-/// path holds no nearer occurrence with an appearance, read or not. Where every instance of
-/// a body shows one appearance, the body takes one binding without a path.
+/// path holds no nearer occurrence with an appearance, read or not. Where every
+/// instance of a body shows one appearance, the body takes one binding without
+/// a path.
 ///
 /// The occurrences of `ir` are the expanded instances, whose `parents` name
 /// the instance each one sits in. `carriers` gives the stream and the record
 /// index of each native occurrence record.
 ///
-/// An appearance of the root component counts as set above every occurrence. A
-/// design without occurrences has every body in its root component. At most
+/// An appearance of the root component counts as set above every occurrence. It
+/// reaches the instances whose occurrences are records of its stream. A design without occurrences has every body in its root component. At most
 /// `limit` body instances take an appearance.
 ///
 /// Such a binding keeps the source entity and the change channels of the
@@ -546,8 +564,9 @@ pub(crate) fn bind(
     let root_stream = named.root_stream(carriers);
 
     // The records whose occurrence holds a body, and those that some instance
-    // inside does not take: a component of another document, or one below an
-    // occurrence without a native record.
+    // inside does not take: a component of another document, one below an
+    // occurrence without a native record, or one that no stream joins to the
+    // root component.
     let mut populated = BTreeSet::new();
     let mut partial = BTreeSet::new();
     let mut assumed = BTreeSet::new();
@@ -555,6 +574,7 @@ pub(crate) fn bind(
     let mut paths = BTreeSet::new();
     let mut versions = BTreeSet::new();
     let mut root_bodies = BTreeSet::new();
+    let mut root_hidden = BTreeSet::new();
     let mut bound = 0_usize;
     let mut instances = HashMap::<&BodyId, usize>::new();
     let mut by_body = BTreeMap::<&BodyId, Vec<(Vec<&OccurrenceId>, usize, AppearanceId)>>::new();
@@ -575,6 +595,9 @@ pub(crate) fn bind(
             })
             .collect::<Vec<_>>();
         let Some(stream) = keys.first().map(|(stream, _)| *stream).or(root_stream) else {
+            if !bodies.is_empty() {
+                partial.extend(named.roots());
+            }
             continue;
         };
         // A record names occurrences of its own stream.
@@ -589,12 +612,23 @@ pub(crate) fn bind(
             .rev()
             .filter_map(|length| named.at(stream, &records[..length]))
             .collect::<Vec<_>>();
+        let root = named.at(stream, &[]);
         if !bodies.is_empty() {
             populated.extend(above.iter().copied());
+            if root.is_none() {
+                partial.extend(named.roots());
+            }
         }
         let Some(&nearest) = above.first() else {
             continue;
         };
+        if root.is_some() {
+            root_hidden.extend(bodies.iter().filter(|body| {
+                let own = appearances.own.get(*body);
+                root != Some(nearest)
+                    || matches!(own, Some(OwnAppearance::Set | OwnAppearance::Assumed))
+            }));
+        }
         if *external {
             partial.insert(nearest);
         }
@@ -737,6 +771,7 @@ pub(crate) fn bind(
         paths: paths.len(),
         versions: versions.len(),
         root_bodies,
+        root_hidden: root_hidden.len(),
         materials: appearances.materials,
     })
 }
