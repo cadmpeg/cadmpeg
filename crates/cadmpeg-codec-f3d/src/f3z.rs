@@ -566,11 +566,9 @@ fn finalize_result(
                        job: &MemberHistoryJob,
                        inner_workers: usize| {
             let (_, scope) = &projected.member_scopes[job.scope_index];
-            session.archive.try_charged_member_scan(
-                run_ctx,
-                &session.scan,
-                &job.path,
-                |local, scan| {
+            session
+                .archive
+                .with_member_scan_charged_to(run_ctx, &session.scan, &job.path, |scan| {
                     let walk = crate::design_v11::Walk {
                         histories: crate::design_v11::states::HistorySource::Member(scan),
                         scope_histories: &job.scopes,
@@ -579,7 +577,7 @@ fn finalize_result(
                     };
                     let tails = crate::design_v11::state_tails(&records, Some(&job.scopes));
                     crate::design_v11::states::prepare_projection_with_workers(
-                        local,
+                        run_ctx,
                         ir_ref,
                         &records,
                         &walk,
@@ -587,8 +585,7 @@ fn finalize_result(
                         &tails,
                         inner_workers,
                     )
-                },
-            )
+                })
         };
         let shared_picks_base = (!jobs.is_empty())
             .then(|| crate::design_v11::state_picks::SharedBaseGeometry::new(&ir.geometry));
@@ -667,7 +664,12 @@ fn finalize_result(
             let forks = ctx.fork_each(outer_workers, &order, |local, &idx| {
                 let job = &jobs[idx];
                 let result = run_job(local, &ir, job, inner_workers);
-                if local.resource_refusal().is_some() || matches!(result, Err(Rollback::Unfit)) {
+                if local.resource_refusal().is_some()
+                    || matches!(
+                        result,
+                        Err(Rollback::Unfit | Rollback::Failed(CodecError::ResourceLimit(_)))
+                    )
+                {
                     return None;
                 }
                 Some(result.map_err(unread_reason))
@@ -680,8 +682,7 @@ fn finalize_result(
                 let Some(fork) = slot.take() else {
                     break;
                 };
-                // The prepared states hold no view of the member's scan.
-                if !ctx.commit_fork_rebinding(&fork, |_| true) {
+                if !ctx.commit_fork(&fork) {
                     break;
                 }
                 commit_job(&mut ir, job, fork.value)?;

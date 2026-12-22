@@ -493,7 +493,7 @@ impl<'a> DecodeContext<'a> {
             Ok(value) if !refused => {
                 let trace = DecodeTrace::new(events, false);
                 let accepted = match fork {
-                    Some(_) => self.accept_fork(&trace, DecodeSpaceRebinding::is_identity),
+                    Some(_) => self.accept_fork(&trace),
                     None => self.accept_trace(&trace),
                 };
                 if accepted {
@@ -655,26 +655,32 @@ impl<'a> DecodeContext<'a> {
         trace: &DecodeTrace,
         rebind: impl FnOnce(&DecodeSpaceRebinding) -> bool,
     ) -> bool {
-        self.accept(trace, rebind, true)
+        self.accept(trace, rebind, true, true)
+    }
+
+    /// Applies a task's operations as [`Self::accept_trace`] does, except
+    /// that this context does not number the address spaces of the task: a
+    /// task whose spaces end with it has the same outcome at every
+    /// composition position.
+    pub fn accept_trace_detached(&self, trace: &DecodeTrace) -> bool {
+        self.accept(trace, |_| true, true, false)
     }
 
     /// Applies the operations of a fork of this context's fan-out, whose
     /// charges the fork already drew from the pool.
-    pub(super) fn accept_fork(
-        &self,
-        trace: &DecodeTrace,
-        rebind: impl FnOnce(&DecodeSpaceRebinding) -> bool,
-    ) -> bool {
-        self.accept(trace, rebind, false)
+    pub(super) fn accept_fork(&self, trace: &DecodeTrace) -> bool {
+        self.accept(trace, DecodeSpaceRebinding::is_identity, false, true)
     }
 
     /// Applies a task's operations. With `draw`, a forked context draws
-    /// the charges they add from its pool.
+    /// the charges they add from its pool. With `number`, this context
+    /// numbers the address spaces of the task.
     fn accept(
         &self,
         trace: &DecodeTrace,
         rebind: impl FnOnce(&DecodeSpaceRebinding) -> bool,
         draw: bool,
+        number: bool,
     ) -> bool {
         if trace.refused || self.resource_refusal().is_some() {
             return false;
@@ -806,6 +812,7 @@ impl<'a> DecodeContext<'a> {
         }
         for &event in &trace.events {
             self.budget.record(match event {
+                Event::Space(_) if !number => continue,
                 Event::Space(expected) => {
                     let mut space = SpaceId::from_index(expected + 1);
                     spaces.rebind(&mut space);
@@ -815,7 +822,9 @@ impl<'a> DecodeContext<'a> {
             });
         }
         self.budget.restore(&candidate.budget.state());
-        self.derived_spaces.set(candidate.derived_spaces.get());
+        if number {
+            self.derived_spaces.set(candidate.derived_spaces.get());
+        }
         true
     }
 }

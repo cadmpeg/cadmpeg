@@ -20,7 +20,8 @@ use std::io::Read;
 
 use cadmpeg_container::ArchiveSnapshot;
 use cadmpeg_core::decode::{
-    ArenaClass, DecodeArena, DecodeCheckpoint, DecodeContext, LimitScope, ResourceLimit, View,
+    ArenaClass, DecodeArena, DecodeCheckpoint, DecodeContext, DecodeTrace, LimitScope,
+    ResourceLimit, View,
 };
 use cadmpeg_core::dialect::DialectMatch;
 use cadmpeg_core::{CodecError, ContainerEntry};
@@ -776,16 +777,27 @@ impl<'a> ContainerScan<'a> {
         arena: &'b DecodeArena,
         name: &str,
     ) -> Result<View<'b>, CodecError> {
+        Ok(self.member_view_and_trace(arena, name)?.0)
+    }
+
+    /// The view of member `name`, with the operations of its expansion where
+    /// the archive scan deferred it.
+    pub(crate) fn member_view_and_trace<'b>(
+        &'b self,
+        arena: &'b DecodeArena,
+        name: &str,
+    ) -> Result<(View<'b>, Option<DecodeTrace>), CodecError> {
         if let Some(checkpoint) = self.deferred_members.get(name) {
             let local = checkpoint.resume(arena);
-            local.take_trace();
             let archive: &ArchiveSnapshot<'b> = self
                 .archive
                 .as_ref()
                 .ok_or_else(|| CodecError::malformed("F3Z member directory is absent"))?;
-            archive.open(&local, name)
+            let view = archive.open(&local, name)?;
+            Ok((view, Some(local.take_trace())))
         } else {
             self.entry_view(name)
+                .map(|view| (view, None))
                 .ok_or_else(|| CodecError::malformed(format_args!("entry {name} not found")))
         }
     }

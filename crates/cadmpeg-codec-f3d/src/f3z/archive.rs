@@ -216,24 +216,35 @@ impl ArchiveSession {
         })
     }
 
-    /// Runs `work` as [`Self::with_charged_member_scan`] does, as one
-    /// transaction on `ctx`: where `work` fails, or a charge reaches a limit
-    /// of the decode, the counters of `ctx` are unchanged.
-    pub(super) fn try_charged_member_scan<T>(
+    /// Runs `work` on a new scan of member `path`, as
+    /// [`Self::with_member_scan`] does, once `ctx` has accepted the charges of
+    /// the expansion and the scan. Where they do not fit the limits left,
+    /// `ctx` is unchanged and `work` does not run.
+    pub(super) fn with_member_scan_charged_to<T>(
         &self,
         ctx: &DecodeContext<'_>,
         outer: &ContainerScan<'_>,
         path: &str,
-        work: impl FnOnce(&DecodeContext<'_>, &ContainerScan<'_>) -> Result<T, CodecError>,
+        work: impl FnOnce(&ContainerScan<'_>) -> Result<T, CodecError>,
     ) -> Result<T, Rollback<CodecError>> {
-        self.member_checkpoint(path).map_err(Rollback::Failed)?;
         let arena = DecodeArena::new();
-        ctx.try_transaction(&arena, |local| {
-            let root = outer.open_member(local, path)?;
-            let mut scan = crate::container::scan_member(local, root, path)?;
-            scan.set_lineage_members(self.lineage.clone());
-            work(local, &scan)
-        })
+        let (root, expansion) = outer
+            .member_view_and_trace(&arena, path)
+            .map_err(Rollback::Failed)?;
+        if expansion.is_some_and(|trace| !ctx.accept_trace_detached(&trace)) {
+            return Err(Rollback::Unfit);
+        }
+        let local = self
+            .member_checkpoint(path)
+            .map_err(Rollback::Failed)?
+            .resume(&arena);
+        let mut scan =
+            crate::container::scan_member(&local, root, path).map_err(Rollback::Failed)?;
+        if !ctx.accept_trace_detached(&local.take_trace()) {
+            return Err(Rollback::Unfit);
+        }
+        scan.set_lineage_members(self.lineage.clone());
+        work(&scan).map_err(Rollback::Failed)
     }
 }
 

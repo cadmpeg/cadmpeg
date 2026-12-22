@@ -9,8 +9,8 @@ use crate::parallelism::Schedule;
 use crate::CodecError;
 
 use super::super::{
-    Companion, Companions, DecodeArena, DecodeContext, DecodeDepth, DecodePolicy, ExpandSpec,
-    ResourceLimit, ResourceLimits, Rollback,
+    Companion, Companions, DecodeArena, DecodeContext, DecodeDepth, DecodePolicy, ResourceLimit,
+    ResourceLimits, Rollback,
 };
 use super::{ForkOptions, Forked};
 
@@ -222,36 +222,6 @@ fn forks_with_room_commit_every_item_in_order() {
         (state.entities, state.retained),
         (items.iter().sum(), 2 * items.iter().sum::<u64>())
     );
-}
-
-#[test]
-fn a_fork_that_allocates_a_space_after_another_commits_with_rebinding() {
-    let arena = DecodeArena::new();
-    let ctx = DecodeContext::new(&arena, &DecodePolicy::default(), DecodeDepth::Design);
-    let forks = ctx.fork_each(2, &[0_u8, 1], |ctx, _| {
-        let task_arena = DecodeArena::new();
-        ctx.try_transaction(&task_arena, |local| {
-            let mut stream = local.begin_expand(ExpandSpec::Exact(3))?;
-            stream.write(b"abc")?;
-            stream.finalize().map(|view| view.space())
-        })
-        .ok()
-    });
-    let [first, second] = &forks[..] else {
-        panic!("two forks");
-    };
-    assert!(ctx.commit_fork(first));
-    assert!(!ctx.commit_fork(second));
-    assert!(!ctx.commit_fork_rebinding(second, |_| false));
-    assert_eq!(ctx.budget.state().decompressed, 3);
-    let mut space = second.value;
-    assert_eq!(space, first.value);
-    assert!(ctx.commit_fork_rebinding(second, |spaces| {
-        spaces.rebind(&mut space);
-        true
-    }));
-    assert_eq!(space.index(), first.value.index() + 1);
-    assert_eq!(ctx.budget.state().decompressed, 6);
 }
 
 /// Item `n` keeps `n + 1` entities: a fork that cannot draw them from the

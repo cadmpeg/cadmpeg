@@ -251,6 +251,46 @@ fn decode_trace_rebinds_member_spaces_after_prior_expansion() {
 }
 
 #[test]
+fn a_detached_trace_charges_every_fork_and_numbers_no_space() {
+    use crate::decode::ExpandSpec;
+    let arena = DecodeArena::new();
+    let ctx = DecodeContext::new(&arena, &DecodePolicy::default(), DecodeDepth::Design);
+    let origin = ctx.checkpoint();
+    let forks = ctx.fork_each(2, &[0_u8, 1], |ctx, _| {
+        let task_arena = DecodeArena::new();
+        let task = origin.resume(&task_arena);
+        let mut stream = task.begin_expand(ExpandSpec::Exact(3)).ok()?;
+        stream.write(b"abc").ok()?;
+        stream.finalize().ok()?;
+        ctx.accept_trace_detached(&task.take_trace()).then_some(())
+    });
+    assert_eq!(forks.len(), 2);
+    assert!(forks.iter().all(|fork| ctx.commit_fork(fork)));
+    assert_eq!(ctx.checkpoint().spaces, 0);
+    assert_eq!(ctx.checkpoint().state.decompressed, 6);
+}
+
+#[test]
+fn a_detached_trace_that_does_not_fit_changes_nothing() {
+    let policy = DecodePolicy {
+        limits: ResourceLimits {
+            max_entities: 5,
+            ..ResourceLimits::default()
+        },
+    };
+    let arena = DecodeArena::new();
+    let ctx = DecodeContext::new(&arena, &policy, DecodeDepth::Design);
+    let task_arena = DecodeArena::new();
+    let task = ctx.checkpoint().resume(&task_arena);
+    task.charge_entities(4, "member entities").unwrap();
+    let trace = task.take_trace();
+    ctx.charge_entities(2, "session entities").unwrap();
+    assert!(!ctx.accept_trace_detached(&trace));
+    assert_eq!(ctx.checkpoint().state.entities, 2);
+    assert!(ctx.resource_refusal().is_none());
+}
+
+#[test]
 fn decode_trace_rebinding_refusal_preserves_counters_and_space_ids() {
     use crate::decode::{ByteRange, View};
     let arena = DecodeArena::new();
