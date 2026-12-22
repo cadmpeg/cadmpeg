@@ -2921,19 +2921,6 @@ enum KnownOutcome {
     Unknown,
 }
 
-impl KnownOutcome {
-    /// The outcome of an item that fits the remaining nodes. An item whose
-    /// copy would pass the session's nesting depth still expands, so that the
-    /// session refuses it.
-    fn fits(changes: bool, deepest: u64, budget: &DecodeContext<'_>) -> Self {
-        if changes || deepest >= budget.nesting_headroom() {
-            Self::Fits
-        } else {
-            Self::Unchanged
-        }
-    }
-}
-
 /// The bounds that one top-level expansion met before. An expansion that
 /// starts from an empty reference stack checks the same bounds in the same
 /// order at every budget, so a node-limit bound recurs at every smaller
@@ -3049,14 +3036,12 @@ impl<'a, 'ctx, 'arena> AnchorResolver<'a, 'ctx, 'arena> {
         let mut budget = self.remaining_nodes;
         let mut payload = self.payload.remaining;
         let mut changes = false;
-        let mut deepest = 0;
         let mut pending = values
             .iter()
             .rev()
-            .map(|value| (&**value, 1_u64))
+            .map(|value| &**value)
             .collect::<Vec<_>>();
-        while let Some((value, depth)) = pending.pop() {
-            deepest = deepest.max(depth);
+        while let Some(value) = pending.pop() {
             match value {
                 Value::Resource(name) => {
                     let Some(name) = name
@@ -3086,13 +3071,17 @@ impl<'a, 'ctx, 'arena> AnchorResolver<'a, 'ctx, 'arena> {
                     }
                 }
                 Value::List(values) => {
-                    pending.extend(values.iter().rev().map(|value| (value, depth + 1)));
+                    pending.extend(values.iter().rev());
                 }
-                Value::Typed(_, value) => pending.push((value, depth + 1)),
+                Value::Typed(_, value) => pending.push(value),
                 _ => {}
             }
         }
-        KnownOutcome::fits(changes, deepest, self.budget)
+        if changes {
+            KnownOutcome::Fits
+        } else {
+            KnownOutcome::Unchanged
+        }
     }
 
     fn resolve_root(&mut self, value: &Value) -> Result<Value, ResolveError> {
@@ -3383,23 +3372,21 @@ impl<'a, 'ctx, 'arena> ReferenceResolver<'a, 'ctx, 'arena> {
         let mut budget = self.remaining_nodes;
         let mut payload = self.payload.remaining;
         let mut changes = false;
-        let mut deepest = 0;
         let mut pending = values
             .iter()
             .rev()
-            .map(|value| (&**value, 1_u64))
+            .map(|value| &**value)
             .collect::<Vec<_>>();
-        while let Some((value, depth)) = pending.pop() {
-            deepest = deepest.max(depth);
+        while let Some(value) = pending.pop() {
             let key = match value {
                 Value::Reference(id) => ReferenceName::Entity(*id),
                 Value::ExternalReference(id) => ReferenceName::Value(*id),
                 Value::List(values) => {
-                    pending.extend(values.iter().rev().map(|value| (value, depth + 1)));
+                    pending.extend(values.iter().rev());
                     continue;
                 }
                 Value::Typed(_, value) => {
-                    pending.push((value, depth + 1));
+                    pending.push(value);
                     continue;
                 }
                 _ => continue,
@@ -3438,7 +3425,11 @@ impl<'a, 'ctx, 'arena> ReferenceResolver<'a, 'ctx, 'arena> {
                 return KnownOutcome::Unknown;
             }
         }
-        KnownOutcome::fits(changes, deepest, self.budget)
+        if changes {
+            KnownOutcome::Fits
+        } else {
+            KnownOutcome::Unchanged
+        }
     }
 
     fn clone_leaf(&mut self, value: &Value) -> Result<Value, ResolveError> {

@@ -345,20 +345,13 @@ impl Parser<'_, '_, '_> {
         if !(unresolved.is_empty() && pending.is_empty()) {
             self.propagate_omissions(records, unresolved, pending, &mut listing, omitted)?;
         }
+        let removed: BTreeMap<u64, usize> = self
+            .given_up_names
+            .iter()
+            .filter(|(id, _)| !records.contains_key(**id) && !external.contains(id))
+            .map(|(&id, &part)| (id, part))
+            .collect();
         for id in listing {
-            let mut removed = BTreeMap::new();
-            for target in records
-                .get(id)
-                .into_iter()
-                .flat_map(unordered_entry_references)
-            {
-                if records.contains_key(target) || external.contains(&target) {
-                    continue;
-                }
-                if let Some(&part) = self.given_up_names.get(&target) {
-                    removed.insert(target, part);
-                }
-            }
             let Some(record) = records.get_mut(id) else {
                 continue;
             };
@@ -484,31 +477,6 @@ fn visit_record_references(
         }
     }
     Ok(())
-}
-
-/// The instances that entries of unordered aggregate attributes of `record`
-/// name.
-fn unordered_entry_references(record: &RawRecord) -> impl Iterator<Item = u64> + '_ {
-    let simple = record.partials.len() == 1;
-    record
-        .partials
-        .iter()
-        .flat_map(move |partial| {
-            partial
-                .parameters
-                .iter()
-                .enumerate()
-                .filter(move |(index, _)| unordered_attribute(&partial.name, *index, simple))
-        })
-        .filter_map(|(_, value)| match value {
-            Value::List(entries) => Some(entries),
-            _ => None,
-        })
-        .flatten()
-        .filter_map(|entry| match untyped(entry) {
-            Value::Reference(id) => Some(*id),
-            _ => None,
-        })
 }
 
 /// Removes each entry of an unordered aggregate attribute of `record` that

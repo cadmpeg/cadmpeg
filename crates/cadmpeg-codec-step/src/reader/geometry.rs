@@ -492,12 +492,10 @@ impl UnitScales {
     }
 }
 
-/// The entities that state a curve parameter scale or name the curve that
-/// does.
-const PARAMETER_SCALE_CURVES: &[&str] = &[
-    "LINE",
-    "CIRCLE",
-    "ELLIPSE",
+/// The conics whose parameter is an angle.
+const ANGLE_CURVES: [&str; 2] = ["CIRCLE", "ELLIPSE"];
+/// The curves whose parameter has no unit.
+const UNITLESS_CURVES: [&str; 7] = [
     "PARABOLA",
     "HYPERBOLA",
     "POLYLINE",
@@ -505,29 +503,30 @@ const PARAMETER_SCALE_CURVES: &[&str] = &[
     "UNIFORM_CURVE",
     "QUASI_UNIFORM_CURVE",
     "BEZIER_CURVE",
-    "CURVE_REPLICA",
-    "TRIMMED_CURVE",
-    "OFFSET_CURVE_3D",
-    "SURFACE_CURVE",
-    "SEAM_CURVE",
-    "INTERSECTION_CURVE",
 ];
+/// The curves that take the parameter of the curve that they name.
+const DERIVED_CURVES: [&str; 3] = ["CURVE_REPLICA", "TRIMMED_CURVE", "OFFSET_CURVE_3D"];
+/// The curves that take the parameter of their basis curve.
+const SURFACE_CURVES: [&str; 3] = ["SURFACE_CURVE", "SEAM_CURVE", "INTERSECTION_CURVE"];
 
 fn resolve_source_curve_parameter_scales(
     exchange: &Exchange,
     unit_scales: &UnitScales,
-    ctx: &DecodeContext<'_>,
-) -> Result<BTreeMap<u64, FiniteReal>, CodecError> {
-    if exchange.records().keys().next().is_none() {
-        return Ok(BTreeMap::new());
-    }
-    let _depth = ctx.enter_nested("step_source_curve_parameter_walk")?;
+) -> BTreeMap<u64, FiniteReal> {
     // Each curve has at most one parent, so every curve of a walk shares the
     // scale at its end. A curve holds no scale while its walk is open, which
     // gives a cycle none.
     let mut scales = BTreeMap::<u64, Option<FiniteReal>>::new();
     let mut walk = Vec::new();
-    for (start, _) in exchange.entities_any(PARAMETER_SCALE_CURVES) {
+    let curves = [
+        &["LINE"][..],
+        &ANGLE_CURVES,
+        &UNITLESS_CURVES,
+        &DERIVED_CURVES,
+        &SURFACE_CURVES,
+    ]
+    .concat();
+    for (start, _) in exchange.entities_any(&curves) {
         let mut id = start;
         let scale = loop {
             if let Some(&scale) = scales.get(&id) {
@@ -545,10 +544,10 @@ fn resolve_source_curve_parameter_scales(
             scales.insert(id, scale);
         }
     }
-    Ok(scales
+    scales
         .into_iter()
         .filter_map(|(id, scale)| Some((id, scale?)))
-        .collect())
+        .collect()
 }
 
 enum CurveParameterStep {
@@ -565,6 +564,7 @@ fn source_curve_parameter_scale_value(
     let Some(record) = exchange.records().get(id) else {
         return CurveParameterStep::Absent;
     };
+    let is_any = |names: &[&str]| names.iter().any(|name| record.partial(name).is_some());
     if record.partial("LINE").is_some() {
         let Some(magnitude) = named_parameter(record, "LINE", 2)
             .and_then(Value::reference)
@@ -580,25 +580,13 @@ fn source_curve_parameter_scale_value(
         return FiniteReal::new(scale)
             .map_or(CurveParameterStep::Absent, CurveParameterStep::Scale);
     }
-    if record.partial("CIRCLE").is_some() || record.partial("ELLIPSE").is_some() {
+    if is_any(&ANGLE_CURVES) {
         return CurveParameterStep::Scale(FiniteReal::from(unit_scales.angle([id])));
     }
-    if record.partial("PARABOLA").is_some()
-        || record.partial("HYPERBOLA").is_some()
-        || record.partial("POLYLINE").is_some()
-        || record.partials.iter().any(|partial| {
-            matches!(
-                partial.name.as_str(),
-                "B_SPLINE_CURVE_WITH_KNOTS"
-                    | "UNIFORM_CURVE"
-                    | "QUASI_UNIFORM_CURVE"
-                    | "BEZIER_CURVE"
-            )
-        })
-    {
+    if is_any(&UNITLESS_CURVES) {
         return CurveParameterStep::Scale(FiniteReal::ONE);
     }
-    let parent = ["CURVE_REPLICA", "TRIMMED_CURVE", "OFFSET_CURVE_3D"]
+    let parent = DERIVED_CURVES
         .into_iter()
         .find_map(|name| {
             named_parameter(record, name, 1)
@@ -606,15 +594,7 @@ fn source_curve_parameter_scale_value(
                 .and_then(|parent| curve_carrier_record(parent, exchange))
         })
         .or_else(|| {
-            record
-                .partials
-                .iter()
-                .any(|partial| {
-                    matches!(
-                        partial.name.as_str(),
-                        "SURFACE_CURVE" | "SEAM_CURVE" | "INTERSECTION_CURVE"
-                    )
-                })
+            is_any(&SURFACE_CURVES)
                 .then(|| surface_curve_basis(record))
                 .flatten()
         });
@@ -655,7 +635,7 @@ pub(super) fn decode(
     let unit_scales = resolve_unit_scales(exchange, scale, angle_scale, &mut losses, ctx)?;
     let angle_scale = angle_scale.get();
     let source_curve_parameter_scales =
-        resolve_source_curve_parameter_scales(exchange, &unit_scales, ctx)?;
+        resolve_source_curve_parameter_scales(exchange, &unit_scales);
     let mut typed = Claims::default();
     let mut apll_point_names = BTreeMap::new();
     let mut vectors = BTreeMap::new();
