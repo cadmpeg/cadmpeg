@@ -20,7 +20,19 @@ fn lane_kinds_need_lanes_without_limits() {
             })
             .collect(),
         entry_words: Vec::new(),
-        lane_limits: lanes.to_vec(),
+        lanes: lanes
+            .iter()
+            .map(|limited| DesignJointLimitLanes {
+                flags_offset: 811,
+                first_flag: u8::from(*limited),
+                second_flag: u8::from(*limited),
+                maximum: 0.5,
+                minimum: -0.25,
+                values_offset: 823,
+                rest: None,
+                rest_malformed: false,
+            })
+            .collect(),
         lanes_malformed: false,
         limits: Some(DesignJointLimitLanes {
             flags_offset: 811,

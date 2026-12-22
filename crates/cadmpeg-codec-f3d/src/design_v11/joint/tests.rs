@@ -10,6 +10,8 @@ use crate::records::feature::assembly_features::{
 use crate::records::feature::joint_motion::{DesignJointLimitLanes, DesignJointRest};
 use crate::records::identity::Located;
 
+mod slots;
+
 const STREAM: &str = "f3d:FusionAssetName[Active]/Design1/BulkStream.dat";
 
 fn scope(ordinal: u32) -> String {
@@ -182,7 +184,7 @@ fn motion(ordinal: u32, codes: &[u32], lanes: Option<DesignJointLimitLanes>) -> 
             .map(|&value| Located { value, offset: 0 })
             .collect(),
         entry_words: Vec::new(),
-        lane_limits: Vec::new(),
+        lanes: Vec::new(),
         lanes_malformed: false,
         limits: lanes,
     }
@@ -586,7 +588,7 @@ fn other_freedom_codes_state_a_native_motion_with_native_lanes() {
             ),
         ],
     );
-    let motion = motion(60, &[1, 8], Some(lanes((1, 1), -1.0, 1.0, None)));
+    let motion = motion(60, &[6, 7], Some(lanes((1, 1), -1.0, 1.0, None)));
     let mut features = [unresolved("pin", &joint)];
     let losses = restate(
         &mut features,
@@ -605,7 +607,7 @@ fn other_freedom_codes_state_a_native_motion_with_native_lanes() {
     };
     assert_eq!(
         motion,
-        &JointMotion::Native(NonBlankString::new("f3d:freedom:1,8").unwrap())
+        &JointMotion::Native(NonBlankString::new("f3d:freedom:6,7").unwrap())
     );
     assert!(limits.is_empty());
     assert_eq!(
