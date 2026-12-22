@@ -973,14 +973,13 @@ let mut groups=matching_groups();
             }
         }
         crate::records::feature::scope::DesignScopePayload::DeleteFace => {
+            let deleted = face_deletions_across_state_chain(history, state, previous_state_id)
+                .unwrap_or_default();
             crate::design::face_resolve::resolve_surface_delete_face_history_set(operand)
                 .or_else(|| {
                     crate::design::face_resolve::resolve_bounded_face_history_candidates(operand)
-                        .filter(|slots| {
-                            !slots.is_empty()
-                                && slots.iter().all(|slot| changed_faces.contains(slot))
-                        })
                 })
+                .filter(|slots| slots.iter().all(|slot| deleted.contains(slot)))
                 .unwrap_or_default()
         }
         _ => {
