@@ -1917,43 +1917,40 @@ pub(super) struct HistoricalTopologyIndex<'a> {
 impl<'a> HistoricalTopologyIndex<'a> {
     pub(super) fn new(topology: &'a AsmHistoricalTopology) -> Self {
         let mut sorted_mask = 0_u16;
-        if topology.face_surfaces.is_sorted_by_key(|row| row.entity) {
+        if topology.face_surfaces.is_sorted_by_primary_key() {
             sorted_mask |= SORTED_FACE_SURFACES;
         }
-        if topology.surface_planes.is_sorted_by_key(|row| row.surface) {
+        if topology.surface_planes.is_sorted_by_primary_key() {
             sorted_mask |= SORTED_SURFACE_PLANES;
         }
-        if topology.vertex_points.is_sorted_by_key(|row| row.entity) {
+        if topology.vertex_points.is_sorted_by_primary_key() {
             sorted_mask |= SORTED_VERTEX_POINTS;
         }
-        if topology.point_positions.is_sorted_by_key(|row| row.point) {
+        if topology.point_positions.is_sorted_by_primary_key() {
             sorted_mask |= SORTED_POINT_POSITIONS;
         }
-        if topology.face_loops.is_sorted_by_key(|row| row.owner_ref) {
+        if topology.face_loops.is_sorted_by_primary_key() {
             sorted_mask |= SORTED_FACE_LOOPS;
         }
-        if topology.loop_coedges.is_sorted_by_key(|row| row.owner_ref) {
+        if topology.loop_coedges.is_sorted_by_primary_key() {
             sorted_mask |= SORTED_LOOP_COEDGES;
         }
-        if topology.coedge_topology.is_sorted_by_key(|row| row.coedge) {
+        if topology.coedge_topology.is_sorted_by_primary_key() {
             sorted_mask |= SORTED_COEDGE_BY_ID;
         }
-        if topology.edge_vertices.is_sorted_by_key(|row| row.edge) {
+        if topology.edge_vertices.is_sorted_by_primary_key() {
             sorted_mask |= SORTED_EDGE_VERTICES;
         }
-        if topology.edge_samples.is_sorted_by_key(|row| row.edge) {
+        if topology.edge_samples.is_sorted_by_primary_key() {
             sorted_mask |= SORTED_EDGE_SAMPLES;
         }
-        if topology.edge_curves.is_sorted_by_key(|row| row.entity) {
+        if topology.edge_curves.is_sorted_by_primary_key() {
             sorted_mask |= SORTED_EDGE_CURVES;
         }
-        if topology.curve_axes.is_sorted_by_key(|row| row.curve) {
+        if topology.curve_axes.is_sorted_by_primary_key() {
             sorted_mask |= SORTED_CURVE_AXES;
         }
-        if topology
-            .surface_cylinders
-            .is_sorted_by_key(|row| row.surface)
-        {
+        if topology.surface_cylinders.is_sorted_by_primary_key() {
             sorted_mask |= SORTED_SURFACE_CYLINDERS;
         }
         Self {

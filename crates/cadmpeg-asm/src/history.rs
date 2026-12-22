@@ -978,13 +978,40 @@ pub fn dense_record_archive(
     active_count: Option<usize>,
     archived_count: usize,
 ) -> Result<Option<Vec<Record>>, CodecError> {
-    let Some(start) = crate::asm_header::record_stream_start(bytes) else {
-        return Ok(None);
-    };
-    let limit = crate::asm_header::solved_record_limit(bytes).unwrap_or(bytes.len());
-    let mut records = match crate::sab::frame(ctx, bytes, start, limit, width, None) {
-        Ok(records) => records,
-        Err(failure) => return propagated_error(failure).map_or(Ok(None), Err),
+    dense_record_archive_with_prefix(
+        ctx,
+        bytes,
+        width,
+        states,
+        spans,
+        (active_count, archived_count),
+        None,
+    )
+}
+
+/// [`dense_record_archive`], reusing an already-framed active prefix when the
+/// caller overlapped its framing on a committed decode-context fork.
+pub fn dense_record_archive_with_prefix(
+    ctx: &DecodeContext<'_>,
+    bytes: &[u8],
+    width: RefWidth,
+    states: &[DeltaStateView<'_>],
+    spans: Vec<StateRecords>,
+    (active_count, archived_count): (Option<usize>, usize),
+    prefetched_prefix: Option<Vec<Record>>,
+) -> Result<Option<Vec<Record>>, CodecError> {
+    let mut records = match prefetched_prefix {
+        Some(records) => records,
+        None => {
+            let Some(start) = crate::asm_header::record_stream_start(bytes) else {
+                return Ok(None);
+            };
+            let limit = crate::asm_header::solved_record_limit(bytes).unwrap_or(bytes.len());
+            match crate::sab::frame(ctx, bytes, start, limit, width, None) {
+                Ok(records) => records,
+                Err(failure) => return propagated_error(failure).map_or(Ok(None), Err),
+            }
+        }
     };
     let Some(active) = active_count else {
         return Ok(None);

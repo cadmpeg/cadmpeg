@@ -347,6 +347,19 @@ fn design_linked_topology_case(
     clauses: &[&[&str]],
     edit: impl FnOnce(&mut AsmHistoricalTopology),
 ) -> Option<i64> {
+    design_linked_last_clause_case(design_id, selector, links, clauses, 301, edit)
+}
+
+/// `design_linked_topology_case` with `last_clause` as the Design reference of
+/// the last clause. Every other clause names Design reference 301.
+fn design_linked_last_clause_case(
+    design_id: &str,
+    selector: u32,
+    links: &[(i64, i64)],
+    clauses: &[&[&str]],
+    last_clause: u64,
+    edit: impl FnOnce(&mut AsmHistoricalTopology),
+) -> Option<i64> {
     const CLAUSE_BYTES: u64 = 12;
     let relation = |owner_ref, member_refs| AsmHistoricalRelation {
         owner_ref,
@@ -369,6 +382,9 @@ fn design_linked_topology_case(
             reference
         })
         .collect();
+    if let Some(reference) = draft.references.last_mut() {
+        reference.design_reference = last_clause;
+    }
     let added = (u64::try_from(clauses.len()).unwrap() - 1) * CLAUSE_BYTES;
     draft.nested_record_index_offset += added;
     draft.asset_id_offset += added;
@@ -636,22 +652,37 @@ fn a_body_recipe_whose_face_clauses_name_no_face_of_a_body_selects_its_design_li
 }
 
 #[test]
-fn a_design_link_selects_the_body_when_every_face_clause_reaches_another_body() {
+fn the_design_link_of_the_last_clause_selects_the_body_before_the_face_clauses() {
     // Body 7 holds face 70. A later join gives that face the tags of body 8.
     let links = [(7, 5), (8, 7)];
-    let clauses: &[&[&str]] = &[&["f3d:brep:entity#70"]];
-    assert_eq!(
-        design_linked_topology_case("308", 7, &links, clauses, |_| {}),
-        Some(8)
-    );
-    assert_eq!(
-        design_linked_topology_case("308", 5, &links, clauses, |_| {}),
-        Some(7)
-    );
+    let case = |design_id, selector, last_clause| {
+        design_linked_last_clause_case(
+            design_id,
+            selector,
+            &links,
+            &[&["f3d:brep:entity#70"], &["f3d:brep:entity#70"]],
+            last_clause,
+            |_| {},
+        )
+    };
+    assert_eq!(case("308", 7, 308), Some(8));
+    assert_eq!(case("308", 5, 308), Some(7));
     // No body stores the recipe's pair, so the clauses select the body.
+    assert_eq!(case("312", 7, 312), Some(7));
+}
+
+#[test]
+fn the_design_link_of_an_earlier_clause_does_not_replace_the_body_of_the_face_clauses() {
+    let links = [(7, 5), (8, 7)];
+    let case = |clauses: &[&[&str]]| {
+        design_linked_last_clause_case("308", 7, &links, clauses, 319, |_| {})
+    };
+    let first: &[&str] = &["f3d:brep:entity#70"];
+    assert_eq!(case(&[first, first]), Some(7));
+    // The clauses reach both bodies, so the link selects the body.
     assert_eq!(
-        design_linked_topology_case("312", 7, &links, clauses, |_| {}),
-        Some(7)
+        case(&[&["f3d:brep:entity#70", "f3d:brep:entity#80"]]),
+        Some(8)
     );
 }
 

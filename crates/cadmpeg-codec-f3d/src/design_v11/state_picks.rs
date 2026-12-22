@@ -9,7 +9,7 @@
 //! pick's ASM slot against the live entity set of its anchored state and
 //! populates `Picked.resolved` with derived or inferred exactness annotations.
 
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::sync::{Arc, OnceLock};
 
 use crate::history_records::fast_map::FastMap;
@@ -91,6 +91,14 @@ pub(crate) struct SharedBaseGeometry {
 
 impl SharedBaseGeometry {
     pub(crate) fn new(geometry: &Topology) -> Self {
+        if cadmpeg_core::parallelism() > 1 && geometry.faces.len() + geometry.edges.len() >= 1024 {
+            let (base, reach) = crate::scoped::join(
+                true,
+                || OwnedBaseTopo::from_topology(geometry),
+                || OwnedReach::from_topology(geometry),
+            );
+            return Self { base, reach };
+        }
         Self {
             base: OwnedBaseTopo::from_topology(geometry),
             reach: OwnedReach::from_topology(geometry),
@@ -102,6 +110,7 @@ impl SharedBaseGeometry {
 /// anchor in a stored state of `ir` and whose ASM slots are already resolved in
 /// `records`. Returns the features whose picks the resolution changed and
 /// whose operation then states no operand field in native terms alone.
+#[cfg(test)]
 pub(crate) fn resolve(
     ir: &mut CadIr,
     records: &Records,
@@ -110,17 +119,70 @@ pub(crate) fn resolve(
     marks: &mut Vec<Mark>,
     losses: &mut Vec<LossNote>,
 ) -> Result<BTreeSet<FeatureId>, CodecError> {
-    resolve_inner(ir, None, records, scope_definition, inputs, marks, losses)
+    resolve_inner(
+        ir,
+        None,
+        records,
+        scope_definition,
+        (inputs, &BTreeMap::new()),
+        marks,
+        losses,
+    )
+}
+
+/// [`resolve`] with `(blob_name, asm_body_key)` mappings resolved from
+/// history heads.
+pub(crate) fn resolve_with_head_consumed(
+    ir: &mut CadIr,
+    records: &Records,
+    scope_definition: &ProductDefinitionId,
+    inputs: &Inputs<'_>,
+    head_consumed: &BTreeMap<(String, u64), BodyId>,
+    marks: &mut Vec<Mark>,
+    losses: &mut Vec<LossNote>,
+) -> Result<BTreeSet<FeatureId>, CodecError> {
+    resolve_inner(
+        ir,
+        None,
+        records,
+        scope_definition,
+        (inputs, head_consumed),
+        marks,
+        losses,
+    )
 }
 
 /// [`resolve`] reusing a caller-owned [`SharedBaseGeometry`] built once from
 /// `ir.geometry`.
+#[cfg(test)]
 pub(crate) fn resolve_with_base(
     ir: &mut CadIr,
     base: &SharedBaseGeometry,
     records: &Records,
     scope_definition: &ProductDefinitionId,
     inputs: &Inputs<'_>,
+    marks: &mut Vec<Mark>,
+    losses: &mut Vec<LossNote>,
+) -> Result<BTreeSet<FeatureId>, CodecError> {
+    resolve_inner(
+        ir,
+        Some(base),
+        records,
+        scope_definition,
+        (inputs, &BTreeMap::new()),
+        marks,
+        losses,
+    )
+}
+
+/// [`resolve_with_head_consumed`] reusing a caller-owned [`SharedBaseGeometry`]
+/// built once from `ir.geometry`.
+pub(crate) fn resolve_with_base_and_head_consumed(
+    ir: &mut CadIr,
+    base: &SharedBaseGeometry,
+    records: &Records,
+    scope_definition: &ProductDefinitionId,
+    inputs: (&Inputs<'_>, &BTreeMap<(String, u64), BodyId>),
     marks: &mut Vec<Mark>,
     losses: &mut Vec<LossNote>,
 ) -> Result<BTreeSet<FeatureId>, CodecError> {
@@ -149,7 +211,7 @@ fn resolve_inner(
     shared_base: Option<&SharedBaseGeometry>,
     records: &Records,
     scope_definition: &ProductDefinitionId,
-    inputs: &Inputs<'_>,
+    (inputs, head_consumed): (&Inputs<'_>, &BTreeMap<(String, u64), BodyId>),
     marks: &mut Vec<Mark>,
     losses: &mut Vec<LossNote>,
 ) -> Result<BTreeSet<FeatureId>, CodecError> {
@@ -173,7 +235,7 @@ fn resolve_inner(
     };
     let slots = OperandSlots::new(records, scope_histories, losses);
     let prefix = history_prefix(scope_definition.as_str());
-    let tails = TailBodies::new(records, scope_histories, &prefix, body_tails);
+    let tails = TailBodies::new(records, scope_histories, &prefix, body_tails, head_consumed);
     let scopes_by_id: FastMap<&str, (&str, u32)> = records
         .design_parameter_scopes
         .iter()
@@ -205,6 +267,7 @@ fn resolve_inner(
             slots: &slots,
             tails: &tails,
             assumed_tail: std::cell::Cell::new(false),
+            assumed_link: std::cell::Cell::new(false),
             prefix: &prefix,
             brep_source,
             feature: &feature.id,
@@ -248,6 +311,12 @@ fn resolve_inner(
         if walker.assumed_tail.get() {
             losses.push(F3dLossCode::FeatureBodyTailSlotAssumed.note(format!(
                 "feature {}: a body browser node of its whole-body reference tail is assumed to name the one body that the transition into the state of its creating scope inserts; when the consuming state is unavailable or belongs to a new component, the pick is assumed to read that body after its creating scope",
+                feature.id
+            )));
+        }
+        if walker.assumed_link.get() {
+            losses.push(F3dLossCode::FeatureBodyDesignLinkAssumed.note(format!(
+                "feature {}: the design link of a body operand is assumed to name its body; the face clauses of the operand agree on another body, and no body browser node confirms the link",
                 feature.id
             )));
         }
@@ -752,6 +821,9 @@ struct BodyRecipeSlots {
 struct OperandSlots<'a> {
     datum_face_candidates: HashMap<OperandKey<'a>, Option<Vec<i64>>>,
     bodies: HashMap<OperandKey<'a>, Option<BodyRecipeSlots>>,
+    /// Every body operand whose face clauses agree on a body other than the
+    /// one that its design link selects.
+    links_over_clauses: HashSet<OperandKey<'a>>,
     faces: HashMap<OperandKey<'a>, Option<(Vec<i64>, bool)>>,
     edges: HashMap<OperandKey<'a>, Option<(Vec<i64>, bool)>>,
     edge_sources: HashMap<OperandKey<'a>, Option<&'a str>>,
@@ -880,6 +952,21 @@ impl<'a> OperandSlots<'a> {
                     ))
                 }),
         );
+
+        let links_over_clauses = records
+            .design_body_recipe_operands
+            .iter()
+            .filter(|operand| {
+                let clauses = crate::history::body_recipe_operands::clauses_body(operand);
+                operand.resolved_body_slot.is_some()
+                    && clauses.is_some()
+                    && clauses != operand.resolved_body_slot
+            })
+            .filter_map(|operand| {
+                let stream = native_stream(&operand.id)?;
+                Some((stream, operand.scope_record_index, operand.record_index()))
+            })
+            .collect();
 
         let mut faces: HashMap<OperandKey<'a>, Option<(Vec<i64>, bool)>> =
             unique(records.design_face_operands.iter().filter_map(|operand| {
@@ -1227,6 +1314,7 @@ impl<'a> OperandSlots<'a> {
         Self {
             datum_face_candidates,
             bodies,
+            links_over_clauses,
             faces,
             edges,
             edge_sources,
@@ -3471,6 +3559,9 @@ struct FeatureWalker<'a, 'b> {
     tails: &'a TailBodies<'a>,
     /// Whether a tail node bound through an assumed slot.
     assumed_tail: std::cell::Cell<bool>,
+    /// Whether a design link selected a body against the face clauses of its
+    /// operand with no browser node that names the same body.
+    assumed_link: std::cell::Cell<bool>,
     prefix: &'a str,
     brep_source: Option<&'a str>,
     feature: &'a FeatureId,
@@ -3654,23 +3745,24 @@ impl FeatureWalker<'_, '_> {
         let &[value] = values.as_slice() else {
             return None;
         };
-        let tail = if asm_slot_direct
+        let tail_key = if asm_slot_direct
             || !matches!(
                 expected,
                 ExpectedKind::Body | ExpectedKind::FaceOrBody | ExpectedKind::Any
             ) {
             None
         } else {
-            u32::try_from(value).ok().and_then(|record| {
-                self.tails
-                    .slots
-                    .get(&(self.stream, self.scope_record_index, record))
-            })
+            u32::try_from(value)
+                .ok()
+                .map(|record| (self.stream, self.scope_record_index, record))
         };
+        let tail = tail_key.and_then(|key| self.tails.slots.get(&key));
+        let multi_tail = tail_key.and_then(|key| self.tails.multi_slots.get(&key));
         let owned = matches!(pick.target, PickTarget::Native { .. });
         if pick.resolved.is_some()
             || pick.context.is_some()
-            || !(pick.target == (PickTarget::Native { within: None }) || (tail.is_some() && owned))
+            || !(pick.target == (PickTarget::Native { within: None })
+                || ((tail.is_some() || multi_tail.is_some()) && owned))
         {
             return None;
         }
@@ -3689,6 +3781,16 @@ impl FeatureWalker<'_, '_> {
         if let Some(tail) = tail.filter(|tail| !tail.assumed || slot_resolution.is_none()) {
             if let Some(found) = self.resolve_tail(stored, tail) {
                 if tail.assumed {
+                    self.assumed_tail.set(true);
+                }
+                return Some(found);
+            }
+        }
+        if let Some(multi) = multi_tail
+            .filter(|multi| multi.iter().all(|tail| !tail.assumed) || slot_resolution.is_none())
+        {
+            if let Some(found) = self.resolve_multi_tail(stored, multi) {
+                if multi.iter().any(|tail| tail.assumed) {
                     self.assumed_tail.set(true);
                 }
                 return Some(found);
@@ -3755,7 +3857,22 @@ impl FeatureWalker<'_, '_> {
                 self.assumed_datum.set(true);
             }
         }
-        let exactness = if inferred || self.datum_element {
+        let link_confirmed = tail.zip(tail_key).is_some_and(|(tail, key)| {
+            historical_brep_source(&tail.history) == self.brep_source
+                && self
+                    .slots
+                    .bodies
+                    .get(&key)
+                    .and_then(Option::as_ref)
+                    .is_some_and(|recipe| recipe.body == Some(tail.slot))
+        });
+        let link_assumed = kind == EntityKind::Body
+            && !link_confirmed
+            && tail_key.is_some_and(|key| self.slots.links_over_clauses.contains(&key));
+        if link_assumed {
+            self.assumed_link.set(true);
+        }
+        let exactness = if inferred || link_assumed || self.datum_element {
             Exactness::Inferred
         } else {
             Exactness::Derived
@@ -3767,6 +3884,27 @@ impl FeatureWalker<'_, '_> {
     /// non-empty and the tail binds through a creating feature's post-state,
     /// the same body entity must also be uniquely held at `tail.slot` in every
     /// stored state of the selection's anchor.
+    fn resolve_multi_tail(
+        &self,
+        stored: &[&LiveState],
+        tails: &[TailSlot],
+    ) -> Option<(Vec<EntityRef>, Exactness)> {
+        let mut resolved = Vec::with_capacity(tails.len());
+        let mut exactness = Exactness::Derived;
+        for tail in tails {
+            let (mut entities, tail_exactness) = self.resolve_tail(stored, tail)?;
+            let entity = entities.pop()?;
+            if !entities.is_empty() || resolved.contains(&entity) {
+                return None;
+            }
+            if tail_exactness == Exactness::Inferred {
+                exactness = Exactness::Inferred;
+            }
+            resolved.push(entity);
+        }
+        (!resolved.is_empty()).then_some((resolved, exactness))
+    }
+
     fn resolve_tail(
         &self,
         stored: &[&LiveState],

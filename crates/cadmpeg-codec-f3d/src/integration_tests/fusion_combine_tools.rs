@@ -161,7 +161,14 @@ fn each_operand_of_a_join_combine_resolves_to_the_body_that_its_extrude_made() {
         ),
     ];
     for (bytes, tools, kept) in files {
-        let ir = wire(crate::test_support::native_fixture::decode_full(bytes).ir());
+        let result = crate::test_support::native_fixture::decode_full(bytes);
+        // The browser node of each operand names the body of its design link.
+        assert!(!result
+            .report()
+            .losses
+            .iter()
+            .any(|loss| loss.code.local_code() == "feature.body-design-link-assumed"));
+        let ir = wire(result.ir());
         let combine = feature(&ir, "Combine1");
         let stated = operation(combine, "combine");
         let made = new_bodies(&ir);

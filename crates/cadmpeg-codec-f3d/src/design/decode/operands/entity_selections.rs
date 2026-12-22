@@ -144,7 +144,15 @@ pub(super) fn parse_entity_selection_operand_with(
         header.byte_offset,
         header.class_tag.as_str(),
         sketch_point,
-    )?;
+    )
+    .or_else(|| {
+        parse_compact_three_record_entity_selection_frame(
+            bytes,
+            header.record_index,
+            header.byte_offset,
+            header.class_tag.as_str(),
+        )
+    })?;
     DesignEntitySelectionOperand::try_new(
         crate::records::topology::entity_selection::DesignEntitySelectionOperandDraft {
             id: String::new(),
@@ -620,6 +628,91 @@ pub(in crate::design::decode) fn parse_entity_selection_frame_with(
         primary_identity,
         primary_identity_offset: u64::try_from(primary_identity_offset).ok()?,
         secondary,
+        next_record_index,
+        next_byte_offset: u64::try_from(next_at).ok()?,
+    })
+}
+
+/// Parse the compact three-record persistent-entity selection frame where the
+/// nested identity record sits at `record_index + 2` (omitting the second
+/// intermediate nested record) and stores one 29-byte primary record identity.
+pub(in crate::design::decode) fn parse_compact_three_record_entity_selection_frame(
+    bytes: &[u8],
+    record_index: u32,
+    byte_offset: u64,
+    class_tag: &str,
+) -> Option<EntitySelectionFrame> {
+    let start = usize::try_from(byte_offset).ok()?;
+    let identity_record_index = record_index.checked_add(2)?;
+    let next_expected = record_index.checked_add(3)?;
+    if bytes.get(start + 11..start + coil_persist_sel::NESTED_SELECTION_MARKER)? != [0; 10]
+        || bytes.get(start + coil_persist_sel::NESTED_SELECTION_MARKER) != Some(&1)
+        || View::u32_le_at(bytes, start + coil_persist_sel::NESTED_RECORD_INDEX)?
+            != identity_record_index
+        || bytes.get(start + 26..start + coil_persist_sel::ASSET_PRESENCE)? != [0; 6]
+        || View::u32_le_at(bytes, start + coil_persist_sel::ASSET_PRESENCE)? != 1
+    {
+        return None;
+    }
+    let asset_start = start.checked_add(coil_persist_sel::ASSET_UUID_LENGTH)?;
+    let (asset_id, after_asset_id) = lp_utf16_bounded(bytes, asset_start, 1..=256)?;
+    let (context_text, after_context_id) = lp_utf16_bounded(bytes, after_asset_id, 1..=256)?;
+    let (context_id, context_units_at) =
+        unbraced_guid(context_text, after_asset_id.checked_add(4)?)?;
+    let serialization_form = SelectionSerializationForm::try_from(View::u32_le_at(
+        bytes,
+        after_context_id.checked_add(4)?,
+    )?)
+    .ok()?;
+    if !is_guid_relaxed(&asset_id)
+        || !is_guid_relaxed(&context_id)
+        || View::u32_le_at(bytes, after_context_id)? != 2
+    {
+        return None;
+    }
+    let paired_at = next_indexed_record_offset(bytes, after_context_id + 8)?;
+    let nested_one_at = next_indexed_record_offset(bytes, paired_at + 11)?;
+    let identity_at = next_indexed_record_offset(bytes, nested_one_at + 11)?;
+    let next_at = next_indexed_record_offset(bytes, identity_at + 11)?;
+    let expected = [
+        record_index,
+        record_index.checked_add(1)?,
+        identity_record_index,
+    ];
+    for (offset, expected) in [paired_at, nested_one_at, identity_at]
+        .into_iter()
+        .zip(expected)
+    {
+        let (_, after_tag) = lp_ascii_filtered_view(bytes, offset, 0..=2000, u8::is_ascii_graphic)?;
+        if View::u32_le_at(bytes, after_tag)? != expected {
+            return None;
+        }
+    }
+    let (_, after_next_tag) =
+        lp_ascii_filtered_view(bytes, next_at, 0..=2000, u8::is_ascii_graphic)?;
+    let next_record_index = View::u32_le_at(bytes, after_next_tag)?;
+    if next_record_index != next_expected
+        || bytes.get(identity_at + 11..identity_at + 21)? != [0; 10]
+        || identity_at.checked_add(29)? != next_at
+    {
+        return None;
+    }
+    let primary_identity_offset = identity_at.checked_add(21)?;
+    let primary_identity = View::u64_le_at(bytes, primary_identity_offset)?;
+    Some(EntitySelectionFrame {
+        record_index,
+        byte_offset,
+        class_tag: crate::design::decode::text::class_tag_from_view(class_tag).ok()?,
+        asset_id,
+        asset_id_offset: u64::try_from(asset_start.checked_add(4)?).ok()?,
+        context_id,
+        context_id_offset: u64::try_from(context_units_at).ok()?,
+        serialization_form,
+        identity_record_index,
+        identity_record_offset: u64::try_from(identity_at).ok()?,
+        primary_identity,
+        primary_identity_offset: u64::try_from(primary_identity_offset).ok()?,
+        secondary: None,
         next_record_index,
         next_byte_offset: u64::try_from(next_at).ok()?,
     })
