@@ -2,16 +2,22 @@
 //! The header and the references of a ruled surface.
 
 use super::super::parameter_scopes::{ruled_surface_inputs_hold, ruled_surface_operation_valid};
-use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
+use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope, DesignScopePayload};
 use crate::records::feature::surface_ops::{
     DesignRuledSurfaceCorner, DesignRuledSurfaceDirection, DesignRuledSurfaceMethod,
     DesignRuledSurfaceOperation,
 };
 use crate::records::feature::work_geometry::POINT_DIRECTION_TYPE_GUID;
-use crate::records::identity::{Located, ReferenceRun};
-use crate::records::topology::construction::DesignConstructionOperandGroup;
+use crate::records::identity::ReferenceRun;
+use crate::records::topology::construction::{
+    DesignConstructionOperandGroup, DesignConstructionOperandRole,
+};
 use crate::records::topology::edge_identity::DesignEdgeOperand;
-use crate::test_support::extrusion::profile_group;
+use crate::records::topology::extrude_selection::DesignOperandRole;
+use crate::test_support::extrusion;
+
+const EDGES: DesignOperandRole = DesignOperandRole::BODIES_B;
+const FACES: DesignOperandRole = DesignOperandRole::ROLE_0X10;
 
 /// An operation whose controls start at byte `controls_at`.
 fn operation(property_block: bool, controls_at: u64) -> DesignRuledSurfaceOperation {
@@ -55,14 +61,10 @@ fn valid(operation: &DesignRuledSurfaceOperation) -> bool {
     ruled_surface_operation_valid(&scope(), operation)
 }
 
-fn group(record: u32, member: u32) -> DesignConstructionOperandGroup {
-    let mut group = profile_group(1, record);
-    group
-        .try_set_members(vec![Located {
-            value: member,
-            offset: 0,
-        }])
-        .unwrap();
+fn group(record: u32, member: u32, role: DesignOperandRole) -> DesignConstructionOperandGroup {
+    let role = DesignConstructionOperandRole::Other(role);
+    let mut group = extrusion::group(1, 90 + record, &[member], role);
+    group.record_index = record;
     group
 }
 
@@ -109,14 +111,63 @@ fn only_inputs_that_start_with_the_first_ruled_edge_hold_without_a_warning() {
             ..operation(true, 25)
         };
         assert!(valid(&operation) || inputs.last() != Some(&16));
-        let (first, input) = (group(13, 101), group(15, 111));
+        let (first, input) = (group(13, 101, EDGES), group(15, 111, EDGES));
         let edges = [edge(&scope, 101, &[7]), edge(&scope, 111, program)];
         ruled_surface_inputs_hold(&scope, &operation, &[&first, &input], &edges)
     };
     assert!(holds(&[15, 16], &[7]));
     assert!(!holds(&[15, 16], &[8]));
+    assert!(!holds(&[15, 16, 16], &[7]));
     assert!(!holds(&[16], &[7]));
     assert!(!holds(&[], &[7]));
+}
+
+#[test]
+fn only_edge_groups_with_one_recipe_for_each_member_hold_without_a_warning() {
+    let scope = scope();
+    let holds = |boundary, input, edges: &[u32]| {
+        let (first, input) = (group(13, 101, boundary), group(15, 111, input));
+        let edges = edges
+            .iter()
+            .map(|record| edge(&scope, *record, &[7]))
+            .collect::<Vec<_>>();
+        ruled_surface_inputs_hold(&scope, &operation(true, 25), &[&first, &input], &edges)
+    };
+    assert!(holds(EDGES, EDGES, &[101, 111]));
+    assert!(!holds(FACES, EDGES, &[101, 111]));
+    assert!(!holds(EDGES, FACES, &[101, 111]));
+    assert!(!holds(EDGES, EDGES, &[101]));
+    assert!(!holds(EDGES, EDGES, &[101, 111, 111]));
+}
+
+#[test]
+fn a_group_of_another_role_is_no_error_where_the_operation_names_it() {
+    let findings = |role, named: bool| {
+        crate::test_support::with_decode_context(|decode| {
+            let mut native = super::construction_group::native(true, false);
+            let operation = DesignRuledSurfaceOperation {
+                edge_group_record_indices: vec![13],
+                input_record_indices: if named { vec![100] } else { Vec::new() },
+                ..operation(true, 25)
+            };
+            native.design_parameter_scopes[0]
+                .try_edit(|draft| draft.payload = DesignScopePayload::SurfaceRuled(operation))
+                .unwrap();
+            native.design_construction_operand_groups[0].operand_role =
+                DesignConstructionOperandRole::Other(role);
+            let ir = cadmpeg_ir::examples::unit_cube().unwrap();
+            let ctx = super::super::Ctx::new(&ir, &native, decode);
+            let mut findings = Vec::new();
+            super::super::construction_operands::validate_construction_operand_groups(
+                &ctx,
+                &mut findings,
+            );
+            findings.len()
+        })
+    };
+    assert_eq!(findings(EDGES, true), 0);
+    assert_eq!(findings(FACES, true), 0);
+    assert_eq!(findings(EDGES, false), 1);
 }
 
 #[test]

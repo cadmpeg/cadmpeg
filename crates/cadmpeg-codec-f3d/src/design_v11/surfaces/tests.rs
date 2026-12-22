@@ -26,6 +26,7 @@ const FACES: DesignOperandRole = DesignOperandRole::ROLE_0X10;
 const SHEETS: DesignOperandRole = DesignOperandRole::ROLE_0X5;
 const FACE: DesignOperandRole = DesignOperandRole::ROLE_0X9;
 const EDGES: DesignOperandRole = DesignOperandRole::ROLE_0X21;
+const RULED_EDGES: DesignOperandRole = DesignOperandRole::BODIES_B;
 
 fn seeds<O: MemberOrder>(selection: &Selection<O>, rule: &SelectionRule) -> Vec<i64> {
     let Picks::Rule { terms, .. } = &selection.picks else {
@@ -521,19 +522,21 @@ fn edge(record: u32, program: &[i32]) -> DesignEdgeOperand {
 }
 
 fn ruled_surface(stored: DesignRuledSurfaceOperation, owners: bool) -> Stated {
-    let input = group(4, 110, &[111], EDGES);
-    ruled_surface_with(stored, owners, [input], [edge(101, &[7]), edge(111, &[7])])
+    let groups = [
+        group(2, 100, &[101], RULED_EDGES),
+        group(4, 110, &[111], RULED_EDGES),
+    ];
+    ruled_surface_with(stored, owners, groups, [edge(101, &[7]), edge(111, &[7])])
 }
 
 fn ruled_surface_with(
     stored: DesignRuledSurfaceOperation,
     owners: bool,
-    inputs: impl IntoIterator<Item = DesignConstructionOperandGroup>,
+    groups: impl IntoIterator<Item = DesignConstructionOperandGroup>,
     edges: impl IntoIterator<Item = DesignEdgeOperand>,
 ) -> Stated {
-    let mut document = Document::new([scope(DesignScopePayload::SurfaceRuled(stored))])
-        .groups([group(2, 100, &[101], EDGES)])
-        .groups(inputs);
+    let mut document =
+        Document::new([scope(DesignScopePayload::SurfaceRuled(stored))]).groups(groups);
     document.records.design_edge_operands.extend(edges);
     if owners {
         document = document.owners([(120, 0.5), (121, 0.3)]);
@@ -637,8 +640,11 @@ fn selection_inputs_that_do_not_start_with_the_first_ruled_edge_charge_their_ass
             input_record_indices: inputs.to_vec(),
             ..ruling(method, method == Direction)
         };
-        let input = group(4, 110, members, EDGES);
-        let stated = ruled_surface_with(stored, true, [input], edges);
+        let groups = [
+            group(2, 100, &[101], RULED_EDGES),
+            group(4, 110, members, RULED_EDGES),
+        ];
+        let stated = ruled_surface_with(stored, true, groups, edges);
         let guide = match line(&stated).0 {
             LineMode::Surface { guide, .. } | LineMode::Direction { guide, .. } => names(guide),
             _ => panic!("expected a surface or a direction reference"),
@@ -662,6 +668,36 @@ fn selection_inputs_that_do_not_start_with_the_first_ruled_edge_charge_their_ass
     assert!(read(Normal, &[140], &[111], edges(&[7])));
     assert!(read(Normal, &[110, 130], &[111], edges(&[7])));
     assert!(read(Direction, &[110, 130], &[111], edges(&[8])));
+
+    assert!(read(Direction, &[110, 130, 130], &[111], edges(&[7])));
+    let mut doubled = edges(&[7]);
+    doubled.push(edge(111, &[7]));
+    assert!(read(Normal, &[110], &[111], doubled));
+}
+
+#[test]
+fn a_group_of_a_ruled_surface_that_is_no_edge_group_charges_its_assumed_reading() {
+    let read = |boundary, members: &[u32], input| {
+        let groups = [
+            group(2, 100, members, boundary),
+            group(4, 110, &[111], input),
+        ];
+        let edges = [edge(101, &[7]), edge(111, &[7])];
+        let stored = ruling(DesignRuledSurfaceMethod::Normal, false);
+        let stated = ruled_surface_with(stored, true, groups, edges);
+        let LineMode::Surface { guide, .. } = line(&stated).0 else {
+            panic!("expected a surface reference")
+        };
+        assert_eq!(
+            names(guide),
+            members.iter().copied().map(i64::from).collect::<Vec<_>>()
+        );
+        stated.noted(F3dLossCode::SurfaceRuledInputAssumed)
+    };
+    assert!(!read(RULED_EDGES, &[101], RULED_EDGES));
+    assert!(read(FACES, &[101], RULED_EDGES));
+    assert!(read(RULED_EDGES, &[101, 102], RULED_EDGES));
+    assert!(read(RULED_EDGES, &[101], FACES));
 }
 
 #[test]

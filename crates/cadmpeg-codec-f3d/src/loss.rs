@@ -1157,7 +1157,8 @@ pub(crate) enum F3dLossCode {
     /// read as the end of its header.
     SurfaceRuledHeaderAssumed,
     /// The selection inputs of a `SurfaceRuled` scope do not repeat the first
-    /// ruled edge, or hold an input that is read as adding nothing.
+    /// ruled edge, or hold an input that is read as adding nothing, or a
+    /// boundary group is no edge group and is read as one.
     SurfaceRuledInputAssumed,
     /// A `Thicken` scope stores a prologue flag byte `1` whose Thicken setting is unresolved.
     FeatureThickenFlagsAssumed,

@@ -71,8 +71,8 @@ pub(super) fn ruled_surface_operation_valid(
         })
 }
 
-/// Whether the selection inputs of a ruled surface have the form that the
-/// decoder reads without an assumption.
+/// Whether the boundary groups and the selection inputs of a ruled surface have
+/// the form that the decoder reads without an assumption.
 pub(super) fn ruled_surface_inputs_hold(
     scope: &DesignParameterScope,
     operation: &records::feature::surface_ops::DesignRuledSurfaceOperation,
@@ -80,23 +80,21 @@ pub(super) fn ruled_surface_inputs_hold(
     edges: &[records::topology::edge_identity::DesignEdgeOperand],
 ) -> bool {
     let stream = design_stream(&scope.id);
-    operation
-        .input_deviation(
-            |record| {
-                groups
-                    .iter()
-                    .copied()
-                    .find(|group| group.record_index == record)
-            },
-            |record| {
-                edges.iter().find(|edge| {
-                    edge.record_index() == record
-                        && edge.scope_record_index == scope.record_index
-                        && design_stream(&edge.id) == stream
-                })
-            },
-        )
-        .is_none()
+    let group = |record: u32| {
+        groups
+            .iter()
+            .copied()
+            .find(|group| group.record_index == record)
+    };
+    let edge = |record: u32| {
+        let mut operands = edges.iter().filter(|edge| {
+            edge.record_index() == record
+                && edge.scope_record_index == scope.record_index
+                && design_stream(&edge.id) == stream
+        });
+        operands.next().filter(|_| operands.next().is_none())
+    };
+    operation.boundary_groups_hold(group, edge) && operation.input_deviation(group, edge).is_none()
 }
 
 /// Validate feature parameter scopes and their paired feature-operation frames.
@@ -2673,7 +2671,7 @@ pub(super) fn validate_parameter_scopes(
                 check: Check::NativeLinks,
                 severity: Severity::Warning,
                 message:
-                    "Fusion SurfaceRuled selection inputs do not start with the first ruled edge, or hold an input of unknown meaning"
+                    "Fusion SurfaceRuled boundary groups are not all edge groups, or its selection inputs do not start with the first ruled edge or hold an input of unknown meaning"
                         .into(),
                 entity: Some(scope.id.clone()),
             });

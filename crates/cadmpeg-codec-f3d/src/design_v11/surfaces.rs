@@ -341,10 +341,16 @@ pub(super) fn ruled(
         stored.edge_group_record_indices.iter().copied(),
         "the ruled edges",
     );
-    let deviation = stored.input_deviation(
-        |record| source.read.group_at(source.scope, record),
-        |record| source.read.edge_operand(source.scope, record),
-    );
+    let (read, scope) = (source.read, source.scope);
+    let group = |record: u32| read.group_at(scope, record);
+    let edge = |record: u32| read.edge_operand(scope, record);
+    let deviation = stored.input_deviation(group, edge);
+    if !stored.boundary_groups_hold(group, edge) {
+        source.assume(
+            F3dLossCode::SurfaceRuledInputAssumed,
+            "a boundary group has another role than an edge group, or a member without an edge recipe; its members are assumed to be ruled edges (DR-4209)",
+        );
+    }
     match deviation {
         Some(RuledInputDeviation::NoRepeatedEdge) => source.assume(
             F3dLossCode::SurfaceRuledInputAssumed,

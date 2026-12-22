@@ -362,8 +362,7 @@ pub(super) fn validate_construction_operand_groups(ctx: &Ctx, findings: &mut Vec
                     group.role() == DesignOperandRole::PROFILE && group.extrude_role().is_none()
                 }
                 Some(design::DesignFeatureFamily::SurfaceRuled) => {
-                    group.role() == DesignOperandRole::BODIES_B
-                        && group.extrude_role().is_none()
+                    group.extrude_role().is_none()
                         && scope.ruled_surface_operation().is_some_and(|operation| {
                             operation
                                 .edge_group_record_indices

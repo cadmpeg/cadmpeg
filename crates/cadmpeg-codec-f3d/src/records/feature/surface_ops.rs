@@ -5,7 +5,7 @@ use crate::records::{
     feature::work_geometry::POINT_DIRECTION_TYPE_GUID, identity::NonEmptyVec,
     mesh::DesignRelaxedGuidText, references::DesignClassTag,
     topology::construction::DesignConstructionOperandGroup,
-    topology::edge_identity::DesignEdgeOperand,
+    topology::edge_identity::DesignEdgeOperand, topology::extrude_selection::DesignOperandRole,
 };
 use cadmpeg_ir::scalar::{FiniteReal, PositiveReal};
 use serde::{Deserialize, Serialize};
@@ -514,9 +514,20 @@ impl DesignRuledSurfaceOperation {
                 .all(|record_index| members.contains(record_index))
     }
 
+    /// Whether every boundary group is an edge group.
+    pub(crate) fn boundary_groups_hold<'a>(
+        &self,
+        group: impl Fn(u32) -> Option<&'a DesignConstructionOperandGroup>,
+        edge: impl Fn(u32) -> Option<&'a DesignEdgeOperand>,
+    ) -> bool {
+        self.edge_group_record_indices
+            .iter()
+            .all(|record| group(*record).is_some_and(|group| is_edge_group(group, &edge)))
+    }
+
     /// What the selection inputs store in place of their form: an edge group
     /// whose one member repeats the edge recipe of the first ruled edge, then
-    /// the carrier of the solved direction.
+    /// the carrier of the solved direction, once and last.
     pub(crate) fn input_deviation<'a>(
         &self,
         group: impl Fn(u32) -> Option<&'a DesignConstructionOperandGroup>,
@@ -540,21 +551,39 @@ impl DesignRuledSurfaceOperation {
                 .and_then(|record| group(*record))
                 .and_then(|ruled| ruled.members().first())
                 .and_then(|member| recipe(member.value));
-            match group(input).map(DesignConstructionOperandGroup::members) {
-                Some([member]) => ruled.is_some() && recipe(member.value) == ruled,
+            group(input).is_some_and(|input| match input.members() {
+                [member] => {
+                    is_edge_group(input, &edge) && ruled.is_some() && recipe(member.value) == ruled
+                }
                 _ => false,
-            }
+            })
         };
         let unexplained = self
             .input_record_indices
             .iter()
             .enumerate()
             .filter(|(ordinal, input)| {
-                Some(**input) != carrier && !(*ordinal == 0 && repeats_first_edge(**input))
+                let last = ordinal + 1 == self.input_record_indices.len();
+                !(last && Some(**input) == carrier)
+                    && !(*ordinal == 0 && repeats_first_edge(**input))
             })
             .count();
         (unexplained != 0).then_some(RuledInputDeviation::Unexplained(unexplained))
     }
+}
+
+/// Whether `group` has the role of an edge group and only members that `edge`
+/// gives an edge recipe.
+fn is_edge_group<'a>(
+    group: &DesignConstructionOperandGroup,
+    edge: impl Fn(u32) -> Option<&'a DesignEdgeOperand>,
+) -> bool {
+    group.role() == DesignOperandRole::BODIES_B
+        && !group.members().is_empty()
+        && group
+            .members()
+            .iter()
+            .all(|member| edge(member.value).is_some())
 }
 
 /// A selection-input run of a `SurfaceRuled` operation without its usual form.
