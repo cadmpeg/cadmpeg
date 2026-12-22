@@ -295,7 +295,7 @@ pub(super) fn extrude(
             && regions_without_holes(&profile))
     {
         losses.push(F3dLossCode::FeatureExtrudeToolTaperAssumed.note(format!(
-            "feature {}: the taper is read as the taper of an extrusion that adds material (DR-NNNN).",
+            "feature {}: the taper is read as the taper of an extrusion that adds material (DR-4240).",
             source.feature
         )));
     }

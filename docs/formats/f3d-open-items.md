@@ -2696,7 +2696,7 @@ The same two-edge ambiguity can remain after the candidate-boundary, deletion, a
 
 **Conflict.** None.
 
-### DR-NNNN. Taper of the inner loops of a cut and of an intersection
+### DR-4240. Taper of the inner loops of a cut and of an intersection
 
 **Question.** Does an inner loop of the profile of a drafted cut taper toward the material side, as in an Extrude that adds material, and does an intersection taper as an Extrude that adds material?
 
