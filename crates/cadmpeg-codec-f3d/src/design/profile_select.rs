@@ -1279,13 +1279,13 @@ fn bind_one_extrude_profile_selection_indexed(
                     break 'feature_edit;
                 }
                 let sketch_id = sketch_id.clone();
-                if matching_groups.is_empty()
+                let compact_selection = matching_groups.is_empty()
                     && curve_resolution.profile_curves.iter().any(|selection| {
                         native_stream(&selection.id) == native_stream(&scope.id)
                             && selection.scope_record_index == scope.record_index
                             && selection.compact_references()
-                    })
-                {
+                    });
+                if compact_selection {
                     *profile = ProfileRef::Planar(
                         PlanarProfileRef::sketch_selection(
                             sketch.id.clone(),
@@ -1339,12 +1339,33 @@ fn bind_one_extrude_profile_selection_indexed(
                             *profile = ProfileRef::Planar(selected);
                             break 'feature_edit;
                         }
+                        if compact_selection {
+                            if let Some((selected, selection_losses)) = stored_loop_cap::resolve(
+                                group,
+                                &curve_resolution.path_resolution(),
+                                scoped_resolution,
+                                states,
+                                travel,
+                            )? {
+                                *profile = ProfileRef::Planar(selected);
+                                *inferred |= !selection_losses.is_empty();
+                                for code in selection_losses {
+                                    losses.push(code.note(format!(
+                                        "{feature_id}: stored profile entries use their participating intervals on the certified cap boundary"
+                                    )));
+                                }
+                                break 'feature_edit;
+                            }
+                        }
                     }
                 }
                 if matching_groups.is_empty() {
-                    if scope
-                        .extrude_profile()
-                        .is_none_or(|operand| operand.region_selection.is_none())
+                    // A stored selection states its area: a cap that lacks one of
+                    // its curves is a part of it.
+                    if !compact_selection
+                        && scope
+                            .extrude_profile()
+                            .is_none_or(|operand| operand.region_selection.is_none())
                     {
                         if let Some(states) = scope
                             .history_state_id()
