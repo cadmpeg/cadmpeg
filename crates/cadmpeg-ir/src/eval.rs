@@ -5935,6 +5935,16 @@ fn curve_point_evaluation(
         SolvedCurveGeometry::Nurbs(nurbs) => {
             let parameter =
                 map_nurbs_curve_parameter(nurbs, parameter()?).ok_or(EvaluationFailure::NoValue)?;
+            if fast_nurbs::enabled() {
+                let charged = scratch.admission.counted_work().is_some();
+                if let Some((point, work)) =
+                    fast_nurbs::curve_point_fast(nurbs, parameter.get(), charged)
+                {
+                    if pay_at_once(scratch, work).is_some() {
+                        return Ok(finite_point(point));
+                    }
+                }
+            }
             let poles = nurbs.pole_rows();
             nurbs_curve_point_evaluation(
                 scratch,

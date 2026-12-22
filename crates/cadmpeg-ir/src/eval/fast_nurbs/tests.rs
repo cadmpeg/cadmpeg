@@ -1508,3 +1508,42 @@ fn foot_jet_with_hint_matches_exact_first_order_and_bounds_second() {
         assert_eq!([raw.x, raw.y, raw.z], [0.0, 0.0, 0.0]);
     }
 }
+
+#[test]
+fn bezier_span_fast_matches_exact_within_1e12() {
+    for degree in [2_usize, 3] {
+        for knots in [
+            [vec![0.0; degree + 1], vec![1.0; degree + 1]].concat(),
+            [vec![-2.5; degree + 1], vec![3.75; degree + 1]].concat(),
+            [vec![0.0; degree + 1], vec![0.4], vec![1.0; degree + 1]].concat(),
+        ] {
+            let count = knots.len() - degree - 1;
+            let (t0, t1) = (knots[0], *knots.last().unwrap());
+            for step in 0..=40 {
+                let u = f64::from(step) / 40.0;
+                let t = t0 + (t1 - t0) * u;
+                let mut exact = super::AxisBasis::<4>::EMPTY;
+                exact
+                    .fill::<2>(&knots, degree, count, t, None, true)
+                    .unwrap();
+                let mut fast = super::AxisBasis::<4>::EMPTY;
+                fast.fill_fast::<2, false>(&knots, degree, count, t, None, true)
+                    .unwrap();
+                assert_eq!(fast.span, exact.span);
+                assert_eq!(fast.value_work(), exact.value_work());
+                for level in 0..=2 {
+                    let scale = exact
+                        .level(level)
+                        .iter()
+                        .fold(1.0_f64, |acc, v| acc.max(v.abs()));
+                    for (&f, &e) in fast.level(level).iter().zip(exact.level(level)) {
+                        assert!(
+                            (f - e).abs() / scale <= EPS_FAST_RELATIVE,
+                            "deg={degree} knots={knots:?} t={t} level={level}: fast={f} exact={e}"
+                        );
+                    }
+                }
+            }
+        }
+    }
+}
