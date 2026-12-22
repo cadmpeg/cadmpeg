@@ -2778,8 +2778,10 @@ body selection and remaining settings. A `moSheetMetal_c` with a thickness, a
 `D7` or another dimension, no dimension, an unread value, or a differing value, keeps its source kind (below). Repeated template
 readings must agree on the complete allowance form. The template establishes
 sheet-metal defaults at its history position. Its design operation is
-`ApplyRule`, with a reference to the template rule and the record's parameters
-and properties as native options. Body selection, bend radius side, relief and
+`ApplyRule`, with a reference to the template rule. The record's properties, and
+the parameters the rule does not refer to, are native options; a thickness,
+`D1` or `D2` the rule refers to is stated by the rule alone (`cadir-v11.md`
+rule D3). Body selection, bend radius side, relief and
 remaining settings stay in the native record with
 `design.sheet-template-fields-unread`. A template with no readable thickness
 or bend radius keeps its source kind.
