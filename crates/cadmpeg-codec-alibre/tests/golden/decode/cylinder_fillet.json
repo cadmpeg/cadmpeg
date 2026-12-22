@@ -423,7 +423,10 @@
                                       "kind": "generated",
                                       "value": {
                                         "feature": "alibre:step:feature#164",
-                                        "index": 1,
+                                        "generator": {
+                                          "kind": "sketch_entity",
+                                          "value": "alibre:step:sketch-entity#130"
+                                        },
                                         "kind": "face",
                                         "role": {
                                           "kind": "side"
@@ -523,7 +526,10 @@
               "kind": "generated",
               "value": {
                 "feature": "alibre:step:feature#164",
-                "index": 1,
+                "generator": {
+                  "kind": "sketch_entity",
+                  "value": "alibre:step:sketch-entity#130"
+                },
                 "kind": "face",
                 "role": {
                   "kind": "side"

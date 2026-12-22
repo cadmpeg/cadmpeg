@@ -463,7 +463,10 @@
               "kind": "generated",
               "value": {
                 "feature": "alibre:step:feature#233",
-                "index": 2,
+                "generator": {
+                  "kind": "sketch_entity",
+                  "value": "alibre:step:sketch-entity#191"
+                },
                 "kind": "face",
                 "role": {
                   "kind": "side"
@@ -489,7 +492,10 @@
               "kind": "generated",
               "value": {
                 "feature": "alibre:step:feature#233",
-                "index": 3,
+                "generator": {
+                  "kind": "sketch_entity",
+                  "value": "alibre:step:sketch-entity#192"
+                },
                 "kind": "face",
                 "role": {
                   "kind": "side"
@@ -515,7 +521,10 @@
               "kind": "generated",
               "value": {
                 "feature": "alibre:step:feature#233",
-                "index": 4,
+                "generator": {
+                  "kind": "sketch_entity",
+                  "value": "alibre:step:sketch-entity#193"
+                },
                 "kind": "face",
                 "role": {
                   "kind": "side"
@@ -541,7 +550,10 @@
               "kind": "generated",
               "value": {
                 "feature": "alibre:step:feature#233",
-                "index": 1,
+                "generator": {
+                  "kind": "sketch_entity",
+                  "value": "alibre:step:sketch-entity#190"
+                },
                 "kind": "face",
                 "role": {
                   "kind": "side"
@@ -567,7 +579,10 @@
               "kind": "generated",
               "value": {
                 "feature": "alibre:step:feature#235",
-                "index": 1,
+                "generator": {
+                  "kind": "sketch_entity",
+                  "value": "alibre:step:sketch-entity#194"
+                },
                 "kind": "face",
                 "role": {
                   "kind": "side"

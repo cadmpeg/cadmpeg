@@ -1164,7 +1164,10 @@
               "kind": "generated",
               "value": {
                 "feature": "alibre:m0@step:feature#216",
-                "index": 3,
+                "generator": {
+                  "kind": "sketch_entity",
+                  "value": "alibre:m0@step:sketch-entity#175"
+                },
                 "kind": "face",
                 "role": {
                   "kind": "side"
@@ -1190,7 +1193,10 @@
               "kind": "generated",
               "value": {
                 "feature": "alibre:m0@step:feature#216",
-                "index": 4,
+                "generator": {
+                  "kind": "sketch_entity",
+                  "value": "alibre:m0@step:sketch-entity#176"
+                },
                 "kind": "face",
                 "role": {
                   "kind": "side"
@@ -1216,7 +1222,10 @@
               "kind": "generated",
               "value": {
                 "feature": "alibre:m0@step:feature#216",
-                "index": 1,
+                "generator": {
+                  "kind": "sketch_entity",
+                  "value": "alibre:m0@step:sketch-entity#173"
+                },
                 "kind": "face",
                 "role": {
                   "kind": "side"
@@ -1294,7 +1303,10 @@
               "kind": "generated",
               "value": {
                 "feature": "alibre:m0@step:feature#216",
-                "index": 2,
+                "generator": {
+                  "kind": "sketch_entity",
+                  "value": "alibre:m0@step:sketch-entity#174"
+                },
                 "kind": "face",
                 "role": {
                   "kind": "side"
@@ -1370,7 +1382,10 @@
               "kind": "generated",
               "value": {
                 "feature": "alibre:m1@step:feature#159",
-                "index": 1,
+                "generator": {
+                  "kind": "sketch_entity",
+                  "value": "alibre:m1@step:sketch-entity#128"
+                },
                 "kind": "face",
                 "role": {
                   "kind": "side"
