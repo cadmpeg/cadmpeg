@@ -145,6 +145,14 @@ fn version_4_table_poses_the_occurrence_of_its_one_reference_path() {
     }
 }
 
+fn cross_segment_reference() -> Vec<u8> {
+    let mut reference = vec![1];
+    reference.extend(8_u64.to_le_bytes());
+    reference.extend([0, 1]);
+    reference.extend(1_u32.to_le_bytes());
+    reference
+}
+
 #[test]
 fn version_4_table_can_store_a_cross_segment_reference_after_its_ordinals() {
     let ctx = cadmpeg_core::decode::test_support::service_decode_context();
@@ -155,14 +163,13 @@ fn version_4_table_can_store_a_cross_segment_reference_after_its_ordinals() {
         plain[component_at..component_at + component.len()],
         component
     );
-    let mut crossing = vec![1];
-    crossing.extend(8_u64.to_le_bytes());
-    crossing.extend([0, 1]);
-    crossing.extend(1_u32.to_le_bytes());
+    let crossing = cross_segment_reference();
     let mut body = plain.clone();
     body.splice(component_at..component_at, crossing.iter().copied());
-    assert_eq!(parse(&body), parse(&plain));
-    assert!(parse(&body).is_some());
+    let mut read = parse(&body).unwrap();
+    assert!(read.crosses_segment);
+    read.crosses_segment = false;
+    assert_eq!(Some(read), parse(&plain));
     let mut table = OperationTables::default();
     register(&ctx, &mut table, "Design/BulkStream.dat", &body, Some(4)).unwrap();
     assert_eq!((table.native, table.poses.len()), (0, 1));
@@ -1181,6 +1188,7 @@ fn entry_frame(
         for ordinal in 1..=count {
             body.extend(ordinal.to_le_bytes());
         }
+        body.extend(cross_segment_reference());
     }
     body.extend(local_reference(3));
     body.extend((entries - 1).to_le_bytes());
@@ -1350,7 +1358,7 @@ fn a_nested_pose_that_the_stored_placement_does_not_confirm_charges_an_unsettled
     ];
     let mut stored = IDENTITY_ROWS;
     stored[1][3] = 3.0;
-    for (version, charged) in [(0, 1), (1, 0), (2, 0), (3, 1), (4, 1)] {
+    for (version, charged) in [(0, 1), (1, 0), (2, 0), (3, 1), (4, 0)] {
         let (placed, losses) = project_chain(&moved, version, TURNED_30);
         assert_rows(placed[1], shifted(0.0, 30.0, 0.0));
         assert_eq!(frame_assumed(&losses), charged, "version {version}");
@@ -1388,7 +1396,12 @@ fn an_unsettled_table_form_keeps_its_losses() {
         (2, 2, 1, [1, 0], true, true),
         (2, 2, 2, [0, 0], true, true),
         (3, 2, 2, [1, 0], true, true),
-        (4, 2, 2, [1, 0], false, true),
+        (4, 2, 2, [1, 0], false, false),
+        (4, 2, 1, [1, 0], false, false),
+        (4, 3, 1, [1, 0], false, false),
+        (4, 3, 2, [1, 0], false, true),
+        (4, 4, 1, [1, 0], false, true),
+        (4, 2, 2, [0, 0], false, true),
     ] {
         // The stored placement (0, 5, 0) of the last occurrence differs from the one
         // that the pose gives.
@@ -1414,6 +1427,24 @@ fn an_unsettled_table_form_keeps_its_losses() {
             "{form:?}"
         );
     }
+}
+
+#[test]
+fn a_version_4_table_without_a_cross_segment_reference_has_no_settled_form() {
+    let path = [12, 10];
+    let mut pose = model().1.into_values().next().unwrap();
+    pose.table_version = Some(4);
+    pose.frame = entry_frame(4, &path, 2, [1, 0], TURNED_30);
+    assert!(pose.has_settled_form());
+    let reference = cross_segment_reference();
+    let at = pose
+        .frame
+        .windows(reference.len())
+        .position(|bytes| bytes == reference)
+        .unwrap();
+    pose.frame.drain(at..at + reference.len());
+    assert!(parse(&pose.frame).is_some());
+    assert!(!pose.has_settled_form());
 }
 
 #[test]

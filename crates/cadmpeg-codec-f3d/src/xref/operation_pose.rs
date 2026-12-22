@@ -38,15 +38,20 @@ impl OperationPose {
     /// Whether the table has a form whose final entry is settled as the pose in the root
     /// component frame (spec §1.4).
     pub(crate) fn has_settled_form(&self) -> bool {
-        let settled_path = match self.table_version {
-            Some(1) => 1..=2,
-            Some(2) => 1..=3,
-            _ => return false,
-        };
         parse(&self.frame).is_some_and(|table| {
-            settled_path.contains(&table.path_record_indices.len())
-                && table.entry_count >= 2
-                && table.final_flags == [1, 0]
+            table.final_flags == [1, 0]
+                && matches!(
+                    (
+                        self.table_version,
+                        table.path_record_indices.len(),
+                        table.entry_count,
+                    ),
+                    (Some(1), 1..=2, 2..)
+                        | (Some(2), 1..=3, 2..)
+                        | (Some(4), 2, _)
+                        | (Some(4), 3, 1)
+                )
+                && (self.table_version != Some(4) || table.crosses_segment)
         })
     }
 }
@@ -59,6 +64,8 @@ pub(super) struct DirectPose {
     source_root_record_index: u64,
     outer_record_index: Option<u64>,
     pub(super) path_ordinal: Option<u32>,
+    /// Whether a reference to another segment follows the path ordinals.
+    crosses_segment: bool,
     entry_count: u32,
     final_flags: [u8; 2],
 }
@@ -149,6 +156,7 @@ pub(crate) fn direct_table_targets<'a>(
 struct TableHeader {
     path_record_indices: Vec<u64>,
     path_ordinal: Option<u32>,
+    crosses_segment: bool,
     source_root_record_index: u64,
     next_offset: usize,
 }
@@ -218,13 +226,13 @@ fn parse_header(body: &[u8], form: TableForm) -> Option<TableHeader> {
             at += 4;
         }
     }
-    let reference = match take_owned_reference(body, &mut at)? {
-        // Its target is a record of another segment; the pose does not read it.
-        crate::bytes::Reference::CrossSegment { .. } if form == TableForm::PathOrdinals => {
-            take_owned_reference(body, &mut at)?
-        }
-        reference => reference,
-    };
+    let mut reference = take_owned_reference(body, &mut at)?;
+    // Its target is a record of another segment; the pose does not read it.
+    let crosses_segment = form == TableForm::PathOrdinals
+        && matches!(reference, crate::bytes::Reference::CrossSegment { .. });
+    if crosses_segment {
+        reference = take_owned_reference(body, &mut at)?;
+    }
     let (source_root_record_index, root_type) = reference.into_local()?;
     if source_root_record_index == 0
         || root_type.is_some_and(|guid| !guid.eq_ignore_ascii_case(ROOT_COMPONENT_TYPE_GUID))
@@ -234,6 +242,7 @@ fn parse_header(body: &[u8], form: TableForm) -> Option<TableHeader> {
     Some(TableHeader {
         path_record_indices,
         path_ordinal,
+        crosses_segment,
         source_root_record_index,
         next_offset: at,
     })
@@ -243,6 +252,7 @@ fn parse_form(body: &[u8], form: TableForm) -> Option<ParsedTable> {
     let TableHeader {
         path_record_indices,
         path_ordinal,
+        crosses_segment,
         source_root_record_index,
         next_offset: mut at,
     } = parse_header(body, form)?;
@@ -292,6 +302,7 @@ fn parse_form(body: &[u8], form: TableForm) -> Option<ParsedTable> {
             outer_record_index: (path_record_indices.len() >= 2).then(|| path_record_indices[0]),
             path_record_indices,
             path_ordinal,
+            crosses_segment,
             entry_count: count,
             final_flags,
         })
