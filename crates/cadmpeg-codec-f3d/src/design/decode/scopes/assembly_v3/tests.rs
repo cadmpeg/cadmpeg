@@ -1160,35 +1160,111 @@ fn version_four_expanded_connector_guids_preserve_frames_and_alignment() {
     assert!(parse(&bytes, &scope, &types).is_none());
 }
 
-/// The state bytes of a suppressed feature leave its joint operands in place.
+/// A version-`version` joint with paths, whose three state bytes are `state`
+/// and whose two boolean bytes are `flags`, and its alignment.
+fn joint_with_state(
+    version: u32,
+    state: [u8; 3],
+    flags: [u8; 2],
+) -> (DesignParameterScope, Option<DesignAssemblyAlignment>) {
+    let (mut bytes, scope, owners, mut types) =
+        versioned_fixture(version, 7, false, false, false, 0);
+    if version == 4 {
+        append_locator_paths(&mut bytes, &mut types, Some((false, 2)));
+    } else {
+        append_paths(&mut bytes, &mut types);
+    }
+    // The ordinal, eight zero bytes and the associated-reference count precede
+    // the state bytes.
+    let state_at = usize::try_from(scope.feature_ordinal_offset()).unwrap() + 16;
+    bytes[state_at..state_at + 3].copy_from_slice(&state);
+    // A zero byte in version 5, a reference and two zero bytes follow the
+    // boolean bytes.
+    let end = usize::try_from(scope.paired_byte_offset()).unwrap();
+    let flags_at = end - 2 - 11 - usize::from(version == 5) - 2;
+    bytes[flags_at..flags_at + 2].copy_from_slice(&flags);
+    let read = crate::test_support::with_decode_context(|ctx| {
+        alignment(
+            ctx,
+            &bytes,
+            &IndexedRecordOffsets::build(&bytes),
+            &scope,
+            &owners,
+            &types,
+        )
+    })
+    .unwrap();
+    (scope, read)
+}
+
 #[test]
 fn a_suppressed_joint_keeps_its_connector_frames_and_paths() {
     for version in [3, 4, 5] {
-        let (mut bytes, scope, owners, mut types) =
-            versioned_fixture(version, 7, false, false, false, 0);
-        append_paths(&mut bytes, &mut types);
-        let read = |bytes: &[u8]| {
-            crate::test_support::with_decode_context(|ctx| {
-                alignment(
-                    ctx,
-                    bytes,
-                    &IndexedRecordOffsets::build(bytes),
-                    &scope,
-                    &owners,
-                    &types,
-                )
-            })
-            .unwrap()
-        };
-        let active = read(&bytes);
-        assert!(active.is_some(), "version {version}");
-        // The ordinal, eight zero bytes and the associated-reference count.
-        let state_at = usize::try_from(scope.feature_ordinal_offset()).unwrap() + 16;
-        for state in [[1, 0, 0], [0, 1, 0], [1, 1, 0], [0, 0, 1]] {
-            bytes[state_at..state_at + 3].copy_from_slice(&state);
-            assert_eq!(read(&bytes), active, "version {version}, state {state:?}");
+        let active = joint_with_state(version, [0; 3], [0; 2]).1;
+        assert!(matches!(
+            active.as_ref().unwrap().form,
+            Some(DesignAssemblyAlignmentForm::Qualified(_))
+        ));
+        for state in [[1, 0, 0], [0, 1, 0], [1, 1, 0]] {
+            assert_eq!(
+                joint_with_state(version, state, [1, 0]).1,
+                active,
+                "version {version}, state {state:?}"
+            );
         }
-        bytes[state_at..state_at + 3].copy_from_slice(&[2, 0, 0]);
-        assert!(read(&bytes).is_none(), "version {version}");
+        // The no-result flag of a feature that is not suppressed.
+        for state in [[0, 0, 0], [0, 0, 1]] {
+            let read = joint_with_state(version, state, [1, 0]).1.unwrap();
+            assert_eq!(
+                matches!(read.form, Some(DesignAssemblyAlignmentForm::Qualified(_))),
+                version == 5,
+                "version {version}, state {state:?}"
+            );
+        }
+        assert!(joint_with_state(version, [2, 0, 0], [1, 0]).1.is_none());
+    }
+}
+
+#[test]
+fn a_joint_that_its_scope_states_suppressed_is_not_assumed_active() {
+    for version in [3, 4, 5] {
+        for suppressed in [false, true] {
+            let (mut scope, read) = joint_with_state(
+                version,
+                [0, u8::from(suppressed), 0],
+                [u8::from(suppressed), 0],
+            );
+            if let DesignScopePayloadMut::Assemble(slot) = scope.payload_mut() {
+                *slot = read;
+            }
+            scope.tail_flags = Some(crate::records::feature::scope::DesignScopeTailFlags {
+                suppression: [false, suppressed],
+                unevaluated: false,
+                wide_state: None,
+                state_offset: 0,
+                no_result: suppressed,
+                no_result_offset: 0,
+                rolled_back: false,
+                envelope_offset: None,
+            });
+            let projected = crate::design::assembly::project_assembly_joints(
+                &[scope],
+                &[],
+                &crate::design::components::ComponentInserts::default(),
+                &[],
+            );
+            assert_eq!(projected.joints.len(), 1);
+            let charged = |code: crate::loss::F3dLossCode| {
+                crate::test_support::loss_codes(&projected.losses).contains(&code.kind())
+            };
+            assert_eq!(
+                charged(crate::loss::F3dLossCode::AssemblyJointActivationAssumed),
+                !suppressed,
+                "version {version}"
+            );
+            assert!(!charged(
+                crate::loss::F3dLossCode::AssemblyConnectorOperandsAssumed
+            ));
+        }
     }
 }

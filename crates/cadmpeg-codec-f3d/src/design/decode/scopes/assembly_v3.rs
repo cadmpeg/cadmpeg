@@ -218,6 +218,8 @@ pub(crate) struct ScopeGrammar {
     pub(crate) facing: DesignJointFrameSense,
     pub(crate) joint: u32,
     pub(crate) tail_state: [u8; 2],
+    /// Whether state byte 0 or 1 marks the feature suppressed.
+    pub(crate) suppressed: bool,
 }
 
 struct Fields<'a, 't> {
@@ -473,9 +475,11 @@ fn parse_with_layout(
         count: tail_link_count,
         references: tail_link_references,
     });
-    if fields.view.take(3)?.iter().any(|state| *state > 1) {
+    let state = fields.view.take(3)?;
+    if state.iter().any(|byte| *byte > 1) {
         return None;
     }
+    let suppressed = state[..2].contains(&1);
     fields.reference()?;
     if layout.tail_reference {
         fields.reference()?;
@@ -578,6 +582,7 @@ fn parse_with_layout(
         facing,
         joint,
         tail_state,
+        suppressed,
     })
 }
 
@@ -632,11 +637,12 @@ pub(super) fn alignment(
         lanes.push(owner);
     }
     let paths = exact_assembly_operand_paths(bytes, records, scope, types)?;
+    // A suppressed feature has no current result.
+    let plain_state = grammar.tail_state == [0, 0]
+        || grammar.suppressed && grammar.tail_state == [1, 0]
+        || version_five(scope, types);
     let form = match paths {
-        Some(paths)
-            if grammar.joint.checked_add(1) == Some(scope.record_index)
-                && (grammar.tail_state == [0, 0] || version_five(scope, types)) =>
-        {
+        Some(paths) if grammar.joint.checked_add(1) == Some(scope.record_index) && plain_state => {
             DesignAssemblyAlignmentForm::qualified(
                 grammar.frames,
                 paths.map(|path| DesignAssemblyOperandQualifier::OccurrencePath { path }),
