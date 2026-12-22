@@ -11,6 +11,8 @@ use super::{cross, optional_rows, point as xyz, rows, text, unit, vector, Inputs
 use crate::loss::OnshapeLossCode;
 use crate::reader::id;
 
+mod boundaries;
+
 impl Inputs<'_> {
     pub(in crate::reader) fn evaluations(
         &self,
@@ -27,7 +29,7 @@ impl Inputs<'_> {
             .filter_map(|state| json::to_value(&state.at).ok())
             .collect();
         let mut emitted: Vec<Value> = Vec::new();
-        let mut partial = false;
+        let earlier_notes = self.sampling_report.borrow().notes.len();
         let mut assumed = BTreeSet::new();
         let mut base: Option<(String, Resolved, Names)> = None;
         let mut decoded_state: Option<Value> = None;
@@ -67,19 +69,6 @@ impl Inputs<'_> {
                     });
                 match result {
                     Ok((records, owners, names)) => {
-                        if !partial
-                            && records
-                                .get("bodies")
-                                .and_then(Value::as_array)
-                                .is_some_and(|b| !b.is_empty())
-                        {
-                            partial = true;
-                            self.sampling_report.borrow_mut().push_coded(
-                                "Part Studio rollback states",
-                                OnshapeLossCode::EvaluationBoundaryPartial,
-                                "rollback evaluation groups each body in one general region and shell; face boundaries are not stated; an edge that lists no end vertices takes its stated start and end points, and an edge on an open carrier that states neither is left out",
-                            );
-                        }
                         let count = records.as_object().map_or(0, |arenas| {
                             arenas
                                 .values()
@@ -131,6 +120,7 @@ impl Inputs<'_> {
             let detail = match code {
                 OnshapeLossCode::EvaluationFaceSenseAssumed => "a rollback face takes the reversed sense where its orientation is false and the forward sense otherwise; the relation of orientation to the surface normal is assumed",
                 OnshapeLossCode::EvaluationReferenceDirectionAssumed => "a rollback plane, cylinder, or circle stores no in-plane or reference direction; the reader takes the axis crossed with the x axis, or with the y axis where the absolute x component of the axis is 0.9 or more",
+                OnshapeLossCode::EvaluationCoedgeSenseAssumed => "rollback coedges keep stored order and take orientation false as reversed and true as forward relative to the edge carrier; that orientation relation and radial order by stored occurrence are assumed",
                 _ => "a rollback cylinder takes its stored axis as the cylinder axis",
             };
             self.sampling_report.borrow_mut().push_coded(
@@ -139,6 +129,13 @@ impl Inputs<'_> {
                 detail,
             );
         }
+        let mut stated = BTreeSet::new();
+        let mut position = 0;
+        self.sampling_report.borrow_mut().notes.retain(|note| {
+            position += 1;
+            position <= earlier_notes
+                || stated.insert((note.code.to_string(), note.message.clone()))
+        });
         Ok(())
     }
 }
@@ -218,6 +215,8 @@ fn records(
             &mut topology.regions,
             json!({"id":region,"body":body_id,"shells":[shell]}),
         )?;
+        report.push_coded(native, OnshapeLossCode::EvaluationBoundaryPartial,
+            "rollback body uses one general region and shell; exporter must store region and shell membership to prove that grouping; this loss does not mark retained face loops or edge endpoints incomplete");
         let mut vertices = std::collections::BTreeSet::new();
         for vertex in optional_rows(body, "vertices")? {
             let native = text(vertex, "id")?;
@@ -270,6 +269,8 @@ fn records(
                 ends
             };
             if ends.is_null() && !circle {
+                report.push_coded(edge_native, OnshapeLossCode::EvaluationBoundaryPartial,
+                    "rollback open edge has no end vertices or end points and is omitted; exporter must store its end vertex ids and points or geometry.startPoint and geometry.endPoint");
                 continue;
             }
             add(
@@ -323,6 +324,11 @@ fn records(
             &mut topology.shells,
             json!({"id":shell,"region":region,"members":members,"unstated":"members"}),
         )?;
+        let edges = topology
+            .edges
+            .iter()
+            .map(|edge| edge.id.to_string())
+            .collect();
         for face in optional_rows(body, "faces")? {
             let face_native = text(face, "id")?;
             let face_id = id("face", face_native);
@@ -333,14 +339,16 @@ fn records(
                 &mut topology.surfaces,
                 json!({"id":surface_id,"geometry":retained_carrier(surface, true, report, assumed)}),
             )?;
+            let loops = boundaries::face_loops(face, &mut topology, &edges, report, assumed)?;
             add(
                 &mut topology.faces,
                 json!({"id":face_id,"shell":shell,"surface":surface_id,
                 "sense":sense(face, assumed),
-                "loops":{"kind":"partial_unspecified","loops":[]}}),
+                "loops":loops}),
             )?;
         }
     }
+    boundaries::radial_rings(&mut topology);
     Ok((
         json::to_value(topology).map_err(|e| e.to_string())?,
         Value::Object(owners),

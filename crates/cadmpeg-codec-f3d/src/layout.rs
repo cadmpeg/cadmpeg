@@ -1571,6 +1571,44 @@ pub(crate) mod paramesh_operation_member_prefix {
     pub(crate) const BODY_REFERENCE: usize = 21;
 }
 
+/// Byte offsets for the `inline_mesh_scope` record.
+///
+/// Spec §3.1. Record length 36 B.
+pub(crate) mod inline_mesh_scope {
+    /// Offset of `mesh_count` (`u32`, little-endian). Spec §3.1.
+    pub(crate) const MESH_COUNT: usize = 21;
+    /// Offset of `mesh_reference` (`bytes[11]`). Spec §3.1.
+    pub(crate) const MESH_REFERENCE: usize = 25;
+}
+
+/// Byte offsets for the `inline_mesh_record` record.
+///
+/// Spec §3.1. Record length 113 B.
+pub(crate) mod inline_mesh_record {
+    /// Record length in bytes. Spec §3.1.
+    pub(crate) const LEN: usize = 113;
+    /// Offset of `scope_reference` (`bytes[11]`). Spec §3.1.
+    pub(crate) const SCOPE_REFERENCE: usize = 77;
+    /// Offset of `coordinate_count` (`u32`, little-endian). Spec §3.1.
+    pub(crate) const COORDINATE_COUNT: usize = 109;
+}
+
+/// Byte offsets for the `inline_mesh_topology` record.
+///
+/// Spec §3.1. Record length 44 B.
+pub(crate) mod inline_mesh_topology {
+    /// Record length in bytes. Spec §3.1.
+    pub(crate) const LEN: usize = 44;
+    /// Offset of `coordinate_count_copy` (`u32`, little-endian). Spec §3.1.
+    pub(crate) const COORDINATE_COUNT_COPY: usize = 0;
+    /// Offset of `triangle_count` (`u32`, little-endian). Spec §3.1.
+    pub(crate) const TRIANGLE_COUNT: usize = 8;
+    /// Offset of `corner_count` (`u32`, little-endian). Spec §3.1.
+    pub(crate) const CORNER_COUNT: usize = 28;
+    /// Offset of `corner_count_copy` (`u32`, little-endian). Spec §3.1.
+    pub(crate) const CORNER_COUNT_COPY: usize = 40;
+}
+
 /// Byte offsets for the `mesh_face_groups_scope_prefix` record.
 ///
 /// Spec §3.1. Record length 21 B.
@@ -11877,10 +11915,26 @@ pub(crate) mod rectangular_pattern_compact_spacing_direction_record {
     pub(crate) const LEN: usize = 195;
     /// Offset of `selection_count` (`u32`, little-endian). Spec §Assembly operands.
     pub(crate) const SELECTION_COUNT: usize = 93;
+    /// Offset of `selection_reference` (`bytes[11]`). Spec §Assembly operands.
+    pub(crate) const SELECTION_REFERENCE: usize = 97;
+    /// Offset of `auxiliary_reference` (`bytes[11]`). Spec §Assembly operands.
+    pub(crate) const AUXILIARY_REFERENCE: usize = 114;
+    /// Offset of `index_plus_two_reference` (`bytes[11]`). Spec §Assembly operands.
+    pub(crate) const INDEX_PLUS_TWO_REFERENCE: usize = 159;
     /// Offset of `separator_zero_run` (`bytes[2]`). Spec §Assembly operands.
     pub(crate) const SEPARATOR_ZERO_RUN: usize = 170;
     /// Offset of `index_plus_one_reference` (`bytes[11]`). Spec §Assembly operands.
     pub(crate) const INDEX_PLUS_ONE_REFERENCE: usize = 172;
+    /// Offset of `scope_reference` (`bytes[11]`). Spec §Assembly operands.
+    pub(crate) const SCOPE_REFERENCE: usize = 184;
+}
+
+/// Byte offsets for the `rectangular_pattern_typed_compact_spacing_direction_record` record.
+///
+/// Spec §Assembly operands. Record length 395 B.
+pub(crate) mod rectangular_pattern_typed_compact_spacing_direction_record {
+    /// Record length in bytes. Spec §Assembly operands.
+    pub(crate) const LEN: usize = 395;
 }
 
 /// Byte offsets for the `rectangular_pattern_compact_extent_direction_record` record.
