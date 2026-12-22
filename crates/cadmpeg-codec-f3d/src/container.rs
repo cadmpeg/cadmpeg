@@ -1112,6 +1112,20 @@ pub(crate) fn scan_for_projection<'a, 'h: 'a>(
 /// The bare EOF delta-state identifier: an empty history partition.
 const EMPTY_HISTORY_TAIL: &[u8; 13] = b"\x0d\x0bdelta_state";
 
+pub(crate) fn has_non_empty_history(buf: &[u8]) -> bool {
+    if !asm_header::has_asm_magic(buf) {
+        return false;
+    }
+    let Some(header) = asm_header::parse(buf) else {
+        return false;
+    };
+    if !header.metadata.has_history_partition() {
+        return false;
+    }
+    let boundary = asm_header::solved_record_limit_with_header(buf, &header);
+    boundary.and_then(|limit| buf.get(limit..)) != Some(EMPTY_HISTORY_TAIL.as_slice())
+}
+
 struct InspectedBrep {
     kernel: Option<KernelFraming>,
     sha: Sha256Digest,

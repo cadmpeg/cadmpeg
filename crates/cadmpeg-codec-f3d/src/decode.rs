@@ -5531,6 +5531,15 @@ fn prereq_mode(
 /// historical record. Every other declared history tail remains conservative.
 pub(crate) fn source_has_history_records(scan: &ContainerScan<'_>) -> bool {
     container::history_breps(scan).any(|brep| !brep.empty_history)
+        || container::design_breps(scan).any(|brep| {
+            brep.lazy
+                && brep.name.to_ascii_lowercase().ends_with(".smbh")
+                && scan
+                    .with_entry_bytes(&brep.name, |bytes| {
+                        Ok(container::has_non_empty_history(bytes))
+                    })
+                    .unwrap_or(false)
+        })
 }
 
 struct BesidePrereqs {
