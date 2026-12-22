@@ -33552,7 +33552,7 @@ source = "spec"
 anchor = "Sixteen zero bytes follow the displacement."
 
 [[record.field]]
-name = "fixed_eight"
+name = "entity_kind"
 offset = 89
 type = "u32"
 source = "spec"
@@ -34977,7 +34977,7 @@ source = "spec"
 anchor = "The 221-byte spacing direction form"
 
 [[record.field]]
-name = "distance_type"
+name = "entity_kind"
 offset = 89
 type = "u32"
 source = "spec"
@@ -46316,7 +46316,7 @@ source = "spec"
 anchor = "The compact spacing direction form is a 195-byte frame."
 
 [[record.field]]
-name = "distance_type"
+name = "entity_kind"
 offset = 89
 type = "u32"
 source = "spec"
@@ -46479,7 +46479,7 @@ source = "spec"
 anchor = "The compact extent direction form is a 196-byte frame."
 
 [[record.field]]
-name = "fixed_eight"
+name = "entity_kind"
 offset = 89
 type = "u32"
 source = "spec"
@@ -59529,7 +59529,7 @@ source = "spec"
 anchor = "The linked spacing direction form is a 216-byte frame."
 
 [[record.field]]
-name = "distance_type"
+name = "entity_kind"
 offset = 89
 type = "u32"
 source = "spec"
@@ -59705,7 +59705,7 @@ source = "spec"
 anchor = "The linked extent direction form is a 215-byte frame."
 
 [[record.field]]
-name = "distance_type"
+name = "entity_kind"
 offset = 89
 type = "u32"
 source = "spec"

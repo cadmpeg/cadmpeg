@@ -8855,8 +8855,8 @@ pub(crate) mod rectangular_pattern_direction_record {
     pub(crate) const DISPLACEMENT: usize = 49;
     /// Offset of `zero_run_16` (`bytes[16]`). Spec §Assembly operands.
     pub(crate) const ZERO_RUN_16: usize = 73;
-    /// Offset of `fixed_eight` (`u32`, little-endian). Spec §Assembly operands.
-    pub(crate) const FIXED_EIGHT: usize = 89;
+    /// Offset of `entity_kind` (`u32`, little-endian). Spec §Assembly operands.
+    pub(crate) const ENTITY_KIND: usize = 89;
     /// Offset of `negative_ones` (`f64[3]`, little-endian). Spec §Assembly operands.
     pub(crate) const NEGATIVE_ONES: usize = 93;
     /// Offset of `selection_count` (`u32`, little-endian). Spec §Assembly operands.

@@ -9,7 +9,7 @@ fn rectangular_pattern_compact_spacing_direction_validates_links_and_sense() {
     let parse =
         |bytes: &[u8]| super::super::exact_rectangular_pattern_direction(bytes, 0, 195, 20, 23, 10);
     let direction = parse(&bytes).expect("compact spacing direction");
-    assert_eq!(direction.distance_type, 7);
+    assert_eq!(direction.entity_kind, 7);
     assert_eq!(
         direction.origin,
         crate::test_support::reals([-2.0, 1.0, 0.5])
