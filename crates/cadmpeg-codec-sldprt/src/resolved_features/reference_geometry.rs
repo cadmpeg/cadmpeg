@@ -1638,6 +1638,8 @@ pub(crate) fn enrich_history_sketch_block_references(
                 .or_insert(Some(identity));
         }
         let mut candidates = HashMap::<usize, Vec<u32>>::new();
+        // Definitions that only a definition index names, for instances with no other candidate.
+        let mut indexed = HashMap::<usize, Vec<u32>>::new();
         let mut placement_candidates = HashMap::<usize, Vec<Option<Point3>>>::new();
         for lane in lanes {
             let mut names = Vec::new();
@@ -1711,6 +1713,7 @@ pub(crate) fn enrich_history_sketch_block_references(
                     .or_default()
                     .push(origin);
             }
+            let mut in_place = Vec::new();
             for pair in names.windows(2) {
                 let (Some(instance_source), Some(definition_source)) = (
                     pair[0].object_id.and_then(ObjectId::value),
@@ -1732,6 +1735,29 @@ pub(crate) fn enrich_history_sketch_block_references(
                     .entry(instance_index)
                     .or_default()
                     .push(definition_source);
+                in_place.push((instance_index, definition_source));
+            }
+            let repeated = instance_names
+                .iter()
+                .filter(|(_, index)| !in_place.iter().any(|(holder, _)| holder == index))
+                .filter_map(|(name, index)| {
+                    Some((
+                        *index,
+                        sketch_block_definition_index(&lane.native_payload, name)?,
+                    ))
+                })
+                .collect::<Vec<_>>();
+            let named = definitions_by_index(
+                &repeated.iter().map(|(_, index)| *index).collect::<Vec<_>>(),
+                &in_place
+                    .iter()
+                    .map(|(_, definition)| *definition)
+                    .collect::<Vec<_>>(),
+            );
+            for (instance_index, index) in repeated {
+                if let Some(definition) = named.get(&index) {
+                    indexed.entry(instance_index).or_default().push(*definition);
+                }
             }
             for (position, (name, instance_index)) in instance_names.iter().enumerate() {
                 let end = instance_names
@@ -1753,6 +1779,9 @@ pub(crate) fn enrich_history_sketch_block_references(
                     .or_default()
                     .push(definition_source);
             }
+        }
+        for (feature_index, sources) in indexed {
+            candidates.entry(feature_index).or_insert(sources);
         }
         for (feature_index, mut sources) in candidates {
             sources.sort_unstable_by(Ord::cmp);
@@ -1833,8 +1862,39 @@ pub(crate) fn enrich_history_sketch_block_references(
     }
 }
 
+/// The definition index that a repeated block instance writes for its definition: the map index of
+/// the definition object that an earlier instance holds in place.
+fn sketch_block_definition_index(payload: &[u8], name: &FeatureInputName) -> Option<u16> {
+    /// The bytes between an instance's name and its definition pointer.
+    const DEFINITION_LEAD: usize = 28;
+    let name_end = usize::try_from(name.offset)
+        .ok()?
+        .checked_add(NAME_MARKER.len() + 1)?
+        .checked_add(name.value.encode_utf16().count().checked_mul(2)?)?;
+    View::u16_le_at(payload, name_end.checked_add(DEFINITION_LEAD)?)
+        .filter(|index| (1..0x7fff).contains(index))
+}
+
+/// The definition that each index of `indices` names, among `definitions`, the definitions written
+/// in place in stream order. Map indices increase along the stream, so equally many of both pair
+/// in order.
+fn definitions_by_index(indices: &[u16], definitions: &[u32]) -> HashMap<u16, u32> {
+    let mut indices = indices.to_vec();
+    indices.sort_unstable();
+    indices.dedup();
+    if indices.len() != definitions.len() {
+        return HashMap::new();
+    }
+    indices
+        .into_iter()
+        .zip(definitions.iter().copied())
+        .collect()
+}
+
 fn block_instance_fields(record: &[u8]) -> Option<[f64; 13]> {
     const EPS_AXES: f64 = 1.0e-8;
+    /// The rounding of an origin's third component, in metres.
+    const EPS_ORIGIN_HEIGHT: f64 = 1.0e-12;
     if !super::markers::sketch_marker_prefix_at(record, 0)
         || View::f64_le_at(record, 48)? != 1.0
         || record.get(56..64)? != [0; 8]
@@ -1865,7 +1925,7 @@ fn block_instance_fields(record: &[u8]) -> Option<[f64; 13]> {
         || vz != 0.0
         || nx != 0.0
         || ny != 0.0
-        || z != 0.0
+        || z.abs() > EPS_ORIGIN_HEIGHT
         || (ux * ux + uy * uy - 1.0).abs() > EPS_AXES
         || (vx * vx + vy * vy - 1.0).abs() > EPS_AXES
         || (ux * vx + uy * vy).abs() > EPS_AXES
