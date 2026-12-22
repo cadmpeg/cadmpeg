@@ -12639,6 +12639,24 @@ pub(crate) mod sheet_metal_contour_expanded_prefix {
     pub(crate) const OPERATION: usize = 26;
 }
 
+/// Byte offsets for the `sheet_metal_contour_v7_prefix` record.
+///
+/// Spec §3.1.
+///
+/// ```text
+/// Offsets are relative to the scope's primary indexed header. The nullable `AgainstDistance` owner reference follows the vector.
+/// ```
+pub(crate) mod sheet_metal_contour_v7_prefix {
+    /// Offset of `zero_run` (`bytes[9]`). Spec §3.1.
+    pub(crate) const ZERO_RUN: usize = 11;
+    /// Offset of `extension` (`u8`). Spec §3.1.
+    pub(crate) const EXTENSION: usize = 20;
+    /// Offset of `control_zero_run` (`bytes[9]`). Spec §3.1.
+    pub(crate) const CONTROL_ZERO_RUN: usize = 34;
+    /// Offset of `symmetric` (`u8`). Spec §3.1.
+    pub(crate) const SYMMETRIC: usize = 43;
+}
+
 /// Byte offsets for the `sheet_metal_contour_vector_owner` record.
 ///
 /// Spec §3.1.
