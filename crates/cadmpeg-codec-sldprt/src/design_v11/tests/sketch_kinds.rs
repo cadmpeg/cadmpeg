@@ -37,7 +37,7 @@ const SKETCH: &str = "sldprt:model:sketch#test";
 fn reading() -> (CadIr, crate::native::SldprtNative, DesignRead) {
     let (ir, read) = super::state_zero::read_fixture(10.0);
     let native = crate::test_support::native::load_under(
-        ir.native.namespace("sldprt").unwrap(),
+        ir.native.namespace_any("sldprt").unwrap(),
         cadmpeg_core::decode::ResourceLimits::default(),
         ir.tolerances.linear,
     )
@@ -262,7 +262,7 @@ fn a_spatial_sketch_is_the_operation_of_its_timeline_feature() {
     );
     let (mut ir, mut read) = super::state_zero::read_fixture_for(ir);
     let native = crate::test_support::native::load_under(
-        ir.native.namespace("sldprt").unwrap(),
+        ir.native.namespace_any("sldprt").unwrap(),
         cadmpeg_core::decode::ResourceLimits::default(),
         ir.tolerances.linear,
     )

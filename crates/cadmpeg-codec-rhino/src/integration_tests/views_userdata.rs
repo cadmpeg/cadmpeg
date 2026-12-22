@@ -310,7 +310,7 @@ fn viewport_userdata_future_payload_retains_typed_view_list_record() {
     );
     let result = decode(bytes);
 
-    let views = &result.ir().native.namespace("rhino").unwrap().arenas()["views"];
+    let views = &result.ir().native.namespace_any("rhino").unwrap().arenas()["views"];
     assert_eq!(views.len(), 1);
     assert!(result.report().losses.iter().any(|loss| {
         loss.code == crate::loss::RhinoLossCode::ViewportUserdataDropped.kind()
@@ -353,7 +353,7 @@ fn malformed_viewport_userdata_retains_typed_view_list_record() {
     );
     let result = decode(bytes);
 
-    let views = &result.ir().native.namespace("rhino").unwrap().arenas()["views"];
+    let views = &result.ir().native.namespace_any("rhino").unwrap().arenas()["views"];
     assert_eq!(views.len(), 1);
     assert!(result.report().losses.iter().any(|loss| {
         loss.code == crate::loss::RhinoLossCode::ViewportUserdataDropped.kind()
@@ -394,7 +394,7 @@ fn view_list_with_native_or_unavailable_units_is_retained_without_scale_one() {
             ],
         );
         let result = decode(bytes);
-        let views = &result.ir().native.namespace("rhino").unwrap().arenas()["views"];
+        let views = &result.ir().native.namespace_any("rhino").unwrap().arenas()["views"];
         assert!(views.is_empty(), "unit {unit:?} unexpectedly entered CADIR");
         let retained = result
             .source_fidelity()
@@ -451,7 +451,7 @@ fn complete_decode_propagates_nested_view_file_reference_crc_loss() {
     let valid_views = &valid_result
         .ir()
         .native
-        .namespace("rhino")
+        .namespace_any("rhino")
         .unwrap()
         .arenas()["views"];
     assert_eq!(valid_views.len(), 1);
@@ -467,7 +467,7 @@ fn complete_decode_propagates_nested_view_file_reference_crc_loss() {
     let invalid_views = &invalid_result
         .ir()
         .native
-        .namespace("rhino")
+        .namespace_any("rhino")
         .unwrap()
         .arenas()["views"];
     assert_eq!(invalid_views.len(), 1);
@@ -531,7 +531,7 @@ fn malformed_trace_reference_gives_up_its_view_with_one_loss_and_recovers_later_
     );
 
     let result = decode(bytes);
-    let views = &result.ir().native.namespace("rhino").unwrap().arenas()["views"];
+    let views = &result.ir().native.namespace_any("rhino").unwrap().arenas()["views"];
     assert_eq!(views.len(), 1);
     assert_eq!(
         views[0]
@@ -590,7 +590,7 @@ fn malformed_wallpaper_reference_gives_up_its_view_with_one_loss_and_recovers_la
     );
 
     let result = decode(bytes);
-    let views = &result.ir().native.namespace("rhino").unwrap().arenas()["views"];
+    let views = &result.ir().native.namespace_any("rhino").unwrap().arenas()["views"];
     assert_eq!(views.len(), 1);
     assert_eq!(
         views[0]
@@ -652,7 +652,7 @@ fn later_view_recovery_gives_up_a_view_whose_following_child_fails_with_one_loss
     let document = document_with_views(archive, named_views.clone());
     let result = decode(document.clone());
 
-    let views = &result.ir().native.namespace("rhino").unwrap().arenas()["views"];
+    let views = &result.ir().native.namespace_any("rhino").unwrap().arenas()["views"];
     assert_eq!(views.len(), 1);
     assert_eq!(
         views[0]
@@ -743,7 +743,7 @@ fn later_view_recovery_gives_up_a_view_with_a_bad_end_marker_with_one_loss() {
         let document = document_with_views(archive, named_views.clone());
         let result = decode(document.clone());
 
-        let views = &result.ir().native.namespace("rhino").unwrap().arenas()["views"];
+        let views = &result.ir().native.namespace_any("rhino").unwrap().arenas()["views"];
         assert_eq!(views.len(), 1, "invalid_end={has_invalid_end_marker}");
         assert_eq!(
             views[0]
@@ -820,7 +820,7 @@ fn malformed_viewport_userdata_keeps_prior_checksum_loss_and_recovers_later_view
     let document = document_with_views(archive, named_views);
     let result = decode(document.clone());
 
-    let views = &result.ir().native.namespace("rhino").unwrap().arenas()["views"];
+    let views = &result.ir().native.namespace_any("rhino").unwrap().arenas()["views"];
     assert_eq!(views.len(), 2);
     assert_eq!(
         views[1]
@@ -930,7 +930,7 @@ fn active_view_recovery_gives_up_the_view_with_one_loss_and_keeps_exact_source()
             archive
         );
         let result = decode(document.clone());
-        let views = &result.ir().native.namespace("rhino").unwrap().arenas()["views"];
+        let views = &result.ir().native.namespace_any("rhino").unwrap().arenas()["views"];
         assert_eq!(views.len(), 1);
         assert_eq!(
             views[0].field("list_kind"),

@@ -851,7 +851,7 @@ pub(crate) mod tests {
         let property = result
             .ir()
             .native
-            .namespace("fcstd")
+            .namespace_any("fcstd")
             .expect("namespace")
             .arena_as::<crate::native::PropertyRecord>("properties")
             .expect("properties")

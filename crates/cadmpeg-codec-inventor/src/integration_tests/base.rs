@@ -340,7 +340,7 @@ fn base_projection_rejects_duplicate_segment_identifiers() {
     let design = crate::design::inventory(&ctx, &document).expect("design inventory");
     let keys = ir
         .native
-        .namespace("inventor")
+        .namespace_any("inventor")
         .expect("native namespace")
         .arena_as("body_native_keys")
         .expect("body keys");

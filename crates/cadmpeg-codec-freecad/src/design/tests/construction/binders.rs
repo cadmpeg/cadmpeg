@@ -230,7 +230,7 @@ fn distinguishes_absent_and_malformed_shape_binder_carriers() {
         let properties = result
             .ir()
             .native
-            .namespace("fcstd")
+            .namespace_any("fcstd")
             .unwrap()
             .arena_as::<crate::native::PropertyRecord>("properties")
             .unwrap();
@@ -422,7 +422,7 @@ fn transfers_shape_and_subshape_binder_construction() {
     let properties = result
         .ir()
         .native
-        .namespace("fcstd")
+        .namespace_any("fcstd")
         .unwrap()
         .arena_as::<crate::native::PropertyRecord>("properties")
         .unwrap();

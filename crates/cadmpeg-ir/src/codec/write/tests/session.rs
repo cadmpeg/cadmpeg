@@ -25,6 +25,7 @@ impl EncoderBackend for DroppedRefusal {
     fn plan_resolved(
         &self,
         ctx: &DecodeContext<'_>,
+        _token: crate::native::NativeToken,
         input: EncodeInput<'_>,
         (): (),
     ) -> Result<ExportBody, CodecError> {
@@ -79,6 +80,7 @@ macro_rules! support_writer {
             fn plan_resolved(
                 &self,
                 _: &DecodeContext<'_>,
+                _token: crate::native::NativeToken,
                 input: EncodeInput<'_>,
                 (): (),
             ) -> Result<ExportBody, CodecError> {

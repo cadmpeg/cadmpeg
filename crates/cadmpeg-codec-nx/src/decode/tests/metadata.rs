@@ -34,6 +34,7 @@ fn decoded_unknown_limit_error(
     crate::test_support::with_decode_context_over(&[], adjust, |ctx| {
         match super::super::decoded(
             ctx,
+            cadmpeg_ir::codec::Codec::native_token(&crate::NxCodec),
             cadmpeg_ir::hash::digest::Sha256Digest::digest(&[]),
             super::super::Read {
                 ir,

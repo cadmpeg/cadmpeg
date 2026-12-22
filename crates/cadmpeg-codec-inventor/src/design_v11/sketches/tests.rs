@@ -876,7 +876,7 @@ fn a_circle_center_record_states_the_center_role_of_its_point() {
         .collect::<Vec<_>>();
     ir.document
         .native
-        .namespace_mut(cadmpeg_ir::codec_id!("inventor"))
+        .namespace_any_mut(cadmpeg_ir::codec_id!("inventor"))
         .arenas_mut()
         .insert(cadmpeg_core::nonblank_literal!("records"), held);
     let losses = project_reads(&mut ir, constraints, |_| {});
