@@ -1621,6 +1621,14 @@ The first closing reference run identifies a direct contained child by its local
 
 **Need.** Cylindrical, pin-slot, planar, and ball joints combine freedoms. A joint with only one limit needs the flag that enables it.
 
+### DR-4242. Occurrence that a pin fixes
+
+**Question.** Which occurrence does a timeline item of type `21E03EC1-0E53-406D-A852-6D088D4D1E95` fix, and which state of the item releases it?
+
+**Known.** `f3d.md` §3.1 "An attributed local component occurrence carries a counted attribute run and an occurrence key." gives `isGroundToParent` and names the pin type. The record after the pin record is a locator of type `2E3AC990-483D-4A55-8662-C064B976A957`, and the next record is an occurrence path of type `96CBEA21-17E0-4BCB-BA77-04EA87B47934`. In a design with a pin, the decoder states no grounding for an occurrence whose `isGroundToParent` is `0`, and charges `assembly.occurrence-pin-native`.
+
+**Need.** Saves of a pin on a root occurrence, on an occurrence inside another component, and on an occurrence of a linked design, each with the pin active, suppressed, and after the timeline marker, with the application's grounding of every occurrence.
+
 ### DR-83. Attributed occurrence members
 
 **Question.** What do the second byte before the occurrence ordinal and the marked record reference after the occurrence key of an attributed local component occurrence store?
