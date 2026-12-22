@@ -585,6 +585,32 @@ pub(super) fn loft_lists_loss(
     })
 }
 
+/// The `Loft` scope type version whose four-flag prefix forms store the
+/// tangent-edge merge flag before the result operation.
+const MERGE_FLAG_VERSION: u32 = 9;
+
+/// The loss of a Loft that states the merge flag of a scope type version other
+/// than `MERGE_FLAG_VERSION`. `type_version` is the version that the scope
+/// class row states.
+pub(super) fn loft_merge_flag_loss(
+    scope: &DesignParameterScope,
+    construction: &path_features::DesignLoftConstruction,
+    type_version: Option<u32>,
+) -> Option<cadmpeg_ir::report::loss::LossNote> {
+    if type_version == Some(MERGE_FLAG_VERSION) || construction.section_records.is_empty() {
+        return None;
+    }
+    construction.merge_flag?.set()?;
+    let version = type_version.map_or_else(
+        || "no stated version".to_owned(),
+        |version| format!("version {version}"),
+    );
+    Some(crate::loss::F3dLossCode::FeatureLoftMergeFlagAssumed.note(format!(
+        "Loft scope {} has a scope type of {version}; the flag byte before its result operation is read as the tangent-edge merge flag, as in version {MERGE_FLAG_VERSION} (DR-331).",
+        scope.id
+    )))
+}
+
 /// The lists and the end conditions of a Loft scope body.
 struct LoftBody {
     sections: Vec<u32>,
