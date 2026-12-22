@@ -199,7 +199,7 @@ fn missing_dimensions_and_ambiguous_edge_selectors_stay_native() {
 }
 
 #[test]
-fn unchanged_corner_requires_one_edge_complete_names_and_the_exact_control_branch() {
+fn unchanged_corner_requires_complete_names_and_the_exact_control_branch() {
     use crate::feature::edge_selection::{EdgeInventory, SourceNames};
     let (source, plate, properties) = fixture();
     let mut operands = decode(&source, &plate, &properties).expect("corner graph");
@@ -221,7 +221,13 @@ fn unchanged_corner_requires_one_edge_complete_names_and_the_exact_control_branc
         .generated_sources
         .as_mut()
         .expect("source inventory")
-        .insert(81, SourceNames::default());
+        .insert(
+            81,
+            SourceNames {
+                face_revisions: 1,
+                edge_revisions: 0,
+            },
+        );
     assert!(!unchanged(&operands, 81, &names));
     names
         .generated_sources
@@ -229,7 +235,7 @@ fn unchanged_corner_requires_one_edge_complete_names_and_the_exact_control_branc
         .expect("source inventory")
         .clear();
     operands.selection_sources.push(32);
-    assert!(!unchanged(&operands, 81, &names));
+    assert!(unchanged(&operands, 81, &names));
     operands.selection_sources.truncate(1);
     operands.corner_form = (8, 5);
     assert!(!unchanged(&operands, 81, &names));
@@ -274,7 +280,7 @@ fn independent_result_collections_retain_operands_but_do_not_supply_the_shared_r
 }
 
 #[test]
-fn an_unchanged_corner_bend_selects_one_generated_or_stored_edge() {
+fn an_unchanged_corner_counts_every_generated_or_stored_attachment() {
     use crate::feature::operation::operands::{GeneratedEdge, InputEdge};
     use cadmpeg_core::text::NonBlankString;
     use cadmpeg_ir::design::ids::FeatureId;
@@ -301,11 +307,17 @@ fn an_unchanged_corner_bend_selects_one_generated_or_stored_edge() {
         edges,
         native: native.clone(),
     };
-    assert!(single_edge(&generated(vec![named("a")])));
-    assert!(!single_edge(&generated(vec![named("a"), named("b")])));
-    assert!(single_edge(&historical(vec![stored(61)])));
-    assert!(!single_edge(&historical(vec![stored(61), stored(62)])));
-    assert!(!single_edge(&EdgeRead::Native(native.clone())));
+    assert_eq!(attachment_count(&generated(vec![named("a")])), Some(1));
+    assert_eq!(
+        attachment_count(&generated(vec![named("a"), named("b")])),
+        Some(2)
+    );
+    assert_eq!(attachment_count(&historical(vec![stored(61)])), Some(1));
+    assert_eq!(
+        attachment_count(&historical(vec![stored(61), stored(62)])),
+        Some(2)
+    );
+    assert_eq!(attachment_count(&EdgeRead::Native(native.clone())), None);
 }
 
 /// The feature ids of native corners at `records`, and what their projection
@@ -484,4 +496,46 @@ fn seam_controls_use_the_separate_feature_slots() {
         controls.get(&cadmpeg_ir::codec_name!("inventor:overlap_side")),
         Some(NativeOption::Bool(Dimension::Literal(false)))
     ));
+}
+
+#[test]
+fn a_corner_between_flanges_with_generated_faces_is_not_unchanged() {
+    use crate::feature::edge_selection::{EdgeInventory, SourceNames};
+    let (source, plate, properties) = fixture();
+    let mut values = decode(&source, &plate, &properties).expect("operands");
+    values.corner_form = (8, 3);
+    values.control = true;
+    values.relief_form = (501, 103);
+    values.secondary_form = (501, 303);
+    values.raw_value = 0;
+    let inventory = EdgeInventory {
+        generated_sources_complete: true,
+        generated_sources: Some(
+            [(
+                81,
+                SourceNames {
+                    face_revisions: 2,
+                    edge_revisions: 0,
+                },
+            )]
+            .into_iter()
+            .collect(),
+        ),
+        ..Default::default()
+    };
+    assert!(!unchanged(&values, 81, &inventory));
+}
+
+#[test]
+fn a_corner_cannot_use_another_plates_attachment_collection() {
+    let (source, mut plate, properties) = fixture();
+    let mut slots: Vec<_> = plate
+        .properties
+        .references()
+        .iter()
+        .map(|r| r.index())
+        .collect();
+    slots[12] = 5;
+    plate = feature(70, &slots);
+    assert!(decode(&source, &plate, &properties).is_none());
 }

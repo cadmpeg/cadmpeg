@@ -134,7 +134,7 @@ fn unchanged(
     source: u32,
     inventory: &super::super::edge_selection::EdgeInventory,
 ) -> bool {
-    values.selection_sources.len() == 1
+    !values.selection_sources.is_empty()
         && values.option
         && values.raw_value == 0
         && values.corner_form == (8, 3)
@@ -233,7 +233,7 @@ pub(in crate::feature) fn project(
             })
             .filter(|item| {
                 matches!(item.operation(operations), Some(Operation::Bend(bend))
-                    if bend.plate == plate_id && single_edge(&bend.attachment))
+                    if bend.plate == plate_id && attachment_count(&bend.attachment) == Some(values.selection_sources.len()))
             })
             .map(|item| (item.node.id.clone(), item.node.ordinal));
         let dependencies = [
@@ -443,13 +443,11 @@ fn option(
     Ok(())
 }
 
-/// Whether a bend attachment selects exactly one edge: one generated edge
-/// name, or one stored input-edge revision.
-fn single_edge(attachment: &EdgeRead) -> bool {
+fn attachment_count(attachment: &EdgeRead) -> Option<usize> {
     match attachment {
-        EdgeRead::Generated { edges, .. } => edges.len() == 1,
-        EdgeRead::Historical { edges, .. } => edges.len() == 1,
-        EdgeRead::Native(_) => false,
+        EdgeRead::Generated { edges, .. } => Some(edges.len()),
+        EdgeRead::Historical { edges, .. } => Some(edges.len()),
+        EdgeRead::Native(_) => None,
     }
 }
 
