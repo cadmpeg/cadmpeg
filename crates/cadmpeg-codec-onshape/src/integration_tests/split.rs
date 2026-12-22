@@ -1116,3 +1116,111 @@ fn split_part_refuses_operands_absent_at_input() {
         }));
     }
 }
+
+#[test]
+fn split_default_plane_intersects_faces_and_checks_body_targets() {
+    for (kind, target, tool) in [
+        ("FACE", "faceTargets", "faceTools"),
+        ("PART", "targets", "tool"),
+    ] {
+        for plane in ["Top", "Front", "Right", "unknown-plane"] {
+            let parameters = json!([
+                query(target, "target"),
+                {"parameterId":tool,"queries":[{
+                    "btType":"BTMIndividualQuery-138",
+                    "queryString":format!("query=dummyQuery(id+\"{plane}.planeOp\",EntityType.FACE);"),
+                    "deterministicIds":["construction-face"]
+                }]},
+                {"parameterId":"splitType","value":kind}
+            ]);
+            let result = review::decode(&bundle("splitPart", &parameters));
+            let op = review::design_operation(result.ir(), "Corner round");
+            let accepted = kind == "FACE" && plane != "unknown-plane";
+            assert_eq!(op["kind"], if accepted { "split" } else { "unresolved" });
+            if accepted {
+                assert_eq!(op["value"]["mode"]["method"]["kind"], "intersect");
+                review::validate(result);
+            }
+        }
+    }
+}
+
+#[test]
+fn split_plane_part_keeps_both_or_one_side() {
+    for (both, front) in [(true, false), (false, false), (false, true)] {
+        let tool = json!({"parameterId":"tool","queries":[{
+            "btType":"BTMIndividualQuery-138",
+            "queryString":"query=dummyQuery(id+\"Top.planeOp\",EntityType.FACE);",
+            "deterministicIds":["construction-face"]
+        }]});
+        let bytes = review::edit(&input_face_split("body", &tool), |path, value| {
+            if path.ends_with("/features.json") {
+                let parameters = value["features"][2]["parameters"].as_array_mut().unwrap();
+                parameters.push(json!({"parameterId":"keepBothSides","value":both}));
+                parameters.push(json!({"parameterId":"keepFront","value":front}));
+            }
+        });
+        let result = review::decode(&bytes);
+        let op = review::design_operation(result.ir(), "Corner round");
+        assert_eq!(op["kind"], "split");
+        assert_eq!(
+            op["value"]["mode"]["kept"]["kind"],
+            if both { "all" } else { "side" }
+        );
+        review::validate(result);
+    }
+}
+
+#[test]
+fn split_face_tracks_an_earlier_offset_plane_and_refuses_inactive_planes() {
+    for (mode, offset) in [
+        ("earlier", "2 mm"),
+        ("earlier", "9 mm"),
+        ("later", "2 mm"),
+        ("suppressed", "2 mm"),
+    ] {
+        let bytes = review::edit(&fixture("plate-fillet"), |path, value| {
+            if !path.ends_with("/features.json") {
+                return;
+            }
+            value["features"][2]["featureType"] = json!("split");
+            value["features"][2]["parameters"] = json!([
+                query("faceTargets", "target"),
+                {"parameterId":"faceTools","queries":[{
+                    "btType":"BTMIndividualQuery-138",
+                    "queryString":"query=dummyQuery(id+\"split-datum.planeOp\",EntityType.FACE);",
+                    "deterministicIds":["construction-face"]
+                }]},
+                {"parameterId":"splitType","value":"FACE"}
+            ]);
+            let plane = json!({
+                "btType":"BTMFeature-134","featureId":"split-datum","name":"Split datum",
+                "featureType":"cPlane","suppressed":mode == "suppressed","parameters":[
+                    {"parameterId":"cplaneType","value":"OFFSET"},
+                    {"parameterId":"entities","queries":[{
+                        "btType":"BTMIndividualCreatedByQuery-137","featureId":"Top"
+                    }]},
+                    {"parameterId":"offset","expression":offset},
+                    {"parameterId":"oppositeDirection","value":false}
+                ]
+            });
+            let features = value["features"].as_array_mut().unwrap();
+            let index = if mode == "later" { features.len() } else { 2 };
+            features.insert(index, plane);
+        });
+        let result = review::decode(&bytes);
+        let op = review::design_operation(result.ir(), "Corner round");
+        assert_eq!(
+            op["kind"],
+            if mode == "earlier" {
+                "split"
+            } else {
+                "unresolved"
+            }
+        );
+        if mode == "earlier" {
+            assert_eq!(op["value"]["mode"]["tools"]["kind"], "plane");
+            review::validate(result);
+        }
+    }
+}

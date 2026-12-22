@@ -82,8 +82,62 @@ pub(super) fn project(source: &Source<'_>, context: &Context<'_, '_>) -> Reading
             } else {
                 ("targets", "tool")
             };
+            let plane = if crate::reader::features::parameter(source.record, tool).is_ok() {
+                crate::reader::features::datum_plane(source.record, tool)?
+            } else {
+                None
+            };
+            if plane.is_none() && crate::reader::features::parameter(source.record, tool).is_ok() {
+                let parameter = crate::reader::features::parameter(source.record, tool)?;
+                for query in crate::reader::rows(parameter, "queries")? {
+                    for leaf in crate::reader::query::resolved_leaves(query)? {
+                        let operations = leaf.get("operationId").and_then(Value::as_array);
+                        let has_plane = operations.is_some_and(|ids| {
+                            ids.iter()
+                                .any(|id| id.as_str().is_some_and(|id| id.ends_with(".planeOp")))
+                        });
+                        if has_plane {
+                            return Err("tool: exactly one construction plane is required".into());
+                        }
+                    }
+                }
+            }
+            if let Some(native) = &plane {
+                if !matches!(native.as_str(), "Top" | "Front" | "Right")
+                    && !context
+                        .seeds
+                        .contains(&crate::reader::id("feature", native))
+                {
+                    return Err(
+                        "tool: the datum plane must be earlier, resolved, and unsuppressed".into(),
+                    );
+                }
+                if !matches!(native.as_str(), "Top" | "Front" | "Right")
+                    && source
+                        .dependencies
+                        .get(tool)
+                        .is_none_or(|p| p.get(native) != Some(native))
+                {
+                    return Err("tool: the selected datum plane is unresolved".into());
+                }
+                if !face {
+                    let state = crate::reader::features::load(
+                        context.topology,
+                        source.ordinal,
+                        source.record,
+                    )?;
+                    let ids = picks::ids(source, targets)?;
+                    if ids.is_empty()
+                        || ids
+                            .iter()
+                            .any(|id| !state.input.bodies.iter().any(|body| body == id))
+                    {
+                        return Err("targets: every body must resolve at the feature input".into());
+                    }
+                }
+            }
             let retained = source.flag("keepTools")?;
-            if !face && !retained {
+            if !face && !retained && plane.is_none() {
                 let ids = picks::ids(source, tool)?;
                 let queries = crate::reader::rows(
                     crate::reader::features::parameter(source.record, tool)?,
@@ -137,7 +191,9 @@ pub(super) fn project(source: &Source<'_>, context: &Context<'_, '_>) -> Reading
                 source.usage.ignore_false(&["keepFront"]);
                 Kept::All { form: None }
             };
-            let method = if face {
+            let method = if face && plane.is_some() && source.tag("projectionType").is_none() {
+                SplitMethod::Intersect
+            } else if face {
                 use cadmpeg_ir::design::options::ProjectionDirection;
                 let projection = match source.tag("projectionType") {
                     Some("NORMAL_TO_TARGET") => ProjectionDirection::SurfaceNormal,
@@ -197,13 +253,24 @@ pub(super) fn project(source: &Source<'_>, context: &Context<'_, '_>) -> Reading
                         targets,
                         context.state(source).as_deref(),
                     )?),
-                    tools: SplitTool::Geometry {
-                        tools: picks::selected_in(source, tool, context.state(source).as_deref())?,
-                        extend: Some(if source.flag("extendToCompletion")? {
-                            ToolExtension::Extended { method: None }
-                        } else {
-                            ToolExtension::Off
-                        }),
+                    tools: if plane.is_some() {
+                        SplitTool::Plane(Box::new(
+                            picks::plane_construction(source, tool)?
+                                .ok_or("tool: the selected datum plane is unresolved")?,
+                        ))
+                    } else {
+                        SplitTool::Geometry {
+                            tools: picks::selected_in(
+                                source,
+                                tool,
+                                context.state(source).as_deref(),
+                            )?,
+                            extend: Some(if source.flag("extendToCompletion")? {
+                                ToolExtension::Extended { method: None }
+                            } else {
+                                ToolExtension::Off
+                            }),
+                        }
                     },
                     method: Some(method),
                     kept: Some(kept),
