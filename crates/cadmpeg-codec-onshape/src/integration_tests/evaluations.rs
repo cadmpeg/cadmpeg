@@ -256,8 +256,8 @@ fn rollback_point_body_has_a_free_vertex_shell() {
 }
 
 #[test]
-fn rollback_leftover_vertex_is_omitted() {
-    let state = json!([{"id":"filtered","type":"SOLID","vertices":[{"id":"unused","point":[0.0,0.0,0.0]}]}]);
+fn rollback_leftover_vertex_is_kept_as_a_free_vertex() {
+    let state = json!([{"id":"filtered","type":"SOLID","vertices":[{"id":"unused","point":[0.001,0.002,0.003]}]}]);
     let result = decode(&bundle(&[state]));
     let records = &result.ir().design.evaluations[0]
         .content
@@ -265,13 +265,22 @@ fn rollback_leftover_vertex_is_omitted() {
         .unwrap()
         .delta
         .records;
-    assert!(records.vertices.is_empty());
-    assert!(records.points.is_empty());
+    assert_eq!(records.vertices.len(), 1);
+    let position = json::to_value(&records.points[0]).unwrap()["position"].clone();
+    for (axis, expected) in [("x", 1.0), ("y", 2.0), ("z", 3.0)] {
+        assert!((position[axis].as_f64().unwrap() - expected).abs() < 1e-9);
+    }
+    let shell = json::to_value(&records.shells[0]).unwrap();
+    assert_eq!(
+        shell["members"],
+        json!([{"kind": "free_vertex", "id": records.vertices[0].id}])
+    );
     assert!(result
         .report()
         .losses
         .iter()
         .any(|loss| { loss.code.to_string() == "onshape/history.evaluation-vertex-unowned" }));
+    crate::test_support::review::validate(result);
 }
 
 #[test]

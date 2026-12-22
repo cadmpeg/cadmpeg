@@ -1530,8 +1530,8 @@ a stored state that holds no bodies. Evaluation ids use the Part Studio path and
 rollback index.
 
 Body records use a general region and shell to retain face and edge ownership.
-A `POINT` body retains its free vertices as shell members. A vertex with no
-retained edge in any other body is omitted with
+A vertex with no retained edge is a free vertex of its body shell. In a body
+that is not a `POINT` body, it also charges
 `onshape/history.evaluation-vertex-unowned`, with its native id as the subject.
 Each retained edge is a wire member of its body shell. Each retained face
 names that shell. These ownership rules also apply to stored rollback states.

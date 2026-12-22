@@ -246,15 +246,13 @@ fn records(
             let native = text(vertex, "id")?;
             let vertex_id = id("vertex", native);
             if !used.contains(&vertex_id) {
-                if body.get("type").and_then(Value::as_str) == Some("POINT") {
-                    members.push(json!({"kind":"free_vertex","id":vertex_id}));
-                } else {
+                members.push(json!({"kind":"free_vertex","id":vertex_id}));
+                if body.get("type").and_then(Value::as_str) != Some("POINT") {
                     report.push_coded(
                         native,
                         OnshapeLossCode::EvaluationVertexUnowned,
-                        "rollback vertex has no retained edge and is not in a point body",
+                        "rollback vertex has no retained edge and is not in a point body; it is kept as a free vertex",
                     );
-                    continue;
                 }
             }
             let position = vector(
