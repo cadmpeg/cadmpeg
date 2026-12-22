@@ -52,6 +52,7 @@ pub(super) fn is_reference(feature: &Value) -> bool {
             .is_some_and(|bt| bt.starts_with("BTMVariableStudioReference"))
 }
 
+/// Each name the features bind, with the number of unsuppressed features that bind it.
 pub(super) fn timeline_defined_names(
     bundle: &Bundle<'_>,
     manifest: &Value,
@@ -62,9 +63,10 @@ pub(super) fn timeline_defined_names(
     let mut names = BTreeMap::new();
     for feature in features {
         let kind = feature.get("featureType").and_then(Value::as_str);
+        let active = usize::from(super::suppression(feature) == Ok(false));
         if kind == Some("assignVariable") {
             if let Some(name) = features::value(feature, "name").filter(|n| !n.trim().is_empty()) {
-                *names.entry(name.to_owned()).or_default() += 1;
+                *names.entry(name.to_owned()).or_default() += active;
             }
         } else if is_reference(feature) {
             let spec = reference_spec(feature);
@@ -74,7 +76,7 @@ pub(super) fn timeline_defined_names(
                         Some(ns) => format!("{ns}.{name}"),
                         None => name.clone(),
                     };
-                    *names.entry(bound).or_default() += 1;
+                    *names.entry(bound).or_default() += active;
                 }
             } else if let Ok(resolved) = find_table(bundle, manifest, folder, prefix, &spec) {
                 if let Ok(table) = parse_table(resolved.table) {
@@ -83,7 +85,7 @@ pub(super) fn timeline_defined_names(
                             Some(ns) => format!("{ns}.{}", entry.name),
                             None => entry.name,
                         };
-                        *names.entry(bound).or_default() += 1;
+                        *names.entry(bound).or_default() += active;
                     }
                 }
             }

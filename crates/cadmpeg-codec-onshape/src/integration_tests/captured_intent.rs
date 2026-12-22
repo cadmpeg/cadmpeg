@@ -949,6 +949,14 @@ fn region_refuses_construction_boundary_tangent_ambiguity_and_overlapping_interi
 }
 
 fn assigned_values(variables: &[(&str, &str, &str, &str)], rows: &Value) -> Vec<(String, Value)> {
+    edited_values(variables, rows, |_| {})
+}
+
+fn edited_values(
+    variables: &[(&str, &str, &str, &str)],
+    rows: &Value,
+    edit: impl Fn(&mut Value),
+) -> Vec<(String, Value)> {
     let bytes = edit_members(&fixture("plate-fillet"), |members| {
         let mut features: Value =
             json::from_slice(members.get("partstudios/studio/features.json").unwrap()).unwrap();
@@ -964,6 +972,7 @@ fn assigned_values(variables: &[(&str, &str, &str, &str)], rows: &Value) -> Vec<
                 ]
             }));
         }
+        edit(&mut features["features"]);
         members.insert(
             "partstudios/studio/features.json".into(),
             json::to_vec(&features).unwrap(),
@@ -1033,6 +1042,58 @@ fn the_variable_table_gives_no_value_to_a_name_that_two_features_assign() {
             ("gap", "LENGTH", "lengthValue", "3"),
         ],
         &json!([{"name": "gap", "type": "LENGTH", "value": "0.0762 meter", "expression": "3"}]),
+    );
+    assert!(!values.is_empty());
+    assert!(
+        values.iter().all(|(_, value)| value.is_null()),
+        "{values:?}"
+    );
+}
+
+fn assignment<'a>(features: &'a mut Value, id: &str) -> &'a mut Value {
+    features
+        .as_array_mut()
+        .unwrap()
+        .iter_mut()
+        .find(|feature| feature["featureId"] == *id)
+        .unwrap()
+}
+
+#[test]
+fn a_suppressed_assignment_leaves_the_table_value_to_the_active_one() {
+    for suppressed in ["assign-0", "assign-1"] {
+        for key in ["suppressed", "parentSuppressed"] {
+            let values = edited_values(
+                &[
+                    ("gap", "LENGTH", "lengthValue", "2"),
+                    ("gap", "LENGTH", "lengthValue", "2"),
+                ],
+                &json!([
+                    {"name": "gap", "type": "LENGTH", "value": "0.0508 meter", "expression": "2"}
+                ]),
+                |features| assignment(features, suppressed)[key] = json!(true),
+            );
+            let stated: Vec<_> = values
+                .iter()
+                .filter_map(|(_, value)| value["value"].as_f64())
+                .collect();
+            assert_eq!(stated.len(), 1, "{suppressed} {key}: {values:?}");
+            assert!((stated[0] - 50.8).abs() < 1e-9, "{values:?}");
+        }
+    }
+}
+
+#[test]
+fn a_measured_assignment_of_the_same_name_owns_the_table_value() {
+    let values = edited_values(
+        &[
+            ("gap", "LENGTH", "lengthValue", "2"),
+            ("gap", "LENGTH", "lengthValue", "2"),
+        ],
+        &json!([{"name": "gap", "type": "LENGTH", "value": "0.0762 meter", "expression": "3 in"}]),
+        |features| {
+            assignment(features, "assign-1")["parameters"][0]["value"] = json!("MEASURED");
+        },
     );
     assert!(!values.is_empty());
     assert!(
