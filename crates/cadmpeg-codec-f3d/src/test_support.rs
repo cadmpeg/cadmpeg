@@ -30,6 +30,7 @@ pub(crate) mod canvas;
 pub(crate) mod configuration_table;
 pub(crate) mod cut_paste;
 pub(crate) mod design_facts;
+pub(crate) mod inline_mesh_fixture;
 pub(crate) mod mesh_feature;
 pub(crate) mod origin_types;
 pub(crate) mod parameter_machinery;
@@ -464,6 +465,7 @@ pub(crate) mod native_fixture;
 pub(crate) mod manifest_fixture;
 
 pub(crate) mod body_display_fixture;
+pub(crate) mod appearance_fixture;
 pub(crate) mod protein_fixture;
 
 pub(crate) mod empty_attribute_occurrences;

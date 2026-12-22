@@ -1380,7 +1380,7 @@ pub(crate) fn order_partition_streams(streams: &mut [ActiveParasolidSite<'_>]) {
 }
 
 /// Test whether a section holds the bodies of imported features (spec §3.3).
-fn is_local_bodies_section(name: &str) -> bool {
+pub(crate) fn is_local_bodies_section(name: &str) -> bool {
     let name = name.replace('\\', "/");
     let mut parts = name.rsplit('/');
     parts
@@ -1389,6 +1389,57 @@ fn is_local_bodies_section(name: &str) -> bool {
         && parts
             .next()
             .is_some_and(|folder| contains_ascii_case_insensitive(folder, "FeatureBodies"))
+}
+
+/// Minimum byte length of one `Config-<N>-FeatureBodies/LocalBodies` entry
+/// with an empty name and empty chained section (spec §3.3):
+/// MFC `CString` header (4) + flag (4) + pad (1) + span (4) + zero (1) +
+/// chain length (4).
+const MIN_LOCAL_BODY_ENTRY_LEN: usize = 18;
+
+/// Parse the per-entry `in_partition` flags of a `Config-<N>-FeatureBodies/LocalBodies`
+/// section, keyed by each chained section's `chain_len` offset (`stream.offset`).
+///
+/// Returns `None` when the section does not follow the framed entry layout
+/// through `payload.len()` (spec §3.3).
+fn local_bodies_entry_flags(payload: &[u8]) -> Option<BTreeMap<usize, u32>> {
+    let entry_count = usize::try_from(View::u32_le_at(payload, 0)?).ok()?;
+    if entry_count > payload.len() / MIN_LOCAL_BODY_ENTRY_LEN {
+        return None;
+    }
+    let mut flags = BTreeMap::new();
+    let mut pos = 4usize;
+    for _ in 0..entry_count {
+        if payload.get(pos..pos.checked_add(3)?) != Some(&[0xff, 0xfe, 0xff]) {
+            return None;
+        }
+        pos = pos.checked_add(3)?;
+        let mut units = usize::from(*payload.get(pos)?);
+        pos = pos.checked_add(1)?;
+        if units == 0xff {
+            units = usize::from(View::u16_le_at(payload, pos)?);
+            pos = pos.checked_add(2)?;
+        }
+        pos = pos.checked_add(units.checked_mul(2)?)?;
+        let flag = View::u32_le_at(payload, pos)?;
+        let pad = *payload.get(pos.checked_add(4)?)?;
+        let section_span = View::u32_le_at(payload, pos.checked_add(5)?)?;
+        let zero = *payload.get(pos.checked_add(9)?)?;
+        let chain_len_at = pos.checked_add(10)?;
+        let chain_len = View::u32_le_at(payload, chain_len_at)?;
+        if pad != 0 || zero != 0 || section_span != chain_len.checked_add(5)? {
+            return None;
+        }
+        let next = chain_len_at
+            .checked_add(4)?
+            .checked_add(usize::try_from(chain_len).ok()?)?;
+        if next > payload.len() {
+            return None;
+        }
+        flags.insert(chain_len_at, flag);
+        pos = next;
+    }
+    (pos == payload.len()).then_some(flags)
 }
 
 /// The plain streams that hold the imported-feature bodies of
@@ -1402,6 +1453,125 @@ fn local_body_streams<'a>(
         configuration_index(stream.section.name().unwrap_or("")) == Some(configuration)
     });
     streams
+}
+
+/// Partition the `LocalBodies` streams of `configuration` for a partition that
+/// already holds geometry: entries with stored flag `0` are untouched bodies to
+/// merge; entries with flag `1` are inputs already represented in the partition;
+/// entries with any other flag or unmatched offset are counted as untaken.
+/// Sections that do not match the framed entry layout are skipped.
+fn untouched_local_body_streams<'a>(
+    scan: &'a ContainerScan<'_>,
+    configuration: usize,
+) -> (Vec<(String, ActiveParasolidSite<'a>)>, usize) {
+    let mut untouched = Vec::new();
+    let mut unresolved = 0usize;
+    for section in scan.sections() {
+        let name = section.name().unwrap_or("");
+        if !is_local_bodies_section(name) || configuration_index(name) != Some(configuration) {
+            continue;
+        }
+        let streams: Vec<_> = section
+            .ps_streams()
+            .iter()
+            .filter(|stream| !crate::parasolid::is_body_stream(&stream.header))
+            .collect();
+        if streams.is_empty() {
+            continue;
+        }
+        let Some(flags) = local_bodies_entry_flags(section.payload()) else {
+            continue;
+        };
+        for stream in streams {
+            match flags.get(&stream.offset) {
+                Some(0) => untouched.push((
+                    format!("{}+{}", section.site_key(), stream.offset),
+                    ActiveParasolidSite {
+                        section,
+                        payload: &stream.payload,
+                        offset: stream.offset,
+                        header: &stream.header,
+                    },
+                )),
+                Some(1) => {}
+                Some(_) | None => unresolved += 1,
+            }
+        }
+    }
+    (untouched, unresolved)
+}
+
+/// Decode each imported-feature body stream in `streams` as its own qualified
+/// site and merge it into `decoded`.
+fn merge_local_stream_list(
+    ctx: &DecodeContext<'_>,
+    streams: &[(String, ActiveParasolidSite<'_>)],
+    decoded: &mut Brep,
+    given_up: &mut Vec<GivenUpPart>,
+) -> Result<(), CodecError> {
+    if streams.is_empty() {
+        return Ok(());
+    }
+    ctx.charge_entities(
+        u64_from_index(streams.len()),
+        "admit SLDPRT imported body streams",
+    )?;
+    for (site, stream) in streams {
+        match ctx
+            .run_part(|| decode_bodies(ctx, &[stream.body_stream()], stream.source_stream()))?
+        {
+            Ok(mut bodies) => {
+                bodies.qualify_ids(ctx, site)?;
+                bind_opaque_geometry(&mut bodies, &stream.section.native_id());
+                merge_brep(decoded, bodies)?;
+            }
+            Err(error) => {
+                let part = Part::at(
+                    "sldprt",
+                    IMPORTED_BODY_PART,
+                    u64_from_index(stream.offset),
+                    stream.payload,
+                    [ArenaClass::Model],
+                )
+                .named(stream.header.description.as_str())
+                .in_stream(stream.source_stream().clone())
+                .digest_only();
+                let cause = cadmpeg_ir::unknown::part::Cause::Unreadable.of(&error);
+                let error = CodecError::malformed(format_args!(
+                    "an imported body stream does not decode: {error}"
+                ));
+                given_up.push(ctx.give_up_part(part, cause, error)?);
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Add the untouched imported-feature bodies (stored flag `0`) of
+/// `configuration` to a partition that already holds geometry (spec §3.3).
+fn merge_untouched_local_bodies(
+    ctx: &DecodeContext<'_>,
+    scan: &ContainerScan<'_>,
+    configuration: usize,
+    decoded: &mut Brep,
+    given_up: &mut Vec<GivenUpPart>,
+    is_active: bool,
+) -> Result<(), CodecError> {
+    let (streams, unresolved) = untouched_local_body_streams(scan, configuration);
+    merge_local_stream_list(ctx, &streams, decoded, given_up)?;
+    if unresolved > 0 {
+        let code = if is_active {
+            SldprtLossCode::GeometryImportedBodiesNotTransferred
+        } else {
+            SldprtLossCode::ConfigStateImportedBodiesNotTransferred
+        };
+        decoded.losses.push(code.note(format!(
+            "configuration index {configuration}: {unresolved} imported body stream(s) of its \
+             Config-{configuration}-FeatureBodies carry an unrecognized entry flag or offset \
+             alongside a populated partition and are not decoded."
+        )));
+    }
+    Ok(())
 }
 
 /// The plain streams that hold imported-feature bodies in every
@@ -1446,42 +1616,7 @@ fn merge_local_bodies(
         return Ok(());
     };
     let streams = local_body_streams(scan, configuration);
-    if streams.is_empty() {
-        return Ok(());
-    }
-    ctx.charge_entities(
-        u64_from_index(streams.len()),
-        "admit SLDPRT imported body streams",
-    )?;
-    for (site, stream) in &streams {
-        match ctx
-            .run_part(|| decode_bodies(ctx, &[stream.body_stream()], stream.source_stream()))?
-        {
-            Ok(mut bodies) => {
-                bodies.qualify_ids(ctx, site)?;
-                bind_opaque_geometry(&mut bodies, &stream.section.native_id());
-                merge_brep(decoded, bodies)?;
-            }
-            Err(error) => {
-                let part = Part::at(
-                    "sldprt",
-                    IMPORTED_BODY_PART,
-                    u64_from_index(stream.offset),
-                    stream.payload,
-                    [ArenaClass::Model],
-                )
-                .named(stream.header.description.as_str())
-                .in_stream(stream.source_stream().clone())
-                .digest_only();
-                let cause = cadmpeg_ir::unknown::part::Cause::Unreadable.of(&error);
-                let error = CodecError::malformed(format_args!(
-                    "an imported body stream does not decode: {error}"
-                ));
-                given_up.push(ctx.give_up_part(part, cause, error)?);
-            }
-        }
-    }
-    Ok(())
+    merge_local_stream_list(ctx, &streams, decoded, given_up)
 }
 
 /// The part an imported-feature body stream is: one stream of a
@@ -1753,23 +1888,42 @@ fn try_decode_brep(
         decoded.qualify_ids(ctx, &selected_site_key)?;
     }
     bind_opaque_geometry(&mut decoded, &streams[selected].section.native_id());
-    let taken = takes_local_bodies
-        .then(|| {
-            configuration_index(streams[selected].source_stream().as_str())
-                .or_else(|| container::active_configuration_index(scan))
-        })
-        .flatten();
+    let active_config = container::active_configuration_index(scan);
+    let selected_config =
+        configuration_index(streams[selected].source_stream().as_str()).or_else(|| {
+            resolved_active_site
+                .is_some()
+                .then_some(active_config)
+                .flatten()
+        });
+    let taken = takes_local_bodies.then_some(selected_config).flatten();
     if takes_local_bodies {
         merge_local_bodies(ctx, scan, taken, &mut decoded, given_up)?;
+    } else if selected_has_geometry {
+        if let Some(index) = selected_config {
+            let is_active = resolved_active_site.is_some() || Some(index) == active_config;
+            merge_untouched_local_bodies(ctx, scan, index, &mut decoded, given_up, is_active)?;
+        }
     }
     let mut configuration_bodies = Vec::new();
     if let Some(index) = configuration_index(streams[selected].source_stream().as_str()) {
         configuration_bodies.push((index, copy_body_ids(&decoded.bodies)));
     }
     for (site, first, mut alternate) in decoded_sites {
+        let alternate_has_geometry = states_content(&alternate);
         alternate.qualify_ids(ctx, &site)?;
         bind_opaque_geometry(&mut alternate, &streams[first].section.native_id());
         if let Some(index) = configuration_index(streams[first].source_stream().as_str()) {
+            if alternate_has_geometry {
+                merge_untouched_local_bodies(
+                    ctx,
+                    scan,
+                    index,
+                    &mut alternate,
+                    given_up,
+                    Some(index) == active_config,
+                )?;
+            }
             configuration_bodies.push((index, copy_body_ids(&alternate.bodies)));
         }
         // Keep only the selected source's bridge sequence namespace. Alternate
