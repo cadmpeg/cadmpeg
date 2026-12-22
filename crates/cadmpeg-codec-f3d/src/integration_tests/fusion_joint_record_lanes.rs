@@ -95,8 +95,9 @@ fn joint_record_lanes_select_the_joint_kind_and_limits() {
     assert!((maximum - 20.0).abs() < 1e-12);
 }
 
-/// The joints were made in `Component1`, before the later of its components:
-/// each belongs to it and picks the occurrences that it holds.
+/// The joints were made in the component that holds the ten boxes, whose
+/// records precede those of the boxes: each belongs to it and picks the
+/// occurrences that it holds.
 #[test]
 fn joints_made_in_a_component_belong_to_it() {
     let result =
@@ -118,8 +119,8 @@ fn joints_made_in_a_component_belong_to_it() {
         .model
         .product_definitions
         .iter()
-        .find(|definition| definition.label.as_deref() == Some("Component1"))
-        .expect("Component1");
+        .find(|definition| definition.occurrences.len() == 10)
+        .expect("the component that holds the ten boxes");
     assert_eq!(owners, [Some(&component.id); 9]);
     assert!(result
         .report()
@@ -164,8 +165,8 @@ fn only_joint(
     (*component, contexts)
 }
 
-/// The labels of the components that the occurrence path of `context` places.
-fn path_labels(ir: &cadmpeg_ir::document::CadIr, context: Option<&PickContext>) -> Vec<String> {
+/// The names of the components that the occurrence path of `context` places.
+fn path_names(ir: &cadmpeg_ir::document::CadIr, context: Option<&PickContext>) -> Vec<String> {
     let path = match context {
         None => return Vec::new(),
         Some(PickContext::Occurrence(path)) => path,
@@ -188,7 +189,7 @@ fn path_labels(ir: &cadmpeg_ir::document::CadIr, context: Option<&PickContext>) 
                 .product_definitions
                 .iter()
                 .find(|definition| definition.id == *prototype)
-                .and_then(|definition| definition.label.clone())
+                .and_then(|definition| definition.source_name.clone())
                 .unwrap()
         })
         .collect()
@@ -204,16 +205,16 @@ fn a_joint_to_the_origin_of_its_component_picks_there_in_a_file_and_in_an_archiv
     let result = decode(design.to_vec());
     let ir = result.ir();
     let (component, contexts) = only_joint(ir);
-    let label = ir
+    let name = ir
         .model
         .product_definitions
         .iter()
         .find(|definition| Some(&definition.id) == component)
-        .and_then(|definition| definition.label.as_deref());
-    assert_eq!(label, Some("Sub"));
+        .and_then(|definition| definition.source_name.as_deref());
+    assert_eq!(name, Some("Sub"));
     let mut paths = contexts
         .iter()
-        .map(|context| path_labels(ir, context.as_ref()))
+        .map(|context| path_names(ir, context.as_ref()))
         .collect::<Vec<_>>();
     paths.sort();
     assert_eq!(paths, [vec![], vec!["A".to_owned()]]);
@@ -225,7 +226,7 @@ fn a_joint_to_the_origin_of_its_component_picks_there_in_a_file_and_in_an_archiv
     let (_, contexts) = only_joint(ir);
     let mut paths = contexts
         .iter()
-        .map(|context| path_labels(ir, context.as_ref()))
+        .map(|context| path_names(ir, context.as_ref()))
         .collect::<Vec<_>>();
     paths.sort();
     assert_eq!(

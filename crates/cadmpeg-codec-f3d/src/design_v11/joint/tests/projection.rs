@@ -448,13 +448,12 @@ fn linked_root() -> Connector {
 fn a_group_owned_by_a_component_of_a_linked_design_names_that_component() {
     let (definitions, occurrences) = linked_with_component();
     let sub = definition("sub");
-    let cases: [(&str, Option<&ProductDefinitionId>, &[&str], &[&str]); 4] = [
-        ("linked", Some(&sub), &["s"], &["y"]),
-        ("root", Some(&sub), &["m1", "s"], &["m1", "y"]),
-        ("linked", None, &[], &["y"]),
-        ("root", None, &["m1"], &["m1", "y"]),
-    ];
-    for (owner, stated, first, second) in cases {
+    for (owner, stated, first, second) in [
+        ("linked", Some(&sub), path(&["s"]), path(&["y"])),
+        ("root", Some(&sub), path(&["m1", "s"]), path(&["m1", "y"])),
+        ("linked", None, path(&[]), path(&["y"])),
+        ("root", None, path(&["m1"]), path(&["m1", "y"])),
+    ] {
         let group = owned_group(
             &definitions,
             &occurrences,
@@ -462,11 +461,7 @@ fn a_group_owned_by_a_component_of_a_linked_design_names_that_component() {
             stated,
             [linked_root(), below("m1", &["y"])],
         );
-        assert_eq!(
-            group.members,
-            [path(first), path(second)].into(),
-            "{owner} {stated:?}"
-        );
+        assert_eq!(group.members, [first, second].into(), "{owner} {stated:?}");
     }
 }
 

@@ -15,7 +15,9 @@ use cadmpeg_ir::{
 };
 
 use crate::design::decode::{
-    components::decode_local_components, scopes::component_context, sketch_owners,
+    components::{decode_local_components, StreamComponents},
+    scopes::component_context,
+    sketch_owners,
 };
 use crate::design::features;
 use crate::design::parameters::Parameter;
@@ -63,9 +65,9 @@ struct Sources<'a> {
     /// The definition whose collection lists a sketch.
     listed: &'a BTreeMap<SketchId, ProductDefinitionId>,
     implicit_roots: &'a BTreeSet<ProductDefinitionId>,
-    /// The component record that owns each joint and rigid group, by scope id;
-    /// `None` where the scope names none.
-    joints: &'a HashMap<String, Option<u32>>,
+    /// The root entity of the component that owns each joint and rigid group, by
+    /// scope id; `None` where the scope names none.
+    joints: &'a HashMap<String, Option<u64>>,
 }
 
 /// State on each scope of `native` the definition that owns its feature, and
@@ -108,11 +110,14 @@ pub(crate) fn attach(
         },
         losses,
     )?;
-    let joints = component_context::joint_components(
-        scan,
-        &native.design_parameter_scopes,
-        &native.design_types,
-    )?;
+    let joints = root_entities(
+        component_context::joint_components(
+            scan,
+            &native.design_parameter_scopes,
+            &native.design_types,
+        )?,
+        &components,
+    );
     let sources = Sources {
         sketches,
         definitions: &ir.model.product_definitions,
@@ -475,6 +480,28 @@ fn follow_consumed_inputs(
     }
 }
 
+/// The root entity of the naming space that each component definition record of
+/// `owners` binds, by scope id. A naming space, and the records before it, name
+/// their component by that entity.
+fn root_entities(
+    owners: HashMap<String, Option<u32>>,
+    streams: &BTreeMap<String, StreamComponents>,
+) -> HashMap<String, Option<u64>> {
+    owners
+        .into_iter()
+        .map(|(id, definition)| {
+            let entity = definition.and_then(|definition| {
+                streams
+                    .get(native_stream(&id)?)?
+                    .roots
+                    .get(&u64::from(definition))
+                    .map(|component| component.root_entity)
+            });
+            (id, entity)
+        })
+        .collect()
+}
+
 /// Whether the naming spaces in the stream of the scope `id` are those of one
 /// component.
 fn sole_component(native: &F3dNative, id: &str) -> bool {
@@ -505,7 +532,7 @@ fn resolve(
     );
     let namespace = match (sources.joints.get(id), namespace) {
         (Some(Some(component)), Some(ComponentHistoryNamespace::Component(_)) | None) => {
-            Some(ComponentHistoryNamespace::Component(u64::from(*component)))
+            Some(ComponentHistoryNamespace::Component(*component))
         }
         (Some(None), Some(ComponentHistoryNamespace::Component(_)) | None)
             if !sole_component(native, id) =>

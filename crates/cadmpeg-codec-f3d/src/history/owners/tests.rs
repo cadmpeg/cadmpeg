@@ -38,7 +38,7 @@ struct Document {
     listed: BTreeMap<SketchId, ProductDefinitionId>,
     implicit_roots: BTreeSet<ProductDefinitionId>,
     /// The component record of each joint, by scope id.
-    joints: HashMap<String, Option<u32>>,
+    joints: HashMap<String, Option<u64>>,
 }
 
 impl Document {
