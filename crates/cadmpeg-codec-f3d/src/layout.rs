@@ -8727,8 +8727,8 @@ pub(crate) mod rectangular_pattern_direction_record {
     pub(crate) const DISPLACEMENT: usize = 49;
     /// Offset of `zero_run_16` (`bytes[16]`). Spec §Assembly operands.
     pub(crate) const ZERO_RUN_16: usize = 73;
-    /// Offset of `fixed_eight` (`u32`, little-endian). Spec §Assembly operands.
-    pub(crate) const FIXED_EIGHT: usize = 89;
+    /// Offset of `entity_kind` (`u32`, little-endian). Spec §Assembly operands.
+    pub(crate) const ENTITY_KIND: usize = 89;
     /// Offset of `negative_ones` (`f64[3]`, little-endian). Spec §Assembly operands.
     pub(crate) const NEGATIVE_ONES: usize = 93;
     /// Offset of `selection_count` (`u32`, little-endian). Spec §Assembly operands.
@@ -9109,6 +9109,32 @@ pub(crate) mod rectangular_pattern_payload_distribution {
     pub(crate) const DISTANCE_TYPE: usize = 24;
     /// Offset of `entry_count` (`u32`, little-endian). Spec §Assembly operands.
     pub(crate) const ENTRY_COUNT: usize = 25;
+}
+
+/// Byte offsets for the `rectangular_pattern_older_payload_prefix` record.
+///
+/// Spec §Assembly operands. Record length 125 B.
+///
+/// ```text
+/// Offsets are those of the plain reference spelling. The typed spelling moves every field after a reference 40 bytes later.
+/// ```
+pub(crate) mod rectangular_pattern_older_payload_prefix {
+    /// Offset of `v_direction` (`f64[3]`, little-endian). Spec §Assembly operands.
+    pub(crate) const V_DIRECTION: usize = 55;
+}
+
+/// Byte offsets for the `rectangular_pattern_older_payload_distribution` record.
+///
+/// Spec §Assembly operands. Record length 17 B.
+///
+/// ```text
+/// Offsets are relative to the byte after the leading zero byte or V-direction reference. Each body reference moves every field after `body_count` by its length.
+/// ```
+pub(crate) mod rectangular_pattern_older_payload_distribution {
+    /// Offset of `compute_option` (`u32`, little-endian). Spec §Assembly operands.
+    pub(crate) const COMPUTE_OPTION: usize = 4;
+    /// Offset of `distance_type` (`u8`). Spec §Assembly operands.
+    pub(crate) const DISTANCE_TYPE: usize = 12;
 }
 
 /// Byte offsets for the `rectangular_pattern_payload_suffix` record.
