@@ -425,14 +425,45 @@ struct RgbaOwnerSpec<'a> {
     visual_guid: &'a str,
 }
 
+/// The body maps of a synthetic Design stream. Each map that is present names
+/// its own two-body blob.
+struct RgbaBodyMaps<'a> {
+    modern: Option<&'a [(u64, u64)]>,
+    snapshot: Option<&'a [(u64, u64)]>,
+}
+
 fn synthetic_rgba_f3d(
     body_map_pairs: &[(u64, u64)],
     owners: &[RgbaOwnerSpec<'_>],
     protein_zip: &[u8],
 ) -> Vec<u8> {
+    synthetic_rgba_f3d_with_maps(
+        &RgbaBodyMaps {
+            modern: Some(body_map_pairs),
+            snapshot: None,
+        },
+        owners,
+        protein_zip,
+    )
+}
+
+fn push_map_pairs(bulk: &mut Vec<u8>, pairs: &[(u64, u64)]) {
+    bulk.extend_from_slice(&u32::try_from(pairs.len()).unwrap().to_le_bytes());
+    for (selector, entity_suffix) in pairs {
+        bulk.extend_from_slice(&selector.to_le_bytes());
+        bulk.extend_from_slice(&entity_suffix.to_le_bytes());
+    }
+}
+
+fn synthetic_rgba_f3d_with_maps(
+    maps: &RgbaBodyMaps<'_>,
+    owners: &[RgbaOwnerSpec<'_>],
+    protein_zip: &[u8],
+) -> Vec<u8> {
     use crate::design::body::{
         BODY_MAP_CARRIER_BASE_TYPE_GUID, BODY_MAP_CARRIER_TYPE_GUID, BODY_MAP_CARRIER_TYPE_VERSION,
-        GENERATED_BODY_MAP_ZERO_PREFIX_LEN,
+        GENERATED_BODY_MAP_ZERO_PREFIX_LEN, SNAPSHOT_BODY_LIST_TYPE_GUID,
+        SNAPSHOT_BODY_MAP_CARRIER_TYPE_GUID,
     };
     use crate::records::entity_header::DESIGN_MODULE_BODY;
     use crate::records::presentation::{
@@ -444,18 +475,36 @@ fn synthetic_rgba_f3d(
 
     let mut bulk = Vec::new();
     let mut records = Vec::new();
-    records.push((899_u64, u64::try_from(bulk.len()).unwrap()));
-    lp_ascii(&mut bulk, "257");
-    bulk.extend_from_slice(&899_u32.to_le_bytes());
-    bulk.extend_from_slice(&[0; GENERATED_BODY_MAP_ZERO_PREFIX_LEN]);
-    bulk.extend_from_slice(&u32::try_from(body_map_pairs.len()).unwrap().to_le_bytes());
-    for (asm_key, entity_suffix) in body_map_pairs {
-        bulk.extend_from_slice(&asm_key.to_le_bytes());
-        bulk.extend_from_slice(&entity_suffix.to_le_bytes());
+    let mut modern_entities = Vec::new();
+    let mut snapshot_entities = Vec::new();
+    let mut snapshot_lists = Vec::new();
+    let mut blobs = Vec::new();
+    if let Some(pairs) = maps.modern {
+        modern_entities.push(899_u64);
+        blobs.push("BREP.synthetic.smbh");
+        records.push((899_u64, u64::try_from(bulk.len()).unwrap()));
+        lp_ascii(&mut bulk, "257");
+        bulk.extend_from_slice(&899_u32.to_le_bytes());
+        bulk.extend_from_slice(&[0; GENERATED_BODY_MAP_ZERO_PREFIX_LEN]);
+        push_map_pairs(&mut bulk, pairs);
+        bulk.extend_from_slice(&1793_u64.to_le_bytes());
+        bulk.extend_from_slice(&0_u32.to_le_bytes());
+        lp_utf16(&mut bulk, "BREP.synthetic.smbh");
     }
-    bulk.extend_from_slice(&1793_u64.to_le_bytes());
-    bulk.extend_from_slice(&0_u32.to_le_bytes());
-    lp_utf16(&mut bulk, "BREP.synthetic.smbh");
+    if let Some(pairs) = maps.snapshot {
+        snapshot_entities.push(890_u64);
+        snapshot_lists.push(891_u64);
+        blobs.push("BREP.snapshot.smb");
+        records.push((890_u64, u64::try_from(bulk.len()).unwrap()));
+        lp_ascii(&mut bulk, "260");
+        bulk.extend_from_slice(&890_u64.to_le_bytes());
+        bulk.extend_from_slice(&[0; 6]);
+        push_reference_u64(&mut bulk, 891);
+        push_map_pairs(&mut bulk, pairs);
+        push_reference_u64(&mut bulk, 7);
+        bulk.push(0);
+        lp_utf16(&mut bulk, "BREP.snapshot.smb");
+    }
 
     let mut owner_entities = Vec::new();
     let mut scene_nodes = Vec::new();
@@ -498,7 +547,7 @@ fn synthetic_rgba_f3d(
                 BODY_MAP_CARRIER_BASE_TYPE_GUID,
                 BODY_MAP_CARRIER_TYPE_VERSION,
                 DESIGN_MODULE_BODY,
-                &[899],
+                &modern_entities,
             ),
             (
                 BREP_CONTAINER_TYPE_GUID,
@@ -514,6 +563,20 @@ fn synthetic_rgba_f3d(
                 "",
                 &scene_nodes,
             ),
+            (
+                SNAPSHOT_BODY_MAP_CARRIER_TYPE_GUID,
+                BODY_MAP_CARRIER_BASE_TYPE_GUID,
+                1,
+                DESIGN_MODULE_BODY,
+                &snapshot_entities,
+            ),
+            (
+                SNAPSHOT_BODY_LIST_TYPE_GUID,
+                "",
+                0,
+                DESIGN_MODULE_BODY,
+                &snapshot_lists,
+            ),
         ],
         &records,
     );
@@ -522,12 +585,14 @@ fn synthetic_rgba_f3d(
     let smbh = crate::test_support::smbh_geometry_fixture::synthetic_two_body_smbh([42, 43]);
     let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
     crate::test_support::manifest_fixture::write_synthetic_manifests(&mut zip, stored);
-    zip.start_file(
-        "FusionAssetName[Active]/Breps.BlobParts/BREP.synthetic.smbh",
-        stored,
-    )
-    .unwrap();
-    zip.write_all(&smbh).unwrap();
+    for blob in blobs {
+        zip.start_file(
+            format!("FusionAssetName[Active]/Breps.BlobParts/{blob}"),
+            stored,
+        )
+        .unwrap();
+        zip.write_all(&smbh).unwrap();
+    }
     zip.start_file(
         "FusionAssetName[Active]/ProteinAssets.BlobParts/ProteinAsset.0.protein",
         stored,
@@ -543,8 +608,7 @@ fn synthetic_rgba_f3d(
     zip.finish().unwrap().into_inner()
 }
 
-#[test]
-fn rgba_body_presentation_owners_bind_two_bodies_appearances_and_physical_materials() {
+fn assert_two_rgba_owners_bind(maps: &RgbaBodyMaps<'_>) {
     let vis1 = "11111111-2222-3333-4444-555555555501";
     let vis2 = "11111111-2222-3333-4444-555555555502";
     let phys1 = "22222222-2222-3333-4444-555555555501";
@@ -562,8 +626,8 @@ fn rgba_body_presentation_owners_bind_two_bodies_appearances_and_physical_materi
             (phys2, "PrismMaterial-033", "Aluminum 6061", aspect2, 2700.0),
         ],
     );
-    let f3d = synthetic_rgba_f3d(
-        &[(42, 985), (43, 987)],
+    let f3d = synthetic_rgba_f3d_with_maps(
+        maps,
         &[
             RgbaOwnerSpec {
                 entity: 985,
@@ -586,6 +650,7 @@ fn rgba_body_presentation_owners_bind_two_bodies_appearances_and_physical_materi
     );
 
     let result = crate::test_support::native_fixture::decode_full(&f3d);
+    assert_eq!(owner_losses(&result), 0);
     let model = &result.ir().model;
     assert_eq!(result.ir().geometry.bodies.len(), 2);
     assert_eq!(model.appearance_bindings.len(), 2);
@@ -638,6 +703,90 @@ fn rgba_body_presentation_owners_bind_two_bodies_appearances_and_physical_materi
         }
     }
     assert_eq!(f3d_native(result.ir()).design_material_assignments.len(), 2);
+}
+
+#[test]
+fn rgba_body_presentation_owners_bind_two_bodies_appearances_and_physical_materials() {
+    assert_two_rgba_owners_bind(&RgbaBodyMaps {
+        modern: Some(&[(42, 985), (43, 987)]),
+        snapshot: None,
+    });
+}
+
+#[test]
+fn presentation_owners_bind_through_the_snapshot_maps_of_a_stream_without_a_modern_map() {
+    assert_two_rgba_owners_bind(&RgbaBodyMaps {
+        modern: None,
+        snapshot: Some(&[(42, 985), (43, 987)]),
+    });
+}
+
+#[test]
+fn a_snapshot_map_beside_a_modern_map_joins_no_presentation_owner() {
+    let result = decode_one_rgba_owner(&RgbaBodyMaps {
+        modern: Some(&[(42, 987)]),
+        snapshot: Some(&[(42, 985)]),
+    });
+    assert_binds_nothing(&result);
+    assert_eq!(owner_losses(&result), 1);
+}
+
+#[test]
+fn a_suffix_in_two_snapshot_pairs_binds_nothing_and_keeps_the_bodies() {
+    let result = decode_one_rgba_owner(&RgbaBodyMaps {
+        modern: None,
+        snapshot: Some(&[(42, 985), (43, 985)]),
+    });
+    assert_eq!(result.ir().geometry.bodies.len(), 2);
+    assert_binds_nothing(&result);
+    assert_eq!(owner_losses(&result), 1);
+}
+
+type Decoded = cadmpeg_ir::codec::DecodeResult;
+
+fn owner_losses(result: &Decoded) -> usize {
+    result
+        .report()
+        .losses
+        .iter()
+        .filter(|loss| loss.code == F3dLossCode::BodyPresentationOwnerUnresolved.kind())
+        .count()
+}
+
+fn assert_binds_nothing(result: &Decoded) {
+    let model = &result.ir().model;
+    assert!(model.appearance_bindings.is_empty());
+    assert!(model.physical_materials.is_empty());
+    assert!(model.mass_properties.is_empty());
+    assert!(result
+        .ir()
+        .geometry
+        .bodies
+        .iter()
+        .all(|body| body.name.is_none()));
+}
+
+/// Decode a design whose one presentation owner has the entity suffix 985.
+fn decode_one_rgba_owner(maps: &RgbaBodyMaps<'_>) -> Decoded {
+    let vis = "11111111-2222-3333-4444-555555555521";
+    let phys = "22222222-2222-3333-4444-555555555521";
+    let aspect = "33333333-2222-3333-4444-555555555521";
+    let protein = synthetic_rgba_protein_zip(
+        &[(vis, "Steel Satin", [0.2, 0.4, 0.6, 1.0])],
+        &[(phys, "PrismMaterial-018", "Tool Steel", aspect, 7850.0)],
+    );
+    crate::test_support::native_fixture::decode_full(&synthetic_rgba_f3d_with_maps(
+        maps,
+        &[RgbaOwnerSpec {
+            entity: 985,
+            rgba: [0.2, 0.4, 0.6, 1.0],
+            phys_guid: phys,
+            phys_token: "PrismMaterial-018",
+            body_name: "Plate",
+            visual_guid: vis,
+        }],
+        &protein,
+    ))
 }
 
 #[test]

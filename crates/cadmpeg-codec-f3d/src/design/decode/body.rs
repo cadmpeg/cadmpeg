@@ -917,17 +917,36 @@ fn body_map_carriers(
     Ok(out)
 }
 
+/// The pairs of the body maps that select the model bodies of a Design
+/// `BulkStream`, for the join of a body-presentation owner by entity suffix.
+///
+/// An entity suffix that more than one selected snapshot pair stores names no
+/// pair.
 pub(crate) fn body_bindings(
     bytes: &[u8],
     meta: &crate::metastream::MetaStream,
 ) -> Result<Vec<BodyBinding>, CodecError> {
-    let records = body_map_records(bytes, meta)?;
-
-    let mut bindings = Vec::new();
-    for record in records {
-        bindings.extend(record.bindings);
+    let modern = body_map_records(bytes, meta)?;
+    let Some(snapshots) = selected_snapshot_records(bytes, meta, &modern)? else {
+        return Ok(record_bindings(modern));
+    };
+    let mut bindings = record_bindings(snapshots);
+    let mut seen = HashSet::new();
+    let mut repeated = HashSet::new();
+    for binding in &bindings {
+        if !seen.insert(binding.entity_suffix) {
+            repeated.insert(binding.entity_suffix);
+        }
     }
+    bindings.retain(|binding| !repeated.contains(&binding.entity_suffix));
     Ok(bindings)
+}
+
+fn record_bindings(records: Vec<BodyMapRecord>) -> Vec<BodyBinding> {
+    records
+        .into_iter()
+        .flat_map(|record| record.bindings)
+        .collect()
 }
 
 fn selected_body_map_records(
@@ -935,12 +954,20 @@ fn selected_body_map_records(
     meta: &crate::metastream::MetaStream,
 ) -> Result<Vec<BodyMapRecord>, CodecError> {
     let modern = body_map_records(bytes, meta)?;
+    Ok(selected_snapshot_records(bytes, meta, &modern)?.unwrap_or(modern))
+}
+
+/// The snapshot body-map records when they select the model bodies of the
+/// stream, and `None` when the modern records do.
+fn selected_snapshot_records(
+    bytes: &[u8],
+    meta: &crate::metastream::MetaStream,
+    modern: &[BodyMapRecord],
+) -> Result<Option<Vec<BodyMapRecord>>, CodecError> {
     if modern.is_empty() {
-        snapshot_body_map_records(bytes, meta)
-    } else if let Some(edited) = edited_base_feature_snapshot_records(bytes, meta, &modern)? {
-        Ok(edited)
+        snapshot_body_map_records(bytes, meta).map(Some)
     } else {
-        Ok(modern)
+        edited_base_feature_snapshot_records(bytes, meta, modern)
     }
 }
 

@@ -2673,7 +2673,7 @@ fn resolve_body_physical_materials(
                 unique_body_map_pair_indexed(body_map, presentation.entity_suffix, owner_kind)?
             else {
                 losses.push(F3dLossCode::BodyPresentationOwnerUnresolved.note(format!(
-                    "Body-presentation owner entity suffix {} in {}:{} resolves to no body-map entry; appearance, physical material, and display name stay unbound.",
+                    "Body-presentation owner entity suffix {} in {}:{} resolves to no single body-map pair; appearance, physical material, and display name stay unbound.",
                     presentation.entity_suffix, stream.stream, presentation.byte_offset
                 )));
                 continue;
