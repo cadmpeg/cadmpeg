@@ -2,6 +2,7 @@
 //! Decoding of sketches that were solved again after their last edit.
 #![allow(clippy::indexing_slicing)]
 use cadmpeg_core::json;
+use cadmpeg_core::serde_erase::json;
 use serde_json::Value;
 
 use crate::test_support::{fixture, review};
