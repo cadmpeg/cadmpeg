@@ -947,3 +947,126 @@ fn region_refuses_construction_boundary_tangent_ambiguity_and_overlapping_interi
         ro.report().losses
     );
 }
+
+fn assigned_values(variables: &[(&str, &str, &str, &str)], rows: &Value) -> Vec<(String, Value)> {
+    let bytes = edit_members(&fixture("plate-fillet"), |members| {
+        let mut features: Value =
+            json::from_slice(members.get("partstudios/studio/features.json").unwrap()).unwrap();
+        for (index, (name, kind, key, expression)) in variables.iter().enumerate() {
+            features["features"].as_array_mut().unwrap().push(json!({
+                "featureId": format!("assign-{index}"), "featureType": "assignVariable",
+                "name": format!("Assign {index}"),
+                "parameters": [
+                    {"parameterId": "mode", "value": "ASSIGNED"},
+                    {"parameterId": "variableType", "value": kind},
+                    {"parameterId": "name", "value": name},
+                    {"parameterId": key, "expression": expression, "value": 0.0, "units": ""}
+                ]
+            }));
+        }
+        members.insert(
+            "partstudios/studio/features.json".into(),
+            json::to_vec(&features).unwrap(),
+        );
+        members.insert(
+            "partstudios/studio/variables.json".into(),
+            json::to_vec(&json!({"variables": rows})).unwrap(),
+        );
+    });
+    let result = review::decode(&bytes);
+    let values = json::to_value(&result.ir().design.parameters)
+        .unwrap()
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|parameter| {
+            variables
+                .iter()
+                .any(|(name, ..)| parameter["name"] == *name)
+        })
+        .map(|parameter| {
+            (
+                parameter["name"].as_str().unwrap().to_owned(),
+                parameter.get("value").cloned().unwrap_or(Value::Null),
+            )
+        })
+        .collect();
+    review::validate(result);
+    values
+}
+
+#[test]
+fn a_stored_zero_beside_an_expression_is_not_the_variable_value() {
+    let count = ("count", "NUMBER", "numberValue", "3");
+    let values = assigned_values(&[count], &json!([]));
+    assert_eq!(values, [("count".to_owned(), Value::Null)]);
+}
+
+#[test]
+fn the_variable_table_gives_the_value_of_a_length_without_a_unit() {
+    let values = assigned_values(
+        &[
+            ("count", "NUMBER", "numberValue", "3"),
+            ("gap", "LENGTH", "lengthValue", "2"),
+        ],
+        &json!([
+            {"name": "count", "type": "NUMBER", "value": "3", "expression": "3"},
+            {"name": "gap", "type": "LENGTH", "value": "0.0508 meter", "expression": "2"}
+        ]),
+    );
+    let number = |name: &str| {
+        values
+            .iter()
+            .find(|(found, _)| found == name)
+            .and_then(|(_, value)| value["value"].as_f64())
+            .unwrap_or_else(|| panic!("{name}: {values:?}"))
+    };
+    assert!((number("count") - 3.0).abs() < 1e-12);
+    assert!((number("gap") - 50.8).abs() < 1e-9);
+}
+
+#[test]
+fn the_variable_table_gives_no_value_to_a_name_that_two_features_assign() {
+    let values = assigned_values(
+        &[
+            ("gap", "LENGTH", "lengthValue", "2"),
+            ("gap", "LENGTH", "lengthValue", "3"),
+        ],
+        &json!([{"name": "gap", "type": "LENGTH", "value": "0.0762 meter", "expression": "3"}]),
+    );
+    assert!(!values.is_empty());
+    assert!(
+        values.iter().all(|(_, value)| value.is_null()),
+        "{values:?}"
+    );
+}
+
+#[test]
+fn a_table_variable_keeps_a_true_zero() {
+    let bytes = edit_members(&fixture("plate-fillet"), |members| {
+        members.insert(
+            "partstudios/studio/variables.json".into(),
+            json::to_vec(&json!({"variables": [
+                {"name": "gap", "type": "LENGTH", "value": "0.0 meter", "expression": "0 mm"}
+            ]}))
+            .unwrap(),
+        );
+    });
+    let result = review::decode(&bytes);
+    let gap = result
+        .ir()
+        .design
+        .parameters
+        .iter()
+        .find(|parameter| {
+            parameter
+                .name
+                .as_ref()
+                .is_some_and(|name| name.as_str() == "gap")
+        })
+        .unwrap();
+    assert_eq!(
+        json::to_value(gap).unwrap()["value"]["value"].as_f64(),
+        Some(0.0)
+    );
+}

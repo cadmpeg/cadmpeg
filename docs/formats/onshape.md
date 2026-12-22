@@ -1518,6 +1518,12 @@ does not list, or that two features assign, has no `position`. Without a
 captured table, `position` of an assigned variable is the position of its
 feature in the history.
 
+A quantity row with an `expression` stores `value` `0.0` as a placeholder. The
+decoder does not read that zero as the evaluated value. A variable that one
+unsuppressed feature assigns takes its evaluated value from its row in the Part
+Studio table. The table states the last value only, so a name that two features
+assign takes no value from it.
+
 ### Malformed history records
 
 A `booleanScope` whose `queries` value is not a list stays native and charges

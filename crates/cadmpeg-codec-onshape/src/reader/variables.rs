@@ -58,13 +58,13 @@ pub(super) fn timeline_defined_names(
     folder: &str,
     prefix: &str,
     features: &[Value],
-) -> BTreeSet<String> {
-    let mut names = BTreeSet::new();
+) -> BTreeMap<String, usize> {
+    let mut names = BTreeMap::new();
     for feature in features {
         let kind = feature.get("featureType").and_then(Value::as_str);
         if kind == Some("assignVariable") {
             if let Some(name) = features::value(feature, "name").filter(|n| !n.trim().is_empty()) {
-                names.insert(name.to_owned());
+                *names.entry(name.to_owned()).or_default() += 1;
             }
         } else if is_reference(feature) {
             let spec = reference_spec(feature);
@@ -74,7 +74,7 @@ pub(super) fn timeline_defined_names(
                         Some(ns) => format!("{ns}.{name}"),
                         None => name.clone(),
                     };
-                    names.insert(bound);
+                    *names.entry(bound).or_default() += 1;
                 }
             } else if let Ok(resolved) = find_table(bundle, manifest, folder, prefix, &spec) {
                 if let Ok(table) = parse_table(resolved.table) {
@@ -83,7 +83,7 @@ pub(super) fn timeline_defined_names(
                             Some(ns) => format!("{ns}.{}", entry.name),
                             None => entry.name,
                         };
-                        names.insert(bound);
+                        *names.entry(bound).or_default() += 1;
                     }
                 }
             }
@@ -96,7 +96,7 @@ pub(super) fn load_local_table(
     bundle: &Bundle<'_>,
     prefix: &str,
     eid: &str,
-    timeline_names: &BTreeSet<String>,
+    timeline_names: &BTreeMap<String, usize>,
     history: &mut History,
     sources: &mut Sources<'_>,
     report: &mut Report,
@@ -114,7 +114,7 @@ pub(super) fn load_local_table(
         return;
     };
     for dup in &parsed.ambiguous {
-        if !timeline_names.contains(dup) {
+        if !timeline_names.contains_key(dup) {
             history.unresolved.insert(dup.clone());
             sources
                 .ambiguous_variables
@@ -132,13 +132,20 @@ pub(super) fn load_local_table(
             continue;
         }
         sources.variable_rows.insert(entry.name.clone(), index);
-        if timeline_names.contains(&entry.name) {
+        if let Some(assignments) = timeline_names.get(&entry.name) {
+            if *assignments == 1 {
+                history
+                    .tabled
+                    .insert(entry.name, (entry.dimension, entry.value));
+            }
             continue;
         }
         let Ok(id) = parameter::mint(&format!("local-table:{}:{index}:{}", eid, entry.name)) else {
             continue;
         };
-        let row = Row::new(&entry.raw_row, entry.dimension, 0, index).with_pre_timeline();
+        let row = Row::new(&entry.raw_row, entry.dimension, 0, index)
+            .with_value(Some(entry.value))
+            .with_pre_timeline();
         let parameter = Parameter {
             id,
             owner: None,
@@ -275,7 +282,8 @@ pub(super) fn map_reference(
                     source_name: entry.name,
                 }),
             },
-            row: Row::new(&entry.raw_row, entry.dimension, ordinal, index),
+            row: Row::new(&entry.raw_row, entry.dimension, ordinal, index)
+                .with_value(Some(entry.value)),
         };
         staged.parameters.push(parameter);
     }
