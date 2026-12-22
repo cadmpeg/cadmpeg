@@ -16,6 +16,8 @@ mod format;
 mod identify;
 mod registry;
 mod scan;
+#[cfg(feature = "step")]
+mod step_shells;
 #[doc(hidden)]
 pub use scan::{scan_design, scan_design_as};
 mod views;

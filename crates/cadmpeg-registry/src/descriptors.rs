@@ -468,7 +468,7 @@ writable!(
     || Box::new(cadmpeg_codec_step::StepCodec::default()),
     &["step", "stp"],
     OutputPhysics::Text,
-    || Box::new(cadmpeg_codec_step::StepCodec::default())
+    || Box::new(crate::step_shells::StepWriter)
 );
 #[cfg(feature = "iges")]
 writable!(

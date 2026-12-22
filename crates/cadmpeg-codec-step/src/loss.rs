@@ -350,6 +350,9 @@ pub(crate) enum StepLossCode {
     RegionNoWritableOuterShell,
     /// A region omitted a void shell with no writable faces.
     RegionOmittedVoidShell,
+    /// The shell roles of a solid region are not established, so its first
+    /// shell was written as the outer shell and each later one as a void.
+    RegionShellOrderAssumed,
     /// A solid region was written as a surface model because its shells are open.
     RegionSolidReducedToSheet,
     /// Vertices of unwritable topology were retained as standalone points.
@@ -681,6 +684,7 @@ impl StepLossCode {
             Self::ProceduralDefinitionNotWritten => "geometry.procedural-definition-not-written",
             Self::RegionNoWritableOuterShell => "topology.region-no-writable-outer-shell",
             Self::RegionOmittedVoidShell => "topology.region-omitted-void-shell",
+            Self::RegionShellOrderAssumed => "topology.region-shell-order-assumed",
             Self::RegionSolidReducedToSheet => "topology.region-solid-reduced-to-sheet",
             Self::RegionVerticesRecovered => "topology.region-vertices-recovered",
             Self::RegionEdgesRecovered => "topology.region-edges-recovered",
@@ -880,6 +884,7 @@ impl StepLossCode {
             | Self::DeclaredMeasureNotWritten
             | Self::DeclaredMeasurePrecisionOmitted => LossTaxonomy::AttributesNotTransferred,
             Self::PlacementReferenceInferred => LossTaxonomy::CarrierAxisInferred,
+            Self::RegionShellOrderAssumed => LossTaxonomy::TopologyGaugeSubstituted,
             Self::ConflictingRepresentationUnits
             | Self::UncertaintyLengthAmbiguous
             | Self::UncertaintyLengthUnresolved
@@ -1237,6 +1242,7 @@ mod tests {
                 "geometry.procedural-definition-not-written",
                 "topology.region-no-writable-outer-shell",
                 "topology.region-omitted-void-shell",
+                "topology.region-shell-order-assumed",
                 "topology.region-solid-reduced-to-sheet",
                 "topology.region-vertices-recovered",
                 "topology.region-edges-recovered",

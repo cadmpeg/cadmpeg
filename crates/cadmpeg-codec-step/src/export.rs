@@ -33,7 +33,7 @@ use cadmpeg_ir::CadIr;
 
 use crate::geometry;
 use crate::loss::StepLossCode;
-use crate::options::{StepSchema, StepWriteOptions};
+use crate::options::{RegionShells, ShellRoles, StepSchema, StepWriteOptions};
 use crate::writer::{refs, string, Emitter, Ref};
 
 mod closed_surfaces;
@@ -269,6 +269,7 @@ fn write_step_outcome_inner(
     }
     b.model_name = &opts.product_name;
     b.preserve_source_product_ids = opts.preserve_source_product_ids;
+    b.region_shells = &opts.region_shells;
     b.cage_bodies = cage_bodies;
     if let Some(note) = dangling {
         b.losses.push(note);
@@ -576,10 +577,37 @@ impl<H: Sync, T: Send> Helices<'_, H, T> {
     }
 }
 
+/// One shape item to write: a region, or one solid of a region whose shell
+/// roles the caller states.
+#[derive(Clone, Copy)]
+struct RegionItem<'a> {
+    region: &'a cadmpeg_ir::topology::Region,
+    /// The outer shell and the voids of the solid.
+    solid: Option<&'a [ShellId]>,
+}
+
+impl<'a> RegionItem<'a> {
+    fn complete_shells(
+        &self,
+        children: &cadmpeg_ir::topology::ChildLists<'a>,
+    ) -> Option<&'a [ShellId]> {
+        self.solid.or_else(|| children.complete_shells(self.region))
+    }
+}
+
+/// Whether `solids` lists each of `shells` once and no solid is empty.
+fn lists_every_shell_once(solids: &[Vec<ShellId>], shells: &[ShellId]) -> bool {
+    let listed: BTreeSet<&ShellId> = solids.iter().flatten().collect();
+    solids.iter().all(|solid| !solid.is_empty())
+        && solids.iter().map(Vec::len).sum::<usize>() == listed.len()
+        && listed == shells.iter().collect()
+}
+
 pub(crate) struct Builder<'a> {
     tables: face_emit::ModelTables<'a>,
     model_name: &'a str,
     preserve_source_product_ids: bool,
+    region_shells: &'a [RegionShells],
     /// The bodies of the input that hold only the omitted cages.
     cage_bodies: Vec<cadmpeg_ir::ids::BodyId>,
     emitter: Emitter,
@@ -1337,6 +1365,7 @@ impl<'a> Builder<'a> {
             approximations: approximation::Approximator::new(ir, context),
             model_name: "cadmpeg_model",
             preserve_source_product_ids: false,
+            region_shells: &[],
             cage_bodies: Vec::new(),
             emitter: Emitter::for_schema(schema),
             losses: Vec::new(),
@@ -2987,10 +3016,63 @@ impl<'a> Builder<'a> {
         self.emit_shape_items_parallel(context, workers)
     }
 
-    fn emit_shape_items_serial(&mut self, context: Ref) -> Vec<Ref> {
+    /// The shape items of the document in region order. A solid region whose
+    /// shell roles are stated gives one item for each of its solids.
+    fn region_items(&mut self) -> Vec<RegionItem<'a>> {
+        let regions = &self.tables.ir.geometry.regions;
+        let stated: FastMap<&str, &'a ShellRoles> = self
+            .region_shells
+            .iter()
+            .map(|entry| (entry.region.as_str(), &entry.roles))
+            .collect();
+        let mut items = Vec::with_capacity(regions.len());
+        for region in regions {
+            let whole = RegionItem {
+                region,
+                solid: None,
+            };
+            let written_as_solid = !self.omitted_prototype_bodies.contains(&region.body)
+                && self
+                    .bodies
+                    .get(region.body.as_str())
+                    .is_some_and(|body| body.kind == BodyKind::Solid);
+            let reason = match stated.get(region.id.as_str()).copied() {
+                Some(ShellRoles::Solids(solids)) if written_as_solid => {
+                    if self
+                        .children
+                        .complete_shells(region)
+                        .is_some_and(|shells| lists_every_shell_once(solids, shells))
+                    {
+                        items.extend(solids.iter().map(|solid| RegionItem {
+                            region,
+                            solid: Some(solid),
+                        }));
+                        continue;
+                    }
+                    "the stated solids do not list each shell of the region once"
+                }
+                Some(ShellRoles::Undecided(reason)) if written_as_solid => reason.as_str(),
+                _ => {
+                    items.push(whole);
+                    continue;
+                }
+            };
+            self.loss(
+                StepLossCode::RegionShellOrderAssumed,
+                format!(
+                    "region {} was written with its first shell as the outer shell and each later shell as a void, because {reason}",
+                    region.id
+                ),
+            );
+            items.push(whole);
+        }
+        items
+    }
+
+    fn emit_shape_items_serial(&mut self, regions: &[RegionItem<'a>], context: Ref) -> Vec<Ref> {
         let mut items = Vec::new();
-        let ir = self.ir;
-        for region in &ir.geometry.regions {
+        for item in regions {
+            let region = item.region;
             self.emitter.write_for(Some(region.body.as_str()));
             if self.omitted_prototype_bodies.contains(&region.body) {
                 continue;
@@ -2998,7 +3080,7 @@ impl<'a> Builder<'a> {
             // §3.4: a region that is marked, or that holds a marked shell or
             // a partial face, is written as its stated shells and never as a
             // solid.
-            let complete = self.children.complete_shells(region);
+            let complete = item.complete_shells(&self.children);
             let stated: Vec<ShellId>;
             let region_shells = match complete {
                 Some(shells) => shells,
@@ -3082,7 +3164,13 @@ impl<'a> Builder<'a> {
                     .push(item);
                 continue;
             }
-            self.emit_brep_region_serial(region, region_shells, context, &mut items);
+            self.emit_brep_region_serial(
+                region,
+                region_shells,
+                complete.is_none(),
+                context,
+                &mut items,
+            );
         }
         self.emitter.write_for(None);
         items
@@ -3092,11 +3180,10 @@ impl<'a> Builder<'a> {
         &mut self,
         region: &'a cadmpeg_ir::topology::Region,
         region_shells: &[ShellId],
+        partial: bool,
         context: Ref,
         items: &mut Vec<Ref>,
     ) {
-        let complete = self.children.complete_shells(region);
-        let partial = complete.is_none();
         let body_kind = self
             .bodies
             .get(region.body.as_str())
@@ -3113,8 +3200,8 @@ impl<'a> Builder<'a> {
             self.empty_regions.insert(region.id.as_str().to_owned());
             return;
         };
-        if let (true, Some(shells)) = (closed, complete) {
-            self.split_non_manifold_edges(shells);
+        if closed && !partial {
+            self.split_non_manifold_edges(region_shells);
         }
         let outer = self.emit_shell_serial(outer_id.as_str(), closed, false);
         if outer.is_none() && !self.is_zero_area_shell(outer_id.as_str()) {
@@ -6470,6 +6557,8 @@ mod non_manifold_tests;
 mod parallel_tests;
 #[cfg(test)]
 mod partial_tests;
+#[cfg(test)]
+mod shell_role_tests;
 
 /// A seam ring written as a `VERTEX_LOOP`: its pole, the carriers it leaves
 /// out, and the points of its other poles.
