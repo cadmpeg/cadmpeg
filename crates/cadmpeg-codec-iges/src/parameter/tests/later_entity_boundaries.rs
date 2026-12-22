@@ -1,8 +1,8 @@
+use super::assert_no_groups;
+use super::assert_sole_groups;
 use super::integer_parameter_record;
 use super::token_parameter_record;
-use crate::parameter::analyze_trailing_pointer_groups_for_global_table;
 use crate::parameter::analyze_trailing_pointer_groups_with_records_for_global_table;
-use crate::parameter::entity_primary_end;
 use crate::parameter::entity_primary_end_with_records;
 use crate::parameter::groups_for_candidate;
 use crate::parameter::structural_pointer_group_candidates;
@@ -61,21 +61,8 @@ fn type308_malformed_counts_or_spans_do_not_enable_generic_recovery() {
         ],
     ];
     for values in malformed {
-        let analysis_record = token_parameter_record(11, values);
-        let analysis = analyze_trailing_pointer_groups_for_global_table(
-            &analysis_record,
-            &directory,
-            crate::global::GlobalTable::V5Later,
-        );
-        assert_eq!(
-            analysis.candidate_count(
-                &analysis_record,
-                entity_primary_end(&analysis_record, &directory)
-            ),
-            0
-        );
-        assert_eq!(analysis.valid_candidate_count(), 0);
-        assert!(analysis.groups().is_none());
+        let record = token_parameter_record(11, values);
+        assert_no_groups(&record, &directory);
     }
 }
 
@@ -106,24 +93,8 @@ fn type302_entity_table_boundary_follows_variable_class_grammar() {
         }
         values.extend([1_i64.into(), 1_i64.into(), 1_i64.into(), 5_i64.into()]);
 
-        let analysis_record = token_parameter_record(11, values);
-        let analysis = analyze_trailing_pointer_groups_for_global_table(
-            &analysis_record,
-            &directory,
-            crate::global::GlobalTable::V5Later,
-        );
-        assert_eq!(
-            analysis.candidate_count(
-                &analysis_record,
-                entity_primary_end(&analysis_record, &directory)
-            ),
-            1
-        );
-        assert_eq!(analysis.valid_candidate_count(), 1);
-        let groups = analysis.groups().expect("Type 302 table boundary");
-        assert_eq!(groups.token_start, expected_start);
-        assert_eq!(groups.associations().copied().collect::<Vec<_>>(), vec![1]);
-        assert_eq!(groups.properties().copied().collect::<Vec<_>>(), vec![5]);
+        let record = token_parameter_record(11, values);
+        assert_sole_groups(&record, &directory, expected_start, &[1], &[5]);
     }
 }
 
@@ -151,20 +122,7 @@ fn type302_table_boundary_precedes_valid_generic_alternative() {
         .collect::<Vec<_>>();
     assert_eq!(valid_starts, vec![6, 7]);
 
-    let analysis = analyze_trailing_pointer_groups_for_global_table(
-        &record,
-        &directory,
-        crate::global::GlobalTable::V5Later,
-    );
-    assert_eq!(
-        analysis.candidate_count(&record, entity_primary_end(&record, &directory)),
-        1
-    );
-    assert_eq!(analysis.valid_candidate_count(), 1);
-    let groups = analysis.groups().expect("Type 302 table boundary");
-    assert_eq!(groups.token_start, 7);
-    assert_eq!(groups.associations().copied().collect::<Vec<_>>(), vec![3]);
-    assert_eq!(groups.properties().copied().collect::<Vec<_>>(), vec![5]);
+    assert_sole_groups(&record, &directory, 7, &[3], &[5]);
 }
 
 #[test]
@@ -247,21 +205,8 @@ fn type302_malformed_class_counts_or_spans_do_not_enable_generic_recovery() {
         ],
     ];
     for values in malformed {
-        let analysis_record = token_parameter_record(11, values);
-        let analysis = analyze_trailing_pointer_groups_for_global_table(
-            &analysis_record,
-            &directory,
-            crate::global::GlobalTable::V5Later,
-        );
-        assert_eq!(
-            analysis.candidate_count(
-                &analysis_record,
-                entity_primary_end(&analysis_record, &directory)
-            ),
-            0
-        );
-        assert_eq!(analysis.valid_candidate_count(), 0);
-        assert!(analysis.groups().is_none());
+        let record = token_parameter_record(11, values);
+        assert_no_groups(&record, &directory);
     }
 }
 
@@ -287,24 +232,8 @@ fn type316_entity_table_boundary_follows_unit_entry_count() {
         }
         values.extend([1_i64.into(), 1_i64.into(), 1_i64.into(), 5_i64.into()]);
 
-        let analysis_record = token_parameter_record(9, values);
-        let analysis = analyze_trailing_pointer_groups_for_global_table(
-            &analysis_record,
-            &directory,
-            crate::global::GlobalTable::V5Later,
-        );
-        assert_eq!(
-            analysis.candidate_count(
-                &analysis_record,
-                entity_primary_end(&analysis_record, &directory)
-            ),
-            1
-        );
-        assert_eq!(analysis.valid_candidate_count(), 1);
-        let groups = analysis.groups().expect("Type 316 table boundary");
-        assert_eq!(groups.token_start, expected_start);
-        assert_eq!(groups.associations().copied().collect::<Vec<_>>(), vec![1]);
-        assert_eq!(groups.properties().copied().collect::<Vec<_>>(), vec![5]);
+        let record = token_parameter_record(9, values);
+        assert_sole_groups(&record, &directory, expected_start, &[1], &[5]);
     }
 }
 
@@ -345,20 +274,7 @@ fn type316_table_boundary_precedes_valid_generic_alternative() {
         .collect::<Vec<_>>();
     assert_eq!(valid_starts, vec![4, 5]);
 
-    let analysis = analyze_trailing_pointer_groups_for_global_table(
-        &record,
-        &directory,
-        crate::global::GlobalTable::V5Later,
-    );
-    assert_eq!(
-        analysis.candidate_count(&record, entity_primary_end(&record, &directory)),
-        1
-    );
-    assert_eq!(analysis.valid_candidate_count(), 1);
-    let groups = analysis.groups().expect("Type 316 table boundary");
-    assert_eq!(groups.token_start, 5);
-    assert_eq!(groups.associations().copied().collect::<Vec<_>>(), vec![3]);
-    assert_eq!(groups.properties().copied().collect::<Vec<_>>(), vec![5]);
+    assert_sole_groups(&record, &directory, 5, &[3], &[5]);
 }
 
 #[test]
@@ -409,21 +325,8 @@ fn type316_malformed_count_or_span_does_not_enable_generic_recovery() {
         ],
     ];
     for values in malformed {
-        let analysis_record = token_parameter_record(9, values);
-        let analysis = analyze_trailing_pointer_groups_for_global_table(
-            &analysis_record,
-            &directory,
-            crate::global::GlobalTable::V5Later,
-        );
-        assert_eq!(
-            analysis.candidate_count(
-                &analysis_record,
-                entity_primary_end(&analysis_record, &directory)
-            ),
-            0
-        );
-        assert_eq!(analysis.valid_candidate_count(), 0);
-        assert!(analysis.groups().is_none());
+        let record = token_parameter_record(9, values);
+        assert_no_groups(&record, &directory);
     }
 }
 
@@ -471,33 +374,8 @@ fn type322_entity_table_boundary_follows_form_specific_attribute_values() {
         }
         values.extend([1_i64.into(), 1_i64.into(), 1_i64.into(), 5_i64.into()]);
 
-        let analysis_record = token_parameter_record(11, values);
-        let analysis = analyze_trailing_pointer_groups_for_global_table(
-            &analysis_record,
-            &directory,
-            crate::global::GlobalTable::V5Later,
-        );
-        assert_eq!(
-            analysis.candidate_count(
-                &analysis_record,
-                entity_primary_end(&analysis_record, &directory)
-            ),
-            1,
-            "form={form}"
-        );
-        assert_eq!(analysis.valid_candidate_count(), 1, "form={form}");
-        let groups = analysis.groups().expect("Type 322 table boundary");
-        assert_eq!(groups.token_start, expected_start, "form={form}");
-        assert_eq!(
-            groups.associations().copied().collect::<Vec<_>>(),
-            vec![1],
-            "form={form}"
-        );
-        assert_eq!(
-            groups.properties().copied().collect::<Vec<_>>(),
-            vec![5],
-            "form={form}"
-        );
+        let record = token_parameter_record(11, values);
+        assert_sole_groups(&record, &directory, expected_start, &[1], &[5]);
     }
 }
 
@@ -542,20 +420,7 @@ fn type322_table_boundary_precedes_valid_generic_alternative() {
         .collect::<Vec<_>>();
     assert_eq!(valid_starts, vec![8, 9]);
 
-    let analysis = analyze_trailing_pointer_groups_for_global_table(
-        &record,
-        &directory,
-        crate::global::GlobalTable::V5Later,
-    );
-    assert_eq!(
-        analysis.candidate_count(&record, entity_primary_end(&record, &directory)),
-        1
-    );
-    assert_eq!(analysis.valid_candidate_count(), 1);
-    let groups = analysis.groups().expect("Type 322 table boundary");
-    assert_eq!(groups.token_start, 9);
-    assert_eq!(groups.associations().copied().collect::<Vec<_>>(), vec![3]);
-    assert_eq!(groups.properties().copied().collect::<Vec<_>>(), vec![5]);
+    assert_sole_groups(&record, &directory, 9, &[3], &[5]);
 }
 
 #[test]
@@ -651,21 +516,8 @@ fn type322_malformed_counts_or_spans_do_not_enable_generic_recovery() {
         ],
     ];
     for values in malformed {
-        let analysis_record = token_parameter_record(11, values);
-        let analysis = analyze_trailing_pointer_groups_for_global_table(
-            &analysis_record,
-            &directory,
-            crate::global::GlobalTable::V5Later,
-        );
-        assert_eq!(
-            analysis.candidate_count(
-                &analysis_record,
-                entity_primary_end(&analysis_record, &directory)
-            ),
-            0
-        );
-        assert_eq!(analysis.valid_candidate_count(), 0);
-        assert!(analysis.groups().is_none());
+        let record = token_parameter_record(11, values);
+        assert_no_groups(&record, &directory);
     }
 }
 

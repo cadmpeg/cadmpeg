@@ -1,7 +1,8 @@
+use super::assert_no_groups;
+use super::assert_sole_boundary;
+use super::assert_sole_groups;
 use super::integer_parameter_record;
 use super::token_parameter_record;
-use crate::parameter::analyze_trailing_pointer_groups_for_global_table;
-use crate::parameter::entity_primary_end;
 use crate::parameter::groups_for_candidate;
 use crate::parameter::structural_pointer_group_candidates;
 use crate::parameter::TokenValue;
@@ -40,20 +41,7 @@ fn type150_form0_boundary_follows_twelve_primary_fields_and_defaults() {
     );
 
     for record in [explicit, omitted] {
-        let analysis = analyze_trailing_pointer_groups_for_global_table(
-            &record,
-            &directory,
-            crate::global::GlobalTable::V5Later,
-        );
-        assert_eq!(
-            analysis.candidate_count(&record, entity_primary_end(&record, &directory)),
-            1
-        );
-        assert_eq!(analysis.valid_candidate_count(), 1);
-        let groups = analysis.groups().expect("Type 150 table boundary");
-        assert_eq!(groups.token_start, 13);
-        assert_eq!(groups.associations().copied().collect::<Vec<_>>(), vec![1]);
-        assert_eq!(groups.properties().copied().collect::<Vec<_>>(), vec![3]);
+        assert_sole_groups(&record, &directory, 13, &[1], &[3]);
     }
 }
 
@@ -75,20 +63,7 @@ fn type150_table_boundary_precedes_valid_generic_alternative() {
         .collect::<Vec<_>>();
     assert_eq!(valid_starts, vec![12, 13]);
 
-    let analysis = analyze_trailing_pointer_groups_for_global_table(
-        &record,
-        &directory,
-        crate::global::GlobalTable::V5Later,
-    );
-    assert_eq!(
-        analysis.candidate_count(&record, entity_primary_end(&record, &directory)),
-        1
-    );
-    assert_eq!(analysis.valid_candidate_count(), 1);
-    let groups = analysis.groups().expect("Type 150 table boundary");
-    assert_eq!(groups.token_start, 13);
-    assert_eq!(groups.associations().copied().collect::<Vec<_>>(), vec![1]);
-    assert_eq!(groups.properties().copied().collect::<Vec<_>>(), vec![3]);
+    assert_sole_groups(&record, &directory, 13, &[1], &[3]);
 }
 
 #[test]
@@ -119,42 +94,13 @@ fn type150_complete_wrong_fields_keep_boundary_and_truncated_spans_do_not_recove
             3.into(),
         ],
     );
-    let analysis = analyze_trailing_pointer_groups_for_global_table(
-        &wrong,
-        &directory,
-        crate::global::GlobalTable::V5Later,
-    );
-    assert_eq!(
-        analysis.candidate_count(&wrong, entity_primary_end(&wrong, &directory)),
-        1
-    );
-    assert_eq!(analysis.valid_candidate_count(), 1);
-    assert_eq!(
-        analysis
-            .groups()
-            .expect("Type 150 wrong-field boundary")
-            .token_start,
-        13
-    );
+    assert_sole_boundary(&wrong, &directory, 13);
 
     for values in [
         vec![150, 2, 3, 4, 1, 2, 3, 1, 0, 0, 0, 0],
         vec![150, 2, 3, 4, 1, 2, 3, 1, 0, 0, 0, 0, 1, 1, 1, 1],
     ] {
-        let analysis = analyze_trailing_pointer_groups_for_global_table(
-            &integer_parameter_record(7, &values),
-            &directory,
-            crate::global::GlobalTable::V5Later,
-        );
-        assert_eq!(
-            analysis.candidate_count(
-                &integer_parameter_record(7, &values),
-                entity_primary_end(&integer_parameter_record(7, &values), &directory)
-            ),
-            0
-        );
-        assert_eq!(analysis.valid_candidate_count(), 0);
-        assert!(analysis.groups().is_none());
+        assert_no_groups(&integer_parameter_record(7, &values), &directory);
     }
 }
 
@@ -191,20 +137,7 @@ fn type152_form0_boundary_follows_thirteen_primary_fields_and_defaults() {
     );
 
     for record in [explicit, omitted] {
-        let analysis = analyze_trailing_pointer_groups_for_global_table(
-            &record,
-            &directory,
-            crate::global::GlobalTable::V5Later,
-        );
-        assert_eq!(
-            analysis.candidate_count(&record, entity_primary_end(&record, &directory)),
-            1
-        );
-        assert_eq!(analysis.valid_candidate_count(), 1);
-        let groups = analysis.groups().expect("Type 152 table boundary");
-        assert_eq!(groups.token_start, 14);
-        assert_eq!(groups.associations().copied().collect::<Vec<_>>(), vec![1]);
-        assert_eq!(groups.properties().copied().collect::<Vec<_>>(), vec![3]);
+        assert_sole_groups(&record, &directory, 14, &[1], &[3]);
     }
 }
 
@@ -226,20 +159,7 @@ fn type152_table_boundary_precedes_valid_generic_alternative() {
         .collect::<Vec<_>>();
     assert_eq!(valid_starts, vec![13, 14]);
 
-    let analysis = analyze_trailing_pointer_groups_for_global_table(
-        &record,
-        &directory,
-        crate::global::GlobalTable::V5Later,
-    );
-    assert_eq!(
-        analysis.candidate_count(&record, entity_primary_end(&record, &directory)),
-        1
-    );
-    assert_eq!(analysis.valid_candidate_count(), 1);
-    let groups = analysis.groups().expect("Type 152 table boundary");
-    assert_eq!(groups.token_start, 14);
-    assert_eq!(groups.associations().copied().collect::<Vec<_>>(), vec![1]);
-    assert_eq!(groups.properties().copied().collect::<Vec<_>>(), vec![3]);
+    assert_sole_groups(&record, &directory, 14, &[1], &[3]);
 }
 
 #[test]
@@ -271,42 +191,13 @@ fn type152_complete_wrong_fields_keep_boundary_and_truncated_spans_do_not_recove
             3.into(),
         ],
     );
-    let analysis = analyze_trailing_pointer_groups_for_global_table(
-        &wrong,
-        &directory,
-        crate::global::GlobalTable::V5Later,
-    );
-    assert_eq!(
-        analysis.candidate_count(&wrong, entity_primary_end(&wrong, &directory)),
-        1
-    );
-    assert_eq!(analysis.valid_candidate_count(), 1);
-    assert_eq!(
-        analysis
-            .groups()
-            .expect("Type 152 wrong-field boundary")
-            .token_start,
-        14
-    );
+    assert_sole_boundary(&wrong, &directory, 14);
 
     for values in [
         vec![152, 4, 3, 2, 1, 0, 0, 0, 1, 0, 0, 0, 0],
         vec![152, 4, 3, 2, 1, 0, 0, 0, 1, 0, 0, 0, 0, 1, 1, 1, 1],
     ] {
-        let analysis = analyze_trailing_pointer_groups_for_global_table(
-            &integer_parameter_record(7, &values),
-            &directory,
-            crate::global::GlobalTable::V5Later,
-        );
-        assert_eq!(
-            analysis.candidate_count(
-                &integer_parameter_record(7, &values),
-                entity_primary_end(&integer_parameter_record(7, &values), &directory)
-            ),
-            0
-        );
-        assert_eq!(analysis.valid_candidate_count(), 0);
-        assert!(analysis.groups().is_none());
+        assert_no_groups(&integer_parameter_record(7, &values), &directory);
     }
 }
 
@@ -337,20 +228,7 @@ fn type154_form0_boundary_follows_eight_primary_fields_and_defaults() {
     );
 
     for record in [explicit, omitted] {
-        let analysis = analyze_trailing_pointer_groups_for_global_table(
-            &record,
-            &directory,
-            crate::global::GlobalTable::V5Later,
-        );
-        assert_eq!(
-            analysis.candidate_count(&record, entity_primary_end(&record, &directory)),
-            1
-        );
-        assert_eq!(analysis.valid_candidate_count(), 1);
-        let groups = analysis.groups().expect("Type 154 table boundary");
-        assert_eq!(groups.token_start, 9);
-        assert_eq!(groups.associations().copied().collect::<Vec<_>>(), vec![1]);
-        assert_eq!(groups.properties().copied().collect::<Vec<_>>(), vec![3]);
+        assert_sole_groups(&record, &directory, 9, &[1], &[3]);
     }
 }
 
@@ -371,20 +249,7 @@ fn type154_table_boundary_precedes_valid_generic_alternative() {
         .collect::<Vec<_>>();
     assert_eq!(valid_starts, vec![8, 9]);
 
-    let analysis = analyze_trailing_pointer_groups_for_global_table(
-        &record,
-        &directory,
-        crate::global::GlobalTable::V5Later,
-    );
-    assert_eq!(
-        analysis.candidate_count(&record, entity_primary_end(&record, &directory)),
-        1
-    );
-    assert_eq!(analysis.valid_candidate_count(), 1);
-    let groups = analysis.groups().expect("Type 154 table boundary");
-    assert_eq!(groups.token_start, 9);
-    assert_eq!(groups.associations().copied().collect::<Vec<_>>(), vec![1]);
-    assert_eq!(groups.properties().copied().collect::<Vec<_>>(), vec![3]);
+    assert_sole_groups(&record, &directory, 9, &[1], &[3]);
 }
 
 #[test]
@@ -411,42 +276,13 @@ fn type154_complete_wrong_fields_keep_boundary_and_truncated_spans_do_not_recove
             3.into(),
         ],
     );
-    let analysis = analyze_trailing_pointer_groups_for_global_table(
-        &wrong,
-        &directory,
-        crate::global::GlobalTable::V5Later,
-    );
-    assert_eq!(
-        analysis.candidate_count(&wrong, entity_primary_end(&wrong, &directory)),
-        1
-    );
-    assert_eq!(analysis.valid_candidate_count(), 1);
-    assert_eq!(
-        analysis
-            .groups()
-            .expect("Type 154 wrong-field boundary")
-            .token_start,
-        9
-    );
+    assert_sole_boundary(&wrong, &directory, 9);
 
     for values in [
         vec![154, 5, 2, 1, 2, 3, 0, 0],
         vec![154, 5, 2, 1, 2, 3, 0, 0, 1, 1, 1, 1],
     ] {
-        let analysis = analyze_trailing_pointer_groups_for_global_table(
-            &integer_parameter_record(7, &values),
-            &directory,
-            crate::global::GlobalTable::V5Later,
-        );
-        assert_eq!(
-            analysis.candidate_count(
-                &integer_parameter_record(7, &values),
-                entity_primary_end(&integer_parameter_record(7, &values), &directory)
-            ),
-            0
-        );
-        assert_eq!(analysis.valid_candidate_count(), 0);
-        assert!(analysis.groups().is_none());
+        assert_no_groups(&integer_parameter_record(7, &values), &directory);
     }
 }
 
@@ -478,20 +314,7 @@ fn type156_form0_boundary_follows_nine_primary_fields_and_defaults() {
     );
 
     for record in [explicit, omitted] {
-        let analysis = analyze_trailing_pointer_groups_for_global_table(
-            &record,
-            &directory,
-            crate::global::GlobalTable::V5Later,
-        );
-        assert_eq!(
-            analysis.candidate_count(&record, entity_primary_end(&record, &directory)),
-            1
-        );
-        assert_eq!(analysis.valid_candidate_count(), 1);
-        let groups = analysis.groups().expect("Type 156 table boundary");
-        assert_eq!(groups.token_start, 10);
-        assert_eq!(groups.associations().copied().collect::<Vec<_>>(), vec![1]);
-        assert_eq!(groups.properties().copied().collect::<Vec<_>>(), vec![3]);
+        assert_sole_groups(&record, &directory, 10, &[1], &[3]);
     }
 }
 
@@ -512,20 +335,7 @@ fn type156_table_boundary_precedes_valid_generic_alternative() {
         .collect::<Vec<_>>();
     assert_eq!(valid_starts, vec![9, 10]);
 
-    let analysis = analyze_trailing_pointer_groups_for_global_table(
-        &record,
-        &directory,
-        crate::global::GlobalTable::V5Later,
-    );
-    assert_eq!(
-        analysis.candidate_count(&record, entity_primary_end(&record, &directory)),
-        1
-    );
-    assert_eq!(analysis.valid_candidate_count(), 1);
-    let groups = analysis.groups().expect("Type 156 table boundary");
-    assert_eq!(groups.token_start, 10);
-    assert_eq!(groups.associations().copied().collect::<Vec<_>>(), vec![1]);
-    assert_eq!(groups.properties().copied().collect::<Vec<_>>(), vec![3]);
+    assert_sole_groups(&record, &directory, 10, &[1], &[3]);
 }
 
 #[test]
@@ -553,42 +363,13 @@ fn type156_complete_wrong_fields_keep_boundary_and_truncated_spans_do_not_recove
             3.into(),
         ],
     );
-    let analysis = analyze_trailing_pointer_groups_for_global_table(
-        &wrong,
-        &directory,
-        crate::global::GlobalTable::V5Later,
-    );
-    assert_eq!(
-        analysis.candidate_count(&wrong, entity_primary_end(&wrong, &directory)),
-        1
-    );
-    assert_eq!(analysis.valid_candidate_count(), 1);
-    assert_eq!(
-        analysis
-            .groups()
-            .expect("Type 156 wrong-field boundary")
-            .token_start,
-        10
-    );
+    assert_sole_boundary(&wrong, &directory, 10);
 
     for values in [
         vec![156, 5, 3, 1, 1, 2, 3, 0, 0],
         vec![156, 5, 3, 1, 1, 2, 3, 0, 0, 1, 1, 1, 1],
     ] {
-        let analysis = analyze_trailing_pointer_groups_for_global_table(
-            &integer_parameter_record(7, &values),
-            &directory,
-            crate::global::GlobalTable::V5Later,
-        );
-        assert_eq!(
-            analysis.candidate_count(
-                &integer_parameter_record(7, &values),
-                entity_primary_end(&integer_parameter_record(7, &values), &directory)
-            ),
-            0
-        );
-        assert_eq!(analysis.valid_candidate_count(), 0);
-        assert!(analysis.groups().is_none());
+        assert_no_groups(&integer_parameter_record(7, &values), &directory);
     }
 }
 
@@ -615,20 +396,7 @@ fn type158_form0_boundary_follows_four_primary_fields_and_defaults() {
     );
 
     for record in [explicit, omitted] {
-        let analysis = analyze_trailing_pointer_groups_for_global_table(
-            &record,
-            &directory,
-            crate::global::GlobalTable::V5Later,
-        );
-        assert_eq!(
-            analysis.candidate_count(&record, entity_primary_end(&record, &directory)),
-            1
-        );
-        assert_eq!(analysis.valid_candidate_count(), 1);
-        let groups = analysis.groups().expect("Type 158 table boundary");
-        assert_eq!(groups.token_start, 5);
-        assert_eq!(groups.associations().copied().collect::<Vec<_>>(), vec![1]);
-        assert_eq!(groups.properties().copied().collect::<Vec<_>>(), vec![3]);
+        assert_sole_groups(&record, &directory, 5, &[1], &[3]);
     }
 }
 
@@ -649,20 +417,7 @@ fn type158_table_boundary_precedes_valid_generic_alternative() {
         .collect::<Vec<_>>();
     assert_eq!(valid_starts, vec![4, 5]);
 
-    let analysis = analyze_trailing_pointer_groups_for_global_table(
-        &record,
-        &directory,
-        crate::global::GlobalTable::V5Later,
-    );
-    assert_eq!(
-        analysis.candidate_count(&record, entity_primary_end(&record, &directory)),
-        1
-    );
-    assert_eq!(analysis.valid_candidate_count(), 1);
-    let groups = analysis.groups().expect("Type 158 table boundary");
-    assert_eq!(groups.token_start, 5);
-    assert_eq!(groups.associations().copied().collect::<Vec<_>>(), vec![1]);
-    assert_eq!(groups.properties().copied().collect::<Vec<_>>(), vec![3]);
+    assert_sole_groups(&record, &directory, 5, &[1], &[3]);
 }
 
 #[test]
@@ -685,39 +440,10 @@ fn type158_complete_wrong_fields_keep_boundary_and_truncated_spans_do_not_recove
             3.into(),
         ],
     );
-    let analysis = analyze_trailing_pointer_groups_for_global_table(
-        &wrong,
-        &directory,
-        crate::global::GlobalTable::V5Later,
-    );
-    assert_eq!(
-        analysis.candidate_count(&wrong, entity_primary_end(&wrong, &directory)),
-        1
-    );
-    assert_eq!(analysis.valid_candidate_count(), 1);
-    assert_eq!(
-        analysis
-            .groups()
-            .expect("Type 158 wrong-field boundary")
-            .token_start,
-        5
-    );
+    assert_sole_boundary(&wrong, &directory, 5);
 
     for values in [vec![158, 2, 1, 2], vec![158, 2, 1, 2, 3, 1, 1, 1]] {
-        let analysis = analyze_trailing_pointer_groups_for_global_table(
-            &integer_parameter_record(7, &values),
-            &directory,
-            crate::global::GlobalTable::V5Later,
-        );
-        assert_eq!(
-            analysis.candidate_count(
-                &integer_parameter_record(7, &values),
-                entity_primary_end(&integer_parameter_record(7, &values), &directory)
-            ),
-            0
-        );
-        assert_eq!(analysis.valid_candidate_count(), 0);
-        assert!(analysis.groups().is_none());
+        assert_no_groups(&integer_parameter_record(7, &values), &directory);
     }
 }
 
@@ -748,20 +474,7 @@ fn type160_form0_boundary_follows_eight_primary_fields_and_defaults() {
     );
 
     for record in [explicit, omitted] {
-        let analysis = analyze_trailing_pointer_groups_for_global_table(
-            &record,
-            &directory,
-            crate::global::GlobalTable::V5Later,
-        );
-        assert_eq!(
-            analysis.candidate_count(&record, entity_primary_end(&record, &directory)),
-            1
-        );
-        assert_eq!(analysis.valid_candidate_count(), 1);
-        let groups = analysis.groups().expect("Type 160 table boundary");
-        assert_eq!(groups.token_start, 9);
-        assert_eq!(groups.associations().copied().collect::<Vec<_>>(), vec![1]);
-        assert_eq!(groups.properties().copied().collect::<Vec<_>>(), vec![3]);
+        assert_sole_groups(&record, &directory, 9, &[1], &[3]);
     }
 }
 
@@ -782,20 +495,7 @@ fn type160_table_boundary_precedes_valid_generic_alternative() {
         .collect::<Vec<_>>();
     assert_eq!(valid_starts, vec![8, 9]);
 
-    let analysis = analyze_trailing_pointer_groups_for_global_table(
-        &record,
-        &directory,
-        crate::global::GlobalTable::V5Later,
-    );
-    assert_eq!(
-        analysis.candidate_count(&record, entity_primary_end(&record, &directory)),
-        1
-    );
-    assert_eq!(analysis.valid_candidate_count(), 1);
-    let groups = analysis.groups().expect("Type 160 table boundary");
-    assert_eq!(groups.token_start, 9);
-    assert_eq!(groups.associations().copied().collect::<Vec<_>>(), vec![1]);
-    assert_eq!(groups.properties().copied().collect::<Vec<_>>(), vec![3]);
+    assert_sole_groups(&record, &directory, 9, &[1], &[3]);
 }
 
 #[test]
@@ -822,42 +522,13 @@ fn type160_complete_wrong_fields_keep_boundary_and_truncated_spans_do_not_recove
             3.into(),
         ],
     );
-    let analysis = analyze_trailing_pointer_groups_for_global_table(
-        &wrong,
-        &directory,
-        crate::global::GlobalTable::V5Later,
-    );
-    assert_eq!(
-        analysis.candidate_count(&wrong, entity_primary_end(&wrong, &directory)),
-        1
-    );
-    assert_eq!(analysis.valid_candidate_count(), 1);
-    assert_eq!(
-        analysis
-            .groups()
-            .expect("Type 160 wrong-field boundary")
-            .token_start,
-        9
-    );
+    assert_sole_boundary(&wrong, &directory, 9);
 
     for values in [
         vec![160, 4, 1, 1, 2, 3, 0, 0],
         vec![160, 4, 1, 1, 2, 3, 0, 0, 1, 1, 1, 1],
     ] {
-        let analysis = analyze_trailing_pointer_groups_for_global_table(
-            &integer_parameter_record(7, &values),
-            &directory,
-            crate::global::GlobalTable::V5Later,
-        );
-        assert_eq!(
-            analysis.candidate_count(
-                &integer_parameter_record(7, &values),
-                entity_primary_end(&integer_parameter_record(7, &values), &directory)
-            ),
-            0
-        );
-        assert_eq!(analysis.valid_candidate_count(), 0);
-        assert!(analysis.groups().is_none());
+        assert_no_groups(&integer_parameter_record(7, &values), &directory);
     }
 }
 
@@ -893,20 +564,7 @@ fn type168_form0_boundary_follows_twelve_primary_fields_and_defaults() {
     );
 
     for record in [explicit, omitted] {
-        let analysis = analyze_trailing_pointer_groups_for_global_table(
-            &record,
-            &directory,
-            crate::global::GlobalTable::V5Later,
-        );
-        assert_eq!(
-            analysis.candidate_count(&record, entity_primary_end(&record, &directory)),
-            1
-        );
-        assert_eq!(analysis.valid_candidate_count(), 1);
-        let groups = analysis.groups().expect("Type 168 table boundary");
-        assert_eq!(groups.token_start, 13);
-        assert_eq!(groups.associations().copied().collect::<Vec<_>>(), vec![1]);
-        assert_eq!(groups.properties().copied().collect::<Vec<_>>(), vec![3]);
+        assert_sole_groups(&record, &directory, 13, &[1], &[3]);
     }
 }
 
@@ -928,20 +586,7 @@ fn type168_table_boundary_precedes_valid_generic_alternative() {
         .collect::<Vec<_>>();
     assert_eq!(valid_starts, vec![12, 13]);
 
-    let analysis = analyze_trailing_pointer_groups_for_global_table(
-        &record,
-        &directory,
-        crate::global::GlobalTable::V5Later,
-    );
-    assert_eq!(
-        analysis.candidate_count(&record, entity_primary_end(&record, &directory)),
-        1
-    );
-    assert_eq!(analysis.valid_candidate_count(), 1);
-    let groups = analysis.groups().expect("Type 168 table boundary");
-    assert_eq!(groups.token_start, 13);
-    assert_eq!(groups.associations().copied().collect::<Vec<_>>(), vec![1]);
-    assert_eq!(groups.properties().copied().collect::<Vec<_>>(), vec![3]);
+    assert_sole_groups(&record, &directory, 13, &[1], &[3]);
 }
 
 #[test]
@@ -972,42 +617,13 @@ fn type168_complete_wrong_fields_keep_boundary_and_truncated_spans_do_not_recove
             3.into(),
         ],
     );
-    let analysis = analyze_trailing_pointer_groups_for_global_table(
-        &wrong,
-        &directory,
-        crate::global::GlobalTable::V5Later,
-    );
-    assert_eq!(
-        analysis.candidate_count(&wrong, entity_primary_end(&wrong, &directory)),
-        1
-    );
-    assert_eq!(analysis.valid_candidate_count(), 1);
-    assert_eq!(
-        analysis
-            .groups()
-            .expect("Type 168 wrong-field boundary")
-            .token_start,
-        13
-    );
+    assert_sole_boundary(&wrong, &directory, 13);
 
     for values in [
         vec![168, 4, 3, 2, 1, 2, 3, 1, 0, 0, 0, 0],
         vec![168, 4, 3, 2, 1, 2, 3, 1, 0, 0, 0, 0, 1, 1, 1],
     ] {
-        let analysis = analyze_trailing_pointer_groups_for_global_table(
-            &integer_parameter_record(7, &values),
-            &directory,
-            crate::global::GlobalTable::V5Later,
-        );
-        assert_eq!(
-            analysis.candidate_count(
-                &integer_parameter_record(7, &values),
-                entity_primary_end(&integer_parameter_record(7, &values), &directory)
-            ),
-            0
-        );
-        assert_eq!(analysis.valid_candidate_count(), 0);
-        assert!(analysis.groups().is_none());
+        assert_no_groups(&integer_parameter_record(7, &values), &directory);
     }
 }
 
@@ -1040,20 +656,7 @@ fn type162_forms_follow_eight_primary_fields_and_defaults() {
         );
 
         for record in [explicit, omitted] {
-            let analysis = analyze_trailing_pointer_groups_for_global_table(
-                &record,
-                &directory,
-                crate::global::GlobalTable::V5Later,
-            );
-            assert_eq!(
-                analysis.candidate_count(&record, entity_primary_end(&record, &directory)),
-                1
-            );
-            assert_eq!(analysis.valid_candidate_count(), 1);
-            let groups = analysis.groups().expect("Type 162 table boundary");
-            assert_eq!(groups.token_start, 9);
-            assert_eq!(groups.associations().copied().collect::<Vec<_>>(), vec![3]);
-            assert_eq!(groups.properties().copied().collect::<Vec<_>>(), vec![7]);
+            assert_sole_groups(&record, &directory, 9, &[3], &[7]);
         }
     }
 }
@@ -1083,20 +686,7 @@ fn type162_table_boundary_precedes_valid_generic_alternatives() {
             .collect::<Vec<_>>();
         assert_eq!(valid_starts, vec![8, 9]);
 
-        let analysis = analyze_trailing_pointer_groups_for_global_table(
-            &record,
-            &directory,
-            crate::global::GlobalTable::V5Later,
-        );
-        assert_eq!(
-            analysis.candidate_count(&record, entity_primary_end(&record, &directory)),
-            1
-        );
-        assert_eq!(analysis.valid_candidate_count(), 1);
-        let groups = analysis.groups().expect("Type 162 table boundary");
-        assert_eq!(groups.token_start, 9);
-        assert_eq!(groups.associations().copied().collect::<Vec<_>>(), vec![3]);
-        assert_eq!(groups.properties().copied().collect::<Vec<_>>(), vec![7]);
+        assert_sole_groups(&record, &directory, 9, &[3], &[7]);
     }
 }
 
@@ -1126,42 +716,13 @@ fn type162_complete_wrong_fields_keep_boundary_and_truncated_spans_do_not_recove
                 7.into(),
             ],
         );
-        let analysis = analyze_trailing_pointer_groups_for_global_table(
-            &wrong,
-            &directory,
-            crate::global::GlobalTable::V5Later,
-        );
-        assert_eq!(
-            analysis.candidate_count(&wrong, entity_primary_end(&wrong, &directory)),
-            1
-        );
-        assert_eq!(analysis.valid_candidate_count(), 1);
-        assert_eq!(
-            analysis
-                .groups()
-                .expect("Type 162 wrong-field boundary")
-                .token_start,
-            9
-        );
+        assert_sole_boundary(&wrong, &directory, 9);
 
         for values in [
             vec![162, 5, 1, 1, 2, 3, 0, 0],
             vec![162, 5, 1, 1, 2, 3, 0, 0, 1, 1, 3, 1],
         ] {
-            let analysis = analyze_trailing_pointer_groups_for_global_table(
-                &integer_parameter_record(9, &values),
-                &directory,
-                crate::global::GlobalTable::V5Later,
-            );
-            assert_eq!(
-                analysis.candidate_count(
-                    &integer_parameter_record(9, &values),
-                    entity_primary_end(&integer_parameter_record(9, &values), &directory)
-                ),
-                0
-            );
-            assert_eq!(analysis.valid_candidate_count(), 0);
-            assert!(analysis.groups().is_none());
+            assert_no_groups(&integer_parameter_record(9, &values), &directory);
         }
     }
 }
@@ -1190,20 +751,7 @@ fn type164_form0_boundary_follows_five_primary_fields_and_defaults() {
     );
 
     for record in [explicit, omitted] {
-        let analysis = analyze_trailing_pointer_groups_for_global_table(
-            &record,
-            &directory,
-            crate::global::GlobalTable::V5Later,
-        );
-        assert_eq!(
-            analysis.candidate_count(&record, entity_primary_end(&record, &directory)),
-            1
-        );
-        assert_eq!(analysis.valid_candidate_count(), 1);
-        let groups = analysis.groups().expect("Type 164 table boundary");
-        assert_eq!(groups.token_start, 6);
-        assert_eq!(groups.associations().copied().collect::<Vec<_>>(), vec![3]);
-        assert_eq!(groups.properties().copied().collect::<Vec<_>>(), vec![7]);
+        assert_sole_groups(&record, &directory, 6, &[3], &[7]);
     }
 }
 
@@ -1230,20 +778,7 @@ fn type164_table_boundary_precedes_valid_generic_alternative() {
         .collect::<Vec<_>>();
     assert_eq!(valid_starts, vec![5, 6]);
 
-    let analysis = analyze_trailing_pointer_groups_for_global_table(
-        &record,
-        &directory,
-        crate::global::GlobalTable::V5Later,
-    );
-    assert_eq!(
-        analysis.candidate_count(&record, entity_primary_end(&record, &directory)),
-        1
-    );
-    assert_eq!(analysis.valid_candidate_count(), 1);
-    let groups = analysis.groups().expect("Type 164 table boundary");
-    assert_eq!(groups.token_start, 6);
-    assert_eq!(groups.associations().copied().collect::<Vec<_>>(), vec![3]);
-    assert_eq!(groups.properties().copied().collect::<Vec<_>>(), vec![7]);
+    assert_sole_groups(&record, &directory, 6, &[3], &[7]);
 }
 
 #[test]
@@ -1267,38 +802,9 @@ fn type164_complete_wrong_fields_keep_boundary_and_truncated_spans_do_not_recove
             7.into(),
         ],
     );
-    let analysis = analyze_trailing_pointer_groups_for_global_table(
-        &wrong,
-        &directory,
-        crate::global::GlobalTable::V5Later,
-    );
-    assert_eq!(
-        analysis.candidate_count(&wrong, entity_primary_end(&wrong, &directory)),
-        1
-    );
-    assert_eq!(analysis.valid_candidate_count(), 1);
-    assert_eq!(
-        analysis
-            .groups()
-            .expect("Type 164 wrong-field boundary")
-            .token_start,
-        6
-    );
+    assert_sole_boundary(&wrong, &directory, 6);
 
     for values in [vec![164, 5, 5, 0, 0], vec![164, 5, 5, 0, 0, 1, 1, 3, 1]] {
-        let analysis = analyze_trailing_pointer_groups_for_global_table(
-            &integer_parameter_record(9, &values),
-            &directory,
-            crate::global::GlobalTable::V5Later,
-        );
-        assert_eq!(
-            analysis.candidate_count(
-                &integer_parameter_record(9, &values),
-                entity_primary_end(&integer_parameter_record(9, &values), &directory)
-            ),
-            0
-        );
-        assert_eq!(analysis.valid_candidate_count(), 0);
-        assert!(analysis.groups().is_none());
+        assert_no_groups(&integer_parameter_record(9, &values), &directory);
     }
 }

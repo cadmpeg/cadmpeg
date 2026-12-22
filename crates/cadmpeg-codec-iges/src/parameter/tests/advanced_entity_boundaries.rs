@@ -1,3 +1,6 @@
+use super::assert_no_groups;
+use super::assert_sole_boundary;
+use super::assert_sole_groups;
 use super::integer_parameter_record;
 use super::token_parameter_record;
 use crate::global::GlobalTable;
@@ -5,8 +8,6 @@ use crate::parameter::analyze_trailing_pointer_groups_for_global_table;
 use crate::parameter::entity_primary_end;
 use crate::parameter::entity_primary_end_for_global_table;
 use crate::parameter::structural_pointer_group_candidates;
-use crate::parameter::ParameterRecord;
-use crate::parameter::Token;
 use crate::parameter::TokenValue;
 use crate::test_support::directory_target;
 use std::collections::BTreeMap;
@@ -30,36 +31,9 @@ fn type406_form27_complete_counted_span_keeps_boundary_with_invalid_value_type()
         TokenValue::Integer(1),
         TokenValue::Integer(3),
     ];
-    let tokens = values
-        .into_iter()
-        .map(|value| Token { value, span: 0..0 })
-        .collect::<Vec<_>>();
-    let record = ParameterRecord {
-        directory_sequence: 5,
-        line_range: 1..2,
-        bytes: Vec::new(),
-        parameter_end: tokens.len(),
-        tokens,
-        comment: Vec::new(),
-    };
+    let record = token_parameter_record(5, values);
 
-    let analysis = analyze_trailing_pointer_groups_for_global_table(
-        &record,
-        &directory,
-        crate::global::GlobalTable::V5Later,
-    );
-    assert_eq!(
-        analysis.candidate_count(&record, entity_primary_end(&record, &directory)),
-        1
-    );
-    assert_eq!(analysis.valid_candidate_count(), 1);
-    assert_eq!(
-        analysis
-            .groups()
-            .expect("Form 27 table boundary")
-            .token_start,
-        6
-    );
+    assert_sole_boundary(&record, &directory, 6);
 }
 
 #[test]
@@ -123,29 +97,8 @@ fn type406_form27_malformed_np_or_value_count_does_not_enable_generic_recovery()
         ],
     ];
     for values in cases {
-        let tokens = values
-            .into_iter()
-            .map(|value| Token { value, span: 0..0 })
-            .collect::<Vec<_>>();
-        let record = ParameterRecord {
-            directory_sequence: 5,
-            line_range: 1..2,
-            bytes: Vec::new(),
-            parameter_end: tokens.len(),
-            tokens,
-            comment: Vec::new(),
-        };
-        let analysis = analyze_trailing_pointer_groups_for_global_table(
-            &record,
-            &directory,
-            crate::global::GlobalTable::V5Later,
-        );
-        assert_eq!(
-            analysis.candidate_count(&record, entity_primary_end(&record, &directory)),
-            0
-        );
-        assert_eq!(analysis.valid_candidate_count(), 0);
-        assert!(analysis.groups().is_none());
+        let record = token_parameter_record(5, values);
+        assert_no_groups(&record, &directory);
     }
 }
 
@@ -177,37 +130,9 @@ fn type402_form6_entity_table_boundary_follows_view_list() {
         values[expected_start] = 1;
         values[expected_start + 1] = 1;
         values[expected_start + 2] = 0;
-        let parameter_end = values.len();
-        let record = ParameterRecord {
-            directory_sequence: 5,
-            line_range: 1..2,
-            bytes: Vec::new(),
-            tokens: values
-                .into_iter()
-                .map(|value| Token {
-                    value: TokenValue::Integer(value),
-                    span: 0..0,
-                })
-                .collect(),
-            parameter_end,
-            comment: Vec::new(),
-        };
+        let record = integer_parameter_record(5, &values);
 
-        let analysis = analyze_trailing_pointer_groups_for_global_table(
-            &record,
-            &directory,
-            crate::global::GlobalTable::V5Later,
-        );
-        assert_eq!(
-            analysis.candidate_count(&record, entity_primary_end(&record, &directory)),
-            1,
-            "N1={visible_count}"
-        );
-        assert_eq!(analysis.valid_candidate_count(), 1, "N1={visible_count}");
-        let groups = analysis.groups().expect("Type 402 Form 6 table boundary");
-        assert_eq!(groups.token_start, expected_start);
-        assert_eq!(groups.associations().copied().collect::<Vec<_>>(), vec![1]);
-        assert!(groups.properties().copied().collect::<Vec<_>>().is_empty());
+        assert_sole_groups(&record, &directory, expected_start, &[1], &[]);
     }
 }
 
@@ -219,35 +144,9 @@ fn type402_form6_entity_table_boundary_precedes_valid_generic_alternative() {
     source.form = 6;
     let directory = BTreeMap::from([(1, &association), (3, &view), (5, &source)]);
     let values = [402, 1, 1, 3, 2, 1, 1, 0];
-    let record = ParameterRecord {
-        directory_sequence: 5,
-        line_range: 1..2,
-        bytes: Vec::new(),
-        tokens: values
-            .into_iter()
-            .map(|value| Token {
-                value: TokenValue::Integer(value),
-                span: 0..0,
-            })
-            .collect(),
-        parameter_end: values.len(),
-        comment: Vec::new(),
-    };
+    let record = integer_parameter_record(5, &values);
 
-    let analysis = analyze_trailing_pointer_groups_for_global_table(
-        &record,
-        &directory,
-        crate::global::GlobalTable::V5Later,
-    );
-    assert_eq!(
-        analysis.candidate_count(&record, entity_primary_end(&record, &directory)),
-        1
-    );
-    assert_eq!(analysis.valid_candidate_count(), 1);
-    let groups = analysis.groups().expect("Type 402 Form 6 table boundary");
-    assert_eq!(groups.token_start, 5);
-    assert_eq!(groups.associations().copied().collect::<Vec<_>>(), vec![1]);
-    assert!(groups.properties().copied().collect::<Vec<_>>().is_empty());
+    assert_sole_groups(&record, &directory, 5, &[1], &[]);
 }
 
 #[test]
@@ -267,67 +166,21 @@ fn type402_form6_malformed_fields_do_not_enable_generic_recovery() {
     ];
 
     for values in cases {
-        let parameter_end = values.len();
-        let record = ParameterRecord {
-            directory_sequence: 5,
-            line_range: 1..2,
-            bytes: Vec::new(),
-            tokens: values
-                .into_iter()
-                .map(|value| Token {
-                    value: TokenValue::Integer(value),
-                    span: 0..0,
-                })
-                .collect(),
-            parameter_end,
-            comment: Vec::new(),
-        };
+        let record = integer_parameter_record(5, &values);
 
-        let analysis = analyze_trailing_pointer_groups_for_global_table(
-            &record,
-            &directory,
-            crate::global::GlobalTable::V5Later,
-        );
-        assert_eq!(
-            analysis.candidate_count(&record, entity_primary_end(&record, &directory)),
-            0
-        );
-        assert_eq!(analysis.valid_candidate_count(), 0);
-        assert!(analysis.groups().is_none());
+        assert_no_groups(&record, &directory);
     }
 
-    let mut values = (0..8)
-        .map(|_| Token {
-            value: TokenValue::Integer(0),
-            span: 0..0,
-        })
-        .collect::<Vec<_>>();
-    values[0].value = TokenValue::Integer(402);
-    values[1].value = TokenValue::Integer(1);
-    values[2].value = TokenValue::String(b"1".to_vec().into());
-    values[3].value = TokenValue::Integer(3);
-    values[4].value = TokenValue::Integer(7);
-    values[5].value = TokenValue::Integer(1);
-    values[6].value = TokenValue::Integer(1);
-    let record = ParameterRecord {
-        directory_sequence: 5,
-        line_range: 1..2,
-        bytes: Vec::new(),
-        tokens: values,
-        parameter_end: 8,
-        comment: Vec::new(),
-    };
-    let analysis = analyze_trailing_pointer_groups_for_global_table(
-        &record,
-        &directory,
-        crate::global::GlobalTable::V5Later,
-    );
-    assert_eq!(
-        analysis.candidate_count(&record, entity_primary_end(&record, &directory)),
-        0
-    );
-    assert_eq!(analysis.valid_candidate_count(), 0);
-    assert!(analysis.groups().is_none());
+    let mut values = vec![TokenValue::Integer(0); 8];
+    values[0] = TokenValue::Integer(402);
+    values[1] = TokenValue::Integer(1);
+    values[2] = TokenValue::String(b"1".to_vec().into());
+    values[3] = TokenValue::Integer(3);
+    values[4] = TokenValue::Integer(7);
+    values[5] = TokenValue::Integer(1);
+    values[6] = TokenValue::Integer(1);
+    let record = token_parameter_record(5, values);
+    assert_no_groups(&record, &directory);
 }
 
 #[test]
@@ -358,36 +211,9 @@ fn type402_form16_entity_table_boundary_follows_entity_count() {
         values[expected_start] = 1;
         values[expected_start + 1] = 1;
         values[expected_start + 2] = 0;
-        let record = ParameterRecord {
-            directory_sequence: 5,
-            line_range: 1..2,
-            bytes: Vec::new(),
-            parameter_end: values.len(),
-            tokens: values
-                .into_iter()
-                .map(|value| Token {
-                    value: TokenValue::Integer(value),
-                    span: 0..0,
-                })
-                .collect(),
-            comment: Vec::new(),
-        };
+        let record = integer_parameter_record(5, &values);
 
-        let analysis = analyze_trailing_pointer_groups_for_global_table(
-            &record,
-            &directory,
-            crate::global::GlobalTable::V5Later,
-        );
-        assert_eq!(
-            analysis.candidate_count(&record, entity_primary_end(&record, &directory)),
-            1,
-            "N={entity_count}"
-        );
-        assert_eq!(analysis.valid_candidate_count(), 1, "N={entity_count}");
-        let groups = analysis.groups().expect("Type 402 Form 16 table boundary");
-        assert_eq!(groups.token_start, expected_start);
-        assert_eq!(groups.associations().copied().collect::<Vec<_>>(), vec![1]);
-        assert!(groups.properties().copied().collect::<Vec<_>>().is_empty());
+        assert_sole_groups(&record, &directory, expected_start, &[1], &[]);
     }
 }
 
@@ -430,38 +256,12 @@ fn type402_form16_table_boundary_precedes_valid_generic_alternative() {
     source.form = 16;
     let directory = BTreeMap::from([(1, &association), (3, &transform), (5, &source)]);
     let values = [402, 1, 1, 3, 2, 1, 1, 0];
-    let record = ParameterRecord {
-        directory_sequence: 5,
-        line_range: 1..2,
-        bytes: Vec::new(),
-        parameter_end: values.len(),
-        tokens: values
-            .into_iter()
-            .map(|value| Token {
-                value: TokenValue::Integer(value),
-                span: 0..0,
-            })
-            .collect(),
-        comment: Vec::new(),
-    };
+    let record = integer_parameter_record(5, &values);
     let generic = structural_pointer_group_candidates(&record);
     assert!(generic.iter().any(|candidate| candidate.token_start == 4));
     assert!(generic.iter().any(|candidate| candidate.token_start == 5));
 
-    let analysis = analyze_trailing_pointer_groups_for_global_table(
-        &record,
-        &directory,
-        crate::global::GlobalTable::V5Later,
-    );
-    assert_eq!(
-        analysis.candidate_count(&record, entity_primary_end(&record, &directory)),
-        1
-    );
-    assert_eq!(analysis.valid_candidate_count(), 1);
-    let groups = analysis.groups().expect("Type 402 Form 16 table boundary");
-    assert_eq!(groups.token_start, 5);
-    assert_eq!(groups.associations().copied().collect::<Vec<_>>(), vec![1]);
-    assert!(groups.properties().copied().collect::<Vec<_>>().is_empty());
+    assert_sole_groups(&record, &directory, 5, &[1], &[]);
 }
 
 #[test]
@@ -539,17 +339,7 @@ fn type402_form16_malformed_count_or_span_does_not_enable_generic_recovery() {
 
     for values in cases {
         let record = token_parameter_record(5, values);
-        let analysis = analyze_trailing_pointer_groups_for_global_table(
-            &record,
-            &directory,
-            crate::global::GlobalTable::V5Later,
-        );
-        assert_eq!(
-            analysis.candidate_count(&record, entity_primary_end(&record, &directory)),
-            0
-        );
-        assert_eq!(analysis.valid_candidate_count(), 0);
-        assert!(analysis.groups().is_none());
+        assert_no_groups(&record, &directory);
     }
 }
 
@@ -760,50 +550,21 @@ fn type402_external_reference_index_entity_table_boundary_follows_entry_pairs() 
                 (5, &internal_2),
                 (7, &association),
             ]);
-            let mut tokens = (0..expected_start + 3)
-                .map(|_| Token {
-                    value: TokenValue::Integer(0),
-                    span: 0..0,
-                })
-                .collect::<Vec<_>>();
-            tokens[0].value = TokenValue::Integer(402);
-            tokens[1].value = TokenValue::Integer(i64::try_from(entry_count).unwrap());
+            let mut tokens = vec![TokenValue::Integer(0); expected_start + 3];
+            tokens[0] = TokenValue::Integer(402);
+            tokens[1] = TokenValue::Integer(i64::try_from(entry_count).unwrap());
             for (offset, sequence) in [1_i64, 5].into_iter().take(entry_count).enumerate() {
                 let start = 2 + offset * 2;
-                tokens[start].value =
+                tokens[start] =
                     TokenValue::String(format!("REF{}", offset + 1).into_bytes().into());
-                tokens[start + 1].value = TokenValue::Integer(sequence);
+                tokens[start + 1] = TokenValue::Integer(sequence);
             }
-            tokens[expected_start].value = TokenValue::Integer(1);
-            tokens[expected_start + 1].value = TokenValue::Integer(7);
-            tokens[expected_start + 2].value = TokenValue::Integer(0);
-            let parameter_end = tokens.len();
-            let record = ParameterRecord {
-                directory_sequence: 3,
-                line_range: 1..2,
-                bytes: Vec::new(),
-                tokens,
-                parameter_end,
-                comment: Vec::new(),
-            };
+            tokens[expected_start] = TokenValue::Integer(1);
+            tokens[expected_start + 1] = TokenValue::Integer(7);
+            tokens[expected_start + 2] = TokenValue::Integer(0);
+            let record = token_parameter_record(3, tokens);
 
-            let analysis = analyze_trailing_pointer_groups_for_global_table(
-                &record,
-                &directory,
-                crate::global::GlobalTable::V5Later,
-            );
-            assert_eq!(
-                analysis.candidate_count(&record, entity_primary_end(&record, &directory)),
-                1,
-                "N={entry_count}"
-            );
-            assert_eq!(analysis.valid_candidate_count(), 1, "N={entry_count}");
-            let groups = analysis
-                .groups()
-                .expect("Type 402 external-reference table boundary");
-            assert_eq!(groups.token_start, expected_start);
-            assert_eq!(groups.associations().copied().collect::<Vec<_>>(), vec![7]);
-            assert!(groups.properties().copied().collect::<Vec<_>>().is_empty());
+            assert_sole_groups(&record, &directory, expected_start, &[7], &[]);
         }
     }
 }
@@ -863,31 +624,9 @@ fn type402_external_reference_index_malformed_counts_or_pairs_do_not_enable_gene
         source.form = form;
         let directory = BTreeMap::from([(1, &target), (3, &source), (7, &association)]);
         for values in cases.iter().cloned() {
-            let tokens = values
-                .into_iter()
-                .map(|value| Token { value, span: 0..0 })
-                .collect::<Vec<_>>();
-            let parameter_end = tokens.len();
-            let record = ParameterRecord {
-                directory_sequence: 3,
-                line_range: 1..2,
-                bytes: Vec::new(),
-                tokens,
-                parameter_end,
-                comment: Vec::new(),
-            };
+            let record = token_parameter_record(3, values);
 
-            let analysis = analyze_trailing_pointer_groups_for_global_table(
-                &record,
-                &directory,
-                crate::global::GlobalTable::V5Later,
-            );
-            assert_eq!(
-                analysis.candidate_count(&record, entity_primary_end(&record, &directory)),
-                0
-            );
-            assert_eq!(analysis.valid_candidate_count(), 0);
-            assert!(analysis.groups().is_none());
+            assert_no_groups(&record, &directory);
         }
     }
 }
@@ -908,48 +647,21 @@ fn type402_form13_entity_table_boundary_follows_geometry_list() {
             (7, &geometry_2),
             (9, &association),
         ]);
-        let mut tokens = (0..expected_start + 3)
-            .map(|_| Token {
-                value: TokenValue::Integer(0),
-                span: 0..0,
-            })
-            .collect::<Vec<_>>();
-        tokens[0].value = TokenValue::Integer(402);
-        tokens[1].value = TokenValue::Integer(1);
-        tokens[2].value = TokenValue::Integer(i64::try_from(geometry_count).unwrap());
-        tokens[3].value = TokenValue::Integer(1);
-        tokens[4].value = TokenValue::Integer(5);
+        let mut tokens = vec![TokenValue::Integer(0); expected_start + 3];
+        tokens[0] = TokenValue::Integer(402);
+        tokens[1] = TokenValue::Integer(1);
+        tokens[2] = TokenValue::Integer(i64::try_from(geometry_count).unwrap());
+        tokens[3] = TokenValue::Integer(1);
+        tokens[4] = TokenValue::Integer(5);
         if geometry_count == 2 {
-            tokens[5].value = TokenValue::Integer(7);
+            tokens[5] = TokenValue::Integer(7);
         }
-        tokens[expected_start].value = TokenValue::Integer(1);
-        tokens[expected_start + 1].value = TokenValue::Integer(9);
-        tokens[expected_start + 2].value = TokenValue::Integer(0);
-        let parameter_end = tokens.len();
-        let record = ParameterRecord {
-            directory_sequence: 3,
-            line_range: 1..2,
-            bytes: Vec::new(),
-            tokens,
-            parameter_end,
-            comment: Vec::new(),
-        };
+        tokens[expected_start] = TokenValue::Integer(1);
+        tokens[expected_start + 1] = TokenValue::Integer(9);
+        tokens[expected_start + 2] = TokenValue::Integer(0);
+        let record = token_parameter_record(3, tokens);
 
-        let analysis = analyze_trailing_pointer_groups_for_global_table(
-            &record,
-            &directory,
-            crate::global::GlobalTable::V5Later,
-        );
-        assert_eq!(
-            analysis.candidate_count(&record, entity_primary_end(&record, &directory)),
-            1,
-            "NG={geometry_count}"
-        );
-        assert_eq!(analysis.valid_candidate_count(), 1, "NG={geometry_count}");
-        let groups = analysis.groups().expect("Type 402 Form 13 table boundary");
-        assert_eq!(groups.token_start, expected_start);
-        assert_eq!(groups.associations().copied().collect::<Vec<_>>(), vec![9]);
-        assert!(groups.properties().copied().collect::<Vec<_>>().is_empty());
+        assert_sole_groups(&record, &directory, expected_start, &[9], &[]);
     }
 }
 
@@ -1024,30 +736,8 @@ fn type402_form13_malformed_fields_do_not_enable_generic_recovery() {
     ];
 
     for values in cases {
-        let tokens = values
-            .into_iter()
-            .map(|value| Token { value, span: 0..0 })
-            .collect::<Vec<_>>();
-        let parameter_end = tokens.len();
-        let record = ParameterRecord {
-            directory_sequence: 3,
-            line_range: 1..2,
-            bytes: Vec::new(),
-            tokens,
-            parameter_end,
-            comment: Vec::new(),
-        };
+        let record = token_parameter_record(3, values);
 
-        let analysis = analyze_trailing_pointer_groups_for_global_table(
-            &record,
-            &directory,
-            crate::global::GlobalTable::V5Later,
-        );
-        assert_eq!(
-            analysis.candidate_count(&record, entity_primary_end(&record, &directory)),
-            0
-        );
-        assert_eq!(analysis.valid_candidate_count(), 0);
-        assert!(analysis.groups().is_none());
+        assert_no_groups(&record, &directory);
     }
 }

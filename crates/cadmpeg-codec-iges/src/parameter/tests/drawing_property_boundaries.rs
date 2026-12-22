@@ -1,7 +1,7 @@
+use super::assert_no_groups;
+use super::assert_sole_groups;
 use super::integer_parameter_record;
 use super::token_parameter_record;
-use crate::parameter::analyze_trailing_pointer_groups_for_global_table;
-use crate::parameter::entity_primary_end;
 use crate::parameter::structural_pointer_group_candidates;
 use crate::parameter::TokenValue;
 use crate::test_support::directory_target;
@@ -63,24 +63,8 @@ fn type406_form6_entity_table_boundary_follows_fixed_values() {
             TokenValue::Integer(0),
         ],
     ] {
-        let analysis_record = token_parameter_record(1, values);
-        let analysis = analyze_trailing_pointer_groups_for_global_table(
-            &analysis_record,
-            &directory,
-            crate::global::GlobalTable::V5Later,
-        );
-        assert_eq!(
-            analysis.candidate_count(
-                &analysis_record,
-                entity_primary_end(&analysis_record, &directory)
-            ),
-            1
-        );
-        assert_eq!(analysis.valid_candidate_count(), 1);
-        let groups = analysis.groups().expect("Type 406 Form 6 table boundary");
-        assert_eq!(groups.token_start, 7);
-        assert_eq!(groups.associations().copied().collect::<Vec<_>>(), vec![3]);
-        assert!(groups.properties().copied().collect::<Vec<_>>().is_empty());
+        let record = token_parameter_record(1, values);
+        assert_sole_groups(&record, &directory, 7, &[3], &[]);
     }
 }
 
@@ -96,23 +80,7 @@ fn type406_form6_table_boundary_precedes_generic_candidate() {
     assert!(generic.iter().any(|candidate| candidate.token_start == 7));
     assert!(generic.iter().any(|candidate| candidate.token_start == 10));
 
-    let analysis = analyze_trailing_pointer_groups_for_global_table(
-        &record,
-        &directory,
-        crate::global::GlobalTable::V5Later,
-    );
-    assert_eq!(
-        analysis.candidate_count(&record, entity_primary_end(&record, &directory)),
-        1
-    );
-    assert_eq!(analysis.valid_candidate_count(), 1);
-    let groups = analysis.groups().expect("Type 406 Form 6 table boundary");
-    assert_eq!(groups.token_start, 7);
-    assert_eq!(
-        groups.associations().copied().collect::<Vec<_>>(),
-        vec![3; 6]
-    );
-    assert!(groups.properties().copied().collect::<Vec<_>>().is_empty());
+    assert_sole_groups(&record, &directory, 7, &[3; 6], &[]);
 }
 
 #[test]
@@ -122,21 +90,7 @@ fn type406_form6_truncated_primary_or_group_does_not_enable_generic_recovery() {
     let association = directory_target(3, 212);
     let directory = BTreeMap::from([(1, &source), (3, &association)]);
     for values in [vec![406, 5, 1, 2, 1, 2], vec![406, 5, 1, 2, 1, 2, 8, 1, 3]] {
-        let analysis = analyze_trailing_pointer_groups_for_global_table(
-            &integer_parameter_record(1, &values),
-            &directory,
-            crate::global::GlobalTable::V5Later,
-        );
-        assert_eq!(
-            analysis.candidate_count(
-                &integer_parameter_record(1, &values),
-                entity_primary_end(&integer_parameter_record(1, &values), &directory)
-            ),
-            0,
-            "values={values:?}"
-        );
-        assert_eq!(analysis.valid_candidate_count(), 0, "values={values:?}");
-        assert!(analysis.groups().is_none(), "values={values:?}");
+        assert_no_groups(&integer_parameter_record(1, &values), &directory);
     }
 }
 
@@ -257,32 +211,8 @@ fn type406_forms5_and7_entity_table_boundaries_follow_fixed_values() {
         source.form = form;
         let directory = BTreeMap::from([(1, &source), (3, &association)]);
         for values in cases {
-            let analysis_record = token_parameter_record(1, values);
-            let analysis = analyze_trailing_pointer_groups_for_global_table(
-                &analysis_record,
-                &directory,
-                crate::global::GlobalTable::V5Later,
-            );
-            assert_eq!(
-                analysis.candidate_count(
-                    &analysis_record,
-                    entity_primary_end(&analysis_record, &directory)
-                ),
-                1,
-                "Form {form}"
-            );
-            assert_eq!(analysis.valid_candidate_count(), 1, "Form {form}");
-            let groups = analysis.groups().expect("Type 406 fixed table boundary");
-            assert_eq!(groups.token_start, boundary, "Form {form}");
-            assert_eq!(
-                groups.associations().copied().collect::<Vec<_>>(),
-                vec![3; 3],
-                "Form {form}"
-            );
-            assert!(
-                groups.properties().copied().collect::<Vec<_>>().is_empty(),
-                "Form {form}"
-            );
+            let record = token_parameter_record(1, values);
+            assert_sole_groups(&record, &directory, boundary, &[3; 3], &[]);
         }
     }
 }
@@ -312,28 +242,7 @@ fn type406_forms5_and7_table_boundaries_precede_generic_candidates() {
             "Form {form} generic candidate"
         );
 
-        let analysis = analyze_trailing_pointer_groups_for_global_table(
-            &record,
-            &directory,
-            crate::global::GlobalTable::V5Later,
-        );
-        assert_eq!(
-            analysis.candidate_count(&record, entity_primary_end(&record, &directory)),
-            1,
-            "Form {form}"
-        );
-        assert_eq!(analysis.valid_candidate_count(), 1, "Form {form}");
-        let groups = analysis.groups().expect("Type 406 fixed table boundary");
-        assert_eq!(groups.token_start, boundary, "Form {form}");
-        assert_eq!(
-            groups.associations().copied().collect::<Vec<_>>(),
-            vec![3; 3],
-            "Form {form}"
-        );
-        assert!(
-            groups.properties().copied().collect::<Vec<_>>().is_empty(),
-            "Form {form}"
-        );
+        assert_sole_groups(&record, &directory, boundary, &[3; 3], &[]);
     }
 }
 
@@ -351,28 +260,7 @@ fn type406_forms5_and7_truncated_primary_or_group_does_not_enable_generic_recove
         source.form = form;
         let directory = BTreeMap::from([(1, &source), (3, &association)]);
         for values in cases {
-            let analysis = analyze_trailing_pointer_groups_for_global_table(
-                &integer_parameter_record(1, &values),
-                &directory,
-                crate::global::GlobalTable::V5Later,
-            );
-            assert_eq!(
-                analysis.candidate_count(
-                    &integer_parameter_record(1, &values),
-                    entity_primary_end(&integer_parameter_record(1, &values), &directory)
-                ),
-                0,
-                "Form {form}, values={values:?}"
-            );
-            assert_eq!(
-                analysis.valid_candidate_count(),
-                0,
-                "Form {form}, values={values:?}"
-            );
-            assert!(
-                analysis.groups().is_none(),
-                "Form {form}, values={values:?}"
-            );
+            assert_no_groups(&integer_parameter_record(1, &values), &directory);
         }
     }
 }
@@ -418,24 +306,8 @@ fn type406_form19_entity_table_boundary_follows_fixed_values() {
             0.into(),
         ],
     ] {
-        let analysis_record = token_parameter_record(1, values);
-        let analysis = analyze_trailing_pointer_groups_for_global_table(
-            &analysis_record,
-            &directory,
-            crate::global::GlobalTable::V5Later,
-        );
-        assert_eq!(
-            analysis.candidate_count(
-                &analysis_record,
-                entity_primary_end(&analysis_record, &directory)
-            ),
-            1
-        );
-        assert_eq!(analysis.valid_candidate_count(), 1);
-        let groups = analysis.groups().expect("Type 406 Form 19 table boundary");
-        assert_eq!(groups.token_start, 3);
-        assert_eq!(groups.associations().copied().collect::<Vec<_>>(), vec![3]);
-        assert!(groups.properties().copied().collect::<Vec<_>>().is_empty());
+        let record = token_parameter_record(1, values);
+        assert_sole_groups(&record, &directory, 3, &[3], &[]);
     }
 }
 
@@ -450,23 +322,7 @@ fn type406_form19_table_boundary_precedes_generic_candidate() {
     assert!(generic.iter().any(|candidate| candidate.token_start == 3));
     assert!(generic.iter().any(|candidate| candidate.token_start == 6));
 
-    let analysis = analyze_trailing_pointer_groups_for_global_table(
-        &record,
-        &directory,
-        crate::global::GlobalTable::V5Later,
-    );
-    assert_eq!(
-        analysis.candidate_count(&record, entity_primary_end(&record, &directory)),
-        1
-    );
-    assert_eq!(analysis.valid_candidate_count(), 1);
-    let groups = analysis.groups().expect("Type 406 Form 19 table boundary");
-    assert_eq!(groups.token_start, 3);
-    assert_eq!(
-        groups.associations().copied().collect::<Vec<_>>(),
-        vec![3; 6]
-    );
-    assert!(groups.properties().copied().collect::<Vec<_>>().is_empty());
+    assert_sole_groups(&record, &directory, 3, &[3; 6], &[]);
 }
 
 #[test]
@@ -479,21 +335,8 @@ fn type406_form19_malformed_np_or_span_does_not_enable_generic_recovery() {
         vec![406.into(), 1.into(), 12.into()],
         vec![406.into(), 1.into(), 12.into(), 1.into(), 3.into()],
     ] {
-        let analysis_record = token_parameter_record(1, values);
-        let analysis = analyze_trailing_pointer_groups_for_global_table(
-            &analysis_record,
-            &directory,
-            crate::global::GlobalTable::V5Later,
-        );
-        assert_eq!(
-            analysis.candidate_count(
-                &analysis_record,
-                entity_primary_end(&analysis_record, &directory)
-            ),
-            0
-        );
-        assert_eq!(analysis.valid_candidate_count(), 0);
-        assert!(analysis.groups().is_none());
+        let record = token_parameter_record(1, values);
+        assert_no_groups(&record, &directory);
     }
 }
 
@@ -505,20 +348,7 @@ fn type406_form4_table_boundary_precedes_generic_candidate() {
     let directory = BTreeMap::from([(1, &source), (3, &association)]);
     let record = integer_parameter_record(1, &[406, 2, 1, 0, 1, 3, 0]);
 
-    let analysis = analyze_trailing_pointer_groups_for_global_table(
-        &record,
-        &directory,
-        crate::global::GlobalTable::V5Later,
-    );
-    assert_eq!(
-        analysis.candidate_count(&record, entity_primary_end(&record, &directory)),
-        1
-    );
-    assert_eq!(analysis.valid_candidate_count(), 1);
-    let groups = analysis.groups().expect("Type 406 Form 4 table boundary");
-    assert_eq!(groups.token_start, 4);
-    assert_eq!(groups.associations().copied().collect::<Vec<_>>(), vec![3]);
-    assert!(groups.properties().copied().collect::<Vec<_>>().is_empty());
+    assert_sole_groups(&record, &directory, 4, &[3], &[]);
 }
 
 #[test]
@@ -728,28 +558,8 @@ fn type406_fixed_property_forms_follow_table_boundaries() {
         source.form = form;
         let directory = BTreeMap::from([(1, &source), (3, &association)]);
         for values in cases {
-            let analysis_record = token_parameter_record(1, values);
-            let analysis = analyze_trailing_pointer_groups_for_global_table(
-                &analysis_record,
-                &directory,
-                crate::global::GlobalTable::V5Later,
-            );
-            assert_eq!(
-                analysis.candidate_count(
-                    &analysis_record,
-                    entity_primary_end(&analysis_record, &directory)
-                ),
-                1,
-                "Form {form}"
-            );
-            assert_eq!(analysis.valid_candidate_count(), 1, "Form {form}");
-            let groups = analysis.groups().expect("fixed property table boundary");
-            assert_eq!(groups.token_start, boundary, "Form {form}");
-            assert_eq!(groups.associations().copied().collect::<Vec<_>>(), vec![3]);
-            assert!(
-                groups.properties().copied().collect::<Vec<_>>().is_empty(),
-                "Form {form}"
-            );
+            let record = token_parameter_record(1, values);
+            assert_sole_groups(&record, &directory, boundary, &[3], &[]);
         }
     }
 }
@@ -786,28 +596,7 @@ fn type406_fixed_property_table_precedes_generic_candidates() {
                 .any(|candidate| candidate.token_start == alternate),
             "Form {form} generic candidate"
         );
-        let analysis = analyze_trailing_pointer_groups_for_global_table(
-            &record,
-            &directory,
-            crate::global::GlobalTable::V5Later,
-        );
-        assert_eq!(
-            analysis.candidate_count(&record, entity_primary_end(&record, &directory)),
-            1,
-            "Form {form}"
-        );
-        assert_eq!(analysis.valid_candidate_count(), 1, "Form {form}");
-        let groups = analysis.groups().expect("fixed property table boundary");
-        assert_eq!(groups.token_start, boundary, "Form {form}");
-        assert_eq!(
-            groups.associations().copied().collect::<Vec<_>>(),
-            vec![3; 6],
-            "Form {form}"
-        );
-        assert!(
-            groups.properties().copied().collect::<Vec<_>>().is_empty(),
-            "Form {form}"
-        );
+        assert_sole_groups(&record, &directory, boundary, &[3; 6], &[]);
     }
 }
 
@@ -887,22 +676,8 @@ fn type406_fixed_property_truncation_suppresses_generic_recovery() {
         source.form = form;
         let directory = BTreeMap::from([(1, &source), (3, &association)]);
         for values in cases {
-            let analysis_record = token_parameter_record(1, values);
-            let analysis = analyze_trailing_pointer_groups_for_global_table(
-                &analysis_record,
-                &directory,
-                crate::global::GlobalTable::V5Later,
-            );
-            assert_eq!(
-                analysis.candidate_count(
-                    &analysis_record,
-                    entity_primary_end(&analysis_record, &directory)
-                ),
-                0,
-                "Form {form}"
-            );
-            assert_eq!(analysis.valid_candidate_count(), 0, "Form {form}");
-            assert!(analysis.groups().is_none(), "Form {form}");
+            let record = token_parameter_record(1, values);
+            assert_no_groups(&record, &directory);
         }
     }
 }
@@ -955,23 +730,7 @@ fn type406_form32_entity_table_boundary_follows_fixed_values() {
             TokenValue::Integer(0),
         ],
     ] {
-        let analysis_record = token_parameter_record(1, values);
-        let analysis = analyze_trailing_pointer_groups_for_global_table(
-            &analysis_record,
-            &directory,
-            crate::global::GlobalTable::V5Later,
-        );
-        assert_eq!(
-            analysis.candidate_count(
-                &analysis_record,
-                entity_primary_end(&analysis_record, &directory)
-            ),
-            1
-        );
-        assert_eq!(analysis.valid_candidate_count(), 1);
-        let groups = analysis.groups().expect("Type 406 Form 32 table boundary");
-        assert_eq!(groups.token_start, 5);
-        assert_eq!(groups.associations().copied().collect::<Vec<_>>(), vec![3]);
-        assert!(groups.properties().copied().collect::<Vec<_>>().is_empty());
+        let record = token_parameter_record(1, values);
+        assert_sole_groups(&record, &directory, 5, &[3], &[]);
     }
 }
