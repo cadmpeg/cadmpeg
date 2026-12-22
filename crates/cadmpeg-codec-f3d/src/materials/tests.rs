@@ -421,18 +421,10 @@ fn definition_catalog_uses_asset_and_schema_identity() {
 }
 
 #[test]
-fn material_owner_rejects_more_than_one_pair_for_its_entity_suffix() {
+fn material_owner_with_more_than_one_pair_for_its_entity_suffix_is_unbound() {
     let body_map = [raw_body_map_pair(25, 100), raw_body_map_pair(41, 100)];
-    let Err(error) = super::unique_body_map_pair_indexed(
-        &super::index_body_map(&body_map),
-        100,
-        "material assignment",
-    ) else {
-        panic!("one Design entity must not select two map pairs")
-    };
-    assert!(error
-        .to_string()
-        .contains("matches multiple body-map pairs"));
+    let index = super::index_body_map(&body_map);
+    assert!(super::unique_body_map_pair_indexed(&index, 100).is_none());
 }
 
 #[test]

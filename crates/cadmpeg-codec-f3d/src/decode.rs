@@ -2575,7 +2575,7 @@ impl<'a> F3dDecodeSession<'a> {
             ),
             &occurrence_appearances,
             materials::occurrences::MAX_BOUND_INSTANCES,
-        )?;
+        );
         self.report.losses.extend(unstated.losses());
         self.report.losses.extend(local.losses);
         let mut component_inserts = crate::design::components::ComponentInserts::decide(
@@ -5686,7 +5686,7 @@ fn decode_beside<'a>(
 ) -> Result<BesidePrereqs, CodecError> {
     let mut prereqs = prereqs::decode_with_mode(ctx, scan, mode)?;
     let material_assets = materials::decode_assets(ctx, scan)?;
-    prereqs.design_material_assignments = material_assets.design_assignments()?;
+    prereqs.design_material_assignments = material_assets.design_assignments();
     Ok(BesidePrereqs {
         prereqs,
         material_assets,

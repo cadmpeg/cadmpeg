@@ -9,8 +9,8 @@ use super::decode;
 use crate::records::presentation::{APPEARANCE_LIBRARY_ID, PHYSICAL_MATERIAL_LIBRARY_ID};
 use crate::test_support::appearance_fixture::{
     f3d_with_appearance_record, f3d_with_body_libraries, f3d_with_body_visual,
-    f3d_with_material_appearance, f3d_with_painted_face, MaterialAppearance, BODY_VISUAL,
-    EARLIER_BODY_PRESENTATION, FEATURE_APPEARANCE,
+    f3d_with_body_visual_and_assets, f3d_with_material_appearance, f3d_with_painted_face,
+    MaterialAppearance, BODY_VISUAL, EARLIER_BODY_PRESENTATION, FEATURE_APPEARANCE,
 };
 use crate::test_support::smbh_geometry_fixture::synthetic_geometry_smbh;
 
@@ -171,6 +171,44 @@ fn a_body_reads_a_visual_token_of_every_length() {
                 (vec![visual], 0, 0),
                 "{suffixes} suffixes, {library}"
             );
+        }
+    }
+}
+
+/// A design with a token that selects no single appearance decodes.
+#[test]
+fn a_body_whose_visual_token_selects_several_appearances_charges_a_loss() {
+    const LOWER: &str = "abcdef01-2222-3333-4444-555555555555";
+    const UPPER: &str = "ABCDEF01-2222-3333-4444-555555555555";
+    for library in [APPEARANCE_LIBRARY_ID, PHYSICAL_MATERIAL_LIBRARY_ID] {
+        for suffixes in [0, 25] {
+            let token = |guid: &str| format!("{guid}{}", "_Post2015".repeat(suffixes));
+            let (lower, upper) = (token(LOWER), token(UPPER));
+            // Two appearances differ in the letter case of their GUIDs, or
+            // the token names none and two appearances have its preset.
+            for assets in [
+                [lower.as_str(), upper.as_str()],
+                [OTHER_VISUAL, BODY_VISUAL],
+            ] {
+                let result = decode(f3d_with_body_visual_and_assets(
+                    &synthetic_geometry_smbh(),
+                    &lower,
+                    library,
+                    &assets,
+                ));
+                let model = &result.ir().model;
+                assert!(model.appearance_bindings.iter().all(|binding| {
+                    let mut appearances = model.appearances.iter();
+                    appearances
+                        .find(|appearance| appearance.id == binding.appearance)
+                        .is_some_and(|appearance| appearance.base_color.is_none())
+                }));
+                assert_eq!(
+                    count_losses(&result, "material.body-appearance-unread"),
+                    1,
+                    "{suffixes} suffixes, {library}, {assets:?}"
+                );
+            }
         }
     }
 }
