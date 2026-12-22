@@ -52,9 +52,9 @@ pub(crate) fn standard_catpart_with_relation_expression_signature(
     placeholder: &str,
     signature: &str,
 ) -> Vec<u8> {
-    let definition = [0x00, 0x08, 0x32, 4, 0, 0, 0, 0x32, 4, 0, 0, 0];
+    let definition = [0x00, 0x08, 0x32, 5, 0, 0, 0, 0x32, 5, 0, 0, 0];
     let mut value = Vec::new();
-    for ordinal in 5u32..=10 {
+    for ordinal in 6u32..=11 {
         value.push(0x32);
         value.extend_from_slice(&ordinal.to_le_bytes());
     }
@@ -112,9 +112,9 @@ fn standard_catpart_with_parser_version_relation_expression_roles(
     parser_version_role: &str,
     state_role: Option<&str>,
 ) -> Vec<u8> {
-    let definition = [0x00, 0x08, 0x32, 4, 0, 0, 0, 0x32, 4, 0, 0, 0];
+    let definition = [0x00, 0x08, 0x32, 5, 0, 0, 0, 0x32, 5, 0, 0, 0];
     let mut value = Vec::new();
-    for ordinal in 5u32..=10 + u32::from(state_role.is_some()) {
+    for ordinal in 6u32..=11 + u32::from(state_role.is_some()) {
         value.push(0x32);
         value.extend_from_slice(&ordinal.to_le_bytes());
     }
@@ -149,9 +149,9 @@ fn standard_catpart_with_parser_version_relation_expression_roles(
 pub(crate) fn standard_catpart_with_unprefixed_parser_version_relation_expression(
     parser_version_role: &str,
 ) -> Vec<u8> {
-    let definition = [0x00, 0x08, 0x32, 4, 0, 0, 0, 0x32, 4, 0, 0, 0];
+    let definition = [0x00, 0x08, 0x32, 5, 0, 0, 0, 0x32, 5, 0, 0, 0];
     let mut value = Vec::new();
-    for ordinal in 5u32..=9 {
+    for ordinal in 6u32..=10 {
         value.push(0x32);
         value.extend_from_slice(&ordinal.to_le_bytes());
     }
@@ -297,9 +297,7 @@ pub(crate) fn standard_catpart_with_lead54_relation_program_instance_class(
     )
 }
 
-/// Entity 1 is a relation expression of class `context_class`. Catalog entries 4
-/// and 5 are both `context_class`: the separator class reads definition key 5 as
-/// one-based, and the expression frame reads it as zero-based.
+/// Entity 1 is a relation expression of class `context_class`.
 fn standard_catpart_with_relation_program_records(
     instance_entity: Vec<u8>,
     instance_object: Vec<u8>,
@@ -323,7 +321,6 @@ fn standard_catpart_with_relation_program_records(
         "catalogManager",
         "catalogLinks",
         "",
-        context_class,
         context_class,
         "Boolean",
         "log(min(100,max(20*#1_,#2_)/#2_))/log(100)/2",
@@ -363,9 +360,9 @@ pub(crate) fn standard_catpart_with_configuration_incidences(
     atom(&mut row_payload, row_successor_entity_id);
     row_payload.push(0xfe);
 
-    let definition = [0x00, 0x08, 0x32, 4, 0, 0, 0, 0x32, 4, 0, 0, 0];
+    let definition = [0x00, 0x08, 0x32, 5, 0, 0, 0, 0x32, 5, 0, 0, 0];
     let mut value = Vec::new();
-    for ordinal in 8_u32..=13 {
+    for ordinal in 9_u32..=14 {
         reference(&mut value, ordinal);
     }
     value.push(0xfe);
@@ -449,7 +446,7 @@ pub(crate) fn standard_catpart_with_schema_field_roles(
     assignments: &[(u32, u32)],
     target_class: &str,
 ) -> Vec<u8> {
-    let definition = [0x00, 0x08, 0x32, 8, 0, 0, 0, 0x32, 8, 0, 0, 0];
+    let definition = [0x00, 0x08, 0x32, 9, 0, 0, 0, 0x32, 9, 0, 0, 0];
     let mut value = Vec::new();
     for selector in value_selectors {
         value.push(0x32);
@@ -508,7 +505,7 @@ pub(crate) fn standard_catpart_with_two_selector_value(
     second: &str,
     suffix: &[u8],
 ) -> Vec<u8> {
-    let value = [0x32, 4, 0, 0, 0, 0x32, 5, 0, 0, 0, 0xfe];
+    let value = [0x32, 5, 0, 0, 0, 0x32, 6, 0, 0, 0, 0xfe];
     let field = parameter_field();
     let mut entity = field.entity_record(1, &value);
     entity[6] = 2;
@@ -532,7 +529,7 @@ pub(crate) fn standard_catpart_with_two_selector_value(
 }
 
 pub(crate) fn standard_catpart_with_range_interval(encoded_range: &[u8], suffix: &[u8]) -> Vec<u8> {
-    let mut value = vec![0x32, 4, 0, 0, 0];
+    let mut value = vec![0x32, 5, 0, 0, 0];
     value.extend_from_slice(encoded_range);
     let field = parameter_field();
     let mut entity = field.entity_record(1, &value);
@@ -591,7 +588,7 @@ pub(crate) fn standard_catpart_with_definition_chain_type(
     value_type: &str,
     suffix: &[u8],
 ) -> Vec<u8> {
-    let definition = [0x00, 0x08, 0x32, 4, 0, 0, 0, 0x32, 5, 0, 0, 0];
+    let definition = [0x00, 0x08, 0x32, 5, 0, 0, 0, 0x32, 6, 0, 0, 0];
     let records = [object_graph_record(&[0x16, 0x84, 0x81, 0x81], &[0xfe])];
     let mut entity = entity_table_record_with_definition_and_value(1, &definition, &[0xfe]);
     entity[6] = 2;
@@ -617,14 +614,14 @@ pub(crate) fn standard_catpart_with_definition_chain_type(
 }
 
 pub(crate) fn standard_catpart_with_unassigned_definition_chain_value() -> Vec<u8> {
-    let definition = [0x00, 0x08, 0x32, 4, 0, 0, 0, 0x32, 5, 0, 0, 0];
+    let definition = [0x00, 0x08, 0x32, 5, 0, 0, 0, 0x32, 6, 0, 0, 0];
     let records = [object_graph_record(
         &[0x16, 0x84, 0x80, 66, 23, 0, 0, 0x80, 0x81, 25, 0, 0],
         &[0xfe],
     )];
     let mut entity = entity_table_record_with_definition_and_value(1, &definition, &[0xfe]);
     entity[6] = 2;
-    entity.extend_from_slice(&[0x84, 0x88, 0x82, 0x32, 4, 0, 0, 0, 0xe7]);
+    entity.extend_from_slice(&[0x84, 0x88, 0x82, 0x32, 5, 0, 0, 0, 0xe7]);
     let entity_len = u32::try_from(entity.len()).expect("bounded entity record");
     entity[2..6].copy_from_slice(&entity_len.to_le_bytes());
     let mut stream = entity;
@@ -646,8 +643,8 @@ pub(crate) fn standard_catpart_with_unassigned_definition_chain_value() -> Vec<u
 }
 
 pub(crate) fn standard_catpart_with_two_definition_chain_values() -> Vec<u8> {
-    let definition = [0x00, 0x08, 0x32, 4, 0, 0, 0, 0x32, 5, 0, 0, 0];
-    let suffix = |value: u8| [0x84, 0x88, 0x82, 0x32, 4, 0, 0, 0, 0x80 + value];
+    let definition = [0x00, 0x08, 0x32, 5, 0, 0, 0, 0x32, 6, 0, 0, 0];
+    let suffix = |value: u8| [0x84, 0x88, 0x82, 0x32, 5, 0, 0, 0, 0x80 + value];
     let mut stream = Vec::new();
     for (entity_id, value) in [(1_u32, 1_u8), (2_u32, 2_u8)] {
         let mut entity =
@@ -742,10 +739,10 @@ pub(crate) fn standard_catpart_with_typed_formula_inputs_and_object_payload(
 ) -> Vec<u8> {
     let (input_object_payload, unset_input_index) = input_options;
     assert!(!duplicate_binding || !inputs.is_empty());
-    let formula_definition = [0x00, 0x08, 0x32, 4, 0, 0, 0, 0x32, 4, 0, 0, 0];
-    let expression_definition = [0x00, 0x08, 0x32, 5, 0, 0, 0, 0x32, 5, 0, 0, 0];
+    let formula_definition = [0x00, 0x08, 0x32, 5, 0, 0, 0, 0x32, 5, 0, 0, 0];
+    let expression_definition = [0x00, 0x08, 0x32, 6, 0, 0, 0, 0x32, 6, 0, 0, 0];
     let mut expression_value = Vec::new();
-    for ordinal in 6u32..=11 {
+    for ordinal in 7u32..=12 {
         expression_value.push(0x32);
         expression_value.extend_from_slice(&ordinal.to_le_bytes());
     }
@@ -780,7 +777,7 @@ pub(crate) fn standard_catpart_with_typed_formula_inputs_and_object_payload(
     };
     for (index, (_, _, _, _, value)) in inputs.iter().enumerate() {
         let entity_id = 3 + u8::try_from(index).expect("bounded input count");
-        let name_ordinal = 12 + 2 * u32::try_from(index).expect("bounded input count");
+        let name_ordinal = 13 + 2 * u32::try_from(index).expect("bounded input count");
         entities.push(parameter(
             entity_id.into(),
             name_ordinal,
@@ -792,14 +789,14 @@ pub(crate) fn standard_catpart_with_typed_formula_inputs_and_object_payload(
         let entity_id = 3 + u8::try_from(inputs.len()).expect("bounded input count");
         entities.push(parameter(
             entity_id.into(),
-            12_u32,
             13_u32,
+            14_u32,
             Some(inputs[0].4),
         ));
     }
     let output_entity_id =
         3 + u8::try_from(inputs.len()).expect("bounded input count") + u8::from(duplicate_binding);
-    let output_name_ordinal = 12 + 2 * u32::try_from(inputs.len()).expect("bounded input count");
+    let output_name_ordinal = 13 + 2 * u32::try_from(inputs.len()).expect("bounded input count");
     entities.push(parameter(
         output_entity_id.into(),
         output_name_ordinal,
@@ -922,8 +919,8 @@ pub(crate) fn standard_catpart_with_formula_chain(case: FormulaChainCase) -> Vec
         entity[2..6].copy_from_slice(&len.to_le_bytes());
         entity
     };
-    let formula = formula_field(&definition(4));
-    let expression = expression_field(&definition(5));
+    let formula = formula_field(&definition(5));
+    let expression = expression_field(&definition(6));
     let formula_object = |formula_id: u32, expression_id: u32, output_id: u32| {
         formula.object_record(&formula_payload(formula_id, expression_id, output_id))
     };
@@ -932,24 +929,24 @@ pub(crate) fn standard_catpart_with_formula_chain(case: FormulaChainCase) -> Vec
 
     let mut entities = vec![
         formula.entity_record(1, &[0xfe]),
-        expression.entity_record(2, &expression_value([6, 7, 8, 9, 10, 11])),
-        parameter(3, 12, 13, Some(1.0)),
+        expression.entity_record(2, &expression_value([7, 8, 9, 10, 11, 12])),
+        parameter(3, 13, 14, Some(1.0)),
         parameter(
             4,
-            14,
             15,
+            16,
             (!literal_outputs).then_some(if cyclic { 3.0 } else { 2.0 }),
         ),
         formula.entity_record(5, &[0xfe]),
         expression.entity_record(
             6,
             &expression_value(if duplicate_terminal {
-                [6, 7, 8, 9, 10, 11]
+                [7, 8, 9, 10, 11, 12]
             } else {
-                [16, 17, 8, 18, 10, 11]
+                [17, 18, 9, 19, 11, 12]
             }),
         ),
-        parameter(7, 19, 20, (!literal_outputs).then_some(3.0)),
+        parameter(7, 20, 21, (!literal_outputs).then_some(3.0)),
     ];
     let mut objects = vec![
         formula_object(1, 2, 4),
@@ -962,7 +959,7 @@ pub(crate) fn standard_catpart_with_formula_chain(case: FormulaChainCase) -> Vec
     ];
     if duplicate_intermediate {
         entities.push(formula.entity_record(8, &[0xfe]));
-        entities.push(expression.entity_record(9, &expression_value([6, 7, 8, 9, 10, 11])));
+        entities.push(expression.entity_record(9, &expression_value([7, 8, 9, 10, 11, 12])));
         objects.extend([formula_object(8, 9, 4), expression_object()]);
     }
     let mut stream = paired_object_graph(entities, &objects);

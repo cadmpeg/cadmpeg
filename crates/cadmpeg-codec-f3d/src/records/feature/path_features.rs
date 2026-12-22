@@ -352,6 +352,14 @@ pub(crate) struct DesignSweepConstruction {
         deserialize_with = "deserialize_sweep_orientation"
     )]
     pub(crate) orientation: Option<DesignSweepOrientation>,
+    /// Scaling of the section by the guide rail, in a six-lane scope that
+    /// names one.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_profile_scaling"
+    )]
+    pub(crate) profile_scaling: Option<DesignSweepProfileScaling>,
     /// Solid flag after the result-operation u32, in a six-lane scope.
     #[serde(
         default,
@@ -386,7 +394,30 @@ pub(crate) enum DesignSweepOrientationKind {
     Parallel,
     /// Stored value `2`: the section stays perpendicular to the path tangent.
     Perpendicular,
+    /// Stored value `3`: a guide rail, which ends where the plane normal to
+    /// the end of the path cuts it.
+    RailToPathEnd,
+    /// Stored value `4`: a guide rail of its own full extent.
+    RailFullExtent,
 }
+
+/// How the guide rail of a `Sweep` scales the section.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum DesignSweepProfileScaling {
+    /// The section scales in both of its directions.
+    Scale,
+    /// The section scales toward the rail only.
+    Stretch,
+    /// The section keeps its size.
+    None,
+}
+
+cadmpeg_core::named_optional_field!(
+    deserialize_profile_scaling,
+    DesignSweepProfileScaling,
+    "profile_scaling"
+);
 
 impl DesignSweepOrientationKind {
     /// The orientation a stored u32 names.
@@ -394,6 +425,27 @@ impl DesignSweepOrientationKind {
         match value {
             1 => Some(Self::Parallel),
             2 => Some(Self::Perpendicular),
+            3 => Some(Self::RailToPathEnd),
+            4 => Some(Self::RailFullExtent),
+            _ => None,
+        }
+    }
+
+    /// Whether the orientation belongs to a Sweep with a guide rail.
+    pub(crate) const fn follows_rail(self) -> bool {
+        matches!(self, Self::RailToPathEnd | Self::RailFullExtent)
+    }
+
+    /// Bytes from the result-operation u32 of a Sweep scope with `lanes`
+    /// scalar lanes to the orientation u32 that stores `self`.
+    pub(crate) const fn offset_from_operation(self, lanes: usize) -> Option<usize> {
+        use crate::layout::{six_lane_sweep_controls as six, two_lane_sweep_controls as two};
+        /// A non-null reference is ten bytes longer than a null one.
+        const RAIL_REFERENCE_GROWTH: usize = 10;
+        match (lanes, self.follows_rail()) {
+            (6, false) => Some(six::ORIENTATION),
+            (6, true) => Some(six::ORIENTATION + RAIL_REFERENCE_GROWTH),
+            (2, false) => Some(two::ORIENTATION),
             _ => None,
         }
     }

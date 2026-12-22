@@ -481,6 +481,7 @@ fn losses_project_the_count_of_a_note_that_states_one() {
     let mut counted = decode["losses"][0].clone();
     counted["message"] = "arena dropped".into();
     counted["count"] = 42.into();
+    counted["entity"] = "test:model:region#0001".into();
     decode["losses"].as_array_mut().unwrap().push(counted);
     wire["decode_report"] = decode;
     let report = write(dir.path(), "report.json", &wire.to_string());
@@ -504,6 +505,8 @@ fn losses_project_the_count_of_a_note_that_states_one() {
     let rows = value["payload"].as_array().unwrap();
     assert_eq!(rows.len(), 2);
     assert!(rows[0].get("count").is_none(), "{}", rows[0]);
+    assert!(rows[0].get("entity").is_none(), "{}", rows[0]);
+    assert_eq!(rows[1]["entity"], "test:model:region#0001");
     assert_eq!(rows[1]["count"], 42);
     assert_eq!(rows[1]["message"], "arena dropped");
 }
