@@ -1,0 +1,550 @@
+// SPDX-License-Identifier: Apache-2.0
+//! Stored profiles that name curves which their Sketch does not hold.
+
+use super::*;
+use crate::design::decode::operands::tracked_curves::TrackedCurve;
+use crate::design::extrusions::AbsentProfileCurves;
+use crate::design::profile_select::{
+    bind_extrude_profile_selections, ExtrudeBindInputs, SketchCurveSelectionResolution,
+};
+use crate::design::profiles::{PlanarProfileRef, ProfileRef};
+use crate::loss::F3dLossCode;
+use crate::records::feature::scope::{
+    DesignExtrudeScope, DesignParameterScope, DesignScopePayload,
+};
+use crate::records::topology::construction::DesignConstructionOperandRole;
+use crate::records::topology::extrude_selection::DesignExtrudeSelectionGroupWire;
+use cadmpeg_core::json;
+use cadmpeg_core::serde_erase::json;
+
+const BOTTOM: u64 = 103;
+const RIGHT: u64 = 106;
+const TOP: u64 = 109;
+const LEFT: u64 = 112;
+/// The curves that the Sketch lost.
+const DIVIDER: u64 = 115;
+const SECOND: u64 = 118;
+
+type Segment = (u64, (f64, f64), (f64, f64));
+/// A stored curve: its identity, its traversal flag, its piece and the number
+/// of its pieces.
+type Stored = (u64, bool, [u32; 2]);
+
+/// One curve has a secondary identity. The profile that a selection group
+/// resolves can then replace an unresolved region selection.
+fn secondary(primary: u64) -> u64 {
+    if primary == LEFT {
+        90
+    } else {
+        0
+    }
+}
+
+/// A rectangle of 20 by 10, counterclockwise.
+const RECTANGLE: [Segment; 4] = [
+    (BOTTOM, (0.0, 0.0), (20.0, 0.0)),
+    (RIGHT, (20.0, 0.0), (20.0, 10.0)),
+    (TOP, (20.0, 10.0), (0.0, 10.0)),
+    (LEFT, (0.0, 10.0), (0.0, 0.0)),
+];
+
+/// The part left of the lost divider, with the pieces that it made.
+const LEFT_PART: [Stored; 4] = [
+    (BOTTOM, false, [1, 2]),
+    (TOP, false, [2, 2]),
+    (DIVIDER, false, [1, 1]),
+    (LEFT, false, [1, 1]),
+];
+const LEFT_REGION: [(bool, &[Stored]); 1] = [(true, &LEFT_PART)];
+
+fn track(primary_id: u64, first: u64, second: u64) -> TrackedCurve {
+    TrackedCurve {
+        primary_id,
+        secondary_id: secondary(primary_id),
+        ends: [vec![first], vec![second]],
+    }
+}
+
+/// What the table of the Extrude tracks after the divider was deleted.
+fn grown() -> Vec<TrackedCurve> {
+    vec![
+        track(DIVIDER, BOTTOM, TOP),
+        track(TOP, DIVIDER, LEFT),
+        track(LEFT, TOP, BOTTOM),
+        track(BOTTOM, LEFT, DIVIDER),
+        track(RIGHT, BOTTOM, TOP),
+    ]
+}
+
+/// How the scope stores its profile.
+#[derive(Clone, Copy, PartialEq)]
+enum Form {
+    /// A nested region selection of the sketch-profile operand.
+    Nested,
+    /// A profile curve selection of the profile group.
+    CurveSelection,
+}
+
+struct Case<'a> {
+    form: Form,
+    segments: &'a [Segment],
+    /// The loops of one region, each with whether it is the exterior loop.
+    loops: &'a [(bool, &'a [Stored])],
+    tracked: Vec<TrackedCurve>,
+    /// The curves of the one Sketch loop.
+    profile: &'a [u64],
+    /// Whether the scope has a selection group whose members name no curve.
+    group: bool,
+}
+
+impl Default for Case<'_> {
+    fn default() -> Self {
+        Self {
+            form: Form::Nested,
+            segments: &RECTANGLE,
+            loops: &LEFT_REGION,
+            tracked: grown(),
+            profile: &[BOTTOM, RIGHT, TOP, LEFT],
+            group: false,
+        }
+    }
+}
+
+struct Bound {
+    profile: ProfileRef,
+    inferred: bool,
+    losses: Vec<cadmpeg_ir::report::loss::LossNote>,
+    sketch: SketchId,
+}
+
+impl Bound {
+    /// The curves around the one selected region, each with its direction.
+    fn outline(&self) -> Vec<(SketchEntityId, bool)> {
+        let ProfileRef::Planar(PlanarProfileRef::SketchRegions { regions, .. }) = &self.profile
+        else {
+            panic!("no regions: {:?}", self.losses);
+        };
+        let [SketchProfileRegion::Trimmed {
+            outer_boundary,
+            hole_boundaries,
+        }] = regions.as_slice()
+        else {
+            panic!("not one trimmed region");
+        };
+        assert!(hole_boundaries.is_empty());
+        let mut outline = outer_boundary
+            .iter()
+            .map(|use_| (use_.entity.clone(), use_.reversed))
+            .collect::<Vec<_>>();
+        outline.sort();
+        outline
+    }
+
+    fn curves(&self, expected: &[(u64, bool)]) -> Vec<(SketchEntityId, bool)> {
+        let mut curves = expected
+            .iter()
+            .map(|(id, reversed)| {
+                (
+                    neutral_sketch_curve_id(&self.sketch, *id, secondary(*id)),
+                    *reversed,
+                )
+            })
+            .collect::<Vec<_>>();
+        curves.sort();
+        curves
+    }
+
+    fn codes(&self) -> Vec<bool> {
+        self.losses
+            .iter()
+            .map(|loss| {
+                let stale = loss.code == F3dLossCode::FeatureProfileRegionIdentitiesStale.kind();
+                assert!(
+                    stale || loss.code == F3dLossCode::FeatureProfileRegionUnresolved.kind(),
+                    "{loss:?}"
+                );
+                stale
+            })
+            .collect()
+    }
+
+    fn assert_native(&self) {
+        assert!(
+            matches!(
+                &self.profile,
+                ProfileRef::Planar(
+                    PlanarProfileRef::SketchSelection { .. } | PlanarProfileRef::Native(_)
+                )
+            ),
+            "a native profile"
+        );
+        assert!(!self.inferred);
+    }
+}
+
+fn bind(case: Case<'_>) -> Bound {
+    let placements = [placement()];
+    let sketch_id = neutral_sketch_id(&placements[0]);
+    let curves = (31..)
+        .zip(case.segments)
+        .map(|(record, (id, ..))| curve(record, *id, secondary(*id)))
+        .collect::<Vec<_>>();
+    let entities = case
+        .segments
+        .iter()
+        .map(|(id, start, end)| {
+            SketchEntity::new(
+                neutral_sketch_curve_id(&sketch_id, *id, secondary(*id)),
+                sketch_id.clone(),
+                SketchGeometry::line(Point2::new(start.0, start.1), Point2::new(end.0, end.1))
+                    .unwrap(),
+            )
+        })
+        .collect::<Vec<_>>();
+    let sketches = [Sketch {
+        id: sketch_id.clone(),
+        name: None,
+        visible: None,
+        native_ref: None,
+        frame: crate::design::test_support::sketch_frame(),
+        origin: None,
+        profiles: vec![case
+            .profile
+            .iter()
+            .map(|id| SketchEntityUse {
+                entity: neutral_sketch_curve_id(&sketch_id, *id, secondary(*id)),
+                reversed: false,
+            })
+            .collect()],
+    }];
+    let regions = case
+        .loops
+        .iter()
+        .map(|(outer, entries)| {
+            let members = entries
+                .iter()
+                .map(|(id, reversed, [piece, pieces])| {
+                    json!({
+                        "kind": 3, "kind_offset": 0, "curve_primary_id": id,
+                        "curve_primary_id_offset": 4,
+                        "incidence_words": [0, secondary(*id), 0, u32::from(*reversed), piece, pieces, 0, 0],
+                        "incidence_words_offset": 8,
+                    })
+                })
+                .collect::<Vec<_>>();
+            json!({"member_count_offset": 340, "members": members, "hole": !outer})
+        })
+        .collect::<Vec<_>>();
+    let operand: DesignSketchProfileOperand = json::from_value(json!({
+        "scope_reference_ordinal": 0, "record_index": 10, "byte_offset": 10,
+        "class_tag": "343", "asset_id": "01234567-89ab-cdef-0123-456789abcdef",
+        "asset_id_offset": 20, "entity_id": "Sketch_42", "entity_suffix": 42,
+        "entity_reference_offset": 100, "paired_class_tag": "265", "paired_byte_offset": 200,
+        "region_selection": {
+            "record_index": 13, "byte_offset": 300, "class_tag": "302", "region_count_offset": 336,
+            "regions": regions,
+            "companion_class_tag": "260", "companion_byte_offset": 700,
+        }
+    }))
+    .unwrap();
+    let scope = DesignParameterScope::empty(
+        "stream:scope#7",
+        DesignScopePayload::Extrude(Some(DesignExtrudeScope {
+            extrude_profile: (case.form == Form::Nested).then_some(operand),
+            ..Default::default()
+        })),
+        7,
+    );
+    let mut group = group();
+    group
+        .try_set_members(group.members()[..1].to_vec())
+        .unwrap();
+    group.operand_role = DesignConstructionOperandRole::Other(DesignOperandRole::PROFILE);
+    let mut selection = selection(10, 0, 0, true);
+    let mut offset = 588;
+    selection.groups[0].region = case
+        .loops
+        .iter()
+        .map(|(outer, entries)| {
+            let entries = entries
+                .iter()
+                .map(|(id, reversed, [piece, pieces])| {
+                    let entry = DesignProfileCurveEntry {
+                        primary_id: *id,
+                        primary_id_offset: offset,
+                        secondary_id: secondary(*id),
+                        entry_fields: [u32::from(*reversed), *piece, *pieces],
+                    };
+                    offset += 40;
+                    entry
+                })
+                .collect();
+            offset += 5;
+            DesignProfileCurveLoop {
+                entries,
+                outer: *outer,
+            }
+        })
+        .collect();
+    selection.identity_end_offset = selection.lists_end().unwrap();
+    let selections = [selection];
+    let (groups, profile) = match case.form {
+        Form::Nested => (vec![], PlanarProfileRef::Sketch(sketch_id.clone())),
+        Form::CurveSelection => {
+            let native = PlanarProfileRef::Native(group.id.clone());
+            (vec![group], native)
+        }
+    };
+    let selection_groups = if case.group {
+        vec![DesignExtrudeSelectionGroup::try_from(selection_group(7)).unwrap()]
+    } else {
+        vec![]
+    };
+    let mut extrusion =
+        crate::test_support::extrusion::new_body(&scope, ProfileRef::Planar(profile));
+    extrusion.absent_curves = Some(AbsentProfileCurves {
+        identities: case
+            .loops
+            .iter()
+            .flat_map(|(_, entries)| entries.iter())
+            .map(|(id, ..)| *id)
+            .filter(|id| !case.segments.iter().any(|(held, ..)| held == id))
+            .collect(),
+        tracked: case.tracked,
+    });
+    let losses = crate::test_support::with_decode_context(|ctx| {
+        let work = ProfileGeometryWork::new();
+        bind_extrude_profile_selections(
+            std::slice::from_mut(&mut extrusion),
+            &ExtrudeBindInputs {
+                groups: &selection_groups,
+                members: &[],
+                sketches: &sketches,
+                curve_resolution: &SketchCurveSelectionResolution {
+                    groups: &groups,
+                    operands: &[],
+                    profile_curves: if case.form == Form::CurveSelection {
+                        &selections
+                    } else {
+                        &[]
+                    },
+                    placements: &placements,
+                    curve_identities: &curves,
+                    sketches: &sketches,
+                    sketch_entities: &entities,
+                    spatial_sketches: &[],
+                    spatial_sketch_entities: &[],
+                },
+                resolution: ExtrudeProfileResolution {
+                    entities: &entities,
+                    spatial_sketches: &[],
+                    spatial_entities: &[],
+                    histories: &[],
+                    scope_histories: &HashMap::new(),
+                    linear_tolerance: 1.0e-7,
+                    angular_tolerance: 1.0e-9,
+                    profile_work: &work,
+                    ctx,
+                },
+            },
+        )
+    })
+    .unwrap();
+    Bound {
+        profile: extrusion.profile,
+        inferred: extrusion.inferred,
+        losses,
+        sketch: sketch_id,
+    }
+}
+
+/// A group of `scope` whose one member names no curve.
+fn selection_group(scope_record_index: u32) -> DesignExtrudeSelectionGroupWire {
+    DesignExtrudeSelectionGroupWire {
+        id: "stream:selection-group#19".into(),
+        scope_record_index,
+        scope_reference_ordinal: 0,
+        record_index: 19,
+        byte_offset: 0,
+        class_tag: "277".to_owned(),
+        member_count_offset: 32,
+        members: vec![20],
+        member_offsets: vec![37],
+        opaque_index: 1,
+        opaque_index_offset: 47,
+        opaque_scalar: 0.0,
+        opaque_scalar_offset: 51,
+        variant: Some(false),
+        typed_references: false,
+        paired_class_tag: "277".to_owned(),
+        paired_byte_offset: 100,
+    }
+}
+
+const WHOLE: [(u64, bool); 4] = [(BOTTOM, false), (RIGHT, false), (TOP, false), (LEFT, false)];
+
+/// The tracked curve is at another place than the lost one, and the pieces of
+/// its neighbours are not the stored ones.
+#[test]
+fn a_tracked_curve_between_the_same_neighbours_replaces_a_lost_curve() {
+    for form in [Form::Nested, Form::CurveSelection] {
+        let bound = bind(Case {
+            form,
+            ..Case::default()
+        });
+        assert_eq!(bound.outline(), bound.curves(&WHOLE));
+        assert_eq!(bound.codes(), [true]);
+        assert!(bound.inferred);
+        assert!(bound.losses[0].message.contains("{106}"));
+        assert!(bound.losses[0].message.contains("{115}"));
+    }
+}
+
+#[test]
+fn a_replacing_curve_that_runs_against_the_loop_is_reversed() {
+    let mut segments = RECTANGLE;
+    segments[1] = (RIGHT, (20.0, 10.0), (20.0, 0.0));
+    let mut tracked = grown();
+    tracked[4] = track(RIGHT, TOP, BOTTOM);
+    let bound = bind(Case {
+        segments: &segments,
+        tracked,
+        ..Case::default()
+    });
+    let expected = [(BOTTOM, false), (RIGHT, true), (TOP, false), (LEFT, false)];
+    assert_eq!(bound.outline(), bound.curves(&expected));
+}
+
+/// A run of two lost curves becomes a run of two tracked ones.
+#[test]
+fn a_run_of_lost_curves_takes_the_run_of_tracked_curves() {
+    let stored: [Stored; 4] = [
+        (SECOND, false, [1, 1]),
+        (LEFT, false, [1, 1]),
+        (DIVIDER, false, [1, 1]),
+        (BOTTOM, false, [1, 1]),
+    ];
+    let loops: [(bool, &[Stored]); 1] = [(true, &stored)];
+    let tracked = |right_second| {
+        vec![
+            track(DIVIDER, BOTTOM, SECOND),
+            track(SECOND, DIVIDER, LEFT),
+            track(RIGHT, BOTTOM, right_second),
+            track(TOP, RIGHT, LEFT),
+        ]
+    };
+    let bound = bind(Case {
+        loops: &loops,
+        tracked: tracked(TOP),
+        ..Case::default()
+    });
+    assert_eq!(bound.outline(), bound.curves(&WHOLE));
+
+    // Both curves of a join have to name each other.
+    let bound = bind(Case {
+        loops: &loops,
+        tracked: tracked(SECOND),
+        ..Case::default()
+    });
+    bound.assert_native();
+}
+
+#[test]
+fn a_lost_curve_without_one_tracked_reading_keeps_the_native_profile() {
+    // Another held curve that the table tracks between the same neighbours.
+    let mut two = RECTANGLE.to_vec();
+    two.push((SECOND, (15.0, 0.0), (15.0, 10.0)));
+    let mut ambiguous = grown();
+    ambiguous.push(track(SECOND, BOTTOM, TOP));
+    // The table tracks no curve in place of the lost one.
+    let mut unreplaced = grown();
+    unreplaced.pop();
+    // The table does not track the lost curve.
+    let untracked = grown().split_off(1);
+    // The replacing curve does not close the loop.
+    let mut open = RECTANGLE;
+    open[1].2 = (20.0, 5.0);
+    let cases: [(&[Segment], Vec<TrackedCurve>); 5] = [
+        (&two, ambiguous),
+        (&RECTANGLE, unreplaced),
+        (&RECTANGLE, untracked),
+        (&RECTANGLE, Vec::new()),
+        (&open, grown()),
+    ];
+    for form in [Form::Nested, Form::CurveSelection] {
+        for (segments, tracked) in &cases {
+            let bound = bind(Case {
+                form,
+                segments,
+                tracked: tracked.clone(),
+                ..Case::default()
+            });
+            bound.assert_native();
+            assert!(!bound.codes().contains(&true));
+        }
+    }
+}
+
+/// A hole loop states no direction for a tracked curve.
+#[test]
+fn a_hole_loop_with_a_lost_curve_keeps_the_native_profile() {
+    let mut segments = RECTANGLE.to_vec();
+    segments.extend([
+        (201, (-5.0, -5.0), (25.0, -5.0)),
+        (202, (25.0, -5.0), (25.0, 15.0)),
+        (203, (25.0, 15.0), (-5.0, 15.0)),
+        (204, (-5.0, 15.0), (-5.0, -5.0)),
+    ]);
+    let outer = [201, 202, 203, 204].map(|id| (id, false, [1, 1]));
+    let loops: [(bool, &[Stored]); 2] = [(true, &outer), (false, &LEFT_PART)];
+    let bound = bind(Case {
+        segments: &segments,
+        loops: &loops,
+        ..Case::default()
+    });
+    bound.assert_native();
+}
+
+/// The one loop of the Sketch does not hold a stored curve that the Sketch
+/// holds, so it is not the picked area.
+#[test]
+fn a_whole_loop_that_leaves_out_a_held_stored_curve_is_no_reading() {
+    let mut segments = RECTANGLE.to_vec();
+    segments.push((SECOND, (8.0, 0.0), (8.0, 10.0)));
+    let stored: [Stored; 5] = [
+        (BOTTOM, false, [1, 2]),
+        (SECOND, false, [1, 1]),
+        (TOP, false, [2, 2]),
+        (DIVIDER, false, [1, 1]),
+        (LEFT, false, [1, 1]),
+    ];
+    let loops: [(bool, &[Stored]); 1] = [(true, &stored)];
+    let bound = bind(Case {
+        segments: &segments,
+        loops: &loops,
+        tracked: Vec::new(),
+        group: true,
+        ..Case::default()
+    });
+    bound.assert_native();
+    assert_eq!(bound.codes(), [false]);
+}
+
+/// The loop holds every stored curve that the Sketch holds. It stays the
+/// reading, and a loss names the lost curve.
+#[test]
+fn a_whole_loop_with_every_held_stored_curve_names_the_lost_curve() {
+    let bound = bind(Case {
+        tracked: Vec::new(),
+        group: true,
+        ..Case::default()
+    });
+    let ProfileRef::Planar(PlanarProfileRef::SketchProfiles { profiles, .. }) = &bound.profile
+    else {
+        panic!("the loop of the Sketch: {:?}", bound.losses);
+    };
+    assert_eq!(profiles.as_ref(), [0]);
+    assert_eq!(bound.codes(), [true]);
+    assert!(bound.inferred);
+    assert!(bound.losses[0].message.contains("{115}"));
+}
