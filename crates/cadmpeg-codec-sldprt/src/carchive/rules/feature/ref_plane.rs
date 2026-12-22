@@ -236,12 +236,16 @@ pub(crate) fn refplndata(r: &mut Reader<'_>) -> Res<V> {
                     break;
                 }
                 f64s(r, 3)?;
-                refs = if objat(r, r.p) {
+                refs = if objat(r, r.p) && super::next_named_object(r, r.p, 1)?.is_none() {
                     byref_refs(r).map(|more| count + 1 + more)
                 } else {
                     Ok(count + 1)
                 };
                 continue;
+            }
+            if r.zeros(r.p, 4) && super::axis::tail_at(r, r.p + 4) {
+                // The axis of a line reference: its values can hold the bytes of a class tag.
+                break;
             }
             let gap = if r.zeros(r.p + 24, 4) && objat(r, r.p + 28) {
                 4
@@ -269,6 +273,10 @@ pub(crate) fn refplndata(r: &mut Reader<'_>) -> Res<V> {
                 V::from(u32::try_from(refs).map_err(|_| bad("reference count exceeds u32"))?),
             ),
         ]);
+        if super::next_named_object(r, r.p, 1)?.is_some() {
+            // The next feature follows the last reference's point at once.
+            return Ok(done);
+        }
         if let Some(len) = byref_tail_at(r, r.p) {
             r.skip(len);
             return Ok(done);

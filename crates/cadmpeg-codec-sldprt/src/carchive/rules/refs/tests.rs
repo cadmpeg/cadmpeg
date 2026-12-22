@@ -360,3 +360,44 @@ fn only_the_ten_zero_form_takes_three_words_in_place_of_its_minus_12345_run() {
     bytes.extend([0xff; 4]);
     assert!(handle_block_end(&bytes).is_err());
 }
+
+/// A hop: `open` (a declaration or a tag), a null owner, its `moFR_c` and one word.
+fn hop(open: &[u8], frame: &[u8]) -> Vec<u8> {
+    let mut bytes = open.to_vec();
+    bytes.extend([0; 2]);
+    bytes.extend_from_slice(frame);
+    bytes.extend([0; 2 + 8]);
+    bytes.extend(1_u32.to_le_bytes());
+    bytes
+}
+
+/// A `moVertexRef_c` body with one counted hop, eight zero bytes, a further hop, eight zero bytes
+/// and a declaration of `next`; with the start of the further hop and of `next`.
+fn vertex_then(next: &str) -> (Vec<u8>, usize, usize) {
+    let declare = crate::test_support::carchive::inline_declaration;
+    let mut bytes = vec![0xff; 8];
+    bytes.extend(1_u32.to_le_bytes());
+    bytes.resize(38, 0);
+    bytes.extend(hop(&declare("moSimpleSurfIdRep_c"), &declare("moFR_c")));
+    bytes.extend([0; 8]);
+    let further = bytes.len();
+    bytes.extend(hop(&[0, 0x80], &[2, 0x80]));
+    bytes.extend([0; 8]);
+    let end = bytes.len();
+    bytes.extend(declare(next));
+    (bytes, further, end)
+}
+
+#[test]
+fn hops_between_a_vertex_and_the_next_edge_belong_to_the_edge_that_holds_the_vertex() {
+    let read = |bytes: &[u8]| {
+        let arena = DecodeArena::new();
+        let (ctx, _root) = DecodeContext::from_root_bytes(bytes, &arena, &DecodePolicy::desktop())
+            .expect("context");
+        let mut reader = Reader::new(&ctx, bytes, 0, HashMap::new(), 0, Some(13000));
+        super::vertexref(&mut reader).map(|_| (reader.p, reader.counter))
+    };
+    // Two declarations and their objects: the further hop's two objects belong to the edge.
+    let (bytes, further, _) = vertex_then("moEdgeRef_c");
+    assert_eq!(read(&bytes), Ok((further, 4)));
+}
