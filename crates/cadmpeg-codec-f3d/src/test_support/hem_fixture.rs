@@ -21,6 +21,8 @@ const FIRST_OWNER: u32 = 1600;
 #[derive(Clone, Copy)]
 pub(crate) struct Hem {
     pub(crate) version: u32,
+    /// Whether the scope is registered under another type.
+    pub(crate) other_type: bool,
     pub(crate) position: u32,
     pub(crate) flipped: bool,
     pub(crate) form: u32,
@@ -105,7 +107,12 @@ pub(crate) fn f3d_with_hem(smbh: &[u8], hem: Hem) -> Vec<u8> {
     push_reference_u64(&mut body, u64::from(EDGE_GROUP));
 
     let mut records = RecordArchive::new();
-    let class = (OPERATION_GUID, hem.version);
+    let guid = if hem.other_type {
+        WRAPPER_GUID
+    } else {
+        OPERATION_GUID
+    };
+    let class = (guid, hem.version);
     records.append_scope(class, SCOPE, &body, &references, "Hem");
     append_settings(&mut records, rule);
     for (group, role) in [(EDGE_GROUP, EDGE_ROLE), (AGGREGATE_GROUP, AGGREGATE_ROLE)] {

@@ -7,8 +7,10 @@ use std::io::Cursor;
 use cadmpeg_ir::{Codec, DecodeOptions};
 use serde_json::Value;
 
+use crate::records::feature::scope::DesignFeatureKind;
 use crate::test_support::design_facts::{rows, scalar, wire};
 use crate::test_support::hem_fixture::{f3d_with_hem, Hem};
+use crate::test_support::native_fixture::f3d_native;
 use crate::test_support::smbh_geometry_fixture::synthetic_geometry_smbh;
 use crate::F3dCodec;
 
@@ -24,6 +26,7 @@ const FLAT: u32 = 6;
 const EARLIER_FRAME: &str = "feature.hem-earlier-frame-assumed";
 const PLAIN: Hem = Hem {
     version: 7,
+    other_type: false,
     position: AT_EDGE,
     flipped: false,
     form: OPEN,
@@ -91,6 +94,24 @@ fn a_hem_before_version_seven_states_its_form_under_a_loss() {
         let hem = Hem { version, ..PLAIN };
         assert_form(hem, "open", &[("length", 8.0), ("gap", 2.0)]);
     }
+}
+
+#[test]
+fn a_hem_of_another_registered_type_is_no_version_seven_hem() {
+    let hem = Hem {
+        other_type: true,
+        ..PLAIN
+    };
+    let bytes = f3d_with_hem(&synthetic_geometry_smbh(), hem);
+    let result = F3dCodec
+        .decode(&mut Cursor::new(&bytes[..]), &DecodeOptions::default())
+        .expect("decode the generated design");
+    let native = f3d_native(result.ir());
+    let mut hems = native
+        .design_parameter_scopes
+        .iter()
+        .filter(|scope| scope.kind() == DesignFeatureKind::Hem);
+    assert!(hems.next().expect("a Hem scope").hem_operation().is_none());
 }
 
 #[test]

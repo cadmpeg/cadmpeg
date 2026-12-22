@@ -59,7 +59,7 @@ use super::replace_face::exact_replace_face_operation;
 use super::sheet_metal::exact_base_flange_operation;
 use super::sheet_metal::exact_edge_flange_operation;
 use super::sheet_metal::flange_side;
-use super::sheet_metal::hem::bind_hem_operation_from_parameters;
+use super::sheet_metal::hem::{bind_hem_operation_from_parameters, HEM_GUID};
 use super::solid_primitive::exact_solid_primitive;
 use super::surfaces::exact_ruled_surface_operation;
 use super::surfaces::exact_surface_extend_operation;
@@ -709,6 +709,7 @@ fn decode_header_chunk(
         bind_coil_extent_from_parameters(&mut scope, parameters, parameter_owners);
         let version = class_types
             .get(&scope.class_tag.code())
+            .filter(|row| row.type_guid.as_str().eq_ignore_ascii_case(HEM_GUID))
             .map(|row| row.version);
         bind_hem_operation_from_parameters(
             bytes,

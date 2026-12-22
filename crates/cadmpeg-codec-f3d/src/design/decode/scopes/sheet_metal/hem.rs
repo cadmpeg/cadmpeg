@@ -18,6 +18,9 @@ use crate::records::parameters::{DesignParameter, DesignParameterOwner};
 use cadmpeg_core::decode::{u64_from_index, View};
 use cadmpeg_ir::scalar::PositiveReal;
 
+/// The registered type of a hem scope.
+pub(in crate::design::decode::scopes) const HEM_GUID: &str = "7AFA0A65-B53C-472C-ACA4-5C7C0A65001C";
+
 /// Offset of the operation from the scope header, before the header shift.
 const OPERATION: usize = 85;
 
