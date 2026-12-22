@@ -26,7 +26,6 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 30
     outputs:
-      key: ${{ steps.crates.outputs.key }}
       found: ${{ steps.found.outputs.cache-hit }}
     steps:
       - name: Checkout
@@ -88,7 +87,8 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
-          KEY: ${{ needs.save.outputs.key }}
+        # A pull request can run on a merge with a commit of `main` from hours
+        # ago, and then needs an earlier save. Three serve nearly all of them.
         run: |
-          gh cache list --ref "$GITHUB_REF" --key crates- --json id,key \
-            --jq '.[] | select(.key != env.KEY) | .id' | xargs -r -n1 gh cache delete
+          gh cache list --ref "$GITHUB_REF" --key crates- --sort created_at --order desc \
+            --json id --jq '.[3:][].id' | xargs -r -n1 gh cache delete

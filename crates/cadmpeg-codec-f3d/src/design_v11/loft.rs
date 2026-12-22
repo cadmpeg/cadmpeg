@@ -17,15 +17,19 @@ use crate::records::feature::path_features::DesignLoftConstruction;
 use crate::records::topology::construction::DesignConstructionOperandGroup;
 use crate::records::topology::extrude_selection::DesignOperandRole;
 
-/// A loft whose lists name a group for each section and each rail. The one
-/// group of role 0x7 that a rail list names is the centerline.
+/// A loft whose lists name a group for each section and each rail, and whose
+/// marked reference before the scope body names the centerline.
 pub(super) fn loft(
     stored: &DesignLoftConstruction,
     source: &mut Source<'_>,
 ) -> Option<FeatureOperation> {
     let groups = source.read.groups(source.scope);
     // The timeline charges the loss of groups that the lists do not assign.
-    let LoftGroups { sections, rails } = loft_groups(stored, groups).ok()?;
+    let LoftGroups {
+        sections,
+        rails,
+        centerline,
+    } = loft_groups(stored, groups).ok()?;
     let is_point =
         |group: &DesignConstructionOperandGroup| group.role() == DesignOperandRole::ROLE_0X21;
     let (start, sections) = match sections.as_slice() {
@@ -78,31 +82,30 @@ pub(super) fn loft(
             "the target bodies",
         )),
     };
-    let mut spine = None;
-    let mut guides = Vec::new();
-    match rails.as_slice() {
-        [rail]
-            if rail.role() == DesignOperandRole::ROLE_0X7 && stored.reference_target.is_none() =>
-        {
+    let spine = centerline.map(|centerline| Spine::Centerline {
+        path: source.members(Some(centerline), "the centerline"),
+        sections: None,
+        stations: Vec::new(),
+    });
+    if let [rail] = rails.as_slice() {
+        if rail.role() == DesignOperandRole::ROLE_0X7 {
             source.assume(
-                F3dLossCode::FeatureLoftCenterlineAssumed,
+                F3dLossCode::FeatureLoftRailRoleAssumed,
                 format_args!(
-                    "the rail list names one group {} of role 0x7, which is read as a centerline (DR-332)",
+                    "the rail list names one group {} of role 0x7, which is read as a rail (DR-332)",
                     rail.record_index
                 ),
             );
-            spine = Some(Spine::Centerline {
-                path: source.members(Some(rail), "the centerline"),
-                sections: None,
-                stations: Vec::new(),
-            });
         }
-        rails => guides.extend(rails.iter().map(|rail| Guide {
+    }
+    let guides = rails
+        .iter()
+        .map(|rail| Guide {
             path: source.members(Some(rail), "a rail"),
             tangency: None,
             influence: None,
-        })),
-    }
+        })
+        .collect();
     Some(FeatureOperation::Loft(Box::new(Loft {
         start,
         sections,
