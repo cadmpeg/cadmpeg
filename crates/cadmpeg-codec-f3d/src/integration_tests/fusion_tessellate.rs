@@ -5,7 +5,7 @@ use std::io::Cursor;
 
 use cadmpeg_ir::{Codec, DecodeOptions};
 
-use crate::test_support::design_facts::{operation, pick_records, rows, wire};
+use crate::test_support::design_facts::{operation, pick_records, rows, scalar, wire};
 use crate::F3dCodec;
 
 /// The stored role and the expression of each parameter of the one
@@ -267,7 +267,7 @@ fn conversion_controls_omitted_from_design_and_native_are_reported() {
     }
 }
 
-/// Fusion reads back the target "Face Count" and the adaptive method.
+/// The save reduces the mesh to half its faces.
 #[test]
 fn a_reduce_states_its_target_and_the_body_that_the_tessellate_makes() {
     let bytes = &include_bytes!("../../../../corpus/f3d/tessellate_reduce.f3d")[..];
@@ -278,6 +278,9 @@ fn a_reduce_states_its_target_and_the_body_that_the_tessellate_makes() {
     let mesh = operation(reduces.next().expect("one mesh operation"), "mesh");
     assert!(reduces.next().is_none());
     assert_eq!(mesh["kind"]["kind"], "reduce");
+    let target = &mesh["kind"]["value"]["target"];
+    assert_eq!(target["kind"], "proportion");
+    assert!((scalar(&ir, &target["value"]) - 0.5).abs() < 1e-12);
     let produced = tessellation(bytes).operands[0]
         .as_ref()
         .and_then(|operand| operand.body)

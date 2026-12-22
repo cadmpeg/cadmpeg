@@ -295,6 +295,7 @@ pub(crate) fn read(
                 declared_count: held.declared_count,
                 members: held.member_references,
                 bodies: held.references,
+                selections: held.selections,
                 complete: held.framing.is_none(),
             })
         };
@@ -540,6 +541,7 @@ pub(crate) struct MeshOperationBodyReferences {
     pub(crate) declared_count: Option<u32>,
     pub(crate) member_references: Vec<u32>,
     pub(crate) references: Vec<u32>,
+    pub(crate) selections: Vec<Option<[u32; 2]>>,
     pub(crate) framing: Option<MeshOperationFraming>,
 }
 
@@ -547,6 +549,19 @@ impl std::fmt::Display for MeshOperationFraming {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         formatter.write_str(self.0)
     }
+}
+
+/// The two selection words after the body reference of a source member: a
+/// reference, the first word, two GUID texts, and the second word.
+fn selection_words(cursor: &mut Cursor<'_>) -> Option<[u32; 2]> {
+    cursor.reference("source member selection reference").ok()?;
+    let first = cursor.u32("source member selection word").ok()?;
+    for _ in 0..2 {
+        let (guid, end) = crate::bytes::lp_utf16_bounded(cursor.bytes, cursor.at, 36..=36)?;
+        crate::bytes::is_guid_hyphenated(&guid).then_some(())?;
+        cursor.at = end;
+    }
+    Some([first, cursor.u32("source member selection word").ok()?])
 }
 
 struct Cursor<'a> {
@@ -895,6 +910,7 @@ impl<'a> MeshOperationRecords<'a> {
             declared_count: None,
             member_references: Vec::new(),
             references: Vec::new(),
+            selections: Vec::new(),
             framing: None,
         };
         let result = (|| -> Result<Result<(), MeshOperationFraming>, CodecError> {
@@ -929,13 +945,16 @@ impl<'a> MeshOperationRecords<'a> {
             captured.references = ctx.alloc_filled(count, 0, "F3D mesh operation source bodies")?;
             captured.member_references =
                 ctx.alloc_filled(count, 0, "F3D mesh operation source member references")?;
+            captured.selections =
+                ctx.alloc_filled(count, None, "F3D mesh operation source member selections")?;
             let mut failure = complete
                 .is_none()
                 .then_some(MeshOperationFraming("source group member count"));
-            for (member, body) in captured
+            for ((member, body), selection) in captured
                 .member_references
                 .iter_mut()
                 .zip(&mut captured.references)
+                .zip(&mut captured.selections)
             {
                 let index = match cursor.reference("source group member reference") {
                     Ok(index) => index,
@@ -945,23 +964,25 @@ impl<'a> MeshOperationRecords<'a> {
                     }
                 };
                 *member = index;
-                let read = (|| {
+                let read = (|| -> Result<_, MeshOperationFraming> {
                     let record = self.source_record(
                         index,
                         "source member record",
                         "1AA9CC7B-5C34-45DA-AE14-0444E7F966F2",
                         "6144EA59-3ACA-4172-9F14-A6531E94D69B",
                     )?;
-                    Cursor {
+                    let mut cursor = Cursor {
                         bytes: record,
                         at: member::BODY_REFERENCE,
                         deviations: Vec::new(),
-                    }
-                    .reference("source member body reference")
+                    };
+                    let body = cursor.reference("source member body reference")?;
+                    Ok((body, selection_words(&mut cursor)))
                 })();
                 match read {
-                    Ok(index) => {
+                    Ok((index, words)) => {
                         *body = index;
+                        *selection = words;
                         if let Err(error) = self.record(
                             index,
                             "source body record",

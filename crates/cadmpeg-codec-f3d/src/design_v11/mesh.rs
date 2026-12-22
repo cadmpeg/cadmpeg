@@ -12,11 +12,16 @@ use cadmpeg_ir::scalar::Fraction;
 
 use super::body::Source;
 use super::{pattern, read};
+use crate::loss::F3dLossCode;
 use crate::records::feature::mesh_operation::{DesignMeshOperation, DesignMeshSettings};
 
-/// A mesh operation on the mesh bodies of its source group.
-pub(super) fn mesh(stored: &DesignMeshOperation, source: &mut Source<'_>) -> FeatureOperation {
-    let bodies = bodies(source);
+/// A mesh operation on the mesh bodies of its source group. `None` where a
+/// source member selects its body in another form than a whole body.
+pub(super) fn mesh(
+    stored: &DesignMeshOperation,
+    source: &mut Source<'_>,
+) -> Option<FeatureOperation> {
+    let bodies = bodies(source)?;
     let mut native_options = NativeOptions::new();
     let mut source_settings = NativeOptions::new();
     if let Some(word) = stored.prefix_word {
@@ -108,22 +113,32 @@ pub(super) fn mesh(stored: &DesignMeshOperation, source: &mut Source<'_>) -> Fea
         DesignMeshSettings::ReverseNormals => MeshKind::ReverseNormals,
         DesignMeshSettings::Remove => MeshKind::Remove,
     };
-    FeatureOperation::Mesh(Box::new(MeshFeature {
+    Some(FeatureOperation::Mesh(Box::new(MeshFeature {
         source: bodies,
         kind,
         native_options,
         source_settings,
-    }))
+    })))
 }
 
+/// The selection words of a source member that takes its whole body.
+const WHOLE_BODY: [u32; 2] = [1, 2];
 const PERCENT: f64 = 100.0;
 const LENGTH: ValueKind = ValueKind::Quantity(Quantity::LENGTH);
 const REAL: ValueKind = ValueKind::Quantity(Quantity::REAL);
 
 /// The mesh bodies of the source group. A pick names a body by its record
 /// index, because no pick target names a mesh body (cadir-v11.md §6.6).
-fn bodies(source: &mut Source<'_>) -> SetSelection {
+fn bodies(source: &mut Source<'_>) -> Option<SetSelection> {
     let groups = &source.scope.mesh_sources;
+    if groups
+        .iter()
+        .flat_map(|group| group.bodies.iter().zip(&group.selections))
+        .any(|(body, selection)| *body != 0 && *selection != Some(WHOLE_BODY))
+    {
+        source.unstated("the part of a mesh body that a source member selects");
+        return None;
+    }
     let picks = groups
         .iter()
         .flat_map(|group| &group.bodies)
@@ -133,7 +148,13 @@ fn bodies(source: &mut Source<'_>) -> SetSelection {
     if !picks.is_empty() && groups.iter().any(|group| !group.complete) {
         source.unstated("every source mesh body");
     }
-    source.selection(picks, "the source mesh bodies")
+    if !picks.is_empty() {
+        source.assume(
+            F3dLossCode::MeshSourceWholeBodyAssumed,
+            "each source member reads as its whole mesh body",
+        );
+    }
+    Some(source.selection(picks, "the source mesh bodies"))
 }
 
 /// The parameter of owner record `record`, where it has `role` and `kind`.

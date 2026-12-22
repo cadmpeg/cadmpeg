@@ -725,7 +725,7 @@ fn operation(
         DesignScopePayload::Native(_) if scope.mesh_operation.is_some() => scope
             .mesh_operation
             .as_ref()
-            .map(|stored| super::mesh::mesh(stored, source)),
+            .and_then(|stored| super::mesh::mesh(stored, source)),
         DesignScopePayload::BaseFeature(stored) => stored::base(stored.as_ref(), source),
         DesignScopePayload::BaseMeshFeature => stored::meshes(source),
         DesignScopePayload::Form => stored::form(source),

@@ -6,6 +6,7 @@ use crate::design_v11::parameters::OwnerPlace;
 use crate::records::feature::mesh_sources::DesignMeshSource;
 use crate::records::feature::scope::DesignFeatureKind;
 use crate::test_support::real;
+use cadmpeg_ir::design::feature::{Feature, FeatureDefinition};
 
 const BODY: u32 = 80;
 
@@ -25,6 +26,7 @@ fn document(settings: DesignMeshSettings, bodies: &[u32]) -> Document {
         declared_count: u32::try_from(bodies.len()).ok(),
         members: bodies.iter().map(|body| body + 100).collect(),
         bodies: bodies.to_vec(),
+        selections: vec![Some(WHOLE_BODY); bodies.len()],
         complete: true,
     }];
     Document::new([scope])
@@ -186,6 +188,71 @@ fn a_reverse_normals_and_a_remove_state_each_source_body() {
         assert_eq!(names(&feature(&stated).source), [80, 81]);
         assert_eq!(feature(&stated).kind, kind);
     }
+}
+
+#[test]
+fn a_source_member_of_another_selection_form_keeps_the_feature_native() {
+    let whole = document(DesignMeshSettings::Remove, &[BODY]).stated();
+    assert!(whole.noted(F3dLossCode::MeshSourceWholeBodyAssumed));
+    for selection in [None, Some([1, 3]), Some([2, 2])] {
+        let mut document = document(DesignMeshSettings::Remove, &[BODY, 81]);
+        let scope = &mut document.records.design_parameter_scopes[0];
+        scope.mesh_sources[0].selections[1] = selection;
+        let stated = document.stated();
+        assert!(!matches!(stated.operation, FeatureOperation::Mesh(_)));
+        assert!(stated.lost("the part of a mesh body that a source member selects"));
+        assert!(!stated.noted(F3dLossCode::MeshSourceWholeBodyAssumed));
+    }
+}
+
+/// The native parameter stores its count as a number.
+#[test]
+fn a_face_count_target_states_an_integer_parameter() {
+    let mut document = reduce(2);
+    document.parameters[2].kind = Some(REAL);
+    document.parameters[2].value = Some(ParameterValue::Number(real(100.0)));
+    let native = document.parameters[2].native_ref.clone().unwrap();
+    document.places.get_mut(native.as_str()).unwrap().evaluated = real(100.0);
+    let unread = document.stated();
+    assert!(unread.lost("the reduction target"));
+
+    let reduce = Feature {
+        id: document.id(),
+        name: None,
+        suppressed: None,
+        definition: FeatureDefinition {
+            operation: unread.operation,
+            assembly: None,
+            refine: None,
+            fuzzy_tolerance: None,
+        },
+        placement: None,
+        component: None,
+        driven_by: None,
+        unstated: None,
+        native_ref: cadmpeg_ir::native::native_record_id(
+            document.records.design_parameter_scopes[0].id.clone(),
+        ),
+    };
+    pattern::type_counts(
+        &[reduce],
+        &document.records.design_parameter_scopes,
+        &mut document.parameters,
+        &document.places,
+    );
+    assert_eq!(
+        document.parameters[2].value,
+        Some(ParameterValue::Integer(100))
+    );
+    let stated = document.stated();
+    assert_eq!(
+        feature(&stated).kind,
+        MeshKind::Reduce {
+            target: Some(ReduceTarget::FaceCount(Dimension::Parameter(
+                document.parameters[2].id.clone()
+            )))
+        }
+    );
 }
 
 #[test]

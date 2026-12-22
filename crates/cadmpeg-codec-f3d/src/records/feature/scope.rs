@@ -3346,6 +3346,7 @@ impl TryFrom<DesignParameterScopeSerde> for DesignParameterScope {
             && ((admitted.kind_name() != "Convert Mesh" && mesh_operation.is_none())
                 || mesh_sources.iter().any(|source| {
                     source.members.len() != source.bodies.len()
+                        || source.members.len() != source.selections.len()
                         || (source.complete
                             && (source.group.is_none()
                                 || u32::try_from(source.bodies.len()).ok()
