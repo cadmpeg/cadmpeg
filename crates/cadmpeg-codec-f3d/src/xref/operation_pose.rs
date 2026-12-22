@@ -120,7 +120,12 @@ struct TableHeader {
 }
 
 pub(crate) fn path_record_indices(body: &[u8]) -> Option<Vec<u32>> {
-    parse_header(body, TableForm::PathOrdinals)?
+    path_record_indices_for_version(4, body)
+}
+
+pub(crate) fn path_record_indices_for_version(version: u32, body: &[u8]) -> Option<Vec<u32>> {
+    let form = TableForm::of_version(version)?;
+    parse_header(body, form)?
         .path_record_indices
         .into_iter()
         .map(|index| u32::try_from(index).ok())

@@ -360,6 +360,19 @@ fn design_linked_last_clause_case(
     last_clause: u64,
     edit: impl FnOnce(&mut AsmHistoricalTopology),
 ) -> Option<i64> {
+    disputed_case(design_id, selector, links, clauses, last_clause, edit).0
+}
+
+/// The selected body of `design_linked_last_clause_case`, and the other body
+/// that its link or its clauses name.
+fn disputed_case(
+    design_id: &str,
+    selector: u32,
+    links: &[(i64, i64)],
+    clauses: &[&[&str]],
+    last_clause: u64,
+    edit: impl FnOnce(&mut AsmHistoricalTopology),
+) -> (Option<i64>, Option<i64>) {
     const CLAUSE_BYTES: u64 = 12;
     let relation = |owner_ref, member_refs| AsmHistoricalRelation {
         owner_ref,
@@ -464,7 +477,10 @@ fn design_linked_last_clause_case(
         BindingHistories::Shared(std::slice::from_ref(&history)),
     )
     .unwrap();
-    operands[0].resolved_body_slot
+    (
+        operands[0].resolved_body_slot,
+        operands[0].disputed_body_slot,
+    )
 }
 
 #[test]
@@ -656,7 +672,7 @@ fn the_design_link_of_the_last_clause_selects_the_body_before_the_face_clauses()
     // Body 7 holds face 70. A later join gives that face the tags of body 8.
     let links = [(7, 5), (8, 7)];
     let case = |design_id, selector, last_clause| {
-        design_linked_last_clause_case(
+        disputed_case(
             design_id,
             selector,
             &links,
@@ -665,24 +681,22 @@ fn the_design_link_of_the_last_clause_selects_the_body_before_the_face_clauses()
             |_| {},
         )
     };
-    assert_eq!(case("308", 7, 308), Some(8));
-    assert_eq!(case("308", 5, 308), Some(7));
+    assert_eq!(case("308", 7, 308), (Some(8), Some(7)));
+    assert_eq!(case("308", 5, 308), (Some(7), None));
     // No body stores the recipe's pair, so the clauses select the body.
-    assert_eq!(case("312", 7, 312), Some(7));
+    assert_eq!(case("312", 7, 312), (Some(7), None));
 }
 
 #[test]
 fn the_design_link_of_an_earlier_clause_does_not_replace_the_body_of_the_face_clauses() {
     let links = [(7, 5), (8, 7)];
-    let case = |clauses: &[&[&str]]| {
-        design_linked_last_clause_case("308", 7, &links, clauses, 319, |_| {})
-    };
+    let case = |clauses: &[&[&str]]| disputed_case("308", 7, &links, clauses, 319, |_| {});
     let first: &[&str] = &["f3d:brep:entity#70"];
-    assert_eq!(case(&[first, first]), Some(7));
+    assert_eq!(case(&[first, first]), (Some(7), Some(8)));
     // The clauses reach both bodies, so the link selects the body.
     assert_eq!(
         case(&[&["f3d:brep:entity#70", "f3d:brep:entity#80"]]),
-        Some(8)
+        (Some(8), None)
     );
 }
 

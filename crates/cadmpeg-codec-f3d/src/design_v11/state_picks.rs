@@ -267,7 +267,7 @@ fn resolve_inner(
             slots: &slots,
             tails: &tails,
             assumed_tail: std::cell::Cell::new(false),
-            assumed_link: std::cell::Cell::new(false),
+            assumed_body: std::cell::Cell::new(false),
             prefix: &prefix,
             brep_source,
             feature: &feature.id,
@@ -314,9 +314,9 @@ fn resolve_inner(
                 feature.id
             )));
         }
-        if walker.assumed_link.get() {
+        if walker.assumed_body.get() {
             losses.push(F3dLossCode::FeatureBodyDesignLinkAssumed.note(format!(
-                "feature {}: the design link of a body operand is assumed to name its body; the face clauses of the operand agree on another body, and no body browser node confirms the link",
+                "feature {}: the design link and the face clauses of a body operand name two different bodies; the pick is assumed to select one of them, and no body browser node names that body",
                 feature.id
             )));
         }
@@ -442,8 +442,18 @@ fn resolve_inner(
             cleared.insert(feature_id);
         }
     }
+    let occurrence_breps = if slots
+        .sketch_derivation_candidates
+        .values()
+        .any(|(_, occs)| !occs.is_empty())
+    {
+        build_occurrence_brep_sources(&ir.model, &records.design_component_occurrences)
+    } else {
+        HashMap::new()
+    };
     resolve_sketch_derivation_picks(
         &mut ir.design,
+        &occurrence_breps,
         &states,
         &slots,
         &prefix,
@@ -453,15 +463,98 @@ fn resolve_inner(
     Ok(cleared)
 }
 
+fn build_occurrence_brep_sources<'a>(
+    model: &'a cadmpeg_ir::document::Model,
+    local_occurrences: &'a [crate::records::feature::assembly_features::DesignComponentOccurrence],
+) -> HashMap<(&'a str, u32), Option<HashSet<&'a str>>> {
+    let mut occ_records: HashMap<&str, (&str, u32)> = HashMap::new();
+    for occ in local_occurrences {
+        if let Some(stream) = native_stream(&occ.id) {
+            occ_records.insert(occ.id.as_str(), (stream, occ.record_index));
+        }
+    }
+    let mut def_breps: HashMap<&str, HashSet<&str>> = HashMap::new();
+    for def in &model.product_definitions {
+        let mut sources = HashSet::new();
+        for body in &def.bodies {
+            if let Some(source) = body_brep_source(body.as_str()) {
+                sources.insert(source);
+            }
+        }
+        if !sources.is_empty() {
+            def_breps.insert(def.id.as_str(), sources);
+        }
+    }
+    let mut out: HashMap<(&str, u32), Option<HashSet<&str>>> = HashMap::new();
+    for occ in &model.occurrences {
+        let Some(ref_id) = occ
+            .native_ref
+            .as_ref()
+            .map(cadmpeg_ir::ids::Identity::as_str)
+        else {
+            continue;
+        };
+        let Some(&key) = occ_records.get(ref_id) else {
+            continue;
+        };
+        if !is_identity_transform(occ.transform) {
+            out.insert(key, None);
+            continue;
+        }
+        let Some(sources) = def_breps.get(occ.prototype.as_str()) else {
+            continue;
+        };
+        out.entry(key)
+            .and_modify(|slot| {
+                if let Some(existing) = slot {
+                    existing.extend(sources.iter().copied());
+                }
+            })
+            .or_insert_with(|| Some(sources.clone()));
+    }
+    out
+}
+
+fn body_brep_source(body_id: &str) -> Option<&str> {
+    body_id
+        .split_once("brep/")?
+        .1
+        .split_once('/')
+        .map(|(s, _)| s)
+}
+
+const IDENTITY_TRANSFORM_TOLERANCE: f64 = 1e-9;
+
+fn is_identity_transform(transform: Option<cadmpeg_ir::transform::Transform>) -> bool {
+    let Some(transform) = transform else {
+        return true;
+    };
+    let rows = transform.affine_rows();
+    let expected = [
+        [1.0, 0.0, 0.0, 0.0],
+        [0.0, 1.0, 0.0, 0.0],
+        [0.0, 0.0, 1.0, 0.0],
+    ];
+    rows.iter().zip(expected.iter()).all(|(r, e)| {
+        r.iter()
+            .zip(e.iter())
+            .all(|(a, b)| (a - b).abs() <= IDENTITY_TRANSFORM_TOLERANCE)
+    })
+}
+
 fn resolve_sketch_derivation_picks(
     design: &mut cadmpeg_ir::document::Design,
+    occurrence_breps: &HashMap<(&str, u32), Option<HashSet<&str>>>,
     states: &ScopeStates<'_>,
     slots: &OperandSlots<'_>,
     prefix: &str,
     scopes_by_id: &FastMap<&str, (&str, u32)>,
     marks: &mut Vec<Mark>,
 ) {
-    if slots.sketch_derivations.is_empty() && slots.sketch_derivation_entities.is_empty() {
+    if slots.sketch_derivations.is_empty()
+        && slots.sketch_derivation_candidates.is_empty()
+        && slots.sketch_derivation_entities.is_empty()
+    {
         return;
     }
     let mut planar_owners: HashMap<String, (FeatureId, &str, u32)> = HashMap::new();
@@ -589,6 +682,73 @@ fn resolve_sketch_derivation_picks(
                     exactness: Exactness::Derived,
                 });
                 continue;
+            }
+            if let Some((candidates, occurrence_records)) = slots
+                .sketch_derivation_candidates
+                .get(&(stream, scope_record_index, record))
+            {
+                if stored.is_empty() {
+                    continue;
+                }
+                let allowed_breps: Option<HashSet<&str>> = if occurrence_records.is_empty() {
+                    None
+                } else {
+                    let mut owned = HashSet::new();
+                    let mut has_non_identity = false;
+                    for &occ_rec in *occurrence_records {
+                        match occurrence_breps.get(&(stream, occ_rec)) {
+                            Some(Some(sources)) => owned.extend(sources.iter().copied()),
+                            Some(None) => has_non_identity = true,
+                            None => {}
+                        }
+                    }
+                    if !owned.is_empty() {
+                        Some(owned)
+                    } else if has_non_identity {
+                        continue;
+                    } else {
+                        None
+                    }
+                };
+                let mut live = None;
+                let mut ambiguous = false;
+                for &(brep_source, entity_kind, slot) in candidates {
+                    if let Some(allowed) = &allowed_breps {
+                        if !brep_source.is_some_and(|src| allowed.contains(src)) {
+                            continue;
+                        }
+                    }
+                    let count =
+                        states.slot_entities(&stored, prefix, brep_source, entity_kind, slot);
+                    if count == 0 {
+                        continue;
+                    }
+                    if count != 1 || live.is_some() {
+                        ambiguous = true;
+                        break;
+                    }
+                    let Some(entity) =
+                        states.match_slot(&stored, prefix, brep_source, entity_kind, slot)
+                    else {
+                        ambiguous = true;
+                        break;
+                    };
+                    live = Some(entity);
+                }
+                if !ambiguous {
+                    if let Some(entity) = live {
+                        pick.resolved = Some(vec![entity]);
+                        changed = true;
+                        marks.push(Mark {
+                            feature: feature_id.clone(),
+                            field: format!(
+                                "sketch_entity.{entity_id}.source.picks.{index}.resolved"
+                            ),
+                            exactness: Exactness::Derived,
+                        });
+                        continue;
+                    }
+                }
             }
             if let (Some(order), Some(record_id)) = (
                 order.as_ref(),
@@ -817,13 +977,16 @@ struct BodyRecipeSlots {
     face: Option<i64>,
 }
 
+type DerivationSlot<'a> = (Option<&'a str>, EntityKind, i64);
+type SiblingDerivationCandidates<'a> = (Vec<DerivationSlot<'a>>, &'a [u32]);
+
 /// Resolved ASM historical slots indexed by `(stream, scope_record, operand_record)`.
 struct OperandSlots<'a> {
     datum_face_candidates: HashMap<OperandKey<'a>, Option<Vec<i64>>>,
     bodies: HashMap<OperandKey<'a>, Option<BodyRecipeSlots>>,
-    /// Every body operand whose face clauses agree on a body other than the
-    /// one that its design link selects.
-    links_over_clauses: HashSet<OperandKey<'a>>,
+    /// Every body operand whose design link and agreeing face clauses name two
+    /// bodies.
+    disputed_bodies: HashSet<OperandKey<'a>>,
     faces: HashMap<OperandKey<'a>, Option<(Vec<i64>, bool)>>,
     edges: HashMap<OperandKey<'a>, Option<(Vec<i64>, bool)>>,
     edge_sources: HashMap<OperandKey<'a>, Option<&'a str>>,
@@ -839,6 +1002,10 @@ struct OperandSlots<'a> {
     vertex_operands: HashSet<OperandKey<'a>>,
     /// Resolved sketch derivation recipe or body sources keyed by `(stream, sketch_ref, member_record)`.
     sketch_derivations: HashMap<OperandKey<'a>, (Option<&'a str>, EntityKind, i64)>,
+    /// Multi-history candidate sketch derivation sources and any single-level
+    /// occurrence placement records read from compact `2E3AC990` locators,
+    /// keyed by `(stream, sketch_ref, member_record)`.
+    sketch_derivation_candidates: HashMap<OperandKey<'a>, SiblingDerivationCandidates<'a>>,
     /// Resolved direct sketch-entity derivation sources keyed by `(stream, sketch_ref, member_record)`.
     sketch_derivation_entities: HashMap<OperandKey<'a>, &'a str>,
 }
@@ -953,15 +1120,10 @@ impl<'a> OperandSlots<'a> {
                 }),
         );
 
-        let links_over_clauses = records
+        let disputed_bodies = records
             .design_body_recipe_operands
             .iter()
-            .filter(|operand| {
-                let clauses = crate::history::body_recipe_operands::clauses_body(operand);
-                operand.resolved_body_slot.is_some()
-                    && clauses.is_some()
-                    && clauses != operand.resolved_body_slot
-            })
+            .filter(|operand| operand.disputed_body_slot.is_some())
             .filter_map(|operand| {
                 let stream = native_stream(&operand.id)?;
                 Some((stream, operand.scope_record_index, operand.record_index()))
@@ -1314,7 +1476,7 @@ impl<'a> OperandSlots<'a> {
         Self {
             datum_face_candidates,
             bodies,
-            links_over_clauses,
+            disputed_bodies,
             faces,
             edges,
             edge_sources,
@@ -1352,6 +1514,43 @@ impl<'a> OperandSlots<'a> {
                             resolved.member_record_index,
                         ),
                         (resolved.brep_source.as_deref(), kind, resolved.slot),
+                    ))
+                })
+                .collect(),
+            sketch_derivation_candidates: records
+                .sketch_derivations
+                .iter()
+                .filter_map(|derivation| {
+                    let first = derivation.sibling_candidates.first()?;
+                    let stream = native_stream(&derivation.id)?;
+                    let entries = derivation
+                        .sibling_candidates
+                        .iter()
+                        .map(|candidate| {
+                            let kind = match candidate.entity_kind {
+                                crate::records::sketch_geometry::SketchDerivationEntityKind::Body => {
+                                    EntityKind::Body
+                                }
+                                crate::records::sketch_geometry::SketchDerivationEntityKind::Face => {
+                                    EntityKind::Face
+                                }
+                                crate::records::sketch_geometry::SketchDerivationEntityKind::Edge => {
+                                    EntityKind::Edge
+                                }
+                                crate::records::sketch_geometry::SketchDerivationEntityKind::Vertex => {
+                                    EntityKind::Vertex
+                                }
+                            };
+                            (candidate.brep_source.as_deref(), kind, candidate.slot)
+                        })
+                        .collect();
+                    Some((
+                        (
+                            stream,
+                            derivation.sketch_reference,
+                            first.member_record_index,
+                        ),
+                        (entries, derivation.sibling_occurrence_records.as_slice()),
                     ))
                 })
                 .collect(),
@@ -3559,9 +3758,9 @@ struct FeatureWalker<'a, 'b> {
     tails: &'a TailBodies<'a>,
     /// Whether a tail node bound through an assumed slot.
     assumed_tail: std::cell::Cell<bool>,
-    /// Whether a design link selected a body against the face clauses of its
-    /// operand with no browser node that names the same body.
-    assumed_link: std::cell::Cell<bool>,
+    /// Whether a pick took one of the two bodies that the design link and the
+    /// face clauses of its operand name, with no browser node that names it.
+    assumed_body: std::cell::Cell<bool>,
     prefix: &'a str,
     brep_source: Option<&'a str>,
     feature: &'a FeatureId,
@@ -3857,7 +4056,7 @@ impl FeatureWalker<'_, '_> {
                 self.assumed_datum.set(true);
             }
         }
-        let link_confirmed = tail.zip(tail_key).is_some_and(|(tail, key)| {
+        let body_confirmed = tail.zip(tail_key).is_some_and(|(tail, key)| {
             historical_brep_source(&tail.history) == self.brep_source
                 && self
                     .slots
@@ -3866,13 +4065,13 @@ impl FeatureWalker<'_, '_> {
                     .and_then(Option::as_ref)
                     .is_some_and(|recipe| recipe.body == Some(tail.slot))
         });
-        let link_assumed = kind == EntityKind::Body
-            && !link_confirmed
-            && tail_key.is_some_and(|key| self.slots.links_over_clauses.contains(&key));
-        if link_assumed {
-            self.assumed_link.set(true);
+        let body_assumed = kind == EntityKind::Body
+            && !body_confirmed
+            && tail_key.is_some_and(|key| self.slots.disputed_bodies.contains(&key));
+        if body_assumed {
+            self.assumed_body.set(true);
         }
-        let exactness = if inferred || link_assumed || self.datum_element {
+        let exactness = if inferred || body_assumed || self.datum_element {
             Exactness::Inferred
         } else {
             Exactness::Derived
