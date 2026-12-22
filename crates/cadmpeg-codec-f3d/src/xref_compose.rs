@@ -6,7 +6,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use cadmpeg_core::decode::{DecodeContext, ResourceDimension, ResourceLimit};
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::native::native_record_id;
+use cadmpeg_ir::native::{native_record_id, NativeToken};
 use cadmpeg_ir::products::{ExternalDocument, Occurrence, ProductDefinition, Storage};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::transform::Transform;
@@ -292,12 +292,14 @@ pub(crate) fn state_file_identity(
 pub(crate) mod operation_pose {
     use super::{
         contained_pose_is_nested, neutral_transform, BTreeMap, BTreeSet, CodecError, DecodeContext,
-        DesignComponentOccurrence, F3dLossCode, LossNote, Occurrence, Transform, XrefReference,
+        DesignComponentOccurrence, F3dLossCode, LossNote, NativeToken, Occurrence, Transform,
+        XrefReference,
     };
     use crate::xref::operation_pose::{agree, read, OperationPose, OperationTables};
 
     pub(crate) fn collect(
         ctx: &DecodeContext<'_>,
+        token: NativeToken,
         scan: &crate::container::ContainerScan<'_>,
         ir: &cadmpeg_ir::CadIr,
         losses: &mut Vec<LossNote>,
@@ -315,7 +317,7 @@ pub(crate) mod operation_pose {
         if table.poses.values().all(Option::is_none) {
             return Ok(result);
         }
-        let Some(ns) = ir.native.namespace("f3d") else {
+        let Some(ns) = ir.native.own(token) else {
             losses.push(F3dLossCode::OperationPoseNative.note(
                 "direct operation tables have no native occurrence namespace; they stay native",
             ));
@@ -622,23 +624,33 @@ pub(crate) mod operation_pose {
         protected: &BTreeSet<cadmpeg_ir::ids::OccurrenceId>,
         losses: &mut Vec<LossNote>,
     ) -> Result<usize, CodecError> {
-        project_protected(ctx, ir, poses, protected, losses).map(|(count, _)| count)
+        project_protected(
+            ctx,
+            cadmpeg_ir::codec::Codec::native_token(&crate::F3dCodec),
+            ir,
+            poses,
+            protected,
+            losses,
+        )
+        .map(|(count, _)| count)
     }
 
     pub(crate) fn project_protected(
         ctx: &DecodeContext<'_>,
+        token: NativeToken,
         ir: &mut cadmpeg_ir::CadIr,
         poses: &BTreeMap<String, OperationPose>,
         protected: &BTreeSet<cadmpeg_ir::ids::OccurrenceId>,
         losses: &mut Vec<LossNote>,
     ) -> Result<(usize, BTreeSet<cadmpeg_ir::ids::OccurrenceId>), CodecError> {
-        project_in_members_protected(ctx, ir, poses, protected, losses, &BTreeMap::new())
+        project_in_members_protected(ctx, token, ir, poses, protected, losses, &BTreeMap::new())
     }
 
     /// [`project_protected`] for a model that places archive member instances, whose
     /// `instance_scopes` name the placement each member occurrence sits in.
     pub(crate) fn project_in_members_protected(
         ctx: &DecodeContext<'_>,
+        token: NativeToken,
         ir: &mut cadmpeg_ir::CadIr,
         poses: &BTreeMap<String, OperationPose>,
         protected: &BTreeSet<cadmpeg_ir::ids::OccurrenceId>,
@@ -648,7 +660,7 @@ pub(crate) mod operation_pose {
         if poses.is_empty() {
             return Ok((0, BTreeSet::new()));
         }
-        let Some(ns) = ir.native.namespace("f3d") else {
+        let Some(ns) = ir.native.own(token) else {
             return Ok((0, BTreeSet::new()));
         };
         let mut streams = BTreeMap::new();
@@ -920,7 +932,7 @@ pub(crate) mod operation_pose {
             }
         }
         crate::design::assembly::release_joint_placed(losses, left_identity);
-        let ns = ir.native.namespace_mut(cadmpeg_ir::codec_id!("f3d"));
+        let ns = ir.native.own_mut(token);
         for name in ["xref_references", "design_component_occurrences"] {
             if let Some(records) = ns.arenas_mut().get_mut(name) {
                 for r in records {

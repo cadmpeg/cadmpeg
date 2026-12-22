@@ -41,6 +41,7 @@ use cadmpeg_ir::geometry::{
     CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry,
 };
 use cadmpeg_ir::ids::{EdgeId, Identity, IdentityKeyTail, PointId, ShellId, VertexId};
+use cadmpeg_ir::native::NativeToken;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::schema::rewrite::typed::RewriteIdentities;
 use cadmpeg_ir::schema::EntityKind;
@@ -348,6 +349,7 @@ pub(super) struct Reduction<'a> {
     ir: Cow<'a, CadIr>,
     /// The encode session.
     ctx: &'a DecodeContext<'a>,
+    token: NativeToken,
     losses: Vec<LossNote>,
     /// The `f3d` records are written but those a fallback drops (W1).
     native: NativeDispositions,
@@ -377,6 +379,7 @@ pub(super) struct Reduction<'a> {
 impl<'a> Reduction<'a> {
     pub(super) fn new(
         ctx: &'a DecodeContext<'a>,
+        token: NativeToken,
         ir: &'a CadIr,
         missing_states: MissingStateForm,
     ) -> Self {
@@ -386,6 +389,7 @@ impl<'a> Reduction<'a> {
             missing_states,
             ir: Cow::Borrowed(ir),
             ctx,
+            token,
             losses: Vec::new(),
             native,
             design_dropped: false,
@@ -406,7 +410,7 @@ impl<'a> Reduction<'a> {
     /// Whether the native Design records are written: the document holds an
     /// `f3d` namespace and no fallback has dropped them.
     pub(super) fn writes_design(&self) -> bool {
-        !self.design_dropped && self.ir.native.namespace("f3d").is_some()
+        !self.design_dropped && self.ir.native.own(self.token).is_some()
     }
 
     /// Whether the root definition's design scope is written: no native
@@ -609,7 +613,7 @@ impl<'a> Reduction<'a> {
     }
 
     fn drop_unwritten_native(&mut self) {
-        let Some(namespace) = self.ir.native.namespace("f3d") else {
+        let Some(namespace) = self.ir.native.own(self.token) else {
             return;
         };
         if !UNWRITTEN_ARENAS.iter().any(|arena| {
@@ -738,7 +742,7 @@ impl<'a> Reduction<'a> {
 
     fn tolerant_use_curve_coedges(&self) -> HashSet<String> {
         let Some(native) =
-            self.ir.native.namespace("f3d").and_then(|namespace| {
+            self.ir.native.own(self.token).and_then(|namespace| {
                 crate::native::F3dNative::load_inner(self.ctx, namespace).ok()
             })
         else {
@@ -971,7 +975,7 @@ impl<'a> Reduction<'a> {
             }
         }
         let mut names = std::collections::HashSet::new();
-        if let Some(namespace) = self.ir.native.namespace("f3d") {
+        if let Some(namespace) = self.ir.native.own(self.token) {
             for record in namespace.arenas().values().flatten() {
                 if let Ok(fields) = record.fields() {
                     for value in fields.values() {
@@ -1597,7 +1601,7 @@ impl<'a> Reduction<'a> {
         let Some(records) = self
             .ir
             .native
-            .namespace("f3d")
+            .own(self.token)
             .and_then(|namespace| namespace.arenas().get("design_parameters"))
         else {
             return Vec::new();
@@ -1690,7 +1694,7 @@ impl<'a> Reduction<'a> {
         let histories = self
             .ir
             .native
-            .namespace("f3d")
+            .own(self.token)
             .and_then(|namespace| namespace.arenas().get("asm_histories"))
             .map_or(0, Vec::len);
         if histories < 2 {
@@ -1709,7 +1713,7 @@ impl<'a> Reduction<'a> {
     /// generator writes a history tail from its records, so the ASM history
     /// records of a document without history records are dropped (W1).
     fn drop_header_only_asm_histories(&mut self) {
-        let Some(namespace) = self.ir.native.namespace("f3d") else {
+        let Some(namespace) = self.ir.native.own(self.token) else {
             return;
         };
         let arena_len = |name: &str| namespace.arenas().get(name).map_or(0, Vec::len);
@@ -1762,7 +1766,7 @@ impl<'a> Reduction<'a> {
         let empty = self
             .ir
             .native
-            .namespace("f3d")
+            .own(self.token)
             .is_some_and(|namespace| namespace.arenas().values().all(Vec::is_empty));
         if self.writes_design()
             && empty
@@ -1901,7 +1905,7 @@ impl<'a> Reduction<'a> {
 
     /// W1 for every native record: write the neutral document alone.
     fn drop_native(&mut self, reason: &str) -> bool {
-        if self.ir.native.namespace("f3d").is_none() {
+        if self.ir.native.own(self.token).is_none() {
             return false;
         }
         let configurations = !self.neutral_dropped && super::design::root_scope(&self.ir).is_some();
@@ -1915,7 +1919,12 @@ impl<'a> Reduction<'a> {
             return true;
         }
         self.design_dropped = true;
-        let namespace = self.ir.to_mut().native.0.remove("f3d").unwrap_or_default();
+        let namespace = self
+            .ir
+            .to_mut()
+            .native
+            .own_remove(self.token)
+            .unwrap_or_default();
         let dropped = namespace
             .arenas()
             .values()
@@ -2080,7 +2089,7 @@ impl<'a> Reduction<'a> {
 
     /// Remove the named native arenas; returns the removed record ids.
     fn remove_native_arenas(&mut self, remove: impl Fn(&str) -> bool) -> Vec<String> {
-        let Some(namespace) = self.ir.to_mut().native.0.get_mut("f3d") else {
+        let Some(namespace) = self.ir.to_mut().native.own_get_mut(self.token) else {
             return Vec::new();
         };
         let names = namespace
@@ -2115,7 +2124,7 @@ impl<'a> Reduction<'a> {
         &mut self,
         remove: impl Fn(&cadmpeg_ir::NativeRecord) -> bool,
     ) -> Vec<String> {
-        let Some(namespace) = self.ir.to_mut().native.0.get_mut("f3d") else {
+        let Some(namespace) = self.ir.to_mut().native.own_get_mut(self.token) else {
             return Vec::new();
         };
         let mut removed = Vec::new();

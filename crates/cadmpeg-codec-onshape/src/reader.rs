@@ -35,6 +35,7 @@ use crate::loss::OnshapeLossCode;
 use archive::Bundle;
 use cadmpeg_core::decode::{DecodeContext, View};
 use cadmpeg_ir::codec::Decoded;
+use cadmpeg_ir::native::NativeToken;
 use cadmpeg_ir::unknown::part::{record_given_up, Cause, GivenUpPart};
 
 type Mapping<T> = Result<T, String>;
@@ -485,6 +486,7 @@ fn admit_history(ctx: &DecodeContext<'_>, feature: &Value) -> Result<(), Error> 
 
 pub(super) fn read(
     ctx: &DecodeContext<'_>,
+    token: NativeToken,
     root: View<'_>,
     step_decoder: crate::StepDecoder,
     report: &mut Report,
@@ -527,6 +529,7 @@ pub(super) fn read(
     let mut model = if studio.is_some() {
         let mut session = Session {
             ctx,
+            token,
             bundle: &bundle,
             root,
             step_decoder,
@@ -534,7 +537,7 @@ pub(super) fn read(
         };
         read_studio(&mut session, manifest, "", 0, report)?
     } else {
-        assembly::read(ctx, root, step_decoder, report, &bundle, &mid, manifest)?
+        assembly::read(ctx, token, step_decoder, report, &bundle, &mid, manifest)?
     };
     report
         .notes
@@ -563,6 +566,7 @@ pub(super) fn read(
 /// The shared state of one decode across a host studio and its referenced studios.
 struct Session<'s, 'a> {
     ctx: &'s DecodeContext<'a>,
+    token: NativeToken,
     bundle: &'s Bundle<'a>,
     root: View<'a>,
     step_decoder: crate::StepDecoder,
@@ -1238,7 +1242,7 @@ fn studio_in(
         .extend(inputs.sampling_report.into_inner().notes);
     annotate(&mut model, features, &history, &assumed_sides)?;
     if !model.ir.design.features.is_empty() {
-        retain_derived_studios(ctx, &mut model, &sources)?;
+        retain_derived_studios(ctx, session.token, &mut model, &sources)?;
     }
     if depth > 0 {
         model.ir.finalize();
@@ -1248,6 +1252,7 @@ fn studio_in(
 
 fn retain_derived_studios(
     ctx: &DecodeContext<'_>,
+    token: NativeToken,
     model: &mut Model,
     sources: &design::Sources<'_>,
 ) -> Result<(), Error> {
@@ -1274,7 +1279,12 @@ fn retain_derived_studios(
         annotations
             .map_ids(rescope)?
             .map_err(|e| Error::Decode(e.to_string()))?;
-        assembly::strip_existing_components(&mut ir, &mut annotations, &existing_definitions);
+        assembly::strip_existing_components(
+            token,
+            &mut ir,
+            &mut annotations,
+            &existing_definitions,
+        );
         for definition in &mut ir.model.product_definitions {
             if definition.id == captured.definition {
                 let source_meta = ir

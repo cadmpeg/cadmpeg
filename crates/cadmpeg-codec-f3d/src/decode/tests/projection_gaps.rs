@@ -44,26 +44,44 @@ fn typed_v11_units_clear_only_their_own_untyped_unit_diagnostic() {
     })).unwrap());
     crate::test_support::with_decode_context(|ctx| {
         ir.native
-            .namespace_mut(cadmpeg_ir::codec_id!("f3d"))
+            .namespace_any_mut(cadmpeg_ir::codec_id!("f3d"))
             .set_arena(ctx, "design_parameters", &[&mass, &other])
             .unwrap();
         let mut losses = vec![F3dLossCode::ParameterUnitUntyped.note("two untyped units")];
-        super::super::refresh_parameter_unit_loss(ctx, &ir, &mut losses).unwrap();
+        super::super::refresh_parameter_unit_loss(
+            ctx,
+            cadmpeg_ir::codec::Codec::native_token(&crate::F3dCodec),
+            &ir,
+            &mut losses,
+        )
+        .unwrap();
         assert_eq!(losses.len(), 1);
         assert!(losses[0].message.starts_with("1 decoded Design parameter"));
         ir.native
-            .namespace_mut(cadmpeg_ir::codec_id!("f3d"))
+            .namespace_any_mut(cadmpeg_ir::codec_id!("f3d"))
             .set_arena(ctx, "design_parameters", std::slice::from_ref(&mass))
             .unwrap();
-        super::super::refresh_parameter_unit_loss(ctx, &ir, &mut losses).unwrap();
+        super::super::refresh_parameter_unit_loss(
+            ctx,
+            cadmpeg_ir::codec::Codec::native_token(&crate::F3dCodec),
+            &ir,
+            &mut losses,
+        )
+        .unwrap();
         assert!(losses.is_empty());
         ir.native
-            .namespace_mut(cadmpeg_ir::codec_id!("f3d"))
+            .namespace_any_mut(cadmpeg_ir::codec_id!("f3d"))
             .set_arena(ctx, "design_parameters", &[&mass, &other])
             .unwrap();
         losses.push(F3dLossCode::ParameterUnitUntyped.note("two untyped units"));
         ir.design.parameters.clear();
-        super::super::refresh_parameter_unit_loss(ctx, &ir, &mut losses).unwrap();
+        super::super::refresh_parameter_unit_loss(
+            ctx,
+            cadmpeg_ir::codec::Codec::native_token(&crate::F3dCodec),
+            &ir,
+            &mut losses,
+        )
+        .unwrap();
         assert!(losses[0].message.starts_with("2 decoded Design parameter"));
     });
 }

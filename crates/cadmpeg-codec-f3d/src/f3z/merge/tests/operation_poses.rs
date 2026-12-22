@@ -74,7 +74,7 @@ fn a_second_projection_places_an_operation_pose_under_its_moved_parent() {
     })
     .unwrap();
     ir.native
-        .namespace_mut(cadmpeg_ir::codec_id!("f3d"))
+        .namespace_any_mut(cadmpeg_ir::codec_id!("f3d"))
         .set_arena(&ctx, "design_component_occurrences", &[carrier])
         .unwrap();
     let poses = BTreeMap::from([(
@@ -100,11 +100,11 @@ fn a_second_projection_places_an_operation_pose_under_its_moved_parent() {
     let mut losses = Vec::new();
     super::super::project_operation_poses_around(
         &ctx,
+        cadmpeg_ir::codec::Codec::native_token(&crate::F3dCodec),
         &mut ir,
-        &poses,
+        (&poses, &BTreeMap::new()),
         &mut protected,
         &mut losses,
-        &BTreeMap::new(),
         |ir, _, _| {
             ir.model.occurrences[0].transform = Some(translate_x(20.0));
             Ok(0)

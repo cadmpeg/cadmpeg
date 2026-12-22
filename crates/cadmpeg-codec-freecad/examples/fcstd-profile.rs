@@ -220,7 +220,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let namespace = first
             .ir()
             .native
-            .namespace("fcstd")
+            .namespace_any("fcstd")
             .ok_or("decoded fixture has no fcstd namespace")?;
         let mut first_write = Vec::new();
         FcstdCodec
@@ -456,7 +456,7 @@ fn collect_native_observations(
     ir: &CadIr,
     observed: &mut Observed,
 ) -> Result<(), cadmpeg_ir::native::NativeConvertError> {
-    let Some(namespace) = ir.native.namespace("fcstd") else {
+    let Some(namespace) = ir.native.namespace_any("fcstd") else {
         return Ok(());
     };
     for record in namespace.arenas().get("applications").into_iter().flatten() {
@@ -714,7 +714,7 @@ fn insert_map_keys(
 
 fn exact_byte_coverage(ir: &CadIr) -> bool {
     ir.native
-        .namespace("fcstd")
+        .namespace_any("fcstd")
         .and_then(|namespace| namespace.arenas().get("byte_coverage"))
         .is_some_and(|records| {
             records.len() == 1
@@ -780,7 +780,7 @@ fn native_design_census_matches(
     if !native_acceptance_matches(report, original_digest, written_digest) {
         return false;
     }
-    let Some(namespace) = ir.native.namespace("fcstd") else {
+    let Some(namespace) = ir.native.namespace_any("fcstd") else {
         return false;
     };
     let Some(files) = report.get("files").and_then(Value::as_array) else {
@@ -842,7 +842,7 @@ fn appearance_checks(
 ) -> Result<bool, Box<dyn std::error::Error>> {
     let namespace = ir
         .native
-        .namespace("fcstd")
+        .namespace_any("fcstd")
         .ok_or("missing fcstd namespace")?;
     let properties = namespace
         .arenas()
@@ -897,7 +897,7 @@ fn appearance_checks(
 fn design_property_edit_round_trip(ir: &CadIr) -> Result<bool, Box<dyn std::error::Error>> {
     let namespace = ir
         .native
-        .namespace("fcstd")
+        .namespace_any("fcstd")
         .ok_or("missing fcstd namespace")?;
     for property in namespace.arenas().get("properties").into_iter().flatten() {
         let fields = property.fields()?;
@@ -968,7 +968,7 @@ fn design_property_edit_round_trip(ir: &CadIr) -> Result<bool, Box<dyn std::erro
 
 fn semantic_fingerprint(mut ir: CadIr) -> Result<String, Box<dyn std::error::Error>> {
     let mut entries = BTreeMap::new();
-    if let Some(namespace) = ir.native.0.get_mut("fcstd") {
+    if let Some(namespace) = ir.native.own_get_mut(FcstdCodec.native_token()) {
         namespace.arenas_mut().remove("physical_ledger");
         namespace.arenas_mut().remove("byte_coverage");
         namespace.arenas_mut().remove("logical_ledger");
@@ -998,7 +998,7 @@ fn logical_side_entries(
 ) -> Result<BTreeMap<String, String>, Box<dyn std::error::Error>> {
     let namespace = ir
         .native
-        .namespace("fcstd")
+        .namespace_any("fcstd")
         .ok_or("CADIR has no fcstd namespace")?;
     let mut entries = BTreeMap::new();
     for record in namespace.arenas().get("entries").into_iter().flatten() {
@@ -1021,7 +1021,7 @@ fn property_value_attribute(
     attribute: &str,
 ) -> Option<String> {
     ir.native
-        .namespace("fcstd")?
+        .namespace_any("fcstd")?
         .arenas()
         .get("properties")?
         .iter()
@@ -1079,7 +1079,7 @@ fn source_less_profile(
     let namespace = decoded
         .ir()
         .native
-        .namespace("fcstd")
+        .namespace_any("fcstd")
         .ok_or("generated CADIR has no fcstd namespace")?;
     let object_type = namespace
         .arenas()
@@ -1542,7 +1542,7 @@ mod tests {
         for record in decoded
             .ir()
             .native
-            .namespace("fcstd")
+            .namespace_any("fcstd")
             .expect("native namespace")
             .arenas()
             .get("objects")

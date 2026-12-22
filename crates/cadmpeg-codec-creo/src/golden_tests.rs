@@ -116,7 +116,7 @@ fn geometry_depth_omits_native_arenas() {
             result
                 .ir()
                 .native
-                .namespace("creo")
+                .namespace_any("creo")
                 .map(|namespace| {
                     namespace
                         .arenas()

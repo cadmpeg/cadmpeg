@@ -44,11 +44,17 @@ fn parsed_property_records_are_projected() {
         }),
     });
 
-    let decoded = decode_container(&setup_ctx, root, &container).expect("property projection");
+    let decoded = decode_container(
+        &setup_ctx,
+        cadmpeg_ir::codec::Codec::native_token(&crate::InventorCodec),
+        root,
+        &container,
+    )
+    .expect("property projection");
     let namespace = decoded
         .ir
         .native
-        .namespace("inventor")
+        .namespace_any("inventor")
         .expect("native namespace");
     assert_eq!(
         namespace
@@ -105,7 +111,13 @@ fn assumed_property_code_page_emits_a_loss() {
             })],
         }),
     });
-    let decoded = decode_container(&ctx, root, &container).expect("property projection");
+    let decoded = decode_container(
+        &ctx,
+        cadmpeg_ir::codec::Codec::native_token(&crate::InventorCodec),
+        root,
+        &container,
+    )
+    .expect("property projection");
     assert!(decoded
         .body
         .losses

@@ -171,7 +171,7 @@ fn version_4_paths_project_the_final_matrix_in_the_named_frame() {
             .carrier_record_index = 12;
         let inner_reference = reference();
         ir.native
-            .namespace_mut(cadmpeg_ir::codec_id!("f3d"))
+            .namespace_any_mut(cadmpeg_ir::codec_id!("f3d"))
             .set_arena(
                 &ctx,
                 "xref_references",
@@ -229,7 +229,7 @@ fn version_4_partial_outer_binding_keeps_every_instance_on_its_stored_pose() {
             ir.model.occurrences.push(parent);
         }
         ir.native
-            .namespace_mut(cadmpeg_ir::codec_id!("f3d"))
+            .namespace_any_mut(cadmpeg_ir::codec_id!("f3d"))
             .set_arena(
                 &ctx,
                 "xref_references",
@@ -267,7 +267,7 @@ fn version_4_partial_outer_binding_keeps_every_instance_on_its_stored_pose() {
             .any(|loss| loss.code == F3dLossCode::OperationPoseApplied.kind()));
         let references = ir
             .native
-            .namespace("f3d")
+            .namespace_any("f3d")
             .unwrap()
             .arena_as::<XrefReference>("xref_references")
             .unwrap();
@@ -372,7 +372,7 @@ fn model() -> (cadmpeg_ir::CadIr, BTreeMap<String, OperationPose>) {
     let key = reference.id.clone();
     let mut ir = cadmpeg_ir::CadIr::empty();
     ir.native
-        .namespace_mut(cadmpeg_ir::codec_id!("f3d"))
+        .namespace_any_mut(cadmpeg_ir::codec_id!("f3d"))
         .set_arena(&ctx, "xref_references", &[reference])
         .unwrap();
     for i in 0..2 {
@@ -426,7 +426,7 @@ fn operation_pose_updates_every_instance_of_one_definition() {
         .any(|loss| loss.code == F3dLossCode::OperationPoseApplied.kind()));
     let refs = ir
         .native
-        .namespace("f3d")
+        .namespace_any("f3d")
         .unwrap()
         .arena_as::<XrefReference>("xref_references")
         .unwrap();
@@ -698,7 +698,7 @@ fn operation_pose_does_not_claim_a_solved_world_pose() {
     project(&ctx, &mut ir, &poses, &BTreeSet::new(), &mut Vec::new()).unwrap();
     let mut refs = ir
         .native
-        .namespace("f3d")
+        .namespace_any("f3d")
         .unwrap()
         .arena_as::<XrefReference>("xref_references")
         .unwrap();
@@ -736,7 +736,7 @@ fn operation_pose_keeps_an_agreeing_carrier_constraint_and_its_native_evidence()
     assert_eq!(ir.model.occurrences, before);
     let refs = ir
         .native
-        .namespace("f3d")
+        .namespace_any("f3d")
         .unwrap()
         .arena_as::<XrefReference>("xref_references")
         .unwrap();
@@ -759,7 +759,7 @@ fn operation_pose_conflict_preserves_an_independent_sibling_pose() {
     let ctx = cadmpeg_core::decode::test_support::service_decode_context();
     let mut refs = ir
         .native
-        .namespace("f3d")
+        .namespace_any("f3d")
         .unwrap()
         .arena_as::<XrefReference>("xref_references")
         .unwrap();
@@ -920,7 +920,7 @@ fn version_0_to_3_multi_reference_paths_pose_occurrences_and_drop_removed_tails(
     ir.model.occurrences.push(outer);
     let inner_reference = reference();
     ir.native
-        .namespace_mut(cadmpeg_ir::codec_id!("f3d"))
+        .namespace_any_mut(cadmpeg_ir::codec_id!("f3d"))
         .set_arena(
             &ctx,
             "xref_references",
