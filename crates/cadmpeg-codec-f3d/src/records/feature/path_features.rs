@@ -341,6 +341,34 @@ pub(crate) struct DesignLoftConstruction {
     pub(crate) last_condition: Option<DesignLoftEndCondition>,
 }
 
+impl DesignLoftConstruction {
+    /// Whether the result operation has the offset of the compact prefix with
+    /// four flag bytes, in a scope that starts at `scope`.
+    pub(crate) fn has_compact_prefix(&self, scope: u64) -> bool {
+        self.has_operation_at(
+            scope,
+            crate::layout::compact_loft_operation_prefix::OPERATION,
+        )
+    }
+
+    /// Whether the scope prefix has four flag bytes, in a scope that starts at
+    /// `scope`.
+    pub(crate) fn has_four_flags(&self, scope: u64) -> bool {
+        self.has_compact_prefix(scope)
+            || self.has_operation_at(
+                scope,
+                crate::layout::standard_loft_operation_prefix::OPERATION,
+            )
+    }
+
+    fn has_operation_at(&self, scope: u64, offset: usize) -> bool {
+        self.operation_offset
+            .checked_sub(scope)
+            .and_then(|from| usize::try_from(from).ok())
+            == Some(offset)
+    }
+}
+
 /// Stored end condition of the first or the last section of a `Loft`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]

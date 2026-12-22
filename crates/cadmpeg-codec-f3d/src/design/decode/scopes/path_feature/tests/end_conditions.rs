@@ -55,6 +55,17 @@ fn the_end_condition_after_the_section_list_is_that_of_the_first_section() {
 }
 
 #[test]
+fn an_end_condition_owner_outside_the_reference_table_is_not_an_owner() {
+    let members = vec![294, 297, 300, 305, 308, 312];
+    let loft = listed_loft(&padded(&DIRECTION_AT_THE_FIRST_SECTION), members);
+    let first = loft.first_condition.unwrap();
+    assert_eq!(
+        (first.value, first.angle_owner, first.weight_owner),
+        (3, Some(294), None)
+    );
+}
+
+#[test]
 fn the_end_condition_before_the_rail_list_is_that_of_the_last_section() {
     let members = vec![290, 293, 296, 301, 304, 308];
     let loft = listed_loft(&padded(&TANGENT_POINT_AT_THE_LAST_SECTION), members);

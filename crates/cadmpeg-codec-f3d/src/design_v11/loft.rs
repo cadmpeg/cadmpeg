@@ -87,6 +87,11 @@ pub(super) fn loft(
         let merge = flag.set();
         if merge.is_none() {
             source.unstated("the tangent-edge merge setting");
+        } else if stored.has_compact_prefix(source.scope.byte_offset()) {
+            source.assume(
+                F3dLossCode::FeatureLoftMergeFlagAssumed,
+                "its compact scope prefix stores the tangent-edge merge flag before the result operation, as the standard prefix does (DR-331)",
+            );
         }
         merge
     });
