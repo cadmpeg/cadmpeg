@@ -283,13 +283,13 @@ Parsed by:
 | 10 | 8 | `center_x` | `f64` | little | spec | object offsets 10, 18 and 26 are the centre x, y and the radius. |
 | 18 | 8 | `center_y` | `f64` | little | spec | object offsets 10, 18 and 26 are the centre x, y and the radius. |
 | 26 | 8 | `radius` | `f64` | little | spec | object offsets 10, 18 and 26 are the centre x, y and the radius. |
+| 34 | 1 | `direction` | `u8` | little | spec | The byte at offset 34 is the direction in |
 | 35 | 8 | `start_angle` | `f64` | little | spec | offsets 35 and 43 are the start and end angles, measured from the local x |
 | 43 | 8 | `end_angle` | `f64` | little | spec | offsets 35 and 43 are the start and end angles, measured from the local x |
 
 Unstated regions:
 
 - `0..10` (10 B): §5.2 states no field before the centre x.
-- `34..35` (1 B): §5.2 states no field between the radius and the start angle.
 
 ## `double_value`
 
