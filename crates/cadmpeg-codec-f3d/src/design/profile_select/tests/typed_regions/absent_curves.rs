@@ -654,6 +654,8 @@ fn a_capped_reading_leaves_no_unique_reading() {
             short = limit;
         }
     }
+    // The least budget that gives a region pays for every reading.
+    assert!(with_limit(enough).1.is_empty());
     let (bound, losses) = with_limit(short);
     bound.assert_native();
     assert!(losses
