@@ -575,7 +575,6 @@ impl<'ir> CanalChart<'ir> {
         index: usize,
         x: Point3,
         seed: Option<[f64; 2]>,
-        patch_cache: &mut Option<crate::canonical::column::SurfacePatchPower>,
     ) -> Measure<Foot> {
         let seed = seed.filter(|_| self.seeded(index));
         match &self.supports[index] {
@@ -610,13 +609,8 @@ impl<'ir> CanalChart<'ir> {
                 };
                 let resolution =
                     start.map(|value| INVERSION_PARAMETER_RESOLUTION * value.abs().max(1.0));
-                let Some((uv, reached)) = super::procedural::refine_with_patch(
-                    &chart,
-                    eval,
-                    (x, start, resolution, None),
-                    |uv| uv,
-                    patch_cache,
-                )?
+                let Some((uv, reached)) =
+                    refine(&chart, eval, x, start, |uv| uv, resolution, None)?
                 else {
                     return Err(no_value("a blend support has no foot point"));
                 };
@@ -816,12 +810,10 @@ impl<'ir> CanalChart<'ir> {
         let mut converged = None;
         let mut previous = f64::INFINITY;
         let seeded = [self.seeded(0), self.seeded(1)];
-        let mut patch_caches: [Option<crate::canonical::column::SurfacePatchPower>; 2] =
-            [None, None];
         for _ in 0..MAX_CANAL_CENTRE_STEPS {
             let mut feet = [
-                self.foot(eval, 0, centre, seeds[0], &mut patch_caches[0])?,
-                self.foot(eval, 1, centre, seeds[1], &mut patch_caches[1])?,
+                self.foot(eval, 0, centre, seeds[0])?,
+                self.foot(eval, 1, centre, seeds[1])?,
             ];
             let reseeded = [0, 1].map(|index| {
                 seeded[index] && seeds[index].map(bits) != Some(bits(feet[index].seed))
@@ -1750,13 +1742,7 @@ mod tests {
             );
             // Also verify direct follow() with cached second partials vs None.
             let raw_foot = canal
-                .foot(
-                    &eval,
-                    0,
-                    frame_cached.centre,
-                    frame_cached.seeds[0],
-                    &mut None,
-                )
+                .foot(&eval, 0, frame_cached.centre, frame_cached.seeds[0])
                 .unwrap();
             let polished = canal
                 .polished(&eval, 0, frame_cached.centre, raw_foot)

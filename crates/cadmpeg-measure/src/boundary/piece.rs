@@ -1435,7 +1435,7 @@ fn parameter_velocity(du: Vector3, dv: Vector3, tangent: Vector3) -> Measure<[f6
     let (Some(du), Some(dv)) = (FiniteVector3::new(du), FiniteVector3::new(dv)) else {
         return Err(no_value());
     };
-    crate::canonical::surface::fast_least_squares_step(du, dv, tangent)
+    cadmpeg_ir::math::solve::least_squares_step(du, dv, tangent)
         .map(|(u, v)| [u.get(), v.get()])
         .ok_or_else(no_value)
 }
