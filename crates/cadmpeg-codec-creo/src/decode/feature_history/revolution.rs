@@ -517,6 +517,56 @@ pub(in super::super) fn transfer_resolved_revolution_surfaces(
 #[cfg(test)]
 mod tests;
 
+/// Admit each `(identity, geometry, offset, source object)` vertex orbit that
+/// the model does not hold.
+fn admit_vertex_orbit_curves(
+    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
+    ir: &mut CadIr,
+    annotations: &mut AnnotationBuilder,
+    source_carriers: &mut SourceUnitCarriers,
+    orbits: Vec<(CurveId, CurveGeometry, usize, String)>,
+    tag: &str,
+) -> Result<usize, cadmpeg_core::CodecError> {
+    let mut transferred = 0;
+    for (id, geometry, offset, object_id) in orbits {
+        if ir.geometry.curves.iter().any(|curve| curve.id == id) {
+            continue;
+        }
+        annotate(
+            annotations,
+            &id,
+            "FeatDefs",
+            cadmpeg_core::decode::u64_from_index(offset),
+            tag,
+            Exactness::Derived,
+        )?;
+        ctx.charge_entities(1, "admit Creo model curves")?;
+        source_carriers.admit_curve(
+            ctx,
+            ir,
+            Curve {
+                parameter_range: None,
+                id,
+                geometry,
+                source_object: Some(SourceObjectAssociation {
+                    geometry_role: None,
+                    format: cadmpeg_ir::codec_id!("creo"),
+                    object_id: cadmpeg_core::text::NonBlankString::new(object_id).ok_or_else(
+                        || {
+                            cadmpeg_core::CodecError::malformed(
+                                "source object_id must not be empty",
+                            )
+                        },
+                    )?,
+                    instance_path: Vec::new(),
+                }),
+            },
+        )?;
+        transferred += 1;
+    }
+    Ok(transferred)
+}
+
 pub(in super::super) fn transfer_resolved_revolution_vertex_orbit_curves(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     scan: &ContainerScan,
@@ -587,44 +637,14 @@ pub(in super::super) fn transfer_resolved_revolution_vertex_orbit_curves(
             }
         }
     }
-    let mut transferred = 0;
-    for (id, geometry, offset, object_id) in pending {
-        if ir.geometry.curves.iter().any(|curve| curve.id == id) {
-            continue;
-        }
-        annotate(
-            annotations,
-            &id,
-            "FeatDefs",
-            cadmpeg_core::decode::u64_from_index(offset),
-            "evaluated_revolution_profile_vertex_orbit",
-            Exactness::Derived,
-        )?;
-        ctx.charge_entities(1, "admit Creo model curves")?;
-        source_carriers.admit_curve(
-            ctx,
-            ir,
-            Curve {
-                parameter_range: None,
-                id,
-                geometry,
-                source_object: Some(SourceObjectAssociation {
-                    geometry_role: None,
-                    format: cadmpeg_ir::codec_id!("creo"),
-                    object_id: cadmpeg_core::text::NonBlankString::new(object_id).ok_or_else(
-                        || {
-                            cadmpeg_core::CodecError::malformed(
-                                "source object_id must not be empty",
-                            )
-                        },
-                    )?,
-                    instance_path: Vec::new(),
-                }),
-            },
-        )?;
-        transferred += 1;
-    }
-    Ok(transferred)
+    admit_vertex_orbit_curves(
+        ctx,
+        ir,
+        annotations,
+        source_carriers,
+        pending,
+        "evaluated_revolution_profile_vertex_orbit",
+    )
 }
 
 pub(in super::super) fn transfer_resolved_extrusion_vertex_orbit_curves(
@@ -681,42 +701,12 @@ pub(in super::super) fn transfer_resolved_extrusion_vertex_orbit_curves(
             }
         }
     }
-    let mut transferred = 0;
-    for (id, geometry, offset, object_id) in pending {
-        if ir.geometry.curves.iter().any(|curve| curve.id == id) {
-            continue;
-        }
-        annotate(
-            annotations,
-            &id,
-            "FeatDefs",
-            cadmpeg_core::decode::u64_from_index(offset),
-            "evaluated_extrusion_profile_vertex_orbit",
-            Exactness::Derived,
-        )?;
-        ctx.charge_entities(1, "admit Creo model curves")?;
-        source_carriers.admit_curve(
-            ctx,
-            ir,
-            Curve {
-                parameter_range: None,
-                id,
-                geometry,
-                source_object: Some(SourceObjectAssociation {
-                    geometry_role: None,
-                    format: cadmpeg_ir::codec_id!("creo"),
-                    object_id: cadmpeg_core::text::NonBlankString::new(object_id).ok_or_else(
-                        || {
-                            cadmpeg_core::CodecError::malformed(
-                                "source object_id must not be empty",
-                            )
-                        },
-                    )?,
-                    instance_path: Vec::new(),
-                }),
-            },
-        )?;
-        transferred += 1;
-    }
-    Ok(transferred)
+    admit_vertex_orbit_curves(
+        ctx,
+        ir,
+        annotations,
+        source_carriers,
+        pending,
+        "evaluated_extrusion_profile_vertex_orbit",
+    )
 }

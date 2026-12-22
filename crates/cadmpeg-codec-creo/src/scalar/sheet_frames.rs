@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Complete angular-stream rotations for planar wall charts.
 
-use super::{rotation_plane_axes, sweep, ScalarCache, EPS_SUPPORT_FRAME_AGREEMENT};
+use super::{
+    fill_scalar_runs, rotation_plane_axes, sweep, ScalarCache, EPS_SUPPORT_FRAME_AGREEMENT,
+};
 use cadmpeg_core::decode::View;
 use cadmpeg_ir::units::FiniteVector;
 
@@ -117,13 +119,13 @@ fn origins(
     mut cursor: usize,
 ) -> Option<(FiniteVector<12>, usize)> {
     let mut slot = 9usize;
-    while slot < values.len() {
-        let (value, count, end) = sweep::run(body, cursor, Some(values[slot - 1]), cache)?;
-        let next = slot.checked_add(count)?;
-        values.get_mut(slot..next)?.fill(value);
-        cursor = end;
-        slot = next;
-    }
+    fill_scalar_runs(
+        &mut values,
+        &mut slot,
+        &mut cursor,
+        12,
+        |cursor, previous| sweep::run(body, cursor, previous, cache),
+    )?;
     Some((FiniteVector::new(values)?, cursor))
 }
 
@@ -232,18 +234,13 @@ pub(crate) fn envelope(body: &[u8], cache: &ScalarCache) -> Option<[f64; 10]> {
     let mut values = [0.0; 10];
     let mut cursor = 0;
     let mut slot = 0usize;
-    while slot < values.len() {
-        let (value, count, end) = sweep::run(
-            body,
-            cursor,
-            slot.checked_sub(1).map(|index| values[index]),
-            cache,
-        )?;
-        let next = slot.checked_add(count)?;
-        values.get_mut(slot..next)?.fill(value);
-        cursor = end;
-        slot = next;
-    }
+    fill_scalar_runs(
+        &mut values,
+        &mut slot,
+        &mut cursor,
+        10,
+        |cursor, previous| sweep::run(body, cursor, previous, cache),
+    )?;
     let tail = body.get(cursor..)?;
     if !tail.is_empty() {
         (tail.first() == Some(&crate::psb::token::ENTITY_REF)).then_some(())?;

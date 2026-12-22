@@ -13,6 +13,24 @@ pub(crate) fn local_system_lanes(slots: [f64; 12]) -> [[f64; 3]; 4] {
     [[ax, ay, az], [bx, by, bz], [cx, cy, cz], [ox, oy, oz]]
 }
 
+/// Componentwise agreement within `tolerance`, relative to the largest
+/// magnitude of the two points.
+pub(crate) fn points_agree_within<const N: usize>(
+    first: [f64; N],
+    second: [f64; N],
+    tolerance: f64,
+) -> bool {
+    let scale = first
+        .into_iter()
+        .chain(second)
+        .map(f64::abs)
+        .fold(1.0, f64::max);
+    first
+        .into_iter()
+        .zip(second)
+        .all(|(first, second)| (first - second).abs() <= tolerance * scale)
+}
+
 pub(crate) fn dot(left: [f64; 3], right: [f64; 3]) -> f64 {
     Vector3::from(left).dot(Vector3::from(right))
 }

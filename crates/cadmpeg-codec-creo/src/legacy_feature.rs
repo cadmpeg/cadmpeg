@@ -6,7 +6,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use crate::curve::CurveTopologyRow;
 use crate::feature::dimensions::RoundDimensionRadius;
-use crate::legacy::{self, NumericPayload, ObjectPayload, ObjectRecord, Persistence};
+use crate::legacy::{self, ObjectPayload, ObjectRecord, Persistence};
 
 const ROUND_SCHEMA_CLASS: i32 = 913;
 const DIMENSION_TYPE: i32 = 8;
@@ -121,18 +121,12 @@ impl<'a> Index<'a> {
 
     fn unique_integer_scalar(&self, parent: usize, name: &str) -> Option<i32> {
         let record = self.integers.get(&(parent, name)).copied().flatten()?;
-        match &record.payload {
-            NumericPayload::Scalar { value } => Some(*value),
-            NumericPayload::Array(_) | NumericPayload::Empty { .. } => None,
-        }
+        record.payload.scalar().copied()
     }
 
     fn unique_real_scalar(&self, parent: usize, name: &str) -> Option<f64> {
         let record = self.reals.get(&(parent, name)).copied().flatten()?;
-        match &record.payload {
-            NumericPayload::Scalar { value } => Some(value.value()),
-            NumericPayload::Array(_) | NumericPayload::Empty { .. } => None,
-        }
+        record.payload.scalar().map(|value| value.value())
     }
 }
 

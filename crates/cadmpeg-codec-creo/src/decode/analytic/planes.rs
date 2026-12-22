@@ -716,6 +716,49 @@ struct PlaneBranchConstraint {
     endpoint_sets: [[[f64; 2]; 2]; 2],
 }
 
+/// The two-chart pcurve endpoints of every stored binding, canonicalized to
+/// their faces.
+fn canonical_face_pcurve_endpoints<'a>(
+    scan: &'a ContainerScan,
+) -> impl Iterator<Item = ([Option<NonZeroU32>; 2], [[[f64; 2]; 2]; 2])> + 'a {
+    let stored = scan.curves.pcurves.iter().map(|pcurve| {
+        (
+            pcurve.faces,
+            pcurve.face_0_endpoints,
+            pcurve.face_1_endpoints,
+        )
+    });
+    let bound = scan.curves.bound_prototype_pcurves.iter().map(|pcurve| {
+        (
+            pcurve.faces,
+            pcurve.face_0_endpoints,
+            pcurve.face_1_endpoints,
+        )
+    });
+    let legacy = scan.curves.legacy_two_chart_paths().filter_map(|pcurve| {
+        let (first, last) = (pcurve.samples.first()?, pcurve.samples.last()?);
+        Some((
+            pcurve.faces.map(NonZeroU32::new),
+            [first[0], last[0]],
+            [first[1], last[1]],
+        ))
+    });
+    stored
+        .chain(bound)
+        .chain(legacy)
+        .map(|(faces, face_0_endpoints, face_1_endpoints)| {
+            (
+                faces,
+                super::pcurves::canonicalized_pcurve_endpoints(
+                    scan,
+                    faces,
+                    face_0_endpoints,
+                    face_1_endpoints,
+                ),
+            )
+        })
+}
+
 fn stored_frame_branch_constraints(
     scan: &ContainerScan,
     domains: &BTreeMap<u32, Vec<PlaneCandidate>>,
@@ -750,42 +793,8 @@ fn stored_frame_branch_constraints(
         }
         Ok(())
     };
-    for pcurve in &scan.curves.pcurves {
-        add(
-            pcurve.faces,
-            super::pcurves::canonicalized_pcurve_endpoints(
-                scan,
-                pcurve.faces,
-                pcurve.face_0_endpoints,
-                pcurve.face_1_endpoints,
-            ),
-        )?;
-    }
-    for pcurve in &scan.curves.bound_prototype_pcurves {
-        add(
-            pcurve.faces,
-            super::pcurves::canonicalized_pcurve_endpoints(
-                scan,
-                pcurve.faces,
-                pcurve.face_0_endpoints,
-                pcurve.face_1_endpoints,
-            ),
-        )?;
-    }
-    for pcurve in scan.curves.legacy_two_chart_paths() {
-        let faces = pcurve.faces.map(NonZeroU32::new);
-        let (Some(first), Some(last)) = (pcurve.samples.first(), pcurve.samples.last()) else {
-            continue;
-        };
-        add(
-            faces,
-            super::pcurves::canonicalized_pcurve_endpoints(
-                scan,
-                faces,
-                [first[0], last[0]],
-                [first[1], last[1]],
-            ),
-        )?;
+    for (faces, endpoint_sets) in canonical_face_pcurve_endpoints(scan) {
+        add(faces, endpoint_sets)?;
     }
     Ok(constraints)
 }
@@ -1204,42 +1213,8 @@ fn select_stored_frame_carrier_pcurve_branches(
         }
         Ok(())
     };
-    for pcurve in &scan.curves.pcurves {
-        apply(
-            pcurve.faces,
-            super::pcurves::canonicalized_pcurve_endpoints(
-                scan,
-                pcurve.faces,
-                pcurve.face_0_endpoints,
-                pcurve.face_1_endpoints,
-            ),
-        )?;
-    }
-    for pcurve in &scan.curves.bound_prototype_pcurves {
-        apply(
-            pcurve.faces,
-            super::pcurves::canonicalized_pcurve_endpoints(
-                scan,
-                pcurve.faces,
-                pcurve.face_0_endpoints,
-                pcurve.face_1_endpoints,
-            ),
-        )?;
-    }
-    for pcurve in scan.curves.legacy_two_chart_paths() {
-        let faces = pcurve.faces.map(NonZeroU32::new);
-        let (Some(first), Some(last)) = (pcurve.samples.first(), pcurve.samples.last()) else {
-            continue;
-        };
-        apply(
-            faces,
-            super::pcurves::canonicalized_pcurve_endpoints(
-                scan,
-                faces,
-                [first[0], last[0]],
-                [first[1], last[1]],
-            ),
-        )?;
+    for (faces, endpoint_sets) in canonical_face_pcurve_endpoints(scan) {
+        apply(faces, endpoint_sets)?;
     }
     Ok(())
 }

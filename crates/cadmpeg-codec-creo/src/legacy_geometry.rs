@@ -774,10 +774,7 @@ fn integer_record<'a>(
 
 fn integer_field(records: &IntegerFieldIndex<'_>, parent: usize, name: &str) -> Option<i32> {
     let record = integer_record(records, parent, name)?;
-    match &record.payload {
-        NumericPayload::Scalar { value } => Some(*value),
-        NumericPayload::Array(_) | NumericPayload::Empty { .. } => None,
-    }
+    record.payload.scalar().copied()
 }
 
 /// Expand one integer array's runs into its elements, in element order.
@@ -809,10 +806,7 @@ fn real_record<'a>(
 
 fn real_scalar(records: &RealFieldIndex<'_>, parent: usize, name: &str) -> Option<f64> {
     let record = real_record(records, parent, name)?;
-    match &record.payload {
-        NumericPayload::Scalar { value } => Some(value.value()),
-        NumericPayload::Array(_) | NumericPayload::Empty { .. } => None,
-    }
+    record.payload.scalar().map(|value| value.value())
 }
 
 /// The twelve row-major slots of a `[4][3]` local-system real array.

@@ -207,6 +207,21 @@ pub(crate) struct HalfEdgeVertexIncidence {
     pub(crate) end_vertex_id: Option<NonZeroU32>,
 }
 
+/// Gather what each of the two half-edge sides of a curve states.
+fn curve_sides<'a, T>(
+    incidence: &'a [HalfEdgeVertexIncidence],
+    stated: impl Fn(&'a HalfEdgeVertexIncidence) -> T,
+) -> BTreeMap<u32, [SingleSide<T>; 2]> {
+    let mut by_curve = BTreeMap::new();
+    for binding in incidence {
+        let sides = by_curve
+            .entry(binding.half_edge.curve_id)
+            .or_insert_with(|| [SingleSide::Empty, SingleSide::Empty]);
+        sides[binding.half_edge.side.index()].push(stated(binding));
+    }
+    by_curve
+}
+
 /// Return each uniquely identified curve's two half-edge start vertices.
 ///
 /// Start vertices come from the vertex-orbit relation and remain available
@@ -215,16 +230,7 @@ pub(crate) struct HalfEdgeVertexIncidence {
 pub(crate) fn edge_start_vertex_pairs(
     incidence: &[HalfEdgeVertexIncidence],
 ) -> BTreeMap<u32, [NonZeroU32; 2]> {
-    let mut by_curve = BTreeMap::<u32, [SingleSide<NonZeroU32>; 2]>::new();
-    for binding in incidence {
-        let sides = match by_curve.entry(binding.half_edge.curve_id) {
-            std::collections::btree_map::Entry::Occupied(entry) => entry.into_mut(),
-            std::collections::btree_map::Entry::Vacant(entry) => {
-                entry.insert([SingleSide::Empty, SingleSide::Empty])
-            }
-        };
-        sides[binding.half_edge.side.index()].push(binding.start_vertex_id);
-    }
+    let by_curve = curve_sides(incidence, |binding| binding.start_vertex_id);
     let mut pairs = BTreeMap::new();
     for (curve_id, sides) in by_curve {
         if let (Some(first), Some(second)) = (sides[0].sole(), sides[1].sole()) {
@@ -297,16 +303,7 @@ pub(crate) fn vertex_incident_faces(
 pub(crate) fn edge_vertex_pairs(
     incidence: &[HalfEdgeVertexIncidence],
 ) -> BTreeMap<u32, [NonZeroU32; 2]> {
-    let mut by_curve = BTreeMap::<u32, [SingleSide<&HalfEdgeVertexIncidence>; 2]>::new();
-    for binding in incidence {
-        let sides = match by_curve.entry(binding.half_edge.curve_id) {
-            std::collections::btree_map::Entry::Occupied(entry) => entry.into_mut(),
-            std::collections::btree_map::Entry::Vacant(entry) => {
-                entry.insert([SingleSide::Empty, SingleSide::Empty])
-            }
-        };
-        sides[binding.half_edge.side.index()].push(binding);
-    }
+    let by_curve = curve_sides(incidence, |binding| binding);
     let mut pairs = BTreeMap::new();
     for (curve_id, sides) in by_curve {
         let (Some(forward), Some(reverse)) = (sides[0].sole(), sides[1].sole()) else {

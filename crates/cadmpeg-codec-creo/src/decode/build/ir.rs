@@ -77,6 +77,66 @@ pub(in super::super) fn build_container_ir(
     })
 }
 
+/// How many stored rows name each entity.
+fn entity_row_counts(entity_ids: impl Iterator<Item = u32>) -> BTreeMap<u32, usize> {
+    let mut counts = BTreeMap::new();
+    for entity_id in entity_ids {
+        *counts.entry(entity_id).or_default() += 1;
+    }
+    counts
+}
+
+/// The curve and source-object identities of one reference row. A row that
+/// shares its entity with another row is told apart by its offset.
+fn reference_curve_identity(
+    namespace: &cadmpeg_ir::ids::IdentityNamespace,
+    family: &str,
+    entity_id: u32,
+    offset: usize,
+    unique: bool,
+) -> Result<(CurveId, cadmpeg_core::text::NonBlankString), CodecError> {
+    Ok(if unique {
+        (
+            crate::identity::compose_checked::<CurveId>(namespace, entity_id)?,
+            source_object_id_checked(format_args!("MdlRefInfo:{family}:{entity_id}"))?,
+        )
+    } else {
+        (
+            crate::identity::compose_checked::<CurveId>(
+                namespace,
+                format_args!("{entity_id}@{offset}"),
+            )?,
+            source_object_id_checked(format_args!("MdlRefInfo:{family}:{entity_id}@{offset}"))?,
+        )
+    })
+}
+
+fn admit_reference_curve(
+    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
+    ir: &mut CadIr,
+    source_carriers: &mut SourceUnitCarriers,
+    id: CurveId,
+    object_id: cadmpeg_core::text::NonBlankString,
+    geometry: CurveGeometry,
+) -> Result<(), CodecError> {
+    source_carriers.admit_curve(
+        ctx,
+        ir,
+        Curve {
+            parameter_range: None,
+            id,
+            geometry,
+            source_object: Some(SourceObjectAssociation {
+                geometry_role: None,
+                format: cadmpeg_ir::codec_id!("creo"),
+                object_id,
+                instance_path: Vec::new(),
+            }),
+        },
+    )?;
+    Ok(())
+}
+
 fn transfer_reference_lines(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     scan: &ContainerScan,
@@ -84,12 +144,18 @@ fn transfer_reference_lines(
     annotations: &mut AnnotationBuilder,
     source_carriers: &mut SourceUnitCarriers,
 ) -> Result<(), CodecError> {
-    let mut line3d_id_counts = BTreeMap::<u32, usize>::new();
-    for line in &scan.references.lines {
-        if let crate::reference::ReferenceLineKind::Line3d { entity_id, .. } = line.kind() {
-            *line3d_id_counts.entry(*entity_id).or_default() += 1;
-        }
-    }
+    let line3d_id_counts =
+        entity_row_counts(
+            scan.references
+                .lines
+                .iter()
+                .filter_map(|line| match line.kind() {
+                    crate::reference::ReferenceLineKind::Line3d { entity_id, .. } => {
+                        Some(*entity_id)
+                    }
+                    crate::reference::ReferenceLineKind::Line => None,
+                }),
+        );
     for line in &scan.references.lines {
         let start: [f64; 3] = line.start().get().into();
         let end: [f64; 3] = line.end().get().into();
@@ -106,26 +172,13 @@ fn transfer_reference_lines(
                 source_object_id_checked(format_args!("MdlRefInfo:line:{}", line.offset))?,
             ),
             crate::reference::ReferenceLineKind::Line3d { entity_id, .. } => {
-                if line3d_id_counts.get(entity_id) == Some(&1) {
-                    (
-                        crate::identity::compose_checked::<CurveId>(
-                            &crate::identity::MDL_REF_INFO_LINE3D,
-                            entity_id,
-                        )?,
-                        source_object_id_checked(format_args!("MdlRefInfo:line3d:{entity_id}"))?,
-                    )
-                } else {
-                    (
-                        crate::identity::compose_checked::<CurveId>(
-                            &crate::identity::MDL_REF_INFO_LINE3D,
-                            format_args!("{entity_id}@{}", line.offset),
-                        )?,
-                        source_object_id_checked(format_args!(
-                            "MdlRefInfo:line3d:{entity_id}@{}",
-                            line.offset
-                        ))?,
-                    )
-                }
+                reference_curve_identity(
+                    &crate::identity::MDL_REF_INFO_LINE3D,
+                    "line3d",
+                    *entity_id,
+                    line.offset,
+                    line3d_id_counts.get(entity_id) == Some(&1),
+                )?
             }
         };
         annotate(
@@ -137,22 +190,15 @@ fn transfer_reference_lines(
             Exactness::Derived,
         )?;
         ctx.charge_entities(1, "admit Creo model curves")?;
-        source_carriers.admit_curve(
+        admit_reference_curve(
             ctx,
             ir,
-            Curve {
-                parameter_range: None,
-                id,
-                geometry: CurveGeometry::Solved(SolvedCurveGeometry::Line(
-                    cadmpeg_ir::geometry::analytic::LineCurve::new(line.start(), direction),
-                )),
-                source_object: Some(SourceObjectAssociation {
-                    geometry_role: None,
-                    format: cadmpeg_ir::codec_id!("creo"),
-                    object_id,
-                    instance_path: Vec::new(),
-                }),
-            },
+            source_carriers,
+            id,
+            object_id,
+            CurveGeometry::Solved(SolvedCurveGeometry::Line(
+                cadmpeg_ir::geometry::analytic::LineCurve::new(line.start(), direction),
+            )),
         )?;
     }
     Ok(())
@@ -165,10 +211,12 @@ fn transfer_reference_circles(
     annotations: &mut AnnotationBuilder,
     source_carriers: &mut SourceUnitCarriers,
 ) -> Result<(), CodecError> {
-    let mut circle_id_counts = BTreeMap::<u32, usize>::new();
-    for circle in &scan.references.circles {
-        *circle_id_counts.entry(circle.entity_id).or_default() += 1;
-    }
+    let circle_id_counts = entity_row_counts(
+        scan.references
+            .circles
+            .iter()
+            .map(|circle| circle.entity_id),
+    );
     for circle in &scan.references.circles {
         let start: [f64; 3] = circle.start().get().into();
         let center: [f64; 3] = circle.center().get().into();
@@ -176,26 +224,13 @@ fn transfer_reference_circles(
         let Some((reference, _)) = crate::vecmath::normalize_with_length(radial) else {
             continue;
         };
-        let (id, object_id) = if circle_id_counts.get(&circle.entity_id) == Some(&1) {
-            (
-                crate::identity::compose_checked::<CurveId>(
-                    &crate::identity::MDL_REF_INFO_ARC_Z,
-                    circle.entity_id,
-                )?,
-                source_object_id_checked(format_args!("MdlRefInfo:arc_z:{}", circle.entity_id))?,
-            )
-        } else {
-            (
-                crate::identity::compose_checked::<CurveId>(
-                    &crate::identity::MDL_REF_INFO_ARC_Z,
-                    format_args!("{}@{}", circle.entity_id, circle.offset),
-                )?,
-                source_object_id_checked(format_args!(
-                    "MdlRefInfo:arc_z:{}@{}",
-                    circle.entity_id, circle.offset
-                ))?,
-            )
-        };
+        let (id, object_id) = reference_curve_identity(
+            &crate::identity::MDL_REF_INFO_ARC_Z,
+            "arc_z",
+            circle.entity_id,
+            circle.offset,
+            circle_id_counts.get(&circle.entity_id) == Some(&1),
+        )?;
         annotate(
             annotations,
             &id,
@@ -211,26 +246,19 @@ fn transfer_reference_circles(
                     "CircleCurve.axis/ref_direction must form an orthonormal frame",
                 )
             })?;
-        source_carriers.admit_curve(
+        admit_reference_curve(
             ctx,
             ir,
-            Curve {
-                parameter_range: None,
-                id,
-                geometry: CurveGeometry::Solved(SolvedCurveGeometry::Circle(
-                    cadmpeg_ir::geometry::analytic::CircleCurve::new(
-                        circle.center(),
-                        frame,
-                        circle.radius(),
-                    ),
-                )),
-                source_object: Some(SourceObjectAssociation {
-                    geometry_role: None,
-                    format: cadmpeg_ir::codec_id!("creo"),
-                    object_id,
-                    instance_path: Vec::new(),
-                }),
-            },
+            source_carriers,
+            id,
+            object_id,
+            CurveGeometry::Solved(SolvedCurveGeometry::Circle(
+                cadmpeg_ir::geometry::analytic::CircleCurve::new(
+                    circle.center(),
+                    frame,
+                    circle.radius(),
+                ),
+            )),
         )?;
     }
     Ok(())
@@ -243,36 +271,20 @@ fn transfer_reference_ellipses(
     annotations: &mut AnnotationBuilder,
     source_carriers: &mut SourceUnitCarriers,
 ) -> Result<(), CodecError> {
-    let mut ellipse_id_counts = BTreeMap::<u32, usize>::new();
+    let ellipse_id_counts = entity_row_counts(
+        scan.references
+            .ellipses
+            .iter()
+            .map(|ellipse| ellipse.source_entity_id),
+    );
     for ellipse in &scan.references.ellipses {
-        *ellipse_id_counts
-            .entry(ellipse.source_entity_id)
-            .or_default() += 1;
-    }
-    for ellipse in &scan.references.ellipses {
-        let (id, object_id) = if ellipse_id_counts.get(&ellipse.source_entity_id) == Some(&1) {
-            (
-                crate::identity::compose_checked::<CurveId>(
-                    &crate::identity::MDL_REF_INFO_CONIC,
-                    ellipse.source_entity_id,
-                )?,
-                source_object_id_checked(format_args!(
-                    "MdlRefInfo:conic:{}",
-                    ellipse.source_entity_id
-                ))?,
-            )
-        } else {
-            (
-                crate::identity::compose_checked::<CurveId>(
-                    &crate::identity::MDL_REF_INFO_CONIC,
-                    format_args!("{}@{}", ellipse.source_entity_id, ellipse.offset),
-                )?,
-                source_object_id_checked(format_args!(
-                    "MdlRefInfo:conic:{}@{}",
-                    ellipse.source_entity_id, ellipse.offset
-                ))?,
-            )
-        };
+        let (id, object_id) = reference_curve_identity(
+            &crate::identity::MDL_REF_INFO_CONIC,
+            "conic",
+            ellipse.source_entity_id,
+            ellipse.offset,
+            ellipse_id_counts.get(&ellipse.source_entity_id) == Some(&1),
+        )?;
         annotate(
             annotations,
             &id,
@@ -282,36 +294,29 @@ fn transfer_reference_ellipses(
             Exactness::Derived,
         )?;
         ctx.charge_entities(1, "admit Creo model curves")?;
-        source_carriers.admit_curve(
+        admit_reference_curve(
             ctx,
             ir,
-            Curve {
-                parameter_range: None,
-                id,
-                geometry: CurveGeometry::Solved(SolvedCurveGeometry::Ellipse(
-                    cadmpeg_ir::geometry::analytic::EllipseCurve::try_from_parts(
-                        ellipse.center(),
-                        cadmpeg_ir::units::OrthonormalFrame3::from_units(
-                            ellipse.axis(),
-                            ellipse.major_direction(),
-                        )
-                        .ok_or_else(|| {
-                            CodecError::malformed(
-                                "EllipseCurve.axis/ref_direction must form an orthonormal frame",
-                            )
-                        })?,
-                        ellipse.major_radius(),
-                        ellipse.minor_radius(),
+            source_carriers,
+            id,
+            object_id,
+            CurveGeometry::Solved(SolvedCurveGeometry::Ellipse(
+                cadmpeg_ir::geometry::analytic::EllipseCurve::try_from_parts(
+                    ellipse.center(),
+                    cadmpeg_ir::units::OrthonormalFrame3::from_units(
+                        ellipse.axis(),
+                        ellipse.major_direction(),
                     )
-                    .map_err(CodecError::malformed)?,
-                )),
-                source_object: Some(SourceObjectAssociation {
-                    geometry_role: None,
-                    format: cadmpeg_ir::codec_id!("creo"),
-                    object_id,
-                    instance_path: Vec::new(),
-                }),
-            },
+                    .ok_or_else(|| {
+                        CodecError::malformed(
+                            "EllipseCurve.axis/ref_direction must form an orthonormal frame",
+                        )
+                    })?,
+                    ellipse.major_radius(),
+                    ellipse.minor_radius(),
+                )
+                .map_err(CodecError::malformed)?,
+            )),
         )?;
     }
     Ok(())

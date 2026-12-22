@@ -248,12 +248,8 @@ impl SourceUnitCarriers {
         if let (Some(scale), SurfaceGeometry::Solved(geometry)) =
             (self.length_scale_mm, &mut surface.geometry)
         {
-            crate::decode::build::units::scale_surface_geometry(ctx, geometry, scale).map_err(
-                |error| match error {
-                    CodecError::Malformed(message) => CodecError::NotImplemented(message),
-                    other => other,
-                },
-            )?;
+            crate::decode::build::units::scale_surface_geometry(ctx, geometry, scale)
+                .map_err(Self::unrepresentable_length)?;
         }
         self.surfaces.insert(source_id, source_geometry);
         ir.geometry.surfaces.push(surface);
@@ -274,12 +270,8 @@ impl SourceUnitCarriers {
         if let (Some(scale), SurfaceGeometry::Solved(solved)) =
             (self.length_scale_mm, &mut geometry)
         {
-            crate::decode::build::units::scale_surface_geometry(ctx, solved, scale).map_err(
-                |error| match error {
-                    CodecError::Malformed(message) => CodecError::NotImplemented(message),
-                    other => other,
-                },
-            )?;
+            crate::decode::build::units::scale_surface_geometry(ctx, solved, scale)
+                .map_err(Self::unrepresentable_length)?;
         }
         self.surfaces.insert(source_id, source_geometry);
         surface.geometry = geometry;
@@ -298,12 +290,8 @@ impl SourceUnitCarriers {
         if let (Some(scale), CurveGeometry::Solved(geometry)) =
             (self.length_scale_mm, &mut curve.geometry)
         {
-            crate::decode::build::units::scale_curve_geometry(ctx, geometry, scale).map_err(
-                |error| match error {
-                    CodecError::Malformed(message) => CodecError::NotImplemented(message),
-                    other => other,
-                },
-            )?;
+            crate::decode::build::units::scale_curve_geometry(ctx, geometry, scale)
+                .map_err(Self::unrepresentable_length)?;
         }
         self.curves.insert(source_id, source_geometry);
         ir.geometry.curves.push(curve);
@@ -325,12 +313,8 @@ impl SourceUnitCarriers {
         let source_geometry = geometry.clone();
         if let (Some(scale), CurveGeometry::Solved(solved)) = (self.length_scale_mm, &mut geometry)
         {
-            crate::decode::build::units::scale_curve_geometry(ctx, solved, scale).map_err(
-                |error| match error {
-                    CodecError::Malformed(message) => CodecError::NotImplemented(message),
-                    other => other,
-                },
-            )?;
+            crate::decode::build::units::scale_curve_geometry(ctx, solved, scale)
+                .map_err(Self::unrepresentable_length)?;
         }
         self.curves.insert(source_id, source_geometry);
         curve.geometry = geometry;

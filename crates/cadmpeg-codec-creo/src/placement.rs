@@ -631,25 +631,28 @@ fn definition_local_plane_equation(definition: &FeatureDefinition) -> Option<Sig
 pub(crate) fn unique_complete_local_system(
     definition: &FeatureDefinition,
 ) -> Option<cadmpeg_ir::units::FiniteVector<12>> {
-    let mut frames = definition
-        .parameter_frames
-        .iter()
-        .filter(|frame| frame.kind == FeatureParameterFrameKind::LocalSystem)
-        .filter_map(|frame| frame.decoded_values.as_ref());
-    let values = *frames.next()?;
-    frames.next().is_none().then_some(values)
+    sole_local_system(definition, |_| true)
 }
 
 /// The definition's unique complete section-location `local_sys`.
 fn section_location_frame(
     definition: &FeatureDefinition,
 ) -> Option<cadmpeg_ir::units::FiniteVector<12>> {
+    sole_local_system(definition, |owner| {
+        owner == FeatureParameterFrameOwner::SectionLocation
+    })
+}
+
+/// The only complete `local_sys` of the definition whose owner is `accepted`.
+fn sole_local_system(
+    definition: &FeatureDefinition,
+    accepted: impl Fn(FeatureParameterFrameOwner) -> bool,
+) -> Option<cadmpeg_ir::units::FiniteVector<12>> {
     let mut frames = definition
         .parameter_frames
         .iter()
         .filter(|frame| {
-            frame.kind == FeatureParameterFrameKind::LocalSystem
-                && frame.owner == FeatureParameterFrameOwner::SectionLocation
+            frame.kind == FeatureParameterFrameKind::LocalSystem && accepted(frame.owner)
         })
         .filter_map(|frame| frame.decoded_values.as_ref());
     let values = *frames.next()?;

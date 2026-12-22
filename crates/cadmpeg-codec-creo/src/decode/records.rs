@@ -1128,17 +1128,7 @@ pub(super) fn feature_row_records<'a>(scan: &'a ContainerScan) -> Vec<CreoFeatur
     let mut records = Vec::new();
     for row in &scan.features.rows {
         let id = format!("creo:allfeatur:feature_row#{}", row.offset);
-        records.push(CreoFeatureRowRecord {
-            id,
-            owner_feature_id: row.feature_id,
-            header: (row.body.header()).into(),
-            root_schema_class: row.root_schema_class.map(SchemaClass::code),
-            stream_offset: row.stream_offset,
-            body: (&(*row.body)).into(),
-            body_offset: row.body_offset,
-            offset: row.offset,
-            source_section: source_section_ref(scan, row.offset),
-        });
+        records.push(feature_row_record(scan, row, id, row.body.header()));
     }
     records
 }
@@ -1149,19 +1139,28 @@ pub(super) fn depdb_recipe_row_records<'a>(
     let mut records = Vec::new();
     for row in &scan.features.depdb_recipe_rows {
         let id = format!("creo:depdb:recipe_row#{}", row.offset);
-        records.push(CreoFeatureRowRecord {
-            id,
-            owner_feature_id: row.feature_id,
-            header: ([0; 2]).into(),
-            root_schema_class: row.root_schema_class.map(SchemaClass::code),
-            stream_offset: row.stream_offset,
-            body: (&(*row.body)).into(),
-            body_offset: row.body_offset,
-            offset: row.offset,
-            source_section: source_section_ref(scan, row.offset),
-        });
+        records.push(feature_row_record(scan, row, id, [0; 2]));
     }
     records
+}
+
+fn feature_row_record<'a>(
+    scan: &'a ContainerScan,
+    row: &'a crate::feature::rows::FeatureRow,
+    id: String,
+    header: [u8; 2],
+) -> CreoFeatureRowRecord<'a> {
+    CreoFeatureRowRecord {
+        id,
+        owner_feature_id: row.feature_id,
+        header: header.into(),
+        root_schema_class: row.root_schema_class.map(SchemaClass::code),
+        stream_offset: row.stream_offset,
+        body: (&(*row.body)).into(),
+        body_offset: row.body_offset,
+        offset: row.offset,
+        source_section: source_section_ref(scan, row.offset),
+    }
 }
 
 #[cfg(test)]
