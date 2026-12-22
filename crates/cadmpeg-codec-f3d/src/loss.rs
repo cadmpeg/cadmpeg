@@ -550,7 +550,7 @@ pub(crate) enum F3dLossCode {
     /// no resolved rule states a thickness that gives a finite length.
     SheetThicknessUnruled,
     SheetMetalRuleControlsNative,
-    /// The bend radius and K factor of a version-0 sheet-metal rule are read from the version-1 places.
+    /// The bend radius and K factor of a version-0 sheet-metal rule, or the thickness of a rule of a version above 1, are read from the version-1 places.
     SheetMetalRuleValuesAssumed,
     /// The scalar of a flange or hem scope differs from the thickness of its sheet-metal rule.
     SheetMetalScopeScalarNotThickness,

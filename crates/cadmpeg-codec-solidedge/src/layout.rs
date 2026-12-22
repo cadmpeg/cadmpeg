@@ -2128,3 +2128,35 @@ pub(crate) mod part_owner_rollback {
     /// Offset of `last_feature` (`u32`, little-endian). Spec §4.3.
     pub(crate) const LAST_FEATURE: usize = 68;
 }
+
+/// Byte offsets for the `dimension_legacy_325` record.
+///
+/// Spec §7.1. Record length 150 B.
+pub(crate) mod dimension_legacy_325 {
+    /// Offset of `marker` (`u32`, little-endian). Spec §7.1.
+    pub(crate) const MARKER: usize = 92;
+    /// Stated value of `marker` (`u32`). Spec §7.1.
+    pub(crate) const MARKER_VALUE: u32 = 0x0000_0001;
+    /// Offset of `target` (`u32`, little-endian). Spec §7.1.
+    pub(crate) const TARGET: usize = 96;
+    /// Offset of `target_repeat` (`u32`, little-endian). Spec §7.1.
+    pub(crate) const TARGET_REPEAT: usize = 138;
+    /// Offset of `value` (`f64`, little-endian). Spec §7.1.
+    pub(crate) const VALUE: usize = 142;
+}
+
+/// Byte offsets for the `dimension_legacy_289` record.
+///
+/// Spec §7.1. Record length 138 B.
+pub(crate) mod dimension_legacy_289 {
+    /// Offset of `marker` (`u32`, little-endian). Spec §7.1.
+    pub(crate) const MARKER: usize = 88;
+    /// Stated value of `marker` (`u32`). Spec §7.1.
+    pub(crate) const MARKER_VALUE: u32 = 0x0000_0001;
+    /// Offset of `target` (`u32`, little-endian). Spec §7.1.
+    pub(crate) const TARGET: usize = 92;
+    /// Offset of `target_repeat` (`u32`, little-endian). Spec §7.1.
+    pub(crate) const TARGET_REPEAT: usize = 126;
+    /// Offset of `value` (`f64`, little-endian). Spec §7.1.
+    pub(crate) const VALUE: usize = 130;
+}

@@ -534,6 +534,7 @@ fn an_extrude_to_a_face_that_no_vector_names_keeps_the_reference_of_its_lane() {
             condition,
             reference: FaceReference::Canonical("face".into()),
             selection: None,
+            list: None,
             identity: "face".into(),
         })
     };
