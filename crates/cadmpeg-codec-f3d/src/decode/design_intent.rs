@@ -817,6 +817,23 @@ pub(crate) fn inject_failure(failure: fn() -> CodecError) {
     INJECTED_FAILURE.with(|slot| slot.set(Some(failure)));
 }
 
+/// A change of the edge operands and the losses before the groups resolve.
+#[cfg(test)]
+type EdgeReadingInjection = fn(&mut [DesignEdgeOperand], &mut Vec<LossNote>);
+
+#[cfg(test)]
+thread_local! {
+    static INJECTED_EDGE_READING: std::cell::Cell<Option<EdgeReadingInjection>> =
+        const { std::cell::Cell::new(None) };
+}
+
+/// Make the next phase-2 run on this thread apply `inject` before its edge
+/// groups resolve.
+#[cfg(test)]
+pub(crate) fn inject_edge_reading(inject: EdgeReadingInjection) {
+    INJECTED_EDGE_READING.with(|slot| slot.set(Some(inject)));
+}
+
 /// Decode design intent over the product prerequisites.
 pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecError> {
     #[cfg(test)]
@@ -1351,6 +1368,10 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
         &mut losses,
     )?;
     losses.extend(scope_history_losses);
+    #[cfg(test)]
+    if let Some(inject) = INJECTED_EDGE_READING.with(std::cell::Cell::take) {
+        inject(&mut design.design_edge_operands, &mut losses);
+    }
     let edge_sources = crate::design::edge_resolve::group_edges::Sources {
         scopes: &design.design_parameter_scopes,
         groups: &design.design_construction_operand_groups,
@@ -1411,22 +1432,19 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
                 asm_histories_mut,
                 &scope_histories,
             );
-            let rebound = crate::history::fillet_blends::rebind_from_first_sides(
+            let rebound = crate::history::fillet_blends::settle_node_edges(
                 &mut edge_groups.treatments,
                 asm_histories_mut,
                 &scope_histories,
-                first_side_readings,
+                &first_side_readings,
                 &mut fillet_bindings,
             );
             let released = (!rebound.is_empty()).then(|| {
                 let mut released = crate::history::edge_operand_history::release_node_edges(
                     edge_operands_ref,
                     &rebound,
+                    &edge_groups.treatment_notes,
                 );
-                for scope in &rebound {
-                    let notes = edge_groups.treatment_notes.remove(&scope.id);
-                    released.node_notes.extend(notes.into_iter().flatten());
-                }
                 pre_group_losses.append(&mut released.first_side_notes);
                 released
             });

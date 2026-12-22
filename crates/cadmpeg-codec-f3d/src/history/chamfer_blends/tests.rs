@@ -357,7 +357,7 @@ fn a_group_whose_distance_the_bevel_does_not_cut_stays_native() {
 fn a_node_edge_outside_the_bevels_gives_way_to_the_first_sides() {
     use crate::design::edge_resolve::group_edges::{GroupEdges, Treatment, TreatmentReading};
     use crate::history::fillet_blends::{
-        bind_treatment_edges, rebind_from_first_sides, tests::history_between,
+        bind_treatment_edges, settle_node_edges, tests::history_between,
     };
     let feature = FeatureId::mint("f3d:test:feature#42").expect("identity grammar");
     let scope = scope();
@@ -382,11 +382,11 @@ fn a_node_edge_outside_the_bevels_gives_way_to_the_first_sides() {
             edges: vec![first_side],
             notes: Vec::new(),
         };
-        rebind_from_first_sides(
+        settle_node_edges(
             &mut treatments,
             &mut histories,
             &scope_histories,
-            [(scope.id.clone(), reading)].into(),
+            &[(scope.id.clone(), reading)].into(),
             &mut bindings,
         );
         assert_eq!(

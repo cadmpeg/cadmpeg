@@ -362,6 +362,42 @@ fn a_node_edge_that_another_member_selects_returns_to_the_first_side() {
     }
 }
 
+#[test]
+fn a_released_operation_drops_the_notes_of_its_nodes_and_groups() {
+    use crate::history::edge_operand_history::release_node_edges;
+    use crate::loss::F3dLossCode;
+    use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
+    use crate::records::topology::edge_identity::ReplacedFirstSide;
+    let note = |text: &str| F3dLossCode::HistoricalEdgeSelectionInferred.note(text);
+    let program = edge_program(&[&[1, 0, 2], &[1, 3, 0]]);
+    let mut operands = [20, 30].map(|record| edge_operand_at(record, &program));
+    operands[1].scope_record_index = 11;
+    for operand in &mut operands {
+        operand.resolved_edge_slot = Some(10);
+        operand.replaced_first_side = Some(ReplacedFirstSide {
+            edge_slot: Some(12),
+            note: Some(note("first side")),
+            node_note: Some(note("node")),
+        });
+    }
+    let scope = DesignParameterScope::empty(
+        "f3d:Design/BulkStream.dat:scope#10",
+        DesignFeatureKind::Fillet,
+        10,
+    );
+    let notes = [
+        (scope.id.clone(), vec![note("group")]),
+        ("other".to_owned(), vec![note("other")]),
+    ]
+    .into();
+    let released = release_node_edges(&operands, &[&scope], &notes);
+    assert_eq!(released.node_notes, [note("group"), note("node")]);
+    assert_eq!(released.first_side_notes, [note("first side")]);
+    assert_eq!(released.operands[0].resolved_edge_slot, Some(12));
+    assert_eq!(released.operands[0].replaced_first_side, None);
+    assert_eq!(released.operands[1], operands[1]);
+}
+
 /// The members of a constant-radius group that the node does not resolve take
 /// the blend edges that are left, by their endpoint clauses.
 #[test]

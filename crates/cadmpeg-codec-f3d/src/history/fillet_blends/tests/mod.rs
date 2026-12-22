@@ -1774,20 +1774,38 @@ fn a_node_edge_outside_the_blends_gives_way_to_the_first_sides() {
         inferred: false,
     };
     let both = GroupEdges::state(1, [17, 18]);
-    for (node, first_side, expected, rebound) in [
-        (partial(19), GroupEdges::Unread, both.clone(), true),
+    // The last value is the number of node edges that are an assumption.
+    for (node, first_side, expected, rebound, assumed) in [
+        (partial(19), GroupEdges::Unread, both.clone(), true, 0),
         (
             GroupEdges::state(1, [17, 19]),
             partial(17),
             both.clone(),
             true,
+            0,
         ),
         // The first side contradicts the blends too.
-        (partial(19), partial(19), partial(19), false),
+        (partial(19), partial(19), partial(19), false, 1),
         // The node agrees with the blends.
-        (partial(18), GroupEdges::Unread, both.clone(), false),
+        (partial(18), GroupEdges::Unread, both.clone(), false, 0),
+        // The nodes replace an assumed reading of the group.
+        (
+            both.clone(),
+            GroupEdges::state(1, [17, 19]).assumed(),
+            both.clone(),
+            false,
+            1,
+        ),
+        (
+            both.clone(),
+            GroupEdges::state(1, [18, 17]).assumed(),
+            both.clone(),
+            false,
+            0,
+        ),
     ] {
         let mut sets = treatments::sets(&fillet(native(), three_mm()), &feature, &scope, &groups);
+        let listed = rebound || node.complete().is_none() && expected == both;
         sets[0].edges = node;
         let mut treatments = [Treatment {
             scope: &scope,
@@ -1804,11 +1822,11 @@ fn a_node_edge_outside_the_blends_gives_way_to_the_first_sides() {
             edges: vec![first_side],
             notes: vec![note.clone()],
         };
-        let scopes = super::rebind_from_first_sides(
+        let scopes = super::settle_node_edges(
             &mut treatments,
             &mut histories,
             &scope_histories,
-            [(scope.id.clone(), reading)].into(),
+            &[(scope.id.clone(), reading)].into(),
             &mut bindings,
         );
         assert_eq!(treatments[0].sets[0].edges, expected);
@@ -1816,8 +1834,11 @@ fn a_node_edge_outside_the_blends_gives_way_to_the_first_sides() {
         assert_eq!(bindings.notes.contains(&note), rebound);
         assert_eq!(
             bindings.equal_radius_blend_groups.contains(GROUP_ID),
-            expected == both
+            listed
         );
+        let code = F3dLossCode::HistoricalEdgeSelectionRecipeNodeAssumed.kind();
+        let notes = bindings.notes.iter().filter(|note| note.code == code);
+        assert_eq!(notes.count(), assumed);
     }
 }
 

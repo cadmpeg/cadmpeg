@@ -709,8 +709,8 @@ fn record_replaced_first_sides(
     }
 }
 
-/// The operands after the operations `scopes` give the edges of their nodes
-/// back, with the notes of the nodes and those of the first sides.
+/// The operands after some operations give the edges of their nodes back, with
+/// the notes that charge the nodes and those of the first sides.
 pub(crate) struct ReleasedOperands {
     pub(crate) operands: Vec<crate::records::topology::edge_identity::DesignEdgeOperand>,
     pub(crate) node_notes: Vec<cadmpeg_ir::report::loss::LossNote>,
@@ -718,10 +718,12 @@ pub(crate) struct ReleasedOperands {
 }
 
 /// Gives the members of the operations `scopes` back the edges of their first
-/// sides.
+/// sides. `treatment_notes` holds the notes of the groups that the nodes gave,
+/// by the id of the scope.
 pub(crate) fn release_node_edges(
     operands: &[crate::records::topology::edge_identity::DesignEdgeOperand],
     scopes: &[&crate::records::feature::scope::DesignParameterScope],
+    treatment_notes: &HashMap<String, Vec<cadmpeg_ir::report::loss::LossNote>>,
 ) -> ReleasedOperands {
     let keys = scopes
         .iter()
@@ -729,7 +731,12 @@ pub(crate) fn release_node_edges(
         .collect::<HashSet<_>>();
     let mut released = ReleasedOperands {
         operands: operands.to_vec(),
-        node_notes: Vec::new(),
+        node_notes: scopes
+            .iter()
+            .filter_map(|scope| treatment_notes.get(&scope.id))
+            .flatten()
+            .cloned()
+            .collect(),
         first_side_notes: Vec::new(),
     };
     for operand in &mut released.operands {

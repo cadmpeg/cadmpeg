@@ -1065,49 +1065,105 @@ pub(crate) fn bind_treatment_edges(
     }
 }
 
-/// Bind each refused treatment of `bindings` again with the edges that the
-/// first sides of its members give in `readings`. The blends and bevels of a
-/// transition name exactly the treated edges, so a node edge that contradicts
-/// them names a like-named copy. Returns the scopes that take the first sides.
-pub(crate) fn rebind_from_first_sides<'a>(
+/// Settle the treatments whose edges come from recipe nodes against the edges
+/// that the first sides of their members give in `readings`.
+///
+/// Each refused treatment of `bindings` binds again from the first sides: the
+/// blends and bevels of a transition name exactly the treated edges, so a node
+/// edge that contradicts them names a like-named copy. Where the first sides
+/// contradict them too, the nodes stay with a note. A group whose nodes
+/// replace an assumed reading of its first sides by other edges gets a note.
+/// Returns the scopes that take the first sides.
+pub(crate) fn settle_node_edges<'a>(
     treatments: &mut [Treatment<'a>],
     histories: &mut [AsmHistory],
     scope_histories: &HashMap<String, String>,
-    mut readings: HashMap<String, TreatmentReading>,
+    readings: &HashMap<String, TreatmentReading>,
     bindings: &mut TreatmentBlendBindings,
 ) -> Vec<&'a DesignParameterScope> {
     let mut trials = Vec::new();
     let mut sources = Vec::new();
     for &position in &bindings.refused {
-        let Some(reading) = readings.remove(&treatments[position].scope.id) else {
+        let Some(reading) = readings.get(&treatments[position].scope.id) else {
             continue;
         };
         let mut trial = treatments[position].clone();
-        for (set, edges) in trial.sets.iter_mut().zip(reading.edges) {
-            set.edges = edges;
+        for (set, edges) in trial.sets.iter_mut().zip(&reading.edges) {
+            set.edges = edges.clone();
         }
         trials.push(trial);
-        sources.push((position, reading.notes));
+        sources.push((position, reading));
     }
-    if trials.is_empty() {
-        return Vec::new();
-    }
-    let rebound = bind_treatment_edges(&mut trials, histories, scope_histories);
-    let refused = rebound.refused.into_iter().collect::<HashSet<_>>();
     let mut scopes = Vec::new();
-    for (index, (trial, (position, notes))) in trials.into_iter().zip(sources).enumerate() {
-        if refused.contains(&index) {
+    let mut settled = HashSet::new();
+    if !trials.is_empty() {
+        let rebound = bind_treatment_edges(&mut trials, histories, scope_histories);
+        let refused = rebound.refused.into_iter().collect::<HashSet<_>>();
+        for (index, (trial, (position, reading))) in trials.into_iter().zip(sources).enumerate() {
+            if refused.contains(&index) {
+                bindings
+                    .notes
+                    .push(node_against_faces_note(trial.feature.as_str()));
+                continue;
+            }
+            scopes.push(trial.scope);
+            settled.insert(position);
+            treatments[position].sets = trial.sets;
+            bindings.notes.extend(reading.notes.iter().cloned());
+        }
+        bindings.notes.extend(rebound.notes);
+        bindings
+            .equal_radius_blend_groups
+            .extend(rebound.equal_radius_blend_groups);
+    }
+    for (position, treatment) in treatments.iter().enumerate() {
+        if settled.contains(&position) {
             continue;
         }
-        scopes.push(trial.scope);
-        treatments[position].sets = trial.sets;
-        bindings.notes.extend(notes);
+        let Some(reading) = readings.get(&treatment.scope.id) else {
+            continue;
+        };
+        for (set, first_side) in treatment.sets.iter().zip(&reading.edges) {
+            if let Some(group) = set
+                .group
+                .filter(|_| replaces_assumed(&set.edges, first_side))
+            {
+                bindings.notes.push(node_over_group_note(&group.id));
+            }
+        }
     }
-    bindings.notes.extend(rebound.notes);
-    bindings
-        .equal_radius_blend_groups
-        .extend(rebound.equal_radius_blend_groups);
     scopes
+}
+
+/// Whether `first_side` is an assumed reading of a whole group, and `edges`
+/// states other edges.
+fn replaces_assumed(edges: &GroupEdges, first_side: &GroupEdges) -> bool {
+    let GroupEdges::State {
+        slots: assumed,
+        unresolved,
+        inferred: true,
+        ..
+    } = first_side
+    else {
+        return false;
+    };
+    let GroupEdges::State { slots, .. } = edges else {
+        return false;
+    };
+    unresolved.is_empty()
+        && slots.iter().collect::<BTreeSet<_>>() != assumed.iter().collect::<BTreeSet<_>>()
+}
+
+fn node_against_faces_note(feature: &str) -> LossNote {
+    F3dLossCode::HistoricalEdgeSelectionRecipeNodeAssumed.note(format!(
+        "feature {feature} reads its edges from the recipes of its members as face-recipe nodes. The blend or bevel faces of the operation name other edges than the nodes, and other edges than the first-side readings of the recipes. The reading assumes that the nodes name the selected edges (DR-4191)."
+    ))
+}
+
+fn node_over_group_note(group: &str) -> LossNote {
+    F3dLossCode::HistoricalEdgeSelectionRecipeNodeAssumed.note(format!(
+        "Group {group} reads its edges from the recipes of its members as face-recipe nodes, in place of the other edges that an assumed first-side reading of the whole group selects. The reading assumes that the nodes name the selected edges (DR-4191)."
+    ))
 }
 
 /// Bind the sets of a fillet or chamfer from the blends or bevels of its

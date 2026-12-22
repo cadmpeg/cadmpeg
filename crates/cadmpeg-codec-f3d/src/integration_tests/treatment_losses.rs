@@ -136,3 +136,54 @@ fn edge_resolve_deleted_set_assumption_reaches_decode_losses() {
         }
     }
 }
+
+/// The fillet of the save rounds one edge, and its blend names that edge.
+#[test]
+fn an_edge_reading_that_the_blends_contradict_leaves_no_trace_in_the_decode() {
+    use crate::loss::F3dLossCode;
+    use crate::test_support::native_fixture::f3d_native;
+    let save = || {
+        super::decode(
+            include_bytes!("../../../../corpus/f3d/combine_join_then_fillet.f3d").to_vec(),
+        )
+    };
+    let plain = save();
+    crate::decode::design_intent::inject_edge_reading(|operands, losses| {
+        let (operand, edge) = operands
+            .iter_mut()
+            .find_map(|operand| {
+                let edge = operand.resolved_edge_slot?;
+                Some((operand, edge))
+            })
+            .expect("the fillet selects an edge");
+        let other = operand
+            .preceding_boundary_edge_slots
+            .iter()
+            .copied()
+            .find(|slot| *slot != edge)
+            .expect("another edge of the supports");
+        let node_note = F3dLossCode::HistoricalEdgeSelectionRecipeNodeAssumed.note("node");
+        operand.resolved_edge_slot = Some(other);
+        operand.replaced_first_side = Some(ReplacedFirstSide {
+            edge_slot: Some(edge),
+            note: Some(F3dLossCode::HistoricalEdgeSelectionInferred.note("first side")),
+            node_note: Some(node_note.clone()),
+        });
+        losses.push(node_note);
+    });
+    let settled = save();
+    assert_eq!(settled.ir().design.features, plain.ir().design.features);
+    let slots = |result: &cadmpeg_test_support::EditableDecodeResult| {
+        f3d_native(result.ir())
+            .design_edge_operands
+            .iter()
+            .map(|operand| operand.resolved_edge_slot)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(slots(&settled), slots(&plain));
+    let mut losses = settled.report().losses.clone();
+    let before = losses.len();
+    losses.retain(|loss| loss.message != "first side");
+    assert_eq!(losses.len() + 1, before);
+    assert_eq!(losses, plain.report().losses);
+}
