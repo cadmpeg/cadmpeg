@@ -1,19 +1,32 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Targets proved from body entries and ordered feature effects.
+//! Targets proved from body entries, body records and ordered feature effects.
 
 use cadmpeg_core::body_count::{single_body_before, BodyEffect};
 use cadmpeg_ir::design::feature::FeatureOperation;
 use cadmpeg_ir::design::options::Targets;
 use cadmpeg_ir::document::CadIr;
+use cadmpeg_ir::report::loss::LossNote;
 
+use crate::body_records::DesignBody;
 use crate::features::{feature_id, Kind, Listed};
+use crate::loss::SolidEdgeLossCode;
 
 /// State the target of each Boolean feature and hole of a document that has one
-/// design body in its final state.
-pub(crate) fn project(listed: &[Listed], ir: &mut CadIr) {
+/// design body in its final state. `record` is the body record of that body.
+pub(crate) fn project(
+    listed: &[Listed],
+    record: Option<&DesignBody>,
+    ir: &mut CadIr,
+    losses: &mut Vec<LossNote>,
+) {
     let proved = proofs(listed);
+    let record = record.filter(|record| holds_one_body(listed, record));
+    let mut assumed = 0_usize;
     for (entry, single) in listed.iter().zip(proved) {
-        if !single || entry.suppressed.is_none() {
+        let recorded = !single
+            && entry.suppressed == Some(false)
+            && record.is_some_and(|record| record.features.contains(&entry.object));
+        if !(single || recorded) || entry.suppressed.is_none() {
             continue;
         }
         let Some(feature) = ir
@@ -32,6 +45,7 @@ pub(crate) fn project(listed: &[Listed], ir: &mut CadIr) {
             FeatureOperation::Loft(op) => &mut op.output,
             FeatureOperation::Hole(op) => {
                 op.targets = Some(Targets::All);
+                assumed += usize::from(recorded);
                 continue;
             }
             _ => continue,
@@ -40,8 +54,27 @@ pub(crate) fn project(listed: &[Listed], ir: &mut CadIr) {
             &mut output.boolean
         {
             *targets = Some(Targets::All);
+            assumed += usize::from(recorded);
         }
     }
+    if assumed > 0 {
+        losses.push(SolidEdgeLossCode::FeatureBooleanTargetAssumed.note(format!(
+            "{assumed} feature(s) take the one design body whose record lists them; the reader \
+             assumes that no earlier pattern or protrusion made a second body at their position"
+        )));
+    }
+}
+
+/// Whether the body of `record` comes from the first feature that can change a
+/// body, and no listed feature has an unread effect on bodies.
+fn holds_one_body(listed: &[Listed], record: &DesignBody) -> bool {
+    listed
+        .iter()
+        .find(|entry| effect(entry) != BodyEffect::None)
+        .is_some_and(|entry| creates_body(entry) && entry.object == record.creator)
+        && listed
+            .iter()
+            .all(|entry| effect(entry) != BodyEffect::Unknown)
 }
 
 /// Whether each listed feature has the sole design body as its input. The
@@ -97,6 +130,7 @@ fn effect(entry: &Listed) -> BodyEffect {
             | "JMLoftedProtrusionFunction" => BodyEffect::MayMergeOrRemove,
             // A design body can have separate regions, so a cut adds no design body.
             "JMCutoutFunction"
+            | "JMRevolvedCutoutFunction"
             | "JMHoleFunction"
             | "JMThinwallAssocFunctionNew"
             | "JMRoundFunction"

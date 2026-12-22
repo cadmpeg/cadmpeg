@@ -7,6 +7,7 @@ use cadmpeg_ir::codec::{Codec, DecodeOptions};
 use cadmpeg_ir::design::feature::FeatureOperation;
 use cadmpeg_ir::design::options::{Boolean, Targets};
 
+use crate::body_records::DesignBody;
 use crate::features::{feature_id, Kind, Listed};
 use crate::test_support::{extent_document, Member2d, ProfileFrame, Slot, Slots};
 use crate::SolidEdgeCodec;
@@ -61,7 +62,7 @@ fn join_and_cut_targets_use_the_shared_input_body_proof() {
                 suppressed: Some(false),
             },
         ];
-        crate::body_targets::project(&listed, &mut ir);
+        crate::body_targets::project(&listed, None, &mut ir, &mut Vec::new());
         let FeatureOperation::Extrude(op) = &ir.design.features[0].definition.operation else {
             panic!("expected extrusion");
         };
@@ -72,5 +73,87 @@ fn join_and_cut_targets_use_the_shared_input_body_proof() {
                 ..
             })
         ));
+    }
+}
+
+#[test]
+fn the_sole_body_record_states_the_target_of_a_listed_cut_after_a_pattern() {
+    let cut = feature_id(2);
+    let bytes = extent_document(
+        "JMCutoutFunction",
+        &ProfileFrame {
+            origin: [0.0; 3],
+            normal: [0.0, 0.0, 1.0],
+            x_axis: [1.0, 0.0, 0.0],
+        },
+        &[
+            Member2d::Line([0.0, 0.0, 0.01, 0.0]),
+            Member2d::Line([0.01, 0.0, 0.01, 0.01]),
+            Member2d::Line([0.01, 0.01, 0.0, 0.01]),
+            Member2d::Line([0.0, 0.01, 0.0, 0.0]),
+        ],
+        Slots {
+            kind: Slot::Double(13.0),
+            side: Slot::Double(1.0),
+            third: Slot::Double(0.01),
+            angle: Slot::Empty,
+        },
+    );
+    let decoded = SolidEdgeCodec
+        .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
+        .unwrap();
+    let entry = |object, kind| Listed {
+        object,
+        kind,
+        suppressed: Some(false),
+    };
+    let function = |name: &str| Kind::Function(Some(name.to_owned()));
+    let listed = [
+        entry(0, function("JMProtrusionFunction")),
+        entry(1, Kind::Group),
+        entry(2, function("JMCutoutFunction")),
+    ];
+    let record = |creator, features: &[u32]| DesignBody {
+        creator,
+        features: features.iter().copied().collect(),
+    };
+    for (record, listed, stated) in [
+        (Some(record(0, &[0, 2])), listed.to_vec(), true),
+        (None, listed.to_vec(), false),
+        (Some(record(0, &[0])), listed.to_vec(), false),
+        (Some(record(1, &[0, 2])), listed.to_vec(), false),
+        (
+            Some(record(0, &[0, 2])),
+            [
+                &listed[..],
+                &[entry(3, function("JMBodyStateToggleAssocFunction"))],
+            ]
+            .concat(),
+            false,
+        ),
+    ] {
+        let mut ir = decoded.ir().clone();
+        let feature = &mut ir.design.features[0];
+        feature.id = cut.clone();
+        let FeatureOperation::Extrude(op) = &mut feature.definition.operation else {
+            panic!("expected extrusion");
+        };
+        op.output = crate::extents::output(true);
+        let mut losses = Vec::new();
+        crate::body_targets::project(&listed, record.as_ref(), &mut ir, &mut losses);
+        let FeatureOperation::Extrude(op) = &ir.design.features[0].definition.operation else {
+            panic!("expected extrusion");
+        };
+        assert_eq!(
+            matches!(
+                op.output.boolean,
+                Some(Boolean::Apply {
+                    targets: Some(Targets::All),
+                    ..
+                })
+            ),
+            stated
+        );
+        assert_eq!(losses.len(), usize::from(stated));
     }
 }
