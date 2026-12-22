@@ -993,7 +993,6 @@ fn drop_pre_state_records(records: &mut Records) {
     records.design_canvas_images = Vec::new();
     records.design_decal_images = Vec::new();
     records.design_mesh_features = Vec::new();
-    records.design_component_occurrences = Vec::new();
     records.design_component_naming_spaces = Vec::new();
     records.xref_references = Vec::new();
     records.body_visibilities = Vec::new();
@@ -1051,6 +1050,100 @@ pub(crate) fn mark_incomplete_scopes(ir: &mut CadIr, losses: &mut Vec<LossNote>)
 /// and record index, with the ASM history bound to the scope in `histories`.
 /// The first scope of a derive operation of several scopes takes the state
 /// after the last of them (§3.1).
+/// Precomputed lookup tables for building per-member [`states::Tails`] without
+/// repeating `derived_base_result_scopes` or quadratic thread-scope scans.
+pub(crate) struct StateTailsIndex<'a> {
+    derived: HashMap<(&'a str, u32), &'a DesignParameterScope>,
+    thread_results: HashMap<(&'a str, u32), &'a DesignParameterScope>,
+    entries: Vec<(&'a str, u32, &'a DesignParameterScope)>,
+}
+
+impl<'a> StateTailsIndex<'a> {
+    pub(crate) fn new(records: &'a Records) -> Self {
+        let derived = derived_base_result_scopes(
+            &records.design_parameter_scopes,
+            &records.design_feature_timelines,
+        );
+        let mut entries = Vec::with_capacity(records.design_parameter_scopes.len());
+        let mut threads_by_hole: HashMap<(&'a str, u32), Option<&'a DesignParameterScope>> =
+            HashMap::new();
+        for scope in &records.design_parameter_scopes {
+            if let Some(stream) = crate::ids::native_stream(&scope.id) {
+                entries.push((stream, scope.record_index, scope));
+                if let Some(hole_ref) = scope
+                    .thread_construction()
+                    .and_then(|stored| stored.form.hole_reference())
+                {
+                    let key = (stream, hole_ref.value.get());
+                    threads_by_hole
+                        .entry(key)
+                        .and_modify(|slot| *slot = None)
+                        .or_insert(Some(scope));
+                }
+            }
+        }
+        let mut thread_results = HashMap::new();
+        for &(stream, record_index, scope) in &entries {
+            if scope.kind() != crate::records::feature::scope::DesignFeatureKind::Hole {
+                continue;
+            }
+            let Some(Some(thread)) = threads_by_hole.get(&(stream, record_index)) else {
+                continue;
+            };
+            if scope.history_state_id().is_some()
+                && thread.previous_history_state_id() == scope.history_state_id()
+                && thread.history_state_id().is_some()
+                && !scope.output_bodies.is_empty()
+                && thread.output_bodies == scope.output_bodies
+            {
+                thread_results.insert((stream, record_index), *thread);
+            }
+        }
+        Self {
+            derived,
+            thread_results,
+            entries,
+        }
+    }
+
+    pub(crate) fn tails(&self, histories: &'a HashMap<String, String>) -> states::Tails<'a> {
+        let mut out = states::Tails::with_capacity(self.entries.len());
+        for &(stream, record_index, scope) in &self.entries {
+            let key = (stream, u64::from(record_index));
+            let result = self
+                .thread_results
+                .get(&(stream, record_index))
+                .copied()
+                .filter(|result| {
+                    histories.contains_key(&scope.id)
+                        && histories.get(&scope.id) == histories.get(&result.id)
+                })
+                .or_else(|| {
+                    self.derived
+                        .get(&(stream, record_index))
+                        .copied()
+                        .filter(|result| {
+                            match (histories.get(&scope.id), histories.get(&result.id)) {
+                                (Some(first), Some(last)) => first == last,
+                                _ => true,
+                            }
+                        })
+                })
+                .unwrap_or(scope);
+            out.insert(
+                key,
+                states::Tail {
+                    state: result.history_state_id(),
+                    previous: scope.previous_history_state_id(),
+                    flags: scope.tail_flags,
+                    history: histories.get(&scope.id).map(String::as_str),
+                },
+            );
+        }
+        out
+    }
+}
+
 pub(crate) fn state_tails<'a>(
     records: &'a Records,
     histories: Option<&'a HashMap<String, String>>,
