@@ -232,7 +232,24 @@ the final rollback state and has no final body binding.
 
 Final STEP topology describes final geometry. Historical selections use
 the rollback response for their consuming feature. A deterministic ID must
-resolve uniquely in that response. Tangent chains follow the response's
+resolve uniquely in that response. For an absent edge ID, the unresolved
+operation note distinguishes an ID in the feature result, a later captured
+state, earlier captured states only, a stored sketch entity, or no captured
+state. Result and later states take precedence over earlier states. A sketch
+entity match requires the exact stored entity ID. These cases do not prove
+an input edge identity; the native selection remains stored. Synthetic unit
+tests in `reader/topology/tests.rs` cover the five classifications.
+A plain `sketchEntityQuery(makeId(...), EntityType.EDGE, ...)` names the
+sketch feature and entity directly. The decoder resolves that line in the
+solved sketch, even when its deterministic ID is absent from body topology.
+The revolve axis keeps its sketch-entity input. A single `DUMMY` face query
+that names a resolved datum plane can supply an extrude bound or start
+reference. The design states that bound or start as a plane coincident with the
+whole `Datum`. An end bound with an offset keeps a native reference to the plane
+feature, because the bundle does not state the sign of the offset relative to the
+plane normal. Other operands pick the plane as a whole `Datum`. Neither route
+selects an arbitrary edge or face from a neighbouring state.
+Tangent chains follow the response's
 vertex connectivity and edge tangents. A next-face termination requires a
 common first intersection across the complete selected profile.
 
@@ -441,10 +458,14 @@ text holds `var` bindings and a last statement `query = <expression>;`, in
 braces or not. An expression is `sketchEntityQuery(id + "<operation>",
 EntityType.<type>, "<entity>")`, `makeQuery(id + "<operation>", "<query type>",
 EntityType.<type>, {<fields>})`, `topologyDisambiguation([[<query>, <side>],
-...])`, `dummyQuery(id + "<operation>", EntityType.<type>)`, a bound name, a string, a number or an array or map of these. The
+...])`, `dummyQuery(id + "<operation>", EntityType.<type>)` with an optional
+number as third argument, `makeId("<operation>")`, a bound name, a string, a
+number, `true`, `false`, or an array or map of these. `makeId("<operation>")`
+states the same operation id as `id + "<operation>"` and can stand in its
+place. The
 reader gives the plain form the same reading as the compressed form of that
 object, and a whole number such as `1.0` reads as the integer `1`. An unbound
-name, a call outside these four, a repeated field, a field that repeats one
+name, a call outside these calls, a repeated field, a field that repeats one
 that the call sets, or text after the last statement leaves the query unread.
 A plain query that the reader cannot state remains a selection by its
 deterministic ids. A feature parameter can hold several region queries of one
