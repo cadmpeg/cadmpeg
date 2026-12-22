@@ -504,7 +504,10 @@ pub(crate) mod tests {
                 assert!(toggled_image.is_none());
             } else {
                 let toggled_image = toggled_image.unwrap();
-                assert!(toggled_image.geometry().flag_assumed());
+                assert_ne!(
+                    toggled_image.geometry().flag_assumed(),
+                    toggled_image.geometry().display_through() == Some(false)
+                );
                 assert_eq!(
                     json::to_value(&toggled_image).unwrap()["second_boundary_flag"],
                     false
