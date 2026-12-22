@@ -3,7 +3,7 @@
 //! earlier mesh states, of consumed bodies or of bodies that do not join.
 
 use crate::test_support::mesh_design_fixture::{
-    f3d_with_mesh_bodies, f3d_with_mesh_bodies_and_inline_mesh, BodyScope, MeshBodyCase,
+    f3d_with_mesh_bodies, f3d_with_mesh_bodies_and_inline_mesh, BodyScene, BodyScope, MeshBodyCase,
 };
 use cadmpeg_ir::design::feature::FeatureOperation;
 
@@ -158,7 +158,7 @@ fn a_body_that_names_its_scene_state_directly_transfers_its_mesh() {
     for scope in [BodyScope::Import, BodyScope::Operation] {
         let direct = MeshBodyCase {
             scope,
-            direct_state: true,
+            scene: BodyScene::State,
             ..MeshBodyCase::imported(2.0)
         };
         assert_eq!(legs(&[direct]), (vec![20.0], vec![]));
