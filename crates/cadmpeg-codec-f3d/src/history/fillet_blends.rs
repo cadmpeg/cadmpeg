@@ -1123,10 +1123,11 @@ pub(crate) fn settle_node_edges<'a>(
         let Some(reading) = readings.get(&treatment.scope.id) else {
             continue;
         };
-        for (set, first_side) in treatment.sets.iter().zip(&reading.edges) {
+        let first_sides = reading.edges.iter().zip(&reading.member_edges);
+        for (set, (first_side, member_edges)) in treatment.sets.iter().zip(first_sides) {
             if let Some(group) = set
                 .group
-                .filter(|_| replaces_group_reading(&set.edges, first_side, &reading.member_edges))
+                .filter(|_| replaces_group_reading(&set.edges, first_side, member_edges))
             {
                 bindings.notes.push(node_over_group_note(&group.id));
             }
@@ -1137,8 +1138,8 @@ pub(crate) fn settle_node_edges<'a>(
 
 /// Whether `edges` replaces edges that `first_side` reads from the members of a
 /// group together: an assumed reading of the whole group with other edges, or
-/// an edge that no member alone gives. `member_edges` holds the edges of single
-/// members, which the reading of each node settles.
+/// an edge that no member alone gives. `member_edges` holds the edges of the
+/// single members of the group, which the reading of each node settles.
 fn replaces_group_reading(
     edges: &GroupEdges,
     first_side: &GroupEdges,

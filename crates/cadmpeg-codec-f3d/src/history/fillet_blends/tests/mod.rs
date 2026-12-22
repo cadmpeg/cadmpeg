@@ -1843,7 +1843,7 @@ fn a_node_edge_outside_the_blends_gives_way_to_the_first_sides() {
         let reading = TreatmentReading {
             edges: vec![first_side],
             notes: vec![note.clone()],
-            member_edges: member_edge.into_iter().collect(),
+            member_edges: vec![member_edge.into_iter().collect()],
         };
         let scopes = super::settle_node_edges(
             &mut treatments,

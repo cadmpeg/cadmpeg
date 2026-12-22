@@ -381,7 +381,7 @@ fn a_node_edge_outside_the_bevels_gives_way_to_the_first_sides() {
         let reading = TreatmentReading {
             edges: vec![first_side],
             notes: Vec::new(),
-            member_edges: [19].into(),
+            member_edges: vec![[19].into()],
         };
         settle_node_edges(
             &mut treatments,

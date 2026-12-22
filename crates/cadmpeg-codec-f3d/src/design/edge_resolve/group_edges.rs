@@ -362,8 +362,8 @@ pub(crate) fn resolve<'a>(
 pub(crate) struct TreatmentReading {
     pub(crate) edges: Vec<GroupEdges>,
     pub(crate) notes: Vec<LossNote>,
-    /// The edges that the first sides of single members give.
-    pub(crate) member_edges: HashSet<i64>,
+    /// The edges that the first sides of the single members of each set give.
+    pub(crate) member_edges: Vec<HashSet<i64>>,
 }
 
 /// Read each fillet and chamfer that has the edge of a recipe node again, from
@@ -393,13 +393,13 @@ pub(crate) fn first_side_readings(
         .filter(|operand| replaced.contains(&key(operand)))
         .cloned()
         .collect::<Vec<_>>();
-    let mut member_edges = HashMap::<_, HashSet<_>>::new();
+    let mut own_edges = HashMap::<_, HashMap<u32, i64>>::new();
     for operand in &mut operands {
         operand.release_node_edge();
-        member_edges
+        own_edges
             .entry(key(operand))
             .or_default()
-            .extend(resolved_edge_operand(operand));
+            .extend(resolved_edge_operand(operand).map(|edge| (operand.record_index(), edge)));
     }
     let index = Index::new(Sources {
         operands: &operands,
@@ -410,7 +410,7 @@ pub(crate) fn first_side_readings(
             native_stream(&scope.id).map(str::to_owned),
             scope.record_index,
         );
-        let Some(member_edges) = member_edges.get(&scope_key) else {
+        let Some(own_edges) = own_edges.get(&scope_key) else {
             continue;
         };
         let records = ScopeRecords {
@@ -419,13 +419,25 @@ pub(crate) fn first_side_readings(
         };
         let mut notes = Vec::new();
         if let Some(treatment) = treatment(ctx, &records, histories, &mut notes)? {
-            let edges = treatment.sets.into_iter().map(|set| set.edges).collect();
+            let (edges, member_edges) = treatment
+                .sets
+                .into_iter()
+                .map(|set| {
+                    let own = set
+                        .group
+                        .iter()
+                        .flat_map(|group| group.members())
+                        .filter_map(|member| own_edges.get(&member.value).copied())
+                        .collect::<HashSet<_>>();
+                    (set.edges, own)
+                })
+                .unzip();
             readings.insert(
                 scope.id.clone(),
                 TreatmentReading {
                     edges,
                     notes,
-                    member_edges: member_edges.clone(),
+                    member_edges,
                 },
             );
         }
