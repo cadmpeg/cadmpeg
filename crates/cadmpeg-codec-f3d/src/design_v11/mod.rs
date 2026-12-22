@@ -91,6 +91,7 @@ use cadmpeg_ir::design::ops::sketch::{RadialMeasure, SketchRelation};
 use cadmpeg_ir::design::refs::{Member, Position};
 use cadmpeg_ir::design::scope::DesignScope;
 use cadmpeg_ir::ids::{BodyId, ProductDefinitionId};
+use cadmpeg_ir::native::NativeToken;
 use cadmpeg_ir::products::{ProductDefinition, Storage};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::unknown::UnknownRecord;
@@ -131,6 +132,8 @@ pub(crate) struct Walk<'a> {
 /// What the projection reads beside the native records of the document.
 #[derive(Default)]
 pub(crate) struct Reads<'a> {
+    /// The joints of the scopes, which the native records do not hold.
+    pub(crate) scope_joints: &'a [ScopeJoint],
     /// What the decode of a single document keeps, which the projection
     /// reads in place of the native records.
     pub(crate) document: Option<Sources<'a>>,
@@ -197,34 +200,27 @@ pub(crate) fn restate_incomplete(
 /// tolerance of each archive member by its identity prefix, in millimetres.
 pub(crate) fn project(
     ctx: &DecodeContext<'_>,
+    token: NativeToken,
     ir: &mut CadIr,
     depth: DecodeDepth,
-    scope_joints: &[ScopeJoint],
     linear_tolerances: &HashMap<String, f64>,
     reads: Reads<'_>,
     losses: &mut Vec<LossNote>,
 ) -> Result<Projected, CodecError> {
-    project_with_states(
-        ctx,
-        ir,
-        depth,
-        scope_joints,
-        linear_tolerances,
-        reads,
-        losses,
-    )
+    project_with_states(ctx, token, ir, depth, linear_tolerances, reads, losses)
 }
 
 pub(crate) fn project_with_states(
     ctx: &DecodeContext<'_>,
+    token: NativeToken,
     ir: &mut CadIr,
     depth: DecodeDepth,
-    scope_joints: &[ScopeJoint],
     linear_tolerances: &HashMap<String, f64>,
     reads: Reads<'_>,
     losses: &mut Vec<LossNote>,
 ) -> Result<Projected, CodecError> {
     let Reads {
+        scope_joints,
         document,
         walk,
         retain_member_scopes,
@@ -249,7 +245,7 @@ pub(crate) fn project_with_states(
         return Ok(Projected::default());
     }
     let mut merged;
-    let records = match (src_records, ir.native.namespace("f3d")) {
+    let records = match (src_records, ir.native.own(token)) {
         (Some(records), _) => records,
         (None, Some(namespace)) => {
             merged = Records::load(ctx, namespace)?;
@@ -908,7 +904,8 @@ pub(crate) fn project_with_states(
                     }
                 }
             }
-            let projection = states::project(ctx, ir, records, walk, &root, &tails, losses)?;
+            let projection =
+                states::project(ctx, token, ir, (records, walk), &root, &tails, losses)?;
             (carried, projected_ends) = (projection.carried, projection.projected_ends);
             marks.extend(projection.marks);
             let mut cleared = state_picks::resolve_with_head_consumed(
@@ -1291,7 +1288,8 @@ fn joint_inputs<'a>(
         .filter(|scope| joined.contains(scope.id.as_str()))
         .filter_map(|scope| {
             let stream = crate::ids::native_stream(&scope.id)?;
-            let group = crate::design::assembly::rigid_as_built_scope(scope);
+            let rigid = crate::design::assembly::rigid_as_built_kind(scope);
+            let group = rigid.is_some_and(crate::design::assembly::RigidAsBuilt::is_group);
             let motions = crate::design::assembly::scope_joint_motions(
                 scope,
                 stream,
@@ -1304,6 +1302,7 @@ fn joint_inputs<'a>(
                         && scope.kind()
                             == crate::records::feature::scope::DesignFeatureKind::AsBuilt,
                     group,
+                    rigid,
                     additional_members: scope
                         .assembly_alignment()
                         .map_or(&[], |alignment| alignment.additional_members.as_slice()),

@@ -579,7 +579,7 @@ fn authored_techdraw_views_keep_page_ownership_and_saved_parameters() {
     assert_eq!(normal.unwrap().as_raw(), &[1.0, 0.0, 0.0]);
     let properties = ir
         .native
-        .namespace("fcstd")
+        .namespace_any("fcstd")
         .unwrap()
         .arena_as::<crate::native::PropertyRecord>("properties")
         .unwrap();

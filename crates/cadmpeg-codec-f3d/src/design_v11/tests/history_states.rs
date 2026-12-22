@@ -40,7 +40,7 @@ fn a_later_timeline_reports_only_built_state_changing_features() {
     ];
     let mut losses = Vec::new();
     crate::test_support::with_decode_context(|ctx| {
-        let namespace = ir.native.namespace_mut(cadmpeg_ir::codec_id!("f3d"));
+        let namespace = ir.native.namespace_any_mut(cadmpeg_ir::codec_id!("f3d"));
         namespace
             .set_arena(ctx, "design_feature_timelines", &timelines)
             .unwrap();
@@ -62,9 +62,9 @@ fn a_later_timeline_reports_only_built_state_changing_features() {
             .unwrap();
         super::super::project(
             ctx,
+            cadmpeg_ir::codec::Codec::native_token(&crate::F3dCodec),
             &mut ir,
             DecodeDepth::Design,
-            &[],
             &std::collections::HashMap::new(),
             crate::design_v11::Reads::default(),
             &mut losses,
@@ -218,7 +218,7 @@ fn an_archive_reads_a_combine_of_its_root_scope_in_the_history_that_the_scope_bi
             history_owners: &history_owners,
             fidelity: &fidelity,
         };
-        let namespace = ir.native.namespace_mut(cadmpeg_ir::codec_id!("f3d"));
+        let namespace = ir.native.namespace_any_mut(cadmpeg_ir::codec_id!("f3d"));
         namespace
             .set_arena(
                 &ctx,
@@ -243,9 +243,9 @@ fn an_archive_reads_a_combine_of_its_root_scope_in_the_history_that_the_scope_bi
         let mut losses = Vec::new();
         super::super::project(
             &ctx,
+            cadmpeg_ir::codec::Codec::native_token(&crate::F3dCodec),
             &mut ir,
             DecodeDepth::Design,
-            &[],
             &HashMap::new(),
             crate::design_v11::Reads {
                 document: None,
@@ -358,9 +358,9 @@ fn an_archive_member_places_an_unlisted_sketch_after_its_stated_item() {
     crate::test_support::with_decode_context(|ctx| {
         super::super::project(
             ctx,
+            cadmpeg_ir::codec::Codec::native_token(&crate::F3dCodec),
             &mut ir,
             cadmpeg_core::decode::DecodeDepth::Design,
-            &[],
             &HashMap::new(),
             super::super::Reads {
                 document: Some(sources),
@@ -618,7 +618,7 @@ fn synthetic_design_preserves_or_omits_historical_pick_anchor_state() {
             history_owners: &history_owners,
             fidelity: &fidelity,
         };
-        let namespace = ir.native.namespace_mut(cadmpeg_ir::codec_id!("f3d"));
+        let namespace = ir.native.namespace_any_mut(cadmpeg_ir::codec_id!("f3d"));
         namespace
             .set_arena(
                 &ctx,
@@ -654,9 +654,9 @@ fn synthetic_design_preserves_or_omits_historical_pick_anchor_state() {
         let mut losses = Vec::new();
         super::super::project(
             &ctx,
+            cadmpeg_ir::codec::Codec::native_token(&crate::F3dCodec),
             &mut ir,
             DecodeDepth::Design,
-            &[],
             &HashMap::new(),
             super::super::Reads {
                 document: None,

@@ -336,7 +336,7 @@ fn a_damaged_property_section_keeps_its_readable_sibling() {
         let values = decoded
             .ir()
             .native
-            .namespace("inventor")
+            .namespace_any("inventor")
             .expect("the decoded file keeps its Inventor namespace")
             .arena_as::<serde_json::Value>("properties")
             .expect("the surviving property arena");
@@ -400,7 +400,7 @@ fn a_fragmented_property_set_above_available_retention_is_undecoded() {
     let inventor = intact
         .ir()
         .native
-        .namespace("inventor")
+        .namespace_any("inventor")
         .expect("Inventor namespace");
     let records = inventor
         .arena_as::<crate::native::PropertySetRecord>("property_sets")
@@ -538,7 +538,7 @@ fn individual_schema_and_instance_expansion_limits_keep_other_zip_members_at_bot
         let assets = decoded
             .ir()
             .native
-            .namespace("inventor")
+            .namespace_any("inventor")
             .expect("native namespace")
             .arena_as::<crate::native::protein::ProteinAssetRecord>("protein_assets")
             .expect("assets");
@@ -645,7 +645,7 @@ fn an_unsafe_protein_name_leaves_its_readable_siblings() {
         let assets = decoded
             .ir()
             .native
-            .namespace("inventor")
+            .namespace_any("inventor")
             .expect("the decoded file keeps its Inventor namespace")
             .arena_as::<crate::native::protein::ProteinAssetRecord>("protein_assets")
             .expect("the readable Protein asset arena");
@@ -733,7 +733,7 @@ fn a_recovered_protein_directory_is_charged_and_its_local_members_read() {
     let assets = decoded
         .ir()
         .native
-        .namespace("inventor")
+        .namespace_any("inventor")
         .expect("the decoded file keeps its Inventor namespace")
         .arena_as::<crate::native::protein::ProteinAssetRecord>("protein_assets")
         .expect("the recovered Protein assets");
@@ -977,7 +977,7 @@ fn drawing_reference_sections_keep_their_readable_siblings() {
         let namespace = decoded
             .ir()
             .native
-            .namespace("inventor")
+            .namespace_any("inventor")
             .expect("native arena");
         let tables = namespace
             .arena_as::<crate::drawing::references::Tables>("drawing_reference_tables")
@@ -1036,7 +1036,7 @@ fn a_short_non_drawing_reference_section_keeps_the_segment_records() {
     let records = decoded
         .ir()
         .native
-        .namespace("inventor")
+        .namespace_any("inventor")
         .expect("native namespace")
         .arena_as::<crate::native::RseRecordRecord>("rse_records")
         .expect("RSe record arena");

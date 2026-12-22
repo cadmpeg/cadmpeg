@@ -1293,7 +1293,7 @@ fn resolves_datum_references_for_polar_and_mirror_patterns() {
     let properties = result
         .ir()
         .native
-        .namespace("fcstd")
+        .namespace_any("fcstd")
         .unwrap()
         .arena_as::<crate::native::PropertyRecord>("properties")
         .unwrap();
@@ -1378,7 +1378,7 @@ fn rejects_ambiguous_axis_and_plane_reference_carriers() {
     let properties = result
         .ir()
         .native
-        .namespace("fcstd")
+        .namespace_any("fcstd")
         .unwrap()
         .arena_as::<crate::native::PropertyRecord>("properties")
         .unwrap();
@@ -1449,7 +1449,7 @@ fn transfers_progressive_scale_and_ordered_multi_transform_stages() {
     let properties = result
         .ir()
         .native
-        .namespace("fcstd")
+        .namespace_any("fcstd")
         .unwrap()
         .arena_as::<crate::native::PropertyRecord>("properties")
         .unwrap();

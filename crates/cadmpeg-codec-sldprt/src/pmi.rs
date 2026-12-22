@@ -7,6 +7,7 @@ use cadmpeg_core::convert::{f64_from_i64, truncate_f64_to_i64};
 use cadmpeg_core::decode::{u64_from_index, DecodeContext, View, WorkBudget};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::annotations::Annotations;
+use cadmpeg_ir::native::NativeToken;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::FiniteReal;
 use cadmpeg_ir::Exactness;
@@ -233,6 +234,7 @@ pub(crate) fn patch_payload(
     payload: &mut [u8],
     edited: &dyn Fn(&cadmpeg_ir::design::ids::ParameterId) -> bool,
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
+    token: NativeToken,
 ) -> Result<Vec<cadmpeg_ir::report::loss::LossNote>, cadmpeg_core::CodecError> {
     use crate::design_read::parameters::{ParameterValue, PmiDimensionSubtype};
 
@@ -247,7 +249,7 @@ pub(crate) fn patch_payload(
                 ),
             ));
         };
-    let Some(namespace) = ir.native.namespace("sldprt") else {
+    let Some(namespace) = ir.native.own(token) else {
         return Ok(kept);
     };
     let native = crate::native::SldprtNative::load_in(ctx, namespace, ir.tolerances.linear)

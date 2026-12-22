@@ -464,12 +464,14 @@ pub(crate) mod native_fixture;
 
 pub(crate) mod manifest_fixture;
 
+pub(crate) mod appearance_fixture;
 pub(crate) mod protein_fixture;
 
 pub(crate) mod empty_attribute_occurrences;
 pub(crate) mod scope_stream;
 pub(crate) mod streams_fixture;
 
+pub(crate) mod through_all_fixture;
 pub(crate) mod timeline_fixture;
 pub(crate) mod zip_fixture;
 
