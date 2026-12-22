@@ -738,10 +738,21 @@ pub(crate) fn sketch_document(
     named: u32,
     groups: Vec<Vec<Object>>,
 ) -> Vec<u8> {
+    sketch_document_with_classes(function, after, named, groups, &SKETCH_CLASSES)
+}
+
+/// [`sketch_document`] whose type table names its forms `classes`.
+pub(crate) fn sketch_document_with_classes(
+    function: &str,
+    after: usize,
+    named: u32,
+    groups: Vec<Vec<Object>>,
+    classes: &[&str],
+) -> Vec<u8> {
     feature_with_groups(
         part_body_with_profile(function, after, named),
         groups.into_iter().flatten().collect(),
-        &SKETCH_CLASSES,
+        classes,
     )
 }
 
@@ -1382,11 +1393,12 @@ pub(crate) use assembly::{
     assembly_document, assembly_document_unprefixed, assembly_document_with_list,
     assembly_document_with_relation_classes, assembly_document_with_relations,
     assembly_document_with_structure, assembly_document_with_table,
-    assembly_document_with_visibility, assembly_pattern_document, family_document,
-    family_document_with_streams, family_info, link_stream, member_table, member_table_of,
-    member_table_with_replacements, plane_pick_bytes, relation_list_body, structure_entry,
-    structure_items, structure_node, structure_stream, visibility_stream, AssemblyPatternSpec,
-    MemberSpec, OccurrenceSpec, RecordSpec, RelationSpec, SiteSpec, PATTERN_OBJECT, PATTERN_SITE,
+    assembly_document_with_visibility, assembly_pattern_document, assembly_pattern_document_named,
+    family_document, family_document_with_streams, family_info, link_stream, member_table,
+    member_table_of, member_table_with_replacements, plane_pick_bytes, relation_list_body,
+    structure_entry, structure_items, structure_node, structure_stream, visibility_stream,
+    AssemblyPatternSpec, MemberSpec, OccurrenceSpec, RecordSpec, RelationSpec, SiteSpec,
+    PATTERN_OBJECT, PATTERN_SITE,
 };
 
 mod flange;

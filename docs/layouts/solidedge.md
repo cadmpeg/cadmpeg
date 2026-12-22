@@ -2743,6 +2743,38 @@ Parsed by:
 | 4 | 104 | `placement` | `f64[13]` | little | spec | the 13 `f64` words of the placement |
 | 108 | 3 | `trailing` | `bytes[3]` | little | spec | and 3 bytes |
 
+## `feature_predecessor`
+
+Spec §4.2 · layout: byte offsets · size: 44 B
+
+Parsed by:
+- `crates/cadmpeg-codec-solidedge/src/features.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 40 | 4 | `previous` | `u32` | little | spec | function-name end + 40 |
+
+Unstated regions:
+
+- `0..40` (40 B): Offsets start after the counted function name.
+
+## `part_owner_rollback`
+
+Spec §4.3 · layout: byte offsets · size: 72 B
+
+Parsed by:
+- `crates/cadmpeg-codec-solidedge/src/features.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 60 | 4 | `marker` | `u32` | little | spec | 60, 64 and 68 are `16`, `0x80000000` |
+| 64 | 4 | `flags` | `u32` | little | spec | 60, 64 and 68 are `16`, `0x80000000` |
+| 68 | 4 | `last_feature` | `u32` | little | spec | 60, 64 and 68 are `16`, `0x80000000` |
+
+Unstated regions:
+
+- `0..60` (60 B): Offsets start after the zero byte of the function name.
+
 ## Not tabulated
 
 | Area | Spec | Reason |
