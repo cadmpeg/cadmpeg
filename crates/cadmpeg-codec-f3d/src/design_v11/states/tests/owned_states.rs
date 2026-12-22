@@ -6,7 +6,7 @@ use std::collections::HashMap;
 use super::super::owned::{Items, Owned};
 use super::super::{
     keeps, open_after, unread_owned, with_owned, Attempt, Part, PreparedScope,
-    PreparedScopeProjection,
+    PreparedScopeProjection, OWNED_STATES_RESERVE,
 };
 use super::*;
 use crate::records::entity_header::{DesignFeatureTimeline, DesignTimelineFrame};
@@ -225,7 +225,7 @@ fn projection(outcome: Outcome) -> PreparedScopeProjection {
 }
 
 /// Offers the reading `offered`, which charges `cost` entities, in place of
-/// `prepared` in a decode that admits eight entities and owes `owed` retained
+/// `prepared` in a decode that admits 64 entities and owes `owed` retained
 /// bytes. Returns the evaluations of the reading kept, and the entities that
 /// the decode still admits.
 fn offer(
@@ -236,7 +236,7 @@ fn offer(
     let document = document(vec![component(80, (7, 8), 50, 40)], &[50]);
     let bindings = HashMap::new();
     let mut policy = DecodePolicy::default();
-    policy.limits.max_entities = 8;
+    policy.limits.max_entities = 64;
     let arena = DecodeArena::new();
     let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).expect("a context");
     let mut offered = Some(offered);
@@ -248,11 +248,13 @@ fn offer(
             let arena = DecodeArena::new();
             let local = ctx.checkpoint().resume(&arena);
             local.charge_entities(cost, "read the owned states")?;
+            let outcome = Ok(local.take_trace());
             Ok((
                 BTreeMap::new(),
                 Attempt {
-                    outcome: Ok(local.take_trace()),
+                    outcome,
                     left: local.retained_bytes_available(),
+                    spare: local.charge_entities(56, "reserve entities").is_ok(),
                     projection: projection(offered.take().expect("one reading")),
                 },
             ))
@@ -262,7 +264,7 @@ fn offer(
     let PreparedScope::Projected(kept) = kept else {
         panic!("the scope has states");
     };
-    let left = (0..=8)
+    let left = (0..=64)
         .rev()
         .find(|count| {
             let arena = DecodeArena::new();
@@ -283,23 +285,28 @@ fn a_reading_that_gains_one_state_and_loses_another_is_refused() {
     assert!(!keeps(&without.evaluations, &with.evaluations));
     let (kept, left) = offer(without, with, (3, Some(0)));
     assert_eq!(stated(&kept), [&after("l"), &after("f")]);
-    assert_eq!(left, 8, "the refused reading costs the decode nothing");
+    assert_eq!(left, 64, "the refused reading costs the decode nothing");
 }
 
 #[test]
-fn a_reading_that_keeps_each_state_is_taken_where_the_decode_can_pay_for_it() {
+fn a_reading_that_keeps_each_state_is_taken_where_the_decode_keeps_a_reserve() {
     let base = || {
         let mut base = crossed(true);
         base.evaluations.truncate(1);
         base
     };
-    let (kept, left) = offer(base(), crossed(true), (3, Some(0)));
+    let (kept, left) = offer(base(), crossed(true), (8, Some(0)));
     assert_eq!(stated(&kept), [&after("y"), &after("l")]);
-    assert_eq!(left, 5);
-    for owed in [Some(u64::MAX), None] {
-        let (kept, left) = offer(base(), crossed(true), (3, owed));
+    assert_eq!(left, 56);
+    for (cost, owed) in [
+        (9, Some(0)),
+        (3, Some(OWNED_STATES_RESERVE)),
+        (3, Some(u64::MAX)),
+        (3, None),
+    ] {
+        let (kept, left) = offer(base(), crossed(true), (cost, owed));
         assert_eq!(stated(&kept), [&after("y")]);
-        assert_eq!(left, 8);
+        assert_eq!(left, 64);
     }
 }
 

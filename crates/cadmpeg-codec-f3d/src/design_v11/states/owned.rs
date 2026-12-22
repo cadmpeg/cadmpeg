@@ -67,7 +67,13 @@ impl<'a> Items<'a> {
                 continue;
             }
             let (item, component) = if is_derived_base(scope) {
-                let Some(owner) = derived_base_owner(scope) else {
+                // A source pair names its owner also where the scope stores no
+                // state.
+                let named = || {
+                    let source = scope.derived_base_source.as_ref()?;
+                    u32::try_from(source.owner_record.value).ok()
+                };
+                let Some(owner) = derived_base_owner(scope).or_else(named) else {
                     continue;
                 };
                 (owner, Component::Derived(scope.record_index))

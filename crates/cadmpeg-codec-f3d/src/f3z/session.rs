@@ -83,7 +83,7 @@ pub struct F3zDecodedMember {
     operation_poses: OperationPoses,
     scene_sources: crate::scene::Sources,
     joints: Vec<ScopeJoint>,
-    walk: RootWalk,
+    pub(super) walk: RootWalk,
     trace: DecodeTrace,
 }
 

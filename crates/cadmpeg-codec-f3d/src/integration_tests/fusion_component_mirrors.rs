@@ -106,11 +106,11 @@ fn member_evaluations(archive: &[u8], entities: u64) -> Option<[usize; 2]> {
     }))
 }
 
-/// The states of the mirrored components of the first member take what the
-/// other states of both members leave: a decode that can pay for them has
-/// paid for the other states of the second member.
+/// Where a limit admits the states without those of the mirrored components,
+/// each larger limit does too: the states of the mirrored components make no
+/// decode fail, and take no state of the other member.
 #[test]
-fn the_states_of_mirrored_components_take_no_state_of_a_later_archive_member() {
+fn the_states_of_mirrored_components_cost_no_other_state_at_a_larger_limit() {
     let document = include_bytes!("../../../../corpus/f3d/mirror_two_components.f3d");
     let alone = F3dCodec
         .decode(&mut Cursor::new(document), &DecodeOptions::default())
@@ -134,26 +134,29 @@ fn the_states_of_mirrored_components_take_no_state_of_a_later_archive_member() {
     );
     let full = DecodePolicy::default().limits.max_entities;
     assert_eq!(member_evaluations(&archive, full), Some([alone, alone]));
-    let complete =
-        |entities| member_evaluations(&archive, entities).filter(|[first, _]| *first == alone);
+    // The evaluation of the mirror item is the one that the states of the
+    // mirrored components add.
+    let kept = |entities| {
+        member_evaluations(&archive, entities)
+            .is_some_and(|counts| counts.iter().all(|count| count + 1 >= alone))
+    };
     let mut admitted = 1 << 12;
-    let mut found = complete(admitted);
-    while found.is_none() {
+    while !kept(admitted) {
         admitted *= 2;
         assert!(admitted < full);
-        found = complete(admitted);
     }
-    let mut refused = admitted / 2;
-    while (admitted - refused) * 256 > admitted {
-        let middle = refused + (admitted - refused) / 2;
-        match complete(middle) {
-            Some(counts) => (admitted, found) = (middle, Some(counts)),
-            None => refused = middle,
+    let mut entities = admitted / 2;
+    let mut least = None;
+    while entities <= 2 * admitted {
+        if kept(entities) {
+            least = least.or(Some(entities));
+        } else {
+            assert_eq!(
+                least, None,
+                "{entities} entities admit fewer states than a smaller limit"
+            );
         }
+        entities += entities / 32;
     }
-    let [_, second] = found.expect("the first member has each of its states");
-    assert!(
-        second + 1 >= alone,
-        "the second member has {second} of {alone} evaluations"
-    );
+    assert!(least.is_some());
 }

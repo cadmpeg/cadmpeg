@@ -405,7 +405,8 @@ pub(crate) fn add_owned_states(
 
 /// `prepared`, or in its place the projection that `read` gives with the
 /// states `owned`, where it leaves out no state of `prepared` and `ctx` can
-/// pay for it and for `owed`.
+/// pay for it and for `owed` and keeps a reserve for the later steps
+/// ([`OWNED_STATES_SHARE`], [`OWNED_STATES_RESERVE`]).
 fn with_owned<'a>(
     ctx: &DecodeContext<'_>,
     owned: owned::Items<'a>,
@@ -422,10 +423,14 @@ fn with_owned<'a>(
         PreparedScope::Projected(found) => keeps(&found.evaluations, &read.projection.evaluations),
         PreparedScope::Unread(_) => true,
     };
-    let fits = attach_bound(&read.projection.carried)
-        .zip(owed)
-        .and_then(|(own, owed)| own.checked_add(owed))
-        .is_some_and(|owing| owing <= read.left);
+    let arena = DecodeArena::new();
+    let before = ctx.checkpoint().resume(&arena).retained_bytes_available();
+    let reserve = OWNED_STATES_RESERVE.max(before - before / OWNED_STATES_SHARE);
+    let fits = read.spare
+        && attach_bound(&read.projection.carried)
+            .zip(owed)
+            .and_then(|(own, owed)| own.checked_add(owed)?.checked_add(reserve))
+            .is_some_and(|owing| owing <= read.left);
     Ok(if keeps && fits && accept(ctx, &read.outcome).is_ok() {
         PreparedScope::Projected(read.projection)
     } else {
@@ -457,12 +462,27 @@ fn unfit() -> String {
     "the walk does not fit the decode's resource limits left".to_owned()
 }
 
+/// A decode takes the owned states only while it has charged no more than one
+/// part in this number of its entity limit, and only where they charge no more
+/// than one part in this number of the retained bytes left. The steps after
+/// them charge the states of the later members of an archive, one entity for
+/// each evaluation, Base Feature and derive source at most, and the text of
+/// the native records of the states.
+const OWNED_STATES_SHARE: u64 = 8;
+
+/// The retained bytes that a decode has left at least where it takes the owned
+/// states, for the native record text that the steps after them charge.
+const OWNED_STATES_RESERVE: u64 = 8 << 20;
+
 /// One walk of a scope, whose charges the decode has not taken.
 struct Attempt {
     /// The charges of the walk, or why it states no state.
     outcome: Result<DecodeTrace, String>,
     /// The retained bytes that the decode can still afford after the walk.
     left: u64,
+    /// The entities charged after the walk are at most one part in
+    /// [`OWNED_STATES_SHARE`] of their limit.
+    spare: bool,
     projection: PreparedScopeProjection,
 }
 
@@ -526,11 +546,20 @@ fn attempt(
         Ok(Err(reason)) => Err(reason),
         Ok(Ok(())) => Ok(local.take_trace()),
     };
+    let left = local.retained_bytes_available();
+    let entities = local.policy().limits.max_entities;
+    let spare = local
+        .charge_entities(
+            entities - entities / OWNED_STATES_SHARE,
+            "reserve entities for the steps after the states",
+        )
+        .is_ok();
     Ok((
         unread,
         Attempt {
             outcome,
-            left: local.retained_bytes_available(),
+            left,
+            spare,
             projection: PreparedScopeProjection {
                 evaluations,
                 carried,
