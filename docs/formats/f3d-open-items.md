@@ -1585,6 +1585,18 @@ The first closing reference run identifies a direct contained child by its local
 
 **Need.** Saves with a version-4 joint record of one rigid as-built joint and of one rigid group of the same two components.
 
+### DR-4329. Owner of the feature kinds without a component readback
+
+**Question.** Is the component that the owner collection of a scope names the component of the feature for every scope kind?
+
+**Known.** `f3d.md` "Owner of a scope" gives the reference. The kinds `Arrange`, `As-built`, `Assemble`, `Base Feature`, `C-Pattern`, `Chamfer`, `CoilPrimitive`, `Combine`, `CopyPaste`, `CopyPasteBodies`, `CutPaste`, `CutPasteBodies`, `DeleteFace`, `Draft`, `Extrude`, `Fillet`, `GeometricRelationship`, `JointOrigin`, `Loft`, `Mirror`, `MotionLink`, `Move`, `OffsetFaces`, `Pipe`, `R-Pattern`, `RemoveBody`, `Revolve`, `Sketch`, `Split`, `Sweep`, `Thread` and `WorkPlane` have that component. The decoder applies the rule to every kind. For another kind, it charges `scope.owner-kind-assumed` where the last component stored before the scope is a different one.
+
+**Need.** The parent component of features of the other kinds, in designs where another component is stored last before the scope.
+
+**Conflict.** None.
+
+**Note.** A scope whose owner collection has no context directly before it takes the last component stored before it and charges `scope.owner-position-assumed`.
+
 ### DR-110. Version-4 rigid-group member locators
 
 **Question.** What is the version-4 member-locator grammar, including construction-reference presence, transform form, and path-wrapper reference width?

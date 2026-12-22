@@ -117,6 +117,46 @@ fn owners(bytes: &[u8], records: &IndexedRecordOffsets, types: &Types<'_>) -> Ha
     owners
 }
 
+/// Whether Fusion lists the features of the kind of `scope` under the component
+/// of their owner collection.
+pub(crate) fn owner_is_settled(scope: &DesignParameterScope) -> bool {
+    matches!(
+        scope.kind_name(),
+        "Arrange"
+            | "As-built"
+            | "Assemble"
+            | "Base Feature"
+            | "C-Pattern"
+            | "Chamfer"
+            | "CoilPrimitive"
+            | "Combine"
+            | "CopyPaste"
+            | "CopyPasteBodies"
+            | "CutPaste"
+            | "CutPasteBodies"
+            | "DeleteFace"
+            | "Draft"
+            | "Extrude"
+            | "Fillet"
+            | "GeometricRelationship"
+            | "JointOrigin"
+            | "Loft"
+            | "Mirror"
+            | "MotionLink"
+            | "Move"
+            | "OffsetFaces"
+            | "Pipe"
+            | "R-Pattern"
+            | "RemoveBody"
+            | "Revolve"
+            | "Sketch"
+            | "Split"
+            | "Sweep"
+            | "Thread"
+            | "WorkPlane"
+    )
+}
+
 /// Whether `scope` is a joint or a rigid group.
 pub(crate) fn is_joint(scope: &DesignParameterScope) -> bool {
     matches!(
@@ -125,10 +165,10 @@ pub(crate) fn is_joint(scope: &DesignParameterScope) -> bool {
     )
 }
 
-/// The record index of the component that owns each joint and rigid group of
-/// `scopes`, by scope id; `None` where the paired record of the scope names no
-/// owner collection of one component.
-pub(crate) fn joint_components(
+/// The record index of the component that owns each of `scopes`, by scope id;
+/// `None` where the paired record of the scope names no owner collection of one
+/// component.
+pub(crate) fn scope_components(
     scan: &ContainerScan<'_>,
     scopes: &[DesignParameterScope],
     types: &[SegmentType],
@@ -140,20 +180,18 @@ pub(crate) fn joint_components(
         .filter(|entry| scan.is_design_stream(entry, ContainerRole::Bulkstream))
     {
         let stream = crate::ids::native_scope(&entry.name);
-        let mut joints = scopes
+        let mut scopes = scopes
             .iter()
-            .filter(|scope| {
-                is_joint(scope) && crate::ids::native_stream(&scope.id) == Some(stream.as_str())
-            })
+            .filter(|scope| crate::ids::native_stream(&scope.id) == Some(stream.as_str()))
             .peekable();
-        if joints.peek().is_none() {
+        if scopes.peek().is_none() {
             continue;
         }
         let bytes = scan.entry_bytes(&entry.name)?;
         let records = scan.design_record_offsets(&entry.name)?;
         let types = crate::design::decode::meta::stream_types_by_entity(types, &entry.name);
         let owners = owners(bytes, &records, &types);
-        components.extend(joints.map(|scope| {
+        components.extend(scopes.map(|scope| {
             let component = usize::try_from(scope.paired_byte_offset())
                 .ok()
                 .and_then(|paired| paired_owner(bytes, paired, scope.record_index))

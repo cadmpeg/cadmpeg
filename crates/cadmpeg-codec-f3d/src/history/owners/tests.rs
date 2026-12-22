@@ -37,8 +37,8 @@ struct Document {
     sketches: Sketches,
     listed: BTreeMap<SketchId, ProductDefinitionId>,
     implicit_roots: BTreeSet<ProductDefinitionId>,
-    /// The component record of each joint, by scope id.
-    joints: HashMap<String, Option<u32>>,
+    /// The component record that owns each scope, by scope id.
+    components: HashMap<String, Option<u32>>,
 }
 
 impl Document {
@@ -67,7 +67,7 @@ impl Document {
             sketches: Sketches::default(),
             listed: BTreeMap::new(),
             implicit_roots: BTreeSet::new(),
-            joints: HashMap::new(),
+            components: HashMap::new(),
         }
     }
 
@@ -167,7 +167,7 @@ impl Document {
             bodies: &[],
             listed: &self.listed,
             implicit_roots: &self.implicit_roots,
-            joints: &self.joints,
+            components: &self.components,
         };
         let native = &self.native;
         let parameters = crate::design::parameters::read(
@@ -272,7 +272,7 @@ fn a_joint_belongs_to_the_component_of_its_owner_collection() {
             let mut document = Document::new([(5, kind.clone()), (40, kind.clone())]);
             for record in [5, 40] {
                 let id = document.scope(record).id.clone();
-                document.joints.insert(id, component);
+                document.components.insert(id, component);
                 assert_eq!(document.owner(record), owner, "{record} {component:?}");
             }
             let (_, losses) = document.read();
@@ -291,7 +291,7 @@ fn a_joint_of_a_sole_component_belongs_to_it() {
     let mut document = Document::new([(40, DesignFeatureKind::Assemble)]);
     document.native.design_component_naming_spaces.remove(0);
     let id = document.scope(40).id.clone();
-    document.joints.insert(id, None);
+    document.components.insert(id, None);
     assert_eq!(document.owner(40), Some(1));
     assert!(document.read().1.is_empty());
 }
@@ -320,6 +320,114 @@ fn a_feature_keeps_the_outputs_that_its_definition_owns() {
     assert_eq!(losses[0].code, F3dLossCode::ScopeOutputOwnerMismatch.kind());
     super::state(&owned, &mut document.native.design_parameter_scopes);
     assert_eq!(document.scope(20).output_bodies, [body("20")]);
+}
+
+/// A scope that names its owner collection keeps that owner and every output,
+/// whether another component holds all its outputs or a part of them, and
+/// whether their membership is admitted.
+#[test]
+fn a_stated_owner_outranks_the_component_of_the_outputs() {
+    for outputs in [vec![1], vec![0, 1], vec![]] {
+        let mut document = Document::extrusions();
+        let bodies = outputs
+            .iter()
+            .map(|definition| {
+                let body = body(&format!("output-{definition}"));
+                document.definitions[*definition].bodies.push(body.clone());
+                body
+            })
+            .collect::<Vec<_>>();
+        let bodies = if bodies.is_empty() {
+            let body = body("unadmitted");
+            document
+                .native
+                .design_body_bindings
+                .push(unadmitted_binding(&body, 0));
+            vec![body]
+        } else {
+            bodies
+        };
+        document.scope(20).output_bodies.clone_from(&bodies);
+        let id = document.scope(20).id.clone();
+        document.components.insert(id, Some(10));
+        let (owned, losses) = document.read();
+        assert!(losses.is_empty(), "{outputs:?} {losses:?}");
+        assert_eq!(document.owner(20), Some(0), "{outputs:?}");
+        super::state(&owned, &mut document.native.design_parameter_scopes);
+        assert_eq!(document.scope(20).output_bodies, bodies);
+    }
+}
+
+/// The stored owner outranks the position of the scope for every kind.
+#[test]
+fn a_feature_belongs_to_the_component_of_its_owner_collection() {
+    for kind in [
+        DesignFeatureKind::Extrude,
+        DesignFeatureKind::Sketch,
+        DesignFeatureKind::BaseFeature,
+        DesignFeatureKind::JointOrigin,
+    ] {
+        for (component, owner) in [(10, 0), (30, 1)] {
+            let mut document = Document::new([(5, kind.clone()), (40, kind.clone())]);
+            for record in [5, 40] {
+                let id = document.scope(record).id.clone();
+                document.components.insert(id, Some(component));
+                assert_eq!(document.owner(record), Some(owner), "{kind:?} {record}");
+            }
+            assert!(document.read().1.is_empty());
+        }
+    }
+}
+
+/// A kind without a settled owner keeps the stored owner and charges a loss
+/// where the position names another component.
+#[test]
+fn the_stored_owner_of_an_unsettled_kind_is_charged() {
+    for (component, charged) in [(10, 1), (30, 0)] {
+        let mut document = Document::new([(40, DesignFeatureKind::Web)]);
+        let id = document.scope(40).id.clone();
+        document.components.insert(id, Some(component));
+        assert_eq!(document.owner(40), Some(usize::from(component == 30)));
+        let (_, losses) = document.read();
+        assert_eq!(losses.len(), charged);
+        assert!(losses
+            .iter()
+            .all(|loss| loss.code == F3dLossCode::ScopeOwnerKindAssumed.kind()));
+    }
+}
+
+/// A scope that names no owner collection takes the component stored before
+/// it, and a loss names the assumption.
+#[test]
+fn a_feature_without_an_owner_collection_takes_the_component_before_it() {
+    let mut document = Document::new([
+        (5, DesignFeatureKind::Extrude),
+        (40, DesignFeatureKind::Extrude),
+    ]);
+    for record in [5, 40] {
+        let id = document.scope(record).id.clone();
+        document.components.insert(id, None);
+    }
+    assert_eq!(document.owner(5), None);
+    assert_eq!(document.owner(40), Some(1));
+    let losses = document.read().1;
+    assert_eq!(losses.len(), 2);
+    for code in [
+        F3dLossCode::ScopeOwnerUnresolved,
+        F3dLossCode::ScopeOwnerPositionAssumed,
+    ] {
+        assert!(losses.iter().any(|loss| loss.code == code.kind()));
+    }
+}
+
+/// An input that names its owner collection stays there when the feature that
+/// consumes it moves to the component of its outputs.
+#[test]
+fn an_input_with_a_stated_owner_stays_when_its_consumer_moves() {
+    let (mut document, _) = consumed_sketch();
+    let id = document.scope(15).id.clone();
+    document.components.insert(id, Some(10));
+    assert_eq!(document.owner(15), Some(0));
 }
 
 #[test]
