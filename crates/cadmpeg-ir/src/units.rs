@@ -14,53 +14,66 @@ use cadmpeg_derive::DeserializeName;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
+/// The units of every quantity in a document. Each kind of unit has one value.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[cfg_attr(feature = "schema", schemars(rename = "CanonicalUnits"))]
 #[serde(deny_unknown_fields)]
 pub(crate) struct CanonicalUnitsWire {
+    /// The unit of length.
     length: CanonicalLengthUnitWire,
+    /// The unit of angle.
     angle: CanonicalAngleUnitWire,
+    /// The unit of mass.
     mass: CanonicalMassUnitWire,
+    /// The unit of time.
     time: CanonicalTimeUnitWire,
 }
 
+/// The unit of length in a document.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, DeserializeName)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[cfg_attr(feature = "schema", schemars(rename = "CanonicalLengthUnit"))]
 #[serde(rename_all = "snake_case")]
 #[serde(deny_unknown_fields)]
 enum CanonicalLengthUnitWire {
+    /// The millimeter.
     #[default]
     Millimeter,
 }
 
+/// The unit of angle in a document.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, DeserializeName)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[cfg_attr(feature = "schema", schemars(rename = "CanonicalAngleUnit"))]
 #[serde(rename_all = "snake_case")]
 #[serde(deny_unknown_fields)]
 enum CanonicalAngleUnitWire {
+    /// The radian.
     #[default]
     Radian,
 }
 
+/// The unit of mass in a document.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, DeserializeName)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[cfg_attr(feature = "schema", schemars(rename = "CanonicalMassUnit"))]
 #[serde(rename_all = "snake_case")]
 #[serde(deny_unknown_fields)]
 enum CanonicalMassUnitWire {
+    /// The kilogram.
     #[default]
     Kilogram,
 }
 
+/// The unit of time in a document.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, DeserializeName)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[cfg_attr(feature = "schema", schemars(rename = "CanonicalTimeUnit"))]
 #[serde(rename_all = "snake_case")]
 #[serde(deny_unknown_fields)]
 enum CanonicalTimeUnitWire {
+    /// The second.
     #[default]
     Second,
 }
@@ -241,7 +254,7 @@ impl<const N: usize> NonzeroVector<N> {
 }
 
 macro_rules! vector_wire {
-    ($name:ident, $schema_name:literal, $error:literal) => {
+    ($name:ident, $schema_name:literal, $description:literal, $error:literal) => {
         impl<const N: usize> Serialize for $name<N>
         where
             [f64; N]: Serialize,
@@ -271,7 +284,9 @@ macro_rules! vector_wire {
                 format!("{}{}", $schema_name, N).into()
             }
             fn json_schema(generator: &mut schemars::SchemaGenerator) -> schemars::Schema {
-                <[f64; N]>::json_schema(generator)
+                let mut schema = <[f64; N]>::json_schema(generator);
+                schema.insert("description".into(), $description.into());
+                schema
             }
         }
     };
@@ -281,11 +296,13 @@ macro_rules! vector_wire {
 vector_wire!(
     FiniteVector,
     "FiniteCoordinates",
+    "Finite coordinates.",
     "coordinates must be finite"
 );
 vector_wire!(
     NonzeroVector,
     "NonzeroVector",
+    "Finite coordinates whose squared norm exceeds machine epsilon.",
     "coordinates must be finite with squared norm greater than epsilon"
 );
 

@@ -682,6 +682,10 @@ pub(super) fn push_carrier_transfer_notes(
 ) {
     let topology_bound_plane_count =
         coverage_count(coverage, "transferred_topology_bound_plane_surface_count");
+    let topology_bound_cylinder_count = coverage_count(
+        coverage,
+        "transferred_topology_bound_cylinder_surface_count",
+    );
     let first_instance_prototype_surface_count = coverage_count(
         coverage,
         "transferred_first_instance_prototype_surface_count",
@@ -723,6 +727,17 @@ pub(super) fn push_carrier_transfer_notes(
                 "Transferred {topology_bound_plane_count} model-space plane carrier(s) from \
              circle, ellipse, or line boundary carriers, coplanar NURBS control nets, or \
              three or more non-collinear solved boundary vertices of the same native face."
+            ),
+        );
+    }
+
+    if !container_only && topology_bound_cylinder_count != 0 {
+        push_report_loss(
+            losses,
+            CreoLossCode::CarrierTopologyBoundCylinders,
+            format_args!(
+                "Transferred {topology_bound_cylinder_count} model-space cylinder carrier(s) from \
+             coaxial equal-radius circle and parallel line boundary carriers of a native face."
             ),
         );
     }
@@ -1234,6 +1249,10 @@ mod tests {
             (
                 "transferred_topology_bound_plane_surface_count",
                 CreoLossCode::CarrierTopologyBoundPlanes,
+            ),
+            (
+                "transferred_topology_bound_cylinder_surface_count",
+                CreoLossCode::CarrierTopologyBoundCylinders,
             ),
             (
                 "transferred_first_instance_prototype_surface_count",
