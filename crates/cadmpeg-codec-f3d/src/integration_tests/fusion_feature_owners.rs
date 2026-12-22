@@ -55,20 +55,37 @@ fn a_combine_into_a_new_component_belongs_to_that_component() {
     assert!(owner.is_some_and(|owner| owner != root));
 }
 
-/// The scope of the second Sketch of `Comp1`, record 429, names the owner
-/// collection of `Comp2` in place of its own: the sketch collection of `Comp1`
-/// still lists the sketch.
+/// `bytes` with its one run of `from` replaced by `to`, of the same length.
+fn edited(bytes: &[u8], from: &[u8], to: &[u8]) -> Vec<u8> {
+    assert_eq!(from.len(), to.len());
+    let mut places = bytes
+        .windows(from.len())
+        .enumerate()
+        .filter_map(|(at, window)| (window == from).then_some(at));
+    let at = places.next().expect("the edited run");
+    assert!(places.next().is_none());
+    let mut bytes = bytes.to_vec();
+    bytes[at..at + to.len()].copy_from_slice(to);
+    bytes
+}
+
+/// The bytes of a local reference to `target`.
+fn reference(target: u64) -> Vec<u8> {
+    let mut bytes = vec![1];
+    bytes.extend(target.to_le_bytes());
+    bytes.extend([0; 2]);
+    bytes
+}
+
+/// `Comp1` owns the collection 225 of the Sketch scope 429 and the sketch
+/// collection 207, which lists the sketches of the scopes 333 and 429. The
+/// sketch collection keeps the feature where the scope names the collection 288
+/// of `Comp2`, and where the sketch collection names the root component 3 or no
+/// component.
 #[test]
 fn a_sketch_scope_that_contradicts_its_sketch_collection_is_charged() {
     const DESIGN: &str = "FusionAssetName[Active]/FusionDesignSegmentType1/BulkStream.dat";
     let archive = include_bytes!("../../../../corpus/f3d/combine_cross_component.f3d");
-    let tail = |collection: u64| {
-        let mut tail = 429_u32.to_le_bytes().to_vec();
-        tail.extend([0; 8]);
-        tail.push(1);
-        tail.extend(collection.to_le_bytes());
-        tail
-    };
     let mut design = Vec::new();
     zip::ZipArchive::new(Cursor::new(&archive[..]))
         .unwrap()
@@ -76,20 +93,41 @@ fn a_sketch_scope_that_contradicts_its_sketch_collection_is_charged() {
         .unwrap()
         .read_to_end(&mut design)
         .unwrap();
-    let (own, other) = (tail(225), tail(288));
-    let mut places = design
-        .windows(own.len())
-        .enumerate()
-        .filter_map(|(at, window)| (window == own).then_some(at));
-    let at = places.next().expect("the owner of the scope");
-    assert!(places.next().is_none());
-    design[at..at + other.len()].copy_from_slice(&other);
-
-    for (bytes, charged) in [
-        (archive.to_vec(), 0),
-        (replaced(archive, DESIGN, &design), 1),
+    let scope = |owner: u64| {
+        let mut bytes = 429_u32.to_le_bytes().to_vec();
+        bytes.extend([0; 8]);
+        bytes.extend(reference(owner));
+        bytes
+    };
+    let sketches = |mut owner: Vec<u8>| {
+        owner.extend([3, 0, 0, 0]);
+        owner.extend(*b"310");
+        owner.extend(208_u32.to_le_bytes());
+        owner
+    };
+    let listed = sketches(reference(202));
+    for (name, design, in_component, charged) in [
+        ("as saved", design.clone(), true, 0),
+        (
+            "the scope names Comp2",
+            edited(&design, &scope(225), &scope(288)),
+            true,
+            1,
+        ),
+        (
+            "the sketch collection names the root",
+            edited(&design, &listed, &sketches(reference(3))),
+            false,
+            2,
+        ),
+        (
+            "the sketch collection names no component",
+            edited(&design, &listed, &sketches(vec![0; 11])),
+            false,
+            2,
+        ),
     ] {
-        let result = decode(bytes);
+        let result = decode(replaced(archive, DESIGN, &design));
         let ir = result.ir();
         let feature = ir
             .design
@@ -103,13 +141,18 @@ fn a_sketch_scope_that_contradicts_its_sketch_collection_is_charged() {
             .iter()
             .find(|definition| definition.label.as_deref() == Some("Comp1"))
             .expect("Comp1");
-        assert_eq!(feature.component.as_ref(), Some(&component.id));
+        let expected = if in_component {
+            &component.id
+        } else {
+            &ir.design.scopes[0].definition
+        };
+        assert_eq!(feature.component.as_ref(), Some(expected), "{name}");
         let losses = result
             .report()
             .losses
             .iter()
             .filter(|loss| loss.code == F3dLossCode::ScopeSketchOwnerMismatch.kind())
             .count();
-        assert_eq!(losses, charged);
+        assert_eq!(losses, charged, "{name}");
     }
 }
