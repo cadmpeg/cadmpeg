@@ -4741,9 +4741,6 @@ fn decode_sketch_curve_identities_with_frames(
         losses.push(F3dLossCode::SketchCurveTailMarkerAssumed.note(format!(
             "{short_tails} planar sketch curve(s) in {stream} store two opaque bytes in the tail; the byte before the u32 lane is read as the tail marker."
         )));
-        losses.push(F3dLossCode::SketchCurveTailConstructionAssumed.note(format!(
-            "{short_tails} planar sketch curve(s) in {stream} store two opaque bytes in the tail; a u32 lane of 1 is read as construction geometry, and a first pad byte of 1 carries no reading (DR-898)."
-        )));
     }
     if pad_byte_tails != 0 {
         losses.push(F3dLossCode::SketchCurveTailConstructionAssumed.note(format!(

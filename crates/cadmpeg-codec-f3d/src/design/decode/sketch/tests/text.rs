@@ -632,10 +632,7 @@ fn every_two_opaque_byte_planar_tail_charges_its_marker_and_construction_reading
             .collect::<Vec<_>>();
         assert_eq!(
             codes,
-            [
-                F3dLossCode::SketchCurveTailMarkerAssumed.kind(),
-                F3dLossCode::SketchCurveTailConstructionAssumed.kind(),
-            ],
+            [F3dLossCode::SketchCurveTailMarkerAssumed.kind()],
             "marker {marker}"
         );
         assert!(losses.iter().all(|loss| loss

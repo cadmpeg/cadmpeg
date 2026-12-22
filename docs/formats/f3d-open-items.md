@@ -4628,13 +4628,13 @@ In the leading-flag form, a placement set when the occurrence is created is its 
 
 **Need.** A two-opaque-byte tail with a nonzero byte before the u32 lane, and the counted region member lists that name or omit that curve.
 
-### DR-898. Construction flag of the two-opaque-byte planar curve tail
+### DR-898. First pad byte of a planar curve tail
 
-**Question.** Does a u32 lane of `1` in a two-opaque-byte planar sketch-curve tail mark construction geometry?
+**Question.** What does a first pad byte of `1` state in a planar sketch-curve tail with two opaque bytes? Does it mark construction geometry in a tail with three opaque bytes, u32 `0`, and flag `1`?
 
-**Known.** `f3d.md` §3.1 "Immediately after the 96-byte analytic payload" gives the pairs of u32 and flag byte of the three-opaque-byte tail. In the two-opaque-byte tail the byte after the u32 lane is always `1`, and the lane is `0` or `1`. The decoder reads a lane of `1` as construction geometry and charges `sketch.curve-tail-construction-assumed` for every two-opaque-byte tail. The first pad byte of that tail after two or three point references can be `1`. An `Extrude`'s stored region loops name curves that store it, every curve of a Sketch can store it, and in one Sketch such curves stand beside curves of lane `1`; the decoder gives it no reading there. In the three-opaque-byte tail with u32 `0` and flag `1`, the third pad byte after one point reference can be `1`. A tail that stores one of these bytes after one or three references stays unread. The decoder reads a curve with two point references, u32 `0`, flag `1`, and first pad byte `1` as construction geometry, by the rule of u32 `1` and flag `0`, and charges `sketch.curve-tail-construction-assumed`.
+**Known.** `f3d.md` §3.1 "Immediately after the 96-byte analytic payload" gives the construction state for each pair of u32 and flag byte of the three-opaque-byte tail, and for each lane of the two-opaque-byte tail. The first pad byte of the two-opaque-byte tail after two or three point references can be `1`. An `Extrude`'s stored region loops name curves that store it, every curve of a Sketch can store it, and in one Sketch such curves stand beside curves of lane `1`. In the tail after one point reference, the third pad byte can be `1`. A tail that stores one of these bytes after one or three references stays unread. The decoder reads a curve with two point references, three opaque bytes, u32 `0`, flag `1`, and first pad byte `1` as construction geometry, by the rule of u32 `1` and flag `0`, and charges `sketch.curve-tail-construction-assumed`.
 
-**Need.** Two-opaque-byte tails of curves with a known construction status, for lane `0` and for lane `1`, and the state that sets the pad byte.
+**Need.** A three-opaque-byte tail with u32 `0`, flag `1`, and first pad byte `1` of a curve with a known construction status, and the state that sets the pad byte of the two-opaque-byte tail.
 
 ### DR-895. Direction record of an inactive rectangular-pattern direction one
 
