@@ -2337,10 +2337,10 @@ impl Ambiguous {
 
 fn parallel_wave_plan(active_count: i64, max_workers: usize) -> (usize, Option<usize>) {
     let active_records = usize::try_from(active_count).ok();
-    let mem_budget: usize = 1_152 << 20;
+    let mem_budget: usize = 256 << 20;
     let wave_width =
         active_records
-            .and_then(|n| n.checked_mul(1_850))
+            .and_then(|n| n.checked_mul(4096))
             .map_or(1, |est_worker_bytes| {
                 let wave_cap = if active_records.is_some_and(|n| n > 10_000) {
                     max_workers.min(8)
@@ -2359,15 +2359,12 @@ mod wave_plan_tests {
 
     #[test]
     fn large_active_histories_respect_memory_budget() {
-        let (w300, _) = parallel_wave_plan(299_000, 16);
-        assert_eq!(w300, 2);
-
-        let (w180, _) = parallel_wave_plan(180_000, 16);
-        assert_eq!(w180, 3);
+        let (w200, _) = parallel_wave_plan(200_000, 16);
+        assert_eq!(w200, 0);
 
         let (w50, min50) = parallel_wave_plan(50_000, 16);
-        assert_eq!(w50, 8);
-        assert_eq!(min50, Some(32));
+        assert_eq!(w50, 1);
+        assert_eq!(min50, Some(24));
 
         let (w1, _) = parallel_wave_plan(10_000, 1);
         assert_eq!(w1, 1);
