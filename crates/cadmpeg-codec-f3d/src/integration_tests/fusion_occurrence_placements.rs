@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
-//! CC0 Fusion saves of root-level component occurrences whose placements are
-//! set when the occurrence is created or moved after it.
+//! CC0 Fusion saves of component occurrences whose placements are set when the
+//! occurrence is created or moved after it.
 
 use std::io::Cursor;
 
@@ -63,8 +63,8 @@ fn close(actual: [f64; 3], expected: [f64; 3]) -> bool {
         .all(|(actual, expected)| (actual - expected).abs() <= TOLERANCE_MM)
 }
 
-/// Each expected placement names a distinct root-level occurrence of its
-/// component, and every occurrence has one expected placement.
+/// Each expected placement, in the containing component, names a distinct
+/// occurrence of its component, and every occurrence has one expected placement.
 fn assert_placements(result: &cadmpeg_ir::DecodeResult, expected: &[Placement]) {
     let model = &result.ir().model;
     assert_eq!(model.occurrences.len(), expected.len());
@@ -117,6 +117,32 @@ fn a_second_occurrence_takes_its_component_path_pose_over_its_closing_matrix() {
         &[ORIGIN_A, MOVED_B, ("B", [-20.0, 0.0, 0.0], X, Y)],
     );
     assert!(current_poses(&result));
+}
+
+/// The component path from before the move into the component names the
+/// occurrence as root-contained.
+#[test]
+fn a_component_path_from_before_a_move_into_a_component_gives_no_pose() {
+    const OUTER: Placement = ("Outer", [0.0, 80.0, 40.0], X, Y);
+    for (bytes, moved) in [
+        (
+            &include_bytes!("../../../../corpus/f3d/occurrence_moved_into_component.f3d")[..],
+            [30.0, -65.0, 5.0],
+        ),
+        (
+            &include_bytes!("../../../../corpus/f3d/occurrence_moved_into_component_group.f3d")[..],
+            [0.0, -80.0, -40.0],
+        ),
+    ] {
+        let result = decoded(bytes);
+        assert_placements(&result, &[ORIGIN_A, OUTER, ("B", moved, X, Y)]);
+        let superseded = F3dLossCode::LocalOccurrencePathPoseSuperseded.kind();
+        assert!(result
+            .report()
+            .losses
+            .iter()
+            .any(|loss| loss.code == superseded));
+    }
 }
 
 #[test]

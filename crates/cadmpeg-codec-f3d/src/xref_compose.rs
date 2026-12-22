@@ -376,10 +376,7 @@ pub(crate) mod operation_pose {
                     continue;
                 };
                 let Some(chain) = components.get(stream).and_then(|components| {
-                    crate::design::components::paths::occurrence_chain(
-                        path,
-                        &components.root_instances,
-                    )
+                    crate::design::components::paths::occurrence_chain(path, components)
                 }) else {
                     continue;
                 };

@@ -13,15 +13,22 @@ use crate::records::feature::scope::DesignParameterScope;
 use crate::records::feature::scope_joint::OperandContainer;
 
 /// The occurrence chain that closes `path`, outermost first, without the root
-/// instances of its stream that stand in front of it.
+/// instances of its stream that stand in front of it. A record without closing
+/// references states the chain by the numbers of its occurrences.
 pub(crate) fn occurrence_chain(
     path: &DesignComponentPath,
-    root_instances: &BTreeSet<u64>,
+    components: &StreamComponents,
 ) -> Option<Vec<u64>> {
     let mut chain = super::closing_references(path)?;
+    if chain.is_empty() {
+        chain = super::closing_numbers(path)?
+            .iter()
+            .map(|number| components.occurrence_numbers.get(number).copied())
+            .collect::<Option<_>>()?;
+    }
     let outermost = chain
         .iter()
-        .position(|record| !root_instances.contains(record))?;
+        .position(|record| !components.root_instances.contains(record))?;
     chain.drain(..outermost);
     Some(chain)
 }
@@ -54,7 +61,7 @@ pub(crate) fn superseded_paths<'a>(
         .filter_map(|path| {
             let stream = crate::ids::native_stream(&path.id)?;
             let components = components.get(stream)?;
-            let chain = occurrence_chain(path, &components.root_instances)?;
+            let chain = occurrence_chain(path, components)?;
             let mut container = components
                 .roots
                 .get(&components.root_component?)?

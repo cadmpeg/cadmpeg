@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Component-path world poses applied to expanded nested occurrences.
 
+mod numbered;
 mod operation_tables;
 mod superseded;
 
