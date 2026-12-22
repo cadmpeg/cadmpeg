@@ -72,10 +72,13 @@ pub(crate) enum SolidEdgeLossCode {
     SketchRelationsUnread,
     SketchEmptyMemberAssumed,
     SketchPolynomialAssumed,
+    SketchArcDirectionAssumed,
     SketchDeletedMemberAssumed,
     FeatureExtentUnread,
     FeatureRevolveSenseAssumed,
     FeatureProfileSideAssumed,
+    FeatureOpenProfileSideUnread,
+    FeatureOpenProfileSideAssumed,
     FeatureKeyPointPickAssumed,
     FeatureKeyPointSidesAssumed,
     FeatureLimitPlanesAssumed,
@@ -372,6 +375,14 @@ impl SolidEdgeLossCode {
                 "feature.profile-combination-assumed",
                 LossTaxonomy::DecodeDiagnostic,
             ),
+            Self::FeatureOpenProfileSideUnread => (
+                "feature.open-profile-side-unread",
+                LossTaxonomy::DecodeDiagnostic,
+            ),
+            Self::FeatureOpenProfileSideAssumed => (
+                "feature.open-profile-side-assumed",
+                LossTaxonomy::DecodeDiagnostic,
+            ),
             Self::FeatureProfileSideAssumed => (
                 "feature.profile-side-assumed",
                 LossTaxonomy::CarrierAxisInferred,
@@ -544,6 +555,10 @@ impl SolidEdgeLossCode {
             }
             Self::SketchDeletedMemberAssumed => (
                 "sketch.deleted-member-assumed",
+                LossTaxonomy::DecodeDiagnostic,
+            ),
+            Self::SketchArcDirectionAssumed => (
+                "sketch.arc-direction-assumed",
                 LossTaxonomy::DecodeDiagnostic,
             ),
             Self::SketchEmptyMemberAssumed => (

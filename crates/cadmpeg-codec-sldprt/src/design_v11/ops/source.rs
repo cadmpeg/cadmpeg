@@ -31,6 +31,12 @@ pub(in crate::design_v11) enum SourceForm {
     Lip,
     /// The groove of a lip and groove.
     Groove,
+    /// A mounting boss of the source's fastening features.
+    MountingBoss,
+    /// A body of an imported file that the source keeps as graphics.
+    GraphicsBody,
+    /// The graphics that a file was imported as.
+    Graphics,
     /// A weld bead between two sets of faces.
     WeldBead,
     /// The edges where a mold parts.
@@ -43,6 +49,8 @@ pub(in crate::design_v11) enum SourceForm {
     ReferenceCurve,
     /// A face that control curves deform.
     Freeform,
+    /// Faces that a point, a curve or a surface pushes out of shape.
+    Deform,
 }
 
 impl SourceForm {
@@ -56,8 +64,14 @@ impl SourceForm {
             "moMoldCoreCavitySolids_c" => Self::ToolingSplit,
             "moRefCurve_c" => Self::ReferenceCurve,
             "moPPGordonFeature_c" => Self::Freeform,
+            "moDeform_c" => Self::Deform,
+            "moMeshBodyFeature_c" => Self::GraphicsBody,
+            "moMeshFeatureContainer_c" => Self::Graphics,
             MACRO_CLASS => {
                 let has = |name| record.parameters.contains_key(name);
+                if has("BossDraft") {
+                    return Some(Self::MountingBoss);
+                }
                 match (has("LipHeight"), has("GrooveHeight"), record.kind.as_str()) {
                     (true, false, _) => Self::Lip,
                     (false, true, _) => Self::Groove,
@@ -73,13 +87,19 @@ impl SourceForm {
 
     pub(in crate::design_v11) fn family(self) -> OperationFamily {
         match self {
-            Self::Mesh | Self::SubMesh | Self::SalientSubMesh => OperationFamily::Mesh,
-            Self::Lip | Self::Groove | Self::WeldBead | Self::PartingSurface => {
-                OperationFamily::ImplicitSweep
-            }
+            Self::Mesh
+            | Self::SubMesh
+            | Self::SalientSubMesh
+            | Self::GraphicsBody
+            | Self::Graphics => OperationFamily::Mesh,
+            Self::MountingBoss
+            | Self::Lip
+            | Self::Groove
+            | Self::WeldBead
+            | Self::PartingSurface => OperationFamily::ImplicitSweep,
             Self::PartingLine | Self::ReferenceCurve => OperationFamily::Curve,
             Self::ToolingSplit => OperationFamily::BoundaryFill,
-            Self::Freeform => OperationFamily::MoveFaces,
+            Self::Freeform | Self::Deform => OperationFamily::MoveFaces,
         }
     }
 
@@ -89,6 +109,9 @@ impl SourceForm {
             Self::Mesh => cadmpeg_core::nonblank_literal!("sldprt:mesh"),
             Self::SubMesh => cadmpeg_core::nonblank_literal!("sldprt:sub_mesh"),
             Self::SalientSubMesh => cadmpeg_core::nonblank_literal!("sldprt:salient_sub_mesh"),
+            Self::GraphicsBody => cadmpeg_core::nonblank_literal!("sldprt:graphics_body"),
+            Self::Graphics => cadmpeg_core::nonblank_literal!("sldprt:graphics"),
+            Self::MountingBoss => cadmpeg_core::nonblank_literal!("sldprt:mounting_boss"),
             Self::Lip => cadmpeg_core::nonblank_literal!("sldprt:lip"),
             Self::Groove => cadmpeg_core::nonblank_literal!("sldprt:groove"),
             Self::WeldBead => cadmpeg_core::nonblank_literal!("sldprt:weld_bead"),
@@ -97,6 +120,7 @@ impl SourceForm {
             Self::ToolingSplit => cadmpeg_core::nonblank_literal!("sldprt:tooling_split"),
             Self::ReferenceCurve => cadmpeg_core::nonblank_literal!("sldprt:reference_curve"),
             Self::Freeform => cadmpeg_core::nonblank_literal!("sldprt:freeform"),
+            Self::Deform => cadmpeg_core::nonblank_literal!("sldprt:deform"),
         }
     }
 }
@@ -105,14 +129,16 @@ impl SourceForm {
 pub(super) fn read(form: SourceForm, mut reader: Reader<'_>) -> FeatureOperation {
     let name = form.name();
     match form {
-        SourceForm::Mesh | SourceForm::SubMesh | SourceForm::SalientSubMesh => {
-            FeatureOperation::Mesh(Box::new(MeshFeature {
-                source: reader.unread_picks("the mesh of a mesh feature"),
-                kind: MeshKind::Native(name),
-                native_options: NativeOptions::new(),
-                source_settings: NativeOptions::new(),
-            }))
-        }
+        SourceForm::Mesh
+        | SourceForm::SubMesh
+        | SourceForm::SalientSubMesh
+        | SourceForm::GraphicsBody
+        | SourceForm::Graphics => FeatureOperation::Mesh(Box::new(MeshFeature {
+            source: reader.unread_picks("the mesh of a mesh feature"),
+            kind: MeshKind::Native(name),
+            native_options: NativeOptions::new(),
+            source_settings: NativeOptions::new(),
+        })),
         SourceForm::Lip | SourceForm::Groove => {
             reader.unread("the edges, the direction and the section of a lip or a groove");
             let op = if form == SourceForm::Lip {
@@ -121,6 +147,11 @@ pub(super) fn read(form: SourceForm, mut reader: Reader<'_>) -> FeatureOperation
                 BooleanOp::Cut
             };
             let output = reader.output(false, Some(&op), true);
+            implicit_sweep(name, output)
+        }
+        SourceForm::MountingBoss => {
+            reader.unread("the face, the point and the section of a mounting boss");
+            let output = reader.output(false, Some(&BooleanOp::Join), true);
             implicit_sweep(name, output)
         }
         SourceForm::WeldBead => {
@@ -166,15 +197,21 @@ pub(super) fn read(form: SourceForm, mut reader: Reader<'_>) -> FeatureOperation
                 source_settings: NativeOptions::new(),
             }))
         }
-        SourceForm::Freeform => FeatureOperation::MoveFaces(Box::new(MoveFaces {
-            faces: reader.unread_picks("the face of a freeform"),
-            transformation: Transformation {
-                steps: vec![TransformStep::Native(name)],
-                resolved: None,
-            },
-            native_options: NativeOptions::new(),
-            source_settings: NativeOptions::new(),
-        })),
+        SourceForm::Freeform | SourceForm::Deform => {
+            FeatureOperation::MoveFaces(Box::new(MoveFaces {
+                faces: reader.unread_picks(if form == SourceForm::Deform {
+                    "the faces of a deform"
+                } else {
+                    "the face of a freeform"
+                }),
+                transformation: Transformation {
+                    steps: vec![TransformStep::Native(name)],
+                    resolved: None,
+                },
+                native_options: NativeOptions::new(),
+                source_settings: NativeOptions::new(),
+            }))
+        }
     }
 }
 
@@ -226,6 +263,10 @@ mod tests {
             }
             SourceForm::of(&record)
         };
+        assert_eq!(
+            form("Localized", Some("BossDraft")),
+            Some(SourceForm::MountingBoss)
+        );
         assert_eq!(form("Localized", Some("LipHeight")), Some(SourceForm::Lip));
         assert_eq!(
             form("Localized", Some("GrooveHeight")),
@@ -238,5 +279,33 @@ mod tests {
             Some(SourceForm::SalientSubMesh)
         );
         assert_eq!(form("Other", None), None);
+    }
+
+    #[test]
+    fn a_classed_record_takes_the_form_of_its_class() {
+        let record = |class: &str| Feature {
+            id: "sldprt:history:feature#9".into(),
+            parent: "history".into(),
+            xml_tag: "Feature".into(),
+            tree_parent: None,
+            source_id: None,
+            ordinal: 0,
+            name: "Node".into(),
+            kind: "Localized".into(),
+            input_class: Some(class.into()),
+            suppressed: false,
+            parameters: BTreeMap::new(),
+            dimension_properties: BTreeMap::new(),
+            properties: BTreeMap::new(),
+            text: None,
+            content: Vec::new(),
+        };
+        for (class, form) in [
+            ("moDeform_c", SourceForm::Deform),
+            ("moMeshBodyFeature_c", SourceForm::GraphicsBody),
+            ("moMeshFeatureContainer_c", SourceForm::Graphics),
+        ] {
+            assert_eq!(SourceForm::of(&record(class)), Some(form), "{class}");
+        }
     }
 }

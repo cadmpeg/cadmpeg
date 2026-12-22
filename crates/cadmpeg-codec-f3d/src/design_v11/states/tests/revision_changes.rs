@@ -153,6 +153,7 @@ fn a_revised_record_outside_the_dirty_candidates_is_stepped() {
         Some(Dirty {
             arenas: &candidates,
             after_here: true,
+            revised_included: false,
         }),
         &mut delta,
     )
