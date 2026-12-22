@@ -235,6 +235,8 @@ fn historical_attachment(
 ) -> Result<Option<Vec<InputEdge>>, CodecError> {
     let token = source.identity.segment_token.as_str();
     let mut owners = HashSet::new();
+    let mut selectors = HashSet::new();
+    let mut body = None::<&historical::StoredSelector>;
     let mut edges = Vec::new();
     for collection in collections {
         let Some(selected) = historical::selection_sources(collection, |reference| {
@@ -244,8 +246,36 @@ fn historical_attachment(
         };
         for (item, selected) in selected {
             let key = (token.to_owned(), selected);
-            let Some(edge) = inventory.edge_inputs.historical.get(&key) else {
+            if !selectors.insert(selected) {
                 return Ok(None);
+            }
+            let stored: Vec<_> = inventory
+                .edge_inputs
+                .selectors
+                .iter()
+                .filter(|selector| selector.source == selected)
+                .collect();
+            if let [selector] = stored.as_slice() {
+                if !selector.selects_item(item)
+                    || body.is_some_and(|body| !body.same_body(selector))
+                {
+                    return Ok(None);
+                }
+                body = Some(selector);
+            }
+            let Some(edge) = inventory.edge_inputs.historical.get(&key) else {
+                if stored.len() != 1 {
+                    return Ok(None);
+                }
+                let Some(sample) = inventory.edge_inputs.geometry.get(&key) else {
+                    return Ok(None);
+                };
+                edges.push(InputEdge {
+                    id: historical::edge_id(token, selected)?,
+                    selector: selected,
+                    sample: sample.clone(),
+                });
+                continue;
             };
             if edge.item != item
                 || !owners.insert(edge.owner)
@@ -300,7 +330,10 @@ fn attachment_geometry(
         let key = (token.to_owned(), *source);
         match attachment {
             EdgeRead::Generated { .. } => true,
-            EdgeRead::Historical { .. } => inventory.edge_inputs.historical.contains_key(&key),
+            EdgeRead::Historical { .. } => {
+                inventory.edge_inputs.historical.contains_key(&key)
+                    || inventory.edge_inputs.geometry.contains_key(&key)
+            }
             EdgeRead::Native(_) => false,
         }
     })
@@ -603,8 +636,25 @@ pub(in crate::feature) fn reject_unresolved_inputs(
             EdgeRead::Generated { edges, .. } => {
                 edges.iter().all(|edge| earlier(edge.feature.as_str()))
             }
-            EdgeRead::Historical { .. } => {
-                historical_producers(&item.node, inventory, &sources, &properties, &generators)?
+            EdgeRead::Historical { edges, .. } => {
+                let stored = !edges.is_empty()
+                    && edges.iter().all(|edge| {
+                        inventory
+                            .edge_inputs
+                            .selectors
+                            .iter()
+                            .filter(|selector| selector.source == edge.selector)
+                            .count()
+                            == 1
+                    });
+                stored
+                    || historical_producers(
+                        &item.node,
+                        inventory,
+                        &sources,
+                        &properties,
+                        &generators,
+                    )?
                     .is_some_and(|features| {
                         features.iter().all(|feature| earlier(feature.as_str()))
                     })
@@ -648,6 +698,19 @@ fn historical_producers(
     };
     let mut features = Vec::new();
     for selected in selected {
+        let key = (token.to_owned(), selected);
+        if !inventory.edge_inputs.historical.contains_key(&key)
+            && inventory.edge_inputs.geometry.contains_key(&key)
+            && inventory
+                .edge_inputs
+                .selectors
+                .iter()
+                .filter(|s| s.source == selected)
+                .count()
+                == 1
+        {
+            continue;
+        }
         let Some(generators) = inventory
             .edge_inputs
             .historical_generators
@@ -689,15 +752,32 @@ impl Refusals {
         }
     }
 
-    /// One loss note for each plate that stays native in the final features.
+    /// One loss note for each plate that stays native, and for each wall
+    /// whose attachment stays unread, in the final features.
     pub(in crate::feature) fn losses(
         &self,
         nodes: crate::feature::node::Nodes<'_>,
     ) -> Vec<cadmpeg_ir::report::loss::LossNote> {
         nodes
-            .native()
-            .filter_map(|(node, _)| {
+            .nodes
+            .iter()
+            .filter_map(|node| {
                 let refusal = self.0.get(node.record.as_str())?;
+                if matches!(
+                    node.operation(nodes.operations),
+                    Some(Operation::WallWithUnreadAttachment { .. })
+                ) {
+                    return Some(
+                        crate::loss::InventorLossCode::FeatureSheetMetalWallAttachmentRefused.note(
+                            format!(
+                                "Projected {} as a wall with an unread attachment: the first refused attached-plate check is {}.",
+                                node.id,
+                                refusal.detail()
+                            ),
+                        ),
+                    );
+                }
+                node.native(nodes.operations)?;
                 if *refusal == PlateRefusal::AttachmentNotStored {
                     return Some(
                         crate::loss::InventorLossCode::FeatureSheetMetalPlateAttachmentNotStored
@@ -838,6 +918,40 @@ pub(in crate::feature) fn reject_incomplete_pairs(
     Ok(rejected)
 }
 
+fn bend_pairs(inventory: &FeatureInventory) -> HashMap<(&str, u32), Option<u32>> {
+    let classes = unique_index(inventory.labels.iter().filter_map(|label| {
+        Some((
+            (
+                label.identity.segment_token.as_str(),
+                label.header.owner.record_ordinal()?,
+            ),
+            label.class_id(),
+        ))
+    }));
+    unique_index(inventory.features.iter().filter_map(|bend| {
+        let token = bend.identity.segment_token.as_str();
+        if classes.get(&(token, bend.identity.record_ordinal)) != Some(&Some(super::BEND_CLASS)) {
+            return None;
+        }
+        let mut plates = inventory.features.iter().filter(|plate| {
+            plate.identity.segment_token.as_str() == token
+                && classes.get(&(token, plate.identity.record_ordinal))
+                    == Some(&Some(crate::feature::PLATE_CLASS_ID))
+                && operands::bend(plate, bend, |reference| {
+                    inventory.properties.iter().find(|property| {
+                        property.identity.segment_token.as_str() == token
+                            && Some(property.identity.record_ordinal) == reference.record_ordinal()
+                    })
+                })
+        });
+        let plate = plates.next()?;
+        plates.next().is_none().then_some((
+            (token, bend.identity.record_ordinal),
+            plate.identity.record_ordinal,
+        ))
+    }))
+}
+
 pub(in crate::feature) fn project_bends(
     ctx: &DecodeContext<'_>,
     projected: &mut [HistoryItem<'_>],
@@ -845,14 +959,7 @@ pub(in crate::feature) fn project_bends(
     index: &ProjectionIndex<'_>,
     inventory: &FeatureInventory,
 ) -> Result<usize, CodecError> {
-    let sketches: HashSet<_> = index.sketches.keys().copied().collect();
-    let pairs = unique_index(inventory.sheet_metal_flanges.iter().filter_map(|flange| {
-        let token = flange.identity.segment_token.as_str();
-        let member = members(flange, &inventory.features, &inventory.labels, |ordinal| {
-            sketches.contains(&(token, ordinal))
-        })?;
-        Some(((token, member.bend), member.plate))
-    }));
+    let pairs = bend_pairs(inventory);
     let sources: HashMap<_, _> = inventory
         .features
         .iter()

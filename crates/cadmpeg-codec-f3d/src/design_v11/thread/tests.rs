@@ -16,7 +16,7 @@ pub(super) fn construction() -> DesignThreadConstruction {
         "profile": "ISO Metric profile", "major_diameter": 1.0,
         "minor_diameter": 0.8, "pitch_diameter": 0.9, "pitch": 0.15,
         "modeled": true, "angle": 60.0, "face_group_record_indices": [100],
-        "extended": {"external": true, "full_length": true, "right_handed": false}
+        "full_length": true, "extended": {"external": true, "right_handed": false}
     }))
     .unwrap()
 }
@@ -79,6 +79,7 @@ fn a_thread_states_its_face_size_hand_and_diameters() {
 #[test]
 fn the_length_of_a_thread_is_its_second_scalar_or_its_whole_faces() {
     let mut stored = construction();
+    stored.full_length = None;
     stored.extended = None;
     stored.form = DesignThreadForm::CompactOwnersLeading;
     let stated = document(&stored).owners([(20, 0.0), (30, 1.2)]).stated();
@@ -242,6 +243,7 @@ fn a_thread_notes_its_unread_detail_and_its_start() {
     assert!(hole.stated().native("f3d:flank_angle"));
 
     let mut offset_thread = construction();
+    offset_thread.full_length = None;
     offset_thread.extended = None;
     offset_thread.form = DesignThreadForm::StandardOwnersLeading;
     let offset_stated = document(&offset_thread)

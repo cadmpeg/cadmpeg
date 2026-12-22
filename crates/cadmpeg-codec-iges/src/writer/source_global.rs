@@ -3,6 +3,7 @@
 use std::collections::BTreeMap;
 
 use cadmpeg_ir::native::bytes::NativeBytes;
+use cadmpeg_ir::native::NativeToken;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::CadIr;
 
@@ -54,8 +55,8 @@ struct Unrestated {
 impl GlobalRestatement {
     /// Reads the source Global cards of `ir` for a write of `version`. A
     /// document with no source Global cards restates nothing.
-    pub(super) fn of(ir: &CadIr, version: crate::IgesVersion) -> Self {
-        let Some(bytes) = source_global_bytes(ir) else {
+    pub(super) fn of(token: NativeToken, ir: &CadIr, version: crate::IgesVersion) -> Self {
+        let Some(bytes) = source_global_bytes(token, ir) else {
             return Self::default();
         };
         let source = crate::global::source_fields(&bytes);
@@ -214,8 +215,8 @@ impl Statement {
 }
 
 /// Columns 1 to 72 of the source Global cards, in sequence order.
-pub(super) fn source_global_bytes(ir: &CadIr) -> Option<Vec<u8>> {
-    let cards = ir.native.namespace("iges")?.arenas().get("cards")?;
+pub(super) fn source_global_bytes(token: NativeToken, ir: &CadIr) -> Option<Vec<u8>> {
+    let cards = ir.native.own(token)?.arenas().get("cards")?;
     let mut global = cards
         .iter()
         .filter(|card| {

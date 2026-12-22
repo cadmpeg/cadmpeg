@@ -213,11 +213,7 @@ fn extent(
     read: &Read<'_>,
     length: Option<Dimension<PositiveLength>>,
 ) -> Option<ThreadLength> {
-    let full = stored
-        .extended
-        .as_ref()
-        .and_then(|extended| extended.full_length);
-    if full == Some(true) {
+    if stored.full_length == Some(true) {
         return Some(ThreadLength::Full);
     }
     let faces = || {

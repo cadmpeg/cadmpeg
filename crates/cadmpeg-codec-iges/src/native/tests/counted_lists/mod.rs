@@ -23,7 +23,7 @@ fn decode_bounds_declared_attribute_counts_by_record_tokens() {
         .unwrap();
 
     let definitions =
-        &result.ir().native.namespace("iges").unwrap().arenas()["attribute_table_definitions"];
+        &result.ir().native.namespace_any("iges").unwrap().arenas()["attribute_table_definitions"];
     assert_eq!(definitions.len(), 1);
     assert!(definitions[0].fields().unwrap()["attributes"]
         .as_array()
@@ -71,7 +71,7 @@ fn decode_stops_cursor_records_after_an_overlong_nested_count() {
     let result = IgesCodec
         .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
         .unwrap();
-    let native = result.ir().native.namespace("iges").unwrap();
+    let native = result.ir().native.namespace_any("iges").unwrap();
 
     let characters = native.arenas()["text_fonts"][0].fields().unwrap()["characters"]
         .as_array()
@@ -153,7 +153,7 @@ fn decode_native_counted_lists_do_not_expose_partial_prefixes() {
     let result = IgesCodec
         .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
         .unwrap();
-    let native = result.ir().native.namespace("iges").unwrap();
+    let native = result.ir().native.namespace_any("iges").unwrap();
 
     let assembly = &native.arenas()["solid_assemblies"][0];
     assert_eq!(assembly.fields().unwrap()["declared_count"], 2);
@@ -217,7 +217,7 @@ fn decode_type_406_form_11_does_not_expose_a_partial_independent_prefix() {
     let result = IgesCodec
         .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
         .unwrap();
-    let native = result.ir().native.namespace("iges").unwrap();
+    let native = result.ir().native.namespace_any("iges").unwrap();
     let entity = &native.arenas()["entities"][0];
     let property = &native.arenas()["properties"][0];
 
@@ -251,7 +251,7 @@ fn decode_type_406_form_11_does_not_expose_zero_count_independent_values() {
     let result = IgesCodec
         .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
         .unwrap();
-    let native = result.ir().native.namespace("iges").unwrap();
+    let native = result.ir().native.namespace_any("iges").unwrap();
     let property = &native.arenas()["properties"][0];
 
     assert_eq!(property.fields().unwrap()["declared_dependent_count"], 1);
@@ -286,7 +286,7 @@ fn decode_definition_levels_stop_before_trailing_property_group() {
     let result = IgesCodec
         .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
         .unwrap();
-    let native = result.ir().native.namespace("iges").unwrap();
+    let native = result.ir().native.namespace_any("iges").unwrap();
     let entity = &native.arenas()["entities"][0];
     let levels = &native.arenas()["definition_levels"][0];
 
@@ -322,7 +322,7 @@ fn decode_label_display_defaulted_final_placement_rejects_trailing_property_grou
     let result = IgesCodec
         .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
         .unwrap();
-    let native = result.ir().native.namespace("iges").unwrap();
+    let native = result.ir().native.namespace_any("iges").unwrap();
     let entity = &native.arenas()["entities"][0];
     let associativity = &native.arenas()["associativities"][0];
 
@@ -373,7 +373,7 @@ fn decode_view_list_uses_form6_class_entry_and_visible_count() {
     let result = IgesCodec
         .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
         .unwrap();
-    let native = result.ir().native.namespace("iges").unwrap();
+    let native = result.ir().native.namespace_any("iges").unwrap();
     let associativity = native.arenas()["associativities"]
         .iter()
         .find(|record| record.id() == "iges:structure:associativity#D3")
@@ -421,7 +421,7 @@ fn decode_external_reference_index_uses_counted_name_pointer_pairs() {
     let result = IgesCodec
         .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
         .unwrap();
-    let native = result.ir().native.namespace("iges").unwrap();
+    let native = result.ir().native.namespace_any("iges").unwrap();
     let index = native.arenas()["associativities"]
         .iter()
         .find(|record| record.id() == "iges:structure:associativity#D3")
@@ -496,7 +496,7 @@ fn decode_dimensioned_geometry_uses_counted_geometry_pointers() {
     let result = IgesCodec
         .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
         .unwrap();
-    let native = result.ir().native.namespace("iges").unwrap();
+    let native = result.ir().native.namespace_any("iges").unwrap();
     let dimensioned = native.arenas()["associativities"]
         .iter()
         .find(|record| record.id() == "iges:structure:associativity#D11")
@@ -547,7 +547,7 @@ fn decode_view_visibility_counts_use_the_table_boundary() {
     let result = IgesCodec
         .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
         .unwrap();
-    let native = result.ir().native.namespace("iges").unwrap();
+    let native = result.ir().native.namespace_any("iges").unwrap();
     let entity = &native.arenas()["entities"][0];
     let visibility = &native.arenas()["view_visibility"][0];
     let fields = visibility.fields().unwrap();
@@ -589,7 +589,7 @@ fn decode_flow_counts_do_not_recover_incomplete_class_lists() {
     let result = IgesCodec
         .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
         .unwrap();
-    let native = result.ir().native.namespace("iges").unwrap();
+    let native = result.ir().native.namespace_any("iges").unwrap();
     let entity = &native.arenas()["entities"][0];
     let flow = &native.arenas()["associativities"][0];
 
@@ -645,7 +645,7 @@ fn decode_flow_form18_keeps_zero_class_lists_before_trailing_groups() {
     let result = IgesCodec
         .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
         .unwrap();
-    let native = result.ir().native.namespace("iges").unwrap();
+    let native = result.ir().native.namespace_any("iges").unwrap();
     let source = native.arenas()["entities"]
         .iter()
         .find(|record| record.id() == "iges:entity:directory#3")
@@ -703,7 +703,7 @@ fn decode_native_type_106_does_not_invent_tuples_for_invalid_interpretation() {
     let result = IgesCodec
         .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
         .unwrap();
-    let native = result.ir().native.namespace("iges").unwrap();
+    let native = result.ir().native.namespace_any("iges").unwrap();
     let record = |sequence| {
         native.arenas()["copious_data"]
             .iter()
@@ -794,7 +794,7 @@ fn decode_bounds_declared_presentation_counts_by_record_tokens() {
         .losses
         .iter()
         .any(|loss| loss.message.contains("font header")));
-    let fonts = &result.ir().native.namespace("iges").unwrap().arenas()["text_fonts"];
+    let fonts = &result.ir().native.namespace_any("iges").unwrap().arenas()["text_fonts"];
     assert!(fonts[0].fields().unwrap()["characters"]
         .as_array()
         .unwrap()
@@ -819,7 +819,7 @@ fn decode_bounds_declared_annotation_counts_by_record_tokens() {
         .losses
         .iter()
         .any(|loss| loss.message.contains("text count")));
-    let annotations = &result.ir().native.namespace("iges").unwrap().arenas()["annotations"];
+    let annotations = &result.ir().native.namespace_any("iges").unwrap().arenas()["annotations"];
     assert!(annotations[0].fields().unwrap()["strings"]
         .as_array()
         .unwrap()
@@ -844,7 +844,7 @@ fn decode_bounds_declared_drawing_counts_by_record_tokens() {
         .losses
         .iter()
         .any(|loss| loss.message.contains("drawing view placements")));
-    let drawings = &result.ir().native.namespace("iges").unwrap().arenas()["drawings"];
+    let drawings = &result.ir().native.namespace_any("iges").unwrap().arenas()["drawings"];
     assert!(drawings[0].fields().unwrap()["views"]
         .as_array()
         .unwrap()
@@ -869,7 +869,7 @@ fn decode_bounds_declared_solid_counts_by_record_tokens() {
         .losses
         .iter()
         .any(|loss| loss.message.contains("Boolean postfix length")));
-    let trees = &result.ir().native.namespace("iges").unwrap().arenas()["boolean_trees"];
+    let trees = &result.ir().native.namespace_any("iges").unwrap().arenas()["boolean_trees"];
     assert!(trees[0].fields().unwrap()["terms"]
         .as_array()
         .unwrap()
@@ -904,7 +904,7 @@ fn decode_text_score_forms_uses_counted_ranges_before_trailing_associations() {
     let result = IgesCodec
         .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
         .unwrap();
-    let native = result.ir().native.namespace("iges").unwrap();
+    let native = result.ir().native.namespace_any("iges").unwrap();
     let properties = &native.arenas()["properties"];
     for (form, kind, ranges) in [(34, "underscore", 1), (35, "overscore", 2)] {
         let property = properties
@@ -954,7 +954,7 @@ fn decode_recalculable_dimension_reads_a_defaulted_final_tuple() {
     let result = IgesCodec
         .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
         .unwrap();
-    let native = result.ir().native.namespace("iges").unwrap();
+    let native = result.ir().native.namespace_any("iges").unwrap();
     let associativity = &native.arenas()["associativities"][0];
 
     assert_eq!(
@@ -1001,7 +1001,7 @@ fn decode_array_positions_stop_at_the_do_dont_flag() {
         .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
         .unwrap();
 
-    let native = result.ir().native.namespace("iges").unwrap();
+    let native = result.ir().native.namespace_any("iges").unwrap();
     let rectangular = &native.arenas()["rectangular_arrays"][0];
     assert!(rectangular.fields().unwrap()["positions"]
         .as_array()
@@ -1064,7 +1064,7 @@ fn decode_complete_leader_and_island_lists_keep_every_declared_item() {
     let result = IgesCodec
         .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
         .unwrap();
-    let native = result.ir().native.namespace("iges").unwrap();
+    let native = result.ir().native.namespace_any("iges").unwrap();
     let annotations = &native.arenas()["annotations"];
     let annotation = |kind: &str| {
         annotations

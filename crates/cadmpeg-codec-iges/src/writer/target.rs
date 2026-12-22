@@ -7,6 +7,7 @@ use cadmpeg_ir::codec::write::{
     carried_source_losses, target::ResolvedWrite, ArenaCoverage, Consumption, EncodeInput,
     ExportBody, NativeDisposition, NativeDispositions, WritePath,
 };
+use cadmpeg_ir::native::NativeToken;
 use cadmpeg_ir::{CadIr, SourceFidelity};
 
 use super::dispositions::appearances::AppearanceDrops;
@@ -17,6 +18,7 @@ use crate::loss::IgesLossCode;
 /// default (§3.4, Refusals, `Inherit`).
 pub(crate) fn plan(
     ctx: &DecodeContext<'_>,
+    token: NativeToken,
     input: EncodeInput<'_>,
     resolved: &ResolvedWrite<'_>,
 ) -> Result<ExportBody, CodecError> {
@@ -29,10 +31,11 @@ pub(crate) fn plan(
     );
     let version = version.unwrap_or(crate::IgesVersion::V5_3);
     if resolved.preserves_source() {
-        replay_or_synthesize(ctx, input, version)
+        replay_or_synthesize(ctx, token, input, version)
     } else {
         synthesized_body(
             ctx,
+            token,
             input,
             version,
             Synthesis::from_resolution(input, resolved),
@@ -45,22 +48,24 @@ pub(crate) fn plan(
 /// declined.
 fn replay_or_synthesize(
     ctx: &DecodeContext<'_>,
+    token: NativeToken,
     input: EncodeInput<'_>,
     version: crate::IgesVersion,
 ) -> Result<ExportBody, CodecError> {
-    let replay_failure = match replay_bytes(ctx, input)? {
-        Replay::Replayed { bytes } => return Ok(replayed_body(input, bytes)),
+    let replay_failure = match replay_bytes(ctx, token, input)? {
+        Replay::Replayed { bytes } => return Ok(replayed_body(token, input, bytes)),
         Replay::Declined(reason) => reason,
     };
     synthesized_body(
         ctx,
+        token,
         input,
         version,
         Synthesis::ReplayDeclined(replay_failure),
     )
 }
 
-fn replayed_body(input: EncodeInput<'_>, bytes: Vec<u8>) -> ExportBody {
+fn replayed_body(token: NativeToken, input: EncodeInput<'_>, bytes: Vec<u8>) -> ExportBody {
     let mut native = NativeDispositions::dropped("which the IGES writer does not write");
     native.namespace("iges", NativeDisposition::Written);
     super::body(
@@ -71,12 +76,13 @@ fn replayed_body(input: EncodeInput<'_>, bytes: Vec<u8>) -> ExportBody {
         native,
         carried_source_losses(input.fidelity, &WritePath::VerbatimReplay),
         "preserved source container replayed verbatim",
-        super::counts_for_ir(input.ir),
+        super::counts_for_ir(token, input.ir),
     )
 }
 
 fn synthesized_body(
     ctx: &DecodeContext<'_>,
+    token: NativeToken,
     input: EncodeInput<'_>,
     version: crate::IgesVersion,
     cause: Synthesis,
@@ -84,7 +90,7 @@ fn synthesized_body(
     let consumption = cause.consumption();
     let mut losses = Vec::new();
     let recovered = cadmpeg_ir::codec::write::edge_recovery::recover_edge_curves(input.ir, ctx)?;
-    let (synthesis, native) = synthesis_and_dispositions(ctx, &recovered.document, version)?;
+    let (synthesis, native) = synthesis_and_dispositions(ctx, token, &recovered.document, version)?;
     losses.extend(synthesis.losses.clone());
     if !recovered.sampled_agreements.is_empty() {
         losses.push(IgesLossCode::EdgePcurveAgreementSampled.note(format!(
@@ -115,11 +121,12 @@ fn synthesized_body(
 /// `document`.
 pub(super) fn synthesis_and_dispositions(
     ctx: &DecodeContext<'_>,
+    token: NativeToken,
     document: &CadIr,
     version: crate::IgesVersion,
 ) -> Result<(super::Synthesis, NativeDispositions), CodecError> {
-    let mut synthesis = super::degrade::synthesize_dropping(ctx, document, version)?;
-    let native = super::dispositions::native_dispositions(document, &synthesis, version);
+    let mut synthesis = super::degrade::synthesize_dropping(ctx, token, document, version)?;
+    let native = super::dispositions::native_dispositions(token, document, &synthesis, version);
     let appearances = AppearanceDrops::of(document, &synthesis);
     let presentation =
         super::dispositions::presentation::losses(document, &synthesis, &appearances);
@@ -187,15 +194,15 @@ impl Replay {
     }
 }
 
-fn replay_bytes(ctx: &DecodeContext<'_>, input: EncodeInput<'_>) -> Result<Replay, CodecError> {
-    let (Some(_), Some(fidelity)) = (
-        input
-            .ir
-            .source
-            .as_ref()
-            .filter(|source| source.format() == crate::dialect::registry_ids::FORMAT),
-        input.fidelity,
-    ) else {
+fn replay_bytes(
+    ctx: &DecodeContext<'_>,
+    token: NativeToken,
+    input: EncodeInput<'_>,
+) -> Result<Replay, CodecError> {
+    let Some(fidelity) = input
+        .fidelity
+        .filter(|_| input.is_same_format_source(token.format()))
+    else {
         return Ok(Replay::Declined(DeclineReason::SourceImageUnavailable));
     };
     let record = fidelity.retained_record(crate::SOURCE_IMAGE_ID);

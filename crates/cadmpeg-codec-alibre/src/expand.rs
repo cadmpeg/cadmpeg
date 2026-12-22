@@ -35,6 +35,7 @@ use cadmpeg_ir::document::{CadIr, SourceMeta};
 use cadmpeg_ir::hash::digest::Sha256Digest;
 use cadmpeg_ir::ids::{BodyId, Identity, OccurrenceId, ProductDefinitionId};
 use cadmpeg_ir::math::{Point3, Vector3};
+use cadmpeg_ir::native::NativeToken;
 use cadmpeg_ir::products::{
     ExternalDocument, NestedOverride, Occurrence, ProductDefinition, ProductDefinitionKind, Storage,
 };
@@ -184,16 +185,18 @@ fn bare_stem(path: &str) -> Result<&str, &'static str> {
 /// from, so that its components resolve beside it.
 pub(crate) fn decode_assembly<'a>(
     ctx: &DecodeContext<'a>,
+    token: NativeToken,
     root: View<'a>,
     container: &AlibreContainer<'a>,
     anchor: Option<&str>,
     expansion: &mut Expansion,
 ) -> Result<Decoded, CodecError> {
-    decode_assembly_with_datums(ctx, root, container, anchor, expansion, None)
+    decode_assembly_with_datums(ctx, token, root, container, anchor, expansion, None)
 }
 
 fn decode_assembly_with_datums<'a>(
     ctx: &DecodeContext<'a>,
+    token: NativeToken,
     root: View<'a>,
     container: &AlibreContainer<'a>,
     anchor: Option<&str>,
@@ -271,9 +274,10 @@ fn decode_assembly_with_datums<'a>(
         }
         expansion.occurrences += 1;
         ctx.charge_entities(1, "place Alibre occurrence")?;
-        let prototype = component(ctx, anchor, inclusion, &mut build, expansion)?;
+        let prototype = component(ctx, token, anchor, inclusion, &mut build, expansion)?;
         owned.push(place(
             ctx,
+            token,
             &mut build,
             &model,
             inclusion,
@@ -677,6 +681,7 @@ fn definition_key(file: &str, inclusion: &Inclusion) -> (String, String) {
 /// merged when the file is available and external when it is not.
 fn component(
     ctx: &DecodeContext<'_>,
+    token: NativeToken,
     anchor: Option<&str>,
     inclusion: &Inclusion,
     build: &mut Build,
@@ -691,7 +696,15 @@ fn component(
     reference.document_id =
         cadmpeg_core::text::NonBlankString::new(inclusion.document_id.clone().unwrap_or_default());
     let wants = build.wants_datums;
-    let definition = match load(ctx, anchor, inclusion, expansion, wants, &mut build.losses)? {
+    let definition = match load(
+        ctx,
+        token,
+        anchor,
+        inclusion,
+        expansion,
+        wants,
+        &mut build.losses,
+    )? {
         Loaded::Decoded {
             opened,
             decoded,
@@ -704,6 +717,7 @@ fn component(
             document.path = cadmpeg_core::text::NonBlankString::new(opened.name.clone());
             let merged = merge_component(
                 ctx,
+                token,
                 &mut build.ir,
                 &mut build.fidelity,
                 *decoded,
@@ -779,6 +793,7 @@ enum Loaded<'a> {
 
 fn load<'a>(
     ctx: &DecodeContext<'a>,
+    token: NativeToken,
     anchor: Option<&str>,
     inclusion: &Inclusion,
     expansion: &mut Expansion,
@@ -827,6 +842,7 @@ fn load<'a>(
     expansion.members = None;
     let result = decode_file(
         ctx,
+        token,
         opened.view,
         &opened.id,
         inclusion.document_id.as_deref(),
@@ -873,6 +889,7 @@ enum FileDecode {
 /// the one that `expected` names.
 fn decode_file<'a>(
     ctx: &DecodeContext<'a>,
+    token: NativeToken,
     view: View<'a>,
     id: &str,
     expected: Option<&str>,
@@ -890,12 +907,14 @@ fn decode_file<'a>(
     let decoded = match container.kind() {
         DocumentKind::Part => crate::decode::decode_part_with_datums(
             ctx,
+            token,
             view,
             &container,
             wants_datums.then_some((&mut datums, &mut split)),
         )?,
         DocumentKind::Assembly => decode_assembly_with_datums(
             ctx,
+            token,
             view,
             &container,
             Some(id),
@@ -909,6 +928,7 @@ fn decode_file<'a>(
 /// The occurrence an inclusion places, stated in the build; its identity.
 fn place(
     ctx: &DecodeContext<'_>,
+    token: NativeToken,
     build: &mut Build,
     model: &Assembly,
     inclusion: &Inclusion,
@@ -961,7 +981,7 @@ fn place(
         build
             .ir
             .native
-            .namespace_mut(cadmpeg_ir::codec_id!("alibre"))
+            .own_mut(token)
             .arenas_mut()
             .entry(cadmpeg_core::nonblank_literal!("inclusions"))
             .or_default()
@@ -1735,7 +1755,15 @@ mod tests {
             limit: 3,
             ..Expansion::default()
         };
-        let decoded = decode_assembly(&ctx, root, &container, None, &mut expansion).unwrap();
+        let decoded = decode_assembly(
+            &ctx,
+            cadmpeg_ir::codec::Codec::native_token(&crate::AlibreCodec),
+            root,
+            &container,
+            None,
+            &mut expansion,
+        )
+        .unwrap();
         assert_eq!(decoded.ir.model.occurrences.len(), 3);
         let cut: Vec<_> = decoded
             .body

@@ -223,13 +223,60 @@ fn complete_body_boundary_rejects_incomplete_or_ambiguous_incidence() {
 /// against a preceding state that holds `bodies` and none of the operand's
 /// faces.
 fn sole_body_case(candidate: &str, bodies: Vec<i64>) -> Option<i64> {
-    let (scope, _, mut operands, _) = body_recipe_history_fixture();
+    linked_sole_body_case(
+        crate::records::feature::scope::DesignFeatureKind::Extrude,
+        candidate,
+        bodies,
+        None,
+    )
+}
+
+/// A scope of `kind` at `record_index` that makes history state `state_id`.
+fn scope_of_state(
+    kind: crate::records::feature::scope::DesignFeatureKind,
+    record_index: u32,
+    state_id: i64,
+) -> crate::records::feature::scope::DesignParameterScope {
+    let mut scope = crate::records::feature::scope::DesignParameterScope::empty(
+        &format!("f3d:Design/BulkStream.dat:design-parameter-scope#{record_index}"),
+        kind,
+        record_index,
+    );
+    scope
+        .try_edit(|draft| {
+            draft.history_state_id = Some(state_id);
+        })
+        .unwrap();
+    scope
+}
+
+/// `sole_body_case` for a scope of `kind`, with the design link
+/// `(7, design_id, 8)` on body 7.
+fn linked_sole_body_case(
+    kind: crate::records::feature::scope::DesignFeatureKind,
+    candidate: &str,
+    bodies: Vec<i64>,
+    design_id: Option<&str>,
+) -> Option<i64> {
+    let (_, _, mut operands, _) = body_recipe_history_fixture();
+    let scope = scope_of_state(kind, 10, 2);
     for reference in operands[0].reference_bindings_mut() {
         *reference.candidate_faces =
             vec![cadmpeg_ir::ids::FaceId::mint(candidate).expect("identity grammar")];
     }
     let topology = AsmHistoricalTopology {
         bodies,
+        body_design_links: design_id
+            .map(
+                |design_id| crate::history_records::AsmHistoricalBodyDesignLink {
+                    body: 7,
+                    design_id: design_id.to_owned(),
+                    design_reference: 8,
+                },
+            )
+            .into_iter()
+            .collect::<Vec<_>>()
+            .into(),
         ..AsmHistoricalTopology::default()
     };
     let history = crate::test_support::history::history(
@@ -268,6 +315,108 @@ fn a_body_operand_keeps_an_open_slot_in_a_state_of_two_bodies_or_of_another_brep
         sole_body_case("f3d:brep/other/brep:entity#99", vec![7]),
         None
     );
+}
+
+#[test]
+fn a_combine_operand_does_not_select_an_only_body_that_an_unnamed_feature_made() {
+    use crate::records::feature::scope::DesignFeatureKind;
+    // The one face clause of the operand names Design reference 301.
+    let case = |kind, design_id| {
+        linked_sole_body_case(kind, "f3d:brep:entity#99", vec![7], Some(design_id))
+    };
+    assert_eq!(case(DesignFeatureKind::Combine, "301"), Some(7));
+    assert_eq!(case(DesignFeatureKind::Combine, "303"), None);
+    for kind in [DesignFeatureKind::Extrude, DesignFeatureKind::Hole] {
+        assert_eq!(case(kind, "303"), Some(7));
+    }
+}
+
+#[test]
+fn an_operand_refused_the_only_body_takes_no_slot_from_its_recipe_identity() {
+    let recipe = crate::records::recipes::ConstructionRecipe {
+        id: "recipe".into(),
+        byte_offset: 0,
+        kind: crate::records::recipes::ConstructionRecipeKind::Body,
+        design: Some(crate::records::recipes::ConstructionRecipeDesign {
+            id: crate::records::identity::RecordedValue {
+                value: "301".into(),
+                offset: 0,
+            },
+            selector: Some(crate::records::recipes::ConstructionRecipeSelector {
+                value: 5,
+                byte_offset: 0,
+            }),
+        }),
+        recipe_index: 0,
+        record_index: None,
+    };
+    let only_body = |design_id: &str| AsmHistoricalTopology {
+        bodies: vec![7],
+        body_design_links: vec![crate::history_records::AsmHistoricalBodyDesignLink {
+            body: 7,
+            design_id: design_id.into(),
+            design_reference: 8,
+        }]
+        .into(),
+        ..AsmHistoricalTopology::default()
+    };
+    // Scope 10 enters state 1, whose body has the link `first`. Scope 11
+    // enters state 3, whose body has the link of the operand's clause.
+    let slots = |first: &str| {
+        let operand = |scope_record_index, id: &str| {
+            let (_, _, mut operands, _) = body_recipe_history_fixture();
+            let mut draft = operands.remove(0).into_draft();
+            draft.id = id.into();
+            draft.scope_record_index = scope_record_index;
+            draft.references[0].candidate_faces =
+                vec![cadmpeg_ir::ids::FaceId::mint("f3d:brep:entity#99").unwrap()];
+            crate::records::topology::body_recipe::DesignBodyRecipeOperand::try_new(draft).unwrap()
+        };
+        let mut operands = [
+            operand(
+                10,
+                "f3d:Design/BulkStream.dat:design-body-recipe-operand#21",
+            ),
+            operand(
+                11,
+                "f3d:Design/BulkStream.dat:design-body-recipe-operand#22",
+            ),
+        ];
+        let scopes = [
+            scope_of_state(
+                crate::records::feature::scope::DesignFeatureKind::Combine,
+                10,
+                2,
+            ),
+            scope_of_state(
+                crate::records::feature::scope::DesignFeatureKind::Extrude,
+                11,
+                4,
+            ),
+        ];
+        let history = crate::test_support::history::history(
+            "history".into(),
+            0,
+            None,
+            false,
+            vec![
+                recipe_state(4, only_body("301"), Some(3)),
+                recipe_state(3, only_body("301"), Some(2)),
+                recipe_state(2, only_body(first), Some(1)),
+                recipe_state(1, only_body(first), None),
+            ],
+        );
+        bind_body_recipe_operand_history_candidates(
+            &mut operands,
+            std::slice::from_ref(&recipe),
+            &scopes,
+            BindingHistories::Shared(std::slice::from_ref(&history)),
+        )
+        .unwrap();
+        operands.map(|operand| operand.resolved_body_slot)
+    };
+    assert_eq!(slots("301"), [Some(7), Some(7)]);
+    assert_eq!(slots("303"), [None, Some(7)]);
 }
 
 /// The fixture operand bound against a preceding state of bodies 7 and 8,
@@ -319,6 +468,32 @@ fn design_linked_topology_case(
     clauses: &[&[&str]],
     edit: impl FnOnce(&mut AsmHistoricalTopology),
 ) -> Option<i64> {
+    design_linked_last_clause_case(design_id, selector, links, clauses, 301, edit)
+}
+
+/// `design_linked_topology_case` with `last_clause` as the Design reference of
+/// the last clause. Every other clause names Design reference 301.
+fn design_linked_last_clause_case(
+    design_id: &str,
+    selector: u32,
+    links: &[(i64, i64)],
+    clauses: &[&[&str]],
+    last_clause: u64,
+    edit: impl FnOnce(&mut AsmHistoricalTopology),
+) -> Option<i64> {
+    disputed_case(design_id, selector, links, clauses, last_clause, edit).0
+}
+
+/// The selected body of `design_linked_last_clause_case`, and the other body
+/// that its link or its clauses name.
+fn disputed_case(
+    design_id: &str,
+    selector: u32,
+    links: &[(i64, i64)],
+    clauses: &[&[&str]],
+    last_clause: u64,
+    edit: impl FnOnce(&mut AsmHistoricalTopology),
+) -> (Option<i64>, Option<i64>) {
     const CLAUSE_BYTES: u64 = 12;
     let relation = |owner_ref, member_refs| AsmHistoricalRelation {
         owner_ref,
@@ -341,6 +516,9 @@ fn design_linked_topology_case(
             reference
         })
         .collect();
+    if let Some(reference) = draft.references.last_mut() {
+        reference.design_reference = last_clause;
+    }
     let added = (u64::try_from(clauses.len()).unwrap() - 1) * CLAUSE_BYTES;
     draft.nested_record_index_offset += added;
     draft.asset_id_offset += added;
@@ -420,7 +598,10 @@ fn design_linked_topology_case(
         BindingHistories::Shared(std::slice::from_ref(&history)),
     )
     .unwrap();
-    operands[0].resolved_body_slot
+    (
+        operands[0].resolved_body_slot,
+        operands[0].disputed_body_slot,
+    )
 }
 
 #[test]
@@ -608,16 +789,35 @@ fn a_body_recipe_whose_face_clauses_name_no_face_of_a_body_selects_its_design_li
 }
 
 #[test]
-fn design_link_does_not_override_unanimous_preceding_body_clauses() {
+fn the_design_link_of_the_last_clause_selects_the_body_before_the_face_clauses() {
+    // Body 7 holds face 70. A later join gives that face the tags of body 8.
+    let links = [(7, 5), (8, 7)];
+    let case = |design_id, selector, last_clause| {
+        disputed_case(
+            design_id,
+            selector,
+            &links,
+            &[&["f3d:brep:entity#70"], &["f3d:brep:entity#70"]],
+            last_clause,
+            |_| {},
+        )
+    };
+    assert_eq!(case("308", 7, 308), (Some(8), Some(7)));
+    assert_eq!(case("308", 5, 308), (Some(7), None));
+    // No body stores the recipe's pair, so the clauses select the body.
+    assert_eq!(case("312", 7, 312), (Some(7), None));
+}
+
+#[test]
+fn the_design_link_of_an_earlier_clause_does_not_replace_the_body_of_the_face_clauses() {
+    let links = [(7, 5), (8, 7)];
+    let case = |clauses: &[&[&str]]| disputed_case("308", 7, &links, clauses, 319, |_| {});
+    let first: &[&str] = &["f3d:brep:entity#70"];
+    assert_eq!(case(&[first, first]), (Some(7), Some(8)));
+    // The clauses reach both bodies, so the link selects the body.
     assert_eq!(
-        design_linked_topology_case(
-            "312",
-            7,
-            &[(7, 5), (8, 7)],
-            &[&["f3d:brep:entity#70"]],
-            |_| {}
-        ),
-        Some(7)
+        case(&[&["f3d:brep:entity#70", "f3d:brep:entity#80"]]),
+        (Some(8), None)
     );
 }
 

@@ -356,7 +356,7 @@ fn decode_rejects_closed_shell_with_inconsistent_radial_sense() {
         )
     }));
     assert_eq!(
-        result.ir().native.namespace("iges").unwrap().arenas()["entities"].len(),
+        result.ir().native.namespace_any("iges").unwrap().arenas()["entities"].len(),
         28
     );
 }
@@ -483,7 +483,7 @@ fn topology_that_needs_a_quarantined_edge_list_is_dropped_with_its_part() {
         .unwrap();
 
     assert!(result.ir().geometry.bodies.is_empty());
-    let native = result.ir().native.namespace("iges").unwrap();
+    let native = result.ir().native.namespace_any("iges").unwrap();
     let mut dependents = Vec::new();
     let mut bodies = Vec::new();
     for record in &native.arenas()["entities"] {
