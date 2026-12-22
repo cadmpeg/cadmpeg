@@ -70,6 +70,13 @@ fn prism(outline: &[[f64; 2]]) -> AsmHistoricalTopology {
             .map(|(face, (origin, outward))| sample(id(face), origin, outward, face % 2 == 1))
             .collect::<Vec<_>>()
             .into(),
+        face_surfaces: (0..faces.len())
+            .map(|face| AsmHistoricalCarrierBinding {
+                entity: id(face),
+                carrier: 500 + id(face),
+            })
+            .collect::<Vec<_>>()
+            .into(),
         edge_vertices: edges.into(),
         vertex_points: held
             .map(|entity| AsmHistoricalCarrierBinding {
@@ -123,11 +130,8 @@ const ANGLE: [[f64; 2]; 6] = [
 
 /// The edges 0 to `count` that are plain in `topology`.
 fn plain(topology: &AsmHistoricalTopology, count: i64) -> Vec<i64> {
-    let work = WorkBudget::new(10_000);
-    let index = PlainEdges::new(topology, &work);
-    (0..count)
-        .filter(|edge| index.contains(*edge, &work))
-        .collect()
+    let index = PlainEdges::new(topology);
+    (0..count).filter(|edge| index.contains(*edge)).collect()
 }
 
 #[test]
@@ -150,21 +154,32 @@ fn the_concave_edge_of_an_angle_is_not_plain() {
     assert!(found.contains(&0), "{found:?}");
 }
 
-/// Split Face leaves the parts of a face in one plane.
+/// The parts of a split face share its surface.
 #[test]
-fn an_edge_of_a_split_face_is_not_plain() {
+fn an_edge_of_a_face_that_shares_its_surface_is_not_plain() {
     let mut topology = prism(&BLOCK);
-    let part = sample(
-        99,
-        Point3::new(5.0, 5.0, 10.0),
-        Vector3::new(0.0, 0.0, 1.0),
-        false,
-    );
-    let mut samples = topology.face_samples.iter().cloned().collect::<Vec<_>>();
-    samples.push(part);
-    topology.face_samples = samples.into();
+    let mut surfaces = topology.face_surfaces.iter().cloned().collect::<Vec<_>>();
     // Face 2 is the top; the edges 2 and 3 stand on its corners.
+    surfaces.push(AsmHistoricalCarrierBinding {
+        entity: 99,
+        carrier: surfaces[2].carrier,
+    });
+    topology.face_surfaces = surfaces.into();
     assert_eq!(plain(&topology, 4), [0, 1]);
+}
+
+/// The parts of a split face meet at an edge between parallel planes, also
+/// where each part has a surface of its own.
+#[test]
+fn an_edge_of_a_face_that_continues_in_its_plane_is_not_plain() {
+    let split = [
+        [0.0, 0.0],
+        [40.0, 0.0],
+        [40.0, 10.0],
+        [20.0, 10.0],
+        [0.0, 10.0],
+    ];
+    assert_eq!(plain(&prism(&split), 5), [0, 1]);
 }
 
 /// A boundary edge on a curved face can leave the hull of its ends.
@@ -206,15 +221,4 @@ fn an_edge_of_an_open_shell_is_not_plain() {
     topology = prism(&BLOCK);
     topology.shell_faces = Vec::new().into();
     assert!(plain(&topology, 12).is_empty());
-}
-
-#[test]
-fn a_spent_work_budget_shows_no_plain_edge() {
-    let topology = prism(&BLOCK);
-    let short = WorkBudget::new(10);
-    assert!(!PlainEdges::new(&topology, &short).contains(0, &short));
-    let work = WorkBudget::new(10_000);
-    let index = PlainEdges::new(&topology, &work);
-    assert!(index.contains(0, &work));
-    assert!(!index.contains(0, &WorkBudget::new(1)));
 }

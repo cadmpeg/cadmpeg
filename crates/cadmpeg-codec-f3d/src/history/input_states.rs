@@ -5,7 +5,7 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use crate::history_records::HistoricalFaceSurface;
-use cadmpeg_core::decode::{u64_from_index, DecodeContext, WorkBudget};
+use cadmpeg_core::decode::{u64_from_index, DecodeContext};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::selection::Witness;
 use cadmpeg_ir::geometry::InlineSurface;
@@ -40,10 +40,6 @@ pub(crate) struct Sources<'a> {
 }
 
 const MM_PER_CM: f64 = 10.0;
-
-/// Work units for the plain edges of all Chamfer inputs of a document. An edge
-/// past the limit is not shown as plain.
-const MAX_PLAIN_EDGE_WORK: usize = 1 << 24;
 
 /// Largest distance, in millimetres, between a Hole position and the plane of
 /// the face that the position selects.
@@ -108,7 +104,6 @@ pub(crate) fn bind(
         scope.input_states.clear();
     }
     let mut charged = Ok(());
-    let work = WorkBudget::new(MAX_PLAIN_EDGE_WORK);
     let mut indexed: Option<((usize, usize), PlainEdges)> = None;
     visit_states_oldest_first(histories, jobs, |history, state, job| {
         if charged.is_err() {
@@ -126,12 +121,12 @@ pub(crate) fn bind(
         let mut entities = held(&topology, &entities);
         if let Some(at) = beveled {
             if indexed.as_ref().is_none_or(|(held, _)| *held != at) {
-                indexed = Some((at, PlainEdges::new(&topology, &work)));
+                indexed = Some((at, PlainEdges::new(&topology)));
             }
             if let Some((_, plain)) = &indexed {
                 for held in &mut entities {
                     held.plain_edge =
-                        held.entity == DesignGroupEntity::Edge && plain.contains(held.slot, &work);
+                        held.entity == DesignGroupEntity::Edge && plain.contains(held.slot);
                 }
             }
         }

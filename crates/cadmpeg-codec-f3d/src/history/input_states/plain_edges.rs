@@ -1,11 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The plain edges of a state: the convex edges of closed shells between two
-//! plane faces, each the only face in its plane, whose boundary edges are
+//! plane faces, each the only face on its surface, whose boundary edges are
 //! straight.
 
 use std::collections::{HashMap, HashSet};
 
-use cadmpeg_core::decode::WorkBudget;
 use cadmpeg_ir::geometry::analytic::PlaneSurface;
 use cadmpeg_ir::math::{Point3, Vector3};
 
@@ -45,10 +44,6 @@ impl Side {
         1.0 - self.outward.dot(other.outward).abs() <= EPS_PARALLEL_NORMALS
     }
 
-    fn shares_plane(&self, other: &Self) -> bool {
-        self.is_parallel_to(other) && self.height(other.origin).abs() <= EPS_IN_PLANE_MM
-    }
-
     /// Whether the corners `points` of a face lie behind this face or in its
     /// plane, and one of them behind it.
     fn is_ahead_of(&self, points: &[Point3]) -> bool {
@@ -69,24 +64,13 @@ pub(super) struct PlainEdges {
     ends: HashMap<i64, [Point3; 2]>,
     /// The faces of the shells whose every edge has two coedges.
     closed: HashSet<i64>,
+    /// The faces that share their surface with no other face.
+    alone: HashSet<i64>,
 }
 
 impl PlainEdges {
-    /// The index of `topology`, empty where `work` cannot pay for it. An
-    /// empty index shows no plain edge.
-    pub(super) fn new(topology: &AsmHistoricalTopology, work: &WorkBudget) -> Self {
-        let rows = topology.coedge_topology.len()
-            + topology.face_loops.len()
-            + topology.loops.len()
-            + topology.face_samples.len()
-            + topology.edge_vertices.len()
-            + topology.vertex_points.len()
-            + topology.point_positions.len()
-            + topology.shell_faces.len()
-            + topology.faces.len();
-        if !work.charge_by(rows) {
-            return Self::default();
-        }
+    /// The index of `topology`, built in one pass over its rows.
+    pub(super) fn new(topology: &AsmHistoricalTopology) -> Self {
         let face_of_loop = topology
             .face_loops
             .iter()
@@ -139,23 +123,33 @@ impl PlainEdges {
                 index.closed.extend(shell.member_refs.iter().copied());
             }
         }
+        let mut faces_of_surface: HashMap<i64, Vec<i64>> = HashMap::new();
+        for binding in &topology.face_surfaces {
+            let faces = faces_of_surface.entry(binding.carrier).or_default();
+            faces.push(binding.entity);
+        }
+        index.alone = faces_of_surface
+            .into_values()
+            .filter(|faces| faces.len() == 1)
+            .flatten()
+            .collect();
         index
     }
 
-    /// Whether `edge` is plain. An edge whose check `work` cannot pay for is
-    /// not.
-    pub(super) fn contains(&self, edge: i64, work: &WorkBudget) -> bool {
+    /// Whether `edge` is plain. The check walks the boundary edges of the two
+    /// faces of `edge` once.
+    pub(super) fn contains(&self, edge: i64) -> bool {
         let Some([one, other]) = self.faces_of_edge.get(&edge).map(Vec::as_slice) else {
             return false;
         };
         let (Some(first), Some(second)) = (self.sides.get(one), self.sides.get(other)) else {
             return false;
         };
-        let bounds = [one, other].map(|face| self.edges_of_face.get(face).map_or(0, Vec::len));
         if one == other
             || !self.closed.contains(one)
             || !self.closed.contains(other)
-            || !work.charge_by(bounds[0] + bounds[1] + 2 * self.sides.len())
+            || !self.alone.contains(one)
+            || !self.alone.contains(other)
         {
             return false;
         }
@@ -164,18 +158,7 @@ impl PlainEdges {
         else {
             return false;
         };
-        first.is_ahead_of(&second_corners)
-            && second.is_ahead_of(&first_corners)
-            && self.is_alone(*one, first)
-            && self.is_alone(*other, second)
-    }
-
-    /// Whether no other face lies in the plane of `side`, the side of `face`.
-    fn is_alone(&self, face: i64, side: &Side) -> bool {
-        !self
-            .sides
-            .iter()
-            .any(|(other, held)| *other != face && side.shares_plane(held))
+        first.is_ahead_of(&second_corners) && second.is_ahead_of(&first_corners)
     }
 
     /// The ends of the boundary edges of `face`, where all of these edges are
