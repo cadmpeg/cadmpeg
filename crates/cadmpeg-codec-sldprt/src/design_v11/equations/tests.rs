@@ -1199,7 +1199,7 @@ fn the_manager_types_a_dimension_of_unread_kind_as_the_length_it_stores() {
 }
 
 #[test]
-fn a_global_variable_in_the_expression_stores_no_value_beside_it() {
+fn a_global_variable_in_the_expression_stores_its_evaluated_number_beside_it() {
     let mut first = true;
     let owned = sides(
         &mut first,
@@ -1220,9 +1220,63 @@ fn a_global_variable_in_the_expression_stores_no_value_beside_it() {
         stored_of(walked),
         [Some(Stored {
             assigned: Some(0.047),
-            reads: vec![None, Some(0.022)]
+            reads: vec![Some(12.5), Some(0.022)]
         })]
     );
+}
+
+/// The relation of a line that assigns a global variable: its sides hold no
+/// token.
+fn unstored() -> Vec<u8> {
+    vec![0, 0]
+}
+
+/// A line that reads a global variable stores the variable's evaluated number
+/// beside the name. The number confirms the variable's constant expression,
+/// and through it the value of a dimension that the variable drives, whose
+/// display rounds that value.
+#[test]
+fn a_global_variable_takes_its_evaluated_number_and_confirms_what_it_drives() {
+    let keywords = br#"<Keywords><Boss id="4" Name="Boss" Type="Boss"><Dimension Name="Lead">11.11</Dimension></Boss></Keywords>"#;
+    let decoded = |evaluated: &str| {
+        let mut first = true;
+        let lead = sides(
+            &mut first,
+            ("Lead@Boss", 0.011_112_5),
+            &[Token::Global("H", evaluated)],
+        );
+        decode_relations(
+            keywords,
+            MILLIMETRE,
+            2,
+            &[
+                ("\"H\"= 0.4375 * 25.4'Head", unstored()),
+                ("\"Lead@Boss\" = \"H\"", lead),
+            ],
+        )
+    };
+    let (ir, losses) = decoded("11.1125");
+    let global = parameter(&ir, "H");
+    assert_eq!(global.value, Some(number(11.1125)));
+    assert_eq!(neutral_text(global).0, "0.4375 * 25.4");
+    let lead = parameter(&ir, "Lead");
+    assert_eq!(lead.kind, Some(ValueKind::Quantity(Quantity::LENGTH)));
+    let Some(ParameterValue::Number(value)) = &lead.value else {
+        panic!("a length: {:?}", lead.value)
+    };
+    assert!((value.get() - 11.1125).abs() < 1e-12);
+    assert_eq!(neutral_text(lead).1, vec![reference_to(global)]);
+    assert!(messages(&losses, SldprtLossCode::DesignParameterValueUnread).is_empty());
+    assert_no_design_findings(&ir);
+
+    // A number that the constant expression does not give confirms nothing.
+    let (ir, losses) = decoded("12.5");
+    assert!(matches!(
+        parameter(&ir, "H").definition,
+        ParameterDefinition::Expression(Expression::Source { .. })
+    ));
+    assert_eq!(parameter(&ir, "Lead").value, None);
+    assert!(!messages(&losses, SldprtLossCode::DesignParameterValueUnread).is_empty());
 }
 
 /// A part of `keywords` whose length unit is `unit` and whose length
