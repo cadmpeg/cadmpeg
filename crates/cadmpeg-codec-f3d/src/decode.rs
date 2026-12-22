@@ -2348,8 +2348,6 @@ impl<'a> F3dDecodeSession<'a> {
                 let face_losses =
                     resolve_face_appearance_bindings(&mut self.ir, &materials.face_assignments)?;
                 apply_appearance_base_colors(&mut self.ir);
-                let opacity_losses =
-                    apply_body_opacities(&mut self.ir, &self.native.body_visibilities);
                 let name_losses = apply_body_presentation_names_map(
                     &mut self.ir,
                     &materials.body_presentation_names,
@@ -2366,7 +2364,6 @@ impl<'a> F3dDecodeSession<'a> {
                 );
                 self.report.losses.extend(materials.losses);
                 self.report.losses.extend(face_losses);
-                self.report.losses.extend(opacity_losses);
                 self.report.losses.extend(name_losses);
                 annotate_docstruct(self.ctx, &mut self.source_attributes, scan)?;
                 match &prereqs.xref {
@@ -2556,6 +2553,13 @@ impl<'a> F3dDecodeSession<'a> {
             )));
         }
         self.report.losses.extend(local.losses);
+        // The opacity of a body fades its final colour.
+        if matches!(finalize_path, FinalizePath::Geometry(_)) {
+            self.report.losses.extend(apply_body_opacities(
+                &mut self.ir,
+                &self.native.body_visibilities,
+            ));
+        }
         let mut component_inserts = crate::design::components::ComponentInserts::decide(
             &prereqs.design_parameter_scopes,
             prereqs.feature_timelines().unwrap_or_default(),
