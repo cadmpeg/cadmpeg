@@ -850,8 +850,8 @@ fn targeted_surface_resolution_stops_a_deep_offset_chain_at_its_own_bound() {
 }
 
 #[test]
-fn targeted_surface_resolution_resolves_each_shared_offset_once() {
-    const OFFSETS: u32 = 40;
+fn targeted_surface_resolution_charges_every_use_of_a_shared_offset() {
+    const OFFSETS: u32 = 12;
     let plane = B5Surface::Plane {
         origin: crate::test_support::test_b5::point([0.0; 3]),
         frame: crate::test_support::test_b5::plane_frame([1.0, 0.0, 0.0], [0.0, 1.0, 0.0]),
@@ -881,9 +881,33 @@ fn targeted_surface_resolution_resolves_each_shared_offset_once() {
         })
         .collect::<HashMap<_, _>>();
     let resolved = HashMap::from([(OFFSETS + 1, Some(plane.clone()))]);
+    let resolve = |object_id| {
+        let budget = cadmpeg_core::decode::WorkBudget::new(
+            super::super::MAX_TARGETED_SURFACE_RESOLUTION_STEPS,
+        );
+        let surface = super::super::resolve_targeted_surface(
+            object_id,
+            &records,
+            &HashMap::new(),
+            &resolved,
+            &HashMap::new(),
+            &budget,
+        )
+        .expect("resolve targeted surface");
+        (surface, budget.consumed(), budget.exhausted())
+    };
+
+    // Each offset uses the next one as its carrier and as its source, so a
+    // chain of n offsets owes 2^(n + 1) - 1 steps.
+    assert_eq!(resolve(OFFSETS), (Some(plane.clone()), 3, false));
+    assert_eq!(resolve(2), (Some(plane), 4_095, false));
     assert_eq!(
-        resolve_targeted_surface(1, &records, &HashMap::new(), &resolved, &HashMap::new()),
-        Some(plane)
+        resolve(1),
+        (
+            None,
+            super::super::MAX_TARGETED_SURFACE_RESOLUTION_STEPS,
+            true
+        )
     );
 }
 

@@ -2,8 +2,10 @@
 //! The kinds of the bodies that features result in, read at the history
 //! states of those features.
 
+use std::collections::hash_map::Entry;
 use std::collections::{HashMap, HashSet, VecDeque};
 
+use cadmpeg_asm::kernel_header::KernelHeader;
 use cadmpeg_core::decode::{work_units, DecodeContext, ResourceLimit, WorkBudget};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::ids::FeatureId;
@@ -15,6 +17,8 @@ use cadmpeg_ir::schema::EntitySchema;
 use cadmpeg_ir::topology::BodyKind;
 
 use crate::container::{self, ContainerScan};
+use crate::history_records::chain::CachedRecordArchive;
+use crate::history_records::fast_map::{FastBuildHasher, FastMap};
 use crate::history_records::AsmHistory;
 use crate::loss::F3dLossCode;
 use crate::records::feature::scope::DesignParameterScope;
@@ -25,8 +29,12 @@ const MAX_HISTORY_BODIES: usize = 64;
 const MAX_HISTORY_BODY_WORK: usize = 1 << 21;
 
 /// A body slot of the history state that a feature results in.
-struct Want<'a> {
-    feature: &'a FeatureId,
+struct Want {
+    /// The position of the scope of the feature.
+    scope: usize,
+    feature: FeatureId,
+    /// The position of the history that holds the state.
+    source: usize,
     state: i64,
     slot: i64,
 }
@@ -42,14 +50,6 @@ pub(crate) fn derived_base_snapshots(
     losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
 ) -> Result<(), CodecError> {
     use crate::records::feature::derived_base::DesignDerivedBaseSnapshot;
-
-    /// The scopes whose bodies one history holds.
-    struct Reads<'a> {
-        history: &'a AsmHistory,
-        entry: &'a str,
-        /// The position of each scope with its feature, state and body slot.
-        scopes: Vec<(usize, FeatureId, i64, i64)>,
-    }
 
     if !scopes
         .iter()
@@ -75,8 +75,10 @@ pub(crate) fn derived_base_snapshots(
                 .or_insert(Some(history));
         }
     }
-    let mut reads = Vec::<Reads<'_>>::new();
-    let mut reads_of_blob = HashMap::new();
+    let mut sources = Vec::new();
+    let mut entries = Vec::new();
+    let mut source_of_blob = HashMap::new();
+    let mut wants = Vec::new();
     for (position, scope) in scopes.iter().enumerate() {
         let Some(source) = scope.derived_base_source.as_ref() else {
             continue;
@@ -118,7 +120,7 @@ pub(crate) fn derived_base_snapshots(
         let [slot] = topology.bodies.as_slice() else {
             continue;
         };
-        let read = *reads_of_blob.entry(blob).or_insert_with(|| {
+        let source = *source_of_blob.entry(blob).or_insert_with(|| {
             let facts = container::history_breps(scan).find(|facts| {
                 history.id.starts_with(&crate::ids::native_scoped_id(
                     &facts.name,
@@ -126,42 +128,39 @@ pub(crate) fn derived_base_snapshots(
                     "",
                 ))
             })?;
-            reads.push(Reads {
-                history,
-                entry: &facts.name,
-                scopes: Vec::new(),
-            });
-            Some(reads.len() - 1)
+            sources.push(history);
+            entries.push(facts.name.as_str());
+            Some(sources.len() - 1)
         });
-        if let Some(read) = read {
-            reads[read].scopes.push((
-                position,
-                crate::record_ids::neutral_feature_id(scope),
-                current,
-                *slot,
-            ));
+        if let Some(source) = source {
+            wants.push(Want {
+                scope: position,
+                feature: crate::record_ids::neutral_feature_id(scope),
+                source,
+                state: current,
+                slot: *slot,
+            });
         }
     }
-    let work = WorkBudget::new(MAX_HISTORY_BODY_WORK);
-    let mut kinds = Vec::new();
-    for read in &reads {
-        let wants = read
-            .scopes
-            .iter()
-            .map(|(_, feature, state, slot)| Want {
-                feature,
-                state: *state,
-                slot: *slot,
+    let decoded = read_kinds(
+        ctx,
+        &sources,
+        |source| {
+            scan.with_entry_bytes(entries[source], |bytes| {
+                Ok(cadmpeg_asm::asm_header::parse(bytes)
+                    .map(|header| (header.metadata, bytes.len())))
             })
-            .collect::<Vec<_>>();
-        let decoded = scan.with_entry_bytes(read.entry, |bytes| {
-            read_kinds(ctx, bytes, read.history, &wants, &mut kinds, &work, losses)
-        })?;
-        for want in decoded {
-            let (position, _, _, body_slot) = read.scopes[want];
-            if let Some(source) = &mut scopes[position].derived_base_source {
-                source.snapshot = Some(DesignDerivedBaseSnapshot { body_slot });
-            }
+        },
+        &wants,
+        &WorkBudget::new(MAX_HISTORY_BODY_WORK),
+        losses,
+    )?;
+    for (want, _) in decoded {
+        let want = &wants[want];
+        if let Some(source) = &mut scopes[want.scope].derived_base_source {
+            source.snapshot = Some(DesignDerivedBaseSnapshot {
+                body_slot: want.slot,
+            });
         }
     }
     Ok(())
@@ -192,88 +191,176 @@ pub(super) fn output_history<'a>(
     matches.next().is_none().then_some(history.id.as_str())
 }
 
-/// Adds to `kinds` the feature and kind of each body of `wants` that decodes
-/// at its state of `history`. Returns the positions of those wants.
+/// The record revisions of the states that wants read, held from the walk that
+/// reaches them to the last want that reads them.
+struct StateTables {
+    /// The position of the last want of each source and state.
+    last_use: HashMap<(usize, i64), usize>,
+    /// The tables of each state number of a source, in walk order.
+    held: HashMap<(usize, i64), Vec<FastMap<i64, i64>>>,
+    rows: usize,
+}
+
+impl StateTables {
+    fn new(wants: &[Want]) -> Self {
+        Self {
+            last_use: wants
+                .iter()
+                .enumerate()
+                .map(|(position, want)| ((want.source, want.state), position))
+                .collect(),
+            held: HashMap::new(),
+            rows: 0,
+        }
+    }
+
+    /// The tables of the state of `want`, the want at `position`. A walk of
+    /// `history` for them also holds the tables of the states that later wants
+    /// read, up to [`MAX_HISTORY_BODY_WORK`] rows.
+    fn at(
+        &mut self,
+        position: usize,
+        want: &Want,
+        history: &AsmHistory,
+        cached: &CachedRecordArchive,
+    ) -> &[FastMap<i64, i64>] {
+        let key = (want.source, want.state);
+        if !self.held.contains_key(&key) {
+            self.walk(position, key, history, cached);
+        }
+        self.held.get(&key).map_or(&[], Vec::as_slice)
+    }
+
+    fn walk(
+        &mut self,
+        position: usize,
+        key: (usize, i64),
+        history: &AsmHistory,
+        cached: &CachedRecordArchive,
+    ) {
+        let states = history.states();
+        let mut rows = self.rows;
+        // `None` marks a state whose tables do not fit.
+        let mut read = HashMap::from([(key, Some(Vec::new()))]);
+        cadmpeg_asm::history::walk_entity_versions_hashed::<FastBuildHasher>(
+            &history.changes,
+            cached.active_count,
+            &cached.archived_ids,
+            |state_index, versions| {
+                let visited = (key.0, states[state_index].state_id);
+                if self.held.contains_key(&visited)
+                    || self
+                        .last_use
+                        .get(&visited)
+                        .is_none_or(|last| *last < position)
+                {
+                    return;
+                }
+                let entry = read.entry(visited).or_insert_with(|| Some(Vec::new()));
+                let Some(tables) = entry else {
+                    return;
+                };
+                let added = work_units(versions.len());
+                if visited != key && rows + added > MAX_HISTORY_BODY_WORK {
+                    rows -= table_rows(tables);
+                    *entry = None;
+                    return;
+                }
+                rows += added;
+                // A clone would keep the capacity of the largest state.
+                tables.push(versions.iter().map(|(&slot, &rev)| (slot, rev)).collect());
+            },
+        );
+        self.rows = rows;
+        self.held.extend(
+            read.into_iter()
+                .filter_map(|(state, tables)| Some((state, tables?))),
+        );
+    }
+
+    /// Drops the tables that no want after `position` reads.
+    fn release(&mut self, position: usize, want: &Want) {
+        let key = (want.source, want.state);
+        if self.last_use.get(&key) == Some(&position) {
+            if let Some(tables) = self.held.remove(&key) {
+                self.rows -= table_rows(&tables);
+            }
+        }
+    }
+}
+
+fn table_rows(tables: &[FastMap<i64, i64>]) -> usize {
+    tables.iter().map(|table| work_units(table.len())).sum()
+}
+
+/// Reads the body of each of `wants`, in their order, at its state of its
+/// history in `sources`. `open` gives the header and the length of the stream
+/// of a source. Returns the position of the want and the kind of each body
+/// that decodes.
 fn read_kinds(
     ctx: &DecodeContext<'_>,
-    bytes: &[u8],
-    history: &AsmHistory,
-    wants: &[Want<'_>],
-    kinds: &mut Vec<(FeatureId, BodyKind)>,
+    sources: &[&AsmHistory],
+    mut open: impl FnMut(usize) -> Result<Option<(KernelHeader, usize)>, CodecError>,
+    wants: &[Want],
     work: &WorkBudget,
     losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
-) -> Result<Vec<usize>, CodecError> {
-    let mut decoded = Vec::new();
-    let Some(header) = cadmpeg_asm::asm_header::parse(bytes) else {
-        return Ok(decoded);
-    };
-    let states = history.states();
-    let Some(cached) = history.cached_record_archive() else {
-        return Ok(decoded);
-    };
-    let archive = &cached.archive;
-    let mut wants_of_state = HashMap::<_, Vec<_>>::new();
+) -> Result<Vec<(usize, BodyKind)>, CodecError> {
+    let mut kinds = Vec::new();
+    let mut headers = HashMap::new();
+    let mut tables = StateTables::new(wants);
     for (position, want) in wants.iter().enumerate() {
-        wants_of_state
-            .entry(want.state)
-            .or_default()
-            .push((position, want));
-    }
-    let mut subtypes_charged = false;
-    let mut failure = None;
-    cadmpeg_asm::history::walk_entity_versions_hashed::<
-        crate::history_records::fast_map::FastBuildHasher,
-    >(
-        &history.changes,
-        cached.active_count,
-        &cached.archived_ids,
-        |state_index, versions| {
-            if failure.is_some() {
-                return;
+        let header = match headers.entry(want.source) {
+            Entry::Occupied(entry) => entry.into_mut(),
+            Entry::Vacant(entry) => entry.insert(open(want.source)?),
+        };
+        let Some((header, input_bytes)) = header.as_ref() else {
+            continue;
+        };
+        let history = sources[want.source];
+        let Some(cached) = history.cached_record_archive() else {
+            continue;
+        };
+        let archive = &cached.archive;
+        let mut subtypes_charged = false;
+        for versions in tables.at(position, want, history, cached) {
+            if kinds.len() >= MAX_HISTORY_BODIES
+                || !work.charge_by(work_units(versions.len()))
+                || (!subtypes_charged && !work.charge_by(work_units(archive.0.len())))
+            {
+                losses.push(F3dLossCode::FeatureHistoryBodyBounded.note(format!(
+                    "{} body slot {} state {} exceeds the history body cap",
+                    want.feature, want.slot, want.state
+                )));
+                continue;
             }
-            let state_id = states[state_index].state_id;
-            for &(position, want) in wants_of_state.get(&state_id).into_iter().flatten() {
-                if kinds.len() >= MAX_HISTORY_BODIES
-                    || !work.charge_by(work_units(versions.len()))
-                    || (!subtypes_charged && !work.charge_by(work_units(archive.0.len())))
-                {
-                    losses.push(F3dLossCode::FeatureHistoryBodyBounded.note(format!(
-                        "{} body slot {} state {state_id} exceeds the history body cap",
-                        want.feature, want.slot
+            subtypes_charged = true;
+            match read_kind(
+                ctx,
+                (archive, versions),
+                (header, &cached.subtypes, *input_bytes),
+                want.slot,
+            )? {
+                Ok(kind) => kinds.push((position, kind)),
+                Err(Unbuilt::Undecoded) => {
+                    losses.push(F3dLossCode::FeatureHistoryBodyUndecoded.note(format!(
+                        "{} body slot {} state {} has an incomplete or invalid geometry closure",
+                        want.feature, want.slot, want.state
                     )));
-                    continue;
                 }
-                subtypes_charged = true;
-                match read_kind(
-                    ctx,
-                    (archive, versions),
-                    (&header.metadata, &cached.subtypes, bytes.len()),
-                    want.slot,
-                ) {
-                    Ok(Ok(kind)) => {
-                        kinds.push((want.feature.clone(), kind));
-                        decoded.push(position);
-                    }
-                    Ok(Err(Unbuilt::Undecoded)) => {
-                        losses.push(F3dLossCode::FeatureHistoryBodyUndecoded.note(format!(
-                            "{} body slot {} state {state_id} has an incomplete or invalid geometry closure",
-                            want.feature, want.slot
-                        )));
-                    }
-                    Ok(Err(Unbuilt::Bounded(limit))) => {
-                        losses.push(F3dLossCode::FeatureHistoryBodyBounded.note(format!(
-                            "{} body slot {} state {state_id}: {}",
-                            want.feature,
-                            want.slot,
-                            CodecError::ResourceLimit(limit)
-                        )));
-                    }
-                    Err(error) => failure = Some(error),
+                Err(Unbuilt::Bounded(limit)) => {
+                    losses.push(F3dLossCode::FeatureHistoryBodyBounded.note(format!(
+                        "{} body slot {} state {}: {}",
+                        want.feature,
+                        want.slot,
+                        want.state,
+                        CodecError::ResourceLimit(limit)
+                    )));
                 }
             }
-        },
-    );
-    failure.map_or(Ok(decoded), Err)
+        }
+        tables.release(position, want);
+    }
+    Ok(kinds)
 }
 
 #[cfg(test)]

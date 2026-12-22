@@ -2089,11 +2089,27 @@ fn resolve_targeted_surface(
     Ok(resolver.resolve(object_id, 0)?.surface)
 }
 
-/// One resolution, and the offset levels it reached below its own level.
+/// One resolution, the offset levels it reached below its own level, and the
+/// resolution calls it owes the budget, its own call included.
 #[derive(Clone)]
 struct TargetedSurfaceResolution {
     surface: Option<B5Surface>,
     height: usize,
+    steps: usize,
+}
+
+impl TargetedSurfaceResolution {
+    const UNRESOLVED: Self = Self {
+        surface: None,
+        height: 0,
+        steps: 1,
+    };
+
+    /// Add a dependency one offset level below this resolution.
+    fn add_dependency(&mut self, dependency: &Self) {
+        self.height = self.height.max(dependency.height + 1);
+        self.steps += dependency.steps;
+    }
 }
 
 struct TargetedSurfaceResolver<'a> {
@@ -2104,8 +2120,9 @@ struct TargetedSurfaceResolver<'a> {
     budget: &'a WorkBudget,
     /// Objects on the current resolution path.
     active: HashSet<u32>,
-    /// A surface that depends on itself never resolves from any request, so a
-    /// finished outcome does not depend on the path that reached it.
+    /// Resolved objects. An unresolved dependency ends the whole request, and a
+    /// surface that depends on itself never resolves, so a stored resolution
+    /// does not depend on the path that reached it.
     finished: HashMap<u32, TargetedSurfaceResolution>,
 }
 
@@ -2115,22 +2132,18 @@ impl TargetedSurfaceResolver<'_> {
         object_id: u32,
         depth: usize,
     ) -> Result<TargetedSurfaceResolution, CodecError> {
-        const UNRESOLVED: TargetedSurfaceResolution = TargetedSurfaceResolution {
-            surface: None,
-            height: 0,
-        };
-        if depth >= MAX_TARGETED_SURFACE_OFFSET_DEPTH {
+        let (height, steps) = self
+            .finished
+            .get(&object_id)
+            .map_or((0, 1), |finished| (finished.height, finished.steps));
+        if depth + height >= MAX_TARGETED_SURFACE_OFFSET_DEPTH {
             self.budget.exhaust();
-            return Ok(UNRESOLVED);
+            return Ok(TargetedSurfaceResolution::UNRESOLVED);
         }
-        if !self.budget.charge() {
-            return Ok(UNRESOLVED);
+        if !self.budget.charge_by(steps) {
+            return Ok(TargetedSurfaceResolution::UNRESOLVED);
         }
         if let Some(finished) = self.finished.get(&object_id) {
-            if depth + finished.height >= MAX_TARGETED_SURFACE_OFFSET_DEPTH {
-                self.budget.exhaust();
-                return Ok(UNRESOLVED);
-            }
             return Ok(finished.clone());
         }
         let mut path = Vec::new();
@@ -2138,7 +2151,7 @@ impl TargetedSurfaceResolver<'_> {
         for member in path {
             self.active.remove(&member);
         }
-        if !self.budget.exhausted() {
+        if resolution.surface.is_some() {
             self.finished.insert(object_id, resolution.clone());
         }
         Ok(resolution)
@@ -2152,10 +2165,7 @@ impl TargetedSurfaceResolver<'_> {
         depth: usize,
         path: &mut Vec<u32>,
     ) -> Result<TargetedSurfaceResolution, CodecError> {
-        let mut resolution = TargetedSurfaceResolution {
-            surface: None,
-            height: 0,
-        };
+        let mut resolution = TargetedSurfaceResolution::UNRESOLVED;
         loop {
             if !self.active.insert(object_id) {
                 return Ok(resolution);
@@ -2183,7 +2193,7 @@ impl TargetedSurfaceResolver<'_> {
             }
             if let Some(construction) = parse_supported_surface(record) {
                 let carrier = self.resolve(construction.carrier_surface, depth + 1)?;
-                resolution.height = carrier.height + 1;
+                resolution.add_dependency(&carrier);
                 resolution.surface = carrier.surface.filter(|carrier| {
                     supported_surface_parameters_match_carrier(&construction.parameters, carrier)
                 });
@@ -2202,10 +2212,7 @@ impl TargetedSurfaceResolver<'_> {
         record: &B5Record,
         depth: usize,
     ) -> Result<TargetedSurfaceResolution, CodecError> {
-        let mut resolution = TargetedSurfaceResolution {
-            surface: None,
-            height: 0,
-        };
+        let mut resolution = TargetedSurfaceResolution::UNRESOLVED;
         if record.payload.first() != Some(&0x82) {
             return Ok(resolution);
         }
@@ -2218,7 +2225,7 @@ impl TargetedSurfaceResolver<'_> {
             return Ok(resolution);
         };
         let carrier = self.resolve(carrier_id, depth + 1)?;
-        resolution.height = carrier.height + 1;
+        resolution.add_dependency(&carrier);
         let Some(carrier) = carrier.surface else {
             return Ok(resolution);
         };
@@ -2226,7 +2233,7 @@ impl TargetedSurfaceResolver<'_> {
         surfaces.insert(carrier_id, copy_surface(&carrier)?);
         if !matches!(carrier, B5Surface::RollingBall { .. }) {
             let source = self.resolve(source_id, depth + 1)?;
-            resolution.height = resolution.height.max(source.height + 1);
+            resolution.add_dependency(&source);
             let Some(source) = source.surface else {
                 return Ok(resolution);
             };

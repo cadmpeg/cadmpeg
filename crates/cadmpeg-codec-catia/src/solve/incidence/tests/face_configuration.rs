@@ -7,7 +7,8 @@ use super::{
     IncidenceSearchState, MeshBoundaryEdgeCandidate, MeshFaceBoundaryAssignment,
     MeshFaceBoundaryDomain, RefCell, WorkBudget, MAX_MESH_CONSTRAINT_OPERATIONS,
 };
-use crate::solve::incidence::prepare_face_configuration_domains;
+use crate::solve::incidence::{prepare_face_configuration_domains, FaceFactorGraph};
+use crate::solve::mesh_quotient::MeshFaceEndpointConfigurations;
 
 #[test]
 fn incidence_face_configuration_support_retains_shared_edge_correlations() {
@@ -75,6 +76,58 @@ fn incidence_face_configuration_support_propagates_across_a_factor_chain() {
             .expect("prune face configuration support")
     );
     assert_eq!(optional[0], vec![vec![(0, [0, 1])]]);
+}
+
+/// Three faces share one edge, and face 0 loses a configuration while the arc
+/// from face 2 to face 0 is still queued.
+fn domains_with_a_repeated_arc() -> Vec<MeshFaceEndpointConfigurations> {
+    vec![
+        vec![vec![(0, [0, 1])], vec![(0, [0, 2])]],
+        vec![vec![(0, [0, 1])]],
+        vec![vec![(0, [0, 1])]],
+    ]
+}
+
+#[test]
+fn incidence_face_configuration_support_charges_each_repeated_arc() {
+    catia_test_context!(ctx);
+    let prune = |limit| {
+        let mut domains = domains_with_a_repeated_arc();
+        let budget = WorkBudget::new(limit);
+        assert!(
+            prune_face_configuration_support(&ctx, &mut domains, &budget)
+                .expect("prune face configuration support")
+        );
+        (domains[0].len(), budget.exhausted())
+    };
+
+    // The arc that shrinks face 0 owes 5 units. The five other arcs and the
+    // repeated arc owe 3 units each.
+    assert_eq!(prune(23), (1, false));
+    assert_eq!(prune(22), (1, true));
+}
+
+#[test]
+fn face_factor_propagation_charges_each_repeated_arc() {
+    catia_test_context!(ctx);
+    let graph = FaceFactorGraph::compile(
+        &ctx,
+        &domains_with_a_repeated_arc(),
+        &WorkBudget::new(MAX_MESH_CONSTRAINT_OPERATIONS),
+    )
+    .expect("compile the face factor graph")
+    .expect("the graph is within its budget");
+    let propagate = |limit| {
+        let mut active = graph.full_state(&ctx).expect("full configuration state");
+        let budget = WorkBudget::new(limit);
+        let propagated = graph.propagate_all(&mut active, &budget);
+        (propagated, active[0].clone(), budget.exhausted())
+    };
+
+    // The arc that shrinks face 0 owes 2 units. The five other arcs and the
+    // two repeated arcs owe 1 unit each.
+    assert_eq!(propagate(9), (Some(true), vec![1], false));
+    assert_eq!(propagate(8), (None, vec![1], true));
 }
 
 #[test]

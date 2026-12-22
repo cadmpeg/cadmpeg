@@ -19,6 +19,7 @@ use super::{
 #[cfg(test)]
 use crate::families::standard::topology::EdgeBoundaryLayout;
 use crate::families::standard::topology::EdgeRow;
+use crate::solve::charge_steps;
 use crate::solve::mesh_gauge::{
     canonicalize_complete_endpoint_pairs, canonicalize_endpoint_relation_state,
     mesh_candidates_equivalent, MeshCandidateGauge,
@@ -425,28 +426,36 @@ pub(super) fn propagate_endpoint_relation_domains(
             }
         }
         let mut queue = VecDeque::new();
-        let mut queued = HashSet::new();
+        let mut revisions = vec![0usize; domains.len()];
+        let mut evaluated = HashMap::new();
         if first_pass && dirty_faces.is_empty() {
             for (face, arcs) in constraints.arcs.iter().enumerate() {
                 for arc in 0..arcs.len() {
                     queue.push_back((face, arc));
-                    queued.insert((face, arc));
                 }
             }
         } else {
             for face in dirty_faces.drain(..) {
-                for &incoming in &constraints.incoming[face] {
-                    if queued.insert(incoming) {
-                        queue.push_back(incoming);
-                    }
-                }
+                queue.extend(&constraints.incoming[face]);
             }
         }
         first_pass = false;
         while let Some((face, arc_index)) = queue.pop_front() {
-            queued.remove(&(face, arc_index));
             let arc = &constraints.arcs[face][arc_index];
             let neighbor_active = &active[arc.neighbor];
+            // Every choice left by the last evaluation keeps its support until
+            // the neighbor changes, so a repeat owes only its charges.
+            let revision = revisions[arc.neighbor];
+            if evaluated.insert((face, arc_index), revision) == Some(revision) {
+                if !charge_steps(
+                    budget,
+                    domains[face].len(),
+                    work_units(neighbor_active.len()),
+                ) {
+                    return Ok(false);
+                }
+                continue;
+            }
             let before = domains[face].len();
             domains[face].retain(|choice| {
                 let Some(supports) = arc.supports.get(choice.id) else {
@@ -471,14 +480,12 @@ pub(super) fn propagate_endpoint_relation_domains(
                 active[face][choice.id / 64] |= 1u64 << (choice.id % 64);
             }
             changed = true;
-            for &incoming in constraints.incoming[face]
-                .iter()
-                .filter(|&&(source, _)| source != arc.neighbor)
-            {
-                if queued.insert(incoming) {
-                    queue.push_back(incoming);
-                }
-            }
+            revisions[face] += 1;
+            queue.extend(
+                constraints.incoming[face]
+                    .iter()
+                    .filter(|&&(source, _)| source != arc.neighbor),
+            );
         }
         // A pair present with one value in every surviving choice of one face
         // is a forced edge relation, even when the face still has assignment
@@ -1536,6 +1543,48 @@ fn endpoint_relation_requires_one_joint_support_for_all_shared_edges() {
             .collect::<Vec<_>>(),
         vec![1]
     );
+}
+
+#[test]
+fn endpoint_relation_propagation_charges_each_repeated_arc() {
+    catia_test_context!(ctx);
+    let choice = |id, pair| MeshEndpointRelationChoice {
+        id,
+        selection: MeshEndpointRelationSelection::Enumerated {
+            assignments: vec![id],
+            edge_pairs: vec![(0, pair)],
+        },
+    };
+    let domains = vec![
+        vec![choice(0, [0, 1]), choice(1, [0, 2])],
+        vec![choice(0, [0, 1])],
+        vec![choice(0, [0, 1])],
+    ];
+    let constraints = build_endpoint_relation_constraints(
+        &ctx,
+        &domains,
+        &WorkBudget::new(MAX_MESH_CONSTRAINT_OPERATIONS),
+    )
+    .expect("build endpoint relation constraints")
+    .expect("shared-edge relation constraints should build");
+    let propagate = |limit| {
+        let budget = WorkBudget::new(limit);
+        let propagated = propagate_endpoint_relation_domains(
+            &ctx,
+            &mut domains.clone(),
+            &mut [None],
+            &constraints,
+            &budget,
+        )
+        .expect("propagate endpoint relation domains");
+        (propagated, budget.exhausted())
+    };
+
+    // The first pass owes 4 units for its choices, 2 for the arc that shrinks
+    // face 0, 5 for the other arcs, 1 for the arc queued twice, and 3 for the
+    // forced pairs. The second pass owes 3 + 3.
+    assert_eq!(propagate(21), (true, false));
+    assert_eq!(propagate(20), (false, true));
 }
 
 #[test]

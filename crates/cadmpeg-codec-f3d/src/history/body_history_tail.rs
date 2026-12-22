@@ -1433,13 +1433,21 @@ fn attribute_only(
 }
 
 /// The record revision of each slot after a state of one history, replayed
-/// oldest first. A request for a state older than the last one replays from
-/// the oldest state.
+/// oldest first.
+///
+/// A request pays for a replay that holds one state at a time: from the state
+/// last asked for, or from the oldest state when the request is for an older
+/// one. `charged` counts the states that this replay has paid for. What the
+/// maps hold changes no charge.
 struct Revisions<'h> {
     nodes: FastMap<i64, Option<i64>>,
     history: &'h AsmHistory,
     ranks: FastMap<*const AsmDeltaState, usize>,
     order: Vec<usize>,
+    /// The work to replay the state of each rank, `None` without a transition.
+    costs: Vec<Option<usize>>,
+    charged: usize,
+    /// The states that `versions` holds.
     applied: usize,
     versions: FastMap<i64, i64>,
     ahead: Option<RevisionChanges>,
@@ -1486,10 +1494,21 @@ impl<'h> Revisions<'h> {
                 Some((std::ptr::from_ref(history.states().get(index)?), rank))
             })
             .collect();
+        let costs = order
+            .iter()
+            .map(|&index| {
+                let delta = history.states().get(index)?.transition.as_ref()?;
+                Some(work_units(
+                    delta.records.deleted.len() + delta.record_revisions.len(),
+                ))
+            })
+            .collect();
         Self {
             history,
             ranks,
             order,
+            costs,
+            charged: 0,
             applied: 0,
             versions: FastMap::default(),
             ahead: None,
@@ -1497,20 +1516,30 @@ impl<'h> Revisions<'h> {
         }
     }
 
-    /// The transition of the state of rank `rank`, paid for from `work`.
-    fn transition(&self, rank: usize, work: &WorkBudget) -> Option<&'h AsmHistoricalTransition> {
+    fn transition(&self, rank: usize) -> Option<&'h AsmHistoricalTransition> {
         let index = *self.order.get(rank)?;
-        let delta = self.history.states().get(index)?.transition.as_ref()?;
-        work.charge_by(work_units(
-            delta.records.deleted.len() + delta.record_revisions.len(),
-        ))
-        .then_some(delta)
+        self.history.states().get(index)?.transition.as_ref()
     }
 
-    /// The revisions after `state`. `None` when `state` is not in the chain,
-    /// a state up to it has no transition, or `work` runs out.
-    fn at(&mut self, state: &AsmDeltaState, work: &WorkBudget) -> Option<StateRevisions<'_>> {
-        let rank = *self.ranks.get(&std::ptr::from_ref(state))?;
+    /// Pays for a request for the state of rank `rank`. `None` when a state up
+    /// to it has no transition or `work` runs out; the states before that one
+    /// stay paid.
+    fn charge(&mut self, rank: usize, work: &WorkBudget) -> Option<()> {
+        if self.charged > rank + 1 {
+            self.charged = 0;
+        }
+        while self.charged <= rank {
+            let cost = (*self.costs.get(self.charged)?)?;
+            if !work.charge_by(cost) {
+                return None;
+            }
+            self.charged += 1;
+        }
+        Some(())
+    }
+
+    /// Brings `versions` to the state of rank `rank`, which is paid for.
+    fn replay(&mut self, rank: usize) -> Option<()> {
         if self.applied > rank + 1 {
             self.applied = 0;
             self.versions.clear();
@@ -1529,7 +1558,7 @@ impl<'h> Revisions<'h> {
                 self.applied = ahead.end;
                 continue;
             }
-            let delta = self.transition(self.applied, work)?;
+            let delta = self.transition(self.applied)?;
             for slot in &delta.records.deleted {
                 self.versions.remove(slot);
             }
@@ -1541,6 +1570,15 @@ impl<'h> Revisions<'h> {
             );
             self.applied += 1;
         }
+        Some(())
+    }
+
+    /// The revisions after `state`. `None` when `state` is not in the chain,
+    /// a state up to it has no transition, or `work` runs out.
+    fn at(&mut self, state: &AsmDeltaState, work: &WorkBudget) -> Option<StateRevisions<'_>> {
+        let rank = *self.ranks.get(&std::ptr::from_ref(state))?;
+        self.charge(rank, work)?;
+        self.replay(rank)?;
         Some(StateRevisions {
             versions: &self.versions,
             ahead: None,
@@ -1548,20 +1586,26 @@ impl<'h> Revisions<'h> {
     }
 
     /// The revisions after `state`, held as the changes since `before`, so
-    /// that a later request for `before` replays nothing. `None` as for
-    /// [`Self::at`].
+    /// that a later request for `before` replays nothing. The result and the
+    /// charges are those of [`Self::at`] for `state`.
     fn after(
         &mut self,
         before: &AsmDeltaState,
         state: &AsmDeltaState,
         work: &WorkBudget,
     ) -> Option<StateRevisions<'_>> {
-        let first = *self.ranks.get(&std::ptr::from_ref(before))? + 1;
-        let end = *self.ranks.get(&std::ptr::from_ref(state))? + 1;
-        if end <= first {
+        let rank = *self.ranks.get(&std::ptr::from_ref(state))?;
+        let Some(before) = self
+            .ranks
+            .get(&std::ptr::from_ref(before))
+            .copied()
+            .filter(|before| *before < rank)
+        else {
             return self.at(state, work);
-        }
-        self.at(before, work)?;
+        };
+        self.charge(rank, work)?;
+        self.replay(before)?;
+        let (first, end) = (before + 1, rank + 1);
         if !self
             .ahead
             .as_ref()
@@ -1569,7 +1613,7 @@ impl<'h> Revisions<'h> {
         {
             let mut slots = FastMap::default();
             for rank in first..end {
-                let delta = self.transition(rank, work)?;
+                let delta = self.transition(rank)?;
                 slots.extend(delta.records.deleted.iter().map(|slot| (*slot, None)));
                 slots.extend(
                     delta
