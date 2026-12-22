@@ -36,6 +36,7 @@ mod fusion_extent_planes;
 mod fusion_extrude_distance_sign;
 mod fusion_extrude_extents;
 mod fusion_extrude_start_offset;
+mod fusion_extrude_through_all;
 mod fusion_gated_occurrence_carriers;
 mod fusion_hidden_contained;
 mod fusion_join_participants;

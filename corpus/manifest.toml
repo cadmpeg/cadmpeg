@@ -3802,6 +3802,54 @@ sha256 = "68162542265e21c962eb98c71fd905fce72c21068f8f8dfd8b6ac59cba27434c"
 notes = "CC0 Part Design. A Box primitive turned 90 degrees about z, and a Cylinder primitive (diameter 12 mm, height 18 mm, new body) on the XY plane with its base centre at (-40, -10, 0) mm. The cylinder scope is the prefixed 489-byte five-reference form; its support is a version-16 placement construction."
 
 [[file]]
+filename = "f3d/extrude_cut_distance_and_through_all.f3d"
+format = "f3d"
+dialect = "f3d:manifest-3-2-0-0"
+author = "ZorbaTHut"
+authoring_app = "Autodesk Fusion"
+authoring_app_version = "2706.1.17"
+acquisition_date = "2026-12-21"
+license = "CC0-1.0"
+sha256 = "e6b20ee571dbf7fefbd87c180e500fb8001b6085954d1a786c98478833e2f994"
+notes = "CC0 Fusion API save. A 40 x 30 x 10 mm box. A 10 mm square cut by a distance on side one and through all on side two."
+
+[[file]]
+filename = "f3d/extrude_cut_through_all.f3d"
+format = "f3d"
+dialect = "f3d:manifest-3-2-0-0"
+author = "ZorbaTHut"
+authoring_app = "Autodesk Fusion"
+authoring_app_version = "2706.1.17"
+acquisition_date = "2026-12-21"
+license = "CC0-1.0"
+sha256 = "8a9642dc869ce46d0280781c8a85cff7d5f625612d743815f107eb2c69620750"
+notes = "CC0 Fusion API save. A 40 x 30 x 10 mm box. A 10 mm square on XY cut through all along +Z; the body group is reference 4 of the Extrude scope."
+
+[[file]]
+filename = "f3d/extrude_cut_through_all_both_sides.f3d"
+format = "f3d"
+dialect = "f3d:manifest-3-2-0-0"
+author = "ZorbaTHut"
+authoring_app = "Autodesk Fusion"
+authoring_app_version = "2706.1.17"
+acquisition_date = "2026-12-21"
+license = "CC0-1.0"
+sha256 = "43d7404d4c9de4612f1b7b2d80c7b931d22dc3f39058e329df4124d81a071def"
+notes = "CC0 Fusion API save. A 40 x 30 x 10 mm box. A 10 mm square on a plane at z = 5 mm cut through all on both sides."
+
+[[file]]
+filename = "f3d/extrude_cut_through_all_offset_start.f3d"
+format = "f3d"
+dialect = "f3d:manifest-3-2-0-0"
+author = "ZorbaTHut"
+authoring_app = "Autodesk Fusion"
+authoring_app_version = "2706.1.17"
+acquisition_date = "2026-12-21"
+license = "CC0-1.0"
+sha256 = "8daf1311856e32352363e15fcded5e81c331cb63939738b45a24640143d053ff"
+notes = "CC0 Fusion API save. A 40 x 30 x 10 mm box. A 10 mm square on the top face cut through all along -Z from a start offset of -4 mm; the body group is reference 5 of the Extrude scope."
+
+[[file]]
 filename = "f3d/box_neg.f3d"
 format = "f3d"
 dialect = "f3d:manifest-3-2-0-0"
@@ -3956,6 +4004,18 @@ acquisition_date = "2026-12-21"
 license = "CC0-1.0"
 sha256 = "a60bacc4ff589a8d7cb6404f3d4fd95e9137cbe430b3ad757eeee313606e80c9"
 notes = "CC0 Fusion API save. A circle of radius 4 mm on a plane at z = 5 mm cut through a 10 mm box on both sides with tapers of 5 and -5 degrees."
+
+[[file]]
+filename = "f3d/extrude_to_body.f3d"
+format = "f3d"
+dialect = "f3d:manifest-3-2-0-0"
+author = "ZorbaTHut"
+authoring_app = "Autodesk Fusion"
+authoring_app_version = "2706.1.17"
+acquisition_date = "2026-12-21"
+license = "CC0-1.0"
+sha256 = "b161edf45b5cac833d5f3fe184bcbf09c394a926920b40f340ddc231633afc96"
+notes = "CC0 Fusion API save. A 40 x 30 x 10 mm box. A 10 mm square on a plane at z = 20 mm extruded as a new body to the box, a to-object extent whose target is a body."
 
 [[file]]
 filename = "f3d/extrude_to_face_plus2.f3d"

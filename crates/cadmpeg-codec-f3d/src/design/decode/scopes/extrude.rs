@@ -1557,6 +1557,10 @@ fn exact_current_extrude_prologue_with(
     }
     let first_side_target_ordinal = final_slot_reference.and_then(|record_index| {
         let scope_reference_ordinal = View::u32_le_at(bytes, extent_cursor)?;
+        // A through-all side and its control word have the bytes of this form.
+        if scope_reference_ordinal == THROUGH_ALL {
+            return None;
+        }
         let ordinal = usize::try_from(scope_reference_ordinal).ok()?;
         if reference_members.get(ordinal) != Some(&record_index)
             || bytes.get(extent_cursor.checked_add(extrude_target::ZERO_SEPARATOR)?) != Some(&0)
@@ -1663,12 +1667,13 @@ fn exact_current_extrude_prologue_with(
     } else {
         let second_side_extent_offset =
             first_side_extent_offset.checked_add(extrude_extent_pair::SECOND_SIDE_EXTENT)?;
-        if bytes.get(
-            first_side_extent_offset.checked_add(extrude_extent_pair::ZERO_RUN_5)?
-                ..first_side_extent_offset.checked_add(extrude_extent_pair::TARGET_OPTION)?,
-        )? != [0; 5]
-            && tapered_tail.is_none()
-        {
+        let separator =
+            bytes.get(first_side_extent_offset.checked_add(extrude_extent_pair::SEPARATOR)?)?;
+        let control = View::u32_le_at(
+            bytes,
+            first_side_extent_offset.checked_add(extrude_extent_pair::CONTROL)?,
+        )?;
+        if *separator != 0 || !side_control_admitted(first_side_extent, control) {
             return None;
         }
         second_side_extent_offset
@@ -1905,9 +1910,16 @@ pub(crate) fn is_tapered_through_all(prologue: DesignExtrudePrologue) -> bool {
     )
 }
 
+const THROUGH_ALL: u32 = 4;
+
+/// Whether a side of extent `extent` can store the control word `control`.
+fn side_control_admitted(extent: u32, control: u32) -> bool {
+    control == 0 || (extent == THROUGH_ALL && control == 2)
+}
+
 /// The fields after the second-side value of a two-sided or symmetric
-/// distance first side: six zero bytes, the nullable side-two taper slot, one
-/// zero byte, and the measurement word.
+/// distance first side: two zero bytes, the control word of the second side,
+/// the nullable side-two taper slot, one zero byte, and the measurement word.
 fn extrude_distance_tail(
     bytes: &[u8],
     (target_option, target_option_offset): (u32, usize),
@@ -1917,8 +1929,14 @@ fn extrude_distance_tail(
     direction: u32,
 ) -> Option<DesignExtrudeDistanceTail> {
     let gap = second_side_extent_offset.checked_add(4)?;
-    let mut at = gap.checked_add(6)?;
-    if bytes.get(gap..at)? != [0; 6] {
+    let control_offset = gap.checked_add(2)?;
+    let mut at = control_offset.checked_add(4)?;
+    if bytes.get(gap..control_offset)? != [0; 2]
+        || !side_control_admitted(
+            View::u32_le_at(bytes, second_side_extent_offset)?,
+            View::u32_le_at(bytes, control_offset)?,
+        )
+    {
         return None;
     }
     match bytes.get(at)? {

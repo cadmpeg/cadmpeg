@@ -70,6 +70,18 @@ Built through the Fusion API in Fusion `2706.1.17` to test a Join whose particip
 | `join_absorbs_new_body_control.f3d` | Join with participant bodies set to the plate only | 2 | `4054` (plate), `125` (block) | — | Block stays separate |
 | `join_absorbs_new_body_mirror.f3d` | `join_absorbs_new_body.f3d` plus feature Mirror of `Extrude2` and `Extrude3` across `x = 25 mm` | 1 | `4322` | 24 | `Mirror1.bodies` is the plate |
 
+### Through-all extents
+
+Built through the Fusion API in Fusion `2706.1.17` on a `40 × 30 × 10 mm` box (`12000 mm³`). Each `Extrude2` uses a `10 × 10 mm` square.
+
+| File | `Extrude2` | Result volume (mm³) |
+| --- | --- | ---: |
+| `extrude_cut_through_all.f3d` | Cut through all along `+Z` from `z = 0` | `11000` |
+| `extrude_cut_through_all_offset_start.f3d` | Cut through all along `−Z` from the top face with a start offset of `−4 mm` | `11400` |
+| `extrude_cut_through_all_both_sides.f3d` | Cut through all on both sides of a plane at `z = 5 mm` | `11000` |
+| `extrude_cut_distance_and_through_all.f3d` | Cut by `3 mm` on side one and through all on side two, from the top face | `11000` |
+| `extrude_to_body.f3d` | New body from a plane at `z = 20 mm` to the box | `12000` and `1000` |
+
 ### One-sided Extrude distance sign
 
 Built through the Fusion API in Fusion `2706.1.17`. `Extrude1` creates a `20 × 20 × 10 mm` box from `z = 0..10 mm`. `Sketch2` contains a radius-`3 mm` circle at `(10, 10) mm` with sketch normal `+Z`. `Extrude2` cuts that circle with a one-sided distance and the box as its participant body. The API folds `NegativeExtentDirection` into the distance expression as `-( expr )`. A cut that removes material leaves `3830.354 mm³`; a cut that misses produces the warning `"No target body"` and leaves `4000 mm³`.
