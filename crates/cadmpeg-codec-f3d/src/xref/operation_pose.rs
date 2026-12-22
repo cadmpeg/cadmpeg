@@ -48,6 +48,9 @@ pub(super) struct DirectPose {
 enum ParsedTable {
     Pose(DirectPose),
     Removed,
+    /// A table with no entries, such as that of the root instance: it states
+    /// no pose.
+    Empty,
 }
 
 /// Grammar of an operation table between its name and its entry run.
@@ -92,7 +95,7 @@ const EMPTY_PATH_ORDINAL_FIELD: u8 = 3;
 pub(super) fn parse(body: &[u8]) -> Option<DirectPose> {
     match parse_table(body)? {
         ParsedTable::Pose(pose) => Some(pose),
-        ParsedTable::Removed => None,
+        ParsedTable::Removed | ParsedTable::Empty => None,
     }
 }
 
@@ -121,7 +124,7 @@ pub(crate) fn direct_table_targets<'a>(
         .into_iter()
         .filter_map(|(version, body)| match parse_version(body, version)? {
             ParsedTable::Pose(pose) => Some(pose),
-            ParsedTable::Removed => None,
+            ParsedTable::Removed | ParsedTable::Empty => None,
         })
         .map(|pose| pose.target_record_index)
         .collect()
@@ -222,9 +225,11 @@ fn parse_header(body: &[u8], form: TableForm) -> Option<TableHeader> {
 
 fn parse_form(body: &[u8], form: TableForm) -> Option<ParsedTable> {
     let header = parse_header(body, form)?;
-    let target_record_index = *header.path_record_indices.last()?;
     let (cursor, entries) = parse_entries(body, header.next_offset)?;
-    let last = entries.last()?;
+    let Some(last) = entries.last() else {
+        return Some(ParsedTable::Empty);
+    };
+    let target_record_index = *header.path_record_indices.last()?;
     if cursor != entries.len().checked_sub(1) {
         return None;
     }
@@ -609,7 +614,7 @@ fn register(
     let parsed = version.and_then(|version| parse_version(body, version));
     let pose = match parsed {
         Some(ParsedTable::Pose(pose)) => pose,
-        Some(ParsedTable::Removed) => return Ok(()),
+        Some(ParsedTable::Removed | ParsedTable::Empty) => return Ok(()),
         None => {
             table.native += 1;
             return Ok(());
