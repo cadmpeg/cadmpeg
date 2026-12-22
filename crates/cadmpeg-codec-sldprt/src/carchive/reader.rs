@@ -397,6 +397,15 @@ const CSTRING_MARKER: [u8; 3] = [0xff, 0xfe, 0xff];
 /// The length of a class tag word.
 const TAG_LEN: usize = 2;
 
+/// The word that opens a long class tag or a long back-reference; a u32 follows it.
+const LONG_TAG_WORD: u16 = 0x7fff;
+
+/// The bit of that u32 that a long class tag sets.
+const LONG_CLASS_TAG_BIT: u32 = 0x8000_0000;
+
+/// The bytes of a long class tag or a long back-reference.
+const LONG_TAG_LEN: usize = 6;
+
 /// The bytes of a class's body opening that identify the class: the six bytes after the name of its
 /// declaration, and after the tag of an object of it.
 const OPENING_BYTES: usize = 6;
@@ -418,6 +427,12 @@ enum PassedIndices {
 
 /// The length of a class declaration's fixed head: `ff ff`, the schema u16 and the name length u16.
 const DECLARATION_HEAD: usize = 6;
+
+/// The end of the name of an identity hop's class.
+const HOP_CLASS_SUFFIX: &str = "IdRep_c";
+
+/// The class of the identity inside a hop.
+const HOP_IDENTITY_CLASS: &str = "moFR_c";
 
 /// The shortest class name a declaration carries.
 const SHORTEST_CLASS_NAME: usize = 3;
@@ -1409,6 +1424,20 @@ impl<'b> Reader<'b> {
                     at = end;
                     continue;
                 }
+            } else if word == LONG_TAG_WORD && at + LONG_TAG_LEN <= to {
+                let index = View::u32_le_at(bytes, at + TAG_LEN).ok_or(Stop::End(at))?;
+                if index & LONG_CLASS_TAG_BIT == 0 {
+                    if (1..self.counter).contains(&index) {
+                        // A long back-reference: its index opens no object.
+                        at += LONG_TAG_LEN;
+                        continue;
+                    }
+                } else if let Some(class) = self.known.get(&(index & !LONG_CLASS_TAG_BIT)).cloned()
+                {
+                    self.count_skipped_object(class, at)?;
+                    at += LONG_TAG_LEN;
+                    continue;
+                }
             } else if word & CLASS_TAG_BIT != 0 && at + 2 * TAG_LEN <= to {
                 let class = self.known.get(&u32::from(word & !CLASS_TAG_BIT)).cloned();
                 let next = View::u16_le_at(bytes, at + TAG_LEN).ok_or(Stop::End(at))?;
@@ -1426,7 +1455,8 @@ impl<'b> Reader<'b> {
     /// Whether the class tag of `class` at `at`, followed by the word `next`, opens an object. What follows the tag is
     /// the first field of the object's body: a null pointer, a back-reference to an object that exists (a number below
     /// the map counter), a count or a flag (a number below [`FIELD_WORD_CEILING`]), the tag of a class that the map
-    /// holds (a nested object), a class declaration, or the `CString` of a named object. A `moPMarkRecord_c` opens
+    /// holds (a nested object), a class declaration, or the `CString` of a named object. An identity hop opens with a
+    /// back-reference of any size to its owner, and its `moFR_c` follows. A `moPMarkRecord_c` opens
     /// with its mark, a number of any size, so a number below [`DATA_WORD_FLOOR`] follows its tag whatever the
     /// counter is. Any other word is data that only looks like a tag: a tag word is followed by a class that exists,
     /// so a word with bit 15 set that names none, or a number that no object index can hold, cannot follow an
@@ -1435,7 +1465,12 @@ impl<'b> Reader<'b> {
         if next & CLASS_TAG_BIT == 0 {
             return next < FIELD_WORD_CEILING
                 || (next < DATA_WORD_FLOOR
-                    && (class == MARK_RECORD_CLASS || u32::from(next) < self.counter));
+                    && (class == MARK_RECORD_CLASS || u32::from(next) < self.counter))
+                || (class.ends_with(HOP_CLASS_SUFFIX)
+                    && u32::from(next) < self.counter
+                    && self
+                        .tagged_class_at(at + 2 * TAG_LEN)
+                        .is_some_and(|inner| &**inner == HOP_IDENTITY_CLASS));
         }
         if next == NEW_CLASS_WORD {
             return skipped_declaration_end(self.b, at + TAG_LEN, self.b.len()).is_some();
