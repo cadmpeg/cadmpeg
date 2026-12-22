@@ -503,6 +503,12 @@ pub(crate) enum F3dLossCode {
     /// the one body that the transition into the state of its creating scope
     /// inserts.
     FeatureBodyTailSlotAssumed,
+    /// A `SurfaceDeleteFace` member selects the face that the first prefix
+    /// operand of its recipe names, because no complete boundary binds.
+    FeatureSurfaceDeleteFaceFirstOperandAssumed,
+    /// No complete transition interval shows that a `SurfaceDeleteFace`
+    /// deletes the faces that its member selects.
+    FeatureSurfaceDeleteFaceUnconfirmed,
     /// A native operation value cannot be stated in the design layer.
     FeatureNativeValueOmitted,
     /// The Extrude prologue fails admission of its controls or extent.
@@ -1766,6 +1772,10 @@ impl F3dLossCode {
             Self::FeatureBodyTailUnbound => "feature.body-tail-unbound",
             Self::FeaturePickStateUnstored => "feature.pick-state-unstored",
             Self::FeatureBodyTailSlotAssumed => "feature.body-tail-slot-assumed",
+            Self::FeatureSurfaceDeleteFaceFirstOperandAssumed => {
+                "feature.surface-delete-face-first-operand-assumed"
+            }
+            Self::FeatureSurfaceDeleteFaceUnconfirmed => "feature.surface-delete-face-unconfirmed",
             Self::FeatureNativeValueOmitted => "feature.native-value-omitted",
             Self::FeatureExtrudePrologueUnparsed => "feature.extrude-prologue-unparsed",
             Self::FeatureRectangularPatternDirectionRecordDisagrees => {
@@ -2708,6 +2718,8 @@ impl F3dLossCode {
             | Self::FeatureBodyTailUnbound
             | Self::FeaturePickStateUnstored
             | Self::FeatureBodyTailSlotAssumed
+            | Self::FeatureSurfaceDeleteFaceFirstOperandAssumed
+            | Self::FeatureSurfaceDeleteFaceUnconfirmed
             | Self::FeatureNativeValueOmitted
             | Self::FeatureExtrudePrologueUnparsed
             | Self::FeatureRectangularPatternDirectionRecordDisagrees
@@ -3342,6 +3354,8 @@ impl F3dLossCode {
             | Self::FeatureBodyTailUnbound
             | Self::FeaturePickStateUnstored
             | Self::FeatureBodyTailSlotAssumed
+            | Self::FeatureSurfaceDeleteFaceFirstOperandAssumed
+            | Self::FeatureSurfaceDeleteFaceUnconfirmed
             | Self::FeatureNativeValueOmitted
             | Self::FeatureExtrudePrologueUnparsed
             | Self::FeatureRectangularPatternDirectionRecordDisagrees
@@ -4146,6 +4160,8 @@ mod tests {
                 "feature.body-tail-unbound",
                 "feature.pick-state-unstored",
                 "feature.body-tail-slot-assumed",
+                "feature.surface-delete-face-first-operand-assumed",
+                "feature.surface-delete-face-unconfirmed",
                 "feature.native-value-omitted",
                 "feature.extrude-prologue-unparsed",
                 "feature.rectangular-pattern-direction-record-disagrees",

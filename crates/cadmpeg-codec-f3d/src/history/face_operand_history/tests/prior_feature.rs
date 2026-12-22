@@ -7,6 +7,7 @@ use crate::history_records::{
     AsmDeltaState, AsmHistoricalCoedge, AsmHistoricalEdge, AsmHistoricalPersistentSubentityTag,
     AsmHistoricalRelation, AsmHistoricalTopology, AsmHistory,
 };
+use crate::loss::F3dLossCode;
 use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
 use crate::records::topology::body_recipe::AsmHistoricalEntityKind;
 use crate::records::topology::face::{DesignFaceOperand, DesignFaceRecipeNode};
@@ -237,9 +238,15 @@ fn check_profile_binding(missing_transition: bool, complete_boundary: bool) {
 }
 
 /// The faces that an operand of a `SurfaceDeleteFace` selects when the
-/// operation deletes `deleted`. The first prefix operand names face 100, face
-/// 103 is the one face that no reference names, and one node is unread.
-fn removed_faces(deleted: i64) -> DesignFaceOperand {
+/// operation deletes `deleted`, with the codes of its losses. The first prefix
+/// operand names face 100. Without `complete`, face 103 is the one face that
+/// no reference names, and one node is unread. Without `linked`, no state
+/// chain joins the state to the one before it.
+fn removed_faces(
+    deleted: i64,
+    complete: bool,
+    linked: bool,
+) -> (DesignFaceOperand, Vec<cadmpeg_ir::report::loss::LossKind>) {
     let mut previous = topology();
     for face in 0..4 {
         previous
@@ -267,8 +274,10 @@ fn removed_faces(deleted: i64) -> DesignFaceOperand {
         .persistent_subentity_tags
         .retain(|tag| tag.entity_ref != deleted);
     let mut operand = operand();
-    operand.recipe_nodes.pop();
-    operand.recipe_references.truncate(3);
+    if !complete {
+        operand.recipe_nodes.pop();
+        operand.recipe_references.truncate(3);
+    }
     operand.candidate_faces = vec![crate::ids::brep_face_id(103)];
     operand.unreferenced_candidate_faces = operand.candidate_faces.clone();
     let scope = DesignParameterScope::empty(
@@ -291,14 +300,20 @@ fn removed_faces(deleted: i64) -> DesignFaceOperand {
             (earlier, Some(previous.clone()), Vec::new()),
         ],
     );
+    let unlinked = state(3);
     let histories = Vec::new();
     let held = crate::history_records::HeldTopologies::new(&histories);
+    let mut withdrawals = Withdrawals::default();
     bind_historical_face_operand_candidates(
         &mut operand,
         &FaceOperandTransition {
             scope: &scope,
             history: &history,
-            state: &history.states()[0],
+            state: if linked {
+                &history.states()[0]
+            } else {
+                &unlinked
+            },
             previous: &history.states()[1],
             topology: &previous,
             held: &held,
@@ -306,24 +321,60 @@ fn removed_faces(deleted: i64) -> DesignFaceOperand {
         &[super::group(0x10_0000_0000, 21, 10)],
         &crate::history_records::fast_map::FastMap::default(),
         &mut FaceOperandCaches::default(),
-        &mut Withdrawals::default(),
+        &mut withdrawals,
     )
     .unwrap();
-    operand
+    let codes = withdrawals
+        .losses
+        .into_iter()
+        .map(|loss| loss.code)
+        .collect();
+    (operand, codes)
 }
 
 #[test]
 fn a_surface_delete_face_selects_the_deleted_face_that_its_recipe_names_first() {
-    let operand = removed_faces(100);
+    let (operand, losses) = removed_faces(100, false, true);
     assert_eq!(operand.resolved_face_slots, [100]);
     assert!(operand.preceding_candidate_faces.is_empty());
+    assert_eq!(
+        losses,
+        [F3dLossCode::FeatureSurfaceDeleteFaceFirstOperandAssumed.kind()]
+    );
+}
+
+#[test]
+fn a_surface_delete_face_keeps_the_deleted_face_of_its_complete_boundary() {
+    let (operand, losses) = removed_faces(100, true, true);
+    assert_eq!(operand.resolved_face_slots, [100]);
+    assert!(losses.is_empty(), "{losses:?}");
 }
 
 #[test]
 fn a_surface_delete_face_selects_no_face_that_the_operation_keeps() {
-    let operand = removed_faces(101);
-    assert!(operand.resolved_face_slots.is_empty());
-    assert!(operand.preceding_candidate_faces.is_empty());
+    for complete in [false, true] {
+        let (operand, losses) = removed_faces(101, complete, true);
+        assert!(operand.resolved_face_slots.is_empty());
+        assert!(operand.preceding_candidate_faces.is_empty());
+        assert!(losses.is_empty(), "{losses:?}");
+    }
+}
+
+#[test]
+fn a_surface_delete_face_without_a_transition_reports_its_unconfirmed_face() {
+    let unconfirmed = F3dLossCode::FeatureSurfaceDeleteFaceUnconfirmed.kind();
+    let (operand, losses) = removed_faces(100, true, false);
+    assert_eq!(operand.resolved_face_slots, [100]);
+    assert_eq!(losses, [unconfirmed.clone()]);
+    let (operand, losses) = removed_faces(100, false, false);
+    assert_eq!(operand.resolved_face_slots, [100]);
+    assert_eq!(
+        losses,
+        [
+            F3dLossCode::FeatureSurfaceDeleteFaceFirstOperandAssumed.kind(),
+            unconfirmed
+        ]
+    );
 }
 
 #[test]
