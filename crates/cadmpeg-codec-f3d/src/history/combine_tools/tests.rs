@@ -1,0 +1,303 @@
+// SPDX-License-Identifier: Apache-2.0
+
+use super::bind_combine_tools;
+use crate::history_records::{
+    AsmDeltaState, AsmHistoricalBodyDesignLink, AsmHistoricalTopology, AsmHistory,
+};
+use crate::records::bodies::{DesignBodyBinding, DesignBodyBindingWire};
+use crate::records::feature::combine::{
+    BooleanKind, DesignCombineBodySelection, DesignCombineDestination, DesignCombineForm,
+    DesignCombineOperation, DesignCombineTools,
+};
+use crate::records::feature::scope::{
+    DesignFeatureKind, DesignParameterScope, DesignScopePayloadMut,
+};
+use crate::records::identity::RecordedValue;
+use crate::records::recipes::{
+    ConstructionRecipe, ConstructionRecipeDesign, ConstructionRecipeKind,
+    ConstructionRecipeSelector, DesignComponentNamingSpace,
+};
+use crate::records::topology::body_recipe::{
+    DesignBodyRecipeOperand, DesignBodyRecipeOperandDraft, DesignBodyRecipeReference,
+    DesignComponentBody, DesignOperandOwner,
+};
+
+const STREAM: &str = "f3d:Design/BulkStream.dat";
+const CONTEXTS: [&str; 2] = [
+    "11111111-1111-1111-1111-111111111111",
+    "22222222-2222-2222-2222-222222222222",
+];
+const TARGET: u32 = 101;
+const TOOL: u32 = 201;
+
+/// The last design link of each body: the body slot, the Design id and the
+/// Design reference.
+type Links<'a> = &'a [(i64, &'a str, i64)];
+
+/// The history of the BREP stream `source` with one state for each entry of
+/// `states`, newest first: the state id and the last design link of each body.
+fn history(source: &str, states: &[(i64, Links<'_>)]) -> AsmHistory {
+    crate::test_support::history::history(
+        format!("f3d:Design/Breps.BlobParts/BREP.{source}.smbh:asm-history#0"),
+        0,
+        None,
+        false,
+        states
+            .iter()
+            .map(|&(state_id, links)| {
+                (
+                    AsmDeltaState {
+                        id: format!(
+                            "f3d:Design/Breps.BlobParts/BREP.{source}.smbh:asm-delta-state#{state_id}"
+                        ),
+                        parent: "history".into(),
+                        byte_offset: 0,
+                        state_id,
+                        version_flag: 1,
+                        state_flag: 0,
+                        previous_ref: None,
+                        next_ref: None,
+                        node_index: state_id,
+                        partner_ref: None,
+                        owner_ref: 0,
+                        bulletin_boards: Vec::new(),
+                        records: Vec::new(),
+                        transition: None,
+                    },
+                    Some(AsmHistoricalTopology {
+                        bodies: links.iter().map(|&(body, _, _)| body).collect(),
+                        body_design_links: links
+                            .iter()
+                            .map(|&(body, design_id, design_reference)| {
+                                AsmHistoricalBodyDesignLink {
+                                    body,
+                                    design_id: design_id.into(),
+                                    design_reference,
+                                }
+                            })
+                            .collect(),
+                        ..AsmHistoricalTopology::default()
+                    }),
+                    Vec::new(),
+                )
+            })
+            .collect(),
+    )
+}
+
+fn operand(record: u32, ordinal: u32, context: &str, slot: i64) -> DesignBodyRecipeOperand {
+    DesignBodyRecipeOperand::try_new(DesignBodyRecipeOperandDraft {
+        id: format!("{STREAM}:design-body-recipe-operand#{record}"),
+        scope_record_index: 100,
+        owner: DesignOperandOwner::ScopeReference {
+            scope_reference_ordinal: ordinal,
+        },
+        record_index: record,
+        byte_offset: 0,
+        class_tag: "365".to_owned().try_into().unwrap(),
+        asset_id: "0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d"
+            .to_owned()
+            .try_into()
+            .unwrap(),
+        asset_id_offset: 56,
+        context_id: context.to_owned().try_into().unwrap(),
+        context_id_offset: 132,
+        selector_tail: None,
+        references: vec![DesignBodyRecipeReference {
+            design_reference: 1092,
+            design_reference_offset: 25,
+            form: 33,
+            form_offset: 33,
+            candidate_faces: Vec::new(),
+            preceding_candidate_faces: Vec::new(),
+            preceding_body_slots: Vec::new(),
+        }],
+        nested_record_index: u64::from(record) + 3,
+        nested_record_index_offset: 38,
+        recipe_id: format!("recipe-{record}"),
+        resolved_face_slot: None,
+        resolved_body_state_id: Some(1),
+        resolved_body_slot: Some(slot),
+        resolved_body_face_slots: vec![10],
+        next_record_index: record + 4,
+        next_byte_offset: 256,
+    })
+    .unwrap()
+}
+
+fn recipe(record: u32, design_id: &str, selector: u32) -> ConstructionRecipe {
+    ConstructionRecipe {
+        id: format!("recipe-{record}"),
+        byte_offset: 0,
+        kind: ConstructionRecipeKind::Body,
+        design: Some(ConstructionRecipeDesign {
+            id: RecordedValue {
+                value: design_id.into(),
+                offset: 0,
+            },
+            selector: Some(ConstructionRecipeSelector {
+                value: selector,
+                byte_offset: 0,
+            }),
+        }),
+        recipe_index: 0,
+        record_index: None,
+    }
+}
+
+fn combine() -> DesignParameterScope {
+    let mut scope = DesignParameterScope::empty(
+        &format!("{STREAM}:design-parameter-scope#100"),
+        DesignFeatureKind::Combine,
+        100,
+    );
+    scope
+        .try_edit(|draft| {
+            draft.history_state_id = Some(2);
+            draft.previous_history_state_id = Some(1);
+            draft.layout_fixture_tail();
+        })
+        .unwrap();
+    let DesignScopePayloadMut::Combine(slot) = scope.payload_mut() else {
+        panic!("Combine payload");
+    };
+    slot.operation = Some(DesignCombineOperation {
+        form: DesignCombineForm::Standard,
+        operation: BooleanKind::Join,
+        operation_offset: 8,
+        keep_tools: false,
+        keep_tools_offset: 12,
+        destination: DesignCombineDestination::TargetComponent,
+        target_record_index: TARGET,
+        target_body_node: None,
+        tools: DesignCombineTools {
+            first: DesignCombineBodySelection {
+                record_index: TOOL,
+                external_identity: None,
+                legacy_external_identity: None,
+                body_node: None,
+            },
+            additional: Vec::new(),
+        },
+        created_body_nodes: Vec::new(),
+        consumed_body_nodes: Vec::new(),
+    });
+    scope
+}
+
+fn naming_space(record: u64, context: &str) -> DesignComponentNamingSpace {
+    DesignComponentNamingSpace {
+        id: format!("{STREAM}:component-naming-space#{record}"),
+        byte_offset: 0,
+        component_record_index: record,
+        context_uuid: context.to_owned().try_into().unwrap(),
+        context_uuid_offset: 0,
+        name: None,
+        name_offset: None,
+    }
+}
+
+fn binding(entity_suffix: u64, source: &str) -> DesignBodyBinding {
+    DesignBodyBinding::try_from(DesignBodyBindingWire {
+        component_owner: None,
+        component_owner_unresolved: false,
+        history_only: false,
+        selector_ordinal: false,
+        consumers: Vec::new(),
+        id: format!("{STREAM}:design-body-binding#0"),
+        stream: "Design/BulkStream.dat".into(),
+        pair_count: 1,
+        pair_ordinal: 0,
+        asm_body_key: 1,
+        asm_body_key_offset: 0,
+        entity_suffix,
+        entity_suffix_offset: 8,
+        blob_name: format!("BREP.{source}.smbh"),
+        blob_name_offset: 16,
+        body: None,
+    })
+    .unwrap()
+}
+
+/// The target and the tool of a `Combine` in the history `a`, after the tool
+/// with the context `context` took the slot `slot` of that history. The tool
+/// recipe stores the design link (1092, `selector`).
+fn bound(
+    context: &str,
+    slot: i64,
+    selector: u32,
+    component_links: Links<'_>,
+    naming_spaces: &[DesignComponentNamingSpace],
+) -> [DesignBodyRecipeOperand; 2] {
+    let histories = [
+        history("a", &[(2, &[(1, "1092", 7)]), (1, &[(1, "301", 7)])]),
+        history("b", &[(7, component_links), (6, component_links)]),
+    ];
+    let mut operands = [
+        operand(TARGET, 1, CONTEXTS[0], 1),
+        operand(TOOL, 3, context, slot),
+    ];
+    bind_combine_tools(
+        &mut operands,
+        &[recipe(TARGET, "301", 7), recipe(TOOL, "1092", selector)],
+        &[combine()],
+        naming_spaces,
+        &[binding(20, "a"), binding(40, "b")],
+        &histories,
+    );
+    operands
+}
+
+fn components() -> [DesignComponentNamingSpace; 2] {
+    [naming_space(10, CONTEXTS[0]), naming_space(30, CONTEXTS[1])]
+}
+
+#[test]
+fn a_tool_of_another_component_selects_the_body_whose_last_link_its_recipe_stores() {
+    let [target, tool] = bound(
+        CONTEXTS[1],
+        1,
+        7,
+        &[(5, "1092", 7), (6, "1092", 8)],
+        &components(),
+    );
+    assert_eq!(target.resolved_body_slot, Some(1));
+    assert_eq!(target.component_body, None);
+    assert_eq!(tool.resolved_body_slot, None);
+    assert_eq!(tool.resolved_body_state_id, None);
+    assert!(tool.resolved_body_face_slots.is_empty());
+    assert_eq!(
+        tool.component_body,
+        Some(DesignComponentBody {
+            brep_source: "b.smbh".into(),
+            slot: 5,
+        })
+    );
+}
+
+#[test]
+fn a_tool_of_another_component_without_one_linked_body_selects_no_body() {
+    for (selector, links) in [
+        (7, &[(5, "1092", 7), (6, "1092", 7)][..]),
+        (9, &[(5, "1092", 7), (6, "1092", 8)][..]),
+        (7, &[(5, "109", 7)][..]),
+    ] {
+        for slot in [1, 4] {
+            let [_, tool] = bound(CONTEXTS[1], slot, selector, links, &components());
+            assert_eq!(tool.resolved_body_slot, None);
+            assert_eq!(tool.component_body, None);
+        }
+    }
+}
+
+#[test]
+fn a_tool_of_the_component_of_the_target_selects_another_slot_than_the_target() {
+    for naming_spaces in [&components()[..], &[]] {
+        for (slot, expected) in [(1, None), (4, Some(4))] {
+            let [target, tool] = bound(CONTEXTS[0], slot, 7, &[(5, "1092", 7)], naming_spaces);
+            assert_eq!(target.resolved_body_slot, Some(1));
+            assert_eq!(tool.resolved_body_slot, expected);
+            assert_eq!(tool.component_body, None);
+        }
+    }
+}

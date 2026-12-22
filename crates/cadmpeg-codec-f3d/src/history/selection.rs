@@ -788,7 +788,7 @@ fn ambiguous_history_state_ids(histories: &[&AsmHistory]) -> HashSet<i64> {
 /// `None` means the stream predates component naming-space registrations and
 /// retains the aggregate compatibility path. `Some(empty)` is a known
 /// component with no history-bearing BREP.
-fn component_histories<'a>(
+pub(super) fn component_histories<'a>(
     context_id: &str,
     naming_spaces: &[DesignComponentNamingSpace],
     body_bindings: &[DesignBodyBinding],

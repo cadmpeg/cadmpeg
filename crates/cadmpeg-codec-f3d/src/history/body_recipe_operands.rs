@@ -434,7 +434,7 @@ fn body_recipe_operand_history_pair_for_scope<'a>(
 }
 
 /// History, state and previous-state indexes of a body recipe operand.
-fn body_recipe_operand_state_indexes(
+pub(super) fn body_recipe_operand_state_indexes(
     operand: &crate::records::topology::body_recipe::DesignBodyRecipeOperand,
     scopes_by_key: &FastMap<(Option<&str>, u32), Option<&DesignParameterScope>>,
     histories: &[AsmHistory],

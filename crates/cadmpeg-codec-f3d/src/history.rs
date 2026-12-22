@@ -63,6 +63,7 @@ pub(crate) mod body_producers;
 pub(crate) mod body_recipe_operands;
 mod cache;
 pub(crate) mod chamfer_blends;
+pub(crate) mod combine_tools;
 mod compact;
 pub(crate) mod compact_lineage;
 mod edge_bounded_face;

@@ -2608,7 +2608,16 @@ fn extend_related_design_records(
                         recipes,
                         scopes,
                         crate::history::binding_histories::BindingHistories::Shared(histories),
-                    )
+                    )?;
+                    crate::history::combine_tools::bind_combine_tools(
+                        body_operands,
+                        recipes,
+                        scopes,
+                        naming_spaces,
+                        body_bindings,
+                        histories,
+                    );
+                    Ok::<(), CodecError>(())
                 });
                 let h_extrude = scope.spawn(move || {
                     crate::design::decode::operands::extrude_selections::bind_extrude_selection_identities(
@@ -2678,6 +2687,14 @@ fn extend_related_design_records(
                 &design.design_parameter_scopes,
                 crate::history::binding_histories::BindingHistories::Shared(&design.asm_histories),
             );
+        crate::history::combine_tools::bind_combine_tools(
+            &mut design.design_body_recipe_operands,
+            &prereqs.construction_recipes,
+            &design.design_parameter_scopes,
+            &prereqs.design_component_naming_spaces,
+            &prereqs.design_body_bindings,
+            &design.asm_histories,
+        );
         crate::design::decode::operands::extrude_selections::bind_extrude_selection_identities(
             &mut design.design_extrude_selection_members,
             &design.design_construction_operand_identities,
