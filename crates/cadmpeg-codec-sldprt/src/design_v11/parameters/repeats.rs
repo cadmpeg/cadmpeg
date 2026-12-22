@@ -7,6 +7,8 @@
 
 use std::collections::HashMap;
 
+use cadmpeg_core::text::NonBlankString;
+
 use super::Decoded;
 use crate::history::bind::{repeats_sketch_record, sketch_alias_base_name};
 use crate::records::{Feature, FeatureHistory};
@@ -44,7 +46,7 @@ impl<'a> Decoded<'a> {
     }
 
     fn take_scalars(&mut self, record: &'a Feature, source: &Feature) {
-        for name in record.parameters.keys().map(|name| name.as_str()) {
+        for name in record.parameters.keys().map(NonBlankString::as_str) {
             if self.named.contains_key(&(record.id.as_str(), name)) {
                 continue;
             }
@@ -87,9 +89,8 @@ fn shows_sketch(consumer: &Feature, sketch: &Feature) -> bool {
 mod tests {
     use std::collections::{BTreeMap, HashMap};
 
-    use cadmpeg_core::text::NonBlankString;
-
     use super::super::{Decoded, NamedScalar};
+    use super::NonBlankString;
     use crate::records::{Feature, FeatureHistory};
 
     fn record(ordinal: u32, tag: &str, name: &str, dimensions: &[(&str, &str)]) -> Feature {
@@ -151,7 +152,7 @@ mod tests {
         decoded.repeat_dimensions(&histories);
         ["D1", "D2"]
             .iter()
-            .map(|name| Some(decoded.named.get(&(of, *name))?.first()?.value?))
+            .map(|name| decoded.named.get(&(of, *name))?.first()?.value)
             .collect()
     }
 
