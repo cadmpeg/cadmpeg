@@ -292,19 +292,28 @@ pub(super) fn patch_body_members(
 
 pub(super) fn patch_body_visibilities(
     bytes: &mut [u8],
-    edits: &[(u64, bool)],
+    edits: &[super::edits::BodyVisibilityEdit],
 ) -> Result<(), CodecError> {
-    for &(offset, visible) in edits {
-        let at = usize::try_from(offset).map_err(|_| {
-            CodecError::Malformed("body-visibility offset exceeds address space".into())
-        })?;
-        let flag = bytes
-            .get_mut(at)
-            .filter(|flag| **flag <= 1)
-            .ok_or_else(|| {
-                CodecError::Malformed("body-visibility flag is missing or invalid".into())
+    for edit in edits {
+        // A shown body needs both flags. The display flag alone hides one.
+        let node = (edit.hidden_flag, !edit.visible);
+        let flags = match edit.display_flag {
+            Some(display) if edit.visible => vec![node, (display, true)],
+            Some(display) => vec![(display, false)],
+            None => vec![node],
+        };
+        for (offset, value) in flags {
+            let at = usize::try_from(offset).map_err(|_| {
+                CodecError::Malformed("body-visibility offset exceeds address space".into())
             })?;
-        *flag = u8::from(!visible);
+            let flag = bytes
+                .get_mut(at)
+                .filter(|flag| **flag <= 1)
+                .ok_or_else(|| {
+                    CodecError::Malformed("body-visibility flag is missing or invalid".into())
+                })?;
+            *flag = u8::from(value);
+        }
     }
     Ok(())
 }

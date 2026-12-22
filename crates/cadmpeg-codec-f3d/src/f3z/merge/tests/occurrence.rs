@@ -449,6 +449,7 @@ fn occurrence_merge_scopes_admitted_native_references_and_preserves_configuratio
         entity_suffix: 1,
         browser_node_entity: 2,
         visible: true,
+        display: None,
     })
     .unwrap();
     let mut component = Native::default();

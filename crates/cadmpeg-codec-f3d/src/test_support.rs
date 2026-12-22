@@ -453,6 +453,7 @@ pub(crate) mod native_fixture;
 
 pub(crate) mod manifest_fixture;
 
+pub(crate) mod body_display_fixture;
 pub(crate) mod protein_fixture;
 
 pub(crate) mod empty_attribute_occurrences;

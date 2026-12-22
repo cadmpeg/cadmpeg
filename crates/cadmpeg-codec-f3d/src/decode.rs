@@ -2332,6 +2332,11 @@ impl<'a> F3dDecodeSession<'a> {
                 let face_losses =
                     resolve_face_appearance_bindings(&mut self.ir, &materials.face_assignments)?;
                 apply_appearance_base_colors(&mut self.ir);
+                if let Some(loss) =
+                    apply_body_opacities(&mut self.ir, &self.native.body_visibilities)
+                {
+                    self.report.losses.push(loss);
+                }
                 let name_losses = apply_body_presentation_names_map(
                     &mut self.ir,
                     &materials.body_presentation_names,
@@ -2423,12 +2428,11 @@ impl<'a> F3dDecodeSession<'a> {
                 || container::text_brep_names(scan).next().is_some(),
         );
         let hidden_bodies = self
-            .ir
-            .geometry
-            .bodies
+            .native
+            .body_visibilities
             .iter()
-            .filter(|body| body.visible == Some(false))
-            .map(|body| body.id.clone())
+            .filter(|visibility| !visibility.visible)
+            .map(|visibility| visibility.body.clone())
             .collect::<std::collections::BTreeSet<_>>();
         let local_sources = crate::design::components::LocalComponentSources {
             scopes: &prereqs.design_parameter_scopes,
@@ -5855,7 +5859,10 @@ impl SelectedBreps {
                 .get(&body.id)
                 .and_then(|selector| body_visibility_for(all_body_visibility, blob_name, *selector))
             {
-                body.visible = Some(visibility.visible);
+                body.visible = Some(crate::records::bodies::body_is_shown(
+                    visibility.visible,
+                    visibility.display,
+                ));
             }
         }
         if *qualify_ids {
@@ -5893,6 +5900,7 @@ impl SelectedBreps {
                         entity_suffix: visibility.entity_suffix,
                         browser_node_entity: visibility.browser_node_entity,
                         visible: visibility.visible,
+                        display: visibility.display,
                     },
                 )
                 .map_err(CodecError::Malformed)?;
@@ -6747,6 +6755,64 @@ fn insert_appearance_color<'a, K: Eq + std::hash::Hash>(
     } else {
         colors.insert(id, Some(color));
     }
+}
+
+/// Multiply the opacity of each body into its display colour and the display
+/// colours of its faces. Returns the loss of the bodies without a colour,
+/// whose opacity has no home.
+fn apply_body_opacities(
+    ir: &mut CadIr,
+    visibilities: &[crate::records::bodies::BodyVisibility],
+) -> Option<cadmpeg_ir::report::loss::LossNote> {
+    let opacities = visibilities
+        .iter()
+        .filter_map(|visibility| Some((&visibility.body, visibility.display?.opacity)))
+        .filter(|(_, opacity)| *opacity < 1.0)
+        .map(|(body, opacity)| (body, f64::from(opacity)))
+        .collect::<std::collections::HashMap<_, _>>();
+    if opacities.is_empty() {
+        return None;
+    }
+    let fade = |color: &mut Option<cadmpeg_ir::topology::Color>, opacity: f64| {
+        let faded = color.and_then(|color| {
+            cadmpeg_ir::topology::Color::new(color.r(), color.g(), color.b(), color.a() * opacity)
+        });
+        if faded.is_some() {
+            *color = faded;
+        }
+        faded.is_some()
+    };
+    let regions = ir
+        .geometry
+        .regions
+        .iter()
+        .map(|region| (&region.id, &region.body))
+        .collect::<std::collections::HashMap<_, _>>();
+    let shells = ir
+        .geometry
+        .shells
+        .iter()
+        .filter_map(|shell| {
+            let opacity = opacities.get(*regions.get(&shell.region)?)?;
+            Some((&shell.id, *opacity))
+        })
+        .collect::<std::collections::HashMap<_, _>>();
+    for face in &mut ir.geometry.faces {
+        if let Some(opacity) = shells.get(&face.shell) {
+            fade(&mut face.color, *opacity);
+        }
+    }
+    let mut colorless = 0_usize;
+    for body in &mut ir.geometry.bodies {
+        if let Some(opacity) = opacities.get(&body.id) {
+            colorless += usize::from(!fade(&mut body.color, *opacity));
+        }
+    }
+    (colorless != 0).then(|| {
+        F3dLossCode::BodyOpacityNative.note(format!(
+            "{colorless} translucent body or bodies have no display colour to hold their opacity; it is retained natively."
+        ))
+    })
 }
 
 fn apply_appearance_base_colors(ir: &mut CadIr) {
