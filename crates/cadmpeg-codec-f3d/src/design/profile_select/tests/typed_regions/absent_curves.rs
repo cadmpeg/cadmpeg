@@ -220,6 +220,11 @@ impl Bound {
 }
 
 fn bind(case: Case<'_>) -> Bound {
+    bind_with_work(&ProfileGeometryWork::new(), case)
+}
+
+/// [`bind`] with the work tracker of the design.
+fn bind_with_work(work: &ProfileGeometryWork, case: Case<'_>) -> Bound {
     let placements = [placement()];
     let sketch_id = neutral_sketch_id(&placements[0]);
     let mut curves = (31..)
@@ -324,6 +329,7 @@ fn bind(case: Case<'_>) -> Bound {
                         primary_id_offset: offset,
                         secondary_id: secondary(*id),
                         entry_fields: [u32::from(*reversed), *piece, *pieces],
+                        assumed_kind: None,
                     };
                     offset += 40;
                     entry
@@ -364,7 +370,6 @@ fn bind(case: Case<'_>) -> Bound {
         tracked: case.tracked,
     });
     let losses = crate::test_support::with_decode_context(|ctx| {
-        let work = ProfileGeometryWork::new();
         bind_extrude_profile_selections(
             std::slice::from_mut(&mut extrusion),
             &ExtrudeBindInputs {
@@ -394,7 +399,7 @@ fn bind(case: Case<'_>) -> Bound {
                     scope_histories: &HashMap::new(),
                     linear_tolerance: 1.0e-7,
                     angular_tolerance: 1.0e-9,
-                    profile_work: &work,
+                    profile_work: work,
                     ctx,
                 },
             },
@@ -556,6 +561,104 @@ fn two_separate_runs_are_an_assumed_reading() {
     let expected = [BOTTOM, RIGHT, TOP, CORNER, LEFT].map(|id| (id, false));
     assert_eq!(bound.outline(), bound.curves(&expected));
     bound.assert_assumed("{106, 112}", "{115, 118}");
+}
+
+/// Bind a polygon that lost every second side. The table names both held
+/// neighbours of each replacing side at each of its ends, so each side has two
+/// directions.
+fn bind_two_way_runs(work: &ProfileGeometryWork, runs: u32) -> (Bound, Vec<(u64, bool)>) {
+    let sides = 2 * runs;
+    let side = |index: u32| 1000 + u64::from(index % sides);
+    let corner = |index: u32| {
+        let angle = std::f64::consts::TAU * f64::from(index % sides) / f64::from(sides);
+        (50.0 * angle.cos(), 50.0 * angle.sin())
+    };
+    let segments = (0..sides)
+        .map(|index| (side(index), corner(index), corner(index + 1)))
+        .collect::<Vec<_>>();
+    let mut stored = Vec::<Stored>::new();
+    let mut tracked = Vec::new();
+    for held in (0..sides).step_by(2) {
+        let lost = 2000 + u64::from(held);
+        let ends = vec![side(held), side(held + 2)];
+        stored.extend([(side(held), false, [1, 1]), (lost, false, [1, 1])]);
+        tracked.push(track(lost, ends[0], ends[1]));
+        tracked.push(TrackedCurve {
+            primary_id: side(held + 1),
+            secondary_id: 0,
+            ends: [ends.clone(), ends],
+        });
+    }
+    let profile = (0..sides).map(side).collect::<Vec<_>>();
+    let loops: [(bool, &[Stored]); 1] = [(true, &stored)];
+    let bound = bind_with_work(
+        work,
+        Case {
+            segments: &segments,
+            loops: &loops,
+            tracked,
+            profile: &profile,
+            ..Case::default()
+        },
+    );
+    (bound, profile.into_iter().map(|id| (id, false)).collect())
+}
+
+/// One of the eight readings closes the polygon.
+#[test]
+fn separate_runs_with_two_directions_have_one_reading() {
+    let work = ProfileGeometryWork::new();
+    let (bound, expected) = bind_two_way_runs(&work, 3);
+    assert_eq!(bound.outline(), bound.curves(&expected));
+    assert_eq!(bound.codes(), [true]);
+    assert!(work.losses().is_empty(), "{:?}", work.losses());
+}
+
+/// Thirty runs have more readings than the budget of the profile pays for.
+#[test]
+fn readings_beyond_the_work_cap_keep_the_native_profile_with_the_cap_loss() {
+    let work = ProfileGeometryWork::new();
+    let (bound, _) = bind_two_way_runs(&work, 30);
+    bound.assert_native();
+    assert_eq!(bound.codes(), [false]);
+    assert!(work
+        .losses()
+        .iter()
+        .any(|loss| loss.code == F3dLossCode::FeatureProfileArrangementCapped.kind()));
+}
+
+/// The readings of one profile share a budget. A reading that the budget does
+/// not cover leaves the profile native, also when another reading closes it.
+#[test]
+fn a_capped_reading_leaves_no_unique_reading() {
+    let with_limit = |limit| {
+        let mut work = ProfileGeometryWork::new();
+        work.isolated_limit = limit;
+        let (bound, _) = bind_two_way_runs(&work, 3);
+        (bound, work.losses())
+    };
+    let resolved = |limit| {
+        matches!(
+            with_limit(limit).0.profile,
+            ProfileRef::Planar(PlanarProfileRef::SketchRegions { .. })
+        )
+    };
+    let (mut short, mut enough) = (0, 1_000_000);
+    assert!(!resolved(short));
+    assert!(resolved(enough));
+    while enough - short > 1 {
+        let limit = usize::midpoint(short, enough);
+        if resolved(limit) {
+            enough = limit;
+        } else {
+            short = limit;
+        }
+    }
+    let (bound, losses) = with_limit(short);
+    bound.assert_native();
+    assert!(losses
+        .iter()
+        .any(|loss| loss.code == F3dLossCode::FeatureProfileArrangementCapped.kind()));
 }
 
 #[test]

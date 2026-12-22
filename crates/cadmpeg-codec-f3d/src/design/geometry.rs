@@ -488,6 +488,18 @@ impl ProfileGeometryWork {
             || self.densification_skipped.get()
     }
 
+    /// Charge `walks` over `curves` each to the arrangement cap. A refusal
+    /// notes that the open selection skipped a search.
+    pub(super) fn charge_walks(&self, walks: usize, curves: usize) -> bool {
+        let charged = walks
+            .checked_mul(curves.max(1))
+            .is_some_and(|work| self.arrangement.charge_by(work));
+        if !charged {
+            self.arrangement_skipped.set(true);
+        }
+        charged
+    }
+
     pub(crate) fn with_arrangement_work(limit: usize) -> Self {
         Self {
             isolated_limit: MAX_ARRANGEMENT_WALK_WORK,
