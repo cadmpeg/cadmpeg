@@ -362,6 +362,8 @@ pub(crate) fn resolve<'a>(
 pub(crate) struct TreatmentReading {
     pub(crate) edges: Vec<GroupEdges>,
     pub(crate) notes: Vec<LossNote>,
+    /// The edges that the first sides of single members give.
+    pub(crate) member_edges: HashSet<i64>,
 }
 
 /// Read each fillet and chamfer that has the edge of a recipe node again, from
@@ -391,18 +393,26 @@ pub(crate) fn first_side_readings(
         .filter(|operand| replaced.contains(&key(operand)))
         .cloned()
         .collect::<Vec<_>>();
+    let mut member_edges = HashMap::<_, HashSet<_>>::new();
     for operand in &mut operands {
         operand.release_node_edge();
+        member_edges
+            .entry(key(operand))
+            .or_default()
+            .extend(resolved_edge_operand(operand));
     }
     let index = Index::new(Sources {
         operands: &operands,
         ..sources
     });
     for scope in sources.scopes {
-        let stream = native_stream(&scope.id).map(str::to_owned);
-        if !replaced.contains(&(stream, scope.record_index)) {
+        let scope_key = (
+            native_stream(&scope.id).map(str::to_owned),
+            scope.record_index,
+        );
+        let Some(member_edges) = member_edges.get(&scope_key) else {
             continue;
-        }
+        };
         let records = ScopeRecords {
             index: &index,
             scope,
@@ -410,7 +420,14 @@ pub(crate) fn first_side_readings(
         let mut notes = Vec::new();
         if let Some(treatment) = treatment(ctx, &records, histories, &mut notes)? {
             let edges = treatment.sets.into_iter().map(|set| set.edges).collect();
-            readings.insert(scope.id.clone(), TreatmentReading { edges, notes });
+            readings.insert(
+                scope.id.clone(),
+                TreatmentReading {
+                    edges,
+                    notes,
+                    member_edges: member_edges.clone(),
+                },
+            );
         }
     }
     Ok(readings)

@@ -1775,23 +1775,32 @@ fn a_node_edge_outside_the_blends_gives_way_to_the_first_sides() {
     };
     let both = GroupEdges::state(1, [17, 18]);
     // The last value is the number of node edges that are an assumption.
-    for (node, first_side, expected, rebound, assumed) in [
-        (partial(19), GroupEdges::Unread, both.clone(), true, 0),
+    for (node, first_side, member_edge, expected, rebound, assumed) in [
+        (partial(19), GroupEdges::Unread, None, both.clone(), true, 0),
         (
             GroupEdges::state(1, [17, 19]),
             partial(17),
+            Some(17),
             both.clone(),
             true,
             0,
         ),
         // The first side contradicts the blends too.
-        (partial(19), partial(19), partial(19), false, 1),
+        (partial(19), partial(19), Some(19), partial(19), false, 1),
         // The node agrees with the blends.
-        (partial(18), GroupEdges::Unread, both.clone(), false, 0),
+        (
+            partial(18),
+            GroupEdges::Unread,
+            None,
+            both.clone(),
+            false,
+            0,
+        ),
         // The nodes replace an assumed reading of the group.
         (
             both.clone(),
             GroupEdges::state(1, [17, 19]).assumed(),
+            None,
             both.clone(),
             false,
             1,
@@ -1799,10 +1808,23 @@ fn a_node_edge_outside_the_blends_gives_way_to_the_first_sides() {
         (
             both.clone(),
             GroupEdges::state(1, [18, 17]).assumed(),
+            None,
             both.clone(),
             false,
             0,
         ),
+        // The nodes replace an edge that the members give only together.
+        (
+            both.clone(),
+            GroupEdges::state(1, [17, 19]),
+            Some(17),
+            both.clone(),
+            false,
+            1,
+        ),
+        (both.clone(), partial(19), None, both.clone(), false, 1),
+        // One member alone gives the replaced edge, and its node settles it.
+        (both.clone(), partial(19), Some(19), both.clone(), false, 0),
     ] {
         let mut sets = treatments::sets(&fillet(native(), three_mm()), &feature, &scope, &groups);
         let listed = rebound || node.complete().is_none() && expected == both;
@@ -1821,6 +1843,7 @@ fn a_node_edge_outside_the_blends_gives_way_to_the_first_sides() {
         let reading = TreatmentReading {
             edges: vec![first_side],
             notes: vec![note.clone()],
+            member_edges: member_edge.into_iter().collect(),
         };
         let scopes = super::settle_node_edges(
             &mut treatments,

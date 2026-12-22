@@ -127,6 +127,7 @@ fn edge_resolve_deleted_set_assumption_reaches_decode_losses() {
         let reading = &readings[&scope.id];
         assert_eq!(reading.edges[0].complete(), Some((7, &[10, 11][..])));
         assert_eq!(reading.notes.len(), 1);
+        assert!(reading.member_edges.is_empty());
         assert_eq!(losses.len(), expected_notes);
         if expected_notes == 1 {
             assert_eq!(losses[0],

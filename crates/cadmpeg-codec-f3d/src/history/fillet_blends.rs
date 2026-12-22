@@ -1072,7 +1072,7 @@ pub(crate) fn bind_treatment_edges(
 /// blends and bevels of a transition name exactly the treated edges, so a node
 /// edge that contradicts them names a like-named copy. Where the first sides
 /// contradict them too, the nodes stay with a note. A group whose nodes
-/// replace an assumed reading of its first sides by other edges gets a note.
+/// replace a reading of its first sides together by other edges gets a note.
 /// Returns the scopes that take the first sides.
 pub(crate) fn settle_node_edges<'a>(
     treatments: &mut [Treatment<'a>],
@@ -1126,7 +1126,7 @@ pub(crate) fn settle_node_edges<'a>(
         for (set, first_side) in treatment.sets.iter().zip(&reading.edges) {
             if let Some(group) = set
                 .group
-                .filter(|_| replaces_assumed(&set.edges, first_side))
+                .filter(|_| replaces_group_reading(&set.edges, first_side, &reading.member_edges))
             {
                 bindings.notes.push(node_over_group_note(&group.id));
             }
@@ -1135,13 +1135,19 @@ pub(crate) fn settle_node_edges<'a>(
     scopes
 }
 
-/// Whether `first_side` is an assumed reading of a whole group, and `edges`
-/// states other edges.
-fn replaces_assumed(edges: &GroupEdges, first_side: &GroupEdges) -> bool {
+/// Whether `edges` replaces edges that `first_side` reads from the members of a
+/// group together: an assumed reading of the whole group with other edges, or
+/// an edge that no member alone gives. `member_edges` holds the edges of single
+/// members, which the reading of each node settles.
+fn replaces_group_reading(
+    edges: &GroupEdges,
+    first_side: &GroupEdges,
+    member_edges: &HashSet<i64>,
+) -> bool {
     let GroupEdges::State {
-        slots: assumed,
+        slots: replaced,
         unresolved,
-        inferred: true,
+        inferred,
         ..
     } = first_side
     else {
@@ -1150,8 +1156,13 @@ fn replaces_assumed(edges: &GroupEdges, first_side: &GroupEdges) -> bool {
     let GroupEdges::State { slots, .. } = edges else {
         return false;
     };
-    unresolved.is_empty()
-        && slots.iter().collect::<BTreeSet<_>>() != assumed.iter().collect::<BTreeSet<_>>()
+    let assumed = *inferred
+        && unresolved.is_empty()
+        && slots.iter().collect::<BTreeSet<_>>() != replaced.iter().collect::<BTreeSet<_>>();
+    assumed
+        || replaced
+            .iter()
+            .any(|edge| !slots.contains(edge) && !member_edges.contains(edge))
 }
 
 fn node_against_faces_note(feature: &str) -> LossNote {
@@ -1162,7 +1173,7 @@ fn node_against_faces_note(feature: &str) -> LossNote {
 
 fn node_over_group_note(group: &str) -> LossNote {
     F3dLossCode::HistoricalEdgeSelectionRecipeNodeAssumed.note(format!(
-        "Group {group} reads its edges from the recipes of its members as face-recipe nodes, in place of the other edges that an assumed first-side reading of the whole group selects. The reading assumes that the nodes name the selected edges (DR-4191)."
+        "Group {group} reads its edges from the recipes of its members as face-recipe nodes, in place of other edges that the first-side readings select for the members of the group together. The reading assumes that the nodes name the selected edges (DR-4191)."
     ))
 }
 
