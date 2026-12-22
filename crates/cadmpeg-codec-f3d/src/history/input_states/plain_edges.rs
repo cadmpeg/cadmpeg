@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The plain edges of a state: the convex edges of closed shells between two
-//! plane faces, each the only face on its surface, whose boundary edges are
+//! plane faces, each the only face in its plane, whose boundary edges are
 //! straight.
 
 use std::collections::{HashMap, HashSet};
@@ -15,6 +15,15 @@ const EPS_IN_PLANE_MM: f64 = 1.0e-6;
 
 /// Largest difference from one of the cosine between parallel normals.
 const EPS_PARALLEL_NORMALS: f64 = 1.0e-9;
+
+/// The point that orders the planes of a state by their distance from it. It
+/// lies off the axes and the symmetry planes of a design, so that few planes
+/// have the same distance.
+const PROBE: Point3 = Point3 {
+    x: 1.37,
+    y: 2.91,
+    z: 0.73,
+};
 
 /// The outward side of a plane face.
 struct Side {
@@ -44,12 +53,58 @@ impl Side {
         1.0 - self.outward.dot(other.outward).abs() <= EPS_PARALLEL_NORMALS
     }
 
+    fn shares_plane(&self, other: &Self) -> bool {
+        self.is_parallel_to(other) && self.height(other.origin).abs() <= EPS_IN_PLANE_MM
+    }
+
     /// Whether the corners `points` of a face lie behind this face or in its
     /// plane, and one of them behind it.
     fn is_ahead_of(&self, points: &[Point3]) -> bool {
         let heights = || points.iter().map(|point| self.height(*point));
         heights().all(|height| height <= EPS_IN_PLANE_MM)
             && heights().any(|height| height < -EPS_IN_PLANE_MM)
+    }
+}
+
+/// The plane faces of a state in the order of the distance of their planes from
+/// [`PROBE`].
+#[derive(Default)]
+struct PlaneOrder {
+    faces: Vec<(f64, i64)>,
+    /// The largest difference between the distances of two faces for which
+    /// [`Side::shares_plane`] holds.
+    spread: f64,
+}
+
+impl PlaneOrder {
+    fn new(sides: &HashMap<i64, Side>) -> Self {
+        let mut faces = sides
+            .iter()
+            .map(|(face, side)| (side.height(PROBE).abs(), *face))
+            .collect::<Vec<_>>();
+        faces.sort_unstable_by(|one, other| one.0.total_cmp(&other.0));
+        let reach = sides
+            .values()
+            .map(|side| side.origin.distance(PROBE))
+            .fold(0.0, f64::max);
+        // Unit normals whose cosine differs from one by e are sqrt(2 e) apart.
+        // The factor 2 leaves room for rounding.
+        let turn = 2.0 * EPS_PARALLEL_NORMALS.sqrt();
+        Self {
+            faces,
+            spread: EPS_IN_PLANE_MM + turn * reach,
+        }
+    }
+
+    /// The faces that can lie in the plane of `side`.
+    fn near(&self, side: &Side) -> impl Iterator<Item = i64> + '_ {
+        let distance = side.height(PROBE).abs();
+        let (low, high) = (distance - self.spread, distance + self.spread);
+        let first = self.faces.partition_point(|(held, _)| *held < low);
+        self.faces[first..]
+            .iter()
+            .take_while(move |(held, _)| *held <= high)
+            .map(|(_, face)| *face)
     }
 }
 
@@ -66,10 +121,12 @@ pub(super) struct PlainEdges {
     closed: HashSet<i64>,
     /// The faces that share their surface with no other face.
     alone: HashSet<i64>,
+    planes: PlaneOrder,
 }
 
 impl PlainEdges {
-    /// The index of `topology`, built in one pass over its rows.
+    /// The index of `topology`, built in one pass over its rows and one sort of
+    /// its plane faces.
     pub(super) fn new(topology: &AsmHistoricalTopology) -> Self {
         let face_of_loop = topology
             .face_loops
@@ -95,6 +152,7 @@ impl PlainEdges {
                 index.sides.insert(sample.face, side);
             }
         }
+        index.planes = PlaneOrder::new(&index.sides);
         let points = topology
             .point_positions
             .iter()
@@ -137,7 +195,7 @@ impl PlainEdges {
     }
 
     /// Whether `edge` is plain. The check walks the boundary edges of the two
-    /// faces of `edge` once.
+    /// faces of `edge` once and looks up the planes of these faces.
     pub(super) fn contains(&self, edge: i64) -> bool {
         let Some([one, other]) = self.faces_of_edge.get(&edge).map(Vec::as_slice) else {
             return false;
@@ -158,7 +216,19 @@ impl PlainEdges {
         else {
             return false;
         };
-        first.is_ahead_of(&second_corners) && second.is_ahead_of(&first_corners)
+        first.is_ahead_of(&second_corners)
+            && second.is_ahead_of(&first_corners)
+            && self.is_alone_in_plane(*one, first)
+            && self.is_alone_in_plane(*other, second)
+    }
+
+    /// Whether no other plane face of the state lies in the plane of `side`, the
+    /// side of `face`.
+    fn is_alone_in_plane(&self, face: i64, side: &Side) -> bool {
+        !self
+            .planes
+            .near(side)
+            .any(|other| other != face && side.shares_plane(&self.sides[&other]))
     }
 
     /// The ends of the boundary edges of `face`, where all of these edges are

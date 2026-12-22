@@ -182,6 +182,105 @@ fn an_edge_of_a_face_that_continues_in_its_plane_is_not_plain() {
     assert_eq!(plain(&prism(&split), 5), [0, 1]);
 }
 
+/// `one` and `other` as two bodies of one state that share no row and no
+/// surface.
+fn two_bodies(one: &[[f64; 2]], other: &[[f64; 2]]) -> AsmHistoricalTopology {
+    const SHIFT: i64 = 1000;
+    let (first, second) = (prism(one), prism(other));
+    let relations = |own: &[AsmHistoricalRelation], more: &[AsmHistoricalRelation]| {
+        let more = more.iter().map(|relation| AsmHistoricalRelation {
+            owner_ref: relation.owner_ref + SHIFT,
+            member_refs: relation.member_refs.iter().map(|id| id + SHIFT).collect(),
+        });
+        own.iter().cloned().chain(more).collect::<Vec<_>>()
+    };
+    let bindings = |own: &[AsmHistoricalCarrierBinding], more: &[AsmHistoricalCarrierBinding]| {
+        let more = more.iter().map(|binding| AsmHistoricalCarrierBinding {
+            entity: binding.entity + SHIFT,
+            carrier: binding.carrier + SHIFT,
+        });
+        own.iter().cloned().chain(more).collect::<Vec<_>>()
+    };
+    let mut coedges = first.coedge_topology.to_vec();
+    coedges.extend(second.coedge_topology.iter().cloned().map(|mut coedge| {
+        coedge.owner_loop += SHIFT;
+        coedge.edge += SHIFT;
+        coedge
+    }));
+    let mut samples = first.face_samples.to_vec();
+    samples.extend(second.face_samples.iter().cloned().map(|mut sample| {
+        sample.face += SHIFT;
+        sample
+    }));
+    let mut edges = first.edge_vertices.to_vec();
+    edges.extend(second.edge_vertices.iter().cloned().map(|mut edge| {
+        edge.edge += SHIFT;
+        edge.start_vertex += SHIFT;
+        edge.end_vertex += SHIFT;
+        edge
+    }));
+    let mut points = first.point_positions.to_vec();
+    points.extend(second.point_positions.iter().cloned().map(|mut held| {
+        held.point += SHIFT;
+        held
+    }));
+    AsmHistoricalTopology {
+        coedge_topology: coedges.into(),
+        face_loops: relations(&first.face_loops, &second.face_loops).into(),
+        shell_faces: relations(&first.shell_faces, &second.shell_faces).into(),
+        face_samples: samples.into(),
+        face_surfaces: bindings(&first.face_surfaces, &second.face_surfaces).into(),
+        edge_vertices: edges.into(),
+        vertex_points: bindings(&first.vertex_points, &second.vertex_points).into(),
+        point_positions: points.into(),
+        ..AsmHistoricalTopology::default()
+    }
+}
+
+/// The outline of a block from `left` to `right` between the heights `low` and
+/// `high`.
+fn block(left: f64, right: f64, low: f64, high: f64) -> [[f64; 2]; 4] {
+    [[left, low], [right, low], [right, high], [left, high]]
+}
+
+/// A slot through a block of 40 mm x 30 mm x 10 mm leaves two bodies. The top,
+/// the bottom, the front and the back of each lie in the planes of the other
+/// body, on surfaces of their own, and do not touch it. Every edge of a block
+/// has one of these four faces.
+#[test]
+fn an_edge_of_a_block_that_a_slot_cuts_in_two_is_not_plain() {
+    let cut = two_bodies(&block(0.0, 15.0, 0.0, 10.0), &block(25.0, 40.0, 0.0, 10.0));
+    assert!(plain(&cut, 12).is_empty());
+}
+
+/// The edges 0 and 1 are at the bottom of the first block, 2 and 3 at its top.
+#[test]
+fn a_face_in_the_plane_of_another_body_makes_its_own_edges_not_plain() {
+    let first = block(0.0, 15.0, 0.0, 10.0);
+    let beside = |low, high| two_bodies(&first, &block(25.0, 40.0, low, high));
+    assert_eq!(plain(&beside(0.0, 12.0), 4), [2, 3]);
+    assert_eq!(plain(&beside(-5.0, 10.0), 4), [0, 1]);
+    assert_eq!(plain(&beside(-5.0, 12.0), 4), [0, 1, 2, 3]);
+    // The bottom of the second block looks against the top of the first.
+    assert_eq!(plain(&beside(10.0, 20.0), 4), [0, 1]);
+}
+
+/// The top of the far block rises by 4e-5 of its width: its normal is parallel
+/// to the top of the first block within the tolerance, and its first corner is
+/// in that plane. The distance of the two planes from a point near the first
+/// block differs by 0.04 mm.
+#[test]
+fn a_far_face_with_a_normal_in_tolerance_shares_the_plane() {
+    let far = [
+        [1000.0, 5.0],
+        [1040.0, 5.0],
+        [1040.0, 10.0],
+        [1000.0, 10.0016],
+    ];
+    let state = two_bodies(&block(0.0, 15.0, 0.0, 10.0), &far);
+    assert_eq!(plain(&state, 4), [0, 1]);
+}
+
 /// A boundary edge on a curved face can leave the hull of its ends.
 #[test]
 fn an_edge_of_a_face_beside_a_curved_face_is_not_plain() {

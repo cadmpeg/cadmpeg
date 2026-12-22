@@ -30,8 +30,8 @@ pub(crate) struct DesignInputEntity {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub(crate) reversed: bool,
     /// Whether an edge that a Chamfer treats is a convex edge of a closed shell
-    /// between two plane faces with straight boundaries, each the only face on
-    /// its surface.
+    /// between two plane faces with straight boundaries, each the only face in
+    /// its plane.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub(crate) plain_edge: bool,
 }
