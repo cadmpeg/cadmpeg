@@ -15,7 +15,7 @@ use crate::history_records::{
 };
 use crate::ids::neutral_spatial_sketch_curve_id;
 use cadmpeg_ir::math::{Point3, Vector3};
-use cadmpeg_ir::scalar::{Angle, Length};
+use cadmpeg_ir::scalar::{Angle, Length, PositiveLength};
 
 #[test]
 fn spatial_transition_does_not_select_a_translated_equal_length_profile() {
@@ -241,5 +241,86 @@ fn spatial_transition_withholds_when_any_profile_boundary_is_nonlinear() {
     assert_eq!(
         spatial_polyline_profile_containing_points(&polyline_only, &entities, &points, 1.0e-6),
         Some(0)
+    );
+}
+
+#[test]
+fn spatial_transition_skips_an_elliptical_profile_that_cannot_hold_the_face() {
+    let sketch_id =
+        cadmpeg_ir::design::ids::SpatialSketchId::mint("f3d:model:spatial-sketch#elliptical")
+            .unwrap();
+    let ellipse_id = neutral_spatial_sketch_curve_id(&sketch_id, 200, 0);
+    let entities = [
+        spatial_line(
+            &sketch_id,
+            100,
+            Point3::new(0.0, 0.0, 0.0),
+            Point3::new(2.0, 0.0, 0.0),
+        ),
+        spatial_line(
+            &sketch_id,
+            101,
+            Point3::new(2.0, 0.0, 0.0),
+            Point3::new(0.0, 2.0, 0.0),
+        ),
+        spatial_line(
+            &sketch_id,
+            102,
+            Point3::new(0.0, 2.0, 0.0),
+            Point3::new(0.0, 0.0, 0.0),
+        ),
+        SpatialSketchEntity::new(
+            ellipse_id.clone(),
+            sketch_id.clone(),
+            SpatialSketchGeometry::ellipse(
+                Point3::new(10.0, 10.0, 0.0),
+                [Vector3::new(0.0, 1.0, 0.0), Vector3::new(-1.0, 0.0, 0.0)],
+                [
+                    PositiveLength::new(3.0).unwrap(),
+                    PositiveLength::new(1.0).unwrap(),
+                ],
+                None,
+            )
+            .unwrap(),
+        ),
+    ];
+    let sketch = SpatialSketch {
+        id: sketch_id.clone(),
+        name: None,
+        visible: None,
+        profiles: vec![
+            spatial_profile(&sketch_id, &[100, 101, 102]),
+            SpatialSketchProfile::new(
+                Point3::new(10.0, 10.0, 0.0),
+                Vector3::new(0.0, 0.0, 1.0),
+                Vector3::new(0.0, 1.0, 0.0),
+                vec![SpatialSketchEntityUse {
+                    entity: ellipse_id,
+                    reversed: false,
+                }],
+            )
+            .expect("fixture collection admission"),
+        ],
+        native_ref: None,
+    };
+    let selected = |points: &[Point3]| {
+        spatial_polyline_profile_containing_points(&sketch, &entities, points, 1.0e-6)
+    };
+    assert_eq!(
+        selected(&[
+            Point3::new(0.25, 0.25, 0.0),
+            Point3::new(0.5, 0.25, 0.0),
+            Point3::new(0.25, 0.5, 0.0),
+        ]),
+        Some(0)
+    );
+    // Points in the box of the ellipse, whose major axis is along y.
+    assert_eq!(
+        selected(&[
+            Point3::new(10.0, 12.5, 0.0),
+            Point3::new(10.5, 10.0, 0.0),
+            Point3::new(9.5, 10.0, 0.0),
+        ]),
+        None
     );
 }

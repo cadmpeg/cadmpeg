@@ -1563,6 +1563,7 @@ const EPS_CONTAINMENT_DISTANCE: f64 = 1.0e-9;
 mod capped_search;
 mod ellipse_projection;
 mod line_projection;
+mod spatial_curves;
 mod spline_projection;
 
 #[test]

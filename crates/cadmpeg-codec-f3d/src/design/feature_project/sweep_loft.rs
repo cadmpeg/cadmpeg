@@ -139,6 +139,23 @@ pub(super) fn spatial_sketch_entity_endpoints(
             };
             Ok(Some([at(start_angle.get()), at(end_angle.get())]))
         }
+        SpatialSketchGeometry::Ellipse {
+            center,
+            normal,
+            reference_direction,
+            radii,
+            range: Some(range),
+        } => {
+            let major = *reference_direction.as_raw();
+            let minor = normal.as_raw().cross(major);
+            Ok(Some(range.map(|parameter| {
+                let (sin, cos) = parameter.get().sin_cos();
+                center.translated(
+                    major.scale(radii.major().get() * cos) + minor.scale(radii.minor().get() * sin),
+                    1.0,
+                )
+            })))
+        }
         SpatialSketchGeometry::Nurbs { curve } if !curve.periodic() => {
             let Ok(degree) = usize::try_from(curve.degree()) else {
                 return Ok(None);
@@ -184,6 +201,13 @@ pub(in crate::design) fn closed_spatial_sketch_profiles(
                 center,
                 normal,
                 reference_direction,
+                ..
+            }
+            | SpatialSketchGeometry::Ellipse {
+                center,
+                normal,
+                reference_direction,
+                range: None,
                 ..
             } => {
                 let boundary = vec![SpatialSketchEntityUse {
