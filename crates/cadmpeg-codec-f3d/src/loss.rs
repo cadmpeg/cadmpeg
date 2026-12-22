@@ -408,6 +408,10 @@ pub(crate) enum F3dLossCode {
     DecalPlacementOrientationAssumed,
     DecalImageUnresolved,
     DecalDefinitionUnresolved,
+    /// Translucent bodies without a display colour keep their opacity natively.
+    BodyOpacityNative,
+    /// Body display members of an earlier record version, or the opacity of painted faces, are assumed.
+    BodyDisplayAssumed,
     /// A body-override appearance replaced a different appearance that the body's material assignment names; the override is assumed to take precedence.
     BodyOverridePrecedenceAssumed,
     /// A later body-override appearance naming a different appearance than the body's first override is not bound; the first override is assumed to bind.
@@ -615,8 +619,6 @@ pub(crate) enum F3dLossCode {
     MaterialDistanceUnitUntyped,
     /// A face material GUID names distinct visual tokens without a selection rule.
     FaceAppearanceAmbiguous,
-    /// Translucent bodies without a display colour keep their opacity natively.
-    BodyOpacityNative,
     /// Parameter expression symbols name same-stream parameters without an edge.
     ParameterExpressionUnbound,
     /// The design omits parameters of a document without a design scope of its own.
@@ -1696,6 +1698,7 @@ impl F3dLossCode {
             Self::DecalImageUnresolved => "appearance.decal-image-unresolved",
             Self::DecalDefinitionUnresolved => "appearance.decal-definition-unresolved",
             Self::BodyOpacityNative => "appearance.body-opacity-native",
+            Self::BodyDisplayAssumed => "appearance.body-display-assumed",
             Self::BodyOverridePrecedenceAssumed => "appearance.body-override-precedence-assumed",
             Self::BodyOverrideSuperseded => "appearance.body-override-superseded",
             Self::EdgeReferenceLostUnrepaired => "feature.edge-reference-lost",
@@ -2774,6 +2777,7 @@ impl F3dLossCode {
             | Self::MaterialDistanceUnitUntyped
             | Self::FaceAppearanceAmbiguous
             | Self::BodyOpacityNative
+            | Self::BodyDisplayAssumed
             | Self::BodyOverridePrecedenceAssumed
             | Self::BodyOverrideSuperseded
             | Self::ParameterExpressionUnbound
@@ -3710,6 +3714,7 @@ impl F3dLossCode {
             Self::MaterialDistanceUnitUntyped => LossTaxonomy::MaterialNotTransferred,
             Self::FaceAppearanceAmbiguous
             | Self::BodyOpacityNative
+            | Self::BodyDisplayAssumed
             | Self::BodyOverridePrecedenceAssumed
             | Self::BodyOverrideSuperseded => LossTaxonomy::AppearanceReduced,
             Self::XrefOwnerUnresolved
@@ -4107,6 +4112,7 @@ mod tests {
                 "appearance.decal-image-unresolved",
                 "appearance.decal-definition-unresolved",
                 "appearance.body-opacity-native",
+                "appearance.body-display-assumed",
                 "appearance.body-override-precedence-assumed",
                 "appearance.body-override-superseded",
                 "feature.edge-reference-lost",

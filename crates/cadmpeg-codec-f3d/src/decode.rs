@@ -2348,11 +2348,8 @@ impl<'a> F3dDecodeSession<'a> {
                 let face_losses =
                     resolve_face_appearance_bindings(&mut self.ir, &materials.face_assignments)?;
                 apply_appearance_base_colors(&mut self.ir);
-                if let Some(loss) =
-                    apply_body_opacities(&mut self.ir, &self.native.body_visibilities)
-                {
-                    self.report.losses.push(loss);
-                }
+                let opacity_losses =
+                    apply_body_opacities(&mut self.ir, &self.native.body_visibilities);
                 let name_losses = apply_body_presentation_names_map(
                     &mut self.ir,
                     &materials.body_presentation_names,
@@ -2369,6 +2366,7 @@ impl<'a> F3dDecodeSession<'a> {
                 );
                 self.report.losses.extend(materials.losses);
                 self.report.losses.extend(face_losses);
+                self.report.losses.extend(opacity_losses);
                 self.report.losses.extend(name_losses);
                 annotate_docstruct(self.ctx, &mut self.source_attributes, scan)?;
                 match &prereqs.xref {
@@ -6788,11 +6786,25 @@ fn insert_appearance_color<'a, K: Eq + std::hash::Hash>(
 
 /// Multiply the opacity of each body into its display colour and the display
 /// colours of its faces. Returns the loss of the bodies without a colour,
-/// whose opacity has no home.
+/// whose opacity has no home, and that of the assumed display members.
 fn apply_body_opacities(
     ir: &mut CadIr,
     visibilities: &[crate::records::bodies::BodyVisibility],
-) -> Option<cadmpeg_ir::report::loss::LossNote> {
+) -> Vec<cadmpeg_ir::report::loss::LossNote> {
+    let mut losses = Vec::new();
+    let assumed = visibilities
+        .iter()
+        .filter(|visibility| {
+            visibility
+                .display
+                .is_some_and(|display| display.is_assumed())
+        })
+        .count();
+    if assumed != 0 {
+        losses.push(F3dLossCode::BodyDisplayAssumed.note(format!(
+            "{assumed} body or bodies are hidden or translucent by a body-presentation record of an earlier type version; its display members are assumed to mean what they mean in the current version (DR-4238)."
+        )));
+    }
     let opacities = visibilities
         .iter()
         .filter_map(|visibility| Some((&visibility.body, visibility.display?.opacity)))
@@ -6800,7 +6812,7 @@ fn apply_body_opacities(
         .map(|(body, opacity)| (body, f64::from(opacity)))
         .collect::<std::collections::HashMap<_, _>>();
     if opacities.is_empty() {
-        return None;
+        return losses;
     }
     let fade = |color: &mut Option<cadmpeg_ir::topology::Color>, opacity: f64| {
         let faded = color.and_then(|color| {
@@ -6826,10 +6838,16 @@ fn apply_body_opacities(
             Some((&shell.id, *opacity))
         })
         .collect::<std::collections::HashMap<_, _>>();
+    let mut painted = 0_usize;
     for face in &mut ir.geometry.faces {
         if let Some(opacity) = shells.get(&face.shell) {
-            fade(&mut face.color, *opacity);
+            painted += usize::from(fade(&mut face.color, *opacity));
         }
+    }
+    if painted != 0 {
+        losses.push(F3dLossCode::BodyDisplayAssumed.note(format!(
+            "The opacity of a body is assumed to apply to the colours of its {painted} painted face(s) (DR-4238)."
+        )));
     }
     let mut colorless = 0_usize;
     for body in &mut ir.geometry.bodies {
@@ -6837,11 +6855,12 @@ fn apply_body_opacities(
             colorless += usize::from(!fade(&mut body.color, *opacity));
         }
     }
-    (colorless != 0).then(|| {
-        F3dLossCode::BodyOpacityNative.note(format!(
+    if colorless != 0 {
+        losses.push(F3dLossCode::BodyOpacityNative.note(format!(
             "{colorless} translucent body or bodies have no display colour to hold their opacity; it is retained natively."
-        ))
-    })
+        )));
+    }
+    losses
 }
 
 fn apply_appearance_base_colors(ir: &mut CadIr) {

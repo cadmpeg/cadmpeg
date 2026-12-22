@@ -103,6 +103,48 @@ fn repeated_complete_face_material_token_binds_once_without_loss() {
     );
 }
 
+/// The opacity of a body reaches the colour of a painted face, and the
+/// assumption is charged.
+#[test]
+fn a_translucent_body_fades_its_painted_face_and_charges_the_assumption() {
+    use crate::records::bodies::{BodyDisplay, BodyVisibility, BodyVisibilityWire};
+
+    let mut ir = cadmpeg_ir::examples::unit_cube().expect("synthetic cube");
+    let color = Color::new(0.25, 0.5, 0.75, 1.0);
+    ir.geometry.bodies[0].color = color;
+    ir.geometry.faces[0].color = color;
+    let visibility = BodyVisibility::try_from(BodyVisibilityWire {
+        id: "f3d:Breps/BREP.synthetic.smbh:body-visibility#3".to_owned(),
+        body: ir.geometry.bodies[0].id.clone(),
+        stream: "Design/BulkStream.dat".to_owned(),
+        byte_offset: 10,
+        asm_body_key_offset: 20,
+        asm_body_key: 3,
+        entity_suffix: 7,
+        browser_node_entity: 8,
+        visible: true,
+        display: Some(BodyDisplay {
+            flag_offset: 30,
+            shown: true,
+            opacity: 0.5,
+            record_version: 19,
+        }),
+    })
+    .expect("body visibility");
+    let losses = super::super::apply_body_opacities(&mut ir, &[visibility]);
+    let faded = Color::new(0.25, 0.5, 0.75, 0.5);
+    assert_eq!(ir.geometry.bodies[0].color, faded);
+    assert_eq!(ir.geometry.faces[0].color, faded);
+    assert_eq!(ir.geometry.faces[1].color, None);
+    let [loss] = losses.as_slice() else {
+        panic!("one loss: {losses:#?}")
+    };
+    assert_eq!(
+        loss.code,
+        crate::loss::F3dLossCode::BodyDisplayAssumed.kind()
+    );
+}
+
 fn synthetic_body_presentation_payloads(entity: u64, body_name: &str) -> (Vec<u8>, Vec<u8>) {
     use crate::records::entity_header::DESIGN_MODULE_BODY;
     use crate::records::presentation::{

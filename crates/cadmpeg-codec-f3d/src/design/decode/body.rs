@@ -1414,10 +1414,16 @@ pub(crate) struct DecodedBodyVisibility {
 /// are settled.
 const BODY_DISPLAY_FIRST_VERSION: u32 = 13;
 
-/// The display members of the body-presentation record in `start..end`. The
+/// The display members of the body-presentation record of type version
+/// `record_version` in `start..end`. The
 /// byte `1` and the display flag stand before the one run of four f64 `-1`,
 /// and the f32 opacity after it.
-fn body_display(bytes: &[u8], start: usize, end: usize) -> Option<BodyDisplay> {
+fn body_display(
+    bytes: &[u8],
+    start: usize,
+    end: usize,
+    record_version: u32,
+) -> Option<BodyDisplay> {
     const UNSET: [u8; 8] = (-1.0f64).to_le_bytes();
     let run = UNSET.repeat(4);
     let record = bytes.get(start..end)?;
@@ -1437,6 +1443,7 @@ fn body_display(bytes: &[u8], start: usize, end: usize) -> Option<BodyDisplay> {
         flag_offset: u64_from_index(start + flag_at),
         shown,
         opacity,
+        record_version,
     })
 }
 
@@ -1456,19 +1463,26 @@ fn body_displays(
                     .as_str()
                     .eq_ignore_ascii_case(crate::records::presentation::BODY_PRESENTATION_TYPE_GUID)
         })
-        .flat_map(|row| row.entities.values().copied())
-        .collect::<std::collections::HashSet<u64>>();
+        .flat_map(|row| {
+            let version = row.version;
+            row.entities.values().map(move |entity| (*entity, version))
+        })
+        .collect::<HashMap<u64, u32>>();
     if bodies.is_empty() {
         return Ok(HashMap::new());
     }
     Ok(
         crate::metastream::primary_record_frames(metadata, bytes.len())?
             .into_iter()
-            .filter(|frame| bodies.contains(&frame.entity_id))
             .filter_map(|frame| {
                 Some((
                     frame.entity_id,
-                    body_display(bytes, frame.start, frame.end)?,
+                    body_display(
+                        bytes,
+                        frame.start,
+                        frame.end,
+                        *bodies.get(&frame.entity_id)?,
+                    )?,
                 ))
             })
             .collect(),
@@ -1712,7 +1726,7 @@ mod tests {
     fn body_display_reads_one_run_with_admitted_neighbours() {
         use crate::test_support::body_display_fixture::display_members;
 
-        let read = |record: &[u8]| super::body_display(record, 0, record.len());
+        let read = |record: &[u8]| super::body_display(record, 0, record.len(), 19);
         let display = read(&display_members(0, 0.25)).expect("one run");
         assert_eq!(
             (display.flag_offset, display.shown, display.opacity),

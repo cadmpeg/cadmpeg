@@ -2504,6 +2504,14 @@ The same two-edge ambiguity can remain after the candidate-boundary, deletion, a
 
 **Note.** Class tags are local to a stream, so a class value does not identify a frame layout.
 
+### DR-4238. Body display members of earlier record versions, and painted faces of a translucent body
+
+**Question.** Do the display flag and the opacity of a body-presentation record of type versions `13` to `18` have the meaning that they have in version `19`, and does the opacity of a body apply to the faces that have an appearance of their own?
+
+**Known.** `f3d.md` §3.1 "stores the display state of the body" gives the members. Records of versions `13` to `18` store them at the same place, with a flag of `0` or `1` and an opacity from `0` to `1`. The decoder applies the version `19` meaning, multiplies the opacity into the colours of painted faces, and charges `appearance.body-display-assumed` for a body that a record of an earlier version hides or makes translucent, and for painted faces of a translucent body.
+
+**Need.** A design with a hidden body and a translucent body, saved by a Fusion version that writes a body-presentation record of versions `13` to `18`, with the display state of each body. A design with a painted face on a body of opacity `0.5`, with the display that Fusion shows on that face.
+
 ### DR-201. Byte after the hidden flag of a Combine browser node
 
 **Question.** What does the byte after the hidden flag of a browser node named by an operand-list `Combine` state?

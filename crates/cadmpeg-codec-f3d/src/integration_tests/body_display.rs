@@ -41,19 +41,25 @@ fn colors(result: &EditableDecodeResult) -> Vec<cadmpeg_ir::topology::Color> {
     bodies.chain(faces).collect()
 }
 
-fn opacity_losses(result: &EditableDecodeResult) -> usize {
+fn count_losses(result: &EditableDecodeResult, code: F3dLossCode) -> usize {
     let losses = &result.report().losses;
     losses
         .iter()
-        .filter(|loss| loss.code == F3dLossCode::BodyOpacityNative.kind())
+        .filter(|loss| loss.code == code.kind())
         .count()
+}
+
+fn opacity_losses(result: &EditableDecodeResult) -> usize {
+    count_losses(result, F3dLossCode::BodyOpacityNative)
 }
 
 #[test]
 fn the_display_flag_hides_a_body() {
     assert_eq!(visible(&design(SHOWN)), Some(true));
     let hidden = Display { flag: 0, ..SHOWN };
-    assert_eq!(visible(&design(hidden)), Some(false));
+    let hidden = design(hidden);
+    assert_eq!(visible(&hidden), Some(false));
+    assert_eq!(count_losses(&hidden, F3dLossCode::BodyDisplayAssumed), 0);
 }
 
 #[test]
@@ -64,7 +70,13 @@ fn a_body_presentation_record_stores_the_display_flag_from_version_13() {
             flag: 0,
             ..SHOWN
         };
-        assert_eq!(visible(&design(display)), Some(shown), "version {version}");
+        let result = design(display);
+        assert_eq!(visible(&result), Some(shown), "version {version}");
+        assert_eq!(
+            count_losses(&result, F3dLossCode::BodyDisplayAssumed),
+            usize::from(!shown),
+            "version {version}"
+        );
     }
 }
 

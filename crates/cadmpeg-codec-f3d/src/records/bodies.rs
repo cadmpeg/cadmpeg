@@ -667,6 +667,17 @@ pub(crate) struct BodyDisplay {
     pub(crate) shown: bool,
     /// The opacity of the body, from `0` to `1`.
     pub(crate) opacity: f32,
+    /// The type version of the record.
+    pub(crate) record_version: u32,
+}
+
+impl BodyDisplay {
+    /// Whether the members change the display of the body and come from a
+    /// record version without settled members.
+    pub(crate) fn is_assumed(self) -> bool {
+        self.record_version < crate::records::presentation::BODY_PRESENTATION_TYPE_VERSION
+            && (!self.shown || self.opacity < 1.0)
+    }
 }
 
 /// Whether a body shows whose browser node and display members are given.
@@ -1010,8 +1021,7 @@ mod tests {
         let visibility: super::BodyVisibility = json::from_value(wire.clone()).unwrap();
         assert_eq!(json::to_value(&visibility).unwrap(), wire);
         let mut displayed = wire.clone();
-        displayed["display"] =
-            cadmpeg_core::json!({"flag_offset":30, "shown":false, "opacity":0.5});
+        displayed["display"] = cadmpeg_core::json!({"flag_offset":30, "shown":false, "opacity":0.5, "record_version":19});
         let visibility: super::BodyVisibility = json::from_value(displayed.clone()).unwrap();
         assert_eq!(json::to_value(&visibility).unwrap(), displayed);
         displayed["display"]["opacity"] = cadmpeg_core::json!(1.5);
