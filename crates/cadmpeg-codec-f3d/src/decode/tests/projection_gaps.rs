@@ -68,6 +68,19 @@ fn typed_v11_units_clear_only_their_own_untyped_unit_diagnostic() {
     });
 }
 
+#[test]
+fn a_parameter_in_no_units_has_a_settled_quantity_kind() {
+    use crate::design::decode::parameters::parse_design_parameter_record;
+    use crate::design::parameters::untyped_parameter_unit_count;
+    use crate::design::test_support::parameter_record;
+    let count = |unit| {
+        let record = parameter_record(None, "4", "User Parameter", Some(unit), "Steps", 4.0);
+        untyped_parameter_unit_count(&[parse_design_parameter_record(&record).unwrap()])
+    };
+    assert_eq!(count("No Units"), 0);
+    assert_eq!(count("custom"), 1);
+}
+
 use crate::records::{
     bodies::DesignBodyBinding,
     dimensions::{DesignDimensionLocusPair, DesignDimensionRecipeRecord},
@@ -1004,6 +1017,79 @@ fn payload_bearing_dimension_companion_uses_the_governing_dimension_frame() {
         ),
         0
     );
+
+    let framed = |typed: bool| {
+        let mut framed = native.clone();
+        framed.design_dimension_annotation_frames.push(
+            crate::design::test_support::annotation_frame(
+                &crate::design::test_support::AnnotationFrameSpec {
+                    stream,
+                    typed,
+                    container: 99,
+                    governed_companion: 30,
+                    governing_owner: 29,
+                    sketch: 1,
+                    member: 40,
+                },
+            ),
+        );
+        framed
+    };
+    let count = |native: &F3dNative, sketches: &Sketches| {
+        unresolved_dimension_companion_count(
+            &DimensionCompanionSources::from_native(native),
+            sketches,
+        )
+    };
+    assert_eq!(count(&framed(false), &sketches), 0);
+    let typed = framed(true);
+    assert_eq!(count(&typed, &sketches), 1);
+    let frame = typed
+        .design_dimension_annotation_frames
+        .last()
+        .unwrap()
+        .id
+        .clone();
+    sketches
+        .constraints
+        .push(crate::design::sketches::SketchConstraint {
+            id: cadmpeg_ir::design::ids::SketchConstraintId::mint(
+                "f3d:model:sketch-constraint#typed",
+            )
+            .unwrap(),
+            sketch: cadmpeg_ir::design::ids::SketchId::mint("f3d:model:sketch#1").unwrap(),
+            definition: crate::design::sketches::SketchConstraintDefinition::Radius {
+                entity: cadmpeg_ir::design::ids::SketchEntityId::mint(
+                    "f3d:model:sketch-entity#first",
+                )
+                .unwrap(),
+                parameter: cadmpeg_ir::design::ids::ParameterId::mint("f3d:model:parameter#1")
+                    .unwrap(),
+            },
+            driving: None,
+            native_ref: Some(frame.clone()),
+        });
+    assert_eq!(count(&typed, &sketches), 0);
+    sketches.constraints.clear();
+    sketches
+        .spatial_constraints
+        .push(crate::design::sketches::SpatialSketchConstraint {
+            id: cadmpeg_ir::design::ids::SketchConstraintId::mint(
+                "f3d:model:sketch-constraint#typed",
+            )
+            .unwrap(),
+            sketch: cadmpeg_ir::design::ids::SpatialSketchId::mint("f3d:model:spatial-sketch#1")
+                .unwrap(),
+            definition: crate::design::sketches::SpatialSketchConstraintDefinition::Fixed {
+                entity: cadmpeg_ir::design::ids::SpatialSketchEntityId::mint(
+                    "f3d:model:spatial-sketch-entity#first",
+                )
+                .unwrap(),
+            },
+            native_ref: Some(frame),
+        });
+    assert_eq!(count(&typed, &sketches), 0);
+    sketches.spatial_constraints.clear();
 
     native.design_dimension_locus_pairs = vec![DesignDimensionLocusPair::try_new(
         crate::records::dimensions::DesignDimensionLocusPairDraft {

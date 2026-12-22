@@ -4,8 +4,8 @@
 //!
 //! A feature whose slots do not resolve, or hold a value the specification
 //! does not state, stays unresolved and adds `feature.dressup-unread`. The
-//! edges a round or a chamfer selects are stated as picks with their line
-//! where the topology proxy stores a straight edge (§7.6). Every other
+//! edges a round or a chamfer selects carry the stored line or circle
+//! geometry and arc end points (§7.6). Every other
 //! selection is a topology proxy that the decoder does not read; it is stated
 //! as an unread selection and adds one `feature.selection-unread` note for
 //! the document. The stations of a variable-radius round read from the

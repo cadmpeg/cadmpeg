@@ -1588,6 +1588,8 @@ The design layer also gives a class to a record that the feature-input index lea
 `moConstraintCoincLineParallelPlaneRefplaneData_c` and `moConstraintPerpPlnTanOneCylinderRefplaneData_c` store a 97-byte constructed reference-plane frame immediately after the class name. `moFacePtRefPlnData_c` stores either the 121-byte matrix frame below or the 97-byte frame; where both forms read, the matrix frame applies. `moFixedRefPlnData_c` uses the same 97-byte extent and either the pairwise-orthogonal form or the repeated-normal form. `moDefaultRefPlnData_c` and `moConstraintPrllPlnTanOneCylinderRefplaneData_c` store the 81-byte minimal frame at the same position. `moFaceRefPlnData_c` stores the 121-byte matrix frame below where byte `+48` is `1`, and the 81-byte frame where byte `+48` is `0`. `moPerLinePtRefPlnData_c` stores either the 121-byte matrix frame below or the 81-byte frame. Three f64 values at offsets `+0`, `+8`, and `+16` store xyz origin coordinates in metres. Three f64 values at `+24`, `+32`, and `+40` store the unit normal. Byte `+48` is `1` in the 97-byte frame. In the pairwise-orthogonal form, unit in-plane u- and v-axes occupy the unaligned f64 triples at `+49`, `+57`, `+65` and `+73`, `+81`, `+89`; the three basis vectors are pairwise orthogonal. In the repeated-normal form, exactly one of those two triples is a unit vector orthogonal to the normal and the other is codirectional or antiparallel to the normal; the orthogonal triple is the plane u-axis. The 81-byte frame has byte `0` at `+48`, the negated origin as three f64 at `+49`, `+57`, and `+65`, and f64 `1` at `+73`; its normal is `(0, 0, 1)` and its plane u-axis is `(1, 0, 0)`. The frame belongs to the immediately preceding feature object and precedes the next feature object.
 A classless `Feature` record with no operands whose source ID has no reserved role can still name a light in its `Type`. With trailing digits removed, `Ambient`, `AmbientLight` and `Umgebung` are read as an ambient light; `Directional`, `DirectionalLight`, `DirectionLight` and `Gerichtet` as a directional light; `Point`, `PointLight` and `Punkt` as a point light; `Spot` and `SpotLight` as a spot light. The reading rests on the token alone, so the decoder charges `feature.scene-role-assumed` for each such record.
 
+A classless `Feature` record with no operands can also name a tree folder in its `Type`. `SOLIDWORKS Materials` is the materials folder, `Lights and Cameras` is the lights-and-cameras container and `Exploded Views` is the exploded-views folder. These folders hold no modelling operation, and the decoder states no design feature for them.
+
 `moConstraintCoincLineParallelPlaneRefplaneData_c` and `moConstraintPerpPlnTanOneCylinderRefplaneData_c` store a 97-byte constructed reference-plane frame immediately after the class name; `moConstraintCoincLineParallelPlaneRefplaneData_c` can store the 81-byte frame there instead. `moFacePtRefPlnData_c` stores either the 121-byte matrix frame below or the 97-byte frame; where both forms read, the matrix frame applies. `moFixedRefPlnData_c` uses the same 97-byte extent and either the pairwise-orthogonal form or the repeated-normal form. `moDefaultRefPlnData_c` and `moConstraintPrllPlnTanOneCylinderRefplaneData_c` store the 81-byte minimal frame at the same position. `moFaceRefPlnData_c` stores either 97-byte form or the 81-byte form. `moPerLinePtRefPlnData_c` stores either the 121-byte matrix frame below or the 81-byte frame. Three f64 values at offsets `+0`, `+8`, and `+16` store xyz origin coordinates in metres. Three f64 values at `+24`, `+32`, and `+40` store the unit normal. Byte `+48` is `1` in the 97-byte frame. In the pairwise-orthogonal form, unit in-plane u- and v-axes occupy the unaligned f64 triples at `+49`, `+57`, `+65` and `+73`, `+81`, `+89`; the three basis vectors are pairwise orthogonal. In the repeated-normal form, exactly one of those two triples is a unit vector orthogonal to the normal and the other is codirectional or antiparallel to the normal; the orthogonal triple is the plane u-axis. The 81-byte frame has byte `0` at `+48`, the negated origin as three f64 at `+49`, `+57`, and `+65`, and f64 `1` at `+73`; its normal is `(0, 0, 1)` and its plane u-axis is `(1, 0, 0)`. The frame belongs to the immediately preceding feature object and precedes the next feature object.
 
 An operation `moCompFace_c` body with `40 00` flags at `+6..+7` has its component-path marker at `+104`, with a zero marker tail at `+120..+121`, or, in the extended form, at `+108`, with a zero marker tail at `+124..+125`. A Shell open-face operand uses a counted mixed component path with selector role `03`. The slot count equals the entry count or includes one root slot. The ordered entries keep the persistent face identity that the input-state face join uses. Exactly one matching face resolves the operand.
@@ -2113,6 +2115,7 @@ A `moWeldmentFeature_c` weldment feature writes little-endian u32 `0` and u32 `1
 `moDirectionLight_c` denotes a non-geometric directional light.
 `moPointLight_c` denotes a non-geometric point light.
 `moSpotLight_c` denotes a non-geometric spot light.
+`moSensor_c` denotes a non-geometric sensor.
 
 After the feature-object block, a `moAmbientLight_c` ambient light writes these bytes of its own:
 
@@ -2756,6 +2759,8 @@ A loft (`moBlend_c`) shares the extrusion's head up to its `moPMarkRecord_c`, th
 
 A `moTemplateSheetMetal_c` feature writes the feature, a 122-byte block (u32 `3` at +20, bytes `1` at +34 and +54), the bend radius's display object, 15 bytes, the bend table's path as a Unicode `CString`, u32 `1`, a byte `1`, two display objects (the K-factor, whose placement gap is 262 bytes rather than a scalar's 234, and the thickness), u32 `0` or `1`, u32 `0`, four `CString` values, and two groups of bytes (46 and 4), each followed by a display object. The tail is 77 or 79 bytes in some files: two u16 values, u32 `1` three times and an f64 among zero bytes (open item EV-23).
 
+An additional zero u32 can precede the four strings at swVersion 20000; the decoder requires the Unicode `CString` marker immediately after that word.
+
 The sheet-metal allowance form is five bytes after the bend-table Unicode
 `CString` and before the next display object. The complete form
 `01 00 00 00 01` selects the dimensionless `D2` K-factor. Other forms retain
@@ -2776,8 +2781,10 @@ body selection and remaining settings. A `moSheetMetal_c` with a thickness, a
 `D7` or another dimension, no dimension, an unread value, or a differing value, keeps its source kind (below). Repeated template
 readings must agree on the complete allowance form. The template establishes
 sheet-metal defaults at its history position. Its design operation is
-`ApplyRule`, with a reference to the template rule and the record's parameters
-and properties as native options. Body selection, bend radius side, relief and
+`ApplyRule`, with a reference to the template rule. The record's properties, and
+the parameters the rule does not refer to, are native options; a thickness,
+`D1` or `D2` the rule refers to is stated by the rule alone (`cadir-v11.md`
+rule D3). Body selection, bend radius side, relief and
 remaining settings stay in the native record with
 `design.sheet-template-fields-unread`. A template with no readable thickness
 or bend radius keeps its source kind.
