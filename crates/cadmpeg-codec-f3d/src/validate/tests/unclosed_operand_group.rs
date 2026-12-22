@@ -108,7 +108,13 @@ fn point_data_reference(row: crate::test_support::pipe::PointDataRow) -> (Vec<u3
 #[test]
 fn a_reference_registered_as_point_data_in_its_stream_is_no_unread_operand() {
     use crate::test_support::pipe::PointDataRow;
-    assert_eq!(point_data_reference(PointDataRow::InStream), (Vec::new(), 0));
+    assert_eq!(
+        point_data_reference(PointDataRow::InStream),
+        (Vec::new(), 0)
+    );
     assert_eq!(point_data_reference(PointDataRow::Absent), (vec![700], 1));
-    assert_eq!(point_data_reference(PointDataRow::OtherStream), (vec![700], 1));
+    assert_eq!(
+        point_data_reference(PointDataRow::OtherStream),
+        (vec![700], 1)
+    );
 }

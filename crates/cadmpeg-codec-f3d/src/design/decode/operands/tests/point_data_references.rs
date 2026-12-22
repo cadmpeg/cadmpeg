@@ -14,7 +14,6 @@ use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
 const POINT_DATA_TYPE: &str = "69EE2FA7-BCC7-449E-9CA9-976CEFDFED44";
 const GROUP_TYPE: &str = "2CA5A1CD-C99B-4C9B-91AF-57989148E841";
 
-
 fn frame() -> Vec<u8> {
     crate::test_support::pipe::hole_point_data_frame(355)
 }

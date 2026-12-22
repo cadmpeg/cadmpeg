@@ -57,7 +57,6 @@ pub(crate) enum PointDataRow {
     OtherStream,
 }
 
-
 /// Source-layout perturbations that keep the native relation intact or
 /// break it on purpose.
 #[derive(Clone, Default)]
@@ -404,8 +403,8 @@ impl Fixture {
             secondary_bytes.extend_from_slice(&offset.to_le_bytes());
         }
         meta.splice(at..at + 4, secondary_bytes);
-        let other_meta = (config.layout.hole_point_data == Some(PointDataRow::OtherStream))
-            .then(|| {
+        let other_meta =
+            (config.layout.hole_point_data == Some(PointDataRow::OtherStream)).then(|| {
                 super::streams_fixture::design_metastream_with_records(
                     &[(pipe::POINT_GUID, pipe::GROUP_GUID, 3, "Fusion", &[700][..])],
                     &[],
