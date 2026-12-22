@@ -62,7 +62,6 @@ pub(crate) fn derived_base_owner(scope: &super::scope::DesignParameterScope) -> 
         .map(|owner| owner.record_index.value)
         .or_else(|| {
             let source = scope.derived_base_source.as_ref()?;
-            source.snapshot.as_ref()?;
             u32::try_from(source.owner_record.value).ok()
         })
 }
