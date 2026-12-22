@@ -110,6 +110,47 @@ fn plain_scope_frame_rejects_operation_at_22_or_25() {
     }
 }
 
+/// The opaque-word rule of the decoder also decides which frames are valid.
+#[test]
+fn plain_scope_frame_rejects_an_opaque_distance_word_at_23_only() {
+    use crate::layout::current_extrude_non_target_extent_pair as pair;
+    use crate::records::feature::extrude::DesignExtrudeOpaqueDistanceWord;
+
+    for (operation_offset, invalid) in [
+        (23, true),
+        (24, false),
+        (26, false),
+        (27, false),
+        (28, false),
+    ] {
+        assert!(!has_invalid_frame(plain_one_sided_scope(operation_offset)));
+        let mut scope = plain_one_sided_scope(operation_offset);
+        scope
+            .try_edit(|draft| {
+                if let DesignScopePayload::Extrude(Some(extrude)) = &mut draft.payload {
+                    if let Some(DesignExtrudePrologue::ReferenceAware {
+                        opaque_distance_word,
+                        side_extent_discriminator_offsets,
+                        ..
+                    }) = &mut extrude.extrude_prologue
+                    {
+                        *opaque_distance_word = Some(DesignExtrudeOpaqueDistanceWord {
+                            value: std::num::NonZeroU32::new(0x1234_abcd).unwrap(),
+                            byte_offset: side_extent_discriminator_offsets[0]
+                                + cadmpeg_core::decode::u64_from_index(pair::TARGET_OPTION),
+                        });
+                    }
+                }
+            })
+            .unwrap();
+        assert_eq!(
+            has_invalid_frame(scope),
+            invalid,
+            "operation at {operation_offset}"
+        );
+    }
+}
+
 #[test]
 fn typed_scope_starts_its_operation_at_22_or_26() {
     assert!(direct_extrude_operation_valid(100, true, 122));
