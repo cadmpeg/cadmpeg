@@ -256,8 +256,9 @@ fn typed_zero_body_base_feature_reads_its_typed_metadata_reference() {
 }
 
 /// A symmetric typed-reference distance prologue whose tail holds
-/// `measurement`, with or without a side-two taper reference.
-fn symmetric_typed_prologue(taper: bool, measurement: u32) -> (Vec<u8>, usize) {
+/// `measurement`, with or without a side-two taper reference, with the target
+/// option `option`.
+fn symmetric_typed_prologue(taper: bool, option: u32, measurement: u32) -> (Vec<u8>, usize) {
     let mut bytes = Vec::new();
     bytes.extend_from_slice(&3u32.to_le_bytes());
     bytes.extend_from_slice(b"320");
@@ -277,7 +278,8 @@ fn symmetric_typed_prologue(taper: bool, measurement: u32) -> (Vec<u8>, usize) {
     typed_reference(&mut bytes, 703);
     bytes.push(0);
     bytes.extend_from_slice(&1u32.to_le_bytes());
-    bytes.extend_from_slice(&[0; 9]);
+    bytes.extend_from_slice(&[0; 5]);
+    bytes.extend_from_slice(&option.to_le_bytes());
     bytes.extend_from_slice(&0u32.to_le_bytes());
     bytes.extend_from_slice(&[0; 6]);
     if taper {
@@ -302,7 +304,7 @@ fn typed_symmetric_extrude_prologue_reads_its_measurement_word() {
             (0, None),
             (3, None),
         ] {
-            let (bytes, measurement_offset) = symmetric_typed_prologue(taper, word);
+            let (bytes, measurement_offset) = symmetric_typed_prologue(taper, 0, word);
             let prologue = crate::design::decode::scopes::extrude::exact_typed_extrude_prologue(
                 &bytes,
                 0,
@@ -323,5 +325,30 @@ fn typed_symmetric_extrude_prologue_reads_its_measurement_word() {
                 );
             }
         }
+    }
+}
+
+#[test]
+fn typed_symmetric_extrude_prologue_with_target_option_one_needs_its_measurement_word() {
+    use crate::records::feature::extrude::DesignExtrudeMeasurement;
+    for (word, expected) in [
+        (1, Some(DesignExtrudeMeasurement::WholeTravel)),
+        (2, Some(DesignExtrudeMeasurement::EachSide)),
+        (3, None),
+    ] {
+        let (bytes, _) = symmetric_typed_prologue(false, 1, word);
+        let prologue = crate::design::decode::scopes::extrude::exact_typed_extrude_prologue(
+            &bytes,
+            0,
+            bytes.len(),
+            &[701, 702, 703],
+        );
+        assert_eq!(
+            prologue
+                .and_then(|prologue| prologue.distance_tail())
+                .map(|tail| (tail.target_option, tail.measurement)),
+            expected.map(|measurement| (1, measurement))
+        );
+        assert_eq!(prologue.is_some(), expected.is_some());
     }
 }
