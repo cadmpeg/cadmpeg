@@ -223,16 +223,43 @@ fn complete_body_boundary_rejects_incomplete_or_ambiguous_incidence() {
 /// against a preceding state that holds `bodies` and none of the operand's
 /// faces.
 fn sole_body_case(candidate: &str, bodies: Vec<i64>) -> Option<i64> {
-    linked_sole_body_case(candidate, bodies, None)
+    linked_sole_body_case(
+        crate::records::feature::scope::DesignFeatureKind::Extrude,
+        candidate,
+        bodies,
+        None,
+    )
 }
 
-/// `sole_body_case` with the design link `(7, design_id, 8)` on body 7.
+/// A scope of `kind` at `record_index` that makes history state `state_id`.
+fn scope_of_state(
+    kind: crate::records::feature::scope::DesignFeatureKind,
+    record_index: u32,
+    state_id: i64,
+) -> crate::records::feature::scope::DesignParameterScope {
+    let mut scope = crate::records::feature::scope::DesignParameterScope::empty(
+        &format!("f3d:Design/BulkStream.dat:design-parameter-scope#{record_index}"),
+        kind,
+        record_index,
+    );
+    scope
+        .try_edit(|draft| {
+            draft.history_state_id = Some(state_id);
+        })
+        .unwrap();
+    scope
+}
+
+/// `sole_body_case` for a scope of `kind`, with the design link
+/// `(7, design_id, 8)` on body 7.
 fn linked_sole_body_case(
+    kind: crate::records::feature::scope::DesignFeatureKind,
     candidate: &str,
     bodies: Vec<i64>,
     design_id: Option<&str>,
 ) -> Option<i64> {
-    let (scope, _, mut operands, _) = body_recipe_history_fixture();
+    let (_, _, mut operands, _) = body_recipe_history_fixture();
+    let scope = scope_of_state(kind, 10, 2);
     for reference in operands[0].reference_bindings_mut() {
         *reference.candidate_faces =
             vec![cadmpeg_ir::ids::FaceId::mint(candidate).expect("identity grammar")];
@@ -291,11 +318,17 @@ fn a_body_operand_keeps_an_open_slot_in_a_state_of_two_bodies_or_of_another_brep
 }
 
 #[test]
-fn a_body_operand_does_not_select_an_only_body_that_an_unnamed_feature_made() {
+fn a_combine_operand_does_not_select_an_only_body_that_an_unnamed_feature_made() {
+    use crate::records::feature::scope::DesignFeatureKind;
     // The one face clause of the operand names Design reference 301.
-    let case = |design_id| linked_sole_body_case("f3d:brep:entity#99", vec![7], Some(design_id));
-    assert_eq!(case("301"), Some(7));
-    assert_eq!(case("303"), None);
+    let case = |kind, design_id| {
+        linked_sole_body_case(kind, "f3d:brep:entity#99", vec![7], Some(design_id))
+    };
+    assert_eq!(case(DesignFeatureKind::Combine, "301"), Some(7));
+    assert_eq!(case(DesignFeatureKind::Combine, "303"), None);
+    for kind in [DesignFeatureKind::Extrude, DesignFeatureKind::Hole] {
+        assert_eq!(case(kind, "303"), Some(7));
+    }
 }
 
 #[test]
@@ -349,17 +382,18 @@ fn an_operand_refused_the_only_body_takes_no_slot_from_its_recipe_identity() {
                 "f3d:Design/BulkStream.dat:design-body-recipe-operand#22",
             ),
         ];
-        let (first_scope, _, _, _) = body_recipe_history_fixture();
-        let mut second_scope = crate::records::feature::scope::DesignParameterScope::empty(
-            "f3d:Design/BulkStream.dat:design-parameter-scope#11",
-            crate::records::feature::scope::DesignFeatureKind::Extrude,
-            11,
-        );
-        second_scope
-            .try_edit(|draft| {
-                draft.history_state_id = Some(4);
-            })
-            .unwrap();
+        let scopes = [
+            scope_of_state(
+                crate::records::feature::scope::DesignFeatureKind::Combine,
+                10,
+                2,
+            ),
+            scope_of_state(
+                crate::records::feature::scope::DesignFeatureKind::Extrude,
+                11,
+                4,
+            ),
+        ];
         let history = crate::test_support::history::history(
             "history".into(),
             0,
@@ -375,7 +409,7 @@ fn an_operand_refused_the_only_body_takes_no_slot_from_its_recipe_identity() {
         bind_body_recipe_operand_history_candidates(
             &mut operands,
             std::slice::from_ref(&recipe),
-            &[first_scope, second_scope],
+            &scopes,
             BindingHistories::Shared(std::slice::from_ref(&history)),
         )
         .unwrap();

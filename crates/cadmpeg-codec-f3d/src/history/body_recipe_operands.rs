@@ -78,7 +78,7 @@ pub(crate) fn bind_body_recipe_operand_history_candidates(
             })
             .collect()
     };
-    // Operands that name another body than the only one of their input state.
+    // Combine operands that name another body than the only one of their state.
     // A body slot is local to one history, so they take none from an operand
     // with the same recipe identity.
     let mut refused = BTreeSet::new();
@@ -177,8 +177,8 @@ pub(crate) fn bind_body_recipe_operand_history_candidates(
                         _ => None,
                     };
                     // A body operand of this B-rep selects the only body of a state
-                    // that holds one body. A tool of another history can have
-                    // candidate faces here, because a join tags them with it.
+                    // that holds one body. A Combine tool of another history can
+                    // have candidate faces here, because a join tags them with it.
                     let mut other_body = false;
                     if operand.resolved_body_slot.is_none() {
                         if let [body] = topology.bodies.as_slice() {
@@ -189,7 +189,8 @@ pub(crate) fn bind_body_recipe_operand_history_candidates(
                                     .any(|face| active_brep_face_matches_source(face, source))
                             });
                             if in_source {
-                                other_body = made_by_unnamed_feature(&operand, topology, *body);
+                                other_body = is_combine(&operand, &scopes_by_key)
+                                    && made_by_unnamed_feature(&operand, topology, *body);
                                 if !other_body {
                                     operand.resolved_body_slot = Some(*body);
                                 }
@@ -317,6 +318,21 @@ fn build_design_link_index(topology: &AsmHistoricalTopology) -> FastMap<(&str, i
             .or_insert(Some(link.body));
     }
     index
+}
+
+/// Whether a `Combine` scope selects `operand`.
+fn is_combine(
+    operand: &crate::records::topology::body_recipe::DesignBodyRecipeOperand,
+    scopes_by_key: &FastMap<(Option<&str>, u32), Option<&DesignParameterScope>>,
+) -> bool {
+    let stream = crate::ids::native_stream(&operand.id);
+    scopes_by_key
+        .get(&(stream, operand.scope_record_index))
+        .copied()
+        .flatten()
+        .is_some_and(|scope| {
+            scope.kind() == crate::records::feature::scope::DesignFeatureKind::Combine
+        })
 }
 
 /// Whether the last persistent design link of `body` stores a Design id that
