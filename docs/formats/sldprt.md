@@ -4199,6 +4199,19 @@ Analytic curves and surfaces are the LINE, CIRCLE, ELLIPSE, PLANE, CYLINDER,
 CONE, SPHERE, TORUS, SWEPT_SURF, and SPUN_SURF nodes of
 [`parasolid.md`](parasolid.md) §6.1, with the validity gates stated there.
 
+After topology and blend-support projection are complete, a spindle torus
+(minor radius greater than the magnitude of the major radius) receives a
+`DegenerateTorus` construction when the boundary vertices and interior edge
+samples of every face on it select the same sheet. Existing constructions are
+retained. A sample outside its tolerance of both sheets selects the nearer
+sheet when the other sheet is at least ten times farther, and charges
+`surface.torus-sheet-assumed`. Faces on different sheets, a face with samples
+on both sheets, a boundary only at the poles, or an out-of-tolerance sample
+without a clearly nearer sheet leave the plain torus and charge
+`surface.torus-sheet-unresolved` with the reason. Ring tori are unchanged.
+Parasolid can store a negative major radius to reverse the parameter frame;
+sheet selection uses the face boundary geometry rather than the stored sign.
+
 The procedural families state a construction law that this specification does
 not transfer: KEY (102) names a procedural form, and PE_SURF (120), PE_CURVE
 (130), INT_PE_DATA (121), and EXT_PE_DATA (122) state a procedural surface or
