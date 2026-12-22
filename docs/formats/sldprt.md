@@ -1446,7 +1446,7 @@ A nonempty Keywords parameter value with no scalar literal, operator, grouping d
 
 A `Config-N-ResolvedFeatures` lane supplies the evaluated parameter state for configuration slot `N`. Scalars from configuration-scoped lanes do not replace the document-level parameter value or its native identity. Every evaluable document expression and every scalar resolved in the scoped lane contributes its typed value to that configuration's parameter state. A dependency-free document expression has the same evaluated value in every resolved configuration unless that configuration supplies a typed scalar override.
 
-The same lane supplies configuration-local feature operation state. Feature classes, operation discriminators, compact termination records, profile adjacency, path references, and selection records are evaluated within their `Config-N-ResolvedFeatures` lane. Sketch geometry and relation records in the lane belong to the configuration-local sketch owner and sketch identity. Configuration-local records do not define document-global feature semantics unless every applicable lane yields the same state. The base definition of a feature in the design is the active configuration's: where the lanes state an extrusion or a revolution otherwise, its base is what the active configuration's lane states. A value that the active configuration's lane does not store for the feature is the one that every lane that stores it states. The base suppression of a feature is the suppression flag of the active configuration's lane (§2.3). A configuration whose lane's flag differs from the base suppression suppresses or builds the feature in that configuration. The decoder gives precedence to a `Suppressed` attribute of the feature's Keywords element with the value `1`, `true` or `True`: it suppresses the feature in every configuration, states no suppression of a configuration, and reports `design.suppression-lane-disagreement` for each lane whose flag of the feature is `0`. Where the active configuration's lane gives no flag, the base suppression is the Keywords suppression. Where a configuration has no lane, or its lane gives no flag of the feature, the feature keeps the base suppression there, and the decoder reports `design.configuration-suppression-unread` (open item DI-110). Where the lane of another configuration states another kind of end of an extrusion, or another operation of an extrusion or a revolution, the feature has a definition of its own in that configuration: the base with that alternative. A dimension or a selection of that lane gives no definition. A lane that holds the feature with an end or an operation that is not read gives none. A resolved configuration carries one evaluated feature state for every document feature. The bodies a feature produces in a configuration are the bodies of that configuration's `Config-N-Partition` whose faces carry a `FACE_ID_2001` list that names the feature as producer, or whose `LAST_BODY_MODIFYING_FEATURE_ID` names the feature (§5). When the active partition is an empty partition/deltas model, the active configuration's bodies are the bodies of its `Config-N-FeatureBodies/LocalBodies` streams (§3.3). What a `Config-N-FeatureBodies` stream states for a configuration that is not active and whose partition holds no body or is missing is open (DI-84).
+The same lane supplies configuration-local feature operation state. Feature classes, operation discriminators, compact termination records, profile adjacency, path references, and selection records are evaluated within their `Config-N-ResolvedFeatures` lane. Sketch geometry and relation records in the lane belong to the configuration-local sketch owner and sketch identity. Configuration-local records do not define document-global feature semantics unless every applicable lane yields the same state. The base definition of a feature in the design is the active configuration's: where the lanes state an extrusion or a revolution otherwise, its base is what the active configuration's lane states. A value that the active configuration's lane does not store for the feature is the one that every lane that stores it states. The base suppression of a feature is the suppression flag of the active configuration's lane (§2.3). A configuration whose lane's flag differs from the base suppression suppresses or builds the feature in that configuration. The decoder gives precedence to a `Suppressed` attribute of the feature's Keywords element with the value `1`, `true` or `True`: it suppresses the feature in every configuration, states no suppression of a configuration, and reports `design.suppression-lane-disagreement` for each lane whose flag of the feature is `0`. Where the active configuration's lane gives no flag, the base suppression is the Keywords suppression. Where a configuration has no lane, or its lane gives no flag of the feature, the feature keeps the base suppression there, and the decoder reports `design.configuration-suppression-unread` (open item DI-110). Where the lane of another configuration states another kind of end of an extrusion, or another operation of an extrusion or a revolution, the feature has a definition of its own in that configuration: the base with that alternative. A dimension or a selection of that lane gives no definition. A lane that holds the feature with an end or an operation that is not read gives none. A resolved configuration carries one evaluated feature state for every document feature. The bodies a feature produces in a configuration are the bodies of that configuration's `Config-N-Partition` whose faces carry a `FACE_ID_2001` list that names the feature as producer, or whose `LAST_BODY_MODIFYING_FEATURE_ID` names the feature (§5). When the active partition is an empty partition/deltas model, the active configuration's bodies are the bodies of its `Config-N-FeatureBodies/LocalBodies` streams (§3.3). When a configuration's partition holds geometry, any `Config-N-FeatureBodies/LocalBodies` entry whose stored flag is `0` also belongs to that configuration (§3.3); an entry whose stored flag is `1` holds an import input whose result the partition already stores. What a `Config-N-FeatureBodies` stream states for a configuration that is not active and whose partition holds no body or is missing is open (DI-84).
 
 A configuration-local offset datum plane that omits its support reference, or retains a valid support frame with an unresolved face selector, reuses the document-level datum reference when that reference is resolved and its support frame matches. A feature reference includes its preceding datum-plane dependency. A resolved face reference preserves its selected face identity. A missing or nonmatching frame remains unresolved.
 
@@ -2800,7 +2800,7 @@ and its parameters and properties are native options. The source kind names
 are `sldprt:sheet_metal` (`moSheetMetal_c`, `moTemplateSheetMetal_c`),
 `sldprt:base_flange` (`moSMBaseFlange_c`), `sldprt:edge_flange`
 (`moEdgeFlange_c`), `sldprt:miter_flange` (`moSMMiteredFlange_c`),
-`sldprt:flat_pattern` (`moTemplateFlatPattern_c`), `sldprt:flatten_bend`
+`sldprt:flatten_bend`
 (`moUiBend_c`), `sldprt:bend` (`moOneBend_c`), `sldprt:sketched_bend`
 (`moSketchBend_c`), `sldprt:sketched_bend_3d` (`moSM3dBend_c`),
 `sldprt:unfold` (`moUnFold_c`), `sldprt:fold` (`moFold_c`), `sldprt:hem`
@@ -2816,8 +2816,8 @@ bend. A record of the type token `Tab` in a history that holds a
 `moSMBaseFlange_c` record is a base flange added to an existing sheet
 (`sldprt:base_flange`). A record of no bound class whose type token only
 `moFlatPattern_c` and `moTemplateFlatPattern_c` records of its history bear is
-a flat pattern (`sldprt:flat_pattern`); the shared token does not tell which of
-the two classes it has. The decoder charges `design.sheet-kind-native` for these features.
+a typed flat pattern; the shared token does not tell which of the two classes
+it has. The decoder charges `design.sheet-kind-native` for the native kinds.
 
 A base flange consumes the `moProfileFeature_c` object that is the nearest
 object before it in the object stream. Objects are ordered by the offset of the
@@ -2996,7 +2996,7 @@ A `moSheetMetal_c` has the layout of `moTemplateSheetMetal_c`, except that in fi
 
 The block of a `moFlatPattern_c` of a part with sheet-metal bends holds one `moUiBend_c` child for each bend, after the bend-lines sketch features and before the `moFoldUpDownSketchFolder_c`, and the block's child count includes them. A `moUiBend_c` writes the feature, whose block has no children, and a 130-byte bend trailer: 34 zero bytes, u32 `1`, 16 zero bytes, u32 `1`, six zero bytes, a u32 word that is zero in most files (open item DR-1175), 54 zero bytes, the u32 identifier of an earlier feature, and u32 `0`. A `moBendSketchLineData_c` object follows the trailer, or four zero bytes when the bend has no line data; the next child of the block follows either. A `moBendSketchLineData_c` writes a u32 value, i32 `-1`, in files of `swVersion` 18000 and above u32 `1`, a u16 count, and that many `moBendSketchLineData_c` objects of the nested form. A nested object writes a u32 value, i32 `-1` and, in files of `swVersion` 18000 and above, u32 `1`, and no count.
 
-A `moFlatPattern_c` derives a flat state. Its CADIR operation is `SheetMetal::FlatPattern` in a second root Timeline of the product definition. The folded Timeline holds the current body state. The template class `moTemplateFlatPattern_c` remains a separate operation of the folded Timeline, of source kind `sldprt:flat_pattern`. An unresolved fixed-face selection has an absent `fixed` field and a `design.flat-pattern-fixed-unread` loss. A display folder that spans both timelines has a `design.flat-pattern-folder-split` loss; its grouping is absent.
+A `moFlatPattern_c`, a `moTemplateFlatPattern_c`, or a classless record identified by the shared-token rule derives a flat state. Its CADIR operation is `SheetMetal::FlatPattern` in a second root Timeline of the product definition. The folded Timeline holds the current body state. Both classes have `FlatPattern { fixed: None }` operations and are absent from the folded Timeline; all other steps keep their order. An unresolved fixed-face selection has an absent `fixed` field and a `design.flat-pattern-fixed-unread` loss. A display folder that spans both timelines has a `design.flat-pattern-folder-split` loss; its grouping is absent.
 
 A flat pattern is created with a bend-lines sketch and a bounding-box sketch, two profile features that SolidWorks regenerates with the flat state and the user can rename. Their `Keywords` records carry the two source identifiers just before the flat pattern's own, and the flat pattern's block holds them. A decoder binds the profile features (by native class, or by `Keywords` kind `Sketch` where the stream names no class) at those two identifiers to the flat pattern (by native class `moFlatPattern_c` or `moTemplateFlatPattern_c`, or by `Keywords` kind `Flat-Pattern`) whose identifier follows, stopping at the first record that is no profile feature; an identifier that two records share binds nothing. The name of the sketch plays no part. The decoder states the flat pattern's feature on the sketch, the spatial sketch, or the `Unresolved` sketch operation that the CADIR holds for it, in the source setting `sldprt:flat_pattern`. The setting has no design meaning (Rule N case (b)): the flat state regenerates these sketches, so a consumer that replays design intent leaves out a sketch that states it. The stream writes the feature objects of a flat pattern again with each later state of the pattern, so the name of such a sketch can stand more than once with one source identifier and one text. A decoder takes the last of these names as the sketch's object, which is the latest state, and ends the preceding object at it; the name of any other feature that repeats stays unresolved.
 
@@ -3524,18 +3524,10 @@ to the corresponding compound stream, with ASCII case-insensitive section
 names and either path separator.
 
 `Config-<N>-FeatureBodies/LocalBodies` holds the bodies an Imported feature owns. It starts with a
-`u32` LE count, which equals the stream count, i.e. one body per feature.
-
-Per feature, an MFC CString name (`ff fe ff`, a length byte, UTF-16LE), followed by one of two
-framings:
-
-| form | after the name |
-|---|---|
-| solid Imported, SW 2012 and later | `u32 0`, `u32` body count, then per body `00×5`, `u32 L`, `u8 0` |
-| pre-2012 CFB, and `Surface-Imported` | `00×5`, `u32 L`, `u8 0`; no body count |
-
-In both forms `L` is the chained section's `chain_len + 5`, and the chained Parasolid section (§3)
-follows; it carries one plain transmit stream.
+`u32` LE entry count. Each entry holds an MFC `CString` name (`ff fe ff`, a `u8` UTF-16 code-unit
+count or `ff` followed by a `u16` LE count, then the UTF-16LE code units), a `u32` LE state flag,
+`u8 0`, `u32` LE `L`, `u8 0`, and a chained Parasolid section (§3) whose `chain_len` satisfies
+`L = chain_len + 5` and carries one plain transmit stream.
 
 A plain stream's description is `: TRANSMIT FILE created by modeller …`, naming neither
 partition nor deltas.
@@ -3546,9 +3538,10 @@ LocalBodies streams are present, the empty partition can stand without a
 `Config-<N>-Deltas` stream.
 
 **The bodies are independent.** Each stream reuses the same small attribute ids; each stream is its
-own site, never a partition with its deltas. A partition that carries geometry
-is the result of the features that follow the import, and its LocalBodies are then that
-import's input, not the part.
+own site, never a partition with its deltas. When `Contents/Config-<N>-Partition` holds geometry,
+each entry's `u32` state flag tells whether the partition stores that imported body: flag `1`
+marks an import input whose result is in the partition, and flag `0` marks an untouched imported
+body that stays in `LocalBodies` beside the partition bodies.
 
 **Tolerance fields.** The FACE, EDGE and VERTEX `tolerance` fields hold the
 missing-tolerance sentinel of [`parasolid.md`](parasolid.md) §5.1 or a real

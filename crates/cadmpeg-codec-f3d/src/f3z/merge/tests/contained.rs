@@ -1444,6 +1444,7 @@ fn placements_of_one_shared_member_each_take_their_own_contained_pose() {
         &mut losses,
         &mut std::collections::BTreeSet::new(),
         super::super::PoseScope {
+            token: cadmpeg_ir::codec::Codec::native_token(&crate::F3dCodec),
             pass: super::super::ContainedPass::Ordered,
             boundary: None,
             instance_scopes: &scopes,

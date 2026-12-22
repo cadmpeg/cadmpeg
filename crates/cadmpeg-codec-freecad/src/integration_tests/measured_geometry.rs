@@ -77,7 +77,7 @@ fn authored_box_and_cylinder_have_their_scripted_measures() {
             let properties = decoded
                 .ir()
                 .native
-                .namespace("fcstd")
+                .namespace_any("fcstd")
                 .unwrap()
                 .arena_as::<crate::native::PropertyRecord>("properties")
                 .unwrap();

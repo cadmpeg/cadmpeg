@@ -59,6 +59,7 @@ fn stored_region(outer: u64, holes: &[u64]) -> Vec<DesignProfileCurveLoop> {
                 primary_id_offset: 0,
                 secondary_id: 0,
                 entry_fields: [1, 1, 1],
+                assumed_kind: None,
             }],
         })
         .collect()

@@ -129,7 +129,8 @@ fn native_arenas_have_pinned_shape_and_typed_round_trip() {
         .iter()
         .map(|row| row.arena)
         .collect::<std::collections::BTreeSet<_>>();
-    assert_eq!(crate::native::F3D_FAMILIES.len(), 99);
+    assert_eq!(crate::native::F3D_FAMILIES.len(), 100);
+    assert!(catalogue_names.contains("design_inline_meshes"));
     assert!(catalogue_names.contains("cam_tool_documents"));
     assert!(catalogue_names.contains("sketch_derivations"));
     assert!(catalogue_names.contains("asm_face_boundaries"));
@@ -151,7 +152,7 @@ fn native_arenas_have_pinned_shape_and_typed_round_trip() {
         &DecodeOptions::default(),
     )
     .unwrap();
-    let original = decoded.ir().native.namespace("f3d").unwrap();
+    let original = decoded.ir().native.namespace_any("f3d").unwrap();
     let typed = crate::native::F3dNative::load_inner(
         &cadmpeg_core::decode::test_support::service_decode_context(),
         original,
@@ -245,7 +246,7 @@ fn diff_reports_design_material_assignment_changes() {
     let mut edited = decoded.ir().clone();
     let assignment = &mut edited
         .native
-        .namespace_mut(cadmpeg_ir::codec_id!("f3d"))
+        .namespace_any_mut(cadmpeg_ir::codec_id!("f3d"))
         .arenas_mut()
         .get_mut("design_material_assignments")
         .unwrap()[0];
@@ -1827,7 +1828,7 @@ fn decoded_asm_delta_states_omit_transitions_while_preserving_source_image_round
 
     let bytes = f3d_with_smbh(&synthetic_geometry_with_history_smbh());
     let decoded = crate::test_support::native_fixture::decode_full(&bytes);
-    let namespace = decoded.ir().native.namespace("f3d").unwrap();
+    let namespace = decoded.ir().native.namespace_any("f3d").unwrap();
     let states = &namespace.arenas()["asm_delta_states"];
     assert!(!states.is_empty());
     assert!(states.iter().all(|state| {
@@ -1857,7 +1858,7 @@ fn decoded_asm_delta_states_omit_transitions_while_preserving_source_image_round
 
     let redecoded = crate::test_support::native_fixture::decode_full(&round_tripped);
     assert_eq!(
-        redecoded.ir().native.namespace("f3d").unwrap().arenas()["asm_delta_states"].len(),
+        redecoded.ir().native.namespace_any("f3d").unwrap().arenas()["asm_delta_states"].len(),
         states.len()
     );
 }

@@ -84,7 +84,7 @@ fn extreme_finite_instance_transforms_keep_native_occurrences_and_geometry() {
                 ir.geometry.points[0].position().get(),
                 Point3::new(scale, 2.0 * scale, 3.0 * scale)
             );
-            let native = json::to_value(ir.native.namespace("rhino").unwrap()).unwrap();
+            let native = json::to_value(ir.native.namespace_any("rhino").unwrap()).unwrap();
             let occurrences = native["product_occurrences"].as_array().unwrap();
             assert_eq!(occurrences.len(), 1);
             assert_eq!(occurrences[0]["transform_units"], "millimeter");
@@ -144,7 +144,7 @@ fn invalid_instance_inverse_is_located_and_later_reference_survives() {
             ir.geometry.points[0].position().get(),
             Point3::new(1.0, 2.0, 3.0)
         );
-        let native = json::to_value(ir.native.namespace("rhino").unwrap()).unwrap();
+        let native = json::to_value(ir.native.namespace_any("rhino").unwrap()).unwrap();
         assert_eq!(native["product_occurrences"].as_array().unwrap().len(), 1);
         assert_eq!(
             native["product_occurrences"][0]["source_uuid"],

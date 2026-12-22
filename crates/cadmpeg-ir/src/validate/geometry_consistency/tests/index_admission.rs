@@ -8,7 +8,7 @@ use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
 fn geometric_checks_reuse_the_prepared_index_without_copying_native_identities() {
     let mut ir = CadIr::empty();
     ir.native
-        .namespace_mut(crate::codec_id!("test"))
+        .namespace_any_mut(crate::codec_id!("test"))
         .arenas_mut()
         .insert(
             cadmpeg_core::nonblank_literal!("records"),

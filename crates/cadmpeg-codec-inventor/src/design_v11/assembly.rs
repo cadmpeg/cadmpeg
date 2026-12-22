@@ -8,6 +8,7 @@ use cadmpeg_core::CodecError;
 use cadmpeg_ir::codec::DecodeBody;
 use cadmpeg_ir::design::scope::{DesignScope, OccurrenceDesign};
 use cadmpeg_ir::ids::{BodyId, OccurrenceId};
+use cadmpeg_ir::native::NativeToken;
 use cadmpeg_ir::CadIr;
 
 pub(crate) mod constraints;
@@ -38,11 +39,14 @@ pub(crate) fn project(
 /// can be stated, so it remains for a later projection.
 pub(crate) fn stateless_history(
     ctx: &DecodeContext<'_>,
+    token: NativeToken,
     ir: &mut CadIr,
     reads: super::Reads<'_>,
     records: super::ParameterRecords<'_>,
-    results: &[crate::feature::result::FeatureResult],
-    bodies: &std::collections::HashMap<String, BodyId>,
+    (results, bodies): (
+        &[crate::feature::result::FeatureResult],
+        &std::collections::HashMap<String, BodyId>,
+    ),
     losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
 ) -> Result<bool, CodecError> {
     use crate::feature::node::{Node, NodeKind, Nodes};
@@ -150,10 +154,10 @@ pub(crate) fn stateless_history(
     losses.extend(super::sketches::project(ctx, ir, reads)?);
     super::outputs::project(ir, results, bodies);
     super::omissions::charge(
+        token,
         ir,
         reads,
-        results,
-        bodies,
+        (results, bodies),
         &[],
         super::omissions::ResultKeys {
             history: &[],
@@ -429,11 +433,11 @@ mod tests {
         let mut losses = Vec::new();
         assert!(stateless_history(
             &ctx,
+            cadmpeg_ir::codec::Codec::native_token(&crate::InventorCodec),
             &mut ir,
             input,
             super::super::ParameterRecords::default(),
-            &[],
-            &std::collections::HashMap::new(),
+            (&[], &std::collections::HashMap::new()),
             &mut losses
         )
         .expect("projection"));
@@ -515,16 +519,16 @@ mod tests {
             .collect();
         plane_ir
             .native
-            .namespace_mut(cadmpeg_ir::codec_id!("inventor"))
+            .namespace_any_mut(cadmpeg_ir::codec_id!("inventor"))
             .arenas_mut()
             .insert(cadmpeg_core::nonblank_literal!("records"), native_records);
         assert!(stateless_history(
             &ctx,
+            cadmpeg_ir::codec::Codec::native_token(&crate::InventorCodec),
             &mut plane_ir,
             with_plane,
             super::super::ParameterRecords::default(),
-            &[],
-            &std::collections::HashMap::new(),
+            (&[], &std::collections::HashMap::new()),
             &mut Vec::new()
         )
         .expect("datum projection"));
@@ -569,11 +573,11 @@ mod tests {
         .expect("grounding");
         assert!(stateless_history(
             &ctx,
+            cadmpeg_ir::codec::Codec::native_token(&crate::InventorCodec),
             &mut grounded_ir,
             input,
             super::super::ParameterRecords::default(),
-            &[],
-            &std::collections::HashMap::new(),
+            (&[], &std::collections::HashMap::new()),
             &mut Vec::new()
         )
         .expect("projection"));
@@ -593,11 +597,11 @@ mod tests {
         let mut untouched = crate::test_support::root_part_ir();
         assert!(!stateless_history(
             &ctx,
+            cadmpeg_ir::codec::Codec::native_token(&crate::InventorCodec),
             &mut untouched,
             unsupported_owner,
             super::super::ParameterRecords::default(),
-            &[],
-            &std::collections::HashMap::new(),
+            (&[], &std::collections::HashMap::new()),
             &mut Vec::new()
         )
         .expect("missing owner is refused"));
@@ -628,11 +632,11 @@ mod tests {
         let mut untouched = crate::test_support::root_part_ir();
         assert!(!stateless_history(
             &ctx,
+            cadmpeg_ir::codec::Codec::native_token(&crate::InventorCodec),
             &mut untouched,
             unsupported,
             super::super::ParameterRecords::default(),
-            &[],
-            &std::collections::HashMap::new(),
+            (&[], &std::collections::HashMap::new()),
             &mut Vec::new()
         )
         .expect("refusal"));

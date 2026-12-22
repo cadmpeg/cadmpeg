@@ -338,8 +338,10 @@ pub(crate) fn extension_repeats(
 }
 
 /// The bend relief of a plate: a relief record whose width and minimum
-/// remnant repeat the attachment references `[width, minimum_remnant]` and
-/// whose form is the document-style bend-relief form.
+/// remnant repeat the attachment references `[width, minimum_remnant]`, or whose
+/// seam gap takes the place of the width there, and
+/// whose form has the enumeration type of the document-style bend-relief form.
+/// A different value is admitted; `relief_form_losses` charges the assumption.
 pub(crate) fn relief<'a>(
     source: Option<&PmDcFeatureProperty>,
     style: &Style,
@@ -361,10 +363,13 @@ pub(crate) fn relief<'a>(
     let style_relief = property(style.bend_relief_form).and_then(enumeration);
     require(
         property(*control).and_then(boolean).is_some()
-            && same(*width, attachment[0])
+            && (same(*width, attachment[0]) || same(*seam_gap, attachment[0]))
             && same(*minimum_remnant, attachment[1])
             && property(*form).and_then(enumeration).is_some()
-            && property(*form).and_then(enumeration) == style_relief,
+            && property(*form)
+                .and_then(enumeration)
+                .zip(style_relief)
+                .is_some_and(|(local, style)| local.0 == style.0),
         PlateRefusal::Relief,
     )?;
     Ok(BendRelief {

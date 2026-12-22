@@ -173,7 +173,12 @@ fn annotation_after_parameter_uses_its_physical_interval() {
         };
         crate::test_support::with_decode_context(|decode| {
             let ir = cadmpeg_ir::CadIr::empty();
-            let ctx = crate::validate::Ctx::new(&ir, &native, decode);
+            let ctx = crate::validate::Ctx::new(
+                &ir,
+                &native,
+                decode,
+                cadmpeg_ir::codec::Codec::native_token(&crate::F3dCodec),
+            );
             let mut findings = Vec::new();
             super::validate_dimension_annotation_frames(&ctx, &mut findings);
             assert_eq!(

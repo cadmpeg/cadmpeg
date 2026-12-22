@@ -68,8 +68,10 @@ fn admit_finite_vertices(vertices: Vec<Point3>) -> Result<Vec<FinitePoint3>, Geo
 #[derive(Debug, Clone, PartialEq, Serialize, cadmpeg_derive::StructuralOrd)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 pub struct PolygonalSurface {
+    /// Polygon vertices in source order.
     #[cfg_attr(feature = "schema", schemars(with = "Vec<Point3>"))]
     vertices: Vec<FinitePoint3>,
+    /// Vertex indexes of each triangle, in source order.
     triangles: Vec<[u32; 3]>,
     /// Maximum chordal deviation recorded by the source. Absent when the
     /// source states none.
