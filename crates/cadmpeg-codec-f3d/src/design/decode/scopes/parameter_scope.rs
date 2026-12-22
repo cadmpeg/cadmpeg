@@ -94,8 +94,8 @@ use crate::layout::reciprocal_hole_tail as hole_tail;
 use crate::layout::typed_reference_parameter_scope_tail as typed_tail;
 use crate::metastream::IndexedRecordOffsets;
 use crate::records::feature::scope_layout::{
-    fixed_tail_previous_history_offset, parameter_scope_tail_length_is_valid,
-    typed_scope_previous_history_offset, sole, OptionalTailReference, OrdinaryRigidGroupTail,
+    fixed_tail_previous_history_offset, parameter_scope_tail_length_is_valid, sole,
+    typed_scope_previous_history_offset, OptionalTailReference, OrdinaryRigidGroupTail,
     RigidGroupLayout,
 };
 use crate::records::feature::{assembly, coil, direct_face, scope, scope::DesignParameterScope};
