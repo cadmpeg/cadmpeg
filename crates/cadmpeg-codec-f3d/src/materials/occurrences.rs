@@ -18,7 +18,9 @@ use crate::bytes::{lp_utf16_bounded, take_reference, Reference};
 use crate::loss::F3dLossCode;
 use crate::records::body_ownership::COMPONENT_GUID;
 use crate::records::feature::assembly_features::OCCURRENCE_PLACEMENT_TYPE_GUID;
-use crate::records::presentation::{APPEARANCE_LIBRARY_ID, PHYSICAL_MATERIAL_LIBRARY_ID};
+use crate::records::presentation::{
+    lp_visual_token, APPEARANCE_LIBRARY_ID, PHYSICAL_MATERIAL_LIBRARY_ID,
+};
 use crate::records::references::DesignVisualToken;
 
 /// The type of a record that sets an appearance on a component or occurrence.
@@ -281,7 +283,9 @@ fn read_record(record: &[u8], named: &NamedRecords) -> Option<Statement> {
     at += 2 + 4 * size_of::<f32>();
     local_target(record, &mut at)?;
     at += 1;
-    let visual = DesignVisualToken::try_from(text(record, &mut at, 1)?).ok()?;
+    let (visual, end) = lp_visual_token(record, at)?;
+    at = end;
+    let visual = DesignVisualToken::try_from(visual).ok()?;
     let visual = match text(record, &mut at, 1)?.as_str() {
         APPEARANCE_LIBRARY_ID => Some(visual),
         PHYSICAL_MATERIAL_LIBRARY_ID => return Some(Statement::Material),

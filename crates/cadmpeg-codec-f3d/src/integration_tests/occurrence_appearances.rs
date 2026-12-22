@@ -146,6 +146,22 @@ fn the_nearest_occurrence_gives_the_appearance() {
     }
 }
 
+/// A token of 25 suffixes has more than 256 code units.
+#[test]
+fn a_nearer_appearance_with_a_long_visual_token_hides_the_outer_one() {
+    for suffixes in [24, 25, 180] {
+        let long: &str = format!("{RED}{}", "_Post2015".repeat(suffixes)).leak();
+        let nearer = Record::set(&[401, 402], long);
+        let result = design(None, &[Record::set(&[401], BLUE), nearer]);
+        assert_eq!(
+            bound(&result),
+            [at(&["401", "402"], long), at(&["401", "403"], BLUE)],
+            "{suffixes} suffixes"
+        );
+        assert_eq!(native_losses(&result), 0);
+    }
+}
+
 #[test]
 fn a_body_with_one_appearance_in_every_instance_states_it_without_a_path() {
     let result = design(None, &[Record::set(&[401], RED), Record::set(&[404], RED)]);
