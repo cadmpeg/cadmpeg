@@ -218,9 +218,15 @@ traversal sense. The sense is positive when, from the stored start point, the
 parameter angle reaches the midpoint before the end point, and negative
 otherwise. The tangent therefore follows the stored edge traversal for either
 sign of `normal`. A closed ellipse edge, whose start and end points coincide,
-states no traversal and stays unsampled. An edge whose
+uses its stored `geometry.startVector` to select traversal when that vector
+is tangent to the ellipse at the start point. Without that vector it stays
+unsampled. A contradictory vector also leaves it unsampled. An edge whose
 geometry the decoder cannot sample charges `topology.edge-geometry-unsampled`,
-and the decoder omits that sample. The note names the missing field, or for a
+and the decoder omits that sample. An `ICURVE` edge can instead take its
+tangent from the cross product of the normals of its two adjacent faces.
+Both faces must state plane or cylinder carriers. The stored start tangent
+must agree with that intersection and selects its traversal sense.
+The note names the missing field, or for a
 curve type without a tangent rule lists the stored curve fields. When a
 Part Studio has more than one final body and at least one active `NEW` creator
 of type `extrude`, `revolve` or `sweep`, incomplete body bindings charge
@@ -1621,8 +1627,8 @@ A loss with the same subject and text in several states is reported once.
 Coedges take `orientation` false as reversed and true as forward relative to
 the edge carrier. Uses of each edge form a radial ring in stored occurrence
 order. These readings charge `onshape/history.evaluation-coedge-sense-assumed`.
-Plane and
-cylinder surfaces and line and circle curves retain their analytic carriers in
+Plane and cylinder surfaces and line, circle and ellipse curves retain their
+analytic carriers in
 millimetres. Three readings are assumed. Each one charges its loss once per
 decode, with the subject `Part Studio rollback states`, when a state uses it:
 
