@@ -1277,6 +1277,88 @@ impl Chart<'_> {
         })
     }
 
+    /// The rate at which the parameters that the closed inversion of an
+    /// analytic chart gives `point` follow `point` moving at `velocity`. The
+    /// point can stand off the surface. Absent on another chart and where the
+    /// rate has no finite value.
+    pub(crate) fn closed_inversion_velocity(
+        &self,
+        point: Point3,
+        velocity: Vector3,
+    ) -> Option<[f64; 2]> {
+        let turn = |x: f64, y: f64, dx: f64, dy: f64| (x * dy - y * dx) / (x * x + y * y);
+        let rate = match self {
+            Self::Plane(plane) => [
+                velocity.dot(plane.eu) / plane.h,
+                velocity.dot(plane.ev) / plane.h,
+            ],
+            Self::Cylinder(cylinder) => {
+                let d = point.vector_from(cylinder.origin);
+                [
+                    turn(
+                        d.dot(cylinder.e1),
+                        d.dot(cylinder.e2),
+                        velocity.dot(cylinder.e1),
+                        velocity.dot(cylinder.e2),
+                    ),
+                    velocity.dot(cylinder.axis) / cylinder.h,
+                ]
+            }
+            Self::Cone(cone) => {
+                let d = point.vector_from(cone.origin);
+                [
+                    turn(
+                        d.dot(cone.e1),
+                        d.dot(cone.e2) / cone.ratio,
+                        velocity.dot(cone.e1),
+                        velocity.dot(cone.e2) / cone.ratio,
+                    ),
+                    velocity.dot(cone.axis) / cone.h,
+                ]
+            }
+            Self::Sphere(sphere) => {
+                let side = sphere.radius.signum();
+                let d = point.vector_from(sphere.center).scale(side);
+                let velocity = velocity.scale(side);
+                let (x, y) = (d.dot(sphere.e1), d.dot(sphere.e2));
+                let (dx, dy) = (velocity.dot(sphere.e1), velocity.dot(sphere.e2));
+                let ring = x.hypot(y);
+                [
+                    turn(x, y, dx, dy),
+                    turn(
+                        ring,
+                        d.dot(sphere.axis),
+                        (x * dx + y * dy) / ring,
+                        velocity.dot(sphere.axis),
+                    ),
+                ]
+            }
+            Self::Torus(torus) => {
+                let d = point.vector_from(torus.center);
+                let (x, y) = (d.dot(torus.e1), d.dot(torus.e2));
+                let (dx, dy) = (velocity.dot(torus.e1), velocity.dot(torus.e2));
+                let side = if torus.sheet == Some(false) {
+                    -1.0
+                } else {
+                    1.0
+                };
+                let ring = side * x.hypot(y);
+                let profile = turn(
+                    ring - torus.major,
+                    d.dot(torus.axis),
+                    (x * dx + y * dy) / ring,
+                    velocity.dot(torus.axis),
+                );
+                [
+                    turn(x, y, dx, dy),
+                    if torus.reversed { -profile } else { profile },
+                ]
+            }
+            Self::Nurbs(_) | Self::Procedural(_) | Self::Canal(_) => return None,
+        };
+        rate.iter().all(|value| value.is_finite()).then_some(rate)
+    }
+
     /// The raw parameters of a model point on an analytic chart. Periodic
     /// parameters are in `(−π, π]`; the caller lifts them.
     fn closed_invert(&self, point: Point3) -> Option<[f64; 2]> {
@@ -1760,6 +1842,58 @@ mod tests {
                 let [iu, iv] = chart.closed_invert(point).unwrap();
                 let again = chart.closed_partials(iu, iv).unwrap().point;
                 assert!(again.distance(point) < 1.0e-12, "{chart:?} {u} {v}");
+            }
+        }
+    }
+
+    /// The parameters of a point off the surface move at the rate that the
+    /// difference quotient of the inversion gives.
+    #[test]
+    fn the_inversion_velocity_is_the_rate_of_the_inversion_off_the_surface() {
+        const STEP: f64 = 1.0e-5;
+        let spindle = Chart::Torus(TorusChart {
+            center: Point3::new(0.0, 0.0, 0.0),
+            e1: x(),
+            e2: y(),
+            axis: z(),
+            major: 2.0,
+            minor: 5.0,
+            sheet: Some(false),
+            reversed: false,
+        });
+        let elliptic = Chart::Cone(ConeChart {
+            origin: Point3::new(0.0, 0.0, 0.0),
+            e1: x(),
+            e2: y(),
+            axis: z(),
+            rho0: 3.0,
+            tau: 0.5,
+            ratio: 0.6,
+            h: 2.0,
+        });
+        let velocity = Vector3::new(0.3, -0.7, 0.4);
+        for (chart, v) in charts()
+            .into_iter()
+            .map(|chart| (chart, 0.2))
+            .chain([(spindle, 3.4), (elliptic, 0.2)])
+        {
+            let partials = chart.closed_partials(0.3, v).unwrap();
+            let normal = partials.du.cross(partials.dv);
+            let point = super::offset(partials.point, normal.scale(0.05 / normal.norm()));
+            let at = |t: f64| {
+                chart
+                    .closed_invert(super::offset(point, velocity.scale(t)))
+                    .unwrap()
+            };
+            let (before, after) = (at(-STEP), at(STEP));
+            let rate = chart.closed_inversion_velocity(point, velocity).unwrap();
+            for axis in [0, 1] {
+                let quotient = (after[axis] - before[axis]) / (2.0 * STEP);
+                assert!(
+                    (rate[axis] - quotient).abs() < 1.0e-8,
+                    "{chart:?} {axis}: {} {quotient}",
+                    rate[axis]
+                );
             }
         }
     }
