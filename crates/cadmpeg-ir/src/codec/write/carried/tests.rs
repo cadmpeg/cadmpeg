@@ -23,7 +23,7 @@ fn finding(entity: Option<&str>, related: &[&str], message: &str) -> Finding {
 
 fn insert_native(ir: &mut CadIr, format: &str, ids: &[&str]) {
     ir.native
-        .namespace_mut(crate::design::names::CodecId::new(format).expect("a codec id"))
+        .namespace_any_mut(crate::design::names::CodecId::new(format).expect("a codec id"))
         .arenas_mut()
         .insert(
             cadmpeg_core::nonblank_literal!("asm_histories"),

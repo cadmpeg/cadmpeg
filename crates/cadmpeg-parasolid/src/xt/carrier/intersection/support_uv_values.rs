@@ -150,7 +150,7 @@ mod physical_lane_tests {
     fn single_support_uv_tuple_survives_without_chart_projection() {
         for marker in [2, 3, 4] {
             let packing = SupportUvPacking::try_from(marker).unwrap();
-            let scalars = vec![0.0; packing.width()];
+            let scalars = [0.0].repeat(packing.width());
             let values = SupportUvValues::new(packing, scalars.clone()).unwrap();
             assert_eq!(values.count(), u32::try_from(scalars.len()).unwrap());
             assert_eq!(values.marker(), marker);

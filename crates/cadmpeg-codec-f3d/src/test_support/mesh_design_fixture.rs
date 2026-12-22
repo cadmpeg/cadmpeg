@@ -174,6 +174,15 @@ pub(crate) enum BodyScope {
     Operation,
 }
 
+/// The Scene record that a mesh body names.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum BodyScene {
+    /// The Scene node, which names the Scene state.
+    Node,
+    /// The Scene state itself.
+    State,
+}
+
 /// One mesh body record and the geometry state that its GUID slot names. The
 /// mesh of a state is one triangle whose legs are `size` centimetres.
 #[derive(Clone, Copy)]
@@ -185,8 +194,7 @@ pub(crate) struct MeshBodyCase {
     /// Whether the collection lists the body.
     pub(crate) listed: bool,
     pub(crate) scope: BodyScope,
-    /// Whether the body names its Scene state without a Scene node.
-    pub(crate) direct_state: bool,
+    pub(crate) scene: BodyScene,
     /// Whether the wrapper that the body names is stored.
     pub(crate) wrapped: bool,
     /// Whether a `GenerateFaceGroups` scope names the current state and then
@@ -205,7 +213,7 @@ impl MeshBodyCase {
             earlier: None,
             listed: true,
             scope: BodyScope::Import,
-            direct_state: false,
+            scene: BodyScene::Node,
             wrapped: true,
             face_groups: false,
             reduced: None,
@@ -402,7 +410,10 @@ fn push_body(stream: &mut Stream, first: u32, case: MeshBodyCase) {
         (mesh_body::CONTAINER_GUID_REFERENCE, guid),
         (
             mesh_body::SCENE_NODE_REFERENCE,
-            if case.direct_state { state } else { node },
+            match case.scene {
+                BodyScene::Node => node,
+                BodyScene::State => state,
+            },
         ),
         (600 - 11, COLLECTION),
     ] {
@@ -417,7 +428,7 @@ fn push_body(stream: &mut Stream, first: u32, case: MeshBodyCase) {
 
     let mut payload = vec![0; scene_state::FOOTER_MARKER - 11];
     payload.extend(unset_footer());
-    if case.direct_state {
+    if case.scene == BodyScene::State {
         stream.push(DIRECT_STATE, state, &payload);
         return;
     }

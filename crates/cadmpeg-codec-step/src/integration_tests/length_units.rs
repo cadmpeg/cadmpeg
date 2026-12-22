@@ -31,7 +31,7 @@ fn step_length_unit_json(result: &DecodeResult) -> Value {
     let record = result
         .ir()
         .native
-        .namespace("step")
+        .namespace_any("step")
         .and_then(|ns| ns.arenas().get("length_units"))
         .and_then(|records| records.first())
         .expect("step length_units record present");

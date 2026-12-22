@@ -1045,7 +1045,7 @@ fn transfers_non_default_revolution_branches() {
     let properties = result
         .ir()
         .native
-        .namespace("fcstd")
+        .namespace_any("fcstd")
         .unwrap()
         .arena_as::<crate::native::PropertyRecord>("properties")
         .unwrap();
@@ -1197,7 +1197,7 @@ fn retains_vendor_qualified_primitive_like_types_as_native_objects() {
     let objects = result
         .ir()
         .native
-        .namespace("fcstd")
+        .namespace_any("fcstd")
         .expect("native namespace")
         .arena_as::<crate::native::ObjectRecord>("objects")
         .expect("objects");
@@ -1324,7 +1324,7 @@ fn transfers_parametric_part_helix_and_spiral_construction() {
     let properties = result
         .ir()
         .native
-        .namespace("fcstd")
+        .namespace_any("fcstd")
         .unwrap()
         .arena_as::<crate::native::PropertyRecord>("properties")
         .unwrap();

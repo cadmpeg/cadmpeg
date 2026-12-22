@@ -521,7 +521,11 @@ fn names_from_step<'a>(
     view: cadmpeg_core::decode::View<'a>,
 ) -> Result<cadmpeg_ir::codec::Decoded, cadmpeg_core::CodecError> {
     use cadmpeg_ir::codec::CodecBackend;
-    let mut decoded = cadmpeg_codec_step::StepCodec::default().decode_impl(ctx, view)?;
+    let mut decoded = cadmpeg_codec_step::StepCodec::default().decode_impl(
+        ctx,
+        cadmpeg_ir::codec::Codec::native_token(&cadmpeg_codec_step::StepCodec::default()),
+        view,
+    )?;
     for (body, name) in decoded.ir.geometry.bodies.iter_mut().zip(["left", "right"]) {
         body.name = Some(name.into());
     }
@@ -532,7 +536,11 @@ fn unnamed_step<'a>(
     view: cadmpeg_core::decode::View<'a>,
 ) -> Result<cadmpeg_ir::codec::Decoded, cadmpeg_core::CodecError> {
     use cadmpeg_ir::codec::CodecBackend;
-    let mut decoded = cadmpeg_codec_step::StepCodec::default().decode_impl(ctx, view)?;
+    let mut decoded = cadmpeg_codec_step::StepCodec::default().decode_impl(
+        ctx,
+        cadmpeg_ir::codec::Codec::native_token(&cadmpeg_codec_step::StepCodec::default()),
+        view,
+    )?;
     for body in &mut decoded.ir.geometry.bodies {
         body.name = None;
     }

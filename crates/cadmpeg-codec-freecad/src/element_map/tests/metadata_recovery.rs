@@ -111,7 +111,7 @@ fn unreadable_naming_carriers_keep_geometry_and_contiguous_table_indices() {
         let tables = recovered
             .ir()
             .native
-            .namespace("fcstd")
+            .namespace_any("fcstd")
             .unwrap()
             .arena_as::<crate::native::StringTableRecord>("string_tables")
             .unwrap();
@@ -148,7 +148,7 @@ fn damaged_table_framing_does_not_erase_a_readable_peer() {
     let tables = recovered
         .ir()
         .native
-        .namespace("fcstd")
+        .namespace_any("fcstd")
         .unwrap()
         .arena_as::<crate::native::StringTableRecord>("string_tables")
         .unwrap();

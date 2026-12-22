@@ -15,6 +15,7 @@ use cadmpeg_ir::annotations::{AnnotationBuilder, StreamHandle};
 use cadmpeg_ir::document::{EntityRewrite, Model};
 use cadmpeg_ir::ids::{IdentityKey, ProductDefinitionId, UnknownId};
 use cadmpeg_ir::index::FastBuildHasher;
+use cadmpeg_ir::native::NativeToken;
 use cadmpeg_ir::products::Storage;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::schema::rewrite::typed::{IdentityMap, TextReplacements};
@@ -191,6 +192,7 @@ impl MemberKeys {
     pub(super) fn apply(
         &self,
         ctx: &DecodeContext<'_>,
+        token: NativeToken,
         ir: &mut cadmpeg_ir::CadIr,
         joints: &mut Vec<ScopeJoint>,
         fidelity: &mut SourceFidelity,
@@ -236,8 +238,8 @@ impl MemberKeys {
         let map = |id: &str| occurrences.get(id).cloned().or_else(|| self.map(id));
 
         let mut native_targets = BTreeMap::new();
-        if ir.native.namespace("f3d").is_some() {
-            let namespace = ir.native.namespace_mut(cadmpeg_ir::codec_id!("f3d"));
+        if ir.native.own(token).is_some() {
+            let namespace = ir.native.own_mut(token);
             let workers = cadmpeg_core::parallelism();
             let mut arena_entries: Vec<(String, Vec<cadmpeg_ir::NativeRecord>)> = namespace
                 .arenas_mut()
@@ -400,7 +402,7 @@ impl MemberKeys {
             .into_iter()
             .map(|joint| rewrite.rewrite(joint))
             .collect::<Result<_, _>>()?;
-        crate::tree::rename_bound(ctx, ir, &occurrences)?;
+        crate::tree::rename_bound(ctx, token, ir, &occurrences)?;
 
         let files = ir
             .model

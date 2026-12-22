@@ -159,7 +159,7 @@ fn single_level_assembly_round_trips_across_v8_and_v5() {
         let rhino = decoded
             .ir()
             .native
-            .namespace("rhino")
+            .namespace_any("rhino")
             .expect("rhino native namespace");
         let defs = &rhino.arenas()["product_definitions"];
         let occs = &rhino.arenas()["product_occurrences"];
@@ -362,7 +362,7 @@ fn nested_assembly_with_definition_appearance_round_trips() {
                 .any(|loss| loss.code.namespace() == "export"),
             "{version:?}: {write_losses:#?}"
         );
-        let rhino = decoded.ir().native.namespace("rhino").expect("rhino");
+        let rhino = decoded.ir().native.namespace_any("rhino").expect("rhino");
         assert_eq!(rhino.arenas()["product_definitions"].len(), 2);
         assert_eq!(rhino.arenas()["product_occurrences"].len(), 2);
         assert_eq!(rhino.arenas()["materials"].len(), 1);
@@ -580,7 +580,11 @@ fn materials_pbr_face_channels_and_face_colors_round_trip() {
             .any(|l| l.message.contains("Brep faces without")),
         "V8 writes face colors directly: {losses_v8:#?}"
     );
-    let rhino_v8 = decoded_v8.ir().native.namespace("rhino").expect("rhino");
+    let rhino_v8 = decoded_v8
+        .ir()
+        .native
+        .namespace_any("rhino")
+        .expect("rhino");
     let mats_v8 = &rhino_v8.arenas()["materials"];
     assert_eq!(mats_v8.len(), 2, "{mats_v8:#?}");
     let steel_mat = mats_v8
@@ -624,7 +628,11 @@ fn materials_pbr_face_channels_and_face_colors_round_trip() {
     assert!(losses_v5
         .iter()
         .any(|l| l.message.contains("Brep faces without their name or color")));
-    let rhino_v5 = decoded_v5.ir().native.namespace("rhino").expect("rhino");
+    let rhino_v5 = decoded_v5
+        .ir()
+        .native
+        .namespace_any("rhino")
+        .expect("rhino");
     assert_eq!(rhino_v5.arenas()["materials"].len(), 2);
 }
 

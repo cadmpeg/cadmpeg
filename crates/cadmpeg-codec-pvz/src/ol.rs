@@ -99,7 +99,7 @@ impl<'a> Container<'a> {
                     view.remaining()
                 ))
             })?;
-        let mut entries = ctx.alloc_filled(count.get(), (0, 0), "PVZ geometry directory")?;
+        let mut entries = ctx.alloc_filled_bounded(count, (0, 0), "PVZ geometry directory")?;
         for slot in &mut entries {
             let row = record(&mut view, entry::LEN)?;
             let id = at(row, entry::STREAM_ID)?.req_u32_le()?;

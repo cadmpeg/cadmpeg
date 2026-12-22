@@ -60,12 +60,19 @@ fn own_once_with(
     let policy = cadmpeg_core::decode::DecodePolicy::default();
     let (ctx, _) =
         cadmpeg_core::decode::DecodeContext::from_root_bytes(&[], &arena, &policy).unwrap();
-    super::own_once(&ctx, ir, joints, &mut [], scopes)
-        .unwrap()
-        .losses
-        .into_iter()
-        .map(|loss| loss.code)
-        .collect()
+    super::own_once(
+        &ctx,
+        cadmpeg_ir::codec::Codec::native_token(&crate::F3dCodec),
+        ir,
+        joints,
+        &mut [],
+        scopes,
+    )
+    .unwrap()
+    .losses
+    .into_iter()
+    .map(|loss| loss.code)
+    .collect()
 }
 
 fn definition<'a>(ir: &'a CadIr, id: &str) -> &'a ProductDefinition {
@@ -241,7 +248,7 @@ fn a_scope_placement_follows_its_occurrence_when_the_tree_is_folded() {
     let (ctx, _) =
         cadmpeg_core::decode::DecodeContext::from_root_bytes(&[], &arena, &policy).unwrap();
     ir.native
-        .namespace_mut(cadmpeg_ir::codec_id!("f3d"))
+        .namespace_any_mut(cadmpeg_ir::codec_id!("f3d"))
         .set_arena(
             &ctx,
             "design_parameter_scopes",
@@ -251,6 +258,7 @@ fn a_scope_placement_follows_its_occurrence_when_the_tree_is_folded() {
     let mut scopes = [scope];
     super::own_once(
         &ctx,
+        cadmpeg_ir::codec::Codec::native_token(&crate::F3dCodec),
         &mut ir,
         &mut Vec::new(),
         &mut scopes,
@@ -269,7 +277,7 @@ fn a_scope_placement_follows_its_occurrence_when_the_tree_is_folded() {
     );
     let stored: Vec<DesignParameterScope> = ir
         .native
-        .namespace("f3d")
+        .namespace_any("f3d")
         .unwrap()
         .arena_as_for_decode(&ctx, "design_parameter_scopes")
         .unwrap();
@@ -304,6 +312,7 @@ fn a_scope_does_not_merge_two_placements_that_fold_to_one_occurrence() {
     let mut scopes = [scope];
     let losses = super::own_once(
         &ctx,
+        cadmpeg_ir::codec::Codec::native_token(&crate::F3dCodec),
         &mut ir,
         &mut Vec::new(),
         &mut scopes,
@@ -398,7 +407,7 @@ fn state_native_occurrence_key(ir: &mut CadIr, native_id: &str, key: &str) {
     let (ctx, _) =
         cadmpeg_core::decode::DecodeContext::from_root_bytes(&[], &arena, &policy).unwrap();
     ir.native
-        .namespace_mut(cadmpeg_ir::codec_id!("f3d"))
+        .namespace_any_mut(cadmpeg_ir::codec_id!("f3d"))
         .set_arena(&ctx, "design_component_occurrences", &[carrier])
         .unwrap();
 }
@@ -438,7 +447,7 @@ fn shared_references_use_unique_native_keys_and_preserve_existing_paths() {
     let (ctx, _) =
         cadmpeg_core::decode::DecodeContext::from_root_bytes(&[], &arena, &policy).unwrap();
     ir.native
-        .namespace_mut(cadmpeg_ir::codec_id!("f3d"))
+        .namespace_any_mut(cadmpeg_ir::codec_id!("f3d"))
         .set_arena(&ctx, "design_component_occurrences", &[carrier])
         .unwrap();
     let mut scoped = ir.clone();
@@ -467,7 +476,7 @@ fn shared_references_use_unique_native_keys_and_preserve_existing_paths() {
     }
     scoped
         .native
-        .namespace_mut(cadmpeg_ir::codec_id!("f3d"))
+        .namespace_any_mut(cadmpeg_ir::codec_id!("f3d"))
         .set_arena(&ctx, "design_parameter_scopes", &[scope])
         .unwrap();
     for row in scoped
@@ -700,7 +709,7 @@ fn an_operand_names_an_external_instance_by_its_identity_segment() {
     let (ctx, _) =
         cadmpeg_core::decode::DecodeContext::from_root_bytes(&[], &arena, &policy).unwrap();
     ir.native
-        .namespace_mut(cadmpeg_ir::codec_id!("f3d"))
+        .namespace_any_mut(cadmpeg_ir::codec_id!("f3d"))
         .set_arena(&ctx, "xref_references", &[reference])
         .unwrap();
     let mut joints = bolt_joint("f3d:model:occurrence#a:xref-0-0", &[]);
