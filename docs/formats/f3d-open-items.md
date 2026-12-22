@@ -1631,7 +1631,7 @@ The first closing reference run identifies a direct contained child by its local
 
 ### DR-83. Attributed occurrence members
 
-**Question.** What do the two bytes before the occurrence ordinal and the marked record reference after the occurrence key of an attributed local component occurrence store?
+**Question.** What do the two bytes before the occurrence ordinal of an attributed local component occurrence store? What do the marked record reference after its occurrence key, and a source reference to a record without the source type, name?
 
 **Known.** `f3d.md` §3.1 "An attributed local component occurrence carries a counted attribute run and an occurrence key." gives the frame. The two bytes are `00 00` or `01 00`, and `00 00` is the common value. The reference of each frame names a different record, and the named records increase in the order of the frames.
 
@@ -1639,7 +1639,7 @@ The first closing reference run identifies a direct contained child by its local
 
 **Conflict.** None.
 
-**Note.** The decoder reads an unregistered source as a component occurrence and reports `assembly.local-occurrence-source-unregistered`.
+**Note.** The decoder reads an unregistered source of an attributed frame or a fixed untyped frame as a component occurrence and reports `assembly.local-occurrence-source-unregistered`.
 
 ### DR-84. Occurrence identity lists of a typed path
 
