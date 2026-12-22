@@ -438,7 +438,8 @@ fn historical_extrude_to_distance_ignores_decoy_below_tenth_mm() {
                 point: 11,
                 position: Point3::new(0.0, 0.0, 5.0), // > 0.1: valid target!
             },
-        ],
+        ]
+        .into(),
         ..Default::default()
     };
     let history = history_with_topologies(&[topo0, topo1]);
@@ -460,7 +461,8 @@ fn historical_extrude_to_distance_omits_below_threshold() {
         point_positions: vec![AsmHistoricalPoint {
             point: 10,
             position: Point3::new(0.0, 0.0, 0.00005),
-        }],
+        }]
+        .into(),
         ..Default::default()
     };
     let history = history_with_topologies(&[topo0, topo1]);

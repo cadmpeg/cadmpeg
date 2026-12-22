@@ -131,9 +131,15 @@ fn validator_and_decoder_admit_the_same_component_membership_tail() {
             | crate::records::body_ownership::BodyOwnershipReferences::LocalSingle {
                 owner, ..
             }
-            | crate::records::body_ownership::BodyOwnershipReferences::Local { owner, .. } => {
-                owner[0] = 0
-            }
+            | crate::records::body_ownership::BodyOwnershipReferences::Local { owner, .. }
+            | crate::records::body_ownership::BodyOwnershipReferences::BodyBackReferenceLocal {
+                owner,
+                ..
+            } => owner[0] = 0,
+            crate::records::body_ownership::BodyOwnershipReferences::BodyBackReferenceTyped {
+                owner,
+                ..
+            } => owner[0] = 0,
         }
         assert!(!ownership_types.matches(&corrupted));
         if let crate::records::body_ownership::BodyOwnershipReferences::Local {

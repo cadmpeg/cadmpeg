@@ -7755,6 +7755,28 @@ size = 8
 note = "The zero bytes before the coordinate tag are the same as the non-terminal variant."
 
 [[record]]
+name = "sketch_block_instance_name_tail"
+kind = "byte"
+section = "2"
+anchor = "At name-end +28, a sketch-block instance writes a u16 LE"
+size = 30
+endianness = "little"
+parsed_by = "crates/cadmpeg-codec-sldprt/src/resolved_features/reference_geometry.rs"
+note = "Offsets begin at the byte after the UTF-16LE feature name."
+
+[[record.field]]
+name = "definition"
+offset = 28
+type = "u16"
+source = "spec"
+anchor = "At name-end +28, a sketch-block instance writes a u16 LE"
+
+[[record.gap]]
+offset = 0
+size = 28
+note = "The named-object header and the head of the feature block."
+
+[[record]]
 name = "reference_point_short_solved_cache"
 kind = "byte"
 section = "2"

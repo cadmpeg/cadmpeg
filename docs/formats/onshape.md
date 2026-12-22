@@ -1124,8 +1124,12 @@ by `targets` with the `tool` query. `keepTools` retains the tool, and
 `extendToCompletion` extends the tool through the targets. An absent
 `keepTools` means false. With false retention, sheet and wire body tools are
 consumed. Plane and sketch tools remain because they are construction entities.
-Face and edge tools select subentities; their owning bodies remain. A solid or
-unclassified tool requires `keepTools` true. An absent `keepBothSides` keeps
+Face and edge tools select subentities; their owning bodies remain.
+Without a tool-class hint, the decoder accepts face tools only when every
+`tool` ID resolves to a face and every `targets` ID resolves to a body at the
+feature input. Other selections remain unresolved and name `tool` or `targets`.
+A solid tool, or an unclassified tool that is not a face, requires `keepTools`
+true. An absent `keepBothSides` keeps
 both sides. `keepBothSides` false keeps the front side when `keepFront` is true
 and the opposite side when it is false; an absent `keepFront` is then read as
 false. The decoder reads the front side as the side the tool's oriented
@@ -1429,17 +1433,35 @@ not enter that face is clear: it meets the loop only at its own ends and lies
 outside it, or it lies inside a hole. Any other open curve refuses. A vertex that stores order data keeps the trimming
 refusal.
 
-A boundary that lists whole untrimmed lines, with no trimming vertices, closes
-by a walk when the listed edges chain to one open end and one open start and
-the whole-loop-edge rule above names no face. The walk also applies when the
-source loops of the sketch tie. The region lies on the side of the directed
-listed edges. At each vertex the walk takes the sketch line that turns furthest
-toward that side, and a line that repeats another line through the same two
-vertices counts once. The closure applies only when no two lines tie for that
-turn, the walk reaches the open start, no sketch curve crosses a walked line,
-and no other sketch curve has an end point inside the closed boundary. The
-reader records `sketch.region-boundary-inferred`. A walk through an arc,
-through a listed line, or into a dead end leaves the boundary open.
+A boundary that lists lines closes by a walk when the listed intervals chain
+to one open end and one open start and the whole-loop-edge rule above names
+no face. The walk also applies when the source loops tie or a listed edge
+stores trimming vertices. Stored trimming intervals stay unchanged.
+Non-construction source lines split at line
+crossings, endpoints on a line, and listed interval endpoints. This subdivision
+supplies the graph for the closing walk and the interior-component check.
+An interior tree attachment does not split an emitted listed boundary use.
+A listed use that covers its whole source interval stays one whole use,
+including at such attachments. Stored trimmed uses keep their stated intervals.
+The region lies on the side of the directed listed edges. At each vertex the walk takes
+the line piece that turns furthest toward that side. Pieces that retrace the
+incoming direction are excluded, including subdivisions of the incoming line.
+Repeated pieces through
+the same two vertices count once. No two pieces may tie for that turn. The
+walk must reach the open start, and no sketch curve may cross a walked piece.
+A chosen piece of a listed line, an arc, or a dead end leaves the boundary open.
+An unused listed continuation that does not win the turn does not refuse it.
+
+Interior line pieces do not partition the face when each connected component
+is a tree with at most one attachment to the boundary. The sketch keeps those
+lines; the boundary does not use them. An interior cycle or a component with
+two boundary attachments refuses. An arc, a circle, or an ellipse that runs
+through the inside of the walked face also refuses, where its contacts with the
+boundary are boundary vertices too. A curve that only touches the boundary from
+outside does not refuse. The reader records
+`sketch.region-arrangement-assumed` for this reading of a walked face and
+`sketch.region-boundary-inferred` for the added boundary. A boundary that the
+walk cannot close keeps its precise refusal.
 
 A solid extrude can select planar faces of an earlier body. `makeQuery`
 scripts with `CAP_FACE`, `SWEPT_FACE`, or `SPLIT` select the stored

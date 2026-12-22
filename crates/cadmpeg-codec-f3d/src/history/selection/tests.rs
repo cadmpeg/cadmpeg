@@ -100,13 +100,14 @@ fn shared_loops_and_coedges_preserve_face_ambiguity() {
         member_refs,
     };
     let topology = AsmHistoricalTopology {
-        face_loops: vec![relation(1, vec![10, 11, 12]), relation(2, vec![12, 13])],
+        face_loops: vec![relation(1, vec![10, 11, 12]), relation(2, vec![12, 13])].into(),
         loop_coedges: vec![
             relation(10, vec![20, 21]),
             relation(11, vec![20]),
             relation(12, vec![22]),
             relation(13, vec![21]),
-        ],
+        ]
+        .into(),
         coedge_pcurves: vec![
             AsmHistoricalOptionalCarrierBinding {
                 entity: 20,
@@ -116,7 +117,8 @@ fn shared_loops_and_coedges_preserve_face_ambiguity() {
                 entity: 21,
                 carrier: Some(31),
             },
-        ],
+        ]
+        .into(),
         face_surfaces: vec![
             AsmHistoricalCarrierBinding {
                 entity: 1,
@@ -126,7 +128,8 @@ fn shared_loops_and_coedges_preserve_face_ambiguity() {
                 entity: 2,
                 carrier: 40,
             },
-        ],
+        ]
+        .into(),
         ..Default::default()
     };
     let queries = super::FastSet::from_iter([
@@ -172,11 +175,13 @@ fn state_faces_checkpoint_chunks_match_visit_topologies() {
             face_loops: vec![AsmHistoricalRelation {
                 owner_ref: 1,
                 member_refs: vec![10],
-            }],
+            }]
+            .into(),
             face_surfaces: vec![AsmHistoricalCarrierBinding {
                 entity: 1,
                 carrier: 40,
-            }],
+            }]
+            .into(),
             ..Default::default()
         });
         states.push(s);
@@ -225,17 +230,18 @@ fn parallel_body_recipe_and_edge_identity_match_serial() {
         faces: vec![10, 11, 12, 20],
         edges: vec![edge_base, edge_base + 2],
         surfaces: vec![100, 101, 102, 200],
-        body_regions: vec![relation(1, vec![2]), relation(4, vec![5])],
-        region_shells: vec![relation(2, vec![3]), relation(5, vec![6])],
-        shell_faces: vec![relation(3, vec![10, 11, 12]), relation(6, vec![20])],
-        shell_wire_edges: vec![relation(3, Vec::new()), relation(6, Vec::new())],
-        shell_free_vertices: vec![relation(3, Vec::new()), relation(6, Vec::new())],
+        body_regions: vec![relation(1, vec![2]), relation(4, vec![5])].into(),
+        region_shells: vec![relation(2, vec![3]), relation(5, vec![6])].into(),
+        shell_faces: vec![relation(3, vec![10, 11, 12]), relation(6, vec![20])].into(),
+        shell_wire_edges: vec![relation(3, Vec::new()), relation(6, Vec::new())].into(),
+        shell_free_vertices: vec![relation(3, Vec::new()), relation(6, Vec::new())].into(),
         face_loops: vec![
             relation(10, Vec::new()),
             relation(11, Vec::new()),
             relation(12, Vec::new()),
             relation(20, Vec::new()),
-        ],
+        ]
+        .into(),
         face_surfaces: vec![
             AsmHistoricalCarrierBinding {
                 entity: 10,
@@ -253,7 +259,8 @@ fn parallel_body_recipe_and_edge_identity_match_serial() {
                 entity: 20,
                 carrier: 200,
             },
-        ],
+        ]
+        .into(),
         ..AsmHistoricalTopology::default()
     };
 

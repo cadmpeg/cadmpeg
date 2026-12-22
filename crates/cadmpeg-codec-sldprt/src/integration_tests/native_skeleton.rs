@@ -98,7 +98,10 @@ fn generated_part_decodes_its_default_tree_and_stored_body() {
     }
     assert!(matches!(
         named("Imported1").definition.operation,
-        DesignOperation::Native { .. }
+        DesignOperation::Stored {
+            origin: cadmpeg_ir::design::feature::StoredOrigin::Imported {},
+            ..
+        }
     ));
 }
 

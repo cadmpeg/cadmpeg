@@ -16,7 +16,7 @@ fn radial_ring_crossing_keeps_error_order_and_owner() {
         .clone();
     ir.geometry.coedges[0].radial_next = other;
     let mut findings = Vec::new();
-    super::check_coedge_pairing(&ir, &mut findings).unwrap();
+    super::check_coedge_pairing(&ir, &mut findings, None).unwrap();
     assert!(findings.len() >= 2);
     for finding in &findings[..2] {
         assert_eq!(finding.check, Check::CoedgePairing);
@@ -41,7 +41,7 @@ fn a_ring_of_two_in_a_partial_shell_has_any_senses() {
     }
     let findings = |ir: &crate::CadIr| {
         let mut findings = Vec::new();
-        super::check_coedge_pairing(ir, &mut findings).unwrap();
+        super::check_coedge_pairing(ir, &mut findings, None).unwrap();
         findings.len()
     };
     assert_eq!(findings(&ir), 2);
@@ -97,7 +97,11 @@ fn vertex_loop_model(faces: &[(&str, usize, &[&str])], shell_count: usize) -> cr
 
 fn disconnected_shells(ir: &crate::CadIr) -> Vec<String> {
     let mut findings = Vec::new();
-    super::check_shell_connectivity(&crate::index::ModelIndex::new_model_only(ir), &mut findings);
+    super::check_shell_connectivity(
+        &crate::index::ModelIndex::new_model_only(ir),
+        &mut findings,
+        None,
+    );
     findings
         .into_iter()
         .map(|finding| {
@@ -206,7 +210,7 @@ fn a_region_mark_names_each_shell_once_and_none_its_shells_name() {
     });
     let repeated = |ir: &crate::CadIr| {
         let mut findings = Vec::new();
-        super::check_child_list_reciprocity(ir, &mut findings);
+        super::check_child_list_reciprocity(ir, &mut findings, None);
         findings
             .into_iter()
             .filter(|finding| {
@@ -492,7 +496,7 @@ fn dense_graph_checks_match_expected_findings_above_parallel_threshold() {
         ir.geometry.coedges.push(b);
     }
     let mut findings = Vec::new();
-    check_coedge_pairing(&ir, &mut findings).unwrap();
+    check_coedge_pairing(&ir, &mut findings, None).unwrap();
     assert_eq!(findings.len(), 4);
     assert!(findings[0]
         .entity
@@ -513,14 +517,14 @@ fn dense_graph_checks_match_expected_findings_above_parallel_threshold() {
 
     // Verify the other dense graph passes run cleanly and deterministically.
     let mut recip = Vec::new();
-    check_child_list_reciprocity(&ir, &mut recip);
+    check_child_list_reciprocity(&ir, &mut recip, None);
     let mut wire = Vec::new();
-    check_wire_topology(&ir, &mut wire);
+    check_wire_topology(&ir, &mut wire, None);
     let index = crate::index::ModelIndex::build(&ir);
     let mut shells = Vec::new();
-    check_shell_connectivity(&index, &mut shells);
+    check_shell_connectivity(&index, &mut shells, None);
     let mut solid_uses = Vec::new();
-    check_solid_edge_uses(&index, &mut solid_uses);
+    check_solid_edge_uses(&index, &mut solid_uses, None);
     assert_eq!(recip.len(), pair_count * 2);
 }
 
@@ -539,7 +543,7 @@ fn duplicate_ids_match_last_wins_and_reciprocity_by_id() {
     dup_recip.geometry.loops.push(dup_loop);
     dup_recip.geometry.coedges.push(dup_coedge);
     let mut recip_findings = Vec::new();
-    super::check_child_list_reciprocity(&dup_recip, &mut recip_findings);
+    super::check_child_list_reciprocity(&dup_recip, &mut recip_findings, None);
     assert!(
         recip_findings.is_empty(),
         "expected no spurious not-listed findings on duplicate ids, got {recip_findings:?}"
@@ -563,7 +567,7 @@ fn duplicate_ids_match_last_wins_and_reciprocity_by_id() {
     c2.edge = edge_e2;
     dup_coedges.geometry.coedges = vec![c1, d, c2];
     let mut pairing_findings = Vec::new();
-    super::check_coedge_pairing(&dup_coedges, &mut pairing_findings).unwrap();
+    super::check_coedge_pairing(&dup_coedges, &mut pairing_findings, None).unwrap();
     assert_eq!(pairing_findings.len(), 6);
     assert_eq!(
         pairing_findings
@@ -586,7 +590,7 @@ fn duplicate_ids_match_last_wins_and_reciprocity_by_id() {
     // First region points to Solid, second (last-wins) points to Wire -> warning emitted.
     dup_wire.geometry.regions = vec![solid_region.clone(), wire_region.clone()];
     let mut wire_findings = Vec::new();
-    super::check_wire_topology(&dup_wire, &mut wire_findings);
+    super::check_wire_topology(&dup_wire, &mut wire_findings, None);
     assert!(wire_findings.iter().any(|f| {
         f.message == "wire body contains faces"
             && f.entity.as_deref() == Some(wire_body_id.as_str())
@@ -595,7 +599,7 @@ fn duplicate_ids_match_last_wins_and_reciprocity_by_id() {
     // Reverse order: Wire first, Solid last -> no wire-body-contains-faces warning.
     dup_wire.geometry.regions = vec![wire_region, solid_region];
     wire_findings.clear();
-    super::check_wire_topology(&dup_wire, &mut wire_findings);
+    super::check_wire_topology(&dup_wire, &mut wire_findings, None);
     assert!(!wire_findings
         .iter()
         .any(|f| f.message == "wire body contains faces"));
