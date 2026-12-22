@@ -468,23 +468,24 @@ pub(crate) struct ExtrudeBindInputs<'a> {
 }
 
 /// Replace the whole-loop regions of an Extrude's sketch-region profile by
-/// the atomic regions that cover them.
+/// the atomic regions that cover them. Returns the profile before the
+/// division when a region was divided.
 fn divide_loop_regions(
     profile: &mut crate::design::profiles::ProfileRef,
     sketches: &[crate::design::sketches::Sketch],
     resolution: &ExtrudeProfileResolution<'_>,
     fast: Option<&ExtrudeFastIndex<'_>>,
-) -> Result<(), CodecError> {
+) -> Result<Option<crate::design::profiles::PlanarProfileRef>, CodecError> {
     use crate::design::profiles::{PlanarProfileRef, ProfileRef};
     let ProfileRef::Planar(PlanarProfileRef::SketchRegions { sketch, regions }) = profile else {
-        return Ok(());
+        return Ok(None);
     };
     let source = match fast {
         Some(fast) => fast.sketches_by_id.get(sketch.as_str()).copied(),
         None => sketches.iter().find(|source| source.id == *sketch),
     };
     let Some(source) = source else {
-        return Ok(());
+        return Ok(None);
     };
     let Some(atomic) = crate::design::geometry::loop_nesting::atomic_loop_regions(
         source,
@@ -495,13 +496,33 @@ fn divide_loop_regions(
         resolution.ctx,
     )?
     else {
-        return Ok(());
+        return Ok(None);
     };
     let Ok(atomic) = atomic.try_into() else {
-        return Ok(());
+        return Ok(None);
     };
-    *regions = atomic;
-    Ok(())
+    let regions = std::mem::replace(regions, atomic);
+    Ok(Some(PlanarProfileRef::SketchRegions {
+        sketch: sketch.clone(),
+        regions,
+    }))
+}
+
+/// The profile that the stored rings of the Extrude of `scope` state.
+fn own_ring_profile(
+    scope: &DesignParameterScope,
+    selection: &SketchCurveSelectionResolution<'_>,
+    resolution: &ExtrudeProfileResolution<'_>,
+) -> Result<Option<crate::design::profiles::PlanarProfileRef>, CodecError> {
+    let scoped = resolution.scoped(histories_for_scope(
+        &scope.id,
+        resolution.scope_histories,
+        resolution.histories,
+    ));
+    let assumed_before = scoped.profile_work.assumed_flags();
+    let own = own_rings::of_extrude(scope, selection, scoped)?;
+    scoped.profile_work.set_assumed_flags(assumed_before);
+    Ok(own)
 }
 
 /// Why the Extrude profile `profile` names no region of its Sketch and stays
@@ -1508,22 +1529,23 @@ fn bind_one_extrude_profile_selection_indexed(
             }
         }
 
-        divide_loop_regions(profile, sketches, &resolution, fast)?;
+        if let Some(whole) = divide_loop_regions(profile, sketches, &resolution, fast)? {
+            let own = own_ring_profile(scope, curve_resolution, &resolution)?;
+            if !own.is_some_and(|own| own_rings::states_loops(&own, &whole, sketches)) {
+                losses.push(
+                    crate::loss::F3dLossCode::FeatureProfileRegionDivisionAssumed.note(format!(
+                        "Feature {feature_id} selects the atomic regions of a whole-loop region that holds sketch loops its hole list does not name; its stored rings do not state the whole loops with their pieces (DR-4294)."
+                    )),
+                );
+            }
+        }
         if matches!(
             &*profile,
             ProfileRef::Planar(
                 PlanarProfileRef::Native(_) | PlanarProfileRef::SketchSelection { .. }
             )
         ) {
-            let scoped = resolution.scoped(histories_for_scope(
-                &scope.id,
-                resolution.scope_histories,
-                resolution.histories,
-            ));
-            let assumed_before = scoped.profile_work.assumed_flags();
-            let own = own_rings::of_extrude(scope, curve_resolution, scoped)?;
-            scoped.profile_work.set_assumed_flags(assumed_before);
-            if let Some(selected) = own {
+            if let Some(selected) = own_ring_profile(scope, curve_resolution, &resolution)? {
                 *profile = ProfileRef::Planar(selected);
             }
         }

@@ -49,6 +49,48 @@ fn read_sketch(
     hole: Option<(Shape, [u32; 3])>,
     extra: &[(Shape, u32)],
 ) -> Option<usize> {
+    let mut rings = vec![sides.to_vec()];
+    rings.extend(hole.map(|(_, fields)| vec![(9, fields)]));
+    read_group(outline, hole.map(|(shape, _)| shape), extra, &rings, &[])
+}
+
+/// The entries of a ring, each given as identity and stored fields.
+type Ring = Vec<(u64, [u32; 3])>;
+
+/// The loops of `rings`, the exterior one first. Their region starts at
+/// `cursor`, which moves to its end.
+fn stored_region(rings: &[Ring], cursor: &mut u64) -> Vec<DesignProfileCurveLoop> {
+    *cursor += 4;
+    (0..)
+        .zip(rings)
+        .map(|(ordinal, ring): (usize, _)| {
+            *cursor += 4;
+            let entries = ring
+                .iter()
+                .map(|(id, fields)| {
+                    let stored = entry(*id, *cursor + 4, *fields);
+                    *cursor += 40;
+                    stored
+                })
+                .collect();
+            *cursor += 1;
+            DesignProfileCurveLoop {
+                outer: ordinal == 0,
+                entries,
+            }
+        })
+        .collect()
+}
+
+/// Read a region group of `first` and its `further` regions in a Sketch of
+/// `outline`, the `hole` circle, and the `extra` shapes.
+fn read_group(
+    outline: [Shape; 4],
+    hole: Option<Shape>,
+    extra: &[(Shape, u32)],
+    first: &[Ring],
+    further: &[Vec<Ring>],
+) -> Option<usize> {
     let placements = [placement()];
     let sketch_id = neutral_sketch_id(&placements[0]);
     let mut shapes = (1u64..)
@@ -60,7 +102,7 @@ fn read_sketch(
             .zip(extra)
             .map(|(id, (shape, record))| (id, *shape, *record)),
     );
-    shapes.extend(hole.map(|(shape, _)| (9, shape, OLDER)));
+    shapes.extend(hole.map(|shape| (9, shape, OLDER)));
     let mut curves = Vec::new();
     let mut entities = Vec::new();
     for (id, shape, record) in shapes {
@@ -96,17 +138,13 @@ fn read_sketch(
     }];
     let mut selections = [selection(10, 0, 1, true), selection(11, 1, 1, true)];
     for value in &mut selections {
-        let region = &mut value.groups[0].region;
-        region[0].entries = (0u64..)
-            .zip(sides)
-            .map(|(k, (id, fields))| entry(id, 548 + 40 * k, fields))
+        let mut cursor = 536;
+        value.groups[0].region = stored_region(first, &mut cursor);
+        cursor += 4;
+        value.groups[0].further = further
+            .iter()
+            .map(|region| stored_region(region, &mut cursor))
             .collect();
-        if let Some((_, fields)) = hole {
-            region.push(DesignProfileCurveLoop {
-                outer: false,
-                entries: vec![entry(9, 548 + 40 * 4 + 5, fields)],
-            });
-        }
         value.identity_end_offset = value.lists_end().unwrap();
     }
     let work = ProfileGeometryWork::new();
@@ -232,4 +270,30 @@ fn each_entry_names_its_piece_in_the_partition_of_its_own_ring() {
             "hole fields {fields:?}"
         );
     }
+}
+
+#[test]
+fn further_regions_state_the_area_when_they_name_every_curve_of_the_first_region() {
+    let shapes = [
+        (Shape::Line((8.0, 0.0), (8.0, 10.0)), OLDER),
+        (Shape::Line((0.0, 5.0), (20.0, 5.0)), LATER),
+    ];
+    let first = vec![WHOLE_SIDES.to_vec()];
+    let left = vec![vec![
+        (1, [0, 1, 2]),
+        (5, [0, 1, 1]),
+        (3, [0, 2, 2]),
+        (4, [0, 1, 1]),
+    ]];
+    let right = vec![vec![
+        (1, [0, 2, 2]),
+        (2, [0, 1, 1]),
+        (3, [0, 1, 2]),
+        (5, [1, 1, 1]),
+    ]];
+    assert_eq!(
+        read_group(SIDES, None, &shapes, &first, &[left.clone(), right]),
+        Some(2)
+    );
+    assert_eq!(read_group(SIDES, None, &shapes, &first, &[left]), None);
 }

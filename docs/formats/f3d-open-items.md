@@ -120,13 +120,13 @@ This document uses ASD-STE100 Simplified Technical English. Record names, field 
 
 **Need.** A join from the selector record to the source feature or topology in the preceding state.
 
-### DR-502. Compact profile members and descendant selection
+### DR-502. Compact profile hole whose curve is absent
 
-**Question.** Which replacement curve closes a compact profile hole after a curve edit, and which descendant regions of the compact group form the selected material?
+**Question.** Which replacement curve closes a compact profile hole after a curve edit?
 
-**Known.** A compact Extrude selection can have an exterior of eleven line members and four hole rings of one circle member each. One hole member names an indexed record that carries a persistent primary curve identity, and its curve is absent from both the native curve-identity arena and the projected Sketch. The current Sketch holds a circle outside the member list with radius 1.675 millimetres and centre `(53.5, 2.5)` millimetres; its persistent curve link names a BREP coedge. A compact group can have one initial exterior with ten entries and five further regions. Their outer/hole entry counts are 5/0, 12/1, 5/0, 1/0, and 1/1. Every named curve of this group resolves. The initial loop repeats two curves with fragment ordinals one, two, and three. Two short lines have opposing uses on coincident portions of those two curves. DR-340 records the compact descendant-selection question. The direct complete-loop join requires empty further-region lists and incidence counts of one. A complete initial boundary can also resolve across subdivisions when its directed curve intervals equal the boundary of the removed atomic regions and a complete analytic Cut-transition certificate agrees. A second compact group on the same Sketch has a member with two initial five-entry exteriors, and the same two repeated curves each carry fragment ordinal two of three. These compact selections retain native operands.
+**Known.** A compact Extrude selection can have an exterior of eleven line members and four hole rings of one circle member each. One hole member names an indexed record that carries a persistent primary curve identity, and its curve is absent from both the native curve-identity arena and the projected Sketch. The current Sketch holds a circle outside the member list with radius 1.675 millimetres and centre `(53.5, 2.5)` millimetres; its persistent curve link names a BREP coedge. This compact selection retains its native operand.
 
-**Need.** A stored replacement or feature-time revision join for the absent hole circle, and a material-selection rule for the initial region and its descendants. The rule must bind the compact incidence operands to directed curve intervals and identify the selected holes.
+**Need.** A stored replacement or feature-time revision join for the absent hole circle.
 
 ### DR-4294. Area of a stored profile ring that its Sketch no longer closes
 
@@ -136,7 +136,7 @@ This document uses ASD-STE100 Simplified Technical English. Record names, field 
 
 **Need.** Extrudes of one part, and of several parts, of a divided profile after one dividing curve is deleted, where the remaining curves close more than one candidate area. Extrudes whose listed curves are moved or trimmed after the pick until a curve has another number of pieces.
 
-**Note.** The decoder keeps the native profile for these rings. It also keeps it when a listed curve is construction geometry now, when parts of a ring run along coincident curves, when more than one closed walk has the curves of a ring, or when a named piece ends between two cuts of the complete Sketch.
+**Note.** A list that names curves of exactly one closed Sketch loop selects the complete loop, also when it names a part of the loop or stores another piece count; a nested profile-region selection with an incidence word greater than `2` does not. When that loop holds a Sketch loop that the selection does not list, the decoder takes every region inside it and charges `feature.profile-region-division-assumed`. The decoder keeps the native profile for the other rings. It also keeps it when a listed curve is construction geometry now, when parts of a ring run along coincident curves, when a curve of a ring also divides its area, when more than one closed walk has the curves of a ring, or when a named piece ends between two cuts of the complete Sketch.
 
 ### DR-1076. Unnamed boundary curves of a counted region
 
@@ -3817,29 +3817,17 @@ The bounded-face programs of these groups have 13, 23, and 12 nodes. The first t
 
 **Conflict.** None.
 
-### DR-340. Compact profile loop groups and their region descendants
-
-**Question.** Which regions of a compact profile loop group form the feature selection when the group carries an initial region and further regions that divide it?
-
-**Known.** An Extrude profile operand `N` names a Sketch entity. Its nested record `N+3` starts with a reference to `N` and a counted loop recipe (`f3d.md` §3.1 "A sketch-profile record `N` can carry a nested profile-region selection"). The first region of such a group can be a rectangular annulus: four exterior entries and four hole entries, each hole entry with a nonzero secondary identity. Two further regions divide this annulus at a rectangle of four further curves. Each entry has kind 3, a primary and secondary identity, three operands, and eight zero bytes. Every listed identity binds to a curve owned by the Sketch. The neutral Sketch carries two profile loops: the inner rectangle, whose primary identities are those of the hole entries, and a central hexagon. The curves of the outer rectangles stay outside those two loops. The decoder retains the compact loop groups in `design_profile_curve_selections`. Its complete-loop projection requires an exact loop join and a complete analytic Cut-transition certificate. A construction group of the scope owns the profile operand. A persistent selection group also belongs to the scope; its member carries a local identity. The direct compact curve join requires an empty further-region list. A complete initial boundary can identify a union across subdivisions through directed interval equality, analytic output caps, and bounded lateral faces. A transition between two consecutive history states inserts four lateral faces and updates three parallel cap faces. The two rectangle diagonals of the Sketch use the construction-tail frame tracked in DR-463.
-
-**Need.** The stored discriminator for different proper subsets of the descendants. Bind the three entry operands to direction and curve portions for the compact spelling.
-
-**Conflict.** None.
-
-**Note.** The Extrude retains its native selection group. Existing `SketchRegions` with explicit boundary uses can represent the rectangular annulus after its selected boundaries and traversal directions are established. The nested profile-region selection in `f3d.md` §3.1 stores the same structure: each selected region is followed by its atomic regions, the arrangement faces that together make it. In saves that select one, two adjacent, and two separate regions of a rectangle split by a line, every atomic region of a split selected region is listed, and a selected region that is one face lists zero atomic regions. The compact loop group can follow the same rule.
-
 ### DR-358. Compact complete-loop region identity across sketch arrangements
 
 **Question.** Which stored relation selects an atomic region for a compact complete-loop group when a Join updates its far end cap, has another start-cap outline, has several bounded member regions, a two-sided Join exposes partial end sections, or the feature has an empty face delta, an unbound history state, or a selected-face start?
 
-**Known.** The compact group lists exterior and hole loops through persistent curve identities. An exact neutral loop join identifies each boundary. A one-sided blind Cut from the profile plane can certify its candidate set through the changed ASM planar regions and analytic lateral carriers. The decoder retains the native selection when this certificate is incomplete. An inserted analytic end-cap union can certify a complete initial boundary for a one-sided blind Join or NewBody when its directed intervals agree and every inserted lateral face stays on the boundary within the sweep or continues a deleted lateral face on the same carrier. A two-sided blind Join or NewBody can certify its selection through equal gained region sets at both signed end heights, exact changed parallel sections, and bounded inserted, updated, and deleted lateral faces. An updated rectangular start cap aligned with the Sketch axes certifies a single exterior line group when its member graph has one bounded region and the complete changed-face envelope agrees with the rectangular sweep. A scope can have an updated far end cap, an empty face delta, or an unbound history state.
+**Known.** The compact group lists exterior and hole loops through persistent curve identities. An exact neutral loop join identifies each boundary. A one-sided blind Cut from the profile plane can certify its candidate set through the changed ASM planar regions and analytic lateral carriers. When this certificate is incomplete, the decoder takes the area that the stored rings state (`f3d.md` §3.1 "The stored rings of a planar Extrude profile state the picked area by themselves"), and retains the native selection when the rings state none. An inserted analytic end-cap union can certify a complete initial boundary for a one-sided blind Join or NewBody when its directed intervals agree and every inserted lateral face stays on the boundary within the sweep or continues a deleted lateral face on the same carrier. A two-sided blind Join or NewBody can certify its selection through equal gained region sets at both signed end heights, exact changed parallel sections, and bounded inserted, updated, and deleted lateral faces. An updated rectangular start cap aligned with the Sketch axes certifies a single exterior line group when its member graph has one bounded region and the complete changed-face envelope agrees with the rectangular sweep. A scope can have an updated far end cap, an empty face delta, or an unbound history state.
 
 **Need.** The relation between the compact entry operands, the arrangement region identity, and the selected side of each boundary for these transition forms, including intersecting and nested loops.
 
 **Conflict.** None.
 
-**Note.** DR-340 covers the further-region program. This item covers groups whose further-region counts are zero.
+**Note.** This item covers groups whose further-region counts are zero.
 
 ### DR-335. Extrude bounded-face programs across boundary changes
 

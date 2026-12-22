@@ -12,6 +12,8 @@ use crate::records::sketch_geometry::SketchCurveIdentity;
 use crate::records::topology::construction::DesignConstructionOperandGroup;
 use crate::records::topology::sketch_profile::DesignSketchProfileOperand;
 use cadmpeg_core::CodecError;
+use cadmpeg_ir::design::ids::SketchEntityId;
+use std::collections::{BTreeSet, HashSet};
 
 /// The curves of one stored loop, each with its traversal and its piece
 /// ordinal and piece count.
@@ -158,6 +160,8 @@ pub(super) fn resolve_group(
             return Ok(None);
         };
         for stored in &selection.groups {
+            let start = regions.len();
+            let mut composed = HashSet::new();
             for (position, loops) in std::iter::once(&stored.region)
                 .chain(&stored.further)
                 .enumerate()
@@ -188,6 +192,12 @@ pub(super) fn resolve_group(
                 }
                 // The further regions compose the first one.
                 if position == 0 && !stored.further.is_empty() {
+                    composed = exterior
+                        .iter()
+                        .chain(&holes)
+                        .flatten()
+                        .map(|(use_, _)| use_.entity.clone())
+                        .collect();
                     continue;
                 }
                 let Some(exterior) = exterior else {
@@ -195,6 +205,12 @@ pub(super) fn resolve_group(
                 };
                 holes.insert(0, exterior);
                 regions.push(holes);
+            }
+            for (use_, _) in regions.iter().skip(start).flatten().flatten() {
+                composed.remove(&use_.entity);
+            }
+            if !composed.is_empty() {
+                return Ok(None);
             }
         }
     }
@@ -276,4 +292,62 @@ fn resolve(
         }
     }
     Ok(PlanarProfileRef::sketch_regions(sketch.id.clone(), regions).ok())
+}
+
+/// The curves of an exterior loop and of each hole loop.
+type RegionCurves<'a> = (
+    BTreeSet<&'a SketchEntityId>,
+    BTreeSet<BTreeSet<&'a SketchEntityId>>,
+);
+
+/// Whether the regions `own` of the stored rings have the loops of the
+/// whole-loop regions `whole`.
+pub(super) fn states_loops(
+    own: &PlanarProfileRef,
+    whole: &PlanarProfileRef,
+    sketches: &[Sketch],
+) -> bool {
+    match (region_curves(own, sketches), region_curves(whole, sketches)) {
+        (Some(own), Some(whole)) => own == whole,
+        _ => false,
+    }
+}
+
+fn region_curves<'a>(
+    profile: &'a PlanarProfileRef,
+    sketches: &'a [Sketch],
+) -> Option<BTreeSet<RegionCurves<'a>>> {
+    let PlanarProfileRef::SketchRegions { sketch, regions } = profile else {
+        return None;
+    };
+    let source = sketches.iter().find(|source| source.id == *sketch)?;
+    let loop_curves = |index: u32| -> Option<BTreeSet<&'a SketchEntityId>> {
+        let profile = source.profiles.get(usize::try_from(index).ok()?)?;
+        Some(profile.iter().map(|use_| &use_.entity).collect())
+    };
+    regions
+        .iter()
+        .map(|region| -> Option<RegionCurves<'a>> {
+            match region {
+                SketchProfileRegion::Loops { loops } => Some((
+                    loop_curves(loops.outer())?,
+                    loops
+                        .holes()
+                        .iter()
+                        .map(|hole| loop_curves(*hole))
+                        .collect::<Option<_>>()?,
+                )),
+                SketchProfileRegion::Trimmed {
+                    outer_boundary,
+                    hole_boundaries,
+                } => Some((
+                    outer_boundary.iter().map(|use_| &use_.entity).collect(),
+                    hole_boundaries
+                        .iter()
+                        .map(|hole| hole.iter().map(|use_| &use_.entity).collect())
+                        .collect(),
+                )),
+            }
+        })
+        .collect()
 }
