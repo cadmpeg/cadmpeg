@@ -3609,6 +3609,18 @@ DR-481 tracks a Chamfer group with two bounded-face members and a nonempty trans
 
 **Note.** A nonzero counted-prefix byte emits `feature.shell-slot-order-assumed`. Decoded counted shells project to `FeatureOperation::Shell`; partial Shell projection reports `feature.native-value-omitted`. Unresolved values and selections remain in `shell:source` with their references and byte locations.
 
+### DR-4386. Selected faces of a stored tangent chain
+
+**Question.** Which members of the face group of a `Shell` or `Thicken` scope are the faces that the user selected when the tangent-chain Boolean is on, and which members does the feature use when the members are no longer tangent?
+
+**Known.** `f3d.md` §3.1 "With the tangent-chain Boolean on" gives the faces that the group stores. Two `Shell` scopes with the same three-face chain and different selected end faces store the same members in the same order. In `Thicken` scopes with a three-face chain and one selected end face, the selected face is the last member. When the fillet between two members is suppressed, Fusion also suppresses the `Shell` or the `Thicken`, and the fillet returns with the feature.
+
+**Need.** A `Thicken` with the middle face of a chain selected, and one with two selected faces. A `Shell` and a `Thicken` whose chain loses its tangency through an edit that does not suppress the feature, with the result bodies.
+
+**Conflict.** None.
+
+**Note.** The decoder states the stored members as the resolved set. For more than one member it states no seed, and it keeps the tangent chain as the native option `f3d:tangent_chain`.
+
 ### DR-626. Simultaneous Shell face and body groups
 
 **Question.** How do the removed-face group and the target-body group jointly select a Shell operation when its prefix names both groups?

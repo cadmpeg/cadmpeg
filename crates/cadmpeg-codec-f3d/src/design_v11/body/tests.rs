@@ -1053,6 +1053,7 @@ fn shell_states_its_bodies_its_open_faces_and_the_side_of_its_wall() {
     assert!(document
         .stated()
         .noted(F3dLossCode::FeatureShellGroupRolesAssumed));
+    // The source does not store which of the faces of a chain are its seeds.
     chained(&mut document);
     let Picks::Rule {
         terms,
@@ -1062,10 +1063,7 @@ fn shell_states_its_bodies_its_open_faces_and_the_side_of_its_wall() {
     else {
         panic!("expected the stored set")
     };
-    let [term] = terms.as_slice() else {
-        panic!("expected one term")
-    };
-    assert_eq!(term.seeds, resolved);
+    assert!(terms.is_empty());
     assert_eq!(resolved.as_slice().len(), 2);
 }
 

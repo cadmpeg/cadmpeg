@@ -10,7 +10,7 @@ use crate::records::topology::extrude_selection::DesignOperandRole;
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::FeatureOperation;
 use cadmpeg_ir::design::options::{Thickness, WallSide};
-use cadmpeg_ir::design::selection::{Picks, Propagation};
+use cadmpeg_ir::design::selection::Picks;
 use cadmpeg_ir::geometry::{analytic::PlaneSurface, InlineSurface};
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::scalar::PositiveLength;
@@ -149,48 +149,5 @@ fn a_shell_with_several_removed_face_groups_leaves_its_removed_faces_unread() {
         assert!(stated.losses.iter().any(
             |loss| loss.code == omitted && loss.message.contains("the removed faces (DR-3805)")
         ));
-    }
-}
-
-#[test]
-fn the_removed_faces_of_a_tangent_chain_are_its_seeds_and_its_stored_set() {
-    for chain in [true, false] {
-        let mut document = body_shell().groups([group(
-            1,
-            102,
-            &[103, 105, 107],
-            DesignOperandRole::ROLE_0X10,
-        )]);
-        let DesignScopePayloadMut::Shell(Some(stored)) =
-            document.records.design_parameter_scopes[0].payload_mut()
-        else {
-            panic!("shell scope")
-        };
-        stored.wall_slots = Some(DesignShellWallSlots {
-            tangent_chain: chain,
-            rounded_corners: false,
-            outside: None,
-        });
-        let stated = document.stated();
-        assert!(stated.complete(), "{:?}", stated.losses);
-        let FeatureOperation::Shell(shell) = stated.operation else {
-            panic!("expected a shell")
-        };
-        assert!(shell.native_options.is_empty());
-        let Picks::Rule {
-            terms, resolved, ..
-        } = &shell.removed.picks
-        else {
-            panic!("expected a rule")
-        };
-        let [term] = terms.as_slice() else {
-            panic!("expected one term")
-        };
-        assert_eq!(term.seeds.as_slice().len(), 3);
-        assert_eq!(
-            matches!(term.propagation, Some(Propagation::Connected { .. })),
-            chain
-        );
-        assert_eq!(resolved.as_ref(), chain.then_some(&term.seeds));
     }
 }

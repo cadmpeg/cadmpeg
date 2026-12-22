@@ -192,30 +192,6 @@ fn expanded<O: MemberOrder + Clone>(selection: &Selection<O>, options: &NativeOp
     })
 }
 
-/// The stored set of `selection`, whose tangent chain starts at each member.
-fn closed_chain<O: MemberOrder + Clone>(
-    selection: &Selection<O>,
-    options: &NativeOptions,
-) -> Vec<i64> {
-    let (seeds, chain) = seeds(selection);
-    assert!(chain);
-    assert!(options.is_empty());
-    let Picks::Rule {
-        resolved: Some(resolved),
-        ..
-    } = &selection.picks
-    else {
-        panic!("expected a stored set")
-    };
-    let resolved = names(&Selection::<O> {
-        at: selection.at.clone(),
-        picks: Picks::Named(resolved.clone()),
-        native: None,
-    });
-    assert_eq!(seeds, resolved);
-    resolved
-}
-
 #[test]
 fn the_members_of_a_tangent_chain_are_its_stored_set() {
     let mut document = thicken(Some(stored_thickness(0.2, false)));
@@ -229,7 +205,7 @@ fn the_members_of_a_tangent_chain_are_its_stored_set() {
     assert!(stated.complete());
     let thicken = thickened(&stated);
     assert_eq!(
-        closed_chain(&thicken.faces, &thicken.native_options),
+        expanded(&thicken.faces, &thicken.native_options),
         [101, 102]
     );
 
@@ -307,7 +283,7 @@ fn a_listed_group_that_is_not_read_is_named_by_its_record() {
     assert!(stated.complete());
     let thicken = thickened(&stated);
     assert_eq!(
-        closed_chain(&thicken.faces, &thicken.native_options),
+        expanded(&thicken.faces, &thicken.native_options),
         [101, 130]
     );
 }
