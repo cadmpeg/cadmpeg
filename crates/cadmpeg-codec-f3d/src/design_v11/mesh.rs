@@ -40,9 +40,9 @@ pub(super) fn mesh(stored: &DesignMeshOperation, source: &mut Source<'_>) -> Fea
                 cadmpeg_ir::codec_name!("f3d:mesh_distribution"),
                 selector(distribution),
             );
-            let tolerance = owned(source, tolerance_owner, "Tolerance", LENGTH);
-            let proportion = owned(source, proportion_owner, "Proportion", REAL);
-            let face_count = owned(source, face_count_owner, "Face Count", ValueKind::Integer);
+            let tolerance = owned(source, tolerance_owner, "Tolerance", &LENGTH);
+            let proportion = owned(source, proportion_owner, "Proportion", &REAL);
+            let face_count = owned(source, face_count_owner, "Face Count", &ValueKind::Integer);
             let read = match target {
                 0 => tolerance.map(|held| ReduceTarget::Deviation(parameter(held))),
                 1 => proportion
@@ -90,7 +90,7 @@ pub(super) fn mesh(stored: &DesignMeshOperation, source: &mut Source<'_>) -> Fea
             MeshKind::Reduce { target: read }
         }
         DesignMeshSettings::Smooth { smoothness_owner } => {
-            let held = owned(source, smoothness_owner, "Smoothness", REAL);
+            let held = owned(source, smoothness_owner, "Smoothness", &REAL);
             let smoothness = held.filter(|held| holds_fraction(held));
             if smoothness.is_none() {
                 source.unstated("the smoothness");
@@ -141,10 +141,10 @@ fn owned<'a>(
     source: &Source<'a>,
     record: Option<u32>,
     role: &str,
-    kind: ValueKind,
+    kind: &ValueKind,
 ) -> Option<&'a DesignParameter> {
     source
-        .owner(record?, &kind)
+        .owner(record?, kind)
         .filter(|parameter| pattern::has_role(parameter, role))
 }
 

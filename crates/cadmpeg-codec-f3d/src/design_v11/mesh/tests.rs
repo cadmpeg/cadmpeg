@@ -84,7 +84,10 @@ fn feature(stated: &Stated) -> &MeshFeature {
 }
 
 fn keys(options: &NativeOptions) -> Vec<&str> {
-    options.keys().map(|key| key.as_str()).collect()
+    options
+        .keys()
+        .map(cadmpeg_ir::design::names::CodecName::as_str)
+        .collect()
 }
 
 #[test]
