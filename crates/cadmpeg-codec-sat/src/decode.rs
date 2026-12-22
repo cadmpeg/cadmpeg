@@ -16,6 +16,7 @@ use cadmpeg_ir::codec::{DecodeBody, Decoded};
 use cadmpeg_ir::document::{CadIr, SourceMeta};
 use cadmpeg_ir::hash::digest::Sha256Digest;
 use cadmpeg_ir::ids::Identity;
+use cadmpeg_ir::native::NativeToken;
 use cadmpeg_ir::unknown::part::{Cause, DecodeParts, GivenUpPart, Part};
 use std::collections::{BTreeMap, HashMap, HashSet};
 
@@ -41,11 +42,15 @@ fn purpose(ctx: &DecodeContext<'_>) -> DecodePurpose {
     }
 }
 
-pub(crate) fn decode(ctx: &DecodeContext<'_>, bytes: &[u8]) -> Result<Decoded, CodecError> {
+pub(crate) fn decode(
+    ctx: &DecodeContext<'_>,
+    token: NativeToken,
+    bytes: &[u8],
+) -> Result<Decoded, CodecError> {
     match classify(bytes) {
-        Some(StreamKind::AsmBinary(header)) => decode_asm_binary(ctx, bytes, &header),
-        Some(StreamKind::Text) => decode_text(ctx, bytes),
-        Some(StreamKind::AcisBinary(header)) => decode_acis_binary(ctx, bytes, &header),
+        Some(StreamKind::AsmBinary(header)) => decode_asm_binary(ctx, token, bytes, &header),
+        Some(StreamKind::Text) => decode_text(ctx, token, bytes),
+        Some(StreamKind::AcisBinary(header)) => decode_acis_binary(ctx, token, bytes, &header),
         None => Err(CodecError::WrongFormat(
             "not an ASM stream: no binary magic and no text header lines".to_string(),
         )),
@@ -54,6 +59,7 @@ pub(crate) fn decode(ctx: &DecodeContext<'_>, bytes: &[u8]) -> Result<Decoded, C
 
 fn decode_asm_binary(
     ctx: &DecodeContext<'_>,
+    token: NativeToken,
     bytes: &[u8],
     header: &BinaryHeader,
 ) -> Result<Decoded, CodecError> {
@@ -118,6 +124,7 @@ fn decode_asm_binary(
     };
     let mut result = build_result(
         ctx,
+        token,
         Sha256Digest::digest(bytes),
         payload.map(|brep| {
             (
@@ -128,8 +135,7 @@ fn decode_asm_binary(
                 },
             )
         }),
-        attributes,
-        &header.metadata,
+        (&header.metadata, attributes),
         None,
         layers(&evidence),
     )?;
@@ -146,6 +152,7 @@ fn decode_asm_binary(
 
 fn decode_acis_binary(
     ctx: &DecodeContext<'_>,
+    token: NativeToken,
     bytes: &[u8],
     header: &BinaryHeader,
 ) -> Result<Decoded, CodecError> {
@@ -206,6 +213,7 @@ fn decode_acis_binary(
     };
     let mut result = build_result(
         ctx,
+        token,
         Sha256Digest::digest(bytes),
         payload.map(|brep| {
             (
@@ -216,8 +224,7 @@ fn decode_acis_binary(
                 },
             )
         }),
-        attributes,
-        &header.metadata,
+        (&header.metadata, attributes),
         None,
         layers(&evidence),
     )?;
@@ -243,7 +250,11 @@ fn decode_acis_binary(
     Ok(result)
 }
 
-fn decode_text(ctx: &DecodeContext<'_>, bytes: &[u8]) -> Result<Decoded, CodecError> {
+fn decode_text(
+    ctx: &DecodeContext<'_>,
+    token: NativeToken,
+    bytes: &[u8],
+) -> Result<Decoded, CodecError> {
     let (text_header, branch, records, framing, unread, concatenated_streams, unread_stream_layout) =
         if ctx.container_only() {
             let (header, branch) = sat::parse_container(bytes).map_err(|failure| {
@@ -345,6 +356,7 @@ fn decode_text(ctx: &DecodeContext<'_>, bytes: &[u8]) -> Result<Decoded, CodecEr
         extensions || concatenated_streams || legacy_context || body_wire || standalone_faces;
     let mut result = build_result(
         ctx,
+        token,
         Sha256Digest::digest(bytes),
         payload.map(|brep| {
             (
@@ -355,8 +367,7 @@ fn decode_text(ctx: &DecodeContext<'_>, bytes: &[u8]) -> Result<Decoded, CodecEr
                 },
             )
         }),
-        attributes,
-        &header,
+        (&header, attributes),
         Some(branch),
         (matched, kernel),
     )?;
@@ -508,10 +519,10 @@ fn unsupported_unframed(evidence: &StreamEvidence<'_>, message: impl Into<String
 
 fn build_result(
     ctx: &DecodeContext<'_>,
+    token: NativeToken,
     decode_digest: Sha256Digest,
     payload: Option<(AsmBrep, Unprojected)>,
-    attributes: BTreeMap<String, String>,
-    header: &KernelHeader,
+    (header, attributes): (&KernelHeader, BTreeMap<String, String>),
     text_dialect: Option<sat::Terminator>,
     (matched, kernel): (DialectMatch, DialectMatch),
 ) -> Result<Decoded, CodecError> {
@@ -609,7 +620,7 @@ fn build_result(
     } = if geometry_only {
         transfer_typed(ctx, &mut ir, brep)?.1
     } else {
-        transfer_into_ir(ctx, &mut ir, cadmpeg_ir::codec_id!(FORMAT), brep)?.1
+        transfer_into_ir(ctx, &mut ir, token, brep)?.1
     };
     let withheld = withheld
         .iter()

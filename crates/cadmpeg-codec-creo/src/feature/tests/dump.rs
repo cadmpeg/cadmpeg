@@ -254,7 +254,7 @@ fn decode_transfers_featdefs_sketch_variables_as_native_design_data() {
     let namespace = result
         .ir()
         .native
-        .namespace("creo")
+        .namespace_any("creo")
         .expect("creo namespace");
     let definitions = &namespace.arenas()["feature_definitions"];
     assert_eq!(definitions.len(), 1);
@@ -499,7 +499,11 @@ fn decode_classifies_full_width_coordinate_and_opaque_variable_roles() {
         wire::coverage_count(report, "opaque_section_variable_lane_count"),
         1
     );
-    let namespace = result.ir().native.namespace("creo").expect("native Creo");
+    let namespace = result
+        .ir()
+        .native
+        .namespace_any("creo")
+        .expect("native Creo");
     let fields = namespace.arenas()["sketches"][0]
         .fields()
         .expect("sketch fields");
@@ -549,7 +553,7 @@ fn decode_retains_bounded_unresolved_dimension_value_tokens() {
     assert_eq!(parameters.len(), 3);
     assert_eq!(design::value(&parameters[1]), None);
 
-    let sketches = &result.ir().native.namespace("creo").unwrap().arenas()["sketches"];
+    let sketches = &result.ir().native.namespace_any("creo").unwrap().arenas()["sketches"];
     let sketch_fields = sketches[0].fields().unwrap();
     let dimensions = sketch_fields["dimensions"]
         .as_array()
@@ -670,7 +674,7 @@ fn decode_retains_dimensions_from_repeated_feature_definition_ids() {
     let namespace = result
         .ir()
         .native
-        .namespace("creo")
+        .namespace_any("creo")
         .expect("creo namespace");
     let definition_ids = namespace.arenas()["feature_definitions"]
         .iter()
@@ -885,7 +889,7 @@ fn decode_promotes_unnamed_depdb_recipe_into_feature_history() {
             .expect("decode"),
     );
     let feature = design::feature(result.ir(), 8053);
-    let rows = &result.ir().native.namespace("creo").unwrap().arenas()["depdb_recipe_rows"];
+    let rows = &result.ir().native.namespace_any("creo").unwrap().arenas()["depdb_recipe_rows"];
     assert_eq!(rows.len(), 1);
     assert_eq!(rows[0].fields().unwrap()["owner_feature_id"], 8053);
     assert_eq!(
@@ -954,7 +958,7 @@ fn decode_retains_conflicting_recipe_candidates_without_projecting_one() {
         .expect("decode");
     assert!(design::find_feature(result.ir(), 8053).is_none());
     let operation_states =
-        &result.ir().native.namespace("creo").unwrap().arenas()["feature_operation_states"];
+        &result.ir().native.namespace_any("creo").unwrap().arenas()["feature_operation_states"];
     assert_eq!(operation_states.len(), 2);
     assert!(operation_states
         .iter()
@@ -990,7 +994,8 @@ fn decode_preserves_unowned_depdb_section_instances_with_unique_native_ids() {
     let result = CreoCodec
         .decode(&mut Cursor::new(data), &DecodeOptions::default())
         .expect("decode");
-    let records = &result.ir().native.namespace("creo").unwrap().arenas()["feature_definitions"];
+    let records =
+        &result.ir().native.namespace_any("creo").unwrap().arenas()["feature_definitions"];
     let positional_ids = records
         .iter()
         .filter(|record| expected_positional_ids.contains(record.id()))

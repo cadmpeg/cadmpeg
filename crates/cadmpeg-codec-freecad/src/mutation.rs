@@ -6,6 +6,7 @@ use crate::native::EntryRecord;
 use crate::native::{native_id, ObjectRecord, PropertyFamily, PropertyRecord};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::document::CadIr;
+use cadmpeg_ir::native::NativeToken;
 
 const RECOMPUTE_EXEMPT_PROPERTY_STATUS: u64 = (1 << 7) | (1 << 23) | (1 << 27);
 
@@ -19,6 +20,7 @@ pub enum FcstdPropertyOwner<'a> {
 }
 
 pub(crate) fn set_value_attribute(
+    token: NativeToken,
     ir: &mut CadIr,
     owner: FcstdPropertyOwner<'_>,
     property_name: &str,
@@ -33,7 +35,7 @@ pub(crate) fn set_value_attribute(
         &arena,
         &cadmpeg_core::decode::DecodePolicy::desktop(),
     )?;
-    mutate_property(&ctx, ir, owner, property_name, |property| {
+    mutate_property(&ctx, token, ir, owner, property_name, |property| {
         let property_id = property.id.clone();
         if !matches!(
             property.family,
@@ -92,7 +94,7 @@ pub(crate) fn replace_entry(
             "Document.xml must be edited through typed property records".into(),
         ));
     }
-    let namespace = ir.native.namespace_mut(cadmpeg_ir::codec_id!("fcstd"));
+    let namespace = ir.native.namespace_any_mut(cadmpeg_ir::codec_id!("fcstd"));
     let mut entries = namespace.arena_as::<EntryRecord>("entries")?;
     let entry = entries
         .iter_mut()
@@ -109,6 +111,7 @@ pub(crate) fn replace_entry(
 
 fn mutate_property(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
+    token: NativeToken,
     ir: &mut CadIr,
     owner: FcstdPropertyOwner<'_>,
     property_name: &str,
@@ -118,7 +121,7 @@ fn mutate_property(
         FcstdPropertyOwner::Document => native_id("document", "0"),
         FcstdPropertyOwner::Object(name) => native_id("object", name),
     };
-    let namespace = ir.native.namespace_mut(cadmpeg_ir::codec_id!("fcstd"));
+    let namespace = ir.native.own_mut(token);
     let mut properties = namespace.arena_as::<PropertyRecord>("properties")?;
     let property = crate::native::unique_property(properties.iter_mut(), |property| {
         property.owner == owner_id && property.name == property_name

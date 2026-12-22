@@ -2,11 +2,10 @@
 //! Exhaustive transfer from an ASM graph into neutral and native IR arenas.
 
 use cadmpeg_core::decode::{u64_from_index, DecodeContext, ScratchContext};
-use cadmpeg_core::text::CodecId;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::attributes::SourceAttribute;
 use cadmpeg_ir::document::{CadIr, Topology};
-use cadmpeg_ir::native::NativeNamespace;
+use cadmpeg_ir::native::{NativeNamespace, NativeToken};
 use cadmpeg_ir::unknown::UnknownRecord;
 
 use super::annotations::AnnotationRecord;
@@ -89,28 +88,25 @@ pub fn transfer_inspection(
 pub fn transfer_into_ir<'ir>(
     ctx: &DecodeContext<'_>,
     ir: &'ir mut CadIr,
-    native_format: CodecId,
+    token: NativeToken,
     brep: AsmBrep,
 ) -> Result<(&'ir NativeNamespace, AsmTransferRemainder), CodecError> {
-    if ir
-        .native
-        .namespace(native_format.as_str())
-        .is_some_and(|namespace| {
-            ASM_NATIVE_ARENAS.iter().any(|name| {
-                namespace
-                    .arenas()
-                    .get(*name)
-                    .is_some_and(|records| !records.is_empty())
-            })
+    if ir.native.own(token).is_some_and(|namespace| {
+        ASM_NATIVE_ARENAS.iter().any(|name| {
+            namespace
+                .arenas()
+                .get(*name)
+                .is_some_and(|records| !records.is_empty())
         })
-    {
+    }) {
         return Err(CodecError::malformed(format_args!(
-            "native namespace {native_format} already contains ASM records"
+            "native namespace {} already contains ASM records",
+            token.format()
         )));
     }
 
     let (native, remainder) = transfer_typed(ctx, ir, brep)?;
-    let namespace = ir.native.namespace_mut(native_format);
+    let namespace = ir.native.own_mut(token);
     namespace.set_arena(ctx, "edge_continuities", &native.edge_continuities)?;
     namespace.set_arena(ctx, "edge_ownerships", &native.edge_ownerships)?;
     namespace.set_arena(ctx, "vertex_ownerships", &native.vertex_ownerships)?;
@@ -251,6 +247,60 @@ pub fn transfer_state_geometry(
     transfer_geometry(ctx, geometry, brep, attributes)
 }
 
+/// Localizes subset curves, charges entity counts, and attaches procedural
+/// arenas directly onto `geometry` without an intermediate [`AsmBrep`].
+pub fn finalize_state_topology(
+    ctx: &DecodeContext<'_>,
+    geometry: &mut Topology,
+    procedural_surfaces: Vec<(
+        cadmpeg_ir::ids::SurfaceId,
+        cadmpeg_ir::geometry::ProceduralSurface,
+    )>,
+    procedural_curves: Vec<(
+        cadmpeg_ir::ids::CurveId,
+        cadmpeg_ir::geometry::ProceduralCurve,
+    )>,
+    attributes: usize,
+) -> Result<(), CodecError> {
+    super::subsets::localize_subsets(
+        &mut geometry.curves,
+        &mut geometry.edges,
+        &mut geometry.coedges,
+        &procedural_curves,
+    )?;
+    let entity_count = [
+        geometry.bodies.len(),
+        geometry.regions.len(),
+        geometry.shells.len(),
+        geometry.faces.len(),
+        geometry.loops.len(),
+        geometry.coedges.len(),
+        geometry.edges.len(),
+        geometry.vertices.len(),
+        geometry.points.len(),
+        geometry.surfaces.len(),
+        geometry.curves.len(),
+        geometry.pcurves.len(),
+        procedural_surfaces.len(),
+        procedural_curves.len(),
+        attributes,
+    ]
+    .into_iter()
+    .try_fold(0_u64, |total, count| {
+        total
+            .checked_add(u64_from_index(count))
+            .ok_or_else(|| CodecError::malformed("ASM entity count overflows u64"))
+    })?;
+    ctx.charge_entities(entity_count, "admit ASM entities")?;
+    geometry
+        .add_procedural_surfaces(procedural_surfaces)?
+        .map_err(CodecError::malformed)?;
+    geometry
+        .add_procedural_curves(procedural_curves)?
+        .map_err(CodecError::malformed)?;
+    Ok(())
+}
+
 fn transfer_geometry(
     ctx: &DecodeContext<'_>,
     geometry: &mut Topology,
@@ -323,6 +373,7 @@ mod tests {
 
     use super::transfer_into_ir;
     use crate::brep::AsmBrep;
+    use crate::test_support::native_token;
     use cadmpeg_core::decode::DecodeContext;
     use cadmpeg_ir::document::CadIr;
 
@@ -333,13 +384,9 @@ mod tests {
         let (ctx, _) = DecodeContext::from_root_bytes(&source, &arena, &DecodePolicy::default())
             .expect("test root fits policy");
         let mut ir = CadIr::empty();
-        let (namespace, remainder) = transfer_into_ir(
-            &ctx,
-            &mut ir,
-            cadmpeg_ir::codec_id!("test"),
-            AsmBrep::default(),
-        )
-        .expect("empty ASM transfer succeeds");
+        let (namespace, remainder) =
+            transfer_into_ir(&ctx, &mut ir, native_token(), AsmBrep::default())
+                .expect("empty ASM transfer succeeds");
         assert!(remainder.unknowns.is_empty());
         assert!(remainder.annotation_records.is_empty());
         assert_eq!(namespace.arenas().len(), 12);
@@ -366,7 +413,7 @@ mod tests {
         let (records, _) = super::transfer_typed(&ctx, &mut ir, brep).unwrap();
         assert_eq!(records.body_native_keys.as_ptr(), allocation);
         assert_eq!(records.body_native_keys[0].asm_body_key, Some(23));
-        assert!(ir.native.0.is_empty());
+        assert!(ir.native.is_empty());
     }
 
     #[test]
@@ -389,7 +436,7 @@ mod tests {
             Vec::new(),
         ));
         let mut ir = CadIr::empty();
-        let error = transfer_into_ir(&ctx, &mut ir, cadmpeg_ir::codec_id!("test"), brep)
+        let error = transfer_into_ir(&ctx, &mut ir, native_token(), brep)
             .err()
             .expect("one entity exceeds zero entities");
         let CodecError::ResourceLimit(limit) = error else {
@@ -399,7 +446,7 @@ mod tests {
         assert_eq!(limit.operation, "admit ASM entities");
         assert_eq!(ir.entity_count(), 0);
         assert!(ir.geometry.regions.is_empty());
-        assert!(ir.native.namespace("test").is_none());
+        assert!(ir.native.namespace_any("test").is_none());
     }
 
     #[test]
@@ -415,7 +462,7 @@ mod tests {
             .expect("test root fits policy");
         let mut ir = CadIr::empty();
         ir.native
-            .namespace_mut(cadmpeg_ir::codec_id!("test"))
+            .namespace_any_mut(cadmpeg_ir::codec_id!("test"))
             .set_arena(
                 &ctx,
                 "body_native_keys",
@@ -424,16 +471,10 @@ mod tests {
                 }],
             )
             .expect("test native record serializes");
-        assert!(transfer_into_ir(
-            &ctx,
-            &mut ir,
-            cadmpeg_ir::codec_id!("test"),
-            AsmBrep::default()
-        )
-        .is_err());
+        assert!(transfer_into_ir(&ctx, &mut ir, native_token(), AsmBrep::default()).is_err());
         let held: Vec<HeldRecord> = ir
             .native
-            .namespace("test")
+            .namespace_any("test")
             .expect("namespace remains present")
             .arena_as("body_native_keys")
             .expect("held record remains readable");

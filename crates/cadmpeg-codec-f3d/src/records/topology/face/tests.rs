@@ -378,6 +378,47 @@ fn a_packed_token_reference_extends_the_preceding_prefix_operand() {
 }
 
 #[test]
+fn a_repeated_field_keeps_its_ordinal_after_other_fields() {
+    let references = [
+        recipe_reference(100, 108),
+        recipe_reference(125, 133),
+        recipe_reference(100, 108),
+        recipe_reference(150, 154),
+        recipe_reference(175, 183),
+    ];
+    assert_eq!(
+        super::prefix_operand_ordinals(&references),
+        Some(vec![0, 1, 0, 0, 2])
+    );
+    assert_eq!(super::prefix_operand_count(&[0, 1, 0, 0, 2]), 3);
+    assert_eq!(super::prefix_operand_count(&[]), 0);
+}
+
+#[test]
+fn numbering_fields_compares_each_field_with_a_bounded_number_of_others() {
+    thread_local! {
+        static COMPARISONS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    }
+    struct Field(usize);
+    impl PartialEq for Field {
+        fn eq(&self, other: &Self) -> bool {
+            COMPARISONS.set(COMPARISONS.get() + 1);
+            self.0 == other.0
+        }
+    }
+    impl Eq for Field {}
+    impl std::hash::Hash for Field {
+        fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
+            self.0.hash(state);
+        }
+    }
+    let count = 4096;
+    let ordinals = super::field_ordinals((0..count).chain(0..count).map(|at| (Field(at), false)));
+    assert_eq!(ordinals, Some((0..count).chain(0..count).collect()));
+    assert!(COMPARISONS.get() <= 8 * count, "{}", COMPARISONS.get());
+}
+
+#[test]
 fn a_leading_packed_token_reference_states_no_prefix_operands() {
     let references = [recipe_reference(100, 104), recipe_reference(125, 133)];
     assert_eq!(super::prefix_operand_ordinals(&references), None);

@@ -609,7 +609,7 @@ fn synthetic_cfb_seed() -> std::io::Result<Vec<u8>> {
     const FREE: u32 = 0xffff_ffff;
     const END: u32 = 0xffff_fffe;
     const FAT: u32 = 0xffff_fffd;
-    let mut file = vec![0_u8; 6656];
+    let mut file = [0_u8].repeat(6656);
     file[..8].copy_from_slice(&[0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1]);
     put_u16(&mut file, 24, 0x003e);
     put_u16(&mut file, 26, 3);
@@ -695,7 +695,7 @@ fn synthetic_solidedge_seed() -> std::io::Result<Vec<u8>> {
     const FREE: u32 = 0xffff_ffff;
     const END: u32 = 0xffff_fffe;
     const FAT: u32 = 0xffff_fffd;
-    let mut file = vec![0_u8; 1536];
+    let mut file = [0_u8; 1536].to_vec();
     file[..8].copy_from_slice(&[0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1]);
     put_u16(&mut file, 24, 0x003e);
     put_u16(&mut file, 26, 3);
@@ -765,7 +765,7 @@ fn synthetic_ironcad_seed() -> std::io::Result<Vec<u8>> {
     const FREE: u32 = 0xffff_ffff;
     const END: u32 = 0xffff_fffe;
     const FAT: u32 = 0xffff_fffd;
-    let mut file = vec![0_u8; 1536];
+    let mut file = [0_u8; 1536].to_vec();
     file[..8].copy_from_slice(&[0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1]);
     put_u16(&mut file, 24, 0x003e);
     put_u16(&mut file, 26, 3);
@@ -843,7 +843,7 @@ fn synthetic_registry_seed() -> Vec<u8> {
 }
 
 fn synthetic_database_seed() -> std::io::Result<Vec<u8>> {
-    let mut bytes = vec![0x42; 16];
+    let mut bytes = [0x42; 16].to_vec();
     push_u32(&mut bytes, 31);
     push_version(&mut bytes, 24);
     bytes.extend_from_slice(&17_u64.to_le_bytes());
@@ -1234,7 +1234,8 @@ mod tests {
 
     #[test]
     fn rse_bulk_longer_than_metadata_body_is_refused() {
-        let error = pad_rse_bulk(vec![1; 13], 12).expect_err("13-byte bulk over a 12-byte body");
+        let error =
+            pad_rse_bulk([1; 13].to_vec(), 12).expect_err("13-byte bulk over a 12-byte body");
         assert_eq!(
             error.to_string(),
             "the RSe bulk record pads out to the 12-byte metadata body; this one states 13"
