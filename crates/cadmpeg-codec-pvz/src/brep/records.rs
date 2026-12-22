@@ -693,16 +693,12 @@ fn read_bspline_body(
         .width()
         .checked_mul(4)
         .ok_or_else(|| CodecError::malformed("B-spline surface pole width overflows"))?;
-    let total = fields
-        .view
-        .counted(total, width)
-        .map(cadmpeg_core::decode::BoundedCount::get)
-        .ok_or_else(|| {
-            CodecError::malformed(format_args!(
-                "B-spline surface at offset {offset} has more poles than bytes"
-            ))
-        })?;
-    let mut poles = ctx.alloc_filled(total, [0.0; 4], "pvz exact surface poles")?;
+    let total = fields.view.counted(total, width).ok_or_else(|| {
+        CodecError::malformed(format_args!(
+            "B-spline surface at offset {offset} has more poles than bytes"
+        ))
+    })?;
+    let mut poles = ctx.alloc_filled_bounded(total, [0.0; 4], "pvz exact surface poles")?;
     for pole in &mut poles {
         *pole = fields.vector()?;
     }
@@ -749,9 +745,8 @@ fn read_curve<const N: usize>(
             let count = fields
                 .view
                 .counted(u64::from(count), 4)
-                .map(cadmpeg_core::decode::BoundedCount::get)
                 .ok_or_else(|| record_length(tag, offset))?;
-            let mut members = ctx.alloc_filled(count, 0, "pvz exact composite members")?;
+            let mut members = ctx.alloc_filled_bounded(count, 0, "pvz exact composite members")?;
             for member in &mut members {
                 *member = index_from_u32(fields.view.req_u32_le()?);
             }

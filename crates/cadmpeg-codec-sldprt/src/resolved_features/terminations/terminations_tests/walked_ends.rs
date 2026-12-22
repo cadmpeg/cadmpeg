@@ -1,7 +1,7 @@
 //! The end of an extrusion whose end spec only the archive walk reads.
 
 use super::*;
-use crate::carchive::reader::{WalkedEndSpec, WalkedEndTarget};
+use crate::carchive::reader::{ForeignEntity, WalkedEndSpec, WalkedEndTarget};
 use crate::resolved_features::extrusion_start::WalkedStartTags;
 use crate::resolved_features::profiles::ExactProfiles;
 use crate::resolved_features::terminations::{
@@ -110,7 +110,7 @@ fn the_reversal_of_a_walked_end_stands_in_its_header() {
         let face = WalkedEndTarget::Face {
             marker: 120,
             list: None,
-            foreign: false,
+            foreign: None,
         };
         let (histories, lane, walked) = extrusion(1, 4, gap, &[Some(face)]);
         let ctx = cadmpeg_core::decode::test_support::service_decode_context();
@@ -153,8 +153,8 @@ fn a_walked_one_direction_traversal_gives_the_end_and_its_side() {
 }
 
 #[test]
-fn a_walked_face_of_another_part_keeps_no_identity_of_this_part() {
-    let face = |foreign| {
+fn a_walked_face_keeps_whether_it_is_of_another_part() {
+    let face = |foreign: Option<ForeignEntity>| {
         let target = WalkedEndTarget::Face {
             marker: 120,
             list: Some(vec![81, 1123, 7, 0, 1, 1, 0]),
@@ -164,15 +164,17 @@ fn a_walked_face_of_another_part_keeps_no_identity_of_this_part() {
             condition: FaceCondition::ToFace,
             reference: FaceReference::Lane { reference, .. },
             selection: None,
-            list,
+            walked: Some(face),
             ..
         }) = walked(1, 4, &[Some(target)]).termination
         else {
             panic!("an end at a face")
         };
         assert_eq!(reference, "sldprt:feature-input:single-face-ref:7:120");
-        list
+        assert_eq!(face.list, [81, 1123, 7, 0, 1, 1, 0]);
+        face.foreign
     };
-    assert_eq!(face(false), Some(vec![81, 1123, 7, 0, 1, 1, 0]));
-    assert_eq!(face(true), None);
+    assert_eq!(face(None), None);
+    let foreign = Some(ForeignEntity::default());
+    assert_eq!(face(foreign.clone()), foreign);
 }
