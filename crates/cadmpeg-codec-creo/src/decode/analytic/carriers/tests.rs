@@ -5,7 +5,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use super::super::equations::{CarrierEquation, PlaneEquation};
 use super::{
     existing_plane_agrees_with_topology, placed_carriers, report_non_visible_carriers,
-    topology_bound_face_points, transfer_topology_bound_planes,
+    topology_bound_cylinder_frame, topology_bound_cylinder_reversed, topology_bound_face_points,
+    transfer_topology_bound_planes,
 };
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::geometry::{
@@ -639,6 +640,166 @@ fn parameter_loop_classifier_orders_unique_outer() {
         ]
     )
     .is_none());
+}
+
+#[test]
+fn topology_bound_cylinder_uses_coaxial_circles_and_line_chart() {
+    let face = std::num::NonZeroU32::new(9).expect("one-based face");
+    let mut scan = crate::test_support::empty_container_scan();
+    scan.curves.pcurves.push(crate::curve::PcurveEndpoints {
+        curve_id: 3,
+        faces: [Some(face), None],
+        face_0_endpoints: [[0.0, 0.0], [0.0, 3.0]],
+        face_1_endpoints: [[0.0, 0.0], [0.0, 0.0]],
+        offset: 0,
+    });
+    let circle = |center: [f64; 3]| {
+        CurveGeometry::Solved(SolvedCurveGeometry::Circle(
+            cadmpeg_ir::geometry::analytic::CircleCurve::try_new(
+                Point3::from(center),
+                Vector3::new(0.0, 0.0, -1.0),
+                Vector3::new(1.0, 0.0, 0.0),
+                2.0,
+            )
+            .expect("valid CircleCurve fixture"),
+        ))
+    };
+    let line = |origin: [f64; 3]| {
+        CurveGeometry::Solved(SolvedCurveGeometry::Line(
+            cadmpeg_ir::geometry::analytic::LineCurve::try_new(
+                Point3::from(origin),
+                Vector3::new(0.0, 0.0, 1.0),
+            )
+            .expect("valid LineCurve fixture"),
+        ))
+    };
+    let geometries = [
+        circle([0.0, 0.0, 0.0]),
+        circle([0.0, 0.0, 3.0]),
+        line([2.0, 0.0, 0.0]),
+        line([0.0, 2.0, 0.0]),
+    ];
+    let boundary = BTreeMap::from([
+        (1, &geometries[0]),
+        (2, &geometries[1]),
+        (3, &geometries[2]),
+        (4, &geometries[3]),
+    ]);
+    let solved_vertices = BTreeMap::from([(10, [2.0, 0.0, 0.0]), (11, [2.0, 0.0, 3.0])]);
+    let edge_vertices = BTreeMap::from([(
+        3,
+        [
+            std::num::NonZeroU32::new(10).expect("one-based vertex"),
+            std::num::NonZeroU32::new(11).expect("one-based vertex"),
+        ],
+    )]);
+    let frame =
+        topology_bound_cylinder_frame(&scan, 9, &boundary, &solved_vertices, &edge_vertices)
+            .expect("topology-bound cylinder frame");
+    assert_eq!(frame.origin, [0.0, 0.0, 0.0]);
+    assert_eq!(frame.axis, [0.0, 0.0, 1.0]);
+    assert_eq!(frame.reference, [1.0, 0.0, 0.0]);
+    assert_eq!(frame.radius, 2.0);
+}
+
+#[test]
+fn topology_bound_cylinder_winding_marks_a_positive_loop_reversed() {
+    let face = 7u32;
+    let cylinder = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(
+        cadmpeg_ir::geometry::analytic::CylinderSurface::try_new(
+            Point3::new(0.0, 0.0, 0.0),
+            Vector3::new(0.0, 0.0, 1.0),
+            Vector3::new(1.0, 0.0, 0.0),
+            1.0,
+        )
+        .expect("valid CylinderSurface fixture"),
+    ));
+    let vertices = [
+        (1, [1.0, 0.0, 0.0]),
+        (2, [0.0, 1.0, 0.0]),
+        (3, [0.0, 1.0, 2.0]),
+        (4, [1.0, 0.0, 2.0]),
+    ]
+    .into_iter()
+    .collect::<BTreeMap<_, _>>();
+    let half_edges = (1..=4)
+        .map(|curve_id| crate::topology::HalfEdgeId {
+            curve_id,
+            side: crate::topology::Side::Zero,
+        })
+        .collect::<Vec<_>>();
+    let lp = crate::test_support::closed_loop(
+        Some(std::num::NonZeroU32::new(face).expect("one-based face")),
+        half_edges.clone(),
+    );
+    let incidence = half_edges
+        .iter()
+        .copied()
+        .zip(1..=4)
+        .map(|(half_edge, start)| {
+            let binding = crate::topology::HalfEdgeVertexIncidence {
+                half_edge,
+                start_vertex_id: std::num::NonZeroU32::new(start).expect("one-based vertex"),
+                end_vertex_id: Some(
+                    std::num::NonZeroU32::new(if start == 4 { 1 } else { start + 1 })
+                        .expect("one-based vertex"),
+                ),
+            };
+            (half_edge, binding)
+        })
+        .collect::<BTreeMap<_, _>>();
+    let incidence_refs = incidence
+        .iter()
+        .map(|(id, binding)| (*id, binding))
+        .collect();
+    let mut scan = crate::test_support::empty_container_scan();
+    scan.curves
+        .two_chart_pcurves
+        .push(crate::curve::TwoChartPcurveSamples {
+            curve_id: 1,
+            faces: [face, 8],
+            samples: vec![
+                [[0.0, 0.0], [0.0, 0.0]],
+                [[std::f64::consts::FRAC_PI_4, 0.0], [0.0, 0.0]],
+                [[std::f64::consts::FRAC_PI_2, 0.0], [0.0, 0.0]],
+            ],
+            offset: 0,
+        });
+    scan.curves
+        .two_chart_pcurves
+        .push(crate::curve::TwoChartPcurveSamples {
+            curve_id: 3,
+            faces: [face, 8],
+            samples: vec![
+                [[std::f64::consts::FRAC_PI_2, 2.0], [0.0, 0.0]],
+                [[std::f64::consts::FRAC_PI_4, 2.0], [0.0, 0.0]],
+                [[0.0, 2.0], [0.0, 0.0]],
+            ],
+            offset: 0,
+        });
+    let line = |origin: [f64; 3]| {
+        CurveGeometry::Solved(SolvedCurveGeometry::Line(
+            cadmpeg_ir::geometry::analytic::LineCurve::try_new(
+                Point3::from(origin),
+                Vector3::new(0.0, 0.0, 1.0),
+            )
+            .expect("valid LineCurve fixture"),
+        ))
+    };
+    let lines = [line([0.0, 1.0, 0.0]), line([1.0, 0.0, 2.0])];
+    let boundary = BTreeMap::from([(2, &lines[0]), (4, &lines[1])]);
+    assert_eq!(
+        topology_bound_cylinder_reversed(
+            face,
+            &[&lp],
+            &cylinder,
+            &scan,
+            &boundary,
+            &vertices,
+            &incidence_refs,
+        ),
+        Some(true)
+    );
 }
 
 #[test]

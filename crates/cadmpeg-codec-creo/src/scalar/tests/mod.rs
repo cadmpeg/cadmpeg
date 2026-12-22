@@ -1922,6 +1922,24 @@ fn plane_and_rotation_scalars_keep_the_signed_fixed_form_before_the_dict_lane() 
 }
 
 #[test]
+fn plane_stateful_scalar_reads_seven_tail_fixed_width_form() {
+    let bytes = [0xec, 0x3b, 0x02, 0x68, 0xcf, 0x90, 0x02, 0x80];
+    let cache = ScalarCache::default();
+    let (value, repeat, end) = crate::scalar::decode_stateful_scalar_run(
+        &bytes,
+        0,
+        None,
+        &cache,
+        crate::scalar::StatefulScalarKind::Plane,
+    )
+    .expect("seven-tail fixed scalar");
+    assert_eq!(
+        (value.to_bits(), repeat, end),
+        (0x3b02_68cf_9002_8000, 1, 8)
+    );
+}
+
+#[test]
 fn two_chart_scalar_streams_read_section_full_width_scalar() {
     let bytes = [0xed, 0xb9, 0xf4, 0, 0, 0, 0, 0, 0x14];
     let cache = ScalarCache::default();

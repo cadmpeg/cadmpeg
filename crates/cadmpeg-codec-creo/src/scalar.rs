@@ -2927,6 +2927,13 @@ pub(crate) fn decode_stateful_scalar_run(
         let value = f64::from_be_bytes(image);
         return value.is_finite().then_some((value, 1, cursor + 4));
     }
+    if matches!(kind, StatefulScalarKind::Plane) && token == 0xec {
+        let mut image = [0; 8];
+        image[..7].copy_from_slice(body.get(cursor + 1..cursor + 8)?);
+        // endian-exception: reconstructed-scalar
+        let value = f64::from_be_bytes(image);
+        return value.is_finite().then_some((value, 1, cursor + 8));
+    }
     if matches!(
         kind,
         StatefulScalarKind::Pcurve

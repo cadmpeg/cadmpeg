@@ -178,7 +178,13 @@ that gate.
   `geometry.plane-compact-frame-unresolved` loss at the selected local-system
   row and offset. The search for the local-system compound close records no
   refusal at an `e3` inside a scalar payload. Existing carrier and chart
-  witnesses remain active. A connected source
+  witnesses remain active. The fixed-width `ec <tail7>` literal is a complete
+  plane-lane scalar image `<tail7> 00`. A topology face identifier absent from
+  the surface rows takes a cylinder carrier from two coaxial equal-radius
+  boundary circles and parallel boundary lines when one line pcurve endpoint
+  pair fixes the chart; its boundary winding fixes the face orientation.
+  `carrier.topology-bound-cylinders` counts those transferred carriers, and
+  synthetic tests cover the chart witness and winding sign. A connected source
   component that uses this frame form transfers its faces only when every
   source face passes admission. Otherwise each projected face stays native with
   `geometry.brep-compact-frame-component-unresolved`.

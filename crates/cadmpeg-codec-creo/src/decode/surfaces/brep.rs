@@ -3427,7 +3427,13 @@ pub(in super::super) fn transfer_native_brep(
             diagnostics.reject_face(FaceAdmissionRejection::MissingSurfaceCarrier, face_id);
             continue;
         };
-        if !face_orientations.contains_key(&face_id) {
+        let topology_bound_cylinder_sense = match &face_surface {
+            NamedSurfaces::Unique(position) => {
+                source_carriers.topology_bound_cylinder_sense(&ir.geometry.surfaces[*position].id)
+            }
+            NamedSurfaces::Duplicate => None,
+        };
+        if !face_orientations.contains_key(&face_id) && topology_bound_cylinder_sense.is_none() {
             diagnostics.reject_face(FaceAdmissionRejection::MissingOrientation, face_id);
             continue;
         }
@@ -4137,10 +4143,13 @@ pub(in super::super) fn transfer_native_brep(
                     ir.geometry.surfaces.len() - 1,
                 );
             }
-            let stored_sense = if face_orientations[face_id] {
-                Sense::Reversed
-            } else {
-                Sense::Forward
+            let stored_sense = match face_orientations
+                .get(face_id)
+                .copied()
+                .or_else(|| source_carriers.topology_bound_cylinder_sense(&surface))
+            {
+                Some(true) => Sense::Reversed,
+                Some(false) | None => Sense::Forward,
             };
             let face_sense =
                 if source_carriers.is_topology_bound_plane(&surface) && native_loops.len() == 1 {

@@ -2370,7 +2370,8 @@ Every literal replaces the preceding value. Repeats carry across domain-bound
 and corner-coordinate boundaries but cannot exceed the complete declared
 extent. Explicit scalars use the signed first-coordinate lane, including
 positive `2d`, negative `46`, and the positive DICT exponent lattice at every
-slot. The ten-slot angular-stream scalar production of §4.1.1 is read
+slot. The fixed-width `ec <tail7>` form reconstructs the eight-byte image
+`<tail7> 00` in this lane. The ten-slot angular-stream scalar production of §4.1.1 is read
 first when it consumes the complete envelope, including constant-replacement
 heads and counted `e7` repeats; otherwise the stateful production supplies the
 ten slots. The leading-compact and structural-prefix terminal nine-slot frames retain the
@@ -2408,7 +2409,8 @@ columns. Slots nine through eleven are the parameter-chart origin. Origin
 scalars use the signed first-coordinate lane at all three positions, including
 positive `2d`, negative `46`, and the positive DICT exponent lattice.
 The repeat tokens keep their repeat meaning in the origin slots; `18` is an
-explicit zero there.
+explicit zero there. The fixed-width `ec <tail7>` origin literal reconstructs
+the eight-byte IEEE-754 image `<tail7> 00`.
 
 The surface-row frame lane and the stateful plane scalar lane share these
 tiny-magnitude literals. A three-byte form `<prefix> XX YY` reconstructs a
@@ -2730,6 +2732,21 @@ every boundary line, and every solved boundary vertex of that face must agree.
 Duplicate surface or curve identities, a line set with no distinct pair,
 collinear vertices, or conflicting boundary evidence leave the carrier
 unresolved.
+
+A topology face identifier absent from the surface rows takes a model-space
+cylinder carrier when its uniquely identified boundary carriers contain at least
+two coaxial equal-radius circles with distinct axial centers and at least one
+boundary line parallel to that axis at the same radius. Every circle center lies
+on the common axis, every circle and line has the common radius, and the line
+boundary carriers agree on the frame. A boundary line with a complete pcurve
+endpoint pair on that face fixes the axis sign, reference direction, and axial
+origin: the pair has one constant `u` and distinct `v` values, the endpoint
+order agrees with the solved edge endpoints, and the radial direction at the
+first endpoint equals the reference direction rotated by `u` about the axis.
+The face orientation follows the signed area of the boundary loop in the
+unwrapped cylinder chart; a positive area is reversed and a negative area is
+forward. Missing circles, conflicting axes, radii, or chart witnesses leave the
+carrier unresolved.
 
 A `crv_array` edge whose two face references resolve to nonparallel placed
 planes has the exact model-space carrier given by their intersection line. Its
