@@ -1453,7 +1453,13 @@ fn a_profile_face_that_meets_another_body_charges_its_side_without_a_prologue() 
         vec![state(1, meeting_faces(), None), state(2, current, Some(1))],
     );
     let mut features = [extrude(blind())];
-    let losses = bind_in(&history, &mut features, &[operand(110, 0, vec![])]);
+    let losses = bind_with(
+        &scope(),
+        &[group_at(100, 0, &[110])],
+        &history,
+        &mut features,
+        &[operand(110, 0, vec![])],
+    );
     assert_eq!(profile_faces(&features[0]), Some(vec![1]));
     assert_eq!(
         loss_codes(&losses),
