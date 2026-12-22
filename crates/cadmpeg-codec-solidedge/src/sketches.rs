@@ -22,6 +22,7 @@ use cadmpeg_ir::design::ops::sketch::{
 use cadmpeg_ir::design::options::{NativeOption, NativeOptions};
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::geometry::pcurve::PcurveNurbs;
+use cadmpeg_ir::ids::IdentityKey;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::{Angle, PositiveLength};
@@ -37,6 +38,8 @@ use crate::layout::{
 };
 use crate::loss::SolidEdgeLossCode;
 use crate::psm::{Cluster, Object, TypeTable};
+
+mod pattern_profile;
 
 /// The class of a feature stored as a part function.
 const PART_CLASS: &str = "CLSID_JMPart";
@@ -172,9 +175,7 @@ fn profile_run(
     let mut profiles = Vec::new();
     let mut at = end.checked_add(PROFILE_AFTER_NAME);
     while let Some(id) = at.and_then(|at| View::u32_le_at(object.bytes, at)) {
-        if !cluster.object(id).is_some_and(|target| {
-            types.class_name(target.form, target.flags) == Some(PROFILE_CLASS)
-        }) {
+        if !pattern_profile::names_profile(cluster, types, id) {
             break;
         }
         profiles.push(id);
@@ -240,6 +241,15 @@ fn entity_id(member: u32) -> SketchEntityId {
     )
 }
 
+/// The entity of `member` in the sketch of pattern profile `profile`. Several
+/// profiles list the same member (§5.4), so the profile is part of the key.
+fn pattern_entity_id(profile: u32, member: u32) -> SketchEntityId {
+    SketchEntityId::compose(
+        &cadmpeg_ir::identity_namespace!("solidedge", "model", "sketch_entity"),
+        IdentityKey::from(profile).dash(member),
+    )
+}
+
 /// Three consecutive `f64` at `at`.
 fn vector(bytes: &[u8], at: usize) -> Option<Vector3> {
     Some(Vector3::new(
@@ -249,12 +259,18 @@ fn vector(bytes: &[u8], at: usize) -> Option<Vector3> {
     ))
 }
 
-/// The frame a profile object states, in millimetres. `None` where a value is
-/// not finite, an axis is not a unit vector, or the axes are not orthogonal.
+/// The frame a profile object states.
 fn frame(bytes: &[u8]) -> Option<FrameValue> {
-    let origin = vector(bytes, profile::ORIGIN)?;
-    let normal = vector(bytes, profile::NORMAL)?;
-    let x_axis = vector(bytes, profile::X_AXIS)?;
+    frame_at(bytes, profile::ORIGIN)
+}
+
+/// The frame whose origin, normal and x axis start at `at`, in millimetres.
+/// `None` where a value is not finite, an axis is not a unit vector, or the
+/// axes are not orthogonal.
+fn frame_at(bytes: &[u8], at: usize) -> Option<FrameValue> {
+    let origin = vector(bytes, at)?;
+    let normal = vector(bytes, at.checked_add(profile::NORMAL - profile::ORIGIN)?)?;
+    let x_axis = vector(bytes, at.checked_add(profile::X_AXIS - profile::ORIGIN)?)?;
     let unit = |axis: Vector3| (axis.norm() - 1.0).abs() <= EPS_AXIS_UNIT;
     if !unit(normal) || !unit(x_axis) || normal.dot(x_axis).abs() > EPS_AXIS_ORTHO {
         return None;
@@ -429,6 +445,8 @@ struct Profile {
     direction_assumed: usize,
     extended_members: bool,
     plane_reference: Option<u32>,
+    /// For a pattern profile, the profiles that list a member of it.
+    pattern_sources: Option<Vec<u32>>,
 }
 
 fn profile_list<'a>(
@@ -466,14 +484,22 @@ fn read_profile(cluster: &Cluster<'_>, types: &TypeTable, id: u32) -> Result<Pro
     let object = cluster
         .object(id)
         .ok_or_else(|| "the cluster holds no such object".to_owned())?;
-    match types.class_name(object.form, object.flags) {
-        Some(PROFILE_CLASS) => {}
-        Some(class) => return Err(format!("the object is of class {class}, not a profile")),
-        None => return Err("the object has no class".to_owned()),
-    }
-    let frame = frame(object.bytes).ok_or_else(|| "its frame does not read".to_owned())?;
-    let (list, extended_members) = profile_list(cluster, types, &object)?;
-    let ids = member_ids(&list).ok_or_else(|| "its member list does not read".to_owned())?;
+    let inline = pattern_profile::members(types, &object);
+    let (frame, ids, extended_members, pattern_sources) = if let Some(ids) = inline {
+        let frame = pattern_profile::frame(&object, ids.len())?;
+        let sources = pattern_profile::source_profiles(cluster, types, &ids);
+        (frame, ids, false, Some(sources))
+    } else {
+        match types.class_name(object.form, object.flags) {
+            Some(PROFILE_CLASS) => {}
+            Some(class) => return Err(format!("the object is of class {class}, not a profile")),
+            None => return Err("the object has no class".to_owned()),
+        }
+        let frame = frame(object.bytes).ok_or_else(|| "its frame does not read".to_owned())?;
+        let (list, extended) = profile_list(cluster, types, &object)?;
+        let ids = member_ids(&list).ok_or_else(|| "its member list does not read".to_owned())?;
+        (frame, ids, extended, None)
+    };
     let mut profile = Profile {
         frame,
         curves: Vec::new(),
@@ -487,6 +513,7 @@ fn read_profile(cluster: &Cluster<'_>, types: &TypeTable, id: u32) -> Result<Pro
         plane_reference: extended_members
             .then(|| View::u32_le_at(object.bytes, profile_extended::PLANE))
             .flatten(),
+        pattern_sources,
     };
     let mut seen = BTreeSet::new();
     for member_id in ids {
@@ -566,6 +593,9 @@ pub(crate) fn profile_members(
     ) {
         return None;
     }
+    if let Some(ids) = pattern_profile::members(types, &object) {
+        return Some(ids);
+    }
     let (list, _) = profile_list(cluster, types, &object).ok()?;
     member_ids(&list)
 }
@@ -582,6 +612,9 @@ pub(crate) fn profile_frame(
         Some(PROFILE_CLASS | PATTERN_PROFILE_CLASS)
     ) {
         return None;
+    }
+    if let Some(ids) = pattern_profile::members(types, &object) {
+        return pattern_profile::frame(&object, ids.len()).ok();
     }
     frame(object.bytes)
 }
@@ -603,11 +636,7 @@ pub(crate) fn loft_section_words(
             .and_then(|after| end.checked_add(after))
             .and_then(|at| View::u32_le_at(object.bytes, at))
     };
-    let names_profile = |id: u32| {
-        cluster.object(id).is_some_and(|target| {
-            types.class_name(target.form, target.flags) == Some(PROFILE_CLASS)
-        })
-    };
+    let names_profile = |id: u32| pattern_profile::names_profile(cluster, types, id);
     let Some(first) = word_at(0) else {
         return vec![Err(())];
     };
@@ -651,11 +680,7 @@ pub(crate) fn loft_guide_words(
                     .and_then(|step| first.checked_add(step))
             })
             .and_then(|at| View::u32_le_at(object.bytes, at))
-            .filter(|id| {
-                cluster.object(*id).is_some_and(|target| {
-                    types.class_name(target.form, target.flags) == Some(PROFILE_CLASS)
-                })
-            })
+            .filter(|id| pattern_profile::names_profile(cluster, types, *id))
             .ok_or(());
         let stop = word.is_err();
         words.push(word);
@@ -820,6 +845,28 @@ pub(crate) fn project(
                     entry.object
                 )));
             }
+            if let Some(sources) = &profile.pattern_sources {
+                losses.push(SolidEdgeLossCode::SketchPatternProfileAssumed.note(format!(
+                    "feature object {:#x}: pattern profile object {profile_id:#x} is read as its \
+                     inline curves on its own stored frame",
+                    entry.object
+                )));
+                let shared = sources
+                    .iter()
+                    .map(|id| format!("{id:#x}"))
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                if !shared.is_empty() {
+                    losses.push(
+                        SolidEdgeLossCode::SketchPatternLinkNotTransferred.note(format!(
+                            "feature object {:#x}: the curves of pattern profile object \
+                         {profile_id:#x} are the curves of profile object {shared}; the sketch \
+                         states a copy, and an edit of that profile does not change it",
+                            entry.object
+                        )),
+                    );
+                }
+            }
             if direct {
                 losses.push(SolidEdgeLossCode::SketchStandaloneAssumed.note(
                     "a navigator profile is read as a standalone sketch on its stored frame",
@@ -888,6 +935,17 @@ pub(crate) fn project(
                     );
                 }
             }
+            if let Some([source]) = profile.pattern_sources.as_deref() {
+                if let Some(key) = CodecName::new(
+                    &cadmpeg_ir::codec_id!("solidedge"),
+                    "pattern-source-profile-object",
+                ) {
+                    native_options.insert(
+                        key,
+                        NativeOption::Integer(Dimension::Literal(i64::from(*source))),
+                    );
+                }
+            }
             sketches.push(Sketch {
                 loops: Vec::new(),
                 id: id.clone(),
@@ -909,7 +967,11 @@ pub(crate) fn project(
             for (member_id, curve) in profile.curves {
                 ctx.charge_entities(1, "project Solid Edge sketch entity")?;
                 entities.push(SketchEntity::<Planar> {
-                    id: entity_id(member_id),
+                    id: if profile.pattern_sources.is_some() {
+                        pattern_entity_id(profile_id, member_id)
+                    } else {
+                        entity_id(member_id)
+                    },
                     sketch: id.clone(),
                     definition: EntityDefinition::Free(curve),
                     roles: Vec::new(),

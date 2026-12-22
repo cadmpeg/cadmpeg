@@ -507,8 +507,8 @@ profile. At most one feature names a profile.
 A protrusion or cutout stores a run of profile identifiers. The first is
 72 bytes after the end of its function name; each later identifier is 20
 bytes after the preceding identifier. The run ends at the first entry that
-does not name a `CLSID_JProfile` object. Each profile has its own frame and
-member list (§5.1). A repeated profile identifier is invalid. The decoder
+does not name a `CLSID_JProfile` object or a pattern profile with inline
+members (§5.4). Each profile has its own frame and member list (§5.1). A repeated profile identifier is invalid. The decoder
 leaves out a profile that does not read and keeps the others with the extent
 offsets of the full run (§6). It marks the feature members unstated and charges
 `feature.extent-unread`. A run without a profile that reads leaves the feature
@@ -519,7 +519,7 @@ of its section profiles in loft order. The first is the `u32` 72 bytes after
 the end of its function name. Each later one is 20 bytes after the one
 before it, and each entry is a `u32` identifier followed by 16 bytes. The
 list ends at the first entry whose identifier does not name a
-`CLSID_JProfile` object. Each section lies on the frame of its profile
+`CLSID_JProfile` object or a pattern profile with inline members (§5.4). Each section lies on the frame of its profile
 (§5.1), and its curves are in that frame (§5.2).
 
 The section count `n` is the `u32` 64 bytes after the end of the function
@@ -569,6 +569,46 @@ The decoder states a linear scale law from the path start to the path end.
 A pair of 1.0 states no scaling. An unread or non-finite pair adds
 `feature.sweep-scale-unread` and marks the feature as incomplete; the sweep
 retains its profiles and guides.
+
+### 5.4 Pattern profile
+
+A `CLSID_JPatternProfile` object places curves of other profiles on a frame
+of its own. A pattern profile with inline members starts with these fields:
+
+| Offset | Field |
+| ---: | --- |
+| 12 | `u32` member count `n` |
+| 16 | `n` `u32` member identifiers |
+| 16 + 4·`n` | `u32` member count `n`, repeated |
+| 20 + 4·`n` | two bytes |
+
+The members are curve and hole-position objects (§5.2, §7.2). A
+`CLSID_JProfile` object lists the same objects, and more than one pattern
+profile can list them. `n` curve entries follow the two bytes, one for each
+member in member order. The first byte of an entry is its tag, and the tag
+gives the entry size:
+
+| Tag | Member | Entry bytes, tag included |
+| --- | --- | ---: |
+| `0x67` | line | 49 |
+| `0x74` | arc | 58 |
+| `0x73` | hole position | 42 |
+
+The frame follows the last entry: three `f64` origin, three `f64` plane
+normal and three `f64` local x axis, with the meaning of §5.1. This frame can
+differ from the frame of the profile that lists the same curves. The member
+coordinates are read in the frame of the pattern profile.
+
+The decoder states a pattern profile as a sketch of the feature that names it
+and charges `sketch.pattern-profile-assumed`. The sketch holds a copy of each
+curve. An edit of the listing profile does not change the copy, so the
+decoder names each listing profile with
+`sketch.pattern-link-not-transferred`. When only one profile lists members of
+the pattern profile, its identifier is the integer native option
+`solidedge:pattern-source-profile-object`. An entry with another tag, or a
+frame that does not read, adds `sketch.unread`. The two bytes before the
+entries, the values in the entries and the fields after the frame are not
+read.
 
 ## 6. Feature extents
 
