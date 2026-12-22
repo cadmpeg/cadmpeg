@@ -15,6 +15,18 @@
 //! impls of the selection, construction, expression, and dimension types
 //! themselves.
 
+/// Implements [`Walk`] for each listed type. An entry states the type's fields,
+/// or its variants, as the patterns that destructure it: the walk visits every
+/// name a pattern binds, in written order, and `_` skips a field.
+macro_rules! collect_fields {
+    ($($shape:ident $type:ty $(where $param:ident $(: $bound:path)?)? { $($body:tt)* })*) => {$(
+        impl<$($param $(: $bound)?)?> Walk for $type {
+            fn walk<'a>(&'a self, into: &mut Collect<'a, '_>) -> Result<(), CodecError> {
+                crate::walk_bound::walk_bound!(self, into, $shape { $($body)* })
+            }
+        }
+    )*};
+}
 mod assembly;
 mod body;
 mod datum;
@@ -415,17 +427,8 @@ impl<K: Viewed> Walk for Construction<K> {
     }
 }
 
-impl Walk for ConstructionInput {
-    fn walk<'a>(&'a self, into: &mut Collect<'a, '_>) -> Result<(), CodecError> {
-        let Self {
-            role: _,
-            reference,
-            value,
-            reversed: _,
-        } = self;
-        value.walk(into)?;
-        reference.walk(into)
-    }
+collect_fields! {
+    struct ConstructionInput { role: _, value, reference, reversed: _ }
 }
 
 impl Walk for InputReference {

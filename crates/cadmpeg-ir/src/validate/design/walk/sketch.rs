@@ -36,18 +36,8 @@ impl Walk for BlockInstance {
     }
 }
 
-impl Walk for Derivation {
-    fn walk<'a>(&'a self, into: &mut Collect<'a, '_>) -> Result<(), CodecError> {
-        let Self {
-            mode,
-            source,
-            piece: _,
-            link: _,
-        } = self;
-        mode.walk(into)?;
-        source.walk(into)?;
-        Ok(())
-    }
+collect_fields! {
+    struct Derivation { mode, source, piece: _, link: _ }
 }
 
 impl Walk for DerivationMode {
@@ -205,15 +195,7 @@ impl<S: SketchSpace> Walk for SketchPattern<S> {
 
 impl<S: SketchSpace> Walk for SketchPatternAxis<S> {
     fn walk<'a>(&'a self, into: &mut Collect<'a, '_>) -> Result<(), CodecError> {
-        let Self {
-            direction,
-            spacing,
-            sides,
-        } = self;
-        direction.walk(into)?;
-        spacing.walk(into)?;
-        sides.walk(into)?;
-        Ok(())
+        crate::walk_bound::walk_bound!(self, into, struct { direction, spacing, sides })
     }
 }
 
@@ -256,110 +238,35 @@ impl Walk for SketchPlane {
 
 impl<S: SketchSpace> Walk for SketchRelation<S> {
     fn walk<'a>(&'a self, into: &mut Collect<'a, '_>) -> Result<(), CodecError> {
-        match self {
-            Self::Coincident { a, b } => {
-                a.walk(into)?;
-                b.walk(into)?;
-                Ok(())
-            }
-            Self::Concentric { a, b } => {
-                a.walk(into)?;
-                b.walk(into)?;
-                Ok(())
-            }
-            Self::Collinear { a, b } => {
-                a.walk(into)?;
-                b.walk(into)?;
-                Ok(())
-            }
-            Self::Parallel { a, b } => {
-                a.walk(into)?;
-                b.walk(into)?;
-                Ok(())
-            }
-            Self::Perpendicular { a, b } => {
-                a.walk(into)?;
-                b.walk(into)?;
-                Ok(())
-            }
-            Self::Tangent { a, b, contact: _ } => {
-                a.walk(into)?;
-                b.walk(into)?;
-                Ok(())
-            }
-            Self::Curvature { a, b, contact: _ } => {
-                a.walk(into)?;
-                b.walk(into)?;
-                Ok(())
-            }
-            Self::Horizontal { a, b } => {
-                a.walk(into)?;
-                b.walk(into)?;
-                Ok(())
-            }
-            Self::Vertical { a, b } => {
-                a.walk(into)?;
-                b.walk(into)?;
-                Ok(())
-            }
-            Self::Midpoint { point: _, of } => of.walk(into),
-            Self::Symmetric { a, b, about } => {
-                a.walk(into)?;
-                b.walk(into)?;
-                about.walk(into)?;
-                Ok(())
-            }
-            Self::Equal { members } => members.walk(into),
-            Self::EqualDistance { first, second } => {
-                first.walk(into)?;
-                second.walk(into)?;
-                Ok(())
-            }
-            Self::Fixed { of } => of.walk(into),
-            Self::Distance {
-                a,
-                b,
-                along,
-                doubled: _,
-                value,
-            } => {
-                value.walk(into)?;
-                a.walk(into)?;
-                b.walk(into)?;
-                along.walk(into)?;
-                Ok(())
-            }
-            Self::Angle {
-                between,
-                sector: _,
-                value,
-            } => {
-                value.walk(into)?;
-                between.walk(into)
-            }
-            Self::Pattern(f0) => f0.walk(into),
-            Self::Pierce { point: _, curve } => curve.walk(into),
-            Self::Native {
-                kind: _,
-                operands,
-                values,
-            } => {
-                values.walk(into)?;
-                operands.walk(into)
-            }
-            Self::Radial {
-                of: _,
-                measure: _,
-                value,
-            } => value.walk(into),
-            Self::Length { of: _, value } => value.walk(into),
-            Self::Offset(f0) => f0.walk(into),
-            Self::Weight { pole: _, value } => value.walk(into),
-            Self::Polygon(_)
-            | Self::Slot(_)
-            | Self::FixedLength { of: _ }
-            | Self::FixedAngle { of: _ } => Ok(()),
-        }
+        crate::walk_bound::walk_bound!(self, into, enum {
+            Coincident { a, b },
+            Concentric { a, b },
+            Collinear { a, b },
+            Parallel { a, b },
+            Perpendicular { a, b },
+            Tangent { a, b, contact: _ },
+            Curvature { a, b, contact: _ },
+            Horizontal { a, b },
+            Vertical { a, b },
+            Midpoint { point: _, of },
+            Symmetric { a, b, about },
+            Equal { members },
+            EqualDistance { first, second },
+            Fixed { of },
+            Distance { value, a, b, doubled: _, along },
+            Angle { value, sector: _, between },
+            Pattern(f0),
+            Pierce { point: _, curve },
+            Native { kind: _, values, operands },
+            Radial { of: _, measure: _, value },
+            Length { of: _, value },
+            Offset(f0),
+            Weight { pole: _, value },
+            Polygon(_),
+            Slot(_),
+            FixedLength { of: _ },
+            FixedAngle { of: _ },
+        })
     }
 }
 

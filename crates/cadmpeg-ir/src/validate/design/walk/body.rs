@@ -46,50 +46,10 @@ impl Walk for Combine {
     }
 }
 
-impl Walk for DeleteBodies {
-    fn walk<'a>(&'a self, into: &mut Collect<'a, '_>) -> Result<(), CodecError> {
-        let Self {
-            bodies,
-            retain: _,
-            native_options,
-            source_settings,
-        } = self;
-        bodies.walk(into)?;
-        native_options.walk(into)?;
-        source_settings.walk(into)?;
-        Ok(())
-    }
-}
-
-impl Walk for DeleteFaces {
-    fn walk<'a>(&'a self, into: &mut Collect<'a, '_>) -> Result<(), CodecError> {
-        let Self {
-            faces,
-            heal,
-            native_options,
-            source_settings,
-        } = self;
-        heal.walk(into)?;
-        faces.walk(into)?;
-        native_options.walk(into)?;
-        source_settings.walk(into)?;
-        Ok(())
-    }
-}
-
-impl Walk for Extract {
-    fn walk<'a>(&'a self, into: &mut Collect<'a, '_>) -> Result<(), CodecError> {
-        let Self {
-            source,
-            reversed: _,
-            native_options,
-            source_settings,
-        } = self;
-        source.walk(into)?;
-        native_options.walk(into)?;
-        source_settings.walk(into)?;
-        Ok(())
-    }
+collect_fields! {
+    struct DeleteBodies { bodies, retain: _, native_options, source_settings }
+    struct DeleteFaces { heal, faces, native_options, source_settings }
+    struct Extract { source, reversed: _, native_options, source_settings }
 }
 
 impl Walk for Flex {
@@ -199,20 +159,8 @@ impl<S> Walk for Kept<S> {
     }
 }
 
-impl Walk for MoveFaces {
-    fn walk<'a>(&'a self, into: &mut Collect<'a, '_>) -> Result<(), CodecError> {
-        let Self {
-            faces,
-            transformation,
-            native_options,
-            source_settings,
-        } = self;
-        faces.walk(into)?;
-        transformation.walk(into)?;
-        native_options.walk(into)?;
-        source_settings.walk(into)?;
-        Ok(())
-    }
+collect_fields! {
+    struct MoveFaces { faces, transformation, native_options, source_settings }
 }
 
 impl Walk for Pattern {
@@ -255,20 +203,8 @@ impl Walk for PatternSeeds {
     }
 }
 
-impl Walk for ReplaceFaces {
-    fn walk<'a>(&'a self, into: &mut Collect<'a, '_>) -> Result<(), CodecError> {
-        let Self {
-            faces,
-            replacement,
-            native_options,
-            source_settings,
-        } = self;
-        faces.walk(into)?;
-        replacement.walk(into)?;
-        native_options.walk(into)?;
-        source_settings.walk(into)?;
-        Ok(())
-    }
+collect_fields! {
+    struct ReplaceFaces { faces, replacement, native_options, source_settings }
 }
 
 impl Walk for ScaleFactors {
@@ -285,18 +221,8 @@ impl Walk for ScaleFactors {
     }
 }
 
-impl Walk for Split {
-    fn walk<'a>(&'a self, into: &mut Collect<'a, '_>) -> Result<(), CodecError> {
-        let Self {
-            mode,
-            native_options,
-            source_settings,
-        } = self;
-        mode.walk(into)?;
-        native_options.walk(into)?;
-        source_settings.walk(into)?;
-        Ok(())
-    }
+collect_fields! {
+    struct Split { mode, native_options, source_settings }
 }
 
 impl Walk for SplitMethod {

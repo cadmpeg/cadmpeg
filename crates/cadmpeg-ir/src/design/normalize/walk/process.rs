@@ -110,16 +110,8 @@ impl Walk for CylinderOffsets {
     }
 }
 
-impl Walk for Wcs {
-    fn walk(&mut self, into: &mut Visit<'_, '_>) -> Result<(), CodecError> {
-        let Self {
-            orientation,
-            origin,
-            placement: _,
-        } = self;
-        orientation.walk(into)?;
-        origin.walk(into)
-    }
+normalize_fields! {
+    struct Wcs { orientation, origin, placement: _ }
 }
 
 impl Walk for WcsOrientation {
@@ -194,16 +186,8 @@ impl Walk for Operation {
     }
 }
 
-impl Walk for ProcessGeometry {
-    fn walk(&mut self, into: &mut Visit<'_, '_>) -> Result<(), CodecError> {
-        let Self {
-            role: _,
-            source,
-            slot: _,
-            combine: _,
-        } = self;
-        source.walk(into)
-    }
+normalize_fields! {
+    struct ProcessGeometry { role: _, source, slot: _, combine: _ }
 }
 
 impl Walk for GeometrySource {
@@ -291,16 +275,8 @@ impl Walk for Technology {
     }
 }
 
-impl Walk for Tabs {
-    fn walk(&mut self, into: &mut Visit<'_, '_>) -> Result<(), CodecError> {
-        let Self {
-            height: _,
-            width: _,
-            shape: _,
-            placement,
-        } = self;
-        placement.walk(into)
-    }
+normalize_fields! {
+    struct Tabs { height: _, width: _, shape: _, placement }
 }
 
 impl Walk for TabPlacement {
@@ -327,59 +303,17 @@ impl Walk for Preset {
     }
 }
 
-impl Walk for MachiningFeature {
-    fn walk(&mut self, into: &mut Visit<'_, '_>) -> Result<(), CodecError> {
-        let Self {
-            id: _,
-            name: _,
-            class: _,
-            native_kind: _,
-            geometry,
-        } = self;
-        geometry.walk(into)
+normalize_fields! {
+    struct MachiningFeature { id: _, name: _, class: _, native_kind: _, geometry }
+    struct ProcessGroup { id: _, kind, name: _, parent: _ }
+    enum GroupKind {
+        Geometry { geometry },
+        Method,
+        Native(_),
     }
-}
-
-impl Walk for ProcessGroup {
-    fn walk(&mut self, into: &mut Visit<'_, '_>) -> Result<(), CodecError> {
-        let Self {
-            id: _,
-            kind,
-            name: _,
-            parent: _,
-        } = self;
-        kind.walk(into)
-    }
-}
-
-impl Walk for GroupKind {
-    fn walk(&mut self, into: &mut Visit<'_, '_>) -> Result<(), CodecError> {
-        match self {
-            Self::Geometry { geometry } => geometry.walk(into),
-            Self::Method | Self::Native(_) => Ok(()),
-        }
-    }
-}
-
-impl Walk for ProcessParameter {
-    fn walk(&mut self, into: &mut Visit<'_, '_>) -> Result<(), CodecError> {
-        let Self {
-            id: _,
-            owner: _,
-            name: _,
-            kind: _,
-            definition,
-            value: _,
-        } = self;
-        definition.walk(into)
-    }
-}
-
-impl Walk for ProcessDefinition {
-    fn walk(&mut self, into: &mut Visit<'_, '_>) -> Result<(), CodecError> {
-        match self {
-            Self::Expression(expression) => expression.walk(into),
-            Self::Computed => Ok(()),
-        }
+    struct ProcessParameter { id: _, owner: _, name: _, kind: _, definition, value: _ }
+    enum ProcessDefinition {
+        Expression(expression),
+        Computed,
     }
 }

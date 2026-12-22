@@ -21,18 +21,8 @@ impl<S: SketchSpace> Walk for AngleOperands<S> {
     }
 }
 
-impl Walk for Derivation {
-    fn walk(&mut self, into: &mut Visit<'_, '_>) -> Result<(), CodecError> {
-        let Self {
-            mode,
-            source,
-            piece: _,
-            link: _,
-        } = self;
-        mode.walk(into)?;
-        source.walk(into)?;
-        Ok(())
-    }
+normalize_fields! {
+    struct Derivation { mode, source, piece: _, link: _ }
 }
 
 impl Walk for DerivationMode {
@@ -95,30 +85,24 @@ impl<S: SketchSpace> Walk for Operand<S> {
     }
 }
 
-impl Walk for Sketch {
-    fn walk(&mut self, into: &mut Visit<'_, '_>) -> Result<(), CodecError> {
-        let Self {
-            id: _,
-            owner: _,
-            name: _,
-            plane,
-            origin: _,
-            solve: _,
-            loops: _,
-            native_options,
-            source_settings,
-            native_ref: _,
-        } = self;
-        plane.walk(into)?;
-        native_options.walk(into)?;
-        source_settings.walk(into)?;
-        Ok(())
+normalize_fields! {
+    struct Sketch {
+        id: _,
+        owner: _,
+        name: _,
+        plane,
+        origin: _,
+        solve: _,
+        loops: _,
+        native_options,
+        source_settings,
+        native_ref: _,
     }
 }
 
 impl<S: SketchSpace> Walk for SketchConstraint<S> {
     fn walk(&mut self, into: &mut Visit<'_, '_>) -> Result<(), CodecError> {
-        let Self {
+        crate::walk_bound::walk_bound!(self, into, struct {
             id: _,
             sketch: _,
             relation,
@@ -127,17 +111,13 @@ impl<S: SketchSpace> Walk for SketchConstraint<S> {
             native_options,
             source_settings,
             native_ref: _,
-        } = self;
-        relation.walk(into)?;
-        native_options.walk(into)?;
-        source_settings.walk(into)?;
-        Ok(())
+        })
     }
 }
 
 impl<S: SketchSpace> Walk for SketchEntity<S> {
     fn walk(&mut self, into: &mut Visit<'_, '_>) -> Result<(), CodecError> {
-        let Self {
+        crate::walk_bound::walk_bound!(self, into, struct {
             id: _,
             sketch: _,
             definition,
@@ -148,11 +128,7 @@ impl<S: SketchSpace> Walk for SketchEntity<S> {
             native_options,
             source_settings,
             native_ref: _,
-        } = self;
-        definition.walk(into)?;
-        native_options.walk(into)?;
-        source_settings.walk(into)?;
-        Ok(())
+        })
     }
 }
 
@@ -170,15 +146,7 @@ impl<S: SketchSpace> Walk for SketchPattern<S> {
 
 impl<S: SketchSpace> Walk for SketchPatternAxis<S> {
     fn walk(&mut self, into: &mut Visit<'_, '_>) -> Result<(), CodecError> {
-        let Self {
-            direction,
-            spacing,
-            sides,
-        } = self;
-        direction.walk(into)?;
-        spacing.walk(into)?;
-        sides.walk(into)?;
-        Ok(())
+        crate::walk_bound::walk_bound!(self, into, struct { direction, spacing, sides })
     }
 }
 
@@ -210,130 +178,55 @@ impl<S: SketchSpace> Walk for SketchPatternLayout<S> {
     }
 }
 
-impl Walk for SketchPlane {
-    fn walk(&mut self, into: &mut Visit<'_, '_>) -> Result<(), CodecError> {
-        match self {
-            Self::Placed(f0) => f0.walk(into),
-            Self::Block => Ok(()),
-        }
+normalize_fields! {
+    enum SketchPlane {
+        Placed(f0),
+        Block,
     }
 }
 
 impl<S: SketchSpace> Walk for SketchRelation<S> {
     fn walk(&mut self, into: &mut Visit<'_, '_>) -> Result<(), CodecError> {
-        match self {
-            Self::Coincident { a, b } => {
-                a.walk(into)?;
-                b.walk(into)?;
-                Ok(())
-            }
-            Self::Concentric { a, b } => {
-                a.walk(into)?;
-                b.walk(into)?;
-                Ok(())
-            }
-            Self::Collinear { a, b } => {
-                a.walk(into)?;
-                b.walk(into)?;
-                Ok(())
-            }
-            Self::Parallel { a, b } => {
-                a.walk(into)?;
-                b.walk(into)?;
-                Ok(())
-            }
-            Self::Perpendicular { a, b } => {
-                a.walk(into)?;
-                b.walk(into)?;
-                Ok(())
-            }
-            Self::Tangent { a, b, contact: _ } => {
-                a.walk(into)?;
-                b.walk(into)?;
-                Ok(())
-            }
-            Self::Curvature { a, b, contact: _ } => {
-                a.walk(into)?;
-                b.walk(into)?;
-                Ok(())
-            }
-            Self::Horizontal { a, b } => {
-                a.walk(into)?;
-                b.walk(into)?;
-                Ok(())
-            }
-            Self::Vertical { a, b } => {
-                a.walk(into)?;
-                b.walk(into)?;
-                Ok(())
-            }
-            Self::Midpoint { point: _, of } => of.walk(into),
-            Self::Symmetric { a, b, about } => {
-                a.walk(into)?;
-                b.walk(into)?;
-                about.walk(into)?;
-                Ok(())
-            }
-            Self::Equal { members } => members.walk(into),
-            Self::EqualDistance { first, second } => {
-                first.walk(into)?;
-                second.walk(into)?;
-                Ok(())
-            }
-            Self::Fixed { of } => of.walk(into),
-            Self::Distance {
-                a,
-                b,
-                along,
-                doubled: _,
-                value: _,
-            } => {
-                a.walk(into)?;
-                b.walk(into)?;
-                along.walk(into)?;
-                Ok(())
-            }
-            Self::Angle {
-                between,
-                sector: _,
-                value: _,
-            } => between.walk(into),
-            Self::Pattern(f0) => f0.walk(into),
-            Self::Pierce { point: _, curve } => curve.walk(into),
-            Self::Native {
-                kind: _,
-                operands,
-                values: _,
-            } => operands.walk(into),
-            Self::Radial {
-                of: _,
-                measure: _,
-                value: _,
-            }
-            | Self::Length { of: _, value: _ }
-            | Self::Offset(_)
-            | Self::Polygon(_)
-            | Self::Slot(_)
-            | Self::Weight { pole: _, value: _ }
-            | Self::FixedLength { of: _ }
-            | Self::FixedAngle { of: _ } => Ok(()),
-        }
+        crate::walk_bound::walk_bound!(self, into, enum {
+            Coincident { a, b },
+            Concentric { a, b },
+            Collinear { a, b },
+            Parallel { a, b },
+            Perpendicular { a, b },
+            Tangent { a, b, contact: _ },
+            Curvature { a, b, contact: _ },
+            Horizontal { a, b },
+            Vertical { a, b },
+            Midpoint { point: _, of },
+            Symmetric { a, b, about },
+            Equal { members },
+            EqualDistance { first, second },
+            Fixed { of },
+            Distance { a, b, along, doubled: _, value: _ },
+            Angle { between, sector: _, value: _ },
+            Pattern(f0),
+            Pierce { point: _, curve },
+            Native { kind: _, operands, values: _ },
+            Radial { of: _, measure: _, value: _ },
+            Length { of: _, value: _ },
+            Offset(_),
+            Polygon(_),
+            Slot(_),
+            Weight { pole: _, value: _ },
+            FixedLength { of: _ },
+            FixedAngle { of: _ },
+        })
     }
 }
 
-impl Walk for SpatialSketch {
-    fn walk(&mut self, into: &mut Visit<'_, '_>) -> Result<(), CodecError> {
-        let Self {
-            id: _,
-            owner: _,
-            name: _,
-            solve: _,
-            native_options,
-            source_settings,
-            native_ref: _,
-        } = self;
-        native_options.walk(into)?;
-        source_settings.walk(into)?;
-        Ok(())
+normalize_fields! {
+    struct SpatialSketch {
+        id: _,
+        owner: _,
+        name: _,
+        solve: _,
+        native_options,
+        source_settings,
+        native_ref: _,
     }
 }

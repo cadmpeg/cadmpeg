@@ -137,43 +137,12 @@ impl Walk for Publication {
     }
 }
 
-impl Walk for SourceMode {
-    fn walk<'a>(&'a self, into: &mut Collect<'a, '_>) -> Result<(), CodecError> {
-        let Self {
-            codec: _,
-            method: _,
-            native_options,
-            source_settings,
-        } = self;
-        native_options.walk(into)?;
-        source_settings.walk(into)?;
-        Ok(())
-    }
-}
-
-impl Walk for Container {
-    fn walk<'a>(&'a self, into: &mut Collect<'a, '_>) -> Result<(), CodecError> {
-        match self {
-            Self::Ordered {
-                name: _,
-                id: _,
-                kind: _,
-                members,
-                folders: _,
-                rollback: _,
-                placement,
-            } => {
-                members.walk(into)?;
-                placement.walk(into)
-            }
-            Self::Unordered {
-                name: _,
-                id: _,
-                kind: _,
-                members,
-            }
-            | Self::Unstated { id: _, members } => members.walk(into),
-        }
+collect_fields! {
+    struct SourceMode { codec: _, method: _, native_options, source_settings }
+    enum Container {
+        Ordered { name: _, id: _, kind: _, members, folders: _, rollback: _, placement },
+        Unordered { name: _, id: _, kind: _, members },
+        Unstated { id: _, members },
     }
 }
 
@@ -500,15 +469,10 @@ impl Walk for ParameterProgram {
     }
 }
 
-impl Walk for ProgramBody {
-    fn walk<'a>(&'a self, into: &mut Collect<'a, '_>) -> Result<(), CodecError> {
-        match self {
-            Self::Neutral(f0) => f0.walk(into),
-            Self::Source {
-                dialect: _,
-                tokens: _,
-            } => Ok(()),
-        }
+collect_fields! {
+    enum ProgramBody {
+        Neutral(f0),
+        Source { dialect: _, tokens: _ },
     }
 }
 
@@ -597,13 +561,11 @@ impl Walk for FuzzyTolerance {
     }
 }
 
-impl Walk for LimitOffset {
-    fn walk<'a>(&'a self, into: &mut Collect<'a, '_>) -> Result<(), CodecError> {
-        match self {
-            Self::Distance(f0) => f0.walk(into),
-            Self::Translated(f0) => f0.walk(into),
-            Self::Angle(f0) => f0.walk(into),
-        }
+collect_fields! {
+    enum LimitOffset {
+        Distance(f0),
+        Translated(f0),
+        Angle(f0),
     }
 }
 

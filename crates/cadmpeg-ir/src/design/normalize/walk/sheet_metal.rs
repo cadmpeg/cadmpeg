@@ -34,24 +34,11 @@ impl Walk for BendAllowance {
     }
 }
 
-impl Walk for BendEquations {
-    fn walk(&mut self, into: &mut Visit<'_, '_>) -> Result<(), CodecError> {
-        let Self {
-            yields: _,
-            angle: _,
-            ranges,
-        } = self;
-        ranges.walk(into)?;
-        Ok(())
-    }
-}
-
-impl Walk for BendSet {
-    fn walk(&mut self, into: &mut Visit<'_, '_>) -> Result<(), CodecError> {
-        match self {
-            Self::Selected(f0) => f0.walk(into),
-            Self::All => Ok(()),
-        }
+normalize_fields! {
+    struct BendEquations { yields: _, angle: _, ranges }
+    enum BendSet {
+        Selected(f0),
+        All,
     }
 }
 
@@ -84,12 +71,10 @@ impl Walk for Convert {
     }
 }
 
-impl Walk for ConvertBend {
-    fn walk(&mut self, into: &mut Visit<'_, '_>) -> Result<(), CodecError> {
-        match self {
-            Self::Edge { edge, radius: _ } => edge.walk(into),
-            Self::Face { face } => face.walk(into),
-        }
+normalize_fields! {
+    enum ConvertBend {
+        Edge { edge, radius: _ },
+        Face { face },
     }
 }
 
@@ -131,12 +116,10 @@ impl Walk for Flange {
     }
 }
 
-impl Walk for FlangeHeight {
-    fn walk(&mut self, into: &mut Visit<'_, '_>) -> Result<(), CodecError> {
-        match self {
-            Self::UpTo { target, offset: _ } => target.walk(into),
-            Self::Distance(_) => Ok(()),
-        }
+normalize_fields! {
+    enum FlangeHeight {
+        UpTo { target, offset: _ },
+        Distance(_),
     }
 }
 
@@ -207,18 +190,8 @@ impl Walk for RipPath {
     }
 }
 
-impl Walk for SheetMetal {
-    fn walk(&mut self, into: &mut Visit<'_, '_>) -> Result<(), CodecError> {
-        let Self {
-            kind,
-            native_options,
-            source_settings,
-        } = self;
-        kind.walk(into)?;
-        native_options.walk(into)?;
-        source_settings.walk(into)?;
-        Ok(())
-    }
+normalize_fields! {
+    struct SheetMetal { kind, native_options, source_settings }
 }
 
 impl Walk for SheetMetalKind {
@@ -345,23 +318,17 @@ impl Walk for SheetMetalKind {
     }
 }
 
-impl Walk for SheetMetalRule {
-    fn walk(&mut self, into: &mut Visit<'_, '_>) -> Result<(), CodecError> {
-        let Self {
-            id: _,
-            scope: _,
-            name: _,
-            thickness: _,
-            bend: _,
-            allowance,
-            native_options,
-            source_settings,
-            native_ref: _,
-        } = self;
-        allowance.walk(into)?;
-        native_options.walk(into)?;
-        source_settings.walk(into)?;
-        Ok(())
+normalize_fields! {
+    struct SheetMetalRule {
+        id: _,
+        scope: _,
+        name: _,
+        thickness: _,
+        bend: _,
+        allowance,
+        native_options,
+        source_settings,
+        native_ref: _,
     }
 }
 
@@ -419,15 +386,10 @@ impl Walk for StampForm {
     }
 }
 
-impl Walk for StampOutline {
-    fn walk(&mut self, into: &mut Visit<'_, '_>) -> Result<(), CodecError> {
-        match self {
-            Self::Profile(f0) => f0.walk(into),
-            Self::Circle {
-                center,
-                diameter: _,
-            } => center.walk(into),
-        }
+normalize_fields! {
+    enum StampOutline {
+        Profile(f0),
+        Circle { center, diameter: _ },
     }
 }
 

@@ -78,31 +78,9 @@ impl Walk for Place {
     }
 }
 
-impl Walk for PlaceSet {
-    fn walk<'a>(&'a self, into: &mut Collect<'a, '_>) -> Result<(), CodecError> {
-        let Self {
-            occurrences,
-            native_options,
-            source_settings,
-        } = self;
-        occurrences.walk(into)?;
-        native_options.walk(into)?;
-        source_settings.walk(into)?;
-        Ok(())
-    }
-}
-
-impl Walk for RigidGroup {
-    fn walk<'a>(&'a self, into: &mut Collect<'a, '_>) -> Result<(), CodecError> {
-        let Self {
-            members: _,
-            native_options,
-            source_settings,
-        } = self;
-        native_options.walk(into)?;
-        source_settings.walk(into)?;
-        Ok(())
-    }
+collect_fields! {
+    struct PlaceSet { occurrences, native_options, source_settings }
+    struct RigidGroup { members: _, native_options, source_settings }
 }
 
 impl Walk for ComponentInstance {

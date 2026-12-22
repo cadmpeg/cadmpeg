@@ -93,10 +93,11 @@ impl CoarseHullCache {
                     let u_first = u_span - u_degree;
                     for &v_span in &unique_v[..nv] {
                         let v_first = v_span - v_degree;
-                        boxes.push(support_aabb_polynomial(
+                        boxes.push(support_aabb(
                             rows,
                             [u_first, u_span],
                             [v_first, v_span],
+                            |pole| Some(*pole),
                         ));
                     }
                 }
@@ -106,10 +107,11 @@ impl CoarseHullCache {
                     let u_first = u_span - u_degree;
                     for &v_span in &unique_v[..nv] {
                         let v_first = v_span - v_degree;
-                        boxes.push(support_aabb_rational(
+                        boxes.push(support_aabb(
                             rows,
                             [u_first, u_span],
                             [v_first, v_span],
+                            positive_weight_point,
                         ));
                     }
                 }
@@ -264,16 +266,20 @@ fn coarse_node_lower_bounds_exact<'ctx, 'arena: 'ctx>(
     Ok(Some(COARSE_NODES))
 }
 
-fn support_aabb_polynomial(
-    rows: &[Vec<FinitePoint3>],
+/// The box of the finite points `point` gives the poles of the block; `None`
+/// where the block leaves `rows` or a pole has no point.
+fn support_aabb<P>(
+    rows: &[Vec<P>],
     u_range: [usize; 2],
     v_range: [usize; 2],
+    point: impl Fn(&P) -> Option<FinitePoint3>,
 ) -> Option<([f64; 3], [f64; 3])> {
     let mut low = [f64::INFINITY; 3];
     let mut high = [f64::NEG_INFINITY; 3];
     for row in rows.get(u_range[0]..=u_range[1])? {
         for pole in row.get(v_range[0]..=v_range[1])? {
-            for (axis, value) in [pole.x, pole.y, pole.z].into_iter().enumerate() {
+            let pt = point(pole)?;
+            for (axis, value) in [pt.x, pt.y, pt.z].into_iter().enumerate() {
                 low[axis] = low[axis].min(value);
                 high[axis] = high[axis].max(value);
             }
@@ -282,26 +288,9 @@ fn support_aabb_polynomial(
     Some((low, high))
 }
 
-fn support_aabb_rational(
-    rows: &[Vec<WeightedPole3<FinitePoint3>>],
-    u_range: [usize; 2],
-    v_range: [usize; 2],
-) -> Option<([f64; 3], [f64; 3])> {
-    let mut low = [f64::INFINITY; 3];
-    let mut high = [f64::NEG_INFINITY; 3];
-    for row in rows.get(u_range[0]..=u_range[1])? {
-        for pole in row.get(v_range[0]..=v_range[1])? {
-            if pole.weight.get() <= 0.0 {
-                return None;
-            }
-            let pt = pole.point;
-            for (axis, value) in [pt.x, pt.y, pt.z].into_iter().enumerate() {
-                low[axis] = low[axis].min(value);
-                high[axis] = high[axis].max(value);
-            }
-        }
-    }
-    Some((low, high))
+/// A pole of negative weight leaves the hull of its block unstated.
+fn positive_weight_point(pole: &WeightedPole3<FinitePoint3>) -> Option<FinitePoint3> {
+    (pole.weight.get() > 0.0).then_some(pole.point)
 }
 
 /// The distance from `point` to the bounding box of the poles with grid
@@ -314,8 +303,12 @@ fn support_box_distance(
     point: Point3,
 ) -> f64 {
     let aabb = match surface.pole_grid() {
-        NurbsPoleGrid::Polynomial { rows } => support_aabb_polynomial(rows, u_range, v_range),
-        NurbsPoleGrid::Rational { rows } => support_aabb_rational(rows, u_range, v_range),
+        NurbsPoleGrid::Polynomial { rows } => {
+            support_aabb(rows, u_range, v_range, |pole| Some(*pole))
+        }
+        NurbsPoleGrid::Rational { rows } => {
+            support_aabb(rows, u_range, v_range, positive_weight_point)
+        }
     };
     match aabb {
         Some((low, high)) => box_distance(low, high, point),

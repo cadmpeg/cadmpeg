@@ -134,15 +134,10 @@ impl Walk for Convert {
     }
 }
 
-impl Walk for ConvertBend {
-    fn walk<'a>(&'a self, into: &mut Collect<'a, '_>) -> Result<(), CodecError> {
-        match self {
-            Self::Edge { edge, radius } => {
-                radius.walk(into)?;
-                edge.walk(into)
-            }
-            Self::Face { face } => face.walk(into),
-        }
+collect_fields! {
+    enum ConvertBend {
+        Edge { radius, edge },
+        Face { face },
     }
 }
 
@@ -405,18 +400,8 @@ impl Walk for RipWidth {
     }
 }
 
-impl Walk for SheetMetal {
-    fn walk<'a>(&'a self, into: &mut Collect<'a, '_>) -> Result<(), CodecError> {
-        let Self {
-            kind,
-            native_options,
-            source_settings,
-        } = self;
-        kind.walk(into)?;
-        native_options.walk(into)?;
-        source_settings.walk(into)?;
-        Ok(())
-    }
+collect_fields! {
+    struct SheetMetal { kind, native_options, source_settings }
 }
 
 impl Walk for SheetMetalKind {

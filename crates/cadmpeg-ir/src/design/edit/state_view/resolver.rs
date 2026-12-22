@@ -19,6 +19,7 @@ use crate::design::selection::OccurrencePath;
 use crate::document::Topology;
 use crate::ids::{BodyId, OccurrenceId, ProductDefinitionId};
 use crate::index::identities::FastBuildHasher;
+use crate::products::ProductDefinition;
 use crate::schema::ArenaRecord;
 use crate::transform::Transform;
 use crate::CadIr;
@@ -1417,16 +1418,8 @@ impl<'a> EvaluationResolver<'a> {
     ) -> &HashMap<&'a BodyId, &'a ProductDefinitionId, FastBuildHasher> {
         let ir = self.ir;
         let hashed = &mut self.stats.hashed_identities;
-        self.body_owners.get_or_insert_with(|| {
-            let mut owners = HashMap::with_hasher(FastBuildHasher::default());
-            for definition in &ir.model.product_definitions {
-                for body in &definition.bodies {
-                    *hashed += 1;
-                    owners.entry(body).or_insert(&definition.id);
-                }
-            }
-            owners
-        })
+        self.body_owners
+            .get_or_insert_with(|| first_owners(ir, hashed, |definition| &definition.bodies))
     }
 
     fn ensure_occurrence_owners(
@@ -1434,16 +1427,8 @@ impl<'a> EvaluationResolver<'a> {
     ) -> &HashMap<&'a OccurrenceId, &'a ProductDefinitionId, FastBuildHasher> {
         let ir = self.ir;
         let hashed = &mut self.stats.hashed_identities;
-        self.occurrence_owners.get_or_insert_with(|| {
-            let mut owners = HashMap::with_hasher(FastBuildHasher::default());
-            for definition in &ir.model.product_definitions {
-                for occurrence in &definition.occurrences {
-                    *hashed += 1;
-                    owners.entry(occurrence).or_insert(&definition.id);
-                }
-            }
-            owners
-        })
+        self.occurrence_owners
+            .get_or_insert_with(|| first_owners(ir, hashed, |definition| &definition.occurrences))
     }
 
     fn ensure_spanned_for(&mut self, scope: &'a ProductDefinitionId) {
@@ -1508,3 +1493,20 @@ impl<'a> EvaluationResolver<'a> {
 
 #[cfg(test)]
 mod tests;
+
+/// Maps each member to the first definition that lists it, and counts the
+/// memberships that were hashed.
+fn first_owners<'a, K: Eq + std::hash::Hash>(
+    ir: &'a CadIr,
+    hashed: &mut usize,
+    members: impl Fn(&'a ProductDefinition) -> &'a [K],
+) -> HashMap<&'a K, &'a ProductDefinitionId, FastBuildHasher> {
+    let mut owners = HashMap::with_hasher(FastBuildHasher::default());
+    for definition in &ir.model.product_definitions {
+        for member in members(definition) {
+            *hashed += 1;
+            owners.entry(member).or_insert(&definition.id);
+        }
+    }
+    owners
+}
