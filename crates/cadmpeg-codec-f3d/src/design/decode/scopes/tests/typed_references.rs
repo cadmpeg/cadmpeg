@@ -329,26 +329,19 @@ fn typed_symmetric_extrude_prologue_reads_its_measurement_word() {
 }
 
 #[test]
-fn typed_symmetric_extrude_prologue_with_target_option_one_needs_its_measurement_word() {
-    use crate::records::feature::extrude::DesignExtrudeMeasurement;
-    for (word, expected) in [
-        (1, Some(DesignExtrudeMeasurement::WholeTravel)),
-        (2, Some(DesignExtrudeMeasurement::EachSide)),
-        (3, None),
-    ] {
-        let (bytes, _) = symmetric_typed_prologue(false, 1, word);
-        let prologue = crate::design::decode::scopes::extrude::exact_typed_extrude_prologue(
-            &bytes,
-            0,
-            bytes.len(),
-            &[701, 702, 703],
-        );
-        assert_eq!(
-            prologue
-                .and_then(|prologue| prologue.distance_tail())
-                .map(|tail| (tail.target_option, tail.measurement)),
-            expected.map(|measurement| (1, measurement))
-        );
-        assert_eq!(prologue.is_some(), expected.is_some());
+fn typed_symmetric_extrude_prologue_refuses_target_option_one() {
+    for taper in [false, true] {
+        for word in [1, 2, 3] {
+            let (bytes, _) = symmetric_typed_prologue(taper, 1, word);
+            assert!(
+                crate::design::decode::scopes::extrude::exact_typed_extrude_prologue(
+                    &bytes,
+                    0,
+                    bytes.len(),
+                    &[701, 702, 703, 704],
+                )
+                .is_none()
+            );
+        }
     }
 }

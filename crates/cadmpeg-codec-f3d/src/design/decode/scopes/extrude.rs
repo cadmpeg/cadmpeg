@@ -1802,7 +1802,7 @@ fn exact_current_extrude_prologue_with(
         });
         match (target_option, tail) {
             (0, tail) => (tail, None),
-            (1, Some(tail)) => (Some(tail), None),
+            (1, Some(tail)) if !typed => (Some(tail), None),
             (1, None) if mixed_to_face_control.is_some() => (None, None),
             (word, None)
                 if admits_opaque_word
