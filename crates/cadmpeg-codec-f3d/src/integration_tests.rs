@@ -23,6 +23,7 @@ mod encode_sets;
 mod external_placement;
 mod f30_placements;
 mod feature_input_geometry;
+mod fusion_body_to_component;
 mod fusion_box_primitives;
 mod fusion_circular_patterns;
 mod fusion_coils;
