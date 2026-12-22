@@ -4030,6 +4030,18 @@ sha256 = "cedac731c97fa8ad257a648f255d44868a0bd869c08956d6fb43c43376b60f77"
 notes = "CC0 Fusion API save. A 10 mm square on a plane at z = -10 mm extruded as a new body to the bottom face of a box at z = 0 with an offset of 2 mm; the body spans z = -10 to -2 mm."
 
 [[file]]
+filename = "f3d/extrude_to_inclined_face_plus2.f3d"
+format = "f3d"
+dialect = "f3d:manifest-3-2-0-0"
+author = "ZorbaTHut"
+authoring_app = "Autodesk Fusion"
+authoring_app_version = "2706.1.17"
+acquisition_date = "2026-12-21"
+license = "CC0-1.0"
+sha256 = "2c0c54cb6206aa1658ba3223ad5e91559eaa3af41fab0ee562108de7d7e90add"
+notes = "CC0 Fusion API save. A 10 mm square on a plane at z = 40 mm extruded as a new body down to the 45 degree face of a prism with an offset of 2 mm; the body ends 2.828 mm above the face."
+
+[[file]]
 filename = "f3d/extrude_to_plane_below_plus2.f3d"
 format = "f3d"
 dialect = "f3d:manifest-3-2-0-0"

@@ -866,10 +866,7 @@ fn to_group(
     }
     let target = source.members(Some(group), TARGET);
     let offset = offset.and_then(|offset| {
-        // The offset of an inclined target has two readings (DR-461).
-        let turn = facing(group, source)
-            .filter(|cosine| 1.0 - cosine.abs() <= EPS_PARALLEL)
-            .map(|cosine| (cosine * sense).signum());
+        let turn = facing(group, source).map(|cosine| (cosine * sense).signum());
         match turn.and_then(|turn| offset.length(turn)) {
             Some(distance) => Some(LimitOffset::Distance(distance)),
             None => {
@@ -887,8 +884,7 @@ fn to_group(
 }
 
 /// The target `plane` moved by the stored `offset`, which runs along the normal
-/// of the plane. The offset of a plane inclined to the profile has two readings
-/// (DR-461).
+/// of the plane.
 fn offset_plane(
     mut plane: Construction<kinds::Plane>,
     side: usize,
@@ -898,10 +894,6 @@ fn offset_plane(
 ) -> Construction<kinds::Plane> {
     let moved = plane.resolved.as_ref().and_then(|value| {
         let along = Vector3::from(value.normal);
-        let cosine = along.dot(source.read.profile_normal(source.scope)?);
-        if 1.0 - cosine.abs() > EPS_PARALLEL {
-            return None;
-        }
         Some(PlaneValue {
             origin: FinitePoint3::new(value.origin.get().translated(along, offset.value))?,
             ..value.clone()

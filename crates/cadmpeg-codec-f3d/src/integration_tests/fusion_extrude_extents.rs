@@ -36,19 +36,22 @@ fn last_extrude(bytes: &[u8]) -> (Value, Value) {
     (ir, extrude)
 }
 
-/// The outward normal of the target face points against the travel, so the
-/// positive offset ends the limit 2 mm before the face.
+/// The outward normal of each target face points against the travel, so the
+/// positive offset ends the limit before the face.
 #[test]
 fn a_target_face_offset_runs_along_its_outward_normal() {
-    let (ir, extrude) = last_extrude(include_bytes!(
-        "../../../../corpus/f3d/extrude_to_face_plus2.f3d"
-    ));
-    let end = &extrude["span"]["end"];
-    assert_eq!(end["kind"], "to_geometry", "{extrude}");
-    let offset = &end["value"]["offset"];
-    assert_eq!(offset["kind"], "distance", "{extrude}");
-    let distance = scalar(&ir, &offset["value"]);
-    assert!((distance + 2.0).abs() < 1e-9, "{extrude}");
+    for bytes in [
+        &include_bytes!("../../../../corpus/f3d/extrude_to_face_plus2.f3d")[..],
+        &include_bytes!("../../../../corpus/f3d/extrude_to_inclined_face_plus2.f3d")[..],
+    ] {
+        let (ir, extrude) = last_extrude(bytes);
+        let end = &extrude["span"]["end"];
+        assert_eq!(end["kind"], "to_geometry", "{extrude}");
+        let offset = &end["value"]["offset"];
+        assert_eq!(offset["kind"], "distance", "{extrude}");
+        let distance = scalar(&ir, &offset["value"]);
+        assert!((distance + 2.0).abs() < 1e-9, "{extrude}");
+    }
 }
 
 /// The Extrude travels along -Z to a plane at z = -12 mm with the normal +Z.

@@ -107,6 +107,7 @@ Built through the Fusion API in Fusion `2706.1.17`. The bodies were read at the 
 | `extrude_to_plane_below_plus2.f3d` | Radius-`4 mm` circle on `XY`, new body, to a construction plane at `z = −12 mm` with normal `+Z`, offset `2 mm` | Body over `z = −10..0 mm` |
 | `extrude_to_face_plus2.f3d` | `10 × 10 mm` square at `z = −10 mm`, new body, to the bottom face of a box at `z = 0`, offset `2 mm` | Body over `z = −10..−2 mm` |
 | `extrude_from_inclined_face_plus2.f3d` | `10 × 10 mm` square on `XY` over `x = 10..20 mm`, new body, `6 mm` from the `45°` face `z = x`, start offset `2 mm` | Body over `z = 12.828..28.828 mm`, `600 mm³` |
+| `extrude_to_inclined_face_plus2.f3d` | `10 × 10 mm` square at `z = 40 mm` over `x = 10..20 mm`, new body, down to the `45°` face `z = x`, offset `2 mm` | Body over `z = 12.828..40 mm`, `2217.1573 mm³` |
 | `extrude_through_all_both_tapers.f3d` | Radius-`4 mm` circle at `z = 5 mm`, cut through a `40 × 30 × 10 mm` box on both sides, tapers `5°` and `−5°` | `11495.3413 mm³`; hole radius `4.437 mm` at `z = 10`, `3.563 mm` at `z = 0` |
 
 ### Extents to construction planes

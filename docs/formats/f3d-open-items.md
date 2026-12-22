@@ -3612,11 +3612,11 @@ DR-481 tracks a Chamfer group with two bounded-face members and a nonempty trans
 
 ### DR-1085. Neutral start offset of a curved start face
 
-**Question.** Which neutral start states a selected-face `Extrude` start whose start face is curved and whose `ProfileOffset` is not zero, and does the offset of an inner cylindrical face also run along its outward normal?
+**Question.** Which neutral start states a selected-face `Extrude` start whose start face is curved and whose `ProfileOffset` is not zero?
 
-**Known.** `f3d.md` §3.1 "The reference-aware `Extrude` or `Extrusion` prologue" gives the start surface: the start face offset by the `ProfileOffset` along its outward normal. The start surface of an outer cylindrical face is the coaxial cylinder whose radius is larger by the offset. The neutral start offset is a distance along the travel direction, which gives a translated face and not an offset face.
+**Known.** `f3d.md` §3.1 "The reference-aware `Extrude` or `Extrusion` prologue" gives the start surface: the start face offset by the `ProfileOffset` along its outward normal. With an offset of 2 mm, an outer cylinder of radius 10 mm gives the coaxial cylinder of radius 12 mm, and the wall of a hole of radius 5 mm gives radius 3 mm. The neutral start offset is a distance along the travel direction, which gives a translated face.
 
-**Need.** A save of a one-sided distance New Body `Extrude` with a nonzero start offset from the inner wall of a hole, with the extent of the result body recorded, and a neutral start offset along the face normals.
+**Need.** A neutral start offset along the face normals.
 
 **Conflict.** None.
 
@@ -3945,17 +3945,17 @@ A compact Sketch-point termination of an Extrude is tracked in DR-480.
 
 **Note.** The Loft section binder retains selections with non-outer loops as native profiles and records `feature.design-operand-native`.
 
-### DR-461. To-object Extrude offset from a target that is not parallel to the profile
+### DR-461. Neutral sign of an offset from a curved Extrude target
 
-**Question.** Where does a one-sided face-target Extrude with a nonzero `Side1Offset` end when its target is a curved face or a plane inclined to the profile plane?
+**Question.** Which sign states the offset of a one-sided face-target `Extrude` from a curved target face in the neutral limit?
 
-**Known.** `f3d.md` §3.1 "The extent form is carried by" gives the offset of a target plane parallel to the profile: it runs along the outward normal of a face and along the normal of a construction plane. A selected-face start offsets its start face as a surface.
+**Known.** `f3d.md` §3.1 "The extent form is carried by two further u32 values" gives the target surface: the target face offset along its outward normal. A radius-10 mm outer cylinder with a `Side1Offset` of 2 mm ends the Extrude on the coaxial cylinder of radius 12 mm. The neutral limit counts an offset positive the way that the limit is measured, and the outward normal of a curved face has no single sense against the travel.
 
-**Need.** One-sided to-object Extrudes with an offset of 2 mm and of −2 mm to a planar face inclined at 45 degrees and to a cylindrical face, each with the extent of the result body recorded.
+**Need.** A neutral offset of a curved limit surface that names its side by the face, or a rule that takes the sense at the face region that the Extrude reaches.
 
 **Conflict.** None.
 
-**Note.** Where the target is not one plane parallel to the profile plane, the offset is the native option `f3d:Side1Offset` or `f3d:Side2Offset`.
+**Note.** The offset from a target face that is not a plane is the native option `f3d:Side1Offset` or `f3d:Side2Offset`.
 
 ### DR-465. Matrix Scale prologue word
 
