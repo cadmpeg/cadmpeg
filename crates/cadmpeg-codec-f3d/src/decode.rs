@@ -3121,6 +3121,15 @@ fn project_document(
         &mut decoded.source_fidelity.annotations,
         projected.marks,
     )?;
+    if let Some((scope, gap)) = &projected.pose_gap {
+        crate::design_v11::state_poses::state(
+            ctx,
+            &mut decoded.ir,
+            &decoded.records,
+            (scope, gap),
+            &mut decoded.body.losses,
+        );
+    }
     release_projection_inputs(ctx, &mut decoded.ir);
     decoded.ir.finalize();
     Ok(decoded)

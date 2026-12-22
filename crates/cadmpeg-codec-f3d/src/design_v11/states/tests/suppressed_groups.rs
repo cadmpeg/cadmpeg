@@ -39,7 +39,7 @@ fn an_admitted_suppressed_group_scope_keeps_the_preceding_evaluation() {
         let mut head_consumed = std::collections::BTreeMap::new();
         let shared_ids = crate::design_v11::states::SharedDocumentIds::default();
         let reader = Reader {
-            poses: &crate::design_v11::state_poses::StatePoses::default(),
+            pose_gap: &mut None,
             workers: 1,
             projected_ends: 0,
             ctx,

@@ -461,6 +461,7 @@ pub(crate) fn read(
 /// the local occurrences of `ir` that they can name. None are given where a
 /// record index that they need is malformed, or where they do not fit the
 /// resource limits that `ctx` has left: the states then hold the current poses.
+/// `ctx` is not charged; the poses are admitted where they are stated.
 pub(crate) fn histories(
     ctx: &DecodeContext<'_>,
     scan: &crate::container::ContainerScan<'_>,
@@ -470,11 +471,7 @@ pub(crate) fn histories(
     let local = ctx.checkpoint().resume(&arena);
     match read_histories(&local, scan, ir) {
         Err(error @ CodecError::Io(_)) => Err(error),
-        Ok(streams)
-            if local.resource_refusal().is_none() && ctx.accept_trace(&local.take_trace()) =>
-        {
-            Ok(streams)
-        }
+        Ok(streams) if local.resource_refusal().is_none() => Ok(streams),
         Ok(_) | Err(_) => Ok(BTreeMap::new()),
     }
 }

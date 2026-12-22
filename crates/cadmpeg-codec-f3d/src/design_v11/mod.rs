@@ -66,7 +66,7 @@ mod selections;
 mod sheet_metal;
 mod sketch;
 pub(crate) mod state_picks;
-mod state_poses;
+pub(crate) mod state_poses;
 pub(crate) mod states;
 mod stored;
 mod surfaces;
@@ -164,6 +164,9 @@ pub(crate) struct Projected {
     /// the decode's demand does not read them.
     pub(crate) states_omitted: bool,
     pub(crate) modeling_history_omitted: bool,
+    /// The root scope whose states were read, with the items that its
+    /// operation tables can state the poses of.
+    pub(crate) pose_gap: Option<(states::Scope, states::PoseGap)>,
     /// The features that lack a complete definition for an unread or
     /// unstated operand or a missing operation.
     pub(crate) incomplete: BTreeSet<FeatureId>,
@@ -886,6 +889,7 @@ pub(crate) fn project_with_states(
     let mut carried = Vec::new();
     let mut projected_ends = 0;
     let mut states_omitted = false;
+    let mut pose_gap = None;
     match (root, walk) {
         (Some(_), _) if !ctx.wants(Product::StoredStates) => {
             states_omitted = records.stored_histories;
@@ -939,6 +943,7 @@ pub(crate) fn project_with_states(
                 &mut marks,
                 losses,
             );
+            pose_gap = projection.pose_gap.map(|gap| (root, gap));
         }
         (Some(root), None) if records.stored_histories => {
             losses.push(F3dLossCode::HistoryStatesUnread.note(format!(
@@ -959,6 +964,7 @@ pub(crate) fn project_with_states(
         bound_move_faces,
         states_omitted,
         modeling_history_omitted,
+        pose_gap,
         incomplete,
         native_incomplete,
     })

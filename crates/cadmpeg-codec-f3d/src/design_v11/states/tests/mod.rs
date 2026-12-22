@@ -41,10 +41,10 @@ use crate::test_support::zip_fixture::f3d_with_smbh;
 use super::steps::{step, Current, Stepper, Versions};
 use super::{
     attach_bound, bind, bridged, contest, held, history_owners, holding, inherited_bodies,
-    mark_current, marked, omitted, placed, plan, poses_assumed, project, resolve, role, stopped,
-    tails_assumed, targets, unresolved, unstated, unstated_starts, wants, BlobSource, CarryStop,
-    Chain, Consumed, Entry, History, HistoryBlob, Kind, Marks, Moves, Plan, Planned, Reach, Reader,
-    Role, Rule, Scope, Tail, Tails, Walk,
+    mark_current, marked, omitted, placed, plan, project, resolve, role, stopped, tails_assumed,
+    targets, unresolved, unstated, unstated_starts, wants, BlobSource, CarryStop, Chain, Consumed,
+    Entry, History, HistoryBlob, Kind, Marks, Moves, Plan, Planned, PoseGap, Reach, Reader, Role,
+    Rule, Scope, Tail, Tails, Walk,
 };
 
 mod consumed_owners;
@@ -808,7 +808,7 @@ fn run_stopping(
     let mut head_consumed = BTreeMap::new();
     let shared_ids = super::SharedDocumentIds::default();
     let mut reader = Reader {
-        poses: &crate::design_v11::state_poses::StatePoses::default(),
+        pose_gap: &mut None,
         workers: 1,
         projected_ends: 0,
         ctx: &ctx,
@@ -843,12 +843,7 @@ fn run_stopping(
     );
     losses.extend(marked(definition, &histories, &marks));
     let emitted = super::emitted_planned(&planned, &entries, &evaluations);
-    losses.extend(poses_assumed(
-        definition,
-        &entries,
-        &planned[..emitted],
-        &crate::design_v11::state_poses::StatePoses::default(),
-    ));
+    losses.extend(PoseGap::new(definition, &entries, &planned[..emitted]).loss(|_| false));
     losses.extend(holding(definition, &entries, &planned[..emitted]));
     Outcome {
         evaluations,

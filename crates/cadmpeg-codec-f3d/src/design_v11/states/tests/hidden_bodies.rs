@@ -343,7 +343,7 @@ fn head_reads(
     let mut head_consumed = BTreeMap::new();
     let shared_ids = crate::design_v11::states::SharedDocumentIds::default();
     let reader = Reader {
-        poses: &crate::design_v11::state_poses::StatePoses::default(),
+        pose_gap: &mut None,
         workers: 4,
         projected_ends: 0,
         ctx: &ctx,
@@ -536,7 +536,7 @@ fn parallel_walks_retry_the_same_history_at_the_retained_limit() {
             let before = ctx.retained_allowance();
             let shared_ids = crate::design_v11::states::SharedDocumentIds::default();
             let reader = Reader {
-                poses: &crate::design_v11::state_poses::StatePoses::default(),
+                pose_gap: &mut None,
                 workers,
                 projected_ends: 0,
                 ctx,
@@ -614,7 +614,7 @@ fn parallel_walks_match_serial_when_reach_shrinks_mid_wave() {
         crate::test_support::with_decode_policy(&policy, |ctx| {
             let shared_ids = crate::design_v11::states::SharedDocumentIds::default();
             let reader = Reader {
-                poses: &crate::design_v11::state_poses::StatePoses::default(),
+                pose_gap: &mut None,
                 workers,
                 projected_ends: 0,
                 ctx,
@@ -714,7 +714,7 @@ fn nested_worker_pool_decodes_light_histories_with_many_states_matching_serial()
             let mut head_consumed = BTreeMap::new();
             let shared_ids = crate::design_v11::states::SharedDocumentIds::default();
             let reader = Reader {
-                poses: &crate::design_v11::state_poses::StatePoses::default(),
+                pose_gap: &mut None,
                 workers,
                 projected_ends: 0,
                 ctx,

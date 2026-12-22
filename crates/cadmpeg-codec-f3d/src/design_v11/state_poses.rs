@@ -16,6 +16,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use cadmpeg_core::decode::{u64_from_index, DecodeContext};
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::evaluation::{Evaluation, StateBase};
 use cadmpeg_ir::design::feature::{FeatureOperation, OperationFamily};
@@ -24,11 +25,12 @@ use cadmpeg_ir::design::options::NativeOption;
 use cadmpeg_ir::design::refs::{Evaluated, Member, Position};
 use cadmpeg_ir::design::selection::{OccurrencePath, PathStep, StepRef};
 use cadmpeg_ir::ids::OccurrenceId;
+use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::CadIr;
 
 use super::records::Records;
-use super::states::Scope;
+use super::states::{PoseGap, Scope};
 use crate::design::components::neutral_transform;
 use crate::xref::operation_pose::{agree, PoseHistory, StreamPoseHistories};
 
@@ -74,6 +76,74 @@ pub(super) struct StatePoses {
     /// The features that change poses or create an occurrence, and nothing
     /// else of the membership, where the tables state the poses before them.
     read: BTreeSet<FeatureId>,
+}
+
+/// States in the evaluations of `scope` the poses that the operation tables
+/// of `records` give, and restates in `losses` the loss of `gap`. Where the
+/// limits that the decode has left do not admit the tables, the evaluations
+/// keep the current poses and the loss names every item of `gap`.
+pub(crate) fn state(
+    ctx: &DecodeContext<'_>,
+    ir: &mut CadIr,
+    records: &Records,
+    (scope, gap): (&Scope, &PoseGap),
+    losses: &mut Vec<LossNote>,
+) {
+    let entries = records
+        .pose_histories
+        .values()
+        .flat_map(|tables| &tables.histories)
+        .map(|history| u64_from_index(history.entries.len()))
+        .sum::<u64>();
+    if entries == 0
+        || ctx
+            .admit_optional(0, entries, "state F3D operation-table poses")
+            .is_err()
+    {
+        return;
+    }
+    let poses = StatePoses::of_scope(ir, records, scope);
+    if let Some(charged) = gap.loss(|_| false) {
+        if let Some(at) = losses.iter().position(|loss| *loss == charged) {
+            match gap.loss(|feature| poses.reads(feature)) {
+                Some(left) => losses[at] = left,
+                None => {
+                    losses.remove(at);
+                }
+            }
+        }
+    }
+    poses.state(&mut ir.design.evaluations);
+}
+
+/// The indices of `evaluations` with each base before the evaluations that
+/// build on it.
+fn base_first(evaluations: &[Evaluation]) -> Vec<usize> {
+    let index = evaluations
+        .iter()
+        .enumerate()
+        .map(|(at, evaluation)| (&evaluation.id, at))
+        .collect::<BTreeMap<_, _>>();
+    let mut placed = vec![false; evaluations.len()];
+    let mut order = Vec::with_capacity(evaluations.len());
+    for start in 0..evaluations.len() {
+        let mut chain = Vec::new();
+        let mut next = Some(start);
+        while let Some(at) = next.filter(|at| !placed[*at]) {
+            placed[at] = true;
+            chain.push(at);
+            next = match evaluations[at]
+                .content
+                .as_ref()
+                .map(|content| &content.base)
+            {
+                Some(StateBase::Evaluation(base)) => index.get(base).copied(),
+                _ => None,
+            };
+        }
+        order.extend(chain.into_iter().rev());
+    }
+    order
 }
 
 impl StatePoses {
@@ -240,13 +310,14 @@ impl StatePoses {
     }
 
     /// States in the delta of each of `evaluations` the poses that differ
-    /// from those of its base. A base precedes the evaluations it carries.
+    /// from those of its base.
     pub(super) fn state(&self, evaluations: &mut [Evaluation]) {
         if self.tracks.is_empty() {
             return;
         }
         let mut stated = BTreeMap::<EvaluationId, BTreeMap<OccurrencePath, Transform>>::new();
-        for evaluation in evaluations {
+        for index in base_first(evaluations) {
+            let evaluation = &mut evaluations[index];
             let Evaluated::State(at) = &evaluation.of else {
                 continue;
             };

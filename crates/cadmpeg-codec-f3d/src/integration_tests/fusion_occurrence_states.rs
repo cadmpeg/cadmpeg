@@ -682,3 +682,65 @@ fn a_malformed_act_index_leaves_the_current_poses_and_their_loss() {
         .filter_map(|evaluation| evaluation.content.as_ref())
         .all(|content| content.delta.poses.is_empty()));
 }
+
+/// The decode of `bytes` with at most `entities` entities, and the number that
+/// it uses.
+fn decoded_within(bytes: &[u8], entities: Option<u64>) -> (cadmpeg_ir::codec::Decoded, u64) {
+    use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodeDepth, DecodePolicy};
+    let mut policy = DecodePolicy::default();
+    if let Some(entities) = entities {
+        policy.limits.max_entities = entities;
+    }
+    let arena = DecodeArena::new();
+    let (ctx, root) =
+        DecodeContext::from_root_bytes_at(bytes, &arena, &policy, DecodeDepth::Design)
+            .expect("a root");
+    let decoded = crate::f3z::decode_input(&ctx, root).expect("the decode fits its budget");
+    let Err(cadmpeg_core::CodecError::ResourceLimit(limit)) =
+        ctx.charge_entities(u64::MAX, "measure charge")
+    else {
+        panic!("the use of the session is measurable");
+    };
+    (decoded, limit.used)
+}
+
+/// The poses take the budget that everything else leaves: without room for
+/// them the decode uses exactly what it uses without tables, and only the
+/// poses of the states and their loss differ.
+#[test]
+fn a_budget_without_room_for_the_tables_gives_up_the_poses_alone() {
+    let bytes = save!("occurrence_states_one_move");
+    let (full, used) = decoded_within(bytes, None);
+    let (_, needed) = decoded_within(bytes, Some(used - 1));
+    assert!(needed < used);
+    let (bounded, _) = decoded_within(bytes, Some(needed));
+    let assumed = F3dLossCode::HistoryStatePosesAssumed.kind();
+    assert!(full.body.losses.iter().all(|loss| loss.code != assumed));
+    let others = bounded
+        .body
+        .losses
+        .iter()
+        .filter(|loss| loss.code != assumed)
+        .collect::<Vec<_>>();
+    assert_eq!(others.len() + 1, bounded.body.losses.len());
+    assert_eq!(others, full.body.losses.iter().collect::<Vec<_>>());
+    let unposed = |ir: &CadIr| {
+        let mut ir = ir.clone();
+        let mut stated = 0;
+        for content in ir
+            .design
+            .evaluations
+            .iter_mut()
+            .filter_map(|evaluation| evaluation.content.as_mut())
+        {
+            stated += content.delta.poses.len();
+            content.delta.poses.clear();
+        }
+        (ir, stated)
+    };
+    let (full, stated) = unposed(&full.ir);
+    let (bounded, kept) = unposed(&bounded.ir);
+    assert!(stated > 0);
+    assert_eq!(kept, 0);
+    assert_eq!(bounded, full);
+}

@@ -166,6 +166,7 @@ pub(crate) struct Projection {
     pub(crate) projected_ends: usize,
     pub(crate) marks: Vec<super::exactness::Mark>,
     pub(crate) head_consumed: BTreeMap<(String, u64), BodyId>,
+    pub(crate) pose_gap: Option<PoseGap>,
 }
 
 pub(crate) struct PreparedScopeProjection {
@@ -174,6 +175,7 @@ pub(crate) struct PreparedScopeProjection {
     projected_ends: usize,
     losses: Vec<LossNote>,
     head_consumed: BTreeMap<(String, u64), BodyId>,
+    pose_gap: Option<PoseGap>,
 }
 
 pub(crate) enum PreparedScope {
@@ -332,10 +334,10 @@ pub(crate) fn prepare_projection_with_workers_and_ids(
     let mut evaluations = Vec::new();
     let mut carried = Vec::new();
     let mut found = Vec::new();
-    let poses = super::state_poses::StatePoses::of_scope(ir, records, scope);
+    let mut pose_gap = None;
     let mut head_consumed = BTreeMap::new();
     let mut reader = Reader {
-        poses: &poses,
+        pose_gap: &mut pose_gap,
         workers: workers.max(1),
         projected_ends: 0,
         ctx: &local,
@@ -358,7 +360,6 @@ pub(crate) fn prepare_projection_with_workers_and_ids(
         other => other,
     };
     let unfit = || "the walk does not fit the decode's resource limits left".to_owned();
-    poses.state(&mut evaluations);
     let outcome = match read {
         _ if local.resource_refusal().is_some() => Err(unfit()),
         Err(error @ CodecError::Io(_)) => return Err(error),
@@ -374,6 +375,7 @@ pub(crate) fn prepare_projection_with_workers_and_ids(
             projected_ends,
             losses: found,
             head_consumed,
+            pose_gap,
         }),
         Err(reason) => PreparedScope::Unread(F3dLossCode::HistoryStatesUnread.note(format!(
             "scope {}: the states after its timeline items are not stated: {reason}.",
@@ -396,6 +398,7 @@ pub(crate) fn commit_projection(
             projected_ends,
             losses: found,
             head_consumed,
+            pose_gap,
         }) => {
             losses.extend(found);
             ir.design.evaluations.extend(evaluations);
@@ -406,6 +409,7 @@ pub(crate) fn commit_projection(
                 projected_ends,
                 marks,
                 head_consumed,
+                pose_gap,
             })
         }
         PreparedScope::Unread(loss) => {
@@ -1441,42 +1445,64 @@ fn placed(
         .collect()
 }
 
-/// The loss of the evaluations of `emitted` that lie before an item of
-/// `entries` that moves, creates, or re-owns occurrences and whose change
-/// `poses` does not read, if any: they take the current membership, and the
-/// current pose of each occurrence that `poses` has no poses of.
-fn poses_assumed(
-    definition: &ProductDefinitionId,
-    entries: &[Entry<'_>],
-    emitted: &[Planned],
-    poses: &super::state_poses::StatePoses,
-) -> Option<LossNote> {
-    let movers = entries
-        .iter()
-        .filter(|entry| entry.moves != Moves::No && !entry.stateless)
-        .filter(|entry| !poses.reads(entry.feature))
-        .collect::<Vec<_>>();
-    let last = movers.iter().map(|entry| entry.position).max()?;
-    let before = emitted
-        .iter()
-        .map(|planned| &entries[planned.entry])
-        .filter(|entry| entry.position < last)
-        .collect::<Vec<_>>();
-    let first = before.iter().map(|entry| entry.position).min()?;
-    let features = before
-        .iter()
-        .map(|entry| entry.feature.as_str())
-        .collect::<BTreeSet<_>>();
-    let after = movers
-        .iter()
-        .filter(|entry| entry.position > first)
-        .map(|entry| entry.feature.as_str())
-        .collect::<BTreeSet<_>>();
-    Some(F3dLossCode::HistoryStatePosesAssumed.note(format!(
-        "scope {definition}: the states after features {} take the current membership, and the current pose of each occurrence whose earlier poses no operation table states: features {} after them move, create, or re-own occurrences, and the decoder does not read all that they change.",
-        join(features),
-        join(after)
-    )))
+/// The evaluated items of a scope and its items that move, create, or re-own
+/// occurrences, each with its timeline position.
+#[derive(Debug)]
+pub(crate) struct PoseGap {
+    definition: ProductDefinitionId,
+    movers: Vec<(usize, FeatureId)>,
+    evaluated: Vec<(usize, FeatureId)>,
+}
+
+impl PoseGap {
+    fn new(definition: &ProductDefinitionId, entries: &[Entry<'_>], emitted: &[Planned]) -> Self {
+        let item = |entry: &Entry<'_>| (entry.position, entry.feature.clone());
+        Self {
+            definition: definition.clone(),
+            movers: entries
+                .iter()
+                .filter(|entry| entry.moves != Moves::No && !entry.stateless)
+                .map(item)
+                .collect(),
+            evaluated: emitted
+                .iter()
+                .map(|planned| item(&entries[planned.entry]))
+                .collect(),
+        }
+    }
+
+    /// The loss of the evaluations that lie before an item whose change
+    /// `reads` does not hold for, if any: they take the current membership,
+    /// and the current pose of each occurrence that no table states.
+    pub(super) fn loss(&self, reads: impl Fn(&FeatureId) -> bool) -> Option<LossNote> {
+        let movers = self
+            .movers
+            .iter()
+            .filter(|(_, feature)| !reads(feature))
+            .collect::<Vec<_>>();
+        let last = movers.iter().map(|(position, _)| *position).max()?;
+        let before = self
+            .evaluated
+            .iter()
+            .filter(|(position, _)| *position < last)
+            .collect::<Vec<_>>();
+        let first = before.iter().map(|(position, _)| *position).min()?;
+        let features = before
+            .iter()
+            .map(|(_, feature)| feature.as_str())
+            .collect::<BTreeSet<_>>();
+        let after = movers
+            .iter()
+            .filter(|(position, _)| *position > first)
+            .map(|(_, feature)| feature.as_str())
+            .collect::<BTreeSet<_>>();
+        Some(F3dLossCode::HistoryStatePosesAssumed.note(format!(
+            "scope {}: the states after features {} take the current membership, and the current pose of each occurrence whose earlier poses no operation table states: features {} after them move, create, or re-own occurrences, and the decoder does not read all that they change.",
+            self.definition,
+            join(features),
+            join(after)
+        )))
+    }
 }
 
 /// Whether an item after `entries[last]` that changes a state lies unplaced.
@@ -1912,7 +1938,7 @@ struct Reader<'r, 'c> {
     fidelity: &'r SourceFidelity,
     scope: &'r Scope,
     tails: &'r Tails<'r>,
-    poses: &'r super::state_poses::StatePoses,
+    pose_gap: &'r mut Option<PoseGap>,
     /// The owner that the component-ownership rule gives each history-only
     /// body-map pair, by pair id.
     pairs: &'r HashMap<String, HistoryPairOwner>,
@@ -2103,12 +2129,9 @@ impl<'r> Reader<'r, '_> {
         self.losses
             .extend(marked(&scope.definition, &histories, &marks));
         let emitted = emitted_planned(&planned, &entries, out);
-        self.losses.extend(poses_assumed(
-            &scope.definition,
-            &entries,
-            &planned[..emitted],
-            self.poses,
-        ));
+        let pose_gap = PoseGap::new(&scope.definition, &entries, &planned[..emitted]);
+        self.losses.extend(pose_gap.loss(|_| false));
+        *self.pose_gap = Some(pose_gap);
         self.losses
             .extend(holding(&scope.definition, &entries, &planned[..emitted]));
         Ok(Ok(()))
