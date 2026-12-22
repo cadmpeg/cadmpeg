@@ -54,7 +54,7 @@ fn configuration_read(
     ir: &cadmpeg_ir::CadIr,
 ) -> Vec<crate::design_read::configurations::Configuration> {
     let native = crate::test_support::native::load_under(
-        ir.native.namespace("sldprt").unwrap(),
+        ir.native.namespace_any("sldprt").unwrap(),
         cadmpeg_core::decode::ResourceLimits::default(),
         ir.tolerances.linear,
     )
@@ -864,7 +864,7 @@ fn demand_keeps_the_active_partition_and_global_parameters() {
             if !demand.wants_native("sldprt") {
                 assert!(ir
                     .native
-                    .namespace("sldprt")
+                    .namespace_any("sldprt")
                     .is_none_or(|ns| !ns.arenas().contains_key("feature_histories")));
             }
             if demand.wants(Product::StoredStates) {

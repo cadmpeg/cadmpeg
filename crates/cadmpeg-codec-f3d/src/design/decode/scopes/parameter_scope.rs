@@ -1218,7 +1218,7 @@ fn decode_header_chunk(
             }
         }
         {
-            let construction = exact_assembly_alignment_with_types(
+            let mut construction = exact_assembly_alignment_with_types(
                 ctx,
                 bytes,
                 records,
@@ -1226,6 +1226,17 @@ fn decode_header_chunk(
                 parameter_owners,
                 stream_types,
             )?;
+            if let Some(alignment) = construction
+                .as_mut()
+                .filter(|_| crate::design::assembly::rigid_as_built_scope(&scope))
+            {
+                alignment.joint_code = super::as_built_joint_code::read(
+                    bytes,
+                    records,
+                    scope.record_index,
+                    stream_types,
+                );
+            }
             if let Some(paths) = construction
                 .as_ref()
                 .and_then(|alignment| alignment.operand_path_refs())

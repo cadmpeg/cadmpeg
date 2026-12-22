@@ -837,7 +837,7 @@ fn driven_constraint_keeps_its_source_expression_on_the_named_native_object() {
     );
     let properties = driven
         .native
-        .namespace("fcstd")
+        .namespace_any("fcstd")
         .unwrap()
         .arena_as::<crate::native::PropertyRecord>("properties")
         .unwrap();

@@ -9,6 +9,7 @@ use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::codec::write::without_faces_and_bodies;
 use cadmpeg_ir::geometry::SolvedCurveGeometry;
+use cadmpeg_ir::native::NativeToken;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::topology::ShellMember;
 use cadmpeg_ir::CadIr;
@@ -71,6 +72,7 @@ pub(super) fn ends_the_write(error: &CodecError) -> bool {
 /// failure names none, writes the empty file.
 pub(super) fn synthesize_dropping(
     ctx: &DecodeContext<'_>,
+    token: NativeToken,
     ir: &CadIr,
     version: crate::IgesVersion,
 ) -> Result<Synthesis, CodecError> {
@@ -85,7 +87,7 @@ pub(super) fn synthesize_dropping(
             split_bodies.append(&mut sources);
             document = Cow::Owned(unjoined);
         }
-        let unwritten = match super::synthesize(ctx, &document, version) {
+        let unwritten = match super::synthesize(ctx, token, &document, version) {
             Ok(mut synthesis) => {
                 dropped.append(&mut synthesis.losses);
                 synthesis.losses = dropped;
@@ -98,7 +100,7 @@ pub(super) fn synthesize_dropping(
         let culprits = Culprits::named(&Uses::new(&document), &unwritten.records);
         if culprits.faces.is_empty() && culprits.bodies.is_empty() {
             let Some((smaller, mut notes)) = without_free_curves(&document, &unwritten) else {
-                return empty_file(ctx, &document, version, &unwritten.error, dropped);
+                return empty_file(ctx, token, &document, version, &unwritten.error, dropped);
             };
             dropped.append(&mut notes);
             document = Cow::Owned(smaller);
@@ -112,7 +114,7 @@ pub(super) fn synthesize_dropping(
         if smaller.geometry.faces.len() == document.geometry.faces.len()
             && smaller.geometry.bodies.len() == document.geometry.bodies.len()
         {
-            return empty_file(ctx, &document, version, &unwritten.error, dropped);
+            return empty_file(ctx, token, &document, version, &unwritten.error, dropped);
         }
         dropped.extend(culprits.losses(&unwritten.error));
         document = Cow::Owned(smaller);
@@ -155,6 +157,7 @@ fn without_free_curves(ir: &CadIr, unwritten: &Unwritten) -> Option<(CadIr, Vec<
 /// the file holds what remains outside the geometry.
 fn empty_file(
     ctx: &DecodeContext<'_>,
+    token: NativeToken,
     ir: &CadIr,
     version: crate::IgesVersion,
     error: &CodecError,
@@ -163,7 +166,7 @@ fn empty_file(
     let mut empty = ir.clone();
     empty.geometry = cadmpeg_ir::document::Topology::default();
     let mut synthesis =
-        super::synthesize(ctx, &empty, version).map_err(|unwritten| unwritten.error)?;
+        super::synthesize(ctx, token, &empty, version).map_err(|unwritten| unwritten.error)?;
     dropped.extend(ir.geometry.bodies.iter().map(|body| {
         IgesLossCode::WriterBodyOmitted.note(format!(
             "body {} was not written, with its topology and the records only it uses: {error}",

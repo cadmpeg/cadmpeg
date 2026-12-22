@@ -54,7 +54,7 @@ fn builds_and_writes_a_source_less_typed_application_graph() {
     assert!(crate::test_support::validate_native(&ir).is_empty());
     let constructed_objects = ir
         .native
-        .namespace("fcstd")
+        .namespace_any("fcstd")
         .expect("namespace")
         .arena_as::<crate::native::ObjectRecord>("objects")
         .expect("constructed objects");
@@ -80,7 +80,7 @@ fn builds_and_writes_a_source_less_typed_application_graph() {
     let namespace = round_trip
         .ir()
         .native
-        .namespace("fcstd")
+        .namespace_any("fcstd")
         .expect("namespace");
     let objects = namespace
         .arena_as::<crate::native::ObjectRecord>("objects")

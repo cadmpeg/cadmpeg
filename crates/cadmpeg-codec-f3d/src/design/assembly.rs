@@ -529,6 +529,59 @@ pub(crate) fn rigid_as_built_scope(scope: &DesignParameterScope) -> bool {
     RigidGroupLayout::for_scope(scope).is_some()
 }
 
+/// The kind code of an `As-built` joint without freedoms.
+const RIGID_JOINT_CODE: u32 = 0;
+/// The kind code of a rigid group.
+const RIGID_GROUP_CODE: u32 = 11;
+
+/// What an `As-built` scope in the rigid-group layout is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum RigidAsBuilt {
+    Joint,
+    Group,
+    /// Two members and no known kind code, read as a group.
+    PairAssumed,
+    /// More than two members with a kind code other than the code of a group.
+    GroupAgainstCode,
+}
+
+impl RigidAsBuilt {
+    pub(crate) fn is_group(self) -> bool {
+        self != Self::Joint
+    }
+}
+
+/// The kind of `scope`, by its member count and the kind code of its joint
+/// record. `None` in another layout.
+pub(crate) fn rigid_as_built_kind(scope: &DesignParameterScope) -> Option<RigidAsBuilt> {
+    if !rigid_as_built_scope(scope) {
+        return None;
+    }
+    let alignment = scope.assembly_alignment();
+    let code = alignment
+        .and_then(|alignment| alignment.joint_code)
+        .map(|code| code.value);
+    if alignment.is_some_and(|alignment| !alignment.additional_members.is_empty()) {
+        return Some(match code {
+            None | Some(RIGID_GROUP_CODE) => RigidAsBuilt::Group,
+            Some(_) => RigidAsBuilt::GroupAgainstCode,
+        });
+    }
+    Some(match code {
+        Some(RIGID_JOINT_CODE) => RigidAsBuilt::Joint,
+        Some(RIGID_GROUP_CODE) => RigidAsBuilt::Group,
+        _ => RigidAsBuilt::PairAssumed,
+    })
+}
+
+/// Whether the kind code of `scope` stands in the rigid-group layout.
+pub(crate) fn joint_code_holds(scope: &DesignParameterScope) -> bool {
+    scope
+        .assembly_alignment()
+        .is_none_or(|alignment| alignment.joint_code.is_none())
+        || rigid_as_built_scope(scope)
+}
+
 /// The placement-ordered `As-built` form, whose first four owners are
 /// `OffsetX`, `OffsetY`, `OffsetZ`, and `AngleZ` in local order.
 pub(crate) fn placement_ordered_as_built_scope(scope: &DesignParameterScope) -> bool {
@@ -2730,6 +2783,51 @@ mod tests {
             })
             .unwrap();
         assert!(super::rigid_as_built_scope(&null_group[0]));
+        // The kind code of a joint record tells a pair, and a larger scope is a
+        // group.
+        for (code, group, pair) in [
+            (
+                None,
+                super::RigidAsBuilt::Group,
+                super::RigidAsBuilt::PairAssumed,
+            ),
+            (
+                Some(0),
+                super::RigidAsBuilt::GroupAgainstCode,
+                super::RigidAsBuilt::Joint,
+            ),
+            (
+                Some(11),
+                super::RigidAsBuilt::Group,
+                super::RigidAsBuilt::Group,
+            ),
+            (
+                Some(5),
+                super::RigidAsBuilt::GroupAgainstCode,
+                super::RigidAsBuilt::PairAssumed,
+            ),
+        ] {
+            let mut scope = null_group[0].clone();
+            let alignment = scope.assembly_alignment_mut().unwrap();
+            alignment.joint_code =
+                code.map(|value| crate::records::identity::Located { value, offset: 90 });
+            assert!(super::joint_code_holds(&scope), "{code:?}");
+            assert_eq!(super::rigid_as_built_kind(&scope), Some(group), "{code:?}");
+            let alignment = scope.assembly_alignment_mut().unwrap();
+            alignment.additional_members.clear();
+            assert!(super::joint_code_holds(&scope), "{code:?}");
+            assert_eq!(super::rigid_as_built_kind(&scope), Some(pair), "{code:?}");
+        }
+        // The kind code belongs to the rigid-group layout.
+        let mut assemble = group[0].clone();
+        assert!(super::joint_code_holds(&assemble));
+        assemble.assembly_alignment_mut().unwrap().joint_code =
+            Some(crate::records::identity::Located {
+                value: 0,
+                offset: 90,
+            });
+        assert!(!super::joint_code_holds(&assemble));
+        assert_eq!(super::rigid_as_built_kind(&assemble), None);
         let projection = super::project_assembly_joints(&null_group, &[], &inserts, &[]);
         assert_eq!(projection.joints.len(), 1);
         let [loss] = projection.losses.as_slice() else {

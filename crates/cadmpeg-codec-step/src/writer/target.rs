@@ -7,6 +7,7 @@ use cadmpeg_ir::codec::write::{
     target::ResolvedWrite, ArenaCoverage, ArenaDisposition, ArenaDispositions, Consumption,
     EncodeInput, ExportBody, NativeDisposition, NativeDispositions, WritePath,
 };
+use cadmpeg_ir::native::NativeToken;
 
 use crate::export::{write_step_outcome_overlay, EdgeRecoveryOverlay};
 use crate::loss::StepLossCode;
@@ -21,6 +22,7 @@ use crate::StepCodec;
 pub(crate) fn plan(
     codec: &StepCodec,
     context: &DecodeContext<'_>,
+    token: NativeToken,
     input: EncodeInput<'_>,
     resolved: &ResolvedWrite<'_>,
 ) -> Result<ExportBody, CodecError> {
@@ -69,7 +71,7 @@ pub(crate) fn plan(
         if let Some(arena) = input
             .ir
             .native
-            .namespace("step")
+            .own(token)
             .and_then(|namespace| namespace.arenas().get(crate::native::LENGTH_UNITS_ARENA))
         {
             let dropped: Vec<String> = arena

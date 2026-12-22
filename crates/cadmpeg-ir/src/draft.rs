@@ -1665,7 +1665,7 @@ mod tests {
         let identity = "test:native:record#1";
         let mut ir = CadIr::empty();
         ir.native
-            .namespace_mut(crate::codec_id!("test"))
+            .namespace_any_mut(crate::codec_id!("test"))
             .arenas_mut()
             .insert(
                 cadmpeg_core::nonblank_literal!("records"),

@@ -10,8 +10,13 @@ use super::{FastLoadComponentOccurrenceWire, FastLoadOccurrences};
 
 fn validate_native(ir: &cadmpeg_ir::CadIr) -> Vec<cadmpeg_ir::report::check::Finding> {
     crate::test_support::with_decode_context(|ctx| {
-        crate::NxCodec::validate_native(ctx, ir, None)
-            .expect("native validation stays within session limits")
+        crate::NxCodec::validate_native(
+            ctx,
+            cadmpeg_ir::codec::Codec::native_token(&crate::NxCodec),
+            ir,
+            None,
+        )
+        .expect("native validation stays within session limits")
     })
 }
 
@@ -65,7 +70,7 @@ fn roster_rejects_disagreeing_locally_valid_lane_forms_before_hoisting() {
             .to_string()
             .contains("occurrence_lane_form"));
         let mut ir = cadmpeg_ir::CadIr::empty();
-        ir.native.0.insert(cadmpeg_ir::codec_id!("nx"), namespace);
+        *ir.native.namespace_any_mut(cadmpeg_ir::codec_id!("nx")) = namespace;
         let findings = validate_native(&ir);
         assert_eq!(findings.len(), 1);
         assert!(findings[0].message.contains("occurrence_lane_form"));
@@ -77,12 +82,18 @@ fn native_occurrence_admission_preserves_caller_resource_refusals() {
     let namespace: NativeNamespace =
         json::from_value(json!({"fast_load_component_occurrences": rows(0)})).unwrap();
     let mut ir = cadmpeg_ir::CadIr::empty();
-    ir.native.0.insert(cadmpeg_ir::codec_id!("nx"), namespace);
+    *ir.native.namespace_any_mut(cadmpeg_ir::codec_id!("nx")) = namespace;
     crate::test_support::with_decode_context_over(
         &[],
         |policy| policy.limits.max_recursion_depth = 0,
         |ctx| {
-            let error = crate::NxCodec::validate_native(ctx, &ir, None).unwrap_err();
+            let error = crate::NxCodec::validate_native(
+                ctx,
+                cadmpeg_ir::codec::Codec::native_token(&crate::NxCodec),
+                &ir,
+                None,
+            )
+            .unwrap_err();
             assert!(matches!(
                 error,
                 cadmpeg_core::CodecError::ResourceLimit(limit)
