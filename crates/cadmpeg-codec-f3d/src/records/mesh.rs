@@ -1146,8 +1146,8 @@ pub(crate) struct DesignMeshBody {
     /// in its feature-scope slot.
     pub(crate) scope_record_index: Option<u32>,
     pub(crate) scope_body_ordinal: Option<u32>,
-    /// The operation scope that made the current geometry; absent when the
-    /// feature scope or the insertion of the body made it.
+    /// The operation scope that changed the body to its current geometry. A
+    /// body that is newer than the scope took that geometry as it is.
     pub(crate) geometry_scope_record_index: Option<u32>,
     pub(crate) words: DesignMeshBodyWords,
     pub(crate) split_streams: Vec<DesignMeshSplitStream>,

@@ -3757,10 +3757,9 @@ impl F3dLossCode {
             | Self::MeshOnlyDesignUntransferred
             | Self::DesignRecordsUntransferred
             | Self::SketchCurveUndecoded => LossTaxonomy::GeometryNotTransferred,
-            Self::MeshContainerUnjoined | Self::MeshContainerMissing => {
+            Self::MeshContainerUnjoined | Self::MeshContainerMissing | Self::MeshBodyUnjoined => {
                 LossTaxonomy::AssetNotTransferred
             }
-            Self::MeshBodyUnjoined => LossTaxonomy::GeometryNotTransferred,
             Self::MeshRecordUnjoined => LossTaxonomy::RecordNotTyped,
             Self::MeshContainerUndecoded
             | Self::DialectLayerCollision

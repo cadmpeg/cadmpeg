@@ -1839,8 +1839,8 @@ fn mesh_operation_relation(
 }
 
 /// The operation scope that made each mesh geometry state, by the GUID record
-/// of the state. Such a scope names the state that it makes before the state
-/// that it takes; a scope that leaves the geometry alone names one state.
+/// of the state. Of the Fusion records, only such a scope names two states: the
+/// state that it makes, then the state that it takes.
 fn mesh_geometry_scopes(
     bytes: &[u8],
     primary_frames: &[DesignPrimaryFrame<'_>],
@@ -1848,12 +1848,7 @@ fn mesh_geometry_scopes(
 ) -> HashMap<u32, u32> {
     let mut scopes = HashMap::new();
     for frame in primary_frames {
-        if frame.design_type.module != FUSION_MODULE
-            || crate::design::decode::scopes::parameter_scope::family::from_type_guid(
-                frame.design_type.type_guid.as_str(),
-            )
-            .is_none()
-        {
+        if frame.design_type.module != FUSION_MODULE {
             continue;
         }
         let Ok(scope) = u32::try_from(frame.entity_id) else {
@@ -2001,7 +1996,7 @@ impl MeshBodyParts<'_> {
                 .geometry_scopes
                 .get(&body.guid_record_index)
                 .copied()
-                .filter(|scope| body.scope_record_index != Some(*scope)),
+                .filter(|scope| *scope > body.placement.record().record_index()),
             words: body.words,
             split_streams: Vec::new(),
             face_group_metadata: None,

@@ -2,7 +2,7 @@
 //! Current mesh bodies of a design whose segment also stores the records of
 //! earlier mesh states, of consumed bodies or of bodies that do not join.
 
-use crate::test_support::mesh_design_fixture::{f3d_with_mesh_bodies, MeshBodyCase};
+use crate::test_support::mesh_design_fixture::{f3d_with_mesh_bodies, BodyScope, MeshBodyCase};
 
 /// The least and greatest corner of each current mesh, in millimetres.
 fn boxes(bytes: &'static [u8]) -> Vec<[[f64; 3]; 2]> {
@@ -126,7 +126,7 @@ fn a_changed_mesh_body_transfers_the_mesh_of_its_newest_state() {
 #[test]
 fn a_body_that_an_operation_makes_transfers_beside_an_imported_one() {
     let made = MeshBodyCase {
-        imported: false,
+        scope: BodyScope::Operation,
         ..MeshBodyCase::imported(3.0)
     };
     assert_eq!(
@@ -138,10 +138,10 @@ fn a_body_that_an_operation_makes_transfers_beside_an_imported_one() {
 /// The collection does not list a tool body that a combine consumes.
 #[test]
 fn a_consumed_mesh_body_leaves_the_listed_body() {
-    for imported in [true, false] {
+    for scope in [BodyScope::Import, BodyScope::Operation] {
         let consumed = MeshBodyCase {
             listed: false,
-            imported,
+            scope,
             ..MeshBodyCase::imported(3.0)
         };
         let (legs, codes) = legs(&[MeshBodyCase::imported(2.0), consumed]);
@@ -152,9 +152,9 @@ fn a_consumed_mesh_body_leaves_the_listed_body() {
 
 #[test]
 fn a_body_that_names_its_scene_state_directly_transfers_its_mesh() {
-    for imported in [true, false] {
+    for scope in [BodyScope::Import, BodyScope::Operation] {
         let direct = MeshBodyCase {
-            imported,
+            scope,
             direct_state: true,
             ..MeshBodyCase::imported(2.0)
         };

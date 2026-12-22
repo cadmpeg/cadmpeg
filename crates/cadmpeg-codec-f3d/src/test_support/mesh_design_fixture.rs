@@ -132,6 +132,15 @@ const TYPES: [(&str, &str, u32, &str); 15] = [
     ),
 ];
 
+/// The scope that a mesh body names.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum BodyScope {
+    /// The import scope, which lists the body.
+    Import,
+    /// The scope of an operation that makes the body.
+    Operation,
+}
+
 /// One mesh body record and the geometry state that its GUID slot names. The
 /// mesh of a state is one triangle whose legs are `size` centimetres.
 #[derive(Clone, Copy)]
@@ -142,9 +151,7 @@ pub(crate) struct MeshBodyCase {
     pub(crate) earlier: Option<f32>,
     /// Whether the collection lists the body.
     pub(crate) listed: bool,
-    /// Whether the body names the import scope, which lists it; else it names
-    /// the scope of an operation.
-    pub(crate) imported: bool,
+    pub(crate) scope: BodyScope,
     /// Whether the body names its Scene state without a Scene node.
     pub(crate) direct_state: bool,
     /// Whether the wrapper that the body names is stored.
@@ -158,7 +165,7 @@ impl MeshBodyCase {
             size,
             earlier: None,
             listed: true,
-            imported: true,
+            scope: BodyScope::Import,
             direct_state: false,
             wrapped: true,
         }
@@ -336,10 +343,9 @@ fn push_body(stream: &mut Stream, first: u32, case: MeshBodyCase) {
             payload[at..at + 8].copy_from_slice(&1.0_f64.to_le_bytes());
         }
     }
-    let scope = if case.imported {
-        IMPORT_SCOPE
-    } else {
-        OPERATION_SCOPE
+    let scope = match case.scope {
+        BodyScope::Import => IMPORT_SCOPE,
+        BodyScope::Operation => OPERATION_SCOPE,
     };
     for (at, target) in [
         (mesh_body::FEATURE_SCOPE_REFERENCE, scope),
@@ -435,7 +441,7 @@ pub(crate) fn f3d_with_mesh_bodies(cases: &[MeshBodyCase]) -> Vec<u8> {
         &reference_after(backlink, COLLECTION),
     );
     stream.push(OWNER_OF_BODY, BODY_OWNER, &[]);
-    let imported = bodies(|case| case.imported);
+    let imported = bodies(|case| case.scope == BodyScope::Import);
     if !imported.is_empty() {
         push_import_scope(&mut stream, &imported);
     }

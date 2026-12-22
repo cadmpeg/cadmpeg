@@ -512,14 +512,16 @@ fn a_listed_body_of_an_operation_scope_has_no_scope_ordinal() {
 }
 
 /// An operation scope names the state that it makes before the state that it
-/// takes. A scope that names one state, once or twice, makes no mesh.
+/// takes. A scope that names one state, once or twice, makes no mesh. A body
+/// that is newer than the scope holds a copy of the state.
 #[test]
-fn an_operation_scope_makes_the_first_of_the_two_states_that_it_names() {
-    for (states, made) in [
-        (&[116, 103][..], [None, Some(122)]),
-        (&[103, 116], [Some(122), None]),
-        (&[116, 116], [None, None]),
-        (&[116], [None, None]),
+fn an_operation_scope_changes_the_older_bodies_to_the_first_state_that_it_names() {
+    for (scope_index, states, made) in [
+        (122, &[116, 103][..], [None, Some(122)]),
+        (122, &[103, 116][..], [Some(122), None]),
+        (122, &[116, 116][..], [None, None]),
+        (122, &[116][..], [None, None]),
+        (99, &[116, 103][..], [None, None]),
     ] {
         let mut graph = synthetic_mesh_graph_with_body_count(false, 2);
         graph.meta.types.push(design_type(
@@ -527,15 +529,20 @@ fn an_operation_scope_makes_the_first_of_the_two_states_that_it_names() {
             Some(super::super::MESH_CUT_SCOPE_BASE_TYPE_GUID),
             1,
             FUSION_MODULE,
-            vec![122],
+            vec![u64::from(scope_index)],
         ));
         let mut scope = Vec::new();
-        push_indexed_header(&mut scope, 271, 122);
+        push_indexed_header(&mut scope, 271, scope_index);
         scope.extend_from_slice(&[0; 10]);
         for state in states {
             push_reference(&mut scope, *state);
         }
-        push_primary_frame(&mut graph.bytes, &mut graph.meta.records, 122, scope);
+        push_primary_frame(
+            &mut graph.bytes,
+            &mut graph.meta.records,
+            scope_index,
+            scope,
+        );
         let parsed = parse_mesh_graph(&graph);
         let feature = &parsed.features[0];
         let scopes = feature
