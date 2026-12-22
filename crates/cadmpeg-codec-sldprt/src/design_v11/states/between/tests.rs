@@ -1242,3 +1242,31 @@ fn ahead_refills_past_old_done_cap_and_matches_serial() {
         "done_cap stalled before downstream mark completed",
     );
 }
+
+/// Each read of a stored state runs under the session's limits and gives its charges back, so many
+/// states of one size do not add up. A read over the limit refuses with that limit.
+#[test]
+fn the_read_of_a_stored_state_gives_its_charges_back() {
+    let arena = DecodeArena::new();
+    let mut policy = DecodePolicy::service();
+    policy.limits.max_entities = 10;
+    let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).unwrap();
+    ctx.charge_entities(3, "test kept records").unwrap();
+    let before = ctx.usage();
+    let read = |amount: u64| {
+        super::read_uncharged(&ctx, |task| {
+            Ok(task
+                .charge_entities(amount, "test state records")
+                .map(|()| Err("read".to_owned())))
+        })
+        .unwrap()
+    };
+    for _ in 0..4 {
+        assert!(matches!(read(7), Ok(Err(reason)) if reason == "read"));
+        assert_eq!(ctx.usage(), before);
+    }
+    let Err(CodecError::ResourceLimit(limit)) = read(8) else {
+        panic!("a state over the limit")
+    };
+    assert_eq!((limit.limit, limit.used, limit.additional), (10, 3, 8));
+}

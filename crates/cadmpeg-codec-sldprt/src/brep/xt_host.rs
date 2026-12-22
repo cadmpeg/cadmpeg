@@ -875,21 +875,15 @@ impl XtHostHooks for SldprtXtHost {
         &[cadmpeg_core::decode::ArenaClass::Model]
     }
 
+    /// Keeps no bytes: `release_retained_streams` drops the record, and the container section holds
+    /// the stream.
     fn retain_stream_data(
         &mut self,
-        ctx: &DecodeContext<'_>,
+        _ctx: &DecodeContext<'_>,
         _stream_index: usize,
-        stream: &XtStream<'_>,
-        unknown: &mut UnknownRecord,
+        _stream: &XtStream<'_>,
+        _unknown: &mut UnknownRecord,
     ) -> Result<(), CodecError> {
-        if unknown.data().is_some() {
-            return Ok(());
-        }
-        ctx.retain_bytes(
-            u64_from_index(stream.bytes.len()),
-            "retain SLDPRT Parasolid stream bytes",
-        )?;
-        unknown.retain_data(stream.bytes.to_vec());
         Ok(())
     }
 
