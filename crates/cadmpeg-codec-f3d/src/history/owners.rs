@@ -412,12 +412,18 @@ fn read(
             continue;
         };
         // The sketch collection links a sketch to its component by an explicit
-        // reference; the entity-id cluster of the Sketch scope is positional.
-        // A listed sketch belongs to the Sketch feature that binds it,
-        // whichever cluster holds the scope. The first cluster to claim an
-        // unlisted sketch keeps it.
+        // reference, which outranks the owner of the Sketch scope. The first
+        // owner to claim an unlisted sketch keeps it.
         match sources.listed.get(&sketch) {
-            Some(holder) => feature.owner = Some(holder.clone()),
+            Some(holder) => {
+                if feature.stated && *holder != cluster {
+                    losses.push(F3dLossCode::ScopeSketchOwnerMismatch.note(format!(
+                        "The scope of feature {} names {cluster} as its owner, and the sketch collection that lists its sketch belongs to {holder}; the feature takes the owner of the sketch collection.",
+                        feature.id
+                    )));
+                }
+                feature.owner = Some(holder.clone());
+            }
             None => {
                 let first = claimed.entry(sketch).or_insert_with(|| cluster.clone());
                 if *first != cluster {

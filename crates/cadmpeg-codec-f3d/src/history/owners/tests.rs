@@ -745,6 +745,26 @@ fn a_listed_sketch_belongs_to_the_definition_whose_collection_lists_it() {
     assert!(document.read().1.is_empty());
 }
 
+/// The sketch collection outranks the owner that the scope names, and a loss
+/// names the conflict.
+#[test]
+fn a_sketch_with_two_stated_owners_is_charged() {
+    for (component, charged) in [(10, 1), (30, 0)] {
+        let mut document = Document::new([(20, DesignFeatureKind::Sketch)]);
+        let sketch = document.place(20, 7);
+        let holder = document.definitions[1].id.clone();
+        document.listed.insert(sketch, holder);
+        let id = document.scope(20).id.clone();
+        document.components.insert(id, Some(component));
+        assert_eq!(document.owner(20), Some(1));
+        let (_, losses) = document.read();
+        assert_eq!(losses.len(), charged, "{losses:?}");
+        assert!(losses
+            .iter()
+            .all(|loss| loss.code == F3dLossCode::ScopeSketchOwnerMismatch.kind()));
+    }
+}
+
 #[test]
 fn the_first_of_two_clusters_keeps_an_unlisted_sketch() {
     let mut document = Document::new([20, 40].map(|record| (record, DesignFeatureKind::Sketch)));
