@@ -251,7 +251,7 @@ fn geometry_pipeline_composes_topology_pcurves_freeform_and_procedural_families(
         if geometrically_consistent {
             assert_valid(&result);
         } else {
-            assert!(result.ir().native.namespace("f3d").is_some());
+            assert!(result.ir().native.namespace_any("f3d").is_some());
         }
     }
     assert!(saw_pcurve && saw_nurbs && saw_procedural_curve && saw_procedural_surface);
@@ -551,7 +551,7 @@ fn container_only_pipeline_retains_native_sections_without_semantic_projection()
     assert!(!result.report().geometry_transferred());
     assert!(result.ir().geometry.bodies.is_empty());
     assert!(!result.source_fidelity().retained_records().is_empty());
-    assert!(result.ir().native.namespace("f3d").is_some());
+    assert!(result.ir().native.namespace_any("f3d").is_some());
 }
 
 #[test]

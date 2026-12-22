@@ -1061,7 +1061,7 @@ Co 1001000 +2 0 *
             .map(|value| value.get()),
         Some(0.25)
     );
-    let namespace = result.ir().native.namespace("fcstd").expect("native");
+    let namespace = result.ir().native.namespace_any("fcstd").expect("native");
     let census = crate::test_support::carrier_census(result.ir());
     assert_eq!(census.len(), 1);
     assert_eq!(census[0].topology_version, 1);
@@ -1489,7 +1489,7 @@ Ed 0.001 1 1 0 1 1 0 0 1 0 1001000 +3 0 -2 0 *
     let maps = result
         .ir()
         .native
-        .namespace("fcstd")
+        .namespace_any("fcstd")
         .expect("namespace")
         .arena_as::<crate::native::element_map::ElementMapRecord>("element_maps")
         .expect("element maps");

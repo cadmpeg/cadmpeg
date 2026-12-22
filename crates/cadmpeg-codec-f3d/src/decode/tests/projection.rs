@@ -513,7 +513,12 @@ fn file_root_mesh_bodies_belong_to_the_stated_root() {
         .unwrap()
         .with_of(Meshed::definition(crate::tree::file_root_id())),
     );
-    crate::tree::state_root_definition(&ctx, &mut ir).unwrap();
+    crate::tree::state_root_definition(
+        &ctx,
+        cadmpeg_ir::codec::Codec::native_token(&crate::F3dCodec),
+        &mut ir,
+    )
+    .unwrap();
     assert_eq!(ir.model.product_definitions.len(), 1);
     assert_eq!(ir.model.tessellations[0].of, Meshed::definition(root));
 }

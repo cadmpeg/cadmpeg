@@ -57,7 +57,7 @@ fn empty_solved_partition_retains_the_carrier_and_reports_the_blocking_loss() {
             .to_string()
             .as_str()
     ));
-    let native = ir.native.namespace("inventor").expect("native carrier");
+    let native = ir.native.namespace_any("inventor").expect("native carrier");
     let carriers = native
         .arena_as::<crate::native::ActiveCarrierRecord>("active_carrier")
         .expect("carrier arena");

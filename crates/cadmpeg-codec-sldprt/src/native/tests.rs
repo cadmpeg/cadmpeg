@@ -361,7 +361,7 @@ fn native_arenas_have_pinned_shape_and_typed_round_trip() {
             &DecodeOptions::default(),
         )
         .unwrap();
-    let original = decoded.ir().native.namespace("sldprt").unwrap();
+    let original = decoded.ir().native.namespace_any("sldprt").unwrap();
     let typed = crate::test_support::native::load_under(
         original,
         cadmpeg_core::decode::ResourceLimits::default(),
@@ -412,18 +412,21 @@ fn native_store_rejects_mismatched_nested_owners_atomically() {
     let mut decoded = cadmpeg_test_support::EditableDecodeResult::from(decoded);
     let mut native = sldprt_native(decoded.ir());
     native.feature_histories[0].features[0].parent = "missing-history".into();
-    let before = decoded.ir().native.namespace("sldprt").unwrap().clone();
+    let before = decoded.ir().native.namespace_any("sldprt").unwrap().clone();
     let error = native
         .store(
             &cadmpeg_core::decode::test_support::service_decode_context(),
             decoded
                 .ir_mut()
                 .native
-                .namespace_mut(cadmpeg_ir::codec_id!("sldprt")),
+                .namespace_any_mut(cadmpeg_ir::codec_id!("sldprt")),
         )
         .unwrap_err();
     assert!(error.to_string().contains("invalid owner"));
-    assert_eq!(decoded.ir().native.namespace("sldprt").unwrap(), &before);
+    assert_eq!(
+        decoded.ir().native.namespace_any("sldprt").unwrap(),
+        &before
+    );
 }
 
 #[test]
@@ -677,7 +680,7 @@ fn native_load_rejects_nonadjacent_duplicate_relation_scalars() {
     let mut namespace = decoded
         .ir()
         .native
-        .namespace("sldprt")
+        .namespace_any("sldprt")
         .expect("SLDPRT namespace")
         .clone();
     let mut relations: Vec<serde_json::Value> = namespace
@@ -819,7 +822,7 @@ fn native_load_rejects_fabricated_payload_lane_rows_from_json() {
     let decoded = SldprtCodec
         .decode(&mut Cursor::new(source), &DecodeOptions::default())
         .unwrap();
-    let original = decoded.ir().native.namespace("sldprt").unwrap();
+    let original = decoded.ir().native.namespace_any("sldprt").unwrap();
     for (arena, message) in [
         ("feature_input_classes", "class index"),
         ("feature_input_names", "name structure"),
@@ -865,7 +868,7 @@ fn native_load_admits_the_unedited_namespace_and_refuses_every_object_name_edit(
     let decoded = SldprtCodec
         .decode(&mut Cursor::new(source), &DecodeOptions::default())
         .unwrap();
-    let original = json::to_value(decoded.ir().native.namespace("sldprt").unwrap()).unwrap();
+    let original = json::to_value(decoded.ir().native.namespace_any("sldprt").unwrap()).unwrap();
 
     let control: cadmpeg_ir::NativeNamespace = json::from_value(original.clone()).unwrap();
     crate::test_support::native::load_under(
@@ -949,7 +952,7 @@ fn native_load_rejects_invalid_sketch_marker_positions_from_json() {
             &DecodeOptions::default(),
         )
         .unwrap();
-    let original = json::to_value(decoded.ir().native.namespace("sldprt").unwrap()).unwrap();
+    let original = json::to_value(decoded.ir().native.namespace_any("sldprt").unwrap()).unwrap();
     for (field, value, message) in [
         (
             "ordinal",
@@ -1014,7 +1017,7 @@ fn native_load_rejects_duplicate_history_ordinals_from_json() {
             &DecodeOptions::default(),
         )
         .unwrap();
-    let original = json::to_value(decoded.ir().native.namespace("sldprt").unwrap()).unwrap();
+    let original = json::to_value(decoded.ir().native.namespace_any("sldprt").unwrap()).unwrap();
     for (arena, message) in [
         ("features", "repeats feature ordinal"),
         ("configurations", "repeats configuration ordinal"),
@@ -1056,7 +1059,7 @@ fn native_load_refuses_a_forged_object_name_length_byte_after_a_store() {
             &DecodeOptions::default(),
         )
         .unwrap();
-    let namespace = decoded.ir().native.namespace("sldprt").unwrap();
+    let namespace = decoded.ir().native.namespace_any("sldprt").unwrap();
     let mut typed = crate::test_support::native::load_under(
         namespace,
         cadmpeg_core::decode::ResourceLimits::default(),
@@ -1099,7 +1102,7 @@ fn native_load_refuses_every_object_name_value_edit_and_leaves_the_scalar_arena_
             &DecodeOptions::default(),
         )
         .unwrap();
-    let original = json::to_value(decoded.ir().native.namespace("sldprt").unwrap()).unwrap();
+    let original = json::to_value(decoded.ir().native.namespace_any("sldprt").unwrap()).unwrap();
     let stated = original["feature_input_names"][0]["value"]
         .as_str()
         .expect("fixture admits an object name")
@@ -1152,7 +1155,7 @@ fn native_load_refuses_an_object_name_offset_the_payload_does_not_state() {
             &DecodeOptions::default(),
         )
         .unwrap();
-    let original = json::to_value(decoded.ir().native.namespace("sldprt").unwrap()).unwrap();
+    let original = json::to_value(decoded.ir().native.namespace_any("sldprt").unwrap()).unwrap();
     let payload_length = json::from_value::<cadmpeg_ir::native::bytes::NativeBytes>(
         original["feature_input_lanes"][0]["native_payload"].clone(),
     )

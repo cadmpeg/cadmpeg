@@ -14,6 +14,7 @@ use cadmpeg_ir::codec::{DecodeBody, Decoded};
 use cadmpeg_ir::document::{CadIr, SourceMeta};
 use cadmpeg_ir::hash::digest::Sha256Digest;
 use cadmpeg_ir::ids::{Identity, UnknownId};
+use cadmpeg_ir::native::NativeToken;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::unknown::part::{
     dropped_with, Cause, DecodeParts, GivenUpPart, GivenUpRecord, Part,
@@ -284,11 +285,20 @@ struct OpaqueSourceRecord {
 pub(crate) fn decode(
     input: &[u8],
     ctx: &DecodeContext<'_>,
+    token: NativeToken,
     packaging: Packaging,
 ) -> Result<Decoded, CodecError> {
     let (exchange, diagnostics) = parse::parse(input, ctx)?;
     let decode_digest = Sha256Digest::digest(input);
-    decode_exchange(input, exchange, &diagnostics, ctx, packaging, decode_digest)
+    decode_exchange(
+        input,
+        exchange,
+        &diagnostics,
+        ctx,
+        token,
+        packaging,
+        decode_digest,
+    )
 }
 
 pub(crate) fn decode_exchange(
@@ -296,6 +306,7 @@ pub(crate) fn decode_exchange(
     mut exchange: Exchange,
     diagnostics: &[ParseDiagnostic],
     ctx: &DecodeContext<'_>,
+    token: NativeToken,
     packaging: Packaging,
     decode_digest: Sha256Digest,
 ) -> Result<Decoded, CodecError> {
@@ -305,6 +316,7 @@ pub(crate) fn decode_exchange(
         diagnostics,
         DecodeMode::Decode(packaging),
         ctx,
+        token,
         decode_digest,
     )
     .map(|result| result.decoded)
@@ -320,6 +332,7 @@ pub(crate) fn analyze_exchange(
     exchange: &mut Exchange,
     diagnostics: &[ParseDiagnostic],
     ctx: &DecodeContext<'_>,
+    token: NativeToken,
 ) -> Result<AnalyzedExchange, CodecError> {
     let decode_digest = Sha256Digest::digest(input);
     decode_exchange_mode(
@@ -328,6 +341,7 @@ pub(crate) fn analyze_exchange(
         diagnostics,
         DecodeMode::Inspect,
         ctx,
+        token,
         decode_digest,
     )
 }
@@ -338,6 +352,7 @@ fn decode_exchange_mode(
     diagnostics: &[ParseDiagnostic],
     mode: DecodeMode,
     ctx: &DecodeContext<'_>,
+    token: NativeToken,
     decode_digest: Sha256Digest,
 ) -> Result<AnalyzedExchange, CodecError> {
     let mut session = StepDecodeSession::new(exchange, diagnostics, ctx, mode);
@@ -761,15 +776,11 @@ fn decode_exchange_mode(
             .ctx
             .wants_native(crate::dialect::registry_ids::FORMAT)
         {
-            session
-                .ir
-                .native
-                .namespace_mut(cadmpeg_ir::codec_id!("step"))
-                .set_arena(
-                    session.ctx,
-                    crate::native::LENGTH_UNITS_ARENA,
-                    std::slice::from_ref(&geometry.value.length_unit_record),
-                )?;
+            session.ir.native.own_mut(token).set_arena(
+                session.ctx,
+                crate::native::LENGTH_UNITS_ARENA,
+                std::slice::from_ref(&geometry.value.length_unit_record),
+            )?;
         }
         source_fidelity.attach_native_unknown_records(
             &mut session.ir,

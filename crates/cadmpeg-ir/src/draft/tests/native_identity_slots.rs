@@ -18,7 +18,9 @@ fn committed_native_identity_positions_cover_namespaces_arenas_and_rows() {
                 })
                 .collect();
             ir.native
-                .namespace_mut(crate::design::names::CodecId::new(namespace).expect("a codec id"))
+                .namespace_any_mut(
+                    crate::design::names::CodecId::new(namespace).expect("a codec id"),
+                )
                 .arenas_mut()
                 .insert(
                     cadmpeg_core::text::NonBlankString::new(arena).expect("an arena name"),
@@ -48,7 +50,7 @@ fn committed_native_cache_keeps_paths_when_earlier_map_keys_are_inserted() {
         || NativeRecord::new(Identity::new(target).unwrap(), serde_json::Map::new()).unwrap();
     let mut ir = CadIr::empty();
     ir.native
-        .namespace_mut(crate::codec_id!("zeta"))
+        .namespace_any_mut(crate::codec_id!("zeta"))
         .arenas_mut()
         .insert(cadmpeg_core::nonblank_literal!("last"), vec![record()]);
     let ctx = cadmpeg_core::decode::test_support::service_decode_context();
@@ -59,12 +61,12 @@ fn committed_native_cache_keeps_paths_when_earlier_map_keys_are_inserted() {
         .state
         .base
         .native
-        .namespace_mut(crate::codec_id!("alpha"));
+        .namespace_any_mut(crate::codec_id!("alpha"));
     session
         .state
         .base
         .native
-        .namespace_mut(crate::codec_id!("zeta"))
+        .namespace_any_mut(crate::codec_id!("zeta"))
         .arenas_mut()
         .insert(cadmpeg_core::nonblank_literal!("first"), Vec::new());
     assert!(session.contains(target).unwrap());
@@ -80,7 +82,7 @@ fn committed_native_cache_checks_identity_after_path_hash_matches() {
     let missing = "test:native:record#absent";
     let mut ir = CadIr::empty();
     ir.native
-        .namespace_mut(crate::codec_id!("native"))
+        .namespace_any_mut(crate::codec_id!("native"))
         .arenas_mut()
         .insert(
             cadmpeg_core::nonblank_literal!("records"),

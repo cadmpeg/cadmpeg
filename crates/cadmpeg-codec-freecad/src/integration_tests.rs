@@ -206,7 +206,7 @@ fn typed_graph_pipeline_builds_mutates_writes_and_reloads_side_entries() {
         .and_then(|plan| plan.write_to(&mut bytes))
         .unwrap();
     let round_trip = decode(bytes);
-    let namespace = round_trip.ir().native.namespace("fcstd").unwrap();
+    let namespace = round_trip.ir().native.namespace_any("fcstd").unwrap();
     let entries = namespace
         .arena_as::<crate::native::EntryRecord>("entries")
         .unwrap();
@@ -245,7 +245,7 @@ fn compatibility_and_refusal_pipeline_keeps_states_atomic() {
     assert!(result
         .ir()
         .native
-        .namespace("fcstd")
+        .namespace_any("fcstd")
         .unwrap()
         .arenas()
         .contains_key("physical_ledger"));

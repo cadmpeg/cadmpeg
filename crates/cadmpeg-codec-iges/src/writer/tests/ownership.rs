@@ -343,7 +343,10 @@ fn topology_owned_curve_without_a_role_is_support_of_its_edge() {
     for curve in &mut ir.geometry.curves {
         curve.source_object = None;
     }
-    let ownership = super::super::ownership::SourceOwnership::build(&ir);
+    let ownership = super::super::ownership::SourceOwnership::build(
+        cadmpeg_ir::codec::Codec::native_token(&crate::IgesCodec),
+        &ir,
+    );
     assert!(ownership.topology_status(None).is_physically_dependent());
     assert!(!ownership.status(None).is_physically_dependent());
     let generated = crate::writer::tests::synthesize(&ir, IgesVersion::V5_3).unwrap();

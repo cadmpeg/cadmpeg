@@ -26,6 +26,7 @@ use cadmpeg_ir::design::options::{Boolean, BooleanOp};
 use cadmpeg_ir::design::parameter::{DesignParameter, ParameterDefinition};
 use cadmpeg_ir::document::{ArenaName, CadIr};
 use cadmpeg_ir::ids::ProductDefinitionId;
+use cadmpeg_ir::native::NativeToken;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::report::strictness::Strictness;
 use cadmpeg_ir::schema::EntityKind;
@@ -106,13 +107,14 @@ impl Patch {
 /// source, written into the document's native records.
 pub(crate) fn patch(
     ctx: &DecodeContext<'_>,
+    token: NativeToken,
     ir: &CadIr,
     image: &RetainedImage<'_>,
 ) -> Result<Patch, CodecError> {
-    let source = image.baseline(ctx)?;
+    let source = image.baseline(ctx, token)?;
     let stored = source.comparison(ctx)?.ir();
     let source = source.read.clone();
-    let native = native_records(ctx, ir)?;
+    let native = native_records(ctx, token, ir)?;
     let written = ir.clone();
     if ir.design == stored.design {
         return Ok(Patch {
@@ -131,6 +133,7 @@ pub(crate) fn patch(
     let replayed = stored.clone();
     let mut patcher = Patcher {
         ctx,
+        token,
         read: ir,
         stored,
         image,
@@ -159,14 +162,15 @@ pub(crate) fn patch(
 /// records, or with none where it is `synthesized`.
 pub(crate) fn unpatched(
     ctx: &DecodeContext<'_>,
+    token: NativeToken,
     ir: &CadIr,
     synthesized: bool,
 ) -> Result<Patch, CodecError> {
     let mut written = ir.clone();
     if synthesized {
-        written.native.0.remove("sldprt");
+        written.native.own_remove(token);
     }
-    let native = native_records(ctx, &written)?;
+    let native = native_records(ctx, token, &written)?;
     Ok(Patch {
         ir: written,
         read: DesignRead::default(),
@@ -181,9 +185,13 @@ pub(crate) fn unpatched(
 }
 
 /// The native records of `ir`.
-fn native_records(ctx: &DecodeContext<'_>, ir: &CadIr) -> Result<Option<SldprtNative>, CodecError> {
+fn native_records(
+    ctx: &DecodeContext<'_>,
+    token: NativeToken,
+    ir: &CadIr,
+) -> Result<Option<SldprtNative>, CodecError> {
     ir.native
-        .namespace("sldprt")
+        .own(token)
         .map(|namespace| SldprtNative::load_in(ctx, namespace, ir.tolerances.linear))
         .transpose()
         .map_err(CodecError::from)
@@ -229,6 +237,7 @@ impl From<EditError> for Unwritable {
 
 pub(super) struct Patcher<'a> {
     ctx: &'a DecodeContext<'a>,
+    token: NativeToken,
     /// The document of the write.
     read: &'a CadIr,
     /// The decode of its retained source.
@@ -466,7 +475,7 @@ impl Patcher<'_> {
         self.losses.extend(dropped_losses(&dropped));
         let expected = (!self.edits.is_empty()).then(|| {
             let rewritten = self.read.geometry != self.stored.geometry
-                || self.read.native.namespace("sldprt") != self.stored.native.namespace("sldprt")
+                || self.read.native.own(self.token) != self.stored.native.own(self.token)
                 || self
                     .edits
                     .iter()
