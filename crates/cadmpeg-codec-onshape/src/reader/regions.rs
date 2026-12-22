@@ -1343,7 +1343,7 @@ fn walk_boundary(
     let outline: Vec<&Edge> = edges.iter().chain(&closing).collect();
     budget.work(curves.len().checked_mul(outline.len()).ok_or(BUDGET_LOSS)?)?;
     for curve in &curves {
-        if conic_enters(curve, &outline, &on_boundary, &inside, roundoff)? {
+        if conic_enters(curve, &outline, on_boundary, inside, roundoff)? {
             return Ok(false);
         }
     }
