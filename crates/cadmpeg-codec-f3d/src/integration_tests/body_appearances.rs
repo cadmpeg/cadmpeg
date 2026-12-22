@@ -46,10 +46,7 @@ fn a_painted_face_leaves_the_appearance_of_its_body() {
 
 #[test]
 fn a_feature_appearance_leaves_the_appearance_of_the_body() {
-    let bytes = f3d_with_appearance_record(
-        &synthetic_geometry_smbh(),
-        FEATURE_APPEARANCE,
-        OTHER_VISUAL,
-    );
+    let bytes =
+        f3d_with_appearance_record(&synthetic_geometry_smbh(), FEATURE_APPEARANCE, OTHER_VISUAL);
     assert_eq!(body_visuals(bytes), [BODY_VISUAL]);
 }

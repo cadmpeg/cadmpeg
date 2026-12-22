@@ -46,11 +46,20 @@ pub(crate) const FEATURE_APPEARANCE: RecordType = RecordType {
     version: 0,
 };
 
+/// Type GUID, base type GUID, version, module, and entities.
+type TypeRow = (
+    &'static str,
+    &'static str,
+    u32,
+    &'static str,
+    &'static [u64],
+);
+
 /// A generated Design stream with its type rows and primary record index.
 struct Design {
     bulk: Vec<u8>,
     records: Vec<(u64, u64)>,
-    types: Vec<(&'static str, &'static str, u32, &'static str, &'static [u64])>,
+    types: Vec<TypeRow>,
 }
 
 impl Design {
