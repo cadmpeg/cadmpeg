@@ -443,13 +443,10 @@ fn bind_with_hole(picks: &[u64]) -> Bound {
 #[test]
 fn closed_rings_replace_a_transition_that_also_covers_their_hole() {
     let bound = bind_with_hole(&[BOTTOM, SQUARE[0].0]);
-    let [SketchProfileRegion::Trimmed {
-        hole_boundaries, ..
-    }] = bound.regions()
-    else {
-        panic!("one trimmed region: {:?}", bound.profile);
-    };
-    assert_eq!(hole_boundaries.len(), 1);
+    assert_eq!(
+        bound.regions(),
+        [SketchProfileRegion::loops(0, vec![1]).unwrap()]
+    );
     assert!(bound.losses.is_empty(), "{:?}", bound.losses);
 }
 
@@ -563,5 +560,36 @@ fn an_unlisted_loop_is_the_hole_of_an_open_ring_that_lost_its_hole() {
         assert_eq!(lost_hole.regions(), &divided[..1]);
         assert!(lost_hole.holds(F3dLossCode::FeatureProfileTransitionRegionAssumed));
         assert!(!lost_hole.holds(F3dLossCode::FeatureProfileRegionDivisionAssumed));
+    }
+}
+
+/// The transition shows the stored hole of an open ring, or the unlisted loop
+/// that stands for a lost one, as a loop of its own.
+#[test]
+fn a_shown_hole_of_an_open_ring_stays_out_of_the_profile() {
+    let mut segments = RECTANGLE.to_vec();
+    segments.extend(SQUARE);
+    let outer = RECTANGLE.map(|(id, ..)| (id, [1, 1]));
+    let held = SQUARE.map(|(id, ..)| (id, [1, 1]));
+    let lost = [(DIVIDER, [1, 1])];
+    for form in [Form::Counted, Form::Group] {
+        for stored in [
+            [(0, false, &LEFT_PART[..]), (0, true, &held[..])],
+            [(0, false, &outer[..]), (0, true, &lost[..])],
+        ] {
+            let bound = bind_form(
+                form,
+                &segments,
+                &[&RECTANGLE, &SQUARE],
+                &stored,
+                &[BOTTOM, SQUARE[0].0],
+            );
+            assert_eq!(
+                bound.regions(),
+                [SketchProfileRegion::loops(0, vec![1]).unwrap()]
+            );
+            assert!(bound.holds(F3dLossCode::FeatureProfileTransitionRegionAssumed));
+            assert!(!bound.holds(F3dLossCode::FeatureProfileRegionDivisionAssumed));
+        }
     }
 }
