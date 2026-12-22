@@ -1,0 +1,98 @@
+name: Crate saves
+
+# Builds the workspace crates below a codec, for the test jobs in ci.yml that
+# reuse them. It is a separate workflow so that a save does not wait behind the
+# running CI run of `main`, and a failed save does not fail one.
+on:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+  actions: write # Deletes a codec's older saves.
+
+env:
+  CARGO_TERM_COLOR: always
+  # Part of the key: the same values as in ci.yml.
+  CARGO_INCREMENTAL: 0
+  CARGO_PROFILE_DEV_DEBUG: 0
+  CARGO_PROFILE_TEST_DEBUG: 0
+
+jobs:
+  save:
+    name: save the crates below ${{ matrix.codec }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        # The codecs whose test jobs reuse crates. Any other codec's key finds no save.
+        codec: [f3d, sldprt]
+    concurrency:
+      group: crate-saves-${{ matrix.codec }}
+    env:
+      # The selection of ci_scope.py for a change to this codec alone.
+      CI_PACKAGES: '["cadmpeg","cadmpeg-codec-${{ matrix.codec }}","cadmpeg-registry"]'
+      CI_CODEC_FEATURES: '["${{ matrix.codec }}"]'
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7.0.1
+
+      - name: Install pinned toolchain
+        uses: ./.github/actions/pinned-rust
+
+      - name: Hash the Cargo profiles
+        id: profiles
+        uses: ./.github/actions/cargo-profile-key
+
+      - name: Cache cargo registry and target
+        uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: stable
+          prefix-key: v0-rust-${{ steps.profiles.outputs.hash }}
+          save-if: false
+
+      - name: Match cargo's job count to the runner
+        uses: ./.github/actions/cargo-job-count
+
+      - name: Key the crates
+        id: crates
+        run: python3 scripts/ci_crate_reuse.py key >> "$GITHUB_OUTPUT"
+
+      - name: Look for the save
+        id: found
+        uses: actions/cache/restore@v6
+        with:
+          path: |
+            target/debug/.fingerprint
+            target/debug/build
+            target/debug/deps
+          key: ${{ steps.crates.outputs.key }}
+          lookup-only: true
+
+      - name: Build the crates
+        if: steps.found.outputs.cache-hit != 'true'
+        # The Cargo command of the CLI shard, so that both build the same units.
+        run: |
+          python3 scripts/ci_crate_reuse.py isolate
+          python3 scripts/ci_cargo.py test --no-run --bins --tests
+          python3 scripts/ci_crate_reuse.py prune
+
+      - name: Save the crates
+        if: steps.found.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6
+        with:
+          path: |
+            target/debug/.fingerprint
+            target/debug/build
+            target/debug/deps
+          key: ${{ steps.crates.outputs.key }}
+
+      - name: Delete the codec's older saves
+        if: steps.found.outputs.cache-hit != 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          KEY: ${{ steps.crates.outputs.key }}
+        run: |
+          gh cache list --ref "$GITHUB_REF" --key "crates-${{ matrix.codec }}-" --json id,key \
+            --jq '.[] | select(.key != env.KEY) | .id' | xargs -r -n1 gh cache delete

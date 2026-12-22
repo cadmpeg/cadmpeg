@@ -171,6 +171,9 @@ def finish(binary: Binary, now: float, timed_out: bool) -> None:
 
 def run(binaries: list[Binary], jobs: int) -> int:
     """Run the binaries with at most `jobs` at a time; return the exit status."""
+    if not binaries:
+        print('No built binary has a test.')
+        return 1
     env = {
         **os.environ,
         'RUSTC_BOOTSTRAP': '1',
