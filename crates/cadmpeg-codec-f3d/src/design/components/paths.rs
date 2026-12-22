@@ -12,6 +12,20 @@ use crate::records::feature::assembly_features::DesignComponentOccurrence;
 use crate::records::feature::scope::DesignParameterScope;
 use crate::records::feature::scope_joint::OperandContainer;
 
+/// The occurrence chain that closes `path`, outermost first, without the root
+/// instances of its stream that stand in front of it.
+pub(crate) fn occurrence_chain(
+    path: &DesignComponentPath,
+    root_instances: &BTreeSet<u64>,
+) -> Option<Vec<u64>> {
+    let mut chain = super::closing_references(path)?;
+    let outermost = chain
+        .iter()
+        .position(|record| !root_instances.contains(record))?;
+    chain.drain(..outermost);
+    Some(chain)
+}
+
 /// The component-path carriers whose stored occurrence chain is superseded, by
 /// Design stream and carrier record.
 ///
@@ -40,7 +54,7 @@ pub(crate) fn superseded_paths<'a>(
         .filter_map(|path| {
             let stream = crate::ids::native_stream(&path.id)?;
             let components = components.get(stream)?;
-            let chain = super::closing_occurrence_path(path)?.records()?;
+            let chain = occurrence_chain(path, &components.root_instances)?;
             let mut container = components
                 .roots
                 .get(&components.root_component?)?

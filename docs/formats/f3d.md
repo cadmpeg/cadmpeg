@@ -346,7 +346,7 @@ A local occurrence chain is superseded when each of its references names a local
 
 A component-path record closes in one of two forms after the counted references. The plain form stores the two closing references directly. The tagged form stores a tag byte other than `0` and `1`, a u32 count, that many u32 values, and one reference, followed by the two closing references; it occurs only in a stream with serializer magic `1234`. The byte after the counted references selects the form: `0` or `1` is the presence byte of the first closing reference. A stream with serializer magic `1234` can hold records of both forms.
 
-A local component path can contain a local reference to the Design stream's `rootInstance` record in any position. That record binds the stream's unique root component and names the root frame. The remaining elements identify the target and its containing carriers.
+A local component path can contain a local reference to the Design stream's `rootInstance` record in any position. That record binds the stream's unique root component and names the root frame. The remaining elements identify the target and its containing carriers. In the closing run, references to such a record in front of the first carrier name the root frame, and the occurrence chain starts after them.
 
 The stored matrix is the instance's world pose in centimetres. The instance's local placement is `inverse(W(parent)) * pose`, where `W(parent)` is the world transform of the containing instance. Parent and child world poses share the same Design frame. A target in the document's root component has an identity parent frame.
 
