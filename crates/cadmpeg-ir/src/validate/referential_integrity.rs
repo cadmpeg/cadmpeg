@@ -306,7 +306,7 @@ fn check_arena_threshold<T: EntitySchema + Sync>(
     parallel_threshold: usize,
     chunk_records: usize,
 ) -> Result<(), cadmpeg_core::CodecError> {
-    let workers = cadmpeg_core::parallelism().min(4);
+    let workers = cadmpeg_core::parallelism();
     let Some(par_index) = targets
         .sync_index
         .filter(|_| entities.len() >= parallel_threshold && workers >= 2)

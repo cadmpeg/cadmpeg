@@ -314,7 +314,10 @@ pub(super) fn visit_histories_with_topology<J: Send, R: Send + Default>(
                     workers
                 }
                 .min(chunk_count);
-                let pipeline_single = to_warm.len() == 1 && chunk_workers >= 2;
+                let pipeline_single = to_warm.len() == 1
+                    && chunk_workers >= 2
+                    && chunk_count >= 3
+                    && to_warm[0].1 >= 64;
                 let warm_single = if pipeline_single {
                     Some(to_warm[0])
                 } else {
@@ -551,21 +554,52 @@ pub(super) fn visit_histories_with_topology_ctx<J: Sync, R: Send + Default>(
             ..
         } = plan_topology_chunks(histories, jobs);
         if chunks.len() > 1 {
-            warm_history_checkpoints(histories, &checkpoint_warm);
+            let to_warm = histories_needing_warm(histories, &checkpoint_warm);
+            let chunk_count = chunks.len();
             let chunk_workers = if max_history_len > 128 {
                 workers.min(8)
             } else {
                 workers
             }
-            .min(chunks.len());
-            let forks = ctx.fork_each(chunk_workers, &chunks, |local_ctx, chunk| {
-                let mut result = R::default();
-                run_chunk(local_ctx, chunk, &mut result);
-                if local_ctx.resource_refusal().is_some() {
-                    return None;
+            .min(chunk_count);
+            let pipeline_single =
+                to_warm.len() == 1 && chunk_workers >= 2 && chunk_count >= 3 && to_warm[0].1 >= 64;
+            let warm_single = if pipeline_single {
+                Some(to_warm[0])
+            } else {
+                if !to_warm.is_empty() {
+                    warm_history_checkpoints(histories, &checkpoint_warm);
                 }
-                Some(result)
-            });
+                None
+            };
+            let forks = if let Some((warm_h, max_rank)) = warm_single {
+                crate::scoped::scope(|scope| {
+                    let producer = scope.spawn(|| {
+                        if let Some(history) = histories.get(warm_h) {
+                            history.warm_checkpoints_streaming(max_rank, |_| {});
+                        }
+                    });
+                    let forks = ctx.fork_each(chunk_workers, &chunks, |local_ctx, chunk| {
+                        let mut result = R::default();
+                        run_chunk(local_ctx, chunk, &mut result);
+                        if local_ctx.resource_refusal().is_some() {
+                            return None;
+                        }
+                        Some(result)
+                    });
+                    drop(producer.join());
+                    forks
+                })
+            } else {
+                ctx.fork_each(chunk_workers, &chunks, |local_ctx, chunk| {
+                    let mut result = R::default();
+                    run_chunk(local_ctx, chunk, &mut result);
+                    if local_ctx.resource_refusal().is_some() {
+                        return None;
+                    }
+                    Some(result)
+                })
+            };
             let mut forks = forks.into_iter();
             let mut out = Vec::with_capacity(chunks.len());
             let mut fell_back = false;
@@ -643,30 +677,6 @@ pub(super) fn visit_state_groups_oldest_first<J>(
         visit(histories.get(), history_index, state_index, group);
         histories.retain(history_index, state_index);
     }
-}
-
-/// Visit `(history index, state index, job)` entries oldest first within each
-/// history and keep only the visited state materialized after each visit.
-pub(super) fn visit_states_oldest_first<J>(
-    histories: &mut [AsmHistory],
-    jobs: Vec<(usize, usize, J)>,
-    mut visit: impl FnMut(&AsmHistory, &AsmDeltaState, J),
-) {
-    visit_state_groups_oldest_first(
-        BindingHistories::Release(histories),
-        jobs,
-        |histories, history_index, state_index, group| {
-            let Some(history) = histories.get(history_index) else {
-                return;
-            };
-            let Some(state) = history.states().get(state_index) else {
-                return;
-            };
-            for job in group {
-                visit(history, state, job);
-            }
-        },
-    );
 }
 
 pub(super) fn history_state_indexes(
