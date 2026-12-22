@@ -1,8 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Targets proved from body entries and ordered feature effects.
 
-use std::collections::BTreeMap;
-
 use cadmpeg_core::body_count::{single_body_before, BodyEffect};
 use cadmpeg_ir::design::feature::FeatureOperation;
 use cadmpeg_ir::design::options::Targets;
@@ -10,13 +8,10 @@ use cadmpeg_ir::document::CadIr;
 
 use crate::features::{feature_id, Kind, Listed};
 
-pub(crate) fn project(
-    listed: &[Listed],
-    creator: Option<&str>,
-    names: &BTreeMap<u32, String>,
-    ir: &mut CadIr,
-) {
-    let proved = proofs(listed, creator, names);
+/// State the target of each Boolean feature and hole of a document that has one
+/// design body in its final state.
+pub(crate) fn project(listed: &[Listed], ir: &mut CadIr) {
+    let proved = proofs(listed);
     for (entry, single) in listed.iter().zip(proved) {
         if !single || entry.suppressed != Some(false) {
             continue;
@@ -49,35 +44,17 @@ pub(crate) fn project(
     }
 }
 
-/// Whether each listed feature has the sole design body as its input.
-///
-/// `creator` names the feature that creates the first design body. Without
-/// it, the first feature that can change a body creates the body.
-fn proofs(listed: &[Listed], creator: Option<&str>, names: &BTreeMap<u32, String>) -> Vec<bool> {
-    let unproved = vec![false; listed.len()];
-    let first = match creator {
-        Some(creator) => {
-            let mut named = listed.iter().enumerate().filter(|(_, entry)| {
-                names
-                    .get(&entry.object)
-                    .is_some_and(|name| name.as_str() == creator)
-            });
-            match (named.next(), named.next()) {
-                (Some((index, _)), None) => Some(index),
-                _ => None,
-            }
-        }
-        None => listed
-            .iter()
-            .position(|entry| effect(entry) != BodyEffect::None),
-    };
-    let Some(first) = first.filter(|index| creates_body(&listed[*index])) else {
-        return unproved;
+/// Whether each listed feature has the sole design body as its input. The
+/// first feature that can change a body creates that body.
+fn proofs(listed: &[Listed]) -> Vec<bool> {
+    let Some(first) = listed
+        .iter()
+        .position(|entry| effect(entry) != BodyEffect::None)
+        .filter(|index| creates_body(&listed[*index]))
+    else {
+        return vec![false; listed.len()];
     };
     let mut effects = listed.iter().map(effect).collect::<Vec<_>>();
-    if effects[first] == BodyEffect::None {
-        return unproved;
-    }
     effects[first] = BodyEffect::First;
     // A join, pattern or cut of the sole design body keeps that body: a
     // separate design body has an entry of its own. An unknown later feature
@@ -167,29 +144,15 @@ mod tests {
             suppressed: Some(false),
         })
         .collect::<Vec<_>>();
-        let names = [(0, "First".to_owned())].into_iter().collect();
-        assert_eq!(
-            super::proofs(&listed, Some("First"), &names),
-            [false, true, true, true]
-        );
-        assert_eq!(
-            super::proofs(&listed, None, &names),
-            [false, true, true, true]
-        );
+        assert_eq!(super::proofs(&listed), [false, true, true, true]);
         let mut later = listed.clone();
         later[3].kind =
             crate::features::Kind::Function(Some("JMBodyStateToggleAssocFunction".to_owned()));
-        assert_eq!(
-            super::proofs(&later, None, &names),
-            [false, true, false, false]
-        );
+        assert_eq!(super::proofs(&later), [false, true, false, false]);
         later[3].suppressed = Some(true);
-        assert_eq!(
-            super::proofs(&later, None, &names),
-            [false, true, true, true]
-        );
+        assert_eq!(super::proofs(&later), [false, true, true, true]);
         let mut cut_first = listed;
         cut_first.swap(0, 2);
-        assert_eq!(super::proofs(&cut_first, None, &names), [false; 4]);
+        assert_eq!(super::proofs(&cut_first), [false; 4]);
     }
 }

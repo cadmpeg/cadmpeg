@@ -1850,7 +1850,7 @@ are little-endian.
 | 28 | `u32` feature name count `n` |
 | 32 | feature name: `n` UTF-16LE code units, ending with one NUL code unit |
 
-The feature name is the name of the feature that created the body. The
+The feature name is an internal name of the feature that created the body. The
 entry continues after the feature name. Offsets below count from the end of
 the feature name, `32 + 2n`.
 
@@ -1879,13 +1879,13 @@ target is all bodies in the input state when that state has one design body.
 The decoder states this target when no feature is rolled back and one of these
 conditions holds:
 
-- The stream has one body entry, its kind is 1, and its feature name names one
-  listed feature.
+- The stream has one body entry and its kind is 1.
 - The stream has no body entry, and the document stores one body, in one
-  region, without the construction role. The first listed feature that can
-  change a body is the creator.
+  region, without the construction role.
 
-The creator is an active protrusion, base tab or base contour flange. A
+The creator is the first active listed feature that can change a body. It is a
+protrusion, base tab or base contour flange. The feature name of a body entry
+is not the item name of a listed feature (§4.3) and does not find the creator. A
 protrusion or a pattern after the creator keeps one design body when its input
 state has one design body and no later active feature has an unread effect on
 bodies. A cut, hole or thin wall can divide a body, but one design body in the

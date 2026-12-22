@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 #![allow(clippy::unwrap_used)]
 
-use std::collections::BTreeMap;
 use std::io::Cursor;
 
 use cadmpeg_ir::codec::{Codec, DecodeOptions};
@@ -62,8 +61,7 @@ fn join_and_cut_targets_use_the_shared_input_body_proof() {
                 suppressed: Some(false),
             },
         ];
-        let names = BTreeMap::from([(0, "First".to_owned())]);
-        crate::body_targets::project(&listed, Some("First"), &names, &mut ir);
+        crate::body_targets::project(&listed, &mut ir);
         let FeatureOperation::Extrude(op) = &ir.design.features[0].definition.operation else {
             panic!("expected extrusion");
         };

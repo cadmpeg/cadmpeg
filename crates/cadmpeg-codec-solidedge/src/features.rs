@@ -918,13 +918,19 @@ pub(crate) fn project<'a>(
         }
     };
     let mut notes = Vec::new();
+    let wanted: BTreeSet<u32> = listed
+        .iter()
+        .filter(|entry| matches!(entry.kind, Kind::Folder(_)))
+        .map(|entry| entry.object)
+        .collect();
     let mut names = BTreeMap::new();
     let mut design_entries = DesignEntries::Absent;
     if let Some(entry) = snapshot.stream(NAMES_STREAM) {
         match snapshot.open(ctx, entry) {
             Ok(stream) => {
-                let all = listed.iter().map(|entry| entry.object).collect();
-                names = item_names(stream.window(), &all);
+                if !wanted.is_empty() {
+                    names = item_names(stream.window(), &wanted);
+                }
                 design_entries = crate::parts_lite::design_entries(stream.window());
             }
             Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
@@ -1029,14 +1035,13 @@ pub(crate) fn project<'a>(
     crate::patterns::project(&cluster, &types, &listed, ir, losses);
     crate::sketches::name_untyped_profiles(&cluster, &types, &listed, ir);
     if targets_at_end {
-        match &design_entries {
-            DesignEntries::Sole(creator) => {
-                crate::body_targets::project(&listed, Some(creator), &names, ir);
-            }
-            DesignEntries::Absent if stored.sole => {
-                crate::body_targets::project(&listed, None, &names, ir);
-            }
-            DesignEntries::Absent | DesignEntries::Unproved => {}
+        let one_design_body = match design_entries {
+            DesignEntries::Sole => true,
+            DesignEntries::Absent => stored.sole,
+            DesignEntries::Unproved => false,
+        };
+        if one_design_body {
+            crate::body_targets::project(&listed, ir);
         }
     }
     let pending = ir

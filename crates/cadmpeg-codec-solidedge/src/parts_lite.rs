@@ -68,9 +68,8 @@ pub(crate) fn entries(bytes: &[u8]) -> BTreeMap<u32, Entry> {
 pub(crate) enum DesignEntries {
     /// The stream holds no body entry.
     Absent,
-    /// All body entries state one first design body, created by the feature
-    /// of this name.
-    Sole(String),
+    /// The one body entry states the first design body.
+    Sole,
     /// The entries state another body, or one of them does not read.
     Unproved,
 }
@@ -84,11 +83,10 @@ pub(crate) fn design_entries(bytes: &[u8]) -> DesignEntries {
     let mut from = 0;
     while let Some(start) = next_entry(bytes, from, marker) {
         match View::u32_le_at(bytes, start + entry::KIND) {
-            Some(KIND_DESIGN) if found == DesignEntries::Absent => {
-                let Some(creator) = creator_name(bytes, start) else {
-                    return DesignEntries::Unproved;
-                };
-                found = DesignEntries::Sole(creator);
+            Some(KIND_DESIGN)
+                if found == DesignEntries::Absent && body_entry(bytes, start).is_some() =>
+            {
+                found = DesignEntries::Sole;
             }
             Some(KIND_DESIGN | KIND_ADDED_DESIGN | KIND_CONSTRUCTION) | None => {
                 return DesignEntries::Unproved;
@@ -98,19 +96,6 @@ pub(crate) fn design_entries(bytes: &[u8]) -> DesignEntries {
         from = start + 1;
     }
     found
-}
-
-/// The feature name of the body entry at `start`, when the entry reads.
-fn creator_name(bytes: &[u8], start: usize) -> Option<String> {
-    body_entry(bytes, start)?;
-    let count = View::u32_le_at(bytes, start.checked_add(entry::NAME_COUNT)?)?;
-    let units = usize::try_from(count).ok()?.checked_sub(1)?;
-    let at = start.checked_add(entry::LEN)?;
-    let text = bytes.get(at..at.checked_add(units.checked_mul(2)?)?)?;
-    let name = (0..units)
-        .map(|index| View::u16_le_at(text, index * 2))
-        .collect::<Option<Vec<_>>>()?;
-    String::from_utf16(&name).ok()
 }
 
 /// The start of the first entry marker at or after `from`.
@@ -226,12 +211,9 @@ mod tests {
         );
     }
     #[test]
-    fn one_design_entry_states_its_creator() {
+    fn one_design_entry_states_one_design_body() {
         let bytes = body_entry(0x0010_0800, 1, 1, "Body");
-        assert_eq!(
-            design_entries(&bytes),
-            DesignEntries::Sole("Feature_1".to_owned())
-        );
+        assert_eq!(design_entries(&bytes), DesignEntries::Sole);
         assert_eq!(design_entries(b""), DesignEntries::Absent);
     }
 
