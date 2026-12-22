@@ -136,7 +136,8 @@ pub(super) fn spine_rolling_ball_point(
         let [first, second] = payload.supports();
         let first = support_geometry(admission, index, &first.as_ref().ok_or(no_value)?.surface)?;
         let second = support_geometry(admission, index, &second.as_ref().ok_or(no_value)?.surface)?;
-        let (seed, tangent) = SpineSeeds::of(admission, index, spine)?.at(admission, index, u)?;
+        let (seed, tangent) =
+            SpineSeeds::from_spine(admission, index, spine)?.seed_at(admission, index, u)?;
         supported_section(admission, [first, second], seed, tangent, radius)
     })?
     .ok_or(no_value)?;
@@ -178,14 +179,14 @@ pub fn spine_rolling_ball_domain(
     let Some((domain, periodic, closed)) = spine_domain(admission, index, spine)? else {
         return Ok(None);
     };
-    let seeds = SpineSeeds::of(admission, index, spine)?;
+    let seeds = SpineSeeds::from_spine(admission, index, spine)?;
     let mut spine_parameters = Vec::with_capacity(points.len());
     let mut section_parameters = Vec::with_capacity(points.len());
     for point in points {
         let Some(u) = spine_parameter(admission, index, &seeds, domain, *point)? else {
             return Ok(None);
         };
-        let (seed, tangent) = seeds.at(admission, index, u)?;
+        let (seed, tangent) = seeds.seed_at(admission, index, u)?;
         let Some(section) = supported_section(admission, [first, second], seed, tangent, radius)?
         else {
             return Ok(None);
@@ -662,7 +663,7 @@ fn spine_parameter(
     point: Point3,
 ) -> Result<Option<f64>, EvaluationFailure<Point3>> {
     let plane_distance = |u: f64| -> Result<(f64, f64), EvaluationFailure<Point3>> {
-        let (seed, tangent) = seeds.at(admission, index, u)?;
+        let (seed, tangent) = seeds.seed_at(admission, index, u)?;
         let arm = difference(point, seed);
         let tangent = unit(tangent).ok_or(EvaluationFailure::NoValue)?;
         Ok((arm.dot(tangent), arm.norm()))
@@ -705,7 +706,7 @@ fn spine_parameter(
     let reach = (domain[1] - domain[0]) * SPINE_END_REACH;
     let mut past: Option<(f64, f64)> = None;
     for (end, direction) in [(domain[0], -1.0), (domain[1], 1.0)] {
-        let (_, tangent) = seeds.at(admission, index, end)?;
+        let (_, tangent) = seeds.seed_at(admission, index, end)?;
         let (along, distance) = plane_distance(end)?;
         let beyond = along * direction / tangent.norm();
         if beyond > 0.0 && beyond <= reach && past.is_none_or(|(_, nearest)| distance < nearest) {
@@ -1226,7 +1227,7 @@ enum SpineSeeds<'a> {
 }
 
 impl<'a> SpineSeeds<'a> {
-    fn of(
+    fn from_spine(
         admission: admission::EvaluationAdmission<'_, '_>,
         index: &crate::index::ModelIndex<'_>,
         spine: &'a CurveId,
@@ -1245,7 +1246,7 @@ impl<'a> SpineSeeds<'a> {
         }
     }
 
-    fn at(
+    fn seed_at(
         &self,
         admission: admission::EvaluationAdmission<'_, '_>,
         index: &crate::index::ModelIndex<'_>,
@@ -2015,7 +2016,7 @@ mod tests {
             source_object: None,
         });
         let index = crate::index::ModelIndex::new_model_only(&ir);
-        let seeds = SpineSeeds::of(EvaluationAdmission::Standard, &index, &spine).unwrap();
+        let seeds = SpineSeeds::from_spine(EvaluationAdmission::Standard, &index, &spine).unwrap();
         let parameter = |x: f64| {
             spine_parameter(
                 EvaluationAdmission::Standard,

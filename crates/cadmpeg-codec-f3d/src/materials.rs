@@ -2285,6 +2285,12 @@ enum NamedEntity {
     Several,
 }
 
+/// The first string of the candidate window that the library identifier at
+/// `library` opens: the third string before it.
+fn window_start(library: usize) -> usize {
+    library - library.min(3)
+}
+
 /// The candidate window of successive visual tokens: the three strings before
 /// the library identifier of the physical material, and every string from it
 /// to the token, which is outside the window. The identifier is the last one of
@@ -2338,7 +2344,7 @@ impl<'a> BodyNodeWindow<'a> {
     /// Opens the window of the identifier at `library`, up to `end`.
     fn open(&mut self, library: usize, end: usize) {
         self.named = Some(NamedEntity::None);
-        for index in library.saturating_sub(3)..end {
+        for index in window_start(library)..end {
             self.include(index);
         }
     }
@@ -2375,7 +2381,7 @@ fn record_node_candidate(
         .rposition(|(_, value)| value == crate::records::presentation::PHYSICAL_MATERIAL_LIBRARY_ID)
         .or_else(|| named_physical_library(read))
         .unwrap_or(0);
-    let mut named = strings[library.saturating_sub(3)..visual_index]
+    let mut named = strings[window_start(library)..visual_index]
         .iter()
         .filter_map(|(_, value)| nodes.get(&value.to_ascii_lowercase()).copied());
     let first = named.next()?;

@@ -1372,12 +1372,12 @@ type FlattenedComposites = HashMap<CurveId, (usize, (NurbsCurve, [f64; 2]))>;
 
 /// Add the poles of one more child to the `poles` that a composite holds.
 fn add_child_poles(poles: &mut usize, child: &NurbsCurve) -> Result<(), CompositeCurveError> {
-    *poles = poles.saturating_add(child.pole_count());
-    if *poles > MAX_COMPOSITE_POLES {
-        return Err(CompositeCurveError::PoleLimit {
+    *poles = poles
+        .checked_add(child.pole_count())
+        .filter(|poles| *poles <= MAX_COMPOSITE_POLES)
+        .ok_or(CompositeCurveError::PoleLimit {
             limit: MAX_COMPOSITE_POLES,
-        });
-    }
+        })?;
     Ok(())
 }
 
