@@ -158,4 +158,8 @@ fn the_design_states_the_operand_parameters_of_a_joint_on_the_joint() {
     }
     let report = cadmpeg_ir::validate::validate_neutral(&ir).unwrap();
     assert!(report.is_ok(), "findings: {:?}", report.findings);
+    let findings = crate::test_support::with_decode_context(|ctx| {
+        crate::validate::validate_native(ctx, &ir).unwrap()
+    });
+    assert!(findings.is_empty(), "findings: {findings:?}");
 }

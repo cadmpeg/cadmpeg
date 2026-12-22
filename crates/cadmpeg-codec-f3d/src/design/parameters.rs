@@ -123,8 +123,8 @@ impl Owner {
 pub(crate) enum Host {
     /// The Hole of the one Thread scope that names that Hole.
     Hole(FeatureId),
-    /// The joint of the one `Assemble` scope whose operand frame names a
-    /// `JointOrigin` scope with no timeline item.
+    /// The joint of the one decoded scope whose operand names a `JointOrigin`
+    /// scope with no timeline item.
     Joint(FeatureId),
 }
 
@@ -200,6 +200,10 @@ impl Parameter {
         }
     }
 }
+
+/// The source kinds of the placement parameters of a joint operand, in the
+/// order of their owner records.
+const OPERAND_ROLES: [&str; 4] = ["OffsetX", "OffsetY", "OffsetZ", "AngleZ"];
 
 /// The parameters that `inputs` state, in the order of their ids.
 pub(crate) fn read(
@@ -279,20 +283,26 @@ pub(crate) fn read(
                     }
                 }
             });
-            let origin = owner_record
-                .and_then(|owner| joint_origins.get(&(stream, owner.scope_record_index())));
             let bound = owner_record.and_then(|owner| {
-                let feature = features
-                    .get(&(stream, owner.scope_record_index()))
-                    .or_else(|| origin.map(|(feature, _)| feature))?;
-                Some((owner, feature))
+                let feature = features.get(&(stream, owner.scope_record_index()))?;
+                Some((owner.local_ordinal(), feature))
             });
+            let operand = owner_record.and_then(|owner| {
+                let (feature, joint) =
+                    joint_origins.get(&(stream, owner.scope_record_index()))?;
+                let role = (0..)
+                    .zip(OPERAND_ROLES)
+                    .find(|(_, role)| *role == record.source_kind_str())?
+                    .0;
+                Some((role, feature, joint))
+            });
+            let bound = bound.or_else(|| operand.map(|(role, feature, _)| (role, feature)));
             let host = owner_record
                 .and_then(|owner| hole_threads.get(&(stream, owner.scope_record_index())))
                 .and_then(|&hole| features.get(&(stream, hole)))
                 .cloned()
                 .map(Host::Hole)
-                .or_else(|| origin.map(|(_, joint)| Host::Joint(joint.clone())));
+                .or_else(|| operand.map(|(_, _, joint)| Host::Joint(joint.clone())));
             let owner = match (record.owner_record_index(), bound) {
                 (_, Some((_, feature))) => Owner::Feature(feature.clone()),
                 (Some(index), None) => Owner::Unresolved(index),
@@ -313,7 +323,7 @@ pub(crate) fn read(
                 id: crate::record_ids::neutral_parameter_id(record),
                 record: record.id.clone(),
                 owner,
-                ordinal: bound.map_or(record.source_ordinal, |(owner, _)| owner.local_ordinal()),
+                ordinal: bound.map_or(record.source_ordinal, |(ordinal, _)| ordinal),
                 name: record.name().to_owned(),
                 expression: record.expression().to_owned(),
                 value,
@@ -392,17 +402,12 @@ fn hole_threads(scopes: &[DesignParameterScope]) -> HashMap<(&str, u32), u32> {
         .collect()
 }
 
-/// The one `Assemble` record that names each `JointOrigin` scope of its
-/// stream by an operand frame or as its datum envelope, by the stream and the
-/// `JointOrigin` scope.
-fn operand_origins(
-    scopes: &[DesignParameterScope],
-) -> Vec<((&str, &DesignParameterScope), u32)> {
-    let mut joints = HashMap::<(&str, u32), HashSet<u32>>::new();
-    for joint in scopes
-        .iter()
-        .filter(|scope| scope.kind() == DesignFeatureKind::Assemble)
-    {
+/// The `Assemble` record that names each `JointOrigin` scope of its stream by
+/// an operand frame or as its datum envelope, where no other decoded joint
+/// scope does, by the stream and the `JointOrigin` scope.
+fn operand_origins(scopes: &[DesignParameterScope]) -> Vec<((&str, &DesignParameterScope), u32)> {
+    let mut joints = HashMap::<(&str, u32), HashMap<u32, DesignFeatureKind>>::new();
+    for joint in scopes {
         let (Some(stream), Some(alignment)) =
             (native_stream(&joint.id), joint.assembly_alignment())
         else {
@@ -418,7 +423,7 @@ fn operand_origins(
             joints
                 .entry((stream, origin))
                 .or_default()
-                .insert(joint.record_index);
+                .insert(joint.record_index, joint.kind());
         }
     }
     scopes
@@ -429,7 +434,9 @@ fn operand_origins(
             let joints = joints.get(&(stream, origin.record_index))?;
             let mut joints = joints.iter();
             match (joints.next(), joints.next()) {
-                (Some(&joint), None) => Some(((stream, origin), joint)),
+                (Some((&joint, DesignFeatureKind::Assemble)), None) => {
+                    Some(((stream, origin), joint))
+                }
                 _ => None,
             }
         })
@@ -439,11 +446,14 @@ fn operand_origins(
 /// Bind the names in each expression. A name is that of a parameter of the
 /// same owner, else of the document, else of the one earlier feature that has
 /// a parameter of that name. A unique model name also binds without an
-/// earlier owner, but never across streams or past a shadowing ambiguity.
+/// earlier owner, but never across streams or past a shadowing ambiguity. The
+/// name of a placement parameter of a joint operand binds only where no other
+/// feature has a parameter of that name.
 fn bind_names(parameters: &mut [Parameter], feature_order: &HashMap<FeatureId, u64>) {
     let mut document = HashMap::<(&str, &str), Option<usize>>::new();
     let mut local = HashMap::<(&str, &FeatureId, &str), Option<usize>>::new();
     let mut owned = HashMap::<(&str, &str), Vec<usize>>::new();
+    let mut operands = HashMap::<(&str, &str), Vec<usize>>::new();
     for (index, parameter) in parameters.iter().enumerate() {
         let Some(stream) = native_stream(&parameter.record) else {
             continue;
@@ -455,7 +465,11 @@ fn bind_names(parameters: &mut [Parameter], feature_order: &HashMap<FeatureId, u
                     .entry((stream, feature, name))
                     .and_modify(|found| *found = None)
                     .or_insert(Some(index));
-                owned.entry((stream, name)).or_default().push(index);
+                let candidates = match parameter.host {
+                    Some(Host::Joint(_)) => &mut operands,
+                    Some(Host::Hole(_)) | None => &mut owned,
+                };
+                candidates.entry((stream, name)).or_default().push(index);
             }
             Owner::Document => {
                 document
@@ -472,7 +486,7 @@ fn bind_names(parameters: &mut [Parameter], feature_order: &HashMap<FeatureId, u
             .feature()
             .and_then(|owner| feature_order.get(owner))
     };
-    for candidates in owned.values_mut() {
+    for candidates in owned.values_mut().chain(operands.values_mut()) {
         candidates.sort_unstable_by_key(|&index| {
             let position = order(index);
             (position.is_none(), position)
@@ -498,7 +512,9 @@ fn bind_names(parameters: &mut [Parameter], feature_order: &HashMap<FeatureId, u
                     .or_else(|| document.get(&(stream, name)))
                     .copied()
                     .unwrap_or_else(|| {
-                        let candidates = owned.get(&(stream, name))?;
+                        let candidates = owned
+                            .get(&(stream, name))
+                            .or_else(|| operands.get(&(stream, name)))?;
                         let first = *candidates.first()?;
                         if let Some(&second) = candidates.get(1) {
                             let consumer = feature_order.get(owner?)?;

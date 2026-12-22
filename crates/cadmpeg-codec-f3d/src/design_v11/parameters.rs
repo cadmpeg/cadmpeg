@@ -3,10 +3,11 @@
 //!
 //! A parameter of the design is a parameter of the scope of the document
 //! that holds it: a model parameter owned by the feature of a timeline item,
-//! or a user parameter. A model parameter whose owner is unresolved or is a
-//! feature with no timeline item, a parameter with a blank name, and a
-//! parameter of a document with no scope of its own are no parameters of the
-//! design, and one loss per class names them. Its value is the number its
+//! or a user parameter. A parameter of a companion scope with no timeline item
+//! is a parameter of the feature that uses the scope. Another model parameter
+//! whose owner is unresolved or is a feature with no timeline item, a
+//! parameter with a blank name, and a parameter of a document with no scope of
+//! its own are no parameters of the design, and one loss per class names them. Its value is the number its
 //! record stores, in canonical units. Typed Fusion arithmetic becomes a
 //! neutral tree. Other expressions keep the source text and each resolved
 //! reference. The parameter of a driven dimension is `Driven`. Its value is the
@@ -210,7 +211,7 @@ pub(crate) fn project(
         .collect::<Vec<_>>();
     if !joint_origins.is_empty() {
         losses.push(F3dLossCode::ParameterJointOriginOwnerAssumed.note(format!(
-            "{} model parameter(s) of joint origin(s) with no timeline item are assumed to be parameters of the joint whose operand frame names the joint origin: {}",
+            "{} model parameter(s) of joint origin(s) with no timeline item are assumed to be parameters of the one decoded joint whose operand names the joint origin: {}",
             joint_origins.len(),
             joint_origins.join(" ")
         )));

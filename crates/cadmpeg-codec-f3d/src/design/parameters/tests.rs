@@ -14,6 +14,16 @@ fn parameter(
     owner: Option<u32>,
 ) -> DesignParameter {
     let kind = owner.map_or("User Parameter", |_| "AlongDistance");
+    parameter_of_kind(kind, record_index, name, expression, owner)
+}
+
+fn parameter_of_kind(
+    kind: &str,
+    record_index: u32,
+    name: &str,
+    expression: &str,
+    owner: Option<u32>,
+) -> DesignParameter {
     DesignParameter::try_from(DesignParameterDraft {
         id: format!("f3d:Design/BulkStream.dat:design-parameter#{record_index}"),
         byte_offset: 0,
@@ -331,15 +341,15 @@ mod joint_origins {
         origin
     }
 
-    fn owner(record: u32, scope: u32) -> DesignParameterOwner {
+    fn owner(record: u32, scope: u32, local_ordinal: u32) -> DesignParameterOwner {
         DesignParameterOwner::try_from(DesignParameterOwnerWire {
             id: format!("f3d:Design/BulkStream.dat:design-parameter-owner#{record}"),
             byte_offset: 0,
-            frame_length: 99,
+            frame_length: if scope == 0 { 68 } else { 99 },
             class_tag: "302".to_owned().try_into().unwrap(),
             record_index: record,
             scope_record_index: scope,
-            local_ordinal: 0,
+            local_ordinal,
             evaluated_value: 2.0,
             evaluated_value_offset: 40,
             parameter_record_index: record - 1,
@@ -350,18 +360,27 @@ mod joint_origins {
         .unwrap()
     }
 
-    /// The parameters of `owned`, each a name, an expression, and the scope
-    /// that lists its owner record, where the timeline holds `listed`.
+    /// The parameters of `owned`, each a source kind, a name, an expression,
+    /// and the scope that lists its owner record at `local_ordinal`, where the
+    /// timeline holds `listed`.
     fn stated(
         scopes: &[DesignParameterScope],
         listed: &[DesignParameterScope],
-        owned: &[(&str, &str, u32)],
+        local_ordinal: u32,
+        owned: &[(&str, &str, &str, u32)],
     ) -> Vec<Parameter> {
         let mut parameters = Vec::new();
         let mut owners = Vec::new();
-        for (record, (name, expression, scope)) in (101..).step_by(10).zip(owned) {
-            parameters.push(super::parameter(record, name, expression, Some(record + 1)));
-            owners.push(owner(record + 1, *scope));
+        for (record, (kind, name, expression, scope)) in (101..).step_by(10).zip(owned) {
+            let owner_record = Some(record + 1);
+            parameters.push(super::parameter_of_kind(
+                kind,
+                record,
+                name,
+                expression,
+                owner_record,
+            ));
+            owners.push(owner(record + 1, *scope, local_ordinal));
         }
         let timelines = synthetic_feature_timelines(listed);
         read(
@@ -381,7 +400,7 @@ mod joint_origins {
         scopes: &[DesignParameterScope],
         listed: &[DesignParameterScope],
     ) -> (Owner, Option<Host>) {
-        let [parameter] = &stated(scopes, listed, &[("d1", "2", 20)])[..] else {
+        let [parameter] = &stated(scopes, listed, 0, &[("AngleZ", "d1", "2", 20)])[..] else {
             panic!("one parameter")
         };
         (parameter.owner.clone(), parameter.host.clone())
@@ -445,11 +464,15 @@ mod joint_origins {
             DesignScopePayload::AsBuilt(Some(alignment)),
             10,
         );
-        let scopes = [as_built, origin(20)];
-        assert_eq!(
-            owned_by(&scopes, &scopes[..1]),
-            (Owner::Unresolved(102), None)
-        );
+        let mut other = as_built.clone();
+        other.id = id("Design", 11);
+        other.record_index = 11;
+        for scopes in [vec![as_built, origin(20)], vec![named, other, origin(20)]] {
+            assert_eq!(
+                owned_by(&scopes, &scopes[..1]),
+                (Owner::Unresolved(102), None)
+            );
+        }
     }
 
     #[test]
@@ -468,6 +491,85 @@ mod joint_origins {
         );
     }
 
+    #[test]
+    fn an_assemble_scope_without_a_decoded_alignment_names_no_joint_origin() {
+        let undecoded =
+            DesignParameterScope::empty(&id("Design", 11), DesignScopePayload::Assemble(None), 11);
+        let scopes = [joint("Design", 10, [20, 30]), undecoded, origin(20)];
+        let host = Host::Joint(neutral_feature_id(&scopes[0]));
+        assert_eq!(owned_by(&scopes, &scopes[..2]).1, Some(host));
+    }
+
+    #[test]
+    fn a_joint_takes_only_the_placement_parameters_of_its_joint_origin() {
+        let scopes = [joint("Design", 10, [20, 30]), origin(20)];
+        let kinds = ["OffsetX", "OffsetY", "OffsetZ", "AngleZ", "ExtraOffset"];
+        let owned = kinds.map(|kind| (kind, "d1", "2", 20));
+        let hosted = stated(&scopes, &scopes[..1], 0, &owned)
+            .iter()
+            .map(|parameter| (parameter.role.clone().unwrap(), parameter.host.is_some()))
+            .collect::<std::collections::BTreeMap<_, _>>();
+        for kind in kinds {
+            assert_eq!(hosted[kind], kind != "ExtraOffset", "{kind}");
+        }
+    }
+
+    /// The 68-byte owner frame stores no scope.
+    #[test]
+    fn an_owner_without_a_scope_gives_its_parameter_no_joint() {
+        let scopes = [joint("Design", 10, [20, 30]), origin(20)];
+        let owned = [("OffsetX", "d1", "2", 0), ("OffsetX", "d1", "2", 20)];
+        let stated = stated(&scopes, &scopes[..1], 0, &owned);
+        let owners = stated.iter().map(|parameter| parameter.owner.clone());
+        assert_eq!(
+            owners.collect::<Vec<_>>(),
+            [
+                Owner::Unresolved(102),
+                Owner::Feature(neutral_feature_id(&scopes[1])),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_local_ordinal_without_a_successor_does_not_reject_the_parameters_of_a_joint_origin() {
+        let scopes = [joint("Design", 10, [20, 30]), origin(20)];
+        let owned = ["OffsetY", "OffsetX"].map(|kind| (kind, "d1", "2", 20));
+        let mut stated = stated(&scopes, &scopes[..1], u32::MAX, &owned);
+        stated.sort_by_key(|parameter| parameter.ordinal);
+        let kinds = stated
+            .iter()
+            .filter_map(|parameter| parameter.role.as_deref());
+        assert_eq!(kinds.collect::<Vec<_>>(), ["OffsetX", "OffsetY"]);
+    }
+
+    #[test]
+    fn a_joint_origin_parameter_does_not_make_the_name_of_a_feature_parameter_ambiguous() {
+        let extrude = |record| {
+            DesignParameterScope::empty(&id("Design", record), DesignFeatureKind::Extrude, record)
+        };
+        let scopes = [
+            extrude(40),
+            joint("Design", 10, [20, 30]),
+            extrude(50),
+            origin(20),
+        ];
+        let named = ("AlongDistance", "d1", "2", 40);
+        let operand = ("OffsetX", "d1", "3", 20);
+        let user = ("AlongDistance", "d2", "d1 * 2", 50);
+        for (owned, source) in [
+            (vec![named, operand, user], &scopes[0]),
+            (vec![operand, user], &scopes[3]),
+        ] {
+            let stated = stated(&scopes, &scopes[..3], 0, &owned);
+            let source = neutral_feature_id(source);
+            let expected = stated
+                .iter()
+                .find(|found| found.name == "d1" && found.owner.feature() == Some(&source));
+            let user = stated.iter().find(|found| found.name == "d2").unwrap();
+            assert_eq!(user.dependencies, [expected.unwrap().id.clone()]);
+        }
+    }
+
     /// The name `d1` of two features binds to the one before the joint.
     #[test]
     fn a_joint_origin_parameter_binds_names_at_the_position_of_its_joint() {
@@ -483,7 +585,12 @@ mod joint_origins {
         let stated = stated(
             &scopes,
             &scopes[..3],
-            &[("d1", "2", 40), ("d1", "3", 50), ("d2", "d1 * 2", 20)],
+            0,
+            &[
+                ("AlongDistance", "d1", "2", 40),
+                ("AlongDistance", "d1", "3", 50),
+                ("OffsetX", "d2", "d1 * 2", 20),
+            ],
         );
         let of = |scope: &DesignParameterScope| {
             let feature = neutral_feature_id(scope);
