@@ -21,7 +21,7 @@ use cadmpeg_ir::design::container::{Container, Rollback};
 use cadmpeg_ir::design::evaluation::StateBase;
 use cadmpeg_ir::design::feature::FeatureOperation;
 use cadmpeg_ir::design::ids::{ConfigurationId, ContainerId, FeatureId};
-use cadmpeg_ir::design::names::{NameKind, NativeNameValue};
+use cadmpeg_ir::design::names::{NameKind, NativeNameValue, TopoName};
 use cadmpeg_ir::design::ops::body::{
     Kept, PatternSeeds, PieceForm, SplitMode, SplitTool, TransformStep,
 };
@@ -70,6 +70,7 @@ use crate::records::topology::construction::{
     DesignUnresolvedMember, DesignUnresolvedMemberReason,
 };
 
+mod body_identity;
 mod tail_slots;
 
 /// What the picks of a scope read beside its records.
@@ -237,6 +238,9 @@ fn resolve_inner(
     let slots = OperandSlots::new(records, scope_histories, losses);
     let prefix = history_prefix(scope_definition.as_str());
     let tails = TailBodies::new(records, scope_histories, &prefix, body_tails, head_consumed);
+    let identities = body_identity::collect(records, body_tails);
+    let identity_creators =
+        body_identity::creators(records, body_tails, &identities, scope_histories);
     let scopes_by_id: FastMap<&str, (&str, u32)> = records
         .design_parameter_scopes
         .iter()
@@ -269,6 +273,13 @@ fn resolve_inner(
             states: &states,
             slots: &slots,
             tails: &tails,
+            identities: matches!(
+                feature.definition.operation,
+                FeatureOperation::Extrude(_) | FeatureOperation::Revolve(_)
+            )
+            .then_some(&identities),
+            identity_creators: &identity_creators,
+            assumed_identity: std::cell::Cell::new(false),
             assumed_tail: std::cell::Cell::new(false),
             assumed_body: std::cell::Cell::new(false),
             prefix: &prefix,
@@ -317,6 +328,12 @@ fn resolve_inner(
         if walker.assumed_tail.get() {
             losses.push(F3dLossCode::FeatureBodyTailSlotAssumed.note(format!(
                 "feature {}: a body browser node of its whole-body reference tail is assumed to name the one body that the transition into the state of its creating scope inserts; when the consuming state is unavailable or belongs to a new component, the pick is assumed to read that body after its creating scope",
+                feature.id
+            )));
+        }
+        if walker.assumed_identity.get() {
+            losses.push(F3dLossCode::FeatureBodyDesignLinkAssumed.note(format!(
+                "feature {}: its stored Design link or body browser node is assumed to select the unique current body of its Design stream as its input body; cached resolutions require membership in every stored input state, and an unstored input names the single body made by its preceding creator",
                 feature.id
             )));
         }
@@ -3844,6 +3861,9 @@ struct FeatureWalker<'a, 'b> {
     states: &'a ScopeStates<'b>,
     slots: &'a OperandSlots<'a>,
     tails: &'a TailBodies<'a>,
+    identities: Option<&'a body_identity::Bodies>,
+    identity_creators: &'a body_identity::Creators,
+    assumed_identity: std::cell::Cell<bool>,
     /// Whether a tail node bound through an assumed slot.
     assumed_tail: std::cell::Cell<bool>,
     /// Whether a pick took one of the two bodies that the design link and the
@@ -4023,6 +4043,40 @@ impl FeatureWalker<'_, '_> {
     }
 
     fn resolve_pick_entity(
+        &self,
+        stored: &[&LiveState],
+        pick: &Picked,
+        expected: ExpectedKind,
+        asm_slot_direct: bool,
+    ) -> Option<(Vec<EntityRef>, Exactness)> {
+        if let Some(found) = self.resolve_pick_entity_slots(stored, pick, expected, asm_slot_direct)
+        {
+            return Some(found);
+        }
+        if expected != ExpectedKind::Body
+            || asm_slot_direct
+            || pick.resolved.is_some()
+            || pick.context.is_some()
+            || pick.target != (PickTarget::Native { within: None })
+        {
+            return None;
+        }
+        let NativeNameValue::Integers(values) = &pick.native.as_ref()?.value else {
+            return None;
+        };
+        let &[value] = values.as_slice() else {
+            return None;
+        };
+        let body = self
+            .identities?
+            .get(&(self.stream.to_owned(), u32::try_from(value).ok()?))?
+            .as_ref()?;
+        let body = body_identity::bound(body, &self.states.pool, stored)?;
+        self.assumed_identity.set(true);
+        Some((vec![EntityRef::Body(body)], Exactness::Inferred))
+    }
+
+    fn resolve_pick_entity_slots(
         &self,
         stored: &[&LiveState],
         pick: &Picked,
@@ -4244,6 +4298,39 @@ impl FeatureWalker<'_, '_> {
         let mut any = false;
         let mut new_marks = Vec::new();
         for (index, pick) in picks.iter_mut().enumerate() {
+            if stored.is_empty()
+                && expected == ExpectedKind::Body
+                && !asm_slot_direct
+                && self.identities.is_some()
+                && pick.resolved.is_none()
+                && pick.context.is_none()
+                && pick.target == (PickTarget::Native { within: None })
+            {
+                let creator = integer_native_record(pick)
+                    .and_then(|record| {
+                        self.identity_creators
+                            .get(&(self.stream.to_owned(), record))
+                    })
+                    .filter(|creator| self.states.precedes(creator, self.feature));
+                if let Some(creator) = creator {
+                    pick.target = PickTarget::Entity(TopoName::Generated {
+                        kind: NameKind::Body,
+                        feature: creator.clone(),
+                        role: None,
+                        generator: None,
+                        index: None,
+                    });
+                    pick.resolution = None;
+                    self.assumed_identity.set(true);
+                    new_marks.push(Mark {
+                        feature: self.feature.clone(),
+                        field: format!("{path_prefix}.{index}.target"),
+                        exactness: Exactness::Inferred,
+                    });
+                    any = true;
+                    continue;
+                }
+            }
             if let Some((entities, exactness)) =
                 self.resolve_pick_entity(stored, pick, expected, asm_slot_direct)
             {
@@ -4510,9 +4597,23 @@ impl FeatureWalker<'_, '_> {
         let stored = self.states.anchored_states(self.feature, &selection.at);
         if stored.is_empty() && self.states.names_unstored(self.feature, &selection.at) {
             self.unstored_selection(at, selection);
+            if expected == ExpectedKind::Body && self.identities.is_some() && !asm_slot_direct {
+                if let Picks::Named(members) = &mut selection.picks {
+                    self.resolve_members(
+                        &stored,
+                        &format!("value.{at}.picks.value"),
+                        members,
+                        expected,
+                        false,
+                    );
+                }
+            }
             return;
         }
-        if stored.is_empty() && !self.tails.names_nodes(self.stream, self.scope_record_index) {
+        if stored.is_empty()
+            && self.identities.is_none()
+            && !self.tails.names_nodes(self.stream, self.scope_record_index)
+        {
             return;
         }
         match &mut selection.picks {
