@@ -102,6 +102,22 @@ impl Design {
         }
     }
 
+    /// Replace the first string `from` of the body record by `to`, which has
+    /// the same length.
+    fn replace_in_body(&mut self, from: &str, to: &str) {
+        let (ordinal, start) = self.body_record();
+        let end = usize::try_from(self.records[ordinal + 1].1).expect("record offset");
+        let (mut old, mut new) = (Vec::new(), Vec::new());
+        lp_utf16(&mut old, from);
+        lp_utf16(&mut new, to);
+        let at = self.bulk[start..end]
+            .windows(old.len())
+            .position(|window| window == old)
+            .expect("the replaced string")
+            + start;
+        self.bulk[at..at + old.len()].copy_from_slice(&new);
+    }
+
     fn body_record(&self) -> (usize, usize) {
         let ordinal = self
             .records
@@ -206,26 +222,22 @@ pub(crate) struct MaterialAppearance {
 /// stores the physical-material library id after its visual token.
 pub(crate) fn f3d_with_material_appearance(smbh: &[u8], stated: MaterialAppearance) -> Vec<u8> {
     let mut design = Design::generated();
-    let (ordinal, start) = design.body_record();
-    let end = usize::try_from(design.records[ordinal + 1].1).expect("record offset");
-    let mut replace = |from: &str, to: &str| {
-        let (mut old, mut new) = (Vec::new(), Vec::new());
-        lp_utf16(&mut old, from);
-        lp_utf16(&mut new, to);
-        let at = design.bulk[start..end]
-            .windows(old.len())
-            .position(|window| window == old)
-            .expect("the replaced string")
-            + start;
-        design.bulk[at..at + old.len()].copy_from_slice(&new);
-    };
-    replace(APPEARANCE_LIBRARY_ID, PHYSICAL_MATERIAL_LIBRARY_ID);
+    design.replace_in_body(APPEARANCE_LIBRARY_ID, PHYSICAL_MATERIAL_LIBRARY_ID);
     if !stated.names_body {
-        replace(NODE_GUID, "BCDE0000-1111-8222-A333-444444444444");
+        design.replace_in_body(NODE_GUID, "BCDE0000-1111-8222-A333-444444444444");
     }
     design.set_body_version(EARLIER_BODY_PRESENTATION.version);
     let visuals: &[&str] = if stated.asset { &[BODY_VISUAL] } else { &[] };
     design.archive(smbh, visuals)
+}
+
+/// An archive whose body-presentation record stores `physical` as the library
+/// id of the physical material, and `visual` as that of the visual token.
+pub(crate) fn f3d_with_body_libraries(smbh: &[u8], physical: &str, visual: &str) -> Vec<u8> {
+    let mut design = Design::generated();
+    design.replace_in_body(PHYSICAL_MATERIAL_LIBRARY_ID, physical);
+    design.replace_in_body(APPEARANCE_LIBRARY_ID, visual);
+    design.archive(smbh, &[BODY_VISUAL])
 }
 
 /// An archive with a further record of type `of`, which stores `visual` after
