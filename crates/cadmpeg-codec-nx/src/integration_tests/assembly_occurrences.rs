@@ -101,7 +101,7 @@ fn prototype_document<'r>(
 }
 
 fn native_counts(result: &DecodeResult) -> (usize, usize) {
-    let namespace = result.ir().native.namespace("nx").unwrap();
+    let namespace = result.ir().native.namespace_any("nx").unwrap();
     let placements: Vec<Value> = namespace.arena_as("assembly_placements").unwrap();
     let uses: Vec<Value> = namespace
         .arena_as("fast_load_component_occurrences")

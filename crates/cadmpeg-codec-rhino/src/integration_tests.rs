@@ -56,7 +56,7 @@ fn decode(bytes: Vec<u8>) -> EditableDecodeResult {
 fn assert_valid(result: &EditableDecodeResult) {
     let validation = cadmpeg_ir::validate_neutral(result.ir()).expect("validate the neutral model");
     assert!(validation.is_ok(), "{validation:#?}");
-    assert!(result.ir().native.namespace("rhino").is_some());
+    assert!(result.ir().native.namespace_any("rhino").is_some());
 }
 
 #[test]
@@ -241,7 +241,9 @@ fn writer_pipeline_round_trips_supported_versions_and_connected_source_less_topo
     )]))
     .into_parts();
     sheet.source = None;
-    sheet.native.0.remove("rhino");
+    sheet
+        .native
+        .own_remove(cadmpeg_ir::codec::Codec::native_token(&crate::RhinoCodec));
     for curve in &mut sheet.geometry.curves {
         curve.source_object = None;
     }
@@ -469,7 +471,7 @@ fn registered_userdata_future_payload_is_retained_by_table_owner() {
     let result = decode(bytes);
 
     assert_eq!(result.ir().geometry.points.len(), 1);
-    let lights = &result.ir().native.namespace("rhino").unwrap().arenas()["lights"];
+    let lights = &result.ir().native.namespace_any("rhino").unwrap().arenas()["lights"];
     assert_eq!(lights.len(), 1);
     assert_eq!(
         lights[0]
@@ -597,7 +599,7 @@ fn registered_dimension_style_userdata_future_payload_is_retained_by_table_owner
 
     assert_eq!(result.ir().geometry.points.len(), 1);
     let dimension_styles =
-        &result.ir().native.namespace("rhino").unwrap().arenas()["dimension_styles"];
+        &result.ir().native.namespace_any("rhino").unwrap().arenas()["dimension_styles"];
     assert_eq!(dimension_styles.len(), 1);
     assert_eq!(
         dimension_styles[0]
@@ -716,7 +718,7 @@ fn material_rdk_userdata_is_retained_as_callback_owned_source() {
     let result = decode(bytes);
 
     assert_eq!(result.ir().geometry.points.len(), 1);
-    let materials = &result.ir().native.namespace("rhino").unwrap().arenas()["materials"];
+    let materials = &result.ir().native.namespace_any("rhino").unwrap().arenas()["materials"];
     assert_eq!(materials.len(), 1);
     assert_eq!(
         materials[0]
@@ -820,7 +822,7 @@ fn object_user_string_userdata_future_payload_is_retained_with_typed_geometry() 
 
     assert_eq!(result.ir().geometry.points.len(), 2);
     let presentation =
-        &result.ir().native.namespace("rhino").unwrap().arenas()["object_presentation"];
+        &result.ir().native.namespace_any("rhino").unwrap().arenas()["object_presentation"];
     assert_eq!(presentation.len(), 1);
     assert_ne!(
         presentation[0]
@@ -1243,7 +1245,7 @@ fn mapping_crc_cache_future_payload_retains_texture_mapping_owner() {
     let result = decode(bytes);
 
     let texture_mappings =
-        &result.ir().native.namespace("rhino").unwrap().arenas()["texture_mappings"];
+        &result.ir().native.namespace_any("rhino").unwrap().arenas()["texture_mappings"];
     assert_eq!(texture_mappings.len(), 1);
     assert_eq!(
         texture_mappings[0]

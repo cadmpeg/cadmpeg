@@ -476,8 +476,8 @@ fn directory<'a>(ctx: &DecodeContext<'_>, member: View<'a>) -> Result<Vec<Stream
                 view.remaining()
             ))
         })?;
-    let mut entries = ctx.alloc_filled(
-        count.get(),
+    let mut entries = ctx.alloc_filled_bounded(
+        count,
         (0, 0, String::new(), 0),
         "PVZ structure stream directory",
     )?;

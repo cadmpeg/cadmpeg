@@ -826,6 +826,10 @@ pub(crate) enum SpatialSketchConstraintDefinition {
         first: SpatialSketchEntityId,
         second: SpatialSketchEntityId,
     },
+    Concentric {
+        first: SpatialSketchEntityId,
+        second: SpatialSketchEntityId,
+    },
     Symmetric {
         first: SpatialSketchEntityId,
         second: SpatialSketchEntityId,
@@ -919,6 +923,7 @@ impl SpatialSketchConstraintDefinition {
             Self::Native { parameter, .. } => parameter.as_ref(),
             Self::Fixed { .. }
             | Self::Coincident { .. }
+            | Self::Concentric { .. }
             | Self::Symmetric { .. }
             | Self::PointOnSurface { .. }
             | Self::Midpoint { .. }
@@ -933,6 +938,7 @@ impl SpatialSketchConstraintDefinition {
         let consistent = match &self {
             Self::Fixed { .. } => true,
             Self::Coincident { first, second }
+            | Self::Concentric { first, second }
             | Self::Tangent { first, second }
             | Self::PointDistance { first, second, .. }
             | Self::ParallelLineDistance { first, second, .. } => first != second,

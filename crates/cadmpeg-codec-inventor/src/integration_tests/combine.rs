@@ -25,7 +25,7 @@ fn combine_decode_dispatches_slots_and_retains_the_target_result() {
             assert_eq!(ir.design.features.len(), 1);
             let properties = ir
                 .native
-                .namespace("inventor")
+                .namespace_any("inventor")
                 .expect("Inventor native namespace")
                 .arena_as::<Value>("pm_dc_feature_properties")
                 .expect("synthetic Combine graph");
@@ -74,7 +74,7 @@ fn body_selector_validation_checks_decoded_member_links() {
         .into_parts();
     let properties = ir
         .native
-        .namespace("inventor")
+        .namespace_any("inventor")
         .expect("Inventor native namespace")
         .arena_as::<Value>("pm_dc_feature_properties")
         .expect("synthetic Combine graph");
@@ -85,7 +85,7 @@ fn body_selector_validation_checks_decoded_member_links() {
                 changed[0]["kind"]["items"]["references"][0] =
                     json!({"index": index, "qualified": qualified});
                 ir.native
-                    .namespace_mut(cadmpeg_ir::codec_id!("inventor"))
+                    .namespace_any_mut(cadmpeg_ir::codec_id!("inventor"))
                     .set_arena(ctx, "pm_dc_feature_properties", &changed)
                     .expect("synthetic Combine graph");
                 let findings = InventorCodec

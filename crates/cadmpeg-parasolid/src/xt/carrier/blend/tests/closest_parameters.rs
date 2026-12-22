@@ -215,7 +215,7 @@ fn coincident_pcurve_interval_retains_seed_and_boundaries() {
             nurbs: cadmpeg_ir::geometry::pcurve::PcurveNurbs::from_lanes(
                 2,
                 vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0],
-                vec![Point2::new(2.0, -3.0); 3],
+                [Point2::new(2.0, -3.0); 3].to_vec(),
                 None,
                 false,
             )

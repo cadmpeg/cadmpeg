@@ -78,7 +78,12 @@ impl CodecBackend for PvzCodec {
         inspect::inspect(ctx, root)
     }
 
-    fn decode_impl(&self, ctx: &DecodeContext<'_>, root: View<'_>) -> Result<Decoded, CodecError> {
+    fn decode_impl(
+        &self,
+        ctx: &DecodeContext<'_>,
+        _token: cadmpeg_ir::native::NativeToken,
+        root: View<'_>,
+    ) -> Result<Decoded, CodecError> {
         let mut decoded = decode::decode(ctx, root)?;
         decoded.ir.state_root_definition(
             ctx,

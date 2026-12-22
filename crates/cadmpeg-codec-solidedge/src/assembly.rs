@@ -36,6 +36,7 @@ use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::scope::{DesignScope, OccurrenceDesign};
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::ids::{OccurrenceId, ProductDefinitionId};
+use cadmpeg_ir::native::NativeToken;
 use cadmpeg_ir::products::{ExternalDocument, Occurrence, ProductDefinition, Storage};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::transform::Transform;
@@ -545,6 +546,7 @@ pub(crate) fn cluster_unread(
 /// State the occurrences of an assembly on the root definition.
 pub(crate) fn project<'a>(
     ctx: &DecodeContext<'a>,
+    token: NativeToken,
     snapshot: &DocStreams<'_, 'a>,
     cluster: View<'a>,
     root: &ProductDefinitionId,
@@ -808,7 +810,15 @@ pub(crate) fn project<'a>(
     ir.model.product_definitions.extend(new_definitions);
     ir.model.occurrences.extend(occurrences);
     pattern::project(&cluster, &types, &stated, root, ir, losses);
-    relations::project(ctx, &cluster, &types, &placements, root, ir, losses)
+    relations::project(
+        ctx,
+        token,
+        (&cluster, &types),
+        &placements,
+        root,
+        ir,
+        losses,
+    )
 }
 
 #[cfg(test)]

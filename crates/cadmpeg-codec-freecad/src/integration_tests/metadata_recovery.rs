@@ -78,7 +78,7 @@ fn damaged_late_optional_frame_validates_in_identity_sorted_native_arenas() {
     let physical = decoded
         .ir()
         .native
-        .namespace("fcstd")
+        .namespace_any("fcstd")
         .unwrap()
         .arena_as::<crate::native::ArchiveSpan>("physical_ledger")
         .unwrap();
@@ -109,6 +109,7 @@ fn unreadable_optional_payload_retains_stored_bytes_and_checked_geometry() {
         .expect("independent document");
     assert!(crate::validate_native(
         &cadmpeg_core::decode::test_support::service_decode_context(),
+        cadmpeg_ir::codec::Codec::native_token(&crate::FcstdCodec),
         decoded.ir()
     )
     .expect("native validation")
@@ -119,7 +120,7 @@ fn unreadable_optional_payload_retains_stored_bytes_and_checked_geometry() {
     let admitted = decoded
         .ir()
         .native
-        .namespace("fcstd")
+        .namespace_any("fcstd")
         .expect("native graph")
         .arena_as::<crate::native::EntryRecord>("entries")
         .expect("admitted entries");
@@ -210,6 +211,7 @@ fn missing_attachments_and_shape_sidecars_recover_with_a_named_loss() {
                 .code));
         assert!(crate::validate_native(
             &cadmpeg_core::decode::test_support::service_decode_context(),
+            cadmpeg_ir::codec::Codec::native_token(&crate::FcstdCodec),
             decoded.ir()
         )
         .expect("validation")
@@ -243,10 +245,14 @@ fn large_property_population_preserves_the_complete_checked_model() {
     crate::test_support::test_archive::assert_valid_document(result.ir());
     let arena = DecodeArena::new();
     let (ctx, _) = DecodeContext::from_root_bytes(&bytes, &arena, &options.policy).unwrap();
-    assert!(crate::validate_native(&ctx, result.ir())
-        .unwrap()
-        .is_empty());
-    let properties = result.ir().native.namespace("fcstd").unwrap().arenas();
+    assert!(crate::validate_native(
+        &ctx,
+        cadmpeg_ir::codec::Codec::native_token(&crate::FcstdCodec),
+        result.ir()
+    )
+    .unwrap()
+    .is_empty());
+    let properties = result.ir().native.namespace_any("fcstd").unwrap().arenas();
     assert!(properties["properties"].len() >= 256);
 }
 
@@ -338,7 +344,7 @@ fn source_only_properties_repack_without_inventing_values_or_attachments() {
         let properties = roundtrip
             .ir()
             .native
-            .namespace("fcstd")
+            .namespace_any("fcstd")
             .unwrap()
             .arena_as::<PropertyRecord>("properties")
             .unwrap();
@@ -348,6 +354,7 @@ fn source_only_properties_repack_without_inventing_values_or_attachments() {
         assert!(properties[0].side_entries().is_empty());
         assert!(crate::validate_native(
             &cadmpeg_core::decode::test_support::service_decode_context(),
+            cadmpeg_ir::codec::Codec::native_token(&crate::FcstdCodec),
             roundtrip.ir()
         )
         .unwrap()

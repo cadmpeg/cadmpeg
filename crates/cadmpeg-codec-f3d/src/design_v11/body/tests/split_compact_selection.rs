@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::*;
+use crate::records::feature::scope::DesignSplitScope;
 use crate::records::sketch_geometry::SketchCurveIdentity;
 use crate::test_support::origin_types::{component_row, origin_design_types};
 use cadmpeg_ir::design::container::{Container, OrderedKind};
@@ -9,7 +10,7 @@ use cadmpeg_ir::design::ops::sketch::{EntityDefinition, PlanarCurve, SketchEntit
 use cadmpeg_ir::design::refs::Member;
 use cadmpeg_ir::design::selection::PrincipalEntity;
 use cadmpeg_ir::math::Point2;
-use cadmpeg_ir::units::FinitePoint2;
+use cadmpeg_ir::units::{FinitePoint2, FinitePoint3};
 
 fn compact_entity(record: u32, primary_identity: u64) -> DesignEntitySelectionOperand {
     DesignEntitySelectionOperand::try_new(DesignEntitySelectionOperandDraft {
@@ -153,6 +154,110 @@ fn compact_three_record_split_resolves_preceding_sketch_curve() {
     );
 }
 
+fn split_payload(scope: &mut DesignParameterScope) -> &mut DesignSplitScope {
+    let DesignScopePayloadMut::Split(split) = scope.payload_mut() else {
+        panic!("split scope")
+    };
+    split
+}
+
+/// `document`, whose first scope follows a state with the edge 31.
+fn after_edge(mut document: Document, interior: FinitePoint3) -> Document {
+    let scope = &mut document.records.design_parameter_scopes[0];
+    // The extension of the fixture has no place in the frame, which an edit
+    // checks.
+    let extension = split_payload(scope).extend_tool.take();
+    scope
+        .try_edit(|draft| {
+            draft.previous_history_state_id = Some(4);
+            draft.layout_fixture_tail();
+        })
+        .unwrap();
+    split_payload(scope).extend_tool = extension;
+    scope.input_states = vec![state(4, vec![edge_at(31, interior)])];
+    document
+}
+
+#[test]
+fn a_number_of_a_curve_and_an_edge_is_read_as_the_curve_under_a_loss() {
+    let interior = FinitePoint3::new(cadmpeg_ir::math::Point3::new(60.0, 20.0, 2.0)).unwrap();
+    // The state holds the edge 31 and no edge 32.
+    for (edge, witness) in [(None, None), (Some(32), None), (Some(31), Some(interior))] {
+        let mut document = after_edge(curve_doc(true, false), interior);
+        document.records.design_entity_selection_operands[0].resolved_edge_slot = edge;
+        let stated = document.stated();
+        assert_eq!(
+            stated.noted(F3dLossCode::FeatureSelectionSketchOrBodyAssumed),
+            witness.is_some()
+        );
+        let FeatureOperation::Split(split) = stated.operation else {
+            panic!("expected split");
+        };
+        let SplitMode::ByTools {
+            tools: SplitTool::Geometry { tools, .. },
+            ..
+        } = split.mode
+        else {
+            panic!("expected geometry split");
+        };
+        let [pick] = picks(&tools) else {
+            panic!("expected one tool")
+        };
+        assert!(matches!(pick.target, PickTarget::SketchEntity(_)));
+        assert_eq!(
+            pick.witness.as_ref().and_then(|witness| witness.point),
+            witness
+        );
+    }
+}
+
+#[test]
+fn a_plane_carries_no_witness_of_an_edge_with_an_equal_number() {
+    let interior = FinitePoint3::new(cadmpeg_ir::math::Point3::new(60.0, 20.0, 2.0)).unwrap();
+    let plane = work_plane(601);
+    let datum = datum(&plane);
+    let by_datum = Document::new([split_scope(false), plane])
+        .groups([
+            group(0, 100, &[101], DesignOperandRole::ROLE_0X21),
+            group(2, 102, &[103], DesignOperandRole::BODIES_A),
+        ])
+        .entities([entity(101, 600, None)]);
+    let by_compact_datum = Document::new([split_scope(false), work_plane(601)])
+        .groups([
+            group(0, 100, &[101], DesignOperandRole::ROLE_0X21),
+            group(2, 102, &[103], DesignOperandRole::BODIES_A),
+        ])
+        .entities([compact_entity(101, 600)]);
+    let by_origin_plane = origin_plane_doc();
+    let principal = PickTarget::Principal {
+        entity: PrincipalEntity::YzPlane,
+        container: None,
+    };
+    for (mut document, target) in [
+        (by_datum, datum.clone()),
+        (by_compact_datum, datum),
+        (by_origin_plane, principal),
+    ] {
+        document.records.design_entity_selection_operands[0].resolved_edge_slot = Some(31);
+        let stated = after_edge(document, interior).stated();
+        assert!(stated.noted(F3dLossCode::FeatureSelectionSketchOrBodyAssumed));
+        let FeatureOperation::Split(split) = stated.operation else {
+            panic!("expected split");
+        };
+        let SplitMode::ByTools {
+            tools: SplitTool::Plane(tool),
+            ..
+        } = &split.mode
+        else {
+            panic!("expected plane tool");
+        };
+        let [pick] = picks(reference(&tool.inputs[0])) else {
+            panic!("expected one tool")
+        };
+        assert_eq!((&pick.target, &pick.witness), (&target, &None));
+    }
+}
+
 #[test]
 fn compact_three_record_split_rejects_forward_or_ambiguous_sketch_curve() {
     for (sketch_first, duplicate) in [(false, false), (true, true)] {
@@ -162,8 +267,8 @@ fn compact_three_record_split_rejects_forward_or_ambiguous_sketch_curve() {
     }
 }
 
-#[test]
-fn compact_three_record_split_resolves_origin_plane() {
+/// A Split of a body by the YZ origin plane.
+fn origin_plane_doc() -> Document {
     let mut doc = Document::new([split_scope(false)])
         .groups([
             group(0, 100, &[101], DesignOperandRole::ROLE_0X21),
@@ -174,7 +279,12 @@ fn compact_three_record_split_resolves_origin_plane() {
     doc.records
         .design_types
         .push(component_row("f3d:Design/MetaStream.dat", [1]));
-    let stated = doc.stated();
+    doc
+}
+
+#[test]
+fn compact_three_record_split_resolves_origin_plane() {
+    let stated = origin_plane_doc().stated();
     assert!(!stated.noted(F3dLossCode::FeatureSplitToolFaceUnresolved));
     let FeatureOperation::Split(split) = stated.operation else {
         panic!("expected split");
