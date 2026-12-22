@@ -298,6 +298,93 @@ fn a_body_operand_does_not_select_an_only_body_that_an_unnamed_feature_made() {
     assert_eq!(case("303"), None);
 }
 
+#[test]
+fn an_operand_refused_the_only_body_takes_no_slot_from_its_recipe_identity() {
+    let recipe = crate::records::recipes::ConstructionRecipe {
+        id: "recipe".into(),
+        byte_offset: 0,
+        kind: crate::records::recipes::ConstructionRecipeKind::Body,
+        design: Some(crate::records::recipes::ConstructionRecipeDesign {
+            id: crate::records::identity::RecordedValue {
+                value: "301".into(),
+                offset: 0,
+            },
+            selector: Some(crate::records::recipes::ConstructionRecipeSelector {
+                value: 5,
+                byte_offset: 0,
+            }),
+        }),
+        recipe_index: 0,
+        record_index: None,
+    };
+    let only_body = |design_id: &str| AsmHistoricalTopology {
+        bodies: vec![7],
+        body_design_links: vec![crate::history_records::AsmHistoricalBodyDesignLink {
+            body: 7,
+            design_id: design_id.into(),
+            design_reference: 8,
+        }]
+        .into(),
+        ..AsmHistoricalTopology::default()
+    };
+    // Scope 10 enters state 1, whose body has the link `first`. Scope 11
+    // enters state 3, whose body has the link of the operand's clause.
+    let slots = |first: &str| {
+        let operand = |scope_record_index, id: &str| {
+            let (_, _, mut operands, _) = body_recipe_history_fixture();
+            let mut draft = operands.remove(0).into_draft();
+            draft.id = id.into();
+            draft.scope_record_index = scope_record_index;
+            draft.references[0].candidate_faces =
+                vec![cadmpeg_ir::ids::FaceId::mint("f3d:brep:entity#99").unwrap()];
+            crate::records::topology::body_recipe::DesignBodyRecipeOperand::try_new(draft).unwrap()
+        };
+        let mut operands = [
+            operand(
+                10,
+                "f3d:Design/BulkStream.dat:design-body-recipe-operand#21",
+            ),
+            operand(
+                11,
+                "f3d:Design/BulkStream.dat:design-body-recipe-operand#22",
+            ),
+        ];
+        let (first_scope, _, _, _) = body_recipe_history_fixture();
+        let mut second_scope = crate::records::feature::scope::DesignParameterScope::empty(
+            "f3d:Design/BulkStream.dat:design-parameter-scope#11",
+            crate::records::feature::scope::DesignFeatureKind::Extrude,
+            11,
+        );
+        second_scope
+            .try_edit(|draft| {
+                draft.history_state_id = Some(4);
+            })
+            .unwrap();
+        let history = crate::test_support::history::history(
+            "history".into(),
+            0,
+            None,
+            false,
+            vec![
+                recipe_state(4, only_body("301"), Some(3)),
+                recipe_state(3, only_body("301"), Some(2)),
+                recipe_state(2, only_body(first), Some(1)),
+                recipe_state(1, only_body(first), None),
+            ],
+        );
+        bind_body_recipe_operand_history_candidates(
+            &mut operands,
+            std::slice::from_ref(&recipe),
+            &[first_scope, second_scope],
+            BindingHistories::Shared(std::slice::from_ref(&history)),
+        )
+        .unwrap();
+        operands.map(|operand| operand.resolved_body_slot)
+    };
+    assert_eq!(slots("301"), [Some(7), Some(7)]);
+    assert_eq!(slots("303"), [None, Some(7)]);
+}
+
 /// The fixture operand bound against a preceding state of bodies 7 and 8,
 /// whose last persistent design links are `links`. Each face clause names
 /// face 70 of body 7 and face 80 of body 8, or face 99 outside the state

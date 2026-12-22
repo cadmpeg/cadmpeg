@@ -78,6 +78,10 @@ pub(crate) fn bind_body_recipe_operand_history_candidates(
             })
             .collect()
     };
+    // Operands that name another body than the only one of their input state.
+    // A body slot is local to one history, so they take none from an operand
+    // with the same recipe identity.
+    let mut refused = BTreeSet::new();
     {
         let snapshot: &[crate::records::topology::body_recipe::DesignBodyRecipeOperand] = operands;
         let batches = visit_histories_with_topology(
@@ -92,6 +96,7 @@ pub(crate) fn bind_body_recipe_operand_history_candidates(
              updates: &mut Vec<(
                 usize,
                 crate::records::topology::body_recipe::DesignBodyRecipeOperand,
+                bool,
             )>| {
                 let Some(history) = histories.get(history_index) else {
                     return;
@@ -174,6 +179,7 @@ pub(crate) fn bind_body_recipe_operand_history_candidates(
                     // A body operand of this B-rep selects the only body of a state
                     // that holds one body. A tool of another history can have
                     // candidate faces here, because a join tags them with it.
+                    let mut other_body = false;
                     if operand.resolved_body_slot.is_none() {
                         if let [body] = topology.bodies.as_slice() {
                             let in_source = operand.references().iter().any(|reference| {
@@ -182,8 +188,11 @@ pub(crate) fn bind_body_recipe_operand_history_candidates(
                                     .iter()
                                     .any(|face| active_brep_face_matches_source(face, source))
                             });
-                            if in_source && !another_body_is_named(&operand, topology, *body) {
-                                operand.resolved_body_slot = Some(*body);
+                            if in_source {
+                                other_body = made_by_unnamed_feature(&operand, topology, *body);
+                                if !other_body {
+                                    operand.resolved_body_slot = Some(*body);
+                                }
                             }
                         }
                     }
@@ -196,14 +205,17 @@ pub(crate) fn bind_body_recipe_operand_history_candidates(
                             operand.resolved_body_face_slots = faces;
                         }
                     }
-                    updates.push((position, operand));
+                    updates.push((position, operand, other_body));
                 }
             },
         );
         for batch in batches {
-            for (position, updated) in batch {
+            for (position, updated, other_body) in batch {
                 if let Some(slot) = operands.get_mut(position) {
                     *slot = updated;
+                }
+                if other_body {
+                    refused.insert(position);
                 }
             }
         }
@@ -243,7 +255,7 @@ pub(crate) fn bind_body_recipe_operand_history_candidates(
     }
     let mut jobs = Vec::new();
     for (position, operand) in operands.iter_mut().enumerate() {
-        if operand.resolved_body_slot.is_some() {
+        if operand.resolved_body_slot.is_some() || refused.contains(&position) {
             continue;
         }
         operand.resolved_body_slot = identity(operand)?
@@ -307,9 +319,9 @@ fn build_design_link_index(topology: &AsmHistoricalTopology) -> FastMap<(&str, i
     index
 }
 
-/// Whether `body` has a design link to a feature that no face clause of
-/// `operand` names. The clauses name every feature that made the body.
-fn another_body_is_named(
+/// Whether the last persistent design link of `body` stores a Design id that
+/// no face clause of `operand` names.
+fn made_by_unnamed_feature(
     operand: &crate::records::topology::body_recipe::DesignBodyRecipeOperand,
     topology: &AsmHistoricalTopology,
     body: i64,
