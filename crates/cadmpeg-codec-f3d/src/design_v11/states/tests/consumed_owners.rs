@@ -201,8 +201,10 @@ fn only_the_consumed_bodies_of_the_root_component_take_the_root_definition() {
         ProductDefinitionId::mint(format!("test:design:definition#{name}")).expect("identity")
     };
     let part = id("part");
-    let definition = ProductDefinition::new(part.clone(), Storage::Embedded);
-    design.ir.model.product_definitions.push(definition);
+    for held in [&design.scope.definition, &part] {
+        let definition = ProductDefinition::new(held.clone(), Storage::Embedded);
+        design.ir.model.product_definitions.push(definition);
+    }
     let current = design
         .ir
         .resolved_current_state(&design.scope.definition, &design.scope.at)

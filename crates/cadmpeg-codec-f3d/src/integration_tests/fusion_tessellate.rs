@@ -126,8 +126,11 @@ fn a_tessellated_solid_is_a_body_before_the_tessellate_only() {
         assert!(!codes.contains(&"history.states-unread"), "{codes:?}");
         for evaluation in rows(&ir["design"]["evaluations"]) {
             let owners = &evaluation["content"]["delta"]["owners"];
+            // A null entry removes the body from the owners of the base state.
             assert!(
-                owners.as_object().is_none_or(serde_json::Map::is_empty),
+                owners
+                    .as_object()
+                    .is_none_or(|owners| owners.values().all(serde_json::Value::is_null)),
                 "{owners}"
             );
         }

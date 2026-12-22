@@ -1611,6 +1611,29 @@ pub(crate) fn saved_free_edge_bodies_loss(
     )))
 }
 
+/// Whether a body-map pair of `bindings` or a `BodiesRoot` member of `members`
+/// names a body that is not in the past of the design. A body that only
+/// history-only pairs name has no body to place later.
+fn names_current_body(
+    bindings: &[crate::records::bodies::DesignBodyBinding],
+    members: &[crate::records::bodies::DesignBodyMember],
+) -> bool {
+    let past = bindings
+        .iter()
+        .filter(|binding| binding.history_only)
+        .map(|binding| {
+            (
+                crate::ids::native_stream(binding.id()),
+                binding.entity_suffix,
+            )
+        })
+        .collect::<std::collections::HashSet<_>>();
+    bindings.iter().any(|binding| !binding.history_only)
+        || members.iter().any(|member| {
+            !past.contains(&(crate::ids::native_stream(member.id()), member.entity_suffix))
+        })
+}
+
 impl FinalizePath {
     fn component_bodies(
         &self,
@@ -2418,8 +2441,7 @@ impl<'a> F3dDecodeSession<'a> {
             ));
         let bodies = finalize_path.component_bodies(
             &self.ir.geometry.bodies,
-            !prereqs.design_body_members.is_empty()
-                || !prereqs.design_body_bindings.is_empty()
+            names_current_body(&prereqs.design_body_bindings, &prereqs.design_body_members)
                 || container::text_brep_names(scan).next().is_some(),
         );
         let hidden_bodies = self
