@@ -150,6 +150,45 @@ fn generic_tag_payload_binds_legacy_body_design_links() {
 }
 
 #[test]
+fn a_body_group_links_a_design_id_of_the_length_that_it_states() {
+    for (version, terminators) in [(2, 1), (3, 2)] {
+        let groups = [
+            (3, "301", 1),
+            (4, "1092", 7),
+            (4, "900", 42),
+            (3, "1096", 5),
+            (5, "12345", 27),
+            (1, "9", 2),
+        ];
+        let attribute = generic_tag_attribute(
+            AttributeTarget::Body(BodyId::mint("f3d:test:body#1").expect("identity grammar")),
+            (version, version),
+            6,
+            groups
+                .into_iter()
+                .flat_map(|(length, id, reference)| {
+                    [
+                        AttributeValue::Integer(length),
+                        AttributeValue::String(id.into()),
+                        AttributeValue::Integer(reference),
+                    ]
+                    .into_iter()
+                    .chain(std::iter::repeat_n(AttributeValue::Integer(0), terminators))
+                })
+                .collect(),
+        );
+        let links = persistent_design_links(&attribute).unwrap();
+        assert_eq!(
+            links
+                .iter()
+                .map(|link| (link.ordinal, link.design_id.as_str(), link.design_reference))
+                .collect::<Vec<_>>(),
+            [(0, "301", 1), (1, "1092", 7), (2, "12345", 27), (3, "9", 2)]
+        );
+    }
+}
+
+#[test]
 fn brep_qualification_rewrites_owned_ids_and_cross_references() {
     let body = BodyId::mint("f3d:brep:entity#1").expect("identity grammar");
     let region = RegionId::mint("f3d:brep:entity#2").expect("identity grammar");

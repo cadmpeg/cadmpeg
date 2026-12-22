@@ -617,10 +617,10 @@ pub(crate) fn persistent_design_links(
     }
     let mut links = Vec::new();
     for values in rest.chunks_exact(group_width) {
-        let (entity_kind, design_id, design_reference) = match values {
-            [Some(AttributeValue::Integer(entity_kind)), Some(AttributeValue::String(design_id)), Some(AttributeValue::Integer(design_reference)), Some(AttributeValue::Integer(0))]
-            | [Some(AttributeValue::Integer(entity_kind)), Some(AttributeValue::String(design_id)), Some(AttributeValue::Integer(design_reference)), Some(AttributeValue::Integer(0)), Some(AttributeValue::Integer(0))] => {
-                (*entity_kind, design_id, *design_reference)
+        let (id_length, design_id, design_reference) = match values {
+            [Some(AttributeValue::Integer(id_length)), Some(AttributeValue::String(design_id)), Some(AttributeValue::Integer(design_reference)), Some(AttributeValue::Integer(0))]
+            | [Some(AttributeValue::Integer(id_length)), Some(AttributeValue::String(design_id)), Some(AttributeValue::Integer(design_reference)), Some(AttributeValue::Integer(0)), Some(AttributeValue::Integer(0))] => {
+                (*id_length, design_id, *design_reference)
             }
             _ => return Ok(Vec::new()),
         };
@@ -630,7 +630,7 @@ pub(crate) fn persistent_design_links(
         else {
             return Ok(Vec::new());
         };
-        if entity_kind != 3 {
+        if i64::try_from(design_id.as_str().len()).ok() != Some(id_length) {
             continue;
         }
         let ordinal = u32::try_from(links.len()).map_err(|_| {
