@@ -906,3 +906,21 @@ fn an_extrusion_without_a_readable_profile_marks_members() {
         .iter()
         .any(|code| code == "feature.extent-unread"));
 }
+
+#[test]
+fn a_key_point_external_reference_stays_unresolved_without_a_proven_vertex() {
+    let result = extrusion(EXTRUDE, 72.0, 2.0, Slot::ExternalKeyPoint);
+    assert!(matches!(
+        result.ir().design.features[0].definition.operation,
+        FeatureOperation::Unresolved { .. }
+    ));
+    assert!(result
+        .report()
+        .losses
+        .iter()
+        .any(|loss| loss.code.local_code() == "feature.extent-unread"
+            && loss
+                .message
+                .contains("limiting vertex object is of class CLSID_JExtRefObject")));
+    assert!(!codes(&result).contains(&"feature.key-point-pick-assumed".to_owned()));
+}
