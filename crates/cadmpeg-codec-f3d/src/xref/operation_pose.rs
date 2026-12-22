@@ -46,8 +46,8 @@ pub(super) struct DirectPose {
 enum ParsedTable {
     Pose(DirectPose),
     Removed,
-    /// A table with no entries, such as that of the root instance: it states
-    /// no pose.
+    /// A table with no path and no entries, such as that of the root instance: it
+    /// states no pose.
     Empty,
 }
 
@@ -225,7 +225,8 @@ fn parse_form(body: &[u8], form: TableForm) -> Option<ParsedTable> {
     let count = View::u32_le_at(body, at + 4)?;
     at += 8;
     if (cursor, count) == (u32::MAX, 0) {
-        return (at == body.len()).then_some(ParsedTable::Empty);
+        // A table that names an occurrence and has no entry for it stays native.
+        return (path_record_indices.is_empty() && at == body.len()).then_some(ParsedTable::Empty);
     }
     let target_record_index = *path_record_indices.last()?;
     if count == 0 || cursor != count - 1 {
