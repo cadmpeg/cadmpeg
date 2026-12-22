@@ -308,3 +308,105 @@ fn a_group_keeps_the_decoded_locator_when_legacy_descent_refuses_its_residual_ke
         );
     }
 }
+
+/// The members and the native options of the rigid group that `connectors`
+/// state in `owner`.
+fn group_of(
+    definitions: &[ProductDefinition],
+    occurrences: &[Occurrence],
+    owner: &ProductDefinitionId,
+    connectors: [Connector; 2],
+) -> cadmpeg_ir::design::ops::assembly::RigidGroup {
+    let group = joint("shared-group", 107, fixed(), connectors);
+    let mut features = [unresolved("shared-group", &group)];
+    let scope = group.scope.clone();
+    let joints = [group];
+    let inputs = Inputs::new(
+        &joints,
+        HashMap::from([(
+            scope.as_str(),
+            Source {
+                group: true,
+                ..Source::default()
+            },
+        )]),
+        Places::new(definitions, occurrences, OperandKeys::new(&[], &[], &[])),
+    );
+    let mut losses = Vec::new();
+    project(&mut features, owner, &inputs, &mut losses);
+    assert!(losses.is_empty(), "{losses:?}");
+    let [feature] = features;
+    let FeatureOperation::RigidGroup(group) = feature.definition.operation else {
+        panic!("a rigid group: {:?}", feature.definition.operation)
+    };
+    *group
+}
+
+/// A root that places the linked design `linked` as `m1` and as `m2`. The
+/// linked design places `x` and `y`.
+fn linked_twice() -> (Vec<ProductDefinition>, Vec<Occurrence>) {
+    let mut root = ProductDefinition::new(definition("root"), Storage::Embedded);
+    root.occurrences = vec![occurrence("m1"), occurrence("m2")];
+    let mut linked = ProductDefinition::new(definition("linked"), Storage::Embedded);
+    linked.occurrences = vec![occurrence("x"), occurrence("y")];
+    (
+        vec![
+            root,
+            linked,
+            ProductDefinition::new(definition("part"), Storage::Embedded),
+        ],
+        vec![
+            Occurrence::new(occurrence("m1"), definition("linked"), None),
+            Occurrence::new(occurrence("m2"), definition("linked"), None),
+            Occurrence::new(occurrence("x"), definition("part"), None),
+            Occurrence::new(occurrence("y"), definition("part"), None),
+        ],
+    )
+}
+
+fn below(host: &str, keys: &[&str]) -> Connector {
+    connector(
+        Operand::occurrence(
+            occurrence(host),
+            format!("{host}-origin"),
+            keys.iter().map(|key| (*key).to_owned()).collect(),
+        ),
+        STORED,
+    )
+}
+
+#[test]
+fn a_group_member_in_a_design_placed_twice_keeps_the_placement_its_path_names() {
+    let (definitions, occurrences) = linked_twice();
+    let group = group_of(
+        &definitions,
+        &occurrences,
+        &definition("root"),
+        [below("m1", &["x"]), below("m2", &["x"])],
+    );
+    assert_eq!(
+        group.members,
+        [path(&["m1", "x"]), path(&["m2", "x"])].into()
+    );
+    assert!(!group
+        .native_options
+        .keys()
+        .any(|name| name.to_string().contains("unresolved_member")));
+}
+
+#[test]
+fn a_group_of_a_linked_design_starts_its_member_paths_in_that_design() {
+    let (definitions, occurrences) = linked_twice();
+    let mut own_root = connector(
+        Operand::occurrence(occurrence("m1"), ZERO_GUID.to_owned(), Vec::new()),
+        STORED,
+    );
+    own_root.member_root = Some(definition("linked"));
+    let group = group_of(
+        &definitions,
+        &occurrences,
+        &definition("linked"),
+        [own_root, below("m1", &["y"])],
+    );
+    assert_eq!(group.members, [path(&[]), path(&["y"])].into());
+}

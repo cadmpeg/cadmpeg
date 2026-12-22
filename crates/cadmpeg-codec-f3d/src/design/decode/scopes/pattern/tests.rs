@@ -1530,7 +1530,7 @@ fn rectangular_pattern_spacing_direction_validates_shifted_fields() {
     let parse =
         |bytes: &[u8]| super::exact_rectangular_pattern_direction(bytes, 0, 221, 20, 23, 10);
     let direction = parse(&bytes).expect("spacing direction");
-    assert_eq!(direction.distance_type, 7);
+    assert_eq!(direction.entity_kind, 7);
     assert_eq!(direction.selection_record_index, 23);
     assert_eq!(direction.origin_offset, 25);
     assert_eq!(direction.displacement_offset, 49);
@@ -1558,8 +1558,9 @@ mod body_references;
 mod compact_extent;
 mod compact_spacing;
 mod direction_records;
-mod distance_type_ten;
+mod entity_kinds;
 mod inactive_direction_one;
+mod older_payload;
 mod rectangular_instance_caps;
 mod suppressed_instances;
 mod symmetric_two;
@@ -1815,5 +1816,5 @@ fn rectangular_pattern_payload_distribution_reads_symmetric_and_distance_type() 
         &[],
         &std::collections::HashMap::new(),
     )
-    .is_none());
+    .is_some());
 }

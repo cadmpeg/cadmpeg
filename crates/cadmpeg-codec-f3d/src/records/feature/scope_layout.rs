@@ -18,15 +18,31 @@ pub(crate) fn assemble_extended_tail(tail_length: usize) -> Option<(usize, bool)
 
 /// The tail offset of the preceding history-state identity of an unlabeled
 /// `Assemble` tail in the short closing form: the 77-byte tail with two
-/// associated references and a closing reference. The extended form with one
-/// associated reference has the same tail length and its own offset.
+/// associated references and a closing reference, with each form of the
+/// reference slot after the first tail reference. The extended form with one
+/// associated reference has the null-slot tail length and its own offset.
 pub(crate) fn assemble_short_closing_previous_history_offset(tail_length: usize) -> Option<usize> {
     use crate::layout::named_parameter_scope_tail as named_tail;
-    const ASSOCIATED: usize = 2;
     let width = named_tail::MIDDLE_REFERENCE - named_tail::FIRST_REFERENCE;
-    let short = named_tail::LEN - 1;
-    (tail_length == short + ASSOCIATED * width + width - 1)
-        .then_some(named_tail::PREVIOUS_HISTORY_STATE_ID + ASSOCIATED * width)
+    let null = OptionalTailReference::Null.width();
+    assemble_short_closing_slot(tail_length).map(|slot| {
+        named_tail::PREVIOUS_HISTORY_STATE_ID - null
+            + slot.width()
+            + ASSEMBLE_SHORT_CLOSING_ASSOCIATED * width
+    })
+}
+
+const ASSEMBLE_SHORT_CLOSING_ASSOCIATED: usize = 2;
+
+/// The reference slot form of an unlabeled `Assemble` tail in the short
+/// closing form of `tail_length` bytes.
+pub(crate) fn assemble_short_closing_slot(tail_length: usize) -> Option<OptionalTailReference> {
+    use crate::layout::named_parameter_scope_tail as named_tail;
+    let width = named_tail::MIDDLE_REFERENCE - named_tail::FIRST_REFERENCE;
+    let short = named_tail::LEN - 1 - OptionalTailReference::Null.width();
+    OptionalTailReference::ALL.into_iter().find(|slot| {
+        tail_length == short + ASSEMBLE_SHORT_CLOSING_ASSOCIATED * width + slot.width() + width - 1
+    })
 }
 
 pub(crate) fn parameter_scope_tail_length_is_valid(
@@ -41,6 +57,7 @@ pub(crate) fn parameter_scope_tail_length_is_valid(
         "Assemble" => {
             matches!(tail_length, 72 | 76 | 77 | 78 | 87)
                 || assemble_extended_tail(tail_length).is_some()
+                || assemble_short_closing_previous_history_offset(tail_length).is_some()
         }
         "CopyPasteBodies" => tail_length == 110,
         "Hole" => matches!(tail_length, 72 | 76 | 77 | 78 | 87 | 109 | 119),
@@ -129,28 +146,53 @@ pub(crate) struct OrdinaryRigidGroupTail {
     end: usize,
 }
 
-#[derive(Debug, Clone, Copy)]
-enum OptionalTailReference {
+/// The only item of `items`, or `None` when it has no item or more than one.
+pub(crate) fn sole<T>(mut items: impl Iterator<Item = T>) -> Option<T> {
+    let item = items.next()?;
+    items.next().is_none().then_some(item)
+}
+
+/// The reference slot that follows the first tail reference: omitted, a null
+/// byte, or a plain local reference.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum OptionalTailReference {
     Absent,
     Null,
     Present,
 }
 
 impl OptionalTailReference {
-    const ALL: [Self; 3] = [Self::Absent, Self::Null, Self::Present];
+    pub(crate) const ALL: [Self; 3] = [Self::Absent, Self::Null, Self::Present];
+
+    /// The bytes that the slot occupies.
+    pub(crate) fn width(self) -> usize {
+        use crate::layout::ordinary_rigid_group_null_tail_77 as null;
+        use crate::layout::ordinary_rigid_group_tail_88 as long;
+        match self {
+            Self::Absent => 0,
+            Self::Null => null::PREVIOUS_HISTORY_STATE_ID - null::NULL_REFERENCE,
+            Self::Present => long::PREVIOUS_HISTORY_STATE_ID - long::ADDITIONAL_REFERENCE,
+        }
+    }
+
+    /// Whether `bytes` can hold this slot at `at`: an omitted slot holds no
+    /// bytes, a null slot one zero byte, and a present slot a plain local
+    /// reference.
+    pub(crate) fn stored(self, bytes: &[u8], at: usize) -> bool {
+        match self {
+            Self::Absent => true,
+            Self::Null => bytes.get(at) == Some(&0),
+            Self::Present => crate::bytes::local_reference_target(bytes, at, false).is_some(),
+        }
+    }
 }
 
 impl OrdinaryRigidGroupTail {
     fn new(optional_reference: OptionalTailReference, wide_field: bool) -> Self {
-        use crate::layout::ordinary_rigid_group_null_tail_77 as null;
         use crate::layout::ordinary_rigid_group_tail_76 as short;
         use crate::layout::ordinary_rigid_group_tail_88 as long;
-        let reference_width = long::PREVIOUS_HISTORY_STATE_ID - long::ADDITIONAL_REFERENCE;
-        let reference_shift = match optional_reference {
-            OptionalTailReference::Absent => 0,
-            OptionalTailReference::Null => null::PREVIOUS_HISTORY_STATE_ID - null::NULL_REFERENCE,
-            OptionalTailReference::Present => reference_width,
-        };
+        let reference_width = OptionalTailReference::Present.width();
+        let reference_shift = optional_reference.width();
         let second_reference = short::SECOND_REFERENCE + reference_shift;
         let prefix = second_reference + reference_width;
         let narrow_width = short::THIRD_REFERENCE - short::SECOND_REFERENCE - reference_width;
@@ -174,9 +216,7 @@ impl OrdinaryRigidGroupTail {
     }
 
     fn unique_closed(length: usize, candidates: impl Iterator<Item = Self>) -> Option<Self> {
-        let mut closed = candidates.filter(|candidate| candidate.end == length);
-        let candidate = closed.next()?;
-        closed.next().is_none().then_some(candidate)
+        sole(candidates.filter(|candidate| candidate.end == length))
     }
 
     fn forms() -> impl Iterator<Item = Self> {
@@ -228,13 +268,7 @@ impl OrdinaryRigidGroupTail {
         Self::unique_closed(
             tail.len(),
             OptionalTailReference::ALL.into_iter().flat_map(|optional| {
-                let stored = match optional {
-                    OptionalTailReference::Absent => true,
-                    OptionalTailReference::Null => {
-                        tail.get(short::PREVIOUS_HISTORY_STATE_ID) == Some(&0)
-                    }
-                    OptionalTailReference::Present => target(short::PREVIOUS_HISTORY_STATE_ID),
-                };
+                let stored = optional.stored(tail, short::PREVIOUS_HISTORY_STATE_ID);
                 let widths: &[bool] = match tail.get(Self::new(optional, false).prefix) {
                     Some(0) if stored => &[false],
                     Some(1) if stored => &[false, true],
@@ -423,6 +457,14 @@ mod tests {
     }
 
     #[test]
+    fn sole_keeps_only_the_one_item() {
+        use super::sole;
+        assert_eq!(sole(std::iter::empty::<u8>()), None);
+        assert_eq!(sole([1].into_iter()), Some(1));
+        assert_eq!(sole([1, 2].into_iter()), None);
+    }
+
+    #[test]
     fn rigid_group_tail_requires_unique_exact_closure() {
         use super::OrdinaryRigidGroupTail;
         let candidate = OrdinaryRigidGroupTail::new(super::OptionalTailReference::Absent, false);
@@ -454,8 +496,18 @@ mod tests {
     fn the_short_closing_assemble_tail_has_two_associated_references_and_a_closing_reference() {
         // 77 + 2 * 11 + 10 bytes; the preceding history state follows the
         // associated references at 31 + 2 * 11. The extended form of the same
-        // length keeps its own offset 41 + 11.
-        for (length, expected) in [(108, None), (109, Some(53)), (110, None)] {
+        // length keeps its own offset 41 + 11. A tail that omits the
+        // reference slot is one byte shorter and stores the state one byte
+        // earlier; a reference in the slot adds ten bytes to both.
+        for (length, expected) in [
+            (107, None),
+            (108, Some(52)),
+            (109, Some(53)),
+            (110, None),
+            (118, None),
+            (119, Some(63)),
+            (120, None),
+        ] {
             assert_eq!(
                 super::assemble_short_closing_previous_history_offset(length),
                 expected,
@@ -466,5 +518,12 @@ mod tests {
             super::fixed_tail_previous_history_offset("Assemble", 109, false),
             Some(52)
         );
+        for (length, valid) in [(107, false), (117, false), (119, true), (123, false)] {
+            assert_eq!(
+                super::parameter_scope_tail_length_is_valid("Assemble", length),
+                valid,
+                "{length}"
+            );
+        }
     }
 }

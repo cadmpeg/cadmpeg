@@ -1599,6 +1599,9 @@ more ASCII decimal digits. Its paired delta stream has the path
 case. No other path is a primary partition: a stream below a deeper storage,
 a leaf with a non-digit in the index, and a leaf with another extension are
 not. Each stream has its own transmit header and node-index space.
+A document without a primary partition reports `body.decode-pending` and
+states that no saved body geometry is available. The absence of that stream
+does not prove that the design has no features.
 
 `JSitesList` also names document sites. Site storages use the name pattern
 `JSite<n>`. Assembly sites carry reference and physical-property streams,
@@ -2647,8 +2650,15 @@ and the projection side are independent: each of the four combinations of
 thickness side `1` or `2` with projection side `1` or `2` is stored, and
 projection side `3` is stored with either thickness side.
 
-The decoder states the fields of this table as native options. A field that
-does not read adds `sheet-metal.contour-flange-unread`, which names it.
+The decoder states a readable profile, inside bend radius and finite extent as
+a typed contour flange. The extent amount is always positive.
+Projection side `1` puts it at the start of the span, against the profile
+normal, side `2` at the end, along the normal, and side `3` gives a symmetric
+total amount.
+The stored scalar fields also remain native options. Thickness side, neutral
+factor, relief and width semantics remain incomplete and retain
+`sheet-metal.contour-flange-unread`. A field that does not read adds the same
+loss code and names the field.
 
 ### 15.6 Unfold and refold
 

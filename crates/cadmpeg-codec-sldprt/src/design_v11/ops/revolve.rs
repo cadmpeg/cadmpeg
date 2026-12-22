@@ -26,6 +26,7 @@ use super::picks::coincident;
 use super::sizes::ANGLE;
 use super::swept::{source_boolean, Profiles, SourceBoolean};
 use super::Reader;
+use crate::classification::{native_object_class, NativeClassKind};
 use crate::loss::SldprtLossCode;
 use crate::resolved_features::assembly::is_supplemental_config_lane;
 use crate::resolved_features::axes::{
@@ -205,7 +206,9 @@ pub(super) fn revolve(mut reader: Reader<'_>) -> FeatureOperation {
         Some((axis, chord)) => (Some(axis), chord),
         None => (None, None),
     };
-    let solid = !reader.thin();
+    let sheet = record.input_class.as_deref().map(native_object_class)
+        == Some(NativeClassKind::SurfaceRevolution);
+    let solid = !sheet && !reader.thin();
     let picks = sketch
         .as_ref()
         .and_then(|sketch| reader.profile(sketch, solid, |out| &mut out.revolves.profiles))
@@ -263,15 +266,18 @@ pub(super) fn revolve(mut reader: Reader<'_>) -> FeatureOperation {
     } else {
         reader.turn(sensed)
     };
-    let adds = record.input_class.as_deref() == Some("moRevolution_c");
+    let adds = matches!(
+        record.input_class.as_deref(),
+        Some("moRevolution_c" | "moRevolutionThin_c")
+    );
     let source_op = source_boolean(record);
     let output = match source_op {
         Some(SourceBoolean::NewBody) => SolidOutput {
-            body: reader.form(false),
+            body: reader.form(sheet),
             boolean: Some(Boolean::NewBody),
         },
-        Some(SourceBoolean::Apply(op)) => reader.output(false, Some(&op), adds),
-        None => reader.output(false, objects.operations.get(&record.id), adds),
+        Some(SourceBoolean::Apply(op)) => reader.output(sheet, Some(&op), adds),
+        None => reader.output(sheet, objects.operations.get(&record.id), adds),
     };
     FeatureOperation::Revolve(Box::new(Revolve {
         profile: picks.unwrap_or_else(|| reader.unread_picks("the profile of a revolve")),

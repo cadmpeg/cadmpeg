@@ -99,7 +99,30 @@ pub(super) fn project(source: &Source<'_>, context: &Context<'_, '_>) -> Reading
                                 )
                         }));
                 if !non_solid {
-                    return Err("split: consuming a solid or unclassified tool has no exact split operation".into());
+                    let state = crate::reader::features::load(
+                        context.topology,
+                        source.ordinal,
+                        source.record,
+                    )
+                    .map_err(|reason| format!("tool: {reason}"))?;
+                    if ids.is_empty() {
+                        return Err("tool: the split tool selection is empty".into());
+                    }
+                    state
+                        .selection(
+                            source.record,
+                            tool,
+                            crate::reader::topology::OperandKind::Face,
+                        )
+                        .map_err(|reason| format!("tool: {reason}"))?;
+                    let target_ids = picks::ids(source, targets)?;
+                    if target_ids.is_empty()
+                        || target_ids
+                            .iter()
+                            .any(|id| !state.input.bodies.iter().any(|body| body == id))
+                    {
+                        return Err("targets: every body must resolve at the feature input".into());
+                    }
                 }
             }
             let kept = if crate::reader::features::parameter(source.record, "keepBothSides").is_ok()

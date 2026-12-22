@@ -3,8 +3,8 @@
 
 use super::super::{
     changed_planes, face_cap_indexed, oriented_loops_indexed, outlines_agree,
-    parallel_plane_indexed, sample_regions, sole_indexed, unique_state, Agreement, Cap,
-    HistoricalTopologyIndex, ParallelPlane, PlaneFrame, PlaneSides, Sampled, SIDE_OFFSET,
+    parallel_plane_indexed, sample_regions, unique_state, Agreement, Cap, HistoricalTopologyIndex,
+    ParallelPlane, PlaneFrame, PlaneSides, Sampled, SIDE_OFFSET,
 };
 use super::{deleted_sides, inserted_sides_agree, split_piece};
 use crate::design::extrude_travel::{ExtrudeTravel, TravelSides, TravelStart};
@@ -144,22 +144,22 @@ fn unchanged_face_indexed(
             return None;
         }
         let [left, right] = indexes;
-        let surface = sole_indexed(&left.face_surfaces, face).ok()??;
-        let plane = sole_indexed(&left.surface_planes, surface).ok()?;
-        let cylinders = left.surface_cylinders.get(&surface);
+        let surface = left.face_surface(face).ok()??;
+        let plane = left.surface_plane(surface).ok()?;
+        let cylinders = left.surface_cylinders(surface);
         if updated.contains(&surface)
-            || sole_indexed(&right.face_surfaces, face).ok()?? != surface
+            || right.face_surface(face).ok()?? != surface
             || !matches!(
-                (plane, cylinders.map(Vec::len)),
+                (plane, cylinders.as_ref().map(Vec::len)),
                 (Some(_), None) | (None, Some(1))
             )
-            || plane != sole_indexed(&right.surface_planes, surface).ok()?
-            || cylinders != right.surface_cylinders.get(&surface)
+            || plane != right.surface_plane(surface).ok()?
+            || cylinders != right.surface_cylinders(surface)
         {
             return None;
         }
-        let old = sole_indexed(&left.face_loops, face).ok()??;
-        let new = sole_indexed(&right.face_loops, face).ok()??;
+        let old = left.face_loops(face).ok()??;
+        let new = right.face_loops(face).ok()??;
         if old != new || old.is_empty() {
             return None;
         }
@@ -167,20 +167,20 @@ fn unchanged_face_indexed(
             if updated.contains(loop_) {
                 return None;
             }
-            let old = sole_indexed(&left.loop_coedges, *loop_).ok()??;
-            let new = sole_indexed(&right.loop_coedges, *loop_).ok()??;
+            let old = left.loop_coedges(*loop_).ok()??;
+            let new = right.loop_coedges(*loop_).ok()??;
             if old != new || old.is_empty() {
                 return None;
             }
             for coedge in old {
-                let old = sole_indexed(&left.coedge_by_id, *coedge).ok()??;
-                let new = sole_indexed(&right.coedge_by_id, *coedge).ok()??;
+                let old = left.coedge_by_id(*coedge).ok()??;
+                let new = right.coedge_by_id(*coedge).ok()??;
                 if old.edge != new.edge || updated.contains(&old.edge) {
                     return None;
                 }
                 let edge = old.edge;
-                let old = sole_indexed(&left.edge_curves, edge).ok()??;
-                let new = sole_indexed(&right.edge_curves, edge).ok()??;
+                let old = left.edge_curve(edge).ok()??.carrier;
+                let new = right.edge_curve(edge).ok()??.carrier;
                 if old != new {
                     return None;
                 }
@@ -188,8 +188,8 @@ fn unchanged_face_indexed(
                 if updated.contains(&curve) {
                     return None;
                 }
-                let old = sole_indexed(&left.curve_axes, curve).ok()??;
-                let new = sole_indexed(&right.curve_axes, curve).ok()??;
+                let old = left.curve_axis(curve).ok()??;
+                let new = right.curve_axis(curve).ok()??;
                 if old != new {
                     return None;
                 }

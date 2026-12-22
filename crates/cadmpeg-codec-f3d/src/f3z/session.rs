@@ -93,6 +93,11 @@ pub(super) struct RootWalk {
     /// body-map pair, by pair id.
     pub(super) history_owners:
         std::collections::HashMap<String, crate::design::components::HistoryPairOwner>,
+    /// Compact body-slot index built before the member's full ASM histories
+    /// were dropped.
+    pub(super) body_slots: crate::design_v11::records::BodySlotIndex,
+    /// Whole-body reference tails decoded from the member document.
+    pub(super) body_tails: Vec<crate::design::decode::body_reference_tails::TailBodyNodes>,
 }
 
 /// Definition-local operation poses collected from one member document.
@@ -593,6 +598,8 @@ impl<'a> F3zSession<'a> {
                     body_states: std::mem::take(&mut decoded.records.body_states),
                     scope_histories: std::mem::take(&mut decoded.scope_histories),
                     history_owners: std::mem::take(&mut decoded.history_owners),
+                    body_slots: std::mem::take(&mut decoded.records.body_slots),
+                    body_tails: decoded.tail_nodes.take().unwrap_or_default(),
                 };
                 Ok((decoded.into_decoded(), poses, sources, joints, walk))
             })

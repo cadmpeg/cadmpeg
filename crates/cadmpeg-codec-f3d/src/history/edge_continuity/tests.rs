@@ -79,14 +79,16 @@ fn filleted_box_top() -> AsmHistoricalTopology {
                 owner_ref: PLUS_X,
                 member_refs: vec![103],
             },
-        ],
+        ]
+        .into(),
         coedge_topology: vec![
             coedge(201, 101, TANGENT_EDGE),
             coedge(202, 102, TANGENT_EDGE),
             coedge(203, 101, SHARP_EDGE),
             coedge(204, 103, SHARP_EDGE),
             coedge(205, 101, OPEN_EDGE),
-        ],
+        ]
+        .into(),
         edge_samples: vec![
             crate::test_support::history::edge_sample(
                 TANGENT_EDGE,
@@ -103,12 +105,14 @@ fn filleted_box_top() -> AsmHistoricalTopology {
                 Point3::new(0.0, 10.0, 10.0),
                 Some(Vector3::new(0.0, 1.0, 0.0)),
             ),
-        ],
+        ]
+        .into(),
         face_samples: vec![
             face(TOP, HistoricalFaceSurface::Plane(top)),
             face(FILLET, HistoricalFaceSurface::Cylinder(fillet)),
             face(PLUS_X, HistoricalFaceSurface::Plane(side)),
-        ],
+        ]
+        .into(),
         ..AsmHistoricalTopology::default()
     }
 }
