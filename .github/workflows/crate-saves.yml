@@ -9,7 +9,6 @@ on:
 
 permissions:
   contents: read
-  actions: write # Deletes the older saves.
 
 # A push waits for the running save, and replaces a push that already waits.
 concurrency: crate-saves
@@ -26,6 +25,9 @@ jobs:
     name: save the crates below the codecs
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    outputs:
+      key: ${{ steps.crates.outputs.key }}
+      found: ${{ steps.found.outputs.cache-hit }}
     steps:
       - name: Checkout
         uses: actions/checkout@v7.0.1
@@ -71,11 +73,22 @@ jobs:
             target/debug/deps
           key: ${{ steps.crates.outputs.key }}
 
+  delete:
+    name: delete the older saves
+    # `actions: write` can also start a release. The job that builds third-party
+    # code therefore does not have it.
+    needs: save
+    if: needs.save.outputs.found != 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: write
+    steps:
       - name: Delete the older saves
-        if: steps.found.outputs.cache-hit != 'true'
         env:
           GH_TOKEN: ${{ github.token }}
-          KEY: ${{ steps.crates.outputs.key }}
+          GH_REPO: ${{ github.repository }}
+          KEY: ${{ needs.save.outputs.key }}
         run: |
           gh cache list --ref "$GITHUB_REF" --key crates- --json id,key \
             --jq '.[] | select(.key != env.KEY) | .id' | xargs -r -n1 gh cache delete
