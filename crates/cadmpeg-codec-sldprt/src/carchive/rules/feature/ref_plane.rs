@@ -354,6 +354,13 @@ pub(crate) fn refplndata(r: &mut Reader<'_>) -> Res<V> {
             done.set("component", V::from(component));
             return Ok(done);
         }
+        if end_pointer_at(r, r.p) {
+            // u16 `0` and an object pointer before the next object or the stream's end.
+            r.skip(2);
+            let mut done = done;
+            done.set("end", V::from(r.ptr(None)?));
+            return Ok(done);
+        }
         let values = 8 * PLANE_REF_TAIL_VALUES;
         let short = 4 + values + PLANE_REF_SHORT_TAIL;
         let tail = if r.zeros(r.p, 4) && objat(r, r.p + 4 + values + PLANE_REF_TAIL) {
@@ -446,6 +453,21 @@ const BYREF_TAIL_LENGTHS: [usize; 2] = [12, 11];
 
 /// The largest u32 in that tail.
 const BYREF_TAIL_WORD_MAX: u32 = 2;
+
+/// Whether a plane by references ends at `at` with u16 `0` and an object pointer: a null pointer
+/// that ends the stream, or the index of an earlier object before the next object. The component
+/// form (u16 `0`, u16 `1`, a component) begins with the same bytes and is read before it.
+fn end_pointer_at(r: &Reader<'_>, at: usize) -> bool {
+    let end = at + 4;
+    r.zeros(at, 2)
+        && r.pu16(at + 2).is_ok_and(|index| {
+            if index == 0 {
+                end == r.len()
+            } else {
+                index != 1 && index < 0x7fff && u32::from(index) < r.counter && objat(r, end)
+            }
+        })
+}
 
 /// The length of a plane by references' tail at `at` when the next object
 /// follows it: zero bytes, then two small u32 that are not both `0`.

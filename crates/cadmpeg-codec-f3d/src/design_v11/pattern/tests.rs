@@ -19,17 +19,17 @@ use cadmpeg_ir::math::Vector3;
 fn scope(
     counts: [u32; 2],
     distances: [f64; 2],
-    distance_type: u32,
+    entity_kind: u32,
     symmetric: bool,
 ) -> DesignParameterScope {
-    scope_with(counts, distances, distance_type, symmetric, |_, _| {})
+    scope_with(counts, distances, entity_kind, symmetric, |_, _| {})
 }
 
 /// `scope`, with `edit` applied to the direction record of each active axis.
 fn scope_with(
     counts: [u32; 2],
     distances: [f64; 2],
-    distance_type: u32,
+    entity_kind: u32,
     symmetric: bool,
     edit: impl Fn(usize, &mut DesignRectangularPatternDirection),
 ) -> DesignParameterScope {
@@ -42,7 +42,7 @@ fn scope_with(
             record_index: if axis == 0 { 20 } else { 30 },
             selection_record_index: if axis == 0 { 23 } else { 33 },
             selection_kind: 8,
-            distance_type,
+            entity_kind,
             origin: crate::test_support::reals([0.0; 3]),
             origin_offset: 25,
             displacement: crate::test_support::reals(if axis == 0 {
@@ -76,7 +76,7 @@ fn scope_with(
                     "record_index": 15,
                     "symmetric": { "value": symmetric, "offset": 109 },
                     "symmetric_two": { "value": false, "offset": 110 },
-                    "total_extent": { "value": distance_type != 7, "offset": 158 },
+                    "total_extent": { "value": entity_kind != 7, "offset": 158 },
                     "compute_option": { "value": 2, "offset": 146 },
                     "seed_kind": { "value": 1, "offset": 150 },
                     "body_references": { "value": 0, "offset": 134 },
@@ -593,7 +593,7 @@ fn an_unread_distribution_keeps_the_known_run_under_the_mark() {
     let mut scope = scope([3, 1], [1.0, 0.0], 8, false);
     stored(&mut scope).set_distribution(None);
     let stated = document(scope).stated();
-    assert!(!stated.noted(F3dLossCode::FeatureRectangularPatternDistanceFormAssumed));
+    assert!(stated.noted(F3dLossCode::FeatureRectangularPatternDistanceFormAssumed));
     assert!(stated.marked && stated.lost("the sides of the runs"));
     let FeatureOperation::Pattern(pattern) = &stated.operation else {
         panic!("typed pattern");
@@ -604,27 +604,47 @@ fn an_unread_distribution_keeps_the_known_run_under_the_mark() {
     assert_eq!(layout.first.run.sides, None);
     assert_eq!(
         layout.first.run.spacing,
-        Spacing::Span {
+        Spacing::Pitch {
             count: Some(Dimension::Literal(3)),
-            span: Some(Dimension::Literal(Length::new(10.0).unwrap())),
+            pitch: Some(Dimension::Literal(Length::new(10.0).unwrap())),
         }
     );
 }
 
+/// The distribution block states the distance form for every picked entity.
 #[test]
-fn type_ten_without_distribution_is_charged_once_for_both_runs() {
-    let mut scope = scope([3, 3], [1.0, 1.0], 10, false);
-    stored(&mut scope).set_distribution(None);
-    let stated = document(scope).stated();
-    assert_eq!(
-        stated
-            .losses
-            .iter()
-            .filter(|loss| loss.code
-                == F3dLossCode::FeatureRectangularPatternDistanceFormAssumed.kind())
-            .count(),
-        1
-    );
+fn the_distribution_states_the_distance_form_for_every_entity_kind() {
+    for entity_kind in [7, 8, 10] {
+        for total in [false, true] {
+            let mut scope = scope([3, 1], [1.0, 0.0], entity_kind, false);
+            let construction = stored(&mut scope);
+            let mut distribution = construction.distribution().unwrap().clone();
+            distribution.total_extent.value = total;
+            construction.set_distribution(Some(distribution));
+            let stated = document(scope).stated();
+            assert!(!stated.noted(F3dLossCode::FeatureRectangularPatternDistanceFormAssumed));
+            let (first, _) = linear(&stated.operation);
+            assert_eq!(matches!(first.run.spacing, Spacing::Span { .. }), total);
+        }
+    }
+}
+
+#[test]
+fn a_distance_without_distribution_is_charged_once_for_both_runs() {
+    for entity_kind in [7, 8, 10] {
+        let mut scope = scope([3, 3], [1.0, 1.0], entity_kind, false);
+        stored(&mut scope).set_distribution(None);
+        let stated = document(scope).stated();
+        assert_eq!(
+            stated
+                .losses
+                .iter()
+                .filter(|loss| loss.code
+                    == F3dLossCode::FeatureRectangularPatternDistanceFormAssumed.kind())
+                .count(),
+            1
+        );
+    }
 }
 
 #[test]

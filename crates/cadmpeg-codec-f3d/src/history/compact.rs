@@ -20,6 +20,7 @@ pub(super) struct Compact {
     pub edges: Vec<(u64, u64)>,
     pub active_count: Option<usize>,
     pub revisions: Vec<i64>,
+    pub prefetched_prefix: Option<Vec<cadmpeg_asm::sab::Record>>,
 }
 
 struct Span {
@@ -83,16 +84,37 @@ pub(super) fn read_states_compact(
     };
     let mut spans = Vec::with_capacity(offsets.len());
     let mut committed = 0;
+    let mut prefetched_prefix = None;
     if workers > 1 && offsets.len() >= 16 && bytes.len() >= 256 << 10 {
         let indices = (0..offsets.len()).collect::<Vec<_>>();
-        for fork in ctx.fork_each(workers, &indices, |local, ordinal| {
-            read(local, ordinal).ok()
-        }) {
+        let active_range = cadmpeg_asm::asm_header::record_stream_start(bytes).map(|start| {
+            let limit = cadmpeg_asm::asm_header::solved_record_limit(bytes).unwrap_or(bytes.len());
+            (start, limit)
+        });
+        let beside = active_range.map(|(start, limit)| {
+            move |local: &DecodeContext<'_>| {
+                cadmpeg_asm::sab::frame(local, bytes, start, limit, width, None).ok()
+            }
+        });
+        let (forks, active_fork) = ctx.fork_each_beside(
+            workers,
+            &indices,
+            |local, ordinal| read(local, ordinal).ok(),
+            beside,
+        );
+        for fork in forks {
             if !ctx.commit_fork(&fork) {
                 break;
             }
             spans.extend(fork.value);
             committed += 1;
+        }
+        if committed == offsets.len() {
+            if let Some(active_fork) = active_fork {
+                if ctx.commit_fork(&active_fork) {
+                    prefetched_prefix = Some(active_fork.value);
+                }
+            }
         }
     }
     for ordinal in committed..offsets.len() {
@@ -177,6 +199,7 @@ pub(super) fn read_states_compact(
         edges,
         active_count,
         revisions: ids.into_iter().flatten().collect(),
+        prefetched_prefix,
     })
 }
 
@@ -187,14 +210,14 @@ impl Compact {
         bytes: &[u8],
         width: RefWidth,
     ) -> Result<Option<crate::history_records::CachedRecordArchive>, CodecError> {
-        let Some(records) = cadmpeg_asm::history::dense_record_archive(
+        let Some(records) = cadmpeg_asm::history::dense_record_archive_with_prefix(
             ctx,
             bytes,
             width,
             &self.views,
             std::mem::take(&mut self.frames),
-            self.active_count,
-            self.revisions.len(),
+            (self.active_count, self.revisions.len()),
+            self.prefetched_prefix.take(),
         )?
         else {
             return Ok(None);

@@ -29,9 +29,22 @@ cadmpeg_core::named_optional_field!(deserialize_entity_genesis, u64, "entity_gen
 cadmpeg_core::named_optional_field!(deserialize_opaque_index, u32, "opaque_index");
 cadmpeg_core::named_optional_field!(deserialize_opaque_index_offset, u64, "opaque_index_offset");
 cadmpeg_core::named_optional_field!(deserialize_kind_mask, u64, "kind_mask");
+cadmpeg_core::named_optional_field!(deserialize_typed_paired_flag, u8, "typed_paired_flag");
 
 /// The length of the kind mask that ends an annotation payload.
 const KIND_MASK_LENGTH: usize = 8;
+/// The length of an eleven-byte `01 + u32 + six zero bytes` reference.
+const PLAIN_REFERENCE_LENGTH: usize = 11;
+
+/// The reference length of a dimension frame whose typed paired flag is
+/// `typed_paired_flag`.
+fn annotation_reference_length(typed_paired_flag: Option<u8>) -> u64 {
+    cadmpeg_core::decode::u64_from_index(if typed_paired_flag.is_some() {
+        crate::bytes::TYPED_LOCAL_REFERENCE_LEN
+    } else {
+        PLAIN_REFERENCE_LENGTH
+    })
+}
 
 /// Indexed record that directly contains one construction recipe owned by a
 /// dimensional parameter companion.
@@ -659,6 +672,9 @@ pub(crate) struct DesignDimensionAnnotationFrame {
     paired_class_tag: DesignClassTag,
     /// Numeric design-entity suffix of the owning sketch.
     pub(crate) owner_reference: u32,
+    /// The byte after the paired `f32 1.0` of a frame whose references are
+    /// typed local references; absent for eleven-byte references.
+    typed_paired_flag: Option<u8>,
 }
 
 #[cfg(test)]
@@ -686,6 +702,7 @@ impl Clone for DesignDimensionAnnotationFrame {
             return_members: self.return_members.clone(),
             paired_class_tag: self.paired_class_tag.clone(),
             owner_reference: self.owner_reference,
+            typed_paired_flag: self.typed_paired_flag,
         }
     }
 }
@@ -757,10 +774,27 @@ impl DesignDimensionAnnotationFrame {
     pub(crate) fn try_new(
         draft: DesignDimensionAnnotationFrameDraft,
     ) -> Result<Self, cadmpeg_core::CodecError> {
-        Self::try_new_inner(draft).map_err(cadmpeg_core::CodecError::malformed)
+        Self::try_new_inner(draft, None).map_err(cadmpeg_core::CodecError::malformed)
     }
 
-    fn try_new_inner(draft: DesignDimensionAnnotationFrameDraft) -> Result<Self, String> {
+    /// Admit an annotation frame whose references are typed local references
+    /// and whose paired part stores `paired_flag` after its `f32 1.0`.
+    pub(crate) fn try_new_typed(
+        draft: DesignDimensionAnnotationFrameDraft,
+        paired_flag: u8,
+    ) -> Result<Self, cadmpeg_core::CodecError> {
+        Self::try_new_inner(draft, Some(paired_flag)).map_err(cadmpeg_core::CodecError::malformed)
+    }
+
+    fn try_new_inner(
+        draft: DesignDimensionAnnotationFrameDraft,
+        typed_paired_flag: Option<u8>,
+    ) -> Result<Self, String> {
+        if typed_paired_flag.is_some_and(|flag| flag > 1) {
+            return Err("typed_paired_flag must be 0 or 1".into());
+        }
+        let reference = annotation_reference_length(typed_paired_flag);
+        let operand_stride = reference + 4;
         if draft.metadata_absent && draft.entity_genesis.is_some() {
             return Err("an absent metadata block carries no EntityGenesis entry".into());
         }
@@ -779,7 +813,7 @@ impl DesignDimensionAnnotationFrame {
         }
         let operand_bytes = u64::try_from(draft.operands.len())
             .ok()
-            .and_then(|count| count.checked_mul(15))
+            .and_then(|count| count.checked_mul(operand_stride))
             .ok_or("operands length overflows frame offsets")?;
         let annotation_byte_offset = draft
             .byte_offset
@@ -817,8 +851,10 @@ impl DesignDimensionAnnotationFrame {
             return Err("owner_reference_offset disagrees with frame layout".into());
         }
         for (ordinal, operand) in draft.operands.iter().enumerate() {
-            let start = draft.byte_offset + 24 + u64_from_index(ordinal) * 15;
-            if operand.geometry_reference_offset != start + 1 || operand.role_offset != start + 11 {
+            let start = draft.byte_offset + 24 + u64_from_index(ordinal) * operand_stride;
+            if operand.geometry_reference_offset != start + 1
+                || operand.role_offset != start + reference
+            {
                 return Err(
                     "operands geometry_reference_offset or role_offset disagrees with frame layout"
                         .into(),
@@ -828,9 +864,9 @@ impl DesignDimensionAnnotationFrame {
         for (ordinal, member) in draft.return_members.iter().enumerate() {
             let expected = u64::try_from(ordinal)
                 .ok()
-                .and_then(|ordinal| ordinal.checked_mul(11))
+                .and_then(|ordinal| ordinal.checked_mul(reference))
                 .and_then(|delta| governing_owner_reference_offset.checked_add(delta))
-                .and_then(|offset| offset.checked_add(15))
+                .and_then(|offset| offset.checked_add(reference + 4))
                 .ok_or("return_member_offsets overflow")?;
             if member.offset != expected {
                 return Err("return_member_offsets disagree with frame layout".into());
@@ -891,6 +927,7 @@ impl DesignDimensionAnnotationFrame {
                 .collect::<Vec<_>>(),
             paired_class_tag: draft.paired_class_tag,
             owner_reference: draft.owner_reference,
+            typed_paired_flag,
         })
     }
 
@@ -920,11 +957,33 @@ impl DesignDimensionAnnotationFrame {
         View::u64_le_at(bytes, bytes.len().checked_sub(KIND_MASK_LENGTH)?)
     }
 
+    /// The byte after the paired `f32 1.0` of a typed-reference frame.
+    pub(crate) fn typed_paired_flag(&self) -> Option<u8> {
+        self.typed_paired_flag
+    }
+
+    /// The length of each reference of the frame.
+    fn reference_length(&self) -> u64 {
+        annotation_reference_length(self.typed_paired_flag)
+    }
+
+    /// Derived byte offset of operand `ordinal`.
+    fn operand_offset(&self, ordinal: usize) -> u64 {
+        self.byte_offset + 24 + u64_from_index(ordinal) * (self.reference_length() + 4)
+    }
+
+    /// Derived byte offset of return member `ordinal`.
+    fn return_member_offset(&self, ordinal: usize) -> u64 {
+        let reference = self.reference_length();
+        self.governing_owner_reference_offset()
+            + reference
+            + 4
+            + u64_from_index(ordinal) * reference
+    }
+
     /// Derived annotation byte offset.
     pub(crate) fn annotation_byte_offset(&self) -> u64 {
-        self.byte_offset
-            + 24
-            + u64_from_index(self.operands.len()) * 15
+        self.operand_offset(self.operands.len())
             + annotation_metadata_length(self.entity_genesis, self.metadata_absent)
     }
 
@@ -950,6 +1009,13 @@ impl DesignDimensionAnnotationFrame {
         let governing_owner_reference_offset = self.governing_owner_reference_offset();
         let paired_byte_offset = self.paired_byte_offset();
         let owner_reference_offset = self.owner_reference_offset();
+        let reference = self.reference_length();
+        let operand_offsets = (0..self.operands.len())
+            .map(|ordinal| self.operand_offset(ordinal))
+            .collect::<Vec<_>>();
+        let return_offsets = (0..self.return_members.len())
+            .map(|ordinal| self.return_member_offset(ordinal))
+            .collect::<Vec<_>>();
         DesignDimensionAnnotationFrameDraft {
             id: self.id,
             companion_record_index: self.companion_record_index,
@@ -965,8 +1031,8 @@ impl DesignDimensionAnnotationFrame {
                 .map(|(ordinal, operand)| DesignDimensionAnnotationOperand {
                     geometry_record_index: operand.geometry_record_index,
                     role: operand.role,
-                    geometry_reference_offset: self.byte_offset + 25 + u64_from_index(ordinal) * 15,
-                    role_offset: self.byte_offset + 35 + u64_from_index(ordinal) * 15,
+                    geometry_reference_offset: operand_offsets[ordinal] + 1,
+                    role_offset: operand_offsets[ordinal] + reference,
                 })
                 .collect(),
             entity_genesis: self.entity_genesis,
@@ -981,7 +1047,7 @@ impl DesignDimensionAnnotationFrame {
                 .enumerate()
                 .map(|(ordinal, value)| Located {
                     value,
-                    offset: governing_owner_reference_offset + 15 + u64_from_index(ordinal) * 11,
+                    offset: return_offsets[ordinal],
                 })
                 .collect(),
             paired_class_tag: self.paired_class_tag,
@@ -1046,6 +1112,14 @@ struct DesignDimensionAnnotationFrameWire {
     owner_reference: u32,
     /// Byte offset of `owner_reference`.
     owner_reference_offset: u64,
+    /// The byte after the paired `f32 1.0` of a frame whose references are
+    /// typed local references; absent for eleven-byte references.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_typed_paired_flag"
+    )]
+    typed_paired_flag: Option<u8>,
 }
 
 struct AnnotationOperands<'a>(&'a DesignDimensionAnnotationFrame);
@@ -1059,11 +1133,9 @@ impl Serialize for AnnotationOperands<'_> {
                 .enumerate()
                 .map(|(ordinal, operand)| DesignDimensionAnnotationOperand {
                     geometry_record_index: operand.geometry_record_index,
-                    geometry_reference_offset: self.0.byte_offset
-                        + 25
-                        + u64_from_index(ordinal) * 15,
+                    geometry_reference_offset: self.0.operand_offset(ordinal) + 1,
                     role: operand.role,
-                    role_offset: self.0.byte_offset + 35 + u64_from_index(ordinal) * 15,
+                    role_offset: self.0.operand_offset(ordinal) + self.0.reference_length(),
                 }),
         )
     }
@@ -1073,13 +1145,8 @@ struct AnnotationReturnOffsets<'a>(&'a DesignDimensionAnnotationFrame);
 
 impl Serialize for AnnotationReturnOffsets<'_> {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        let start = self.0.governing_owner_reference_offset() + 15;
         serializer.collect_seq(
-            self.0
-                .return_members
-                .iter()
-                .enumerate()
-                .map(|(ordinal, _)| start + u64_from_index(ordinal) * 11),
+            (0..self.0.return_members.len()).map(|ordinal| self.0.return_member_offset(ordinal)),
         )
     }
 }
@@ -1109,6 +1176,8 @@ struct DesignDimensionAnnotationFrameWireRef<'a> {
     paired_byte_offset: u64,
     owner_reference: u32,
     owner_reference_offset: u64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    typed_paired_flag: Option<u8>,
 }
 
 impl Serialize for DesignDimensionAnnotationFrame {
@@ -1134,6 +1203,7 @@ impl Serialize for DesignDimensionAnnotationFrame {
             paired_byte_offset: self.paired_byte_offset(),
             owner_reference: self.owner_reference,
             owner_reference_offset: self.owner_reference_offset(),
+            typed_paired_flag: self.typed_paired_flag,
         }
         .serialize(serializer)
     }
@@ -1161,33 +1231,38 @@ impl TryFrom<DesignDimensionAnnotationFrameWire> for DesignDimensionAnnotationFr
                 .ok_or("return_members must contain nonzero geometry indices")?;
             return_members.push(Located { value, offset });
         }
-        Self::try_new_inner(DesignDimensionAnnotationFrameDraft {
-            return_members,
-            id: wire.id,
-            companion_record_index: wire.companion_record_index,
-            governing_companion_record_index: wire.governing_companion_record_index,
-            byte_offset: wire.byte_offset,
-            class_tag: wire.class_tag.try_into()?,
-            record_index: wire.record_index,
-            frame_length: wire.frame_length,
-            operands: wire.operands,
-            entity_genesis: wire.entity_genesis,
-            metadata_absent: wire.metadata_absent,
-            annotation_bytes: wire.annotation_bytes.into_inner(),
-            annotation_byte_offset: wire.annotation_byte_offset,
-            governing_owner_record_index: wire.governing_owner_record_index,
-            governing_owner_reference_offset: wire.governing_owner_reference_offset,
-            paired_class_tag: wire.paired_class_tag.try_into()?,
-            paired_byte_offset: wire.paired_byte_offset,
-            owner_reference: wire.owner_reference,
-            owner_reference_offset: wire.owner_reference_offset,
-        })
+        let typed_paired_flag = wire.typed_paired_flag;
+        Self::try_new_inner(
+            DesignDimensionAnnotationFrameDraft {
+                return_members,
+                id: wire.id,
+                companion_record_index: wire.companion_record_index,
+                governing_companion_record_index: wire.governing_companion_record_index,
+                byte_offset: wire.byte_offset,
+                class_tag: wire.class_tag.try_into()?,
+                record_index: wire.record_index,
+                frame_length: wire.frame_length,
+                operands: wire.operands,
+                entity_genesis: wire.entity_genesis,
+                metadata_absent: wire.metadata_absent,
+                annotation_bytes: wire.annotation_bytes.into_inner(),
+                annotation_byte_offset: wire.annotation_byte_offset,
+                governing_owner_record_index: wire.governing_owner_record_index,
+                governing_owner_reference_offset: wire.governing_owner_reference_offset,
+                paired_class_tag: wire.paired_class_tag.try_into()?,
+                paired_byte_offset: wire.paired_byte_offset,
+                owner_reference: wire.owner_reference,
+                owner_reference_offset: wire.owner_reference_offset,
+            },
+            typed_paired_flag,
+        )
     }
 }
 
 #[cfg(test)]
 impl From<DesignDimensionAnnotationFrame> for DesignDimensionAnnotationFrameWire {
     fn from(value: DesignDimensionAnnotationFrame) -> Self {
+        let typed_paired_flag = value.typed_paired_flag;
         let value = value.into_draft();
         let (return_members, return_member_offsets) = value
             .return_members
@@ -1215,6 +1290,7 @@ impl From<DesignDimensionAnnotationFrame> for DesignDimensionAnnotationFrameWire
             paired_byte_offset: value.paired_byte_offset,
             owner_reference: value.owner_reference,
             owner_reference_offset: value.owner_reference_offset,
+            typed_paired_flag,
         }
     }
 }
