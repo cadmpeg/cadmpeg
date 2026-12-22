@@ -112,11 +112,8 @@ fn references(
     let count = view
         .counted(u64::from(span.count.value), 1)
         .ok_or_else(|| CodecError::malformed("body-tail reference count exceeds its run"))?;
-    let mut values = ctx.alloc_filled(
-        count.get(),
-        BodyTailReference::null(),
-        "body-tail references",
-    )?;
+    let mut values =
+        ctx.alloc_filled_bounded(count, BodyTailReference::null(), "body-tail references")?;
     for value in &mut values {
         let start = view.position();
         reference(&mut view)

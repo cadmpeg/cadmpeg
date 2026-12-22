@@ -529,6 +529,7 @@ fn transfer_placed_planes(
     annotations: &mut AnnotationBuilder,
     source_carriers: &mut SourceUnitCarriers,
 ) -> Result<(), CodecError> {
+    let namespaces = super::super::surfaces::NativeSurfaceNamespaces::new(scan);
     for frame in &scan.planes.local_systems {
         if frame.frame().cross_overflow {
             return Err(CodecError::NotImplemented(format!(
@@ -547,10 +548,12 @@ fn transfer_placed_planes(
         },
     ) in placed_plane_surfaces(scan)?
     {
-        let id = crate::identity::compose_checked::<SurfaceId>(
-            &crate::identity::VISIBGEOM_SURFACE,
-            surface_id,
-        )?;
+        let id = namespaces.surface_id(surface_id)?;
+        let section_name = if namespaces.prefix(surface_id) == "creo:novisgeom:surface#" {
+            "NovisGeom"
+        } else {
+            "VisibGeom"
+        };
         if ir.geometry.surfaces.iter().any(|surface| surface.id == id) {
             continue;
         }
@@ -586,7 +589,7 @@ fn transfer_placed_planes(
         annotate(
             annotations,
             &id,
-            "VisibGeom",
+            section_name,
             cadmpeg_core::decode::u64_from_index(offset),
             tag,
             Exactness::Derived,
@@ -608,7 +611,9 @@ fn transfer_placed_planes(
                 source_object: Some(SourceObjectAssociation {
                     geometry_role: None,
                     format: cadmpeg_ir::codec_id!("creo"),
-                    object_id: source_object_id_checked(format_args!("VisibGeom:{surface_id}"))?,
+                    object_id: source_object_id_checked(format_args!(
+                        "{section_name}:{surface_id}"
+                    ))?,
                     instance_path: Vec::new(),
                 }),
             },

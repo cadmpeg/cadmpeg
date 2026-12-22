@@ -37,8 +37,7 @@ struct Document {
     sketches: Sketches,
     listed: BTreeMap<SketchId, ProductDefinitionId>,
     implicit_roots: BTreeSet<ProductDefinitionId>,
-    /// The component record that owns each scope, by scope id.
-    components: HashMap<String, Option<u32>>,
+    components: HashMap<String, Option<u64>>,
 }
 
 impl Document {

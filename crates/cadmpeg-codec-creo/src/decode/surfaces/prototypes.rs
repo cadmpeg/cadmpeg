@@ -197,6 +197,7 @@ fn prototype_analytic_local_frame(
     if matches!(
         record.family,
         crate::surface::SurfacePrototypeFamily::Cylinder
+            | crate::surface::SurfacePrototypeFamily::Torus(_)
     ) {
         if let Some((values, end)) = crate::scalar::decode_cylinder_rotation_prefix(body, &cache) {
             if end != body.len() && body.get(end..) != Some(&[0xe1]) {

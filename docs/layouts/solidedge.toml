@@ -6753,3 +6753,97 @@ offset = 68
 type = "u32"
 source = "spec"
 anchor = "60, 64 and 68 are `16`, `0x80000000`"
+
+[[record]]
+name = "dimension_legacy_325"
+kind = "byte"
+parsed_by = "crates/cadmpeg-codec-solidedge/src/dimension.rs"
+section = "7.1"
+anchor = "The 325-byte"
+size = 150
+
+[[record.gap]]
+offset = 0
+size = 92
+note = "Fields before the marker are not read."
+
+[[record.field]]
+name = "marker"
+offset = 92
+type = "u32"
+source = "spec"
+anchor = "The 325-byte"
+value = 1
+
+[[record.field]]
+name = "target"
+offset = 96
+type = "u32"
+source = "spec"
+anchor = "The 325-byte"
+
+[[record.gap]]
+offset = 100
+size = 38
+note = "Fields between the target references are not read."
+
+[[record.field]]
+name = "target_repeat"
+offset = 138
+type = "u32"
+source = "spec"
+anchor = "The 325-byte"
+
+[[record.field]]
+name = "value"
+offset = 142
+type = "f64"
+source = "spec"
+anchor = "The 325-byte"
+
+[[record]]
+name = "dimension_legacy_289"
+kind = "byte"
+parsed_by = "crates/cadmpeg-codec-solidedge/src/dimension.rs"
+section = "7.1"
+anchor = "The 289-byte"
+size = 138
+
+[[record.gap]]
+offset = 0
+size = 88
+note = "Fields before the marker are not read."
+
+[[record.field]]
+name = "marker"
+offset = 88
+type = "u32"
+source = "spec"
+anchor = "The 289-byte"
+value = 1
+
+[[record.field]]
+name = "target"
+offset = 92
+type = "u32"
+source = "spec"
+anchor = "The 289-byte"
+
+[[record.gap]]
+offset = 96
+size = 30
+note = "Fields between the target references are not read."
+
+[[record.field]]
+name = "target_repeat"
+offset = 126
+type = "u32"
+source = "spec"
+anchor = "The 289-byte"
+
+[[record.field]]
+name = "value"
+offset = 130
+type = "f64"
+source = "spec"
+anchor = "The 289-byte"

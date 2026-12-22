@@ -2,13 +2,12 @@
 //! CC0 Fusion saves with a feature of one component stored after the records of
 //! another, or with result bodies in another component than the feature.
 
-use std::io::{Cursor, Read};
-
 use cadmpeg_ir::ids::ProductDefinitionId;
 
 use super::configuration_wire::replaced;
 use super::decode;
 use crate::loss::F3dLossCode;
+use crate::test_support::zip_fixture::with_scan;
 
 /// The root definition, and the component of the feature whose scope has the
 /// record index `scope`.
@@ -86,13 +85,7 @@ fn reference(target: u64) -> Vec<u8> {
 fn a_sketch_scope_that_contradicts_its_sketch_collection_is_charged() {
     const DESIGN: &str = "FusionAssetName[Active]/FusionDesignSegmentType1/BulkStream.dat";
     let archive = include_bytes!("../../../../corpus/f3d/combine_cross_component.f3d");
-    let mut design = Vec::new();
-    zip::ZipArchive::new(Cursor::new(&archive[..]))
-        .unwrap()
-        .by_name(DESIGN)
-        .unwrap()
-        .read_to_end(&mut design)
-        .unwrap();
+    let design = with_scan(archive, |scan| scan.entry_bytes(DESIGN).unwrap().to_vec());
     let scope = |owner: u64| {
         let mut bytes = 429_u32.to_le_bytes().to_vec();
         bytes.extend([0; 8]);
@@ -139,7 +132,7 @@ fn a_sketch_scope_that_contradicts_its_sketch_collection_is_charged() {
             .model
             .product_definitions
             .iter()
-            .find(|definition| definition.label.as_deref() == Some("Comp1"))
+            .find(|definition| definition.source_name.as_deref() == Some("Comp1"))
             .expect("Comp1");
         let expected = if in_component {
             &component.id
