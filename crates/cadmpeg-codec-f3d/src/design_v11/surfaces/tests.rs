@@ -14,7 +14,9 @@ use crate::records::feature::surface_ops::{
     DesignSurfaceTrimOperation, DesignSurfaceTrimOperationWire,
 };
 use crate::records::identity::{Located, ReferenceRun};
+use crate::records::topology::edge_identity::DesignEdgeOperand;
 use crate::test_support::real;
+use cadmpeg_core::serde_erase::json;
 use cadmpeg_ir::design::names::NativeNameValue;
 use cadmpeg_ir::design::selection::{MemberOrder, Selection};
 use cadmpeg_ir::scalar::PositiveReal;
@@ -477,7 +479,11 @@ fn ruling(method: DesignRuledSurfaceMethod, direction: bool) -> DesignRuledSurfa
         distance_owner_record_index: 121,
         edge_group_record_indices: vec![100],
         auxiliary_record_indices: Vec::new(),
-        input_record_indices: vec![110, 130],
+        input_record_indices: if method == DesignRuledSurfaceMethod::Direction {
+            vec![110, 130]
+        } else {
+            vec![110]
+        },
         entity_guid: None,
         direction: direction.then(|| DesignRuledSurfaceDirection {
             carrier_record_index: 130,
@@ -487,9 +493,48 @@ fn ruling(method: DesignRuledSurfaceMethod, direction: bool) -> DesignRuledSurfa
     }
 }
 
+/// An edge operand whose recipe has `program`.
+fn edge(record: u32, program: &[i32]) -> DesignEdgeOperand {
+    json::from_value(cadmpeg_core::json!({
+        "id": format!("{STREAM}:design-edge-operand#{record}"),
+        "scope_record_index": SCOPE,
+        "scope_reference_ordinal": 0,
+        "record_index": record,
+        "byte_offset": 0,
+        "class_tag": "350",
+        "paired_byte_offset": 16,
+        "paired_class_tag": "260",
+        "recipe_record_index": record + 3,
+        "recipe_record_byte_offset": 32,
+        "recipe_id": format!("{STREAM}:construction-recipe#{record}"),
+        "recipe_prefix_offset": 43,
+        "recipe_prefix_bytes": "",
+        "recipe_references": [],
+        "recipe_program_offset": 0,
+        "recipe_program": program,
+        "changed_boundary_edge_slots": [],
+        "deleted_boundary_edge_slots": [],
+        "next_record_index": record + 4,
+        "next_byte_offset": 160
+    }))
+    .unwrap()
+}
+
 fn ruled_surface(stored: DesignRuledSurfaceOperation, owners: bool) -> Stated {
+    let input = group(4, 110, &[111], EDGES);
+    ruled_surface_with(stored, owners, [input], [edge(101, &[7]), edge(111, &[7])])
+}
+
+fn ruled_surface_with(
+    stored: DesignRuledSurfaceOperation,
+    owners: bool,
+    inputs: impl IntoIterator<Item = DesignConstructionOperandGroup>,
+    edges: impl IntoIterator<Item = DesignEdgeOperand>,
+) -> Stated {
     let mut document = Document::new([scope(DesignScopePayload::SurfaceRuled(stored))])
-        .groups([group(2, 100, &[101], EDGES)]);
+        .groups([group(2, 100, &[101], EDGES)])
+        .groups(inputs);
+    document.records.design_edge_operands.extend(edges);
     if owners {
         document = document.owners([(120, 0.5), (121, 0.3)]);
     }
@@ -582,6 +627,40 @@ fn a_ruled_surface_along_a_direction_names_the_entity_that_gives_it() {
     );
     let stored = ruling(DesignRuledSurfaceMethod::Direction, false);
     assert!(ruled_surface(stored, true).lost("the direction"));
+}
+
+#[test]
+fn a_selection_input_that_is_not_the_first_ruled_edge_charges_its_assumed_reading() {
+    use DesignRuledSurfaceMethod::{Direction, Normal};
+    let read = |method, inputs: &[u32], members: &[u32], edges: Vec<DesignEdgeOperand>| {
+        let stored = DesignRuledSurfaceOperation {
+            input_record_indices: inputs.to_vec(),
+            ..ruling(method, method == Direction)
+        };
+        let input = group(4, 110, members, EDGES);
+        let stated = ruled_surface_with(stored, true, [input], edges);
+        let guide = match line(&stated).0 {
+            LineMode::Surface { guide, .. } | LineMode::Direction { guide, .. } => names(guide),
+            _ => panic!("expected a surface or a direction reference"),
+        };
+        assert_eq!(guide, [101]);
+        stated.noted(F3dLossCode::SurfaceRuledInputAssumed)
+    };
+    let edges = |input: &[i32]| vec![edge(101, &[7]), edge(111, input), edge(112, &[7])];
+
+    assert!(!read(Normal, &[], &[111], edges(&[7])));
+    assert!(!read(Normal, &[110], &[111], edges(&[7])));
+    assert!(!read(Direction, &[110, 130], &[111], edges(&[7])));
+    assert!(!read(Direction, &[130], &[111], edges(&[7])));
+
+    assert!(read(Normal, &[110], &[111], edges(&[8])));
+    assert!(read(Normal, &[110], &[111, 112], edges(&[7])));
+    assert!(read(Normal, &[110], &[111], vec![edge(101, &[7])]));
+    assert!(read(Normal, &[110], &[111], vec![edge(111, &[7])]));
+    assert!(read(Normal, &[110], &[111], Vec::new()));
+    assert!(read(Normal, &[140], &[111], edges(&[7])));
+    assert!(read(Normal, &[110, 130], &[111], edges(&[7])));
+    assert!(read(Direction, &[110, 130], &[111], edges(&[8])));
 }
 
 #[test]

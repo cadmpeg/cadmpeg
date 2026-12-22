@@ -469,6 +469,7 @@ pub(crate) mod empty_attribute_occurrences;
 pub(crate) mod ruled_surface_fixture;
 pub(crate) mod streams_fixture;
 
+pub(crate) mod timeline_fixture;
 pub(crate) mod zip_fixture;
 
 pub(crate) mod assembly_fixture;

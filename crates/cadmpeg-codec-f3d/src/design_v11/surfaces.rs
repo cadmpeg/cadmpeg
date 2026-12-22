@@ -341,6 +341,15 @@ pub(super) fn ruled(
         stored.edge_group_record_indices.iter().copied(),
         "the ruled edges",
     );
+    let unread = unexplained_inputs(stored, source);
+    if unread != 0 {
+        source.assume(
+            F3dLossCode::SurfaceRuledInputAssumed,
+            format_args!(
+                "{unread} selection input(s) name neither the first ruled edge again nor the direction; they are assumed to add nothing to the ruled surface (DR-4209)",
+            ),
+        );
+    }
     let angle = source
         .scalar(stored.angle_owner_record_index, Quantity::ANGLE, Angle::new)
         .map(Law::Constant);
@@ -397,6 +406,53 @@ pub(super) fn ruled(
         native_options,
         source_settings: NativeOptions::new(),
     }))
+}
+
+/// The number of selection inputs that are neither the repeated first ruled
+/// edge, which stands first, nor the carrier of the solved direction.
+fn unexplained_inputs(stored: &DesignRuledSurfaceOperation, source: &Source<'_>) -> usize {
+    let carrier = stored
+        .direction
+        .as_ref()
+        .map(|direction| direction.carrier_record_index);
+    stored
+        .input_record_indices
+        .iter()
+        .enumerate()
+        .filter(|(ordinal, input)| {
+            Some(**input) != carrier
+                && !(*ordinal == 0 && repeats_first_edge(stored, source, **input))
+        })
+        .count()
+}
+
+/// Whether `input` is an edge group whose one member stores the edge recipe of
+/// the first ruled edge.
+fn repeats_first_edge(
+    stored: &DesignRuledSurfaceOperation,
+    source: &Source<'_>,
+    input: u32,
+) -> bool {
+    let members = |group| {
+        source
+            .read
+            .group_at(source.scope, group)
+            .map_or(&[][..], DesignConstructionOperandGroup::members)
+    };
+    let first = stored
+        .edge_group_record_indices
+        .first()
+        .and_then(|group| members(*group).first());
+    let (Some(first), [repeated]) = (first, members(input)) else {
+        return false;
+    };
+    let recipe = |record| {
+        source
+            .read
+            .edge_operand(source.scope, record)
+            .map(|operand| (&operand.recipe_prefix_bytes, &operand.recipe_program))
+    };
+    recipe(first.value).is_some_and(|edge| recipe(repeated.value) == Some(edge))
 }
 
 fn direction(

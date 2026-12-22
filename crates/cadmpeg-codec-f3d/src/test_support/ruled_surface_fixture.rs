@@ -2,9 +2,10 @@
 //! A generated design with one `SurfaceRuled` scope.
 
 use super::streams_fixture::{
-    append_timeline, design_metastream_with_records, generated_design_bulkstream,
-    generated_design_types, GeneratedDesignMetastreamVariant, TIMELINE_TYPE,
+    design_metastream_with_records, generated_design_bulkstream, generated_design_types,
+    GeneratedDesignMetastreamVariant,
 };
+use super::timeline_fixture::{append_timeline, TIMELINE_TYPE};
 use super::zip_fixture::f3d_with_smbh_and_instance_properties_and_design_with_metastream;
 use super::{indexed_header, lp_utf16, push_reference_u64};
 use crate::records::feature::work_geometry::POINT_DIRECTION_TYPE_GUID;
