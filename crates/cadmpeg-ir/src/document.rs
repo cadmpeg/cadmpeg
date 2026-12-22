@@ -349,12 +349,19 @@ impl crate::document::records::RecordWeight for SurfaceWire<'_> {
             | SurfaceGeometry::Procedural {
                 cache: Some(SolvedSurfaceGeometry::Nurbs(n)),
                 ..
-            } => n.u_count().saturating_mul(n.v_count()),
+            } => n
+                .u_count()
+                .checked_mul(n.v_count())
+                .unwrap_or(crate::document::records::INTRA_PARALLEL_WEIGHT * 32),
             SurfaceGeometry::Solved(SolvedSurfaceGeometry::Polygonal(p))
             | SurfaceGeometry::Procedural {
                 cache: Some(SolvedSurfaceGeometry::Polygonal(p)),
                 ..
-            } => p.vertices().len().saturating_add(p.triangles().len()),
+            } => p
+                .vertices()
+                .len()
+                .checked_add(p.triangles().len())
+                .unwrap_or(crate::document::records::INTRA_PARALLEL_WEIGHT * 32),
             _ => 0,
         };
         1 + n / 32
@@ -632,14 +639,23 @@ macro_rules! impl_record_weights {
 
             fn weight(&self) -> usize {
                 self.content.as_ref().map_or(1, |c| {
-                    1usize
-                        .saturating_add(c.delta.records.entity_count())
-                        .saturating_add(c.delta.removed.len())
-                        .saturating_add(c.delta.names.len())
-                        .saturating_add(c.delta.owners.len())
-                        .saturating_add(c.delta.members.len())
-                        .saturating_add(c.delta.instance_bodies.len())
-                        .saturating_add(c.delta.poses.len())
+                    let counts = [
+                        c.delta.records.entity_count(),
+                        c.delta.removed.len(),
+                        c.delta.names.len(),
+                        c.delta.owners.len(),
+                        c.delta.members.len(),
+                        c.delta.instance_bodies.len(),
+                        c.delta.poses.len(),
+                    ];
+                    let mut total = 1usize;
+                    for n in counts {
+                        let Some(next) = total.checked_add(n) else {
+                            return crate::document::records::INTRA_PARALLEL_WEIGHT;
+                        };
+                        total = next;
+                    }
+                    total
                 })
             }
         }
@@ -650,14 +666,23 @@ macro_rules! impl_record_weights {
 
             fn weight(&self) -> usize {
                 self.content.as_ref().map_or(1, |c| {
-                    1usize
-                        .saturating_add(c.delta.records.entity_count())
-                        .saturating_add(c.delta.removed.len())
-                        .saturating_add(c.delta.names.len())
-                        .saturating_add(c.delta.owners.len())
-                        .saturating_add(c.delta.members.len())
-                        .saturating_add(c.delta.instance_bodies.len())
-                        .saturating_add(c.delta.poses.len())
+                    let counts = [
+                        c.delta.records.entity_count(),
+                        c.delta.removed.len(),
+                        c.delta.names.len(),
+                        c.delta.owners.len(),
+                        c.delta.members.len(),
+                        c.delta.instance_bodies.len(),
+                        c.delta.poses.len(),
+                    ];
+                    let mut total = 1usize;
+                    for n in counts {
+                        let Some(next) = total.checked_add(n) else {
+                            return crate::document::records::INTRA_PARALLEL_WEIGHT;
+                        };
+                        total = next;
+                    }
+                    total
                 })
             }
         }

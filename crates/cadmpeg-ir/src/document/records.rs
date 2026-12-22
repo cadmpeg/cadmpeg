@@ -39,14 +39,14 @@ const HEAVY_PARALLEL_RECORDS: usize = 4;
 const HEAVY_CHUNK_RECORDS: usize = 16;
 const HEAVY_MIN_CHUNK_RECORDS: usize = 1;
 
-/// Maximum relative weight packed into one worker chunk.
-const MAX_STD_CHUNK_WEIGHT: usize = 2048;
-const MAX_HEAVY_CHUNK_WEIGHT: usize = 2048;
+/// Relative weight packed into one worker chunk.
+const STD_CHUNK_WEIGHT_LIMIT: usize = 2048;
+const HEAVY_CHUNK_WEIGHT_LIMIT: usize = 2048;
 
 /// Heavy records at or above this weight emit on the calling thread after
 /// flushing prior parallel chunks so all pool workers are free to parallelize
 /// their inner arenas.
-const INTRA_PARALLEL_WEIGHT: usize = 4096;
+pub(crate) const INTRA_PARALLEL_WEIGHT: usize = 4096;
 
 /// The chunks per worker that an arena of few records splits into.
 const CHUNKS_PER_WORKER: usize = 8;
@@ -54,8 +54,8 @@ const CHUNKS_PER_WORKER: usize = 8;
 /// The most bytes of rendered text that wait for the walk.
 const WAITING_BYTES: usize = 32 << 20;
 
-/// Maximum capacity retained by a recycled chunk buffer.
-const MAX_POOLED_CHUNK_BYTES: usize = 4 << 20;
+/// Capacity retained by a recycled chunk buffer.
+const POOLED_CHUNK_BYTES_LIMIT: usize = 4 << 20;
 
 pub(crate) trait RecordWeight {
     const HEAVY: bool;
@@ -87,7 +87,7 @@ const STANDARD_ARENA: ArenaConfig = ArenaConfig {
     parallel: PARALLEL_RECORDS,
     min_chunk: MIN_CHUNK_RECORDS,
     chunk: CHUNK_RECORDS,
-    max_chunk_weight: MAX_STD_CHUNK_WEIGHT,
+    max_chunk_weight: STD_CHUNK_WEIGHT_LIMIT,
 };
 
 const HEAVY_ARENA: ArenaConfig = ArenaConfig {
@@ -95,7 +95,7 @@ const HEAVY_ARENA: ArenaConfig = ArenaConfig {
     parallel: HEAVY_PARALLEL_RECORDS,
     min_chunk: HEAVY_MIN_CHUNK_RECORDS,
     chunk: HEAVY_CHUNK_RECORDS,
-    max_chunk_weight: MAX_HEAVY_CHUNK_WEIGHT,
+    max_chunk_weight: HEAVY_CHUNK_WEIGHT_LIMIT,
 };
 
 /// Serializes `records` as the JSON array of its records, as `collect_seq`
@@ -192,10 +192,20 @@ fn build_chunks<T>(
     cfg: &ArenaConfig,
     weight_of: &impl Fn(&T) -> usize,
 ) -> Vec<std::ops::Range<usize>> {
-    let total_weight: usize = records
-        .iter()
-        .map(weight_of)
-        .fold(0usize, usize::saturating_add);
+    let mut total_weight = 0usize;
+    for record in records {
+        let w = weight_of(record);
+        match total_weight.checked_add(w) {
+            Some(next) => total_weight = next,
+            None => {
+                total_weight = cfg
+                    .max_chunk_weight
+                    .checked_mul(CHUNKS_PER_WORKER * workers)
+                    .unwrap_or(cfg.max_chunk_weight);
+                break;
+            }
+        }
+    }
     let target = (total_weight / (CHUNKS_PER_WORKER * workers))
         .max(cfg.min_chunk)
         .min(cfg.max_chunk_weight);
@@ -203,12 +213,14 @@ fn build_chunks<T>(
     let (mut first, mut acc) = (0usize, 0usize);
     for (at, record) in records.iter().enumerate() {
         let w = weight_of(record).max(1);
-        if at > first && (at - first >= cfg.chunk || acc.saturating_add(w) > target) {
+        let overflowed = acc.checked_add(w).is_none_or(|sum| sum > target);
+        if at > first && (at - first >= cfg.chunk || overflowed) {
             chunks.push(first..at);
             first = at;
-            acc = 0;
+            acc = w;
+        } else {
+            acc = acc.checked_add(w).unwrap_or(target);
         }
-        acc = acc.saturating_add(w);
     }
     if first < records.len() {
         chunks.push(first..records.len());
@@ -260,7 +272,7 @@ where
             let (res, recycled) = write(seq, walk, &records[chunks[at].clone()], rendered);
             written = res;
             if let Some(mut buf) = recycled {
-                if buf.capacity() <= MAX_POOLED_CHUNK_BYTES {
+                if buf.capacity() <= POOLED_CHUNK_BYTES_LIMIT {
                     let mut guard = pool
                         .lock()
                         .unwrap_or_else(std::sync::PoisonError::into_inner);

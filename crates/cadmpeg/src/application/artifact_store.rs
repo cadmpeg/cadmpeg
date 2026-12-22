@@ -1049,11 +1049,13 @@ impl Write for PipelinedFileWriter {
     fn write(&mut self, mut bytes: &[u8]) -> io::Result<usize> {
         let total = bytes.len();
         while !bytes.is_empty() {
-            let space = SPOOL_CHUNK_BYTES.saturating_sub(self.buf.len());
-            if space == 0 {
+            let Some(space) = SPOOL_CHUNK_BYTES
+                .checked_sub(self.buf.len())
+                .filter(|&n| n > 0)
+            else {
                 self.flush_chunk()?;
                 continue;
-            }
+            };
             let take = bytes.len().min(space);
             self.buf.extend_from_slice(&bytes[..take]);
             bytes = &bytes[take..];

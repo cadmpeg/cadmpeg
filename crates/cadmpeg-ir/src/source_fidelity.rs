@@ -949,7 +949,7 @@ fn write_retained_records_streaming(
                         mut out: Vec<u8>|
      -> Result<Vec<u8>, CanonicalJsonError> {
         out.clear();
-        let need = slice.len().saturating_mul(96);
+        let need = slice.len().checked_mul(96).unwrap_or(out.capacity());
         if out.capacity() < need {
             out.reserve(need - out.capacity());
         }
@@ -1177,7 +1177,7 @@ fn write_map_parallel<K: Serialize + Sync, V: Serialize + Sync>(
                         mut out: Vec<u8>|
      -> Result<Vec<u8>, CanonicalJsonError> {
         out.clear();
-        let need = slice.len().saturating_mul(96);
+        let need = slice.len().checked_mul(96).unwrap_or(out.capacity());
         if out.capacity() < need {
             out.reserve(need - out.capacity());
         }

@@ -228,8 +228,8 @@ impl std::fmt::Debug for Rendering {
 /// Shared batch size sent once to both the digest thread and the spool writer.
 const SHARED_BATCH_BYTES: usize = 4 << 20;
 
-/// Maximum capacity retained by a recycled chunk buffer.
-const MAX_POOLED_CHUNK_BYTES: usize = 4 << 20;
+/// Capacity retained by a recycled chunk buffer.
+const POOLED_CHUNK_BYTES_LIMIT: usize = 4 << 20;
 
 /// A canonical JSON walk's destination: its SHA-256 and the caller's spool.
 struct Rendered<'s> {
@@ -665,7 +665,7 @@ impl PrettyRecords<'_, '_> {
                             serial(&mut seq, records)
                         };
                         let mut text = chunk.text;
-                        if text.capacity() <= MAX_POOLED_CHUNK_BYTES {
+                        if text.capacity() <= POOLED_CHUNK_BYTES_LIMIT {
                             let mut guard = pool
                                 .lock()
                                 .unwrap_or_else(std::sync::PoisonError::into_inner);
