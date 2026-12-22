@@ -7,6 +7,7 @@ mod standalone_profiles;
 
 mod edges;
 
+mod body_targets;
 mod family_assemblies;
 
 use std::io::Cursor;

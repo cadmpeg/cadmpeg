@@ -63,6 +63,37 @@ pub(crate) fn entries(bytes: &[u8]) -> BTreeMap<u32, Entry> {
     states
 }
 
+/// The creating feature name when all marked entries state one first design body.
+pub(crate) fn sole_design_creator(bytes: &[u8]) -> Option<String> {
+    let mut marker = [0_u8; 8];
+    marker[..4].copy_from_slice(&entry::MAGIC_VALUE);
+    marker[4..].copy_from_slice(&entry::MARKER_WORD_VALUE.to_le_bytes());
+    let mut creator = None;
+    let mut from = 0;
+    while let Some(start) = next_entry(bytes, from, marker) {
+        let kind = View::u32_le_at(bytes, start.checked_add(entry::KIND)?)?;
+        if matches!(kind, KIND_DESIGN | KIND_ADDED_DESIGN | KIND_CONSTRUCTION) {
+            body_entry(bytes, start)?;
+            if kind != KIND_DESIGN || creator.is_some() {
+                return None;
+            }
+            let count = usize::try_from(View::u32_le_at(
+                bytes,
+                start.checked_add(entry::NAME_COUNT)?,
+            )?)
+            .ok()?;
+            let at = start.checked_add(entry::LEN)?;
+            let text = bytes.get(at..at.checked_add(count.checked_mul(2)?)?)?;
+            let units = (0..count)
+                .map(|index| View::u16_le_at(text, index * 2))
+                .collect::<Option<Vec<_>>>()?;
+            creator = Some(String::from_utf16(units.get(..units.len().checked_sub(1)?)?).ok()?);
+        }
+        from = start.checked_add(1)?;
+    }
+    creator
+}
+
 /// The start of the first entry marker at or after `from`.
 fn next_entry(bytes: &[u8], from: usize, marker: [u8; 8]) -> Option<usize> {
     let tail = bytes.get(from..)?;
@@ -110,7 +141,7 @@ fn body_name_at(bytes: &[u8], tail: usize) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
-    use super::{display_states, entries};
+    use super::{display_states, entries, sole_design_creator};
     use crate::test_support::body_entry;
 
     #[test]
@@ -174,5 +205,19 @@ mod tests {
             display_states(&bytes).into_iter().collect::<Vec<_>>(),
             [(4, false), (5, true)]
         );
+    }
+    #[test]
+    fn one_design_entry_states_its_creator() {
+        let bytes = body_entry(0x0010_0800, 1, 1, "Body");
+        assert_eq!(sole_design_creator(&bytes).as_deref(), Some("Feature_1"));
+    }
+
+    #[test]
+    fn additional_design_and_construction_entries_prevent_proof() {
+        for kind in [2, 15] {
+            let mut bytes = body_entry(0x0010_0800, 1, 1, "Body");
+            bytes.extend(body_entry(0x0010_0800, kind, 2, "Other"));
+            assert_eq!(sole_design_creator(&bytes), None);
+        }
     }
 }

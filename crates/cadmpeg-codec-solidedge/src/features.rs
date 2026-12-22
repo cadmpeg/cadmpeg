@@ -917,16 +917,16 @@ pub(crate) fn project<'a>(
         }
     };
     let mut notes = Vec::new();
-    let wanted: BTreeSet<u32> = listed
-        .iter()
-        .filter(|entry| matches!(entry.kind, Kind::Folder(_)))
-        .map(|entry| entry.object)
-        .collect();
     let mut names = BTreeMap::new();
-    if !wanted.is_empty() {
+    let mut body_creator = None;
+    {
         if let Some(entry) = snapshot.stream(NAMES_STREAM) {
             match snapshot.open(ctx, entry) {
-                Ok(stream) => names = item_names(stream.window(), &wanted),
+                Ok(stream) => {
+                    let all = listed.iter().map(|entry| entry.object).collect();
+                    names = item_names(stream.window(), &all);
+                    body_creator = crate::parts_lite::sole_design_creator(stream.window());
+                }
                 Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
                 Err(_) => {}
             }
@@ -1001,6 +1001,13 @@ pub(crate) fn project<'a>(
             unstated,
         });
     }
+    let targets_at_end = matches!(
+        container,
+        Container::Ordered {
+            rollback: Some(Rollback::End),
+            ..
+        }
+    );
     ir.design.containers.push(container);
     ir.design.features.extend(features);
     crate::sketches::project(ctx, &cluster, &types, &listed, ir, losses)?;
@@ -1022,6 +1029,11 @@ pub(crate) fn project<'a>(
     crate::scale::project(&cluster, &types, &listed, body_keys, ir, losses);
     crate::patterns::project(&cluster, &types, &listed, ir, losses);
     crate::sketches::name_untyped_profiles(&cluster, &types, &listed, ir);
+    if targets_at_end {
+        if let Some(creator) = body_creator {
+            crate::body_targets::project(&listed, &creator, &names, ir);
+        }
+    }
     let pending = ir
         .design
         .features
