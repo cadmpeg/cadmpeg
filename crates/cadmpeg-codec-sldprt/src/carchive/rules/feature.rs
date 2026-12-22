@@ -1257,9 +1257,7 @@ pub(crate) fn split_item(r: &mut Reader<'_>) -> Res<V> {
 #[cfg(test)]
 mod tests;
 
-use super::super::reader::{
-    bad, MarkOwner, ParameterRecord, Ptr, Reader, Res, Stop, WalkedSweep, V,
-};
+use super::super::reader::{bad, MarkOwner, ParameterRecord, Ptr, Reader, Res, Stop, V, WalkedSweep, WalkedThread, WalkedThreadEnd};
 use super::endspec::{
     up_to_body_handle, uptoface, uptoface_at, UPTOFACE_LEAD, UP_TO_BODY_SHORT_ZEROS,
 };
@@ -3852,7 +3850,9 @@ pub(crate) fn sweepthread(r: &mut Reader<'_>) -> Res<V> {
     let pitch = r.f64()?;
     let size = r.cstring()?;
     let lib = r.cstring()?;
+    let start = r.p;
     r.ptr(None)?;
+    let start = r.lists_from(start);
     r.expect_zeros(62, "thread 62 zero")?;
     r.expect_bytes(&[1, 0, 0, 0, 0, 0, 0, 0], "thread 1 0")?;
     r.u32()?;
@@ -3870,11 +3870,22 @@ pub(crate) fn sweepthread(r: &mut Reader<'_>) -> Res<V> {
     ffb.extend_from_slice(&[0xff; 8]);
     ffb.extend_from_slice(&[0; 6]);
     r.expect_bytes(&ffb, "thread ff block")?;
-    for _ in 0..7 {
-        r.f64()?;
+    let mut axis = [0.0; 6];
+    for value in &mut axis {
+        *value = r.f64()?;
     }
+    r.f64()?;
     r.expect_bytes(&[1, 0, 0, 0, 0, 0, 0, 0], "thread 1 0 b")?;
+    let end = r.p;
     let face = r.ptr(None)?;
+    let end = match face.obj_class() {
+        Some("moSingleFaceRef_w") => {
+            let lists = r.lists_from(end);
+            WalkedThreadEnd::Face(lists.and_then(|lists| lists.into_iter().next()))
+        }
+        Some(_) => WalkedThreadEnd::Edge,
+        None => WalkedThreadEnd::Stated,
+    };
     if face.obj_class() == Some("moSingleFaceRef_w") {
         r.expect_zeros(10, "thread face 10 zero")?;
         r.u32()?;
@@ -3911,15 +3922,31 @@ pub(crate) fn sweepthread(r: &mut Reader<'_>) -> Res<V> {
         r.skip(40);
         r.expect_bytes(&one_one, "thread 1 1 26 zero")?;
     }
+    let mut cylinder = None;
     while objat(r, r.p) {
+        let at = r.p;
         let x = r.ptr(None)?;
         // `objat` admits only objects here, so `x[1]` is a class name.
         let Some(class) = x.obj_class().map(str::to_owned) else {
             return Err(bad("thread object is not an object"));
         };
+        if class == "moCylinderRef_w" && cylinder.is_none() {
+            cylinder = r.lists_from(at).and_then(|lists| lists.into_iter().next());
+        }
         if class.ends_with("Ref_w") {
             refgeo(r, &class)?;
         }
+    }
+    if let V::Str(name) = n.get("name") {
+        r.threads.push(WalkedThread {
+            name: name.clone(),
+            size: size.clone(),
+            profile: lib.clone(),
+            axis,
+            start,
+            end,
+            face: cylinder,
+        });
     }
     let end_point = thread::end_point(r)?;
     Ok(V::map([
