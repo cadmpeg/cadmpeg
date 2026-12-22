@@ -261,8 +261,8 @@ impl BodySlotIndex {
         if histories.is_empty() {
             return out;
         }
-        let tail_scopes = match tail_nodes {
-            Some([]) => None,
+        let (tail_scopes, tail_keys) = match tail_nodes {
+            Some([]) => (None, None),
             Some(tails) => {
                 let tail_keys: FastSet<(&str, u64)> = tails
                     .iter()
@@ -283,22 +283,32 @@ impl BodySlotIndex {
                         matched.insert((stream, group.scope_record_index));
                     }
                 }
-                Some(matched)
+                (Some(matched), Some(tail_keys))
             }
-            None => None,
+            None => (None, None),
         };
         for scope in scopes {
             let Some(state_id) = scope.history_state_id() else {
                 continue;
             };
+            let scope_stream = native_stream(&scope.id);
             let has_combine_nodes = scope.combine_operation().is_some_and(|combine| {
                 combine.target_body_node.is_some()
                     || combine.tools.iter().any(|tool| tool.body_node.is_some())
+                    || scope_stream
+                        .zip(tail_keys.as_ref())
+                        .is_some_and(|(s, keys)| {
+                            keys.contains(&(s, u64::from(combine.target_record_index)))
+                                || combine
+                                    .tools
+                                    .iter()
+                                    .any(|tool| keys.contains(&(s, u64::from(tool.record_index))))
+                        })
             });
             let may_query_tails = match (tail_nodes, &tail_scopes) {
                 (None, _) => true,
                 (Some(_), _) if has_combine_nodes => true,
-                (Some(_), Some(matched)) => native_stream(&scope.id)
+                (Some(_), Some(matched)) => scope_stream
                     .is_some_and(|stream| matched.contains(&(stream, scope.record_index))),
                 (Some([]), None) => false,
                 (Some(_), None) => false,

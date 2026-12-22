@@ -890,7 +890,7 @@ pub(crate) fn project_with_states(
             let projection = states::project(ctx, ir, records, walk, &root, &tails, losses)?;
             (carried, projected_ends) = (projection.carried, projection.projected_ends);
             marks.extend(projection.marks);
-            let cleared = state_picks::resolve(
+            let cleared = state_picks::resolve_with_head_consumed(
                 ir,
                 records,
                 &root.definition,
@@ -899,6 +899,7 @@ pub(crate) fn project_with_states(
                     body_tails: &body_tails,
                     bound_move_faces: &bound_move_faces,
                 },
+                &projection.head_consumed,
                 &mut marks,
                 losses,
             )?;

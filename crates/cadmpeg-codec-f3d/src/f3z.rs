@@ -586,21 +586,22 @@ fn finalize_result(
                         bound_move_faces: &projected.bound_move_faces,
                     };
                     let resolved = if let Some(base) = shared_picks_base.as_ref() {
-                        crate::design_v11::state_picks::resolve_with_base(
+                        crate::design_v11::state_picks::resolve_with_base_and_head_consumed(
                             ir_mut,
                             base,
                             &records,
                             &scope.definition,
-                            &pick_inputs,
+                            (&pick_inputs, &projection.head_consumed),
                             &mut projected.marks,
                             &mut body.losses,
                         )?
                     } else {
-                        crate::design_v11::state_picks::resolve(
+                        crate::design_v11::state_picks::resolve_with_head_consumed(
                             ir_mut,
                             &records,
                             &scope.definition,
                             &pick_inputs,
+                            &projection.head_consumed,
                             &mut projected.marks,
                             &mut body.losses,
                         )?
