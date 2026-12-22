@@ -902,6 +902,7 @@ fn parallel_axis_cone_carrier(
             return None;
         }
         let axial = (sigma * distance - radius_k) / slope;
+        (radius_k + axial * slope > 0.0).then_some(())?;
         let height = axis_sign * axial - axial_offset;
         if !height.is_finite() {
             return None;
@@ -967,6 +968,7 @@ fn parallel_axis_cone_carrier(
         }
         let distance_derivative = dot(radial_perp, scale(radial_derivative, radius_c)) / distance;
         let axial = (sigma * distance - radius_k) / slope;
+        (radius_k + axial * slope > 0.0).then_some(())?;
         let axial_derivative = sigma * distance_derivative / slope;
         let height = axis_sign * axial - axial_offset;
         let height_derivative = axis_sign * axial_derivative;
@@ -1075,8 +1077,7 @@ fn parallel_axis_cone_carrier(
                 let radial_k = std::array::from_fn::<_, 3, _>(|index| {
                     relative_k[index] - axial_k * axis_k[index]
                 });
-                let on_cone = (dot(radial_k, radial_k).sqrt() - (radius_k + axial_k * slope).abs())
-                    .abs()
+                let on_cone = (dot(radial_k, radial_k).sqrt() - (radius_k + axial_k * slope)).abs()
                     <= tolerance;
                 if !on_cylinder || !on_cone {
                     accepted = false;
@@ -1949,6 +1950,55 @@ mod tests {
             endpoints
         ))
         .expect("reject disagreement")
+        .is_none());
+    }
+
+    #[test]
+    fn parallel_axis_cylinder_cone_negative_nappe_is_rejected() {
+        let cylinder = CylinderSurface::try_new(
+            Point3::new(0.0, 0.0, 0.0),
+            Vector3::new(0.0, 0.0, 1.0),
+            Vector3::new(1.0, 0.0, 0.0),
+            1.0,
+        )
+        .expect("cylinder");
+        let cone = ConeSurface::try_new(
+            Point3::new(2.0, 0.0, -2.0),
+            Vector3::new(0.0, 0.0, 1.0),
+            Vector3::new(0.0, 1.0, 0.0),
+            0.0,
+            1.0,
+            std::f64::consts::FRAC_PI_4,
+        )
+        .expect("cone");
+        let cylinder_surface = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(cylinder));
+        let cone_surface = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cone(cone));
+        let point = |theta: f64| {
+            let cosine = theta.cos();
+            let sine = theta.sin();
+            let distance = (5.0 - 4.0 * cosine).sqrt();
+            let height = -2.0 - distance;
+            let cone_u = (2.0 - cosine).atan2(sine);
+            (
+                [cosine, sine, height],
+                [[theta, height], [cone_u, -distance]],
+            )
+        };
+        let samples = [point(0.4), point(0.5), point(0.6)];
+        let record = TwoChartPcurveSamples {
+            curve_id: 7,
+            faces: [1, 2],
+            samples: samples.iter().map(|(_, uv)| *uv).collect(),
+            offset: 0,
+        };
+        let endpoints = [samples[0].0, samples[2].0];
+        assert!(crate::decode::with_service_context(|ctx| carrier(
+            ctx,
+            &record,
+            [&cylinder_surface, &cone_surface],
+            endpoints
+        ))
+        .expect("build negative-nappe carrier")
         .is_none());
     }
 }
