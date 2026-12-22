@@ -206,7 +206,8 @@ def select(root: Path, paths: list[str], *, full: bool = False,
     elif tested:
         return {'packages': [], 'rust': False, 'fuzz': False,
                 **dict.fromkeys(SINGLE_CODEC_GATES, False), 'schema': False,
-                'iges': False, 'inventor_cli': False, 'layout': False, 'codec_scope': [], 'prose_only': False,
+                'iges': False, 'inventor_cli': False, 'layout': False, 'codec_scope': [],
+                'test_shards': [], 'prose_only': False,
                 'full': False, 'static': False, 'audit': False}
     generator = root / 'crates/cadmpeg-layout-tables/tests/layout_tables/generate.rs'
     layout_sources = tuple(f'{path.rsplit("/", 1)[0]}/' for path in re.findall(
@@ -292,20 +293,24 @@ def select(root: Path, paths: list[str], *, full: bool = False,
                     inputs.add(dependency)
                     pending.append(dependency)
         gates[output] = bool(changed & inputs)
+    codec_scope = sorted(name.removeprefix('cadmpeg-codec-') for name in affected
+                         if name.startswith('cadmpeg-codec-')) if (
+        changed and not full and not fuzz
+        and all(name.startswith('cadmpeg-codec-') for name in changed)
+        and all(name.startswith('cadmpeg-codec-') for name in affected & fuzz_inputs)) else []
     return {
         'packages': sorted(affected),
         'rust': full or bool(affected),
         'fuzz': fuzz or bool(affected & fuzz_inputs),
-        'codec_scope': sorted(name.removeprefix('cadmpeg-codec-') for name in affected
-                              if name.startswith('cadmpeg-codec-'))
-        if (changed and not full and not fuzz
-            and all(name.startswith('cadmpeg-codec-') for name in changed)
-            and all(name.startswith('cadmpeg-codec-') for name in affected & fuzz_inputs)) else [],
+        'codec_scope': codec_scope,
+        # The stable test jobs, by `CI_TEST_SHARD` of ci_cargo.py. Two runners
+        # compile one codec's library and its test harness at the same time.
+        'test_shards': ['codec', 'CLI'] if len(codec_scope) == 1 else ['workspace'],
         **gates,
         'schema': full or bool(affected & {'cadmpeg-core', 'cadmpeg-ir', 'cadmpeg-asm'}),
         'iges': full or 'cadmpeg-codec-iges' in affected or cli_changed,
         'inventor_cli': full or 'cadmpeg-codec-inventor' in affected or cli_changed,
-        # `test (stable)` runs the layout test whenever it selects the crate.
+        # The stable test jobs run the layout test whenever they select the crate.
         'layout': layout and 'cadmpeg-layout-tables' not in affected and not full,
         'prose_only': bool(paths) and not full and all(
             path == 'README.md' or re.fullmatch(r'crates/cadmpeg-codec-[^/]+/README\.md', path)

@@ -466,7 +466,9 @@ In `segtab`, `order_table`, and `ent_tab`, bytes `c0..ff` are single-byte null s
 | `e2`                 | Nested compound-body opener or continuation.            |
 | `e3`                 | Compound close or row terminator, depending on context. |
 | `e1 e3`              | Short `crv_array` row terminator.                       |
+| `e1 f2 e3`           | Short `crv_array` row terminator with `f2` marker.      |
 | `e1 f5 05 f6 e3`     | Long `crv_array` row terminator.                        |
+| `e1 f5 05 f6 f2 e3`  | Long `crv_array` row terminator with `f2` marker.       |
 
 ### 2.3 Scalar tokens
 
@@ -2368,9 +2370,10 @@ Every literal replaces the preceding value. Repeats carry across domain-bound
 and corner-coordinate boundaries but cannot exceed the complete declared
 extent. Explicit scalars use the signed first-coordinate lane, including
 positive `2d`, negative `46`, and the positive DICT exponent lattice at every
-slot. When that lane does not consume the ten slots, the angular-stream scalar
-production of §4.1.1 supplies them, including constant-replacement heads and
-counted `e7` repeats. The leading-compact and structural-prefix terminal nine-slot frames retain the
+slot. The ten-slot angular-stream scalar production of §4.1.1 is read
+first when it consumes the complete envelope, including constant-replacement
+heads and counted `e7` repeats; otherwise the stateful production supplies the
+ten slots. The leading-compact and structural-prefix terminal nine-slot frames retain the
 surface-row literal grammar and its compact positive-half literal. Their
 structural prefixes are not scalar values. In the two corner triples of the
 structural-prefix terminal frame, the eight-byte world-coordinate forms take
@@ -2855,7 +2858,11 @@ body is retained as exact native bytes and has no neutral loop meaning.
 | Positional row header  | `<crv_id_ci> <type_byte> <feat_id_ci> <dir0_flag> <dir1_flag>` |
 | Standard suffix        | `[F0, F1, E0, E1, R0, R1] e3`                                  |
 | Cross-section one-sided suffix | `[0, P, 0, N, S, 0]` in `Sld_Xsections.xsec_geom` |
-| Row terminators        | `e1 e3` or `e1 f5 05 f6 e3`                                    |
+| Row terminators        | `e1 e3`, `e1 f2 e3`, `e1 f5 05 f6 e3`, or `e1 f5 05 f6 f2 e3` |
+
+A terminator byte sequence inside a row's parameter body does not end that row
+when the following bytes do not start a valid positional prefix and a later
+terminator completes the row.
 
 The curve namespace ends at the next `crv_array`, `lo_array`, `qlt_array`, or
 `srf_array` label. The final positional row may use that next-array boundary
@@ -3169,7 +3176,7 @@ that in the legacy two-chart production a second-coordinate
 `3f c2 <tail6>`, or `3f ca <tail6>`. Seven-byte DICT prefixes `4b..df` except
 `a4` use the DICT table of §2.3 in these scalar streams; a legacy two-chart production's
 `53 <tail6>` in the first chart's first coordinate reconstructs
-`3f c5 <tail6>`. In these bodies and in the legacy and
+`3f c5 <tail6>`. In the angular stream, these bodies, and the legacy and
 angular two-chart productions, `41 <tail7>` gives `bf <tail7>`, and
 `58 <tail6>`, `59 <tail6>`, and `5a <tail6>` give `3f cc <tail6>`,
 `3f cd <tail6>`, and `3f cf <tail6>` in every chart-coordinate slot.

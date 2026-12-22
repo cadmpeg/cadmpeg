@@ -760,6 +760,84 @@ fn decodes_a_uniquely_delimited_topology_suffix() {
 }
 
 #[test]
+fn row_terminator_with_f2_marker_splits_consecutive_rows() {
+    let mut payload = b"topol_ref_data\0".to_vec();
+    payload.extend_from_slice(&[
+        7, 8, 4, 1, 0xf6, 0xff, 10, 11, 7, 7, 0, 0, 0xe3, 0x81, 0x0d, 0xe1, 0xf5, 0x05, 0xf6, 0xf2,
+        0xe3,
+    ]);
+    payload.extend_from_slice(&[
+        8, 8, 4, 1, 0xf6, 0xff, 11, 12, 8, 8, 0, 0, 0xe3, 0x81, 0x0d, 0xe1, 0xf5, 0x05, 0xf6, 0xe3,
+    ]);
+
+    let rows = topology_rows(&payload);
+
+    assert_eq!(rows.len(), 2);
+    assert_eq!([rows[0].id, rows[1].id], [7, 8]);
+    assert_eq!(rows[0].next_edges, [7, 7]);
+    assert_eq!(rows[1].next_edges, [8, 8]);
+}
+
+#[test]
+fn terminator_bytes_inside_a_parameter_body_do_not_split_a_row() {
+    let mut payload = b"topol_ref_data\0".to_vec();
+    payload.extend_from_slice(&[
+        7, 8, 4, 1, 0xf6, 0xff, 0xe1, 0xe3, 0xff, 10, 11, 7, 7, 0, 0, 0xe3, 0x81, 0x0d, 0xe1, 0xf5,
+        0x05, 0xf6, 0xe3,
+    ]);
+    payload.extend_from_slice(&[
+        8, 8, 4, 1, 0xf6, 0xff, 11, 12, 8, 8, 0, 0, 0xe3, 0x81, 0x0d, 0xe1, 0xf5, 0x05, 0xf6, 0xe3,
+    ]);
+
+    let rows = topology_rows(&payload);
+
+    assert_eq!(rows.len(), 2);
+    assert_eq!([rows[0].id, rows[1].id], [7, 8]);
+    assert_eq!(rows[0].faces, [10, 11].map(NonZeroU32::new));
+    assert_eq!(rows[0].next_edges, [7, 7]);
+    assert_eq!(rows[1].next_edges, [8, 8]);
+}
+
+#[test]
+fn preamble_before_a_row_survives_an_f2_terminator_in_its_body() {
+    let mut payload = b"topol_ref_data\0".to_vec();
+    payload.extend_from_slice(b"PREAMBLE");
+    payload.extend_from_slice(&[
+        7, 8, 4, 1, 0xf6, 0xff, 0xe1, 0xf2, 0xe3, 0xff, 10, 11, 7, 7, 0, 0, 0xe3, 0x81, 0x0d, 0xe1,
+        0xf5, 0x05, 0xf6, 0xe3,
+    ]);
+    payload.extend_from_slice(&[
+        8, 8, 4, 1, 0xf6, 0xff, 11, 12, 8, 8, 0, 0, 0xe3, 0x81, 0x0d, 0xe1, 0xf5, 0x05, 0xf6, 0xe3,
+    ]);
+
+    let rows = topology_rows(&payload);
+
+    assert_eq!(rows.len(), 2);
+    assert_eq!([rows[0].id, rows[1].id], [7, 8]);
+    assert_eq!(rows[0].faces, [10, 11].map(NonZeroU32::new));
+}
+
+#[test]
+fn recovery_stops_before_a_following_row_prefix() {
+    let mut payload = b"topol_ref_data\0".to_vec();
+    payload.extend_from_slice(&[
+        7, 8, 4, 1, 0xf6, 0xff, 10, 11, 7, 7, 0, 0, 0xe3, 0x81, 0x0d, 0xe1, 0xf5, 0x05, 0xf6, 0xe3,
+    ]);
+    payload.extend_from_slice(&[9, 8, 4, 1, 0xf6, 0xff, 0xe1, 0xf2, 0xe3]);
+    payload.extend_from_slice(&[0xab, 0xcd, 0xef, 0xe1, 0xe3]);
+    payload.extend_from_slice(&[
+        8, 8, 4, 1, 0xf6, 0xff, 11, 12, 8, 8, 0, 0, 0xe3, 0x81, 0x0d, 0xe1, 0xf5, 0x05, 0xf6, 0xe3,
+    ]);
+
+    let rows = topology_rows(&payload);
+
+    assert_eq!(rows.len(), 2);
+    assert_eq!([rows[0].id, rows[1].id], [7, 8]);
+    assert_eq!(rows[1].faces, [11, 12].map(NonZeroU32::new));
+    assert_eq!(rows[1].next_edges, [8, 8]);
+}
+
+#[test]
 fn retains_nonzero_reference_geometry_after_topology_references() {
     let payload = [
         b't', b'o', b'p', b'o', b'l', b'_', b'r', b'e', b'f', b'_', b'd', b'a', b't', b'a', 0, 7,

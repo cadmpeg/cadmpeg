@@ -893,31 +893,38 @@ mod tests {
             body_regions: vec![AsmHistoricalRelation {
                 owner_ref: 101,
                 member_refs: vec![102],
-            }],
+            }]
+            .into(),
             region_shells: vec![AsmHistoricalRelation {
                 owner_ref: 102,
                 member_refs: vec![103],
-            }],
+            }]
+            .into(),
             shell_faces: vec![AsmHistoricalRelation {
                 owner_ref: 103,
                 member_refs: vec![104],
-            }],
+            }]
+            .into(),
             shell_wire_edges: vec![AsmHistoricalRelation {
                 owner_ref: 103,
                 member_refs: vec![],
-            }],
+            }]
+            .into(),
             shell_free_vertices: vec![AsmHistoricalRelation {
                 owner_ref: 103,
                 member_refs: vec![],
-            }],
+            }]
+            .into(),
             face_loops: vec![AsmHistoricalRelation {
                 owner_ref: 104,
                 member_refs: vec![105],
-            }],
+            }]
+            .into(),
             loop_coedges: vec![AsmHistoricalRelation {
                 owner_ref: 105,
                 member_refs: vec![106],
-            }],
+            }]
+            .into(),
             coedge_topology: vec![AsmHistoricalCoedge {
                 coedge: 106,
                 owner_loop: 105,
@@ -925,28 +932,34 @@ mod tests {
                 next: 106,
                 previous: 106,
                 radial_next: 106,
-            }],
+            }]
+            .into(),
             edge_vertices: vec![AsmHistoricalEdge {
                 edge: 107,
                 start_vertex: 108,
                 end_vertex: 108,
-            }],
+            }]
+            .into(),
             face_surfaces: vec![AsmHistoricalCarrierBinding {
                 entity: 104,
                 carrier: 109,
-            }],
+            }]
+            .into(),
             edge_curves: vec![AsmHistoricalOptionalCarrierBinding {
                 entity: 107,
                 carrier: Some(700),
-            }],
+            }]
+            .into(),
             coedge_pcurves: vec![AsmHistoricalOptionalCarrierBinding {
                 entity: 106,
                 carrier: Some(800),
-            }],
+            }]
+            .into(),
             vertex_points: vec![AsmHistoricalCarrierBinding {
                 entity: 108,
                 carrier: 110,
-            }],
+            }]
+            .into(),
             ..Default::default()
         };
         let _ = &mut t0;

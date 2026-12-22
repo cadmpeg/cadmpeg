@@ -90,15 +90,18 @@ fn entity_selection_face_proofs_preserve_history_namespaces() {
                 face_loops: vec![AsmHistoricalRelation {
                     owner_ref: 30,
                     member_refs: vec![20],
-                }],
+                }]
+                .into(),
                 loop_coedges: vec![AsmHistoricalRelation {
                     owner_ref: 20,
                     member_refs: vec![10],
-                }],
+                }]
+                .into(),
                 coedge_pcurves: vec![AsmHistoricalOptionalCarrierBinding {
                     entity: 10,
                     carrier: Some(18044),
-                }],
+                }]
+                .into(),
                 ..AsmHistoricalTopology::default()
             },
         ),
@@ -215,15 +218,18 @@ fn hole_face_selection_history_binds_the_unique_persistent_face() {
             face_loops: vec![AsmHistoricalRelation {
                 owner_ref: 30,
                 member_refs: vec![20],
-            }],
+            }]
+            .into(),
             loop_coedges: vec![AsmHistoricalRelation {
                 owner_ref: 20,
                 member_refs: vec![10],
-            }],
+            }]
+            .into(),
             coedge_pcurves: vec![AsmHistoricalOptionalCarrierBinding {
                 entity: 10,
                 carrier: Some(18044),
-            }],
+            }]
+            .into(),
             ..AsmHistoricalTopology::default()
         }),
         Vec::new(),
@@ -1422,7 +1428,8 @@ fn profile_face_group_cardinality_requires_one_changed_surface_family() {
                 entity: 20,
                 carrier: 200,
             },
-        ],
+        ]
+        .into(),
         ..AsmHistoricalTopology::default()
     };
     let changed = [20, 12, 10, 11].into_iter().collect();

@@ -447,7 +447,14 @@ fn run_passes_on(
     };
     #[cfg(test)]
     let run_local_in_join = matches!(scope, Scope::Verdict(_));
-    cadmpeg_core::parallelism::join_pool(schedule.workers.min(shared.len()), &worker_fn, || {
+    let helper_cap = shared
+        .iter()
+        .filter(|&&(at, _, _)| rest[at].first)
+        .count()
+        .max(2)
+        .min(schedule.workers)
+        .min(shared.len());
+    cadmpeg_core::parallelism::join_pool(helper_cap, &worker_fn, || {
         #[cfg(test)]
         if run_local_in_join {
             for (at, pass) in rest.iter().enumerate() {

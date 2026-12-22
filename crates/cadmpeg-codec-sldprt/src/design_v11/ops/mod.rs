@@ -514,6 +514,11 @@ fn read(family: OperationFamily, reader: Reader<'_>) -> Option<FeatureOperation>
         OperationFamily::Fillet => Some(dressup::fillet(reader)),
         OperationFamily::Shell => Some(dressup::shell(reader)),
         OperationFamily::Hole => Some(hole::hole(reader)),
+        OperationFamily::Thread
+            if reader.record.input_class.as_deref() == Some("moSweepThread_c") =>
+        {
+            Some(hole::modeled_thread(reader))
+        }
         OperationFamily::Thread => Some(hole::thread(reader)),
         OperationFamily::Pattern => Some(pattern::read(reader)),
         OperationFamily::BoundaryFill => Some(surface::boundary_fill(reader)),

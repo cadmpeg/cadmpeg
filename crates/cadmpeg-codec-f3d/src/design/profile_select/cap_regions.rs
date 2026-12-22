@@ -46,9 +46,7 @@ use crate::design::geometry::{
     BoundaryCarrier, ProfileGeometryWork,
 };
 use crate::history_records::{
-    AsmDeltaState, AsmHistoricalCoedge, AsmHistoricalCurveAxis, AsmHistoricalCylinder,
-    AsmHistoricalEdge, AsmHistoricalEdgeSample, AsmHistoricalPlane, AsmHistoricalTopology,
-    AsmHistory,
+    AsmDeltaState, AsmHistoricalCoedge, AsmHistoricalTopology, AsmHistory,
 };
 
 /// Line segments one full circle or arc of a cap boundary is drawn with.
@@ -1781,19 +1779,31 @@ fn unique_state(
     Some((history.topology(state)?, state))
 }
 
-fn unique_state_with_envelopes(
+fn unique_state_pair_with_envelopes(
     histories: &[AsmHistory],
-    state_id: i64,
-) -> Option<(std::sync::Arc<AsmHistoricalTopology>, &AsmDeltaState)> {
-    let mut states = histories
+    before_state_id: i64,
+    after_state_id: i64,
+) -> Option<(
+    std::sync::Arc<AsmHistoricalTopology>,
+    std::sync::Arc<AsmHistoricalTopology>,
+)> {
+    let mut before_iter = histories
         .iter()
         .flat_map(|history| history.states().iter().map(move |state| (history, state)))
-        .filter(|(_, state)| state.state_id == state_id);
-    let (history, state) = states.next()?;
-    if states.next().is_some() {
+        .filter(|(_, state)| state.state_id == before_state_id);
+    let (before_history, before_state) = before_iter.next()?;
+    if before_iter.next().is_some() {
         return None;
     }
-    Some((history.topology_with_envelopes(state)?, state))
+    let mut after_iter = histories
+        .iter()
+        .flat_map(|history| history.states().iter().map(move |state| (history, state)))
+        .filter(|(_, state)| state.state_id == after_state_id);
+    let (after_history, after_state) = after_iter.next()?;
+    if after_iter.next().is_some() || !std::ptr::eq(before_history, after_history) {
+        return None;
+    }
+    after_history.topology_pair_with_envelopes(before_state, after_state)
 }
 
 #[derive(Clone, Copy)]
@@ -1817,6 +1827,39 @@ fn sole_indexed<T: Copy>(
         Some(OneOrMany::One(value)) => Ok(Some(*value)),
         Some(OneOrMany::Many) => Err(Several),
     }
+}
+
+#[inline]
+fn sole_by_key<T>(
+    slice: &[T],
+    sorted: bool,
+    key: i64,
+    key_of: impl Fn(&T) -> i64,
+) -> Result<Option<&T>, Several> {
+    if sorted {
+        let i = slice.partition_point(|row| key_of(row) < key);
+        if i >= slice.len() || key_of(&slice[i]) != key {
+            return Ok(None);
+        }
+        if i + 1 < slice.len() && key_of(&slice[i + 1]) == key {
+            return Err(Several);
+        }
+        return Ok(Some(&slice[i]));
+    }
+    sole(slice.iter().filter(|row| key_of(row) == key))
+}
+
+#[inline]
+fn rows_by_key<T>(slice: &[T], sorted: bool, key: i64, key_of: impl Fn(&T) -> i64) -> Vec<&T> {
+    if sorted {
+        let start = slice.partition_point(|row| key_of(row) < key);
+        let mut end = start;
+        while end < slice.len() && key_of(&slice[end]) == key {
+            end += 1;
+        }
+        return slice[start..end].iter().collect();
+    }
+    slice.iter().filter(|row| key_of(row) == key).collect()
 }
 
 /// Fast non-cryptographic hasher for internal bounded slot-index tables.
@@ -1848,166 +1891,222 @@ impl std::hash::Hasher for CapSlotHasher {
 
 type FastSlotMap<K, V> = HashMap<K, V, std::hash::BuildHasherDefault<CapSlotHasher>>;
 
-/// Borrowed O(1) lookup index over one [`AsmHistoricalTopology`].
+const SORTED_FACE_SURFACES: u16 = 1 << 0;
+const SORTED_SURFACE_PLANES: u16 = 1 << 1;
+const SORTED_VERTEX_POINTS: u16 = 1 << 2;
+const SORTED_POINT_POSITIONS: u16 = 1 << 3;
+const SORTED_FACE_LOOPS: u16 = 1 << 4;
+const SORTED_LOOP_COEDGES: u16 = 1 << 5;
+const SORTED_COEDGE_BY_ID: u16 = 1 << 6;
+const SORTED_EDGE_VERTICES: u16 = 1 << 7;
+const SORTED_EDGE_SAMPLES: u16 = 1 << 8;
+const SORTED_EDGE_CURVES: u16 = 1 << 9;
+const SORTED_CURVE_AXES: u16 = 1 << 10;
+const SORTED_SURFACE_CYLINDERS: u16 = 1 << 11;
+
+/// Zero-allocation sorted-slice view over one [`AsmHistoricalTopology`],
+/// building reverse indexes only lazily when a non-straight edge queries
+/// adjacent cylindrical faces.
 pub(super) struct HistoricalTopologyIndex<'a> {
-    face_surfaces: FastSlotMap<i64, OneOrMany<i64>>,
-    surface_planes: FastSlotMap<i64, OneOrMany<&'a AsmHistoricalPlane>>,
-    vertex_points: FastSlotMap<i64, OneOrMany<i64>>,
-    point_positions: FastSlotMap<i64, OneOrMany<Point3>>,
-    face_loops: FastSlotMap<i64, OneOrMany<&'a [i64]>>,
-    loop_owner_face: FastSlotMap<i64, OneOrMany<i64>>,
-    loop_coedges: FastSlotMap<i64, OneOrMany<&'a [i64]>>,
-    coedge_by_id: FastSlotMap<i64, OneOrMany<&'a AsmHistoricalCoedge>>,
-    coedges_by_edge: FastSlotMap<i64, Vec<&'a AsmHistoricalCoedge>>,
-    edge_vertices: FastSlotMap<i64, OneOrMany<&'a AsmHistoricalEdge>>,
-    edge_samples: FastSlotMap<i64, OneOrMany<&'a AsmHistoricalEdgeSample>>,
-    edge_curves: FastSlotMap<i64, OneOrMany<Option<i64>>>,
-    curve_axes: FastSlotMap<i64, OneOrMany<&'a AsmHistoricalCurveAxis>>,
-    surface_cylinders: FastSlotMap<i64, Vec<&'a AsmHistoricalCylinder>>,
+    topology: &'a AsmHistoricalTopology,
+    sorted_mask: u16,
+    loop_owner_face: std::cell::OnceCell<FastSlotMap<i64, OneOrMany<i64>>>,
+    coedges_by_edge: std::cell::OnceCell<FastSlotMap<i64, Vec<&'a AsmHistoricalCoedge>>>,
 }
 
 impl<'a> HistoricalTopologyIndex<'a> {
     pub(super) fn new(topology: &'a AsmHistoricalTopology) -> Self {
-        let planes = Self::planes_only(topology);
-        Self::with_planes(topology, planes)
+        let mut sorted_mask = 0_u16;
+        if topology.face_surfaces.is_sorted_by_key(|row| row.entity) {
+            sorted_mask |= SORTED_FACE_SURFACES;
+        }
+        if topology.surface_planes.is_sorted_by_key(|row| row.surface) {
+            sorted_mask |= SORTED_SURFACE_PLANES;
+        }
+        if topology.vertex_points.is_sorted_by_key(|row| row.entity) {
+            sorted_mask |= SORTED_VERTEX_POINTS;
+        }
+        if topology.point_positions.is_sorted_by_key(|row| row.point) {
+            sorted_mask |= SORTED_POINT_POSITIONS;
+        }
+        if topology.face_loops.is_sorted_by_key(|row| row.owner_ref) {
+            sorted_mask |= SORTED_FACE_LOOPS;
+        }
+        if topology.loop_coedges.is_sorted_by_key(|row| row.owner_ref) {
+            sorted_mask |= SORTED_LOOP_COEDGES;
+        }
+        if topology.coedge_topology.is_sorted_by_key(|row| row.coedge) {
+            sorted_mask |= SORTED_COEDGE_BY_ID;
+        }
+        if topology.edge_vertices.is_sorted_by_key(|row| row.edge) {
+            sorted_mask |= SORTED_EDGE_VERTICES;
+        }
+        if topology.edge_samples.is_sorted_by_key(|row| row.edge) {
+            sorted_mask |= SORTED_EDGE_SAMPLES;
+        }
+        if topology.edge_curves.is_sorted_by_key(|row| row.entity) {
+            sorted_mask |= SORTED_EDGE_CURVES;
+        }
+        if topology.curve_axes.is_sorted_by_key(|row| row.curve) {
+            sorted_mask |= SORTED_CURVE_AXES;
+        }
+        if topology
+            .surface_cylinders
+            .is_sorted_by_key(|row| row.surface)
+        {
+            sorted_mask |= SORTED_SURFACE_CYLINDERS;
+        }
+        Self {
+            topology,
+            sorted_mask,
+            loop_owner_face: std::cell::OnceCell::new(),
+            coedges_by_edge: std::cell::OnceCell::new(),
+        }
+    }
+
+    #[inline]
+    fn is_sorted(&self, flag: u16) -> bool {
+        self.sorted_mask & flag != 0
+    }
+
+    fn face_surface(&self, face: i64) -> Result<Option<i64>, Several> {
+        sole_by_key(
+            &self.topology.face_surfaces,
+            self.is_sorted(SORTED_FACE_SURFACES),
+            face,
+            |row| row.entity,
+        )
+        .map(|row| row.map(|binding| binding.carrier))
+    }
+
+    fn surface_plane(
+        &self,
+        surface: i64,
+    ) -> Result<Option<&'a crate::history_records::AsmHistoricalPlane>, Several> {
+        sole_by_key(
+            &self.topology.surface_planes,
+            self.is_sorted(SORTED_SURFACE_PLANES),
+            surface,
+            |row| row.surface,
+        )
+    }
+
+    fn surface_cylinders(
+        &self,
+        surface: i64,
+    ) -> Option<Vec<&'a crate::history_records::AsmHistoricalCylinder>> {
+        let rows = rows_by_key(
+            &self.topology.surface_cylinders,
+            self.is_sorted(SORTED_SURFACE_CYLINDERS),
+            surface,
+            |row| row.surface,
+        );
+        (!rows.is_empty()).then_some(rows)
+    }
+
+    fn face_loops(&self, face: i64) -> Result<Option<&'a [i64]>, Several> {
+        sole_by_key(
+            &self.topology.face_loops,
+            self.is_sorted(SORTED_FACE_LOOPS),
+            face,
+            |row| row.owner_ref,
+        )
+        .map(|row| row.map(|rel| rel.member_refs.as_slice()))
+    }
+
+    fn loop_coedges(&self, loop_id: i64) -> Result<Option<&'a [i64]>, Several> {
+        sole_by_key(
+            &self.topology.loop_coedges,
+            self.is_sorted(SORTED_LOOP_COEDGES),
+            loop_id,
+            |row| row.owner_ref,
+        )
+        .map(|row| row.map(|rel| rel.member_refs.as_slice()))
+    }
+
+    fn coedge_by_id(&self, coedge: i64) -> Result<Option<&'a AsmHistoricalCoedge>, Several> {
+        sole_by_key(
+            &self.topology.coedge_topology,
+            self.is_sorted(SORTED_COEDGE_BY_ID),
+            coedge,
+            |row| row.coedge,
+        )
+    }
+
+    fn edge_curve(
+        &self,
+        edge: i64,
+    ) -> Result<Option<&'a crate::history_records::AsmHistoricalOptionalCarrierBinding>, Several>
+    {
+        sole_by_key(
+            &self.topology.edge_curves,
+            self.is_sorted(SORTED_EDGE_CURVES),
+            edge,
+            |row| row.entity,
+        )
+    }
+
+    fn edge_vertices(
+        &self,
+        edge: i64,
+    ) -> Result<Option<&'a crate::history_records::AsmHistoricalEdge>, Several> {
+        sole_by_key(
+            &self.topology.edge_vertices,
+            self.is_sorted(SORTED_EDGE_VERTICES),
+            edge,
+            |row| row.edge,
+        )
+    }
+
+    fn curve_axis(
+        &self,
+        curve: i64,
+    ) -> Result<Option<&'a crate::history_records::AsmHistoricalCurveAxis>, Several> {
+        sole_by_key(
+            &self.topology.curve_axes,
+            self.is_sorted(SORTED_CURVE_AXES),
+            curve,
+            |row| row.curve,
+        )
     }
 
     fn planes_only(topology: &'a AsmHistoricalTopology) -> Self {
-        use std::hash::BuildHasherDefault;
-        let mut face_surfaces = FastSlotMap::with_capacity_and_hasher(
-            topology.face_surfaces.len(),
-            BuildHasherDefault::default(),
-        );
-        for binding in &topology.face_surfaces {
-            insert_one_or_many(&mut face_surfaces, binding.entity, binding.carrier);
-        }
-        let mut surface_planes = FastSlotMap::with_capacity_and_hasher(
-            topology.surface_planes.len(),
-            BuildHasherDefault::default(),
-        );
-        for plane in &topology.surface_planes {
-            insert_one_or_many(&mut surface_planes, plane.surface, plane);
-        }
-        Self {
-            face_surfaces,
-            surface_planes,
-            vertex_points: FastSlotMap::default(),
-            point_positions: FastSlotMap::default(),
-            face_loops: FastSlotMap::default(),
-            loop_owner_face: FastSlotMap::default(),
-            loop_coedges: FastSlotMap::default(),
-            coedge_by_id: FastSlotMap::default(),
-            coedges_by_edge: FastSlotMap::default(),
-            edge_vertices: FastSlotMap::default(),
-            edge_samples: FastSlotMap::default(),
-            edge_curves: FastSlotMap::default(),
-            curve_axes: FastSlotMap::default(),
-            surface_cylinders: FastSlotMap::default(),
-        }
+        Self::new(topology)
     }
 
-    fn with_planes(topology: &'a AsmHistoricalTopology, mut planes: Self) -> Self {
-        use std::hash::BuildHasherDefault;
-        let mut vertex_points = FastSlotMap::with_capacity_and_hasher(
-            topology.vertex_points.len(),
-            BuildHasherDefault::default(),
-        );
-        for binding in &topology.vertex_points {
-            insert_one_or_many(&mut vertex_points, binding.entity, binding.carrier);
-        }
-        let mut point_positions = FastSlotMap::with_capacity_and_hasher(
-            topology.point_positions.len(),
-            BuildHasherDefault::default(),
-        );
-        for row in &topology.point_positions {
-            insert_one_or_many(&mut point_positions, row.point, row.position);
-        }
-        let mut face_loops = FastSlotMap::with_capacity_and_hasher(
-            topology.face_loops.len(),
-            BuildHasherDefault::default(),
-        );
-        let mut loop_owner_face = FastSlotMap::with_capacity_and_hasher(
-            topology.face_loops.len(),
-            BuildHasherDefault::default(),
-        );
-        for rel in &topology.face_loops {
-            insert_one_or_many(&mut face_loops, rel.owner_ref, rel.member_refs.as_slice());
-            for &loop_id in &rel.member_refs {
-                insert_one_or_many(&mut loop_owner_face, loop_id, rel.owner_ref);
-            }
-        }
-        let mut loop_coedges = FastSlotMap::with_capacity_and_hasher(
-            topology.loop_coedges.len(),
-            BuildHasherDefault::default(),
-        );
-        for rel in &topology.loop_coedges {
-            insert_one_or_many(&mut loop_coedges, rel.owner_ref, rel.member_refs.as_slice());
-        }
-        let mut coedge_by_id = FastSlotMap::with_capacity_and_hasher(
-            topology.coedge_topology.len(),
-            BuildHasherDefault::default(),
-        );
-        let mut coedges_by_edge: FastSlotMap<i64, Vec<&'a AsmHistoricalCoedge>> =
-            FastSlotMap::with_capacity_and_hasher(
-                topology.edge_vertices.len(),
-                BuildHasherDefault::default(),
-            );
-        for row in &topology.coedge_topology {
-            insert_one_or_many(&mut coedge_by_id, row.coedge, row);
-            coedges_by_edge.entry(row.edge).or_default().push(row);
-        }
-        let mut edge_vertices = FastSlotMap::with_capacity_and_hasher(
-            topology.edge_vertices.len(),
-            BuildHasherDefault::default(),
-        );
-        for row in &topology.edge_vertices {
-            insert_one_or_many(&mut edge_vertices, row.edge, row);
-        }
-        let mut edge_samples = FastSlotMap::with_capacity_and_hasher(
-            topology.edge_samples.len(),
-            BuildHasherDefault::default(),
-        );
-        for row in &topology.edge_samples {
-            insert_one_or_many(&mut edge_samples, row.edge, row);
-        }
-        let mut edge_curves = FastSlotMap::with_capacity_and_hasher(
-            topology.edge_curves.len(),
-            BuildHasherDefault::default(),
-        );
-        for binding in &topology.edge_curves {
-            insert_one_or_many(&mut edge_curves, binding.entity, binding.carrier);
-        }
-        let mut curve_axes = FastSlotMap::with_capacity_and_hasher(
-            topology.curve_axes.len(),
-            BuildHasherDefault::default(),
-        );
-        for row in &topology.curve_axes {
-            insert_one_or_many(&mut curve_axes, row.curve, row);
-        }
-        let mut surface_cylinders: FastSlotMap<i64, Vec<&'a AsmHistoricalCylinder>> =
-            FastSlotMap::with_capacity_and_hasher(
-                topology.surface_cylinders.len(),
-                BuildHasherDefault::default(),
-            );
-        for cylinder in &topology.surface_cylinders {
-            surface_cylinders
-                .entry(cylinder.surface)
-                .or_default()
-                .push(cylinder);
-        }
-        planes.vertex_points = vertex_points;
-        planes.point_positions = point_positions;
-        planes.face_loops = face_loops;
-        planes.loop_owner_face = loop_owner_face;
-        planes.loop_coedges = loop_coedges;
-        planes.coedge_by_id = coedge_by_id;
-        planes.coedges_by_edge = coedges_by_edge;
-        planes.edge_vertices = edge_vertices;
-        planes.edge_samples = edge_samples;
-        planes.edge_curves = edge_curves;
-        planes.curve_axes = curve_axes;
-        planes.surface_cylinders = surface_cylinders;
+    fn with_planes(_topology: &'a AsmHistoricalTopology, planes: Self) -> Self {
         planes
+    }
+
+    fn loop_owner_face(&self) -> &FastSlotMap<i64, OneOrMany<i64>> {
+        self.loop_owner_face.get_or_init(|| {
+            use std::hash::BuildHasherDefault;
+            let mut map = FastSlotMap::with_capacity_and_hasher(
+                self.topology.face_loops.len(),
+                BuildHasherDefault::default(),
+            );
+            for rel in &self.topology.face_loops {
+                for &loop_id in &rel.member_refs {
+                    insert_one_or_many(&mut map, loop_id, rel.owner_ref);
+                }
+            }
+            map
+        })
+    }
+
+    fn coedges_by_edge(&self) -> &FastSlotMap<i64, Vec<&'a AsmHistoricalCoedge>> {
+        self.coedges_by_edge.get_or_init(|| {
+            use std::hash::BuildHasherDefault;
+            let mut map: FastSlotMap<i64, Vec<&'a AsmHistoricalCoedge>> =
+                FastSlotMap::with_capacity_and_hasher(
+                    self.topology.edge_vertices.len(),
+                    BuildHasherDefault::default(),
+                );
+            for row in &self.topology.coedge_topology {
+                map.entry(row.edge).or_default().push(row);
+            }
+            map
+        })
     }
 }
 
@@ -2066,10 +2165,20 @@ fn parallel_plane_indexed(
     face: i64,
     normal: cadmpeg_ir::math::Vector3,
 ) -> ParallelPlane {
-    let Ok(Some(surface)) = sole_indexed(&index.face_surfaces, face) else {
+    let Ok(Some(binding)) = sole_by_key(
+        &index.topology.face_surfaces,
+        index.is_sorted(SORTED_FACE_SURFACES),
+        face,
+        |row| row.entity,
+    ) else {
         return ParallelPlane::Unreadable;
     };
-    match sole_indexed(&index.surface_planes, surface) {
+    match sole_by_key(
+        &index.topology.surface_planes,
+        index.is_sorted(SORTED_SURFACE_PLANES),
+        binding.carrier,
+        |row| row.surface,
+    ) {
         Err(Several) => ParallelPlane::Unreadable,
         Ok(Some(plane)) if (plane.normal.dot(normal).abs() - 1.0).abs() <= PARALLEL_CAP => {
             ParallelPlane::At(plane.origin)
@@ -2189,21 +2298,65 @@ pub(super) fn oriented_loops_indexed(
     face: i64,
 ) -> Option<Vec<Vec<(i64, Point3, Point3)>>> {
     let position = |vertex: i64| -> Option<Point3> {
-        let point = sole_indexed(&index.vertex_points, vertex).ok()??;
-        sole_indexed(&index.point_positions, point).ok()?
+        let point = sole_by_key(
+            &index.topology.vertex_points,
+            index.is_sorted(SORTED_VERTEX_POINTS),
+            vertex,
+            |row| row.entity,
+        )
+        .ok()??
+        .carrier;
+        sole_by_key(
+            &index.topology.point_positions,
+            index.is_sorted(SORTED_POINT_POSITIONS),
+            point,
+            |row| row.point,
+        )
+        .ok()?
+        .map(|row| row.position)
     };
     let mut loops = Vec::new();
     let mut edges_seen = 0usize;
-    for loop_ in sole_indexed(&index.face_loops, face).ok()?? {
-        let coedges = sole_indexed(&index.loop_coedges, *loop_).ok()??;
+    for loop_ in &sole_by_key(
+        &index.topology.face_loops,
+        index.is_sorted(SORTED_FACE_LOOPS),
+        face,
+        |row| row.owner_ref,
+    )
+    .ok()??
+    .member_refs
+    {
+        let coedges = &sole_by_key(
+            &index.topology.loop_coedges,
+            index.is_sorted(SORTED_LOOP_COEDGES),
+            *loop_,
+            |row| row.owner_ref,
+        )
+        .ok()??
+        .member_refs;
         edges_seen = edges_seen.checked_add(coedges.len())?;
         if coedges.is_empty() || edges_seen > CAP_EDGES {
             return None;
         }
         let mut ends = Vec::with_capacity(coedges.len());
         for coedge in coedges {
-            let edge = sole_indexed(&index.coedge_by_id, *coedge).ok()??.edge;
-            ends.push(sole_indexed(&index.edge_vertices, edge).ok()??);
+            let edge = sole_by_key(
+                &index.topology.coedge_topology,
+                index.is_sorted(SORTED_COEDGE_BY_ID),
+                *coedge,
+                |row| row.coedge,
+            )
+            .ok()??
+            .edge;
+            ends.push(
+                sole_by_key(
+                    &index.topology.edge_vertices,
+                    index.is_sorted(SORTED_EDGE_VERTICES),
+                    edge,
+                    |row| row.edge,
+                )
+                .ok()??,
+            );
         }
         let mut steps: Vec<(i64, i64, i64)> = Vec::with_capacity(ends.len());
         for (idx, edge) in ends.iter().enumerate() {
@@ -2251,13 +2404,31 @@ fn edge_piece_indexed(
     let normal = frame.normal;
     let start = frame.project(from);
     let end = frame.project(to);
-    let interior = sole_indexed(&index.edge_samples, edge)
-        .ok()?
-        .map(|row| frame.project(row.interior));
+    let interior = sole_by_key(
+        &index.topology.edge_samples,
+        index.is_sorted(SORTED_EDGE_SAMPLES),
+        edge,
+        |row| row.edge,
+    )
+    .ok()?
+    .map(|row| frame.project(row.interior));
     let closed = distance(start, end) <= tolerance;
-    let curve = sole_indexed(&index.edge_curves, edge).ok()?.flatten();
+    let curve = sole_by_key(
+        &index.topology.edge_curves,
+        index.is_sorted(SORTED_EDGE_CURVES),
+        edge,
+        |row| row.entity,
+    )
+    .ok()?
+    .and_then(|row| row.carrier);
     let axis = match curve {
-        Some(curve) => sole_indexed(&index.curve_axes, curve).ok()?,
+        Some(curve) => sole_by_key(
+            &index.topology.curve_axes,
+            index.is_sorted(SORTED_CURVE_AXES),
+            curve,
+            |row| row.curve,
+        )
+        .ok()?,
         None => None,
     };
     if !closed {
@@ -2279,13 +2450,21 @@ fn edge_piece_indexed(
         }
     }
     let mut surfaces = Vec::new();
-    if let Some(coedges) = index.coedges_by_edge.get(&edge) {
+    if let Some(coedges) = index.coedges_by_edge().get(&edge) {
+        let loop_owners = index.loop_owner_face();
         for row in coedges {
-            let owner = sole_indexed(&index.loop_owner_face, row.owner_loop).ok()??;
+            let owner = sole_indexed(loop_owners, row.owner_loop).ok()??;
             if owner == face {
                 continue;
             }
-            let surface = sole_indexed(&index.face_surfaces, owner).ok()??;
+            let surface = sole_by_key(
+                &index.topology.face_surfaces,
+                index.is_sorted(SORTED_FACE_SURFACES),
+                owner,
+                |r| r.entity,
+            )
+            .ok()??
+            .carrier;
             if !surfaces.contains(&surface) {
                 surfaces.push(surface);
             }
@@ -2293,8 +2472,14 @@ fn edge_piece_indexed(
     }
     let mut cylinders = surfaces
         .iter()
-        .filter_map(|surface| index.surface_cylinders.get(surface))
-        .flat_map(|rows| rows.iter().copied())
+        .flat_map(|surface| {
+            rows_by_key(
+                &index.topology.surface_cylinders,
+                index.is_sorted(SORTED_SURFACE_CYLINDERS),
+                *surface,
+                |row| row.surface,
+            )
+        })
         .filter(|cylinder| {
             (cylinder.axis.dot(normal).abs() / cylinder.axis.norm() - 1.0).abs() <= PARALLEL_CAP
         });

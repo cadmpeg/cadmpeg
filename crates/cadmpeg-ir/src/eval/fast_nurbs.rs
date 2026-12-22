@@ -158,7 +158,7 @@ const ACCEPTANCE_LUT: [f64; 7] = [
 
 #[inline]
 fn in_weight_range(value: f64) -> bool {
-    value > 0.0 && (WEIGHT_MIN_BITS..=WEIGHT_MAX_BITS).contains(&value.to_bits())
+    (WEIGHT_MIN_BITS..=WEIGHT_MAX_BITS).contains(&value.to_bits())
 }
 
 #[inline]
@@ -275,12 +275,12 @@ impl<const N: usize> AxisBasis<N> {
                 if ORDER >= 2 {
                     curvatures[0] = 1.0;
                 }
-                cox_de_boor_step(values, &right_d, &left_d, 1)?;
+                cox_de_boor_step_const::<1>(values, &right_d, &left_d)?;
                 if ORDER >= 1 || N == CUBIC_SUPPORT {
                     slopes[0] = values[0];
                     slopes[1] = values[1];
                 }
-                cox_de_boor_step(values, &right_d, &left_d, 2)?;
+                cox_de_boor_step_const::<2>(values, &right_d, &left_d)?;
                 if ORDER >= 1 {
                     differentiate_window_const::<2>(window, slopes)?;
                 }
@@ -302,18 +302,18 @@ impl<const N: usize> AxisBasis<N> {
                     return None;
                 }
                 values[0] = 1.0;
-                cox_de_boor_step(values, &right_d, &left_d, 1)?;
+                cox_de_boor_step_const::<1>(values, &right_d, &left_d)?;
                 if ORDER >= 2 {
                     curvatures[0] = values[0];
                     curvatures[1] = values[1];
                 }
-                cox_de_boor_step(values, &right_d, &left_d, 2)?;
+                cox_de_boor_step_const::<2>(values, &right_d, &left_d)?;
                 if ORDER >= 1 || N == CUBIC_SUPPORT {
                     slopes[0] = values[0];
                     slopes[1] = values[1];
                     slopes[2] = values[2];
                 }
-                cox_de_boor_step(values, &right_d, &left_d, 3)?;
+                cox_de_boor_step_const::<3>(values, &right_d, &left_d)?;
                 if ORDER >= 1 {
                     differentiate_window_const::<3>(window, slopes)?;
                 }
@@ -337,16 +337,16 @@ impl<const N: usize> AxisBasis<N> {
                     return None;
                 }
                 values[0] = 1.0;
-                cox_de_boor_step(values, &right_d, &left_d, 1)?;
-                cox_de_boor_step(values, &right_d, &left_d, 2)?;
+                cox_de_boor_step_const::<1>(values, &right_d, &left_d)?;
+                cox_de_boor_step_const::<2>(values, &right_d, &left_d)?;
                 if ORDER >= 2 {
                     curvatures[..3].copy_from_slice(&values[..3]);
                 }
-                cox_de_boor_step(values, &right_d, &left_d, 3)?;
+                cox_de_boor_step_const::<3>(values, &right_d, &left_d)?;
                 if ORDER >= 1 {
                     slopes[..4].copy_from_slice(&values[..4]);
                 }
-                cox_de_boor_step(values, &right_d, &left_d, 4)?;
+                cox_de_boor_step_const::<4>(values, &right_d, &left_d)?;
                 if ORDER >= 1 {
                     differentiate_window_const::<4>(window, slopes)?;
                 }
@@ -384,17 +384,17 @@ impl<const N: usize> AxisBasis<N> {
                     return None;
                 }
                 values[0] = 1.0;
-                cox_de_boor_step(values, &right_d, &left_d, 1)?;
-                cox_de_boor_step(values, &right_d, &left_d, 2)?;
-                cox_de_boor_step(values, &right_d, &left_d, 3)?;
+                cox_de_boor_step_const::<1>(values, &right_d, &left_d)?;
+                cox_de_boor_step_const::<2>(values, &right_d, &left_d)?;
+                cox_de_boor_step_const::<3>(values, &right_d, &left_d)?;
                 if ORDER >= 2 {
                     curvatures[..4].copy_from_slice(&values[..4]);
                 }
-                cox_de_boor_step(values, &right_d, &left_d, 4)?;
+                cox_de_boor_step_const::<4>(values, &right_d, &left_d)?;
                 if ORDER >= 1 {
                     slopes[..5].copy_from_slice(&values[..5]);
                 }
-                cox_de_boor_step(values, &right_d, &left_d, 5)?;
+                cox_de_boor_step_const::<5>(values, &right_d, &left_d)?;
                 if ORDER >= 1 {
                     differentiate_window_const::<5>(window, slopes)?;
                 }
@@ -491,6 +491,37 @@ impl<const N: usize> AxisBasis<N> {
             degree => slope_work(degree - 1) + degree + 1,
         }
     }
+}
+
+#[inline]
+fn cox_de_boor_step_const<const J: usize>(
+    values: &mut [f64],
+    right_d: &[f64],
+    left_d: &[f64],
+) -> Option<()> {
+    let mut saved = 0.0;
+    for r in 0..J {
+        let value = values[r];
+        let right = right_d[r];
+        let left = left_d[J - 1 - r];
+        let denominator = right + left;
+        if !denominator.is_finite() {
+            return None;
+        }
+        let [right_term, left_term] = if value == 0.0 || denominator == 0.0 {
+            [0.0; 2]
+        } else {
+            let ratio = value / denominator;
+            if !ratio.is_finite() || ratio.abs() <= f64::MIN_POSITIVE {
+                return None;
+            }
+            [normal_product(ratio, right)?, normal_product(ratio, left)?]
+        };
+        values[r] = saved + right_term;
+        saved = left_term;
+    }
+    values[J] = saved;
+    Some(())
 }
 
 #[inline]
@@ -631,50 +662,186 @@ pub(super) struct FastPointCache {
     pub(super) reference: [f64; 3],
 }
 
-/// Validated basis values, first derivatives, and second derivatives returned
-/// when `S = 6` second partials reject into the exact fallback path.
+/// Validated basis levels for surfaces above cubic degree.
+pub(super) struct WideBasisLevels {
+    pub(super) u_levels: [[f64; INLINE_SUPPORT]; 3],
+    pub(super) v_levels: [[f64; INLINE_SUPPORT]; 3],
+}
+
+/// Validated basis pair returned via out-parameter only when `ORDER = 2`
+/// rejects `second` into the exact fallback path. Cubic bases live inline
+/// with zero heap allocation; higher degrees spill into `wide`.
 pub(super) struct FastBasisPair {
     pub(super) degrees: [usize; 2],
     pub(super) spans: [usize; 2],
-    pub(super) u_levels: [[f64; INLINE_SUPPORT]; 3],
-    pub(super) v_levels: [[f64; INLINE_SUPPORT]; 3],
     pub(super) curvature_work: usize,
+    u_cubic: [[f64; CUBIC_SUPPORT]; 3],
+    v_cubic: [[f64; CUBIC_SUPPORT]; 3],
+    wide: Option<Box<WideBasisLevels>>,
 }
 
 impl FastBasisPair {
     fn from_bases<const N: usize>(bases: &[AxisBasis<N>; 2]) -> Self {
         let [u, v] = bases;
-        let mut u_levels = [[0.0; INLINE_SUPPORT]; 3];
-        let mut v_levels = [[0.0; INLINE_SUPPORT]; 3];
-        for level in 0..3 {
-            u_levels[level][..=u.degree].copy_from_slice(&u.levels[level][..=u.degree]);
-            v_levels[level][..=v.degree].copy_from_slice(&v.levels[level][..=v.degree]);
+        let curvature_work = u.curvature_work() + v.curvature_work();
+        if N == CUBIC_SUPPORT {
+            let mut u_cubic = [[0.0; CUBIC_SUPPORT]; 3];
+            let mut v_cubic = [[0.0; CUBIC_SUPPORT]; 3];
+            for level in 0..3 {
+                u_cubic[level][..=u.degree].copy_from_slice(&u.levels[level][..=u.degree]);
+                v_cubic[level][..=v.degree].copy_from_slice(&v.levels[level][..=v.degree]);
+            }
+            Self {
+                degrees: [u.degree, v.degree],
+                spans: [u.span, v.span],
+                curvature_work,
+                u_cubic,
+                v_cubic,
+                wide: None,
+            }
+        } else {
+            let mut u_levels = [[0.0; INLINE_SUPPORT]; 3];
+            let mut v_levels = [[0.0; INLINE_SUPPORT]; 3];
+            for level in 0..3 {
+                u_levels[level][..=u.degree].copy_from_slice(&u.levels[level][..=u.degree]);
+                v_levels[level][..=v.degree].copy_from_slice(&v.levels[level][..=v.degree]);
+            }
+            Self {
+                degrees: [u.degree, v.degree],
+                spans: [u.span, v.span],
+                curvature_work,
+                u_cubic: [[0.0; CUBIC_SUPPORT]; 3],
+                v_cubic: [[0.0; CUBIC_SUPPORT]; 3],
+                wide: Some(Box::new(WideBasisLevels { u_levels, v_levels })),
+            }
         }
-        Self {
-            degrees: [u.degree, v.degree],
-            spans: [u.span, v.span],
-            u_levels,
-            v_levels,
-            curvature_work: u.curvature_work() + v.curvature_work(),
+    }
+
+    #[inline]
+    pub(super) fn degrees(&self) -> [usize; 2] {
+        self.degrees
+    }
+
+    #[inline]
+    pub(super) fn spans(&self) -> [usize; 2] {
+        self.spans
+    }
+
+    #[inline]
+    pub(super) fn curvature_work(&self) -> usize {
+        self.curvature_work
+    }
+
+    #[inline]
+    pub(super) fn u_level(&self, level: usize) -> &[f64] {
+        match self.wide.as_deref() {
+            None => &self.u_cubic[level][..=self.degrees[0]],
+            Some(wide) => &wide.u_levels[level][..=self.degrees[0]],
+        }
+    }
+
+    #[inline]
+    pub(super) fn v_level(&self, level: usize) -> &[f64] {
+        match self.wide.as_deref() {
+            None => &self.v_cubic[level][..=self.degrees[1]],
+            Some(wide) => &wide.v_levels[level][..=self.degrees[1]],
         }
     }
 }
 
-/// A surface point with the partials of each order asked for that was
-/// accepted with every order below it, and the work the exact path charges
-/// for each.
-pub(super) struct SurfaceLanes {
+/// Surface point lanes (`ORDER = 0`), carrying the optional cubic point cache.
+pub(super) struct SurfacePointLanes {
     pub(super) spans: [usize; 2],
     pub(super) point: [FiniteReal; 3],
     pub(super) point_work: usize,
-    /// The partials along `u` and `v`.
-    pub(super) first: Option<([[FiniteReal; 3]; 2], usize)>,
-    /// The partials along `uu`, `uv` and `vv`.
-    pub(super) second: Option<([[FiniteReal; 3]; 3], usize)>,
-    /// Point contraction cache populated on `ORDER = 0` degree `<= 3` calls.
     pub(super) point_cache: Option<FastPointCache>,
-    /// Basis values and derivatives returned when `ORDER = 2` rejects `second`.
-    pub(super) basis_pair: Option<Box<FastBasisPair>>,
+}
+
+/// Surface first-order lanes (`ORDER = 1`), without the 208-byte point cache.
+pub(super) struct SurfaceFirstLanes {
+    pub(super) spans: [usize; 2],
+    pub(super) point: [FiniteReal; 3],
+    pub(super) point_work: usize,
+    pub(super) first: Option<([[FiniteReal; 3]; 2], usize)>,
+}
+
+/// Surface jet lanes (`ORDER = 2`), without the 208-byte point cache or
+/// inline basis pair (populated via out-parameter only on rejection).
+pub(super) struct SurfaceJetLanes {
+    pub(super) spans: [usize; 2],
+    pub(super) point: [FiniteReal; 3],
+    pub(super) point_work: usize,
+    pub(super) first: Option<([[FiniteReal; 3]; 2], usize)>,
+    pub(super) second: Option<([[FiniteReal; 3]; 3], usize)>,
+}
+
+trait GridOutput: Sized {
+    fn build(
+        spans: [usize; 2],
+        point: [FiniteReal; 3],
+        point_work: usize,
+        first: Option<([[FiniteReal; 3]; 2], usize)>,
+        second: Option<([[FiniteReal; 3]; 3], usize)>,
+        point_cache: Option<FastPointCache>,
+    ) -> Self;
+}
+
+impl GridOutput for SurfacePointLanes {
+    #[inline]
+    fn build(
+        spans: [usize; 2],
+        point: [FiniteReal; 3],
+        point_work: usize,
+        _first: Option<([[FiniteReal; 3]; 2], usize)>,
+        _second: Option<([[FiniteReal; 3]; 3], usize)>,
+        point_cache: Option<FastPointCache>,
+    ) -> Self {
+        Self {
+            spans,
+            point,
+            point_work,
+            point_cache,
+        }
+    }
+}
+
+impl GridOutput for SurfaceFirstLanes {
+    #[inline]
+    fn build(
+        spans: [usize; 2],
+        point: [FiniteReal; 3],
+        point_work: usize,
+        first: Option<([[FiniteReal; 3]; 2], usize)>,
+        _second: Option<([[FiniteReal; 3]; 3], usize)>,
+        _point_cache: Option<FastPointCache>,
+    ) -> Self {
+        Self {
+            spans,
+            point,
+            point_work,
+            first,
+        }
+    }
+}
+
+impl GridOutput for SurfaceJetLanes {
+    #[inline]
+    fn build(
+        spans: [usize; 2],
+        point: [FiniteReal; 3],
+        point_work: usize,
+        first: Option<([[FiniteReal; 3]; 2], usize)>,
+        second: Option<([[FiniteReal; 3]; 3], usize)>,
+        _point_cache: Option<FastPointCache>,
+    ) -> Self {
+        Self {
+            spans,
+            point,
+            point_work,
+            first,
+            second,
+        }
+    }
 }
 
 /// The four homogeneous lanes of a contraction and the sums of their term
@@ -939,7 +1106,7 @@ fn replays_grid_slow<P: GridPole>(
 }
 
 /// Fast-path point-only evaluation without constructing `FastPointCache` or
-/// `SurfaceLanes`.
+/// `SurfacePointLanes`.
 #[inline]
 pub(super) fn surface_point_only(
     surface: &NurbsSurface,
@@ -947,36 +1114,52 @@ pub(super) fn surface_point_only(
     charged: bool,
 ) -> Option<([FiniteReal; 3], usize)> {
     let lanes = if surface.u_degree() <= 3 && surface.v_degree() <= 3 {
-        surface_with_support::<0, CUBIC_SUPPORT, false>(surface, at, None, charged)?
+        surface_point_with_support::<CUBIC_SUPPORT, false>(surface, at, None, charged)?
     } else {
-        surface_with_support::<0, INLINE_SUPPORT, false>(surface, at, None, charged)?
+        surface_point_with_support::<INLINE_SUPPORT, false>(surface, at, None, charged)?
     };
     Some((lanes.point, lanes.point_work))
 }
 
-/// The point of `surface`, with its partials through `ORDER`, at the
-/// parameters `at`, which the caller has mapped into a periodic domain.
-/// `charged` states an admission that counts work steps. `None` states a
-/// point that the exact path decides.
 #[inline]
-pub(super) fn surface_lanes<const ORDER: usize>(
-    surface: &NurbsSurface,
-    at: [f64; 2],
-    charged: bool,
-) -> Option<SurfaceLanes> {
-    surface_lanes_hinted::<ORDER>(surface, at, None, charged)
-}
-
-pub(super) fn surface_lanes_hinted<const ORDER: usize>(
+pub(super) fn surface_point_lanes_hinted(
     surface: &NurbsSurface,
     at: [f64; 2],
     span_hints: Option<[usize; 2]>,
     charged: bool,
-) -> Option<SurfaceLanes> {
+) -> Option<SurfacePointLanes> {
     if surface.u_degree() <= 3 && surface.v_degree() <= 3 {
-        surface_with_support::<ORDER, CUBIC_SUPPORT, true>(surface, at, span_hints, charged)
+        surface_point_with_support::<CUBIC_SUPPORT, true>(surface, at, span_hints, charged)
     } else {
-        surface_with_support::<ORDER, INLINE_SUPPORT, true>(surface, at, span_hints, charged)
+        surface_point_with_support::<INLINE_SUPPORT, true>(surface, at, span_hints, charged)
+    }
+}
+
+#[inline]
+pub(super) fn surface_first_lanes(
+    surface: &NurbsSurface,
+    at: [f64; 2],
+    charged: bool,
+) -> Option<SurfaceFirstLanes> {
+    if surface.u_degree() <= 3 && surface.v_degree() <= 3 {
+        surface_first_with_support::<CUBIC_SUPPORT>(surface, at, None, charged)
+    } else {
+        surface_first_with_support::<INLINE_SUPPORT>(surface, at, None, charged)
+    }
+}
+
+#[inline]
+pub(super) fn surface_jet_lanes_hinted(
+    surface: &NurbsSurface,
+    at: [f64; 2],
+    span_hints: Option<[usize; 2]>,
+    charged: bool,
+    basis_out: &mut Option<FastBasisPair>,
+) -> Option<SurfaceJetLanes> {
+    if surface.u_degree() <= 3 && surface.v_degree() <= 3 {
+        surface_jet_with_support::<CUBIC_SUPPORT>(surface, at, span_hints, charged, basis_out)
+    } else {
+        surface_jet_with_support::<INLINE_SUPPORT>(surface, at, span_hints, charged, basis_out)
     }
 }
 
@@ -1006,39 +1189,73 @@ fn surface_bases<const ORDER: usize, const N: usize>(
     )
 }
 
-fn surface_with_support<const ORDER: usize, const N: usize, const WANT_CACHE: bool>(
+fn surface_point_with_support<const N: usize, const WANT_CACHE: bool>(
     surface: &NurbsSurface,
     at: [f64; 2],
     span_hints: Option<[usize; 2]>,
     charged: bool,
-) -> Option<SurfaceLanes> {
+) -> Option<SurfacePointLanes> {
     let mut bases = [AxisBasis::<N>::EMPTY; 2];
-    surface_bases::<ORDER, N>(surface, at, &mut bases, span_hints, charged)?;
-    match ORDER {
-        0 => grid::<0, 1, 1, N, WANT_CACHE>(surface, &bases, charged),
-        1 => grid::<1, 3, 2, N, WANT_CACHE>(surface, &bases, charged),
-        _ => grid::<2, 6, 3, N, WANT_CACHE>(surface, &bases, charged),
+    surface_bases::<0, N>(surface, at, &mut bases, span_hints, charged)?;
+    match surface.pole_grid() {
+        NurbsPoleGrid::Polynomial { rows } => {
+            grid_lanes::<_, false, 0, 1, 1, N, WANT_CACHE, SurfacePointLanes>(
+                rows, &bases, charged, None,
+            )
+        }
+        NurbsPoleGrid::Rational { rows } => {
+            grid_lanes::<_, true, 0, 1, 1, N, WANT_CACHE, SurfacePointLanes>(
+                rows, &bases, charged, None,
+            )
+        }
     }
 }
 
-#[inline]
-fn grid<
-    const ORDER: usize,
-    const S: usize,
-    const L: usize,
-    const N: usize,
-    const WANT_CACHE: bool,
->(
+fn surface_first_with_support<const N: usize>(
     surface: &NurbsSurface,
-    bases: &[AxisBasis<N>; 2],
+    at: [f64; 2],
+    span_hints: Option<[usize; 2]>,
     charged: bool,
-) -> Option<SurfaceLanes> {
+) -> Option<SurfaceFirstLanes> {
+    let mut bases = [AxisBasis::<N>::EMPTY; 2];
+    surface_bases::<1, N>(surface, at, &mut bases, span_hints, charged)?;
     match surface.pole_grid() {
         NurbsPoleGrid::Polynomial { rows } => {
-            grid_lanes::<_, false, ORDER, S, L, N, WANT_CACHE>(rows, bases, charged)
+            grid_lanes::<_, false, 1, 3, 2, N, false, SurfaceFirstLanes>(
+                rows, &bases, charged, None,
+            )
         }
         NurbsPoleGrid::Rational { rows } => {
-            grid_lanes::<_, true, ORDER, S, L, N, WANT_CACHE>(rows, bases, charged)
+            grid_lanes::<_, true, 1, 3, 2, N, false, SurfaceFirstLanes>(rows, &bases, charged, None)
+        }
+    }
+}
+
+fn surface_jet_with_support<const N: usize>(
+    surface: &NurbsSurface,
+    at: [f64; 2],
+    span_hints: Option<[usize; 2]>,
+    charged: bool,
+    basis_out: &mut Option<FastBasisPair>,
+) -> Option<SurfaceJetLanes> {
+    let mut bases = [AxisBasis::<N>::EMPTY; 2];
+    surface_bases::<2, N>(surface, at, &mut bases, span_hints, charged)?;
+    match surface.pole_grid() {
+        NurbsPoleGrid::Polynomial { rows } => {
+            grid_lanes::<_, false, 2, 6, 3, N, false, SurfaceJetLanes>(
+                rows,
+                &bases,
+                charged,
+                Some(basis_out),
+            )
+        }
+        NurbsPoleGrid::Rational { rows } => {
+            grid_lanes::<_, true, 2, 6, 3, N, false, SurfaceJetLanes>(
+                rows,
+                &bases,
+                charged,
+                Some(basis_out),
+            )
         }
     }
 }
@@ -1157,6 +1374,7 @@ fn accepted_point<const S: usize>(
     FiniteReal::array(point)
 }
 
+#[inline]
 fn grid_lanes<
     P: GridPole,
     const RATIONAL: bool,
@@ -1165,11 +1383,13 @@ fn grid_lanes<
     const L: usize,
     const N: usize,
     const WANT_CACHE: bool,
+    Out: GridOutput,
 >(
     rows: &[Vec<P>],
     bases: &[AxisBasis<N>; 2],
     charged: bool,
-) -> Option<SurfaceLanes> {
+    basis_out: Option<&mut Option<FastBasisPair>>,
+) -> Option<Out> {
     let (sums, reference) = contract::<P, RATIONAL, S, L, N>(rows, bases)?;
     if !sums[POINT].sum[3].is_normal() {
         return None;
@@ -1179,19 +1399,20 @@ fn grid_lanes<
     let acceptance = acceptance_for(u_basis.degree, v_basis.degree)?;
     let first_pole = [u_basis.first(), v_basis.first()];
     let sum_work = |sum: usize| {
-        if !charged {
-            return 0;
+        if charged {
+            let [u_level, v_level] = LEVELS[sum];
+            let [u_values, v_values] = [u_basis.level(u_level), v_basis.level(v_level)];
+            terms
+                * (5 + replays_grid(
+                    rows,
+                    first_pole,
+                    u_values,
+                    v_values,
+                    &sums[sum].untranslated(reference),
+                ))
+        } else {
+            0
         }
-        let [u_level, v_level] = LEVELS[sum];
-        let [u_values, v_values] = [u_basis.level(u_level), v_basis.level(v_level)];
-        terms
-            * (5 + replays_grid(
-                rows,
-                first_pole,
-                u_values,
-                v_values,
-                &sums[sum].untranslated(reference),
-            ))
     };
     let mut partials = Partials::of::<RATIONAL, ORDER>(&sums);
     if !RATIONAL && ORDER >= 2 {
@@ -1266,20 +1487,19 @@ fn grid_lanes<
     } else {
         None
     };
-    let basis_pair = if ORDER >= 2 && first.is_some() && second.is_none() {
-        Some(Box::new(FastBasisPair::from_bases(bases)))
-    } else {
-        None
-    };
-    Some(SurfaceLanes {
-        spans: [u_basis.span, v_basis.span],
+    if ORDER >= 2 && first.is_some() && second.is_none() {
+        if let Some(out) = basis_out {
+            *out = Some(FastBasisPair::from_bases(bases));
+        }
+    }
+    Some(Out::build(
+        [u_basis.span, v_basis.span],
         point,
         point_work,
         first,
         second,
         point_cache,
-        basis_pair,
-    })
+    ))
 }
 
 /// Evaluate first partials at the cached `FastPointCache` parameters without

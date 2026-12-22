@@ -16,6 +16,13 @@ pub(super) fn project(
     bodies: &[BodyId],
     losses: &mut Vec<LossNote>,
 ) {
+    for record in histories
+        .iter()
+        .flat_map(|history| &history.features)
+        .filter(|record| is_import_feature(record.input_class.as_deref(), &record.kind))
+    {
+        stated_import(features, record.id.as_str(), losses);
+    }
     let records = histories
         .iter()
         .flat_map(|history| &history.features)
@@ -35,21 +42,35 @@ pub(super) fn project(
         return;
     }
     for record in records {
-        let mut matching = features.iter_mut().filter(|feature| {
-            feature.native_ref.as_ref().map(Identity::as_str) == Some(record.id.as_str())
-        });
-        let Some(feature) = matching.next() else {
-            continue;
-        };
-        if matching.next().is_some() {
-            continue;
-        }
-        if state(&mut feature.definition.operation) {
-            losses.push(SldprtLossCode::FeatureImportedOptionsUnread.note(format!(
-                "feature {}: import options remain unread; current bodies and native values are retained without a feature body binding.",
-                feature.id
-            )));
-        }
+        stated_import(features, record.id.as_str(), losses);
+    }
+}
+
+/// Whether a record of `class` and type token `kind` is an import feature whatever bodies the
+/// part holds: a multi-CAD import, or a reference surface that the source types as imported.
+fn is_import_feature(class: Option<&str>, kind: &str) -> bool {
+    match class {
+        Some("moMBimport_c") => true,
+        Some("moRefSurface_c") => kind.eq_ignore_ascii_case("Surface-Imported"),
+        _ => false,
+    }
+}
+
+fn stated_import(features: &mut [Feature], record: &str, losses: &mut Vec<LossNote>) {
+    let mut matching = features
+        .iter_mut()
+        .filter(|feature| feature.native_ref.as_ref().map(Identity::as_str) == Some(record));
+    let Some(feature) = matching.next() else {
+        return;
+    };
+    if matching.next().is_some() {
+        return;
+    }
+    if state(&mut feature.definition.operation) {
+        losses.push(SldprtLossCode::FeatureImportedOptionsUnread.note(format!(
+            "feature {}: import options remain unread; current bodies and native values are retained without a feature body binding.",
+            feature.id
+        )));
     }
 }
 
@@ -88,6 +109,21 @@ fn state(operation: &mut FeatureOperation) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn import_classes_state_imports_and_a_reference_surface_only_when_typed_imported() {
+        assert!(is_import_feature(
+            Some("moMBimport_c"),
+            "Multi_CAD_Imported"
+        ));
+        assert!(is_import_feature(
+            Some("moRefSurface_c"),
+            "Surface-Imported"
+        ));
+        assert!(!is_import_feature(Some("moRefSurface_c"), "Surface"));
+        assert!(!is_import_feature(None, "Surface-Imported"));
+        assert!(!is_import_feature(Some("moBaseBody_c"), "Imported"));
+    }
 
     #[test]
     fn current_bodies_must_all_belong_to_import_streams() {

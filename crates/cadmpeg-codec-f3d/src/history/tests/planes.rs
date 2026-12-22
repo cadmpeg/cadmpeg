@@ -143,12 +143,14 @@ fn mirror_plane_binding_falls_back_when_identity_has_no_persistent_value() {
                     face_surfaces: vec![crate::history_records::AsmHistoricalCarrierBinding {
                         entity: 10,
                         carrier: 20,
-                    }],
+                    }]
+                    .into(),
                     surface_planes: vec![AsmHistoricalPlane {
                         surface: 20,
                         origin: Point3::new(1.0, 2.0, 3.0),
                         normal: Vector3::new(0.0, 0.0, 1.0),
-                    }],
+                    }]
+                    .into(),
                     ..Default::default()
                 },
                 None,
@@ -238,7 +240,8 @@ fn historical_loop_plane_requires_coincident_axis_bearing_curves() {
         loop_coedges: vec![AsmHistoricalRelation {
             owner_ref: 5,
             member_refs: vec![6, 7],
-        }],
+        }]
+        .into(),
         coedge_topology: vec![
             AsmHistoricalCoedge {
                 coedge: 6,
@@ -256,7 +259,8 @@ fn historical_loop_plane_requires_coincident_axis_bearing_curves() {
                 previous: 6,
                 radial_next: 7,
             },
-        ],
+        ]
+        .into(),
         edge_curves: vec![
             AsmHistoricalOptionalCarrierBinding {
                 entity: 10,
@@ -266,7 +270,8 @@ fn historical_loop_plane_requires_coincident_axis_bearing_curves() {
                 entity: 11,
                 carrier: Some(21),
             },
-        ],
+        ]
+        .into(),
         curve_axes: vec![
             AsmHistoricalCurveAxis {
                 curve: 20,
@@ -278,7 +283,8 @@ fn historical_loop_plane_requires_coincident_axis_bearing_curves() {
                 origin: Point3::new(4.0, 5.0, 3.0),
                 direction: Vector3::new(0.0, 0.0, -1.0),
             },
-        ],
+        ]
+        .into(),
         ..Default::default()
     };
     let plane = historical_loop_plane(5, &topology).expect("coincident loop curve planes");
@@ -299,7 +305,8 @@ fn historical_mirror_plane_requires_one_exact_plane_in_the_selected_state() {
         face_surfaces: vec![AsmHistoricalCarrierBinding {
             entity: 27,
             carrier: 41,
-        }],
+        }]
+        .into(),
         surface_planes: vec![AsmHistoricalPlane {
             surface: 41,
             origin: Point3 {
@@ -312,7 +319,8 @@ fn historical_mirror_plane_requires_one_exact_plane_in_the_selected_state() {
                 y: 0.0,
                 z: 1.0,
             },
-        }],
+        }]
+        .into(),
         ..AsmHistoricalTopology::default()
     };
     let state = |state_id, topology| {
@@ -542,12 +550,14 @@ fn bound_mirror_plane_in(
                     face_surfaces: vec![AsmHistoricalCarrierBinding {
                         entity: face,
                         carrier: 200,
-                    }],
+                    }]
+                    .into(),
                     surface_planes: vec![AsmHistoricalPlane {
                         surface: 200,
                         origin: Point3::new(1.0, 2.0, 3.0),
                         normal: Vector3::new(0.0, 0.0, 1.0),
-                    }],
+                    }]
+                    .into(),
                     ..Default::default()
                 },
                 None,
@@ -716,23 +726,26 @@ fn a_compact_plane_selection_without_a_usable_face_assumes_the_next_work_plane()
             face_surfaces: vec![AsmHistoricalCarrierBinding {
                 entity: 10,
                 carrier: 20,
-            }],
+            }]
+            .into(),
             surface_planes: if matches!(surface, Surface::Plane) {
                 vec![crate::history_records::AsmHistoricalPlane {
                     surface: 20,
                     origin: cadmpeg_ir::math::Point3::new(1.0, 2.0, 3.0),
                     normal: cadmpeg_ir::math::Vector3::new(1.0, 0.0, 0.0),
                 }]
+                .into()
             } else {
-                Vec::new()
+                Vec::new().into()
             },
             surface_radii: if matches!(surface, Surface::Cylinder) {
                 vec![crate::history_records::AsmHistoricalSurfaceRadius {
                     surface: 20,
                     radius: 2.0,
                 }]
+                .into()
             } else {
-                Vec::new()
+                Vec::new().into()
             },
             ..Default::default()
         },

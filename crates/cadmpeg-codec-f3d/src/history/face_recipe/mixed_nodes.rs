@@ -571,6 +571,43 @@ fn pair_node_matches(
         || matches_endpoint(1, 0)? && matches_endpoint(0, 1)?)
 }
 
+fn mixed_node_incident_matches(
+    index: &FaceRecipeIndex,
+    face: i64,
+    node: &MixedNode,
+    edge: i64,
+    lanes: &MixedLanes,
+) -> bool {
+    match node {
+        MixedNode::EdgeOnly { edge_ordinal } => {
+            lane_contains_edge(&lanes.edges, *edge_ordinal, edge)
+        }
+        MixedNode::Pair { structure, .. } => {
+            index.node_incident_matches(structure, edge, &lanes.faces)
+        }
+        MixedNode::EdgePair {
+            edge_ordinal,
+            structure,
+            ..
+        } => {
+            lane_contains_edge(&lanes.edges, *edge_ordinal, edge)
+                && index.node_incident_matches(structure, edge, &lanes.faces)
+        }
+        MixedNode::EdgeFace {
+            edge_ordinal,
+            face_ordinal,
+            ..
+        } => {
+            lane_contains_edge(&lanes.edges, *edge_ordinal, edge)
+                && lane_contains_face(&lanes.faces, *face_ordinal, face)
+                && index
+                    .edge_faces
+                    .get(&edge)
+                    .is_some_and(|faces| faces.contains(&face))
+        }
+    }
+}
+
 fn mixed_node_matches(
     index: &FaceRecipeIndex,
     face: i64,
@@ -850,9 +887,17 @@ pub(super) fn resolve_mixed_boundary_program(
         for node in &nodes {
             let mut edges = Vec::new();
             for &edge in boundary {
-                let cost = index.match_work(edge).ok_or(BudgetExhausted)?;
-                if !budget.charge_by(cost) {
+                if !budget.charge() {
                     return Err(BudgetExhausted);
+                }
+                if !mixed_node_incident_matches(index, face, node, edge, &lanes) {
+                    continue;
+                }
+                if !matches!(node, MixedNode::EdgeOnly { .. }) {
+                    let cost = index.match_work(edge).ok_or(BudgetExhausted)?;
+                    if !budget.charge_by(cost) {
+                        return Err(BudgetExhausted);
+                    }
                 }
                 if mixed_node_matches(index, face, node, edge, &lanes, budget)? {
                     edges.push(edge);
