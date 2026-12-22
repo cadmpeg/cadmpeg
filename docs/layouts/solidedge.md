@@ -2741,6 +2741,21 @@ Parsed by:
 | 4 | 104 | `placement` | `f64[13]` | little | spec | the 13 `f64` words of the placement |
 | 108 | 3 | `trailing` | `bytes[3]` | little | spec | and 3 bytes |
 
+## `feature_predecessor`
+
+Spec §4.2 · layout: byte offsets · size: 44 B
+
+Parsed by:
+- `crates/cadmpeg-codec-solidedge/src/features.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 40 | 4 | `previous` | `u32` | little | spec | function-name end + 40 |
+
+Unstated regions:
+
+- `0..40` (40 B): Offsets start after the counted function name.
+
 ## Not tabulated
 
 | Area | Spec | Reason |

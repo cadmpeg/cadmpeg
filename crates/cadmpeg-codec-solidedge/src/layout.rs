@@ -2076,3 +2076,11 @@ pub(crate) mod family_occurrence_entry {
     /// Record length in bytes. Spec §9.13.
     pub(crate) const LEN: usize = 111;
 }
+
+/// Byte offsets for the `feature_predecessor` record.
+///
+/// Spec §4.2. Record length 44 B.
+pub(crate) mod feature_predecessor {
+    /// Offset of `previous` (`u32`, little-endian). Spec §4.2.
+    pub(crate) const PREVIOUS: usize = 40;
+}

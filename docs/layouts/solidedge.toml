@@ -6610,3 +6610,23 @@ offset = 108
 type = "bytes[3]"
 source = "spec"
 anchor = "and 3 bytes"
+
+[[record]]
+name = "feature_predecessor"
+kind = "byte"
+parsed_by = "crates/cadmpeg-codec-solidedge/src/features.rs"
+section = "4.2"
+anchor = "function-name end + 40"
+size = 44
+
+[[record.gap]]
+offset = 0
+size = 40
+note = "Offsets start after the counted function name."
+
+[[record.field]]
+name = "previous"
+offset = 40
+type = "u32"
+source = "spec"
+anchor = "function-name end + 40"

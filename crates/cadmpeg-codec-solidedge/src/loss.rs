@@ -54,6 +54,8 @@ pub(crate) enum SolidEdgeLossCode {
     UnitCodeUnknown,
     UnitNotNeutral,
     FeatureStorageUnread,
+    FeatureChainAssumed,
+    FeatureLegacyOperandsAssumed,
     AssemblyCopyHeaderUnread,
     AssemblyCopyOperandsPending,
     FeatureTypeRelationUnread,
@@ -328,6 +330,11 @@ impl SolidEdgeLossCode {
                 "assembly.copy-operands-pending",
                 LossTaxonomy::RecordNotTyped,
             ),
+            Self::FeatureLegacyOperandsAssumed => (
+                "feature.legacy-operands-assumed",
+                LossTaxonomy::DecodeDiagnostic,
+            ),
+            Self::FeatureChainAssumed => ("feature.chain-assumed", LossTaxonomy::DecodeDiagnostic),
             Self::FeatureStorageUnread => {
                 ("feature.storage-unread", LossTaxonomy::DecodeDiagnostic)
             }

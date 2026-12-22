@@ -248,6 +248,10 @@ impl TypeTable {
         self.finite_relations
     }
 
+    pub(crate) fn has_legacy_feature_storage(&self) -> bool {
+        self.names.iter().any(|name| name == "PartObject")
+    }
+
     pub(crate) fn has_class(&self, name: &str) -> bool {
         (0..self.links.len().max(self.names.len()))
             .map_while(|i| u16::try_from(i).ok())
@@ -264,7 +268,25 @@ impl TypeTable {
             }
             _ => index,
         };
-        self.names.get(declaration).map(String::as_str)
+        self.names.get(declaration).map(|name| match name.as_str() {
+            "PartObject" => "CLSID_JMPart",
+            "GrouFeatureObject" => "CLSID_JMGroup",
+            "JMPartOwner" => "CLSID_JMPartOwner",
+            "Profile Object" => "CLSID_JProfile",
+            "Pattern Profile Object" => "CLSID_JPatternProfile",
+            "Profile2d Object" => "CLSID_JProfile2d",
+            "Line Object" => "CLSID_JLine2d",
+            "Circle Object" => "CLSID_JCircle2d",
+            "Arc Object" => "CLSID_JArc2d",
+            "Hole2d Object" => "CLSID_JHole2d",
+            "ReferenceAxisObject" => "CLSID_JMRefAxis",
+            "Rectangular Pattern Object" => "CLSID_JPattern2d",
+            "JDim Object" => "CLSID_JDim",
+            "Hole Data Holder" => "CLSID_JMHolePropData",
+            "TopologyProxyObject" => "CLSID_JMTopologyProxy",
+            "JMPartReference Object" => "CLSID_JMPartReference",
+            other => other,
+        })
     }
 }
 

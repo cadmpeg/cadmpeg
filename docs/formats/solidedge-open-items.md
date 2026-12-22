@@ -413,6 +413,8 @@ fields. Use separate views with repeated geometry to compare ownership routes.
 
 **Known.** `solidedge.md` §4.1 states the navigator entry-pair layout and the optional 0-, 4-, or 32-byte tail. Saved parts carry a navigator object whose entry region fails `entries()` at the counted entry boundary, leaving the entire feature timeline undecoded with `feature.storage-unread` ("unsupported entry form").
 
+**Known fallback.** Section 4.2 defines a predecessor chain when the navigator does not read. The decoder rejects branches, cycles, missing targets and multiple roots. Older operand classes use the corresponding layouts under `feature.legacy-operands-assumed`. Suppression and rollback state remain unread in that form.
+
 **Need.** Save a part with a minimal feature tree, then add one feature of each non-basic kind (folder, assembly copy, sheet-metal rule, or body-level command) per copy. Compare the bytes at the navigator entry boundary to locate the alternate entry record size or tag.
 
 ### DR-4065B. Intersection-curve chart reduction and tolerant-edge carrier widening

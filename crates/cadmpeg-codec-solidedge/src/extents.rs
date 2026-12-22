@@ -97,14 +97,15 @@ enum Shape {
     /// An extruded protrusion (`cut` false) or cutout (`cut` true).
     Extrude { cut: bool },
     /// A revolved protrusion.
-    Revolve,
+    Revolve { cut: bool },
 }
 
 fn shape(function: &str) -> Option<Shape> {
     Some(match function {
         "JMProtrusionFunction" => Shape::Extrude { cut: false },
         "JMCutoutFunction" => Shape::Extrude { cut: true },
-        "JMRevolvedProtrusionFunction" => Shape::Revolve,
+        "JMRevolvedProtrusionFunction" => Shape::Revolve { cut: false },
+        "JMRevolvedCutoutFunction" => Shape::Revolve { cut: true },
         _ => return None,
     })
 }
@@ -1072,7 +1073,7 @@ pub(crate) fn project(
                 unread += usize::from(profile_side_unread);
                 Ok(operation)
             })(),
-            Shape::Revolve => {
+            Shape::Revolve { cut } => {
                 let sketch = end
                     .checked_add(crate::sketches::PROFILE_AFTER_NAME)
                     .and_then(|at| View::u32_le_at(object.bytes, at))
@@ -1087,7 +1088,12 @@ pub(crate) fn project(
                 else {
                     continue;
                 };
-                revolve(cluster, types, &object, end, &profile, losses)
+                revolve(cluster, types, &object, end, &profile, losses).map(|mut operation| {
+                    if let FeatureOperation::Revolve(ref mut definition) = operation {
+                        definition.output = output(cut);
+                    }
+                    operation
+                })
             }
         };
         match read {

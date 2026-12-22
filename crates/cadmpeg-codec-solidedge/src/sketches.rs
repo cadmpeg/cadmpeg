@@ -143,7 +143,9 @@ const SPLINE_KNOT_COUNT: usize = 1;
 /// `function` are stored, empty for a function that stores no profile.
 fn profile_offsets(function: &str) -> &'static [usize] {
     match function {
-        "JMRevolvedProtrusionFunction" | "JMBaseTabFunction" => &[PROFILE_AFTER_NAME],
+        "JMRevolvedProtrusionFunction" | "JMRevolvedCutoutFunction" | "JMBaseTabFunction" => {
+            &[PROFILE_AFTER_NAME]
+        }
         "JMHelixProtrusionFunction" => &[helix_options::PROFILE],
         "JMHoleFunction"
         | "JMFlangeFunction"
@@ -632,7 +634,12 @@ fn profile_words(
         }
         return words;
     }
-    profile_offsets(&function)
+    let offsets = if function == "JMBaseTabFunction" && types.has_legacy_feature_storage() {
+        &[PROFILE_AFTER_NAME_SHORT][..]
+    } else {
+        profile_offsets(&function)
+    };
+    offsets
         .iter()
         .map(|after| {
             end.checked_add(*after)

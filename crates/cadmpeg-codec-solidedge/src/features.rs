@@ -147,11 +147,142 @@ pub(crate) fn navigator(cluster: &Cluster<'_>, types: &TypeTable) -> Navigator {
             });
         }
     }
-    if candidates {
+    if let Some(order) = chain_order(cluster, types) {
+        if let Some(mut listed) = listed(cluster, types, &order) {
+            if types.has_legacy_feature_storage() {
+                for entry in &mut listed {
+                    entry.suppressed = None;
+                }
+            }
+            return Navigator::Features {
+                last: 0,
+                listed,
+                opaque_tail: false,
+            };
+        }
+    }
+    if candidates || has_feature_objects(cluster, types) {
         Navigator::Unread
     } else {
         Navigator::Absent
     }
+}
+
+fn chain_order(cluster: &Cluster<'_>, types: &TypeTable) -> Option<Vec<u32>> {
+    let mut predecessors = BTreeMap::new();
+    let mut carriers = BTreeMap::new();
+    for group in cluster
+        .objects()
+        .filter(|object| types.class_name(object.form, object.flags) == Some(GROUP_CLASS))
+    {
+        let candidates = carrier_candidates(cluster, types, &group);
+        if candidates.len() > 1 {
+            return None;
+        }
+        let Some(carrier) = candidates.into_iter().next() else {
+            continue;
+        };
+        if carriers.insert(carrier, group.id).is_some() {
+            return None;
+        }
+    }
+    for object in cluster
+        .objects()
+        .filter(|object| types.class_name(object.form, object.flags) == Some(PART_CLASS))
+    {
+        let (_, end) = function_span(&object)?;
+        let previous = View::u32_le_at(
+            object.bytes,
+            end.checked_add(crate::layout::feature_predecessor::PREVIOUS)?,
+        )?;
+        predecessors.insert(object.id, previous);
+    }
+    for previous in predecessors.values_mut() {
+        if let Some((&carrier, _)) = carriers.iter().find(|(_, group)| **group == *previous) {
+            *previous = carrier;
+        }
+    }
+    placed_chain(&predecessors, &carriers)
+}
+
+const GROUP_CARRIER_SLOTS: [usize; 3] = [106, 107, 125];
+
+pub(crate) fn group_carrier(
+    cluster: &Cluster<'_>,
+    types: &TypeTable,
+    group: &Object<'_>,
+) -> Option<u32> {
+    let mut candidates = carrier_candidates(cluster, types, group).into_iter();
+    let first = candidates.next()?;
+    candidates.next().is_none().then_some(first)
+}
+
+fn carrier_candidates(
+    cluster: &Cluster<'_>,
+    types: &TypeTable,
+    group: &Object<'_>,
+) -> BTreeSet<u32> {
+    GROUP_CARRIER_SLOTS
+        .iter()
+        .filter_map(|&at| {
+            let id = View::u32_le_at(group.bytes, at)?;
+            let part = cluster.object(id)?;
+            if types.class_name(part.form, part.flags) != Some(PART_CLASS) {
+                return None;
+            }
+            let (function, _) = function_span(&part)?;
+            matches!(
+                function.as_str(),
+                "JMMirrorCopyFunction"
+                    | "JMUserDefinedPatternFunction"
+                    | "JMFastPatternFunction"
+                    | "JMSmartPatternFunction"
+                    | "JMFastMirrorFunction"
+                    | "JMGroupDummyFastPatternFunction"
+            )
+            .then_some(id)
+        })
+        .collect()
+}
+
+fn placed_chain(
+    predecessors: &BTreeMap<u32, u32>,
+    carriers: &BTreeMap<u32, u32>,
+) -> Option<Vec<u32>> {
+    if carriers.keys().any(|id| !predecessors.contains_key(id)) {
+        return None;
+    }
+    ordered_chain(predecessors).map(|order| {
+        order
+            .into_iter()
+            .map(|id| carriers.get(&id).copied().unwrap_or(id))
+            .collect()
+    })
+}
+
+fn ordered_chain(predecessors: &BTreeMap<u32, u32>) -> Option<Vec<u32>> {
+    if predecessors.is_empty() || predecessors.contains_key(&0) {
+        return None;
+    }
+    let mut successors = BTreeMap::new();
+    for (&object, &previous) in predecessors {
+        if previous != 0 && !predecessors.contains_key(&previous) {
+            return None;
+        }
+        if successors.insert(previous, object).is_some() {
+            return None;
+        }
+    }
+    let mut order = Vec::new();
+    let mut current = 0;
+    while let Some(&next) = successors.get(&current) {
+        if order.len() == predecessors.len() {
+            return None;
+        }
+        order.push(next);
+        current = next;
+    }
+    (order.len() == predecessors.len()).then_some(order)
 }
 
 /// Whether the cluster holds an object of a feature class.
@@ -375,7 +506,7 @@ pub(crate) fn function_span(object: &Object<'_>) -> Option<(String, usize)> {
 fn function_family(function: &str) -> Option<OperationFamily> {
     Some(match function {
         "JMProtrusionFunction" | "JMCutoutFunction" => OperationFamily::Extrude,
-        "JMRevolvedProtrusionFunction" => OperationFamily::Revolve,
+        "JMRevolvedProtrusionFunction" | "JMRevolvedCutoutFunction" => OperationFamily::Revolve,
         "JMMultiSweepProtrusionFunction" => OperationFamily::Sweep,
         "JMHelixProtrusionFunction" => OperationFamily::HelicalSweep,
         "JMLoftedProtrusionFunction" => OperationFamily::Loft,
@@ -920,6 +1051,19 @@ pub(crate) fn project<'a>(
             return Ok(());
         }
     };
+    if !cluster
+        .objects()
+        .any(|object| names_navigator(object.bytes) && entries(object.bytes).is_some())
+    {
+        losses.push(SolidEdgeLossCode::FeatureChainAssumed.note(
+            "feature order uses the predecessor chain and unique mirror or pattern carriers; rollback state is not read",
+        ));
+    }
+    if types.has_legacy_feature_storage() {
+        losses.push(SolidEdgeLossCode::FeatureLegacyOperandsAssumed.note(
+            "older class names use the corresponding profile, curve, axis, pattern, dimension, hole-property and topology-proxy layouts",
+        ));
+    }
     let mut notes = Vec::new();
     let wanted: BTreeSet<u32> = listed
         .iter()

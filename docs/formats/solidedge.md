@@ -292,6 +292,44 @@ items in order. A feature is an object of class `CLSID_JMPart` or
 
 ### 4.2 Feature kind
 
+Older type declarations use `PartObject`, `GrouFeatureObject`,
+`JMPartOwner`, `Profile Object` and `JMPartReference Object` for
+`CLSID_JMPart`, `CLSID_JMGroup`, `CLSID_JMPartOwner`, `CLSID_JProfile`
+and `CLSID_JMPartReference`. `ReferencePlaneObject` keeps its name.
+`Pattern Profile Object`, `JDim Object`, `Hole Data Holder` and
+`TopologyProxyObject` use `CLSID_JPatternProfile`, `CLSID_JDim`,
+`CLSID_JMHolePropData` and `CLSID_JMTopologyProxy` layouts under
+`feature.legacy-operands-assumed`.
+`Profile2d Object`, `Line Object`, `Circle Object`, `Arc Object`,
+`Hole2d Object`, `ReferenceAxisObject` and `Rectangular Pattern Object`
+use `CLSID_JProfile2d`, `CLSID_JLine2d`, `CLSID_JCircle2d`, `CLSID_JArc2d`,
+`CLSID_JHole2d`, `CLSID_JMRefAxis` and `CLSID_JPattern2d` layouts under
+that assumption.
+The older base-tab profile, thickness and side slots are four bytes before
+the corresponding slots in §5.3 and §15.2. The decoder applies this shift
+under the same assumption code.
+
+The little-endian `u32` at function-name end + 40 is the predecessor
+object identifier. Zero starts the chain. When the navigator does not read,
+the decoder uses this chain under `feature.chain-assumed`. Each part must
+occur once in one chain, with one root and no missing target, branch or
+cycle. An invalid chain charges `feature.storage-unread` and states no
+order. The owner list does not state tree order. Older objects do not state
+a readable suppression word; `feature.suppression-unread` reports this.
+The chain does not state the rollback position.
+
+A group replaces its carrier part in the chain. In the navigator form,
+the carrier identifier is at group offset 106 (§8.1). Older group forms
+use offset 107 for a fast pattern and offset 125 for a fast mirror.
+Other part references occur at 98, 111, 261, 289, 349 and 377, or at
+104, 120, 288, 320, 340 and 368. These references do not select a carrier. A slot must name a part with a mirror or pattern function:
+`JMMirrorCopyFunction`, `JMUserDefinedPatternFunction`, `JMFastPatternFunction`,
+`JMSmartPatternFunction`, `JMFastMirrorFunction` or
+`JMGroupDummyFastPatternFunction`. The decoder assumes the unique matching
+carrier under `feature.chain-assumed`. Conflicting carriers leave the chain
+unread. References to groups in predecessor slots resolve through their carriers.
+
+
 A `JMPartCopyFunction` reads as a linked stored body under the assumption in §6.6. Unread operands mark the feature unstated. See DR-1017.
 
 The `u32` at object offset 8 of a `CLSID_JMPart` object is its state word.
@@ -307,6 +345,7 @@ byte. The function names are:
 | `JMProtrusionFunction` | extruded protrusion |
 | `JMCutoutFunction` | extruded cutout |
 | `JMRevolvedProtrusionFunction` | revolved protrusion |
+| `JMRevolvedCutoutFunction` | revolved cutout |
 | `JMMultiSweepProtrusionFunction` | swept protrusion |
 | `JMHelixProtrusionFunction` | helical protrusion |
 | `JMLoftedProtrusionFunction` | lofted protrusion |
@@ -426,7 +465,7 @@ profile items.
 ### 5.3 Feature profile
 
 A `CLSID_JMPart` feature with function `JMProtrusionFunction`,
-`JMCutoutFunction`, `JMRevolvedProtrusionFunction` or
+`JMCutoutFunction`, `JMRevolvedProtrusionFunction`, `JMRevolvedCutoutFunction` or
 `JMBaseTabFunction` stores the identifier of its profile as the `u32` 72
 bytes after the end of its function name (§4.2). A feature with function
 `JMHoleFunction`, `JMFlangeFunction`, `JMBaseContourFlangeFunction` or
