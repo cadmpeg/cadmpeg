@@ -47053,78 +47053,66 @@ name = "constructed_plane_entity_without_id"
 parsed_by = "crates/cadmpeg-codec-f3d/src/design/decode/placement_construction/work_planes.rs"
 kind = "byte"
 section = "3.1"
-anchor = "A version-`0` constructed plane entity stores ten zero bytes after its indexed header"
-size = 135
-note = "Offsets are relative to the plane entity's primary indexed header. The `WorkPlane` scope reference follows at offset 135."
-
-[[record.gap]]
-offset = 0
-size = 11
-note = "The indexed Design record header (indexed_design_record_header)."
-
-[[record.field]]
-name = "zero_run_10"
-offset = 11
-type = "bytes[10]"
-source = "spec"
-anchor = "stores ten zero bytes after its indexed header"
+anchor = "The f64 lower display corner, `u8 0`, the f64 origin, the f64 unit u direction, the f64 unit v direction, the f64 upper display corner, a u32 ordinal, five zero bytes, and a non-null same-segment marked `WorkPlane` scope reference follow the property block of version `0`"
+size = 114
+note = "Offsets are relative to the end of the property block that follows `constructed_plane_entity_prefix`: offset 21 when the presence byte is `0`, and 25 for an empty block. The `WorkPlane` scope reference follows."
 
 [[record.field]]
 name = "lower_corner"
-offset = 21
+offset = 0
 type = "f64[2]"
 source = "spec"
-anchor = "the f64 lower display corner at offset 21"
+anchor = "The f64 lower display corner, `u8 0`, the f64 origin, the f64 unit u direction, the f64 unit v direction, the f64 upper display corner, a u32 ordinal, five zero bytes, and a non-null same-segment marked `WorkPlane` scope reference follow the property block of version `0`"
 
 [[record.field]]
 name = "zero_byte"
-offset = 37
+offset = 16
 type = "u8"
 source = "spec"
-anchor = "`u8 0` at offset 37"
+anchor = "The f64 lower display corner, `u8 0`, the f64 origin, the f64 unit u direction, the f64 unit v direction, the f64 upper display corner, a u32 ordinal, five zero bytes, and a non-null same-segment marked `WorkPlane` scope reference follow the property block of version `0`"
 value = 0
 
 [[record.field]]
 name = "origin"
-offset = 38
+offset = 17
 type = "f64[3]"
 source = "spec"
-anchor = "the f64 origin at offset 38"
+anchor = "The f64 lower display corner, `u8 0`, the f64 origin, the f64 unit u direction, the f64 unit v direction, the f64 upper display corner, a u32 ordinal, five zero bytes, and a non-null same-segment marked `WorkPlane` scope reference follow the property block of version `0`"
 
 [[record.field]]
 name = "u_direction"
-offset = 62
+offset = 41
 type = "f64[3]"
 source = "spec"
-anchor = "the f64 unit u direction at offset 62"
+anchor = "The f64 lower display corner, `u8 0`, the f64 origin, the f64 unit u direction, the f64 unit v direction, the f64 upper display corner, a u32 ordinal, five zero bytes, and a non-null same-segment marked `WorkPlane` scope reference follow the property block of version `0`"
 
 [[record.field]]
 name = "v_direction"
-offset = 86
+offset = 65
 type = "f64[3]"
 source = "spec"
-anchor = "the f64 unit v direction at offset 86"
+anchor = "The f64 lower display corner, `u8 0`, the f64 origin, the f64 unit u direction, the f64 unit v direction, the f64 upper display corner, a u32 ordinal, five zero bytes, and a non-null same-segment marked `WorkPlane` scope reference follow the property block of version `0`"
 
 [[record.field]]
 name = "upper_corner"
-offset = 110
+offset = 89
 type = "f64[2]"
 source = "spec"
-anchor = "the f64 upper display corner at offset 110"
+anchor = "The f64 lower display corner, `u8 0`, the f64 origin, the f64 unit u direction, the f64 unit v direction, the f64 upper display corner, a u32 ordinal, five zero bytes, and a non-null same-segment marked `WorkPlane` scope reference follow the property block of version `0`"
 
 [[record.field]]
 name = "ordinal"
-offset = 126
+offset = 105
 type = "u32"
 source = "spec"
-anchor = "A u32 ordinal at offset 126"
+anchor = "The f64 lower display corner, `u8 0`, the f64 origin, the f64 unit u direction, the f64 unit v direction, the f64 upper display corner, a u32 ordinal, five zero bytes, and a non-null same-segment marked `WorkPlane` scope reference follow the property block of version `0`"
 
 [[record.field]]
 name = "zero_run_5"
-offset = 130
+offset = 109
 type = "bytes[5]"
 source = "spec"
-anchor = "five zero bytes at offset 130"
+anchor = "The f64 lower display corner, `u8 0`, the f64 origin, the f64 unit u direction, the f64 unit v direction, the f64 upper display corner, a u32 ordinal, five zero bytes, and a non-null same-segment marked `WorkPlane` scope reference follow the property block of version `0`"
 
 [[record]]
 name = "derived_instance_prefix"

@@ -252,13 +252,16 @@ fn constructed_plane_scope(
     entity_id: u64,
     version: u32,
 ) -> Option<(u32, Option<String>)> {
-    use crate::layout::constructed_plane_entity_without_id as entity;
+    use crate::layout::constructed_plane_entity_prefix as prefix;
+    use crate::layout::constructed_plane_entity_without_id as body;
     match version {
         PLANE_ENTITY_VERSION_WITHOUT_ID => {
-            if framed_bytes.get(entity::ZERO_BYTE) != Some(&0) {
+            let mut body_start = prefix::PROPERTY_PRESENCE;
+            crate::design::decode::sketch::read_property_block(framed_bytes, &mut body_start)?;
+            if framed_bytes.get(body_start.checked_add(body::ZERO_BYTE)?) != Some(&0) {
                 return None;
             }
-            let mut cursor = entity::ORDINAL;
+            let mut cursor = body_start.checked_add(body::ORDINAL)?;
             Some((take_scope_reference(framed_bytes, &mut cursor)?, None))
         }
         WORK_PLANE_FEATURE_NAME_VERSION => {

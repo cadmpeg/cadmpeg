@@ -466,8 +466,8 @@ fn work_plane_feature_name_reads_the_entity_id_after_the_property_block() {
     }
 }
 
-/// A version-0 plane entity stores the reference of its scope behind the upper
-/// display corner, an ordinal, and five zero bytes.
+/// A version-0 plane entity stores the reference of its scope behind the
+/// property block, the upper display corner, an ordinal, and five zero bytes.
 #[test]
 fn a_plane_entity_without_an_id_references_its_work_plane_scope() {
     let frame = |zero_byte: u8, marked: bool| {
@@ -489,6 +489,13 @@ fn a_plane_entity_without_an_id_references_its_work_plane_scope() {
     let mut nonzero = frame(0, true);
     nonzero[130] = 1;
     assert_eq!(scope(&nonzero, 0), None);
+
+    let mut empty_block = frame(0, true);
+    empty_block.splice(20..21, [1, 0, 0, 0, 0]);
+    assert_eq!(scope(&empty_block, 0), Some((407, None)));
+    let mut unmarked_block = frame(0, true);
+    unmarked_block.splice(20..21, [0; 5]);
+    assert_eq!(scope(&unmarked_block, 0), None);
 }
 
 /// The entity of a scope is the constructed plane entity directly before it
