@@ -478,7 +478,7 @@ impl Partitions {
                 cadmpeg_core::decode::u64_from_index(candidate.geometry.entity_count()),
                 "admit Solid Edge partition entities",
             )?;
-            let bodies = candidate
+            let bodies: Vec<_> = candidate
                 .geometry
                 .bodies
                 .iter()
