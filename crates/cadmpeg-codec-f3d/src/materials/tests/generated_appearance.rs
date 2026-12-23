@@ -426,7 +426,8 @@ struct RgbaOwnerSpec<'a> {
 }
 
 /// The body maps of a synthetic Design stream. Each map that is present names
-/// its own two-body blob, and a modern map without pairs names none.
+/// its own two-body blob, except the modern map of an edited Base Feature: it
+/// has no pairs and names none.
 struct RgbaBodyMaps<'a> {
     modern: Option<&'a [(u64, u64)]>,
     snapshot: Option<&'a [(u64, u64)]>,
@@ -508,7 +509,7 @@ fn synthetic_rgba_f3d_with_owner_members(
     let mut snapshot_lists = Vec::new();
     let mut blobs = Vec::new();
     if let Some(pairs) = maps.modern {
-        let blob = if pairs.is_empty() {
+        let blob = if maps.edited_base_feature.is_some() {
             ""
         } else {
             blobs.push("BREP.synthetic.smbh");
@@ -861,6 +862,17 @@ fn presentation_owners_bind_through_the_snapshot_maps_of_an_edited_base_feature(
         modern: Some(&[]),
         snapshot: Some(&[(42, 985), (43, 987)]),
         edited_base_feature: Some([985, 987]),
+        hidden: None,
+    });
+}
+
+/// A modern map without pairs that names a blob is no body map.
+#[test]
+fn presentation_owners_bind_through_the_snapshot_maps_beside_a_zero_pair_carrier() {
+    assert_two_rgba_owners_bind(&RgbaBodyMaps {
+        modern: Some(&[]),
+        snapshot: Some(&[(42, 985), (43, 987)]),
+        edited_base_feature: None,
         hidden: None,
     });
 }

@@ -20,6 +20,16 @@ pub(crate) enum BodyMapForm {
     Snapshot,
 }
 
+impl BodyMapForm {
+    /// The basename of the BREP blob that the body map names.
+    pub(crate) fn blob_name(self) -> &'static str {
+        match self {
+            Self::Modern => "BREP.module.smbh",
+            Self::Snapshot => "BREP.module.smb",
+        }
+    }
+}
+
 /// A record that a component design stores beside its own.
 pub(crate) struct ExtraRecord {
     pub(crate) type_guid: &'static str,
@@ -166,7 +176,7 @@ fn component_design(
             bulk.push(0);
         }
     }
-    lp_utf16(&mut bulk, "BREP.module.smbh");
+    lp_utf16(&mut bulk, map.blob_name());
     let body_start = bulk.len();
     let mut body_header = Vec::new();
     indexed_header(&mut body_header, *b"261", 350);

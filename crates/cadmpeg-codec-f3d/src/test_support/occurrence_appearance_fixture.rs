@@ -219,7 +219,7 @@ pub(crate) fn f3d_with_body_map_and_occurrence_appearances(
         .map(|(name, bytes)| (name.as_str(), bytes.as_slice()))
         .collect::<Vec<_>>();
     f3d_with_breps_design_and_assets(
-        &[("BREP.module.smbh", &synthetic_geometry_smbh())],
+        &[(map.blob_name(), &synthetic_geometry_smbh())],
         &bulk,
         &meta,
         &assets,

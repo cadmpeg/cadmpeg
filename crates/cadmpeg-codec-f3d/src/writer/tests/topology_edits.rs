@@ -172,6 +172,88 @@ fn body_key_edit_in_a_blob_read_by_key_is_written() {
     assert_eq!(edits.asm.get(&1), Some(&500));
 }
 
+/// The pair at offset 40 belongs to the edited body and the pair at offset 140
+/// to a body with the same key in another blob. A body of a blob that the
+/// decoder does not solve has no entity.
+#[test]
+fn body_key_edit_keeps_the_equal_key_of_a_pair_of_another_blob() {
+    let entity =
+        |n: u32| cadmpeg_ir::ids::BodyId::mint(format!("f3d:brep:entity#{n}")).expect("identity");
+    for other in [None, Some(entity(2))] {
+        let mut baseline = crate::native::F3dNative::default();
+        baseline
+            .body_native_keys
+            .push(cadmpeg_asm::brep::records::BodyNativeKey {
+                source_namespace: cadmpeg_asm::brep::records::identity::NativeRecordNamespace::new(
+                    crate::ids::ID_FORMAT,
+                ),
+                body: entity(1),
+                record_index: 1,
+                body_ordinal: 0,
+                source_brep: Some("BREP.source.smb".into()),
+                asm_body_key: Some(436),
+            });
+        for (offset, blob, body) in [
+            (40, "BREP.source.smb", Some(entity(1))),
+            (140, "BREP.other.smb", other),
+        ] {
+            baseline.design_body_bindings.push(
+                crate::records::bodies::DesignBodyBinding::try_from(
+                    crate::records::bodies::DesignBodyBindingWire {
+                        id: format!("f3d:Design1/BulkStream.dat:design-body-binding#{offset}"),
+                        stream: "Design1/BulkStream.dat".into(),
+                        pair_count: 1,
+                        pair_ordinal: 0,
+                        asm_body_key: 436,
+                        asm_body_key_offset: offset,
+                        entity_suffix: offset,
+                        entity_suffix_offset: offset + 8,
+                        blob_name: blob.into(),
+                        blob_name_offset: offset + 20,
+                        body,
+                        component_owner: None,
+                        component_owner_unresolved: false,
+                        history_only: false,
+                        selector_ordinal: false,
+                        consumers: Vec::new(),
+                    },
+                )
+                .unwrap(),
+            );
+            baseline.design_material_assignments.push(
+                crate::records::references::DesignMaterialAssignment {
+                    id: format!("f3d:Design1/BulkStream.dat:material-assignment#{offset}"),
+                    asm_body_key: 436,
+                    asm_body_key_offset: offset,
+                    entity_suffix_offset: offset + 8,
+                    entity_id: format!("0_{offset}").try_into().unwrap(),
+                    entity_id_offset: offset + 200,
+                    visual_guid: String::from("11111111-2222-3333-4444-555555555551")
+                        .try_into()
+                        .unwrap(),
+                    visual_guid_offset: offset + 220,
+                    physical_token: None,
+                    visual_preset: None,
+                },
+            );
+        }
+        let mut target = baseline.clone();
+        target.body_native_keys[0].asm_body_key = Some(500);
+        let edits = crate::writer::patch::edits::validate_body_native_key_edits(
+            crate::writer::patch::edits::PatchNatives {
+                baseline: Some(&baseline),
+                target: Some(&target),
+            },
+        )
+        .expect("body-key edit");
+        assert_eq!(edits.asm.get(&1), Some(&500));
+        assert_eq!(
+            edits.design["Design1/BulkStream.dat"],
+            std::collections::BTreeSet::from([(40, 500)])
+        );
+    }
+}
+
 #[test]
 fn generated_f3d_rewrites_body_rgb_color() {
     let source = f3d_with_smbh(&synthetic_geometry_with_body_color_smbh());

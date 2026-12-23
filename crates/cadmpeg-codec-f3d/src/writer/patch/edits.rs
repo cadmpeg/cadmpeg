@@ -2070,18 +2070,29 @@ pub(in crate::writer) fn validate_body_native_key_edits(
                     }),
             );
             if let Some(old_key) = before.asm_body_key {
-                joined.extend(
-                    baseline_material_assignments
-                        .iter()
-                        .filter(|assignment| assignment.asm_body_key == old_key)
-                        .map(|assignment| {
-                            Ok((
-                                native_stream(&assignment.id, ":material-assignment#")?,
-                                assignment.asm_body_key_offset,
-                            ))
-                        })
-                        .collect::<Result<Vec<_>, CodecError>>()?,
-                );
+                for assignment in baseline_material_assignments
+                    .iter()
+                    .filter(|assignment| assignment.asm_body_key == old_key)
+                {
+                    let stream = native_stream(&assignment.id, ":material-assignment#")?;
+                    let offset = assignment.asm_body_key_offset;
+                    let of_another_body = baseline_body_bindings.iter().any(|binding| {
+                        binding.asm_body_key_offset() == offset
+                            && binding.stream() == stream
+                            && binding.body.as_ref().map_or_else(
+                                || {
+                                    before
+                                        .source_brep
+                                        .as_deref()
+                                        .is_some_and(|brep| brep != binding.blob_name())
+                                },
+                                |body| body != &before.body,
+                            )
+                    });
+                    if !of_another_body {
+                        joined.push((stream, offset));
+                    }
+                }
             }
             if !joined.is_empty() {
                 let design_key = after.asm_body_key.ok_or_else(|| {
