@@ -949,7 +949,7 @@ fn a_nested_blend_contact_at_a_polyline_spine_vertex_lies_on_the_vertex_ball() {
 }
 
 #[test]
-fn a_cached_blend_frame_charges_the_work_of_its_evaluation() {
+fn a_cached_blend_frame_charges_no_work() {
     use crate::xt::carrier::geometry_work::GeometryWorkBudget;
 
     const WORK: usize = 1_000_000;
@@ -967,7 +967,8 @@ fn a_cached_blend_frame_charges_the_work_of_its_evaluation() {
         )
         .expect("evaluation stays within session limits");
         assert_eq!(cold, warm);
-        assert_eq!(budget.consumed(), 2 * cold_work);
+        assert!(cold_work > 0);
+        assert_eq!(budget.consumed(), cold_work);
     });
 }
 

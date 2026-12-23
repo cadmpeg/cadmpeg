@@ -93,16 +93,15 @@ fn blend_surface_frame_cache_evicts_old_entries_at_its_bound() {
                 .expect("bounded cache fixture index is exact"),
             false,
             frame,
-            7,
         );
     }
     let first = SurfaceId::mint("test:model:entity#surface-0").expect("identity grammar");
-    assert_eq!(cache.get(&first, 0.0, false), Some((frame, 7)));
+    assert_eq!(cache.get(&first, 0.0, false), Some(frame));
 
     let newest = SurfaceId::mint("test:model:entity#surface-newest").expect("identity grammar");
-    cache.remember(&newest, 0.0, false, frame, 3);
+    cache.remember(&newest, 0.0, false, frame);
     assert!(cache.get(&first, 0.0, false).is_none());
-    assert_eq!(cache.get(&newest, 0.0, false), Some((frame, 3)));
+    assert_eq!(cache.get(&newest, 0.0, false), Some(frame));
     assert!(cache.get(&newest, -0.0, false).is_none());
 }
 
@@ -119,18 +118,17 @@ fn blend_boundary_point_cache_evicts_old_entries_at_its_bound() {
                 .expect("bounded cache fixture index is exact"),
             index % 2,
             point,
-            7,
         );
     }
 
     let first = SurfaceId::mint("test:model:entity#boundary-surface-0").expect("identity grammar");
-    assert_eq!(cache.get_boundary_point(&first, 0.0, 0), Some((point, 7)));
+    assert_eq!(cache.get_boundary_point(&first, 0.0, 0), Some(point));
 
     let newest =
         SurfaceId::mint("test:model:entity#boundary-surface-newest").expect("identity grammar");
-    cache.remember_boundary_point(&newest, 0.0, 1, point, 3);
+    cache.remember_boundary_point(&newest, 0.0, 1, point);
     assert!(cache.get_boundary_point(&first, 0.0, 0).is_none());
-    assert_eq!(cache.get_boundary_point(&newest, 0.0, 1), Some((point, 3)));
+    assert_eq!(cache.get_boundary_point(&newest, 0.0, 1), Some(point));
     assert!(cache.get_boundary_point(&newest, 0.0, 0).is_none());
     assert!(cache.get_boundary_point(&newest, -0.0, 1).is_none());
 }
