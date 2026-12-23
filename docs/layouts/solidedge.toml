@@ -4246,6 +4246,138 @@ source = "spec"
 anchor = "stores the `ReferencePlaneObject` identifier 68 bytes after the end of its"
 
 [[record]]
+name = "construction_extrude_slots"
+kind = "byte"
+parsed_by = "crates/cadmpeg-codec-solidedge/src/construction_features.rs"
+section = "12.1"
+anchor = "A construction object with the counted ASCII function name"
+size = 160
+note = "Offsets start after the function name, including its zero byte."
+
+[[record.gap]]
+offset = 0
+size = 72
+note = "Other fields."
+
+[[record.field]]
+name = "profile"
+offset = 72
+type = "u32"
+source = "spec"
+anchor = "| 72 | surface profile (§5.3) |"
+
+[[record.gap]]
+offset = 76
+size = 24
+note = "Other fields."
+
+[[record.field]]
+name = "kind"
+offset = 100
+type = "u32"
+source = "spec"
+anchor = "| 100 | surface extent kind `Double Value Object` |"
+
+[[record.gap]]
+offset = 104
+size = 24
+note = "Other fields."
+
+[[record.field]]
+name = "side"
+offset = 128
+type = "u32"
+source = "spec"
+anchor = "| 128 | surface side `Double Value Object` |"
+
+[[record.gap]]
+offset = 132
+size = 24
+note = "Other fields."
+
+[[record.field]]
+name = "depth"
+offset = 156
+type = "u32"
+source = "spec"
+anchor = "| 156 | surface depth dimension |"
+
+[[record]]
+name = "construction_intersection_slots"
+kind = "byte"
+parsed_by = "crates/cadmpeg-codec-solidedge/src/construction_features.rs"
+section = "12.1"
+anchor = "A construction object with the counted ASCII function name"
+size = 100
+note = "Offsets start after the function name, including its zero byte."
+
+[[record.gap]]
+offset = 0
+size = 68
+note = "Other fields."
+
+[[record.field]]
+name = "first"
+offset = 68
+type = "u32"
+source = "spec"
+anchor = "| 68 | first face set proxy |"
+
+[[record.gap]]
+offset = 72
+size = 24
+note = "Other fields."
+
+[[record.field]]
+name = "second"
+offset = 96
+type = "u32"
+source = "spec"
+anchor = "| 96 | second face set proxy |"
+
+[[record]]
+name = "all_faces_proxy"
+kind = "byte"
+parsed_by = "crates/cadmpeg-codec-solidedge/src/construction_features.rs"
+section = "12.1"
+anchor = "A construction object with the counted ASCII function name"
+size = 26
+note = "Offsets start after the counted name `JMGetAllFacesOfFeature`, including its zero byte."
+
+[[record.gap]]
+offset = 0
+size = 22
+note = "Other fields."
+
+[[record.field]]
+name = "feature"
+offset = 22
+type = "u32"
+source = "spec"
+anchor = "identifier at 22 bytes after that name"
+
+[[record]]
+name = "smooth_edge_proxy"
+kind = "byte"
+parsed_by = "crates/cadmpeg-codec-solidedge/src/sweeps.rs"
+section = "5.3"
+anchor = "A trace identifier can name a topology proxy"
+size = 10
+note = "Offsets start after the counted name `JMGetSmoothEdgeSeq`, including its zero byte."
+
+[[record.gap]]
+offset = 0
+size = 6
+note = "Other fields."
+
+[[record.field]]
+name = "feature"
+offset = 6
+type = "u32"
+source = "spec"
+anchor = "identifier at 6"
+
+[[record]]
 name = "construction_offset_slots"
 kind = "byte"
 parsed_by = "crates/cadmpeg-codec-solidedge/src/construction_features.rs"
@@ -5606,7 +5738,19 @@ anchor = "| 68 | the `CLSID_JProfile` open profile (§5.3) |"
 
 [[record.gap]]
 offset = 72
-size = 52
+size = 24
+note = "Other feature fields."
+
+[[record.field]]
+name = "thickness"
+offset = 96
+type = "u32"
+source = "spec"
+anchor = "| 96 | `Double Value Object` sheet thickness |"
+
+[[record.gap]]
+offset = 100
+size = 24
 note = "Other feature fields."
 
 [[record.field]]
@@ -7065,6 +7209,89 @@ source = "spec"
 anchor = "The 289-byte"
 
 [[record]]
+name = "topology_proxy"
+kind = "byte"
+parsed_by = "crates/cadmpeg-codec-solidedge/src/proxy.rs"
+section = "7.6"
+anchor = "A proxy starts with these fields:"
+size = 34
+
+[[record.gap]]
+offset = 0
+size = 16
+note = "Fields before the marker are not read."
+
+[[record.field]]
+name = "marker"
+offset = 16
+type = "u8"
+value = 200
+source = "spec"
+anchor = "| 16 | `u8` `0xC8` |"
+
+[[record.field]]
+name = "entity_kind"
+offset = 17
+type = "u8"
+source = "spec"
+anchor = "| 17 | `u8` entity kind:"
+
+[[record.gap]]
+offset = 18
+size = 3
+note = "Fields before the body identifier are not read."
+
+[[record.field]]
+name = "body_key"
+offset = 21
+type = "u32"
+source = "spec"
+anchor = "| 21 | `u32` body identifier (§12.1) for entity kind `15` |"
+
+[[record.gap]]
+offset = 25
+size = 5
+note = "Fields before the face name count are not read."
+
+[[record.field]]
+name = "face_name_count"
+offset = 30
+type = "u32"
+source = "spec"
+anchor = "| 30 | `u32` count of named faces, `0` for entity kind `15` |"
+
+[[record]]
+name = "spline_face"
+kind = "byte"
+parsed_by = "crates/cadmpeg-codec-solidedge/src/proxy.rs"
+section = "7.6"
+anchor = "The spline record holds a tensor-product surface."
+size = 9
+note = "Offsets are relative to the kind byte. The poles follow the record."
+
+[[record.field]]
+name = "kind"
+offset = 0
+type = "u8"
+value = 24
+source = "spec"
+anchor = "| 0 | `u8` `24` |"
+
+[[record.field]]
+name = "u_count"
+offset = 1
+type = "u32"
+source = "spec"
+anchor = "| 1 | `u32` pole count `nu` in the u direction |"
+
+[[record.field]]
+name = "v_count"
+offset = 5
+type = "u32"
+source = "spec"
+anchor = "| 5 | `u32` pole count `nv` in the v direction |"
+
+[[record]]
 name = "part_owner_bodies"
 kind = "byte"
 parsed_by = "crates/cadmpeg-codec-solidedge/src/body_records.rs"
@@ -7248,3 +7475,135 @@ offset = 13
 type = "u32"
 source = "spec"
 anchor = "| 13 | `u32` feature count `m` |"
+
+[[record]]
+name = "part_owner_older_body_start"
+kind = "byte"
+parsed_by = "crates/cadmpeg-codec-solidedge/src/body_records/older.rs"
+section = "12.3"
+anchor = "starts at offset `E + 16N + 410`"
+size = 410
+
+[[record.gap]]
+offset = 0
+size = 399
+note = "Offsets count from the end of the entry table."
+
+[[record.field]]
+name = "prefix"
+offset = 399
+type = "bytes[11]"
+value = [0x01, 0x00, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00]
+source = "spec"
+anchor = "are `01 00 01` and eight zero bytes"
+
+[[record]]
+name = "part_owner_older_body_record"
+kind = "byte"
+parsed_by = "crates/cadmpeg-codec-solidedge/src/body_records/older.rs"
+section = "12.3"
+anchor = "An older body record starts with these fields"
+size = 17
+
+[[record.field]]
+name = "flags"
+offset = 0
+type = "u8"
+source = "spec"
+anchor = "| 0 | `u8` flags |"
+
+[[record.field]]
+name = "zero"
+offset = 1
+type = "u8"
+value = 0
+source = "spec"
+anchor = "| 1 | `u8` value `0` |"
+
+[[record.field]]
+name = "kind"
+offset = 2
+type = "u8"
+source = "spec"
+anchor = "| 2 | `u8` body kind: `1` design body, `2` construction body |"
+
+[[record.field]]
+name = "marker"
+offset = 3
+type = "u8"
+source = "spec"
+anchor = "| 3 | `u8` marker: `0x06` for a design body, `0x05` for a construction body |"
+
+[[record.field]]
+name = "creator"
+offset = 4
+type = "u32"
+source = "spec"
+anchor = "| 4 | `u32` identifier of the creator object |"
+
+[[record.field]]
+name = "style"
+offset = 8
+type = "u32"
+source = "spec"
+anchor = "| 8 | `u32` style of the body |"
+
+[[record.field]]
+name = "one"
+offset = 12
+type = "u8"
+value = 1
+source = "spec"
+anchor = "| 12 | `u8` value `1` |"
+
+[[record.field]]
+name = "creator_repeat"
+offset = 13
+type = "u32"
+source = "spec"
+anchor = "| 13 | `u32` identifier of the creator object again |"
+
+[[record]]
+name = "part_owner_older_body_ones"
+kind = "byte"
+parsed_by = "crates/cadmpeg-codec-solidedge/src/body_records/older.rs"
+section = "12.3"
+anchor = "two `u32` words of value 1 follow"
+size = 8
+
+[[record.field]]
+name = "one"
+offset = 0
+type = "u32"
+value = 1
+source = "spec"
+anchor = "two `u32` words of value 1 follow"
+
+[[record.field]]
+name = "one_repeat"
+offset = 4
+type = "u32"
+value = 1
+source = "spec"
+anchor = "two `u32` words of value 1 follow"
+
+[[record]]
+name = "part_owner_function_end"
+kind = "byte"
+parsed_by = "crates/cadmpeg-codec-solidedge/src/body_records/older.rs"
+section = "12.3"
+anchor = "The object ends 68 bytes after"
+size = 68
+
+[[record.field]]
+name = "reference_count"
+offset = 0
+type = "u32"
+value = 2
+source = "spec"
+anchor = "The first four of these bytes are the `u32` value 2"
+
+[[record.gap]]
+offset = 4
+size = 64
+note = "The bytes after the count are not read."

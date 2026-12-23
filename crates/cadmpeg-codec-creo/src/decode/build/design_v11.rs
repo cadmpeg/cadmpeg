@@ -174,9 +174,25 @@ pub(super) fn project(
             )),
         );
     }
+    for record in timeline.iter().filter(|record| {
+        matches!(
+            record.operation,
+            Operation::Shell {
+                removed_from_reference: true,
+                ..
+            }
+        )
+    }) {
+        losses.push(
+            crate::loss::CreoLossCode::FeatureShellRemovedFaceAssumed.note(format!(
+                "The removed face is the one the shell's entity table references without an offset; no affected-geometry roster states it: {}",
+                record.id
+            )),
+        );
+    }
     for record in timeline.iter().filter(|record| matches!(
         &record.operation,
-        Operation::Shell { removed, thickness, side }
+        Operation::Shell { removed, thickness, side, .. }
             if matches!(removed, crate::decode::operation::Faces::Unread | crate::decode::operation::Faces::Native(_))
                 || thickness.is_none() || side.is_none()
     )) {

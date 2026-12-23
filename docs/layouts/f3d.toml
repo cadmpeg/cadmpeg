@@ -19268,7 +19268,7 @@ name = "body_node_count"
 offset = 166
 type = "u32"
 source = "spec"
-anchor = "When `n` is `0`"
+anchor = "When `n` and `m` are `0`"
 value = 0
 
 [[record.field]]
@@ -19276,7 +19276,7 @@ name = "zero_word_170"
 offset = 170
 type = "u32"
 source = "spec"
-anchor = "a zero u32, the body-operand group count `1`"
+anchor = "the consumed-node count `m` and `m` browser-node members, the body-operand group count `1`"
 value = 0
 
 [[record.field]]
@@ -26882,10 +26882,12 @@ type = "bytes[72]"
 source = "spec"
 anchor = "payload at offset 178"
 
-[[record.gap]]
+[[record.field]]
+name = "zero_after_null_guid"
 offset = 250
-size = 3
-note = "Three zero bytes occupy offsets 250 through 252."
+type = "bytes[3]"
+source = "spec"
+anchor = "three zero bytes at offsets 250 through 252"
 
 [[record.field]]
 name = "reference_count"
