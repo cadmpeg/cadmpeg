@@ -3,7 +3,7 @@
 //! every pair.
 //!
 //! Only pairs that can be compatible are evaluated, and each evaluation is
-//! charged to the comparison's pair allowance; its rows are dropped.
+//! charged to the comparison's pair allowance.
 //!
 //! - A signature body is compatible only with a signature body of the same
 //!   kind, counts and reason codes: every other body has a measured numeric
@@ -19,7 +19,9 @@ use std::collections::BTreeMap;
 
 use cadmpeg_core::decode::{u64_from_index, ResourceDimension, ResourceLimit};
 
-use super::rows::{body_rows, kind_name, measurable, signature_only, Context};
+use super::rows::{
+    kind_name, measurable, quantities_agree, signature_only, signatures_agree, Context,
+};
 use crate::aggregate::{corners, lower_bound};
 use crate::report::BodyMeasures;
 
@@ -86,6 +88,9 @@ fn signature_key(body: &BodyMeasures) -> SignatureKey {
     )
 }
 
+/// Whether two bodies of one kind of candidate are compatible.
+type Agree = fn(&BodyMeasures, &BodyMeasures, &Context) -> bool;
+
 /// The compatible pairs `(first, second)`, `first < second`, of `bodies`.
 pub(super) fn compatible_pairs(
     bodies: &[&BodyMeasures],
@@ -93,9 +98,9 @@ pub(super) fn compatible_pairs(
     work: &mut PairWork,
 ) -> Result<Vec<(usize, usize)>, ResourceLimit> {
     let mut found = Vec::new();
-    let mut evaluate = |first: usize, second: usize| -> Result<(), ResourceLimit> {
+    let mut evaluate = |first: usize, second: usize, agree: Agree| -> Result<(), ResourceLimit> {
         work.charge()?;
-        if body_rows(bodies[first], bodies[second], context).compatible {
+        if agree(bodies[first], bodies[second], context) {
             found.push((first.min(second), first.max(second)));
         }
         Ok(())
@@ -121,16 +126,16 @@ pub(super) fn compatible_pairs(
     for members in signatures.values() {
         for (position, first) in members.iter().enumerate() {
             for second in &members[position + 1..] {
-                evaluate(*first, *second)?;
+                evaluate(*first, *second, signatures_agree)?;
             }
         }
     }
     for (position, first) in others.iter().enumerate() {
         for second in &others[position + 1..] {
-            evaluate(*first, *second)?;
+            evaluate(*first, *second, quantities_agree)?;
         }
         for second in &sweeps {
-            evaluate(*first, second.index)?;
+            evaluate(*first, second.index, quantities_agree)?;
         }
     }
     let Some(axis) = widest_axis(&sweeps) else {
@@ -143,7 +148,7 @@ pub(super) fn compatible_pairs(
             if second.min[axis] > first.max[axis] + reach {
                 break;
             }
-            evaluate(first.index, second.index)?;
+            evaluate(first.index, second.index, quantities_agree)?;
         }
     }
     Ok(found)

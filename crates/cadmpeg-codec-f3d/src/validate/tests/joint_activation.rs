@@ -1,9 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Joint motion activation offsets.
+//! Joint motion activation offsets and freedom columns.
 
-use crate::records::feature::joint_motion::{DesignJointActivation, DesignJointMotion};
+use crate::records::feature::joint_motion::{
+    DesignJointActivation, DesignJointFreedomWord, DesignJointInstance, DesignJointMotion,
+};
 use crate::records::identity::Located;
-use crate::validate::assembly::joint_activation_offsets_hold;
+use crate::validate::assembly::{joint_activation_offsets_hold, joint_freedom_columns_hold};
 
 /// A revolute motion whose freedom code sits at 1021: its lock byte is at
 /// 1004, its entry ends at 1025, and its suffix starts `suppressed` bytes in.
@@ -69,4 +71,43 @@ fn joint_activation_bytes_keep_their_record_layout() {
     };
     assert!(joint_activation_offsets_hold(&entries(3)));
     assert!(!joint_activation_offsets_hold(&entries(4)));
+}
+
+#[test]
+fn a_joint_motion_holds_one_word_and_one_lane_for_each_freedom_or_none() {
+    let word = |value| DesignJointFreedomWord {
+        word: 2,
+        maximum: None,
+        value: Some(value),
+        expression: None,
+    };
+    let instance = |record, entry_words| DesignJointInstance {
+        motion_record_index: record,
+        motion_byte_offset: 1200,
+        entry_words,
+    };
+    let holds = |change: &dyn Fn(&mut DesignJointMotion)| {
+        let mut motion = motion(1004, 1045, 1050);
+        change(&mut motion);
+        joint_freedom_columns_hold(&motion)
+    };
+    assert!(holds(&|_| {}));
+    assert!(holds(&|motion| motion.lanes = vec![None]));
+    assert!(!holds(&|motion| motion.lanes = vec![None, None]));
+    assert!(holds(&|motion| motion.entry_words = vec![word(0.5)]));
+    assert!(!holds(&|motion| motion.entry_words = vec![word(0.5); 2]));
+
+    assert!(holds(&|motion| {
+        motion.entry_words = vec![word(0.5)];
+        motion.instances = vec![instance(21, vec![word(0.25)]), instance(22, Vec::new())];
+    }));
+    assert!(!holds(
+        &|motion| motion.instances = vec![instance(21, vec![word(0.25); 2])]
+    ));
+    assert!(!holds(
+        &|motion| motion.instances = vec![instance(20, vec![word(0.25)])]
+    ));
+    assert!(!holds(
+        &|motion| motion.instances = vec![instance(21, Vec::new())]
+    ));
 }

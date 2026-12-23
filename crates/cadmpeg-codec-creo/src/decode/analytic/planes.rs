@@ -1707,6 +1707,36 @@ fn plane_candidates(
         };
         options.push(candidate);
     }
+    for envelope in &scan.planes.nonvisible_envelopes {
+        if scan
+            .surfaces
+            .rows
+            .iter()
+            .any(|row| row.id == envelope.surface_id)
+        {
+            continue;
+        }
+        let Some(equation) = held_coordinate_plane(envelope) else {
+            continue;
+        };
+        let neutral = cadmpeg_ir::geometry::derive_reference_direction(
+            cadmpeg_ir::math::Vector3::from(equation.normal),
+        );
+        let candidate = PlaneCandidate {
+            equation,
+            chart: Some(PlaneChart {
+                origin: equation.origin,
+                normal: equation.normal,
+                u_axis: neutral.into(),
+            }),
+            offset: envelope.offset,
+        };
+        let options = match candidates.entry(envelope.surface_id) {
+            std::collections::btree_map::Entry::Occupied(entry) => entry.into_mut(),
+            std::collections::btree_map::Entry::Vacant(entry) => entry.insert(Vec::new()),
+        };
+        options.push(candidate);
+    }
     for envelope in &scan.planes.envelopes {
         if matrix_frame_ids.contains(&envelope.surface_id) {
             continue;

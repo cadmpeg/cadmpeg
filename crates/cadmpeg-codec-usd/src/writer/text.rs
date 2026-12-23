@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! USDA text emission: indentation, names, strings, and numbers.
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::ops::Bound;
 
 use crate::text::grammar::STORED;
 use crate::text::syntax::{Numbers, Packed, Value};
@@ -764,6 +765,19 @@ fn below(path: &str, prims: &BTreeSet<&str>) -> bool {
             .any(|(i, _)| prims.contains(&path[..i]))
 }
 
+/// The lines of `needs` whose target is `path` or below it.
+fn lines_below<'a>(
+    needs: &'a BTreeMap<&str, Vec<usize>>,
+    path: &str,
+) -> impl Iterator<Item = usize> + 'a {
+    let under = format!("{path}/");
+    let nested = needs
+        .range::<str, _>((Bound::Included(under.as_str()), Bound::Unbounded))
+        .take_while(move |(target, _)| target.starts_with(&under))
+        .map(|(_, lines)| lines);
+    needs.get(path).into_iter().chain(nested).flatten().copied()
+}
+
 /// The type and name of the prim whose head is the trimmed line `line`.
 fn prim_head(line: &str) -> Option<(&str, &str)> {
     let (keyword, rest) = line.split_once(' ')?;
@@ -852,28 +866,42 @@ pub(super) fn cut_links(text: String, left_out: &[String]) -> Cut {
         owners.push(pending.or_else(|| stack.iter().rev().find_map(|block| *block)));
     }
     let mut gone: BTreeSet<_> = left_out.iter().map(String::as_str).collect();
-    let mut needing = Vec::new();
-    loop {
-        let mut grew = false;
-        for (line, owner) in lines.iter().zip(&owners) {
-            let Some(prim) = owner.map(|index| &prims[index]) else {
-                continue;
-            };
-            if (prim.joint || composes(line.trim()))
-                && !below(&prim.path, &gone)
-                && targets(line)
-                    .iter()
-                    .any(|target| below(prim_of(target), &gone))
-            {
-                gone.insert(prim.path.as_str());
-                needing.push(prim.path.clone());
-                grew = true;
+    // The lines through which their prim needs each target.
+    let mut needs: BTreeMap<&str, Vec<usize>> = BTreeMap::new();
+    for (at, (line, owner)) in lines.iter().zip(&owners).enumerate() {
+        if owner.is_some_and(|index| prims[index].joint || composes(line.trim())) {
+            for target in targets(line) {
+                needs.entry(prim_of(target)).or_default().push(at);
             }
         }
-        if !grew {
-            break;
-        }
     }
+    let mut needing = Vec::new();
+    let mut reached: Vec<usize> = left_out
+        .iter()
+        .flat_map(|path| lines_below(&needs, path))
+        .collect();
+    while let Some(line) = reached.pop() {
+        let Some(index) = owners[line] else {
+            continue;
+        };
+        let path = prims[index].path.as_str();
+        if below(path, &gone) {
+            continue;
+        }
+        gone.insert(path);
+        needing.push(index);
+        reached.extend(lines_below(&needs, path));
+    }
+    needing.sort_unstable();
+    let needing = needing
+        .into_iter()
+        .map(|index| prims[index].path.as_str())
+        .filter(|path| {
+            path.rsplit_once('/')
+                .is_none_or(|(parent, _)| !below(parent, &gone))
+        })
+        .map(str::to_owned)
+        .collect();
     let mut out = Cut {
         text: String::with_capacity(text.len()),
         needing,

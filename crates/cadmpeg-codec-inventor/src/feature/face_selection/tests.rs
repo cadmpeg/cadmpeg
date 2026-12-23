@@ -379,6 +379,31 @@ fn a_matched_face_owner_with_the_face_qualifier_and_a_shared_generator_is_select
     }
 }
 
+#[test]
+fn feature_and_split_tags_leave_the_face_join_unchanged() {
+    for family in [
+        "INV_NMX_FEATURE_TAG",
+        "INV_NMX_SPLIT_VERTEX_TAG",
+        "INV_NMX_SPLIT_EDGE_TAG",
+        "INV_NMX_SPLIT_FACE_TAG",
+    ] {
+        let mut tokens = common(1);
+        tokens.push(Token::Str(family.into()));
+        tokens.extend([1, 44, 1, 99, -1].map(Token::Long));
+        let tag = record(12, "ATTRIB_CUSTOM-attrib", tokens);
+        let mut bare = archive(44);
+        bare.pop();
+        bare.push(tag.clone());
+        assert_eq!(run(&bare, 44).expect("selected").owner, 1, "{family}");
+        let mut named = archive(44);
+        named.push(tag);
+        assert!(
+            !run(&named, 44).expect("selected").unshared_family,
+            "{family}"
+        );
+    }
+}
+
 /// A generated name of a second family, the blend family.
 fn blend(index: usize, owner: i64, schema: u32, generator: i64) -> Record {
     let mut tokens = common(owner);
