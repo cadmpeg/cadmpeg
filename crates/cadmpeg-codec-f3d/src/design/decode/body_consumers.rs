@@ -1,11 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Bodies that a `Combine`, Remove, or `Extrude` scope names as consumed.
 
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use cadmpeg_core::container::ContainerRole;
 use cadmpeg_core::decode::View;
 use cadmpeg_core::CodecError;
+use cadmpeg_ir::report::loss::LossNote;
 
 use crate::bytes::{take_reference, TYPED_LOCAL_REFERENCE_LEN};
 use crate::container::ContainerScan;
@@ -17,6 +18,7 @@ use crate::design::decode::text::fixed_guid_end;
 use crate::layout::body_consumer_browser_node_prefix as node_prefix;
 use crate::layout::current_extrude_operation_fields as operation_fields;
 use crate::layout::sketch_extrude_boolean_scope_frame as boolean_frame;
+use crate::loss::F3dLossCode;
 use crate::metastream::{primary_record_frames, MetaStream, PrimaryRecordFrame};
 use crate::records::bodies::DesignBodyBinding;
 use crate::records::feature::combine::DesignCombineBodyNode;
@@ -55,12 +57,14 @@ pub(super) fn consumed_body_entities(
 }
 
 /// Record on each `Extrude` scope the bodies whose hidden browser nodes it
-/// names as consumed and whose body-map pairs name it as a consumer.
+/// names as consumed and whose body-map pairs name it as a consumer. Give the
+/// loss of each history-only body whose consumer is assumed.
 pub(crate) fn mark_join_consumed_bodies(
     scan: &ContainerScan,
     bindings: &[DesignBodyBinding],
     scopes: &mut [DesignParameterScope],
-) -> Result<(), CodecError> {
+) -> Result<Vec<LossNote>, CodecError> {
+    let mut losses = Vec::new();
     for entry in scan
         .entries
         .iter()
@@ -86,21 +90,39 @@ pub(crate) fn mark_join_consumed_bodies(
                     && (binding.component_owner.is_some() || binding.component_owner_unresolved)
             })
         };
+        let mut assumed = BTreeMap::<u64, BTreeSet<u64>>::new();
         for consumed in consumed_nodes(root, &meta, listed)? {
-            let (true, Some(node)) = (consumed.extrude, consumed.node) else {
-                continue;
-            };
             if !consumers
                 .get(&consumed.entity)
                 .is_some_and(|scopes| scopes.contains(&consumed.scope))
             {
                 continue;
             }
+            if consumed.assumed {
+                assumed
+                    .entry(consumed.entity)
+                    .or_default()
+                    .insert(consumed.scope);
+            }
+            let (true, Some(node)) = (consumed.extrude, consumed.node) else {
+                continue;
+            };
             let nodes = by_scope.entry(consumed.scope).or_default();
             if !nodes.contains(&node) {
                 nodes.push(node);
             }
         }
+        losses.extend(assumed.iter().map(|(entity, scopes)| {
+            let scopes = scopes
+                .iter()
+                .map(u64::to_string)
+                .collect::<Vec<_>>()
+                .join(", ");
+            F3dLossCode::ConsumedBodyEndAssumed.note(format!(
+                "Design body {entity} in {}: the consumed-body run of scope(s) {scopes} omits the body, and no other timeline item is known to consume it. The body is assumed to end at the first of these scopes in timeline order (DR-4445A).",
+                entry.name
+            ))
+        }));
         if by_scope.is_empty() {
             continue;
         }
@@ -119,7 +141,7 @@ pub(crate) fn mark_join_consumed_bodies(
             }
         }
     }
-    Ok(())
+    Ok(losses)
 }
 
 /// One hidden browser node that a consuming scope selects.
@@ -134,6 +156,9 @@ struct ConsumedNode {
     /// Design entity suffix of the body.
     entity: u64,
     node: Option<DesignCombineBodyNode>,
+    /// Whether the consumed-node run of the scope omits the node, and the
+    /// scope consumes the body because no timeline item is known to.
+    assumed: bool,
 }
 
 /// The hidden browser nodes that consuming scopes name. An `Extrude` names
@@ -141,8 +166,8 @@ struct ConsumedNode {
 /// its hidden participants too when another participant that it names stores
 /// hidden flag `0` or is `listed` in a Body container. A `Combine` or a join
 /// whose runs read ends a named body that its consumed-node run omits only
-/// where no other scope ends the body. Each `RemoveBody` scope consumes for
-/// the item that owns it too.
+/// where no other scope that is a timeline item ends the body. Each
+/// `RemoveBody` scope consumes for the item that owns it too.
 fn consumed_nodes(
     root: View<'_>,
     meta: &MetaStream,
@@ -208,6 +233,7 @@ fn consumed_nodes(
                 record: node,
                 entity: references.entity,
                 node: browser_node(node, references.entity, references.creating_scope),
+                assumed: false,
             });
         }
         runs.insert(scope, run);
@@ -237,6 +263,7 @@ fn consumed_nodes(
                         record: *node,
                         entity: references.entity,
                         node: browser_node(*node, references.entity, references.creating_scope),
+                        assumed: false,
                     },
                 ));
             }
@@ -271,7 +298,28 @@ fn consumed_nodes(
                 .is_some_and(|run| !run.contains(&named.record))
         });
     consumed.extend(ended);
-    let Removals { items, unowned } = removals(bytes, meta, &frames);
+    let timeline: HashSet<u64> = entities_of(meta, |guid| {
+        FEATURE_TIMELINE_TYPE_GUID.eq_ignore_ascii_case(guid)
+    })
+    .into_iter()
+    .flat_map(|record| named_records(bytes, &frames, record))
+    .collect();
+    let items = removal_items(bytes, meta, &frames, &timeline);
+    let owned = consumed
+        .iter()
+        .flat_map(|named| {
+            items
+                .get(&named.scope)
+                .into_iter()
+                .flatten()
+                .map(move |item| ConsumedNode {
+                    scope: *item,
+                    extrude: false,
+                    ..*named
+                })
+        })
+        .collect::<Vec<_>>();
+    consumed.extend(owned);
     let unclaimed: Vec<_> = kept
         .iter()
         .filter(|omitted| {
@@ -281,82 +329,65 @@ fn consumed_nodes(
             !consumed.iter().chain(combines).any(|other| {
                 other.entity == omitted.entity
                     && other.scope != omitted.scope
-                    && !unowned.contains(&other.scope)
+                    && timeline.contains(&other.scope)
             })
         })
-        .copied()
+        .map(|omitted| ConsumedNode {
+            assumed: !consumed
+                .iter()
+                .any(|other| other.entity == omitted.entity && other.scope == omitted.scope),
+            ..*omitted
+        })
         .collect();
     consumed.extend(unclaimed);
-    let owned = consumed
-        .iter()
-        .flat_map(|named| {
-            items
-                .get(&named.scope)
-                .into_iter()
-                .flatten()
-                .map(|item| ConsumedNode {
-                    scope: *item,
-                    extrude: false,
-                    record: named.record,
-                    entity: named.entity,
-                    node: named.node,
-                })
-        })
-        .collect::<Vec<_>>();
-    consumed.extend(owned);
     Ok(consumed)
 }
 
-/// The `RemoveBody` scopes that no timeline record lists.
-#[derive(Default)]
-struct Removals {
-    /// The timeline item that owns each scope that has one owner.
-    items: HashMap<u64, BTreeSet<u64>>,
-    /// The scopes without an owner.
-    unowned: HashSet<u64>,
+/// The records that `record` names by a same-segment reference.
+fn named_records(
+    bytes: &[u8],
+    frames: &HashMap<u64, PrimaryRecordFrame>,
+    record: u64,
+) -> HashSet<u64> {
+    frames
+        .get(&record)
+        .and_then(|frame| bytes.get(frame.start..frame.member_end))
+        .map(|record| {
+            (0..record.len())
+                .filter_map(|mut at| Some(take_reference(record, &mut at)?.into_local()?.0))
+                .collect()
+        })
+        .unwrap_or_default()
 }
 
-/// The timeline item that owns each `RemoveBody` scope that no timeline
-/// record lists: the one `Combine`, Boundary Fill, paste, or body-to-component
+/// The item that owns each `RemoveBody` scope that is not in the
+/// `timeline`: the one `Combine`, Boundary Fill, paste, or body-to-component
 /// record that names the scope by a same-segment reference. A scope that
 /// several of these records name has no owner. A paste or body-to-component
 /// object stands in the timeline as the `Base Feature` scope that it owns,
 /// which is given too.
-fn removals(
+fn removal_items(
     bytes: &[u8],
     meta: &MetaStream,
     frames: &HashMap<u64, PrimaryRecordFrame>,
-) -> Removals {
+    timeline: &HashSet<u64>,
+) -> HashMap<u64, BTreeSet<u64>> {
     let of = |types: &[&str]| {
         entities_of(meta, |guid| {
             types.iter().any(|kind| kind.eq_ignore_ascii_case(guid))
         })
     };
-    let named_by = |record: u64| {
-        frames
-            .get(&record)
-            .and_then(|frame| bytes.get(frame.start..frame.member_end))
-            .map(|record| {
-                (0..record.len())
-                    .filter_map(|mut at| Some(take_reference(record, &mut at)?.into_local()?.0))
-                    .collect::<HashSet<_>>()
-            })
-            .unwrap_or_default()
-    };
     let mut removals = of(&[REMOVE_BODY_TYPE_GUID]);
+    removals.retain(|removal| !timeline.contains(removal));
     if removals.is_empty() {
-        return Removals::default();
-    }
-    for timeline in of(&[FEATURE_TIMELINE_TYPE_GUID]) {
-        let listed = named_by(timeline);
-        removals.retain(|removal| !listed.contains(removal));
+        return HashMap::new();
     }
     let placements = of(&BODY_PLACEMENT_TYPE_GUIDS);
     let base_features = of(&[BASE_FEATURE_TYPE_GUID]);
     let items = of(&[COMBINE_TYPE_GUID, BOUNDARY_FILL_TYPE_GUID]);
     let mut owners = HashMap::<u64, Vec<BTreeSet<u64>>>::new();
     for item in items.union(&placements) {
-        let named = named_by(*item);
+        let named = named_records(bytes, frames, *item);
         let mut owner = BTreeSet::from([*item]);
         if placements.contains(item) {
             owner.extend(named.intersection(&base_features));
@@ -365,18 +396,13 @@ fn removals(
             owners.entry(*removal).or_default().push(owner.clone());
         }
     }
-    let items: HashMap<_, _> = owners
+    owners
         .into_iter()
         .filter_map(|(removal, owners)| {
             let [owner]: [BTreeSet<u64>; 1] = owners.try_into().ok()?;
             Some((removal, owner))
         })
-        .collect();
-    removals.retain(|removal| !items.contains_key(removal));
-    Removals {
-        items,
-        unowned: removals,
-    }
+        .collect()
 }
 
 /// The browser nodes of the bodies that an `Extrude` or `Combine` scope

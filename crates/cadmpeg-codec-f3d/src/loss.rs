@@ -449,6 +449,9 @@ pub(crate) enum F3dLossCode {
     DesignBodyBindingUnresolved,
     /// Design body-map pairs name a body outside the current model.
     HistoryOnlyBodyOmitted,
+    /// A history-only body that every read consumed-body run omits is assumed
+    /// to end at the item that names it.
+    ConsumedBodyEndAssumed,
     /// Snapshot body maps select the model bodies of a Design stream whose
     /// modern body maps are all empty beside a flagged `Base Feature` frame.
     FlaggedBaseFeatureBodySelected,
@@ -1866,6 +1869,7 @@ impl F3dLossCode {
             Self::HistoryRecordFramingFailed => "history.record-framing-failed",
             Self::DesignBodyBindingUnresolved => "design.body-binding-unresolved",
             Self::HistoryOnlyBodyOmitted => "design.history-only-body-omitted",
+            Self::ConsumedBodyEndAssumed => "design.consumed-body-end-assumed",
             Self::FlaggedBaseFeatureBodySelected => "design.flagged-base-feature-body-selected",
             Self::ReferenceImageFlagAssumed => "appearance.reference-image-flag-assumed",
             Self::DecalPlacementLayoutAssumed => "appearance.decal-placement-layout-assumed",
@@ -2925,6 +2929,7 @@ impl F3dLossCode {
             | Self::DesignBodyBindingUnresolved
             | Self::BodyPresentationOwnerUnresolved
             | Self::HistoryOnlyBodyOmitted
+            | Self::ConsumedBodyEndAssumed
             | Self::FlaggedBaseFeatureBodySelected
             | Self::DecalPlacementLayoutAssumed
             | Self::DecalPlacementNormalAssumed
@@ -4037,7 +4042,8 @@ impl F3dLossCode {
             | Self::AssemblyOperandPathWordAssumed
             | Self::AssemblyOperandDescentAmbiguous
             | Self::AssemblyRootPathIdentitiesNative
-            | Self::HistoryOnlyBodyOmitted => LossTaxonomy::FeatureHistoryRetained,
+            | Self::HistoryOnlyBodyOmitted
+            | Self::ConsumedBodyEndAssumed => LossTaxonomy::FeatureHistoryRetained,
             Self::MaterialDistanceUnitUntyped => LossTaxonomy::MaterialNotTransferred,
             Self::FaceAppearanceAmbiguous
             | Self::BodyOpacityNative
@@ -4460,6 +4466,7 @@ mod tests {
                 "history.record-framing-failed",
                 "design.body-binding-unresolved",
                 "design.history-only-body-omitted",
+                "design.consumed-body-end-assumed",
                 "design.flagged-base-feature-body-selected",
                 "appearance.reference-image-flag-assumed",
                 "appearance.decal-placement-layout-assumed",
