@@ -12,7 +12,7 @@ use cadmpeg_core::decode::{DecodeContext, View};
 use cadmpeg_core::CodecError;
 
 use super::integers::{self, Width};
-use super::sections::{self, absolute, Structure, Version};
+use super::sections::{absolute, Structure, Version};
 use crate::text::syntax::{
     Dictionary, DictionaryEntry, DictionaryValue, ListOp, Number, Numbers, Packed, Reference, Value,
 };
@@ -363,7 +363,11 @@ impl<'s, 'a> Unpacker<'s, 'a> {
 
     /// Reads a `u64` count of elements of at least `size` bytes each.
     fn count(&self, view: &mut View<'_>, size: usize) -> Result<usize, CodecError> {
-        let count = sections::count(view, size, "a count exceeds the layer")?;
+        let value = view.req_u64_le()?;
+        let count = view
+            .counted(value, size)
+            .map(cadmpeg_core::decode::BoundedCount::get)
+            .ok_or_else(|| malformed("a count exceeds the layer"))?;
         self.charge(count)?;
         Ok(count)
     }

@@ -88,11 +88,7 @@ fn index(value: u64, what: &str) -> Result<usize, CodecError> {
 
 /// A count read as `u64` and proven to fit the unread bytes at
 /// `min_element_size` bytes an element.
-pub(super) fn count(
-    view: &mut View<'_>,
-    min_element_size: usize,
-    what: &str,
-) -> Result<usize, CodecError> {
+fn count(view: &mut View<'_>, min_element_size: usize, what: &str) -> Result<usize, CodecError> {
     let value = view.req_u64_le()?;
     view.counted(value, min_element_size)
         .map(cadmpeg_core::decode::BoundedCount::get)
