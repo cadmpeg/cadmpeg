@@ -1644,7 +1644,7 @@ In a design with three solid bodies, records 193 to 200 are the further design b
 
 **Note.** The decoder reads a record that closes both grammars as the legacy typed placement, with no owner and no source occurrence key.
 
-### DR-4520. Object reference of the prelude of a legacy external placement
+### DR-4515. Object reference of the prelude of a legacy external placement
 
 **Question.** What does the cross-segment object reference that begins the object prelude of a compact legacy external placement name, and what does the flag `1` after the property names state?
 
