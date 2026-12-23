@@ -1599,9 +1599,11 @@ fn polar_pattern_about_origin_axis_lines_uses_local_x_of_the_line() {
 }
 
 /// Each form of direction reference resolves to the axis the file states, or
-/// to none. Two bodies hold their own origin lines under numbered names.
+/// the report names the direction. The cases without an axis are forms that the
+/// decoder does not read yet. Two bodies hold their own origin lines under
+/// numbered names.
 #[test]
-fn direction_references_resolve_the_stated_axis_or_none() {
+fn direction_references_resolve_the_stated_axis_or_are_reported() {
     use cadmpeg_ir::design::feature::FeatureOperation as Operation;
     use cadmpeg_ir::design::ops::shared::PatternLayout;
     let h = 0.5;
@@ -1687,8 +1689,13 @@ fn direction_references_resolve_the_stated_axis_or_none() {
             let direction = direction.as_raw();
             [direction.x, direction.y, direction.z]
         });
-        assert_eq!(resolved.is_some(), expected.is_some(), "{target}.{sub}");
-        if let (Some(resolved), Some(expected)) = (resolved, expected) {
+        let reported = result.report().losses.iter().any(|loss| {
+            loss.code.local_code() == "feature.operand-not-transferred"
+                && loss.message.contains("pattern direction")
+        });
+        assert_eq!(resolved.is_none(), reported, "{target}.{sub}");
+        if let Some(expected) = expected {
+            let resolved = resolved.expect("a resolved direction");
             assert!(
                 resolved
                     .iter()
