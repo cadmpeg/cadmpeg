@@ -140,6 +140,8 @@ pub(crate) struct ExactProfiles {
     face_refs: HashMap<String, Vec<crate::carchive::reader::WalkedFaceReference>>,
     plane_face_refs: HashMap<String, HashMap<usize, Vec<usize>>>,
     end_specs: HashMap<String, Vec<crate::carchive::reader::WalkedEndSpec>>,
+    /// The `moFromEndSpec_c` objects that start at a face, by lane id.
+    starts: HashMap<String, Vec<crate::carchive::reader::WalkedStart>>,
     /// The length dimensions that the stream of each lane and its `Config-N` stream measure.
     measured_lengths: HashMap<String, Vec<super::setbacks::MeasuredLength>>,
     known_tags: HashMap<String, HashMap<u16, String>>,
@@ -150,6 +152,8 @@ pub(crate) struct ExactProfiles {
     stops: HashMap<String, crate::carchive::WalkStop>,
     /// The sweeps that the walk of each lane read.
     sweeps: HashMap<String, Vec<crate::carchive::reader::WalkedSweep>>,
+    /// Where the walk of each lane read a component in an assembly context.
+    contexts: HashMap<String, Vec<usize>>,
     hole_scopes: HashMap<String, Vec<(u32, Vec<u32>)>>,
     /// The modeled threads that the walk of each lane read.
     threads: HashMap<String, Vec<crate::carchive::reader::WalkedThread>>,
@@ -228,6 +232,20 @@ impl ExactProfiles {
         &self.end_specs
     }
 
+    /// Keep the `moFromEndSpec_c` objects that start at a face in the lane `lane`.
+    pub(crate) fn insert_starts(
+        &mut self,
+        lane: &str,
+        starts: Vec<crate::carchive::reader::WalkedStart>,
+    ) {
+        self.starts.insert(lane.to_owned(), starts);
+    }
+
+    /// The `moFromEndSpec_c` objects that start at a face, by lane id.
+    pub(crate) fn starts(&self) -> &HashMap<String, Vec<crate::carchive::reader::WalkedStart>> {
+        &self.starts
+    }
+
     /// Keep the classes that only a long class tag states in the lane `lane`.
     pub(crate) fn insert_long_tags(&mut self, lane: &str, long_tags: HashMap<u32, String>) {
         self.long_tags.insert(lane.to_owned(), long_tags);
@@ -300,6 +318,31 @@ impl ExactProfiles {
         let threads = self.threads.get(lane)?;
         let mut threads = threads.iter().filter(|thread| thread.name == name);
         threads.next().filter(|_| threads.next().is_none())
+    }
+
+    /// Keep where the walk of the lane `lane` read components in an assembly
+    /// context.
+    pub(crate) fn insert_contexts(&mut self, lane: &str, contexts: Vec<usize>) {
+        self.contexts.insert(lane.to_owned(), contexts);
+    }
+
+    /// The `FACE_ID_2001` list of the one face that the face references of the
+    /// lane `lane` in `span` name: a face of this part, so a span that holds a
+    /// component in an assembly context gives none.
+    pub(crate) fn sole_face(&self, lane: &str, span: &std::ops::Range<usize>) -> Option<Vec<u32>> {
+        let contexts = self.contexts.get(lane).map_or(&[][..], Vec::as_slice);
+        if contexts.iter().any(|at| span.contains(at)) {
+            return None;
+        }
+        let mut lists = self
+            .face_refs(lane)
+            .iter()
+            .filter(|face| span.contains(&face.start))
+            .map(|face| face.hops.first()?.list());
+        let first = lists.next()??;
+        lists
+            .all(|list| list.as_ref() == Some(&first))
+            .then_some(first)
     }
 
     /// Keep the hole wizard body scopes the walk of the lane `lane` read.

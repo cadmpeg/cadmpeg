@@ -1,7 +1,7 @@
 //! The end of an extrusion whose end spec only the archive walk reads.
 
 use super::*;
-use crate::carchive::reader::{ForeignEntity, WalkedEndSpec, WalkedEndTarget};
+use crate::carchive::reader::{ForeignEntity, WalkedEndSpec, WalkedEndTarget, WalkedStart};
 use crate::resolved_features::extrusion_start::WalkedStartTags;
 use crate::resolved_features::profiles::ExactProfiles;
 use crate::resolved_features::terminations::{
@@ -216,4 +216,48 @@ fn a_compact_face_takes_the_walked_face_of_another_part_at_its_reference() {
     // The compact scan keeps a face of this part and the face of another reference.
     assert_eq!(walked(120, None), None);
     assert_eq!(walked(121, foreign), None);
+}
+
+/// A start of type 1 states the face that the walk read at its type word. A lane whose walk did
+/// not read the start states none.
+#[test]
+fn a_walked_start_of_type_1_states_its_face() {
+    use crate::resolved_features::extrusion_start::StartCondition;
+
+    let (histories, mut lane, _) = extrusion(1, 1, 0, &[]);
+    let declaration = b"\xff\xff\x01\x00\x0f\x00moFromEndSpec_c";
+    let kind_at = 200 + declaration.len();
+    let mut payload = lane.native_payload.to_vec();
+    payload[200..kind_at].copy_from_slice(declaration);
+    payload[kind_at..kind_at + 4].copy_from_slice(&1_u32.to_le_bytes());
+    payload[kind_at + 4..kind_at + 6].copy_from_slice(&[0xff; 2]);
+    lane.native_payload = payload.into();
+    let list = vec![81, 5, 7, 0, 1, 0, 0];
+    for read in [true, false] {
+        let mut exact = ExactProfiles::default();
+        let start = WalkedStart {
+            kind_at: if read { kind_at } else { kind_at + 9 },
+            target: WalkedEndTarget::Face {
+                marker: 230,
+                list: Some(list.clone()),
+                foreign: None,
+            },
+        };
+        exact.insert_starts(&lane.id, vec![start]);
+        let ctx = cadmpeg_core::decode::test_support::service_decode_context();
+        let spec = extrusion_end_specs(
+            &ctx,
+            &histories,
+            std::slice::from_ref(&lane),
+            &WalkedStartTags::of(&exact),
+        )
+        .unwrap()
+        .remove("extrusion")
+        .expect("the extrusion's end spec");
+        assert_eq!(spec.start, Some(StartCondition::Unresolved));
+        assert_eq!(
+            spec.start_face.map(|face| face.list),
+            read.then(|| list.clone())
+        );
+    }
 }
