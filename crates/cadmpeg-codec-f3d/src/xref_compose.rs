@@ -696,7 +696,7 @@ pub(crate) mod operation_pose {
                 continue;
             };
             matched.insert((stream.to_owned(), u64::from(r.record_index)));
-            if crate::design::components::paths::current_pose(&r, &superseded).is_some() {
+            if crate::design::components::paths::current_pose(r, &superseded).is_some() {
                 if selection
                     .by_target
                     .contains_key(&(stream.to_owned(), u64::from(r.record_index)))
