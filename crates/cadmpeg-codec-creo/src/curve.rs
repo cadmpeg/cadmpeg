@@ -9185,12 +9185,27 @@ fn topology_prefix(row: &[u8], start: usize, suffix_start: usize) -> Option<Topo
     (fields.end <= suffix_start).then_some(fields)
 }
 
+fn curve_row_packed_compact_int(row: &[u8], offset: usize) -> Option<(u32, usize)> {
+    if matches!(row.get(offset), Some(0xc0..=0xdf)) {
+        let (value, end) = psb::packed_compact_int(row, offset)?;
+        return (value >= 0x4000).then_some((value, end));
+    }
+    let (value, end) = psb::compact_int(row, offset);
+    (end > offset).then_some((value, end))
+}
+
+fn curve_row_reference_id(row: &[u8], offset: usize) -> Option<(u32, usize)> {
+    if matches!(row.get(offset), Some(0xc0..=0xdf)) {
+        let (value, end) = psb::packed_compact_int(row, offset)?;
+        return (value >= 0x4000).then_some((value, end));
+    }
+    psb::reference_id(row, offset).ok()
+}
+
 fn topology_prefix_fields(row: &[u8], start: usize) -> Option<TopologyPrefix> {
-    let (id, after_id) = compact_int(row, start);
-    (after_id > start).then_some(())?;
+    let (id, after_id) = curve_row_packed_compact_int(row, start)?;
     let type_byte = *row.get(after_id)?;
-    let (feature_id, after_feature) = compact_int(row, after_id + 1);
-    (after_feature > after_id + 1).then_some(())?;
+    let (feature_id, after_feature) = curve_row_packed_compact_int(row, after_id + 1)?;
     let directions = [*row.get(after_feature)?, *row.get(after_feature + 1)?];
     directions
         .iter()
@@ -9292,49 +9307,42 @@ fn unique_topology_suffix_in_segment(segment: &[u8]) -> Option<TopologySuffixCan
 fn topology_suffix_candidates(row: &[u8]) -> Option<[Option<TopologySuffixCandidate>; 24]> {
     let close = row.len().checked_sub(1)?;
     (row.get(close) == Some(&psb::token::COMPOUND_CLOSE)).then_some(())?;
-    let mut reference_geometry_candidates = [None; 3];
-    let mut reference_count = 0;
+    let mut reference_geometry_candidates = Vec::new();
     if close.checked_sub(2).and_then(|start| row.get(start..close)) == Some(&[0, 0]) {
-        reference_geometry_candidates[0] = Some((close - 2, [0, 0]));
-        reference_count = 1;
+        reference_geometry_candidates.push((close - 2, [0, 0]));
     } else {
-        for length in 2..=4 {
+        for length in 2..=6 {
             let Some(start) = close.checked_sub(length) else {
                 continue;
             };
-            let Some((first, next)) = generic_compact_at(row, start) else {
+            let Some((first, next)) = curve_row_packed_compact_int(row, start) else {
                 continue;
             };
-            let Some((second, end)) = generic_compact_at(row, next) else {
+            let Some((second, end)) = curve_row_packed_compact_int(row, next) else {
                 continue;
             };
             if end == close {
-                reference_geometry_candidates[reference_count] = Some((start, [first, second]));
-                reference_count += 1;
+                reference_geometry_candidates.push((start, [first, second]));
             }
         }
     }
     let mut candidates = [None; 24];
     let mut candidate_count = 0;
-    for (reference_geometry_start, reference_geometry) in reference_geometry_candidates
-        .into_iter()
-        .take(reference_count)
-        .flatten()
-    {
-        for length in 4..=11 {
+    for (reference_geometry_start, reference_geometry) in reference_geometry_candidates {
+        for length in 4..=12 {
             let Some(start) = reference_geometry_start.checked_sub(length) else {
                 continue;
             };
-            let Ok((f0, p1)) = reference_id(row, start) else {
+            let Some((f0, p1)) = curve_row_reference_id(row, start) else {
                 continue;
             };
-            let Ok((f1, p2)) = reference_id(row, p1) else {
+            let Some((f1, p2)) = curve_row_reference_id(row, p1) else {
                 continue;
             };
-            let Ok((e0, p3)) = reference_id(row, p2) else {
+            let Some((e0, p3)) = curve_row_reference_id(row, p2) else {
                 continue;
             };
-            let Ok((e1, end)) = reference_id(row, p3) else {
+            let Some((e1, end)) = curve_row_reference_id(row, p3) else {
                 continue;
             };
             if end == reference_geometry_start {

@@ -20,6 +20,7 @@ use cadmpeg_ir::design::selection::{
 use cadmpeg_ir::scalar::{Angle, Length, NonZeroReal};
 use cadmpeg_ir::units::UnitVector3;
 
+use super::super::names::body_copies;
 use super::super::operation::principal;
 use super::super::sketch::pick;
 use super::picks::{named, text};
@@ -351,9 +352,16 @@ fn scale_center(record: &records::Feature) -> Option<Locus> {
 }
 
 pub(super) fn transform(mut reader: Reader<'_>) -> FeatureOperation {
-    let mode = match reader.record.properties.get("Copies") {
-        Some(value) if value.trim().parse::<u32>() == Ok(0) => Some(TransformMode::Move),
-        Some(_) => {
+    let mode = match body_copies(reader.record) {
+        Some(0) => Some(TransformMode::Move),
+        Some(count) => {
+            reader.unread("how the motion of a body move is divided over its copies");
+            Some(TransformMode::Copy {
+                count: Some(Dimension::Literal(count)),
+                divisions: None,
+            })
+        }
+        None if reader.record.properties.contains_key("Copies") => {
             reader.unread("the copies of a body move");
             None
         }
