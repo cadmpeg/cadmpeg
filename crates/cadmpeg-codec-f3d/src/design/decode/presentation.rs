@@ -339,13 +339,12 @@ pub(crate) struct BrowserNodeGuids {
     /// that store one in the byte after the hidden flag.
     pub(crate) named: HashMap<String, u64>,
     /// The entity suffix of each GUID, from the nodes of both forms, and none
-    /// for a GUID that several entities have, whose reference is not read, or
-    /// that a node stores at an unread place.
+    /// for a GUID that several entities have or whose reference is not read.
     pub(crate) every: HashMap<String, Option<u64>>,
 }
 
-/// Read the GUID and the marked entity reference of each record that the type
-/// table registers as a browser node.
+/// Read the first GUID and the marked entity reference after it of each record
+/// that the type table registers as a browser node.
 pub(crate) fn browser_node_guids(
     bytes: &[u8],
     meta: &crate::metastream::MetaStream,
@@ -377,10 +376,10 @@ pub(crate) fn browser_node_guids(
             continue;
         }
         let record = &bytes[frame.start..frame.end];
-        let Some((guid, after)) = browser_node_guid(record) else {
-            let stored = (0..record.len())
-                .filter_map(|at| lp_utf16_bounded(record, at, GUID_LEN..=GUID_LEN));
-            every.extend(stored.map(|(guid, _)| (guid.to_ascii_lowercase(), None)));
+        let Some((guid, after)) = (0..record.len()).find_map(|at| {
+            lp_utf16_bounded(record, at, GUID_LEN..=GUID_LEN)
+                .filter(|(guid, _)| is_guid_prefix(guid))
+        }) else {
             continue;
         };
         let guid = guid.to_ascii_lowercase();
@@ -1243,13 +1242,13 @@ mod tests {
         const GUID: &str = "AAAAAAAA-BBBB-8CCC-9DDD-EEEEEEEEEEEE";
         const OTHER_TYPE: &str = "B1E5B971-C007-48C9-8FF5-F4CCD91F87A4";
         let current = BROWSER_NODE_TYPE_VERSION;
-        let guids = |type_guid: &'static str, version, lead, tail: &[u8], record_index: u32| {
+        let guids = |type_guid: &'static str, version, lead: &[u8], tail: &[u8]| {
             let mut bytes = Vec::new();
             push_browser_node(&mut bytes, "256", 43, GUID, [0, 1, 1]);
-            let second = primary_record(u64::from(record_index), bytes.len());
+            let second = primary_record(50, bytes.len());
             lp_ascii(&mut bytes, "257");
-            bytes.extend_from_slice(&record_index.to_le_bytes());
-            bytes.resize(bytes.len() + lead, 0);
+            bytes.extend_from_slice(&50u32.to_le_bytes());
+            bytes.extend_from_slice(lead);
             lp_utf16(&mut bytes, GUID);
             bytes.extend_from_slice(tail);
             let next = primary_record(60, bytes.len());
@@ -1261,7 +1260,7 @@ mod tests {
             let meta = crate::metastream::MetaStream {
                 types: vec![
                     node_type(BROWSER_NODE_TYPE_GUID, current, 43),
-                    node_type(type_guid, version, u64::from(record_index)),
+                    node_type(type_guid, version, 50),
                 ],
                 records: vec![primary_record(43, 0), second, next],
                 secondary_records: Vec::new(),
@@ -1272,37 +1271,50 @@ mod tests {
         };
         let node = BROWSER_NODE_TYPE_GUID;
         let tail = |form: [u8; 3], suffix: u64| [&form[..], &suffix.to_le_bytes()].concat();
+        let zeros = [0; 31];
+        let mut text = zeros[..10].to_vec();
+        lp_utf16(&mut text, "A text that has thirty-six code unit");
+        let plain = &zeros[..10];
         let (same, other) = (tail([0, 1, 1], 42), tail([0, 1, 1], 49));
         assert_eq!(
-            guids(node, current, 10, &tail([1, 1, 1], 49), 50),
+            guids(node, current, plain, &tail([1, 1, 1], 49)),
             (None, None)
         );
-        assert_eq!(guids(node, current + 1, 10, &other, 50), (None, None));
-        for (lead, unread) in [
-            (10, tail([0, 0, 1], 49)),
-            (10, tail([2, 1, 1], 42)),
-            (10, tail([2, 1, 0], 42)),
-            (10, tail([0, 2, 1], 42)),
-            (10, tail([0, 1, 2], 42)),
-            (10, vec![]),
-            (10, vec![0, 1]),
-            (10, vec![0, 1, 1]),
-            (10, same[..10].to_vec()),
-            (14, same.clone()),
+        for (version, lead) in [
+            (current + 1, plain),
+            (current, &zeros[..14]),
+            (current, &zeros),
+            (current, &text),
         ] {
-            let read = guids(node, current + 1, lead, &unread, 50);
-            assert_eq!(read, (Some(42), None), "{lead} {unread:?}");
+            let read = guids(node, version, lead, &other);
+            assert_eq!(read, (None, None), "{version} {lead:?}");
         }
-        for (type_guid, tail) in [
-            (OTHER_TYPE, other),
-            (node, tail([0, 1, 0], 49)),
-            (node, tail([0, 1, 1], 0)),
-            (node, same),
+        for unread in [
+            tail([0, 0, 1], 49),
+            tail([2, 1, 1], 42),
+            tail([2, 1, 0], 42),
+            tail([0, 2, 1], 42),
+            tail([0, 2, 0], 42),
+            tail([0, 1, 2], 42),
+            vec![],
+            vec![0, 1],
+            vec![0, 1, 1],
+            same[..10].to_vec(),
+        ] {
+            let read = guids(node, current + 1, plain, &unread);
+            assert_eq!(read, (Some(42), None), "{unread:?}");
+        }
+        for (type_guid, lead, tail) in [
+            (OTHER_TYPE, plain, other),
+            (node, plain, tail([0, 1, 0], 49)),
+            (node, plain, tail([0, 1, 1], 0)),
+            (node, plain, same.clone()),
+            (node, &zeros[..14], same),
         ] {
             assert_eq!(
-                guids(type_guid, current, 10, &tail, 50),
+                guids(type_guid, current, lead, &tail),
                 (Some(42), Some(42)),
-                "{type_guid} {tail:?}"
+                "{type_guid} {lead:?} {tail:?}"
             );
         }
     }
