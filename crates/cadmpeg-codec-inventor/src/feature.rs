@@ -3880,12 +3880,34 @@ impl<'a> BoundaryProfile<'a> {
     }
 
     /// The native selection of the profile curves. A surface extrusion keeps
-    /// the selection: it does not state whether a closed ring is filled.
+    /// it for a closed ring: it does not state whether the ring is filled.
     fn selection(self) -> maps::ProfileRead {
         maps::ProfileRead::Selection {
             sketch: self.sketch_id,
             names: self.selections,
         }
+    }
+
+    /// The sketch curves of the one selected wire, when it is an open path
+    /// whose edges each cover a whole curve.
+    fn open_path(&self, index: &ProjectionIndex<'_>) -> Option<maps::ProfileRead> {
+        let ([link], [selection]) = (self.links.as_slice(), self.selections.as_slice()) else {
+            return None;
+        };
+        let sketch = *index.sketches_by_id.get(self.sketch_id.as_str())?;
+        let path = index.profiles.selected_path(
+            self.sketch.identity.segment_token.as_str(),
+            *link,
+            selection.clone(),
+            &[(self.sketch.identity.record_ordinal, sketch)],
+        )?;
+        let operation::PathRead::Curves { curves } = path.reference else {
+            return None;
+        };
+        Some(maps::ProfileRead::Entities {
+            sketch: self.sketch_id.clone(),
+            entities: curves,
+        })
     }
 
     /// The selected sketch regions, or the native selection when they do not
@@ -4175,8 +4197,9 @@ fn record_source_index(inventory: &FeatureInventory, token: &str, ordinal: u32) 
         .map(|record| record.header.source_index)
 }
 
-/// The profile of a surface extrusion: the native selection of the boundary
-/// patch, or the native patch record when no neutral sketch exists.
+/// The profile of a surface extrusion: the curves of a selected open path,
+/// else the native selection of the boundary patch, or the native patch record
+/// when no neutral sketch exists.
 fn surface_extrusion_profile(
     source: &PmDcFeature,
     label: &PmDcFeatureLabel,
@@ -4214,7 +4237,11 @@ fn surface_extrusion_profile(
         return None;
     }
     match BoundaryProfile::new(source, label, 1, index) {
-        Some(boundary) => Some(boundary.selection()),
+        Some(boundary) => Some(
+            boundary
+                .open_path(index)
+                .unwrap_or_else(|| boundary.selection()),
+        ),
         None => extrusion::native_profile(source, label, index),
     }
 }
