@@ -394,7 +394,7 @@ fn stated_slot(head: u8, rest: &[u8]) -> bool {
             .is_none_or(|selector| constant_bits(*selector).is_some()),
         0x19..=0x4a => true,
         0xee => rest.get(2).is_none_or(|byte| *byte == 0xff),
-        0x04 | 0x0c | 0x0f | 0x10 | 0x18 | 0x4b..=0xdf | 0xea | 0xeb | 0xec | 0xed => true,
+        0x04 | 0x0f | 0x10 | 0x18 | 0x4b..=0xdf | 0xea | 0xeb | 0xec | 0xed => true,
         _ => false,
     }
 }
@@ -422,7 +422,7 @@ pub(crate) fn frame_scalar(head: u8, view: &mut View<'_>) -> Option<f64> {
             let low = usize::from(head) + 1;
             raw.get_mut(8 - low..)?.copy_from_slice(view.take(low)?);
         }
-        0x04 | 0x0c | 0x0f | 0x10 => raw = constant_bits(head)?.to_be_bytes(),
+        0x04 | 0x0f | 0x10 => raw = constant_bits(head)?.to_be_bytes(),
         0x18 => {}
         0x19..=0x4a => grouped(head, view, &mut raw)?,
         0xa4 => {

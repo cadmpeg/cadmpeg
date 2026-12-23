@@ -144,6 +144,7 @@ fn a_repeat_needs_a_preceding_slot_and_room() {
 #[test]
 fn a_slot_token_outside_the_slot_table_has_no_reading() {
     for token in [
+        &[0x0c][..],
         &[0x00, 0x18, 0x02][..],
         &[0xee, 0xb9, 0x3f, 0x00][..],
         &[0xf0][..],
