@@ -2103,7 +2103,7 @@ impl<'a> Projector<'a> {
                 .collect::<Vec<_>>()
                 .join(", ");
             losses.push(F3dLossCode::LocalOccurrenceCarrierAssumed.note(format!(
-                "component-path carriers whose occurrence chain leaves its containers at or below a fixed local component-occurrence frame with a source reference are assumed to be current: {carriers}"
+                "component-path carriers whose occurrence chain passes a fixed local component-occurrence frame with a source reference and leaves its containers are assumed not to be superseded: {carriers}"
             )));
         }
         if self.current_poses != 0 {
