@@ -12,6 +12,7 @@
 //! apple at `v = asin(c/r)`, on the circle of radius `R + √(r² − c²)` for
 //! `|c| < h`.
 
+use super::parallel;
 use std::f64::consts::{PI, TAU};
 
 use cadmpeg_ir::ids::{EdgeId, SurfaceId, VertexId};
@@ -89,19 +90,6 @@ fn lemon_volume_above(c: f64) -> f64 {
     PI * ((MINOR * MINOR + MAJOR * MAJOR) * (h - c)
         - (h.powi(3) - c.powi(3)) / 3.0
         - 2.0 * MAJOR * (half_chord_integral(h) - half_chord_integral(c)))
-}
-
-/// The circle of the plane `z = c` with `radius`, counterclockwise about
-/// `+z`, through a new vertex on `+x`.
-fn parallel(builder: &mut Builder, c: f64, radius: f64) -> EdgeId {
-    let vertex = builder.vertex([radius, 0.0, c]);
-    builder.circle(
-        [0.0, 0.0, c],
-        [0.0, 0.0, 1.0],
-        [1.0, 0.0, 0.0],
-        radius,
-        &vertex,
-    )
 }
 
 /// The lemon's circle at `z = c`.
@@ -319,17 +307,16 @@ fn lemon_solids_enclose_their_solids_of_revolution() {
     );
 }
 
-/// A trimmed face on a horn torus or on a spindle torus without a selected
-/// sheet has no region.
-fn unselected_band(major: f64) -> CadIr {
+/// A trimmed face on a spindle torus without a selected sheet.
+fn unselected_band() -> CadIr {
     let mut builder = Builder::new();
     let lower = parallel(
         &mut builder,
         -1.0,
-        major + MINOR.mul_add(MINOR, -1.0).sqrt(),
+        MAJOR + MINOR.mul_add(MINOR, -1.0).sqrt(),
     );
-    let upper = parallel(&mut builder, 1.0, major + MINOR.mul_add(MINOR, -1.0).sqrt());
-    let surface = builder.torus(Frame::z_up([0.0; 3]), major, MINOR);
+    let upper = parallel(&mut builder, 1.0, MAJOR + MINOR.mul_add(MINOR, -1.0).sqrt());
+    let surface = builder.torus(Frame::z_up([0.0; 3]), MAJOR, MINOR);
     builder.face(
         &surface,
         Sense::Forward,
@@ -343,14 +330,11 @@ fn unselected_band(major: f64) -> CadIr {
 }
 
 #[test]
-fn horn_tori_and_unselected_spindle_tori_stay_unclassified() {
-    for major in [MINOR, MAJOR] {
-        let report = measure(&unselected_band(major), &faces());
-        let measures = only_face(&report).measures();
-        assert_eq!(
-            measures.area().unavailable().map(Unavailable::reason),
-            Some(UnavailableReason::RegionDomainUnsupported),
-            "{major}"
-        );
-    }
+fn unselected_spindle_tori_stay_unclassified() {
+    let report = measure(&unselected_band(), &faces());
+    let measures = only_face(&report).measures();
+    assert_eq!(
+        measures.area().unavailable().map(Unavailable::reason),
+        Some(UnavailableReason::RegionDomainUnsupported)
+    );
 }

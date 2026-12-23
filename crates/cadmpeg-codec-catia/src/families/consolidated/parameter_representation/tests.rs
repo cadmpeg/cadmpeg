@@ -5,20 +5,9 @@ use crate::families::consolidated::allocation::AllocationJournal;
 use crate::families::consolidated::records::class25::{
     parse, Class25Operand, Class25SourceRelation,
 };
+use crate::test_support::test_b2::b2_frame_advancing;
 use crate::wire::bytes::AllocationReferenceEncoding;
 use crate::wire::records::consolidated_records;
-
-fn frame(class: u8, increment: u8, payload: &[u8]) -> Vec<u8> {
-    let mut bytes = vec![
-        0xb2,
-        0x03,
-        class,
-        u8::try_from(payload.len()).expect("bounded test payload"),
-        increment * 4 + 1,
-    ];
-    bytes.extend_from_slice(payload);
-    bytes
-}
 
 fn line(operand: u8, range: [f64; 2]) -> Vec<u8> {
     let mut bytes = vec![operand * 4 + 1, 0x11];
@@ -42,10 +31,10 @@ fn map(first: &[u8], second: &[u8]) -> Vec<u8> {
 #[test]
 fn class25_first_operand_selects_target_range_and_second_selects_source_range() {
     let mut data = vec![0xa5, 0x03, 0x34, 0, 0, 0, 0, 0x05];
-    data.extend_from_slice(&frame(0x18, 2, &line(2, [20.0, 40.0])));
-    data.extend_from_slice(&frame(0x18, 3, &line(5, [2.0, 4.0])));
+    data.extend_from_slice(&b2_frame_advancing(0x18, 2, &line(2, [20.0, 40.0])));
+    data.extend_from_slice(&b2_frame_advancing(0x18, 3, &line(5, [2.0, 4.0])));
     let payload = map(&[0x04, 7], &[0x04, 4]);
-    data.extend_from_slice(&frame(0x25, 4, &payload));
+    data.extend_from_slice(&b2_frame_advancing(0x25, 4, &payload));
     let records = consolidated_records(&data);
     let journal = AllocationJournal::new(&records);
     let relation = parse(&payload).expect("complete affine relation");
@@ -74,9 +63,9 @@ fn class25_first_operand_selects_target_range_and_second_selects_source_range() 
 fn class25_owned_child_zero_selects_the_first_following_curve() {
     let payload = map(&[0x03], &[0x04, 1]);
     let data = [
-        frame(0x18, 1, &line(0, [2.0, 4.0])),
-        frame(0x25, 1, &payload),
-        frame(0x18, 1, &line(0, [20.0, 40.0])),
+        b2_frame_advancing(0x18, 1, &line(0, [2.0, 4.0])),
+        b2_frame_advancing(0x25, 1, &payload),
+        b2_frame_advancing(0x18, 1, &line(0, [20.0, 40.0])),
     ]
     .concat();
     let records = consolidated_records(&data);
@@ -90,7 +79,11 @@ fn class25_owned_child_zero_selects_the_first_following_curve() {
 #[test]
 fn class25_reference_forms_and_target_classes_remain_distinct() {
     let payload = map(&[0x04, 1], &[0x04, 1]);
-    let data = [frame(0x18, 1, &[]), frame(0x25, 3, &payload)].concat();
+    let data = [
+        b2_frame_advancing(0x18, 1, &[]),
+        b2_frame_advancing(0x25, 3, &payload),
+    ]
+    .concat();
     let records = consolidated_records(&data);
     let journal = AllocationJournal::new(&records);
     let mut relation = parse(&payload).expect("complete relation");

@@ -2011,16 +2011,9 @@ mod tests {
             ConstructionInput, InputReference, InputRole, Relation, Subject,
         };
         use cadmpeg_ir::design::selection::PrincipalEntity;
-        use cadmpeg_ir::units::UnitVector3;
         use cadmpeg_test_support::design;
 
-        let mut ir = design::cube();
-        design::push_sketch(
-            &mut ir,
-            "Sketch",
-            design::frame(UnitVector3::Z_AXIS),
-            vec![design::line([0.0, 0.0], [1.0, 0.0])],
-        );
+        let mut ir = line_sketch(vec![design::line([0.0, 0.0], [1.0, 0.0])]);
         let SketchPlane::Placed(plane) = &mut ir.design.sketches[0].plane else {
             panic!("placed sketch");
         };
@@ -2052,7 +2045,6 @@ mod tests {
             Anchor, DefinitionRef, Members, OrderedSelection, PickContext, Picked, Picks,
             PrincipalEntity,
         };
-        use cadmpeg_ir::units::UnitVector3;
         use cadmpeg_test_support::design;
 
         fn principal_input(relation: Relation, context: Option<PickContext>) -> ConstructionInput {
@@ -2086,13 +2078,7 @@ mod tests {
         }
 
         fn place(relation: Relation, context: Option<PickContext>, solution: Option<u32>) -> CadIr {
-            let mut ir = design::cube();
-            design::push_sketch(
-                &mut ir,
-                "Sketch",
-                design::frame(UnitVector3::Z_AXIS),
-                vec![design::line([0.0, 0.0], [1.0, 0.0])],
-            );
+            let mut ir = line_sketch(vec![design::line([0.0, 0.0], [1.0, 0.0])]);
             let SketchPlane::Placed(plane) = &mut ir.design.sketches[0].plane else {
                 panic!("placed sketch");
             };
@@ -2452,16 +2438,9 @@ mod tests {
     fn a_multi_entity_coincident_chains_points_and_anchors_curves() {
         use cadmpeg_ir::design::ops::sketch::{Operand, SketchRelation};
         use cadmpeg_ir::design::selection::PrincipalEntity;
-        use cadmpeg_ir::units::UnitVector3;
         use cadmpeg_test_support::design;
 
-        let mut ir = design::cube();
-        design::push_sketch(
-            &mut ir,
-            "Sketch",
-            design::frame(UnitVector3::Z_AXIS),
-            vec![design::line([0.0, 0.0], [10.0, 0.0])],
-        );
+        let mut ir = line_sketch(vec![design::line([0.0, 0.0], [10.0, 0.0])]);
         push_points(&mut ir, "Sketch", &[[1.0, 1.0], [2.0, 2.0], [3.0, 3.0]]);
         let point = |key: &str| Operand::Entity(design::entity_id(key));
         for (name, a, b) in [
@@ -2511,19 +2490,12 @@ mod tests {
         use cadmpeg_ir::design::dimension::Dimension;
         use cadmpeg_ir::design::ops::sketch::{Operand, SketchOffset, SketchRelation};
         use cadmpeg_ir::scalar::Length;
-        use cadmpeg_ir::units::UnitVector3;
         use cadmpeg_test_support::design;
 
-        let mut ir = design::cube();
-        design::push_sketch(
-            &mut ir,
-            "Sketch",
-            design::frame(UnitVector3::Z_AXIS),
-            vec![
-                design::line([0.0, 0.0], [10.0, 0.0]),
-                design::line([0.0, 1.0], [10.0, 1.0]),
-            ],
-        );
+        let mut ir = line_sketch(vec![
+            design::line([0.0, 0.0], [10.0, 0.0]),
+            design::line([0.0, 1.0], [10.0, 1.0]),
+        ]);
         let line = |key: &str| Operand::Entity(design::entity_id(key));
         design::push_constraint(
             &mut ir,
@@ -2587,20 +2559,13 @@ mod tests {
 
     #[test]
     fn a_line_end_near_one_circle_moves_onto_that_circle() {
-        use cadmpeg_ir::units::UnitVector3;
         use cadmpeg_test_support::design;
 
         let gap = CARRIER_SNAP_MM / 10.0;
-        let mut ir = design::cube();
-        design::push_sketch(
-            &mut ir,
-            "Sketch",
-            design::frame(UnitVector3::Z_AXIS),
-            vec![
-                design::circle([0.0, 0.0], 10.0),
-                design::line([10.0 + gap, 0.0], [10.0 + gap, 4.0]),
-            ],
-        );
+        let ir = line_sketch(vec![
+            design::circle([0.0, 0.0], 10.0),
+            design::line([10.0 + gap, 0.0], [10.0 + gap, 4.0]),
+        ]);
         let value = write_sketch(&ir, "Sketch").unwrap();
         let end = point_xy(&value, point_index(&value["sketch"]["curves"][1]["a"]));
         assert!((end[0].hypot(end[1]) - 10.0).abs() <= SNAPPED_RADIUS_RESIDUAL_MM);
@@ -2609,36 +2574,23 @@ mod tests {
 
     #[test]
     fn a_line_end_off_the_arc_or_near_two_circles_stays_put() {
-        use cadmpeg_ir::units::UnitVector3;
         use cadmpeg_test_support::design;
 
         let gap = CARRIER_SNAP_MM / 10.0;
-        let mut ir = design::cube();
-        design::push_sketch(
-            &mut ir,
-            "Sketch",
-            design::frame(UnitVector3::Z_AXIS),
-            vec![
-                design::arc([0.0, 0.0], 10.0, 0.0, 0.2),
-                design::line([-(10.0 + gap), 0.0], [-(10.0 + gap), 3.0]),
-            ],
-        );
+        let ir = line_sketch(vec![
+            design::arc([0.0, 0.0], 10.0, 0.0, 0.2),
+            design::line([-(10.0 + gap), 0.0], [-(10.0 + gap), 3.0]),
+        ]);
         let value = write_sketch(&ir, "Sketch").unwrap();
         let end = point_xy(&value, point_index(&value["sketch"]["curves"][1]["a"]));
         assert!((end[0] + 10.0 + gap).abs() <= SNAPPED_RADIUS_RESIDUAL_MM);
 
         let near = CARRIER_SNAP_MM / 2.0;
-        let mut ir = design::cube();
-        design::push_sketch(
-            &mut ir,
-            "Sketch",
-            design::frame(UnitVector3::Z_AXIS),
-            vec![
-                design::circle([0.0, 0.0], 10.0),
-                design::circle([0.0, 0.0], 10.0 + near),
-                design::line([10.0 + near / 2.0, 0.0], [10.0 + near / 2.0, 4.0]),
-            ],
-        );
+        let ir = line_sketch(vec![
+            design::circle([0.0, 0.0], 10.0),
+            design::circle([0.0, 0.0], 10.0 + near),
+            design::line([10.0 + near / 2.0, 0.0], [10.0 + near / 2.0, 4.0]),
+        ]);
         let value = write_sketch(&ir, "Sketch").unwrap();
         let end = point_xy(&value, point_index(&value["sketch"]["curves"][2]["a"]));
         assert!((end[0] - (10.0 + near / 2.0)).abs() <= SNAPPED_RADIUS_RESIDUAL_MM);
@@ -2646,21 +2598,14 @@ mod tests {
 
     #[test]
     fn a_circle_center_is_not_moved_onto_another_circle() {
-        use cadmpeg_ir::units::UnitVector3;
         use cadmpeg_test_support::design;
 
         let gap = CARRIER_SNAP_MM / 10.0;
-        let mut ir = design::cube();
-        design::push_sketch(
-            &mut ir,
-            "Sketch",
-            design::frame(UnitVector3::Z_AXIS),
-            vec![
-                design::circle([0.0, 0.0], 10.0),
-                design::circle([10.0 + gap, 0.0], 1.0),
-                design::line([10.0 + gap, 0.0], [10.0 + gap, 4.0]),
-            ],
-        );
+        let ir = line_sketch(vec![
+            design::circle([0.0, 0.0], 10.0),
+            design::circle([10.0 + gap, 0.0], 1.0),
+            design::line([10.0 + gap, 0.0], [10.0 + gap, 4.0]),
+        ]);
         let value = write_sketch(&ir, "Sketch").unwrap();
         let center = point_index(&value["sketch"]["curves"][1]["c"]);
         let at = point_xy(&value, center);

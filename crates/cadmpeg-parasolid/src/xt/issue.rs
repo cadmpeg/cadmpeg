@@ -6,6 +6,7 @@
 //! completion-budget facts a host reports; it constructs no loss note and
 //! carries no host vocabulary.
 
+use cadmpeg_core::text::write_separated;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition;
 use cadmpeg_ir::ids::{BodyId, FaceId, LoopId};
@@ -13,7 +14,7 @@ use cadmpeg_ir::ids::{BodyId, FaceId, LoopId};
 use super::carrier::intersection::RejectionCounts;
 use super::carrier::support_uv::{LaneAttemptLog, LaneAttemptStop};
 use super::node_kind::NodeKind;
-use super::topology::FaceLoopFailure;
+use super::topology::{FaceLoopFailure, ShellRefusal};
 use super::XtKind;
 
 /// One record or carrier the shared decode left untyped.
@@ -433,6 +434,16 @@ pub enum XtProjectIssue {
         /// The child BODY identities, in list order.
         parts: Vec<u32>,
     },
+    /// A stream holds FACE records, and projection emits no face of it.
+    FacesNotEmitted {
+        /// Ordinal of the stream in the caller's stream list.
+        stream: usize,
+        /// The number of FACE records.
+        faces: usize,
+        /// Why the stream has no SHELL to project, or `None` when it has one
+        /// and no FACE of it is admitted.
+        refusal: Option<ShellRefusal>,
+    },
 }
 
 impl XtProjectIssue {
@@ -447,7 +458,8 @@ impl XtProjectIssue {
             | Self::FaceSenseUnstated { .. }
             | Self::BodyWithheld { .. }
             | Self::BodyFieldsUnprojected { .. }
-            | Self::BodyChildPartsAssumed { .. } => None,
+            | Self::BodyChildPartsAssumed { .. }
+            | Self::FacesNotEmitted { .. } => None,
         }
     }
 }
@@ -751,18 +763,14 @@ pub struct UnresolvedLaneCauses<'a>(&'a [(LaneSupportClass, LaneGeometryFailure,
 
 impl std::fmt::Display for UnresolvedLaneCauses<'_> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        for (position, (class, failure, count)) in self.0.iter().enumerate() {
-            if position > 0 {
-                f.write_str("; ")?;
-            }
+        write_separated(f, self.0, "; ", |f, (class, failure, count)| {
             write!(
                 f,
                 "{count} on {} supports ({})",
                 class.label(),
                 failure.label()
-            )?;
-        }
-        Ok(())
+            )
+        })
     }
 }
 
@@ -1243,6 +1251,13 @@ impl std::fmt::Display for XtProjectIssue {
                     .collect::<Vec<_>>()
                     .join(", ")
             ),
+            Self::FacesNotEmitted { faces, refusal, .. } => {
+                write!(f, "no face is emitted for {faces} FACE record(s): ")?;
+                match refusal {
+                    Some(refusal) => write!(f, "{refusal}"),
+                    None => f.write_str("no FACE of a projected SHELL is admitted"),
+                }
+            }
         }
     }
 }

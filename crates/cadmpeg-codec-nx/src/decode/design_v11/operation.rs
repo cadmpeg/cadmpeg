@@ -7,7 +7,7 @@
 //! states `Unresolved` where its typed form needs an operand that has no
 //! unread form.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
@@ -39,11 +39,9 @@ use cadmpeg_ir::design::options::{
 use cadmpeg_ir::design::selection::{
     Anchor, MemberOrder, Members, PickTarget, Picked, Picks, Selection,
 };
-use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::scalar::PositiveLength;
 use cadmpeg_ir::transform::Transform;
-use cadmpeg_ir::units::FinitePoint3;
-use cadmpeg_ir::units::{Tolerances, UnitVector3};
+use cadmpeg_ir::units::Tolerances;
 
 use crate::native::expression_parameter_id;
 use crate::native::operation::{
@@ -383,7 +381,7 @@ pub(super) fn state(
                 flip: None,
                 measure: None,
             }],
-            controls: blend_controls(),
+            controls: BlendControls::default(),
             native_options: NativeOptions::new(),
             source_settings: NativeOptions::new(),
         }))),
@@ -400,13 +398,10 @@ pub(super) fn state(
 }
 
 fn native(kind: &str) -> Result<FeatureOperation, CodecError> {
-    Ok(FeatureOperation::Native {
-        kind: CodecName::new(&cadmpeg_ir::codec_id!("nx"), kind)
+    Ok(FeatureOperation::native(
+        CodecName::new(&cadmpeg_ir::codec_id!("nx"), kind)
             .ok_or_else(|| CodecError::malformed("NX design operation kind is blank"))?,
-        marker: None,
-        native_options: NativeOptions::new(),
-        source_settings: NativeOptions::new(),
-    })
+    ))
 }
 
 const fn unresolved(family: OperationFamily) -> Stated {
@@ -430,27 +425,12 @@ fn input(role: Option<InputRole>, reference: InputReference) -> ConstructionInpu
     }
 }
 
-/// The construction of `inputs` that gives `resolved`.
-fn construction<K: ConstructionKind>(
-    inputs: Vec<ConstructionInput>,
-    resolved: Option<K::Value>,
-) -> Construction<K> {
-    Construction {
-        inputs,
-        resolved,
-        after: Vec::new(),
-        solution: None,
-        mode: None,
-        resolved_in: BTreeMap::new(),
-    }
-}
-
 /// The construction that gives `resolved` from inputs the decoder does not
 /// read.
 pub(super) fn resolved_construction<K: ConstructionKind>(
     resolved: Option<K::Value>,
 ) -> Construction<K> {
-    construction(vec![input(None, InputReference::Picks(unread()))], resolved)
+    Construction::new(vec![input(None, InputReference::Picks(unread()))], resolved)
 }
 
 fn unread_construction<K: ConstructionKind>() -> Construction<K> {
@@ -459,7 +439,7 @@ fn unread_construction<K: ConstructionKind>() -> Construction<K> {
 
 /// The construction whose `subject` coincides with `with`.
 fn coincident<K: ConstructionKind>(subject: Subject, with: AnyConstruction) -> Construction<K> {
-    construction(
+    Construction::new(
         vec![input(
             Some(InputRole {
                 subject,
@@ -603,17 +583,10 @@ fn block(
 
 /// The frame of a rigid transform.
 fn frame(transform: Transform) -> Option<FrameValue> {
-    let [x, y, z] = transform.affine_rows();
-    let column = |index: usize| Vector3::new(x[index], y[index], z[index]);
     if !transform.is_proper_rigid() {
         return None;
     }
-    Some(FrameValue {
-        origin: FinitePoint3::new(Point3::new(x[3], y[3], z[3]))?,
-        x_axis: UnitVector3::normalized(column(0))?,
-        y_axis: UnitVector3::normalized(column(1))?,
-        z_axis: UnitVector3::normalized(column(2))?,
-    })
+    FrameValue::from_transform(&transform)
 }
 
 fn sphere(value: Sphere) -> FeatureOperation {
@@ -762,7 +735,7 @@ fn linked_face(source: Option<&WaveSource>, operation: &Operation) -> Stated {
 fn fillet(set: FilletSet) -> Stated {
     Stated::partly_read(FeatureOperation::Fillet(Box::new(Fillet {
         sets: vec![set],
-        controls: blend_controls(),
+        controls: BlendControls::default(),
         native_options: NativeOptions::new(),
         source_settings: NativeOptions::new(),
     })))
@@ -773,19 +746,6 @@ const fn fillet_section() -> FilletSection {
         size: None,
         profile: None,
         weight: None,
-    }
-}
-
-const fn blend_controls() -> BlendControls {
-    BlendControls {
-        corner_style: None,
-        corners: Vec::new(),
-        limits: Vec::new(),
-        keep: None,
-        transitions: Vec::new(),
-        overflow: None,
-        keep_features: None,
-        round_corners: None,
     }
 }
 

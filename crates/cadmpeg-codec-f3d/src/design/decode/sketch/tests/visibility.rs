@@ -46,6 +46,18 @@ fn decode_with_losses(
     (visibilities, losses)
 }
 
+/// `losses` is one `code` loss that names `subject`.
+#[track_caller]
+fn assert_single_loss(
+    losses: &[cadmpeg_ir::report::loss::LossNote],
+    code: crate::loss::F3dLossCode,
+    subject: &str,
+) {
+    assert_eq!(losses.len(), 1);
+    assert_eq!(losses[0].code, code.kind());
+    assert!(losses[0].message.contains(subject), "{}", losses[0].message);
+}
+
 fn decode_with_given_up(
     bytes: &[u8],
     metadata: &crate::metastream::MetaStream,
@@ -374,12 +386,11 @@ fn collection_member_that_names_another_collection_keeps_its_binding() {
     let (bytes, metadata) = collection_stream(400, &[(300, &[ENTITY_SUFFIX]), (400, &[])]);
     let (visibilities, losses) = decode_with_losses(&bytes, &metadata);
     assert_eq!(visibilities[0].1.ordinal_collection.unwrap().get(), 400);
-    assert_eq!(losses.len(), 1);
-    assert_eq!(
-        losses[0].code,
-        crate::loss::F3dLossCode::SketchMembershipConflict.kind()
+    assert_single_loss(
+        &losses,
+        crate::loss::F3dLossCode::SketchMembershipConflict,
+        "container 300",
     );
-    assert!(losses[0].message.contains("container 300"));
 }
 
 #[test]
@@ -387,12 +398,11 @@ fn unresolved_direct_container_drops_the_binding_and_reports_loss() {
     let (bytes, metadata) = collection_stream(400, &[(300, &[])]);
     let (visibilities, losses) = decode_with_losses(&bytes, &metadata);
     assert_eq!(visibilities[0].1.ordinal_collection, None);
-    assert_eq!(losses.len(), 1);
-    assert_eq!(
-        losses[0].code,
-        crate::loss::F3dLossCode::SketchOwnerUnresolved.kind()
+    assert_single_loss(
+        &losses,
+        crate::loss::F3dLossCode::SketchOwnerUnresolved,
+        "container 400",
     );
-    assert!(losses[0].message.contains("container 400"));
 }
 
 #[test]
@@ -400,14 +410,11 @@ fn unknown_collection_run_target_reports_a_loss() {
     let (bytes, metadata) = collection_stream(300, &[(300, &[ENTITY_SUFFIX, 202])]);
     let (visibilities, losses) = decode_with_losses(&bytes, &metadata);
     assert_eq!(visibilities[0].1.ordinal_collection.unwrap().get(), 300);
-    assert_eq!(losses.len(), 1);
-    assert_eq!(
-        losses[0].code,
-        crate::loss::F3dLossCode::SketchOwnerUnresolved.kind()
+    assert_single_loss(
+        &losses,
+        crate::loss::F3dLossCode::SketchOwnerUnresolved,
+        "Sketch 202 listed by container 300",
     );
-    assert!(losses[0]
-        .message
-        .contains("Sketch 202 listed by container 300"));
 }
 
 #[test]
@@ -692,12 +699,11 @@ fn unrecognised_container_header_is_a_loss_not_a_decode_failure() {
     bytes[15] = 1;
     let (visibilities, losses) = decode_with_losses(&bytes, &metadata);
     assert!(visibilities.is_empty());
-    assert_eq!(losses.len(), 1);
-    assert_eq!(
-        losses[0].code,
-        crate::loss::F3dLossCode::SketchContainerHeaderUnrecognized.kind()
+    assert_single_loss(
+        &losses,
+        crate::loss::F3dLossCode::SketchContainerHeaderUnrecognized,
+        "201",
     );
-    assert!(losses[0].message.contains("201"));
 }
 
 #[test]

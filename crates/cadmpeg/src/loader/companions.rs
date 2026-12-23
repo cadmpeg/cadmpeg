@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The files beside a decoded input that it names by path.
 
+use cadmpeg_core::text::percent_decoded;
 use std::fs::File;
 use std::io::Read;
 use std::path::{Path, PathBuf};
@@ -55,25 +56,6 @@ impl Directory {
             })
             .map_err(|error| format!("{}: {error}", joined.display()))
     }
-}
-
-/// `path` with each `%XX` escape replaced by its byte, or `None` when an
-/// escape is malformed or the bytes are not UTF-8.
-fn percent_decoded(path: &str) -> Option<String> {
-    let bytes = path.as_bytes();
-    let mut out = Vec::with_capacity(bytes.len());
-    let mut at = 0;
-    while let Some(byte) = bytes.get(at) {
-        if *byte == b'%' {
-            let hex = std::str::from_utf8(bytes.get(at + 1..at + 3)?).ok()?;
-            out.push(u8::from_str_radix(hex, 16).ok()?);
-            at += 3;
-        } else {
-            out.push(*byte);
-            at += 1;
-        }
-    }
-    String::from_utf8(out).ok()
 }
 
 impl Companions for Directory {

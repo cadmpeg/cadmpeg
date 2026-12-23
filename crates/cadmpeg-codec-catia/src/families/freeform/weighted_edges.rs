@@ -29,6 +29,7 @@ use crate::families::b2::records::{
 };
 use crate::families::consolidated::a5_chart::{chart_side_payload, ChartAxis};
 use crate::families::consolidated::allocation::AllocationJournal;
+use crate::families::consolidated::edge_identity::{source_tag, vertex_address};
 use crate::families::consolidated::owner_closure::OwnerClosureIndex;
 use crate::families::consolidated::parameter_representation::{
     b18_support, class25_representations,
@@ -127,39 +128,14 @@ fn endpoint_matches(
     exact.distance(stored) <= tolerance || rounds_to_stored(exact, stored)
 }
 
-fn source_tag(source: Option<&cadmpeg_ir::SourceObjectAssociation>, kind: &str) -> Option<u64> {
-    let source = source?;
-    let prefix = format!("cgm-{kind}:");
-    u64::from_str_radix(source.object_id.as_str().strip_prefix(&prefix)?, 16).ok()
-}
-
 fn endpoint_address(
     journal: &AllocationJournal<'_>,
     origin: usize,
     value: u32,
     encoding: AllocationReferenceEncoding,
 ) -> Option<u64> {
-    let record = match encoding {
-        AllocationReferenceEncoding::BackwardDistance | AllocationReferenceEncoding::WidthCoded => {
-            let base = journal.address(origin)?;
-            let address = base.checked_sub(u64::from(value))?;
-            journal.resolve_address(origin, address)?
-        }
-        AllocationReferenceEncoding::OwnedChild => journal.resolve_owned_child(origin, value)?,
-        AllocationReferenceEncoding::TaggedU8
-        | AllocationReferenceEncoding::TaggedU16
-        | AllocationReferenceEncoding::TaggedU24 => {
-            let base = journal.address(origin)?;
-            let address = base.checked_add(u64::from(value))?.checked_add(1)?;
-            journal.resolve_address(origin, address)?
-        }
-        AllocationReferenceEncoding::Selector2 => return None,
-    };
-    if record.family() != ConsolidatedFamily::B || record.class() != 0x5d {
-        return None;
-    }
-    let index = journal.index(record.source_index(), record.source_range().start)?;
-    journal.absolute_address(index)
+    let record = journal.resolve_reference(origin, AllocationReference { value, encoding })?;
+    vertex_address(journal, record)
 }
 
 fn curve_record<'a>(
@@ -168,31 +144,11 @@ fn curve_record<'a>(
     value: u32,
     encoding: AllocationReferenceEncoding,
 ) -> Option<&'a ConsolidatedRecord> {
-    let is_class25 = |record: &ConsolidatedRecord| {
-        matches!(
-            (record.family(), record.class()),
-            (ConsolidatedFamily::A | ConsolidatedFamily::B, 0x23 | 0x25)
-        )
-    };
-    let record = match encoding {
-        AllocationReferenceEncoding::WidthCoded => journal.resolve_weighted_distance(origin, value),
-        AllocationReferenceEncoding::BackwardDistance => journal
-            .resolve_record_distance(origin, value)
-            .filter(|candidate| is_class25(candidate))
-            .or_else(|| journal.resolve_weighted_distance(origin, value)),
-        AllocationReferenceEncoding::OwnedChild => journal.resolve_owned_child(origin, value),
-        AllocationReferenceEncoding::TaggedU8
-        | AllocationReferenceEncoding::TaggedU16
-        | AllocationReferenceEncoding::TaggedU24 => journal.resolve_address(
-            origin,
-            journal
-                .address(origin)?
-                .checked_add(u64::from(value))?
-                .checked_add(1)?,
-        ),
-        AllocationReferenceEncoding::Selector2 => None,
-    }?;
-    is_class25(record).then_some(record)
+    journal.resolve_matching(
+        origin,
+        AllocationReference { value, encoding },
+        class25::is_class25_record,
+    )
 }
 
 struct CompactEdgeEndpoints {
@@ -241,7 +197,7 @@ fn uncompressed_map_candidates<'a>(
         }
     }
     for (slot, rep_ref) in refs.into_iter().enumerate() {
-        if let Some(rep) = super::standard_carriers::resolve_ref(journal, map_index, rep_ref) {
+        if let Some(rep) = journal.resolve_reference(map_index, rep_ref) {
             out.push((rep, ranges.get(slot).copied().flatten()));
         }
     }
@@ -431,9 +387,7 @@ fn resolve_support_surface_and_chart<'a>(
     refusal: &mut crate::nurbs::LaneRefusals,
 ) -> Option<(SolvedSurfaceGeometry, ConsolidatedCarrierChart<'a>, bool)> {
     if let Some(sref) = support_ref {
-        if let Some(raw_support) =
-            super::standard_carriers::resolve_ref(env.journal, rep_index, sref)
-        {
+        if let Some(raw_support) = env.journal.resolve_reference(rep_index, sref) {
             let support_rec = env
                 .journal
                 .index(raw_support.source_index(), raw_support.source_range().start)

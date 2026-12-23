@@ -343,11 +343,11 @@ fn features(native: &F3dNative, sketches: &Sketches) -> Vec<Owned> {
     features
 }
 
-/// The hidden body without an admitted or ambiguous component owner whose
-/// body-visibility browser-node member the one source record of an `UnStitch`
-/// scope names in its stream. The table of the scope holds the face group,
-/// followed by one member for each separated body or by the one member of a
-/// body selection, and the source record is none of these records.
+/// The hidden body without an admitted, assumed, or ambiguous component owner
+/// whose body-visibility browser-node member the one source record of an
+/// `UnStitch` scope names in its stream. The table of the scope holds the face
+/// group, followed by one member for each separated body or by the one member
+/// of a body selection, and the source record is none of these records.
 fn consumed_body<'a>(native: &'a F3dNative, scope: &DesignParameterScope) -> Option<&'a BodyId> {
     let operation = scope.unstitch_operation()?;
     let [consumed] = operation.consumed_bodies.as_slice() else {
@@ -421,10 +421,26 @@ fn read(
         .map(|body| &body.id)
         .filter(|body| !held.contains(body))
         .collect::<BTreeSet<_>>();
+    let assumed = native
+        .design_body_bindings
+        .iter()
+        .filter(|binding| {
+            binding
+                .component_owner
+                .as_ref()
+                .is_some_and(|owner| owner.roster.is_some())
+        })
+        .filter_map(|binding| binding.body.as_ref())
+        .collect::<HashSet<_>>();
     let unadmitted = native
         .design_body_bindings
         .iter()
-        .filter(|binding| binding.component_owner.is_none())
+        .filter(|binding| {
+            binding
+                .component_owner
+                .as_ref()
+                .is_none_or(|owner| owner.roster.is_some())
+        })
         .filter_map(|binding| binding.body.as_ref())
         .collect::<BTreeSet<_>>();
     let mut moved = Vec::new();
@@ -523,8 +539,13 @@ fn read(
                 moved.push((index, holder));
             } else if outside != 0 && unresolved {
                 losses.push(F3dLossCode::ScopeOutputOwnerUnresolved.note(format!(
-                    "Feature {} retains all output body links; its product ownership is unresolved because output body membership is unadmitted.",
-                    feature.id
+                    "Feature {} retains all output body links; its product ownership is unresolved because output body membership is {}.",
+                    feature.id,
+                    if outputs.iter().any(|body| assumed.contains(*body)) {
+                        "unadmitted or assumed"
+                    } else {
+                        "unadmitted"
+                    }
                 )));
                 feature.owner = None;
             } else if outside != 0 {

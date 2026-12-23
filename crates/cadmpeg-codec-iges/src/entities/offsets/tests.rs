@@ -1,14 +1,19 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use std::io::Cursor;
+use crate::test_support::test_lookups::curve_by_id;
+use crate::test_support::test_neutral_topology::{
+    add_curve, add_edge, add_point, add_vertex, x_axis_line,
+};
+use crate::test_support::{
+    assert_lossless, assert_valid_model, decode, directory_target, mentions,
+};
 
 use super::SourceParameterMap;
 
-use cadmpeg_ir::codec::{Codec, DecodeOptions};
-use cadmpeg_ir::geometry::{Curve, CurveGeometry, SolvedCurveGeometry};
-use cadmpeg_ir::ids::{CurveId, EdgeId, PointId, VertexId};
+use cadmpeg_ir::geometry::SolvedCurveGeometry;
+use cadmpeg_ir::ids::CurveId;
 use cadmpeg_ir::math::{Point3, Vector3};
-use cadmpeg_ir::topology::{Edge, IncreasingParameterInterval, Point, Vertex};
+use cadmpeg_ir::topology::IncreasingParameterInterval;
 use cadmpeg_ir::units::FiniteVector;
 use cadmpeg_ir::CadIr;
 
@@ -20,12 +25,63 @@ use crate::test_support::test_curves_and_surfaces::{
     uniform_offset_circle_file_with_parameters, wide_control_linear_offset_line_file,
     wide_distance_linear_offset_line_file,
 };
-use crate::IgesCodec;
 use crate::{directory::DirectoryEntry, directory::SourceStatus, parameter::ParameterRecord};
 
 const EPS_OFFSET_ENDPOINT_MATCH: f64 = 1.0e-9;
 const EPS_SOURCE_PARAMETER_DOMAIN: f64 = 1.0e-12;
 const EPS_PLACED_OFFSET: f64 = 1.0e-12;
+
+/// The position of the point `id` of `result`.
+#[track_caller]
+fn point_position(result: &cadmpeg_ir::codec::DecodeResult, id: &str) -> Point3 {
+    result
+        .ir()
+        .geometry
+        .points
+        .iter()
+        .find(|point| point.id.as_str() == id)
+        .unwrap_or_else(|| panic!("no point {id}"))
+        .position()
+        .get()
+}
+
+/// Asserts that the curve `id` is the exact degree-one offset from (0, 1, 0)
+/// to (10, 3, 0) over [0, 10], and returns the range that its construction
+/// retains.
+#[track_caller]
+fn exact_offset_range<'a>(
+    result: &'a cadmpeg_ir::codec::DecodeResult,
+    id: &str,
+) -> Option<&'a cadmpeg_ir::geometry::curve_offsets::CurveOffsetRange<cadmpeg_ir::scalar::FiniteReal>>
+{
+    let offset = curve_by_id(result.ir(), id);
+    let Some(SolvedCurveGeometry::Nurbs(nurbs)) = offset.geometry.solved() else {
+        panic!("expected an exact degree-one offset carrier");
+    };
+    assert_eq!(nurbs.knots().as_slice(), [0.0, 0.0, 10.0, 10.0]);
+    assert_eq!(
+        nurbs.control_points(),
+        vec![Point3::new(0.0, 1.0, 0.0), Point3::new(10.0, 3.0, 0.0)]
+    );
+    let cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition::Offset(definition) =
+        result.ir().geometry.procedural_curves[0].definition()
+    else {
+        panic!("expected a retained offset law");
+    };
+    definition.range().as_ref()
+}
+
+/// Asserts the control points of the offset carrier of the line that `bytes`
+/// offsets.
+#[track_caller]
+fn assert_offset_line_controls(bytes: Vec<u8>, controls: &[Point3]) {
+    let result = decode(bytes);
+    let offset = curve_by_id(result.ir(), "iges:model:curve#D3");
+    let Some(SolvedCurveGeometry::Nurbs(nurbs)) = offset.geometry.solved() else {
+        panic!("expected an exact degree-one offset carrier");
+    };
+    assert_eq!(nurbs.control_points(), controls);
+}
 
 #[test]
 fn source_parameter_map_preserves_a_finite_ratio_of_wide_intervals() {
@@ -44,26 +100,10 @@ fn vector_distance(left: Vector3, right: Vector3) -> f64 {
 
 fn source_entry(entity_type: i64, form: i64) -> DirectoryEntry {
     DirectoryEntry {
-        source_offset: 0,
-        source_length: Some(160),
-        sequence: 1,
-        entity_type,
-        parameter_start: 1,
-        structure: 0,
-        line_font: Some(0),
-        level: Some(0),
-        view: Some(0),
-        transform: 0,
-        label_display: Some(0),
-        status_padding_recovered: false,
         status: SourceStatus::from_codes([0, 1, 0, 0]),
-        line_weight: Some(0),
-        color: Some(0),
-        parameter_line_count: 1,
         form,
-        reserved: [[b' '; 8]; 2],
         label: *b"SOURCE  ",
-        subscript: Some(0),
+        ..directory_target(1, entity_type)
     }
 }
 
@@ -179,95 +219,29 @@ fn source_parameter_map_rejects_non_affine_curve_and_non_curve_domains() {
 fn offset_source_range_uses_the_unique_curve_endpoint_match() {
     let source_id = CurveId::mint("test:model:curve#source").expect("identity grammar");
     let mut ir = CadIr::empty();
-    ir.geometry.curves.push(Curve {
-        parameter_range: None,
-        id: source_id.clone(),
-        geometry: CurveGeometry::Solved(SolvedCurveGeometry::Line(
-            cadmpeg_ir::geometry::analytic::LineCurve::try_new(
-                Point3::new(0.0, 0.0, 0.0),
-                Vector3::new(1.0, 0.0, 0.0),
-            )
-            .unwrap(),
-        )),
-        source_object: None,
-    });
-    ir.geometry.points.extend([
-        Point::new(
-            PointId::mint("test:model:point#wrong-start-point").expect("identity grammar"),
-            cadmpeg_ir::units::FinitePoint3::new(Point3::new(10.0, 0.0, 0.0))
-                .expect("a finite position is a point"),
-            None,
-        ),
-        Point::new(
-            PointId::mint("test:model:point#wrong-end-point").expect("identity grammar"),
-            cadmpeg_ir::units::FinitePoint3::new(Point3::new(11.0, 0.0, 0.0))
-                .expect("a finite position is a point"),
-            None,
-        ),
-        Point::new(
-            PointId::mint("test:model:point#matching-start-point").expect("identity grammar"),
-            cadmpeg_ir::units::FinitePoint3::new(Point3::new(0.0, 0.0, 0.0))
-                .expect("a finite position is a point"),
-            None,
-        ),
-        Point::new(
-            PointId::mint("test:model:point#matching-end-point").expect("identity grammar"),
-            cadmpeg_ir::units::FinitePoint3::new(Point3::new(2.0, 0.0, 0.0))
-                .expect("a finite position is a point"),
-            None,
-        ),
-    ]);
-    ir.geometry.vertices.extend([
-        Vertex {
-            id: VertexId::mint("test:model:vertex#wrong-start").expect("identity grammar"),
-            point: PointId::mint("test:model:point#wrong-start-point").expect("identity grammar"),
-            tolerance: None,
-        },
-        Vertex {
-            id: VertexId::mint("test:model:vertex#wrong-end").expect("identity grammar"),
-            point: PointId::mint("test:model:point#wrong-end-point").expect("identity grammar"),
-            tolerance: None,
-        },
-        Vertex {
-            id: VertexId::mint("test:model:vertex#matching-start").expect("identity grammar"),
-            point: PointId::mint("test:model:point#matching-start-point")
-                .expect("identity grammar"),
-            tolerance: None,
-        },
-        Vertex {
-            id: VertexId::mint("test:model:vertex#matching-end").expect("identity grammar"),
-            point: PointId::mint("test:model:point#matching-end-point").expect("identity grammar"),
-            tolerance: None,
-        },
-    ]);
-    ir.geometry.edges.extend([
-        Edge {
-            id: EdgeId::mint("test:model:edge#wrong-occurrence").expect("identity grammar"),
-            carrier: cadmpeg_ir::topology::EdgeCarrier::new(
-                Some(source_id.clone()),
-                Some([5.0, 6.0]),
-            )
-            .unwrap(),
-            ends: Some(cadmpeg_ir::topology::EdgeEnds::new(
-                VertexId::mint("test:model:vertex#wrong-start").expect("identity grammar"),
-                VertexId::mint("test:model:vertex#wrong-end").expect("identity grammar"),
-            )),
-            tolerance: None,
-        },
-        Edge {
-            id: EdgeId::mint("test:model:edge#matching-occurrence").expect("identity grammar"),
-            carrier: cadmpeg_ir::topology::EdgeCarrier::new(
-                Some(source_id.clone()),
-                Some([0.0, 2.0]),
-            )
-            .unwrap(),
-            ends: Some(cadmpeg_ir::topology::EdgeEnds::new(
-                VertexId::mint("test:model:vertex#matching-start").expect("identity grammar"),
-                VertexId::mint("test:model:vertex#matching-end").expect("identity grammar"),
-            )),
-            tolerance: None,
-        },
-    ]);
+    add_curve(&mut ir, &source_id, x_axis_line());
+    add_point(&mut ir, "wrong-start-point", Point3::new(10.0, 0.0, 0.0));
+    add_point(&mut ir, "wrong-end-point", Point3::new(11.0, 0.0, 0.0));
+    add_point(&mut ir, "matching-start-point", Point3::new(0.0, 0.0, 0.0));
+    add_point(&mut ir, "matching-end-point", Point3::new(2.0, 0.0, 0.0));
+    add_vertex(&mut ir, "wrong-start", "wrong-start-point");
+    add_vertex(&mut ir, "wrong-end", "wrong-end-point");
+    add_vertex(&mut ir, "matching-start", "matching-start-point");
+    add_vertex(&mut ir, "matching-end", "matching-end-point");
+    add_edge(
+        &mut ir,
+        "wrong-occurrence",
+        &source_id,
+        [5.0, 6.0],
+        ["wrong-start", "wrong-end"],
+    );
+    add_edge(
+        &mut ir,
+        "matching-occurrence",
+        &source_id,
+        [0.0, 2.0],
+        ["matching-start", "matching-end"],
+    );
 
     let source = &ir.geometry.curves[0];
     assert_eq!(
@@ -286,12 +260,7 @@ fn offset_source_range_uses_the_unique_curve_endpoint_match() {
 
 #[test]
 fn decode_defaults_unused_uniform_offset_scalars_to_zero() {
-    let result = IgesCodec
-        .decode(
-            &mut Cursor::new(uniform_offset_circle_file()),
-            &DecodeOptions::default(),
-        )
-        .unwrap();
+    let result = decode(uniform_offset_circle_file());
 
     let offset = result
         .ir()
@@ -328,22 +297,11 @@ fn decode_defaults_unused_uniform_offset_scalars_to_zero() {
 
 #[test]
 fn decode_places_uniform_offset_circle_with_a_proper_transform() {
-    let result = IgesCodec
-        .decode(
-            &mut Cursor::new(placed_uniform_offset_circle_file(
-                0,
-                b"124,0,-1,0,5,1,0,0,0,0,0,1,0;",
-            )),
-            &DecodeOptions::default(),
-        )
-        .unwrap();
-    let offset = result
-        .ir()
-        .geometry
-        .curves
-        .iter()
-        .find(|curve| curve.id.as_str() == "iges:model:curve#D3")
-        .expect("placed offset carrier");
+    let result = decode(placed_uniform_offset_circle_file(
+        0,
+        b"124,0,-1,0,5,1,0,0,0,0,0,1,0;",
+    ));
+    let offset = curve_by_id(result.ir(), "iges:model:curve#D3");
     let SolvedCurveGeometry::Circle(circle_curve) = *offset
         .geometry
         .solved_cache()
@@ -374,29 +332,17 @@ fn decode_places_uniform_offset_circle_with_a_proper_transform() {
     };
     assert_eq!(source.as_str(), "iges:model:curve#D3-placed-source");
     assert!(vector_distance(normal.get(), Vector3::new(0.0, 0.0, 1.0)) < EPS_PLACED_OFFSET);
-    assert!(result.report().losses.is_empty());
-    let validation = cadmpeg_ir::validate_neutral(result.ir()).expect("validate the neutral model");
-    assert!(validation.is_ok(), "{:#?}", validation.findings);
+    assert_lossless(&result);
+    assert_valid_model(result.ir());
 }
 
 #[test]
 fn decode_places_uniform_offset_line_with_a_proper_transform() {
-    let result = IgesCodec
-        .decode(
-            &mut Cursor::new(placed_uniform_offset_line_file(
-                0,
-                b"124,0,-1,0,5,1,0,0,0,0,0,1,0;",
-            )),
-            &DecodeOptions::default(),
-        )
-        .unwrap();
-    let offset = result
-        .ir()
-        .geometry
-        .curves
-        .iter()
-        .find(|curve| curve.id.as_str() == "iges:model:curve#D3")
-        .expect("placed line offset carrier");
+    let result = decode(placed_uniform_offset_line_file(
+        0,
+        b"124,0,-1,0,5,1,0,0,0,0,0,1,0;",
+    ));
+    let offset = curve_by_id(result.ir(), "iges:model:curve#D3");
     let SolvedCurveGeometry::Line(line_curve) = *offset
         .geometry
         .solved_cache()
@@ -408,37 +354,19 @@ fn decode_places_uniform_offset_line_with_a_proper_transform() {
     let direction = *line_curve.direction().as_raw();
     assert!(origin.distance(Point3::new(4.5, 0.0, 0.0)) < EPS_PLACED_OFFSET);
     assert!(vector_distance(direction, Vector3::new(0.0, 1.0, 0.0)) < EPS_PLACED_OFFSET);
-    let end = result
-        .ir()
-        .geometry
-        .points
-        .iter()
-        .find(|point| point.id.as_str() == "iges:model:point#D3:end")
-        .expect("placed line offset end point");
-    assert!(end.position().get().distance(Point3::new(4.5, 2.0, 0.0)) < EPS_PLACED_OFFSET);
-    assert!(result.report().losses.is_empty());
-    let validation = cadmpeg_ir::validate_neutral(result.ir()).expect("validate the neutral model");
-    assert!(validation.is_ok(), "{:#?}", validation.findings);
+    let end = point_position(&result, "iges:model:point#D3:end");
+    assert!(end.distance(Point3::new(4.5, 2.0, 0.0)) < EPS_PLACED_OFFSET);
+    assert_lossless(&result);
+    assert_valid_model(result.ir());
 }
 
 #[test]
 fn decode_corrects_offset_normal_handedness_for_a_reflection() {
-    let result = IgesCodec
-        .decode(
-            &mut Cursor::new(placed_uniform_offset_circle_file(
-                1,
-                b"124,-1,0,0,5,0,1,0,0,0,0,1,0;",
-            )),
-            &DecodeOptions::default(),
-        )
-        .unwrap();
-    let offset = result
-        .ir()
-        .geometry
-        .curves
-        .iter()
-        .find(|curve| curve.id.as_str() == "iges:model:curve#D3")
-        .expect("reflected offset carrier");
+    let result = decode(placed_uniform_offset_circle_file(
+        1,
+        b"124,-1,0,0,5,0,1,0,0,0,0,1,0;",
+    ));
+    let offset = curve_by_id(result.ir(), "iges:model:curve#D3");
     let SolvedCurveGeometry::Circle(circle_curve) = *offset
         .geometry
         .solved_cache()
@@ -454,27 +382,15 @@ fn decode_corrects_offset_normal_handedness_for_a_reflection() {
     assert!(vector_distance(axis, Vector3::new(0.0, 0.0, -1.0)) < EPS_PLACED_OFFSET);
     assert!(vector_distance(ref_direction, Vector3::new(-1.0, 0.0, 0.0)) < EPS_PLACED_OFFSET);
     assert!((radius - 1.5).abs() < EPS_PLACED_OFFSET);
-    let start = result
-        .ir()
-        .geometry
-        .points
-        .iter()
-        .find(|point| point.id.as_str() == "iges:model:point#D3:start")
-        .expect("reflected offset start point");
-    assert!(start.position().get().distance(Point3::new(3.5, 0.0, 0.0)) < EPS_PLACED_OFFSET);
-    assert!(result.report().losses.is_empty());
-    let validation = cadmpeg_ir::validate_neutral(result.ir()).expect("validate the neutral model");
-    assert!(validation.is_ok(), "{:#?}", validation.findings);
+    let start = point_position(&result, "iges:model:point#D3:start");
+    assert!(start.distance(Point3::new(3.5, 0.0, 0.0)) < EPS_PLACED_OFFSET);
+    assert_lossless(&result);
+    assert_valid_model(result.ir());
 }
 
 #[test]
 fn decode_maps_absolute_arc_parameters_to_the_neutral_domain() {
-    let result = IgesCodec
-        .decode(
-            &mut Cursor::new(offset_quarter_circle_with_absolute_native_parameters()),
-            &DecodeOptions::default(),
-        )
-        .unwrap();
+    let result = decode(offset_quarter_circle_with_absolute_native_parameters());
 
     let edge = result
         .ir()
@@ -506,21 +422,15 @@ fn decode_maps_absolute_arc_parameters_to_the_neutral_domain() {
         start.position().get(),
         cadmpeg_ir::math::Point3::new(0.0, 1.5, 0.0)
     );
-    assert!(result.report().losses.is_empty());
-    let validation = cadmpeg_ir::validate_neutral(result.ir()).expect("validate the neutral model");
-    assert!(validation.is_ok(), "{:#?}", validation.findings);
+    assert_lossless(&result);
+    assert_valid_model(result.ir());
 }
 
 #[test]
 fn decode_does_not_default_an_unused_offset_pointer() {
-    let result = IgesCodec
-        .decode(
-            &mut Cursor::new(uniform_offset_circle_file_with_parameters(
-                b"130,1,1,,,,0.5,,,,0,0,1,0,1.5707963267948966;",
-            )),
-            &DecodeOptions::default(),
-        )
-        .unwrap();
+    let result = decode(uniform_offset_circle_file_with_parameters(
+        b"130,1,1,,,,0.5,,,,0,0,1,0,1.5707963267948966;",
+    ));
 
     assert!(result
         .ir()
@@ -528,11 +438,10 @@ fn decode_does_not_default_an_unused_offset_pointer() {
         .curves
         .iter()
         .all(|curve| curve.id.as_str() != "iges:model:curve#D3"));
-    assert!(result
-        .report()
-        .losses
-        .iter()
-        .any(|loss| { loss.message.contains("DE2 is not explicit integer zero") }));
+    assert!(mentions(
+        result.report(),
+        "DE2 is not explicit integer zero"
+    ));
 }
 
 #[test]
@@ -543,14 +452,9 @@ fn decode_applies_declared_real_significance_to_curve_offset_normals() {
         (".9999999D0", false),
     ] {
         let parameters = format!("130,1,1,0,,,0.5,,,,0,0,{normal_z},0,1.5707963267948966;");
-        let result = IgesCodec
-            .decode(
-                &mut Cursor::new(uniform_offset_circle_file_with_parameters(
-                    parameters.as_bytes(),
-                )),
-                &DecodeOptions::default(),
-            )
-            .unwrap();
+        let result = decode(uniform_offset_circle_file_with_parameters(
+            parameters.as_bytes(),
+        ));
 
         let offset = result
             .ir()
@@ -560,9 +464,10 @@ fn decode_applies_declared_real_significance_to_curve_offset_normals() {
             .any(|curve| curve.id.as_str() == "iges:model:curve#D3");
         assert_eq!(offset, decoded, "{normal_z}");
         if !decoded {
-            assert!(result.report().losses.iter().any(|loss| loss
-                .message
-                .contains("offset plane normal is not a unit vector")));
+            assert!(mentions(
+                result.report(),
+                "offset plane normal is not a unit vector"
+            ));
         }
     }
 }
@@ -579,37 +484,10 @@ fn decode_solves_a_parameter_linear_line_offset() {
             cadmpeg_ir::geometry::curve_offsets::CurveOffsetLawBasis::Parameter,
         ),
     ] {
-        let result = IgesCodec
-            .decode(
-                &mut Cursor::new(linear_offset_line_file(basis_code)),
-                &DecodeOptions::default(),
-            )
-            .unwrap();
+        let result = decode(linear_offset_line_file(basis_code));
 
-        let offset = result
-            .ir()
-            .geometry
-            .curves
-            .iter()
-            .find(|curve| curve.id.as_str() == "iges:model:curve#D3")
-            .unwrap();
-        let Some(SolvedCurveGeometry::Nurbs(nurbs)) = offset.geometry.solved() else {
-            panic!("expected an exact degree-one offset carrier");
-        };
-        assert_eq!(nurbs.knots().as_slice(), [0.0, 0.0, 10.0, 10.0]);
-        assert_eq!(
-            nurbs.control_points(),
-            vec![
-                cadmpeg_ir::math::Point3::new(0.0, 1.0, 0.0),
-                cadmpeg_ir::math::Point3::new(10.0, 3.0, 0.0),
-            ]
-        );
-        let cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition::Offset(
-            definition_payload_0,
-        ) = &result.ir().geometry.procedural_curves[0].definition()
-        else {
-            panic!("expected a retained linear offset law");
-        };
+        let range = exact_offset_range(&result, "iges:model:curve#D3");
+
         let Some(cadmpeg_ir::geometry::curve_offsets::CurveOffsetRange::Variable {
             distance_law:
                 cadmpeg_ir::geometry::curve_offsets::CurveOffsetDistanceLaw::Linear {
@@ -618,7 +496,7 @@ fn decode_solves_a_parameter_linear_line_offset() {
                     control_range,
                 },
             ..
-        }) = definition_payload_0.range()
+        }) = range
         else {
             panic!("expected a retained linear offset law");
         };
@@ -628,97 +506,36 @@ fn decode_solves_a_parameter_linear_line_offset() {
             [1.0, 3.0]
         );
         assert_eq!(control_range.endpoints(), [0.0, 10.0]);
-        assert!(result.report().losses.is_empty());
-        let validation =
-            cadmpeg_ir::validate_neutral(result.ir()).expect("validate the neutral model");
-        assert!(validation.is_ok(), "{:#?}", validation.findings);
+        assert_lossless(&result);
+        assert_valid_model(result.ir());
     }
 }
 
 #[test]
 fn linear_offset_keeps_finite_distances_across_wide_controls() {
-    let result = IgesCodec
-        .decode(
-            &mut Cursor::new(wide_control_linear_offset_line_file()),
-            &DecodeOptions::default(),
-        )
-        .expect("wide linear offset file decodes");
-    let offset = result
-        .ir()
-        .geometry
-        .curves
-        .iter()
-        .find(|curve| curve.id.as_str() == "iges:model:curve#D3")
-        .expect("offset curve");
-    let Some(SolvedCurveGeometry::Nurbs(nurbs)) = offset.geometry.solved() else {
-        panic!("expected an exact degree-one offset carrier");
-    };
-    assert_eq!(
-        nurbs.control_points(),
-        vec![Point3::new(0.0, 2.0, 0.0), Point3::new(10.0, 2.0, 0.0)]
+    assert_offset_line_controls(
+        wide_control_linear_offset_line_file(),
+        &[Point3::new(0.0, 2.0, 0.0), Point3::new(10.0, 2.0, 0.0)],
     );
 }
 
 #[test]
 fn linear_offset_keeps_finite_endpoints_across_wide_distances() {
-    let result = IgesCodec
-        .decode(
-            &mut Cursor::new(wide_distance_linear_offset_line_file()),
-            &DecodeOptions::default(),
-        )
-        .expect("wide distance offset file decodes");
-    let offset = result
-        .ir()
-        .geometry
-        .curves
-        .iter()
-        .find(|curve| curve.id.as_str() == "iges:model:curve#D3")
-        .expect("offset curve");
-    let Some(SolvedCurveGeometry::Nurbs(nurbs)) = offset.geometry.solved() else {
-        panic!("expected an exact degree-one offset carrier");
-    };
-    assert_eq!(
-        nurbs.control_points(),
-        vec![
+    assert_offset_line_controls(
+        wide_distance_linear_offset_line_file(),
+        &[
             Point3::new(0.0, -9.0e307, 0.0),
             Point3::new(10.0, 9.0e307, 0.0),
-        ]
+        ],
     );
 }
 
 #[test]
 fn decode_solves_a_polynomial_coordinate_function_offset() {
-    let result = IgesCodec
-        .decode(
-            &mut Cursor::new(function_offset_line_file()),
-            &DecodeOptions::default(),
-        )
-        .unwrap();
+    let result = decode(function_offset_line_file());
 
-    let offset = result
-        .ir()
-        .geometry
-        .curves
-        .iter()
-        .find(|curve| curve.id.as_str() == "iges:model:curve#D5")
-        .unwrap();
-    let Some(SolvedCurveGeometry::Nurbs(nurbs)) = offset.geometry.solved() else {
-        panic!("expected an exact function-offset carrier");
-    };
-    assert_eq!(nurbs.knots().as_slice(), [0.0, 0.0, 10.0, 10.0]);
-    assert_eq!(
-        nurbs.control_points(),
-        vec![
-            cadmpeg_ir::math::Point3::new(0.0, 1.0, 0.0),
-            cadmpeg_ir::math::Point3::new(10.0, 3.0, 0.0),
-        ]
-    );
-    let cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition::Offset(
-        definition_payload_0,
-    ) = &result.ir().geometry.procedural_curves[0].definition()
-    else {
-        panic!("expected a retained coordinate-function offset law");
-    };
+    let range = exact_offset_range(&result, "iges:model:curve#D5");
+
     let Some(cadmpeg_ir::geometry::curve_offsets::CurveOffsetRange::Variable {
         distance_law:
             cadmpeg_ir::geometry::curve_offsets::CurveOffsetDistanceLaw::Coordinate {
@@ -729,7 +546,7 @@ fn decode_solves_a_polynomial_coordinate_function_offset() {
                 function_parameter_scale,
             },
         ..
-    }) = definition_payload_0.range()
+    }) = range
     else {
         panic!("expected a retained coordinate-function offset law");
     };
@@ -741,13 +558,8 @@ fn decode_solves_a_polynomial_coordinate_function_offset() {
     );
     assert_eq!(function_parameter_offset.get(), 0.0);
     assert_eq!(function_parameter_scale.get(), 0.1);
-    assert!(
-        result.report().losses.is_empty(),
-        "{:#?}",
-        result.report().losses
-    );
-    let validation = cadmpeg_ir::validate_neutral(result.ir()).expect("validate the neutral model");
-    assert!(validation.is_ok(), "{:#?}", validation.findings);
+    assert_lossless(&result);
+    assert_valid_model(result.ir());
 }
 
 /// The ids in the `dropped=[..]` list of a `record.unreadable` message.
@@ -769,9 +581,7 @@ fn an_offset_of_a_given_up_source_is_dropped_with_the_source() {
         b"130,1,1,0,,,0.5,,,,0,0,1,0,1.5707963267948966;",
     );
 
-    let result = IgesCodec
-        .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
-        .unwrap();
+    let result = decode(bytes);
 
     let given_up = result
         .report()
@@ -802,9 +612,7 @@ fn an_offset_of_a_source_that_no_pass_projects_keeps_its_own_charge() {
         b"130,1,1,0,,,0.5,,,,0,0,1,0,1.5707963267948966;",
     );
 
-    let result = IgesCodec
-        .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
-        .unwrap();
+    let result = decode(bytes);
 
     crate::test_support::assert_gives_up(result.report(), &[("entity", 3)]);
     let given_up = result

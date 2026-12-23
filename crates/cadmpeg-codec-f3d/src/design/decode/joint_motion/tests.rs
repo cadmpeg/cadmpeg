@@ -91,6 +91,47 @@ fn codes(bytes: &[u8], scopes: &HashMap<u32, bool>) -> Vec<(u32, u32, Vec<u32>)>
 }
 
 #[test]
+fn the_version_of_a_joint_record_is_that_of_its_own_stream() {
+    use crate::records::entity_header::{BaseTypeGuid, SegmentType, SegmentTypeData};
+    use crate::records::identity::{Located, ReferenceRun};
+    let row = |stream: &str, guid: &str, version: u32| {
+        SegmentType::try_new(
+            format!("f3d:{stream}/MetaStream.dat:design-type#200"),
+            SegmentTypeData {
+                byte_offset: 200,
+                type_guid: guid.to_owned().try_into().unwrap(),
+                type_guid_offset: 0,
+                base_type_guid: BaseTypeGuid::Absent,
+                version,
+                version_offset: 0,
+                module: "Component".to_owned(),
+                entities: ReferenceRun::located(vec![Located {
+                    value: 99,
+                    offset: 0,
+                }]),
+            },
+        )
+        .unwrap()
+    };
+    let joint = JOINT_TYPE_GUID;
+    let scope = |record| {
+        crate::records::feature::scope::DesignParameterScope::empty(
+            "f3d:Design1/BulkStream.dat:design-parameter-scope#100",
+            crate::records::feature::scope::DesignFeatureKind::AsBuilt,
+            record,
+        )
+    };
+    let types = [
+        row("Design2", joint, 4),
+        row("Design1", "0F1E2D3C-4B5A-4978-8695-A4B3C2D1E0F0", 5),
+        row("Design1", &joint.to_lowercase(), 3),
+    ];
+    assert_eq!(super::joint_record_version(&scope(100), &types), Some(3));
+    assert_eq!(super::joint_record_version(&scope(101), &types), None);
+    assert_eq!(super::joint_record_version(&scope(100), &types[..2]), None);
+}
+
+#[test]
 fn as_built_motion_binds_the_registered_joint_after_occurrence_parents() {
     let mut bytes = Vec::new();
     joint(&mut bytes, 10, Some((2.0, -1.0)));

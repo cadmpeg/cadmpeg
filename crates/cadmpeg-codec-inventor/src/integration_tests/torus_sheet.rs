@@ -89,65 +89,45 @@ impl SabBuilder {
         self.bytes.push(0x11);
     }
 
-    fn body(&mut self, lump: i32) {
-        self.ident(0x0d, "body");
+    /// Starts the topology record `name` with the references `refs`.
+    fn topology(&mut self, name: &str, refs: &[i32]) {
+        self.ident(0x0d, name);
         self.ref_(-1);
         self.long(-1);
-        for v in [-1, lump, -1, -1] {
-            self.ref_(v);
+        for value in refs {
+            self.ref_(*value);
         }
+    }
+
+    fn body(&mut self, lump: i32) {
+        self.topology("body", &[-1, lump, -1, -1]);
         self.end();
     }
 
     fn lump(&mut self, shell: i32, body: i32) {
-        self.ident(0x0d, "lump");
-        self.ref_(-1);
-        self.long(-1);
-        for v in [-1, -1, shell, body] {
-            self.ref_(v);
-        }
+        self.topology("lump", &[-1, -1, shell, body]);
         self.end();
     }
 
     fn shell(&mut self, first_face: i32, lump: i32) {
-        self.ident(0x0d, "shell");
-        self.ref_(-1);
-        self.long(-1);
-        for v in [-1, -1, -1, first_face, -1, lump] {
-            self.ref_(v);
-        }
+        self.topology("shell", &[-1, -1, -1, first_face, -1, lump]);
         self.end();
     }
 
     fn face(&mut self, next: i32, first_loop: i32, shell: i32, surface: i32) {
-        self.ident(0x0d, "face");
-        self.ref_(-1);
-        self.long(-1);
-        for v in [-1, next, first_loop, shell, -1, surface] {
-            self.ref_(v);
-        }
+        self.topology("face", &[-1, next, first_loop, shell, -1, surface]);
         self.flag(false); // forward
         self.flag(false); // single
         self.end();
     }
 
     fn loop_(&mut self, next: i32, first_coedge: i32, face: i32) {
-        self.ident(0x0d, "loop");
-        self.ref_(-1);
-        self.long(-1);
-        for v in [-1, next, first_coedge, face] {
-            self.ref_(v);
-        }
+        self.topology("loop", &[-1, next, first_coedge, face]);
         self.end();
     }
 
     fn coedge(&mut self, self_idx: i32, edge: i32, owner_loop: i32) {
-        self.ident(0x0d, "coedge");
-        self.ref_(-1);
-        self.long(-1);
-        for v in [-1, self_idx, self_idx, self_idx, edge] {
-            self.ref_(v);
-        }
+        self.topology("coedge", &[-1, self_idx, self_idx, self_idx, edge]);
         self.flag(false); // forward
         self.ref_(owner_loop);
         self.long(-1); // reserved

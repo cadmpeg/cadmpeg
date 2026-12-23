@@ -63,6 +63,7 @@
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::ids::{BodyId, IdentityKey};
+use cadmpeg_ir::math::array::cross;
 use cadmpeg_ir::topology::Color;
 use cadmpeg_ir::unknown::part::Cause;
 
@@ -396,7 +397,7 @@ fn degenerate_as_stored(positions: &[[f64; 3]], [a, b, c]: [u32; 3]) -> bool {
     };
     match (corner(a), corner(b), corner(c)) {
         (Some(pa), Some(pb), Some(pc)) if a != b && b != c && a != c => {
-            geom::cross(geom::sub(pb, pa), geom::sub(pc, pa))
+            cross(geom::sub(pb, pa), geom::sub(pc, pa))
                 .iter()
                 .all(|component| *component == 0.0)
         }
