@@ -865,12 +865,24 @@ fn extent(
             Limit::ThroughAll,
             Sides::Symmetric,
         ),
-        Some(Form::OneSidedToFace) => (
-            Some(stored_reversed),
-            Limit::AtOrigin,
-            target(along(travel), faces.end(), 0, source),
-            Sides::One,
-        ),
+        Some(Form::OneSidedToFace) => {
+            let end = target(along(travel), faces.end(), 0, source);
+            let offset = match &measures.offsets[0] {
+                Some(offset) => Some(offset.value),
+                None => source.held("Side1Offset").is_empty().then_some(0.0),
+            };
+            let ahead = faces
+                .end()
+                .zip(offset)
+                .is_some_and(|(group, offset)| lies_ahead(group, offset, along(travel), source));
+            if !ahead {
+                losses.push(target_direction(
+                    source,
+                    "by its stored direction reversal: its target is not known to lie ahead of its start in that direction",
+                ));
+            }
+            (Some(stored_reversed), Limit::AtOrigin, end, Sides::One)
+        }
         Some(Form::OneSidedThroughNext) => (
             Some(stored_reversed),
             Limit::AtOrigin,
@@ -978,21 +990,29 @@ fn start_height(
     (1.0 - cosine.abs() <= EPS_PARALLEL).then(|| height(point, normal) + offset * cosine)
 }
 
-/// A point and the unit normal of the construction plane that `group` selects,
-/// or a point and the outward normal of its plane face.
+/// A point and the unit normal of the construction plane that `group` selects in
+/// the component of the profile, or a point and the outward normal of its plane
+/// face.
 fn selected_plane(group: &Group, source: &Source<'_>) -> Option<(Point3, Vector3)> {
+    let read = source.read;
     if let [member] = group.members() {
-        if let Some(plane) = source.read.plane(source.scope, member.value) {
-            return Some((plane.origin.get(), Vector3::from(plane.normal)));
+        if let Some(plane) = read.plane(source.scope, member.value) {
+            // An origin plane belongs to the component of the extrusion.
+            let owner = read
+                .named_work_plane(source.scope, member.value)
+                .unwrap_or(source.scope);
+            return read
+                .shares_profile_component(source.scope, owner)
+                .then(|| (plane.origin.get(), Vector3::from(plane.normal)));
         }
     }
-    let (point, outward) = source.read.plane_face(source.scope, group)?;
+    let (point, outward) = read.plane_face(source.scope, group)?;
     Some((point, outward.unit()?))
 }
 
 /// Whether the plane that `group` selects is parallel to the profile plane and
 /// lies ahead of the start, with and without its `offset`.
-fn lies_ahead(group: &Group, offset: &Measure, sense: Sense, source: &Source<'_>) -> bool {
+fn lies_ahead(group: &Group, offset: f64, sense: Sense, source: &Source<'_>) -> bool {
     const EPS_AHEAD_MM: f64 = 1e-6;
     let (Some(start), Some((_, normal)), Some((point, facing))) = (
         sense.start,
@@ -1003,7 +1023,7 @@ fn lies_ahead(group: &Group, offset: &Measure, sense: Sense, source: &Source<'_>
     };
     let cosine = facing.dot(normal);
     let ahead = |moved: f64| sense.sign * (height(point, normal) + moved - start) > EPS_AHEAD_MM;
-    1.0 - cosine.abs() <= EPS_PARALLEL && ahead(0.0) && ahead(offset.value * cosine)
+    1.0 - cosine.abs() <= EPS_PARALLEL && ahead(0.0) && ahead(offset * cosine)
 }
 
 /// A limit at what `group` selects. The stored offset runs along the outward
@@ -1023,7 +1043,7 @@ fn to_group(
         return Limit::Unread;
     };
     let offset = offset.filter(|offset| offset.value != 0.0);
-    let ahead = offset.is_some_and(|offset| lies_ahead(group, offset, sense, source));
+    let ahead = offset.is_some_and(|offset| lies_ahead(group, offset.value, sense, source));
     let direction = F3dLossCode::FeatureExtrudeTargetOffsetAssumed.note(format!(
         "feature {}: the offset of a target of the extent is read with the stated direction, and the target is not known to lie ahead of the start in that direction (DR-461).",
         source.feature
@@ -1121,6 +1141,14 @@ fn facing(group: &Group, source: &Source<'_>) -> Option<f64> {
     let (_, outward) = source.read.plane_face(source.scope, group)?;
     let (_, normal) = source.read.profile_plane(source.scope)?;
     Some(outward.unit()?.dot(normal)).filter(|cosine| cosine.abs() > EPS_FACING)
+}
+
+/// The assumed `reading` of the direction of an extrusion to a target.
+fn target_direction(source: &Source<'_>, reading: &str) -> LossNote {
+    F3dLossCode::FeatureExtrudeTargetDirectionAssumed.note(format!(
+        "Extrude {} travels {reading} (DR-461).",
+        source.feature
+    ))
 }
 
 /// Whether the start is the profile plane at the stored offset.

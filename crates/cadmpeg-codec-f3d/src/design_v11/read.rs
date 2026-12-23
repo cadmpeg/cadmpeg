@@ -2384,16 +2384,37 @@ impl<'a> Read<'a> {
         &self,
         scope: &'a DesignParameterScope,
     ) -> Option<(Point3, Vector3)> {
+        let placement = self.profile_placement(scope)?;
+        let rows = placement.transform();
+        let normal = Vector3::new(rows[0][2], rows[1][2], rows[2][2]).unit()?;
+        Some((placement_origin(placement, false), normal))
+    }
+
+    /// Whether the component of the profile sketch, or of `scope` where no sketch
+    /// holds the profile, owns the scope `plane`.
+    pub(super) fn shares_profile_component(
+        &self,
+        scope: &'a DesignParameterScope,
+        plane: &DesignParameterScope,
+    ) -> bool {
+        let sketch = self
+            .profile_placement(scope)
+            .and_then(|placement| self.scope(scope, placement.scope_record_index?))
+            .unwrap_or(scope);
+        sketch.product_owner == plane.product_owner
+    }
+
+    fn profile_placement(
+        &self,
+        scope: &'a DesignParameterScope,
+    ) -> Option<&'a DesignSketchPlacement> {
         let profile = scope.extrude_profile().or_else(|| {
             self.group(scope, DesignOperandRole::PROFILE)?
                 .sketch_profile
                 .as_ref()
         })?;
         let key = (native_stream(&scope.id)?, profile.entity_id.suffix());
-        let placement = (*self.index.sketch_placements.get(&key)?)?;
-        let rows = placement.transform();
-        let normal = Vector3::new(rows[0][2], rows[1][2], rows[2][2]).unit()?;
-        Some((placement_origin(placement, false), normal))
+        *self.index.sketch_placements.get(&key)?
     }
 
     /// The profile that `group` selects: the sketch or its regions, where the
