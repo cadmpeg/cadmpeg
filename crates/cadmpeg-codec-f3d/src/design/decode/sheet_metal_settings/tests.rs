@@ -471,7 +471,8 @@ fn settings_that_differ_from_the_slot_roles_decode_under_a_loss() {
         assert!(given_up.is_empty());
         assert_eq!((settings[0].record_index, settings[0].mask), (50, mask));
         assert_eq!(settings[0].inputs.slots()[slot], Some(55));
-        assert_eq!(charged(&settings[..1]), [role.clone()], "{slot} {mask}");
+        let expected = std::slice::from_ref(&role);
+        assert_eq!(charged(&settings[..1]), expected, "{slot} {mask}");
     }
 }
 
