@@ -734,6 +734,7 @@ fn shell_projects_named_removed_faces_and_wall_side() {
     for side in [WallSide::Inside, WallSide::Outside] {
         let projected = project(Operation::Shell {
             removed: generated(7),
+            removed_from_reference: false,
             thickness: Some(positive(3.0)),
             side: Some(side.clone()),
         });
@@ -753,6 +754,7 @@ fn shell_projects_named_removed_faces_and_wall_side() {
     }
     let projected = project(Operation::Shell {
         removed: Faces::Unread,
+        removed_from_reference: false,
         thickness: None,
         side: None,
     });
@@ -764,6 +766,7 @@ fn shell_preserves_thickness_when_direction_is_unread() {
     use cadmpeg_ir::design::options::Thickness;
     let projected = project(Operation::Shell {
         removed: generated(7),
+        removed_from_reference: false,
         thickness: Some(positive(3.0)),
         side: None,
     });
