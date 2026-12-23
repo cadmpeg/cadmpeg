@@ -11,21 +11,24 @@ use cadmpeg_ir::report::loss::LossNote;
 use crate::design::extrude_travel::{ExtrudeTravel, TravelEnd, TravelSides, TravelStart};
 use crate::history_records::{
     AsmDeltaState, AsmHistoricalCarrierBinding, AsmHistoricalCoedge, AsmHistoricalCurveAxis,
-    AsmHistoricalEdge, AsmHistoricalOptionalCarrierBinding, AsmHistoricalPlane, AsmHistoricalPoint,
-    AsmHistoricalRelation, AsmHistoricalTopology, AsmHistory,
+    AsmHistoricalEdge, AsmHistoricalFaceSense, AsmHistoricalOptionalCarrierBinding,
+    AsmHistoricalPlane, AsmHistoricalPoint, AsmHistoricalRelation, AsmHistoricalTopology,
+    AsmHistory,
 };
 use crate::loss::F3dLossCode;
 use crate::records::feature::extrude::DesignExtrudeOperation;
-use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
+use crate::records::feature::scope::{
+    DesignExtrudeScope, DesignFeatureKind, DesignParameterScope, DesignScopePayload,
+};
 use crate::records::topology::{
     construction::DesignConstructionOperandGroup, face::DesignFaceOperand,
 };
-use crate::test_support::extrusion::{distance, extrusion, travel};
+use crate::test_support::extrusion::{distance, extrusion, shifted_prologue, travel};
 
 use super::{
     bind_extrude_face_profile_sets, bind_one, cap_profile_faces, deleted_profile_faces,
-    face_vertex_rings, member_order, reaches_a_cap, CapReading, CapSearch, DeletedFaces,
-    FaceProfileSetResolution, PassedOver, SearchLimits,
+    face_vertex_rings, member_order, reaches_a_cap, side_is_stated, CapReading, CapSearch,
+    DeletedFaces, FaceProfileSetResolution, PassedOver, SearchLimits,
 };
 use crate::design::profile_select::cap_regions::{face_cap, PlaneFrame};
 
@@ -98,6 +101,7 @@ fn caps_within(
         resolved,
         changed: &changed,
         new_body: false,
+        reversed: true,
         tolerance: TOLERANCE,
         limits,
     })
@@ -122,6 +126,7 @@ fn caps_given(
         resolved: &[],
         changed,
         new_body,
+        reversed: true,
         tolerance: TOLERANCE,
         limits,
     })
@@ -144,6 +149,7 @@ fn caps_resolved(
         resolved,
         changed,
         new_body: false,
+        reversed: true,
         tolerance: TOLERANCE,
         limits: LIMITS,
     })
@@ -765,6 +771,74 @@ fn a_resolved_face_alone_lets_a_selection_be_the_profile() {
     );
 }
 
+/// Faces 1 and 2 over the unit square on the plane z = 0, as two bodies meet
+/// there: the outward normal of face 1 is +z and that of face 2 is -z.
+fn meeting_faces() -> AsmHistoricalTopology {
+    let mut topology = Faces::new()
+        .rectangle(1, (0.0, 0.0), (1.0, 1.0), 0.0)
+        .rectangle(2, (0.0, 0.0), (1.0, 1.0), 0.0)
+        .topology;
+    for (face, forward) in [(1, true), (2, false)] {
+        topology
+            .face_senses
+            .push(AsmHistoricalFaceSense { face, forward });
+    }
+    topology
+}
+
+#[test]
+fn of_two_faces_at_one_place_the_travel_takes_the_one_that_faces_its_profile_normal() {
+    let preceding = meeting_faces();
+    let mut unsensed = meeting_faces();
+    unsensed.face_senses.pop();
+    let mut alike = meeting_faces();
+    alike.face_senses[1].forward = true;
+    let below = capped(1.0);
+    let above = Faces::new()
+        .rectangle(10, (0.0, 0.0), (1.0, 1.0), 2.0)
+        .topology;
+    let selected = |face, turned| {
+        CapReading::Selected(
+            vec![face],
+            PassedOver {
+                turned: vec![turned],
+                ..PassedOver::default()
+            },
+        )
+    };
+    for (preceding, cap, reversed, changed, expected) in [
+        (&preceding, &below, true, vec![1], Some(selected(1, 2))),
+        (&preceding, &below, false, vec![2], Some(selected(2, 1))),
+        (&preceding, &above, false, vec![1], Some(selected(1, 2))),
+        (&preceding, &above, true, vec![2], Some(selected(2, 1))),
+        (&preceding, &above, false, vec![1, 2], Some(selected(1, 2))),
+        (&preceding, &above, false, vec![2], None),
+        (&unsensed, &above, false, vec![1], None),
+        (&alike, &above, false, vec![1], None),
+    ] {
+        let reading = cap_profile_faces(&CapSearch {
+            preceding,
+            topology: cap,
+            inserted: &[10],
+            length: 2.0,
+            members: 1,
+            resolved: &[],
+            changed: &changed.iter().copied().collect(),
+            new_body: false,
+            reversed,
+            tolerance: TOLERANCE,
+            limits: LIMITS,
+        });
+        match expected {
+            Some(expected) => assert_eq!(reading, expected, "changed {changed:?}"),
+            None => assert!(
+                matches!(reading, CapReading::Disputed(_)),
+                "changed {changed:?}: {reading:?}"
+            ),
+        }
+    }
+}
+
 #[test]
 fn coincident_readable_faces_double_the_area() {
     let preceding = Faces::new()
@@ -1352,6 +1426,86 @@ fn a_resolved_member_keeps_its_face_and_one_unresolved_member_states_only_the_in
 }
 
 #[test]
+fn a_solid_join_cut_or_new_body_states_the_side_of_its_profile_face_at_known_offsets() {
+    use DesignExtrudeOperation::{Cut, Intersect, Join, NewBody};
+    let states = |operation, offset: u64, reversed, solid| {
+        let prologue = shifted_prologue(operation, 1000 + offset, reversed, solid);
+        side_is_stated(Some(prologue), 1000)
+    };
+    for (operation, offset) in [
+        (Join, 26),
+        (Join, 27),
+        (Join, 28),
+        (Cut, 26),
+        (Cut, 27),
+        (Cut, 28),
+        (NewBody, 28),
+    ] {
+        assert!(states(operation, offset, false, true));
+        assert!(!states(operation, offset, true, true));
+        assert!(!states(operation, offset, false, false));
+    }
+    for offset in [26, 27] {
+        assert!(!states(NewBody, offset, false, true));
+    }
+    for operation in [Join, Cut, NewBody] {
+        for offset in [21, 22, 23, 24, 25, 36, 37, 38, 76] {
+            assert!(!states(operation, offset, false, true));
+        }
+    }
+    assert!(!states(Intersect, 28, false, true));
+    assert!(!side_is_stated(None, 1000));
+}
+
+#[test]
+fn a_profile_face_that_meets_another_body_charges_its_side_where_the_form_leaves_it_open() {
+    use DesignExtrudeOperation::{Cut, NewBody};
+    let mut current = capped(1.0);
+    current.faces.push(2);
+    current.faces.sort_unstable();
+    let history = crate::test_support::history::history(
+        "f3d:history".into(),
+        0,
+        None,
+        false,
+        vec![state(1, meeting_faces(), None), state(2, current, Some(1))],
+    );
+    let inferred = F3dLossCode::FeatureExtrudeProfileCapFacesInferred.kind();
+    let assumed = F3dLossCode::FeatureExtrudeProfileFaceSideAssumed.kind();
+    for (operation, offset, open) in [
+        (Cut, None, true),
+        (Cut, Some(26), false),
+        (NewBody, Some(26), true),
+        (NewBody, Some(27), true),
+        (NewBody, Some(28), false),
+    ] {
+        let mut scope = scope();
+        let extrude_prologue =
+            offset.map(|offset| shifted_prologue(operation, offset, false, true));
+        scope
+            .try_edit(|draft| {
+                draft.payload = DesignScopePayload::Extrude(Some(DesignExtrudeScope {
+                    extrude_prologue,
+                    ..DesignExtrudeScope::default()
+                }));
+            })
+            .unwrap();
+        let mut features = [extrude(blind())];
+        features[0].travel.operation = operation;
+        let group = group_at(100, 0, &[110]);
+        let operand = operand(110, 0, vec![]);
+        let losses = bind_with(&scope, &[group], &history, &mut features, &[operand]);
+        assert_eq!(profile_faces(&features[0]), Some(vec![1]));
+        let mut expected = vec![inferred.clone()];
+        if open {
+            expected.push(assumed.clone());
+            assert!(losses[1].message.contains("faces [2]"));
+        }
+        assert_eq!(loss_codes(&losses), expected, "{operation:?} at {offset:?}");
+    }
+}
+
+#[test]
 fn a_profile_outside_a_blind_extent_stays_native() {
     let mut features = [extrude(TravelEnd::ThroughAll)];
     let losses = bind(
@@ -1661,6 +1815,7 @@ fn a_cap_selection_names_the_faces_it_passes_over() {
             resolved: &[],
             changed: &changed,
             new_body: false,
+            reversed: true,
             tolerance: TOLERANCE,
             limits: LIMITS,
         }),
@@ -1669,6 +1824,7 @@ fn a_cap_selection_names_the_faces_it_passes_over() {
             PassedOver {
                 outside: vec![3],
                 clear: Vec::new(),
+                turned: Vec::new(),
                 skipped: 0,
             }
         )
@@ -1755,6 +1911,7 @@ fn a_face_on_a_surface_without_geometry_rows_is_read_by_its_vertices() {
             resolved: &[],
             changed: &changed,
             new_body: false,
+            reversed: true,
             tolerance: TOLERANCE,
             limits: LIMITS,
         })
@@ -1767,6 +1924,7 @@ fn a_face_on_a_surface_without_geometry_rows_is_read_by_its_vertices() {
             PassedOver {
                 outside: Vec::new(),
                 clear: vec![3],
+                turned: Vec::new(),
                 skipped: 0,
             }
         )

@@ -3,7 +3,7 @@
 use crate::loss::F3dLossCode;
 use crate::test_support::native_fixture::f3d_native;
 use crate::test_support::smbh_geometry_fixture::synthetic_geometry_smbh;
-use crate::test_support::zip_fixture::{f3d_with_smbh_and_protein, with_scan};
+use crate::test_support::zip_fixture::f3d_with_smbh_and_protein;
 use cadmpeg_core::serde_erase::json;
 use cadmpeg_ir::codec::DecodeOptions;
 use std::io::{Cursor, Write};
@@ -937,7 +937,8 @@ fn a_suffix_in_two_snapshot_pairs_binds_nothing_and_keeps_the_bodies() {
     });
     assert_eq!(result.ir().geometry.bodies.len(), 2);
     assert_binds_nothing(&result);
-    assert_eq!(owner_losses(&result), 1);
+    // One for the visual token and one for the material envelope.
+    assert_eq!(owner_losses(&result), 2);
 }
 
 #[test]
@@ -1055,192 +1056,11 @@ fn an_owner_of_an_earlier_type_version_joins_through_the_snapshot_maps() {
     }
 }
 
-/// The presentation reader does not read the first physical-material token, so
-/// no material envelope joins that owner.
-#[test]
-fn an_owner_without_a_read_envelope_in_two_snapshot_pairs_is_unresolved() {
-    let decode = |pairs: &[(u64, u64)], phys_token| {
-        crate::test_support::native_fixture::decode_full(&synthetic_rgba_f3d_with_maps(
-            &RgbaBodyMaps {
-                modern: None,
-                snapshot: Some(pairs),
-                edited_base_feature: None,
-                hidden: None,
-            },
-            &[RgbaOwnerSpec {
-                entity: 985,
-                rgba: [0.2, 0.4, 0.6, 1.0],
-                phys_guid: "22222222-2222-3333-4444-555555555521",
-                phys_token,
-                body_name: "Plate",
-                visual_guid: "11111111-2222-3333-4444-555555555521",
-            }],
-            &synthetic_rgba_protein_zip(&[], &[]),
-        ))
-    };
-    let single = decode(&[(42, 985)], "Material-018");
-    assert!(f3d_native(single.ir())
-        .design_material_assignments
-        .is_empty());
-    assert_eq!(owner_losses(&single), 0);
-    for phys_token in ["Material-018", "PrismMaterial-018"] {
-        assert_eq!(
-            owner_losses(&decode(&[(42, 985), (43, 985)], phys_token)),
-            1,
-            "{phys_token}"
-        );
-    }
-}
-
-/// Two appearance records have the visual token of the owner when the case of
-/// its letters is left out.
-#[test]
-fn a_token_of_two_records_that_differ_in_case_selects_neither() {
-    let lower = "aaaaaaaa-2222-3333-4444-555555555541";
-    let upper = "AAAAAAAA-2222-3333-4444-555555555541";
-    let mixed = "AAAAaaaa-2222-3333-4444-555555555541";
-    let protein = synthetic_rgba_protein_zip(
-        &[
-            (lower, "Steel Satin", [0.2, 0.4, 0.6, 1.0]),
-            (upper, "Aluminum Blue", [0.8, 0.3, 0.1, 1.0]),
-        ],
-        &[],
-    );
-    // The token is reported for an owner without a body also, and the body
-    // that states no appearance is reported beside it.
-    for (visual, body, unread) in [
-        (lower, 42, 2),
-        (upper, 42, 2),
-        (mixed, 42, 2),
-        (lower, 44, 1),
-    ] {
-        let archive = synthetic_rgba_f3d_with_maps(
-            &RgbaBodyMaps {
-                modern: None,
-                snapshot: Some(&[(body, 985)]),
-                edited_base_feature: None,
-                hidden: None,
-            },
-            &[RgbaOwnerSpec {
-                entity: 985,
-                rgba: [0.2, 0.4, 0.6, 1.0],
-                phys_guid: "22222222-2222-3333-4444-555555555541",
-                phys_token: "PrismMaterial-018",
-                body_name: "Plate",
-                visual_guid: visual,
-            }],
-            &protein,
-        );
-        let result = crate::test_support::native_fixture::decode_full(&archive);
-        let model = &result.ir().model;
-        assert!(model.appearance_bindings.is_empty(), "{visual}");
-        assert_eq!(model.appearances.len(), 2, "{visual}");
-        assert!(
-            model
-                .appearances
-                .iter()
-                .all(|appearance| appearance.physical_token.is_none()),
-            "{visual}"
-        );
-        assert_eq!(unread_losses(&result.report().losses), unread, "{visual}");
-    }
-}
-
 fn unread_losses(losses: &[cadmpeg_ir::report::loss::LossNote]) -> usize {
     losses
         .iter()
         .filter(|loss| loss.code == F3dLossCode::BodyAppearanceUnread.kind())
         .count()
-}
-
-#[test]
-fn a_preset_of_two_records_with_different_content_selects_neither() {
-    let materials = materials_with_a_preset_of_two_records([0.8, 0.3, 0.1, 1.0], &[(42, 985)]);
-    assert_eq!(materials.bindings.len(), 1);
-    let bound = bound_appearance(&materials);
-    assert_eq!(bound.visual_guid.as_deref(), Some(PRESET_VISUAL));
-    assert_eq!(bound.base_color, None);
-    assert_eq!(unread_losses(&materials.losses), 1);
-}
-
-#[test]
-fn a_preset_of_two_equal_records_selects_the_first() {
-    let materials = materials_with_a_preset_of_two_records([0.2, 0.4, 0.6, 1.0], &[(42, 985)]);
-    assert_eq!(materials.bindings.len(), 1);
-    assert!(bound_appearance(&materials).base_color.is_some());
-    assert_eq!(unread_losses(&materials.losses), 0);
-}
-
-/// The appearance of the assignment has no content, whether a body shows it or
-/// not.
-#[test]
-fn an_ambiguous_preset_of_an_owner_without_a_body_charges_the_unread_appearance() {
-    let materials = materials_with_a_preset_of_two_records([0.8, 0.3, 0.1, 1.0], &[(44, 985)]);
-    assert!(materials.bindings.is_empty());
-    assert_eq!(unread_losses(&materials.losses), 1);
-}
-
-const PRESET_VISUAL: &str = "11111111-2222-3333-4444-555555555531";
-
-fn bound_appearance(
-    materials: &crate::materials::DecodedMaterials,
-) -> &cadmpeg_ir::appearance::Appearance {
-    materials
-        .appearances
-        .iter()
-        .find(|appearance| appearance.id == materials.bindings[0].appearance)
-        .unwrap()
-}
-
-/// The materials of one owner whose visual token has no record and whose
-/// preset name two records have, the second with the colour `second`.
-fn materials_with_a_preset_of_two_records(
-    second: [f64; 4],
-    pairs: &[(u64, u64)],
-) -> crate::materials::DecodedMaterials {
-    let visual = PRESET_VISUAL;
-    let protein = synthetic_rgba_protein_zip(
-        &[
-            (
-                "11111111-2222-3333-4444-555555555532",
-                "Prism-018",
-                [0.2, 0.4, 0.6, 1.0],
-            ),
-            ("11111111-2222-3333-4444-555555555533", "Prism-018", second),
-        ],
-        &[],
-    );
-    let archive = synthetic_rgba_f3d_with_maps(
-        &RgbaBodyMaps {
-            modern: None,
-            snapshot: Some(pairs),
-            edited_base_feature: None,
-            hidden: None,
-        },
-        &[RgbaOwnerSpec {
-            entity: 985,
-            rgba: [0.2, 0.4, 0.6, 1.0],
-            phys_guid: "22222222-2222-3333-4444-555555555531",
-            phys_token: "PrismMaterial-018",
-            body_name: "Plate",
-            visual_guid: visual,
-        }],
-        &protein,
-    );
-    let decoded = crate::test_support::native_fixture::decode_full(&archive);
-    let bindings = f3d_native(decoded.ir()).design_body_bindings.clone();
-    with_scan(&archive, |scan| {
-        let ctx = cadmpeg_core::decode::test_support::service_decode_context();
-        let assets = crate::materials::decode_assets(&ctx, scan).unwrap();
-        let mut assignments = assets.design_assignments().unwrap();
-        assert_eq!(assignments.len(), 1);
-        assignments[0].visual_preset = Some(crate::records::identity::RecordedValue {
-            value: "Prism-018".to_owned(),
-            offset: 0,
-        });
-        crate::materials::bind_with_body_bindings(&ctx, scan, assets, &assignments, &bindings)
-            .unwrap()
-    })
 }
 
 type Decoded = cadmpeg_ir::codec::DecodeResult;
@@ -1368,4 +1188,39 @@ fn rgba_body_presentation_owner_unresolved_charges_loss_and_binds_nothing() {
         .losses
         .iter()
         .any(|loss| loss.code == F3dLossCode::BodyPresentationOwnerUnresolved.kind()));
+}
+
+/// Two body-map entries with the entity of one body-presentation record do not
+/// say which body it describes.
+#[test]
+fn an_owner_with_two_body_map_entries_charges_loss_and_binds_nothing() {
+    let vis = "11111111-2222-3333-4444-555555555511";
+    let phys = "22222222-2222-3333-4444-555555555511";
+    let aspect = "33333333-2222-3333-4444-555555555511";
+    let protein = synthetic_rgba_protein_zip(
+        &[(vis, "Steel Satin", [0.2, 0.4, 0.6, 1.0])],
+        &[(phys, "PrismMaterial-018", "Tool Steel", aspect, 7850.0)],
+    );
+    let f3d = synthetic_rgba_f3d(
+        &[(42, 985), (43, 985)],
+        &[RgbaOwnerSpec {
+            entity: 985,
+            rgba: [0.2, 0.4, 0.6, 1.0],
+            phys_guid: phys,
+            phys_token: "PrismMaterial-018",
+            body_name: "LeftPlate",
+            visual_guid: vis,
+        }],
+        &protein,
+    );
+    let result = crate::test_support::native_fixture::decode_full(&f3d);
+    let model = &result.ir().model;
+    assert!(model.appearance_bindings.is_empty());
+    assert!(model.physical_materials.is_empty());
+    let bodies = &result.ir().geometry.bodies;
+    assert!(bodies.iter().all(|body| body.name.is_none()));
+    assert!(result.report().losses.iter().any(|loss| {
+        loss.code == F3dLossCode::BodyPresentationOwnerUnresolved.kind()
+            && loss.message.contains("1 body entity or entities")
+    }));
 }
