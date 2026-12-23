@@ -42,6 +42,32 @@ pub(crate) fn travel(operation: DesignExtrudeOperation, sides: TravelSides) -> E
     }
 }
 
+/// A shifted prologue from the profile plane with its operation field at
+/// `operation_offset`.
+pub(crate) fn shifted_prologue(
+    operation: DesignExtrudeOperation,
+    operation_offset: u64,
+    direction_reversed: bool,
+    solid_operation: bool,
+) -> DesignExtrudePrologue {
+    DesignExtrudePrologue::LegacyShifted {
+        operation_prefix_marker_offset: None,
+        operation,
+        operation_offset,
+        direction_face_extend_values: [1, 2],
+        side_extent_discriminators: [1, 0],
+        side_extent_discriminator_offsets: [0, 0],
+        extent: None,
+        direction_face_extend_offsets: [0, 0],
+        direction_reversed,
+        direction_reversed_offset: 0,
+        solid_operation,
+        solid_operation_offset: 0,
+        start: DesignExtrudeStart::ProfilePlane,
+        start_offset: 0,
+    }
+}
+
 /// The extrusion of `profile` that `scope` states.
 pub(crate) fn extrusion(
     scope: &DesignParameterScope,

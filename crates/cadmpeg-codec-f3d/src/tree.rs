@@ -338,7 +338,7 @@ fn instance_scope(id: &str) -> Option<&str> {
 
 /// Whether `occurrence` is the identity occurrence the component projection
 /// gives a Design stream's root component.
-fn is_root_component_occurrence(occurrence: &Occurrence) -> bool {
+pub(crate) fn is_root_component_occurrence(occurrence: &Occurrence) -> bool {
     let Some((_, key)) = occurrence.id.as_str().split_once('#') else {
         return false;
     };
@@ -937,7 +937,26 @@ pub(crate) fn own_once(
     let mut old = std::mem::take(&mut ir.model);
     old.product_definitions.clear();
     old.occurrences.clear();
+    // The path of a binding names one instance, so a shared occurrence in it
+    // loses nothing.
+    let mut placed_bindings = Vec::new();
+    for (position, binding) in std::mem::take(&mut old.appearance_bindings)
+        .into_iter()
+        .enumerate()
+    {
+        if binding.target.path.is_some() {
+            placed_bindings.push((position, binding));
+        } else {
+            old.appearance_bindings.push(binding);
+        }
+    }
     ir.model.extend_rewritten(old, &mut rewrite)?;
+    let shared_references = rewrite.count;
+    for (position, binding) in placed_bindings {
+        let binding = rewrite.rewrite(binding)?;
+        ir.model.appearance_bindings.insert(position, binding);
+    }
+    rewrite.count = shared_references;
     *joints = std::mem::take(joints)
         .into_iter()
         .map(|joint| rewrite.rewrite(joint))
