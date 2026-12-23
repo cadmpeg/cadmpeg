@@ -52,6 +52,7 @@ fn codes(losses: &[LossNote]) -> Vec<&str> {
     losses.map(|loss| loss.code.local_code()).collect()
 }
 
+mod one_selection_work_plane;
 mod path_work_plane;
 mod work_point_origin_plane;
 
@@ -1960,11 +1961,9 @@ fn an_angle_work_plane_states_its_origin_axis_and_its_angle_to_the_origin_plane(
                     matches!(&input.reference, Some(InputReference::Picks(picks)) if matches!(picks.picks, Picks::Unread))
                 );
                 assert!(unread.is_none());
-                assert!(
-                    unchecked.as_ref().is_some_and(
-                        |note| note.contains("compact table stores one entity selection")
-                    )
-                );
+                assert!(unchecked
+                    .as_ref()
+                    .is_some_and(|note| note.contains("compact table stores one selection")));
             }
             Expect::Reason(reason) => {
                 let [input] = plane.inputs.as_slice() else {
