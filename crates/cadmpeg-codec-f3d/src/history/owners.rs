@@ -503,7 +503,11 @@ fn read(
                 moved.push((index, definition.clone()));
             }
         }
-        let owned_bodies = feature.owner.as_ref().and_then(|owner| {
+        // A joint or a rigid group stays in the component that its scope names
+        // and keeps every output body.
+        let follows_outputs = !component_context::is_joint(scope);
+        let owner = feature.owner.as_ref().filter(|_| follows_outputs);
+        let owned_bodies = owner.and_then(|owner| {
             bodies_by_owner
                 .get(owner)
                 .or_else(|| (*owner == member_root).then_some(&unowned))
