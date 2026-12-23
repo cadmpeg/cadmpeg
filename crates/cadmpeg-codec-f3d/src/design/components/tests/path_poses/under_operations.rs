@@ -437,6 +437,7 @@ fn project_with_tables(
                 table_version: Some(1),
                 record: None,
                 overruled: false,
+                container_unconfirmed: false,
             };
             ((STREAM.to_owned(), path.to_vec()), Some(pose))
         })

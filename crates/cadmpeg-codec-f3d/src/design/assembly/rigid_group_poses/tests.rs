@@ -800,6 +800,7 @@ fn an_operation_projected_direct_member_keeps_its_pose_outside_the_majority_fram
                 table_version: Some(1),
                 record,
                 overruled: false,
+                container_unconfirmed: false,
             },
         )])
     });
