@@ -418,9 +418,10 @@ pub(super) fn encode_design_bulkstream(
             point.companion(),
         )?;
     }
+    let curve_base_version = registry.sketch_curve_base_version().unwrap_or(9);
     for curve in &native.sketch_curve_identities {
         primary_records.push(primary_record(curve.record_index, out.len())?);
-        encode_sketch_curve_identity(&mut out, curve)?;
+        encode_sketch_curve_identity(&mut out, curve, curve_base_version)?;
     }
     for text in &native.sketch_texts {
         primary_records.push(primary_record(text.record_index, out.len())?);
@@ -644,6 +645,7 @@ fn encode_sketch_point_companion(
 fn encode_sketch_curve_identity(
     out: &mut Vec<u8>,
     curve: &crate::records::sketch_geometry::SketchCurveIdentity,
+    base_version: u32,
 ) -> Result<(), CodecError> {
     let owner_reference = curve.owner_reference.ok_or_else(|| {
         CodecError::malformed(format_args!(
@@ -755,18 +757,54 @@ fn encode_sketch_curve_identity(
             )));
         }
     }
-    write_reference(&mut record, owner_reference);
     if let Some(construction) = curve.construction.filter(|_| {
         matches!(
             curve.geometry,
             Some(SketchCurveGeometry::Line { .. } | SketchCurveGeometry::Arc { .. })
         )
     }) {
-        record.extend_from_slice(&[0; 9]);
-        record.extend_from_slice(&u32::from(construction).to_le_bytes());
-        record.push(1);
-        write_reference(&mut record, owner_reference);
+        use crate::layout::{
+            sketch_curve_members_end as members_end, sketch_curve_members_v7 as members_v7,
+            sketch_curve_members_v8 as members_v8, sketch_curve_members_v9 as members_v9,
+        };
+        let slot_count = match curve.geometry {
+            Some(SketchCurveGeometry::Line { .. }) => 2,
+            Some(SketchCurveGeometry::Arc { .. }) => 3,
+            _ => 0,
+        };
+        record.extend(std::iter::repeat_n(0u8, slot_count));
+        match base_version {
+            7 => {
+                let mut head = [0u8; members_v7::LEN];
+                head[members_v7::CONSTRUCTION] = u8::from(construction);
+                head[members_v7::FLAG_I] = 1;
+                record.extend_from_slice(&head);
+            }
+            8 => {
+                let mut head = [0u8; members_v8::LEN];
+                head[members_v8::CONSTRUCTION..members_v8::CONSTRUCTION + 4]
+                    .copy_from_slice(&u32::from(construction).to_le_bytes());
+                head[members_v8::FLAG_I] = 1;
+                record.extend_from_slice(&head);
+            }
+            _ => {
+                let mut head = [0u8; members_v9::LEN];
+                head[members_v9::CONSTRUCTION..members_v9::CONSTRUCTION + 4]
+                    .copy_from_slice(&u32::from(construction).to_le_bytes());
+                head[members_v9::FLAG_I] = 1;
+                record.extend_from_slice(&head);
+            }
+        }
+        record.extend_from_slice(&0u32.to_le_bytes());
+        let mut end = [0u8; members_end::LEN];
+        end[members_end::PROJECTED_MARKER] = 1;
+        end[members_end::SCALE_A..members_end::SCALE_A + 4]
+            .copy_from_slice(&members_end::SCALE_A_VALUE.to_le_bytes());
+        end[members_end::SCALE_B..members_end::SCALE_B + 4]
+            .copy_from_slice(&members_end::SCALE_B_VALUE.to_le_bytes());
+        record.extend_from_slice(&end);
     }
+    write_reference(&mut record, owner_reference);
     out.extend_from_slice(&record);
     Ok(())
 }

@@ -63,13 +63,15 @@ All integer fields are little-endian.
 | Offset | Field |
 | ---: | --- |
 | 0 | `u32` name byte count `n` |
-| 4 | name: `n` bytes of UTF-16LE, ending with one NUL code unit |
+| 4 | name: `n` bytes of UTF-16LE, filled with NUL code units |
 | 4 + `n` | `u32` record identifier |
 | 8 + `n` | `u32` flag |
 | 12 + `n` | `u32` value type |
 | 16 + `n` | value |
 
-`n` is even and includes the NUL code unit. The value type sets the value
+`n` is even. The name ends before the first NUL code unit, and every code unit
+from there to the end of the field is NUL. A field has at least one NUL code
+unit and can have more. The value type sets the value
 width:
 
 | Type | Value |
@@ -409,6 +411,62 @@ must name a part with a mirror or pattern function:
 carrier under `feature.chain-assumed`. Conflicting carriers leave the chain
 unread. References to groups in predecessor slots resolve through their carriers.
 
+A pattern group can store the function name `JMUserDefinedPatternFunction` in
+its own object, as a `u32` byte count and the ASCII name with one zero byte.
+Such a group names no carrier. It stores these fields after the end of its
+function name, including the zero byte:
+
+| Bytes after the name | Field |
+| ---: | --- |
+| 32 | `u32` `0x80000010` |
+| 36 | `u32` member count `c` |
+| 40 | `u32` `0x80000000` |
+| 44 + 20·`k` | `u32` identifier of member `k`, from 0 to `c` − 1 |
+| 52 + 20·`c` | `u32` identifier of the item before the group |
+
+The members are parts of the chain, in chain order. Each member keeps its own
+operands and its own predecessor slot. The item before the group is the part
+or the group that precedes the first member. When it is a group, the last
+member of that group is the predecessor of the first member. The decoder
+states the group as a folder over its members, immediately before the first
+member. The decoder names this assumption in the text of
+`feature.chain-assumed`. An identifier `0` states no item before the group. A
+group does not get a place when its members are not one run of the chain, when
+its predecessor disagrees with the chain, or when another group lists one of
+its members. A rollback position that names such a group is the position after
+its last member.
+
+A mirror group can store the function name `JMMirrorCopyFunction` in its own
+object in the same form. It names no carrier and stores these fields after the
+end of its function name:
+
+| Bytes after the name | Field |
+| ---: | --- |
+| 40 | `u32` identifier of the part before the first created part |
+| 68 | `u32` identifier of the mirror plane |
+| 88 | `u32` `0x80000010` |
+| 92 | `u32` seed count `s` |
+| 96 | `u32` `0x80000000` |
+| 100 + 20·`k` | `u32` identifier of seed `k`, from 0 to `s` − 1 |
+
+A seed is a part or a group. A pattern group as a seed stands for its members.
+The mirror group lists its results before the function name: one part, or one
+group that stores no function name. That second group lists the created parts
+in its own object. A result list is a `u32` count and that many `u32`
+identifiers. In one form the first identifier is 5 bytes after the start of the
+count and the identifiers are 13 bytes apart. In the other form both distances
+are 16 bytes. The position of the list in the object varies.
+
+The created parts are one run of the chain, directly after the part that the
+mirror group names at 40. The list order can differ from the chain order. The
+mirror group replaces the created parts in the feature order and reads as a
+mirror of its seeds (§8.2) under `feature.mirror-layout-assumed`. A mirror
+group does not get a place when its plane does not read, when no result list
+or more than one run agrees with the chain, when another mirror group lists one
+of its parts, or when a seed is not in the feature order before it. Its created
+parts then stay in the order. A rollback position that names a created part of a
+placed mirror group is the position of that group. DR-4389 lists the fields of
+these groups that are not read.
 
 A `JMPartCopyFunction` reads as a linked stored body under the assumption in §6.6. Unread operands mark the feature unstated. See DR-1017.
 
@@ -595,6 +653,27 @@ which the arc runs from the start angle to the end angle: `1` from the local
 x axis towards the local y axis, `0` in the opposite sense. Any other value is
 read as `1` with `sketch.arc-direction-assumed`.
 
+A member of class `Elliptical Arc Object` is an arc of an ellipse, in an
+object of 71 bytes. Lengths are in the profile frame:
+
+| Offset | Field |
+| ---: | --- |
+| 10 | two `f64`: centre x and y |
+| 26 | two `f64`: x and y of the axis vector |
+| 42 | `f64` ratio of the other radius to the length of the axis vector |
+| 50 | `u8` direction, with the values of an arc |
+| 51 | `f64` start angle |
+| 59 | `f64` end angle |
+
+The length of the axis vector is one radius. An angle `t` gives the point
+centre + cos `t` · `a` + ratio · sin `t` · `b`, where `a` is the axis vector
+and `b` is `a` turned by 90 degrees from the local x axis towards the local y
+axis. The end angle agrees with this rule. The decoder reads the start angle
+with the same rule and charges `sketch.elliptical-arc-assumed` (DR-3807). When
+the ratio is more than `1`, the sketch states the other radius as the major
+one and turns both angles by 90 degrees. A zero axis vector or a ratio that is
+not positive makes the member unread with `sketch.unread`.
+
 A member of class `CLSID_JBspCurve2d` is a spline curve.
 The `u32` at object offset 18 is the pole count `n`.
 The poles follow from offset 26 as `n` pairs of `f64` x and y in the profile frame.
@@ -634,6 +713,26 @@ repeated profile identifier is invalid. The decoder leaves out a profile that
 does not read and keeps the others with the extent offsets of the full run (§6). It marks the feature members unstated and charges
 `feature.extent-unread`. A run without a profile that reads leaves the feature
 unresolved.
+
+The profiles of a run are assumed to bound one set of regions, with
+`feature.profile-combination-assumed` (DR-1283). Their loops nest alternately:
+a profile that lies completely inside another profile bounds holes in it.
+Chains of several profiles that close only together bound one region and count
+as one profile here. In these two cases the decoder states one sketch. It has
+the identifier and the frame of the first profile and holds the curves of all
+profiles in that frame. Its native option `solidedge:combined-profiles` lists
+the profile identifiers in stored order. A native option of profile `k` of the
+run, for `k` from 2, has `-k` after its name.
+
+The decoder states one sketch for each profile in all other cases:
+
+- No profile lies inside another profile, and each profile closes alone.
+- A profile is partly inside another profile: one of its loops is inside a
+  loop of the other profile, and one is not.
+- The profiles have different planes or opposite normals.
+- Loops cross or touch, or a chain stays open after all profiles are joined.
+- A profile holds a spline or a curve that does not read, or the profile is a
+  standalone sketch (§5.1).
 
 A feature with function `JMLoftedProtrusionFunction` stores the identifiers
 of its section profiles in loft order. The first is the `u32` 72 bytes after
@@ -707,6 +806,18 @@ trace curves as guides. Further sections add `feature.extent-unread` and mark
 the feature as incomplete. A list that does not fit in the feature block adds
 `sketch.unread`; a profile that is not a stated sketch adds
 `feature.extent-unread`.
+
+A trace identifier can name a topology proxy in place of a profile. A proxy
+that holds the counted ASCII name `JMGetSmoothEdgeSeq` selects a sequence of
+edges of the curve that a construction object made. The `u32` identifier at 6
+bytes after that name, which includes its zero byte, names that construction
+object. The geometry records of the proxy (§7.6) hold the edges. When the
+object is an earlier intersection curve (§12.1), the decoder reads the trace as
+these edges in the result of that curve and charges
+`feature.sweep-curve-path-assumed`. A record that does not read charges
+`feature.selection-unread` and marks the feature as incomplete. A proxy that
+does not name such a curve, or that holds no readable edge, leaves the sweep
+unresolved and charges `feature.extent-unread`.
 
 The sweep scale pair consists of two `Double Value Object` references.
 Relative to the end of the section list, the start reference is at byte 600
@@ -793,26 +904,42 @@ function or pattern feature in the feature order (§4) creates the part body.
 
 The extent kind is a `Double Value Object`. Value `13` is a finite extent,
 value `14` ends at the next face, value `15` runs between two limiting
-planes or a start plane and an end face, and value `16` is an extent through
-all material. For kind `15`, slot +268 names the start
+planes, or from a start plane to an end face or an end body, and value `16` is
+an extent through all material. For kind `15`, slot +268 names the start
 `ReferencePlaneObject` (§8.2); this can be the profile plane. Slot +296 names
 an end reference plane, which can be tilted to the profile plane. Otherwise,
-+296 is zero and +240 names an end-face `CLSID_JMTopologyProxy`. Slot +128 holds
-side `1` or `2`. All these
++296 is zero and +240 names an end-face `CLSID_JMTopologyProxy`. That proxy can
+pick a whole body, which includes a construction body (§7.6). Slot +128 holds
+side `1` or `2`, or names no object. All these
 offsets count from the function-name end, before the multiple-profile shift.
 
 Extent kind `17` is a full turn of a revolved feature (§6.4).
 
-A missing slot, a zero start reference, a reference outside the cluster, or
-a limiting plane or end face of another class leaves the feature unresolved
-with `feature.extent-unread`. The decoder requires exactly one end operand. For two planes, it compares
-intersection heights along the profile normal over the sketch curves. A
-perpendicular plane, coincident limits, or an order change inside the profile
-leaves the feature unresolved with `feature.extent-unread`. Otherwise the
-lower plane starts the span. For an end face without a plane comparison,
-side `2` keeps the start plane first; side `1` reverses the limits. The face
-limit keeps a native pick with the proxy identifier. Both forms charge
-`feature.limit-planes-assumed` for the limit reading and native face pick.
+A missing slot, another side value, a zero start reference, a reference
+outside the cluster, or a limiting plane or end face of another class leaves
+the feature unresolved with `feature.extent-unread`. The decoder requires
+exactly one end operand. For two planes, it compares intersection heights along
+the profile normal over the sketch curves that read. A spline counts with its
+poles, because it lies in their convex hull. The lower plane starts the span. Planes that touch at the edge of the profile keep this order.
+The side does not order two planes: with side `2` the end plane can be the
+lower one, and the side can be empty. When the planes cross inside the
+profile or among the poles of a spline, or no curve establishes the order, the
+decoder assumes that the span runs from the stored start plane to the stored
+end plane and charges `feature.limit-order-assumed`.
+A plane perpendicular to the profile plane, or limits that coincide over the
+profile, leave the feature unresolved with `feature.extent-unread`.
+
+For an end face or an end body, there is no plane comparison. Side `2` keeps
+the start plane first; side `1` reverses the limits. An empty side leaves the
+feature unresolved with `feature.extent-unread`. An end face keeps a native
+pick with the proxy identifier and the surface of its first geometry record.
+When that record does not state a surface, or the proxy holds several records,
+the feature charges `feature.selection-unread`. An end body keeps a native pick
+with its body identifier and resolves to the stored body with that identifier.
+The decoder assumes that the extent ends where the profile sweep meets the
+body and charges `feature.limit-body-assumed`. An identifier without a stored
+body charges `feature.selection-unread`. All forms charge
+`feature.limit-planes-assumed` for the limit reading and the native pick.
 
 The side is a `Double Value Object`. Value `2` extends the feature along the
 profile normal `A` (§5.1), value `1` extends it against the normal, and
@@ -828,7 +955,8 @@ profile side does not change the extent, the side or the geometry of the
 feature.
 
 A profile is open when a curve end does not meet another curve end. Points,
-full circles and closed loops that touch do not make a profile open. For an
+full circles and closed loops that touch do not make a profile open. Profiles
+that the decoder states as one sketch (§5.3) are closed. For an
 open profile, the direction that left and right refer to is not settled
 (DR-4247). The decoder assumes these rules and charges
 `feature.open-profile-side-assumed` for each side that it states:
@@ -841,9 +969,9 @@ open profile, the direction that left and right refer to is not settled
   viewer. Value `2` selects the right.
 - The selected side is the material that a cutout removes and that a protrusion
   adds.
-- The same walk applies to lines, arcs and clamped splines. An arc travels from
-  its stored start angle to its stored end angle in its stored direction. A
-  clamped spline travels from its first pole to its last pole.
+- The same walk applies to lines, arcs, elliptical arcs and clamped splines. An
+  arc travels from its stored start angle to its stored end angle in its stored
+  direction. A clamped spline travels from its first pole to its last pole.
 
 The decoder states `solidedge:open-profile-side` as native text `left` or
 `right` relative to the first curve of the chain in the sketch, in the
@@ -1231,6 +1359,47 @@ bytes of the identifier give the geometry class:
 | `92 DA 66 66 16 3A` | circular edge | `u8` `15`, `f64` center (3), `f64` unit axis (3), `f64` start vector (3), `f64` `1`, `f64` `0` |
 | `BE DA BE 91 16 3A` | cylindrical face | `u8` `23`, `f64` point on the axis (3), `f64` unit axis (3), `f64` radius vector (3) |
 | `16 66 43 6B 16 3A` | circular arc | `u8` `16`, `f64` center (3), `f64` unit axis (3), `f64` start vector (3), `f64` `1`, `f64` `0`, `f64` end angle |
+| `A0 09 1D 96 16 3A` | face with another surface | `u8` `24`, then for a spline surface the spline record |
+
+A proxy starts with these fields:
+
+| Object offset | Field |
+| ---: | --- |
+| 16 | `u8` `0xC8` |
+| 17 | `u8` entity kind: `1` one face, `2` one edge, `6` vertex, `10` several faces, `15` whole body |
+| 21 | `u32` body identifier (§12.1) for entity kind `15` |
+| 30 | `u32` count of named faces, `0` for entity kind `15` |
+
+A proxy of entity kind `15` holds no geometry record. The `u32` count of
+geometry records is 9 bytes before the first geometry class identifier.
+
+The spline record holds a tensor-product surface. Its offsets are relative to
+the kind byte:
+
+| Record offset | Field |
+| ---: | --- |
+| 0 | `u8` `24` |
+| 1 | `u32` pole count `nu` in the u direction |
+| 5 | `u32` pole count `nv` in the v direction |
+| 9 | `nu` × `nv` poles of three `f64`, with the u index running fastest |
+
+The `u32` rational flag follows the poles. Flag `1` puts `nu` × `nv` `f64`
+weights after it, in pole order; flag `0` stores no weight. The poles are not
+multiplied by their weights. The u knot vector and then the v knot vector
+follow. Each is a `u32` knot count and that number of `f64` knots, with every
+repeated knot written out. The degree of a direction is its knot count less its
+pole count less one. A record with another flag, a non-finite value, a weight
+that is not positive, or knots that do not form a knot vector does not state a
+surface.
+
+A proxy that selects several faces holds one geometry class identifier and one
+geometry record for each face. Two records can state the same cylinder, because
+two faces can lie on one cylinder. The decoder states one pick for each record,
+named by the object identifier of the proxy and the zero-based index of the
+record. A record that does not state a surface is a pick without geometry. A
+record of an edge or a vertex leaves the face selection unread. A face
+selection is complete when every record states a surface and the number of
+records equals the stored count.
 
 A proxy that selects several edges holds one geometry class identifier and one
 geometry record for each edge, one after the other. Each record is one selected
@@ -1304,6 +1473,14 @@ object stores:
 | 106 | `u32` identifier of the `CLSID_JMPart` object with function `JMFastPatternFunction` |
 | 337 | `u32` identifier of the seed feature |
 
+An older group form stores both identifiers later. The decoder uses it when
+offset 107, and not offset 106, names the pattern part (§4.2):
+
+| Offset | Field |
+| ---: | --- |
+| 107 | `u32` identifier of the pattern part |
+| 339 | `u32` identifier of the seed feature |
+
 The profile of the `JMFastPatternFunction` object (§5.3) has one
 `CLSID_JPattern2d` member.
 
@@ -1319,6 +1496,13 @@ occurrence of the GUID `{0145EEC0-1602-11CE-B7EE-08003601E53B}` in it. With
 | `E` + 34 | `f64` first spacing, or the angle between instances |
 | `E` + 42 | `f64` second spacing |
 
+An older object of class `Rectangular Pattern Object` can store each of these
+fields 8 bytes earlier: the kind at `E` + 6, the counts at `E` + 18 and
+`E` + 22, and the spacings at `E` + 26 and `E` + 34. The decoder uses this form
+only when the word at `E` + 14 is not a pattern kind and the word at `E` + 6 is
+`2`. This class name does not state the kind: a circular pattern uses it too.
+The rectangular kind of the earlier form is not read. `feature.legacy-operands-assumed` applies.
+
 The `CLSID_JPattern2d` object references its sketch geometry by
 `u32` triples of `0x10`, `0x80000000` and an object identifier. A
 rectangular pattern references four `CLSID_JLine2d` objects that run round
@@ -1326,6 +1510,8 @@ the rectangle from the first instance to the last. The first line runs from
 the seed position along the first direction. The second line runs along the
 second direction. The first count and spacing apply along the first
 direction, and the second count and spacing along the second direction.
+A second count of `1` with a second spacing of zero states one row: the
+pattern has no second run, and a copy of it (§9.14) has the second index `0`.
 
 A circular pattern references one `CLSID_JArc2d` object. Its centre is on
 the pattern axis, which is normal to the profile plane. The first count is
@@ -1420,13 +1606,35 @@ predecessor. The results are not feature-tree items.
 
 The cluster-0 object of class `References Collection Object` lists the
 occurrences of an assembly document. The `u32` at object offset 16 is the
-occurrence count `n`. `ceil(n / 8)` bytes follow it, then `n` `u32`
-identifiers of `CLSID_JAsmReference` or `JAsmReference` objects, one per occurrence.
-If the count exceeds the available identifiers or any identifier does not
+occurrence count `n`. Each entry holds the `u32` identifier of a
+`CLSID_JAsmReference` or `JAsmReference` object, and can hold the name of that
+occurrence. The `u8` at object offset 15 is the form, which selects the entry
+grammar:
+
+- Form 3 stores `ceil(n / 8)` bitmap bytes at offset 20, then the entries. Bit
+  `i mod 8` of bitmap byte `i / 8` belongs to entry `i`. An entry is the
+  identifier. Where the bit is clear, a `u8` count byte and the name follow.
+  The count byte is four times the byte count of the name with its terminal
+  zero byte; `0` states no name. Where the bit is set, the entry stores no
+  count byte and no name.
+- Form 1 stores the entries at offset 20. An entry is a `u32` byte count, the
+  name in that number of bytes with its terminal zero byte, then the
+  identifier. A count of `0` states no name.
+
+The decoder reads another form as form 3 and charges
+`assembly.collection-form-assumed`. A count byte with bit `0x1` or `0x2` set
+does not read. The order of the entries is the order of the occurrences. A name
+that is not ASCII is not transferred and charges
+`assembly.occurrence-name-unread`. An occurrence object that two entries list is
+one occurrence with the name of the first entry. The second entry charges
+`assembly.occurrence-unread`.
+
+If the count exceeds the entries that read or any identifier does not
 resolve to a reference-class object, the occurrence list consists of every
 reference-class object in object-table order. The decoder charges
-`assembly.occurrence-order-assumed` for this reading. Per-identifier losses
-apply when the collection supplies the occurrence list.
+`assembly.occurrence-order-assumed` for this reading. An object that an entry
+names keeps the name of that entry. Per-identifier losses apply when the
+collection supplies the occurrence list.
 
 ### 9.2 Occurrence object
 
@@ -1435,7 +1643,7 @@ A `CLSID_JAsmReference` or `JAsmReference` object stores:
 | Offset | Field |
 | ---: | --- |
 | 14 | `u8` pattern role: `0x20` for the seed of an assembly pattern, `0x40` for a copy of one, `0` otherwise |
-| 16 | `u32` state word: `2` for a grounded occurrence, `4` for an occurrence that is not grounded |
+| 16 | `u32` state word: `2` for a grounded occurrence, `1` or `4` for an occurrence that is not grounded |
 | 113 | `u32` identifier of the `CLSID_JSite` or `JSite` object of the referenced document |
 | 125 | nine `f64`: the rotation `R`, row-major |
 | 197 | three `f64`: the translation `t`, in metres |
@@ -1749,22 +1957,51 @@ suppression state changes bytes 0, 1 and 3 of this word.
 
 ### 9.12 Occurrence visibility
 
-The stream `IOT/Default` of an assembly states which occurrences are hidden.
-It has `108 + 12 m` bytes, where `m` is the number of hidden occurrences. The
-first 104 bytes are a header that states no visibility. The `u32` `m` is at
-offset 104. `m` records of 12 bytes follow, from offset 108:
+The stream `IOT/Default` of an assembly states display states of occurrences.
+The stream is a `u32` form word and one root node. The members of the root node
+are the records of this document. A record is an entry or a node, and a node is
+the record of a subassembly occurrence. The members of a nested node are
+objects of the referenced document.
+
+A form 2 record starts with this head:
 
 | Offset | Field |
 | ---: | --- |
-| 0 | `u32` `0x40000002` |
+| 0 | `u32` flags |
 | 4 | `u32` `0` |
-| 8 | `u32` identifier of a hidden `CLSID_JAsmReference` object (§9.2) |
+| 8 | `u32` object identifier |
 
-An occurrence is hidden if and only if a record names its object. The records
-are in the order of the occurrence list (§9.1). An assembly with no hidden
-occurrence has `m` `0`. Hiding an occurrence leaves its
+A form 1 record has an 8-byte head: the `u32` flags and the `u32` object
+identifier. The object identifier of the root node is `0`; the identifier of
+each other member of the root node is a `CLSID_JAsmReference` or
+`JAsmReference` object (§9.2). These flags are settled:
+
+| Flag | Meaning |
+| ---: | --- |
+| `0x80000000` | the record is a node; clear for an entry |
+| `0x00000002` | the occurrence is hidden |
+| `0x00000001`, `0x00080000` | on an entry, each flag adds one `u32` after the head |
+| `0x00008000` | on an entry, a placement block follows the head and those words |
+
+A placement block has 140 bytes: two `u32` of value `1`, a `u32` identifier and
+sixteen `f64`. It states no visibility. A block with other first words does not
+read.
+
+After the head of a node, form 2 stores a `u32` count `p` and
+`p` property records of 12 bytes, which state no visibility. Form 1 stores no
+property table. In both forms a `u32` member count `m` and `m` records follow.
+
+An occurrence is hidden if and only if a member of the root node names its
+object with the flag `0x00000002`. A record without this flag names a shown
+occurrence. An occurrence that no record names is shown. The records are in the
+order of the occurrence list (§9.1). Hiding an occurrence leaves its
 `CLSID_JAsmReference` object, `JAsmRefAttr`, `JSitesList` and `PSMroots`
 unchanged. The stream `JVisibleData` states no visibility.
+
+The hidden flag of form 1 has the meaning of form 2 by analogy. The decoder
+reads another form as form 2. For each form but 2 it charges
+`assembly.visibility-form-assumed`. A root node that does not fit in the stream
+states no visibility. Bytes after the root node are not read.
 
 ### 9.13 Family of assemblies
 
@@ -1924,14 +2161,23 @@ case. No other path is a primary partition: a stream below a deeper storage,
 a leaf with a non-digit in the index, and a leaf with another extension are
 not. Each stream has its own transmit header and node-index space.
 
+A partition with the path `PARASOLID/CNSTRCT<n>.P_B` has the same envelope and
+node grammar and holds construction bodies (§12.1) apart from the design
+bodies. A document can store it without a primary partition. The decoder
+transfers its bodies as construction bodies. It charges `body.construction` for
+each body with the construction role, and one time for a partition that holds a
+body without that role. These bodies do not enter the count of design bodies
+that §12.2 uses.
+
 Other `.P_B` streams of the storage are partitions of another role:
 `SKETCH.P_B` holds sketch geometry, and `STREAM<n>FLAT<m>.P_B` holds a flat
 pattern. The decoder does not read them. It names them with
 `partition.other-unread`.
 
-A document without a primary partition reports `body.decode-pending` and
-states that no saved body geometry is available. The absence of that stream
-does not prove that the design has no features.
+A document without a primary partition and without a construction partition
+reports `body.decode-pending` and states that no saved body geometry is
+available. The absence of these streams does not prove that the design has no
+features.
 
 `JSitesList` also names document sites. Site storages use the name pattern
 `JSite<n>`. Assembly sites carry reference and physical-property streams,
@@ -2203,12 +2449,55 @@ The face reference must have class `CLSID_JMTopologyProxy`. The distance
 reference must resolve to a finite dimension or scalar through the measure
 reader. A missing or invalid operand leaves the operation unresolved and
 charges `feature.construction-offset-unread`. The feature has unstated
-members when an operand or face membership is unresolved. The
+members when an operand is unresolved or the face selection is incomplete
+(§7.6). An incomplete face selection charges `feature.selection-unread`. The
 reader retains the source and proxy as a native selection. It reads the
 dimension in metres as the offset distance along the surface normals and
 the operation as a copy offset. This reading charges
-`feature.construction-offset-assumed`: face membership, direction selection
-and output closure remain unresolved.
+`feature.construction-offset-assumed`: the output closure remains unresolved,
+and so does face membership when the face selection is incomplete.
+
+A construction object with the counted ASCII function name
+`JMExtrudedSurfaceAssocFunc` stores an extruded surface. These slots hold
+object identifiers of the surface:
+
+| Offset after name | Field |
+| ---: | --- |
+| 72 | surface profile (§5.3) |
+| 100 | surface extent kind `Double Value Object` |
+| 128 | surface side `Double Value Object` |
+| 156 | surface depth dimension |
+
+The decoder reads extent kind `13` only. Side `1`, `2` and `3` have the
+meaning of the extent side of a protrusion (§6.2), and side `3` states the
+total depth of both sides. The depth slot names a `CLSID_JDim` or a
+`Double Value Object`, and the depth is in metres. The depth slot is not the
+depth slot of a protrusion (§6.1). The decoder reads the operation as an
+extrusion of the profile into a sheet body of its own and charges
+`feature.construction-extrude-assumed`. An unread operand leaves the operation
+unresolved, marks the feature members unstated and charges
+`feature.construction-extrude-unread`.
+
+A construction object with the counted ASCII function name
+`JMIntersectionCurveAssocFunc` stores the curve where the faces of two
+features meet. These slots hold object identifiers of topology proxies:
+
+| Offset after name | Field |
+| ---: | --- |
+| 68 | first face set proxy |
+| 96 | second face set proxy |
+
+Each proxy holds the counted ASCII name `JMGetAllFacesOfFeature`. The `u32`
+identifier at 22 bytes after that name, which includes its zero byte, names the
+feature whose faces the proxy selects. The decoder reads the operation as the
+intersection of the results of the two features and charges
+`feature.construction-intersection-assumed`. The two features are different
+steps before the curve. A proxy that does not state this leaves the operation
+unresolved, marks the feature members unstated and charges
+`feature.construction-intersection-unread`.
+
+An extruded surface and an intersection curve add no design body and change
+none.
 
 ### 12.2 Body entries of PartsLiteData
 
@@ -2282,8 +2571,8 @@ The decoder states this target when no feature is rolled back and one of these
 conditions holds:
 
 - The stream has one body entry and its kind is 1.
-- The stream has no body entry, and the document stores one body, in one
-  region, without the construction role.
+- The stream has no body entry, and the primary partitions (§10) store one
+  body, in one region, without the construction role.
 
 The creator is the first active listed feature that can change a body. It is a
 protrusion, base tab or base contour flange. The feature name of a body entry
@@ -3074,6 +3363,7 @@ these object identifiers after the end of its function name:
 | Bytes after the name | Object |
 | ---: | --- |
 | 68 | the `CLSID_JProfile` open profile (§5.3) |
+| 96 | `Double Value Object` sheet thickness |
 | 124 | `Double Value Object` thickness side |
 | 152 | `Double Value Object` extent kind, `13` for a finite extent (§6.2) |
 | 180 | `Double Value Object` projection side |
@@ -3086,12 +3376,8 @@ flange against the profile normal, `2` along it, and `3` to both sides of the
 profile plane. The extent distance is the distance from the profile plane for
 a one-sided extent and the total extent for the symmetric extent `3`.
 
-The thickness side at offset 124 is `1` or `2`. It selects the side of the
-open profile on which the sheet thickness lies: value `2` places the
-thickness on the other side of the profile from value `1`. The thickness side
-and the projection side are independent: each of the four combinations of
-thickness side `1` or `2` with projection side `1` or `2` is stored, and
-projection side `3` is stored with either thickness side.
+The thickness side at offset 124 is `1` or `2`. It selects the side of the open
+profile on which the thickness lies.
 
 The decoder resolves the stored profile identifier to a sketch owned by the
 feature or to a listed standalone sketch. It states a readable profile, inside
@@ -3099,7 +3385,33 @@ bend radius and finite extent as a typed contour flange. The extent amount is
 always positive. Projection side `1` puts it at the start of the span, against
 the profile normal, side `2` at the end, along the normal, and side `3` gives a
 symmetric total amount.
-The stored scalar fields also remain native options. Thickness side, neutral
+
+The decoder states a one-sided thickness, with the side relative to the
+direction of the first curve of the sketch. The value is the sheet thickness at
+offset 96.
+
+The decoder assumes that the member list of the profile (§5.1) gives the
+direction of a walk along the open chain of lines, arcs and elliptical arcs,
+and that value `1` is the left of the walk, with the profile normal towards the viewer, and value
+`2` the right (DR-4247). It assumes that the projection side does not change the
+thickness side. The start of the walk is read in this way:
+
+- The walk starts at the free end of the first listed member and goes towards
+  the other members.
+- When the profile has one member, the walk follows its stored direction.
+- When the first listed member has a neighbour at each end, the walk goes
+  towards the neighbour that is listed first.
+
+The decoder charges `sheet-metal.contour-thickness-assumed` for each stated
+thickness side. It charges the code also when the slot at offset 96 does not
+read and the value is the thickness of the sheet-metal rule (§15.1). Without a
+rule, the value stays unstated with `sheet-metal.contour-flange-unread`.
+
+A closed or branched profile, separate chains, an unread member or a curve that
+is not a line, an arc or an elliptical arc leaves the side unstated with
+`sheet-metal.contour-flange-unread`.
+
+The stored scalar fields also remain native options. Neutral
 factor, relief and width semantics remain incomplete and retain
 `sheet-metal.contour-flange-unread`. A field that does not read adds the same
 loss code and names the field.

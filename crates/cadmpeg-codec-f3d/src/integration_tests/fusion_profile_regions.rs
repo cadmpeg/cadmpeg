@@ -6,6 +6,7 @@ use std::io::Cursor;
 
 use cadmpeg_ir::{Codec, DecodeOptions};
 
+use crate::loss::F3dLossCode;
 use crate::test_support::design_facts::{feature, operation, picks, rows, wire};
 use crate::F3dCodec;
 
@@ -77,4 +78,41 @@ fn a_selected_region_with_a_hole_keeps_its_hole() {
         ),
         [1],
     );
+}
+
+/// Fusion lists these profiles of each Extrude, and the volume of its body is
+/// their area times the distance.
+#[test]
+fn the_stored_rings_of_a_fusion_extrude_state_its_profiles_without_an_assumption() {
+    let cases: [(&[u8], &[usize]); 2] = [
+        // The Sketch gained a circle around the hole of the picked region.
+        (
+            include_bytes!("../../../../corpus/f3d/region_loop_added_later.f3d"),
+            &[1, 1],
+        ),
+        // Three of the four cells of a rectangle.
+        (
+            include_bytes!("../../../../corpus/f3d/region_three_of_four_cells.f3d"),
+            &[0, 0, 0],
+        ),
+    ];
+    for (bytes, holes) in cases {
+        assert_eq!(region_holes(bytes, "Extrude1"), holes);
+        let result = F3dCodec
+            .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
+            .expect("decode the corpus file");
+        for code in [
+            F3dLossCode::FeatureProfileRegionDivisionAssumed,
+            F3dLossCode::FeatureProfileRegionUnresolved,
+        ] {
+            assert!(
+                !result
+                    .report()
+                    .losses
+                    .iter()
+                    .any(|loss| loss.code == code.kind()),
+                "{code:?}"
+            );
+        }
+    }
 }

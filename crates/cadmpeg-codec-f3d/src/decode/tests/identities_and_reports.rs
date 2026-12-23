@@ -195,6 +195,37 @@ fn archive_entries_do_not_hide_new_model_entities() {
     });
 }
 
+/// The compaction of the native arenas drops the component paths before the
+/// operation tables are read against them.
+#[test]
+fn every_native_compaction_keeps_the_component_paths_for_the_operation_tables() {
+    use crate::decode::NativeCompact;
+    let bytes = include_bytes!("../../../../../corpus/f3d/occurrence_moved_uncaptured.f3d");
+    crate::test_support::with_decode_context(|ctx| {
+        let scan =
+            crate::container::scan(ctx, cadmpeg_core::decode::View::over_retained(bytes)).unwrap();
+        for compact in [
+            NativeCompact::Off,
+            NativeCompact::Standalone,
+            NativeCompact::ArchiveMember,
+        ] {
+            let decoded = super::super::decode_scanned_document(
+                ctx,
+                cadmpeg_ir::codec::Codec::native_token(&crate::F3dCodec),
+                &scan,
+                crate::report::ReportScope::Standalone,
+                std::collections::BTreeMap::new(),
+                compact,
+            )
+            .unwrap();
+            assert!(
+                !decoded.records.component_paths.is_empty(),
+                "{compact:?} drops the component paths"
+            );
+        }
+    });
+}
+
 #[test]
 fn unsupported_parameter_owners_report_a_loss_only_when_present() {
     let mut report = cadmpeg_ir::codec::DecodeBody::new(

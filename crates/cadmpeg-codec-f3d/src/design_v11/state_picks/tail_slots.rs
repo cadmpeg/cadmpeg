@@ -262,7 +262,7 @@ fn operand_tail_nodes(
 }
 
 /// Disambiguate a state pair shared by several histories using scope history
-/// bindings and the solved body-binding blob when available.
+/// bindings and the blob of a solved or history-only body binding.
 fn disambiguated_history_state_pair<'a>(
     body_slots: &'a BodySlotIndex,
     scope_histories: &HashMap<String, String>,
@@ -277,9 +277,7 @@ fn disambiguated_history_state_pair<'a>(
     }
     let consumer_bound = scope_histories.get(&scope.id);
     let pair_blob = pair.and_then(|binding| {
-        binding
-            .body
-            .is_some()
+        (binding.body.is_some() || binding.history_only)
             .then(|| binding.blob_name().strip_prefix("BREP."))
             .flatten()
     });

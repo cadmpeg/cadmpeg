@@ -64,7 +64,7 @@ impl F3zMember {
 /// Most members [`F3zSession::decode_reachable_members`] decodes at once. Each
 /// decode holds its member's expanded entries until it ends, and every result
 /// stays until composition takes it.
-const MEMBER_WORKERS: usize = 4;
+const MEMBER_WORKERS: usize = 8;
 
 /// Most uncompressed member working bytes allowed in flight at once during
 /// parallel member pre-decode so several large members do not collide.

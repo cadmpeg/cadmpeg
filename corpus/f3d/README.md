@@ -36,6 +36,18 @@ Built through the Fusion API in Fusion `2706.1.17` and exported without a cloud 
 | `as_built_rigid_joint.f3d` | Rigid as-built joint between `B:1` and `A:1` |
 | `rigid_group_pair.f3d` | Rigid group of `A:1` and `B:1` |
 
+### Component mirror after the removal of a nested component
+
+Built through the Fusion API in Fusion `2706.1.17` (`mirror_component_with_removed_child.f3d`). Component `Outer` (`20 × 10 × 5 mm` box) holds `Inner` (`6 mm` cube) and `Inner2` (`4 mm` cube). `Inner` is added to the root as `Inner:2`, and `Inner:1` is removed from `Outer`. A component mirror of `Outer:1` across `x = 50 mm` follows.
+
+| Occurrence in Fusion | Volume (mm³) |
+| --- | ---: |
+| `Outer:1` | `1000` |
+| `Outer:1+Inner2:1` | `64` |
+| `Inner:2` | `216` |
+| `Outer(Mirror):1` | `1000` |
+| `Outer(Mirror):1+Inner2(Mirror):1` | `64` |
+
 ### Hidden part in linked design
 
 `hidden_part_in_linked_design.f3z` inserts a linked sub-assembly of three `20 mm` cube components (`a`, `b`, and `c`) into the root twice: once at the origin, where `b` is hidden from the root's browser inside that insertion, and once at `x = 100 mm` with nothing hidden. A linked single-part design is also inserted twice, at `y = −60 mm` and at `(50, −60) mm`, with the second insertion hidden whole. Fusion displays the first sub-assembly with `a` and `c` only, the second with `a`, `b`, and `c`, and the first single part.
@@ -44,7 +56,7 @@ Built through the Fusion API in Fusion `2706.1.17` and exported without a cloud 
 
 ### Profile regions
 
-Built through the Fusion API in Fusion `2704.1.53`. Each file extrudes a nested sketch profile-region selection.
+Built through the Fusion API in Fusion `2704.1.53`; `region_loop_added_later.f3d` and `region_three_of_four_cells.f3d` in `2706.1.17`. Each file extrudes a nested sketch profile-region selection.
 
 | File | Description | API measurements |
 | --- | --- | --- |
@@ -52,6 +64,8 @@ Built through the Fusion API in Fusion `2704.1.53`. Each file extrudes a nested 
 | `region_B.f3d` | One selected region consisting of two arrangement faces | `80.0 mm³` |
 | `region_C.f3d` | One selected region with a hole | `543.4513 mm³` |
 | `region_D.f3d` | Two separate selected regions | `40.0 mm³` |
+| `region_loop_added_later.f3d` | `5 mm` Extrude of a `20 × 10 mm` rectangle without a circle of radius `2 mm`; the Sketch then gained a concentric circle of radius `3 mm`. Fusion lists the regions outside and inside the later circle (`171.7257` and `15.708 mm²`) as the profiles | `937.1681 mm³`, `7 faces` |
+| `region_three_of_four_cells.f3d` | `5 mm` Extrude of three of the four `10 × 10 mm` cells of one Sketch | `1500.0 mm³`, `8 faces` |
 | `strip_cut.f3d` | Cut whose single Sketch-profile operand selects 3 of 5 profiles (`3.0`, `14.61354`, and `2.0 mm²`), followed by a rectangular pattern of the cut | `Extrude1`: `990 mm³`, `6 faces`; cut: `975.38646 mm³`, `10 faces`; pattern: `898.882541 mm³`, `30 faces` |
 
 ### Timeline state
@@ -164,6 +178,16 @@ Each Extrude is New Body, one-sided, `5 mm` along the sketch normal, with a `1 m
 | `thin_extrude_open_chord_crossing_z_side1.f3d` | `(0, 0)` to `(10, 0)` to `(10, 10)` to `(40, 10) mm` | `Side1` | `250` | `x = 0..40`, `y = −1..10 mm` |
 
 ## Body and surface operations
+
+### Hole participant bodies
+
+Built through the Fusion API in Fusion `2706.1.17` for the participant bodies of a `Hole` (DR-4207). Boxes `P1` (`z = 0..10 mm`) and `P2` (`z = −10..0 mm`) both span `x = 0..20`, `y = 0..20 mm`; box `P3` spans `x = 40..60`, `y = 0..20`, `z = 0..10 mm`. A simple hole of diameter `4 mm` and depth `15 mm` with a flat bottom goes down from `(10, 10, 10) mm`. In `hole_participants_edited.f3d` the hole was made with `participantBodies` set to `P1` and `P2`. The timeline marker was then rolled to just before the hole, `participantBodies` was set to `P1`, `P2` and `P3`, and the marker was moved to the end. The API reads back these three participants.
+
+| Body | Volume (mm³) | Faces |
+| --- | ---: | ---: |
+| `P1` | `3874.3363` | 7 |
+| `P2` | `3937.1681` | 8 |
+| `P3` | `4000` | 6 |
 
 ### Removed bodies
 
