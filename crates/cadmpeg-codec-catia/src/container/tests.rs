@@ -1367,6 +1367,41 @@ fn consolidated_record_sources_follow_physical_stream_extents() {
 }
 
 #[test]
+fn an_outer_stream_that_holds_the_nested_container_is_not_a_record_source() {
+    let mut scan = crate::test_support::scan_service(standard_catpart());
+    let nested_sources = super::consolidated_record_sources(&scan);
+    let nested_streams = |scan: &super::ContainerScan<'_>| {
+        crate::test_support::with_service_context(|ctx| {
+            super::logical_record_streams(ctx, scan)
+                .expect("logical sources")
+                .iter()
+                .map(|stream| stream.to_vec())
+                .collect::<Vec<_>>()
+        })
+    };
+    let streams = nested_streams(&scan);
+    let nested = scan.inner.as_ref().expect("nested directory").header_offset;
+    let length = u32::try_from(scan.data.len()).expect("fixture value fits u32");
+    let before = u32::try_from(nested).expect("fixture value fits u32");
+    scan.outer = Some(InnerDir {
+        inner: 0,
+        header_offset: 0,
+        descriptors: vec![
+            test_descriptor("Data", before - 1, length - before + 1),
+            test_descriptor("Metadata", 0, 4),
+        ],
+    });
+
+    let sources = super::consolidated_record_sources(&scan);
+    assert_eq!(sources[0].len(), 1);
+    assert_eq!(sources[0][0].range(), 0..4);
+    assert_eq!(sources[1..], nested_sources);
+    let with_outer = nested_streams(&scan);
+    assert_eq!(with_outer[0], scan.data[..4]);
+    assert_eq!(with_outer[1..], streams);
+}
+
+#[test]
 fn flagged_fbb_marker_is_structural() {
     assert!(crate::container::is_fbb_row(&[
         0xb0, 0x04, 0x04, 0xff, 0x99, 0x1f, 0x1a, 0xd1,
