@@ -64,6 +64,7 @@ mod analytic_partials;
 mod basis;
 mod bezier;
 pub(crate) mod composition_bounds;
+mod contact_track;
 mod depth;
 mod fast_nurbs;
 mod model_surface_point;
@@ -75,11 +76,13 @@ pub(crate) mod projected_curve;
 mod rational;
 mod sketch_offset;
 mod spine_rolling_ball;
+pub(crate) mod surface_clearance;
 mod surface_local;
 pub use spine_rolling_ball::with_section_memo;
 pub use spine_rolling_ball::{
     exact_blend_cap_point, exact_blend_rail_point, exact_intersection_point,
     spine_rolling_ball_domain, support_geometry, surface_intersection_point_near, SectionSupport,
+    SmoothChart,
 };
 mod sweep_law;
 #[cfg(test)]
@@ -87,6 +90,7 @@ mod test_support;
 use admission::EvaluationRefusal;
 use analytic_partials::{analytic_surface_partials, analytic_surface_second_partials};
 use basis::fill_bspline_basis;
+use contact_track::{variable_blend_contact_track, ContactTrack, TrackOrder};
 use depth::{ModelEvaluationDepthGuard, ModelEvaluationIdentity};
 use near_point::{
     nurbs_surface_parameter_near_point_keeping, nurbs_surface_point_paid_only,
@@ -7171,111 +7175,6 @@ fn unit_cross_direction(
     first.cross(second).unit().ok_or(EvaluationFailure::NoValue)
 }
 
-/// The contact track of a blend side at a parameter: the support's point
-/// with its first partials, the side pcurve's tangent, and the derivative of
-/// the support's unit normal along the track, each derivative with its own
-/// outcome.
-#[derive(Clone, Copy)]
-struct ContactTrack {
-    support: SurfaceFirstOrder,
-    uv_tangent: Result<FinitePoint2, EvaluationFailure<()>>,
-    normal_derivative: Result<Vector3, EvaluationFailure<()>>,
-}
-
-impl ContactTrack {
-    /// The support point.
-    fn point(&self) -> Point3 {
-        self.support.point.get()
-    }
-
-    /// The support's unit normal: a degenerate normal has no direction.
-    fn normal(&self) -> Result<Vector3, EvaluationFailure<()>> {
-        let [du, dv] = self.support.first?;
-        let cross = du.get().cross(dv.get());
-        if cross.is_finite() {
-            unit_direction(cross)
-        } else {
-            unit_cross_direction(du, dv)
-        }
-    }
-
-    /// The track tangent: the pcurve tangent carried by the support's first
-    /// partials.
-    fn tangent(&self) -> Result<Vector3, EvaluationFailure<()>> {
-        let uv_tangent = self.uv_tangent?;
-        let [du, dv] = self.support.first?;
-        Ok(vector_sum(&[
-            (uv_tangent.u, du.get()),
-            (uv_tangent.v, dv.get()),
-        ]))
-    }
-}
-
-/// The contact track of a blend side at `parameter`, or why its support
-/// point has none. A side without a support or pcurve, and a pcurve without
-/// a point there, have no value. The track's derivatives state their own
-/// outcomes.
-fn variable_blend_contact_track(
-    admission: admission::EvaluationAdmission<'_, '_>,
-    index: &crate::index::ModelIndex<'_>,
-    side: &crate::geometry::blends::RollingBallSide<
-        crate::ids::SurfaceId,
-        crate::ids::CurveId,
-        PcurveGeometry,
-        FiniteReal,
-        FinitePoint3,
-    >,
-    parameter: f64,
-) -> Result<ContactTrack, EvaluationFailure<()>> {
-    let no_value = EvaluationFailure::NoValue;
-    let surface = &side.surface.as_ref().ok_or(no_value)?.surface;
-    let pcurve = side.pcurve.as_ref().ok_or(no_value)?;
-    // A non-finite offset-pcurve point is evaluated on its support as a
-    // finite one is.
-    let uv = match crate::eval::decode::pcurve_uv(admission, pcurve, parameter) {
-        Ok(uv) => uv.get(),
-        Err(EvaluationFailure::NonFinite(uv)) => uv,
-        Err(EvaluationFailure::NoValue) => return Err(no_value),
-        Err(EvaluationFailure::WorkExhausted) => return Err(EvaluationFailure::WorkExhausted),
-        Err(EvaluationFailure::ResourceLimit(limit)) => {
-            return Err(EvaluationFailure::ResourceLimit(limit))
-        }
-    };
-    let support = model_surface_first_order_by_id(admission, index, surface, uv.u, uv.v)
-        .map_err(|failure| failure.map(|_| ()))?;
-    let uv_tangent =
-        pcurve_tangent(admission, pcurve, parameter).map_err(|failure| failure.map(|_| ()));
-    if let Some(refusal) = refusal_of(&uv_tangent) {
-        return Err(refusal.into());
-    }
-    let normal_derivative = uv_tangent.and_then(|uv_tangent| {
-        let support = model_surface_second_partials_by_id(admission, index, surface, uv.u, uv.v)
-            .map_err(|failure| failure.map(|_| ()))?;
-        let [du, dv, duu, duv, dvv] = FiniteVector3::raw_array([
-            support.du,
-            support.dv,
-            support.duu,
-            support.duv,
-            support.dvv,
-        ]);
-        let du_along = vector_sum(&[(uv_tangent.u, duu), (uv_tangent.v, duv)]);
-        let dv_along = vector_sum(&[(uv_tangent.u, duv), (uv_tangent.v, dvv)]);
-        let normal = admit_derivative(du.cross(dv))?;
-        let normal_derivative = admit_derivative(du_along.cross(dv) + du.cross(dv_along));
-        let (_, derivative) = unit_vector_with_derivative(normal, normal_derivative)
-            .ok_or(EvaluationFailure::NoValue)?;
-        derivative
-    });
-    if let Some(refusal) = refusal_of(&normal_derivative) {
-        return Err(refusal.into());
-    }
-    Ok(ContactTrack {
-        support,
-        uv_tangent,
-        normal_derivative,
-    })
-}
-
 fn cacheless_variable_blend_domain_contains(
     payload: &crate::geometry::surface_payloads::VariableBlendSurfacePayload,
     u: FiniteReal,
@@ -7384,6 +7283,7 @@ fn cacheless_ruled_variable_blend_tracks(
     payload: &crate::geometry::surface_payloads::VariableBlendSurfacePayload,
     u: f64,
     v: f64,
+    order: TrackOrder,
 ) -> Result<[ContactTrack; 2], EvaluationFailure<()>> {
     let construction = payload.construction();
     let no_value = EvaluationFailure::NoValue;
@@ -7403,8 +7303,8 @@ fn cacheless_ruled_variable_blend_tracks(
         }
     }
     Ok([
-        variable_blend_contact_track(admission, index, &construction.sides[0], v)?,
-        variable_blend_contact_track(admission, index, &construction.sides[1], v)?,
+        variable_blend_contact_track(admission, index, &construction.sides[0], v, order)?,
+        variable_blend_contact_track(admission, index, &construction.sides[1], v, order)?,
     ])
 }
 
@@ -7417,7 +7317,8 @@ fn cacheless_ruled_variable_blend_point(
     u: f64,
     v: f64,
 ) -> Result<Point3, EvaluationFailure<()>> {
-    let [first, second] = cacheless_ruled_variable_blend_tracks(admission, index, payload, u, v)?;
+    let [first, second] =
+        cacheless_ruled_variable_blend_tracks(admission, index, payload, u, v, TrackOrder::Point)?;
     Ok(offset(
         first.point(),
         &[(u, point_displacement(second.point(), first.point()))],
@@ -7433,8 +7334,9 @@ fn cacheless_ruled_variable_blend_first_order(
     u: f64,
     v: f64,
 ) -> Result<SurfaceFirstOrder, EvaluationFailure<Point3>> {
-    let [first, second] = cacheless_ruled_variable_blend_tracks(admission, index, payload, u, v)
-        .map_err(|failure| failure.map(|()| UNREACHED_POINT))?;
+    let [first, second] =
+        cacheless_ruled_variable_blend_tracks(admission, index, payload, u, v, TrackOrder::Tangent)
+            .map_err(|failure| failure.map(|()| UNREACHED_POINT))?;
     let chord = point_displacement(second.point(), first.point());
     let point = admit_point(offset(first.point(), &[(u, chord)]))?;
     let tangents = first
@@ -7612,6 +7514,7 @@ fn circular_variable_blend_tracks(
     payload: &crate::geometry::surface_payloads::VariableBlendSurfacePayload,
     u: f64,
     v: f64,
+    order: TrackOrder,
 ) -> Result<[ContactTrack; 2], EvaluationFailure<()>> {
     let construction = payload.construction();
     let (finite_u, finite_v) = blend_parameters(u, v)?;
@@ -7619,8 +7522,8 @@ fn circular_variable_blend_tracks(
         return Err(EvaluationFailure::NoValue);
     }
     Ok([
-        variable_blend_contact_track(admission, index, &construction.sides[0], v)?,
-        variable_blend_contact_track(admission, index, &construction.sides[1], v)?,
+        variable_blend_contact_track(admission, index, &construction.sides[0], v, order)?,
+        variable_blend_contact_track(admission, index, &construction.sides[1], v, order)?,
     ])
 }
 
@@ -7631,7 +7534,8 @@ fn cacheless_circular_variable_blend_point(
     u: f64,
     v: f64,
 ) -> Result<Point3, EvaluationFailure<()>> {
-    let tracks = circular_variable_blend_tracks(admission, index, payload, u, v)?;
+    let tracks =
+        circular_variable_blend_tracks(admission, index, payload, u, v, TrackOrder::Point)?;
     if u == 0.0 {
         return Ok(tracks[0].point());
     }
@@ -7829,8 +7733,10 @@ fn cacheless_constant_rolling_ball_section(
             return Err(no_value);
         }
     }
-    let first = variable_blend_contact_track(admission, index, &native.sides[0], v)?;
-    let second = variable_blend_contact_track(admission, index, &native.sides[1], v)?;
+    let first =
+        variable_blend_contact_track(admission, index, &native.sides[0], v, TrackOrder::Tangent)?;
+    let second =
+        variable_blend_contact_track(admission, index, &native.sides[1], v, TrackOrder::Tangent)?;
     let (center, center_tangent) =
         match model_curve_differential_by_id(admission, index, &native.slice, v) {
             Ok(differential) => (
@@ -7892,8 +7798,15 @@ fn cacheless_circular_variable_blend_first_order(
     v: f64,
 ) -> Result<SurfaceFirstOrder, EvaluationFailure<Point3>> {
     let unreached = |failure: EvaluationFailure<()>| failure.map(|()| UNREACHED_POINT);
-    let tracks =
-        circular_variable_blend_tracks(admission, index, payload, u, v).map_err(unreached)?;
+    let tracks = circular_variable_blend_tracks(
+        admission,
+        index,
+        payload,
+        u,
+        v,
+        TrackOrder::NormalDerivative,
+    )
+    .map_err(unreached)?;
     let section = cacheless_circular_variable_blend_section(
         admission,
         index,

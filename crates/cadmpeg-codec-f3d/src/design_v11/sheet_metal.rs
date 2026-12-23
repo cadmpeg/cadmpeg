@@ -10,8 +10,9 @@ use cadmpeg_ir::design::feature::FeatureOperation;
 use cadmpeg_ir::design::ids::ParameterId;
 use cadmpeg_ir::design::ids::SheetMetalRuleId;
 use cadmpeg_ir::design::ops::sheet_metal::{
-    BendAllowance, BendPosition, BendSet, BendSpec, Flange, FlangeHeight, FlangeWidth, HeightDatum,
-    Hem, HemForm, HemSide, NormalSide, RadiusSide, SheetMetal, SheetMetalKind, SheetMetalRule,
+    BendAllowance, BendPosition, BendSet, BendSpec, BendZone, Flange, FlangeHeight, FlangeWidth,
+    HeightDatum, Hem, HemForm, HemSide, NormalSide, RadiusSide, SheetMetal, SheetMetalKind,
+    SheetMetalRule,
 };
 use cadmpeg_ir::design::options::{NativeOption, NativeOptions};
 use cadmpeg_ir::design::parameter::{DesignParameter, ParameterValue};
@@ -35,7 +36,9 @@ use crate::records::feature::sheet_metal::contour::DesignContourFlangeOperation;
 use crate::records::feature::sheet_metal::edge::{
     DesignEdgeFlangeScope, DesignReferenceEdgeFlange, DesignReferenceFlangeEdge,
 };
-use crate::records::feature::sheet_metal::fold::{DesignRefoldOperation, DesignUnfoldOperation};
+use crate::records::feature::sheet_metal::fold::{
+    DesignBendLine, DesignRefoldOperation, DesignUnfoldOperation,
+};
 use crate::records::feature::sheet_metal::{
     DesignBendPosition, DesignEdgeFlangeHeightExtent, DesignEdgeFlangeOperation,
     DesignEdgeFlangeShape, DesignEdgeFlangeWidthParameterSource, DesignFlangeSide,
@@ -43,6 +46,7 @@ use crate::records::feature::sheet_metal::{
 };
 use crate::records::identity::Located;
 use crate::records::sheet_metal_settings::DesignSheetMetalSettings;
+use crate::records::topology::construction::DesignConstructionOperandGroup;
 use crate::records::topology::extrude_selection::DesignOperandRole;
 
 /// The rules that the settings records name.
@@ -1222,23 +1226,127 @@ pub(super) fn refold(
     sheet_metal(SheetMetalKind::Refold { bends: None }, native_options)
 }
 
+/// The bend-line record that names the line group `line`.
+fn bend_line_of<'a>(
+    line: &DesignConstructionOperandGroup,
+    links: &'a [DesignBendLine],
+) -> Option<&'a DesignBendLine> {
+    links
+        .iter()
+        .find(|link| link.line_group.value == line.record_index)
+}
+
+/// Where the bend lies against its lines, where the bend-line record of every
+/// line stores the same known position.
+fn bend_zone(lines: &[&DesignConstructionOperandGroup], source: &Source<'_>) -> Option<BendZone> {
+    let links = &source.scope.bend_operation()?.lines;
+    let mut zones = lines.iter().map(|line| {
+        bend_line_of(line, links).and_then(|link| match link.line_position.value {
+            0 => Some(BendZone::MovingSide),
+            1 => Some(BendZone::Centered),
+            2 => Some(BendZone::FixedSide),
+            _ => None,
+        })
+    });
+    let first = zones.next()??;
+    zones.all(|zone| zone == Some(first)).then_some(first)
+}
+
+/// The angle that the bend-line record of each line names, where every line has
+/// one member and one record.
+fn linked_angles<'a>(
+    lines: &[&DesignConstructionOperandGroup],
+    source: &Source<'a>,
+) -> Option<Vec<&'a DesignParameter>> {
+    let kind = ValueKind::Quantity(Quantity::ANGLE);
+    let links = &source.scope.bend_operation()?.lines;
+    if links.len() != lines.len() {
+        return None;
+    }
+    lines
+        .iter()
+        .map(|line| {
+            let [_] = line.members() else {
+                return None;
+            };
+            let link = bend_line_of(line, links)?;
+            source
+                .owner(link.angle_owner.value, &kind)
+                .filter(|parameter| pattern::has_role(parameter, "BendAngle"))
+        })
+        .collect()
+}
+
+/// The angle of each line of the bend, where every line group has one member and
+/// is followed by one angle owner before the next line group.
+fn tabled_angles<'a>(
+    lines: &[&DesignConstructionOperandGroup],
+    source: &Source<'a>,
+) -> Option<Vec<&'a DesignParameter>> {
+    let kind = ValueKind::Quantity(Quantity::ANGLE);
+    let references = source.scope.reference_members();
+    lines
+        .iter()
+        .map(|line| {
+            let [_] = line.members() else {
+                return None;
+            };
+            let mut owned = references
+                .values()
+                .skip_while(|record| **record != line.record_index)
+                .skip(1)
+                .take_while(|record| lines.iter().all(|other| other.record_index != **record))
+                .filter_map(|record| source.owner(*record, &kind))
+                .filter(|parameter| pattern::has_role(parameter, "BendAngle"));
+            let angle = owned.next()?;
+            owned.next().is_none().then_some(angle)
+        })
+        .collect()
+}
+
+/// The angle of each of several lines, one of `angles` for each. The bend-line
+/// records name it. Where they do not, or where the reference table shows
+/// another one, the table gives it.
+fn line_angles<'a>(
+    lines: &[&DesignConstructionOperandGroup],
+    angles: &[&DesignParameter],
+    source: &mut Source<'a>,
+) -> Option<Vec<&'a DesignParameter>> {
+    let complete = |found: &Vec<&DesignParameter>| found.len() == angles.len();
+    let linked = linked_angles(lines, source).filter(complete);
+    let Some(tabled) = tabled_angles(lines, source).filter(complete) else {
+        return linked;
+    };
+    let agrees = linked.is_some_and(|linked| {
+        let ids = linked.iter().map(|parameter| &parameter.id);
+        ids.eq(tabled.iter().map(|parameter| &parameter.id))
+    });
+    if !agrees {
+        source.assume(
+            F3dLossCode::BendLineOwnerOrderAssumed,
+            "no bend-line records that agree with the reference table name the angle of each line, and each angle is taken as that of the line group before it (SM-01)",
+        );
+    }
+    Some(tabled)
+}
+
 /// A bend along the lines of its line groups. The angle of one line is typed
-/// where it is positive.
+/// where it is positive. The angles of several lines are listed in the order of
+/// `f3d:bend_lines`, because the typed selection has no order.
 pub(super) fn bend(source: &mut Source<'_>) -> FeatureOperation {
     let mut native_options = NativeOptions::new();
+    let is_line = |role| role == DesignOperandRole::ROLE_0X21;
     let lines = source
         .read
         .groups(source.scope)
         .iter()
-        .filter(|group| group.role() == DesignOperandRole::ROLE_0X21)
-        .count();
-    let line = source.role_members(
-        |role| role == DesignOperandRole::ROLE_0X21,
-        "the bend lines",
-    );
+        .copied()
+        .filter(|group| is_line(group.role()))
+        .collect::<Vec<_>>();
+    let line = source.role_members(is_line, "the bend lines");
     let angles = source.roles("BendAngle", &ValueKind::Quantity(Quantity::ANGLE));
     let angle = match angles.as_slice() {
-        [angle] if lines == 1 && states(angle, |value| value > 0.0) => {
+        [angle] if lines.len() == 1 && states(angle, |value| value > 0.0) => {
             Some(Dimension::Parameter(angle.id.clone()))
         }
         [] => {
@@ -1246,10 +1354,24 @@ pub(super) fn bend(source: &mut Source<'_>) -> FeatureOperation {
             None
         }
         angles => {
+            let paired = (lines.len() > 1)
+                .then(|| line_angles(&lines, angles, source))
+                .flatten();
+            if paired.is_some() {
+                let ordered = source.role_members(is_line, "the bend lines");
+                native_options.insert(
+                    cadmpeg_ir::codec_name!("f3d:bend_lines"),
+                    NativeOption::OrderedSelection(ordered),
+                );
+            } else if lines.len() > 1 {
+                source.unstated("the line of each angle");
+            }
             native_options.insert(
                 cadmpeg_ir::codec_name!("f3d:bend_angle"),
                 NativeOption::List(
-                    angles
+                    paired
+                        .as_deref()
+                        .unwrap_or(angles)
                         .iter()
                         .map(|angle| NativeOption::Angle(Dimension::Parameter(angle.id.clone())))
                         .collect(),
@@ -1268,6 +1390,10 @@ pub(super) fn bend(source: &mut Source<'_>) -> FeatureOperation {
             None
         }
     };
+    let zone = bend_zone(&lines, source);
+    if zone.is_none() {
+        source.unstated("the position of the lines in the bend");
+    }
     let stationary = source.group(DesignOperandRole::ROLE_0X10);
     native_options.insert(
         cadmpeg_ir::codec_name!("f3d:bend_stationary"),
@@ -1286,7 +1412,7 @@ pub(super) fn bend(source: &mut Source<'_>) -> FeatureOperation {
             radius,
             radius_side: Some(RadiusSide::Inside),
             flat_length: None,
-            zone: None,
+            zone,
             line_face: None,
             fixed_side: None,
         },

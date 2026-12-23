@@ -190,9 +190,10 @@ def check_schema(path: Path, lines: list[str]) -> list[str]:
     return failures
 
 
-def check(path: Path) -> list[str]:
+def check(path: Path, specs=None) -> list[str]:
     failures: list[str] = []
-    specs: dict[str, dict[str, list[str]]] = {}
+    if specs is None:
+        specs = {}
     lines = path.read_text(encoding="utf-8").split("\n")
 
     for number, text in enumerate(lines, 1):
@@ -303,8 +304,9 @@ def main(argv: list[str]) -> int:
     ]
 
     failures: list[str] = []
+    specs: dict[str, dict[str, list[str]]] = {}
     for path in paths:
-        failures.extend(check(path))
+        failures.extend(check(path, specs))
     failures.extend(check_citations(documents))
 
     for failure in failures:
