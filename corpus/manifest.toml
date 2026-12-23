@@ -3754,6 +3754,18 @@ sha256 = "82b4ee9c6a8756c7855817efde9c6b00e43fbc79b2fe0394bbcd5eccbb991e17"
 notes = "AP214 export of Assembly_nested_moved.ics from IronCAD; Outer is the root product and holds PartC and Inner."
 
 [[file]]
+filename = "f3d/extrude_distance_then_face.f3d"
+format = "f3d"
+dialect = "f3d:manifest-3-2-0-0"
+author = "ZorbaTHut"
+authoring_app = "Autodesk Fusion"
+authoring_app_version = "2706.1.17"
+acquisition_date = "2026-12-22"
+license = "CC0-1.0"
+sha256 = "219f5281149e2df22adfd9fd50986f584c95752e673ca21ac13d51a025530329"
+notes = "CC0 Fusion API save. A 40 x 30 x 10 mm box, then a two-sided New Body Extrude of a 10 x 10 mm rectangle on its top face: side one 3 mm along +Z, side two to the bottom face of the box. The new body spans z 0 to z 13, 1300 mm³."
+
+[[file]]
 filename = "f3d/extrude_two_sided_signs.f3d"
 format = "f3d"
 dialect = "f3d:manifest-3-2-0-0"

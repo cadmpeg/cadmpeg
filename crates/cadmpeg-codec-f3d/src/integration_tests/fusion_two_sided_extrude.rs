@@ -1,12 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
-//! A CC0 Fusion save of two-sided distance Extrudes with every sign pair of
-//! their side distances, wall-thickness Extrudes, and a drafted Extrude.
+//! CC0 Fusion saves of two-sided Extrudes: distances with every sign pair,
+//! wall-thickness Extrudes, a drafted Extrude, and a distance with a face
+//! target.
 
 use std::io::Cursor;
 
 use cadmpeg_ir::{Codec, DecodeOptions};
 
-use crate::test_support::design_facts::{feature, operation, scalar, wire};
+use crate::test_support::design_facts::{feature, operation, picks, scalar, wire};
 use crate::F3dCodec;
 
 fn decoded() -> serde_json::Value {
@@ -58,6 +59,31 @@ fn two_sided_distances_of_every_sign_pair_span_the_final_bodies() {
             "{name}: {low}..{high}, expected {expected:?}: {extrude}"
         );
     }
+}
+
+/// Side one is 3 mm along +Z from the top face of a 10 mm block, and side two
+/// ends at the bottom face.
+#[test]
+fn a_distance_and_a_face_target_end_the_two_sides() {
+    let bytes = include_bytes!("../../../../corpus/f3d/extrude_distance_then_face.f3d");
+    let result = F3dCodec
+        .decode(&mut Cursor::new(&bytes[..]), &DecodeOptions::default())
+        .expect("decode the corpus file");
+    let validation = cadmpeg_ir::validate_neutral(result.ir()).unwrap();
+    assert!(validation.is_ok(), "{validation:#?}");
+    let ir = wire(result.ir());
+    let extrude = operation(feature(&ir, "Extrude2"), "extrude");
+    assert_eq!(extrude["direction"]["reversed"]["value"], false);
+    let span = &extrude["span"];
+    assert_eq!(span["end"]["kind"], "amount", "{extrude}");
+    assert!((scalar(&ir, &span["end"]["value"]) - 3.0).abs() < 1e-9);
+    assert_eq!(span["start"]["kind"], "to_geometry", "{extrude}");
+    let [face] = picks(&span["start"]["value"]["target"]) else {
+        panic!("one target face: {extrude}");
+    };
+    let surface = &face["witness"]["surface"];
+    assert_eq!(surface["kind"], "plane", "{face}");
+    assert_eq!(surface["origin"]["z"], 0.0, "{face}");
 }
 
 /// Draft and wall thickness are native options of a typed Extrude that does

@@ -1562,7 +1562,9 @@ fn exact_current_extrude_prologue_with(
         let taper_at = second_side_extent_offset.checked_add(
             target_payload::SECOND_SIDE_TAPER_REFERENCE - target_payload::SECOND_SIDE_EXTENT,
         )?;
-        let offset_end = offset_at.checked_add(11)?;
+        let target_word_at = second_side_extent_offset.checked_add(
+            target_payload::SECOND_SIDE_TARGET_WORD - target_payload::SECOND_SIDE_EXTENT,
+        )?;
         let taper_end = taper_at.checked_add(11)?;
         let control = *bytes.get(second_side_extent_offset.checked_add(4)?)?;
         (View::u32_le_at(
@@ -1570,7 +1572,7 @@ fn exact_current_extrude_prologue_with(
             first_side_extent_offset.checked_add(extrude_extent_pair::TARGET_OPTION)?,
         ) == Some(1)
             && matches!(control, 0 | 1)
-            && bytes.get(offset_end..taper_at) == Some(&[0; 4])
+            && matches!(View::u32_le_at(bytes, target_word_at), Some(0 | 1))
             && taper_end <= reference_count_at
             && [offset_at, taper_at].into_iter().all(|at| {
                 marked_record_reference(bytes, at)

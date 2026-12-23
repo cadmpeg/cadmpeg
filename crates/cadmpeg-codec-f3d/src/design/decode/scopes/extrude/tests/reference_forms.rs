@@ -146,6 +146,16 @@ fn reference_aware_two_sided_extents_keep_side_specific_references() {
         Some(DesignExtrudeExtent::TwoSidedDistanceToFace)
     );
     assert_eq!(value.side_extent_discriminators(), Some([1, 2]));
+    for (word, read) in [(1, true), (2, false)] {
+        let mut worded = mixed.clone();
+        worded[146] = word;
+        let value =
+            super::super::exact_extrude_prologue(&worded, 0, 300, "300", "260", 300, &references);
+        assert_eq!(
+            value.and_then(DesignExtrudePrologue::extent),
+            read.then_some(DesignExtrudeExtent::TwoSidedDistanceToFace)
+        );
+    }
     let face_first = |target_option: u32, second: u32| {
         let mut bytes = make(28, 1);
         let first = 117;
