@@ -73,6 +73,15 @@ impl Record {
         }
     }
 
+    fn version_zero() -> Self {
+        Self {
+            hole: None,
+            typed: true,
+            zero_block: false,
+            ..Self::version_two()
+        }
+    }
+
     fn version_one() -> Self {
         Self {
             typed: true,
@@ -96,8 +105,9 @@ impl Record {
         }
     }
 
-    fn layouts() -> [Self; 4] {
+    fn layouts() -> [Self; 5] {
         [
+            Self::version_zero(),
             Self::version_one(),
             Self::version_two(),
             Self::version_five(),
@@ -423,6 +433,9 @@ fn the_reference_table_lists_each_named_group_and_owner() {
 #[test]
 fn a_hole_reference_names_the_hole_scope() {
     for layout in Record::layouts() {
+        if layout.hole.is_none() {
+            continue;
+        }
         for owners in [[LENGTH_OWNER, OFFSET_OWNER], [0, 0]] {
             let record = Record {
                 hole: Some(HOLE),
@@ -438,20 +451,25 @@ fn a_hole_reference_names_the_hole_scope() {
             );
         }
     }
-    let omitted = Record {
-        hole: None,
-        full_length: 1,
-        owners: [0, 0],
-        ..Record::version_two()
-    };
-    let read = omitted.decode().unwrap().construction;
-    assert!(read.hole.is_none() && read.owners.is_none() && read.right_handed);
-    assert!(Record {
-        owners: [LENGTH_OWNER, OFFSET_OWNER],
-        ..omitted
+}
+
+#[test]
+fn type_version_zero_stores_no_hole_reference() {
+    for owners in [[LENGTH_OWNER, OFFSET_OWNER], [0, 0]] {
+        for typed in [false, true] {
+            let record = Record {
+                full_length: u8::from(owners == [0, 0]),
+                owners,
+                typed,
+                ..Record::version_zero()
+            };
+            let thread = record.decode().unwrap().construction;
+            assert_eq!(thread.hole, None);
+            assert_eq!(thread.owners.is_some(), owners != [0, 0]);
+            assert!(thread.right_handed);
+            assert_eq!(thread.face_group_record_indices, [101]);
+        }
     }
-    .decode()
-    .is_err());
 }
 
 #[test]

@@ -142,16 +142,40 @@ pub(super) struct StoredThread {
     pub(super) entries: Option<usize>,
 }
 
-/// The members of a Thread record that depend on the type version.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum VersionMembers {
-    /// Type versions `1` and `2`: neither entries nor designation copy.
-    Neither,
-    /// Entries without a designation copy.
-    Entries,
-    /// Type version `5`: entries and a designation copy.
-    EntriesAndCopy,
+/// Which of the members that depend on the type version a Thread record stores.
+#[derive(Debug, Clone, Copy)]
+struct Layout {
+    entries: bool,
+    designation_copy: bool,
+    hole: bool,
 }
+
+const LAYOUTS: [Layout; 4] = [
+    // Type version 0.
+    Layout {
+        entries: false,
+        designation_copy: false,
+        hole: false,
+    },
+    // Type versions 1 and 2.
+    Layout {
+        entries: false,
+        designation_copy: false,
+        hole: true,
+    },
+    // No known type version (DR-142).
+    Layout {
+        entries: true,
+        designation_copy: false,
+        hole: true,
+    },
+    // Type version 5.
+    Layout {
+        entries: true,
+        designation_copy: true,
+        hole: true,
+    },
+];
 
 pub(super) fn stored_thread(
     bytes: &[u8],
@@ -169,23 +193,19 @@ pub(super) fn stored_thread(
     .ok_or(ThreadRefusal::Prefix)?;
     let (angle, side_at) = thread_prologue(record).ok_or(ThreadRefusal::Prefix)?;
     let external = flag_at(record, side_at).ok_or(ThreadRefusal::Prefix)?;
-    let stored = [
-        VersionMembers::Neither,
-        VersionMembers::Entries,
-        VersionMembers::EntriesAndCopy,
-    ]
-    .into_iter()
-    .find_map(|members| {
-        thread_members(
-            record,
-            scope.byte_offset(),
-            side_at + 1,
-            members,
-            external,
-            angle,
-        )
-    })
-    .ok_or(ThreadRefusal::Members)?;
+    let stored = LAYOUTS
+        .into_iter()
+        .find_map(|layout| {
+            thread_members(
+                record,
+                scope.byte_offset(),
+                side_at + 1,
+                layout,
+                external,
+                angle,
+            )
+        })
+        .ok_or(ThreadRefusal::Members)?;
     if !stored.construction.references_hold(scope, owners) {
         return Err(ThreadRefusal::References);
     }
@@ -227,38 +247,34 @@ const THREAD_CLASS_UNITS: usize = 16;
 /// that store the block.
 const GROUP_LIST_ZERO_BLOCK: usize = 40;
 
-/// Two null owner references and the right-handed flag of a record that omits
-/// the Hole reference.
-const NO_HOLE_MEMBER: [u8; 3] = [0, 0, 1];
-
 const HOLE_TYPE_GUID: &str = "1C037A07-4A15-43F6-ABFC-BBF61B9038D4";
 const PARAMETER_OWNER_TYPE_GUID: &str = "D91D429C-1BB5-4640-B49F-69AF14F463E9";
 const OPERAND_GROUP_TYPE_GUID: &str = "2CA5A1CD-C99B-4C9B-91AF-57989148E841";
 
 /// Read the members of `record` after its side byte in the order that
-/// `members` selects.
+/// `layout` gives.
 fn thread_members(
     record: &[u8],
     record_offset: u64,
     mut at: usize,
-    members: VersionMembers,
+    layout: Layout,
     external: bool,
     angle: thread::DesignThreadAngle,
 ) -> Option<StoredThread> {
-    let entries = if members == VersionMembers::Neither {
-        None
-    } else {
+    let entries = if layout.entries {
         let count = usize::try_from(View::u32_le_at(record, at)?).ok()?;
         at = at
             .checked_add(4)?
             .checked_add(count.checked_mul(ENTRY_LEN)?)?;
         Some(count)
+    } else {
+        None
     };
     let class = take_text(record, &mut at, 1..=THREAD_CLASS_UNITS)?;
     if !class.chars().all(|unit| unit.is_ascii_alphanumeric()) {
         return None;
     }
-    let designation_copy = if members == VersionMembers::EntriesAndCopy {
+    let designation_copy = if layout.designation_copy {
         take_text(record, &mut at, 0..=128)?
     } else {
         String::new()
@@ -287,10 +303,10 @@ fn thread_members(
     )?;
     let pitch = cadmpeg_ir::scalar::PositiveReal::new(scalar(scalars::PITCH)?)?;
     at += scalars::LEN;
-    let hole = if record.get(at..at.checked_add(3)?)? == NO_HOLE_MEMBER {
-        None
-    } else {
+    let hole = if layout.hole {
         take_thread_reference(record, record_offset, &mut at, HOLE_TYPE_GUID)?
+    } else {
+        None
     };
     let length = take_thread_reference(record, record_offset, &mut at, PARAMETER_OWNER_TYPE_GUID)?;
     let offset = take_thread_reference(record, record_offset, &mut at, PARAMETER_OWNER_TYPE_GUID)?;

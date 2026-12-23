@@ -1883,14 +1883,14 @@ A `Thread` scope record has the type `584D9526-EF22-4F6F-9FE1-5FCF1F3CE575`. Its
 | Designation copy | LP-UTF16, empty or equal to the designation | `5` |
 | Designation, nominal-size text, profile name | three LP-UTF16 | all |
 | Construction scalars | 38 bytes | all |
-| Hole reference | reference or null | all |
+| Hole reference | reference or null | `1`, `2`, and `5` |
 | Length-owner reference | reference or null | all |
 | Offset-owner reference | reference or null | all |
 | Right-handed flag | u8: `1` for a right-handed thread, `0` for a left-handed thread | all |
 | Zero block | forty zero bytes | `2` and `5` |
 | Face-selection groups | u32 count, then one reference for each group in selection order | all |
 
-A record can store the face entries without the designation copy. The members after the class do not change. A null reference is one zero byte. A reference is a same-segment reference: byte `01`, a u32 record index, and six zero bytes. Type version `1` stores the 51-byte typed form, whose inline type is `1C037A07-4A15-43F6-ABFC-BBF61B9038D4` for the Hole, `D91D429C-1BB5-4640-B49F-69AF14F463E9` for an owner, and `2CA5A1CD-C99B-4C9B-91AF-57989148E841` for a face-selection group. A record can omit the Hole reference when it stores no owner; two zero bytes then precede the right-handed flag.
+A record can store the face entries without the designation copy. The members after the class do not change. A null reference is one zero byte. A reference is a same-segment reference: byte `01`, a u32 record index, and six zero bytes. Type versions `0` and `1` store the 51-byte typed form, whose inline type is `1C037A07-4A15-43F6-ABFC-BBF61B9038D4` for the Hole, `D91D429C-1BB5-4640-B49F-69AF14F463E9` for an owner, and `2CA5A1CD-C99B-4C9B-91AF-57989148E841` for a face-selection group.
 
 The thread class, such as `6g`, `4g6g`, `6H`, `2A`, or `3B`, has 1 through 16 units, and each unit is an ASCII letter or digit. The class supplies the class of the thread specification. A cosmetic thread stores face-entry count `0`. A modeled thread stores one entry for each face-selection group ([DR-205](f3d-open-items.md#dr-205-face-entries-of-a-modeled-thread)). Each entry is two u64 values; the second values of one thread are consecutive.
 
