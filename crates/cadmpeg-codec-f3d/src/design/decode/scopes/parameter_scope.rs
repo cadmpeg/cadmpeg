@@ -41,7 +41,7 @@ use super::direct_face::move_transform_references_loss;
 use super::draft::exact_draft_operation_with_owners;
 use super::emboss::exact_emboss_construction;
 use super::extrude::side_controls::exact_extrude_side_controls;
-use super::extrude::walls::{exact_extrude_walls, stores_wall_block};
+use super::extrude::walls::{exact_extrude_walls, stores_wall_block, withhold_absent_walls};
 use super::extrude::{
     exact_extrude_prologue_with_canonical_length, exact_typed_extrude_prologue, ExtrudeScopeSpan,
 };
@@ -82,6 +82,7 @@ use super::work_geometry::{
 use crate::bytes::lp_ascii_filtered_view;
 use crate::container::ContainerScan;
 use crate::design::decode::assembly::exact_legacy_as_built_421_operands;
+use crate::design::decode::body_consumers::EXTRUDE_TYPE_GUID;
 use crate::design::decode::canvas::typed_canvas_reference;
 use crate::design::decode::operands::construction_groups::RecordFrame;
 use crate::design::decode::text::design_record_id;
@@ -591,6 +592,15 @@ fn decode_header_chunk(
         if !should_keep_scope(mode, &scope.kind(), header.record_index, owner_targets) {
             continue;
         }
+        let extrude_version = class_types
+            .get(&scope.class_tag.code())
+            .filter(|row| {
+                row.type_guid
+                    .as_str()
+                    .eq_ignore_ascii_case(EXTRUDE_TYPE_GUID)
+            })
+            .map(|row| row.version);
+        withhold_absent_walls(&mut scope, extrude_version);
         losses.extend(super::assembly_v3::unverified_slot_reference(
             bytes,
             &scope,
@@ -2916,7 +2926,7 @@ pub(in crate::design::decode) fn parse_parameter_scope_with_type_guid(
         };
         let extrude_walls = extrude_prologue
             .as_ref()
-            .filter(|prologue| stores_wall_block(prologue, typed_references))
+            .filter(|prologue| stores_wall_block(prologue, typed_references, None))
             .and_then(|prologue| {
                 exact_extrude_walls(bytes, prologue, *reference_count_at, reference_members)
             });

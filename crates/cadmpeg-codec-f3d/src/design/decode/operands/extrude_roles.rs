@@ -30,10 +30,12 @@ pub(in crate::design) fn assign_extrude_face_roles(
         })
         .count();
     let start_group_absent = face_group_count == 1
-        && scope
-            .extrude_prologue()
-            .and_then(DesignExtrudePrologue::extent)
-            == Some(DesignExtrudeExtent::OneSidedToFace)
+        && matches!(
+            scope
+                .extrude_prologue()
+                .and_then(DesignExtrudePrologue::extent),
+            Some(DesignExtrudeExtent::OneSidedToFace | DesignExtrudeExtent::OneSidedThroughAll)
+        )
         && groups.iter().any(|group| {
             matches!(
                 extrude_operand_role(scope, group.role()),

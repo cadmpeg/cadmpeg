@@ -1057,6 +1057,30 @@ fn a_start_on_no_face_is_an_offset_only_before_a_face() {
     }
 }
 
+/// The one group of bodies of a side that goes through all selects no start
+/// face.
+#[test]
+fn a_start_on_no_face_before_a_through_all_side_is_an_offset() {
+    let cut = Form {
+        start: DesignExtrudeStart::FromFace,
+        operation: DesignExtrudeOperation::Cut,
+        ..to(DesignExtrudeExtent::OneSidedThroughAll)
+    };
+    let absent = F3dLossCode::FeatureExtrudeStartFaceAbsentAssumed;
+    let bodies = group(1, 120, &[121], DesignOperandRole::ROLE_0X5);
+    let start = faces(1, 120, 121, DesignExtrudeFaceRole::Start);
+    for (held, offset) in [(bodies, true), (start, false)] {
+        let document = length(document(cut), "ProfileOffset", 2.0);
+        let stated = document.groups([held]).stated();
+        assert_eq!(
+            extrude(&stated).origin == Some(ExtrudeOrigin::Offset(parameter(0))),
+            offset
+        );
+        assert_eq!(charged(&stated, absent), offset);
+        assert_eq!(*limits(&stated).1, Limit::ThroughAll);
+    }
+}
+
 #[test]
 fn the_offset_of_an_inclined_target_is_an_option() {
     let inclined = Vector3::new(0.8, 0.0, 0.6);

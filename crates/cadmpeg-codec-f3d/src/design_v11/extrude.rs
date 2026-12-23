@@ -30,6 +30,8 @@ use cadmpeg_ir::units::FinitePoint3;
 use super::body::{input, output, Source, MM_PER_CM};
 use super::pattern::has_role;
 use super::read::Read;
+use crate::design::decode::body_consumers::EXTRUDE_TYPE_GUID;
+use crate::design::decode::meta::bulk_stream_types;
 use crate::design::decode::scopes::extrude::walls::stores_wall_block;
 use crate::design::extrude_travel::LimitGroups;
 use crate::loss::F3dLossCode;
@@ -365,7 +367,9 @@ fn walls_behind_opaque_word(
     losses: &mut Vec<LossNote>,
 ) {
     let typed = source.scope.has_typed_references();
-    if prologue.opaque_distance_word().is_none() || !stores_wall_block(&prologue, typed) {
+    if prologue.opaque_distance_word().is_none()
+        || !stores_wall_block(&prologue, typed, type_version(source))
+    {
         return;
     }
     let feature = &source.feature;
@@ -380,6 +384,22 @@ fn walls_behind_opaque_word(
             "Extrude {feature} stores an opaque distance word, and its thin-wall block does not read (DR-819)."
         ))),
     }
+}
+
+/// The version of the Extrude type that the type table registers the scope
+/// under.
+fn type_version(source: &Source<'_>) -> Option<u32> {
+    let scope = source.scope;
+    let stream = crate::ids::native_stream(&scope.id)?.strip_prefix("f3d:")?;
+    let entry = crate::ids::decode_identity_key_component(stream)?;
+    let record = u64::from(scope.record_index);
+    let row = bulk_stream_types(source.read.index.design_types, &entry).find(|row| {
+        row.type_guid
+            .as_str()
+            .eq_ignore_ascii_case(EXTRUDE_TYPE_GUID)
+            && row.entities.values().any(|entity| *entity == record)
+    })?;
+    Some(row.version)
 }
 
 /// The form of an extrusion's result.
@@ -1064,11 +1084,7 @@ fn origin(
     let offset = match prologue.start() {
         DesignExtrudeStart::ProfilePlane => return Some(ExtrudeOrigin::ProfilePlane),
         DesignExtrudeStart::OffsetProfilePlane => true,
-        DesignExtrudeStart::FromFace => {
-            faces.start.is_empty()
-                && matches!(faces.ends[..], [end] if end.extrude_face_role().is_some())
-                && prologue.extent() == Some(DesignExtrudeExtent::OneSidedToFace)
-        }
+        DesignExtrudeStart::FromFace => faces.start_absent,
     };
     if offset {
         let offset = stored.and_then(|offset| offset.length(sign));

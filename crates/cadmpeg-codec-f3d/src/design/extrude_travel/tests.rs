@@ -218,3 +218,19 @@ fn an_extrusion_through_all_to_a_face_ends_at_its_face_group() {
     let read = LimitGroups::read(extent, groups.iter());
     assert_eq!(read.end(), Some(&groups[0]));
 }
+
+/// The one group of bodies of a side that goes through all leaves a
+/// selected-face start without its group.
+#[test]
+fn a_through_all_side_keeps_its_group_of_bodies_from_the_start() {
+    let role = DesignConstructionOperandRole::Other(DesignOperandRole::ROLE_0X5);
+    let bodies = group(7, 90, &[91], role);
+    let absent = |start, groups: &[DesignConstructionOperandGroup]| {
+        let form = prologue(DesignExtrudeExtent::OneSidedThroughAll, start);
+        LimitGroups::read(form, groups.iter()).start_absent
+    };
+    let held = std::slice::from_ref(&bodies);
+    assert!(absent(DesignExtrudeStart::FromFace, held));
+    assert!(!absent(DesignExtrudeStart::FromFace, &[]));
+    assert!(!absent(DesignExtrudeStart::ProfilePlane, held));
+}

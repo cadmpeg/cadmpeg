@@ -444,7 +444,7 @@ fn construction_operand_groups_have_exact_counted_and_direct_frames() {
         ))
     );
 
-    let face_start_to_face = |seventh_slot_record_index: Option<u32>| {
+    let face_start_to = |extent, first_side, seventh_slot_record_index: Option<u32>| {
         let mut scope = from_face_scope.clone();
         if let crate::records::feature::scope::DesignScopePayloadMut::Extrude(slot) =
             scope.payload_mut()
@@ -455,12 +455,12 @@ fn construction_operand_groups_have_exact_counted_and_direct_frames() {
                     operation: DesignExtrudeOperation::Cut,
                     operation_offset: 1028,
                     direction_face_extend_values: [1, 2],
-                    side_extent_discriminators: [2, 0],
+                    side_extent_discriminators: [first_side, 0],
                     side_extent_discriminator_offsets: [1077, 1090],
                     first_side_target_ordinal: None,
                     distance_tail: None,
                     opaque_distance_word: None,
-                    extent: DesignExtrudeExtent::OneSidedToFace,
+                    extent,
                     direction_face_extend_offsets: [1032, 1036],
                     direction_reversed: false,
                     direction_reversed_offset: 1040,
@@ -485,19 +485,27 @@ fn construction_operand_groups_have_exact_counted_and_direct_frames() {
         );
         group.extrude_role()
     };
-    assert_eq!(
-        face_start_to_face(Some(start_face.record_index)),
-        Some(DesignExtrudeOperandRole::Faces(
-            DesignExtrudeFaceRole::Termination
-        ))
-    );
-    for seventh_slot_record_index in [None, Some(start_face.record_index + 1)] {
-        assert_eq!(
-            face_start_to_face(seventh_slot_record_index),
-            Some(DesignExtrudeOperandRole::Faces(
-                DesignExtrudeFaceRole::Start
-            ))
-        );
+    // The group of a through-all side is no start group.
+    for (extent, first_side) in [
+        (DesignExtrudeExtent::OneSidedToFace, 2),
+        (DesignExtrudeExtent::OneSidedThroughAll, 4),
+    ] {
+        for (seventh_slot_record_index, usage) in [
+            (
+                Some(start_face.record_index),
+                DesignExtrudeFaceRole::Termination,
+            ),
+            (None, DesignExtrudeFaceRole::Start),
+            (
+                Some(start_face.record_index + 1),
+                DesignExtrudeFaceRole::Start,
+            ),
+        ] {
+            assert_eq!(
+                face_start_to(extent, first_side, seventh_slot_record_index),
+                Some(DesignExtrudeOperandRole::Faces(usage))
+            );
+        }
     }
 
     let tail_at = 11 + 10 + 4 + 2 * 11;

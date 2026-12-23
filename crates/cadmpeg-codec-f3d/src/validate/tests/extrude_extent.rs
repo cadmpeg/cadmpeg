@@ -122,10 +122,9 @@ fn two_sided_distance_extrude_accepts_fixed_distance_lanes() {
     )));
 }
 
-/// An offset-start distance Extrude whose start-offset lane is also the
-/// `ProfileOffset` parameter owner has one start-offset carrier.
-#[test]
-fn offset_start_lane_that_is_also_the_parameter_owner_counts_once() {
+/// Give the scope of `native` a `ProfileOffset` parameter whose owner is at
+/// record 17.
+fn own_profile_offset(native: &mut crate::native::F3dNative) {
     use crate::records::{
         identity::RecordedValue,
         parameters::{
@@ -133,6 +132,53 @@ fn offset_start_lane_that_is_also_the_parameter_owner_counts_once() {
             DesignParameterSource,
         },
     };
+    let base = 20_000;
+    native.design_parameters.push(
+        DesignParameter::try_from(DesignParameterDraft {
+            id: "f3d:Design/BulkStream.dat:design-parameter#19".into(),
+            byte_offset: base,
+            class_tag: "305".to_owned().try_into().unwrap(),
+            record_index: 19,
+            source_ordinal: 0,
+            source: DesignParameterSource::new("ProfileOffset".to_owned(), Some(17), None).unwrap(),
+            expression: "5 mm".into(),
+            expression_offset: base + 12,
+            source_kind_offset: base + 32,
+            unit: Some(RecordedValue {
+                value: "mm".into(),
+                offset: base + 52,
+            }),
+            name: "d1".into(),
+            name_offset: base + 62,
+            evaluated_value: 0.5,
+            evaluated_value_offset: base + 72,
+        })
+        .unwrap(),
+    );
+    native.design_parameter_owners.push(
+        DesignParameterOwner::try_from(DesignParameterOwnerWire {
+            id: "f3d:Design/BulkStream.dat:design-parameter-owner#17".into(),
+            byte_offset: 1_700,
+            frame_length: 99,
+            class_tag: "268".to_owned().try_into().unwrap(),
+            record_index: 17,
+            scope_record_index: 10,
+            local_ordinal: 0,
+            evaluated_value: 0.5,
+            evaluated_value_offset: 1_740,
+            parameter_record_index: 19,
+            owned_ordinal: 0,
+            variant: None,
+            companion_record_index: 18,
+        })
+        .unwrap(),
+    );
+}
+
+/// An offset-start distance Extrude whose start-offset lane is also the
+/// `ProfileOffset` parameter owner has one start-offset carrier.
+#[test]
+fn offset_start_lane_that_is_also_the_parameter_owner_counts_once() {
     let lane = |record_index| DesignFixedExtrudeScalar {
         value: crate::test_support::real(0.5),
         record_index,
@@ -161,48 +207,7 @@ fn offset_start_lane_that_is_also_the_parameter_owner_counts_once() {
             }
         }
         if owned {
-            let base = 20_000;
-            native.design_parameters.push(
-                DesignParameter::try_from(DesignParameterDraft {
-                    id: "f3d:Design/BulkStream.dat:design-parameter#19".into(),
-                    byte_offset: base,
-                    class_tag: "305".to_owned().try_into().unwrap(),
-                    record_index: 19,
-                    source_ordinal: 0,
-                    source: DesignParameterSource::new("ProfileOffset".to_owned(), Some(17), None)
-                        .unwrap(),
-                    expression: "5 mm".into(),
-                    expression_offset: base + 12,
-                    source_kind_offset: base + 32,
-                    unit: Some(RecordedValue {
-                        value: "mm".into(),
-                        offset: base + 52,
-                    }),
-                    name: "d1".into(),
-                    name_offset: base + 62,
-                    evaluated_value: 0.5,
-                    evaluated_value_offset: base + 72,
-                })
-                .unwrap(),
-            );
-            native.design_parameter_owners.push(
-                DesignParameterOwner::try_from(DesignParameterOwnerWire {
-                    id: "f3d:Design/BulkStream.dat:design-parameter-owner#17".into(),
-                    byte_offset: 1_700,
-                    frame_length: 99,
-                    class_tag: "268".to_owned().try_into().unwrap(),
-                    record_index: 17,
-                    scope_record_index: 10,
-                    local_ordinal: 0,
-                    evaluated_value: 0.5,
-                    evaluated_value_offset: 1_740,
-                    parameter_record_index: 19,
-                    owned_ordinal: 0,
-                    variant: None,
-                    companion_record_index: 18,
-                })
-                .unwrap(),
-            );
+            own_profile_offset(&mut native);
         }
         native
     };
@@ -341,6 +346,51 @@ fn a_new_body_distance_extrude_can_store_a_selected_face_start_without_a_group()
     // Other operations still need the start group, and the offset stays required.
     assert!(conflicts(&native(DesignExtrudeOperation::Join, true)));
     assert!(conflicts(&native(DesignExtrudeOperation::NewBody, false)));
+}
+
+/// DR-322: start-support byte 2 beside a through-all side that holds the one
+/// role-`5` group of the scope.
+#[test]
+fn a_through_all_extrude_can_store_a_selected_face_start_without_a_group() {
+    use crate::records::topology::construction::DesignConstructionOperandRole as Role;
+    use crate::records::topology::extrude_selection::{
+        DesignExtrudeFaceEncoding, DesignExtrudeFaceRole, DesignOperandRole,
+    };
+    let faces = |usage| Role::ExtrudeFaces {
+        encoding: DesignExtrudeFaceEncoding::SelectedStart,
+        usage,
+    };
+    let native = |role: Option<Role>| {
+        let mut native = fixed_extrude(
+            DesignExtrudeExtent::OneSidedThroughAll,
+            DesignFixedExtrudeParameters::default(),
+        );
+        own_profile_offset(&mut native);
+        if let crate::records::feature::scope::DesignScopePayloadMut::Extrude(Some(extrude)) =
+            native.design_parameter_scopes[0].payload_mut()
+        {
+            extrude.fixed_extrude_parameters = None;
+            if let Some(DesignExtrudePrologue::ReferenceAware { start, .. }) =
+                &mut extrude.extrude_prologue
+            {
+                *start = DesignExtrudeStart::FromFace;
+            }
+        }
+        native.design_construction_operand_groups = role
+            .map(|role| crate::test_support::extrusion::group(10, 100, &[101], role))
+            .into_iter()
+            .collect();
+        native.design_body_recipe_operands = vec![super::boundary_fill_path_members::operand()];
+        native
+    };
+    for (role, conflict) in [
+        (Some(Role::Other(DesignOperandRole::ROLE_0X5)), false),
+        (Some(faces(DesignExtrudeFaceRole::Termination)), false),
+        (Some(faces(DesignExtrudeFaceRole::Start)), false),
+        (None, true),
+    ] {
+        assert_eq!(conflicts(&native(role)), conflict, "{role:?}");
+    }
 }
 
 /// DR-360: a one-sided face target whose roster stores every expected group

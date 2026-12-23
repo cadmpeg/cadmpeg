@@ -107,6 +107,9 @@ impl TravelSides {
 pub(crate) struct LimitGroups<'a> {
     pub(crate) start: Vec<&'a DesignConstructionOperandGroup>,
     pub(crate) ends: Vec<&'a DesignConstructionOperandGroup>,
+    /// Whether a selected-face start stores no start group: the one group that
+    /// can select its faces belongs to the first side (DR-322).
+    pub(crate) start_absent: bool,
 }
 
 impl<'a> LimitGroups<'a> {
@@ -153,14 +156,29 @@ impl<'a> LimitGroups<'a> {
                     | DesignExtrudeExtent::OneSidedThroughAll
             )
         );
+        let start = groups
+            .clone()
+            .filter(role(DesignExtrudeFaceRole::Start))
+            .collect::<Vec<_>>();
+        let ends = groups
+            .clone()
+            .filter(|group| targeted && (end(group) || shape(group)))
+            .collect::<Vec<_>>();
+        let start_absent = prologue.start() == DesignExtrudeStart::FromFace
+            && start.is_empty()
+            && match prologue.extent() {
+                Some(DesignExtrudeExtent::OneSidedToFace) => {
+                    matches!(ends[..], [group] if group.extrude_face_role().is_some())
+                }
+                Some(DesignExtrudeExtent::OneSidedThroughAll) => {
+                    groups.filter(|group| Self::shape(group)).count() == 1
+                }
+                _ => false,
+            };
         Self {
-            start: groups
-                .clone()
-                .filter(role(DesignExtrudeFaceRole::Start))
-                .collect(),
-            ends: groups
-                .filter(|group| targeted && (end(group) || shape(group)))
-                .collect(),
+            start,
+            ends,
+            start_absent,
         }
     }
 
@@ -411,12 +429,7 @@ fn start(
     match (prologue.start(), limits.start.as_slice(), offset) {
         (DesignExtrudeStart::ProfilePlane, [], None) => TravelStart::ProfilePlane,
         (DesignExtrudeStart::OffsetProfilePlane, [], Some(offset)) => TravelStart::Offset(offset),
-        (DesignExtrudeStart::FromFace, [], Some(offset))
-            if prologue.extent() == Some(DesignExtrudeExtent::OneSidedToFace)
-                && limits
-                    .end()
-                    .is_some_and(|group| group.extrude_face_role().is_some()) =>
-        {
+        (DesignExtrudeStart::FromFace, [], Some(offset)) if limits.start_absent => {
             TravelStart::Offset(offset)
         }
         (DesignExtrudeStart::FromFace, [group], Some(offset)) => TravelStart::Faces {

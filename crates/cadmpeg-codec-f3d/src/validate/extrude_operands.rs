@@ -496,7 +496,8 @@ pub(super) fn validate_extrude_parameter_operands(ctx: &Ctx, findings: &mut Vec<
             let invalid_face_groups_hide_extent_conflict =
                 class_296_two_faces_layout && face_operand_group_count == 0;
             // DR-322: a new-body one-sided distance scope with start-support
-            // byte 2, a ProfileOffset, and no face group of any role.
+            // byte 2, a ProfileOffset, and no face group of any role, or a
+            // one-sided scope whose one group belongs to its first side.
             let selected_start_without_group = matches!(
                 extrude_start,
                 records::feature::extrude::DesignExtrudeStart::FromFace
@@ -509,7 +510,13 @@ pub(super) fn validate_extrude_parameter_operands(ctx: &Ctx, findings: &mut Vec<
                 && face_groups.is_empty())
                 || (matches!(
                     extrude_extent,
+                    records::feature::extrude::DesignExtrudeExtent::OneSidedThroughAll
+                ) && face_groups.is_empty()
+                    && target_shape_group_count == 1)
+                || (matches!(
+                    extrude_extent,
                     records::feature::extrude::DesignExtrudeExtent::OneSidedToFace
+                        | records::feature::extrude::DesignExtrudeExtent::OneSidedThroughAll
                 ) && face_groups.len() == 1
                     && face_groups.iter().all(|group| {
                         group.extrude_face_role()
