@@ -1249,6 +1249,7 @@ stores:
 | ---: | --- |
 | 92 | `u32` seed count `c` |
 | 96 | `c` `u32` seed feature identifiers |
+| 106 + 4·`c` | `u32` identifier of the copy list |
 | 325 + 4·`c` | `u32` identifier of the mirror plane |
 
 A fast-mirror group stores its `JMFastMirrorFunction` part identifier at
@@ -1258,9 +1259,21 @@ function name, including its zero byte. The reader assumes these operands
 state one mirror of the seed and reports `feature.mirror-layout-assumed`.
 An unread seed or plane slot leaves the group unresolved.
 
-A seed must name a listed feature. A seed outside the feature list leaves
-the mirror unresolved, and the loss names the class of the seed. Links to several parts
-do not establish which part result the mirror uses.
+The copy list is a `CLSID_JMGroup` object that the navigator does not list. It
+names `c` `CLSID_JMPart` objects, one for each seed. Each part is the copy of
+one seed that the mirror made, has the function of that seed, and is not in
+the navigator. The offsets of the copy identifiers are not fixed. The reader
+takes each `u32` of the object that names an unlisted `CLSID_JMPart` as a copy
+identifier. When the number of different copies is not `c`, the copy list does
+not read.
+
+A seed must name a listed feature or a copy that an earlier listed mirror made.
+A copy stands for the mirror that made it, because the navigator lists no
+feature for the copy. All copies of one mirror give one seed. When only some
+copies of a mirror are seeds, the later mirror stays unresolved. Any other seed
+outside the feature list leaves the mirror unresolved, and the loss names the
+class of the seed. Links to several parts do not establish which part result
+the mirror uses.
 
 The mirror plane is a `ReferencePlaneObject`, the plane about which the seed
 is mirrored. Its object stores three `f64` at offset 13, a point on the plane,
