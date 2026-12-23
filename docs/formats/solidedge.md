@@ -2446,9 +2446,10 @@ record and two selector bytes. These bytes can resemble extra line scalars
 when the count and entry boundaries are ignored. The model identifier can name a face for a silhouette.
 
 Kind `0x73` stores an ellipse: centre, major radius, major-axis rotation in
-radians, minor/major ratio and flags. Ratio 1 selects a circle. Form 0 or 1
-selects a complete curve. Full conic parameters start at zero and end at one
-turn.
+radians, minor/major ratio and flags. Ratio 1 selects a circle. Its byte
+42 is the final curve selector. Selector 6 selects one arc for each interval,
+and each other value selects a complete curve. Full conic parameters start at
+zero and end at one turn.
 Kind `0x74` stores the same conic fields, a flag, start and end parameters,
 a flag and a model identifier. The conic-header flag selects clockwise
 travel for zero and counterclockwise travel for one. An end parameter across

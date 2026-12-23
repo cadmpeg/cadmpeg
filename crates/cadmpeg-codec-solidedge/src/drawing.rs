@@ -1559,11 +1559,9 @@ fn curve_record_base(raw: &[u8]) -> Option<(usize, Vec<DrawingCurve>)> {
                     ));
                     start = end;
                 }
-            } else if *raw.get(cp::FORM)? <= 1 {
+            } else {
                 size = cc::LEN;
                 geometries.push((make(None)?, None));
-            } else {
-                return None;
             }
         }
         0x7f => {

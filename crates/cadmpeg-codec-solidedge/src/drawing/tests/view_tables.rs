@@ -53,6 +53,14 @@ fn line(length: f64, selector: u8, edge: u32) -> Vec<u8> {
     raw
 }
 
+/// A complete circle or ellipse about the origin.
+fn complete_conic(ratio: f64, selector: u8, edge: u32) -> Vec<u8> {
+    let mut raw = synthetic_conic(0x73, ratio, cc::LEN);
+    raw[cp::FORM] = selector;
+    raw[cc::LEN - 4..].copy_from_slice(&edge.to_le_bytes());
+    raw
+}
+
 /// A group with its secondary records and `pairs` pairs after them.
 fn group(primary: &[Vec<u8>], secondary: &[Vec<u8>], pairs: u32) -> Vec<u8> {
     let count = |records: &[Vec<u8>]| u32::try_from(records.len()).expect("record count");
@@ -319,6 +327,14 @@ fn curve_selectors_state_the_hidden_line_class() {
         for curve in table_curves(&body, &mut Vec::new()) {
             assert_eq!((curve.displayed, curve.visibility), (displayed, visibility));
         }
+        for ratio in [1.0, 0.25] {
+            let (size, curves) = curve_record(&complete_conic(ratio, selector, 1)).expect("conic");
+            assert_eq!((size, curves.len()), (cc::LEN, 1));
+            assert_eq!(
+                (curves[0].displayed, curves[0].visibility),
+                (displayed, visibility)
+            );
+        }
         let mut raw = line(0.02, 6, 1);
         let edge = raw.split_off(cl::EDGE);
         raw.extend(2_u32.to_le_bytes());
@@ -334,6 +350,29 @@ fn curve_selectors_state_the_hidden_line_class() {
             (curves[1].displayed, curves[1].visibility),
             (displayed, visibility)
         );
+    }
+}
+
+#[test]
+fn hidden_complete_conics_keep_the_curves_after_them() {
+    for ratio in [1.0, 0.25] {
+        let hidden = |edge| complete_conic(ratio, 2, edge);
+        let body = table(
+            3,
+            &[
+                group(&[hidden(1), hidden(2)], &[hidden(3)], 0),
+                group(&[line(0.02, 1, 4)], &[], 0),
+            ],
+        );
+        let mut losses = Vec::new();
+        let read = curve_table(&body, &mut losses);
+        assert_eq!(read.curves.len(), 4);
+        assert!(read.curves[..3]
+            .iter()
+            .all(|curve| curve.visibility == Some(CurveVisibility::Hidden)));
+        assert_eq!(line_ends(&read.curves[3..]), [20.0]);
+        assert_eq!(read.edges.keys().copied().collect::<Vec<_>>(), [1, 2, 4]);
+        assert_eq!(charged(&losses, Loss::DrawingCurveUnread), 0);
     }
 }
 
