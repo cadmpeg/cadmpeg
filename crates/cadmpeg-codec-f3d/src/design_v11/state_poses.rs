@@ -71,6 +71,26 @@ impl Track {
     }
 }
 
+/// Why the states do not take the poses of a track.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Unproven {
+    /// The entry at the cursor of the table, or of the table of a containing
+    /// occurrence, is not the current placement.
+    Differs,
+    /// No track of a containing occurrence gives the frame to compare in.
+    Unchecked,
+}
+
+impl Unproven {
+    /// The words of the loss after "each occurrence".
+    const fn reason(self) -> &'static str {
+        match self {
+            Self::Differs => "whose operation table, or that of an occurrence that contains it, states another pose at the saved timeline position",
+            Self::Unchecked => "whose operation table is not compared with that pose, because the decoder reads no poses of an occurrence that contains it from a table",
+        }
+    }
+}
+
 /// The occurrence poses that the operation tables of a scope state.
 #[derive(Default)]
 pub(super) struct StatePoses {
@@ -79,9 +99,8 @@ pub(super) struct StatePoses {
     /// The features that change poses or create an occurrence, and nothing
     /// else of the membership, where the tables state the poses before them.
     read: BTreeSet<FeatureId>,
-    /// The first position with an occurrence whose entry at the cursor is not
-    /// the current placement.
-    unproven_from: Option<usize>,
+    /// The first position with an occurrence of a dropped track, by cause.
+    unproven_from: BTreeMap<Unproven, usize>,
 }
 
 /// States in the evaluations of `scope` the poses that the operation tables
@@ -119,14 +138,18 @@ pub(crate) fn state(
             }
         }
     }
-    if let Some(from) = poses.unproven_from {
+    if !poses.unproven_from.is_empty() {
         let current = ir
             .design
             .evaluations
             .iter()
             .filter_map(current_feature)
             .collect::<BTreeSet<_>>();
-        losses.extend(gap.unproven(from, &current, |feature| poses.reads(feature)));
+        losses.extend(poses.unproven_from.iter().filter_map(|(cause, from)| {
+            gap.unproven((*from, cause.reason()), &current, |feature| {
+                poses.reads(feature)
+            })
+        }));
     }
     poses.state(&mut ir.design.evaluations);
 }
@@ -280,39 +303,55 @@ impl StatePoses {
         poses
     }
 
-    /// Drops each track whose entry at the cursor is not the current
-    /// placement, and each track inside a dropped one.
+    /// Drops each track whose entry at the cursor is not shown to be the
+    /// current placement, and each track inside a dropped one.
     fn drop_unproven(&mut self) {
+        let mut causes = BTreeMap::<Instance, Unproven>::new();
         loop {
             let dropped = self
                 .tracks
                 .iter()
-                .filter(|(instance, track)| {
-                    let expected = match instance.split_last() {
-                        None => None,
-                        Some((_, [])) => Some(track.stored),
-                        Some((_, outer)) => self
-                            .tracks
-                            .get(outer)
-                            .and_then(Track::current)
-                            .and_then(|outer| outer.compose(track.stored).ok()),
-                    };
-                    !track
-                        .current()
-                        .zip(expected)
-                        .is_some_and(|(world, expected)| agree(world, expected))
+                .filter_map(|(instance, track)| {
+                    Some((instance.clone(), self.unproven(instance, track, &causes)?))
                 })
-                .map(|(instance, _)| instance.clone())
                 .collect::<Vec<_>>();
             if dropped.is_empty() {
                 return;
             }
-            for instance in dropped {
+            for (instance, cause) in dropped {
                 if let Some(track) = self.tracks.remove(&instance) {
-                    let from = self.unproven_from.unwrap_or(track.exists_from);
-                    self.unproven_from = Some(from.min(track.exists_from));
+                    self.unproven_from
+                        .entry(cause)
+                        .and_modify(|from| *from = track.exists_from.min(*from))
+                        .or_insert(track.exists_from);
                 }
+                causes.insert(instance, cause);
             }
+        }
+    }
+
+    /// Why the entry at the cursor of `track` is not shown to be the current
+    /// placement of `instance`, if so. `causes` has the dropped instances.
+    fn unproven(
+        &self,
+        instance: &[OccurrenceId],
+        track: &Track,
+        causes: &BTreeMap<Instance, Unproven>,
+    ) -> Option<Unproven> {
+        let (_, outer) = instance.split_last()?;
+        let expected = if outer.is_empty() {
+            Some(track.stored)
+        } else if let Some(container) = self.tracks.get(outer) {
+            container
+                .current()
+                .and_then(|container| container.compose(track.stored).ok())
+        } else {
+            return Some(causes.get(outer).copied().unwrap_or(Unproven::Unchecked));
+        };
+        match track.current().zip(expected) {
+            Some((world, expected)) if agree(world, expected) => None,
+            Some(_) => Some(Unproven::Differs),
+            None => Some(Unproven::Unchecked),
         }
     }
 

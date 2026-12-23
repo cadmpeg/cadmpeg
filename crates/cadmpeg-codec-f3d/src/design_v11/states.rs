@@ -1545,12 +1545,12 @@ impl PoseGap {
 
     /// The loss of the evaluations that [`Self::loss`] with `reads` does not
     /// name and that take the current pose of an occurrence whose operation
-    /// table states another pose at the saved timeline position. The occurrence
-    /// exists from the position `from` on. The states after the items `current`
-    /// are the current state, which holds that pose.
+    /// table is not used. The occurrence exists from the position `from` on, and
+    /// `of` names it with the reason. The states after the items `current` are
+    /// the current state, which holds that pose.
     pub(super) fn unproven(
         &self,
-        from: usize,
+        (from, of): (usize, &str),
         current: &BTreeSet<&FeatureId>,
         reads: impl Fn(&FeatureId) -> bool,
     ) -> Option<LossNote> {
@@ -1568,7 +1568,7 @@ impl PoseGap {
             .collect::<BTreeSet<_>>();
         (!features.is_empty()).then(|| {
             F3dLossCode::HistoryStatePosesAssumed.note(format!(
-                "scope {}: the states after features {} take the current pose of each occurrence whose operation table states another pose at the saved timeline position.",
+                "scope {}: the states after features {} take the current pose of each occurrence {of}.",
                 self.definition,
                 join(features)
             ))

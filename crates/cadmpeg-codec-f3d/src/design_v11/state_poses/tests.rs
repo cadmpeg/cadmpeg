@@ -91,8 +91,25 @@ fn a_placement_that_differs_from_the_cursor_entry_drops_the_instance_and_those_i
     ]);
     poses.drop_unproven();
     assert_eq!(poses.tracks.keys().collect::<Vec<_>>(), [&instance(&["c"])]);
-    assert_eq!(poses.unproven_from, Some(0));
+    assert_eq!(
+        poses.unproven_from,
+        BTreeMap::from([(Unproven::Differs, 0)])
+    );
     assert_at(&poses, 5, &[(&["c"], 1.0)]);
+}
+
+#[test]
+fn an_instance_whose_container_has_no_track_is_not_compared() {
+    let mut poses = poses([
+        (&["a", "b"], track(5.0, 1, &[(1, 5.0), (6, 15.0)], 1)),
+        (&["a", "b", "c"], track(1.0, 2, &[(2, 6.0), (6, 16.0)], 1)),
+    ]);
+    poses.drop_unproven();
+    assert!(poses.tracks.is_empty());
+    assert_eq!(
+        poses.unproven_from,
+        BTreeMap::from([(Unproven::Unchecked, 1)])
+    );
 }
 
 #[test]

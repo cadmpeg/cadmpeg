@@ -62,9 +62,13 @@ fn native(kind: &str) -> FeatureOperation {
 
 /// The item of kind `item_kind` that names the occurrence.
 fn place(item_kind: &str) -> FeatureOperation {
+    place_of(occurrence(), item_kind)
+}
+
+fn place_of(occurrence: OccurrenceId, item_kind: &str) -> FeatureOperation {
     let item_kind = NonBlankString::new(item_kind).expect("a kind");
     FeatureOperation::Place(Box::new(Place {
-        occurrence: occurrence(),
+        occurrence,
         placement: None,
         scale: None,
         base: None,
@@ -127,8 +131,8 @@ fn evaluated(items: Items<'_>) -> (Design, Outcome) {
 struct Posed {
     evaluations: Vec<Evaluation>,
     loss: Option<String>,
-    /// The loss of the states that hold a placement which no entry has.
-    unproven: Option<String>,
+    /// The losses of the states with the pose of a table that is not used.
+    unproven: Vec<String>,
 }
 
 /// Reads one operation table, whose entries give the occurrence the X
@@ -136,44 +140,73 @@ struct Posed {
 /// of `items`. The last entry is the current placement.
 fn posed(evaluated: (Design, Outcome), entries: &[(&str, f64)]) -> Posed {
     let (_, current) = entries.last().expect("an entry");
-    posed_at(evaluated, entries, *current)
+    posed_at(evaluated, Some(entries), *current, None)
 }
 
-/// [`posed`] with the current placement `current`, in millimetres.
+/// The entries of the table of an occurrence inside the placed one, in the
+/// root frame, and its current local placement, in millimetres along X.
+type Inner<'a> = (&'a [(&'a str, f64)], f64);
+
+fn inner_occurrence() -> OccurrenceId {
+    OccurrenceId::mint("f3d:model:occurrence#inner").expect("identity grammar")
+}
+
+/// [`posed`] with the current placement `current` in millimetres, a table only
+/// where `entries` has one, and an occurrence `inner` inside the placed one.
 fn posed_at(
     (mut design, outcome): (Design, Outcome),
-    entries: &[(&str, f64)],
+    entries: Option<&[(&str, f64)]>,
     current: f64,
+    inner: Option<Inner<'_>>,
 ) -> Posed {
+    const INNER_NATIVE: &str = "f3d:design:occurrence#501";
     let part = ProductDefinitionId::mint("test:design:definition#part").expect("identity grammar");
     let mut root = ProductDefinition::new(design.scope.definition.clone(), Storage::Embedded);
     root.occurrences = vec![occurrence()];
     let mut placed = Occurrence::new(occurrence(), part.clone(), Some(millimetres(current)));
     placed.native_ref = Some(Identity::new(NATIVE).expect("identity grammar"));
-    design.ir.model.product_definitions =
-        vec![root, ProductDefinition::new(part, Storage::Embedded)];
+    let mut part = ProductDefinition::new(part, Storage::Embedded);
     design.ir.model.occurrences = vec![placed];
+    if let Some((_, local)) = inner {
+        let leaf =
+            ProductDefinitionId::mint("test:design:definition#leaf").expect("identity grammar");
+        let mut placed =
+            Occurrence::new(inner_occurrence(), leaf.clone(), Some(millimetres(local)));
+        placed.native_ref = Some(Identity::new(INNER_NATIVE).expect("identity grammar"));
+        design.ir.model.occurrences.push(placed);
+        part.occurrences = vec![inner_occurrence()];
+        design.ir.model.product_definitions = vec![ProductDefinition::new(leaf, Storage::Embedded)];
+    }
+    design.ir.model.product_definitions.extend([root, part]);
 
+    let history = |path_numbers: Vec<u32>, entries: &[(&str, f64)]| PoseHistory {
+        path_record_indices: Vec::new(),
+        path_numbers,
+        cursor: entries.len().checked_sub(1),
+        entries: entries
+            .iter()
+            .map(|(name, x)| {
+                let (_, record) = &design.scope.items[&feature_id(name)];
+                // The table stores centimetres.
+                PoseEntry::of_operation(*record, shifted(x / 10.0))
+            })
+            .collect(),
+    };
     let mut tables = Records::default();
     tables.pose_histories.insert(
         STREAM.to_owned(),
         StreamPoseHistories {
-            histories: vec![PoseHistory {
-                path_record_indices: Vec::new(),
-                path_numbers: vec![NUMBER],
-                cursor: entries.len().checked_sub(1),
-                entries: entries
-                    .iter()
-                    .map(|(name, x)| {
-                        let (_, record) = &design.scope.items[&feature_id(name)];
-                        // The table stores centimetres.
-                        PoseEntry::of_operation(*record, shifted(x / 10.0))
-                    })
-                    .collect(),
-            }],
+            histories: entries
+                .map(|entries| history(vec![NUMBER], entries))
+                .into_iter()
+                .chain(inner.map(|(entries, _)| history(vec![NUMBER, NUMBER + 1], entries)))
+                .collect(),
             unread: 0,
-            numbers: BTreeMap::from([(NUMBER, RECORD)]),
-            occurrences: BTreeMap::from([(RECORD, NATIVE.to_owned())]),
+            numbers: BTreeMap::from([(NUMBER, RECORD), (NUMBER + 1, RECORD + 1)]),
+            occurrences: BTreeMap::from([
+                (RECORD, NATIVE.to_owned()),
+                (RECORD + 1, INNER_NATIVE.to_owned()),
+            ]),
         },
     );
 
@@ -213,16 +246,16 @@ fn posed_at(
         .into_iter()
         .partition::<Vec<_>, _>(|loss| loss.code == assumed);
     assert_eq!(kept, others);
-    let (mut unproven, mut found) = found
+    let (mut found, unproven) = found
         .into_iter()
         .map(|loss| loss.message)
-        .partition::<Vec<_>, _>(|message| message.contains("at the saved timeline position"));
-    let (loss, unproven_loss) = (found.pop(), unproven.pop());
-    assert!(found.is_empty() && unproven.is_empty());
+        .partition::<Vec<_>, _>(|message| message.contains("take the current membership"));
+    let loss = found.pop();
+    assert!(found.is_empty(), "{found:#?}");
     Posed {
         evaluations,
         loss,
-        unproven: unproven_loss,
+        unproven,
     }
 }
 
@@ -457,24 +490,52 @@ fn a_cut_and_paste_that_is_the_first_item_of_its_occurrence_keeps_the_loss() {
     posed.assert_unread("cut");
 }
 
+/// Checks that the one loss `unproven` names the states after the last item
+/// that moves the occurrence, without the current state, for `reason`.
+fn assert_unproven(unproven: &[String], reason: &str) {
+    let [message] = unproven else {
+        panic!("one loss: {unproven:#?}");
+    };
+    let names = |name: &str| message.contains(feature_id(name).as_str());
+    assert!(names("joint") && names("b"), "{message}");
+    assert!(!names("a") && !names("c"), "{message}");
+    assert!(message.contains(reason), "{message}");
+}
+
 #[test]
 fn a_position_that_no_item_captures_keeps_the_current_pose_and_the_loss() {
-    // The occurrence stands at 9 mm; its last entry states 4 mm.
+    const DIFFERS: &str = "states another pose at the saved timeline position";
     let items = [
         ("part", place("NewComponent")),
+        ("inner", place_of(inner_occurrence(), "NewComponent")),
         ("a", extrude()),
         ("joint", operation("joint")),
         ("b", extrude()),
         ("c", extrude()),
     ];
-    let entries = [("part", 50.0), ("joint", 4.0)];
-    let pending = posed_at(evaluated(&items), &entries, 9.0);
-    pending.assert_poses(&[("a", None), ("joint", None), ("b", None), ("c", None)]);
-    pending.assert_unread("joint");
-    let unproven = pending.unproven.expect("the loss of the later states");
-    let names = |name: &str| unproven.contains(feature_id(name).as_str());
-    assert!(names("joint") && names("b"), "{unproven}");
-    assert!(!names("a") && !names("c"), "{unproven}");
+    let outer: &[_] = &[("part", 50.0), ("joint", 4.0)];
+    let inner: &[_] = &[("inner", 55.0), ("joint", 9.0)];
+    let unproven = |entries, current, inner| {
+        let posed = posed_at(evaluated(&items), entries, current, inner);
+        let loss = posed.loss.expect("the loss of the earlier states");
+        assert!(loss.contains(feature_id("joint").as_str()), "{loss}");
+        posed.unproven
+    };
 
-    assert_eq!(posed(evaluated(&items), &entries).unproven, None);
+    // The last entry of the placed occurrence states 4 mm.
+    let pending = posed_at(evaluated(&items), Some(outer), 9.0, None);
+    pending.assert_poses(&[("a", None), ("joint", None), ("b", None), ("c", None)]);
+    assert_unproven(&pending.unproven, DIFFERS);
+    // The occurrence inside it moves with it, or alone.
+    assert_unproven(&unproven(Some(outer), 9.0, Some((inner, 5.0))), DIFFERS);
+    assert_unproven(&unproven(Some(outer), 4.0, Some((inner, 7.0))), DIFFERS);
+    // Without a table of the placed occurrence, the inner one is not compared.
+    assert_unproven(
+        &unproven(None, 4.0, Some((inner, 5.0))),
+        "is not compared with that pose",
+    );
+
+    let captured = posed_at(evaluated(&items), Some(outer), 4.0, Some((inner, 5.0)));
+    assert!(captured.unproven.is_empty(), "{:#?}", captured.unproven);
+    assert_eq!(captured.loss, None);
 }
