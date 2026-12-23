@@ -9,6 +9,7 @@
 
 pub(crate) mod api_export;
 pub(crate) mod lineage;
+mod object_prelude;
 pub(crate) mod operation_pose;
 
 use crate::loss::F3dLossCode;
@@ -1503,7 +1504,7 @@ fn occurrence_placements_with_failures(
             continue;
         }
         let unposed = posed.is_some_and(|posed| {
-            compact_legacy_placement(body)
+            (compact_legacy_placement(body) || prefixed_legacy_placement(body))
                 && View::u64_le_at(body, 7).is_none_or(|record| !posed.contains(&record))
         });
         let placement = occurrence_placement(body, serializer_magic)?;
@@ -1693,6 +1694,8 @@ struct LegacyExternalPlacementDetails<'a> {
     transform_offset: Option<usize>,
     /// Bytes that path elements before the target add to the fixed prefix.
     lead: usize,
+    /// The byte before the ordinal of a compact placement that stores one.
+    ordinal_prefix: Option<u8>,
     leading_null_discriminator_assumed: bool,
     leading_target_differs_assumed: bool,
 }
@@ -1724,6 +1727,9 @@ pub(crate) fn legacy_placement_path_assumptions(body: &[u8]) -> Vec<F3dLossCode>
     }
     if details.leading_target_differs_assumed {
         codes.push(F3dLossCode::XrefPlacementLeadingTargetDiffersAssumed);
+    }
+    if details.ordinal_prefix == Some(1) {
+        codes.push(F3dLossCode::XrefPlacementOrdinalPrefixOneAssumed);
     }
     codes
 }
@@ -1768,16 +1774,39 @@ fn legacy_external_placement_prefix(body: &[u8]) -> Option<LegacyOccurrenceTarge
 fn compact_legacy_placement_details(body: &[u8]) -> Option<LegacyExternalPlacementDetails<'_>> {
     let first = legacy_external_placement_prefix(body)?;
     let mut at = legacy_prefix::LEN;
-    match *body.get(at)? {
-        0 => at += 1,
+    let attributes = match *body.get(at)? {
+        0 => {
+            at += 1;
+            false
+        }
         1 => {
             if View::u32_le_at(body, at + 1)? != 0 {
                 return None;
             }
             at += legacy_empty_attributes::LEN;
+            true
         }
         _ => return None,
-    }
+    };
+    compact_legacy_members(body, &first, at, None).or_else(|| {
+        let at = attributes
+            .then(|| object_prelude::end(body, &first, at))
+            .flatten()
+            .unwrap_or(at);
+        let prefix = *body.get(at).filter(|prefix| **prefix <= 1)?;
+        compact_legacy_members(body, &first, at + 1, Some(prefix))
+    })
+}
+
+/// The members of a compact legacy placement from the ordinal at `at`, which
+/// follows the one-byte `ordinal_prefix` when the frame stores one.
+fn compact_legacy_members<'a>(
+    body: &'a [u8],
+    first: &LegacyOccurrenceTarget<'_>,
+    at: usize,
+    ordinal_prefix: Option<u8>,
+) -> Option<LegacyExternalPlacementDetails<'a>> {
+    let mut at = at;
     if View::u32_le_at(body, at)? == 0 {
         return None;
     }
@@ -1796,10 +1825,7 @@ fn compact_legacy_placement_details(body: &[u8]) -> Option<LegacyExternalPlaceme
     }
     at += 1;
     let repeated = take_legacy_occurrence_reference(body, &mut at)?;
-    if repeated.entity != first.entity
-        || repeated.source_occurrence_identity != first.source_occurrence_identity
-        || !repeated.type_guid.eq_ignore_ascii_case(first.type_guid)
-    {
+    if !first.names_same(&repeated) {
         return None;
     }
     let identity = *body.get(at)?;
@@ -1842,6 +1868,7 @@ fn compact_legacy_placement_details(body: &[u8]) -> Option<LegacyExternalPlaceme
         transform,
         transform_offset,
         lead: 0,
+        ordinal_prefix,
         leading_null_discriminator_assumed: false,
         leading_target_differs_assumed: false,
     })
@@ -1913,6 +1940,7 @@ fn legacy_leading_path_placement_details(
             None => None,
         },
         lead,
+        ordinal_prefix: None,
         leading_null_discriminator_assumed,
         leading_target_differs_assumed,
     })
@@ -2075,6 +2103,7 @@ fn legacy_attributed_placement_generation(
         transform,
         transform_offset: transform.map(|_| tail_start + legacy_matrix_tail::MATRIX),
         lead: 0,
+        ordinal_prefix: None,
         leading_null_discriminator_assumed: false,
         leading_target_differs_assumed: false,
     })
@@ -3846,6 +3875,11 @@ pub(crate) fn compact_legacy_placement(body: &[u8]) -> bool {
     legacy_occurrence_placement_details(body).is_some() && body.get(compact::LEN) == Some(&0)
 }
 
+/// Whether `body` is a compact legacy placement with a one-byte ordinal prefix.
+fn prefixed_legacy_placement(body: &[u8]) -> bool {
+    compact_legacy_placement_details(body).is_some_and(|details| details.ordinal_prefix.is_some())
+}
+
 /// The legacy typed placement with the payload offset of its role and the
 /// offset of its matrix, relative to the record header.
 type LegacyPlacementDetails<'a> = (Utf16View<'a>, usize, Option<(usize, [[f64; 4]; 4])>);
@@ -4026,6 +4060,15 @@ struct LegacyOccurrenceTarget<'a> {
     entity: u64,
     source_occurrence_identity: u64,
     type_guid: &'a str,
+}
+
+impl LegacyOccurrenceTarget<'_> {
+    /// Whether both references name one occurrence of one component.
+    fn names_same(&self, other: &LegacyOccurrenceTarget<'_>) -> bool {
+        self.entity == other.entity
+            && self.source_occurrence_identity == other.source_occurrence_identity
+            && self.type_guid.eq_ignore_ascii_case(other.type_guid)
+    }
 }
 
 /// Consume one legacy occurrence target reference.
