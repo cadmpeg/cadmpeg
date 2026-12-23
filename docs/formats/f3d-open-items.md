@@ -4594,6 +4594,18 @@ In the leading-flag form, a placement set when the occurrence is created is its 
 
 **Note.** A generated tool identifies its generating feature and body-map pair only. A tool that its context GUID binds identifies its body slot and BREP stream only. When the design places the component of the tool several times, `feature.occurrence-path-unresolved` reports the occurrence.
 
+### DR-4332. Combine tool whose context GUID names no known component
+
+**Question.** Which component holds the body of a `Combine` tool when its context GUID differs from that of the target and one of the two GUIDs names no known component?
+
+**Known.** The context GUID of a body-selection record of a `Combine` is the body context of the component that holds the body (`f3d.md` §3.1 "**Body context.**"). A component definition that stores several such references gives no body context. A body-selection record of a `CopyPasteBodies` scope can store a context GUID that no component definition stores.
+
+**Need.** A `Combine` with a tool of another component whose context GUID no component definition stores as its body context.
+
+**Conflict.** Two different context GUIDs indicate two components, and the tool is read as a body of the component of the target.
+
+**Note.** A tool that keeps a body slot of the target's history by this reading reports `history.body-recipe-history-inferred`.
+
 ### DR-564. Reference-framed EdgeFlange width and boundary programs
 
 **Question.** How do wrapper members and boundary programs select the flange width law across reference-framed operation variants?

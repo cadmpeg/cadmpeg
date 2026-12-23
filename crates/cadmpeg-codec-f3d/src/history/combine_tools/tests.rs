@@ -4,6 +4,7 @@ use super::{bind_combine_tools, tool_occurrence_losses};
 use crate::history_records::{
     AsmDeltaState, AsmHistoricalBodyDesignLink, AsmHistoricalTopology, AsmHistory,
 };
+use crate::loss::F3dLossCode;
 use crate::records::feature::assembly_features::{
     DesignComponentOccurrence, DesignComponentOccurrenceDraft, DesignComponentOccurrencePlacement,
 };
@@ -23,6 +24,7 @@ use crate::records::topology::body_recipe::{
     DesignBodyRecipeOperand, DesignBodyRecipeOperandDraft, DesignBodyRecipeReference,
     DesignComponentBody, DesignOperandOwner,
 };
+use cadmpeg_ir::report::loss::LossNote;
 
 const STREAM: &str = "f3d:Design/BulkStream.dat";
 const CONTEXTS: [&str; 2] = [
@@ -220,6 +222,18 @@ fn bound(
     component_links: Links<'_>,
     naming_spaces: &[DesignComponentNamingSpace],
 ) -> [DesignBodyRecipeOperand; 2] {
+    charged(context, slot, selector, component_links, naming_spaces).0
+}
+
+/// `bound` with the losses after the binding, each with the position of its
+/// operand. Before it, the target and the tool have one loss each.
+fn charged(
+    context: &str,
+    slot: i64,
+    selector: u32,
+    component_links: Links<'_>,
+    naming_spaces: &[DesignComponentNamingSpace],
+) -> ([DesignBodyRecipeOperand; 2], Vec<(usize, LossNote)>) {
     let histories = [
         history("a", &[(2, &[(1, "1092", 7)]), (1, &[(1, "301", 7)])]),
         history("b", &[(7, component_links), (6, component_links)]),
@@ -228,14 +242,19 @@ fn bound(
         operand(TARGET, 1, CONTEXTS[0], 1),
         operand(TOOL, 3, context, slot),
     ];
+    let mut losses = vec![
+        (0, F3dLossCode::BodyLinkLengthAssumed.note("target")),
+        (1, F3dLossCode::BodyLinkLengthAssumed.note("tool")),
+    ];
     bind_combine_tools(
         &mut operands,
         &[recipe(TARGET, "301", 7), recipe(TOOL, "1092", selector)],
         &[combine()],
         naming_spaces,
         &histories,
+        &mut losses,
     );
-    operands
+    (operands, losses)
 }
 
 fn components() -> [DesignComponentNamingSpace; 2] {
@@ -320,6 +339,49 @@ fn a_context_that_no_definition_stores_leaves_the_slot_of_the_tool() {
     assert_eq!(tool.resolved_body_slot, None);
 }
 
+#[test]
+fn a_tool_with_another_context_of_no_known_component_is_charged_for_its_slot() {
+    let inferred = F3dLossCode::HistoricalBodyRecipeHistoryInferred.kind();
+    let codes = |context: &str, slot, spaces: &[DesignComponentNamingSpace]| {
+        charged(context, slot, 7, &[(5, "1092", 7)], spaces)
+            .1
+            .into_iter()
+            .filter(|(_, loss)| loss.code == inferred)
+            .map(|(position, loss)| {
+                assert!(
+                    loss.message.contains("operand#201 of scope 100")
+                        && loss.message.contains("slot 4"),
+                    "{}",
+                    loss.message
+                );
+                position
+            })
+            .collect::<Vec<_>>()
+    };
+    for unknown in [0, 1] {
+        let mut spaces = components();
+        spaces[unknown].body_context = None;
+        assert_eq!(codes(CONTEXTS[1], 4, &spaces), [1]);
+        assert!(codes(CONTEXTS[1], 1, &spaces).is_empty());
+        assert!(codes(CONTEXTS[0], 4, &spaces).is_empty());
+    }
+    assert!(codes(CONTEXTS[1], 4, &components()).is_empty());
+}
+
+#[test]
+fn a_tool_that_loses_its_slot_loses_the_losses_of_that_slot() {
+    let kept = |context: &str, slot| {
+        charged(context, slot, 7, &[(5, "1092", 7)], &components())
+            .1
+            .into_iter()
+            .map(|(position, _)| position)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(kept(CONTEXTS[0], 4), [0, 1]);
+    assert_eq!(kept(CONTEXTS[0], 1), [0]);
+    assert_eq!(kept(CONTEXTS[1], 4), [0]);
+}
+
 /// `id` in the archive member with the document prefix `part@`.
 fn in_part(id: &str) -> String {
     crate::ids::qualify(id, "part").expect("a scoped identity")
@@ -374,7 +436,14 @@ fn bound_in_two_documents(slots: [i64; 2], finalized: bool) -> [DesignBodyRecipe
             slot: slots[1],
         });
     }
-    bind_combine_tools(&mut operands, &recipes, &scopes, &spaces, &histories);
+    bind_combine_tools(
+        &mut operands,
+        &recipes,
+        &scopes,
+        &spaces,
+        &histories,
+        &mut Vec::new(),
+    );
     let [_, root, _, part] = <[_; 4]>::try_from(operands).expect("two tools and two targets");
     [root, part]
 }

@@ -2622,13 +2622,14 @@ fn extend_related_design_records(
                         scopes,
                         crate::history::binding_histories::BindingHistories::Shared(histories),
                     )?;
-                    losses.extend(crate::history::combine_tools::bind_combine_tools(
+                    crate::history::combine_tools::bind_combine_tools(
                         body_operands,
                         recipes,
                         scopes,
                         naming_spaces,
                         histories,
-                    ));
+                        &mut losses,
+                    );
                     Ok::<_, CodecError>(losses)
                 });
                 let h_extrude = scope.spawn(move || {
@@ -2698,14 +2699,18 @@ fn extend_related_design_records(
                 &prereqs.construction_recipes,
                 &design.design_parameter_scopes,
                 crate::history::binding_histories::BindingHistories::Shared(&design.asm_histories),
-            );
-        profile_losses.extend(crate::history::combine_tools::bind_combine_tools(
-            &mut design.design_body_recipe_operands,
-            &prereqs.construction_recipes,
-            &design.design_parameter_scopes,
-            &prereqs.design_component_naming_spaces,
-            &design.asm_histories,
-        ));
+            )
+            .map(|mut losses| {
+                crate::history::combine_tools::bind_combine_tools(
+                    &mut design.design_body_recipe_operands,
+                    &prereqs.construction_recipes,
+                    &design.design_parameter_scopes,
+                    &prereqs.design_component_naming_spaces,
+                    &design.asm_histories,
+                    &mut losses,
+                );
+                losses
+            });
         crate::design::decode::operands::extrude_selections::bind_extrude_selection_identities(
             &mut design.design_extrude_selection_members,
             &design.design_construction_operand_identities,
@@ -2738,7 +2743,7 @@ fn extend_related_design_records(
         )?;
         (body_recipe_res, Ok(operands), Ok(owner_sources))
     };
-    profile_losses.extend(body_recipe_res?);
+    profile_losses.extend(body_recipe_res?.into_iter().map(|(_, loss)| loss));
     design.design_edge_operands = edge_res?;
     let mut scope_history_losses = Vec::new();
     let mut scope_histories = crate::history::scope_histories::bind_scope_histories(

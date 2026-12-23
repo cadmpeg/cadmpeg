@@ -28,16 +28,19 @@ use std::collections::BTreeSet;
 /// whose last design link the recipe of the tool stores. No tool selects the
 /// slot of the target. The records can hold several documents of an archive;
 /// a tool selects bodies of its own document.
+///
+/// `losses` holds the losses of the earlier binding, each with the position of
+/// its operand. Those of a tool that loses its slot here are removed.
 pub(crate) fn bind_combine_tools(
     operands: &mut [DesignBodyRecipeOperand],
     recipes: &[ConstructionRecipe],
     scopes: &[DesignParameterScope],
     naming_spaces: &[DesignComponentNamingSpace],
     histories: &[AsmHistory],
-) -> Vec<LossNote> {
-    let mut losses = Vec::new();
+    losses: &mut Vec<(usize, LossNote)>,
+) {
     if projection_was_finalized(histories) {
-        return losses;
+        return;
     }
     let finalized = finalized_documents(histories);
     let is_finalized = |id: &str| finalized.contains(document_prefix(id));
@@ -59,6 +62,7 @@ pub(crate) fn bind_combine_tools(
     }
     let mut links = FastMap::default();
     let mut separated = Vec::new();
+    let mut charged = Vec::new();
     for scope in scopes {
         if is_finalized(&scope.id) {
             continue;
@@ -82,7 +86,9 @@ pub(crate) fn bind_combine_tools(
             let Some((position, operand)) = find(tool.record_index) else {
                 continue;
             };
-            let other = component(operand, naming_spaces).filter(|tool| {
+            let tool_component = component(operand, naming_spaces);
+            let components_known = target_component.is_some() && tool_component.is_some();
+            let other = tool_component.filter(|tool| {
                 target_component
                     .as_ref()
                     .is_some_and(|target| target.record_index != tool.record_index)
@@ -98,18 +104,35 @@ pub(crate) fn bind_combine_tools(
                         .flatten()?;
                     let brep_source = historical_brep_source(&history.id)?.to_owned();
                     if length_assumed {
-                        losses.push(body_link_length_assumed(&operand.id));
+                        charged.push((position, body_link_length_assumed(&operand.id)));
                     }
                     Some(DesignComponentBody { brep_source, slot })
                 });
                 separated.push((position, body));
-            } else if operand.resolved_body_slot.is_some()
-                && operand.resolved_body_slot == target.resolved_body_slot
-            {
-                separated.push((position, None));
+            } else if let Some(slot) = operand.resolved_body_slot {
+                if Some(slot) == target.resolved_body_slot {
+                    separated.push((position, None));
+                } else if !components_known
+                    && !operand
+                        .context_id
+                        .as_str()
+                        .eq_ignore_ascii_case(target.context_id.as_str())
+                {
+                    let loss = F3dLossCode::HistoricalBodyRecipeHistoryInferred.note(format!(
+                        "Combine tool {} of scope {}: its context GUID is not that of the target, and the component of one of the two is not known; the tool is assumed to be a body of the component of the target and selects body slot {slot} of the history of the target",
+                        operand.id, scope.record_index
+                    ));
+                    charged.push((position, loss));
+                }
             }
         }
     }
+    let cleared = separated
+        .iter()
+        .map(|(position, _)| *position)
+        .collect::<BTreeSet<_>>();
+    losses.retain(|(position, _)| !cleared.contains(position));
+    losses.extend(charged);
     for (position, body) in separated {
         let Some(operand) = operands.get_mut(position) else {
             continue;
@@ -121,7 +144,6 @@ pub(crate) fn bind_combine_tools(
         operand.resolved_body_face_slots.clear();
         operand.component_body = body;
     }
-    losses
 }
 
 /// The loss of each tool whose bound body belongs to a component that the

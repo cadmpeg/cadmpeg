@@ -20,12 +20,14 @@ use crate::records::feature::scope::DesignParameterScope;
 use cadmpeg_ir::report::loss::LossNote;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
+/// Bind each body operand to a body of the state before its feature. Each
+/// loss comes with the position of its operand.
 pub(crate) fn bind_body_recipe_operand_history_candidates(
     operands: &mut [crate::records::topology::body_recipe::DesignBodyRecipeOperand],
     recipes: &[crate::records::recipes::ConstructionRecipe],
     scopes: &[crate::records::feature::scope::DesignParameterScope],
     mut histories: BindingHistories<'_>,
-) -> Result<Vec<LossNote>, cadmpeg_core::CodecError> {
+) -> Result<Vec<(usize, LossNote)>, cadmpeg_core::CodecError> {
     let mut losses = Vec::new();
     if projection_was_finalized(histories.get()) {
         return Ok(losses);
@@ -325,10 +327,11 @@ pub(crate) fn bind_body_recipe_operand_history_candidates(
                 .map(|history| history.id.as_str())
                 .collect::<Vec<_>>()
                 .join(", ");
-            losses.push(F3dLossCode::HistoricalBodyRecipeHistoryInferred.note(format!(
+            let loss = F3dLossCode::HistoricalBodyRecipeHistoryInferred.note(format!(
                 "body-recipe operand {} of scope {}: the scope and the operand select no state pair of one history; the operand is assumed to select body slot {body_slot} of {sources}, which the operands with the same recipe select",
                 operand.id, operand.scope_record_index
-            )));
+            ));
+            losses.push((position, loss));
         }
     }
     let face_batches = visit_histories_with_topology(
@@ -363,11 +366,10 @@ pub(crate) fn bind_body_recipe_operand_history_candidates(
             }
         }
     }
-    for operand in length_assumed
-        .into_iter()
-        .filter_map(|position| operands.get(position))
-    {
-        losses.push(body_link_length_assumed(&operand.id));
+    for position in length_assumed {
+        if let Some(operand) = operands.get(position) {
+            losses.push((position, body_link_length_assumed(&operand.id)));
+        }
     }
     Ok(losses)
 }
