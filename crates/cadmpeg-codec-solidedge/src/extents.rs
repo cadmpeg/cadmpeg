@@ -7,6 +7,7 @@
 //! does not state, stays unresolved and adds `feature.extent-unread`. Stored
 //! lengths are metres; the design states millimetres.
 
+mod combined;
 mod open_side;
 
 use std::collections::BTreeMap;
@@ -1106,6 +1107,7 @@ pub(crate) fn project(
         };
         let id = feature_id(entry.object);
         let mut unread = 0_usize;
+        let mut combined = None;
         let read = match shape {
             Shape::Extrude { cut } => (|| {
                 let profiles = crate::sketches::extrusion_profiles(cluster, types, &object, end)?;
@@ -1134,7 +1136,13 @@ pub(crate) fn project(
                     limit_note,
                 } = extrude(cluster, types, &object, end, cut, &run)?;
                 losses.extend(limit_note);
-                match open_side::read(ir, cluster, types, &object, end, &profiles, &run) {
+                combined = combined::read(ir, &id, &profiles, &sketches);
+                let open_side = if combined.is_some() {
+                    Ok((BTreeMap::new(), false))
+                } else {
+                    open_side::read(ir, cluster, types, &object, end, &profiles, &run)
+                };
+                match open_side {
                     Ok((options, several)) => {
                         if !options.is_empty() {
                             losses.push(SolidEdgeLossCode::FeatureOpenProfileSideAssumed.note(
@@ -1219,7 +1227,14 @@ pub(crate) fn project(
                         format!("feature object {:#x}: the key point limit uses the topology proxy identifier as a native vertex pick; its portable persistent topology reference is not resolved", entry.object)
                     ));
                 }
-                if sketches.len() > 1 {
+                if let (Some(combined), FeatureOperation::Extrude(extrude)) =
+                    (&combined, &mut operation)
+                {
+                    extrude.profile = profile_selection(&combined.sketch)?;
+                    losses.push(SolidEdgeLossCode::FeatureProfileCombinationAssumed.note(
+                        format!("feature object {:#x}: the curves of {} consecutive profiles are assumed to bound one region set, where a profile completely inside another profile bounds holes; one sketch states the curves", entry.object, profiles.len())
+                    ));
+                } else if sketches.len() > 1 {
                     losses.push(SolidEdgeLossCode::FeatureProfileCombinationAssumed.note(
                         format!("feature object {:#x}: consecutive profiles are assumed to form one combined region set", entry.object)
                     ));
@@ -1252,6 +1267,9 @@ pub(crate) fn project(
         };
         match read {
             Ok(operation) => {
+                if let Some(combined) = combined {
+                    combined.state(ir);
+                }
                 if let Some(feature) = feature_indices
                     .get(&id)
                     .and_then(|&i| ir.design.features.get_mut(i))
