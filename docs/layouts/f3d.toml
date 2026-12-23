@@ -26882,10 +26882,12 @@ type = "bytes[72]"
 source = "spec"
 anchor = "payload at offset 178"
 
-[[record.gap]]
+[[record.field]]
+name = "zero_after_null_guid"
 offset = 250
-size = 3
-note = "Three zero bytes occupy offsets 250 through 252."
+type = "bytes[3]"
+source = "spec"
+anchor = "three zero bytes at offsets 250 through 252"
 
 [[record.field]]
 name = "reference_count"
