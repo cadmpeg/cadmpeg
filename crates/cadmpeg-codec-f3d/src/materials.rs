@@ -768,6 +768,8 @@ pub(crate) struct DecodedMaterials {
 struct ScannedDesignBulkStream {
     stream: String,
     body_map: Vec<BodyBinding>,
+    /// The entity suffixes that several snapshot body-map pairs store.
+    repeated_suffixes: std::collections::HashSet<u64>,
     body_appearances: BodyAppearances,
     presentations: Vec<BodyPresentation>,
 }
@@ -1069,10 +1071,14 @@ pub(crate) fn bind_with_body_bindings<'a>(
         bulkstreams,
     } = assets;
     let mut index = AppearanceIndex::new(&appearances);
-    let mut ambiguous_presets = 0_usize;
+    let mut ambiguous_presets = BTreeSet::new();
     for assignment in assignments {
         if index.assignment(&appearances, assignment)?.is_none() {
-            ambiguous_presets += usize::from(index.preset_is_ambiguous(assignment));
+            if index.preset_is_ambiguous(assignment) {
+                ambiguous_presets.insert(crate::ids::appearance_id(
+                    assignment.visual_guid.identity_key(),
+                ));
+            }
             appearances.push(Appearance {
                 id: crate::ids::appearance_id(assignment.visual_guid.identity_key()),
                 name: (assignment
@@ -1127,11 +1133,6 @@ pub(crate) fn bind_with_body_bindings<'a>(
     let body_overrides =
         decode_body_appearance_overrides(ctx, &bulkstreams, &body_maps, &body_index)?;
     let mut losses = Vec::new();
-    if ambiguous_presets != 0 {
-        losses.push(F3dLossCode::BodyAppearanceUnread.note(format!(
-            "{ambiguous_presets} visual token(s) of material assignments have no decoded appearance record, and more than one record has the preset name of the assignment; each appearance is stated without colour and properties."
-        )));
-    }
     let (physical_materials, mass_properties) = resolve_body_physical_materials(
         &bulkstreams,
         &body_maps,
@@ -1178,6 +1179,16 @@ pub(crate) fn bind_with_body_bindings<'a>(
             }
         }
         for entity_suffix in &stream.body_appearances.stored {
+            let presented = stream
+                .presentations
+                .iter()
+                .any(|presentation| presentation.entity_suffix == *entity_suffix);
+            if stream.repeated_suffixes.contains(entity_suffix) && !presented {
+                losses.push(F3dLossCode::BodyPresentationOwnerUnresolved.note(format!(
+                    "Body-presentation owner entity suffix {entity_suffix} in {} is in several body-map pairs; its appearance stays unbound.",
+                    stream.stream
+                )));
+            }
             stored_appearances.extend(appearance_body(
                 stream,
                 body_map,
@@ -1232,13 +1243,20 @@ pub(crate) fn bind_with_body_bindings<'a>(
     bind_body_overrides(&mut bindings, &mut BTreeSet::new(), &mut losses, overrides);
     let mut versions = 0_usize;
     let mut owners = 0_usize;
+    let mut presets = 0_usize;
     for binding in &bindings {
         if let AppearanceTarget::Body(body) = &binding.target.entity {
             stored_appearances.remove(body);
             let shown = (body.clone(), binding.appearance.clone());
             versions += usize::from(version_assumed.contains(&shown));
             owners += usize::from(owner_assumed.contains(&shown));
+            presets += usize::from(ambiguous_presets.contains(&binding.appearance));
         }
+    }
+    if presets != 0 {
+        losses.push(F3dLossCode::BodyAppearanceUnread.note(format!(
+            "{presets} body or bodies show an appearance whose visual token has no decoded record, and records with different content have the preset name of the material assignment; the appearance is stated without colour and properties."
+        )));
     }
     if versions != 0 {
         losses.push(F3dLossCode::BodyPresentationVersionAssumed.note(format!(
@@ -1312,7 +1330,7 @@ fn scan_one_design_bulkstream(
     else {
         return Ok(None);
     };
-    let body_map = crate::design::decode::body::body_bindings(bytes, &metadata)?;
+    let owners = crate::design::decode::body::owner_pairs(bytes, &metadata)?;
     let body_appearances = collect_body_appearances(bytes, &metadata)?;
     let presentations = crate::design::decode::presentation::scan_body_presentations(
         scan,
@@ -1322,7 +1340,8 @@ fn scan_one_design_bulkstream(
     )?;
     Ok(Some(ScannedDesignBulkStream {
         stream: stream_name.to_owned(),
-        body_map,
+        body_map: owners.pairs,
+        repeated_suffixes: owners.repeated,
         body_appearances,
         presentations,
     }))
@@ -2465,7 +2484,13 @@ impl AppearanceIndex {
                 .and_then(|name| self.names.get(name))
                 .map_or(&[][..], Vec::as_slice)
             {
-                [position] => appearances.get(*position),
+                [first, others @ ..]
+                    if others
+                        .iter()
+                        .all(|other| same_content(&appearances[*first], &appearances[*other])) =>
+                {
+                    appearances.get(*first)
+                }
                 _ => None,
             },
         )
@@ -2479,6 +2504,16 @@ impl AppearanceIndex {
             .and_then(|preset| self.names.get(&preset.value))
             .is_some_and(|positions| positions.len() > 1)
     }
+}
+
+/// Whether two appearances of one preset name state the same library entry.
+fn same_content(left: &Appearance, right: &Appearance) -> bool {
+    left.library_id == right.library_id
+        && left.schema == right.schema
+        && left.category == right.category
+        && left.base_color == right.base_color
+        && left.properties == right.properties
+        && left.textures == right.textures
 }
 
 fn unique_appearance<'a>(

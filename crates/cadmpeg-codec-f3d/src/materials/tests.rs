@@ -612,23 +612,23 @@ fn complete_visual_token_selects_one_revision_record() {
 }
 
 #[test]
-fn visual_preset_fallback_requires_one_record() {
-    let appearance = |id: &str| cadmpeg_ir::appearance::Appearance {
+fn visual_preset_fallback_requires_one_content() {
+    let appearance = |id: &str, schema: &str| cadmpeg_ir::appearance::Appearance {
         id: cadmpeg_ir::ids::AppearanceId::mint(id).expect("identity grammar"),
         name: Some("Prism-017".into()),
         asset_guid: None,
         library_id: None,
         visual_guid: None,
         physical_token: None,
-        schema: None,
+        schema: Some(schema.into()),
         category: None,
         base_color: None,
         properties: std::collections::BTreeMap::new(),
         textures: Vec::new(),
     };
     let appearances = [
-        appearance("f3d:test:appearance#first"),
-        appearance("f3d:test:appearance#second"),
+        appearance("f3d:test:appearance#first", "PrismOpaqueSchema"),
+        appearance("f3d:test:appearance#second", "PrismMetalSchema"),
     ];
 
     assert!(matches!(

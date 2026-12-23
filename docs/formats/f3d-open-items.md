@@ -2760,7 +2760,7 @@ The same two-edge ambiguity can remain after the candidate-boundary, deletion, a
 
 **Conflict.** None.
 
-**Note.** The decoder reports this selection with `design.flagged-base-feature-body-selected`. The `Base Feature` of such a design has no history partition, so its output state chain stays unbound and the decoder reports `feature.output-state-chain-unbound`.
+**Note.** The decoder reports this selection with `design.flagged-base-feature-body-selected`. The body-presentation owners of such a stream join through the pairs of the same snapshot maps. The `Base Feature` of such a design has no history partition, so its output state chain stays unbound and the decoder reports `feature.output-state-chain-unbound`.
 
 ### DR-1080. Two-sided distance Extrude with distances of opposite sign, with a draft or a wall thickness
 

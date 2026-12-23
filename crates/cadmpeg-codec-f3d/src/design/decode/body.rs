@@ -917,29 +917,38 @@ fn body_map_carriers(
     Ok(out)
 }
 
+/// The body-map pairs that join the body-presentation owners of one Design
+/// `BulkStream` by entity suffix.
+pub(crate) struct OwnerPairs {
+    pub(crate) pairs: Vec<BodyBinding>,
+    /// The entity suffixes that more than one selected snapshot pair stores.
+    /// They name no pair.
+    pub(crate) repeated: HashSet<u64>,
+}
+
 /// The pairs of the body maps that select the model bodies of a Design
-/// `BulkStream`, for the join of a body-presentation owner by entity suffix.
-///
-/// An entity suffix that more than one selected snapshot pair stores names no
-/// pair.
-pub(crate) fn body_bindings(
+/// `BulkStream`.
+pub(crate) fn owner_pairs(
     bytes: &[u8],
     meta: &crate::metastream::MetaStream,
-) -> Result<Vec<BodyBinding>, CodecError> {
+) -> Result<OwnerPairs, CodecError> {
     let modern = body_map_records(bytes, meta)?;
     let Some(snapshots) = selected_snapshot_records(bytes, meta, &modern)? else {
-        return Ok(record_bindings(modern));
+        return Ok(OwnerPairs {
+            pairs: record_bindings(modern),
+            repeated: HashSet::new(),
+        });
     };
-    let mut bindings = record_bindings(snapshots);
+    let mut pairs = record_bindings(snapshots);
     let mut seen = HashSet::new();
     let mut repeated = HashSet::new();
-    for binding in &bindings {
+    for binding in &pairs {
         if !seen.insert(binding.entity_suffix) {
             repeated.insert(binding.entity_suffix);
         }
     }
-    bindings.retain(|binding| !repeated.contains(&binding.entity_suffix));
-    Ok(bindings)
+    pairs.retain(|binding| !repeated.contains(&binding.entity_suffix));
+    Ok(OwnerPairs { pairs, repeated })
 }
 
 fn record_bindings(records: Vec<BodyMapRecord>) -> Vec<BodyBinding> {
@@ -1646,9 +1655,8 @@ mod tests {
     use zip::CompressionMethod;
 
     use super::{
-        body_bindings, body_bound_candidates, parse_body_map_frame,
-        select_flagged_snapshot_records, snapshot_body_map_records,
-        typed_browser_node_hidden_flags, BodyBinding, BodyMapRecord,
+        body_bound_candidates, parse_body_map_frame, select_flagged_snapshot_records,
+        snapshot_body_map_records, typed_browser_node_hidden_flags, BodyBinding, BodyMapRecord,
     };
     use crate::bytes::lp_utf16_bytes;
     use crate::bytes::take_reference;
@@ -1666,6 +1674,13 @@ mod tests {
     use crate::test_support::push_reference_u64;
     use crate::test_support::zip_fixture::with_scan;
     use std::collections::HashSet;
+
+    fn body_bindings(
+        bytes: &[u8],
+        meta: &crate::metastream::MetaStream,
+    ) -> Result<Vec<super::BodyBinding>, cadmpeg_core::CodecError> {
+        super::owner_pairs(bytes, meta).map(|owners| owners.pairs)
+    }
 
     #[test]
     fn body_members_decode_one_member_identity() {

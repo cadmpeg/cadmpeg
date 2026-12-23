@@ -412,7 +412,7 @@ pub(crate) enum F3dLossCode {
     HistoryRecordFramingFailed,
     /// Design body-map pairs do not resolve to a body in the named BREP blob.
     DesignBodyBindingUnresolved,
-    /// Design body-map pairs name a body outside the current model.
+    /// Design body-map pairs, or the presentation owners of such pairs, name a body outside the current model.
     HistoryOnlyBodyOmitted,
     /// Snapshot body maps select the model bodies of a Design stream whose
     /// modern body maps are all empty beside a flagged `Base Feature` frame.
