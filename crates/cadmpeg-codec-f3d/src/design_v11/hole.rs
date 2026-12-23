@@ -144,7 +144,7 @@ pub(super) fn hole(stored: &DesignHoleScope, source: &mut Source<'_>) -> Option<
 }
 
 /// The participant bodies of the hole: the whole bodies of its one group of
-/// role `0x4` or, as an assumption, `0x8`.
+/// role `0x4` or `0x8`.
 fn targets(source: &mut Source<'_>) -> Targets {
     const BODIES: &str = "the target bodies";
     let (read, scope) = (source.read, source.scope);
@@ -171,12 +171,6 @@ fn targets(source: &mut Source<'_>) -> Targets {
             format_args!(
                 "the participant group members {unverified:?} are read as whole bodies, and the type table registers no record for them"
             ),
-        );
-    }
-    if group.role() == DesignOperandRole::BODIES_B {
-        source.assume(
-            F3dLossCode::HoleParticipantBodiesAssumed,
-            "the members of its role-0x8 body group are read as its participant bodies (DR-4207)",
         );
     }
     Targets::Selected(source.members(Some(group), BODIES))
