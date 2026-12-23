@@ -422,6 +422,7 @@ pub(crate) fn project(
             entries.owned(feature, name).cloned()
         }),
     );
+    entries.shown = parameters::repeats::shown_records(histories, &edge_flanges);
     let templates = crate::resolved_features::template_dimensions::read(histories, lanes);
     readings.exact = sheet_metal::exact_lengths(histories, &templates, &timeline, &entries);
     entries.mark_configuration_only(

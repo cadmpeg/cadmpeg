@@ -33,6 +33,44 @@ pub(crate) fn occurrence_chain(
     Some(chain)
 }
 
+/// The occurrence carriers by Design stream and record.
+pub(crate) fn carriers_by_record(
+    occurrences: &[DesignComponentOccurrence],
+) -> BTreeMap<(&str, u64), &DesignComponentOccurrence> {
+    occurrences
+        .iter()
+        .filter_map(|carrier| {
+            let stream = crate::ids::native_stream(&carrier.id)?;
+            Some(((stream, u64::from(carrier.record_index)), carrier))
+        })
+        .collect()
+}
+
+/// Follows an occurrence chain, outermost first, through the component
+/// structure of `stream`. Gives the component that its last occurrence places
+/// and whether each occurrence sits in the component that the one before it
+/// places; the first one sits in `container`, where that is given. `None` when
+/// a record is no occurrence carrier or its component is not known.
+pub(crate) fn follow_chain(
+    chain: impl IntoIterator<Item = u64>,
+    mut container: Option<u64>,
+    (stream, components): (&str, &StreamComponents),
+    carriers: &BTreeMap<(&str, u64), &DesignComponentOccurrence>,
+) -> Option<(u64, bool)> {
+    let mut contained = true;
+    for record in chain {
+        let carrier = *carriers.get(&(stream, record))?;
+        contained &= container.is_none_or(|container| carrier.owner_entity == container);
+        container = Some(
+            components
+                .roots
+                .get(&carrier.component_record_index)?
+                .root_entity,
+        );
+    }
+    Some((container?, contained))
+}
+
 /// The move that a superseded occurrence chain is from before.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum Supersession {
@@ -65,13 +103,7 @@ pub(crate) fn chain_findings<'a>(
     if paths.is_empty() {
         return findings;
     }
-    let carriers = occurrences
-        .iter()
-        .filter_map(|carrier| {
-            let stream = crate::ids::native_stream(&carrier.id)?;
-            Some(((stream, u64::from(carrier.record_index)), carrier))
-        })
-        .collect::<BTreeMap<_, _>>();
+    let carriers = carriers_by_record(occurrences);
     for path in paths {
         let Some(stream) = crate::ids::native_stream(&path.id) else {
             continue;
@@ -147,26 +179,24 @@ fn chain_sits(
     components: &StreamComponents,
     carriers: &BTreeMap<(&str, u64), &DesignComponentOccurrence>,
 ) -> Option<ChainSits> {
-    let mut container = components
+    let chain = occurrence_chain(path, components)?;
+    let (last, containing) = chain.split_last()?;
+    let root = components
         .roots
         .get(&components.root_component?)?
         .root_entity;
-    let mut target = None;
-    let mut sits = ChainSits {
-        containers: true,
-        target: true,
-    };
-    for record in occurrence_chain(path, components)? {
-        let carrier = *carriers.get(&(stream, record))?;
-        sits.containers &= sits.target;
-        sits.target = carrier.owner_entity == container;
-        container = components
-            .roots
-            .get(&carrier.component_record_index)?
-            .root_entity;
-        target = Some(carrier);
-    }
-    names_target(path, target?).then_some(sits)
+    let (holder, containers) = follow_chain(
+        containing.iter().copied(),
+        Some(root),
+        (stream, components),
+        carriers,
+    )?;
+    let target = *carriers.get(&(stream, *last))?;
+    components.roots.get(&target.component_record_index)?;
+    names_target(path, target).then_some(ChainSits {
+        containers,
+        target: target.owner_entity == holder,
+    })
 }
 
 /// Whether the elements of `path` name `carrier` and its component.

@@ -7852,3 +7852,27 @@ anchor = "The first four of these bytes are the `u32` value 2"
 offset = 4
 size = 64
 note = "The bytes after the count are not read."
+
+[[record]]
+name = "spline_edge"
+kind = "byte"
+parsed_by = "crates/cadmpeg-codec-solidedge/src/proxy.rs"
+section = "7.6"
+anchor = "The spline edge record holds a curve."
+size = 5
+note = "Offsets are relative to the kind byte. The poles follow the record."
+
+[[record.field]]
+name = "kind"
+offset = 0
+type = "u8"
+value = 27
+source = "spec"
+anchor = "| 0 | `u8` `27` |"
+
+[[record.field]]
+name = "pole_count"
+offset = 1
+type = "u32"
+source = "spec"
+anchor = "| 1 | `u32` pole count `n` |"
