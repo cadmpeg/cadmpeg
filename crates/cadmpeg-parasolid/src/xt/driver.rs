@@ -42,6 +42,7 @@ use crate::xt::carrier::geometry_work::{
     MAX_PCURVE_COMPLETION_GEOMETRY_WORK, MAX_SERIALIZED_SUPPORT_UV_GEOMETRY_WORK,
     MAX_SUPPORT_UV_COMPLETION_GEOMETRY_WORK,
 };
+use crate::xt::carrier::intersection::seam;
 use crate::xt::carrier::intersection::{
     AbsentLimit, IntersectionCurve, SupportUv, SupportUvLane, UnchartedIntersection,
 };
@@ -172,12 +173,15 @@ pub trait XtHostHooks {
     /// Select the streams and body images carrier construction retains.
     ///
     /// `body_node_ids` indexes every body image the parsed graphs state.
+    /// `None`, the default, selects no stream over another.
     fn select_streams(
         &mut self,
-        ctx: &DecodeContext<'_>,
-        parsed: &ParsedStreams<'_>,
-        body_node_ids: &BTreeMap<BodyId, BTreeSet<u32>>,
-    ) -> Result<Option<XtSelection>, CodecError>;
+        _ctx: &DecodeContext<'_>,
+        _parsed: &ParsedStreams<'_>,
+        _body_node_ids: &BTreeMap<BodyId, BTreeSet<u32>>,
+    ) -> Result<Option<XtSelection>, CodecError> {
+        Ok(None)
+    }
 
     /// Build the source metadata of the decoded document.
     fn source_meta(&mut self, parsed: &ParsedStreams<'_>) -> Result<SourceMeta, CodecError>;
@@ -1916,6 +1920,44 @@ fn emit_curves(
     Ok(())
 }
 
+/// The edge arcs on each closed chart of `curves` whose parameters only its
+/// edges read: a trimmed curve states its own parameters on the chart, and a
+/// blend surface takes its spine's.
+fn closed_chart_arcs(
+    ir: &CadIr,
+    view: &crate::xt::graph::StreamView<'_>,
+    carriers: &StreamCarriers,
+    curves: &[IntersectionCurve],
+) -> BTreeMap<u32, Vec<[seam::ArcEnd; 2]>> {
+    let closed = curves
+        .iter()
+        .filter(|curve| seam::is_closed(curve))
+        .map(|curve| curve.xmt)
+        .filter(|xmt| {
+            !view
+                .trimmed_curves
+                .iter()
+                .any(|trim| trim.state.basis() == *xmt)
+                && !carriers
+                    .pending_blend_spines
+                    .iter()
+                    .any(|(_, spine)| spine == xmt)
+        })
+        .collect::<BTreeSet<_>>();
+    if closed.is_empty() {
+        return BTreeMap::new();
+    }
+    let positions = ir
+        .geometry
+        .points
+        .iter()
+        .map(|point| (&point.id, point.position().get()))
+        .collect::<HashMap<_, _>>();
+    seam::curve_arcs(&view.graph, &carriers.reversed_curves, &closed, |xmt| {
+        positions.get(carriers.points_by_xmt.get(&xmt)?).copied()
+    })
+}
+
 /// Read the stream's intersection constructions and validate their
 /// serialized support-UV lanes against the emitted supports.
 fn scan_intersections(
@@ -1944,8 +1986,19 @@ fn scan_intersections(
         .intersection_rejections
         .extend(intersection_scan.rejected);
     let intersection_constructions = intersection_scan.constructions;
+    let chart_arcs = closed_chart_arcs(ir, pass.view, carriers, &intersection_scan.curves);
     let mut charted_intersections = BTreeMap::new();
-    for curve in intersection_scan.curves {
+    for mut curve in intersection_scan.curves {
+        if let Some(moved) = chart_arcs
+            .get(&curve.xmt)
+            .and_then(|arcs| seam::move_seam(&curve, arcs))
+        {
+            curve = moved;
+            native_facts.push(XtLoss::IntersectionSeamArcAssumed {
+                stream: si,
+                offset: curve.pos,
+            });
+        }
         if curve.rows_after_chart {
             native_facts.push(XtLoss::IntersectionChartCountAssumed {
                 stream: si,
@@ -2120,9 +2173,15 @@ fn scan_intersections(
             0
         };
         for construction in &intersection_constructions[start_serial..] {
-            if let Some((xmt, support_uv)) =
-                eval_one(construction, serialized_support_uv_geometry_budget)?
-            {
+            let budget = serialized_support_uv_geometry_budget;
+            // A forked construction shares no certificate with the others.
+            let slice = budget.isolated_slice(budget.remaining());
+            let value = eval_one(construction, &slice)?;
+            budget.absorb_section_orders_assumed(&slice);
+            if budget.consume_child(&slice).is_ok() && slice.exhausted() {
+                budget.exhaust();
+            }
+            if let Some((xmt, support_uv)) = value {
                 values.insert(xmt, support_uv);
             }
         }
@@ -3381,11 +3440,13 @@ fn complete_model_lanes(
     } = budgets;
     IntersectionIncidenceIndex::default().complete_from_model(ir);
     // Each source's surfaces are evaluated under the tolerances of its own
-    // stream.
+    // stream. Consecutive sources that share tolerances share one model index.
+    let mut batches = Vec::<(cadmpeg_ir::units::Tolerances, Vec<_>)>::new();
     for (si, ordinal, source_stream) in completion_streams.iter() {
-        if let Some(tolerances) = stream_tolerances.get(si) {
-            ir.tolerances = *tolerances;
-        }
+        let inherited = batches
+            .last()
+            .map_or(ir.tolerances, |(tolerances, _)| *tolerances);
+        let tolerances = stream_tolerances.get(si).copied().unwrap_or(inherited);
         let source = IntersectionCompletionSource {
             scope: host
                 .profiles
@@ -3397,6 +3458,13 @@ fn complete_model_lanes(
             procedural_start: 0,
             profiles: host.profiles,
         };
+        match batches.last_mut() {
+            Some((shared, sources)) if *shared == tolerances => sources.push(source),
+            _ => batches.push((tolerances, vec![source])),
+        }
+    }
+    for (tolerances, sources) in batches {
+        ir.tolerances = tolerances;
         let max_workers = cadmpeg_core::parallelism();
         let permit = max_workers
             .checked_sub(1)
@@ -3407,7 +3475,7 @@ fn complete_model_lanes(
             .map_or(max_workers, |permit| 1 + permit.count());
         attach_completed_intersection_pcurves_for_model_with_budget_and_workers(
             ir,
-            std::slice::from_ref(&source),
+            &sources,
             annotations,
             (model_endpoint_witnesses, completion_ledger),
             attachment_geometry_budget,

@@ -3,9 +3,7 @@
 //! a stated value or in-IR arithmetic decides it.
 
 use super::records::DesignRecords;
-use crate::design::configuration::{
-    own_value_holds, DesignConfiguration, ParameterOverride, Stated,
-};
+use crate::design::configuration::{DesignConfiguration, OwnValues, ParameterOverride, Stated};
 use crate::design::dimension::{ParameterRef, RefTarget};
 use crate::design::expr::{BinaryOp, Expression, ExpressionToken, Neutral, Node, UnaryOp};
 use crate::design::ids::ParameterId;
@@ -97,17 +95,13 @@ const fn boolean(value: &ParameterValue) -> Option<bool> {
 }
 
 /// Whether the cached value of `parameter` may differ in the chain's
-/// configuration from the base (§5.13, [`own_value_holds`]).
+/// configuration from the base (§5.13, [`OwnValues`]).
 fn reads_override(
     index: &DesignRecords<'_>,
     chain: &[&DesignConfiguration],
     parameter: &ParameterId,
 ) -> bool {
-    let Some(record) = index.parameters.get(parameter.as_str()) else {
-        return true;
-    };
-    !own_value_holds(
-        record,
+    !OwnValues::new(
         Stated::of(chain),
         &|target| nearest_override(chain, target).is_some(),
         &|target| index.parameters.get(target.as_str()).copied(),
@@ -120,6 +114,7 @@ fn reads_override(
                 .find(|candidate| &candidate.id == program)
         },
     )
+    .hold(parameter)
 }
 
 /// The parameter references of an expression, walked without recursion.
@@ -140,29 +135,10 @@ pub(super) fn references(expression: &Expression) -> Vec<&ParameterRef> {
 
 /// The parameter references of a neutral tree, walked without recursion.
 pub(super) fn node_references<R>(root: &Node<R>) -> Vec<&R> {
-    let mut found = Vec::new();
-    let mut pending = vec![root];
-    while let Some(node) = pending.pop() {
-        match node {
-            Node::Reference(reference) => found.push(reference),
-            Node::Unary { .. }
-            | Node::Binary { .. }
-            | Node::Sum { .. }
-            | Node::Product { .. }
-            | Node::All(_)
-            | Node::Any(_)
-            | Node::Call { .. }
-            | Node::If { .. } => pending.extend(node.operands()),
-            Node::Number { .. }
-            | Node::Constant(_)
-            | Node::Boolean(_)
-            | Node::Text(_)
-            | Node::Measure(_)
-            | Node::LawParameter
-            | Node::Bend(_) => {}
-        }
-    }
-    found
+    root.picked(|node| match node {
+        Node::Reference(reference) => Some(reference),
+        _ => None,
+    })
 }
 
 /// The Boolean value of a neutral expression in the chain, walked without

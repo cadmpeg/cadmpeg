@@ -9,6 +9,7 @@ use cadmpeg_ir::geometry::{Curve, CurveGeometry, ProceduralCurve, SolvedCurveGeo
 use cadmpeg_ir::ids::{CurveId, ProceduralCurveId};
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::CadIr;
+use cadmpeg_test_support::intersection::unbound_support;
 
 fn exact_curve() -> CadIr {
     let mut ir = CadIr::empty();
@@ -92,51 +93,9 @@ fn unresolved_spring_support_keeps_the_solved_cache_and_support_surface() {
 
 #[test]
 fn conic_extrusion_unbound_support_has_one_loss_per_native_pcurve() {
-    use cadmpeg_ir::geometry::intersection_curves::{IntcurveSupportContext, IntcurveSupportSide};
-    use cadmpeg_ir::geometry::pcurve::{PcurveGeometry, PcurveNurbs};
-    use cadmpeg_ir::geometry::procedural_curves::{ProceduralCurveDefinition, SupportPcurve};
-    use cadmpeg_ir::geometry::ProceduralCurve;
-    use cadmpeg_ir::ids::{ProceduralCurveId, SurfaceId};
-    use cadmpeg_ir::math::Point2;
-    use cadmpeg_ir::CadIr;
-
-    let pcurve = SupportPcurve::from(PcurveGeometry::Nurbs {
-        nurbs: PcurveNurbs::from_lanes(
-            1,
-            vec![0.0, 0.0, 1.0, 1.0],
-            vec![Point2::new(0.0, 0.0), Point2::new(1.0, 1.0)],
-            None,
-            false,
-        )
-        .unwrap(),
-    });
     for surface_present in [false, true] {
         for pcurve_present in [false, true] {
-            let context = IntcurveSupportContext::try_new(
-                [
-                    IntcurveSupportSide {
-                        surface: surface_present
-                            .then(|| SurfaceId::mint("test:model:surface#0").unwrap()),
-                        pcurve: pcurve_present.then(|| pcurve.clone()),
-                    },
-                    IntcurveSupportSide {
-                        surface: None,
-                        pcurve: None,
-                    },
-                ],
-                [0.0, 1.0],
-                std::array::from_fn(|_| Vec::new()),
-            )
-            .unwrap();
-            let mut ir = CadIr::empty();
-            ir.geometry.procedural_curves.push(ProceduralCurve::new(
-                ProceduralCurveId::mint("test:model:construction#0").unwrap(),
-                ProceduralCurveDefinition::Intersection {
-                    context,
-                    asm: None,
-                    cache: None,
-                },
-            ));
+            let mut ir = unbound_support(surface_present, pcurve_present);
             let mut losses = Vec::new();
             let ctx = cadmpeg_core::decode::test_support::service_decode_context();
             admit(&ctx, &mut ir, &mut losses).unwrap();
@@ -234,6 +193,16 @@ fn agreeing_line_range_and_in_tolerance_range_are_unchanged() {
     });
 }
 
+/// The one loss is for a line endpoint off its carrier, and ends with `ending`.
+#[track_caller]
+fn assert_off_carrier(losses: &[cadmpeg_ir::report::loss::LossNote], ending: &str) {
+    let [loss] = losses else {
+        panic!("one loss: {losses:?}");
+    };
+    assert_eq!(loss.code.local_code(), "geometry.line-endpoint-off-carrier");
+    assert!(loss.message.ends_with(ending), "{}", loss.message);
+}
+
 #[test]
 fn off_line_vertex_past_the_stored_end_takes_its_projection_and_reports() {
     crate::test_support::with_decode_context(|ctx| {
@@ -248,15 +217,9 @@ fn off_line_vertex_past_the_stored_end_takes_its_projection_and_reports() {
             [-2.0, 10.0]
         );
         assert_eq!(ir.geometry.vertices, vertices);
-        let [loss] = losses.as_slice() else {
-            panic!("one loss: {losses:?}");
-        };
-        assert_eq!(loss.code.local_code(), "geometry.line-endpoint-off-carrier");
-        assert!(
-            loss.message
-                .ends_with("its parameter is its vertex's projection onto the line"),
-            "{}",
-            loss.message
+        assert_off_carrier(
+            &losses,
+            "its parameter is its vertex's projection onto the line",
         );
     });
 }
@@ -271,15 +234,7 @@ fn off_line_vertex_near_the_stored_end_keeps_the_stored_range_and_reports() {
         let mut losses = Vec::new();
         assert_eq!(admit(ctx, &mut ir, &mut losses).unwrap(), 0);
         assert_eq!(ir.geometry, expected);
-        let [loss] = losses.as_slice() else {
-            panic!("one loss: {losses:?}");
-        };
-        assert_eq!(loss.code.local_code(), "geometry.line-endpoint-off-carrier");
-        assert!(
-            loss.message.ends_with("its stored parameter is retained"),
-            "{}",
-            loss.message
-        );
+        assert_off_carrier(&losses, "its stored parameter is retained");
     });
 }
 
@@ -292,15 +247,7 @@ fn projection_that_would_unorder_the_range_keeps_the_stored_range_and_reports() 
         let mut losses = Vec::new();
         assert_eq!(admit(ctx, &mut ir, &mut losses).unwrap(), 0);
         assert_eq!(ir.geometry, expected);
-        let [loss] = losses.as_slice() else {
-            panic!("one loss: {losses:?}");
-        };
-        assert_eq!(loss.code.local_code(), "geometry.line-endpoint-off-carrier");
-        assert!(
-            loss.message.ends_with("its stored parameter is retained"),
-            "{}",
-            loss.message
-        );
+        assert_off_carrier(&losses, "its stored parameter is retained");
     });
 }
 

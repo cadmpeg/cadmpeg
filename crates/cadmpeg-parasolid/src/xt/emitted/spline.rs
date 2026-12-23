@@ -112,8 +112,7 @@ pub(crate) mod surf_desc {
 
 #[derive(Debug, Default)]
 struct Arrays {
-    f64s: HashMap<u32, Vec<f64>>,
-    u16s: HashMap<u32, Vec<u16>>,
+    spans: HashMap<(u8, u32), Vec<ArraySpan>>,
     compact: HashMap<u32, Vec<CompactArray>>,
 }
 
@@ -214,7 +213,7 @@ fn parse_surface_descriptor_at(bytes: &[u8], payload: usize) -> Option<SurfaceDe
     let _surface_form = *bytes.get(p + surf_desc::SURFACE_FORM)?;
     let dimension = View::u16_be_at(bytes, p + surf_desc::VERTEX_DIM).map(usize::from)?;
     let mut refs_end = p + surf_desc::ARRAY_REFS;
-    let refs = crate::xt::emitted::topology::native_refs::<5>(bytes, &mut refs_end)?;
+    let refs = crate::xt::framing::read_sequence_at::<5>(bytes, &mut refs_end)?;
 
     if attr <= 1
         || u_degree == 0
@@ -278,18 +277,14 @@ fn wrapper_fields(bytes: &[u8], p: usize) -> Option<(u32, u32, usize)> {
     let attr = crate::pointer::read_at(bytes, &mut at)?;
     View::u32_be_at(bytes, at)?;
     at += 4;
-    crate::xt::emitted::topology::native_refs::<5>(bytes, &mut at)?;
+    crate::xt::framing::read_sequence_at::<5>(bytes, &mut at)?;
     matches!(bytes.get(at), Some(0x2b | 0x2d)).then_some(())?;
     at += b_curve::NURBS - b_curve::SENSE;
     let descriptor = crate::pointer::read_at(bytes, &mut at)?;
     Some((attr, descriptor, at))
 }
 
-fn scan_arrays(
-    bytes: &[u8],
-    referenced_attrs: Option<&HashSet<u32>>,
-    compact_attrs: Option<&HashSet<u32>>,
-) -> Arrays {
+fn scan_arrays(bytes: &[u8], attrs: &HashSet<u32>) -> Arrays {
     let mut arrays = Arrays::default();
     for off in 0..bytes.len().checked_sub(9).map_or(0, |end| end) {
         if bytes.get(off) == Some(&0) {
@@ -297,7 +292,7 @@ fn scan_arrays(
             if count > 0 {
                 let mut values_at = off + compact_arr::ATTR;
                 if let Some(attr) = crate::pointer::read_at(bytes, &mut values_at)
-                    .filter(|attr| compact_attrs.is_some_and(|attrs| attrs.contains(attr)))
+                    .filter(|attr| attrs.contains(attr))
                 {
                     arrays
                         .compact
@@ -317,52 +312,15 @@ fn scan_arrays(
         let Some((count, attr, values_at)) = array_header(bytes, p) else {
             continue;
         };
-        if attr <= 1
-            || count > MAX_ARRAY_VALUES
-            || referenced_attrs.is_some_and(|attrs| !attrs.contains(&attr))
-        {
-            continue;
-        }
-        if tag == 0x7f {
-            if count
-                .checked_mul(2)
-                .and_then(|size| values_at.checked_add(size))
-                .is_none_or(|end| end > bytes.len())
-            {
-                continue;
-            }
-            if arrays.u16s.contains_key(&attr) {
-                continue;
-            }
-            let Some(values) = (0..count)
-                .map(|i| View::u16_be_at(bytes, values_at + i * 2))
-                .collect::<Option<Vec<_>>>()
-            else {
-                continue;
-            };
-            arrays.u16s.entry(attr).or_insert(values);
-        } else {
-            if count
-                .checked_mul(8)
-                .and_then(|size| values_at.checked_add(size))
-                .is_none_or(|end| end > bytes.len())
-            {
-                continue;
-            }
-            if arrays.f64s.contains_key(&attr) {
-                continue;
-            }
-            let Some(values) = (0..count)
-                .map(|i| View::f64_be_at(bytes, values_at + i * 8))
-                .collect::<Option<Vec<_>>>()
-            else {
-                continue;
-            };
-            // The native surface format can reserve physical knot slots beyond
-            // the descriptor's distinct-knot count. Their bits are not
-            // semantic data when the matching multiplicities are zero, so
-            // defer finite-value checks until descriptor binding.
-            arrays.f64s.entry(attr).or_insert(values);
+        if count <= MAX_ARRAY_VALUES && attrs.contains(&attr) {
+            arrays
+                .spans
+                .entry((tag, attr))
+                .or_default()
+                .push(ArraySpan {
+                    start: values_at,
+                    count,
+                });
         }
     }
     arrays
@@ -511,26 +469,8 @@ fn array_span(bytes: &[u8], tag: u8, attr: u32) -> Option<(usize, usize)> {
     None
 }
 
-fn array_spans(bytes: &[u8], arrays: &Arrays, tag: u8, attr: u32) -> Vec<ArraySpan> {
-    let mut spans = Vec::new();
-    for off in 0..bytes.len().checked_sub(9).map_or(0, |end| end) {
-        let Some(p) = array_body(bytes, off, tag) else {
-            continue;
-        };
-        let Some(count) = View::u32_be_at(bytes, p + arr_hdr::COUNT)
-            .and_then(|value| usize::try_from(value).ok())
-        else {
-            continue;
-        };
-        if count <= MAX_ARRAY_VALUES
-            && array_header(bytes, p).map(|(_, attr, _)| attr) == Some(attr)
-        {
-            spans.push(ArraySpan {
-                start: array_header(bytes, p).map_or(p + arr_hdr::LEN, |(_, _, at)| at),
-                count,
-            });
-        }
-    }
+fn array_spans(arrays: &Arrays, tag: u8, attr: u32) -> Vec<ArraySpan> {
+    let mut spans = arrays.spans.get(&(tag, attr)).cloned().unwrap_or_default();
     for array in arrays.compact.get(&attr).into_iter().flatten() {
         spans.push(ArraySpan {
             start: array.values_at,
@@ -568,7 +508,7 @@ fn unique_control_span(
     attr: u32,
     old_values: &[f64],
 ) -> Option<ArraySpan> {
-    let mut spans = array_spans(bytes, arrays, 0x2d, attr);
+    let mut spans = array_spans(arrays, 0x2d, attr);
     spans.retain(|span| span.count == old_values.len());
     if let [span] = spans.as_slice() {
         return Some(*span);
@@ -600,8 +540,8 @@ fn unique_surface_knot_span(
     if old_values.len() != declared_count || old_multiplicities.len() != declared_count {
         return None;
     }
-    let knot_spans = array_spans(bytes, arrays, 0x80, knot_attr);
-    let multiplicity_spans = array_spans(bytes, arrays, 0x7f, multiplicity_attr);
+    let knot_spans = array_spans(arrays, 0x80, knot_attr);
+    let multiplicity_spans = array_spans(arrays, 0x7f, multiplicity_attr);
     let mut pairs = Vec::new();
     for knot_span in knot_spans {
         let Some(knots) = f64_values(bytes, knot_span) else {
@@ -853,11 +793,11 @@ pub fn surface_patch_plan(
         return None;
     }
     let descriptors = scan_surface_descriptors(bytes);
-    let compact_attrs = descriptors
+    let attrs = descriptors
         .values()
         .flat_map(|descriptor| descriptor.refs)
         .collect::<HashSet<_>>();
-    let arrays = scan_arrays(bytes, Some(&compact_attrs), Some(&compact_attrs));
+    let arrays = scan_arrays(bytes, &attrs);
     let mut p = wrapper_offset.checked_add(2)?;
     if bytes.get(p) == Some(&0xff) {
         p += 1;

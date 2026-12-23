@@ -1,11 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Source-scoped addresses of consolidated allocations.
 
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::hash_map::Entry;
+use std::collections::{HashMap, HashSet};
 
-use crate::wire::bytes::{allocation_reference, AllocationReference, AllocationReferenceEncoding};
+use crate::wire::bytes::{AllocationReference, AllocationReferenceEncoding};
 use crate::wire::records::{
-    parse_consolidated_allocation_record, records_are_contiguous, ConsolidatedFamily,
+    parse_consolidated_allocation_record, records_are_contiguous, stated_journal_start,
     ConsolidatedRecord, SourceExtent,
 };
 
@@ -19,6 +20,8 @@ enum AddressTarget {
 struct AllocationLocation {
     scope: usize,
     address: Option<u64>,
+    /// Whether no other record has the source offset or the address.
+    unique: bool,
 }
 
 pub(crate) struct AllocationJournal<'a> {
@@ -27,7 +30,6 @@ pub(crate) struct AllocationJournal<'a> {
     targets: HashMap<(usize, u64), AddressTarget>,
     indices: HashMap<(usize, usize), AddressTarget>,
     source_prefix_scopes: HashSet<usize>,
-    backward_delta_count: usize,
 }
 
 impl<'a> AllocationJournal<'a> {
@@ -38,7 +40,9 @@ impl<'a> AllocationJournal<'a> {
 
     /// Build an allocation journal that bridges skipped width-4 allocation
     /// frames (such as `Flag13` governing roots) across logical gaps inside
-    /// a source stream while keeping the same source-prefix address scope.
+    /// a source stream while keeping the same source-prefix address scope. The
+    /// addresses of a source that states its journal count from the journal
+    /// start.
     pub(crate) fn with_sources(
         data: &[u8],
         sources: &[Vec<SourceExtent>],
@@ -56,63 +60,59 @@ impl<'a> AllocationJournal<'a> {
         let mut indices = HashMap::new();
         let mut source_prefix_scopes = HashSet::new();
         let mut seen_sources = HashSet::new();
-        let mut backward_delta_count = 0usize;
         let mut address = Some(0_u64);
         let mut scope = 0;
+        let mut repeated = Vec::new();
         for (index, record) in records.iter().enumerate() {
-            indices
-                .entry((record.source_index(), record.source_range().start))
-                .and_modify(|target| *target = AddressTarget::Ambiguous)
-                .or_insert(AddressTarget::Unique(index));
+            let key = (record.source_index(), record.source_range().start);
+            repeated.extend(claim(indices.entry(key), index).into_iter().flatten());
             if index == 0 || !records_are_contiguous(&records[index - 1..=index]) {
-                let bridged_increment = if index > 0
-                    && records[index - 1].source_index() == record.source_index()
-                    && records[index - 1].source_range().end < record.source_range().start
-                {
-                    backing.and_then(|(data, sources)| {
-                        bridge_allocation_gap(
-                            data,
-                            sources.get(record.source_index())?,
-                            records[index - 1].source_range().end,
-                            record.source_range().start,
-                        )
-                    })
-                } else {
-                    None
-                };
-                if let Some((delta, gap_backwards)) = bridged_increment {
-                    backward_delta_count += gap_backwards;
+                let previous = index
+                    .checked_sub(1)
+                    .map(|previous| &records[previous])
+                    .filter(|previous| previous.source_index() == record.source_index());
+                let bridged_increment = backing.and_then(|(data, sources)| {
+                    let extents = sources.get(record.source_index())?;
+                    let start = match previous {
+                        Some(previous) => previous.source_range().end,
+                        None => stated_journal_start(data, extents)?,
+                    };
+                    bridge_allocation_gap(data, extents, start, record.source_range().start)
+                });
+                if let (Some(_), Some(delta)) = (previous, bridged_increment) {
                     address = address.and_then(|value| apply_signed_delta(value, delta));
                 } else {
                     scope = index;
-                    address = Some(0);
+                    address = apply_signed_delta(0, bridged_increment.unwrap_or(0));
                     if seen_sources.insert(record.source_index()) {
                         source_prefix_scopes.insert(scope);
                     }
                 }
             }
-            let delta = signed_token_delta(record.width(), record.header_token());
-            if delta.is_some_and(|value| value < 0) {
-                backward_delta_count += 1;
-            }
             address = address
-                .zip(delta)
+                .zip(record.token().allocation_delta())
                 .and_then(|(value, delta)| apply_signed_delta(value, delta));
             let Some(value) = address else {
                 locations.push(AllocationLocation {
                     scope,
                     address: None,
+                    unique: true,
                 });
                 continue;
             };
             locations.push(AllocationLocation {
                 scope,
                 address: Some(value),
+                unique: true,
             });
-            targets
-                .entry((scope, value))
-                .and_modify(|target| *target = AddressTarget::Ambiguous)
-                .or_insert(AddressTarget::Unique(index));
+            repeated.extend(
+                claim(targets.entry((scope, value)), index)
+                    .into_iter()
+                    .flatten(),
+            );
+        }
+        for index in repeated {
+            locations[index].unique = false;
         }
         Self {
             records,
@@ -120,12 +120,7 @@ impl<'a> AllocationJournal<'a> {
             targets,
             indices,
             source_prefix_scopes,
-            backward_delta_count,
         }
-    }
-
-    pub(crate) fn backward_delta_count(&self) -> usize {
-        self.backward_delta_count
     }
 
     pub(crate) fn index(&self, source: usize, source_offset: usize) -> Option<usize> {
@@ -140,17 +135,10 @@ impl<'a> AllocationJournal<'a> {
     }
 
     pub(crate) fn address(&self, index: usize) -> Option<u64> {
-        let location = self.locations.get(index)?;
-        let record = self.records.get(index)?;
-        if self.index(record.source_index(), record.source_range().start)? != index {
-            return None;
-        }
-        let address = location.address?;
-        matches!(
-            self.targets.get(&(location.scope, address)),
-            Some(AddressTarget::Unique(target)) if *target == index
-        )
-        .then_some(address)
+        self.locations
+            .get(index)
+            .filter(|location| location.unique)?
+            .address
     }
 
     pub(crate) fn absolute_address(&self, index: usize) -> Option<u64> {
@@ -165,7 +153,7 @@ impl<'a> AllocationJournal<'a> {
         address: u64,
     ) -> Option<&'a ConsolidatedRecord> {
         let location = self.locations.get(origin)?;
-        self.address(origin)?;
+        location.address?;
         match self.targets.get(&(location.scope, address))? {
             AddressTarget::Unique(index) => self.records.get(*index),
             AddressTarget::Ambiguous => None,
@@ -183,22 +171,49 @@ impl<'a> AllocationJournal<'a> {
         )
     }
 
-    pub(crate) fn resolve_record_distance(
+    /// Resolve a payload reference of the record at `origin`. A backward form
+    /// counts addresses back from the origin. A forward form names the address
+    /// `value + 1` past the origin.
+    pub(crate) fn resolve_reference(
         &self,
         origin: usize,
-        distance: u32,
+        reference: AllocationReference,
     ) -> Option<&'a ConsolidatedRecord> {
-        self.record_in_scope(origin, origin.checked_sub(usize::try_from(distance).ok()?)?)
+        let value = u64::from(reference.value);
+        let Some(address) = self.locations.get(origin)?.address else {
+            return self.resolve_unaddressed(origin, reference);
+        };
+        let target = match reference.encoding {
+            AllocationReferenceEncoding::BackwardDistance
+            | AllocationReferenceEncoding::WidthCoded => address.checked_sub(value)?,
+            AllocationReferenceEncoding::OwnedChild
+            | AllocationReferenceEncoding::TaggedU8
+            | AllocationReferenceEncoding::TaggedU16
+            | AllocationReferenceEncoding::TaggedU24 => {
+                address.checked_add(value)?.checked_add(1)?
+            }
+            AllocationReferenceEncoding::Selector2 => return None,
+        };
+        self.resolve_address(origin, target)
     }
 
-    pub(crate) fn resolve_owned_child(
+    /// Resolve a one-byte reference by record count in a run whose addresses
+    /// are unknown.
+    fn resolve_unaddressed(
         &self,
         origin: usize,
-        ordinal: u32,
+        reference: AllocationReference,
     ) -> Option<&'a ConsolidatedRecord> {
-        let target = origin
-            .checked_add(1)?
-            .checked_add(usize::try_from(ordinal).ok()?)?;
+        let value = usize::try_from(reference.value).ok()?;
+        let target = match reference.encoding {
+            AllocationReferenceEncoding::BackwardDistance => origin.checked_sub(value)?,
+            AllocationReferenceEncoding::OwnedChild => origin.checked_add(1)?.checked_add(value)?,
+            AllocationReferenceEncoding::WidthCoded
+            | AllocationReferenceEncoding::Selector2
+            | AllocationReferenceEncoding::TaggedU8
+            | AllocationReferenceEncoding::TaggedU16
+            | AllocationReferenceEncoding::TaggedU24 => return None,
+        };
         self.record_in_scope(origin, target)
     }
 
@@ -208,109 +223,19 @@ impl<'a> AllocationJournal<'a> {
     }
 }
 
-fn resolve_journal_reference<'a>(
-    journal: &AllocationJournal<'a>,
-    origin: usize,
-    reference: AllocationReference,
-) -> Option<(usize, &'a ConsolidatedRecord)> {
-    let record = match reference.encoding {
-        AllocationReferenceEncoding::BackwardDistance | AllocationReferenceEncoding::WidthCoded => {
-            journal.resolve_weighted_distance(origin, reference.value)?
+/// Bind `slot` to `index`. A slot that an earlier record holds becomes
+/// ambiguous, and the result is this record with the earlier one.
+fn claim<K>(slot: Entry<'_, K, AddressTarget>, index: usize) -> [Option<usize>; 2] {
+    match slot {
+        Entry::Vacant(slot) => {
+            slot.insert(AddressTarget::Unique(index));
+            [None; 2]
         }
-        AllocationReferenceEncoding::OwnedChild
-        | AllocationReferenceEncoding::TaggedU8
-        | AllocationReferenceEncoding::TaggedU16
-        | AllocationReferenceEncoding::TaggedU24 => journal.resolve_address(
-            origin,
-            journal
-                .address(origin)?
-                .checked_add(u64::from(reference.value))?
-                .checked_add(1)?,
-        )?,
-        AllocationReferenceEncoding::Selector2 => return None,
-    };
-    let target = journal.index(record.source_index(), record.source_range().start)?;
-    Some((target, record))
-}
-
-/// Extract exact `[start_vertex, end_vertex]` allocation-journal identities from
-/// consolidated `b2 03 5e` edge records whose endpoint references resolve to
-/// `b2 03 5d` vertex records in the same allocation scope.
-#[cfg(test)]
-pub(crate) fn consolidated_edge_vertex_references(
-    data: &[u8],
-    sources: &[Vec<SourceExtent>],
-    records: &[ConsolidatedRecord],
-) -> BTreeMap<u32, [u32; 2]> {
-    let journal = AllocationJournal::with_sources(data, sources, records);
-    consolidated_edge_vertex_references_with_journal(data, sources, records, &journal)
-}
-
-pub(crate) fn consolidated_edge_vertex_references_with_journal(
-    data: &[u8],
-    sources: &[Vec<SourceExtent>],
-    records: &[ConsolidatedRecord],
-    journal: &AllocationJournal<'_>,
-) -> BTreeMap<u32, [u32; 2]> {
-    let mut resolved = BTreeMap::<u32, Option<[u32; 2]>>::new();
-    for (index, record) in records.iter().enumerate() {
-        if record.family() != ConsolidatedFamily::B || record.class() != 0x5e {
-            continue;
-        }
-        let Some(edge_tag) = journal
-            .absolute_address(index)
-            .and_then(|addr| u32::try_from(addr).ok())
-        else {
-            continue;
-        };
-        let Some(payload) = record.payload_bytes(data, sources) else {
-            continue;
-        };
-        let mut at = 0usize;
-        let mut refs = Vec::new();
-        let mut terminal_len = 0usize;
-        while at < payload.len() && refs.len() < 6 {
-            let start = at;
-            let Some(reference) = allocation_reference(&payload, &mut at) else {
-                refs.clear();
-                break;
-            };
-            terminal_len = at - start;
-            refs.push(reference);
-        }
-        if at != payload.len() || terminal_len != 1 {
-            continue;
-        }
-        let [start_ref, end_ref] = match refs.as_slice() {
-            [_, start, end, _, _, _] => [*start, *end],
-            [start, end, _, _, _] => [*start, *end],
-            _ => continue,
-        };
-        let resolve_vertex = |reference: AllocationReference| -> Option<u32> {
-            let (target_idx, target) = resolve_journal_reference(journal, index, reference)?;
-            if target.family() != ConsolidatedFamily::B || target.class() != 0x5d {
-                return None;
-            }
-            u32::try_from(journal.absolute_address(target_idx)?).ok()
-        };
-        let (Some(start_tag), Some(end_tag)) = (resolve_vertex(start_ref), resolve_vertex(end_ref))
-        else {
-            continue;
-        };
-        let pair = [start_tag, end_tag];
-        resolved
-            .entry(edge_tag)
-            .and_modify(|existing| {
-                if *existing != Some(pair) {
-                    *existing = None;
-                }
-            })
-            .or_insert(Some(pair));
+        Entry::Occupied(mut slot) => match slot.insert(AddressTarget::Ambiguous) {
+            AddressTarget::Unique(earlier) => [Some(earlier), Some(index)],
+            AddressTarget::Ambiguous => [None, Some(index)],
+        },
     }
-    resolved
-        .into_iter()
-        .filter_map(|(edge, pair)| pair.map(|pair| (edge, pair)))
-        .collect()
 }
 
 /// Walk a logical byte gap inside one record source and return the signed sum
@@ -321,7 +246,7 @@ fn bridge_allocation_gap(
     extents: &[SourceExtent],
     start: usize,
     end: usize,
-) -> Option<(i64, usize)> {
+) -> Option<i64> {
     if start >= end {
         return None;
     }
@@ -359,51 +284,16 @@ fn bridge_allocation_gap(
     };
     let mut pos = 0usize;
     let mut total = 0_i64;
-    let mut backward_count = 0usize;
     while pos < bytes.len() {
         let rec = parse_consolidated_allocation_record(bytes, pos, bytes.len())?;
-        let delta = signed_token_delta(rec.width(), rec.header_token())?;
-        if delta < 0 {
-            backward_count += 1;
-        }
-        total = total.checked_add(delta)?;
+        total = total.checked_add(rec.token().allocation_delta()?)?;
         let next = rec.range()?.end;
         if next <= pos {
             return None;
         }
         pos = next;
     }
-    Some((total, backward_count))
-}
-
-fn signed_token_delta(
-    width: crate::wire::records::ConsolidatedFrameWidth,
-    header_token: u32,
-) -> Option<i64> {
-    let raw = header_token.to_le_bytes();
-    let bytes = raw.get(..usize::from(u8::from(width)))?;
-    if bytes.len() == 4 && bytes[0] == 0x0e {
-        let value = crate::wire::bytes::u32_le_24(bytes, 1)?;
-        return Some(-(i64::from(value) + 1));
-    }
-    let mut at = 0;
-    let reference = crate::wire::bytes::allocation_reference(bytes, &mut at)?;
-    if at != bytes.len() {
-        return None;
-    }
-    match reference.encoding {
-        crate::wire::bytes::AllocationReferenceEncoding::BackwardDistance
-        | crate::wire::bytes::AllocationReferenceEncoding::WidthCoded => {
-            Some(i64::from(reference.value))
-        }
-        crate::wire::bytes::AllocationReferenceEncoding::OwnedChild
-        | crate::wire::bytes::AllocationReferenceEncoding::TaggedU8
-        | crate::wire::bytes::AllocationReferenceEncoding::TaggedU16
-        | crate::wire::bytes::AllocationReferenceEncoding::TaggedU24 => {
-            Some(-(i64::from(reference.value) + 1))
-        }
-        crate::wire::bytes::AllocationReferenceEncoding::Selector2 => None,
-    }
+    Some(total)
 }
 
 fn apply_signed_delta(address: u64, delta: i64) -> Option<u64> {

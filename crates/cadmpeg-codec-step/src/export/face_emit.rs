@@ -5,6 +5,7 @@
 //! these functions so serial and parallel emission share one code path.
 
 use std::collections::{BTreeSet, HashSet};
+use std::sync::OnceLock;
 
 use cadmpeg_core::decode::{DecodeContext, ResourceLimit};
 use cadmpeg_ir::geometry::helix::{HelixCurveConstruction, HelixSurfaceConstruction};
@@ -50,11 +51,7 @@ pub(super) struct ArenaMap<'a, T>(FastMap<&'a str, (usize, &'a T)>);
 
 impl<'a, T> ArenaMap<'a, T> {
     pub(super) fn from_slice(items: &'a [T], id: impl Fn(&'a T) -> &'a str) -> Self {
-        let mut map = FastMap::with_capacity_and_hasher(items.len(), FastBuildHasher::default());
-        for (index, item) in items.iter().enumerate() {
-            map.insert(id(item), (index, item));
-        }
-        Self(map)
+        Self::from_slice_with_extras(items, &[], id)
     }
 
     pub(super) fn from_slice_with_overrides(
@@ -62,16 +59,13 @@ impl<'a, T> ArenaMap<'a, T> {
         overrides: &'a [T],
         id: impl Fn(&'a T) -> &'a str,
     ) -> Self {
-        let mut map = FastMap::with_capacity_and_hasher(items.len(), FastBuildHasher::default());
-        for (index, item) in items.iter().enumerate() {
-            map.insert(id(item), (index, item));
-        }
+        let mut map = Self::from_slice(items, &id);
         for item in overrides {
-            if let Some(entry) = map.get_mut(id(item)) {
+            if let Some(entry) = map.0.get_mut(id(item)) {
                 entry.1 = item;
             }
         }
-        Self(map)
+        map
     }
 
     pub(super) fn from_slice_with_extras(
@@ -154,6 +148,9 @@ pub(crate) struct ModelTables<'a> {
     pub(super) zero_area_faces: BTreeSet<&'a str>,
     pub(super) omitted_prototype_bodies: FastSet<BodyId>,
     pub(super) precomputed_directed_ranges: FastMap<(&'a str, usize), Option<[f64; 2]>>,
+    /// The faces on each surface in arena order, built at the first
+    /// elliptical cone.
+    pub(super) surface_faces: OnceLock<FastMap<&'a str, Vec<&'a Face>>>,
 }
 
 impl<'a> ModelTables<'a> {
@@ -186,10 +183,17 @@ impl<'a> ModelTables<'a> {
         let mut low = f64::INFINITY;
         let mut high = f64::NEG_INFINITY;
         let mut section = Vec::new();
-        for face in &self.ir.geometry.faces {
-            if face.surface.as_str() != surface_id {
-                continue;
+        let surface_faces = self.surface_faces.get_or_init(|| {
+            let mut surface_faces = FastMap::<&'a str, Vec<&'a Face>>::default();
+            for face in &self.ir.geometry.faces {
+                surface_faces
+                    .entry(face.surface.as_str())
+                    .or_default()
+                    .push(face);
             }
+            surface_faces
+        });
+        for face in surface_faces.get(surface_id).into_iter().flatten() {
             let Some(loops) = face.loops.boundary() else {
                 continue;
             };
@@ -1195,6 +1199,11 @@ pub(super) trait EmitStore<'a> {
     fn record_edge_split_error(&mut self, error: cadmpeg_core::CodecError);
     fn record_surface_error(&mut self, error: cadmpeg_core::CodecError);
     fn topology_relation_loss(&mut self, identity: String, code: StepLossCode, message: String);
+    fn topology_relation_loss_count(&self) -> usize;
+    /// Whether this store cannot finish and the serial writer must redo the work.
+    fn needs_serial(&self) -> bool {
+        false
+    }
     fn loss(&mut self, code: StepLossCode, message: String);
 }
 
@@ -1202,6 +1211,70 @@ struct LoopSegment<'b> {
     coedge_id: &'b str,
     start_vertex: &'b str,
     end_vertex: &'b str,
+}
+
+/// Emit one shell over its face uses. Returns the record and whether it is a
+/// `CLOSED_SHELL`.
+pub(super) fn emit_shell_with<'a, S: EmitStore<'a>>(
+    s: &mut S,
+    shell_id: &str,
+    closed: bool,
+    reversed: bool,
+) -> Option<(Ref, bool)> {
+    let shell = s.tables().shells.get(shell_id).copied()?;
+    let face_ids: Vec<&'a str> = s
+        .tables()
+        .children
+        .stated_shell_faces(&shell.id)
+        .iter()
+        .map(|f| f.id.as_str())
+        .filter(|face| !s.tables().is_zero_area_face(face))
+        .collect();
+    let mut face_refs = Vec::with_capacity(face_ids.len());
+    let prior_losses = s.topology_relation_loss_count();
+    for &fid in &face_ids {
+        let emitted = emit_face_with(s, fid, reversed);
+        if s.needs_serial() {
+            return None;
+        }
+        if let Some(r) = emitted {
+            face_refs.push(r);
+        } else if !s
+            .tables()
+            .faces
+            .get(fid)
+            .is_some_and(|face| face.loops.is_partial())
+        {
+            let code = match s.tables().faces.get(fid).map(|face| &face.loops) {
+                Some(cadmpeg_ir::topology::FaceLoops::Classified { .. }) => {
+                    StepLossCode::ShellOmittedOuterFace
+                }
+                _ => StepLossCode::ShellOmittedUnclassifiedFace,
+            };
+            s.topology_relation_loss(
+                format!("shell:{shell_id}:face:{fid}"),
+                code,
+                format!(
+                    "shell {shell_id} omitted face {fid} because the face has no writable topology"
+                ),
+            );
+        }
+    }
+    if face_refs.is_empty() {
+        return None;
+    }
+    let closed = closed
+        && face_refs.len() == face_ids.len()
+        && s.topology_relation_loss_count() == prior_losses
+        && s.tables().shell_is_closed(shell);
+    Some((
+        s.emitter()
+            .emit_entity(if closed { "CLOSED_SHELL" } else { "OPEN_SHELL" }, |out| {
+                out.push_str("'',");
+                push_refs(out, &face_refs);
+            }),
+        closed,
+    ))
 }
 
 /// Emit one face use, or its reverse when `reversed` is set.
@@ -1322,12 +1395,7 @@ pub(super) fn emit_face_with<'a, S: EmitStore<'a>>(
             } else {
                 "FACE_BOUND"
             };
-            face_bounds[index] = Some(s.emitter().emit_entity(kind, |out| {
-                out.push_str("'',");
-                push_ref(out, loop_ref);
-                out.push(',');
-                out.push_str(bound_flag);
-            }));
+            face_bounds[index] = Some(s.emitter().face_bound(kind, loop_ref, bound_flag));
         } else {
             incomplete = true;
             let code = match face.loop_role(loop_id) {
@@ -1519,10 +1587,7 @@ fn emit_loop_with<'a, S: EmitStore<'a>>(
         );
         return None;
     }
-    Some(s.emitter().emit_entity("EDGE_LOOP", |out| {
-        out.push_str("'',");
-        push_refs(out, &oe_refs);
-    }))
+    Some(s.emitter().edge_loop(&oe_refs))
 }
 
 fn ordered_loop_coedges_with<'a, S: EmitStore<'a>>(
@@ -1895,10 +1960,7 @@ fn emit_edge_curve_with<'a, S: EmitStore<'a>>(
         match edge_split::midpoint(curve_index, edge, s.context()) {
             Ok(edge_split::Split::At(point)) => {
                 let point = geometry::point(s.emitter(), point);
-                let vertex = s.emitter().emit_entity("VERTEX_POINT", |out| {
-                    out.push_str("'',");
-                    push_ref(out, point);
-                });
+                let vertex = s.emitter().vertex_point(point);
                 s.insert_edge_midpoint(edge_id, vertex);
                 Some(vertex)
             }
@@ -1922,20 +1984,13 @@ fn emit_edge_segments_with<'a, S: EmitStore<'a>>(
     curve: Ref,
     midpoint: Option<Ref>,
 ) -> Vec<Ref> {
-    let emit_seg = |s: &mut S, a: Ref, b: Ref| {
-        s.emitter().emit_entity("EDGE_CURVE", |out| {
-            out.push_str("'',");
-            push_ref(out, a);
-            out.push(',');
-            push_ref(out, b);
-            out.push(',');
-            push_ref(out, curve);
-            out.push_str(",.T.");
-        })
-    };
+    let e = s.emitter();
     match midpoint {
-        Some(middle) => vec![emit_seg(s, start, middle), emit_seg(s, middle, end)],
-        None => vec![emit_seg(s, start, end)],
+        Some(middle) => vec![
+            e.edge_curve(start, middle, curve),
+            e.edge_curve(middle, end, curve),
+        ],
+        None => vec![e.edge_curve(start, end, curve)],
     }
 }
 
@@ -2035,20 +2090,7 @@ fn emit_pcurve_with<'a, S: EmitStore<'a>>(
         curve
     };
     let context = s.emitter().pcurve_context();
-    let representation = s
-        .emitter()
-        .emit_entity("DEFINITIONAL_REPRESENTATION", |out| {
-            out.push_str("'',(");
-            push_ref(out, curve);
-            out.push_str("),");
-            push_ref(out, context);
-        });
-    Some(s.emitter().emit_entity("PCURVE", |out| {
-        out.push_str("'',");
-        push_ref(out, surface);
-        out.push(',');
-        push_ref(out, representation);
-    }))
+    Some(s.emitter().pcurve(surface, curve, context))
 }
 
 pub(super) fn emit_vertex_with<'a, S: EmitStore<'a>>(s: &mut S, vertex_id: &'a str) -> Option<Ref> {
@@ -2059,10 +2101,7 @@ pub(super) fn emit_vertex_with<'a, S: EmitStore<'a>>(s: &mut S, vertex_id: &'a s
     let pt = s.tables().points.get(vertex.point.as_str()).copied()?;
     let cp = geometry::point(s.emitter(), pt.position().get());
     s.insert_point(vertex.point.as_str(), cp);
-    let r = s.emitter().emit_entity("VERTEX_POINT", |out| {
-        out.push_str("'',");
-        push_ref(out, cp);
-    });
+    let r = s.emitter().vertex_point(cp);
     s.insert_vertex(vertex_id, r);
     Some(r)
 }
@@ -2242,7 +2281,7 @@ pub(super) fn emit_procedural_surface_with<'a, S: EmitStore<'a>>(
     solved: Option<&'a SolvedSurfaceGeometry>,
     definition: &ProceduralSurfaceDefinition,
 ) -> Option<Ref> {
-    if !will_emit_procedural_surface(solved, definition) {
+    if !will_emit_procedural_surface(solved, definition, &s.tables().procedural_surfaces) {
         return None;
     }
     match definition {

@@ -3,14 +3,13 @@
 //! a Fusion timeline in the v11 design layer (§6.2 to §6.5), read from the
 //! scope records and their operand records.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeSet, HashMap};
 
 use crate::records::feature::combine::BooleanKind;
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::construction::{
-    kinds, Construction, ConstructionInput, ConstructionKind, InputReference, InputRole, Relation,
-    Subject,
+    kinds, Construction, ConstructionInput, InputReference, InputRole, Relation, Subject,
 };
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::{Feature, FeatureOperation};
@@ -728,6 +727,10 @@ fn operation(
         DesignScopePayload::Native(_) if scope.kind_name() == "CutPaste" => {
             super::place::place(source)
         }
+        DesignScopePayload::Native(_) if scope.mesh_operation.is_some() => scope
+            .mesh_operation
+            .as_ref()
+            .and_then(|stored| super::mesh::mesh(stored, source)),
         DesignScopePayload::Native(_) if scope.stores_inline_mesh() => stored::inline_mesh(source),
         DesignScopePayload::BaseFeature(stored) => stored::base(stored.as_ref(), source),
         DesignScopePayload::BaseMeshFeature => stored::meshes(source),
@@ -848,7 +851,7 @@ fn operation(
         }
         DesignScopePayload::Unfold(stored) => Some(sheet_metal::unfold(stored.as_ref(), source)),
         DesignScopePayload::Refold(stored) => Some(sheet_metal::refold(stored.as_ref(), source)),
-        DesignScopePayload::Bend => Some(sheet_metal::bend(source)),
+        DesignScopePayload::Bend(_) => Some(sheet_metal::bend(source)),
         DesignScopePayload::WorkPlane(Some(_)) => super::datum::plane(source),
         DesignScopePayload::WorkAxis(Some(_)) => super::datum::axis(ctx, source)?,
         DesignScopePayload::WorkPoint(Some(stored)) => super::datum::point(stored, source),
@@ -999,20 +1002,6 @@ pub(super) fn output(
     }
 }
 
-pub(super) fn construction<K: ConstructionKind>(
-    inputs: Vec<ConstructionInput>,
-    resolved: Option<K::Value>,
-) -> Construction<K> {
-    Construction {
-        inputs,
-        resolved,
-        after: Vec::new(),
-        solution: None,
-        mode: None,
-        resolved_in: BTreeMap::new(),
-    }
-}
-
 fn combine(source: &mut Source<'_>, losses: &mut Vec<LossNote>) -> Option<FeatureOperation> {
     use crate::records::feature::combine::{DesignCombineDestination, DesignCombineForm};
     let stored = source.scope.combine_operation()?;
@@ -1148,7 +1137,7 @@ pub(super) fn plane_tool(
     else {
         return None;
     };
-    Some(SplitTool::Plane(Box::new(construction(
+    Some(SplitTool::Plane(Box::new(Construction::new(
         vec![input(
             source.selection(picks.to_vec(), operand),
             Some((Subject::Whole, Relation::Coincident)),
@@ -1362,7 +1351,7 @@ fn split_face(source: &mut Source<'_>) -> Option<FeatureOperation> {
             })
             .collect();
         Some(SplitMethod::Project(Box::new(ProjectionDirection::Along(
-            construction::<kinds::Direction>(inputs, resolved),
+            Construction::<kinds::Direction>::new(inputs, resolved),
         ))))
     };
     let (extend, method) = match source.scope.split_face_operation().map_or(

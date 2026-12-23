@@ -159,21 +159,24 @@ fn held(rounds: &[Round<'_>], group: Option<&Group>) -> bool {
 }
 
 fn set_law<'a>(set: &DesignFilletSet) -> Law<'a> {
-    match set.law {
+    match &set.law {
         DesignFilletSetLaw::Constant {
             radius_owner_record_index,
-        } => Law::Radius(Scalar::Owner(radius_owner_record_index)),
+        } => Law::Radius(Scalar::Owner(*radius_owner_record_index)),
         DesignFilletSetLaw::Chordal {
             chord_length_owner_record_index,
-        } => Law::Chord(Scalar::Owner(chord_length_owner_record_index)),
+        } => Law::Chord(Scalar::Owner(*chord_length_owner_record_index)),
         DesignFilletSetLaw::Asymmetric {
             offset_one_owner_record_index,
             offset_two_owner_record_index,
             reversed,
         } => Law::Offsets {
-            stored: [offset_one_owner_record_index, offset_two_owner_record_index]
-                .map(Scalar::Owner),
-            reversed,
+            stored: [
+                *offset_one_owner_record_index,
+                *offset_two_owner_record_index,
+            ]
+            .map(Scalar::Owner),
+            reversed: *reversed,
         },
         DesignFilletSetLaw::Variable {
             start_radius_owner_record_index,
@@ -181,11 +184,12 @@ fn set_law<'a>(set: &DesignFilletSet) -> Law<'a> {
             middle,
         } => Law::Variable {
             ends: [
-                start_radius_owner_record_index,
-                end_radius_owner_record_index,
+                *start_radius_owner_record_index,
+                *end_radius_owner_record_index,
             ]
             .map(Scalar::Owner),
             middle: middle
+                .iter()
                 .map(|station| {
                     [
                         station.radius_owner_record_index,
@@ -193,7 +197,7 @@ fn set_law<'a>(set: &DesignFilletSet) -> Law<'a> {
                     ]
                     .map(Scalar::Owner)
                 })
-                .to_vec(),
+                .collect(),
         },
     }
 }
@@ -367,6 +371,8 @@ pub(crate) struct BevelSet<'a> {
     pub(crate) reversed: Option<bool>,
     /// Whether one size is the size of an edge group and of face groups.
     pub(crate) shared: bool,
+    /// The number of edges that the prefix of the scope lists for the set.
+    pub(crate) entry_count: Option<u32>,
 }
 
 impl<'a> BevelSet<'a> {
@@ -377,6 +383,7 @@ impl<'a> BevelSet<'a> {
             chain: None,
             reversed: None,
             shared: false,
+            entry_count: None,
         }
     }
 }
@@ -413,28 +420,6 @@ pub(crate) fn bevels<'a>(
     }
 }
 
-/// Whether the flag byte of `set` is the tangent-chain byte of its form: true
-/// for the equal-distance form with or without a face group and the
-/// two-distance and distance-angle forms, false for the compact
-/// equal-distance form (`f3d.md` §3.1, DR-460).
-pub(crate) fn tangent_chain_byte(set: &DesignChamferSet) -> bool {
-    use crate::layout::{
-        chamfer_set_distance_angle, chamfer_set_equal, chamfer_set_equal_face_group,
-        chamfer_set_two_distances,
-    };
-    let Ok(length) = usize::try_from(set.frame_length) else {
-        return false;
-    };
-    match set.spec {
-        DesignChamferSetSpec::EqualDistance { .. } => match set.face_group_record_index {
-            Some(_) => length == chamfer_set_equal_face_group::LEN,
-            None => length == chamfer_set_equal::LEN,
-        },
-        DesignChamferSetSpec::TwoDistances { .. } => length == chamfer_set_two_distances::LEN,
-        DesignChamferSetSpec::DistanceAngle { .. } => length == chamfer_set_distance_angle::LEN,
-    }
-}
-
 /// The sets that the scope names. The face groups beside the edge group of one
 /// set take its size.
 fn listed<'a>(stored: &[DesignChamferSet], groups: &[&'a Group]) -> Vec<BevelSet<'a>> {
@@ -467,6 +452,7 @@ fn listed<'a>(stored: &[DesignChamferSet], groups: &[&'a Group]) -> Vec<BevelSet
             chain: Some(set.tangent_chain),
             reversed: Some(set.distance_reversed),
             shared: false,
+            entry_count: Some(set.entry_count),
         };
         let faces = groups
             .iter()

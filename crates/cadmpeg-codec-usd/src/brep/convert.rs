@@ -7,11 +7,14 @@
 //! map to arc parameters whose knots are angles, so an arc parameter equals
 //! its angle at every knot; length parameters map unchanged.
 
+use std::collections::HashMap;
+
 use super::{
     AnalyticCurve, AnalyticPcurve, AnalyticSurface, Brep, Catalog, CurveKind, EdgeRecord, Form,
     NurbsCurveRecord, NurbsSurfaceRecord, PcurveKind, Reference, SurfaceKind,
 };
 use cadmpeg_core::parallelism::{Ordered, Schedule};
+use cadmpeg_ir::math::array::cross;
 use cadmpeg_ir::math::portable::Portable;
 
 mod sphere_cap;
@@ -56,14 +59,6 @@ fn sub(a: V3, b: V3) -> V3 {
 
 fn dot(a: V3, b: V3) -> f64 {
     a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
-}
-
-fn cross(a: V3, b: V3) -> V3 {
-    [
-        a[1] * b[2] - a[2] * b[1],
-        a[2] * b[0] - a[0] * b[2],
-        a[0] * b[1] - a[1] * b[0],
-    ]
 }
 
 fn finite<const N: usize>(point: [f64; N]) -> bool {
@@ -1258,16 +1253,6 @@ fn analytic_surface(
     Ok((nurbs, turns))
 }
 
-/// `record` as a curve of the NURBS helpers.
-fn helper<const N: usize>(record: &NurbsCurveRecord<N>) -> Option<super::nurbs::Nurbs<N>> {
-    Some(super::nurbs::Nurbs {
-        degree: record.order.checked_sub(1)?,
-        knots: record.knots.clone(),
-        points: record.points.clone(),
-        weights: record.weights.clone(),
-    })
-}
-
 /// The point at `t` of a NURBS curve record.
 pub(crate) fn evaluate<const N: usize>(curve: &NurbsCurveRecord<N>, t: f64) -> Option<[f64; N]> {
     super::nurbs::point_at(
@@ -1285,7 +1270,7 @@ pub(crate) fn segment<const N: usize>(
     start: f64,
     end: f64,
 ) -> Option<NurbsCurveRecord<N>> {
-    let part = helper(curve)?.segment(start, end)?;
+    let part = super::nurbs::Nurbs::from_record(curve)?.segment(start, end)?;
     Some(NurbsCurveRecord {
         order: part.degree + 1,
         points: part.points,
@@ -1975,7 +1960,7 @@ fn on_edge(
 ) -> bool {
     let build_seeds = || {
         let part = segment(curve, range[0], range[1]).or_else(|| Some(curve.clone()))?;
-        let edge = helper(&part)?;
+        let edge = super::nurbs::Nurbs::from_record(&part)?;
         edge.into_owned_seeds()
     };
     let owned_slot;
@@ -2307,29 +2292,30 @@ pub(crate) fn nurbs_only(brep: &Brep) -> Result<Converted, String> {
         valid: brep.valid,
         ..Brep::default()
     };
-    let mut degenerate = Vec::new();
-    for (index, edge) in brep.edges.iter().enumerate() {
+    let convert_edge = |index: usize| -> Result<(EdgeRecord, NurbsCurveRecord<3>, bool), String> {
+        let edge = &brep.edges[index];
         let Some(curve) = edge.curve else {
             let [start, end] = edge.vertices;
             let position = (start == end)
                 .then(|| brep.vertices.get(start).copied())
                 .flatten()
                 .ok_or_else(|| format!("edge {index} has no curve"))?;
-            out.nurbs_curves.push(NurbsCurveRecord {
-                order: 2,
-                points: vec![position, position],
-                weights: vec![1.0, 1.0],
-                knots: vec![0.0, 0.0, 1.0, 1.0],
-                form: Form::Open,
-            });
-            out.edges.push(EdgeRecord {
-                curve: Some((Catalog::Nurbs, index)),
-                range: [0.0, 1.0],
-                same_sense: true,
-                ..edge.clone()
-            });
-            degenerate.push(index);
-            continue;
+            return Ok((
+                EdgeRecord {
+                    curve: Some((Catalog::Nurbs, index)),
+                    range: [0.0, 1.0],
+                    same_sense: true,
+                    ..edge.clone()
+                },
+                NurbsCurveRecord {
+                    order: 2,
+                    points: vec![position, position],
+                    weights: vec![1.0, 1.0],
+                    knots: vec![0.0, 0.0, 1.0, 1.0],
+                    form: Form::Open,
+                },
+                true,
+            ));
         };
         let [start, end] = edge.range;
         let (mut record, map) = curve_nurbs(brep, curve, start, end)?;
@@ -2353,13 +2339,33 @@ pub(crate) fn nurbs_only(brep: &Brep) -> Result<Converted, String> {
         written.curve = Some((Catalog::Nurbs, index));
         written.range = range;
         written.same_sense = true;
+        Ok((written, record, false))
+    };
+    let mut degenerate = Vec::new();
+    let edge_results: Vec<_> = if brep.edges.len() >= 256 {
+        let Ordered { serial, parallel } = Schedule::default().ordered(
+            brep.edges.len(),
+            convert_edge,
+            || Some(()),
+            |(), at| convert_edge(at),
+        );
+        serial.into_iter().chain(parallel).collect()
+    } else {
+        (0..brep.edges.len()).map(convert_edge).collect()
+    };
+    for (index, item) in edge_results.into_iter().enumerate() {
+        let (written, record, is_degenerate) = item?;
         out.edges.push(written);
         out.nurbs_curves.push(record);
+        if is_degenerate {
+            degenerate.push(index);
+        }
     }
     let tolerance = trace_tolerance(&out);
     let mut maps = Vec::new();
     let mut turns = vec![[0.0; 2]; brep.oriented_edges.len()];
-    for (index, face) in brep.faces.iter().enumerate() {
+    let convert_face = |index: usize| {
+        let face = &brep.faces[index];
         let (surface, joined) = match face.surface {
             (Catalog::Nurbs, surface) => (
                 Surface {
@@ -2380,19 +2386,34 @@ pub(crate) fn nurbs_only(brep: &Brep) -> Result<Converted, String> {
                 analytic_surface(brep, index, record, &out, tolerance)?
             }
         };
-        for (oriented, shift) in joined {
-            if let Some(slot) = turns.get_mut(oriented) {
-                *slot = shift;
-            }
-        }
         if !surface.record.points.iter().all(|point| finite(*point)) {
             return Err(format!("the surface of face {index} is not finite"));
         }
         let mut written = face.clone();
         written.surface = (Catalog::Nurbs, index);
+        Ok((written, surface, face.surface, joined))
+    };
+    let face_results: Vec<_> = if brep.faces.len() >= 128 {
+        let Ordered { serial, parallel } = Schedule::default().ordered(
+            brep.faces.len(),
+            convert_face,
+            || Some(()),
+            |(), at| convert_face(at),
+        );
+        serial.into_iter().chain(parallel).collect()
+    } else {
+        (0..brep.faces.len()).map(convert_face).collect()
+    };
+    for item in face_results {
+        let (written, surface, orig_surface, joined) = item?;
+        for (oriented, shift) in joined {
+            if let Some(slot) = turns.get_mut(oriented) {
+                *slot = shift;
+            }
+        }
         out.faces.push(written);
         out.nurbs_surfaces.push(surface.record);
-        maps.push((face.surface, surface.maps));
+        maps.push((orig_surface, surface.maps));
     }
     let mut pcurves = Vec::new();
     let mut trimmed = true;
@@ -2409,8 +2430,21 @@ pub(crate) fn nurbs_only(brep: &Brep) -> Result<Converted, String> {
             }
         }
     }
+    // The oriented edges of each degenerate edge, in record order.
+    let mut degenerate_uses: HashMap<usize, Vec<usize>> = degenerate
+        .iter()
+        .map(|index| (*index, Vec::new()))
+        .collect();
+    if !degenerate.is_empty() {
+        for (at, oriented) in brep.oriented_edges.iter().enumerate() {
+            if let Some(uses) = degenerate_uses.get_mut(&oriented.edge) {
+                uses.push(at);
+            }
+        }
+    }
     for index in &degenerate {
-        if !stays_at_vertex(brep, &out, &maps, &owners, tolerance, *index) {
+        let uses = degenerate_uses.get(index).map_or(&[][..], Vec::as_slice);
+        if !stays_at_vertex(brep, &out, &maps, &owners, tolerance, (*index, uses)) {
             return Err(format!("edge {index} has no curve"));
         }
     }
@@ -2475,16 +2509,17 @@ pub(crate) fn nurbs_only(brep: &Brep) -> Result<Converted, String> {
         out.nurbs_pcurves = pcurves;
         wind(&mut out);
     }
+    let mut grid = VertexGrid::new(out.tolerance);
     for face in 0..out.faces.len() {
         if out.faces[face].loops.is_empty() {
-            boundary_loop(&mut out, face, trimmed)?;
+            boundary_loop(&mut out, &mut grid, face, trimmed)?;
         }
     }
     Ok(Converted { brep: out, trimmed })
 }
 
 /// Whether edge `index` of `brep`, which has no curve and one vertex at both
-/// ends, is degenerate (spec §17.2): it has at least one oriented edge, and
+/// ends and whose oriented edges are `uses`, is degenerate (spec §17.2): it has at least one oriented edge, and
 /// the pcurve of each one maps to within the B-rep tolerance, or the edge's
 /// when that is larger, of the vertex on the surface of its face, by
 /// [`on_pole_circle`] on a sphere or cone and by [`on_collapsed_side`] on a
@@ -2495,7 +2530,7 @@ fn stays_at_vertex(
     maps: &[((Catalog, usize), [ParamMap; 2])],
     owners: &[Option<usize>],
     tolerance: f64,
-    index: usize,
+    (index, uses): (usize, &[usize]),
 ) -> bool {
     let Some(edge) = brep.edges.get(index) else {
         return false;
@@ -2504,18 +2539,13 @@ fn stays_at_vertex(
         return false;
     };
     let reach = edge.tolerance.unwrap_or(0.0).max(brep.tolerance);
-    let mut uses = brep
-        .oriented_edges
-        .iter()
-        .enumerate()
-        .filter(|(_, oriented)| oriented.edge == index)
-        .peekable();
-    if uses.peek().is_none() {
+    if uses.is_empty() {
         return false;
     }
-    uses.all(|(at, oriented)| {
+    uses.iter().all(|at| {
         let stays = || {
-            let face = owners.get(at).copied().flatten()?;
+            let oriented = brep.oriented_edges.get(*at)?;
+            let face = owners.get(*at).copied().flatten()?;
             let curve = match oriented.pcurve? {
                 (Catalog::Nurbs, pcurve) => brep.nurbs_pcurves.get(pcurve)?.clone(),
                 (Catalog::Analytic, pcurve) => {
@@ -2828,11 +2858,87 @@ fn collapsed(curve: &NurbsCurveRecord<3>, tolerance: f64) -> bool {
     })
 }
 
+/// Cell coordinates below this keep the rounding of a cell far below one
+/// cell, so that two points within the tolerance lie in adjacent cells.
+const GRID_REACH: f64 = 1_099_511_627_776.0;
+
+/// The vertices of a growing arena by cells wider than the tolerance.
+struct VertexGrid {
+    tolerance: f64,
+    /// The vertices of each cell, by the bits of its whole coordinates.
+    cells: HashMap<[u64; 3], Vec<usize>>,
+    /// The vertices with no cell: out of reach or not finite.
+    loose: Vec<usize>,
+    /// The length of the arena part in `cells` and `loose`.
+    indexed: usize,
+}
+
+impl VertexGrid {
+    fn new(tolerance: f64) -> Self {
+        Self {
+            tolerance,
+            cells: HashMap::new(),
+            loose: Vec::new(),
+            indexed: 0,
+        }
+    }
+
+    /// The whole coordinates of the cell of `point`. A cell is two tolerances
+    /// wide.
+    fn cell(&self, point: V3) -> Option<V3> {
+        let cell = point.map(|value| (value / (2.0 * self.tolerance)).floor());
+        cell.iter()
+            .all(|value| value.abs() < GRID_REACH)
+            .then_some(cell)
+    }
+
+    /// The key of a cell. The sum with zero makes a negative zero positive.
+    fn key(cell: V3) -> [u64; 3] {
+        cell.map(|value| (value + 0.0).to_bits())
+    }
+
+    /// The first of `vertices` within the tolerance of `point`.
+    fn first_near(&mut self, vertices: &[V3], point: V3) -> Option<usize> {
+        for (index, vertex) in vertices.iter().enumerate().skip(self.indexed) {
+            match self.cell(*vertex) {
+                Some(cell) => self.cells.entry(Self::key(cell)).or_default().push(index),
+                None => self.loose.push(index),
+            }
+        }
+        self.indexed = vertices.len();
+        let near = |known: &V3| {
+            let gap = sub(*known, point);
+            dot(gap, gap).sqrt() <= self.tolerance
+        };
+        let Some([x, y, z]) = self.cell(point) else {
+            return vertices.iter().position(near);
+        };
+        let steps = [-1.0, 0.0, 1.0];
+        steps
+            .iter()
+            .flat_map(|dx| steps.iter().map(move |dy| (dx, dy)))
+            .flat_map(|(dx, dy)| steps.iter().map(move |dz| [x + dx, y + dy, z + dz]))
+            .filter_map(|cell| self.cells.get(&Self::key(cell)))
+            .chain(std::iter::once(&self.loose))
+            .filter_map(|cell| {
+                cell.iter()
+                    .copied()
+                    .find(|index| vertices.get(*index).is_some_and(near))
+            })
+            .min()
+    }
+}
+
 /// Gives face `face`, which has no loop, the boundary of its surface domain
 /// as its outer loop: an edge for each side that does not collapse to a
 /// point, one seam edge for two sides that coincide, and, when `trimmed`,
-/// the sides of the domain as pcurves.
-fn boundary_loop(brep: &mut Brep, face: usize, trimmed: bool) -> Result<(), String> {
+/// the sides of the domain as pcurves. `grid` holds the vertices of `brep`.
+fn boundary_loop(
+    brep: &mut Brep,
+    grid: &mut VertexGrid,
+    face: usize,
+    trimmed: bool,
+) -> Result<(), String> {
     let refused = || format!("face {face} has no loop and no clamped boundary");
     let surface = brep.nurbs_surfaces.get(face).cloned().ok_or_else(refused)?;
     let domain = surface_domain(&surface).ok_or_else(refused)?;
@@ -2857,11 +2963,8 @@ fn boundary_loop(brep: &mut Brep, face: usize, trimmed: bool) -> Result<(), Stri
                 dot(gap, gap).sqrt() <= tolerance
             })
     };
-    let vertex = |brep: &mut Brep, point: V3| -> usize {
-        if let Some(found) = brep.vertices.iter().position(|known| {
-            let gap = sub(*known, point);
-            dot(gap, gap).sqrt() <= tolerance
-        }) {
+    let mut vertex = |brep: &mut Brep, point: V3| -> usize {
+        if let Some(found) = grid.first_near(&brep.vertices, point) {
             return found;
         }
         brep.vertices.push(point);

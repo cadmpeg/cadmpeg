@@ -310,7 +310,7 @@ impl Positions {
                 for position in start..kept.count {
                     let row = kept.row(arena, position);
                     if let Some(&key) = arena.keys.get(row) {
-                        if let Some(slot) = self.slots.get_mut(key) {
+                        if let Some(slot) = self.slots.get_mut(index_from_u32(key)) {
                             *slot = pos_u32;
                         }
                     }
@@ -330,7 +330,7 @@ impl Positions {
         }
         let position = index_from_u32(raw);
         let row = kept.row_opt(arena, position)?;
-        (arena.keys.get(row) == Some(&node)).then_some(position)
+        (arena.keys.get(row).copied().map(index_from_u32) == Some(node)).then_some(position)
     }
 }
 
@@ -355,8 +355,8 @@ impl Lookup {
 
 #[derive(Clone)]
 enum StatedNodes {
-    One(usize),
-    Many(Vec<usize>),
+    One(u32),
+    Many(Vec<u32>),
 }
 
 /// Incremental ref-count tracker for one procedural family (`Curve` or
@@ -366,7 +366,7 @@ struct CarrierTracker {
     stated: FastMap<Box<str>, StatedNodes>,
     proc_counts: FastMap<Box<str>, u32>,
     proc_dups: usize,
-    proc_owners: FastMap<Box<str>, usize>,
+    proc_owners: FastMap<Box<str>, u32>,
 }
 
 impl CarrierTracker {
@@ -377,7 +377,7 @@ impl CarrierTracker {
         self.proc_owners.clear();
     }
 
-    fn add_stated(&mut self, id: &str, carrier_node: usize) {
+    fn add_stated(&mut self, id: &str, carrier_node: u32) {
         if let Some(entry) = self.stated.get_mut(id) {
             match entry {
                 StatedNodes::One(first) => {
@@ -394,7 +394,7 @@ impl CarrierTracker {
         }
     }
 
-    fn remove_stated(&mut self, id: &str, carrier_node: usize) {
+    fn remove_stated(&mut self, id: &str, carrier_node: u32) {
         let Some(entry) = self.stated.get_mut(id) else {
             return;
         };
@@ -418,7 +418,7 @@ impl CarrierTracker {
         }
     }
 
-    fn add_proc(&mut self, id: &str, owner_node: usize) {
+    fn add_proc(&mut self, id: &str, owner_node: u32) {
         let count = self.proc_counts.entry(id.into()).or_default();
         *count += 1;
         if *count == 2 {
@@ -440,7 +440,7 @@ impl CarrierTracker {
         }
     }
 
-    fn stated_matches(&self, id: &str, expected_owner: usize) -> bool {
+    fn stated_matches(&self, id: &str, expected_owner: u32) -> bool {
         match self.stated.get(id) {
             None => true,
             Some(StatedNodes::One(node)) => *node == expected_owner,

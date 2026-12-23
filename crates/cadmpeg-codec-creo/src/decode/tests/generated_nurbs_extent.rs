@@ -3,6 +3,7 @@
 
 use crate::decode::operation::ExtrudeExtent;
 use crate::decode::sweep::extent::generated_nurbs_translation_extent;
+use crate::test_support::surface_row;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::geometry::{nurbs::NurbsSurface, SolvedSurfaceGeometry, Surface, SurfaceGeometry};
 use cadmpeg_ir::ids::SurfaceId;
@@ -40,14 +41,13 @@ fn expected_extent() -> (ExtrudeExtent, [f64; 3]) {
 #[test]
 fn generated_nurbs_extent_reconciles_native_and_transferred_planes() {
     {
-        let row = |id, kind: crate::surface::SurfaceKind| crate::surface::SurfaceRow {
-            id,
-            kind,
-            feature_id: 7,
-            reversed: false,
-            boundary_type: crate::surface::BoundaryType::Code00,
-            next_surface: 0,
-            offset: usize::try_from(id).expect("fixture index fits usize"),
+        let row = |id, kind: crate::surface::SurfaceKind| {
+            surface_row(
+                id,
+                kind,
+                7,
+                usize::try_from(id).expect("fixture index fits usize"),
+            )
         };
         let plane = |id, origin, normal| Surface {
             id: SurfaceId::mint(format!("creo:visibgeom:surface#{id}")).expect("identity grammar"),

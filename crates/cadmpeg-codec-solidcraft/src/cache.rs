@@ -196,7 +196,12 @@ pub(crate) fn decode(
                     .or_default()
                     .push(id);
                 name_faces(&mut geometry, &body);
-                paint(&mut geometry, &body, appearances);
+                paint(
+                    &mut geometry,
+                    &body,
+                    appearances,
+                    looks.of_faces(body.name.as_deref()),
+                );
                 let faces: Vec<String> = geometry
                     .faces
                     .iter()
@@ -282,9 +287,14 @@ fn name_faces(geometry: &mut Topology, body: &ModelBody<'_>) {
 }
 
 /// Applies the document's appearances to one body's records: the body's
-/// look by its name, and each face look whose persistent name is a face of
-/// the body.
-fn paint(geometry: &mut Topology, body: &ModelBody<'_>, appearances: Option<&Value>) {
+/// look by its name, and each of its face looks, `looks`, whose persistent
+/// name is a face of the body.
+fn paint(
+    geometry: &mut Topology,
+    body: &ModelBody<'_>,
+    appearances: Option<&Value>,
+    looks: &[&Value],
+) {
     let Some(appearances) = appearances else {
         return;
     };
@@ -297,9 +307,9 @@ fn paint(geometry: &mut Topology, body: &ModelBody<'_>, appearances: Option<&Val
             record.color = Some(color);
         }
     }
-    let Some(looks) = appearances.get("faces").and_then(Value::as_array) else {
+    if looks.is_empty() {
         return;
-    };
+    }
     let indices: BTreeMap<_, _> = body
         .face_names
         .iter()
@@ -308,9 +318,6 @@ fn paint(geometry: &mut Topology, body: &ModelBody<'_>, appearances: Option<&Val
         .map(|(i, n)| (n.as_str(), i))
         .collect();
     for look in looks {
-        if look.get("body").and_then(Value::as_str) != body.name.as_deref() {
-            continue;
-        }
         let (Some(name), Some(color)) = (
             look.get("name").and_then(Value::as_str),
             look.get("look").and_then(look_color),

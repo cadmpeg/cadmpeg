@@ -2,8 +2,9 @@
 //! Emitted NURBS reader tests.
 
 use super::{
-    curve_descriptor, curve_descriptor_link, scan_arrays, scan_curve_descriptors, unique_knots,
-    unique_surface_knot_span, Arrays, CurveDescriptor,
+    array_spans, curve_descriptor, curve_descriptor_link, f64_values, scan_arrays,
+    scan_curve_descriptors, u16_values, unique_knots, unique_surface_knot_span, Arrays,
+    CurveDescriptor,
 };
 use cadmpeg_ir::geometry::nurbs::NurbsPoles3;
 use cadmpeg_ir::units::FinitePoint3;
@@ -92,40 +93,26 @@ fn a_b_curve_without_a_sense_byte_never_reads_its_node_identifier() {
 }
 
 #[test]
-fn spline_arrays_materialize_each_identity_once() {
+fn spline_array_spans_locate_every_array_of_a_referenced_attribute() {
+    let values = [[1.0, 2.0, 3.0], [4.0, 5.0, 6.0]];
     let mut bytes = Vec::new();
-    for index in 0..128 {
-        let values = if index == 0 { [1.0; 8] } else { [2.0; 8] };
-        bytes.extend(crate::test_support::parasolid::f64_array(0x2d, 12, &values));
+    for values in &values {
+        bytes.extend(crate::test_support::parasolid::f64_array(0x2d, 12, values));
         bytes.extend(crate::test_support::parasolid::u16_array(13, &[3; 8]));
+        bytes.extend(crate::test_support::parasolid::f64_array(0x2d, 14, values));
     }
-    let arrays = scan_arrays(&bytes, None, None);
-    assert_eq!(arrays.f64s[&12], [1.0; 8]);
-    assert_eq!(arrays.u16s[&13], [3; 8]);
-}
-
-#[test]
-fn spline_arrays_materialize_only_referenced_attributes() {
-    let mut bytes = crate::test_support::parasolid::f64_array(0x2d, 12, &[1.0, 2.0, 3.0]);
-    let unrelated_values = vec![4.0; 4096];
-    bytes.extend(crate::test_support::parasolid::f64_array(
-        0x2d,
-        13,
-        &unrelated_values,
-    ));
-    let attributes = std::collections::HashSet::from([12]);
-    let arrays = scan_arrays(&bytes, Some(&attributes), None);
-    assert_eq!(arrays.f64s[&12], [1.0, 2.0, 3.0]);
-    assert!(!arrays.f64s.contains_key(&13));
-}
-
-#[test]
-fn parasolid_scalar_array_values_decode() {
-    let bytes = crate::test_support::parasolid::f64_array(0x2d, 12, &[0.0, 1.0, 2.0]);
-    assert_eq!(
-        scan_arrays(&bytes, None, None).f64s.get(&12).map(Vec::len),
-        Some(3)
-    );
+    let arrays = scan_arrays(&bytes, &std::collections::HashSet::from([12, 13]));
+    let poles: Vec<_> = array_spans(&arrays, 0x2d, 12)
+        .into_iter()
+        .map(|span| f64_values(&bytes, span).unwrap())
+        .collect();
+    assert_eq!(poles, values);
+    let multiplicities: Vec<_> = array_spans(&arrays, 0x7f, 13)
+        .into_iter()
+        .map(|span| u16_values(&bytes, span).unwrap())
+        .collect();
+    assert_eq!(multiplicities, [[3; 8]; 2]);
+    assert!(array_spans(&arrays, 0x2d, 14).is_empty());
 }
 
 #[test]

@@ -93,7 +93,13 @@ pub(crate) fn project(
     let parameters = records.parameters;
     let has_rules = !features.sheet_metal_styles.is_empty();
     project_history(ctx, ir, reads, has_rules, losses)?;
-    parameters::project(ctx, ir, reads.parameters, records)?;
+    parameters::project(
+        ctx,
+        ir,
+        reads.parameters,
+        records,
+        &parameters::count_parameters(reads.nodes),
+    )?;
     losses.extend(sketches::project(ctx, ir, reads)?);
     sketches::spatial::project(ctx, ir, spatial, features, reads.nodes, losses)?;
     finish(
@@ -219,47 +225,27 @@ pub(crate) fn for_each_resolved_evaluation(
     mut visit: impl FnMut(usize, Result<ResolvedState, StateResolutionError>),
 ) {
     let mut resolver = ir.evaluation_resolver();
-    let count = ir.design.evaluations.len();
-    let mut id_at = HashMap::with_capacity(count);
-    for (index, evaluation) in ir.design.evaluations.iter().enumerate() {
+    let evaluations = &ir.design.evaluations;
+    let mut id_at = HashMap::with_capacity(evaluations.len());
+    for (index, evaluation) in evaluations.iter().enumerate() {
         id_at.entry(evaluation.id.as_str()).or_insert(index);
     }
-    let mut remaining: Vec<usize> = (0..count).collect();
-    let mut done = vec![false; ir.design.evaluations.len()];
-    loop {
-        let mut later = Vec::new();
-        let mut progressed = false;
-        for index in remaining.drain(..) {
-            let ready = match ir.design.evaluations[index]
-                .content
-                .as_ref()
-                .map(|content| &content.base)
-            {
-                Some(StateBase::Evaluation(base)) => {
-                    id_at.get(base.as_str()).is_some_and(|base| done[*base])
-                }
-                _ => true,
-            };
-            if !ready {
-                later.push(index);
-                continue;
-            }
-            let result = resolver.resolve(&ir.design.evaluations[index].id, limits);
-            done[index] = true;
-            progressed = true;
-            visit(index, result);
+    let base_of = |index: usize| match &evaluations[index].content.as_ref()?.base {
+        StateBase::Evaluation(base) => id_at.get(base.as_str()).copied(),
+        _ => None,
+    };
+    let mut reached = vec![false; evaluations.len()];
+    let mut chain = Vec::new();
+    for start in 0..evaluations.len() {
+        let mut next = Some(start);
+        while let Some(index) = next.filter(|&index| !reached[index]) {
+            reached[index] = true;
+            chain.push(index);
+            next = base_of(index);
         }
-        if later.is_empty() {
-            break;
+        while let Some(index) = chain.pop() {
+            visit(index, resolver.resolve(&evaluations[index].id, limits));
         }
-        if !progressed {
-            for index in later {
-                let result = resolver.resolve(&ir.design.evaluations[index].id, limits);
-                visit(index, result);
-            }
-            break;
-        }
-        remaining = later;
     }
 }
 
@@ -535,13 +521,10 @@ fn timeline_of<'ir>(ir: &'ir CadIr, at: &Position) -> Option<&'ir Container> {
 }
 
 fn native(kind: &str) -> Result<FeatureOperation, CodecError> {
-    Ok(FeatureOperation::Native {
-        kind: cadmpeg_ir::design::names::CodecName::new(&cadmpeg_ir::codec_id!("inventor"), kind)
+    Ok(FeatureOperation::native(
+        cadmpeg_ir::design::names::CodecName::new(&cadmpeg_ir::codec_id!("inventor"), kind)
             .ok_or_else(|| CodecError::malformed("Inventor v11 operation kind is blank"))?,
-        marker: None,
-        native_options: BTreeMap::default(),
-        source_settings: BTreeMap::default(),
-    })
+    ))
 }
 
 /// The native options that state the folder holding a work-geometry datum

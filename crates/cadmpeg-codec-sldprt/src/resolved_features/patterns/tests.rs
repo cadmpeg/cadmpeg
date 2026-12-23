@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
+use crate::test_support::history::bare_feature;
+use crate::test_support::records::input_class;
 use std::collections::BTreeMap;
 
 use cadmpeg_ir::math::{Point3, Vector3};
@@ -12,6 +14,7 @@ use crate::records::{
     ObjectId,
 };
 use crate::resolved_features::reference_geometry::explicit_reference_plane_frame;
+use crate::test_support::history::bare_lane;
 
 const PATTERN: u32 = 10;
 /// Where the pattern's object starts and where the next object starts.
@@ -22,21 +25,11 @@ const HANDLE: [u8; 4] = [0xc7, 0xcf, 0xff, 0xff];
 
 fn feature(source: u32, class: &str) -> Feature {
     Feature {
-        id: format!("feature-{source}"),
-        parent: "history".into(),
-        xml_tag: "Feature".into(),
-        tree_parent: None,
         source_id: Some(FeatureSource::try_from(source.to_string().as_str()).unwrap()),
-        ordinal: 0,
         name: format!("Feature{source}"),
         kind: String::new(),
         input_class: Some(class.into()),
-        suppressed: false,
-        parameters: BTreeMap::new(),
-        dimension_properties: BTreeMap::new(),
-        properties: BTreeMap::new(),
-        text: None,
-        content: Vec::new(),
+        ..bare_feature(&format!("feature-{source}"))
     }
 }
 
@@ -68,13 +61,12 @@ impl Part {
 
     /// Declare `moLineRef_w` at `offset`.
     fn declared(mut self, offset: usize) -> Self {
-        self.classes.push(FeatureInputClass {
-            id: format!("class-{offset}"),
-            parent: "lane".into(),
-            ordinal: 0,
-            offset: u64::try_from(offset).unwrap(),
-            name: "moLineRef_w".into(),
-        });
+        self.classes.push(input_class(
+            &format!("class-{offset}"),
+            "lane",
+            u64::try_from(offset).unwrap(),
+            "moLineRef_w",
+        ));
         self
     }
 
@@ -116,20 +108,11 @@ impl Part {
             features,
         };
         let lane = FeatureInputLane {
-            id: "lane".into(),
-            configuration: None,
             native_payload: self.payload.clone().into(),
             classes: self.classes,
             names,
-            scalars: Vec::new(),
-            relation_bindings: Vec::new(),
-            relation_instances: Vec::new(),
-            body_selections: Vec::new(),
-            edge_selections: Vec::new(),
-            surface_selections: Vec::new(),
             generated_surface_identities: self.identities,
-            references: Vec::new(),
-            sketch_entities: Vec::new(),
+            ..bare_lane("lane")
         };
         let operands = pattern_operands(
             &[],

@@ -205,7 +205,9 @@ impl Faces {
         let mut open = VecDeque::new();
         let mut epoch = 0;
         for loops in by_part.into_values() {
-            let mut interiors = Vec::<BTreeSet<usize>>::new();
+            let mut by_face = BTreeMap::<usize, Vec<usize>>::new();
+            let mut counts = Vec::<(usize, usize, usize)>::new();
+            let mut empty = false;
             for edges in loops {
                 epoch += 1;
                 for &edge in &edges {
@@ -221,18 +223,38 @@ impl Faces {
                         }
                     }
                 }
-                let inside: BTreeSet<_> = outside
+                let inside: Vec<_> = outside
                     .iter()
                     .enumerate()
                     .filter_map(|(face, &seen)| (seen != epoch).then_some(face))
                     .collect();
-                if interiors.iter().any(|prior| {
-                    (prior.len() < inside.len() && prior.is_subset(&inside))
-                        || (inside.len() < prior.len() && inside.is_subset(prior))
-                }) {
+                let size = inside.len();
+                if size == 0 {
+                    if !by_face.is_empty() {
+                        return true;
+                    }
+                    empty = true;
+                    continue;
+                }
+                if empty {
                     return true;
                 }
-                interiors.push(inside);
+                for face in inside {
+                    let prior = by_face.entry(face).or_default();
+                    for &id in prior.iter() {
+                        let (length, stamp, hits) = &mut counts[id];
+                        if *stamp != epoch {
+                            *stamp = epoch;
+                            *hits = 0;
+                        }
+                        *hits += 1;
+                        if *length != size && *hits == size.min(*length) {
+                            return true;
+                        }
+                    }
+                    prior.push(counts.len());
+                }
+                counts.push((size, epoch, 0));
             }
         }
         false
@@ -873,12 +895,31 @@ impl Arrangement {
         }
         // The face that holds a point, of the faces not in the part `but`.
         let mut order: Vec<_> = (0..outer.len()).collect();
-        order.sort_by(|&a, &b| outer[a].doubled_area.total_cmp(&outer[b].doubled_area));
+        order.sort_unstable_by(|&a, &b| outer[a].bounds.low.u.total_cmp(&outer[b].bounds.low.u));
+        let mut high = f64::NEG_INFINITY;
+        let prefix: Vec<_> = order
+            .iter()
+            .map(|&i| {
+                high = high.max(outer[i].bounds.high.u);
+                high
+            })
+            .collect();
         let holder = |at: Point2, but: Option<usize>| {
-            order
+            let end = order.partition_point(|&i| {
+                outer[i].bounds.low.u - EPS_USE_END_MM <= at.u + EPS_USE_END_MM
+            });
+            let start = prefix[..end]
+                .partition_point(|&high| high + EPS_USE_END_MM < at.u - EPS_USE_END_MM);
+            order[start..end]
                 .iter()
                 .copied()
-                .find(|&i| Some(part(outer[i])) != but && graph.encloses(outer[i], at))
+                .filter(|&i| Some(part(outer[i])) != but && graph.encloses(outer[i], at))
+                .min_by(|&a, &b| {
+                    outer[a]
+                        .doubled_area
+                        .total_cmp(&outer[b].doubled_area)
+                        .then(a.cmp(&b))
+                })
         };
         for walk in walks.iter().filter(|walk| walk.doubled_area <= 0.0) {
             let at = graph

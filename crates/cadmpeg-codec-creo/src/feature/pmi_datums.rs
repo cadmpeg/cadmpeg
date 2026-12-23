@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Bounded identities from datum-tag and datum-definition array rows.
 
+use super::pmi_framing::unique_field;
+use crate::psb::compact;
 use cadmpeg_core::bytes::find_iter;
 use cadmpeg_core::decode::{BoundedCount, DecodeContext, View};
 use cadmpeg_core::CodecError;
@@ -584,13 +586,6 @@ fn positional_text(row: &mut View<'_>) -> Option<(String, usize)> {
     Some((value, field))
 }
 
-fn compact(view: &mut View<'_>) -> Option<u32> {
-    let local = view.read_len();
-    let (value, end) = crate::psb::packed_compact_int(view.window(), local)?;
-    view.seek(view.start().checked_add(end)?)?;
-    Some(value)
-}
-
 fn nullable_compact(view: &mut View<'_>) -> Option<NullableCompact> {
     if view.unread().first() == Some(&0xf6) {
         view.skip(1)?;
@@ -617,14 +612,6 @@ fn write_compact(value: u32, output: &mut [u8]) -> Option<usize> {
 
 fn expect(view: &mut View<'_>, bytes: &[u8]) -> Option<()> {
     (view.take(bytes.len())? == bytes).then_some(())
-}
-
-fn unique_field(view: View<'_>, needle: &[u8]) -> Option<usize> {
-    let mut offsets = find_iter(view.window(), needle);
-    let (Some(offset), None) = (offsets.next(), offsets.next()) else {
-        return None;
-    };
-    view.start().checked_add(offset)
 }
 
 fn find_from(view: View<'_>, needle: &[u8], from: usize) -> Option<usize> {

@@ -3,16 +3,11 @@ use crate::design::{
     decode::parameters::parse_design_parameter_record, test_support::parameter_record,
 };
 use crate::test_support::indexed_header;
+use crate::test_support::optional_reference;
 use std::collections::HashMap;
 
 fn reference(out: &mut Vec<u8>, index: u32, guid: Option<&str>) {
-    out.push(1);
-    out.extend(u64::from(index).to_le_bytes());
-    if let Some(guid) = guid {
-        out.extend(36_u32.to_le_bytes());
-        out.extend(guid.as_bytes());
-    }
-    out.extend([0, 0]);
+    optional_reference(out, u64::from(index), guid);
 }
 
 fn parameter() -> crate::records::parameters::DesignParameter {
@@ -107,9 +102,10 @@ fn contour_prefix_normalizes_variable_padding_and_reference_widths() {
                 assert_eq!(value.inline_thickness.as_ref().unwrap().value.get(), 0.125);
                 let travel = value.travel.unwrap();
                 assert_eq!(travel.owner.value, 44);
-                assert_eq!(travel.direction.value.get(), Vector3::new(0.0, -1.0, 0.0));
+                let direction = travel.direction.unwrap();
+                assert_eq!(direction.value.get(), Vector3::new(0.0, -1.0, 0.0));
                 assert_eq!(
-                    travel.direction.offset,
+                    direction.offset,
                     u64::try_from(if expanded { 30 + padding } else { 26 + padding }).unwrap()
                 );
                 assert!(value.rule.is_none());

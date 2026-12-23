@@ -2,7 +2,7 @@
 //! References between process records (§7.3 to §7.8): tooling, machines,
 //! machining features, groups, parameter owners, and units.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::mem::discriminant;
 
 use super::records::{OwnerKey, ProcessRecords};
@@ -140,6 +140,7 @@ fn check_machining_features(records: &ProcessRecords<'_>, findings: &mut Vec<Fin
             }
         }
     }
+    let mut listed: HashMap<&str, HashSet<&str>> = HashMap::new();
     for toolpath in &process.toolpaths {
         let id = toolpath.id.as_str();
         let operation = records.operations.get(toolpath.operation.as_str());
@@ -167,7 +168,18 @@ fn check_machining_features(records: &ProcessRecords<'_>, findings: &mut Vec<Fin
                     feature.as_str()
                 ),
             );
-        } else if operation.is_some_and(|operation| !operation.features.contains(feature)) {
+        } else if operation.is_some_and(|operation| {
+            !listed
+                .entry(operation.id.as_str())
+                .or_insert_with(|| {
+                    operation
+                        .features
+                        .iter()
+                        .map(MachiningFeatureId::as_str)
+                        .collect()
+                })
+                .contains(feature.as_str())
+        }) {
             super::error(
                 findings,
                 id,

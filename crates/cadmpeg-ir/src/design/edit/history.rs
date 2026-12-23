@@ -12,7 +12,7 @@ use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::wire::{record_reads, Reads, StateRead};
-use super::{container_members, EditError};
+use super::EditError;
 use crate::design::container::Container;
 use crate::design::feature::FeatureOperation;
 use crate::design::ids::{ContainerId, FeatureId, ParameterId};
@@ -78,7 +78,7 @@ impl History {
             ) {
                 history.unstated.insert(id.clone());
             }
-            let members: Vec<Member> = container_members(container).into_iter().cloned().collect();
+            let members: Vec<Member> = container.members().into_iter().cloned().collect();
             for (index, member) in members.iter().enumerate() {
                 let step = Step {
                     container: container.id().clone(),
@@ -229,6 +229,35 @@ impl History {
             }
         }
         false
+    }
+
+    /// The features whose paths the steps hold ([`Self::holds`]). Each lies
+    /// under a member that its container lists before one of the steps, under
+    /// any member of a container of unstated order, or, where `inclusive`,
+    /// under the member of the last step.
+    fn features_held(&self, steps: &[Step], inclusive: bool) -> BTreeSet<FeatureId> {
+        let mut found = BTreeSet::new();
+        for (level, step) in steps.iter().enumerate() {
+            let Some((_, members)) = self.members(step.container.as_str()) else {
+                continue;
+            };
+            let end = inclusive && level + 1 == steps.len();
+            for (index, member) in members.iter().enumerate() {
+                let before = match step.order {
+                    ContainerOrder::Ordered => index < step.index,
+                    ContainerOrder::Unstated => true,
+                    ContainerOrder::Unordered => false,
+                };
+                if before || (end && index == step.index) {
+                    found.extend(self.features_of(member));
+                }
+            }
+        }
+        found.retain(|feature| {
+            self.path(&Member::Feature(feature.clone()))
+                .is_some_and(|own| Self::holds(steps, inclusive, own))
+        });
+        found
     }
 
     pub(super) fn evaluation_depends(

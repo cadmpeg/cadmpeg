@@ -432,9 +432,11 @@ fn refine(
             indicator == 1.0
         })
     };
-    let active = |domain: [[f64; 2]; 2]| -> Measure<bool> {
+    // Whether the region holds the middle of `domain`, or `None` when the
+    // region does not reach into it.
+    let reach = |domain: [[f64; 2]; 2]| -> Measure<Option<bool>> {
         if member(domain.map(|range| range[0].midpoint(range[1])))? {
-            return Ok(true);
+            return Ok(Some(true));
         }
         for (shape, role) in shapes.iter().zip(&region.loops) {
             if role.factor == 0.0 {
@@ -445,13 +447,13 @@ fn refine(
                 if shape.points.iter().enumerate().any(|(index, a)| {
                     crosses(domain, *a, shape.points[(index + 1) % shape.points.len()])
                 }) {
-                    return Ok(true);
+                    return Ok(Some(false));
                 }
             }
         }
-        Ok(false)
+        Ok(None)
     };
-    let mut pending = patches(eval, nurbs)?;
+    let mut whole = patches(eval, nurbs)?;
     let mut scratch = SplitScratch::default();
     if let (true, Some(resolved)) = (
         region.exterior == if complement { 1.0 } else { 0.0 },
@@ -465,34 +467,43 @@ fn refine(
             ]
         });
         let mut clipped = Vec::new();
-        for patch in pending {
+        for patch in whole {
             patch.charge(eval)?;
             if let Some(patch) = patch.clip(domain, &mut scratch)? {
                 clipped.push(patch);
             }
         }
-        pending = clipped;
+        whole = clipped;
+    }
+    // Each patch that the region reaches into, with whether it holds the middle.
+    let mut pending = Vec::new();
+    for patch in whole {
+        if let Some(middle_inside) = reach(patch.domain)? {
+            pending.push((patch, middle_inside));
+        }
     }
     let mut result = boundary;
     let mut visited = 0;
-    while let Some(patch) = pending.pop() {
+    while let Some((patch, middle_inside)) = pending.pop() {
         visited += 1;
         if visited > MAX_NURBS_BOX_PATCHES {
             return Err(no_bound());
         }
         patch.charge(eval)?;
         let middle = patch.domain.map(|range| range[0].midpoint(range[1]));
-        if !active(patch.domain)? {
-            continue;
-        }
-        for uv in [
-            middle,
-            [patch.domain[0][0], patch.domain[1][0]],
-            [patch.domain[0][0], patch.domain[1][1]],
-            [patch.domain[0][1], patch.domain[1][0]],
-            [patch.domain[0][1], patch.domain[1][1]],
+        let [u, v] = patch.domain;
+        for (uv, known) in [
+            (middle, Some(middle_inside)),
+            ([u[0], v[0]], None),
+            ([u[0], v[1]], None),
+            ([u[1], v[0]], None),
+            ([u[1], v[1]], None),
         ] {
-            if member(uv)? {
+            let inside = match known {
+                Some(inside) => inside,
+                None => member(uv)?,
+            };
+            if inside {
                 let point = chart.point(eval, uv[0], uv[1])?;
                 result = Some(result.map_or_else(
                     || Aabb::of_point(point),
@@ -516,11 +527,12 @@ fn refine(
         alternate.axis = 1 - patch.axis;
         let first = patch.split(&mut scratch)?;
         let second = alternate.split(&mut scratch)?;
-        let score = |pair: &(Patch, Patch)| -> Measure<f64> {
+        let score = |pair: &(Patch, Patch)| -> Measure<(f64, [Option<bool>; 2])> {
             let inner = result.unwrap_or(hull);
             let mut score = 0.0_f64;
-            for child in [&pair.0, &pair.1] {
-                if active(child.domain)? {
+            let reached = [reach(pair.0.domain)?, reach(pair.1.domain)?];
+            for (child, reached) in [&pair.0, &pair.1].into_iter().zip(reached) {
+                if reached.is_some() {
                     let outer = child.hull();
                     let excess = (0..3)
                         .map(|axis| {
@@ -531,15 +543,17 @@ fn refine(
                     score = score.max(excess);
                 }
             }
-            Ok(score)
+            Ok((score, reached))
         };
-        let (a, b) = if score(&second)? < score(&first)? {
-            second
+        let (second_score, second_reached) = score(&second)?;
+        let (first_score, first_reached) = score(&first)?;
+        let ((a, b), [a_reached, b_reached]) = if second_score < first_score {
+            (second, second_reached)
         } else {
-            first
+            (first, first_reached)
         };
-        pending.push(a);
-        pending.push(b);
+        pending.extend(a_reached.map(|middle_inside| (a, middle_inside)));
+        pending.extend(b_reached.map(|middle_inside| (b, middle_inside)));
     }
     Ok((result.ok_or_else(no_bound)?, precision))
 }

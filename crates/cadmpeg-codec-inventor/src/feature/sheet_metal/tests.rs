@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 use super::*;
 use crate::record_identity::{Located, RecordTypeId};
-use crate::test_support::test_fixtures::{content_at, parse};
+use crate::test_support::test_fixtures::{content_at, parse, stamped_content};
 use cadmpeg_core::serde_erase::json;
 
 use crate::feature::node::{Node, Nodes};
@@ -10,15 +10,6 @@ use crate::feature::operation::Operation;
 use crate::feature::FeatureInventory;
 use crate::test_support::records::read;
 use cadmpeg_ir::design::ids::FeatureId;
-
-fn header(version: u8) -> Vec<u8> {
-    let stamps: &[i32] = match version {
-        15..=22 => &[],
-        23 => &[-1],
-        _ => &[-1, 8],
-    };
-    content_at(17, version, stamps)
-}
 
 fn reference_bytes(bytes: &mut Vec<u8>, count: u32) {
     for index in 1..=count {
@@ -69,7 +60,7 @@ fn exact_record_with_shorter_form(
 #[test]
 fn attachment_keeps_order_qualifiers_states_and_optional_reference() {
     for version in [19, 20, 23, 29, 31] {
-        let mut bytes = header(version);
+        let mut bytes = stamped_content(17, version, 8);
         reference_bytes(&mut bytes, 10);
         bytes.extend_from_slice(&[0, 1, 2]);
         bytes.extend_from_slice(&0x8000_000b_u32.to_le_bytes());
@@ -123,7 +114,7 @@ fn attachment_keeps_order_qualifiers_states_and_optional_reference() {
 #[test]
 fn contour_attachment_has_the_extended_attachment_fields_and_one_final_byte() {
     for version in [29, 31] {
-        let mut bytes = header(version);
+        let mut bytes = stamped_content(17, version, 8);
         reference_bytes(&mut bytes, 10);
         bytes.extend_from_slice(&[1, 1, 1]);
         bytes.extend_from_slice(&0x8000_000b_u32.to_le_bytes());
@@ -160,7 +151,7 @@ fn contour_attachment_has_the_extended_attachment_fields_and_one_final_byte() {
         assert_eq!(states.as_ref(), &[1, 1, 1]);
         assert_eq!(extension.map(PmDcReference::index), Some(12));
         assert_eq!(value, 7);
-        let mut short = header(version);
+        let mut short = stamped_content(17, version, 8);
         reference_bytes(&mut short, 10);
         short.extend_from_slice(&[1, 1, 1]);
         short.extend_from_slice(&0x8000_000b_u32.to_le_bytes());
@@ -171,7 +162,7 @@ fn contour_attachment_has_the_extended_attachment_fields_and_one_final_byte() {
 #[test]
 fn contour_attachment_without_an_extension_ends_after_the_second_option_and_one_byte() {
     for version in [20, 29] {
-        let mut bytes = header(version);
+        let mut bytes = stamped_content(17, version, 8);
         reference_bytes(&mut bytes, 10);
         bytes.extend_from_slice(&[1, 1, 1]);
         bytes.extend_from_slice(&0x8000_000b_u32.to_le_bytes());
@@ -203,7 +194,7 @@ fn contour_attachment_without_an_extension_ends_after_the_second_option_and_one_
 
 #[test]
 fn contour_attachment_validation_uses_the_extended_operand_types() {
-    let mut bytes = header(31);
+    let mut bytes = stamped_content(17, 31, 8);
     reference_bytes(&mut bytes, 10);
     bytes.extend_from_slice(&[1, 1, 1]);
     bytes.extend_from_slice(&0x8000_000b_u32.to_le_bytes());
@@ -247,7 +238,7 @@ fn relief_transition_and_corner_keep_each_reference_and_scalar() {
             (CORNER_TYPE, 9),
             (EDGE_SELECTION_TYPE, 1),
         ] {
-            let mut bytes = header(version);
+            let mut bytes = stamped_content(17, version, 8);
             reference_bytes(&mut bytes, count);
             let parsed = exact_record(&bytes, kind, version);
             let PmDcFeaturePropertyKind::SheetMetal { definition } = parsed.kind else {
@@ -290,7 +281,7 @@ fn native_enumerations_and_scalar_controls_do_not_invent_value_maps() {
             (CORNER_FORM_TYPE, 8),
             (TRANSITION_FORM_TYPE, 4),
         ] {
-            let mut bytes = header(version);
+            let mut bytes = stamped_content(17, version, 8);
             bytes.extend_from_slice(&expected_type.to_le_bytes());
             bytes.extend_from_slice(&u16::MAX.to_le_bytes());
             assert!(matches!(
@@ -302,12 +293,12 @@ fn native_enumerations_and_scalar_controls_do_not_invent_value_maps() {
                     }
                 } if type_value == expected_type
             ));
-            let mut invalid = header(version);
+            let mut invalid = stamped_content(17, version, 8);
             invalid.extend_from_slice(&(-7_i16).to_le_bytes());
             invalid.extend_from_slice(&0_u16.to_le_bytes());
             assert!(decode(&invalid, kind, version).is_err());
         }
-        let mut bytes = header(version);
+        let mut bytes = stamped_content(17, version, 8);
         bytes.extend_from_slice(&0xfedc_ba98_u32.to_le_bytes());
         assert!(matches!(
             exact_record(&bytes, PLATE_CONTROL_TYPE, version).kind,
@@ -345,7 +336,7 @@ fn native_enumerations_and_scalar_controls_do_not_invent_value_maps() {
 
 #[test]
 fn attachment_selection_list_uses_counted_reference_grammar() {
-    let mut bytes = header(29);
+    let mut bytes = stamped_content(17, 29, 8);
     for word in [0x3000_0002_u32, 1, 1, 16, 0x8000_0007] {
         bytes.extend_from_slice(&word.to_le_bytes());
     }
@@ -353,7 +344,7 @@ fn attachment_selection_list_uses_counted_reference_grammar() {
     assert!(matches!(parsed.kind, PmDcFeaturePropertyKind::References {
         family: PmDcFeatureReferenceFamily::SheetMetalAttachmentSelections, items
     } if items.references() == [PmDcReference::from_packed(0x8000_0007)]));
-    let mut invalid = header(29);
+    let mut invalid = stamped_content(17, 29, 8);
     for word in [0x3000_0002_u32, u32::MAX, 1, 16] {
         invalid.extend_from_slice(&word.to_le_bytes());
     }
@@ -362,7 +353,7 @@ fn attachment_selection_list_uses_counted_reference_grammar() {
 
 #[test]
 fn sheet_metal_validation_checks_record_identity_and_operand_types() {
-    let mut bytes = header(29);
+    let mut bytes = stamped_content(17, 29, 8);
     reference_bytes(&mut bytes, 6);
     let payload = decode(&bytes, RELIEF_TYPE, 29).expect("relief record");
     let located = Located::new(
@@ -599,6 +590,7 @@ fn corner_round_loss_requires_a_unique_class_owner_and_native_source() {
     let (inventory, feature) = native_corner_round();
     let fillet = Operation::Fillet {
         sets: vec![FilletSet {
+            stations: Vec::new(),
             edges: EdgeRead::Native("synthetic-edges".to_owned()),
             radius: cadmpeg_ir::scalar::PositiveLength::new(3.0).expect("radius"),
         }],
@@ -613,7 +605,7 @@ fn corner_round_loss_requires_a_unique_class_owner_and_native_source() {
 #[test]
 fn fold_mode_and_fold_list_records_use_the_enumeration_and_list_grammars() {
     for kind in [UNFOLD_MODE_TYPE, REFOLD_MODE_TYPE] {
-        let mut bytes = header(31);
+        let mut bytes = stamped_content(17, 31, 8);
         bytes.extend_from_slice(&5_i16.to_le_bytes());
         bytes.extend_from_slice(&3_u16.to_le_bytes());
         assert!(matches!(
@@ -625,12 +617,12 @@ fn fold_mode_and_fold_list_records_use_the_enumeration_and_list_grammars() {
                 }
             }
         ));
-        let mut invalid = header(31);
+        let mut invalid = stamped_content(17, 31, 8);
         invalid.extend_from_slice(&9_i16.to_le_bytes());
         invalid.extend_from_slice(&3_u16.to_le_bytes());
         assert!(decode(&invalid, kind, 31).is_err());
     }
-    let mut empty = header(31);
+    let mut empty = stamped_content(17, 31, 8);
     empty.extend_from_slice(&0x3000_0002_u32.to_le_bytes());
     empty.extend_from_slice(&0_u32.to_le_bytes());
     assert!(matches!(
@@ -640,7 +632,7 @@ fn fold_mode_and_fold_list_records_use_the_enumeration_and_list_grammars() {
             items
         } if items.references().is_empty()
     ));
-    let mut one = header(31);
+    let mut one = stamped_content(17, 31, 8);
     for word in [0x3000_0002_u32, 1, 1, 16, 0x8000_0005] {
         one.extend_from_slice(&word.to_le_bytes());
     }

@@ -155,25 +155,16 @@ pub fn referenced_value_records_in<'a>(
     primary: Option<&PrimaryRecords<'_>>,
 ) -> Result<value_records::EntityValueRecords<'a>, CodecError> {
     let primary = primary.filter(|primary| primary.is_terminated());
-    let offsets = value_offsets(bytes, primary);
-    match primary {
-        Some(primary) => value_records::entity_value_records_of_nodes(
-            bytes,
-            primary,
-            &offsets.into_iter().collect(),
-        ),
-        None => value_records::entity_value_records_at(bytes, offsets),
-    }
+    value_records_of_references(bytes, primary, &referenced_value_xmts(bytes, primary))
 }
 
-/// Decode unique snapshot values for the field-name lists the caller admits.
-pub(super) fn referenced_value_records_with_lists<'a>(
+/// Decode the unique snapshot values that a reference set selects.
+pub(super) fn value_records_of_references<'a>(
     bytes: &'a [u8],
-    primary: Option<&'a PrimaryRecords<'a>>,
-    referenced_lists: &BTreeSet<u32>,
+    primary: Option<&PrimaryRecords<'_>>,
+    references: &BTreeSet<u32>,
 ) -> Result<value_records::EntityValueRecords<'a>, CodecError> {
-    let references = referenced_value_xmts_with_lists(bytes, primary, referenced_lists);
-    let offsets = value_offsets_with_references(bytes, primary, &references);
+    let offsets = value_offsets_with_references(bytes, primary, references);
     match primary {
         Some(primary) => value_records::entity_value_records_of_nodes(
             bytes,
@@ -246,20 +237,24 @@ pub fn referenced_value_xmts(bytes: &[u8], primary: Option<&PrimaryRecords<'_>>)
         .filter_map(|definition| definition.field_names_xmt)
         .map(u32::from)
         .collect::<BTreeSet<_>>();
-    referenced_value_xmts_with_lists(bytes, primary, &referenced_lists)
+    referenced_xmts(
+        &entity_51_records_in(bytes, primary),
+        &field_names_records_in(bytes, primary),
+        &referenced_lists,
+    )
 }
 
-/// Collect the identities that unique owners reference, admitting the given
-/// type-99 field-name lists.
-fn referenced_value_xmts_with_lists(
-    bytes: &[u8],
-    primary: Option<&PrimaryRecords<'_>>,
+/// Collect the identities that the unique records of `entities` and the
+/// admitted unique lists of `field_names` reference.
+pub(super) fn referenced_xmts(
+    entities: &[Entity51Record],
+    field_names: &[FieldNamesRecord],
     referenced_lists: &BTreeSet<u32>,
 ) -> BTreeSet<u32> {
     let mut referenced = BTreeSet::new();
     let entities = group_pairs(
-        entity_51_records_in(bytes, primary)
-            .into_iter()
+        entities
+            .iter()
             .map(|record| (u32::from(record.xmt), record)),
     );
     for records in entities.into_values() {
@@ -267,12 +262,12 @@ fn referenced_value_xmts_with_lists(
             continue;
         }
         for record in records {
-            referenced.extend(record.trailing_references.into_values());
+            referenced.extend(record.trailing_references.values().iter().copied());
         }
     }
     let field_names = group_pairs(
-        field_names_records_in(bytes, primary)
-            .into_iter()
+        field_names
+            .iter()
             .map(|record| (u32::from(record.xmt), record)),
     );
     for (xmt, records) in field_names {
@@ -358,7 +353,21 @@ pub fn entity_51_records_in(
     if let Some(primary) = primary.filter(|primary| primary.is_terminated()) {
         return attribute_nodes::attributes(primary);
     }
+    scanned_entity_51(bytes).records
+}
+
+/// The scanned type-81 records of a stream and the headers that frame none.
+pub(super) struct ScannedEntity51 {
+    /// The decoded records in stream order.
+    pub(super) records: Vec<Entity51Record>,
+    /// The offsets of the headers that frame no decoded record.
+    pub(super) refused: Vec<usize>,
+}
+
+/// Scan the framed type-81 records of a payload without a terminator.
+pub(super) fn scanned_entity_51(bytes: &[u8]) -> ScannedEntity51 {
     let mut records = Vec::new();
+    let mut refused = Vec::new();
     let mut offset = 0;
     while offset < bytes.len() {
         let Some(frame) = entity_51_frame_at(bytes, offset) else {
@@ -372,32 +381,11 @@ pub fn entity_51_records_in(
             records.push(record);
             offset = next;
         } else {
-            offset += 1;
-        }
-    }
-    records
-}
-
-/// The offsets of scanned type-81 headers that frame no decoded record.
-pub(super) fn scanned_refused_entity_51_offsets(bytes: &[u8]) -> Vec<usize> {
-    let mut refused = Vec::new();
-    let mut offset = 0;
-    while offset < bytes.len() {
-        let Some(frame) = entity_51_frame_at(bytes, offset) else {
-            offset += 1;
-            continue;
-        };
-        if entity_51_record_from_frame(bytes, frame).is_some() {
-            let Some(next) = frame.next_offset() else {
-                break;
-            };
-            offset = next;
-        } else {
             refused.push(offset);
             offset += 1;
         }
     }
-    refused
+    ScannedEntity51 { records, refused }
 }
 
 /// The XMTs of type-81 records that the stream frames and the decoder omits.
@@ -638,12 +626,21 @@ pub fn attribute_definitions_in<'a>(
     if let Some(primary) = primary {
         return attribute_nodes::definitions(bytes, primary);
     }
-    let identifiers = attribute_identifiers(bytes);
+    scanned_attribute_definitions(
+        bytes,
+        &definition_prefixes(bytes),
+        &attribute_identifiers(bytes),
+    )
+}
+
+/// The scanned type-80 declarations whose identifier and extent resolve.
+pub(super) fn scanned_attribute_definitions<'a>(
+    bytes: &[u8],
+    prefixes: &[DefinitionPrefix],
+    identifiers: &BTreeMap<u32, Option<AttributeIdentifier<'a>>>,
+) -> Vec<AttributeDefinition<'a>> {
     let mut records = Vec::new();
-    for offset in 0..bytes.len() {
-        let Some(prefix) = definition_prefix_at(bytes, offset) else {
-            continue;
-        };
+    for prefix in prefixes {
         let Some(identifier) = identifiers
             .get(&u32::from(prefix.identifier_xmt))
             .and_then(Option::as_ref)
@@ -655,7 +652,7 @@ pub fn attribute_definitions_in<'a>(
         };
         let Some((legal_owner_flags, field_codes)) = [16_usize, 14]
             .into_iter()
-            .find_map(|flag_count| definition_extent(bytes, &prefix, flag_count, field_count))
+            .find_map(|flag_count| definition_extent(bytes, prefix, flag_count, field_count))
         else {
             continue;
         };
@@ -699,8 +696,15 @@ pub(super) struct DefinitionPrefix {
     pub(super) flags_at: usize,
 }
 
+/// Scan the extent-independent fields of every type-80 declaration.
+pub(super) fn definition_prefixes(bytes: &[u8]) -> Vec<DefinitionPrefix> {
+    (0..bytes.len())
+        .filter_map(|offset| definition_prefix_at(bytes, offset))
+        .collect()
+}
+
 /// Read the extent-independent fields of a scanned type-80 declaration.
-pub(super) fn definition_prefix_at(bytes: &[u8], offset: usize) -> Option<DefinitionPrefix> {
+fn definition_prefix_at(bytes: &[u8], offset: usize) -> Option<DefinitionPrefix> {
     let mut at = offset.checked_add(2)?;
     (bytes.get(offset..at) == Some(&[0x00, 0x50])).then_some(())?;
     if bytes.get(at) == Some(&0xff) {

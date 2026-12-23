@@ -28,14 +28,7 @@ impl<'a, T> UniqueById<'a, T> {
     pub(crate) fn new(rows: impl IntoIterator<Item = &'a T>, id: impl Fn(&T) -> u32) -> Self {
         let mut indexed = BTreeMap::new();
         for row in rows {
-            match indexed.entry(id(row)) {
-                std::collections::btree_map::Entry::Occupied(mut entry) => {
-                    entry.insert(None);
-                }
-                std::collections::btree_map::Entry::Vacant(entry) => {
-                    entry.insert(Some(row));
-                }
-            }
+            crate::insert_unique(&mut indexed, id(row), row);
         }
         Self { rows: indexed }
     }
@@ -58,7 +51,7 @@ impl<'a, T> UniqueById<'a, T> {
 /// [`NumberedIdentityPositions::contains`] is what `any` returns. A pass that
 /// appends items keeps one and records each item it appends.
 pub(crate) struct NumberedIdentityPositions {
-    prefix: &'static str,
+    prefixes: Vec<&'static str>,
     /// `None` marks a number that two or more items carry.
     positions: BTreeMap<u32, Option<usize>>,
 }
@@ -68,8 +61,15 @@ impl NumberedIdentityPositions {
         ids: impl IntoIterator<Item = impl AsRef<str>>,
         prefix: &'static str,
     ) -> Self {
+        Self::new_with_prefixes(ids, &[prefix])
+    }
+
+    pub(crate) fn new_with_prefixes(
+        ids: impl IntoIterator<Item = impl AsRef<str>>,
+        prefixes: &[&'static str],
+    ) -> Self {
         let mut indexed = Self {
-            prefix,
+            prefixes: prefixes.to_vec(),
             positions: BTreeMap::new(),
         };
         for (position, id) in ids.into_iter().enumerate() {
@@ -80,17 +80,14 @@ impl NumberedIdentityPositions {
 
     /// Index the item at `position`, which must not be indexed yet.
     pub(crate) fn admit(&mut self, id: &str, position: usize) {
-        let Some(number) = crate::identity::numbered_identity(id, self.prefix) else {
+        let Some(number) = self
+            .prefixes
+            .iter()
+            .find_map(|prefix| crate::identity::numbered_identity(id, prefix))
+        else {
             return;
         };
-        match self.positions.entry(number) {
-            std::collections::btree_map::Entry::Occupied(mut entry) => {
-                entry.insert(None);
-            }
-            std::collections::btree_map::Entry::Vacant(entry) => {
-                entry.insert(Some(position));
-            }
-        }
+        crate::insert_unique(&mut self.positions, number, position);
     }
 
     /// Return whether any item carries the numbered identity.
@@ -278,18 +275,11 @@ mod tests {
 
     fn parameter_record(surface_id: u32, offset: usize) -> crate::surface::SurfaceParameterRecord {
         crate::surface::SurfaceParameterRecord {
-            surface_id,
-            body: Vec::new(),
-            scalar_tokens: Vec::new(),
-            opaque_spans: Vec::new(),
-            scalar_frames: Vec::new(),
-            carrier: crate::surface::SurfaceParameterCarrier::Unresolved(
-                crate::surface::SurfaceKind::Plane,
-            ),
-            boundary: crate::surface::SurfaceBodyBoundary::CompoundClose,
             offset,
-            type26_minor_radius: crate::surface::InlineType26MinorRadius::Absent,
-            body_offset: 0,
+            ..crate::test_support::unresolved_surface_parameters(
+                surface_id,
+                crate::surface::SurfaceKind::Plane,
+            )
         }
     }
 

@@ -3,7 +3,8 @@
 
 use super::{Datums, Offset, OffsetReference, Plane};
 use crate::records::Feature;
-use crate::test_support::datums::{frame, history, placed, plane_record, storing};
+use crate::test_support::datums::{frame, placed, plane_record, storing};
+use crate::test_support::history::history;
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::scalar::Length;
 
@@ -435,4 +436,52 @@ fn offset_plane_does_not_bind_a_record_that_is_no_plane() {
         )],
     );
     assert_eq!(datums.offsets["offset"].reference, None);
+}
+
+#[test]
+fn offset_planes_listed_before_their_references_bind_along_the_chain() {
+    let datums = read(
+        vec![
+            plane_record("top", 32, 2, Some("14mm")),
+            plane_record("middle", 31, 1, Some("6mm")),
+            plane_record("reference", 30, 0, None),
+        ],
+        [
+            ("top", storing(frame([20.0, 0.0, 0.0], X, Z))),
+            ("middle", storing(frame([6.0, 0.0, 0.0], X, Z))),
+            ("reference", storing(frame(ORIGIN, X, BACK))),
+        ],
+    );
+    assert_eq!(datums.offsets["middle"], offset_from("reference", 6.0));
+    assert_eq!(datums.offsets["top"], offset_from("middle", 14.0));
+}
+
+/// The unnamed plane lies 5 mm from the base and 5 mm from the end of a chain
+/// of offsets on the base, so its stored frame shows no one plane.
+#[test]
+fn an_offset_plane_between_two_planes_binds_neither_in_any_listing_order() {
+    let base = || plane_record("base", 30, 0, None);
+    let near = || plane_record("near", 31, 1, Some("6mm"));
+    let far = || plane_record("far", 32, 2, Some("4mm"));
+    let between = || plane_record("between", 33, 3, Some("5mm"));
+    let on = |source: &str, x: f64| Plane {
+        source: Some(source.into()),
+        ..storing(frame([x, 0.0, 0.0], X, BACK))
+    };
+    for records in [
+        vec![base(), near(), far(), between()],
+        vec![between(), far(), near(), base()],
+    ] {
+        let datums = read(
+            records,
+            [
+                ("base", storing(frame(ORIGIN, X, BACK))),
+                ("near", on("base", 6.0)),
+                ("far", on("near", 10.0)),
+                ("between", storing(frame([5.0, 0.0, 0.0], X, BACK))),
+            ],
+        );
+        assert_eq!(datums.offsets["far"], offset_from("near", 4.0));
+        assert_eq!(datums.offsets["between"].reference, None);
+    }
 }

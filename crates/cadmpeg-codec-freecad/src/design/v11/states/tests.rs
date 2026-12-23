@@ -580,7 +580,7 @@ fn a_member_snapshot_keeps_carriers_outside_the_current_extent() {
         unstated: None,
     });
     let base = super::Base::current(
-        &ir,
+        &cadmpeg_ir::design::edit::ExtentIndex::new(&ir.geometry).unwrap(),
         at,
         &ir.geometry
             .bodies

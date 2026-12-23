@@ -11,6 +11,7 @@ use crate::classification::{classify, FeatureClass};
 use crate::history::classify::joins_by_default;
 use crate::records::{self, FeatureHistory, FeatureInputLane, HistoryFeatures};
 use crate::resolved_features::datums::Datums;
+use crate::resolved_features::feature_sources::FeatureIndex;
 use crate::resolved_features::projections::VariableFilletObjects;
 
 use self::objects::Objects;
@@ -28,6 +29,8 @@ pub(super) struct Read<'a> {
     pub(super) objects: Objects<'a>,
     /// The document's angular tolerance.
     pub(super) angular: f64,
+    /// The history features by the sources that they state.
+    pub(super) features: FeatureIndex<'a>,
     records: HistoryFeatures<'a>,
     fillets: VariableFilletObjects<'a>,
 }
@@ -50,6 +53,7 @@ impl<'a> Read<'a> {
             hops,
             objects,
             angular,
+            features: FeatureIndex::new(histories.iter().flat_map(|history| &history.features)),
             records: HistoryFeatures::new(histories),
             fillets: VariableFilletObjects::new(histories, lanes),
         }

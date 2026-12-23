@@ -49,7 +49,7 @@ fn specimen_bytes(name: &str) -> Vec<u8> {
     std::fs::read(&path).unwrap_or_else(|error| panic!("read {}: {error}", path.display()))
 }
 
-fn decode_specimen(name: &str) -> &'static DecodeResult {
+pub(super) fn decode_specimen(name: &str) -> &'static DecodeResult {
     let index = SPECIMENS
         .iter()
         .position(|specimen| *specimen == name)

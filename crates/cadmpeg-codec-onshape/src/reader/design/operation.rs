@@ -615,7 +615,7 @@ fn targets(source: &Source<'_>, default: &'static str, key: &'static str) -> Rea
     let Ok(parameter) = features::parameter(source.record, key) else {
         return Ok(Targets::unread(Anchor::Input));
     };
-    let ids = picks::ids(source, key)?;
+    let ids = picks::references(source, key)?;
     if ids.is_empty() && crate::reader::query::has_unresolved_ids(parameter) {
         source.usage.remark(key, picks::UNREADABLE);
         return Ok(Targets::unread(Anchor::Input));
@@ -728,9 +728,10 @@ fn extrude(source: &Source<'_>, context: &Context<'_, '_>) -> Reading<FeatureOpe
             reverse,
         )
     };
+    features::check_symmetric_bound(source.record)?;
     let symmetric = source.symmetric_extrude()?;
     let bound = source.tag("endBound");
-    if matches!(bound, Some("BLIND" | "THROUGH_ALL")) {
+    if matches!(bound, Some("BLIND" | "THROUGH_ALL" | "SYMMETRIC")) {
         source.usage.account(&["symmetric"]);
     } else {
         source.usage.ignore_false(&["symmetric"]);
@@ -757,7 +758,7 @@ fn extrude(source: &Source<'_>, context: &Context<'_, '_>) -> Reading<FeatureOpe
             .account(&["offsetDistance", "offsetOppositeDirection"]);
     }
     let end = match bound {
-        Some("BLIND") => Limit::Amount(distance(
+        Some("BLIND" | "SYMMETRIC") => Limit::Amount(distance(
             "depth",
             if symmetric {
                 "TotalDistance"
@@ -1633,9 +1634,10 @@ fn loft(source: &Source<'_>, context: &Context<'_, '_>) -> Reading<FeatureOperat
             "{array}: at least two profile sections are required"
         )));
     }
+    // Each section and guide states its own id and parameters in this record.
+    let mut record = source.record.clone();
     let mut sections = Vec::new();
     for (index, item) in items.iter().enumerate() {
-        let mut record = source.record.clone();
         record["featureId"] = Value::from(format!("{}:loft-section-{index}", source.id));
         record["parameters"] = item
             .get("parameters")
@@ -1672,7 +1674,6 @@ fn loft(source: &Source<'_>, context: &Context<'_, '_>) -> Reading<FeatureOperat
                 .iter()
                 .enumerate()
         {
-            let mut record = source.record.clone();
             record["featureId"] = Value::from(format!("{}:loft-guide-{index}", source.id));
             record["parameters"] = item
                 .get("parameters")

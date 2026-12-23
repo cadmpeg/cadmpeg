@@ -6,6 +6,7 @@ use std::collections::{HashMap, HashSet};
 use cadmpeg_core::decode::tree::XmlDocument;
 use cadmpeg_core::CodecError;
 
+use crate::container::unique_section;
 use crate::native::{
     DynamicPropertyMeta, ExtensionRecord, LinkTarget, LinkTargetWire, ObjectRecord, PropertyFamily,
     PropertyRecord, ValueRecord,
@@ -83,9 +84,12 @@ fn payload_side_files(
         return Ok(Vec::new());
     }
     if property.type_name == EXACT_SHAPE_TYPE {
-        return Ok(crate::brep::direct_shape_entry(ctx, property)?
-            .into_iter()
-            .collect());
+        return match crate::brep::direct_shape_entry(ctx, property) {
+            Ok(entry) => Ok(entry.into_iter().collect()),
+            // The shape read names the carrier that it cannot read.
+            Err(error) if crate::brep::pipeline::costs_one_shape(&error) => Ok(Vec::new()),
+            Err(error) => Err(error),
+        };
     }
     Ok(crate::application_geometry::payload_entry(ctx, property)?
         .into_iter()
@@ -206,8 +210,8 @@ pub(crate) fn parse_document(
     // corrupt schema-4 document does. `crate::dialect` charges the
     // dialect-unverified loss for the undeclared case.
     let (declarations_tag, data_tag, record_tag) = schema.tags();
-    let objects_node = unique_section(root, declarations_tag)?;
-    let data_node = unique_section(root, data_tag)?;
+    let objects_node = required_section(root, declarations_tag)?;
+    let data_node = required_section(root, data_tag)?;
 
     let actual_count = objects_node
         .children()
@@ -1091,21 +1095,12 @@ pub(crate) fn is_xlink_type(type_name: &str) -> bool {
     )
 }
 
-fn unique_section<'a, 'input>(
+fn required_section<'a, 'input>(
     root: roxmltree::Node<'a, 'input>,
     tag: &str,
 ) -> Result<roxmltree::Node<'a, 'input>, CodecError> {
-    let mut sections = root.children().filter(|node| node.has_tag_name(tag));
-    let first = sections
-        .next()
-        .ok_or_else(|| CodecError::malformed(format_args!("Document.xml has no {tag} section")))?;
-    if sections.next().is_some() {
-        Err(CodecError::malformed(format_args!(
-            "Document.xml has duplicate {tag} sections"
-        )))
-    } else {
-        Ok(first)
-    }
+    unique_section(root, tag)?
+        .ok_or_else(|| CodecError::malformed(format_args!("Document.xml has no {tag} section")))
 }
 
 fn extension_id(owner: &str, name: &str, order: usize) -> String {

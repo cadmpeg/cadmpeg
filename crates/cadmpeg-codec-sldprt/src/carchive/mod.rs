@@ -17,6 +17,7 @@ use profile_inputs::recover_profile_inputs;
 use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
 
+use crate::archive::{ClassIndexScan, ObjectStream};
 use cadmpeg_core::decode::{DecodeContext, View};
 
 #[cfg(test)]
@@ -71,10 +72,22 @@ pub(crate) struct Walk {
     pub(crate) sweeps: Vec<reader::WalkedSweep>,
     /// Walked `moFaceRef_c` face references, in stream order.
     pub(crate) face_refs: Vec<reader::WalkedFaceReference>,
+    /// What each component of a reference names, with the position after it, in stream order.
+    pub(crate) entities: Vec<(usize, Option<reader::WalkedEntity>)>,
+    /// The edge references whose every entry has a list, by the place of their marker.
+    pub(crate) edge_refs: Vec<(usize, Vec<Vec<u32>>)>,
     /// Every `moEndSpec_c` object read, in stream order.
     pub(crate) end_specs: Vec<reader::WalkedEndSpec>,
+    /// Where each component in an assembly context stands.
+    pub(crate) contexts: Vec<usize>,
     /// The modeled threads read.
     pub(crate) threads: Vec<reader::WalkedThread>,
+    /// Where each thin wall spec starts, and its wall type.
+    pub(crate) thin_walls: Vec<(usize, u32)>,
+    /// The chamfers read.
+    pub(crate) chamfers: Vec<reader::WalkedChamfer>,
+    /// Every `moFromEndSpec_c` object read that starts at a named entity, in stream order.
+    pub(crate) starts: Vec<reader::WalkedStart>,
     /// Indices into `face_refs` by enclosing `moCompRefPlane_c` tag position.
     pub(crate) plane_face_refs: std::collections::HashMap<usize, Vec<usize>>,
     /// Class names known from `Config-N` and walked declarations, by u16 map tag.
@@ -209,6 +222,8 @@ pub(crate) struct PatternSeeds {
     pub(crate) body_sources: Option<(usize, usize)>,
     /// The position of the serialized axis pointer.
     pub(crate) axis_reference: Option<usize>,
+    /// What the axis reference names.
+    pub(crate) axis_entity: Option<reader::WalkedEntity>,
     /// The native values of a body pattern.
     pub(crate) body_carrier: Option<reader::PatternBodyCarrier>,
     /// The feature source id of the mirror pattern's `moCompRefPlane_c`.
@@ -243,6 +258,7 @@ fn pattern_seeds(
             body_sources: list.body_sources,
             axis_line: list.axis_line,
             axis_reference: list.axis_reference,
+            axis_entity: list.axis_entity.clone(),
             body_carrier: list.body_carrier.clone(),
             mirror_plane: list.mirror_plane.and_then(|plane| plane.feature),
             reverse: list.reverse,
@@ -433,7 +449,13 @@ fn read<'b>(
         sweeps: r.sweeps,
         face_refs: r.face_refs,
         end_specs: r.end_specs,
+        edge_refs: r.edge_refs,
+        entities: r.entity_reads,
+        contexts: r.contexts.iter().map(|context| context.at).collect(),
         threads: r.threads,
+        thin_walls: r.thin_walls,
+        chamfers: r.chamfers,
+        starts: r.starts,
         plane_face_refs: r.plane_face_refs.into_map(),
         known_tags,
         long_tags,
@@ -573,19 +595,18 @@ pub(crate) fn configuration_map(
     let Some(count) = crate::archive::resolved_features_count(resolved) else {
         return Ok(None);
     };
-    let exact = exact_class_index_map(ctx, config, resolved, count, ver)?;
+    let stream = ObjectStream::new(config, resolved, ctx);
+    let exact = exact_class_index_map(ctx, config, &stream, count, ver)?;
     Ok(Some(match exact {
         ExactMap::Read(map) | ExactMap::Seeded(map) => {
             Ok((crate::archive::ClassIndexMap::stated(map), true))
         }
-        ExactMap::None => match crate::archive::class_index_scan(config, count, resolved, ctx)? {
-            Ok(map) => Ok((map, true)),
-            Err(reached) => {
-                match crate::archive::count_matched_class_index_map(config, count, resolved, ctx)? {
-                    Some(map) => Ok((crate::archive::ClassIndexMap::stated(map), false)),
-                    None => Err(reached),
-                }
+        ExactMap::None => match crate::archive::scan_object_stream(&stream, count)? {
+            ClassIndexScan::Reconciled(map) => Ok((map, true)),
+            ClassIndexScan::Ended { reached, classes } if reached == i64::from(count) => {
+                Ok((crate::archive::ClassIndexMap::stated(classes), false))
             }
+            ClassIndexScan::Ended { reached, .. } => Err(reached),
         },
     }))
 }
@@ -826,7 +847,7 @@ enum ExactMap {
 fn exact_class_index_map(
     ctx: &DecodeContext<'_>,
     config: &[u8],
-    resolved: &[u8],
+    stream: &ObjectStream<'_, '_, '_>,
     count: u32,
     ver: Option<u32>,
 ) -> Result<ExactMap, cadmpeg_core::CodecError> {
@@ -852,9 +873,7 @@ fn exact_class_index_map(
             known: known_map(checkpoint),
             next: checkpoint.counter,
         };
-        if let Some(map) =
-            crate::archive::seeded_class_index_map(config, count, resolved, ctx, seed)?
-        {
+        if let Some(map) = crate::archive::seeded_class_index_map(stream, count, seed)? {
             return Ok(ExactMap::Seeded(map));
         }
     }

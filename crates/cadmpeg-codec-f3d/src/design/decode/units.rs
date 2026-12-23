@@ -10,17 +10,17 @@ use cadmpeg_core::decode::index_from_u32;
 
 use cadmpeg_core::container::ContainerRole;
 
-use crate::bytes::{local_reference_target, typed_local_reference};
+use crate::bytes::{local_reference_target, lp_ascii_filtered_view, typed_local_reference};
 use crate::container::ContainerScan;
 use crate::design::decode::meta::{asset_settings_registration, AssetSettingsRegistration};
+use crate::design::decode::scopes::shared_frames::marked_record_reference;
+use crate::design::decode::scopes::shared_frames::MARKED_REFERENCE_LEN;
 use crate::metastream::IndexedRecordOffsets;
 use cadmpeg_core::decode::View;
 use cadmpeg_ir::report::loss::LossNote;
 
 use crate::loss::F3dLossCode;
 
-/// One reference slot: `01`, a `u32` record index, and six zero bytes.
-const REFERENCE_LEN: usize = 11;
 /// The collection names six unit systems.
 const UNIT_SYSTEM_COUNT: u32 = 6;
 /// Seventeen quantity families plus `ModelingLength` and `ModelingMass`.
@@ -43,20 +43,9 @@ const LENGTH_UNIT_NAMES: [&str; 5] = ["millimeter", "centimeter", "meter", "inch
 /// A stored key, name, or namespace is graphic ASCII; a label is display text,
 /// so the space is admissible alongside it.
 fn ascii_at(bytes: &[u8], at: usize) -> Option<(&str, usize)> {
-    let length = usize::try_from(View::u32_le_at(bytes, at)?).ok()?;
-    if length > 256 {
-        return None;
-    }
-    let start = at.checked_add(4)?;
-    let end = start.checked_add(length)?;
-    let raw = bytes.get(start..end)?;
-    if !raw
-        .iter()
-        .all(|byte| byte.is_ascii_graphic() || *byte == b' ')
-    {
-        return None;
-    }
-    Some((std::str::from_utf8(raw).ok()?, end))
+    lp_ascii_filtered_view(bytes, at, 0..=256, |byte| {
+        byte.is_ascii_graphic() || *byte == b' '
+    })
 }
 
 /// Read the `u32` field at `at` and check it equals `expected`, returning the
@@ -70,23 +59,13 @@ fn expect_zero_quad(bytes: &[u8], at: usize) -> Option<usize> {
     (bytes.get(at..at.checked_add(4)?)? == [0u8; 4]).then_some(at + 4)
 }
 
-/// Read the record index out of one `01 + u32 index + six zero bytes` slot.
-fn reference_at(bytes: &[u8], at: usize) -> Option<u32> {
-    if bytes.get(at) != Some(&1)
-        || bytes.get(at.checked_add(5)?..at.checked_add(REFERENCE_LEN)?)? != [0u8; 6]
-    {
-        return None;
-    }
-    View::u32_le_at(bytes, at + 1)
-}
-
 /// Read a `u32 expected` count followed by that many reference slots.
 fn references<const N: usize>(bytes: &[u8], at: usize) -> Option<[u32; N]> {
     let mut position = expect_u32(bytes, at, u32::try_from(N).ok()?)?;
     let mut out = [0; N];
     for slot in &mut out {
-        *slot = reference_at(bytes, position)?;
-        position = position.checked_add(REFERENCE_LEN)?;
+        *slot = marked_record_reference(bytes, position)?;
+        position = position.checked_add(MARKED_REFERENCE_LEN)?;
     }
     Some(out)
 }
@@ -908,42 +887,24 @@ pub(crate) mod tests {
 
     /// An archive whose Design stream is `bulk`, without a type table row for
     /// `AssetSettings`.
-    fn archive(bulk: &[u8]) -> Vec<u8> {
-        use std::io::{Cursor, Write};
-        let meta = crate::test_support::streams_fixture::design_metastream(&[]);
-        let stored = crate::zip_write::file_options(zip::CompressionMethod::Stored);
-        let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
-        crate::test_support::manifest_fixture::write_synthetic_manifests(&mut zip, stored);
-        zip.start_file(
-            "FusionAssetName[Active]/FusionDesignSegmentType1/BulkStream.dat",
-            stored,
-        )
-        .unwrap();
-        zip.write_all(bulk).unwrap();
-        zip.start_file(
-            "FusionAssetName[Active]/FusionDesignSegmentType1/MetaStream.dat",
-            stored,
-        )
-        .unwrap();
-        zip.write_all(&meta).unwrap();
-        zip.finish().unwrap().into_inner()
-    }
-
     /// The root length unit and the losses that stating it charges.
     fn stated(bulk: &[u8]) -> (Option<UnitSymbol>, Vec<LossNote>) {
-        crate::test_support::zip_fixture::with_scan(&archive(bulk), |scan| {
-            let mut ir = cadmpeg_ir::CadIr::empty();
-            cadmpeg_ir::examples::add_document_root(&mut ir);
-            let mut losses = Vec::new();
-            state_document_units(scan, &mut ir, &mut losses);
-            let root = ir
-                .model
-                .product_definitions
-                .iter()
-                .find(|definition| definition.is_root())
-                .unwrap();
-            (root.units.as_ref().map(|units| units.length), losses)
-        })
+        crate::test_support::zip_fixture::with_scan(
+            &crate::test_support::zip_fixture::registered_archive(bulk, None),
+            |scan| {
+                let mut ir = cadmpeg_ir::CadIr::empty();
+                cadmpeg_ir::examples::add_document_root(&mut ir);
+                let mut losses = Vec::new();
+                state_document_units(scan, &mut ir, &mut losses);
+                let root = ir
+                    .model
+                    .product_definitions
+                    .iter()
+                    .find(|definition| definition.is_root())
+                    .unwrap();
+                (root.units.as_ref().map(|units| units.length), losses)
+            },
+        )
     }
 
     #[test]
@@ -1013,16 +974,24 @@ pub(crate) mod tests {
         }
     }
 
-    #[test]
-    fn a_typed_unit_system_reference_names_its_preset_unit() {
-        use crate::layout::base_feature_asset_settings as settings;
-        let (mut bytes, settings_at) = settings_stream("meter", 4, "InchImperial");
+    /// Points the unit-system slot at record 30 with a typed reference.
+    fn write_typed_unit_system(bytes: &mut [u8], settings_at: usize, type_guid: &str) {
         let mut typed = vec![1];
         typed.extend_from_slice(&30u64.to_le_bytes());
-        lp_ascii(&mut typed, "21086CE0-C398-4b1b-9CD6-86F092429833");
+        lp_ascii(&mut typed, type_guid);
         typed.extend_from_slice(&[0, 0]);
-        let at = settings_at + settings::UNIT_SYSTEM;
+        let at = settings_at + crate::layout::base_feature_asset_settings::UNIT_SYSTEM;
         bytes[at..at + typed.len()].copy_from_slice(&typed);
+    }
+
+    #[test]
+    fn a_typed_unit_system_reference_names_its_preset_unit() {
+        let (mut bytes, settings_at) = settings_stream("meter", 4, "InchImperial");
+        write_typed_unit_system(
+            &mut bytes,
+            settings_at,
+            "21086CE0-C398-4b1b-9CD6-86F092429833",
+        );
         assert_eq!(
             unit_read(&bytes, AssetSettingsRegistration::Record(4)),
             Some(read("inch", None))
@@ -1059,14 +1028,8 @@ pub(crate) mod tests {
 
     #[test]
     fn a_typed_reference_in_record_zero_needs_the_zero_prefix() {
-        use crate::layout::base_feature_asset_settings as settings;
         let (mut bytes, settings_at) = settings_stream("meter", 0, "InchImperial");
-        let mut typed = vec![1];
-        typed.extend_from_slice(&30u64.to_le_bytes());
-        lp_ascii(&mut typed, UNIT_SYSTEM_TYPE_GUID);
-        typed.extend_from_slice(&[0, 0]);
-        let at = settings_at + settings::UNIT_SYSTEM;
-        bytes[at..at + typed.len()].copy_from_slice(&typed);
+        write_typed_unit_system(&mut bytes, settings_at, UNIT_SYSTEM_TYPE_GUID);
         let system_at = IndexedRecordOffsets::build(&bytes).offsets(30)[0];
         bytes[system_at + 20] = 1;
         assert_eq!(
@@ -1077,14 +1040,12 @@ pub(crate) mod tests {
 
     #[test]
     fn a_typed_reference_of_another_type_gives_no_unit_from_its_record() {
-        use crate::layout::base_feature_asset_settings as settings;
         let (mut bytes, settings_at) = settings_stream("meter", 4, "InchImperial");
-        let mut typed = vec![1];
-        typed.extend_from_slice(&30u64.to_le_bytes());
-        lp_ascii(&mut typed, "23FD63FB-4EBE-4c85-A42B-5D9809AA3499");
-        typed.extend_from_slice(&[0, 0]);
-        let at = settings_at + settings::UNIT_SYSTEM;
-        bytes[at..at + typed.len()].copy_from_slice(&typed);
+        write_typed_unit_system(
+            &mut bytes,
+            settings_at,
+            "23FD63FB-4EBE-4c85-A42B-5D9809AA3499",
+        );
         assert_eq!(
             unit_read(&bytes, AssetSettingsRegistration::Record(4)),
             Some(read("meter", COLLECTION))

@@ -11,15 +11,17 @@ use anyhow::Result;
 use cadmpeg_ir::design::edit::{
     DependencyEdgeKind, DependencyImpact, DependencyNode, DesignDependencies,
 };
+use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::design::refs::{Evaluated, Member, Position};
 use cadmpeg_ir::ids::ProductDefinitionId;
 use cadmpeg_ir::CadIr;
 use cadmpeg_registry::InputCatalog;
 use clap::Args;
 
+use super::history::position_text;
 use super::semantic::{self, Cell, Table};
 use crate::application::refusal::ApplicationError;
-use crate::design_projection::{select_feature, select_parameter, select_scope};
+use crate::design_projection::{select_feature, select_parameter, select_scope, DesignIndex};
 
 const HEADER: &[&str] = &["scope", "kind", "id", "name", "via"];
 
@@ -134,6 +136,8 @@ impl Query<'_> {
 
     fn table(&self, impact: &DependencyImpact) -> Table {
         let ir = self.ir;
+        let index = DesignIndex::new(ir);
+        let name_of = |id: &FeatureId| index.feature_name(id).map(str::to_owned);
         let mut hits = Vec::new();
         for record in &ir.design.parameters {
             if !impact.parameters.contains(&record.id) || !self.in_scope(Some(&record.scope)) {
@@ -157,7 +161,7 @@ impl Query<'_> {
                 rank: 1,
                 scope: scope.map(|scope| scope.as_str().to_owned()),
                 id: id.as_str().to_owned(),
-                name: feature_name(ir, id.as_str()),
+                name: name_of(id),
                 via: self.via(&DependencyNode::Feature(id.clone())),
                 kind: "feature",
             });
@@ -171,7 +175,7 @@ impl Query<'_> {
             }
             let feature = match &record.of {
                 Evaluated::Tool(id) | Evaluated::State(Position::After(Member::Feature(id))) => {
-                    Some(id.as_str())
+                    Some(id)
                 }
                 Evaluated::State(_) => None,
             };
@@ -179,7 +183,7 @@ impl Query<'_> {
                 rank: 2,
                 scope: Some(record.scope.as_str().to_owned()),
                 id: record.id.as_str().to_owned(),
-                name: feature.and_then(|id| feature_name(ir, id)),
+                name: feature.and_then(name_of),
                 via: "transitive",
                 kind: "evaluation",
             });
@@ -191,14 +195,14 @@ impl Query<'_> {
                 continue;
             }
             let feature = match position {
-                Position::After(Member::Feature(id)) => Some(id.as_str()),
+                Position::After(Member::Feature(id)) => Some(id),
                 Position::After(Member::Container(_)) | Position::Start(_) => None,
             };
             hits.push(Hit {
                 rank: 3,
                 scope: Some(scope.as_str().to_owned()),
                 id: position_text(position),
-                name: feature.and_then(|id| feature_name(ir, id)),
+                name: feature.and_then(name_of),
                 via: "transitive",
                 kind: "current_state",
             });
@@ -269,27 +273,5 @@ fn edge_label(kind: DependencyEdgeKind) -> &'static str {
         DependencyEdgeKind::OverrideRef => "override_ref",
         DependencyEdgeKind::ProgramRef => "program_ref",
         _ => "transitive",
-    }
-}
-
-fn feature_name(ir: &CadIr, id: &str) -> Option<String> {
-    ir.design
-        .features
-        .iter()
-        .find(|feature| feature.id.as_str() == id)
-        .and_then(|feature| feature.name.clone())
-}
-
-fn position_text(position: &Position) -> String {
-    match position {
-        Position::Start(id) => format!("start:{}", id.as_str()),
-        Position::After(member) => format!("after:{}", member_text(member)),
-    }
-}
-
-fn member_text(member: &Member) -> &str {
-    match member {
-        Member::Feature(id) => id.as_str(),
-        Member::Container(id) => id.as_str(),
     }
 }

@@ -56,7 +56,7 @@ impl DesignGuidText {
 impl TryFrom<String> for DesignGuidText {
     type Error = String;
     fn try_from(value: String) -> Result<Self, Self::Error> {
-        if !crate::bytes::is_guid_hyphenated(&value) {
+        if !cadmpeg_core::text::is_guid_hyphenated(&value) {
             return Err("GUID must be 36 hyphenated hexadecimal characters".into());
         }
         Ok(Self(value))
@@ -649,16 +649,6 @@ impl DesignMeshSceneNode {
             DesignMeshSceneNodeForm::Placed { record, .. } => record.byte_offset(),
         }
     }
-    pub(crate) fn frame_length(&self) -> u64 {
-        match &self.form {
-            DesignMeshSceneNodeForm::Compact(_) => {
-                u64_from_index(crate::layout::paramesh_scene_node::LEN)
-            }
-            DesignMeshSceneNodeForm::Placed { .. } => {
-                u64_from_index(crate::layout::paramesh_scene_node_placed::LEN)
-            }
-        }
-    }
     pub(crate) fn bounds(&self) -> Option<&DesignMeshSceneBounds> {
         self.bounds.as_ref()
     }
@@ -723,6 +713,15 @@ impl DesignMeshSceneNode {
         };
         (record, bounds, transform)
     }
+}
+
+/// The Scene node of a mesh body and the auxiliary cache that it names.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct DesignMeshSceneLink {
+    /// Compact or placed Scene node with its optional bounds.
+    pub(crate) node: DesignMeshSceneNode,
+    /// Separately typed Scene auxiliary cache reached through the Scene node.
+    pub(crate) auxiliary_record: DesignMeshRecordIdentity,
 }
 
 /// A lowercase RFC 4122 version-4 UUID from the mesh registry.
@@ -1147,6 +1146,12 @@ pub(crate) struct DesignMeshBody {
     /// in its feature-scope slot.
     pub(crate) scope_record_index: Option<u32>,
     pub(crate) scope_body_ordinal: Option<u32>,
+    /// The operation scope that changed the body to its current geometry. A
+    /// body that is newer than the scope took that geometry as it is.
+    pub(crate) geometry_scope_record_index: Option<u32>,
+    /// A scope that names the current geometry state of the body and whose
+    /// effect on that state is not settled.
+    pub(crate) unsettled_scope_record_index: Option<u32>,
     pub(crate) words: DesignMeshBodyWords,
     pub(crate) split_streams: Vec<DesignMeshSplitStream>,
     pub(crate) face_group_metadata: Option<DesignMeshFaceGroups>,
@@ -1161,10 +1166,9 @@ pub(crate) struct DesignMeshBody {
     pub(crate) wrapper_opaque_tail: Option<NativeBytes>,
     /// Fixed Scene-state record and optional bounds.
     pub(crate) scene_state: DesignMeshSceneState,
-    /// Compact or placed Scene node with its optional bounds.
-    pub(crate) scene_node: DesignMeshSceneNode,
-    /// Separately typed Scene auxiliary cache reached through the Scene node.
-    pub(crate) scene_auxiliary_record: DesignMeshRecordIdentity,
+    /// Scene node between the body and its state; absent when the body names
+    /// its state directly.
+    pub(crate) scene_link: Option<DesignMeshSceneLink>,
     /// Typed Design body-owner record referenced by the mesh-body record.
     /// Multiple mesh bodies can reference the same owner.
     pub(crate) owner_record: DesignMeshRecordIdentity,
@@ -1189,6 +1193,18 @@ struct DesignMeshBodyWire {
         deserialize_with = "deserialize_scope_body_ordinal"
     )]
     scope_body_ordinal: Option<u32>,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_geometry_scope_record_index"
+    )]
+    geometry_scope_record_index: Option<u32>,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_unsettled_scope_record_index"
+    )]
+    unsettled_scope_record_index: Option<u32>,
     body_words: DesignMeshBodyWords,
     body_words_offset: u64,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -1241,7 +1257,12 @@ struct DesignMeshBodyWire {
     )]
     scene_state_bounds: Option<DesignMeshSceneBoundsWire>,
     /// Scene node connecting `body_record` to its state and auxiliary cache.
-    scene_node_record: DesignMeshRecordIdentity,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_scene_node_record"
+    )]
+    scene_node_record: Option<DesignMeshRecordIdentity>,
     /// Finite bound carried by the Scene-node footer; absent for its unset sentinel.
     #[serde(
         default,
@@ -1264,7 +1285,12 @@ struct DesignMeshBodyWire {
     )]
     scene_node_transform_offset: Option<u64>,
     /// Separately typed Scene auxiliary cache reached through the Scene node.
-    scene_auxiliary_record: DesignMeshRecordIdentity,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_scene_auxiliary_record"
+    )]
+    scene_auxiliary_record: Option<DesignMeshRecordIdentity>,
     /// Typed Design body-owner record referenced by `body_record`.
     /// Multiple mesh bodies can reference the same owner.
     owner_record: DesignMeshRecordIdentity,
@@ -1318,9 +1344,19 @@ struct DesignMeshBodyWire {
     /// Byte offset of the GUID record's entry-name backlink.
     guid_entry_reference_offset: u64,
     /// Byte offset of the Scene node's state-record reference.
-    scene_state_reference_offset: u64,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_scene_state_reference_offset"
+    )]
+    scene_state_reference_offset: Option<u64>,
     /// Byte offset of the Scene node's auxiliary-record reference.
-    scene_auxiliary_reference_offset: u64,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_scene_auxiliary_reference_offset"
+    )]
+    scene_auxiliary_reference_offset: Option<u64>,
     /// Neutral tessellation projected from the joined container, when present.
     #[serde(
         default,
@@ -1331,6 +1367,16 @@ struct DesignMeshBodyWire {
 }
 
 cadmpeg_core::named_optional_field!(deserialize_scope_body_ordinal, u32, "scope_body_ordinal");
+cadmpeg_core::named_optional_field!(
+    deserialize_geometry_scope_record_index,
+    u32,
+    "geometry_scope_record_index"
+);
+cadmpeg_core::named_optional_field!(
+    deserialize_unsettled_scope_record_index,
+    u32,
+    "unsettled_scope_record_index"
+);
 cadmpeg_core::named_optional_field!(deserialize_scope_record_index, u32, "scope_record_index");
 cadmpeg_core::named_optional_field!(
     deserialize_face_group_metadata,
@@ -1359,6 +1405,26 @@ cadmpeg_core::named_optional_field!(
     "guid_opaque_bytes"
 );
 cadmpeg_core::named_optional_field!(deserialize_transform_offsets, [u64; 2], "transform_offsets");
+cadmpeg_core::named_optional_field!(
+    deserialize_scene_node_record,
+    DesignMeshRecordIdentity,
+    "scene_node_record"
+);
+cadmpeg_core::named_optional_field!(
+    deserialize_scene_auxiliary_record,
+    DesignMeshRecordIdentity,
+    "scene_auxiliary_record"
+);
+cadmpeg_core::named_optional_field!(
+    deserialize_scene_state_reference_offset,
+    u64,
+    "scene_state_reference_offset"
+);
+cadmpeg_core::named_optional_field!(
+    deserialize_scene_auxiliary_reference_offset,
+    u64,
+    "scene_auxiliary_reference_offset"
+);
 
 impl From<DesignMeshBody> for DesignMeshBodyWire {
     fn from(value: DesignMeshBody) -> Self {
@@ -1374,14 +1440,27 @@ impl From<DesignMeshBody> for DesignMeshBodyWire {
         let guid_reference_offset = value.placement.guid_reference_offset();
         let scene_node_reference_offset = value.placement.scene_node_reference_offset();
         let collection_reference_offset = value.placement.collection_reference_offset();
-        let scene_state_reference_offset = value.scene_node.state_reference_offset();
-        let scene_auxiliary_reference_offset = value.scene_node.auxiliary_reference_offset();
         let (scene_state_record, scene_state_bounds) = value.scene_state.into_wire();
-        let (scene_node_record, scene_node_bounds, scene_node_transform) =
-            value.scene_node.into_wire();
+        let mut scene_node_record = None;
+        let mut scene_node_bounds = None;
+        let mut scene_node_transform = None;
+        let mut scene_auxiliary_record = None;
+        let mut scene_state_reference_offset = None;
+        let mut scene_auxiliary_reference_offset = None;
+        if let Some(link) = value.scene_link {
+            scene_state_reference_offset = Some(link.node.state_reference_offset());
+            scene_auxiliary_reference_offset = Some(link.node.auxiliary_reference_offset());
+            let (record, bounds, transform) = link.node.into_wire();
+            scene_node_record = Some(record);
+            scene_node_bounds = bounds;
+            scene_node_transform = transform;
+            scene_auxiliary_record = Some(link.auxiliary_record);
+        }
         Self {
             scope_record_index: value.scope_record_index,
             scope_body_ordinal: value.scope_body_ordinal,
+            geometry_scope_record_index: value.geometry_scope_record_index,
+            unsettled_scope_record_index: value.unsettled_scope_record_index,
             body_words_offset: value.placement.record().byte_offset()
                 + u64_from_index(crate::layout::paramesh_mesh_body_join_prefix::BODY_WORD),
             body_words: value.words,
@@ -1401,7 +1480,7 @@ impl From<DesignMeshBody> for DesignMeshBodyWire {
             scene_node_bounds,
             scene_node_transform: scene_node_transform.map(|located| located.value),
             scene_node_transform_offset: scene_node_transform.map(|located| located.offset),
-            scene_auxiliary_record: value.scene_auxiliary_record,
+            scene_auxiliary_record,
             owner_record: value.owner_record,
             entry_name: value.entry.name,
             entry_name_offset,
@@ -1460,20 +1539,43 @@ impl DesignMeshBody {
         }
         let scene_state =
             DesignMeshSceneState::from_wire(value.scene_state_record, value.scene_state_bounds)?;
-        let scene_node = DesignMeshSceneNode::from_wire(
-            value.scene_node_record,
-            value.scene_node_bounds,
-            Located::from_wire(
-                value.scene_node_transform,
-                value.scene_node_transform_offset,
-                "scene_node_transform",
-            )?,
+        let scene_node_transform = Located::from_wire(
+            value.scene_node_transform,
+            value.scene_node_transform_offset,
+            "scene_node_transform",
         )?;
-        if scene_node.state_reference_offset() != value.scene_state_reference_offset
-            || scene_node.auxiliary_reference_offset() != value.scene_auxiliary_reference_offset
-        {
-            return Err("scene_state_reference_offset/scene_auxiliary_reference_offset must match scene_node_record layout".into());
-        }
+        let scene_link = match (value.scene_node_record, value.scene_auxiliary_record) {
+            (Some(record), Some(auxiliary_record)) => {
+                let node = DesignMeshSceneNode::from_wire(
+                    record,
+                    value.scene_node_bounds,
+                    scene_node_transform,
+                )?;
+                if Some(node.state_reference_offset()) != value.scene_state_reference_offset
+                    || Some(node.auxiliary_reference_offset())
+                        != value.scene_auxiliary_reference_offset
+                {
+                    return Err("scene_state_reference_offset/scene_auxiliary_reference_offset must match scene_node_record layout".into());
+                }
+                Some(DesignMeshSceneLink {
+                    node,
+                    auxiliary_record,
+                })
+            }
+            (None, None)
+                if value.scene_node_bounds.is_none()
+                    && scene_node_transform.is_none()
+                    && value.scene_state_reference_offset.is_none()
+                    && value.scene_auxiliary_reference_offset.is_none() =>
+            {
+                None
+            }
+            _ => {
+                return Err(
+                    "the Scene-node fields of a mesh body are all present or all absent".into(),
+                )
+            }
+        };
         let guid = DesignMeshGuid::new(
             value.guid_record,
             value.fusion_uuid,
@@ -1577,6 +1679,8 @@ impl DesignMeshBody {
         Ok(Self {
             scope_record_index: value.scope_record_index,
             scope_body_ordinal: value.scope_body_ordinal,
+            geometry_scope_record_index: value.geometry_scope_record_index,
+            unsettled_scope_record_index: value.unsettled_scope_record_index,
             words: value.body_words,
             split_streams: value.split_streams,
             face_group_metadata: value.face_group_metadata,
@@ -1586,8 +1690,7 @@ impl DesignMeshBody {
             wrapper_record,
             wrapper_opaque_tail: value.wrapper_opaque_tail,
             scene_state,
-            scene_node,
-            scene_auxiliary_record: value.scene_auxiliary_record,
+            scene_link,
             owner_record: value.owner_record,
             container_mesh_uuid: value.container_mesh_uuid,
             tessellation_id: value.tessellation_id,
@@ -1804,6 +1907,9 @@ pub(crate) struct DesignMeshScope {
     base_class_tag: DesignClassTag,
     owner_record_index: std::num::NonZeroU32,
     flagged_word: Option<u32>,
+    /// The mesh-body records that the scope lists and that are no joined body
+    /// of the collection, in list order.
+    pub(crate) absent_body_records: Vec<u32>,
 }
 
 impl DesignMeshScope {
@@ -1840,6 +1946,7 @@ impl DesignMeshScope {
             base_class_tag: base_record.class_tag,
             owner_record_index,
             flagged_word,
+            absent_body_records: Vec::new(),
         })
     }
     pub(crate) fn flagged_word(&self) -> Option<u32> {
@@ -2061,6 +2168,15 @@ pub(crate) struct DesignMeshOperationBody {
     pub(crate) body: DesignMeshBody,
 }
 
+/// A body that a mesh collection lists and whose records do not join.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct DesignMeshUnjoinedBody {
+    /// Position in the body list of the collection.
+    pub(crate) collection_ordinal: u32,
+    /// Record index of the mesh body.
+    pub(crate) record_index: u32,
+}
+
 /// One complete `Base Mesh Feature` Design graph.
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(try_from = "DesignMeshFeatureWire")]
@@ -2076,8 +2192,10 @@ pub(crate) struct DesignMeshFeature {
     pub(crate) texture_table: DesignMeshTextureTable,
     /// Typed Design owner of the mesh-body collection.
     pub(crate) collection_owner: DesignMeshCollectionOwner,
-    /// Mesh bodies in the source collection order.
+    /// Joined mesh bodies in the source collection order.
     bodies: Vec<DesignMeshBody>,
+    /// Bodies that the collection lists and whose records do not join.
+    unjoined_bodies: Vec<DesignMeshUnjoinedBody>,
     pub(crate) operation_bodies: Vec<DesignMeshOperationBody>,
 }
 
@@ -2106,13 +2224,21 @@ impl DesignMeshFeature {
         texture_table: DesignMeshTextureTable,
         collection_owner: DesignMeshCollectionOwner,
         bodies: Vec<DesignMeshBody>,
+        unjoined_bodies: Vec<DesignMeshUnjoinedBody>,
     ) -> Result<Self, String> {
-        let body_count = u32::try_from(bodies.len()).map_err(|_| "bodies count must fit u32")?;
+        let body_count = u32::try_from(bodies.len() + unjoined_bodies.len())
+            .map_err(|_| "bodies count must fit u32")?;
         if collection.body_count() != u64::from(body_count) {
             return Err("bodies count must match collection_record.frame_length".into());
         }
-        if scopes.is_empty() && bodies.iter().any(|body| body.scope_record_index.is_some()) {
-            return Err("a mesh collection with a scoped body must name its scope".into());
+        if unjoined_bodies
+            .windows(2)
+            .any(|pair| pair[0].collection_ordinal >= pair[1].collection_ordinal)
+            || unjoined_bodies
+                .last()
+                .is_some_and(|body| body.collection_ordinal >= body_count)
+        {
+            return Err("unjoined bodies must follow the collection order".into());
         }
         if bodies
             .iter()
@@ -2120,8 +2246,19 @@ impl DesignMeshFeature {
         {
             return Err("a body without a scope carries no scope ordinal".into());
         }
+        let joined = bodies
+            .iter()
+            .map(|body| body.placement.record().record_index())
+            .collect::<std::collections::HashSet<_>>();
         let mut scope_ids = std::collections::HashSet::new();
         for owner in &scopes {
+            if owner
+                .absent_body_records
+                .iter()
+                .any(|index| joined.contains(index))
+            {
+                return Err("an absent scope body must be no joined body".into());
+            }
             let index = owner.record().record_index();
             if !scope_ids.insert(index) {
                 return Err("scope records must be unique".into());
@@ -2135,15 +2272,12 @@ impl DesignMeshFeature {
                 })
                 .collect::<Result<Vec<_>, _>>()?;
             ordinals.sort_unstable();
-            if !ordinals
-                .iter()
-                .copied()
-                .eq(0..u32::try_from(ordinals.len())
-                    .map_err(|_| "scope body count must fit u32")?)
-            {
-                return Err("scope body ordinals must form an ordered run".into());
+            if ordinals.windows(2).any(|pair| pair[0] == pair[1]) {
+                return Err("scope body ordinals must be unique".into());
             }
-            let body_bytes = u64_from_index(ordinals.len()) * 11;
+            let body_bytes = ordinals
+                .last()
+                .map_or(0, |last| (u64::from(*last) + 1) * 11);
             let scope_prefix = owner.prefix_len();
             let scope_base_length = u64_from_index(crate::layout::paramesh_feature_scope_base::LEN);
             if body_bytes > owner.record().frame_length() - scope_prefix - scope_base_length {
@@ -2154,6 +2288,7 @@ impl DesignMeshFeature {
             let mut ids = bodies
                 .iter()
                 .map(|body| body.placement.record().record_index())
+                .chain(unjoined_bodies.iter().map(|body| body.record_index))
                 .collect::<std::collections::HashSet<_>>();
             if !data.entries.is_empty()
                 && data
@@ -2165,10 +2300,12 @@ impl DesignMeshFeature {
             }
         }
         if bodies.iter().any(|body| {
-            body.scope_record_index
-                .is_some_and(|index| !scope_ids.contains(&index))
+            body.scope_body_ordinal.is_some()
+                && body
+                    .scope_record_index
+                    .is_some_and(|index| !scope_ids.contains(&index))
         }) {
-            return Err("each body must name a collection scope".into());
+            return Err("a body with a scope ordinal must name a collection scope".into());
         }
         Ok(Self {
             #[cfg(test)]
@@ -2179,6 +2316,7 @@ impl DesignMeshFeature {
             texture_table,
             collection_owner,
             bodies,
+            unjoined_bodies,
             operation_bodies: Vec::new(),
         })
     }
@@ -2190,6 +2328,9 @@ impl DesignMeshFeature {
     }
     pub(crate) fn bodies(&self) -> &[DesignMeshBody] {
         &self.bodies
+    }
+    pub(crate) fn unjoined_bodies(&self) -> &[DesignMeshUnjoinedBody] {
+        &self.unjoined_bodies
     }
     pub(crate) fn all_bodies(&self) -> impl Iterator<Item = &DesignMeshBody> {
         self.bodies.iter().chain(
@@ -2262,6 +2403,12 @@ struct MeshScopeWire {
         deserialize_with = "deserialize_scope_flagged_word"
     )]
     flagged_word: Option<u32>,
+    #[serde(
+        rename = "scope_absent_body_records",
+        default,
+        skip_serializing_if = "Vec::is_empty"
+    )]
+    absent_body_records: Vec<u32>,
 }
 
 cadmpeg_core::named_optional_field!(deserialize_scope_flagged_word, u32, "scope_flagged_word");
@@ -2269,7 +2416,7 @@ cadmpeg_core::named_optional_field!(deserialize_scope_flagged_word, u32, "scope_
 impl TryFrom<MeshScopeWire> for DesignMeshScope {
     type Error = String;
     fn try_from(wire: MeshScopeWire) -> Result<Self, String> {
-        let scope = Self::new(
+        let mut scope = Self::new(
             wire.record,
             wire.base_record,
             wire.owner_record_index,
@@ -2283,6 +2430,7 @@ impl TryFrom<MeshScopeWire> for DesignMeshScope {
                 "owner_reference_offset must locate the closing base owner reference".into(),
             );
         }
+        scope.absent_body_records = wire.absent_body_records;
         Ok(scope)
     }
 }
@@ -2296,6 +2444,7 @@ impl From<DesignMeshScope> for MeshScopeWire {
             owner_reference_offset: scope.owner_reference_offset(),
             body_count_offset: scope.body_count_offset(),
             flagged_word: scope.flagged_word(),
+            absent_body_records: scope.absent_body_records,
         }
     }
 }
@@ -2327,9 +2476,10 @@ struct DesignMeshFeatureWire {
     body_count_offsets: [u64; 2],
     /// Ordered mesh-body record identities owned by the feature.
     body_record_indices: Vec<u32>,
-    /// Scope body-reference offsets parallel to `body_record_indices`.
+    /// Scope body-reference offsets of the bodies with a scope ordinal, in body
+    /// order.
     scope_body_reference_offsets: Vec<u64>,
-    /// Collection body-reference offsets parallel to `body_record_indices`.
+    /// Offsets of every body reference of the collection.
     collection_body_reference_offsets: Vec<u64>,
     /// Byte offset of the collection's texture-table reference.
     texture_table_reference_offset: u64,
@@ -2357,6 +2507,8 @@ struct DesignMeshFeatureWire {
     texture_filename_count_offset: u64,
     /// Mesh bodies in the source collection order.
     bodies: Vec<DesignMeshBodyWire>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    unjoined_bodies: Vec<DesignMeshUnjoinedBody>,
     /// Texture resources in flags-map order.
     textures: Vec<DesignMeshTextureResourceWire>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -2391,12 +2543,14 @@ impl TryFrom<DesignMeshFeatureWire> for DesignMeshFeature {
             != wire
                 .bodies
                 .iter()
-                .filter(|body| body.scope_record_index.is_some())
+                .filter(|body| body.scope_body_ordinal.is_some())
                 .count()
         {
             return Err("scope_body_reference_offsets must match the scoped bodies".into());
         }
-        if wire.collection_body_reference_offsets.len() != wire.bodies.len() {
+        if wire.collection_body_reference_offsets.len()
+            != wire.bodies.len() + wire.unjoined_bodies.len()
+        {
             return Err("collection_body_reference_offsets must match bodies".into());
         }
         if !wire.body_record_indices.iter().copied().eq(wire
@@ -2421,7 +2575,8 @@ impl TryFrom<DesignMeshFeatureWire> for DesignMeshFeature {
         let collection = DesignMeshCollection::new(
             wire.collection_record,
             wire.collection_base_record,
-            u32::try_from(bodies.len()).map_err(|_| "bodies count must fit u32")?,
+            u32::try_from(bodies.len() + wire.unjoined_bodies.len())
+                .map_err(|_| "bodies count must fit u32")?,
             wire.collection_flagged_data,
         )?;
         let collection = match wire.collection_received_count {
@@ -2466,6 +2621,7 @@ impl TryFrom<DesignMeshFeatureWire> for DesignMeshFeature {
                 Some(_) => return Err("collection owner frame and name count conflict".into()),
             },
             bodies,
+            wire.unjoined_bodies,
         )?;
         feature.operation_bodies = wire.operation_bodies;
         if feature.operation_bodies.iter().any(|operation| {
@@ -2522,6 +2678,7 @@ impl From<DesignMeshFeature> for DesignMeshFeatureWire {
         ) = value.texture_table.into_wire();
         Self {
             operation_bodies: value.operation_bodies,
+            unjoined_bodies: value.unjoined_bodies,
             body_record_indices,
             scope_body_reference_offsets,
             collection_body_reference_offsets,

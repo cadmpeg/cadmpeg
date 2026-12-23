@@ -21,6 +21,7 @@ use crate::resolved_features::projections::{
 };
 use crate::resolved_features::side_generators::LaneTagClasses;
 use crate::resolved_features::terminations::compact_surface_selection_value;
+use cadmpeg_core::decode::u64_from_index;
 use cadmpeg_ir::report::loss::LossNote;
 
 use super::super::names::Persistent;
@@ -92,12 +93,24 @@ impl Hops {
                 )));
             }
             for vector in &lane.edge_selections {
-                if let Some(hops) = hops.remove(&vector.offset) {
+                let hops = hops
+                    .remove(&vector.offset)
+                    .or_else(|| exact_profiles.edge_ref(&lane.id, vector.offset).cloned());
+                if let Some(hops) = hops {
                     by_vector.insert(vector.id.clone(), hops);
                 }
             }
+            let faces = exact_profiles
+                .face_refs(&lane.id)
+                .iter()
+                .map(|face| (u64_from_index(face.marker), face))
+                .collect::<HashMap<_, _>>();
             for vector in &lane.surface_selections {
-                if let Some(hops) = hops.remove(&vector.offset) {
+                let hops = hops.remove(&vector.offset).or_else(|| {
+                    let face = faces.get(&vector.offset)?;
+                    Some(vec![face.hops.first()?.list()?])
+                });
+                if let Some(hops) = hops {
                     by_vector.insert(vector.id.clone(), hops);
                 }
             }
@@ -231,6 +244,45 @@ impl Read<'_> {
         exact.thread(&lane.id, &record.name)
     }
 
+    /// The wall type that the object of the thin feature `record` states.
+    pub(in crate::design_v11) fn thin_wall(&self, record: &records::Feature) -> Option<u32> {
+        let (lane, start, end) = self.object_span(record)?;
+        let exact = self.objects.witnessed.exact_profiles;
+        exact.thin_wall(&lane.id, &(start..end))
+    }
+
+    /// The chamfer `record` that the archive walk read.
+    pub(in crate::design_v11) fn walked_chamfer(
+        &self,
+        record: &records::Feature,
+    ) -> Option<&crate::carchive::reader::WalkedChamfer> {
+        let exact = self.objects.witnessed.exact_profiles;
+        let lane = self.lane(|lane| exact.chamfer(&lane.id, &record.name).is_some())?;
+        exact.chamfer(&lane.id, &record.name)
+    }
+
+    /// The bodies that the object of `record` selects, each by the
+    /// `FACE_ID_2001` list of a face of it.
+    pub(in crate::design_v11) fn walked_bodies(
+        &self,
+        record: &records::Feature,
+    ) -> Option<Vec<&Vec<u32>>> {
+        let (lane, start, end) = self.object_span(record)?;
+        let exact = self.objects.witnessed.exact_profiles;
+        exact.bodies(&lane.id, &(start..end))
+    }
+
+    /// The `FACE_ID_2001` list of the one face of this part that the object
+    /// of the reference plane `record` refers to.
+    pub(in crate::design_v11) fn plane_reference_face(
+        &self,
+        record: &records::Feature,
+    ) -> Option<Vec<u32>> {
+        let (lane, start, end) = self.object_span(record)?;
+        let exact = self.objects.witnessed.exact_profiles;
+        exact.sole_face(&lane.id, &(start..end))
+    }
+
     fn hops(&self, vector: &str) -> &[Vec<u32>] {
         self.hops.by_vector.get(vector).map_or(&[], Vec::as_slice)
     }
@@ -356,8 +408,7 @@ impl Read<'_> {
         paths
             .iter()
             .map(|path| {
-                let features = self.histories.iter().flat_map(|history| &history.features);
-                let owner = component_path_terminal_feature(path, features);
+                let owner = component_path_terminal_feature(path, &self.features);
                 let lane = self.lane(|lane| {
                     lane.surface_selections
                         .iter()
@@ -421,7 +472,7 @@ impl Read<'_> {
         &self,
         position: &records::Feature,
     ) -> Option<HoleStartCandidate> {
-        let (lane, start, end) = self.placement_sketch_span(position)?;
+        let (lane, start, end) = self.object_span(position)?;
         let exact = self.objects.witnessed.exact_profiles;
         // A stop inside this object has not finished its face references.
         // The walked face below still supplies the start when its hop list
@@ -493,11 +544,11 @@ impl Read<'_> {
         &self,
         position: &records::Feature,
     ) -> Option<HoleStartCandidate> {
-        let (lane, start, end) = self.placement_sketch_span(position)?;
+        let (lane, start, end) = self.object_span(position)?;
         self.plane_face_marker_start(position, lane, start, end)
     }
 
-    fn placement_sketch_span(
+    fn object_span(
         &self,
         position: &records::Feature,
     ) -> Option<(&FeatureInputLane, usize, usize)> {
@@ -583,9 +634,10 @@ fn unique_walked_face_candidate(
 ) -> Option<HoleStartCandidate> {
     let mut unique: Option<Vec<u32>> = None;
     for fr in refs {
-        let first = fr.hops.first().and_then(|hop| {
-            crate::resolved_features::hops::face_id_list(&hop.class, hop.fid, hop.ts, &hop.own)
-        })?;
+        let first = fr
+            .hops
+            .first()
+            .and_then(crate::carchive::reader::WalkedFaceHop::list)?;
         match &unique {
             Some(prev) if prev != &first => return None,
             Some(_) => {}

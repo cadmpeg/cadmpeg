@@ -12,6 +12,8 @@ use cadmpeg_ir::geometry::InlineSurface;
 use cadmpeg_ir::units::FinitePoint3;
 use cadmpeg_ir::units::UnitVector3;
 
+use plain_edges::PlainEdges;
+
 use super::binding_histories::{
     history_state_indexes, visit_histories_with_topology, BindingHistories,
 };
@@ -90,7 +92,12 @@ pub(crate) fn bind(
                 continue;
             };
             let first = first == Some(state_id);
-            jobs.push((history, state, (position, state_id, first, entities)));
+            let beveled = scope.kind() == DesignFeatureKind::Chamfer;
+            jobs.push((
+                history,
+                state,
+                (position, state_id, first, entities, beveled),
+            ));
         }
     }
     for scope in scopes.iter_mut() {
@@ -112,7 +119,7 @@ pub(crate) fn bind(
                 && topology.vertices.is_empty();
             let mut wanted_faces = FastSet::default();
             let mut wanted_edges = FastSet::default();
-            for (_, _, _, entities) in &group {
+            for (_, _, _, entities, _) in &group {
                 for &(kind, slot) in entities {
                     match kind {
                         DesignGroupEntity::Face => {
@@ -125,7 +132,7 @@ pub(crate) fn bind(
                 }
             }
             if wanted_faces.is_empty() && wanted_edges.is_empty() {
-                for (position, state_id, first, _) in group {
+                for (position, state_id, first, _, _) in group {
                     let empty = first && empty_topo;
                     if empty {
                         out.push((
@@ -166,7 +173,12 @@ pub(crate) fn bind(
             let vertex_pos = |vertex: &i64| {
                 FinitePoint3::new(positions.get(&carriers.get(vertex)?.carrier)?.position)
             };
-            for (position, state_id, first, entities) in group {
+            let plain = group
+                .iter()
+                .any(|(_, _, _, _, beveled)| *beveled)
+                .then(|| PlainEdges::new(topology));
+            for (position, state_id, first, entities, beveled) in group {
+                let plain = plain.as_ref().filter(|_| beveled);
                 let empty = first && empty_topo;
                 let resolved: Vec<DesignInputEntity> = entities
                     .iter()
@@ -178,7 +190,8 @@ pub(crate) fn bind(
                                     vertex_pos(&ends.end_vertex)?,
                                 ])
                             });
-                            edge(edge_rows.get(&slot)?, ends)
+                            let is_plain = plain.is_some_and(|plain| plain.contains(slot));
+                            edge(edge_rows.get(&slot)?, ends, is_plain)
                         }
                         DesignGroupEntity::Face => Some(face(face_rows.get(&slot)?)),
                     })
@@ -532,28 +545,22 @@ fn fast_rows<'a, T>(
 }
 
 fn face(sample: &AsmHistoricalFaceSample) -> DesignInputEntity {
-    let surface = match &sample.surface {
-        HistoricalFaceSurface::Plane(value) => InlineSurface::Plane(*value),
-        HistoricalFaceSurface::Cylinder(value) => InlineSurface::Cylinder(*value),
-        HistoricalFaceSurface::Cone(value) => InlineSurface::Cone(*value),
-        HistoricalFaceSurface::Sphere(value) => InlineSurface::Sphere(*value),
-        HistoricalFaceSurface::Torus(value) => InlineSurface::Torus(*value),
-        HistoricalFaceSurface::Nurbs(value) => InlineSurface::Nurbs(value.0.as_ref().clone()),
-    };
     DesignInputEntity {
         entity: DesignGroupEntity::Face,
         slot: sample.face,
         witness: Witness {
-            surface: Some(surface),
+            surface: Some(sample.surface.inline()),
             ..Witness::default()
         },
         reversed: sample.reversed,
+        plain_edge: false,
     }
 }
 
 fn edge(
     sample: &AsmHistoricalEdgeSample,
     endpoints: Option<[FinitePoint3; 2]>,
+    plain_edge: bool,
 ) -> Option<DesignInputEntity> {
     Some(DesignInputEntity {
         entity: DesignGroupEntity::Edge,
@@ -565,8 +572,10 @@ fn edge(
             ..Witness::default()
         },
         reversed: false,
+        plain_edge,
     })
 }
 
+mod plain_edges;
 #[cfg(test)]
 mod tests;

@@ -3,7 +3,9 @@
 
 mod chain;
 
-use cadmpeg_ir::design::construction::{kinds, Construction, Relation, Subject};
+use cadmpeg_ir::design::construction::{
+    kinds, Construction, InputRole, PlaneValue, Relation, ScalarDimension, Subject,
+};
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::FeatureOperation;
 use cadmpeg_ir::design::ids::ParameterId;
@@ -23,10 +25,12 @@ use cadmpeg_ir::design::units::{Quantity, ValueKind};
 use cadmpeg_ir::math::Vector3;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::{Angle, Length};
+use cadmpeg_ir::units::FinitePoint3;
 
-use super::body::{construction, input, output, Source, MM_PER_CM};
+use super::body::{input, output, Source, MM_PER_CM};
 use super::pattern::has_role;
 use super::read::Read;
+use crate::design::decode::scopes::extrude::walls::stores_wall_block;
 use crate::design::extrude_travel::LimitGroups;
 use crate::loss::F3dLossCode;
 use crate::records::feature::extrude::{
@@ -263,6 +267,7 @@ pub(super) fn extrude(
     let sign = if reversed == Some(true) { -1.0 } else { 1.0 };
     let origin = origin(prologue, &measures, &faces, sign, source, losses);
     assumptions(prologue, source, losses);
+    walls_behind_opaque_word(prologue, stored.extrude_walls.as_ref(), source, losses);
     if let Some(controls) = stored.extrude_side_controls {
         side_controls(controls, prologue, source, &mut native_options, losses);
         if (controls.second_prefix, controls.second) != (0, 0)
@@ -349,6 +354,32 @@ pub(super) fn extrude(
 /// parameter or stores the thin flag (§3.1).
 fn walled(walls: Option<&DesignExtrudeWalls>, source: &Source<'_>) -> bool {
     walls.is_some_and(|walls| walls.thin) || WALLS.iter().any(|role| !source.held(role).is_empty())
+}
+
+/// Charge the thin-wall block of a scope that stores an opaque distance word:
+/// the assumed place of a thin block, and a block that does not read.
+fn walls_behind_opaque_word(
+    prologue: DesignExtrudePrologue,
+    walls: Option<&DesignExtrudeWalls>,
+    source: &Source<'_>,
+    losses: &mut Vec<LossNote>,
+) {
+    let typed = source.scope.has_typed_references();
+    if prologue.opaque_distance_word().is_none() || !stores_wall_block(&prologue, typed) {
+        return;
+    }
+    let feature = &source.feature;
+    match walls {
+        Some(walls) if walls.thin => {
+            losses.push(F3dLossCode::FeatureExtrudeOpaqueDistanceWordAssumed.note(format!(
+                "Extrude {feature} assumes that its thin-wall block keeps its place behind the opaque distance word (DR-819)."
+            )));
+        }
+        Some(_) => {}
+        None => losses.push(F3dLossCode::FeatureExtrudeWallBlockUnparsed.note(format!(
+            "Extrude {feature} stores an opaque distance word, and its thin-wall block does not read (DR-819)."
+        ))),
+    }
 }
 
 /// The form of an extrusion's result.
@@ -620,7 +651,36 @@ pub(super) fn body_form(solid: Option<bool>) -> Option<BodyForm> {
     })
 }
 
-/// The plane that `group` selects as a limit or a start.
+/// The plane that `group` selects as a limit or a start of the travel. A work
+/// plane is an assumption where the entity that the selection names does not
+/// reference its scope (DR-400).
+pub(super) fn travel_plane(
+    group: &Group,
+    operand: &'static str,
+    source: &mut Source<'_>,
+) -> Option<Construction<kinds::Plane>> {
+    let plane = plane(group, operand, source)?;
+    let named = group
+        .members()
+        .first()
+        .and_then(|member| source.read.named_work_plane(source.scope, member.value));
+    if let Some(scope) = named.filter(|scope| {
+        scope
+            .work_plane_frame()
+            .is_none_or(|frame| frame.work_plane_entity.is_none())
+    }) {
+        source.assume(
+            F3dLossCode::FeatureRevolvePlaneWorkPlaneAssumed,
+            format_args!(
+                "{operand} is read from work plane scope {}, the record after the identity of its selection; no constructed plane entity at that identity references the scope (DR-400)",
+                scope.record_index
+            ),
+        );
+    }
+    Some(plane)
+}
+
+/// The plane that `group` selects.
 pub(super) fn plane(
     group: &Group,
     operand: &'static str,
@@ -630,7 +690,7 @@ pub(super) fn plane(
         return None;
     };
     let plane = source.read.plane(source.scope, member.value)?;
-    Some(construction(
+    Some(Construction::new(
         vec![input(
             source.members(Some(group), operand),
             Some((Subject::Whole, Relation::Coincident)),
@@ -888,10 +948,11 @@ fn to_group(
         return Limit::Unread;
     };
     let offset = offset.filter(|offset| offset.value != 0.0);
-    if offset.is_none() {
-        if let Some(plane) = plane(group, TARGET, source) {
-            return Limit::ToPlane(plane);
-        }
+    if let Some(plane) = travel_plane(group, TARGET, source) {
+        return Limit::ToPlane(match offset {
+            Some(offset) => offset_plane(plane, side, offset, native_options, source, losses),
+            None => plane,
+        });
     }
     let target = source.members(Some(group), TARGET);
     let offset = offset.and_then(|offset| {
@@ -908,15 +969,7 @@ fn to_group(
                 Some(LimitOffset::Distance(distance))
             }
             None => {
-                let key = [
-                    cadmpeg_ir::codec_name!("f3d:Side1Offset"),
-                    cadmpeg_ir::codec_name!("f3d:Side2Offset"),
-                ][side]
-                    .clone();
-                if let Some(distance) = offset.length(1.0) {
-                    native_options.insert(key, NativeOption::Length(distance));
-                }
-                source.unread.push("the side of a target offset");
+                keep_offset(side, offset, native_options, source);
                 None
             }
         }
@@ -927,6 +980,65 @@ fn to_group(
         extend: None,
         far: None,
     }
+}
+
+/// The target `plane` moved by the stored `offset` along the normal of the
+/// plane. The reading is an assumption where the plane does not face along the
+/// profile normal (DR-461).
+fn offset_plane(
+    mut plane: Construction<kinds::Plane>,
+    side: usize,
+    offset: &Measure,
+    native_options: &mut NativeOptions,
+    source: &mut Source<'_>,
+    losses: &mut Vec<LossNote>,
+) -> Construction<kinds::Plane> {
+    let moved = plane.resolved.as_ref().and_then(|value| {
+        let along = Vector3::from(value.normal);
+        let origin = FinitePoint3::new(value.origin.get().translated(along, offset.value))?;
+        let moved = PlaneValue {
+            origin,
+            ..value.clone()
+        };
+        Some((moved, along))
+    });
+    match (moved, offset.length(1.0), plane.inputs.as_mut_slice()) {
+        (Some((moved, along)), Some(distance), [input]) => {
+            input.role = Some(InputRole {
+                subject: Subject::Whole,
+                relation: Relation::Offset,
+            });
+            input.value = Some(ScalarDimension::Length(distance));
+            plane.resolved = Some(moved);
+            let profile: Option<Vector3> = source.read.profile_normal(source.scope);
+            if profile.is_none_or(|normal| 1.0 - along.dot(normal) > EPS_PARALLEL) {
+                losses.push(F3dLossCode::FeatureExtrudeTargetOffsetAssumed.note(format!(
+                    "feature {}: the offset of a target of the extent is read along the normal of the target plane (DR-461).",
+                    source.feature
+                )));
+            }
+        }
+        _ => keep_offset(side, offset, native_options, source),
+    }
+    plane
+}
+
+/// Keep the target offset of `side` as a native option.
+fn keep_offset(
+    side: usize,
+    offset: &Measure,
+    native_options: &mut NativeOptions,
+    source: &mut Source<'_>,
+) {
+    let key = [
+        cadmpeg_ir::codec_name!("f3d:Side1Offset"),
+        cadmpeg_ir::codec_name!("f3d:Side2Offset"),
+    ][side]
+        .clone();
+    if let Some(distance) = offset.length(1.0) {
+        native_options.insert(key, NativeOption::Length(distance));
+    }
+    source.unread.push("the side of a target offset");
 }
 
 /// The cosine between the outward normal of the plane face that `group` selects
@@ -989,7 +1101,7 @@ fn origin(
         });
     };
     if stored.is_none() {
-        if let Some(plane) = plane(group, START, source) {
+        if let Some(plane) = travel_plane(group, START, source) {
             return Some(ExtrudeOrigin::Plane(plane));
         }
     }

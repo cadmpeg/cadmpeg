@@ -134,27 +134,32 @@ fn faces_of(
     let nodes = std::iter::once(outer)
         .chain(free.iter().copied())
         .collect::<Vec<_>>();
-    let depth = |loop_: usize| contains.iter().filter(|row| row[loop_]).count();
+    let depths = (0..contains.len())
+        .map(|loop_| contains.iter().filter(|row| row[loop_]).count())
+        .collect::<Vec<_>>();
     let parent = |loop_: usize| {
         nodes
             .iter()
             .copied()
             .filter(|node| *node != loop_ && contains[*node][loop_])
-            .max_by_key(|node| depth(*node))
+            .max_by_key(|node| depths[*node])
     };
+    let members = holes
+        .iter()
+        .chain(free)
+        .map(|member| (*member, parent(*member)))
+        .collect::<Vec<_>>();
     nodes
         .iter()
         .map(|node| {
-            let members = holes
+            let holes = members
                 .iter()
-                .chain(free)
-                .copied()
-                .filter(|member| parent(*member) == Some(*node))
-                .map(|member| u32::try_from(member).ok())
+                .filter(|(_, parent)| *parent == Some(*node))
+                .map(|(member, _)| u32::try_from(*member).ok())
                 .collect::<Option<Vec<_>>>()?;
             Some(LoopRegion {
                 outer: u32::try_from(*node).ok()?,
-                holes: members,
+                holes,
             })
         })
         .collect()

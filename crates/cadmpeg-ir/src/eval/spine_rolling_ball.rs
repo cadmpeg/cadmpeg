@@ -136,7 +136,8 @@ pub(super) fn spine_rolling_ball_point(
         let [first, second] = payload.supports();
         let first = support_geometry(admission, index, &first.as_ref().ok_or(no_value)?.surface)?;
         let second = support_geometry(admission, index, &second.as_ref().ok_or(no_value)?.surface)?;
-        let (seed, tangent) = spine_seed(admission, index, spine, u)?;
+        let (seed, tangent) =
+            SpineSeeds::from_spine(admission, index, spine)?.seed_at(admission, index, u)?;
         supported_section(admission, [first, second], seed, tangent, radius)
     })?
     .ok_or(no_value)?;
@@ -178,13 +179,14 @@ pub fn spine_rolling_ball_domain(
     let Some((domain, periodic, closed)) = spine_domain(admission, index, spine)? else {
         return Ok(None);
     };
+    let seeds = SpineSeeds::from_spine(admission, index, spine)?;
     let mut spine_parameters = Vec::with_capacity(points.len());
     let mut section_parameters = Vec::with_capacity(points.len());
     for point in points {
-        let Some(u) = spine_parameter(admission, index, spine, domain, *point)? else {
+        let Some(u) = spine_parameter(admission, index, &seeds, domain, *point)? else {
             return Ok(None);
         };
-        let (seed, tangent) = spine_seed(admission, index, spine, u)?;
+        let (seed, tangent) = seeds.seed_at(admission, index, u)?;
         let Some(section) = supported_section(admission, [first, second], seed, tangent, radius)?
         else {
             return Ok(None);
@@ -352,53 +354,46 @@ impl<'surface, 'ctx, 'arena> Support<'surface, 'ctx, 'arena> {
 }
 
 /// The point at `u` on the exact intersection of two solved surfaces, seeded by a
-/// degree-one chart of the same curve.
+/// chart of the same curve.
 ///
 /// # Errors
 ///
-/// Returns `NoValue` for another chart or surface, and where the surfaces meet
+/// Returns `NoValue` for another surface, and where the surfaces meet
 /// tangentially.
 pub fn exact_intersection_point<'surface>(
     admission: admission::EvaluationAdmission<'_, '_>,
     supports: [impl Into<SectionSupport<'surface>>; 2],
-    chart: &crate::geometry::nurbs::NurbsCurve,
+    chart: &SmoothChart,
     u: f64,
 ) -> Result<FinitePoint3, EvaluationFailure<Point3>> {
     let no_value = EvaluationFailure::NoValue;
-    if chart.degree() != 1 {
-        return Err(no_value);
-    }
-    let parameters = chart_node_parameters(chart.knots().as_slice()).ok_or(no_value)?;
-    let (seed, _) =
-        smooth_chart_point(parameters, &chart.pole_rows().raw_points(), u).ok_or(no_value)?;
+    let (seed, _) = chart.sample(u);
     let supports = supports.map(|geometry| Support::from_section(admission, geometry.into()));
     admit_point(intersection_point(supports, seed)?.ok_or(no_value)?)
 }
 
 /// The point at `u` on the rail of a constant rolling ball where it touches support
-/// `side`, seeded by a degree-one chart of the rail.
+/// `side`, seeded by a chart of the rail.
 ///
 /// A blend meets its support tangentially, so the rail is not an intersection that
 /// can be solved from the two surfaces. It is the ball's contact point instead.
 ///
 /// # Errors
 ///
-/// Returns `NoValue` for another chart or surface, and where no section exists.
+/// Returns `NoValue` for another surface, and where no section exists.
 pub fn exact_blend_rail_point<'surface>(
     admission: admission::EvaluationAdmission<'_, '_>,
     supports: [impl Into<SectionSupport<'surface>>; 2],
     side: usize,
     radius: f64,
-    chart: &crate::geometry::nurbs::NurbsCurve,
+    chart: &SmoothChart,
     u: f64,
 ) -> Result<FinitePoint3, EvaluationFailure<Point3>> {
     let no_value = EvaluationFailure::NoValue;
-    if chart.degree() != 1 || side > 1 {
+    if side > 1 {
         return Err(no_value);
     }
-    let parameters = chart_node_parameters(chart.knots().as_slice()).ok_or(no_value)?;
-    let (seed, derivative) =
-        smooth_chart_point(parameters, &chart.pole_rows().raw_points(), u).ok_or(no_value)?;
+    let (seed, derivative) = chart.sample(u);
     let mut supports = supports.map(|geometry| Support::from_section(admission, geometry.into()));
     let (foot, normal) = supports[side].foot_and_normal(seed)?.ok_or(no_value)?;
     let start = ball_center_on_supported_side(&mut supports[1 - side], foot, normal, radius)?
@@ -438,26 +433,21 @@ fn ball_center_on_supported_side(
 }
 
 /// The point at `u` on the intersection of a constant rolling ball's surface with
-/// a solved surface that is not one of its supports, seeded by a degree-one chart.
+/// a solved surface that is not one of its supports, seeded by a chart of the curve.
 ///
 /// # Errors
 ///
-/// Returns `NoValue` for another chart or surface, and where no point exists.
+/// Returns `NoValue` for another surface, and where no point exists.
 pub fn exact_blend_cap_point<'surface>(
     admission: admission::EvaluationAdmission<'_, '_>,
     supports: [impl Into<SectionSupport<'surface>>; 2],
     radius: f64,
     other: impl Into<SectionSupport<'surface>>,
-    chart: &crate::geometry::nurbs::NurbsCurve,
+    chart: &SmoothChart,
     u: f64,
 ) -> Result<FinitePoint3, EvaluationFailure<Point3>> {
     let no_value = EvaluationFailure::NoValue;
-    if chart.degree() != 1 {
-        return Err(no_value);
-    }
-    let parameters = chart_node_parameters(chart.knots().as_slice()).ok_or(no_value)?;
-    let (seed, derivative) =
-        smooth_chart_point(parameters, &chart.pole_rows().raw_points(), u).ok_or(no_value)?;
+    let (seed, derivative) = chart.sample(u);
     let mut supports = supports.map(|geometry| Support::from_section(admission, geometry.into()));
     let mut other = Support::from_section(admission, other.into());
     let mut point = seed;
@@ -668,12 +658,12 @@ fn nurbs_closes_on_itself(nurbs: &crate::geometry::nurbs::NurbsCurve) -> bool {
 fn spine_parameter(
     admission: admission::EvaluationAdmission<'_, '_>,
     index: &crate::index::ModelIndex<'_>,
-    spine: &CurveId,
+    seeds: &SpineSeeds<'_>,
     domain: [f64; 2],
     point: Point3,
 ) -> Result<Option<f64>, EvaluationFailure<Point3>> {
     let plane_distance = |u: f64| -> Result<(f64, f64), EvaluationFailure<Point3>> {
-        let (seed, tangent) = spine_seed(admission, index, spine, u)?;
+        let (seed, tangent) = seeds.seed_at(admission, index, u)?;
         let arm = difference(point, seed);
         let tangent = unit(tangent).ok_or(EvaluationFailure::NoValue)?;
         Ok((arm.dot(tangent), arm.norm()))
@@ -716,7 +706,7 @@ fn spine_parameter(
     let reach = (domain[1] - domain[0]) * SPINE_END_REACH;
     let mut past: Option<(f64, f64)> = None;
     for (end, direction) in [(domain[0], -1.0), (domain[1], 1.0)] {
-        let (_, tangent) = spine_seed(admission, index, spine, end)?;
+        let (_, tangent) = seeds.seed_at(admission, index, end)?;
         let (along, distance) = plane_distance(end)?;
         let beyond = along * direction / tangent.norm();
         if beyond > 0.0 && beyond <= reach && past.is_none_or(|(_, nearest)| distance < nearest) {
@@ -1227,61 +1217,106 @@ fn nurbs_foot(
     }))
 }
 
-/// A point near the section center and the direction of the section's plane.
-///
-/// A degree-one spine is a coarse chart whose kinks would make the section vary
-/// unevenly with `u`, so its poles seed a smooth curve through the same points.
-fn spine_seed(
-    admission: admission::EvaluationAdmission<'_, '_>,
-    index: &crate::index::ModelIndex<'_>,
-    spine: &CurveId,
-    u: f64,
-) -> Result<(Point3, Vector3), EvaluationFailure<Point3>> {
-    let curve = index
-        .curves(spine.as_str(), admission)
-        .map_err(EvaluationFailure::from)?
-        .ok_or(EvaluationFailure::NoValue)?;
-    if let Some(SolvedCurveGeometry::Nurbs(nurbs)) = curve.geometry.solved() {
-        if nurbs.degree() == 1 {
-            let points = nurbs.pole_rows().raw_points();
-            let parameters = chart_node_parameters(nurbs.knots().as_slice())
-                .ok_or(EvaluationFailure::NoValue)?;
-            return smooth_chart_point(parameters, &points, u).ok_or(EvaluationFailure::NoValue);
+/// The point near the section center and the direction of the section's plane
+/// at each parameter of a spine.
+enum SpineSeeds<'a> {
+    /// A degree-one spine is a coarse chart whose kinks would make the section
+    /// vary unevenly along it.
+    Chart(SmoothChart),
+    Curve(&'a CurveId),
+}
+
+impl<'a> SpineSeeds<'a> {
+    fn from_spine(
+        admission: admission::EvaluationAdmission<'_, '_>,
+        index: &crate::index::ModelIndex<'_>,
+        spine: &'a CurveId,
+    ) -> Result<Self, EvaluationFailure<Point3>> {
+        let curve = index
+            .curves(spine.as_str(), admission)
+            .map_err(EvaluationFailure::from)?
+            .ok_or(EvaluationFailure::NoValue)?;
+        match curve.geometry.solved() {
+            Some(SolvedCurveGeometry::Nurbs(nurbs)) if nurbs.degree() == 1 => {
+                SmoothChart::of(nurbs)
+                    .map(Self::Chart)
+                    .ok_or(EvaluationFailure::NoValue)
+            }
+            _ => Ok(Self::Curve(spine)),
         }
     }
-    let differential = model_curve_differential_by_id_inner(admission, index, spine, u)?;
-    let tangent = differential
-        .tangent
-        .map_err(|failure| failure.map(|()| UNREACHED_POINT))?;
-    Ok((differential.point.get(), tangent.get()))
+
+    fn seed_at(
+        &self,
+        admission: admission::EvaluationAdmission<'_, '_>,
+        index: &crate::index::ModelIndex<'_>,
+        u: f64,
+    ) -> Result<(Point3, Vector3), EvaluationFailure<Point3>> {
+        match self {
+            Self::Chart(chart) => Ok(chart.sample(u)),
+            Self::Curve(spine) => {
+                let differential =
+                    model_curve_differential_by_id_inner(admission, index, spine, u)?;
+                let tangent = differential
+                    .tangent
+                    .map_err(|failure| failure.map(|()| UNREACHED_POINT))?;
+                Ok((differential.point.get(), tangent.get()))
+            }
+        }
+    }
 }
 
-/// The node parameters of a clamped degree-one chart: its knots without the repeated
-/// first and last values.
-fn chart_node_parameters(knots: &[f64]) -> Option<&[f64]> {
-    let (_, rest) = knots.split_first()?;
-    let (_, inner) = rest.split_last()?;
-    Some(inner)
+/// The natural cubic spline through the nodes of a degree-one chart. Its
+/// continuous curvature keeps a solved section smooth across the nodes.
+pub struct SmoothChart {
+    parameters: Vec<f64>,
+    axes: [(Vec<f64>, Vec<f64>); 3],
 }
 
-/// The point and derivative at `u` of the natural cubic spline through chart
-/// nodes. Its continuous curvature keeps a solved section smooth across the nodes.
-fn smooth_chart_point(parameters: &[f64], points: &[Point3], u: f64) -> Option<(Point3, Vector3)> {
-    if parameters.len() != points.len() || parameters.len() < 2 {
-        return None;
+impl SmoothChart {
+    /// The spline of `chart`, or `None` where the chart is not of degree one
+    /// or its node parameters do not increase.
+    #[must_use]
+    pub fn of(chart: &crate::geometry::nurbs::NurbsCurve) -> Option<Self> {
+        if chart.degree() != 1 {
+            return None;
+        }
+        // A clamped chart repeats its first and last node parameters.
+        let (_, rest) = chart.knots().as_slice().split_first()?;
+        let (_, parameters) = rest.split_last()?;
+        Self::new(parameters, &chart.pole_rows().raw_points())
     }
-    if parameters.windows(2).any(|pair| pair[0] >= pair[1]) {
-        return None;
+
+    fn new(parameters: &[f64], points: &[Point3]) -> Option<Self> {
+        if parameters.len() != points.len() || parameters.len() < 2 {
+            return None;
+        }
+        if parameters.windows(2).any(|pair| pair[0] >= pair[1]) {
+            return None;
+        }
+        let coordinate = |select: fn(&Point3) -> f64| {
+            let values = points.iter().map(select).collect::<Vec<_>>();
+            let curvatures = natural_spline_curvatures(parameters, &values);
+            (values, curvatures)
+        };
+        Some(Self {
+            parameters: parameters.to_vec(),
+            axes: [
+                coordinate(|p| p.x),
+                coordinate(|p| p.y),
+                coordinate(|p| p.z),
+            ],
+        })
     }
-    let coordinate = |select: fn(&Point3) -> f64| {
-        let values = points.iter().map(select).collect::<Vec<_>>();
-        let curvatures = natural_spline_curvatures(parameters, &values);
-        spline_value(parameters, &values, &curvatures, u)
-    };
-    let (x, dx) = coordinate(|point| point.x);
-    let (y, dy) = coordinate(|point| point.y);
-    let (z, dz) = coordinate(|point| point.z);
-    Some((Point3::new(x, y, z), Vector3::new(dx, dy, dz)))
+
+    /// The point and derivative at `u`.
+    fn sample(&self, u: f64) -> (Point3, Vector3) {
+        let [(x, dx), (y, dy), (z, dz)] = self
+            .axes
+            .each_ref()
+            .map(|(values, curvatures)| spline_value(&self.parameters, values, curvatures, u));
+        (Point3::new(x, y, z), Vector3::new(dx, dy, dz))
+    }
 }
 
 /// Second derivatives of a natural cubic spline at its nodes, by the tridiagonal
@@ -1511,8 +1546,8 @@ fn unit(vector: Vector3) -> Option<Vector3> {
 mod tests {
     use super::{
         closest_nurbs_point, closest_point, exact_blend_rail_point, exact_intersection_point,
-        intersection_point, rolling_ball_section, smooth_chart_point, spine_parameter,
-        BlendSurfacePayload, Support,
+        intersection_point, rolling_ball_section, spine_parameter, BlendSurfacePayload,
+        SmoothChart, SpineSeeds, Support,
     };
     use crate::eval::admission::EvaluationAdmission;
     use crate::geometry::analytic::{CylinderSurface, PlaneSurface};
@@ -1748,7 +1783,7 @@ mod tests {
             supports,
             0,
             3.0,
-            &rail,
+            &SmoothChart::of(&rail).unwrap(),
             0.5,
         )
         .unwrap()
@@ -1981,11 +2016,12 @@ mod tests {
             source_object: None,
         });
         let index = crate::index::ModelIndex::new_model_only(&ir);
+        let seeds = SpineSeeds::from_spine(EvaluationAdmission::Standard, &index, &spine).unwrap();
         let parameter = |x: f64| {
             spine_parameter(
                 EvaluationAdmission::Standard,
                 &index,
-                &spine,
+                &seeds,
                 [0.0, 10.0],
                 Point3::new(x, 1.0, 0.0),
             )
@@ -2187,7 +2223,7 @@ mod tests {
         let point = exact_intersection_point(
             EvaluationAdmission::Standard,
             [&geometry[0], &geometry[1]],
-            &chart_along_y(0.3, 0.2),
+            &SmoothChart::of(&chart_along_y(0.3, 0.2)).unwrap(),
             4.0,
         )
         .unwrap()
@@ -2206,7 +2242,7 @@ mod tests {
             [&geometry[0], &geometry[1]],
             1,
             5.0,
-            &chart_along_y(0.1, 5.2),
+            &SmoothChart::of(&chart_along_y(0.1, 5.2)).unwrap(),
             4.0,
         )
         .unwrap()
@@ -2490,12 +2526,13 @@ mod tests {
             Point3::new(1.0, 1.0, 0.0),
             Point3::new(3.0, 1.0, 1.0),
         ];
-        for (parameter, expected) in parameters.iter().zip(points) {
-            let (point, _) = smooth_chart_point(&parameters, &points, *parameter).unwrap();
+        let chart = SmoothChart::new(&parameters, &points).unwrap();
+        for (parameter, expected) in parameters.into_iter().zip(points) {
+            let (point, _) = chart.sample(parameter);
             assert!(distance(point, expected) < 1.0e-12);
         }
 
-        let slope = |u: f64| smooth_chart_point(&parameters, &points, u).unwrap().1;
+        let slope = |u: f64| chart.sample(u).1;
         let (before, after) = (slope(1.0 - 1.0e-9), slope(1.0 + 1.0e-9));
         let jump = Vector3::new(before.x - after.x, before.y - after.y, before.z - after.z);
         assert!(jump.norm() < 1.0e-6);
@@ -2505,6 +2542,6 @@ mod tests {
         let (low, middle, high) = (slope(1.0 - step), slope(1.0), slope(1.0 + step));
         assert!(((middle.x - low.x) - (high.x - middle.x)).abs() < 1.0e-7);
         assert!(((middle.y - low.y) - (high.y - middle.y)).abs() < 1.0e-7);
-        assert!(smooth_chart_point(&[0.0, 0.0], &points[..2], 0.0).is_none());
+        assert!(SmoothChart::new(&[0.0, 0.0], &points[..2]).is_none());
     }
 }

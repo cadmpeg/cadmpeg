@@ -22,7 +22,12 @@ use cadmpeg_ir::codec::write::Encoder;
 use cadmpeg_ir::codec::{Codec, DecodeOptions};
 
 use crate::test_support::configuration_table::{rows, set_active_row};
-use crate::test_support::native_fixture::{f3d_native, f3d_native_mut, update_f3d_native};
+use crate::test_support::native_fixture::{
+    decode_full, f3d_native, f3d_native_mut, update_f3d_native,
+};
+use crate::test_support::round_trip::{
+    self, decode_full_smbh, decode_smbh, into_source_less, write,
+};
 use crate::test_support::smbh_geometry_fixture::synthetic_geometry_smbh;
 use crate::test_support::zip_fixture::{f3d_with_configuration, f3d_with_smbh};
 use crate::F3dCodec;
@@ -190,20 +195,8 @@ fn generated_design_configuration_json_decodes_and_writes_source_less() {
         "changes the Design root record",
     );
 
-    let (mut source_less, _, _) = decoded.into_parts();
-    source_less.source = None;
-    source_less
-        .set_native_unknowns(
-            &cadmpeg_core::decode::test_support::service_decode_context(),
-            "f3d",
-            &[],
-        )
-        .unwrap();
-    let mut encoded = Vec::new();
-    F3dCodec
-        .plan(EncodeInput::new(&source_less, None))
-        .and_then(|plan| plan.write_to(&mut encoded))
-        .expect("source-less configuration encode");
+    let source_less = into_source_less(decoded);
+    let encoded = write(&source_less, "source-less configuration encode");
     let mut rooted = source_less.clone();
     set_active_row(&mut rooted, "medium");
     let (rooted_report, rooted_round_trip) = write_and_decode(&rooted);
@@ -346,19 +339,7 @@ fn generated_f3d_replays_byte_exactly_and_regenerates_on_semantic_edits() {
 
 #[test]
 fn generated_source_less_planar_triangle_writes_native_f3d() {
-    let source = f3d_with_smbh(&synthetic_geometry_smbh());
-    let decoded = F3dCodec
-        .decode(&mut Cursor::new(source), &DecodeOptions::default())
-        .expect("generated planar triangle decode");
-    let (mut source_less, _, _) = decoded.into_parts();
-    source_less.source = None;
-    source_less
-        .set_native_unknowns(
-            &cadmpeg_core::decode::test_support::service_decode_context(),
-            "f3d",
-            &[],
-        )
-        .unwrap();
+    let mut source_less = into_source_less(decode_full_smbh(&synthetic_geometry_smbh()));
     source_less.geometry.bodies[0].visible = Some(false);
     source_less.geometry.vertices[0].tolerance =
         Some(cadmpeg_ir::scalar::PositiveLength::new(0.025).expect("positive finite tolerance"));
@@ -424,6 +405,7 @@ fn generated_source_less_planar_triangle_writes_native_f3d() {
                 entity_suffix: 42,
                 browser_node_entity: 43,
                 visible: false,
+                display: None,
             },
         )
         .unwrap()];
@@ -483,9 +465,7 @@ fn generated_source_less_planar_triangle_writes_native_f3d() {
         1
     );
     drop(archive);
-    let round_trip = F3dCodec
-        .decode(&mut Cursor::new(encoded), &DecodeOptions::default())
-        .expect("source-less F3D round trip");
+    let round_trip = crate::test_support::native_fixture::decode_full(&encoded);
 
     {
         let mut invalid = source_less.clone();
@@ -509,9 +489,7 @@ fn generated_source_less_planar_triangle_writes_native_f3d() {
             "{:#?}",
             report.losses
         );
-        let regenerated = F3dCodec
-            .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
-            .expect("source-less round trip");
+        let regenerated = crate::test_support::native_fixture::decode_full(&bytes);
         let visibilities = &f3d_native(regenerated.ir()).body_visibilities;
         assert_eq!(visibilities.len(), 1);
         assert_eq!(visibilities[0].asm_body_key(), 42);
@@ -616,9 +594,7 @@ fn generated_source_less_planar_triangle_writes_native_f3d() {
     let mut retained = Vec::new();
     crate::test_support::plan_inherited_write(&edited, &fidelity, &mut retained)
         .expect("retained double-sided containment edit");
-    let retained = F3dCodec
-        .decode(&mut Cursor::new(retained), &DecodeOptions::default())
-        .expect("retained double-sided containment round trip");
+    let retained = crate::test_support::native_fixture::decode_full(&retained);
     assert_eq!(
         f3d_native(retained.ir()).face_sidedness[0].containment,
         Some(cadmpeg_asm::brep::records::FaceContainment::Out)
@@ -663,19 +639,10 @@ fn generated_source_less_planar_triangle_writes_native_f3d() {
 
 #[test]
 fn generated_source_less_f3d_drops_subds() {
-    let source = f3d_with_smbh(&synthetic_geometry_smbh());
-    let decoded = F3dCodec
-        .decode(&mut Cursor::new(source), &DecodeOptions::default())
-        .unwrap();
-    let (mut source_less, _, _) = decoded.into_parts();
-    source_less.source = None;
-    source_less
-        .set_native_unknowns(
-            &cadmpeg_core::decode::test_support::service_decode_context(),
-            "f3d",
-            &[],
-        )
-        .unwrap();
+    let mut source_less = into_source_less(decode_smbh(
+        &synthetic_geometry_smbh(),
+        "generated document decode",
+    ));
     let ordinary = source_less.geometry.bodies.len();
     let cage = cadmpeg_test_support::cages::push_cage_body(&mut source_less, "f3d");
 
@@ -688,14 +655,11 @@ fn generated_source_less_f3d_drops_subds() {
         cage.body.as_str(),
     );
     cadmpeg_test_support::cages::assert_cage_body_dropped(&report, &cage, "bodies", ordinary);
-    let mut bytes = Vec::new();
-    F3dCodec
-        .plan(EncodeInput::new(&source_less, None))
-        .and_then(|plan| plan.write_to(&mut bytes))
-        .unwrap();
-    let written = F3dCodec
-        .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
-        .unwrap();
+    let written = round_trip::write_and_decode(
+        &source_less,
+        "source-less encode",
+        "written document decode",
+    );
     assert_eq!(written.ir().geometry.bodies.len(), ordinary);
 }
 
@@ -768,14 +732,11 @@ fn generated_source_less_f3d_writes_document_design_parameters() {
         )
         .unwrap(),
     );
-    let mut encoded = Vec::new();
-    F3dCodec
-        .plan(EncodeInput::new(&source_less, None))
-        .and_then(|plan| plan.write_to(&mut encoded))
-        .expect("source-less document parameter encode");
-    let decoded = F3dCodec
-        .decode(&mut Cursor::new(encoded), &DecodeOptions::default())
-        .expect("source-less document parameter round trip");
+    let decoded = round_trip::write_and_decode(
+        &source_less,
+        "source-less document parameter encode",
+        "source-less document parameter round trip",
+    );
     let round_trip = f3d_native(decoded.ir());
     let parameters = &round_trip.design_parameters;
     assert_eq!(parameters.len(), 2);
@@ -795,50 +756,23 @@ fn generated_source_less_f3d_writes_document_design_parameters() {
 
 #[test]
 fn generated_source_less_writes_document_tolerance_contract() {
-    let source = f3d_with_smbh(&synthetic_geometry_smbh());
-    let decoded = F3dCodec
-        .decode(&mut Cursor::new(source), &DecodeOptions::default())
-        .expect("generated planar triangle decode");
-    let (mut source_less, _, _) = decoded.into_parts();
-    source_less.source = None;
-    source_less
-        .set_native_unknowns(
-            &cadmpeg_core::decode::test_support::service_decode_context(),
-            "f3d",
-            &[],
-        )
-        .unwrap();
+    let mut source_less = into_source_less(decode_full_smbh(&synthetic_geometry_smbh()));
     source_less.tolerances.linear =
         cadmpeg_ir::scalar::PositiveLength::new(2.5e-7).expect("positive finite tolerance");
     source_less.tolerances.angular =
         cadmpeg_ir::scalar::PositiveAngle::new(4.0e-11).expect("positive finite tolerance");
 
-    let mut encoded = Vec::new();
-    F3dCodec
-        .plan(EncodeInput::new(&source_less, None))
-        .and_then(|plan| plan.write_to(&mut encoded))
-        .expect("source-less tolerance encode");
-    let round_trip = F3dCodec
-        .decode(&mut Cursor::new(encoded), &DecodeOptions::default())
-        .expect("source-less tolerance round trip");
+    let round_trip = round_trip::write_and_decode(
+        &source_less,
+        "source-less tolerance encode",
+        "source-less tolerance round trip",
+    );
     assert_eq!(round_trip.ir().tolerances, source_less.tolerances);
 }
 
 #[test]
 fn generated_source_less_preserves_supported_topology_tolerances_or_reports_loss() {
-    let source = f3d_with_smbh(&synthetic_geometry_smbh());
-    let decoded = F3dCodec
-        .decode(&mut Cursor::new(source), &DecodeOptions::default())
-        .expect("generated planar triangle decode");
-    let (mut source_less, _, _) = decoded.into_parts();
-    source_less.source = None;
-    source_less
-        .set_native_unknowns(
-            &cadmpeg_core::decode::test_support::service_decode_context(),
-            "f3d",
-            &[],
-        )
-        .unwrap();
+    let mut source_less = into_source_less(decode_full_smbh(&synthetic_geometry_smbh()));
 
     source_less.geometry.faces[0].tolerance =
         Some(cadmpeg_ir::scalar::PositiveLength::new(0.02).expect("positive finite tolerance"));
@@ -854,11 +788,7 @@ fn generated_source_less_preserves_supported_topology_tolerances_or_reports_loss
     source_less.geometry.faces[0].tolerance = None;
     source_less.geometry.edges[0].tolerance =
         Some(cadmpeg_ir::scalar::PositiveLength::new(0.03).expect("positive finite tolerance"));
-    let mut encoded = Vec::new();
-    F3dCodec
-        .plan(EncodeInput::new(&source_less, None))
-        .and_then(|plan| plan.write_to(&mut encoded))
-        .expect("supported tolerant edge encode");
+    let encoded = write(&source_less, "supported tolerant edge encode");
     let round_trip = F3dCodec
         .decode(&mut Cursor::new(encoded), &DecodeOptions::default())
         .expect("supported tolerant edge round trip");
@@ -872,14 +802,11 @@ fn generated_source_less_preserves_supported_topology_tolerances_or_reports_loss
     source_less.geometry.edges[0].tolerance = None;
     source_less.geometry.vertices[0].tolerance =
         Some(cadmpeg_ir::scalar::PositiveLength::new(0.04).expect("positive finite tolerance"));
-    let mut encoded = Vec::new();
-    F3dCodec
-        .plan(EncodeInput::new(&source_less, None))
-        .and_then(|plan| plan.write_to(&mut encoded))
-        .expect("supported tolerant vertex encode");
-    let round_trip = F3dCodec
-        .decode(&mut Cursor::new(encoded), &DecodeOptions::default())
-        .expect("supported tolerant vertex round trip");
+    let round_trip = round_trip::write_and_decode(
+        &source_less,
+        "supported tolerant vertex encode",
+        "supported tolerant vertex round trip",
+    );
     assert_eq!(
         round_trip.ir().geometry.vertices[0]
             .tolerance
@@ -895,18 +822,7 @@ fn generated_source_less_reports_auxiliary_geometry_and_source_identity_it_drops
     use cadmpeg_ir::SourceObjectAssociation;
 
     let source = f3d_with_smbh(&synthetic_geometry_smbh());
-    let decoded = F3dCodec
-        .decode(&mut Cursor::new(source), &DecodeOptions::default())
-        .expect("generated planar triangle decode");
-    let (mut source_less, _, _) = decoded.into_parts();
-    source_less.source = None;
-    source_less
-        .set_native_unknowns(
-            &cadmpeg_core::decode::test_support::service_decode_context(),
-            "f3d",
-            &[],
-        )
-        .unwrap();
+    let mut source_less = into_source_less(decode_full(&source));
     let association = SourceObjectAssociation {
         geometry_role: None,
         format: cadmpeg_ir::codec_id!("step"),
@@ -981,19 +897,7 @@ fn generated_source_less_reports_auxiliary_geometry_and_source_identity_it_drops
 
 #[test]
 fn generated_source_less_drops_body_kind_that_conflicts_with_incidence() {
-    let source = f3d_with_smbh(&synthetic_geometry_smbh());
-    let decoded = F3dCodec
-        .decode(&mut Cursor::new(source), &DecodeOptions::default())
-        .expect("generated planar triangle decode");
-    let (mut source_less, _, _) = decoded.into_parts();
-    source_less.source = None;
-    source_less
-        .set_native_unknowns(
-            &cadmpeg_core::decode::test_support::service_decode_context(),
-            "f3d",
-            &[],
-        )
-        .unwrap();
+    let mut source_less = into_source_less(decode_full_smbh(&synthetic_geometry_smbh()));
     assert_eq!(
         source_less.geometry.bodies[0].kind,
         cadmpeg_ir::topology::BodyKind::Sheet
@@ -1014,19 +918,7 @@ fn generated_source_less_drops_body_kind_that_conflicts_with_incidence() {
 fn generated_source_less_planar_polygon_plans_dynamic_record_indices() {
     use cadmpeg_ir::ids::{CoedgeId, EdgeId, PointId, VertexId};
 
-    let source = f3d_with_smbh(&synthetic_geometry_smbh());
-    let decoded = F3dCodec
-        .decode(&mut Cursor::new(source), &DecodeOptions::default())
-        .expect("generated planar triangle decode");
-    let (mut source_less, _, _) = decoded.into_parts();
-    source_less.source = None;
-    source_less
-        .set_native_unknowns(
-            &cadmpeg_core::decode::test_support::service_decode_context(),
-            "f3d",
-            &[],
-        )
-        .unwrap();
+    let mut source_less = into_source_less(decode_full_smbh(&synthetic_geometry_smbh()));
 
     let point_id = PointId::mint("generated:test:point#3").expect("identity grammar");
     source_less
@@ -1084,14 +976,11 @@ fn generated_source_less_planar_polygon_plans_dynamic_record_indices() {
         .replace_ring(coedges, vertex_uses)
         .expect("source-less fixture loop remains a valid ring");
 
-    let mut encoded = Vec::new();
-    F3dCodec
-        .plan(EncodeInput::new(&source_less, None))
-        .and_then(|plan| plan.write_to(&mut encoded))
-        .expect("source-less polygon encode");
-    let round_trip = F3dCodec
-        .decode(&mut Cursor::new(encoded), &DecodeOptions::default())
-        .expect("source-less polygon round trip");
+    let round_trip = round_trip::write_and_decode(
+        &source_less,
+        "source-less polygon encode",
+        "source-less polygon round trip",
+    );
 
     assert_eq!(round_trip.ir().geometry.coedges.len(), 4);
     assert_eq!(round_trip.ir().geometry.edges.len(), 4);
@@ -1119,19 +1008,7 @@ fn generated_source_less_planar_face_writes_straight_edge_carriers() {
     use cadmpeg_ir::geometry::{Curve, CurveGeometry, SolvedCurveGeometry};
     use cadmpeg_ir::ids::CurveId;
 
-    let source = f3d_with_smbh(&synthetic_geometry_smbh());
-    let decoded = F3dCodec
-        .decode(&mut Cursor::new(source), &DecodeOptions::default())
-        .expect("generated planar triangle decode");
-    let (mut source_less, _, _) = decoded.into_parts();
-    source_less.source = None;
-    source_less
-        .set_native_unknowns(
-            &cadmpeg_core::decode::test_support::service_decode_context(),
-            "f3d",
-            &[],
-        )
-        .unwrap();
+    let mut source_less = into_source_less(decode_full_smbh(&synthetic_geometry_smbh()));
 
     for index in 0..source_less.geometry.edges.len() {
         let edge = &source_less.geometry.edges[index];
@@ -1195,14 +1072,11 @@ fn generated_source_less_planar_face_writes_straight_edge_carriers() {
         .iter()
         .map(|curve| curve.geometry.clone())
         .collect::<Vec<_>>();
-    let mut encoded = Vec::new();
-    F3dCodec
-        .plan(EncodeInput::new(&source_less, None))
-        .and_then(|plan| plan.write_to(&mut encoded))
-        .expect("source-less line-carrier encode");
-    let round_trip = F3dCodec
-        .decode(&mut Cursor::new(encoded), &DecodeOptions::default())
-        .expect("source-less line-carrier round trip");
+    let round_trip = round_trip::write_and_decode(
+        &source_less,
+        "source-less line-carrier encode",
+        "source-less line-carrier round trip",
+    );
     assert_eq!(round_trip.ir().geometry.curves.len(), expected.len());
     for (actual, expected) in round_trip.ir().geometry.curves.iter().zip(expected) {
         let (
@@ -1234,19 +1108,7 @@ fn generated_source_less_planar_face_writes_circle_edge_carrier() {
     use cadmpeg_ir::geometry::{Curve, CurveGeometry, SolvedCurveGeometry};
     use cadmpeg_ir::ids::CurveId;
 
-    let source = f3d_with_smbh(&synthetic_geometry_smbh());
-    let decoded = F3dCodec
-        .decode(&mut Cursor::new(source), &DecodeOptions::default())
-        .expect("generated planar triangle decode");
-    let (mut source_less, _, _) = decoded.into_parts();
-    source_less.source = None;
-    source_less
-        .set_native_unknowns(
-            &cadmpeg_core::decode::test_support::service_decode_context(),
-            "f3d",
-            &[],
-        )
-        .unwrap();
+    let mut source_less = into_source_less(decode_full_smbh(&synthetic_geometry_smbh()));
     let curve_id = CurveId::mint("generated:test:circle#0").expect("identity grammar");
     let expected = CurveGeometry::Solved(SolvedCurveGeometry::Circle(
         cadmpeg_ir::geometry::analytic::CircleCurve::try_new(
@@ -1272,14 +1134,11 @@ fn generated_source_less_planar_face_writes_circle_edge_carrier() {
     )
     .unwrap();
 
-    let mut encoded = Vec::new();
-    F3dCodec
-        .plan(EncodeInput::new(&source_less, None))
-        .and_then(|plan| plan.write_to(&mut encoded))
-        .expect("source-less circle-carrier encode");
-    let round_trip = F3dCodec
-        .decode(&mut Cursor::new(encoded), &DecodeOptions::default())
-        .expect("source-less circle-carrier round trip");
+    let round_trip = round_trip::write_and_decode(
+        &source_less,
+        "source-less circle-carrier encode",
+        "source-less circle-carrier round trip",
+    );
     let mut round_trip = EditableDecodeResult::from(round_trip);
     assert_eq!(round_trip.ir().geometry.curves[0].geometry, expected);
     assert_eq!(
@@ -1314,19 +1173,7 @@ fn generated_source_less_planar_face_writes_ellipse_edge_carrier() {
     use cadmpeg_ir::geometry::{Curve, CurveGeometry, SolvedCurveGeometry};
     use cadmpeg_ir::ids::CurveId;
 
-    let source = f3d_with_smbh(&synthetic_geometry_smbh());
-    let decoded = F3dCodec
-        .decode(&mut Cursor::new(source), &DecodeOptions::default())
-        .expect("generated planar triangle decode");
-    let (mut source_less, _, _) = decoded.into_parts();
-    source_less.source = None;
-    source_less
-        .set_native_unknowns(
-            &cadmpeg_core::decode::test_support::service_decode_context(),
-            "f3d",
-            &[],
-        )
-        .unwrap();
+    let mut source_less = into_source_less(decode_full_smbh(&synthetic_geometry_smbh()));
     let curve_id = CurveId::mint("generated:test:ellipse#0").expect("identity grammar");
     let expected = CurveGeometry::Solved(SolvedCurveGeometry::Ellipse(
         cadmpeg_ir::geometry::analytic::EllipseCurve::try_new(
@@ -1353,14 +1200,11 @@ fn generated_source_less_planar_face_writes_ellipse_edge_carrier() {
     )
     .unwrap();
 
-    let mut encoded = Vec::new();
-    F3dCodec
-        .plan(EncodeInput::new(&source_less, None))
-        .and_then(|plan| plan.write_to(&mut encoded))
-        .expect("source-less ellipse-carrier encode");
-    let round_trip = F3dCodec
-        .decode(&mut Cursor::new(encoded), &DecodeOptions::default())
-        .expect("source-less ellipse-carrier round trip");
+    let round_trip = round_trip::write_and_decode(
+        &source_less,
+        "source-less ellipse-carrier encode",
+        "source-less ellipse-carrier round trip",
+    );
     assert_eq!(round_trip.ir().geometry.curves[0].geometry, expected);
     assert_eq!(
         round_trip.ir().geometry.edges[0]
@@ -1379,19 +1223,7 @@ fn generated_source_less_planar_face_writes_ellipse_edge_carrier() {
 fn generated_source_less_face_writes_cylinder_surface_carrier() {
     use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
 
-    let source = f3d_with_smbh(&synthetic_geometry_smbh());
-    let decoded = F3dCodec
-        .decode(&mut Cursor::new(source), &DecodeOptions::default())
-        .expect("generated planar triangle decode");
-    let (mut source_less, _, _) = decoded.into_parts();
-    source_less.source = None;
-    source_less
-        .set_native_unknowns(
-            &cadmpeg_core::decode::test_support::service_decode_context(),
-            "f3d",
-            &[],
-        )
-        .unwrap();
+    let mut source_less = into_source_less(decode_full_smbh(&synthetic_geometry_smbh()));
     let expected = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(
         cadmpeg_ir::geometry::analytic::CylinderSurface::try_new(
             cadmpeg_ir::math::Point3::new(2.0, -4.0, 6.0),
@@ -1403,14 +1235,11 @@ fn generated_source_less_face_writes_cylinder_surface_carrier() {
     ));
     source_less.geometry.surfaces[0].geometry = expected.clone();
 
-    let mut encoded = Vec::new();
-    F3dCodec
-        .plan(EncodeInput::new(&source_less, None))
-        .and_then(|plan| plan.write_to(&mut encoded))
-        .expect("source-less cylinder encode");
-    let round_trip = F3dCodec
-        .decode(&mut Cursor::new(encoded), &DecodeOptions::default())
-        .expect("source-less cylinder round trip");
+    let round_trip = round_trip::write_and_decode(
+        &source_less,
+        "source-less cylinder encode",
+        "source-less cylinder round trip",
+    );
     assert_eq!(round_trip.ir().geometry.surfaces[0].geometry, expected);
 }
 
@@ -1564,14 +1393,11 @@ fn generated_source_less_closed_cylinder_band_keeps_compact_periodic_topology() 
     }
     source_less.finalize();
 
-    let mut encoded = Vec::new();
-    F3dCodec
-        .plan(EncodeInput::new(&source_less, None))
-        .and_then(|plan| plan.write_to(&mut encoded))
-        .expect("source-less closed cylinder band encode");
-    let round_trip = F3dCodec
-        .decode(&mut Cursor::new(encoded), &DecodeOptions::default())
-        .expect("source-less closed cylinder band round trip");
+    let round_trip = round_trip::write_and_decode(
+        &source_less,
+        "source-less closed cylinder band encode",
+        "source-less closed cylinder band round trip",
+    );
 
     assert_eq!(round_trip.ir().geometry.faces.len(), 1);
     assert_eq!(round_trip.ir().geometry.loops.len(), 2);
@@ -1604,19 +1430,7 @@ fn generated_source_less_closed_cylinder_band_keeps_compact_periodic_topology() 
 fn generated_source_less_face_writes_signed_sphere_surface_carrier() {
     use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
 
-    let source = f3d_with_smbh(&synthetic_geometry_smbh());
-    let decoded = F3dCodec
-        .decode(&mut Cursor::new(source), &DecodeOptions::default())
-        .expect("generated planar triangle decode");
-    let (mut source_less, _, _) = decoded.into_parts();
-    source_less.source = None;
-    source_less
-        .set_native_unknowns(
-            &cadmpeg_core::decode::test_support::service_decode_context(),
-            "f3d",
-            &[],
-        )
-        .unwrap();
+    let mut source_less = into_source_less(decode_full_smbh(&synthetic_geometry_smbh()));
     let expected = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Sphere(
         cadmpeg_ir::geometry::analytic::SphereSurface::try_new(
             cadmpeg_ir::math::Point3::new(-2.0, 4.0, 8.0),
@@ -1628,14 +1442,11 @@ fn generated_source_less_face_writes_signed_sphere_surface_carrier() {
     ));
     source_less.geometry.surfaces[0].geometry = expected.clone();
 
-    let mut encoded = Vec::new();
-    F3dCodec
-        .plan(EncodeInput::new(&source_less, None))
-        .and_then(|plan| plan.write_to(&mut encoded))
-        .expect("source-less sphere encode");
-    let round_trip = F3dCodec
-        .decode(&mut Cursor::new(encoded), &DecodeOptions::default())
-        .expect("source-less sphere round trip");
+    let round_trip = round_trip::write_and_decode(
+        &source_less,
+        "source-less sphere encode",
+        "source-less sphere round trip",
+    );
     assert_eq!(round_trip.ir().geometry.surfaces[0].geometry, expected);
 }
 
@@ -1643,19 +1454,7 @@ fn generated_source_less_face_writes_signed_sphere_surface_carrier() {
 fn generated_source_less_face_writes_cone_surface_carrier() {
     use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
 
-    let source = f3d_with_smbh(&synthetic_geometry_smbh());
-    let decoded = F3dCodec
-        .decode(&mut Cursor::new(source), &DecodeOptions::default())
-        .expect("generated planar triangle decode");
-    let (mut source_less, _, _) = decoded.into_parts();
-    source_less.source = None;
-    source_less
-        .set_native_unknowns(
-            &cadmpeg_core::decode::test_support::service_decode_context(),
-            "f3d",
-            &[],
-        )
-        .unwrap();
+    let mut source_less = into_source_less(decode_full_smbh(&synthetic_geometry_smbh()));
     let expected = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cone(
         cadmpeg_ir::geometry::analytic::ConeSurface::try_new(
             cadmpeg_ir::math::Point3::new(1.0, 3.0, -5.0),
@@ -1669,14 +1468,11 @@ fn generated_source_less_face_writes_cone_surface_carrier() {
     ));
     source_less.geometry.surfaces[0].geometry = expected.clone();
 
-    let mut encoded = Vec::new();
-    F3dCodec
-        .plan(EncodeInput::new(&source_less, None))
-        .and_then(|plan| plan.write_to(&mut encoded))
-        .expect("source-less cone encode");
-    let round_trip = F3dCodec
-        .decode(&mut Cursor::new(encoded), &DecodeOptions::default())
-        .expect("source-less cone round trip");
+    let round_trip = round_trip::write_and_decode(
+        &source_less,
+        "source-less cone encode",
+        "source-less cone round trip",
+    );
     assert_eq!(round_trip.ir().geometry.surfaces[0].geometry, expected);
 }
 
@@ -1690,15 +1486,7 @@ fn generated_f3d_rewrites_cone_ratio_and_half_angle() {
             &DecodeOptions::default(),
         )
         .expect("generated planar triangle decode");
-    let (mut source_less, _, _) = decoded.into_parts();
-    source_less.source = None;
-    source_less
-        .set_native_unknowns(
-            &cadmpeg_core::decode::test_support::service_decode_context(),
-            "f3d",
-            &[],
-        )
-        .unwrap();
+    let mut source_less = into_source_less(decoded);
     source_less.geometry.surfaces[0].geometry =
         SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cone(
             cadmpeg_ir::geometry::analytic::ConeSurface::try_new(
@@ -1712,14 +1500,11 @@ fn generated_f3d_rewrites_cone_ratio_and_half_angle() {
             .unwrap(),
         ));
 
-    let mut initial = Vec::new();
-    F3dCodec
-        .plan(EncodeInput::new(&source_less, None))
-        .and_then(|plan| plan.write_to(&mut initial))
-        .expect("source-less cone encode");
-    let retained_decode = F3dCodec
-        .decode(&mut Cursor::new(initial), &DecodeOptions::default())
-        .expect("generated cone decode");
+    let retained_decode = round_trip::write_and_decode(
+        &source_less,
+        "source-less cone encode",
+        "generated cone decode",
+    );
     let (mut retained, _, fidelity) = retained_decode.into_parts();
     let SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cone(cone_surface)) =
         &mut retained.geometry.surfaces[0].geometry
@@ -1765,27 +1550,12 @@ mod family_changes;
 mod reversed_edges;
 mod tolerant_tails;
 
-#[test]
-fn geometry_edit_in_a_multi_brep_archive_is_not_reported_as_a_patch() {
+/// Move the first point of `decoded` by 12.5 along X, and assert that the write
+/// synthesizes a file that decodes with the moved point.
+#[track_caller]
+fn assert_point_move_is_synthesized(decoded: cadmpeg_ir::codec::DecodeResult) {
     use cadmpeg_ir::report::export::WritePath;
-    use std::io::Write;
 
-    let smbh = synthetic_geometry_smbh();
-    let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
-    let stored = crate::zip_write::file_options(zip::CompressionMethod::Stored);
-    crate::test_support::manifest_fixture::write_synthetic_manifests(&mut zip, stored);
-    for name in ["first", "second"] {
-        zip.start_file(
-            format!("FusionAssetName[Active]/Breps.BlobParts/BREP.{name}.smbh"),
-            stored,
-        )
-        .unwrap();
-        zip.write_all(&smbh).unwrap();
-    }
-    let source = zip.finish().unwrap().into_inner();
-    let decoded = F3dCodec
-        .decode(&mut Cursor::new(source), &DecodeOptions::default())
-        .unwrap();
     let (mut edited, _, fidelity) = decoded.into_parts();
     let point = &mut edited.geometry.points[0];
     let before = point.position().get();
@@ -1812,9 +1582,30 @@ fn geometry_edit_in_a_multi_brep_archive_is_not_reported_as_a_patch() {
 }
 
 #[test]
-fn geometry_edit_inside_a_retained_archive_is_not_reported_as_a_patch() {
-    use cadmpeg_ir::report::export::WritePath;
+fn geometry_edit_in_a_multi_brep_archive_is_not_reported_as_a_patch() {
+    use std::io::Write;
 
+    let smbh = synthetic_geometry_smbh();
+    let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
+    let stored = crate::zip_write::file_options(zip::CompressionMethod::Stored);
+    crate::test_support::manifest_fixture::write_synthetic_manifests(&mut zip, stored);
+    for name in ["first", "second"] {
+        zip.start_file(
+            format!("FusionAssetName[Active]/Breps.BlobParts/BREP.{name}.smbh"),
+            stored,
+        )
+        .unwrap();
+        zip.write_all(&smbh).unwrap();
+    }
+    let source = zip.finish().unwrap().into_inner();
+    let decoded = F3dCodec
+        .decode(&mut Cursor::new(source), &DecodeOptions::default())
+        .unwrap();
+    assert_point_move_is_synthesized(decoded);
+}
+
+#[test]
+fn geometry_edit_inside_a_retained_archive_is_not_reported_as_a_patch() {
     let root = f3d_with_smbh(&synthetic_geometry_smbh());
     let source = crate::test_support::assembly_fixture::f3z_archive(
         "root.f3d",
@@ -1825,27 +1616,5 @@ fn geometry_edit_inside_a_retained_archive_is_not_reported_as_a_patch() {
         &DecodeOptions::default(),
     )
     .unwrap();
-    let (mut edited, _, fidelity) = decoded.into_parts();
-    let point = &mut edited.geometry.points[0];
-    let before = point.position().get();
-    point.set_position(
-        cadmpeg_ir::units::FinitePoint3::new(cadmpeg_ir::math::Point3::new(
-            before.x + 12.5,
-            before.y,
-            before.z,
-        ))
-        .unwrap(),
-    );
-    let mut output = Vec::new();
-    let path = crate::test_support::plan_inherited_write(&edited, &fidelity, &mut output).unwrap();
-    assert!(matches!(path, WritePath::Synthesized { .. }), "{path:?}");
-    let round_trip = F3dCodec
-        .decode(&mut Cursor::new(output), &DecodeOptions::default())
-        .unwrap();
-    assert!(round_trip
-        .ir()
-        .geometry
-        .points
-        .iter()
-        .any(|point| point.position().get().x == before.x + 12.5));
+    assert_point_move_is_synthesized(decoded);
 }

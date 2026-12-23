@@ -15,7 +15,7 @@
 //! The CADIR writer leaves a record past a bound out the same way, without
 //! the part (§3.4).
 
-use std::cell::OnceCell;
+use std::cell::{OnceCell, RefCell};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::sync::OnceLock;
 
@@ -80,6 +80,18 @@ impl Arena {
                 field: "scopes",
             }
         )
+    }
+
+    /// Whether this is an arena of stored states, whose records hold deltas.
+    fn holds_states(&self) -> bool {
+        self.is_evaluations()
+            || matches!(
+                self,
+                Self::Home {
+                    home: "process",
+                    field: "states",
+                }
+            )
     }
 
     /// Whether this is the arena of the design's stored states.
@@ -790,14 +802,7 @@ pub(crate) fn drop_records(
     ir: &mut CadIr,
     seeds: Vec<Seed>,
 ) -> Result<Vec<(Seed, Released)>, CodecError> {
-    let mut cascade = Cascade::new(ctx, ir, NativeLinks::Read, &BTreeSet::new())?;
-    let mut removed = Vec::new();
-    for seed in seeds {
-        if let Some(released) = remove(ctx, ir, &mut cascade, &seed)? {
-            removed.push((seed, released));
-        }
-    }
-    Ok(removed)
+    release_records(ctx, ir, seeds, remove)
 }
 
 /// States each seed in its stand-in, and removes each seed that has none, as
@@ -812,14 +817,29 @@ pub(crate) fn unstate_records(
     ir: &mut CadIr,
     seeds: Vec<Seed>,
 ) -> Result<Vec<(Seed, Released)>, CodecError> {
+    release_records(ctx, ir, seeds, unstate)
+}
+
+/// Releases one seed from the document, or reports that it releases nothing.
+type Release =
+    fn(&DecodeContext<'_>, &mut CadIr, &mut Cascade, &Seed) -> Result<Option<Released>, CodecError>;
+
+/// Releases each seed, and returns the seeds that released something with what
+/// they released.
+fn release_records(
+    ctx: &DecodeContext<'_>,
+    ir: &mut CadIr,
+    seeds: Vec<Seed>,
+    release: Release,
+) -> Result<Vec<(Seed, Released)>, CodecError> {
     let mut cascade = Cascade::new(ctx, ir, NativeLinks::Read, &BTreeSet::new())?;
-    let mut unstated = Vec::new();
+    let mut released_seeds = Vec::new();
     for seed in seeds {
-        if let Some(released) = unstate(ctx, ir, &mut cascade, &seed)? {
-            unstated.push((seed, released));
+        if let Some(released) = release(ctx, ir, &mut cascade, &seed)? {
+            released_seeds.push((seed, released));
         }
     }
-    Ok(unstated)
+    Ok(released_seeds)
 }
 
 /// Removes from `ir` each seed as [`drop_records`] does, and each record of
@@ -920,6 +940,9 @@ struct Cascade {
 struct Lazy {
     /// The stored states whose delta names each id, by id.
     stated: OnceCell<HashMap<String, BTreeSet<String>>>,
+    /// The ids that the stored states name as their deltas stand, or `None`
+    /// where a delta can have changed since they were read.
+    stated_now: RefCell<Option<HashSet<String>>>,
     /// The entries of the name table whose entity or name holds each id, by
     /// id.
     names: OnceCell<HashMap<String, BTreeSet<EntityRef>>>,
@@ -927,6 +950,33 @@ struct Lazy {
     /// codec whose stubs do not read. A removal only takes links from a
     /// stub, so each id a stub links later is among these.
     stub_links: OnceCell<Vec<(String, Option<HashSet<String>>)>>,
+}
+
+impl Lazy {
+    /// Records that a record of `arena` changes or goes.
+    fn touch(&self, arena: &Arena) {
+        if arena.holds_states() {
+            self.stated_now.replace(None);
+        }
+    }
+
+    /// Removes from `ids` each id that a stored state of `ir` names.
+    fn unname_stated(&self, ir: &CadIr, ids: &mut Vec<(Arena, String)>) {
+        if ids.is_empty() {
+            return;
+        }
+        let mut stated = self.stated_now.borrow_mut();
+        let stated = stated.get_or_insert_with(|| {
+            let mut named_ids = BTreeSet::new();
+            for (_, delta) in stored(ir) {
+                if let Ok(delta) = crate::hash::finite_json::to_json_value(delta) {
+                    named(&delta, &mut named_ids);
+                }
+            }
+            named_ids.into_iter().collect()
+        });
+        ids.retain(|(_, id)| !stated.contains(id));
+    }
 }
 
 impl Cascade {
@@ -1020,6 +1070,7 @@ fn unstate(
         unreached,
         ..
     } = cascade;
+    lazy.touch(&seed.arena);
     references.release(&seed.arena, &seed.id, left_out);
     let mut released = Released::new(format!("{}/{}", seed.arena, seed.id));
     released.marked.insert(seed.id.clone());
@@ -1103,6 +1154,7 @@ fn remove(
     if copies == 0 {
         return Ok(None);
     }
+    lazy.touch(&seed.arena);
     let mut released = Released::new(format!("{}/{}", seed.arena, seed.id));
     for (_, record) in &owned {
         released
@@ -1274,7 +1326,8 @@ fn drop_orphans(
     released: &mut Released,
 ) -> Result<(), CodecError> {
     loop {
-        let orphans = orphans(ctx, ir, unreached)?;
+        let mut orphans = orphans(ctx, ir, unreached)?;
+        lazy.unname_stated(ir, &mut orphans);
         if orphans.is_empty() {
             return Ok(());
         }
@@ -1291,7 +1344,7 @@ fn drop_orphans(
 }
 
 /// Each carrier, edge, and vertex that [`unreached`] finds, other than those
-/// of `before` and those a stored state names.
+/// of `before`.
 fn orphans(
     ctx: &DecodeContext<'_>,
     ir: &CadIr,
@@ -1299,14 +1352,6 @@ fn orphans(
 ) -> Result<Vec<(Arena, String)>, CodecError> {
     let mut orphans = unreached(ctx, ir)?;
     orphans.retain(|id| !before.contains(id));
-    if orphans.is_empty() {
-        return Ok(Vec::new());
-    }
-    for (_, delta) in stored(ir) {
-        if let Ok(delta) = crate::hash::finite_json::to_json_value(delta) {
-            unname(&delta, &mut orphans);
-        }
-    }
     let geometry = &ir.geometry;
     Ok(orphans
         .into_iter()
@@ -1553,27 +1598,6 @@ fn owned(ir: &CadIr, arena: &Arena, id: &str) -> Vec<(Arena, String)> {
         .collect()
 }
 
-/// Removes from `ids` each id `value` names, as a value or as a key.
-fn unname(value: &serde_json::Value, ids: &mut BTreeSet<String>) {
-    match value {
-        serde_json::Value::String(text) => {
-            ids.remove(text.as_str());
-        }
-        serde_json::Value::Array(items) => {
-            for item in items {
-                unname(item, ids);
-            }
-        }
-        serde_json::Value::Object(map) => {
-            for (key, item) in map {
-                ids.remove(key.as_str());
-                unname(item, ids);
-            }
-        }
-        serde_json::Value::Null | serde_json::Value::Bool(_) | serde_json::Value::Number(_) => {}
-    }
-}
-
 /// Marks each shell and body of `parents` the document holds: it no longer
 /// states each of its children (§5.6, Unstated children).
 pub(crate) fn mark_parents(ir: &mut CadIr, parents: &[String], marked: &mut BTreeSet<String>) {
@@ -1619,6 +1643,7 @@ fn release(
             drops.entry(arena).or_default().insert(id);
         }
         for (arena, id) in references.naming(&gone) {
+            lazy.touch(arena);
             let held = stated_ids(ir, arena, id);
             let unheld: BTreeSet<String>;
             let here = if held.is_empty() {
@@ -1669,6 +1694,7 @@ fn release(
         }
         let mut next = BTreeSet::new();
         for (arena, ids) in drops {
+            lazy.touch(&arena);
             let parents: Vec<String> = ids.iter().flat_map(|id| parents(ir, &arena, id)).collect();
             close_rings(ir, &arena, &ids);
             for id in &ids {
@@ -2103,7 +2129,7 @@ fn names_naming(ir: &CadIr) -> HashMap<String, BTreeSet<EntityRef>> {
 
 /// The id and delta of each stored state of `ir`: each evaluation and process
 /// state with content.
-fn stored(ir: &CadIr) -> impl Iterator<Item = (&str, &StateDelta)> {
+pub(crate) fn stored(ir: &CadIr) -> impl Iterator<Item = (&str, &StateDelta)> {
     let evaluations = ir.design.evaluations.iter().filter_map(|evaluation| {
         let content = evaluation.content.as_ref()?;
         Some((evaluation.id.as_str(), &content.delta))
@@ -2233,9 +2259,7 @@ fn release_delta(
     let pruned = prune(delta, &all_gone);
     for record in &plan.removed {
         delta.removed.push(record.clone());
-        state
-            .dropped
-            .insert(crate::design::edit::states::record_ref_id(record).to_owned());
+        state.dropped.insert(record.id().to_owned());
     }
     delta
         .names
@@ -2377,35 +2401,54 @@ const PMI_CLEARABLE: &[&str] = &[
     "definition.dimension",
 ];
 
+/// Scrubs the lost records from each record of the model arena `field` that
+/// `holder` names, where it names them only at `clearable` paths, and returns
+/// whether no record then names one of them.
+fn keep_scrubbed<T: ArenaRecord + Serialize>(
+    arena: &mut [T],
+    holder: &Holder,
+    field: &'static str,
+    clearable: &[&str],
+    scrub: fn(&mut T, &BTreeSet<&str>),
+) -> bool {
+    if holder.arena
+        != (Arena::Home {
+            home: "model",
+            field,
+        })
+        || !holder.names_only_under(clearable)
+    {
+        return false;
+    }
+    let lost: BTreeSet<&str> = holder.names.iter().map(|(_, id)| id.as_str()).collect();
+    for record in records_mut(arena, &holder.id) {
+        scrub(record, &lost);
+    }
+    let lookup = |text: &str| lost.get(text).copied();
+    records(arena, &holder.id).iter().all(|record| {
+        Holder::named(
+            NativeLinks::Unread,
+            &holder.arena,
+            &holder.id,
+            record,
+            lookup,
+        )
+        .is_none()
+    })
+}
+
 /// Removes each member of `holder` that names a lost record and can be
 /// removed, marks the annotation, and returns whether it then names none of
 /// them. An annotation that names a lost record where no member can be
 /// removed is dropped.
 fn keep_pmi(ir: &mut CadIr, holder: &Holder) -> bool {
-    if holder.arena
-        != (Arena::Home {
-            home: "model",
-            field: "pmi",
-        })
-        || !holder.names_only_under(PMI_CLEARABLE)
-    {
-        return false;
-    }
-    let lost: BTreeSet<&str> = holder.names.iter().map(|(_, id)| id.as_str()).collect();
-    for annotation in records_mut(&mut ir.model.pmi, &holder.id) {
-        scrub_lost_pmi(annotation, &lost);
-    }
-    let lookup = |text: &str| lost.get(text).copied();
-    records(&ir.model.pmi, &holder.id).iter().all(|annotation| {
-        Holder::named(
-            NativeLinks::Unread,
-            &holder.arena,
-            &holder.id,
-            annotation,
-            lookup,
-        )
-        .is_none()
-    })
+    keep_scrubbed(
+        &mut ir.model.pmi,
+        holder,
+        "pmi",
+        PMI_CLEARABLE,
+        scrub_lost_pmi,
+    )
 }
 
 fn scrub_lost_pmi(annotation: &mut crate::pmi::PmiAnnotation, lost: &BTreeSet<&str>) {
@@ -2480,8 +2523,14 @@ fn scrub_lost_pmi(annotation: &mut crate::pmi::PmiAnnotation, lost: &BTreeSet<&s
     }
 }
 
-fn clear_lost_id(id: &mut Option<crate::ids::PmiId>, lost: &BTreeSet<&str>) -> bool {
-    if id.as_ref().is_some_and(|id| lost.contains(id.as_str())) {
+fn clear_lost_id<T: AsRef<crate::ids::Identity>>(
+    id: &mut Option<T>,
+    lost: &BTreeSet<&str>,
+) -> bool {
+    if id
+        .as_ref()
+        .is_some_and(|id| lost.contains(id.as_ref().as_str()))
+    {
         *id = None;
         true
     } else {
@@ -2582,32 +2631,13 @@ const DRAWING_CLEARABLE: &[&str] = &[
 /// removed, marks the drawing, and returns whether it then names none of
 /// them.
 fn keep_drawing(ir: &mut CadIr, holder: &Holder) -> bool {
-    if holder.arena
-        != (Arena::Home {
-            home: "model",
-            field: "drawings",
-        })
-        || !holder.names_only_under(DRAWING_CLEARABLE)
-    {
-        return false;
-    }
-    let lost: BTreeSet<&str> = holder.names.iter().map(|(_, id)| id.as_str()).collect();
-    for drawing in records_mut(&mut ir.model.drawings, &holder.id) {
-        scrub_lost_drawing(drawing, &lost);
-    }
-    let lookup = |text: &str| lost.get(text).copied();
-    records(&ir.model.drawings, &holder.id)
-        .iter()
-        .all(|drawing| {
-            Holder::named(
-                NativeLinks::Unread,
-                &holder.arena,
-                &holder.id,
-                drawing,
-                lookup,
-            )
-            .is_none()
-        })
+    keep_scrubbed(
+        &mut ir.model.drawings,
+        holder,
+        "drawings",
+        DRAWING_CLEARABLE,
+        scrub_lost_drawing,
+    )
 }
 
 fn scrub_lost_drawing(drawing: &mut crate::drawings::Drawing, lost: &BTreeSet<&str>) {
@@ -2618,7 +2648,7 @@ fn scrub_lost_drawing(drawing: &mut crate::drawings::Drawing, lost: &BTreeSet<&s
             changed |= retain_lost(&mut set.sheets, lost, |sheet| sheet.sheet.as_str());
         }
         DrawingDefinition::Sheet(sheet) => {
-            changed |= clear_drawing_id(&mut sheet.template, lost);
+            changed |= clear_lost_id(&mut sheet.template, lost);
             changed |= retain_lost(&mut sheet.items, lost, |placed| placed.drawing.as_str());
         }
         DrawingDefinition::View(view) => {
@@ -2627,7 +2657,7 @@ fn scrub_lost_drawing(drawing: &mut crate::drawings::Drawing, lost: &BTreeSet<&s
         }
         DrawingDefinition::ProjectionGroup(group) => {
             changed |= retain_lost(&mut group.items, lost, |placed| placed.drawing.as_str());
-            changed |= clear_drawing_id(&mut group.anchor, lost);
+            changed |= clear_lost_id(&mut group.anchor, lost);
             changed |= retain_shows(&mut group.shows, lost);
         }
         DrawingDefinition::Clip(clip) => {
@@ -2637,15 +2667,6 @@ fn scrub_lost_drawing(drawing: &mut crate::drawings::Drawing, lost: &BTreeSet<&s
     }
     if changed {
         drawing.unstated = Some(crate::topology::Unstated::Members);
-    }
-}
-
-fn clear_drawing_id(id: &mut Option<crate::drawings::DrawingId>, lost: &BTreeSet<&str>) -> bool {
-    if id.as_ref().is_some_and(|id| lost.contains(id.as_str())) {
-        *id = None;
-        true
-    } else {
-        false
     }
 }
 
@@ -2661,7 +2682,7 @@ fn clear_derivation(
         | crate::drawings::ViewDerivation::Section { of, .. }
         | crate::drawings::ViewDerivation::Detail { of, .. } => of,
     };
-    clear_drawing_id(of, lost)
+    clear_lost_id(of, lost)
 }
 
 fn retain_shows(

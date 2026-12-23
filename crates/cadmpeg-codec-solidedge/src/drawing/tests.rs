@@ -11,6 +11,24 @@ use crate::SolidEdgeCodec;
 use cadmpeg_ir::codec::{Codec, DecodeOptions};
 use view_tables::{table_body, table_curve_indices, table_curves, TABLE_COUNT, TABLE_PREFIX};
 
+/// The sheet, which the transfer records first.
+#[track_caller]
+fn first_sheet(ir: &CadIr) -> &cadmpeg_ir::drawings::Sheet {
+    let DrawingDefinition::Sheet(sheet) = &ir.model.drawings[0].definition else {
+        panic!("sheet");
+    };
+    sheet
+}
+
+/// The view, which the transfer records after its sheet.
+#[track_caller]
+fn listed_view(ir: &CadIr) -> &cadmpeg_ir::drawings::View {
+    let DrawingDefinition::View(view) = &ir.model.drawings[1].definition else {
+        panic!("view");
+    };
+    view
+}
+
 #[test]
 fn selectors_preserve_name_and_millimetres() {
     for d in [0, 1] {
@@ -254,15 +272,11 @@ fn fixed_view_preserves_scale_and_sheet_position() {
         let (ir, losses) = transfer_view(length, &[1], scale);
         assert_eq!(loss_count(&losses, "drawing.view-prefix-assumed"), 1);
         assert_eq!(loss_count(&losses, "drawing.view-form-unread"), 0);
-        let DrawingDefinition::Sheet(sheet) = &ir.model.drawings[0].definition else {
-            panic!("sheet");
-        };
+        let sheet = first_sheet(&ir);
         assert_eq!(sheet.items.len(), 1);
         assert_eq!(sheet.items[0].drawing, id(4));
         assert_eq!(sheet.items[0].position, FiniteVector::new([200.0, 150.0]));
-        let DrawingDefinition::View(view) = &ir.model.drawings[1].definition else {
-            panic!("view");
-        };
+        let view = listed_view(&ir);
         assert_eq!(view.scale, PositiveReal::new(scale));
         assert!(view.direction.is_none());
         assert!(view.x_direction.is_none());
@@ -287,13 +301,9 @@ fn fixed_view_preserves_scale_and_sheet_position() {
 fn short_view_keeps_identity_without_shifted_fields() {
     for length in [593, 595, 619] {
         let (ir, losses) = transfer_view(length, &[1], 1.0);
-        let DrawingDefinition::View(view) = &ir.model.drawings[1].definition else {
-            panic!("view");
-        };
+        let view = listed_view(&ir);
         assert!(view.scale.is_none());
-        let DrawingDefinition::Sheet(sheet) = &ir.model.drawings[0].definition else {
-            panic!("sheet");
-        };
+        let sheet = first_sheet(&ir);
         assert!(sheet.items[0].position.is_none());
         assert_eq!(loss_count(&losses, "drawing.view-form-unread"), 1);
         assert_eq!(loss_count(&losses, "drawing.view-rotation-unread"), 1);
@@ -328,18 +338,14 @@ fn shifted_views_preserve_scale_and_position() {
     ] {
         for scale in [0.2, 0.5, 1.0, 2.0] {
             let (ir, losses) = transfer_view_form(length, &[1], scale, shift);
-            let DrawingDefinition::View(view) = &ir.model.drawings[1].definition else {
-                panic!("view")
-            };
+            let view = listed_view(&ir);
             assert_eq!(view.scale, PositiveReal::new(scale));
             assert!(matches!(
                 (&view.derivation, shift),
                 (Some(ViewDerivation::Detail { .. }), 14)
                     | (Some(ViewDerivation::Section { .. }), 6 | 16 | 22)
             ));
-            let DrawingDefinition::Sheet(sheet) = &ir.model.drawings[0].definition else {
-                panic!("sheet")
-            };
+            let sheet = first_sheet(&ir);
             assert_eq!(sheet.items[0].position, FiniteVector::new([200.0, 150.0]));
             assert_eq!(loss_count(&losses, "drawing.view-form-unread"), 0);
         }
@@ -1183,13 +1189,9 @@ fn truncated_secondary_list_keeps_its_readable_prefix() {
 fn invalid_scale_is_reported_and_position_is_kept() {
     for scale in [0.0, -1.0, f64::NAN] {
         let (ir, losses) = transfer_view(623, &[1], scale);
-        let DrawingDefinition::View(view) = &ir.model.drawings[1].definition else {
-            panic!("view");
-        };
+        let view = listed_view(&ir);
         assert!(view.scale.is_none());
-        let DrawingDefinition::Sheet(sheet) = &ir.model.drawings[0].definition else {
-            panic!("sheet");
-        };
+        let sheet = first_sheet(&ir);
         assert_eq!(sheet.items[0].position, FiniteVector::new([200.0, 150.0]));
         assert_eq!(loss_count(&losses, "drawing.view-scale-unread"), 1);
         assert_eq!(loss_count(&losses, "drawing.view-position-unread"), 0);
@@ -1199,13 +1201,9 @@ fn invalid_scale_is_reported_and_position_is_kept() {
 #[test]
 fn non_finite_position_is_reported_and_scale_is_kept() {
     let (ir, losses) = transfer_view_at(623, &[1], 0.5, f64::INFINITY);
-    let DrawingDefinition::View(view) = &ir.model.drawings[1].definition else {
-        panic!("view");
-    };
+    let view = listed_view(&ir);
     assert_eq!(view.scale, PositiveReal::new(0.5));
-    let DrawingDefinition::Sheet(sheet) = &ir.model.drawings[0].definition else {
-        panic!("sheet");
-    };
+    let sheet = first_sheet(&ir);
     assert!(sheet.items[0].position.is_none());
     assert_eq!(loss_count(&losses, "drawing.view-position-unread"), 1);
     assert_eq!(loss_count(&losses, "drawing.view-scale-unread"), 0);

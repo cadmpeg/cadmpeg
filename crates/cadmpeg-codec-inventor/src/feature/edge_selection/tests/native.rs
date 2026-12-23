@@ -265,6 +265,7 @@ fn projected_two_set_fillet(
     }
     feature.operation = Some(Operation::Fillet {
         sets: vec![FilletSet {
+            stations: Vec::new(),
             edges: EdgeRead::Native("test-collection".into()),
             radius: cadmpeg_ir::scalar::PositiveLength::new(1.0).expect("radius"),
         }],

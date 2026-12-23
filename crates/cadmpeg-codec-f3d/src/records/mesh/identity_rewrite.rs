@@ -7,8 +7,8 @@ use super::{
     DesignMeshFaceGroup, DesignMeshFaceGroups, DesignMeshFeature, DesignMeshFixedRecord,
     DesignMeshFlaggedCollection, DesignMeshFlaggedEntry, DesignMeshGuid, DesignMeshOperationBody,
     DesignMeshOperationInput, DesignMeshPlacement, DesignMeshRecordIdentity, DesignMeshSceneBounds,
-    DesignMeshSceneNode, DesignMeshSceneNodeForm, DesignMeshSceneState, DesignMeshScope,
-    DesignMeshSourceRecord, DesignMeshSplitStream, DesignMeshTextureFile,
+    DesignMeshSceneLink, DesignMeshSceneNode, DesignMeshSceneNodeForm, DesignMeshSceneState,
+    DesignMeshScope, DesignMeshSourceRecord, DesignMeshSplitStream, DesignMeshTextureFile,
     DesignMeshTextureResource, DesignMeshTextureTable, DesignMeshUuid, DesignOccurrenceKey,
     DesignRelaxedGuidText, MeshAffineTransform,
 };
@@ -22,7 +22,7 @@ rewrite_native_record!(DesignMeshSourceRecord, []; {record, type_guid, bytes});
 rewrite_native_record!(DesignMeshOperationInput, []; {guid, entry});
 rewrite_native_record!(DesignMeshOperationBody, []; {scope, group, member, inputs, body});
 rewrite_native_scalar!(DesignMeshBodyWords);
-rewrite_native_record!(DesignMeshBody, []; {words, split_streams, face_group_metadata, placement, entry, guid, wrapper_record, scene_state, scene_node, scene_auxiliary_record, owner_record, container_mesh_uuid, tessellation_id});
+rewrite_native_record!(DesignMeshBody, []; {words, split_streams, face_group_metadata, placement, entry, guid, wrapper_record, scene_state, scene_link, owner_record, container_mesh_uuid, tessellation_id});
 rewrite_native_scalar!(DesignMeshFlaggedEntry);
 rewrite_native_record!(DesignMeshFlaggedCollection, []; {entries});
 rewrite_native_record!(DesignMeshCollection, []; {record, base_class_tag, flagged_data});
@@ -66,6 +66,7 @@ rewrite_native_enum!(DesignMeshSceneNodeForm, []; {
     Compact(field0),
     Placed {record, transform},
 });
+rewrite_native_record!(DesignMeshSceneLink, []; {node, auxiliary_record});
 rewrite_native_record!(DesignMeshSceneState, []; {record, bounds});
 rewrite_native_record!(DesignMeshScope, []; {record, base_class_tag, owner_record_index});
 rewrite_native_record!(DesignMeshTextureFile, []; {record, archive_entry_name});

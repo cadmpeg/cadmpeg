@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use crate::native::features::construction_records::data_block_object_frames;
-use crate::test_support::test_prt::prt_with_named_payloads;
 
 #[test]
 fn data_block_object_frame_route_admits_fixture() {
@@ -15,7 +14,7 @@ fn data_block_object_frame_route_admits_fixture() {
         &[(&[0xff; 4], "EXTRUDE", Vec::new())],
         &store_records,
     );
-    let file = prt_with_named_payloads(&[("/Root/UG_PART/UG_PART", payload)]);
+    let file = crate::test_support::test_prt::ug_part_prt(payload);
     let container = crate::container::scan_bytes(file.as_slice())
         .expect("synthetic data block object frame container");
     container.indexed_om_sections();

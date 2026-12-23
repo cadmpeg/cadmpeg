@@ -10,6 +10,18 @@ use serde::{
 use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
 
+/// Whether every data block names the offset store of the first one.
+pub(super) fn blocks_share_one_store(data_blocks: &[String]) -> bool {
+    fn store(block: &str) -> Option<&str> {
+        block.rsplit_once(":block#").map(|(store, _)| store)
+    }
+    data_blocks
+        .first()
+        .map(String::as_str)
+        .and_then(store)
+        .is_some_and(|first| data_blocks.iter().all(|block| store(block) == Some(first)))
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct FeaturePayloadBlock {
     pub(super) id: String,
@@ -93,11 +105,7 @@ struct BlockIds<'a>(&'a [FeaturePayloadBlock]);
 
 impl Serialize for BlockIds<'_> {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        let mut items = serializer.serialize_seq(Some(self.0.len()))?;
-        for block in self.0 {
-            items.serialize_element(&block.id)?;
-        }
-        items.end()
+        serializer.collect_seq(self.0.iter().map(|block| &block.id))
     }
 }
 
@@ -121,11 +129,7 @@ struct BlockByteLengths<'a>(&'a [FeaturePayloadBlock]);
 
 impl Serialize for BlockByteLengths<'_> {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        let mut items = serializer.serialize_seq(Some(self.0.len()))?;
-        for block in self.0 {
-            items.serialize_element(&block.byte_len)?;
-        }
-        items.end()
+        serializer.collect_seq(self.0.iter().map(|block| &block.byte_len))
     }
 }
 
@@ -133,11 +137,7 @@ struct BlockSourceOffsets<'a>(&'a [FeaturePayloadBlock]);
 
 impl Serialize for BlockSourceOffsets<'_> {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        let mut items = serializer.serialize_seq(Some(self.0.len()))?;
-        for block in self.0 {
-            items.serialize_element(&block.source_offset)?;
-        }
-        items.end()
+        serializer.collect_seq(self.0.iter().map(|block| &block.source_offset))
     }
 }
 
@@ -213,6 +213,7 @@ where
 #[cfg(test)]
 mod tests {
     use super::{FeaturePayloadBlock, FeaturePayloadContent};
+    use crate::test_support::test_wire::assert_canonical_wire;
     use cadmpeg_core::serde_erase::json;
 
     #[test]
@@ -246,9 +247,7 @@ mod tests {
             serde_json::from_str(TWO_BLOCKS).unwrap();
         assert_eq!(content.byte_len(), 8);
         assert_eq!(json::to_string(&content).unwrap(), TWO_BLOCKS);
-        let variable: FeaturePayloadContent<Vec<FeaturePayloadBlock>> =
-            serde_json::from_str(TWO_BLOCKS).unwrap();
-        assert_eq!(json::to_string(&variable).unwrap(), TWO_BLOCKS);
+        assert_canonical_wire::<FeaturePayloadContent<Vec<FeaturePayloadBlock>>>(TWO_BLOCKS);
     }
 
     #[test]

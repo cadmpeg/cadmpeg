@@ -8,6 +8,7 @@
 //! The codec-private `/native` subtree is free-form by design and is skipped.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::rc::Rc;
 use std::sync::{LazyLock, Mutex, PoisonError};
 
 use cadmpeg_core::serde_erase::from_json_value;
@@ -136,23 +137,28 @@ fn sweep(
     }
     let mut accepting = BTreeSet::new();
     let mut fallbacks = 0;
+    let mut shared = SharedDocuments::default();
     for paths in origins.values() {
-        let Lifted {
-            document,
-            text,
-            rebased,
-            whole,
-        } = lift(ir, empty, paths[0], &accepts, probed);
-        if whole {
+        let lifted = lift(ir, empty, paths[0], &accepts, probed, &mut shared);
+        if lifted.whole {
             fallbacks += paths.len();
         }
-        let outcomes = probed.read.entry(text).or_default();
+        if !probed.read.contains_key(&lifted.text) {
+            probed.read.insert(lifted.text.clone(), HashMap::new());
+        }
+        let Some(outcomes) = probed.read.get_mut(&lifted.text) else {
+            continue;
+        };
         for path in paths {
-            let probe_path = if rebased { rebase(path) } else { path.to_vec() };
+            let probe_path = if lifted.rebased {
+                rebase(path)
+            } else {
+                path.to_vec()
+            };
             let accepted = match outcomes.get(&probe_path) {
                 Some(accepted) => *accepted,
                 None => {
-                    let accepted = accepts_key(&document, &probe_path, &accepts)?;
+                    let accepted = accepts_key(&lifted.document, &probe_path, &accepts)?;
                     outcomes.insert(probe_path, accepted);
                     accepted
                 }
@@ -171,7 +177,7 @@ fn sweep(
 
 /// The part of `path` that selects its graft: the steps through its first
 /// array index, or its first step when it holds no index.
-fn origin(path: &[Step]) -> &[Step] {
+pub(crate) fn origin(path: &[Step]) -> &[Step] {
     let end = path
         .iter()
         .position(|step| matches!(step, Step::Index(_)))
@@ -181,7 +187,7 @@ fn origin(path: &[Step]) -> &[Step] {
 
 /// `path` with its first array index set to 0, the path that reaches the
 /// shape in its element graft.
-fn rebase(path: &[Step]) -> Vec<Step> {
+pub(crate) fn rebase(path: &[Step]) -> Vec<Step> {
     let mut path = path.to_vec();
     if let Some(step) = path.iter_mut().find(|step| matches!(step, Step::Index(_))) {
         *step = Step::Index(0);
@@ -201,36 +207,61 @@ struct Lifted {
     whole: bool,
 }
 
+/// The documents that the origins of one sweep share.
+#[derive(Default)]
+struct SharedDocuments<'a> {
+    /// The graft of each top-level member, `None` for one that does not read
+    /// back.
+    members: HashMap<&'a Step, Option<Rc<Lifted>>>,
+    /// The full document.
+    whole: Option<Rc<Lifted>>,
+}
+
 /// The first document of the shape at `path` that reads back: its element
 /// graft, the graft of its top-level member, or else `ir` itself.
-fn lift(
+fn lift<'a>(
     ir: &Value,
     empty: &Value,
-    path: &[Step],
+    path: &'a [Step],
     accepts: &impl Fn(&Value) -> bool,
     probed: &mut Probed,
-) -> Lifted {
-    let element = grafted_document(ir, empty, path).map(|(graft, _)| (graft, true));
-    let member = std::iter::once_with(|| member_graft(ir, empty, path))
-        .flatten()
-        .map(|graft| (graft, false));
-    for (graft, rebased) in element.into_iter().chain(member) {
-        let text = graft.to_string();
-        if probed.reads_back(&text, || accepts(&graft)) {
-            return Lifted {
-                document: graft,
+    shared: &mut SharedDocuments<'a>,
+) -> Rc<Lifted> {
+    let mut read_back = |document: Value, rebased| {
+        let text = document.to_string();
+        probed.reads_back(&text, || accepts(&document)).then(|| {
+            Rc::new(Lifted {
+                document,
                 text,
                 rebased,
                 whole: false,
-            };
-        }
-    }
-    Lifted {
-        document: ir.clone(),
-        text: ir.to_string(),
-        rebased: false,
-        whole: true,
-    }
+            })
+        })
+    };
+    // The graft of a path with no array index is its member's graft.
+    let in_element = path.is_empty() || path.iter().any(|step| matches!(step, Step::Index(_)));
+    let element = in_element
+        .then(|| grafted_document(ir, empty, path))
+        .flatten()
+        .and_then(|(graft, _)| read_back(graft, true));
+    element
+        .or_else(|| {
+            shared
+                .members
+                .entry(path.first()?)
+                .or_insert_with(|| read_back(member_graft(ir, empty, path)?, false))
+                .clone()
+        })
+        .unwrap_or_else(|| {
+            Rc::clone(shared.whole.get_or_insert_with(|| {
+                Rc::new(Lifted {
+                    document: ir.clone(),
+                    text: ir.to_string(),
+                    rebased: false,
+                    whole: true,
+                })
+            }))
+        })
 }
 
 /// Whether the object at `path` of `document` reads back with
@@ -310,12 +341,24 @@ pub(crate) fn member_graft(ir: &Value, empty: &Value, path: &[Step]) -> Option<V
 }
 
 /// The value `path` names, or `None` when the document does not carry it.
-fn value_at<'a>(value: &'a Value, path: &[Step]) -> Option<&'a Value> {
+pub(crate) fn value_at<'v>(value: &'v Value, path: &[Step]) -> Option<&'v Value> {
     let mut node = value;
     for step in path {
         node = match (step, node) {
             (Step::Key(key), Value::Object(fields)) => fields.get(key)?,
             (Step::Index(index), Value::Array(items)) => items.get(*index)?,
+            _ => return None,
+        };
+    }
+    Some(node)
+}
+
+pub(crate) fn value_at_mut<'v>(value: &'v mut Value, path: &[Step]) -> Option<&'v mut Value> {
+    let mut node = value;
+    for step in path {
+        node = match (step, node) {
+            (Step::Key(key), Value::Object(fields)) => fields.get_mut(key)?,
+            (Step::Index(index), Value::Array(items)) => items.get_mut(*index)?,
             _ => return None,
         };
     }

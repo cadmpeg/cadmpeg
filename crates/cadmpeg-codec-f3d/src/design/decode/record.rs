@@ -207,14 +207,10 @@ pub(crate) fn recover<T>(
     record: DesignRecord<'_>,
     what: impl std::fmt::Display,
 ) -> Result<Option<T>, CodecError> {
-    match result {
-        Ok(record) => Ok(Some(record)),
-        Err(error) if is_fatal(&error) => Err(error),
-        Err(error) => {
-            losses.push(record.given_up(cause.of(&error), failure_text(what, &error))?);
-            Ok(None)
-        }
-    }
+    contain(result, |error| {
+        losses.push(record.given_up(cause.of(error), failure_text(what, error))?);
+        Ok(())
+    })
 }
 
 /// Contains an error at one record whose frame the caller holds, as
@@ -226,14 +222,10 @@ pub(crate) fn recover_frame<T>(
     frame: RecordFrame<'_>,
     what: impl std::fmt::Display,
 ) -> Result<Option<T>, CodecError> {
-    match result {
-        Ok(record) => Ok(Some(record)),
-        Err(error) if is_fatal(&error) => Err(error),
-        Err(error) => {
-            frame.give_up(cause.of(&error), failure_text(what, &error), frames);
-            Ok(None)
-        }
-    }
+    contain(result, |error| {
+        frame.give_up(cause.of(error), failure_text(what, error), frames);
+        Ok(())
+    })
 }
 
 /// Contains an error in a member of a record the caller keeps with less
@@ -244,11 +236,23 @@ pub(crate) fn recover_partial<T>(
     code: F3dLossCode,
     what: impl std::fmt::Display,
 ) -> Result<Option<T>, CodecError> {
+    contain(result, |error| {
+        losses.push(code.note(failure_text(what, error)));
+        Ok(())
+    })
+}
+
+/// Returns an error that ends the session, and gives any other error to
+/// `give_up`.
+fn contain<T>(
+    result: Result<T, CodecError>,
+    give_up: impl FnOnce(&CodecError) -> Result<(), CodecError>,
+) -> Result<Option<T>, CodecError> {
     match result {
         Ok(record) => Ok(Some(record)),
         Err(error) if is_fatal(&error) => Err(error),
         Err(error) => {
-            losses.push(code.note(failure_text(what, &error)));
+            give_up(&error)?;
             Ok(None)
         }
     }

@@ -2,12 +2,10 @@
 
 use std::f64::consts::{FRAC_PI_2, TAU};
 
+use super::super::tests::{about_z, pieces_face, Piece};
 use super::super::{elliptic_arc, exact_points, face_box, LoopTrace};
 use super::pole_cap;
-use crate::brep::{
-    AnalyticSurface, Brep, Catalog, EdgeRecord, FaceRecord, Form, Frame, LoopRecord,
-    NurbsCurveRecord, OrientedEdgeRecord, SurfaceKind,
-};
+use crate::brep::{AnalyticSurface, Brep, Form, NurbsCurveRecord, SurfaceKind};
 
 /// Latitude of the loop of the caps.
 const LATITUDE: f64 = -0.7;
@@ -18,16 +16,7 @@ const SLACK: f64 = 1e-5;
 const TOLERANCE: f64 = 1e-7;
 
 fn sphere(radius: f64) -> AnalyticSurface {
-    AnalyticSurface {
-        kind: SurfaceKind::Sphere,
-        frame: Frame {
-            position: [0.0; 3],
-            axis: [0.0, 0.0, 1.0],
-            ref_direction: [1.0, 0.0, 0.0],
-        },
-        params: vec![radius],
-        profile: None,
-    }
+    about_z(SurfaceKind::Sphere, vec![radius])
 }
 
 /// A loop of one use whose traced pcurve runs from `start` to `end` in `u`
@@ -181,15 +170,6 @@ fn on_sphere(u: f64, v: f64) -> [f64; 3] {
     [v.cos() * u.cos(), v.cos() * u.sin(), v.sin()]
 }
 
-/// One loop of one edge: its curve, its range, the record pcurve in the
-/// direction of the oriented edge, and the orientation.
-struct Piece {
-    curve: NurbsCurveRecord<3>,
-    range: [f64; 2],
-    pcurve: NurbsCurveRecord<2>,
-    orientation: bool,
-}
-
 /// The polyline through `points` with knots at equal steps.
 fn polyline<const N: usize>(points: Vec<[f64; N]>) -> NurbsCurveRecord<N> {
     let count = u32::try_from(points.len() - 1).unwrap();
@@ -251,40 +231,12 @@ fn hole(u0: f64, v0: f64, r: f64) -> Piece {
     }
 }
 
-/// One face on the unit sphere whose loops are each one piece, as a B-rep
-/// that is also its own converted form.
+/// One face on the unit sphere whose loops are each one piece.
 fn face(same_sense: bool, loops: Vec<Piece>) -> Brep {
-    let mut brep = Brep {
-        faces: vec![FaceRecord {
-            loops: (0..loops.len()).collect(),
-            surface: (Catalog::Analytic, 0),
-            same_sense,
-            id: 0,
-        }],
-        ..Brep::default()
-    };
-    for (index, piece) in loops.into_iter().enumerate() {
-        brep.edges.push(EdgeRecord {
-            vertices: [0, 0],
-            curve: Some((Catalog::Nurbs, index)),
-            range: piece.range,
-            same_sense: true,
-            tolerance: None,
-        });
-        brep.nurbs_curves.push(piece.curve);
-        brep.nurbs_pcurves.push(piece.pcurve);
-        brep.oriented_edges.push(OrientedEdgeRecord {
-            edge: index,
-            orientation: piece.orientation,
-            pcurve: Some((Catalog::Nurbs, index)),
-        });
-        brep.loops.push(LoopRecord {
-            oriented_edges: vec![index],
-            vertex: None,
-            poles: Vec::new(),
-        });
-    }
-    brep
+    pieces_face(
+        same_sense,
+        loops.into_iter().map(|piece| vec![piece]).collect(),
+    )
 }
 
 /// The cap of the traced loops of `brep` is `expected` and holds the `v`

@@ -173,6 +173,27 @@ impl Spline {
         self.knots.insert(span + 1, value);
     }
 
+    /// The control points and knots of the spans from the one that holds `lo`
+    /// to the one that holds `hi`: the part of this spline that knot
+    /// insertion at these two parameters reads.
+    fn window(&self, lo: f64, hi: f64) -> Self {
+        let degree = self.degree;
+        let last = self.poles.len() - 1;
+        let span = |value: f64| {
+            self.knots
+                .partition_point(|knot| *knot <= value)
+                .clamp(degree + 1, last + 1)
+                - 1
+        };
+        let (first, end) = (span(lo) - degree, span(hi));
+        Self {
+            degree,
+            knots: self.knots[first..end + degree + 2].to_vec(),
+            poles: self.poles[first..=end].to_vec(),
+            rational: self.rational,
+        }
+    }
+
     /// The clamped spline that equals this one over `[lo, hi]`, a range
     /// inside the knot domain.
     pub(super) fn clamped(&self, lo: f64, hi: f64) -> Result<Self, String> {
@@ -183,7 +204,7 @@ impl Spline {
             ));
         }
         let degree = self.degree;
-        let mut spline = self.clone();
+        let mut spline = self.window(lo, hi);
         for value in [lo, hi] {
             while spline.multiplicity(value) < degree {
                 spline.insert(value);
@@ -501,14 +522,6 @@ fn trig(hyperbolic: bool) -> (Real, Real) {
     }
 }
 
-fn add(point: Point3, vector: Vector3, scale: f64) -> Point3 {
-    Point3::new(
-        point.x + vector.x * scale,
-        point.y + vector.y * scale,
-        point.z + vector.z * scale,
-    )
-}
-
 /// The rational NURBS curve that equals `center + x cos t + y sin t`, or
 /// `center + x cosh t + y sinh t`, over `range`.
 pub(super) fn trigonometric_curve(
@@ -522,7 +535,7 @@ pub(super) fn trigonometric_curve(
     let points = axis
         .poles
         .iter()
-        .map(|[c, s]| add(add(center, x, *c), y, *s))
+        .map(|[c, s]| center + x.scale(*c) + y.scale(*s))
         .collect::<Vec<_>>();
     let curve = NurbsCurve::from_lanes(
         2,
@@ -548,9 +561,9 @@ pub(super) fn parabolic_curve(
         return Err(format!("the parameter range [{lo}, {hi}] is empty"));
     }
     let points = vec![
-        add(add(vertex, x, lo * lo), y, lo),
-        add(add(vertex, x, lo * hi), y, 0.5 * (lo + hi)),
-        add(add(vertex, x, hi * hi), y, hi),
+        vertex + x.scale(lo * lo) + y.scale(lo),
+        vertex + x.scale(lo * hi) + y.scale(0.5 * (lo + hi)),
+        vertex + x.scale(hi * hi) + y.scale(hi),
     ];
     NurbsCurve::from_lanes(2, vec![lo, lo, lo, hi, hi, hi], points, None, false)
         .map_err(|error| error.to_string())
@@ -709,7 +722,9 @@ pub(super) fn analytic_patch(
             along
                 .lanes
                 .iter()
-                .map(|[radial, axial]| add(add(origin, radial_direction, *radial), axis, *axial))
+                .map(|[radial, axial]| {
+                    origin + radial_direction.scale(*radial) + axis.scale(*axial)
+                })
                 .collect::<Vec<_>>(),
         );
         weight_rows.push(
@@ -745,7 +760,11 @@ pub(super) fn plane_patch(
 ) -> Result<NurbsSurface, String> {
     let rows = u
         .iter()
-        .map(|u| v.iter().map(|v| add(add(origin, x, *u), y, *v)).collect())
+        .map(|u| {
+            v.iter()
+                .map(|v| origin + x.scale(*u) + y.scale(*v))
+                .collect()
+        })
         .collect();
     NurbsSurface::from_lanes(
         NurbsSurfaceAxis::new(1, vec![u[0], u[0], u[1], u[1]], false),

@@ -233,3 +233,29 @@ fn extrusion_delimiters_end_every_successor_through_all() {
     }
     assert!(ctx.resource_refusal().is_none());
 }
+
+#[test]
+fn legacy_face_path_search_ends_where_equal_readings_repeat() {
+    // Each entry reads as a zero local id, and as no local id before a gap of
+    // four zero bytes. Both readings end at the same offset.
+    const ENTRIES: usize = 60;
+    let mut payload = Vec::new();
+    for _ in 0..ENTRIES {
+        payload.extend([0x32, 0x80, 0, 0]);
+        payload.extend([1; 12]);
+        payload.extend([0; 4]);
+    }
+    payload.extend([1; 8]);
+    let ctx = cadmpeg_core::decode::test_support::service_decode_context();
+    let mut search = super::super::LegacyFacePathSearch {
+        ctx: &ctx,
+        payload: &payload,
+        entries: Vec::new(),
+        complete: None,
+        ambiguous: false,
+        failed: std::collections::HashSet::new(),
+    };
+    assert!(!search.visit(0, ENTRIES, false).unwrap());
+    assert!(search.complete.is_none());
+    assert!(!search.ambiguous);
+}

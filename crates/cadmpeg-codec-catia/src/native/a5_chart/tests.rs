@@ -82,9 +82,7 @@ fn source_chart_retains_frames_and_checks_its_wire() {
     let mut wrong = wire;
     wrong["sides"][3]["frame"]["byte_offset"] = cadmpeg_core::json!(u64::MAX);
     assert!(json::from_value::<CatiaConsolidatedA5Chart>(wrong).is_err());
-    let mut namespace = cadmpeg_ir::NativeNamespace::default();
-    native.store(&mut namespace).expect("store chart");
-    assert_eq!(CatiaNative::load(&namespace).expect("load chart"), native);
+    crate::test_support::assert_native_round_trip(&native);
 }
 
 #[test]

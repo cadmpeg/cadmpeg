@@ -5,20 +5,19 @@
 //! about a line of its profile sketch after the shared rows of
 //! [`super::item`], and the names of its result.
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::BTreeSet;
 use std::f64::consts::TAU;
 
 use cadmpeg_ir::design::construction::{
     kinds, Construction, ConstructionInput, InputReference, InputRole, PostStep, Relation, Subject,
 };
 use cadmpeg_ir::design::dimension::Dimension;
-use cadmpeg_ir::design::ids::FeatureId;
+use cadmpeg_ir::design::ids::{FeatureId, ParameterId};
 use cadmpeg_ir::design::ops::shared::{Limit, Span};
 use cadmpeg_ir::design::ops::swept::Revolve;
 use cadmpeg_ir::design::options::LoopNesting;
 use cadmpeg_ir::design::selection::{PickTarget, Picks};
 use cadmpeg_ir::design::units::{Quantity, UnitSymbol};
-use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::geometry::SolvedSurfaceGeometry;
 use cadmpeg_ir::ids::{BodyId, FaceId};
 use cadmpeg_ir::math::portable::Portable;
@@ -26,6 +25,7 @@ use cadmpeg_ir::topology::{BodyKind, Sense};
 
 use super::extrude::profile::{ProfileLoop, ProfileRegion};
 use super::extrude::{self, add, distance_to_axis, dot, point, scale, sub, unique, vector};
+use super::item::body_faces::BodyFaces;
 use super::item::{new_solid, Profiled, Rows};
 use super::parameters::{OwnedParameter, ParameterPlan};
 use super::sketch::{CurveGeometry, Entity, PlannedSketch};
@@ -94,7 +94,7 @@ fn off_axis<'p>(
 /// The rows of `revolve` after the shared rows of `rows`, in order; the
 /// first that fails names the reason. An angle that binds a user parameter
 /// takes it out of `parameters`; the `AlongAngle` parameter takes the source
-/// ordinal `ordinal`.
+/// ordinal `ordinal`. A failed plan leaves `parameters` as it was.
 pub(super) fn plan<'a>(
     rows: &Rows<'a, '_>,
     revolve: &'a Revolve,
@@ -121,7 +121,7 @@ pub(super) fn plan<'a>(
     let tolerance = linear / MM_PER_CM;
     let on_axis = beside(planned, &loops, &line, tolerance)?;
     let angular = target.tolerances.angular.get();
-    let angle = angle(revolve, parameters, ordinal, angular)?;
+    let turn = turn(revolve, parameters, angular)?;
     new_solid(&revolve.output)?;
     let result = body
         .map(|body| {
@@ -140,7 +140,7 @@ pub(super) fn plan<'a>(
             let entries = off_axis(&loops, &on_axis)
                 .map(|(profile_loop, at)| profile_loop.entries[at].curve)
                 .collect::<Vec<_>>();
-            let sides = Faces::new(target, body, linear, angular)
+            let sides = Faces::new(rows.body_faces(), body, linear, angular)
                 .matched(planned, &frame, &entries, &line.model(&frame))
                 .ok_or("its faces do not match its profile")?;
             Ok(RevolveResult { body, sides })
@@ -155,7 +155,7 @@ pub(super) fn plan<'a>(
         open_curve,
         axis,
         on_axis,
-        angle,
+        angle: turn.own(parameters, ordinal),
         result,
     })
 }
@@ -390,43 +390,58 @@ fn beside(
     Ok(on_axis)
 }
 
+/// The full turn of a revolve.
+enum Turn<'a> {
+    Literal,
+    /// The written parameter that holds it, with its name.
+    Parameter(&'a ParameterId, String),
+}
+
+impl Turn<'_> {
+    /// The `AlongAngle` parameter with the source ordinal `ordinal`.
+    fn own(self, parameters: &mut ParameterPlan, ordinal: u32) -> OwnedParameter {
+        match self {
+            Self::Literal => {
+                parameters.owned(ordinal, FULL_TURN.to_owned(), UnitSymbol::Deg, TAU, false)
+            }
+            Self::Parameter(parameter, named) => {
+                match parameters.claim(parameter, Quantity::ANGLE, ordinal) {
+                    Some(claimed) => claimed,
+                    None => parameters.owned(ordinal, named, UnitSymbol::Deg, TAU, true),
+                }
+            }
+        }
+    }
+}
+
 /// Row 6: one side from the profile, a full turn: `ThroughAll`, or an
-/// amount of 2π. Returns the `AlongAngle` parameter.
-fn angle(
-    revolve: &Revolve,
-    parameters: &mut ParameterPlan,
-    ordinal: u32,
+/// amount of 2π.
+fn turn<'a>(
+    revolve: &'a Revolve,
+    parameters: &ParameterPlan,
     angular: f64,
-) -> Result<OwnedParameter, &'static str> {
+) -> Result<Turn<'a>, &'static str> {
+    const NOT_AN_ANGLE: &str = "its angle parameter is not written as an angle";
     let Some(Span::Between { start, end }) = &revolve.span else {
         return Err(NOT_FULL_TURN);
     };
     if !matches!(start.as_ref(), Limit::AtOrigin) {
         return Err(NOT_FULL_TURN);
     }
-    let full_turn = |parameters: &mut ParameterPlan| {
-        parameters.owned(ordinal, FULL_TURN.to_owned(), UnitSymbol::Deg, TAU, false)
-    };
     match end.as_ref() {
-        Limit::ThroughAll => Ok(full_turn(parameters)),
+        Limit::ThroughAll => Ok(Turn::Literal),
         Limit::Amount(Dimension::Literal(angle)) if (angle.get() - TAU).abs() <= angular => {
-            Ok(full_turn(parameters))
+            Ok(Turn::Literal)
         }
         Limit::Amount(Dimension::Parameter(parameter)) => {
             let value = parameters
                 .value(parameter, Quantity::ANGLE)
-                .ok_or("its angle parameter is not written as an angle")?;
+                .ok_or(NOT_AN_ANGLE)?;
             if (value - TAU).abs() > angular {
                 return Err(NOT_FULL_TURN);
             }
-            if let Some(claimed) = parameters.claim(parameter, Quantity::ANGLE, ordinal) {
-                return Ok(claimed);
-            }
-            let named = parameters
-                .name(parameter)
-                .ok_or("its angle parameter is not written as an angle")?
-                .to_owned();
-            Ok(parameters.owned(ordinal, named, UnitSymbol::Deg, TAU, true))
+            let named = parameters.name(parameter).ok_or(NOT_AN_ANGLE)?;
+            Ok(Turn::Parameter(parameter, named.to_owned()))
         }
         _ => Err(NOT_FULL_TURN),
     }
@@ -483,61 +498,50 @@ struct Faces<'a> {
 }
 
 impl<'a> Faces<'a> {
-    fn new(target: &'a CadIr, body: &BodyId, linear: f64, angular: f64) -> Self {
-        let geometry = &target.geometry;
-        let children = geometry.child_lists();
-        let surfaces = geometry
-            .surfaces
-            .iter()
-            .map(|surface| (&surface.id, surface))
-            .collect::<HashMap<_, _>>();
-        let mut shapes = Vec::new();
-        for region in children.stated_body_regions(body) {
-            for shell in region.stated_shells() {
-                for face in children.stated_shell_faces(shell) {
-                    let sign = match face.sense {
-                        Sense::Forward => 1.0,
-                        Sense::Reversed => -1.0,
-                    };
-                    let shape = match surfaces
-                        .get(&face.surface)
-                        .and_then(|surface| surface.geometry.solved())
+    fn new(bodies: &BodyFaces<'a>, body: &BodyId, linear: f64, angular: f64) -> Self {
+        let shapes = bodies
+            .of(body)
+            .into_iter()
+            .map(|(face, surface)| {
+                let sign = match face.sense {
+                    Sense::Forward => 1.0,
+                    Sense::Reversed => -1.0,
+                };
+                let shape = match surface {
+                    Some(SolvedSurfaceGeometry::Plane(plane)) => Shape::Plane {
+                        origin: point(plane.origin().get()),
+                        normal: scale(vector(plane.frame().axis().as_raw()), sign),
+                    },
+                    Some(SolvedSurfaceGeometry::Cylinder(cylinder)) => Shape::Cylinder {
+                        origin: point(cylinder.origin().get()),
+                        axis: vector(cylinder.frame().axis().as_raw()),
+                        radius: cylinder.radius().get(),
+                    },
+                    Some(SolvedSurfaceGeometry::Cone(cone))
+                        if (cone.ratio().get() - 1.0).abs() <= angular =>
                     {
-                        Some(SolvedSurfaceGeometry::Plane(plane)) => Shape::Plane {
-                            origin: point(plane.origin().get()),
-                            normal: scale(vector(plane.frame().axis().as_raw()), sign),
-                        },
-                        Some(SolvedSurfaceGeometry::Cylinder(cylinder)) => Shape::Cylinder {
-                            origin: point(cylinder.origin().get()),
-                            axis: vector(cylinder.frame().axis().as_raw()),
-                            radius: cylinder.radius().get(),
-                        },
-                        Some(SolvedSurfaceGeometry::Cone(cone))
-                            if (cone.ratio().get() - 1.0).abs() <= angular =>
-                        {
-                            Shape::Cone {
-                                origin: point(cone.origin().get()),
-                                axis: vector(cone.frame().axis().as_raw()),
-                                radius: cone.radius().get(),
-                                slope: cone.half_angle().get().portable_tan(),
-                            }
+                        Shape::Cone {
+                            origin: point(cone.origin().get()),
+                            axis: vector(cone.frame().axis().as_raw()),
+                            radius: cone.radius().get(),
+                            slope: cone.half_angle().get().portable_tan(),
                         }
-                        Some(SolvedSurfaceGeometry::Sphere(sphere)) => Shape::Sphere {
-                            center: point(sphere.center().get()),
-                            radius: sphere.radius().get().abs(),
-                        },
-                        Some(SolvedSurfaceGeometry::Torus(torus)) => Shape::Torus {
-                            center: point(torus.center().get()),
-                            axis: vector(torus.frame().axis().as_raw()),
-                            major: torus.major_radius().get(),
-                            minor: torus.minor_radius().get().abs(),
-                        },
-                        _ => Shape::Other,
-                    };
-                    shapes.push((&face.id, shape));
-                }
-            }
-        }
+                    }
+                    Some(SolvedSurfaceGeometry::Sphere(sphere)) => Shape::Sphere {
+                        center: point(sphere.center().get()),
+                        radius: sphere.radius().get().abs(),
+                    },
+                    Some(SolvedSurfaceGeometry::Torus(torus)) => Shape::Torus {
+                        center: point(torus.center().get()),
+                        axis: vector(torus.frame().axis().as_raw()),
+                        major: torus.major_radius().get(),
+                        minor: torus.minor_radius().get().abs(),
+                    },
+                    _ => Shape::Other,
+                };
+                (&face.id, shape)
+            })
+            .collect();
         Self {
             shapes,
             linear,

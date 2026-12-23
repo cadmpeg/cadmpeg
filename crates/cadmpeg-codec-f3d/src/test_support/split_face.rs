@@ -1,9 +1,10 @@
+use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
+use crate::records::identity::{Located, ReferenceRun};
 use crate::test_support::{lp_ascii, lp_utf16};
 
 pub(crate) fn assert_native_scope(scope: &crate::records::feature::scope::DesignParameterScope) {
     use crate::records::decal::DesignRecordHeader;
     use crate::records::entity_header::{BaseTypeGuid, SegmentType, SegmentTypeData};
-    use crate::records::identity::ReferenceRun;
     let stream = crate::ids::native_stream(&scope.id).unwrap_or(crate::ids::DEFAULT_STREAM);
     let mut document = cadmpeg_ir::examples::unit_cube().unwrap();
     {
@@ -119,4 +120,28 @@ pub(crate) fn metadata(
         }
     }
     bytes
+}
+
+/// A Split Face scope that has its frame and one reference but no operation.
+pub(crate) fn split_face_scope() -> DesignParameterScope {
+    let mut scope = DesignParameterScope::empty(
+        "f3d:Design/BulkStream.dat:design-parameter-scope#1",
+        DesignFeatureKind::SplitFace,
+        1,
+    );
+    scope
+        .try_edit(|draft| {
+            draft.byte_offset = 0;
+            draft.frame_length = 408;
+            draft.reference_count_offset = 120;
+            draft.reference_members = ReferenceRun::located(vec![Located {
+                value: 9,
+                offset: 125,
+            }]);
+            draft.kind_offset = 143;
+            draft.feature_ordinal_offset = 330;
+            draft.paired_byte_offset = 408;
+        })
+        .unwrap();
+    scope
 }

@@ -15,6 +15,7 @@ use super::super::unique_profile_point_line_pair;
 use super::super::unique_repaired_profile_line_angle_pair;
 use super::super::unique_repaired_profile_line_distance_pair;
 use super::super::unique_repaired_profile_point_line_pair;
+use super::dimension_parameter;
 use crate::design_read::parameters::{Parameter, ParameterValue};
 use crate::design_read::relations::{SketchConstraintDefinitionInput, SketchLocus};
 use crate::design_read::sketches::{SketchEntity, SketchGeometry, SketchGeometryDefinition};
@@ -26,11 +27,13 @@ use crate::resolved_features::typed_relations::binary_relation_matches_evaluated
 use crate::resolved_features::typed_relations::marker_relation_contradicts_geometry;
 use crate::resolved_features::typed_relations::typed_marker_relation_definition_in_sketch;
 use crate::resolved_features::typed_relations::unique_axis_aligned_linked_loci;
+use crate::test_support::design::{line_entity, point_entity};
+use crate::test_support::sketch_records::marker_links;
 use cadmpeg_ir::design::ids::{FeatureId, ParameterId};
 use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
 use cadmpeg_ir::math::Point2;
 use cadmpeg_ir::scalar::{Angle, Length};
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::HashMap;
 
 #[test]
 fn binary_relations_require_matching_evaluated_geometry() {
@@ -218,13 +221,7 @@ fn locus_relations_require_matching_evaluated_geometry() {
     );
     let mut arc_angle = marker("arc-angle", None);
     arc_angle.reclassify(SketchInputKind::Relation(SketchRelationKind::ArcAngle90));
-    arc_angle.links = crate::records::SketchInputLinks::new(
-        0,
-        vec![SketchInputLink {
-            local_id: 4,
-            entity_ref: arc_marker.id().to_string(),
-        }],
-    );
+    arc_angle.links = marker_links(0, &[(4, arc_marker.id())]);
     let mut symmetric = marker("symmetric", None);
     symmetric.reclassify(SketchInputKind::Relation(SketchRelationKind::Symmetric));
     symmetric.links = crate::records::SketchInputLinks::new(
@@ -498,28 +495,11 @@ fn locus_relations_require_matching_evaluated_geometry() {
 #[test]
 fn distance_pair_fallback_requires_one_pair_in_the_complete_sketch() {
     let sketch = SketchId::mint("synthetic:test:id#sketch").unwrap();
-    let point = |id: &str, u: f64, v: f64| {
-        SketchEntity::new(
-            SketchEntityId::mint(id).unwrap(),
-            sketch.clone(),
-            SketchGeometry::try_from(SketchGeometryDefinition::Point {
-                position: Point2::new(u, v),
-            })
-            .unwrap(),
-        )
-    };
+    let point = |id: &str, u: f64, v: f64| point_entity(id, &sketch, Point2::new(u, v));
     let parameter = Parameter {
         id: ParameterId::mint("synthetic:test:id#distance").expect("identity grammar"),
         owner: Some(FeatureId::mint("synthetic:test:id#feature").expect("identity grammar")),
-        ordinal: 0,
-        name: "D1".into(),
-        expression: "5mm".into(),
-        display: None,
-        value: Some(ParameterValue::Length(Length::new(5.0).unwrap())),
-        dependencies: Vec::new(),
-        properties: BTreeMap::new(),
-        pmi: None,
-        native_ref: None,
+        ..dimension_parameter("5mm", ParameterValue::Length(Length::new(5.0).unwrap()))
     };
     let first = point("synthetic:test:id#first", 0.0, 0.0);
     let coincident_first = point("synthetic:test:id#z-coincident-first", 0.0, 0.0);
@@ -556,31 +536,14 @@ fn distance_pair_fallback_requires_one_pair_in_the_complete_sketch() {
 #[test]
 fn axis_distance_fallback_requires_one_pair_in_the_complete_sketch() {
     let sketch = SketchId::mint("synthetic:test:id#sketch").unwrap();
-    let point = |id: &str, u: f64, v: f64| {
-        SketchEntity::new(
-            SketchEntityId::mint(id).unwrap(),
-            sketch.clone(),
-            SketchGeometry::try_from(SketchGeometryDefinition::Point {
-                position: Point2::new(u, v),
-            })
-            .unwrap(),
-        )
-    };
+    let point = |id: &str, u: f64, v: f64| point_entity(id, &sketch, Point2::new(u, v));
     let first = point("synthetic:test:id#first", 0.0, 0.0);
     let second = point("synthetic:test:id#second", 5.0, 20.0);
     let unrelated = point("synthetic:test:id#unrelated", 100.0, 100.0);
     let parameter = Parameter {
         id: ParameterId::mint("synthetic:test:id#distance").expect("identity grammar"),
         owner: Some(FeatureId::mint("synthetic:test:id#feature").expect("identity grammar")),
-        ordinal: 0,
-        name: "D1".into(),
-        expression: "5mm".into(),
-        display: None,
-        value: Some(ParameterValue::Length(Length::new(5.0).unwrap())),
-        dependencies: Vec::new(),
-        properties: BTreeMap::new(),
-        pmi: None,
-        native_ref: None,
+        ..dimension_parameter("5mm", ParameterValue::Length(Length::new(5.0).unwrap()))
     };
     let first_locus = SketchLocus::Entity(first.id().clone());
     let second_locus = SketchLocus::Entity(second.id().clone());
@@ -615,13 +578,7 @@ fn axis_distance_fallback_requires_one_pair_in_the_complete_sketch() {
 #[test]
 fn line_distance_fallback_requires_one_parallel_pair_in_the_complete_sketch() {
     let sketch = SketchId::mint("synthetic:test:id#sketch").unwrap();
-    let line = |id: &str, start: Point2, end: Point2| {
-        SketchEntity::new(
-            SketchEntityId::mint(id).unwrap(),
-            sketch.clone(),
-            SketchGeometry::try_from(SketchGeometryDefinition::Line { start, end }).unwrap(),
-        )
-    };
+    let line = |id: &str, start: Point2, end: Point2| line_entity(id, &sketch, start, end);
     let first = line(
         "synthetic:test:id#first",
         Point2::new(0.0, 0.0),
@@ -640,15 +597,7 @@ fn line_distance_fallback_requires_one_parallel_pair_in_the_complete_sketch() {
     let parameter = Parameter {
         id: ParameterId::mint("synthetic:test:id#distance").expect("identity grammar"),
         owner: Some(FeatureId::mint("synthetic:test:id#feature").expect("identity grammar")),
-        ordinal: 0,
-        name: "D1".into(),
-        expression: "5mm".into(),
-        display: None,
-        value: Some(ParameterValue::Length(Length::new(5.0).unwrap())),
-        dependencies: Vec::new(),
-        properties: BTreeMap::new(),
-        pmi: None,
-        native_ref: None,
+        ..dimension_parameter("5mm", ParameterValue::Length(Length::new(5.0).unwrap()))
     };
     let entities = [first.clone(), second.clone(), unrelated.clone()];
     assert_eq!(
@@ -741,13 +690,7 @@ fn line_distance_fallback_requires_one_parallel_pair_in_the_complete_sketch() {
 #[test]
 fn line_angle_fallback_requires_one_pair_in_the_complete_sketch() {
     let sketch = SketchId::mint("synthetic:test:id#sketch").unwrap();
-    let line = |id: &str, start: Point2, end: Point2| {
-        SketchEntity::new(
-            SketchEntityId::mint(id).unwrap(),
-            sketch.clone(),
-            SketchGeometry::try_from(SketchGeometryDefinition::Line { start, end }).unwrap(),
-        )
-    };
+    let line = |id: &str, start: Point2, end: Point2| line_entity(id, &sketch, start, end);
     let horizontal = line(
         "synthetic:test:id#horizontal",
         Point2::new(0.0, 0.0),
@@ -766,17 +709,10 @@ fn line_angle_fallback_requires_one_pair_in_the_complete_sketch() {
     let parameter = Parameter {
         id: ParameterId::mint("synthetic:test:id#angle").expect("identity grammar"),
         owner: Some(FeatureId::mint("synthetic:test:id#feature").expect("identity grammar")),
-        ordinal: 0,
-        name: "D1".into(),
-        expression: "90deg".into(),
-        display: None,
-        value: Some(ParameterValue::Angle(
-            Angle::new(std::f64::consts::FRAC_PI_2).unwrap(),
-        )),
-        dependencies: Vec::new(),
-        properties: BTreeMap::new(),
-        pmi: None,
-        native_ref: None,
+        ..dimension_parameter(
+            "90deg",
+            ParameterValue::Angle(Angle::new(std::f64::consts::FRAC_PI_2).unwrap()),
+        )
     };
     let entities = [horizontal.clone(), vertical.clone(), diagonal.clone()];
     assert_eq!(
@@ -868,21 +804,8 @@ fn line_angle_fallback_requires_one_pair_in_the_complete_sketch() {
 #[test]
 fn point_line_fallback_requires_one_pair_in_the_complete_sketch() {
     let sketch = SketchId::mint("synthetic:test:id#sketch").unwrap();
-    let point = SketchEntity::new(
-        SketchEntityId::mint("synthetic:test:id#point").unwrap(),
-        sketch.clone(),
-        SketchGeometry::try_from(SketchGeometryDefinition::Point {
-            position: Point2::new(0.0, 5.0),
-        })
-        .unwrap(),
-    );
-    let line = |id: &str, start: Point2, end: Point2| {
-        SketchEntity::new(
-            SketchEntityId::mint(id).unwrap(),
-            sketch.clone(),
-            SketchGeometry::try_from(SketchGeometryDefinition::Line { start, end }).unwrap(),
-        )
-    };
+    let point = point_entity("synthetic:test:id#point", &sketch, Point2::new(0.0, 5.0));
+    let line = |id: &str, start: Point2, end: Point2| line_entity(id, &sketch, start, end);
     let horizontal = line(
         "synthetic:test:id#horizontal",
         Point2::new(0.0, 0.0),
@@ -896,15 +819,7 @@ fn point_line_fallback_requires_one_pair_in_the_complete_sketch() {
     let parameter = Parameter {
         id: ParameterId::mint("synthetic:test:id#distance").expect("identity grammar"),
         owner: Some(FeatureId::mint("synthetic:test:id#feature").expect("identity grammar")),
-        ordinal: 0,
-        name: "D1".into(),
-        expression: "5mm".into(),
-        display: None,
-        value: Some(ParameterValue::Length(Length::new(5.0).unwrap())),
-        dependencies: Vec::new(),
-        properties: BTreeMap::new(),
-        pmi: None,
-        native_ref: None,
+        ..dimension_parameter("5mm", ParameterValue::Length(Length::new(5.0).unwrap()))
     };
     let point_locus = SketchLocus::Entity(point.id().clone());
     let entities = [point.clone(), horizontal.clone(), unrelated.clone()];
@@ -966,13 +881,10 @@ fn point_line_fallback_requires_one_pair_in_the_complete_sketch() {
         None
     );
 
-    let unrelated_point = SketchEntity::new(
-        SketchEntityId::mint("synthetic:test:id#unrelated-point").unwrap(),
-        point.sketch.clone(),
-        SketchGeometry::try_from(SketchGeometryDefinition::Point {
-            position: Point2::new(20.0, 25.0),
-        })
-        .unwrap(),
+    let unrelated_point = point_entity(
+        "synthetic:test:id#unrelated-point",
+        &point.sketch,
+        Point2::new(20.0, 25.0),
     )
     .with_construction(point.construction)
     .with_native_ref(point.native_ref.clone())
@@ -1011,16 +923,7 @@ fn point_line_fallback_requires_one_pair_in_the_complete_sketch() {
 #[test]
 fn axis_relation_fallback_requires_one_aligned_locus_in_the_complete_sketch() {
     let sketch = SketchId::mint("synthetic:test:id#sketch").unwrap();
-    let point = |id: &str, u: f64, v: f64| {
-        SketchEntity::new(
-            SketchEntityId::mint(id).unwrap(),
-            sketch.clone(),
-            SketchGeometry::try_from(SketchGeometryDefinition::Point {
-                position: Point2::new(u, v),
-            })
-            .unwrap(),
-        )
-    };
+    let point = |id: &str, u: f64, v: f64| point_entity(id, &sketch, Point2::new(u, v));
     let first_entity = point("synthetic:test:id#first-entity", 1.0, 2.0);
     let second_entity = point("synthetic:test:id#second-entity", 4.0, 2.0);
     let unrelated = point("synthetic:test:id#unrelated", 8.0, 9.0);
@@ -1031,23 +934,7 @@ fn axis_relation_fallback_requires_one_aligned_locus_in_the_complete_sketch() {
     relation.reclassify(SketchInputKind::Relation(SketchRelationKind::Horizontal));
     relation = relation.with_test_identity(relation.object_index(), Some(7));
     relation = relation.with_test_identity(Some(7), relation.local_id());
-    relation.links = crate::records::SketchInputLinks::new(
-        0,
-        vec![
-            SketchInputLink {
-                local_id: 7,
-                entity_ref: collision.id().to_string(),
-            },
-            SketchInputLink {
-                local_id: 1,
-                entity_ref: first.id().to_string(),
-            },
-            SketchInputLink {
-                local_id: 2,
-                entity_ref: second.id().to_string(),
-            },
-        ],
-    );
+    relation.links = marker_links(0, &[(7, collision.id()), (1, first.id()), (2, second.id())]);
     let markers = HashMap::from([
         (first.id(), &first),
         (second.id(), &second),
@@ -1059,7 +946,6 @@ fn axis_relation_fallback_requires_one_aligned_locus_in_the_complete_sketch() {
     )]);
     assert_eq!(
         unique_axis_aligned_linked_loci(
-            &cadmpeg_core::decode::test_support::service_decode_context(),
             &relation,
             &sketch,
             &[
@@ -1070,8 +956,7 @@ fn axis_relation_fallback_requires_one_aligned_locus_in_the_complete_sketch() {
             &markers,
             &loci,
             ProfileAxis::U,
-        )
-        .unwrap(),
+        ),
         Some(vec![
             SketchLocus::Entity(first_entity.id().clone()),
             SketchLocus::Entity(second_entity.id().clone()),
@@ -1081,15 +966,13 @@ fn axis_relation_fallback_requires_one_aligned_locus_in_the_complete_sketch() {
     let ambiguous = point("synthetic:test:id#ambiguous", 6.0, 2.0);
     assert_eq!(
         unique_axis_aligned_linked_loci(
-            &cadmpeg_core::decode::test_support::service_decode_context(),
             &relation,
             &sketch,
             &[first_entity, second_entity, unrelated, ambiguous],
             &markers,
             &loci,
             ProfileAxis::U,
-        )
-        .unwrap(),
+        ),
         None
     );
 }
@@ -1100,19 +983,7 @@ fn fixed_relation_ignores_self_identifying_geometry_link() {
     relation.reclassify(SketchInputKind::Relation(SketchRelationKind::Fixed));
     relation = relation.with_test_identity(relation.object_index(), Some(7));
     relation = relation.with_test_identity(Some(7), relation.local_id());
-    relation.links = crate::records::SketchInputLinks::new(
-        0,
-        vec![
-            SketchInputLink {
-                local_id: 7,
-                entity_ref: "collision".into(),
-            },
-            SketchInputLink {
-                local_id: 2,
-                entity_ref: "point".into(),
-            },
-        ],
-    );
+    relation.links = marker_links(0, &[(7, "collision"), (2, "point")]);
     let mut collision = marker("collision", Some([3.0, 4.0]));
     collision.reclassify(SketchInputKind::Point);
     let mut point = marker("point", Some([1.0, 2.0]));
@@ -1180,22 +1051,9 @@ fn relation_line_identity_ignores_self_identifying_geometry_link() {
     relation.reclassify(SketchInputKind::Relation(SketchRelationKind::Distance));
     relation = relation.with_test_identity(relation.object_index(), Some(7));
     relation = relation.with_test_identity(Some(7), relation.local_id());
-    relation.links = crate::records::SketchInputLinks::new(
+    relation.links = marker_links(
         0,
-        vec![
-            SketchInputLink {
-                local_id: 7,
-                entity_ref: "collision".into(),
-            },
-            SketchInputLink {
-                local_id: 1,
-                entity_ref: "first-marker".into(),
-            },
-            SketchInputLink {
-                local_id: 2,
-                entity_ref: "second-marker".into(),
-            },
-        ],
+        &[(7, "collision"), (1, "first-marker"), (2, "second-marker")],
     );
     let collision = marker("collision", Some([8.0, 9.0]));
     let first_marker = marker("first-marker", Some([0.0, 0.0]));
@@ -1233,13 +1091,7 @@ fn relation_line_identity_ignores_self_identifying_geometry_link() {
 #[test]
 fn linked_locus_disambiguates_a_coordinate_collision() {
     let mut ambiguous = marker("ambiguous", None);
-    ambiguous.links = crate::records::SketchInputLinks::new(
-        0,
-        vec![SketchInputLink {
-            local_id: 2,
-            entity_ref: "linked".into(),
-        }],
-    );
+    ambiguous.links = marker_links(0, &[(2, "linked")]);
     let linked = marker("linked", None);
     let markers = HashMap::from([(ambiguous.id(), &ambiguous), (linked.id(), &linked)]);
     let expected = SketchLocus::Start(SketchEntityId::mint("synthetic:test:id#line-a").unwrap());
@@ -1255,14 +1107,7 @@ fn linked_locus_disambiguates_a_coordinate_collision() {
     ]);
 
     assert_eq!(
-        resolved_marker_locus(
-            &cadmpeg_core::decode::test_support::service_decode_context(),
-            ambiguous.id(),
-            &markers,
-            &loci,
-            &mut HashSet::new()
-        )
-        .unwrap(),
+        resolved_marker_locus(ambiguous.id(), &markers, &loci,),
         Some(expected)
     );
     assert_eq!(
@@ -1281,28 +1126,10 @@ fn linked_locus_disambiguates_a_coordinate_collision() {
 #[test]
 fn point_handle_does_not_inherit_a_constraint_sibling_locus() {
     let mut point = marker("point", None);
-    point.links = crate::records::SketchInputLinks::new(
-        0,
-        vec![SketchInputLink {
-            local_id: 0,
-            entity_ref: "relation".into(),
-        }],
-    );
+    point.links = marker_links(0, &[(0, "relation")]);
     let mut relation = marker("relation", None);
     relation.reclassify(SketchInputKind::Relation(SketchRelationKind::Distance));
-    relation.links = crate::records::SketchInputLinks::new(
-        0,
-        vec![
-            SketchInputLink {
-                local_id: 1,
-                entity_ref: point.id().to_string(),
-            },
-            SketchInputLink {
-                local_id: 3,
-                entity_ref: "known".into(),
-            },
-        ],
-    );
+    relation.links = marker_links(0, &[(1, point.id()), (3, "known")]);
     let known = marker("known", None);
     let markers = HashMap::from([
         (point.id(), &point),
@@ -1316,15 +1143,58 @@ fn point_handle_does_not_inherit_a_constraint_sibling_locus() {
         )],
     )]);
 
-    assert_eq!(
-        resolved_marker_locus(
-            &cadmpeg_core::decode::test_support::service_decode_context(),
-            point.id(),
-            &markers,
-            &loci,
-            &mut HashSet::new()
-        )
-        .unwrap(),
-        None
-    );
+    assert_eq!(resolved_marker_locus(point.id(), &markers, &loci,), None);
+}
+
+/// The locus of the first marker of 40 layers of two markers, where each
+/// marker links to both markers of the next layer, and also to the first
+/// marker when `cyclic`. The markers of the last layer have the loci `last`.
+fn layered_locus(cyclic: bool, last: [SketchLocus; 2]) -> Option<SketchLocus> {
+    const LAYERS: usize = 40;
+    let id = |layer: usize, side: usize| format!("marker-{layer}-{side}");
+    let mut layered = Vec::new();
+    for layer in 0..LAYERS {
+        for side in 0..2 {
+            let mut entry = marker(&id(layer, side), None);
+            if layer + 1 < LAYERS {
+                entry.links = crate::records::SketchInputLinks::new(
+                    0,
+                    cyclic
+                        .then(|| id(0, 0))
+                        .into_iter()
+                        .chain((0..2).map(|next| id(layer + 1, next)))
+                        .map(|entity_ref| SketchInputLink {
+                            local_id: 2,
+                            entity_ref,
+                        })
+                        .collect(),
+                );
+            }
+            layered.push(entry);
+        }
+    }
+    let markers = layered
+        .iter()
+        .map(|entry| (entry.id(), entry))
+        .collect::<HashMap<_, _>>();
+    let loci = last
+        .into_iter()
+        .enumerate()
+        .map(|(side, locus)| (id(LAYERS - 1, side), vec![locus]))
+        .collect::<HashMap<_, _>>();
+    resolved_marker_locus(&id(0, 0), &markers, &loci)
+}
+
+#[test]
+fn layered_marker_links_resolve_to_their_only_locus() {
+    let locus = |name: &str| {
+        SketchLocus::Start(SketchEntityId::mint(format!("synthetic:test:id#{name}")).unwrap())
+    };
+    for cyclic in [false, true] {
+        assert_eq!(
+            layered_locus(cyclic, [locus("a"), locus("a")]),
+            Some(locus("a"))
+        );
+        assert_eq!(layered_locus(cyclic, [locus("a"), locus("b")]), None);
+    }
 }

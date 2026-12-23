@@ -8,18 +8,20 @@ use std::sync::Arc;
 
 use cadmpeg_core::decode::{u64_from_index, ResourceLimits};
 
-use super::super::states::{apply_map, reach_counted, record_ref_id, topology_arenas, State};
+use super::super::states::{apply_map, reach_counted, State};
 use super::super::EditError;
 use super::{ResolvedState, StateResolutionError};
 use crate::design::evaluation::{StateBase, StateDelta};
 use crate::design::ids::EvaluationId;
 use crate::design::names::NameEntry;
-use crate::design::refs::{EntityRef, Position};
+use crate::design::refs::{EntityRef, Position, RecordRef};
 use crate::design::selection::OccurrencePath;
 use crate::document::Topology;
 use crate::ids::{BodyId, OccurrenceId, ProductDefinitionId};
 use crate::index::identities::FastBuildHasher;
+use crate::products::ProductDefinition;
 use crate::schema::ArenaRecord;
+use crate::topology_arenas;
 use crate::transform::Transform;
 use crate::CadIr;
 
@@ -289,6 +291,12 @@ macro_rules! shared_topology_impl {
                 }
             }
 
+            fn from_topology(topology: Topology) -> Self {
+                Self {
+                    $($field: SharedArena::from_vec(topology.$field),)*
+                }
+            }
+
             fn select_where(topology: &Topology, mut keep: impl FnMut(&str) -> bool) -> Self {
                 let mut selected = Self::default();
                 $(
@@ -377,6 +385,17 @@ impl SharedState {
         }
     }
 
+    fn from_state(state: State) -> Self {
+        Self {
+            records: SharedTopology::from_topology(state.records),
+            names: Arc::new(state.names),
+            owners: Arc::new(state.owners),
+            members: Arc::new(state.members),
+            instance_bodies: Arc::new(state.instance_bodies),
+            poses: Arc::new(state.poses),
+        }
+    }
+
     fn to_state(&self) -> State {
         State {
             records: self.records.to_topology(),
@@ -418,7 +437,7 @@ impl WorkingState {
     fn apply(&mut self, delta: &StateDelta, stats: &mut ResolverStats) {
         stats.applied_deltas += 1;
         if !delta.removed.is_empty() {
-            let drop_ids: Vec<&str> = delta.removed.iter().map(record_ref_id).collect();
+            let drop_ids: Vec<&str> = delta.removed.iter().map(RecordRef::id).collect();
             let drop_set = (drop_ids.len() > 2).then(|| {
                 let mut set =
                     HashSet::with_capacity_and_hasher(drop_ids.len(), FastBuildHasher::default());
@@ -459,6 +478,20 @@ impl WorkingState {
             apply_map(Arc::make_mut(&mut self.shared.poses), &delta.poses);
         }
     }
+}
+
+/// `state` with `deltas` applied in order. The arenas keep their identity
+/// indexes from one delta to the next.
+pub(in crate::design::edit) fn apply_chain<'d>(
+    state: State,
+    deltas: impl Iterator<Item = &'d StateDelta>,
+) -> State {
+    let mut working = WorkingState::from_shared(SharedState::from_state(state));
+    let mut stats = ResolverStats::default();
+    for delta in deltas {
+        working.apply(delta, &mut stats);
+    }
+    working.shared.into_state()
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -1417,16 +1450,8 @@ impl<'a> EvaluationResolver<'a> {
     ) -> &HashMap<&'a BodyId, &'a ProductDefinitionId, FastBuildHasher> {
         let ir = self.ir;
         let hashed = &mut self.stats.hashed_identities;
-        self.body_owners.get_or_insert_with(|| {
-            let mut owners = HashMap::with_hasher(FastBuildHasher::default());
-            for definition in &ir.model.product_definitions {
-                for body in &definition.bodies {
-                    *hashed += 1;
-                    owners.entry(body).or_insert(&definition.id);
-                }
-            }
-            owners
-        })
+        self.body_owners
+            .get_or_insert_with(|| first_owners(ir, hashed, |definition| &definition.bodies))
     }
 
     fn ensure_occurrence_owners(
@@ -1434,16 +1459,8 @@ impl<'a> EvaluationResolver<'a> {
     ) -> &HashMap<&'a OccurrenceId, &'a ProductDefinitionId, FastBuildHasher> {
         let ir = self.ir;
         let hashed = &mut self.stats.hashed_identities;
-        self.occurrence_owners.get_or_insert_with(|| {
-            let mut owners = HashMap::with_hasher(FastBuildHasher::default());
-            for definition in &ir.model.product_definitions {
-                for occurrence in &definition.occurrences {
-                    *hashed += 1;
-                    owners.entry(occurrence).or_insert(&definition.id);
-                }
-            }
-            owners
-        })
+        self.occurrence_owners
+            .get_or_insert_with(|| first_owners(ir, hashed, |definition| &definition.occurrences))
     }
 
     fn ensure_spanned_for(&mut self, scope: &'a ProductDefinitionId) {
@@ -1508,3 +1525,20 @@ impl<'a> EvaluationResolver<'a> {
 
 #[cfg(test)]
 mod tests;
+
+/// Maps each member to the first definition that lists it, and counts the
+/// memberships that were hashed.
+fn first_owners<'a, K: Eq + std::hash::Hash>(
+    ir: &'a CadIr,
+    hashed: &mut usize,
+    members: impl Fn(&'a ProductDefinition) -> &'a [K],
+) -> HashMap<&'a K, &'a ProductDefinitionId, FastBuildHasher> {
+    let mut owners = HashMap::with_hasher(FastBuildHasher::default());
+    for definition in &ir.model.product_definitions {
+        for member in members(definition) {
+            *hashed += 1;
+            owners.entry(member).or_insert(&definition.id);
+        }
+    }
+    owners
+}

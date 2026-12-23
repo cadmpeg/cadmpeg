@@ -91,13 +91,7 @@ fn transition_geometry_requires_matching_record_type_and_prefix() {
 }
 
 fn named(name: &str, tokens: Vec<Token>) -> Record {
-    Record {
-        index: 1,
-        name: name.into(),
-        tokens: tokens.into(),
-        offset: 0,
-        len: 0,
-    }
+    cadmpeg_asm::test_support::sab::record(1, name, tokens)
 }
 
 fn free_edge(coedge: i64) -> Record {

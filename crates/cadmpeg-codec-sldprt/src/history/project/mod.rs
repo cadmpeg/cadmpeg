@@ -8,7 +8,7 @@ use cadmpeg_ir::design::ids::{ConfigurationId, FeatureId, ParameterId};
 use cadmpeg_ir::ids::{AttributeId, PmiId};
 use cadmpeg_ir::pmi::{PmiAnnotation, PmiDefinition, Presentation, PresentationForm};
 use std::collections::{BTreeMap, HashMap, HashSet};
-use std::fmt::{self, Write};
+use std::fmt;
 
 use crate::history::classify::{is_custom_property, is_note, HistoryMetadata};
 use crate::records::FeatureSource;
@@ -113,23 +113,7 @@ struct EncodedNativeKey<'a>(&'a str);
 
 impl fmt::Display for EncodedNativeKey<'_> {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        const HEX: &[u8; 16] = b"0123456789ABCDEF";
-        if self.0.is_empty() {
-            return formatter.write_str("%EMPTY");
-        }
-        for character in self.0.chars() {
-            if character == '%' || character == '#' || character.is_whitespace() {
-                let mut buffer = [0u8; 4];
-                for byte in character.encode_utf8(&mut buffer).as_bytes() {
-                    formatter.write_str("%")?;
-                    formatter.write_char(char::from(HEX[usize::from(byte >> 4)]))?;
-                    formatter.write_char(char::from(HEX[usize::from(byte & 0x0f)]))?;
-                }
-            } else {
-                formatter.write_char(character)?;
-            }
-        }
-        Ok(())
+        cadmpeg_ir::ids::IdentityKey::write_key_text(formatter, self.0)
     }
 }
 

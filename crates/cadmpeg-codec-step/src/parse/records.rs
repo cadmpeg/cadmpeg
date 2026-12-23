@@ -68,6 +68,7 @@ impl Records {
         self.entries.iter().map(pair)
     }
 
+    #[cfg(test)]
     pub(crate) fn keys(&self) -> impl DoubleEndedIterator<Item = &u64> + ExactSizeIterator {
         self.entries.iter().map(|(id, _)| id)
     }
@@ -233,11 +234,6 @@ impl RecordTable {
         self.position(id).is_some()
     }
 
-    pub(super) fn get(&self, id: u64) -> Option<&RawRecord> {
-        let position = self.position(id)?;
-        Some(&self.records.entries[position].1)
-    }
-
     pub(super) fn get_mut(&mut self, id: u64) -> Option<&mut RawRecord> {
         let position = self.position(id)?;
         Some(&mut self.records.entries[position].1)
@@ -383,11 +379,12 @@ mod tests {
     fn with_context(
         build: impl FnOnce(&DecodeContext<'_>) -> Result<Records, CodecError>,
     ) -> Records {
-        let arena = cadmpeg_core::decode::DecodeArena::new();
-        let policy = cadmpeg_core::decode::DecodePolicy::default();
-        let (ctx, _) = DecodeContext::from_root_bytes(b"", &arena, &policy)
-            .expect("empty root fits the test policy");
-        build(&ctx).expect("small record table")
+        cadmpeg_core::decode::test_support::with_decode_context(
+            b"",
+            &cadmpeg_core::decode::DecodePolicy::default(),
+            build,
+        )
+        .expect("small record table")
     }
 
     #[test]

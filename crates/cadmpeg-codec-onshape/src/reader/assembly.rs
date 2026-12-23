@@ -888,8 +888,8 @@ pub(super) fn merge_design(
         ($($field:ident),* $(,)?) => {{
             let cadmpeg_ir::document::Design { $(mut $field,)* names } = source;
             $(target.$field.append(&mut $field);)*
-            let mut combined = target.names.entries().clone();
-            combined.extend(names.entries().iter().map(|(entity, name)| (entity.clone(), name.clone())));
+            let mut combined = std::mem::take(&mut target.names).into_entries();
+            combined.extend(names.into_entries());
             target.names = combined.into();
         }};
     }
@@ -1512,12 +1512,63 @@ impl Structure<'_, '_> {
             }) {
                 self.report.push_coded(&native, OnshapeLossCode::ExternalReferenceMismatch, "fetched reference version, configuration or final part identity does not match");
             }
+            let diagnostic_key = if local_document {
+                eid
+            } else {
+                fetched
+                    .or_else(|| {
+                        super::external::entries(self.index.manifest).find_map(|(entry, prefix)| {
+                            (entry.get("documentId") == instance.get("documentId")
+                                && entry.get("elementId") == instance.get("elementId"))
+                            .then_some(prefix)
+                        })
+                    })
+                    .unwrap_or(eid)
+            };
+            // A local final body is keyed by the name of its part record, a fetched one by part id.
+            let bound = if local_document {
+                name.and_then(|name| self.bodies.get(&(eid.to_owned(), name.to_owned())))
+            } else {
+                self.bodies
+                    .get(&(diagnostic_key.to_owned(), part_id.to_owned()))
+            };
+            let local_reason = if !pinned {
+                "the local reference names another microversion of the document"
+            } else if !default_configuration {
+                "the local reference names a configuration whose final bodies the bundle does not hold"
+            } else if part.is_none() {
+                "the local reference has no part record"
+            } else if name.is_none() {
+                "the part record of the local reference states no name"
+            } else if !unique_name {
+                "several part records of the Part Studio share the name of the local reference"
+            } else if bound.is_some() {
+                "several final bodies share the name of the local reference"
+            } else {
+                "no final body carries the name of the local reference"
+            };
             self.report.push_coded(
                 &native,
                 OnshapeLossCode::AssemblyReferenceUnresolved,
                 format!(
-                    "part identity remains unbound at the pinned default configuration; {}",
-                    index::description(instance)
+                    "Part remains unresolved; the Part Studio {}; the requested part id {}; {}.",
+                    if self.studio_infos.contains_key(diagnostic_key) {
+                        "was captured"
+                    } else {
+                        "was not captured"
+                    },
+                    if bound.is_some() {
+                        "is among its final bodies"
+                    } else if local_document && name.is_none() {
+                        "has no named part record"
+                    } else {
+                        "is not among its final bodies"
+                    },
+                    if local_document {
+                        local_reason.to_owned()
+                    } else {
+                        super::external::unresolved(self.index.manifest, instance)
+                    }
                 ),
             );
             product.unstated = Some(cadmpeg_ir::topology::Unstated::Members);

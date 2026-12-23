@@ -109,27 +109,43 @@ fn bind_faces_in_states(
     (members.as_slice()[0].clone(), losses)
 }
 
+#[track_caller]
+fn assert_binds(pick: &Picked, losses: &[LossNote], entity: EntityRef, code: F3dLossCode) {
+    assert_eq!(pick.resolved, Some(vec![entity]));
+    assert!(losses.iter().any(|loss| loss.code == code.kind()));
+}
+
+#[track_caller]
+fn assert_element_unresolved(pick: &Picked, losses: &[LossNote]) {
+    assert!(pick.resolved.is_none());
+    assert!(losses
+        .iter()
+        .any(|loss| loss.code == F3dLossCode::FeatureDatumElementUnresolved.kind()));
+}
+
+#[track_caller]
+fn assert_multiple_unresolved(pick: &Picked, losses: &[LossNote]) {
+    assert!(pick.resolved.is_none());
+    assert!(losses.iter().any(|loss| loss.code
+        == F3dLossCode::FeatureDatumElementUnresolved.kind()
+        && loss.message.contains("multiple")));
+}
+
 #[test]
 fn datum_recipe_binds_one_face_of_the_entering_state_with_an_assumption() {
     let (pick, losses) = bind(vec![7]);
-    assert_eq!(
-        pick.resolved,
-        Some(vec![EntityRef::Face(
-            FaceId::mint("f3d:brep:entity#7").unwrap()
-        )])
+    assert_binds(
+        &pick,
+        &losses,
+        EntityRef::Face(FaceId::mint("f3d:brep:entity#7").unwrap()),
+        F3dLossCode::FeatureDatumRecipeAssumed,
     );
-    assert!(losses
-        .iter()
-        .any(|loss| loss.code == F3dLossCode::FeatureDatumRecipeAssumed.kind()));
 }
 
 #[test]
 fn datum_recipe_with_several_faces_stays_native_with_a_reason() {
     let (pick, losses) = bind(vec![7, 8]);
-    assert!(pick.resolved.is_none());
-    assert!(losses.iter().any(|loss| loss.code
-        == F3dLossCode::FeatureDatumElementUnresolved.kind()
-        && loss.message.contains("multiple")));
+    assert_multiple_unresolved(&pick, &losses);
 }
 
 #[test]
@@ -145,15 +161,12 @@ fn datum_record_with_one_face_and_one_edge_stays_ambiguous() {
 #[test]
 fn datum_referenced_candidate_binds_only_in_the_entering_state() {
     let (pick, losses) = bind_faces(vec![7], true);
-    assert_eq!(
-        pick.resolved,
-        Some(vec![EntityRef::Face(
-            FaceId::mint("f3d:brep:entity#7").unwrap()
-        )])
+    assert_binds(
+        &pick,
+        &losses,
+        EntityRef::Face(FaceId::mint("f3d:brep:entity#7").unwrap()),
+        F3dLossCode::FeatureDatumReferencedFaceAssumed,
     );
-    assert!(losses
-        .iter()
-        .any(|loss| loss.code == F3dLossCode::FeatureDatumReferencedFaceAssumed.kind()));
     let (missing, _) = bind_faces(vec![99], true);
     assert!(missing.resolved.is_none());
 }
@@ -161,24 +174,18 @@ fn datum_referenced_candidate_binds_only_in_the_entering_state() {
 #[test]
 fn several_referenced_datum_candidates_stay_native() {
     let (pick, losses) = bind_faces(vec![7, 8], true);
-    assert!(pick.resolved.is_none());
-    assert!(losses.iter().any(|loss| loss.code
-        == F3dLossCode::FeatureDatumElementUnresolved.kind()
-        && loss.message.contains("multiple")));
+    assert_multiple_unresolved(&pick, &losses);
 }
 
 #[test]
 fn datum_candidates_are_filtered_by_the_entering_state() {
     let (pick, losses) = bind_faces(vec![7, 99], true);
-    assert_eq!(
-        pick.resolved,
-        Some(vec![EntityRef::Face(
-            FaceId::mint("f3d:brep:entity#7").unwrap()
-        )])
+    assert_binds(
+        &pick,
+        &losses,
+        EntityRef::Face(FaceId::mint("f3d:brep:entity#7").unwrap()),
+        F3dLossCode::FeatureDatumReferencedFaceAssumed,
     );
-    assert!(losses
-        .iter()
-        .any(|loss| loss.code == F3dLossCode::FeatureDatumReferencedFaceAssumed.kind()));
 }
 
 #[test]
@@ -315,6 +322,7 @@ fn bind_datum_vertex(
                     DesignWorkPlaneConstruction::try_new(100, Box::new([r0, r1, r2])).unwrap(),
                 ),
                 input_selections: None,
+                work_plane_entity: None,
             });
         }
         json::from_value(cadmpeg_core::json!({
@@ -381,41 +389,29 @@ fn bind_datum_vertex(
 #[test]
 fn work_plane_three_point_vertex_resolutions_bind_in_entering_state() {
     let (pick, losses) = bind_datum_vertex(false, Some(43), &[43, 44, 45]);
-    assert_eq!(
-        pick.resolved,
-        Some(vec![EntityRef::Vertex(
-            cadmpeg_ir::ids::VertexId::mint("f3d:brep:entity#43").unwrap()
-        )])
+    assert_binds(
+        &pick,
+        &losses,
+        EntityRef::Vertex(cadmpeg_ir::ids::VertexId::mint("f3d:brep:entity#43").unwrap()),
+        F3dLossCode::FeatureDatumRecipeAssumed,
     );
-    assert!(losses
-        .iter()
-        .any(|loss| loss.code == F3dLossCode::FeatureDatumRecipeAssumed.kind()));
 
     let (missing, missing_losses) = bind_datum_vertex(false, Some(43), &[99]);
-    assert!(missing.resolved.is_none());
-    assert!(missing_losses
-        .iter()
-        .any(|loss| loss.code == F3dLossCode::FeatureDatumElementUnresolved.kind()));
+    assert_element_unresolved(&missing, &missing_losses);
 }
 
 #[test]
 fn work_point_vertex_recipe_resolution_binds_in_element_value_index() {
     let (pick, losses) = bind_datum_vertex(true, Some(43), &[43]);
-    assert_eq!(
-        pick.resolved,
-        Some(vec![EntityRef::Vertex(
-            cadmpeg_ir::ids::VertexId::mint("f3d:brep:entity#43").unwrap()
-        )])
+    assert_binds(
+        &pick,
+        &losses,
+        EntityRef::Vertex(cadmpeg_ir::ids::VertexId::mint("f3d:brep:entity#43").unwrap()),
+        F3dLossCode::FeatureDatumRecipeAssumed,
     );
-    assert!(losses
-        .iter()
-        .any(|loss| loss.code == F3dLossCode::FeatureDatumRecipeAssumed.kind()));
 
     let (unresolved, unresolved_losses) = bind_datum_vertex(true, None, &[43]);
-    assert!(unresolved.resolved.is_none());
-    assert!(unresolved_losses
-        .iter()
-        .any(|loss| loss.code == F3dLossCode::FeatureDatumElementUnresolved.kind()));
+    assert_element_unresolved(&unresolved, &unresolved_losses);
 }
 
 #[test]

@@ -137,6 +137,7 @@ fn emit(definition: &FeatureDefinition) -> Vec<SectionEntity> {
                 ambiguous_segment_ids: &ambiguous,
                 complete_segment_table: table.is_complete(),
                 solved: &empty_ids,
+                retained_circle_source: None,
                 segment_geometries: &empty_solved_geometries,
                 resolved_segment_geometries: &empty_solved_geometries,
                 circle_geometries: &empty_geometries,
@@ -163,12 +164,8 @@ fn unplaced_section_keeps_local_line_and_reports_missing_model_curve() {
     let mut definition = definition(false, 3);
     definition.section_3d = Some(FeatureSection3d {
         sketch_plane_entity_id: Some(2),
-        sketch_plane_flip: None,
-        reference_planes: ReferencePlanes::Named(Vec::new()),
-        reference_plane_datum_geometry_id: None,
-        orientation: FeatureSectionOrientation::default(),
-        dimension_ids: Vec::new(),
         offset: 500,
+        ..crate::test_support::blank_section()
     });
     let segment = FeatureSegment {
         kind: FeatureSegmentKind::Line([1, 2]),
@@ -212,6 +209,7 @@ fn unplaced_section_keeps_local_line_and_reports_missing_model_curve() {
                 ambiguous_segment_ids: &empty_ids,
                 complete_segment_table: true,
                 solved: &empty_ids,
+                retained_circle_source: None,
                 segment_geometries: &geometries,
                 resolved_segment_geometries: &geometries,
                 circle_geometries: &empty_geometries,

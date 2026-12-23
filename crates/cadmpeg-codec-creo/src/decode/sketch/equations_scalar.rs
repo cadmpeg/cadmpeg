@@ -11,6 +11,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use super::super::feature_history::dimensions::{
     feature_dimension_table_complete, feature_relation_table_complete,
 };
+#[cfg(test)]
 use super::coordinates::resolved_section_coordinates;
 use super::equations_coordinate::{
     approximately_equal, section_equation_function_six_distance_values,
@@ -173,24 +174,9 @@ pub(in crate::decode) fn section_equation_coordinate_equality_rows(
     ambiguous_point_ids: &BTreeSet<u32>,
 ) -> Vec<SectionEquationCoordinateEquality> {
     let disabled = disabled_ids(definition, false);
-    let Some(variables) = definition
-        .variables
-        .as_ref()
-        .filter(|table| table.is_complete())
-    else {
+    let Some((variables, equations)) = complete_section_equations(definition) else {
         return Vec::new();
     };
-    let Some(equations) =
-        crate::feature::definitions::equation_table(&definition.body, 0, definition.body.len())
-    else {
-        return Vec::new();
-    };
-    let Some(declared_count) = usize::try_from(equations.declared_count).ok() else {
-        return Vec::new();
-    };
-    if declared_count != equations.rows.len() + 1 {
-        return Vec::new();
-    }
     let scalar_equality_values = section_equation_scalar_equality_values(definition);
     let function_ten_points = if equations
         .rows_without_opaque_values(variables)
@@ -302,24 +288,9 @@ pub(super) fn section_equation_auxiliary_constraints(
     ambiguous_point_ids: &BTreeSet<u32>,
 ) -> SectionEquationAuxiliaryConstraints {
     let disabled = disabled_ids(definition, false);
-    let Some(variables) = definition
-        .variables
-        .as_ref()
-        .filter(|table| table.is_complete())
-    else {
+    let Some((variables, equations)) = complete_section_equations(definition) else {
         return SectionEquationAuxiliaryConstraints::default();
     };
-    let Some(equations) =
-        crate::feature::definitions::equation_table(&definition.body, 0, definition.body.len())
-    else {
-        return SectionEquationAuxiliaryConstraints::default();
-    };
-    let Some(declared_count) = usize::try_from(equations.declared_count).ok() else {
-        return SectionEquationAuxiliaryConstraints::default();
-    };
-    if declared_count != equations.rows.len() + 1 {
-        return SectionEquationAuxiliaryConstraints::default();
-    }
 
     let row = |ordinal: Option<u32>| {
         usize::try_from(ordinal?)
@@ -441,24 +412,9 @@ pub(in crate::decode) fn section_equation_function_forty_two_midpoint_coordinate
     ambiguous_point_ids: &BTreeSet<u32>,
 ) -> Vec<SectionFunctionFortyTwoMidpointCoordinate> {
     let disabled = disabled_ids(definition, false);
-    let Some(variables) = definition
-        .variables
-        .as_ref()
-        .filter(|table| table.is_complete())
-    else {
+    let Some((variables, equations)) = complete_section_equations(definition) else {
         return Vec::new();
     };
-    let Some(equations) =
-        crate::feature::definitions::equation_table(&definition.body, 0, definition.body.len())
-    else {
-        return Vec::new();
-    };
-    let Some(declared_count) = usize::try_from(equations.declared_count).ok() else {
-        return Vec::new();
-    };
-    if declared_count != equations.rows.len() + 1 {
-        return Vec::new();
-    }
     let scalar_equality_values = section_equation_scalar_equality_values(definition);
     let row = |ordinal: Option<u32>| {
         usize::try_from(ordinal?)
@@ -524,24 +480,9 @@ pub(in crate::decode) fn section_equation_function_thirty_one_point_coordinate_r
     ambiguous_point_ids: &BTreeSet<u32>,
 ) -> Vec<SectionFunctionThirtyOnePointCoordinates> {
     let disabled = disabled_ids(definition, false);
-    let Some(variables) = definition
-        .variables
-        .as_ref()
-        .filter(|table| table.is_complete())
-    else {
+    let Some((variables, equations)) = complete_section_equations(definition) else {
         return Vec::new();
     };
-    let Some(equations) =
-        crate::feature::definitions::equation_table(&definition.body, 0, definition.body.len())
-    else {
-        return Vec::new();
-    };
-    let Some(declared_count) = usize::try_from(equations.declared_count).ok() else {
-        return Vec::new();
-    };
-    if declared_count != equations.rows.len() + 1 {
-        return Vec::new();
-    }
     let scalar_equality_values = section_equation_scalar_equality_values(definition);
     let row = |ordinal: Option<u32>| {
         usize::try_from(ordinal?)
@@ -1027,24 +968,9 @@ pub(super) fn section_equation_scalar_equality_components(
     definition: &crate::feature::definitions::FeatureDefinition,
 ) -> Vec<BTreeSet<SectionScalarVariable>> {
     let disabled = disabled_ids(definition, false);
-    let Some(variables) = definition
-        .variables
-        .as_ref()
-        .filter(|table| table.is_complete())
-    else {
+    let Some((variables, equations)) = complete_section_equations(definition) else {
         return Vec::new();
     };
-    let Some(equations) =
-        crate::feature::definitions::equation_table(&definition.body, 0, definition.body.len())
-    else {
-        return Vec::new();
-    };
-    let Some(declared_count) = usize::try_from(equations.declared_count).ok() else {
-        return Vec::new();
-    };
-    if declared_count != equations.rows.len() + 1 {
-        return Vec::new();
-    }
 
     let mut adjacency = BTreeMap::<SectionScalarVariable, BTreeSet<SectionScalarVariable>>::new();
     let mut deferred_function_five = Vec::<(
@@ -1309,24 +1235,9 @@ fn section_equation_radial_constraint_rows_with_scalar_values(
     scalar_values: Option<&BTreeMap<SectionScalarVariable, Option<f64>>>,
 ) -> Vec<SectionRadialConstraint> {
     let disabled = disabled_ids(definition, false);
-    let Some(variables) = definition
-        .variables
-        .as_ref()
-        .filter(|table| table.is_complete())
-    else {
+    let Some((variables, equations)) = complete_section_equations(definition) else {
         return Vec::new();
     };
-    let Some(equations) =
-        crate::feature::definitions::equation_table(&definition.body, 0, definition.body.len())
-    else {
-        return Vec::new();
-    };
-    let Some(declared_count) = usize::try_from(equations.declared_count).ok() else {
-        return Vec::new();
-    };
-    if declared_count != equations.rows.len() + 1 {
-        return Vec::new();
-    }
     let scalar_equality_values = section_equation_scalar_equality_values(definition);
     equations.rows_without_opaque_values(variables)
         .filter(|equation| equation.function_id == 0 && equation.arguments.len() == 6)
@@ -1437,11 +1348,22 @@ fn section_equation_radial_constraint_rows_with_scalar_values(
         }).collect::<Vec<_>>()
 }
 
+#[cfg(test)]
 pub(in crate::decode) fn resolved_section_scalar_values(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     definition: &crate::feature::definitions::FeatureDefinition,
 ) -> Result<BTreeMap<SectionScalarVariable, f64>, cadmpeg_core::CodecError> {
     let coordinates = resolved_section_coordinates(ctx, definition)?;
+    Ok(section_scalar_values_with_coordinates(
+        definition,
+        &coordinates,
+    ))
+}
+
+pub(in crate::decode) fn section_scalar_values_with_coordinates(
+    definition: &crate::feature::definitions::FeatureDefinition,
+    coordinates: &BTreeMap<u32, [Option<f64>; 2]>,
+) -> BTreeMap<SectionScalarVariable, f64> {
     let ambiguous_point_ids = definition
         .variables
         .as_ref()
@@ -1452,20 +1374,18 @@ pub(in crate::decode) fn resolved_section_scalar_values(
         values.insert(variable, Some(value));
     }
     for (variable, value) in
-        section_equation_scalar_values_from_coordinates(definition, &coordinates)
+        section_equation_scalar_values_from_coordinates(definition, coordinates)
     {
         merge_scalar_value_candidate(&mut values, variable, value);
     }
-    for (variable, value) in section_equation_function_six_distance_values(
-        definition,
-        &coordinates,
-        &ambiguous_point_ids,
-    ) {
+    for (variable, value) in
+        section_equation_function_six_distance_values(definition, coordinates, &ambiguous_point_ids)
+    {
         merge_scalar_value_candidate(&mut values, variable, value);
     }
     for (variable, value) in section_equation_function_forty_three_axis_distance_values(
         definition,
-        &coordinates,
+        coordinates,
         &ambiguous_point_ids,
     ) {
         merge_scalar_value_candidate(&mut values, variable, value);
@@ -1493,7 +1413,7 @@ pub(in crate::decode) fn resolved_section_scalar_values(
         merge_scalar_value_candidate(&mut values, variable, value);
     }
     for constraint in
-        section_equation_radial_constraints(definition, &coordinates, &ambiguous_point_ids)
+        section_equation_radial_constraints(definition, coordinates, &ambiguous_point_ids)
     {
         for (variable, value) in [
             (
@@ -1520,7 +1440,7 @@ pub(in crate::decode) fn resolved_section_scalar_values(
             resolved.insert(variable, value);
         }
     }
-    Ok(resolved)
+    resolved
 }
 
 #[derive(Clone, Copy)]
@@ -1535,24 +1455,9 @@ pub(in crate::decode) fn section_equation_function_five_scalar_equality_rows(
     definition: &crate::feature::definitions::FeatureDefinition,
 ) -> Vec<SectionFunctionFiveScalarEquality> {
     let disabled = disabled_ids(definition, false);
-    let Some(variables) = definition
-        .variables
-        .as_ref()
-        .filter(|table| table.is_complete())
-    else {
+    let Some((variables, equations)) = complete_section_equations(definition) else {
         return Vec::new();
     };
-    let Some(equations) =
-        crate::feature::definitions::equation_table(&definition.body, 0, definition.body.len())
-    else {
-        return Vec::new();
-    };
-    let Some(declared_count) = usize::try_from(equations.declared_count).ok() else {
-        return Vec::new();
-    };
-    if declared_count != equations.rows.len() + 1 {
-        return Vec::new();
-    }
     let scalar_equality_values = section_equation_scalar_equality_values(definition);
     equations
         .rows_without_opaque_values(variables)
@@ -1625,24 +1530,9 @@ pub(in crate::decode) fn section_equation_function_sixteen_angle_difference_rows
     definition: &crate::feature::definitions::FeatureDefinition,
 ) -> Vec<SectionFunctionSixteenAngleDifference> {
     let disabled = disabled_ids(definition, false);
-    let Some(variables) = definition
-        .variables
-        .as_ref()
-        .filter(|table| table.is_complete())
-    else {
+    let Some((variables, equations)) = complete_section_equations(definition) else {
         return Vec::new();
     };
-    let Some(equations) =
-        crate::feature::definitions::equation_table(&definition.body, 0, definition.body.len())
-    else {
-        return Vec::new();
-    };
-    let Some(declared_count) = usize::try_from(equations.declared_count).ok() else {
-        return Vec::new();
-    };
-    if declared_count != equations.rows.len() + 1 {
-        return Vec::new();
-    }
     let scalar_equality_values = section_equation_scalar_equality_values(definition);
     let row = |ordinal: u32| {
         usize::try_from(ordinal)
@@ -1775,24 +1665,9 @@ pub(in crate::decode) fn section_equation_function_forty_three_axis_distance_row
     ambiguous_point_ids: &BTreeSet<u32>,
 ) -> Vec<SectionFunctionFortyThreeAxisDistance> {
     let disabled = disabled_ids(definition, false);
-    let Some(variables) = definition
-        .variables
-        .as_ref()
-        .filter(|table| table.is_complete())
-    else {
+    let Some((variables, equations)) = complete_section_equations(definition) else {
         return Vec::new();
     };
-    let Some(equations) =
-        crate::feature::definitions::equation_table(&definition.body, 0, definition.body.len())
-    else {
-        return Vec::new();
-    };
-    let Some(declared_count) = usize::try_from(equations.declared_count).ok() else {
-        return Vec::new();
-    };
-    if declared_count != equations.rows.len() + 1 {
-        return Vec::new();
-    }
     let scalar_equality_values = section_equation_scalar_equality_values(definition);
     let row = |ordinal: u32| {
         usize::try_from(ordinal)
@@ -1937,6 +1812,24 @@ pub(in crate::decode) fn section_equation_function_forty_three_axis_distance_row
 
 #[cfg(test)]
 mod propagation_tests;
+
+/// The solver equations of a section whose variable table is complete and whose
+/// equation table holds its declared rows.
+pub(super) fn complete_section_equations(
+    definition: &FeatureDefinition,
+) -> Option<(
+    &crate::feature::definitions::FeatureVariableTable,
+    crate::feature::definitions::FeatureEquationTable,
+)> {
+    let variables = definition
+        .variables
+        .as_ref()
+        .filter(|table| table.is_complete())?;
+    let equations =
+        crate::feature::definitions::equation_table(&definition.body, 0, definition.body.len())?;
+    let declared_count = usize::try_from(equations.declared_count).ok()?;
+    (declared_count == equations.rows.len() + 1).then_some((variables, equations))
+}
 
 // A duplicate at either join makes the status unknown, even for identical rows.
 fn disabled_ids(definition: &FeatureDefinition, by_relation: bool) -> BTreeSet<u32> {

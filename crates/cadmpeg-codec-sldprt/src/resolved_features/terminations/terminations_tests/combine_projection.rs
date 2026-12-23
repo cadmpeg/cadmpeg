@@ -2,6 +2,7 @@
 
 use super::super::{combine_path, COMPACT_EDGE_VECTOR_MARKER};
 use super::{Feature, FeatureHistory, FeatureInputLane, FeatureSource};
+use crate::resolved_features::feature_sources::FeatureIndex;
 use std::collections::BTreeMap;
 
 #[test]
@@ -67,11 +68,12 @@ fn combine_projection_binds_generated_target_and_tool_bodies() {
         references: Vec::new(),
         sketch_entities: Vec::new(),
     };
+    let features = FeatureIndex::new(&history.features);
     let consumer = &history.features[2];
     let target = combine_path(
         "sldprt:feature-input:body-path:7:12",
         consumer,
-        std::slice::from_ref(&history),
+        &features,
         std::slice::from_ref(&lane),
     )
     .unwrap();
@@ -81,7 +83,7 @@ fn combine_projection_binds_generated_target_and_tool_bodies() {
     let tools = combine_path(
         "sldprt:feature-input:body-path:7:112",
         consumer,
-        std::slice::from_ref(&history),
+        &features,
         std::slice::from_ref(&lane),
     )
     .unwrap();
@@ -96,7 +98,7 @@ fn combine_projection_binds_generated_target_and_tool_bodies() {
         assert!(combine_path(
             "sldprt:feature-input:body-path:7:12",
             &invalid_history.features[2],
-            &[invalid_history.clone()],
+            &FeatureIndex::new(&invalid_history.features),
             &[invalid_lane]
         )
         .is_none());

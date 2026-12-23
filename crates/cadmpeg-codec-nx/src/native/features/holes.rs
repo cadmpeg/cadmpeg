@@ -3,19 +3,19 @@
 
 use cadmpeg_ir::native::bytes::NativeBytes;
 
-use super::feature_input_blocks;
 use super::format_feature_history_id;
 
 use super::operation_record::FeatureOperationRecord;
 
 use super::reference::ConstructionReference;
 use super::unique_offset_data_block_id;
-use super::visit_feature_history_operation_records;
 use super::FeatureOperationLabel;
 use super::FeaturePayloadString;
+use super::OperationStores;
+use super::{try_visit_feature_history_operation_records, visit_feature_history_operation_records};
 use crate::container::Container;
 
-use crate::native::om::data_blocks;
+use crate::native::om::DataBlock;
 use cadmpeg_core::nonempty::NonEmpty;
 
 use crate::om::scalar::RepeatedScalar;
@@ -763,48 +763,26 @@ pub(in crate::native) fn feature_symbolic_threads(
     container: &Container,
 ) -> Result<Vec<FeatureSymbolicThread>, cadmpeg_core::CodecError> {
     let mut threads = Vec::new();
-    let mut failure = None;
-    visit_feature_history_operation_records(
+    try_visit_feature_history_operation_records(
         container,
         |section, section_key, entry_offset, operation_ordinal, record| {
-            if failure.is_some() {
-                return;
-            }
             let Some(frames) = symbolic_thread_text_frames(record.payload_view()) else {
-                return;
+                return Ok(());
             };
-            let construction = match super::symbolic_thread::read_construction(
-                section,
-                record,
-                &frames,
-                entry_offset,
-            ) {
-                Ok(construction) => construction,
-                Err(error) => {
-                    failure = Some(error);
-                    return;
-                }
-            };
-            let thread = match owned_symbolic_thread(
+            let construction =
+                super::symbolic_thread::read_construction(section, record, &frames, entry_offset)?;
+            let thread = owned_symbolic_thread(
                 frames,
                 construction,
                 section_key,
                 entry_offset,
                 operation_ordinal,
                 record.offset(),
-            ) {
-                Ok(thread) => thread,
-                Err(error) => {
-                    failure = Some(error);
-                    return;
-                }
-            };
+            )?;
             threads.push(thread);
+            Ok(())
         },
     )?;
-    if let Some(error) = failure {
-        return Err(error);
-    }
     Ok(threads)
 }
 
@@ -985,44 +963,26 @@ fn simple_hole_reference_pair(
 
 pub(in crate::native) fn feature_simple_hole_repeated_scalar_lane_block_references(
     container: &Container,
+    stores: &OperationStores<'_>,
+    blocks: &[DataBlock],
 ) -> Result<Vec<FeatureSimpleHoleRepeatedScalarLaneBlockReferences>, cadmpeg_core::CodecError> {
-    let inputs = feature_input_blocks(container)?;
-    let blocks = data_blocks(container)?;
     let mut references = Vec::new();
     visit_feature_history_operation_records(
         container,
         |_section, section_key, entry_offset, operation_ordinal, record| {
             let operation_label =
                 format_feature_history_id("operation-label", section_key, operation_ordinal, None);
-            let mut prefix = None;
-            for input in &inputs {
-                if input.operation_label != operation_label {
-                    continue;
-                }
-                let Some(candidate) = input
-                    .data_block
-                    .rsplit_once(":block#")
-                    .map(|(owner, _)| owner)
-                else {
-                    continue;
-                };
-                if prefix.is_some_and(|first| first != candidate) {
-                    return;
-                }
-                prefix = Some(candidate);
-            }
-            let Some(prefix) = prefix else {
+            let Some(prefix) = stores.unique(&operation_label) else {
                 return;
             };
             let Some(decoded) = crate::om::simple_hole_references::simple_hole_repeated_scalar_lane_block_references(record.payload_view()) else {
                 return;
             };
-            let Some(first) = simple_hole_reference_pair(&blocks, prefix, entry_offset, decoded[0])
+            let Some(first) = simple_hole_reference_pair(blocks, prefix, entry_offset, decoded[0])
             else {
                 return;
             };
-            let Some(second) =
-                simple_hole_reference_pair(&blocks, prefix, entry_offset, decoded[1])
+            let Some(second) = simple_hole_reference_pair(blocks, prefix, entry_offset, decoded[1])
             else {
                 return;
             };
