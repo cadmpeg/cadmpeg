@@ -323,9 +323,9 @@ fn a_corner_seam_binds_its_gap_and_relief_size_parameters() {
         ir.node.record = record.id();
         let read = [first_value.clone(), second_value.clone()];
         let operations = BTreeMap::from([(record.id(), recorded)]);
-        let reads = super::super::Reads {
+        let reads = crate::design_v11::Reads {
             parameters: &read,
-            ..super::super::Reads::EMPTY
+            ..crate::design_v11::Reads::EMPTY
         };
         let losses = project_over(
             &mut ir,
