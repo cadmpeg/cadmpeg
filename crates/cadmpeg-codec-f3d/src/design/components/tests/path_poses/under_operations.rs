@@ -139,6 +139,7 @@ fn record(
         carrier_record_index: 900,
         frame_bytes: path.frame_bytes.clone(),
         transform: Some(rows.try_into().unwrap()),
+        superseded: false,
     });
     path
 }
