@@ -59,6 +59,7 @@ fn navigator_with_no_feature_lists_none() {
         Navigator::Features {
             last: 0,
             listed: Vec::new(),
+            sections: super::SectionList::default(),
             opaque_tail: false,
         }
     );
@@ -75,6 +76,11 @@ fn navigator_with_one_feature_reads_its_function() {
                 kind: Kind::Function(Some("JMProtrusionFunction".into())),
                 suppressed: Some(false),
             }],
+            sections: super::SectionList {
+                last: 10,
+                objects: vec![10],
+                ..super::SectionList::default()
+            },
             opaque_tail: false,
         }
     );
@@ -762,6 +768,12 @@ fn current_state_sits_at_the_rollback_position() {
     assert_eq!(super::current_position(&id, None, &members), None);
 }
 
+/// The entries of the first section, base planes included.
+fn listed_objects(entries: &super::Entries) -> Vec<u32> {
+    let entries = &entries.sections[0].entries;
+    entries.iter().map(|(_, object)| *object).collect()
+}
+
 #[test]
 fn navigator_with_extended_tail_keeps_entry_order() {
     let mut bytes = vec![0; 8];
@@ -769,12 +781,15 @@ fn navigator_with_extended_tail_keeps_entry_order() {
     let original = super::entries(&bytes).unwrap();
     let mut one_word = bytes.clone();
     one_word.extend_from_slice(&0_u32.to_le_bytes());
-    assert_eq!(super::entries(&one_word).unwrap().objects, original.objects);
+    assert_eq!(
+        listed_objects(&super::entries(&one_word).unwrap()),
+        listed_objects(&original)
+    );
     bytes.extend_from_slice(&[0x5a; 32]);
     let extended = super::entries(&bytes).unwrap();
-    assert_eq!(extended.last, original.last);
+    assert_eq!(extended.sections[0].last, original.sections[0].last);
     assert!(extended.opaque_tail && !original.opaque_tail);
-    assert_eq!(extended.objects, vec![5, 4]);
+    assert_eq!(listed_objects(&extended), [1, 2, 3, 5, 4]);
     bytes.push(0);
     assert!(super::entries(&bytes).is_none());
 }
@@ -963,4 +978,99 @@ fn predecessor_chain_reports_the_failed_rule() {
             Err(reason)
         );
     }
+}
+
+/// The object of class `form` with the counted function name `function` and
+/// the predecessor `previous`.
+fn chained(id: u32, form: u16, function: &str, previous: u32) -> Object {
+    let mut body = part_body(function);
+    let at = body.len() + crate::layout::feature_predecessor::PREVIOUS;
+    body.resize(at + 4, 0);
+    body[at..at + 4].copy_from_slice(&previous.to_le_bytes());
+    Object {
+        id,
+        form,
+        flags: 0,
+        body,
+    }
+}
+
+const CONSTRUCTION_CHAIN_CLASSES: [&str; 3] =
+    ["PartObject", "Construction object", "GrouFeatureObject"];
+
+fn construction_chain(objects: &[Object]) -> Navigator {
+    let (bytes, map) = cluster_and_map(objects);
+    let map = SpaceMap::parse(&map).unwrap();
+    let cluster = Cluster::parse(&bytes, &map).unwrap();
+    let types = TypeTable::parse(&type_table(&CONSTRUCTION_CHAIN_CLASSES, &[])).unwrap();
+    navigator(&cluster, &types)
+}
+
+fn chain_objects(objects: &[Object]) -> Vec<u32> {
+    let Navigator::Features { listed, .. } = construction_chain(objects) else {
+        panic!("expected chain order");
+    };
+    listed.into_iter().map(|entry| entry.object).collect()
+}
+
+#[test]
+fn predecessor_chain_passes_through_construction_objects() {
+    let objects = [
+        chained(7, 0, "JMHoleFunction", 31),
+        chained(20, 1, "JMIntersectionCurveAssocFunc", 50),
+        chained(31, 0, "JMMultiSweepProtrusionFunction", 20),
+        chained(50, 1, "JMExtrudedSurfaceAssocFunc", 0),
+    ];
+    assert_eq!(chain_objects(&objects), vec![50, 20, 31, 7]);
+}
+
+#[test]
+fn construction_object_can_stand_between_two_parts() {
+    let objects = [
+        chained(7, 0, "JMHoleFunction", 20),
+        chained(20, 1, "JMExtrudedSurfaceAssocFunc", 31),
+        chained(31, 0, "JMProtrusionFunction", 0),
+    ];
+    assert_eq!(chain_objects(&objects), vec![31, 20, 7]);
+}
+
+#[test]
+fn construction_object_without_a_predecessor_slot_starts_the_chain() {
+    let mut construction = chained(20, 1, "JMExtrudedSurfaceAssocFunc", 0);
+    construction.body.pop();
+    let objects = [
+        chained(7, 0, "JMHoleFunction", 31),
+        construction,
+        chained(31, 0, "JMProtrusionFunction", 20),
+    ];
+    assert_eq!(chain_objects(&objects), vec![20, 31, 7]);
+}
+
+#[test]
+fn two_equally_likely_orders_after_a_construction_object_stay_unread() {
+    let objects = [
+        chained(7, 0, "JMHoleFunction", 20),
+        chained(20, 1, "JMExtrudedSurfaceAssocFunc", 0),
+        chained(31, 0, "JMProtrusionFunction", 20),
+    ];
+    assert_eq!(construction_chain(&objects), Navigator::Absent);
+}
+
+#[test]
+fn construction_objects_in_a_cycle_stay_unread() {
+    let objects = [
+        chained(7, 0, "JMHoleFunction", 20),
+        chained(20, 1, "JMExtrudedSurfaceAssocFunc", 21),
+        chained(21, 1, "JMExtrudedSurfaceAssocFunc", 20),
+    ];
+    assert_eq!(construction_chain(&objects), Navigator::Absent);
+}
+
+#[test]
+fn predecessor_of_another_class_stays_unread() {
+    let objects = [
+        chained(7, 0, "JMHoleFunction", 20),
+        chained(20, 2, "JMMirrorCopyFunction", 0),
+    ];
+    assert_eq!(construction_chain(&objects), Navigator::Absent);
 }

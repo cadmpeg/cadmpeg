@@ -2,7 +2,7 @@
 
 use super::{Member2d, ProfileFrame, Slots};
 
-fn classes(names: &[&'static str]) -> Vec<&'static str> {
+pub(super) fn classes(names: &[&'static str]) -> Vec<&'static str> {
     names
         .iter()
         .map(|name| match *name {
@@ -14,6 +14,8 @@ fn classes(names: &[&'static str]) -> Vec<&'static str> {
             "CLSID_JLine2d" => "Line Object",
             "CLSID_JCircle2d" => "Circle Object",
             "CLSID_JArc2d" => "Arc Object",
+            "CLSID_JHole2d" => "Hole2d Object",
+            "CLSID_JMHolePropData" => "Hole Data Holder",
             "CLSID_JPatternProfile" => "Pattern Profile Object",
             "CLSID_JDim" => "JDim Object",
             "CLSID_JMRefAxis" => "ReferenceAxisObject",
@@ -40,11 +42,16 @@ pub(crate) fn extent_document(
     )
 }
 
-pub(crate) fn loft_document(sections: &[(ProfileFrame, Vec<Member2d>)]) -> Vec<u8> {
+pub(crate) fn loft_document(
+    sections: &[(ProfileFrame, Vec<Member2d>)],
+    guides: &[(ProfileFrame, Vec<Member2d>)],
+    form: super::loft::GuideForm,
+) -> Vec<u8> {
     super::loft::loft_document_with_classes(
         sections,
-        &[],
+        guides,
         Some(44.0),
+        form,
         &classes(&super::loft::LOFT_CLASSES),
     )
 }

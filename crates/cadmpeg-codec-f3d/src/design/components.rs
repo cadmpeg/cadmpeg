@@ -105,6 +105,7 @@ pub(crate) fn project_local_components_with_types(
     let mut projector = Projector::new(sources);
     let mut types_by_stream = std::collections::HashMap::new();
     let mut qualifier_placed = BTreeSet::new();
+    let mut unplaced_copies = Vec::new();
     for scope in sources.scopes {
         let stream = crate::ids::native_stream(&scope.id).unwrap_or_default();
         let relation_only = scope.assembly_alignment().is_some_and(|alignment| {
@@ -194,7 +195,11 @@ pub(crate) fn project_local_components_with_types(
             )?;
         }
         if let Some(construction) = scope.derived_instance_construction() {
-            projector.place_derived(stream, construction)?;
+            if construction.places_no_source() {
+                unplaced_copies.push((stream, construction));
+            } else {
+                projector.place_derived(stream, construction)?;
+            }
         }
         let Some(
             crate::records::feature::patterns::DesignRectangularPatternInstances::Components {
@@ -216,6 +221,9 @@ pub(crate) fn project_local_components_with_types(
                 occurrence.instance.transform.value,
             )?;
         }
+    }
+    for (stream, construction) in unplaced_copies {
+        projector.place_derived(stream, construction)?;
     }
     projector.path_poses.operation_placed = projector
         .occurrences
@@ -451,6 +459,8 @@ enum ComponentIdentity<'a> {
 #[derive(Default)]
 struct DerivedProjectionLosses {
     carrier_placements: usize,
+    /// Carriers whose scope stores an empty source placement run.
+    unplaced_copies: usize,
     scope_placements: usize,
     context_transforms: usize,
     definitions: usize,
@@ -888,6 +898,7 @@ impl<'a> Projector<'a> {
         ) {
             self.derived.context_transforms += 1;
         }
+        let unplaced_copy = construction.places_no_source();
         for source in &construction.sources {
             let Some(carrier) = source
                 .relation
@@ -925,7 +936,11 @@ impl<'a> Projector<'a> {
                     value
                 }
                 _ if neutral_affine(carrier_transform).is_some() => {
-                    self.derived.carrier_placements += usize::from(!posed);
+                    if unplaced_copy {
+                        self.derived.unplaced_copies += 1;
+                    } else {
+                        self.derived.carrier_placements += usize::from(!posed);
+                    }
                     carrier_transform
                 }
                 _ => {
@@ -942,6 +957,11 @@ impl<'a> Projector<'a> {
                 &carrier.occurrence_guid,
                 transform,
             )?;
+            if unplaced_copy {
+                if let Some((placed, _)) = self.occurrences.get_mut(occurrence.as_str()) {
+                    placed.suppressed = Some(true);
+                }
+            }
         }
         Ok(())
     }
@@ -1107,7 +1127,10 @@ impl<'a> Projector<'a> {
                     }
                     operation_placements.insert(
                         carrier.id.as_str(),
-                        occurrence.transform.unwrap_or_default(),
+                        (
+                            occurrence.transform.unwrap_or_default(),
+                            occurrence.suppressed,
+                        ),
                     );
                 }
             }
@@ -1246,7 +1269,7 @@ impl<'a> Projector<'a> {
                         native_id.clone()
                     };
                     if nested {
-                        let transform = operation_placements
+                        let (transform, suppressed) = operation_placements
                             .get(carrier.id.as_str())
                             .copied()
                             .map_or_else(
@@ -1256,12 +1279,14 @@ impl<'a> Projector<'a> {
                                             .transform()
                                             .map_or(IDENTITY, |frame| frame.value.into()),
                                     )
+                                    .map(|transform| (transform, None))
                                 },
                                 Ok,
                             )?;
                         let definition = self.naming_space_definition(stream, target);
                         let mut occurrence =
                             Occurrence::new(id.clone(), definition, Some(transform));
+                        occurrence.suppressed = suppressed;
                         occurrence.native_ref = native_record_id(carrier.id.clone());
                         occurrence.name = carrier.instance_name().map(str::to_owned);
                         self.parents.insert(id.as_str().to_owned(), parent.clone());
@@ -2079,6 +2104,8 @@ impl<'a> Projector<'a> {
         for (count, code, message) in [
             (self.derived.carrier_placements, F3dLossCode::FeatureDerivedInstanceCarrierPlacementAssumed,
              "occurrence placement(s) use the carrier matrix because the scope has no unique usable source matrix (DR-486)"),
+            (self.derived.unplaced_copies, F3dLossCode::FeatureDerivedInstanceUnplacedSuppressed,
+             "occurrence carrier(s) are out of the product because their DerivedInstance scope stores an empty source placement run; their instances are stated as suppressed at the carrier matrix, or at their component-path pose where one applies"),
             (self.derived.scope_placements, F3dLossCode::FeatureDerivedInstanceScopePlacementAssumed,
              "occurrence placement(s) use the scope source matrix in place of a different carrier matrix; both values stay native (DR-486)"),
             (self.derived.context_transforms, F3dLossCode::FeatureDerivedInstanceContextTransformAssumed,
@@ -2393,6 +2420,117 @@ pub(crate) fn attach_history_container_owners(
     }
 }
 
+/// States on each definition of `model` the part number and the description
+/// that its component definition record stores. The file's root definition
+/// states those of the root component of the one Design stream that states
+/// components, where no occurrence places a definition of that component.
+/// An only component is the root component. An empty text states no value.
+/// The losses name what the definitions do not state.
+pub(crate) fn state_component_properties(
+    model: &mut cadmpeg_ir::document::Model,
+    components: &BTreeMap<String, StreamComponents>,
+) -> Vec<LossNote> {
+    let mut definition_at = model
+        .product_definitions
+        .iter()
+        .enumerate()
+        .map(|(at, definition)| (definition.id.clone(), at))
+        .collect::<BTreeMap<_, _>>();
+    let placed = model
+        .occurrences
+        .iter()
+        .map(|occurrence| occurrence.prototype.clone())
+        .collect::<BTreeSet<_>>();
+    let mut unread = 0;
+    let (mut unassigned, mut unplaced) = (Vec::new(), Vec::new());
+    for (scope, stream) in components {
+        unread += stream.unread_properties;
+        let root = stream
+            .root_component
+            .or_else(|| match stream.roots.len() {
+                1 => stream.roots.keys().next().copied(),
+                _ => None,
+            })
+            .filter(|_| components.len() == 1);
+        for (record, properties) in &stream.properties {
+            unassigned.extend(
+                properties
+                    .unassigned
+                    .iter()
+                    .map(|(set, name)| format!("{set:?} {name:?} of {scope} record {record}")),
+            );
+            let part_number = properties
+                .part_number
+                .as_ref()
+                .filter(|text| !text.is_empty());
+            let description = properties
+                .description
+                .as_ref()
+                .filter(|text| !text.is_empty());
+            if part_number.is_none() && description.is_none() {
+                continue;
+            }
+            let own = stream
+                .roots
+                .get(record)
+                .map(|root| crate::record_ids::neutral_component_id(&root.context_uuid))
+                .filter(|id| definition_at.contains_key(id));
+            let file = (root == Some(*record)
+                && own.as_ref().is_none_or(|id| !placed.contains(id)))
+            .then(|| crate::tree::file_root(model).id.clone());
+            if let Some(file) = &file {
+                let last = model.product_definitions.len() - 1;
+                definition_at.entry(file.clone()).or_insert(last);
+            }
+            let mut stated = own.is_some() || file.is_some();
+            for at in own
+                .iter()
+                .chain(&file)
+                .filter_map(|id| definition_at.get(id))
+            {
+                let definition = &mut model.product_definitions[*at];
+                stated &= state_text(&mut definition.part_number, part_number)
+                    & state_text(&mut definition.description, description);
+            }
+            if !stated {
+                unplaced.push(format!("{scope} record {record}"));
+            }
+        }
+    }
+    [
+        (
+            F3dLossCode::ComponentPropertiesUnread,
+            unread,
+            "component definition record(s) do not have the specified form up to the end of their property groups; a part number or a description that they store is not read".to_owned(),
+        ),
+        (
+            F3dLossCode::ComponentPropertyUnassigned,
+            unassigned.len(),
+            format!(
+                "stored component propert(ies) of a named property set, or of a name other than Part Number and Description, are not stated: {}",
+                unassigned.join("; ")
+            ),
+        ),
+        (
+            F3dLossCode::ComponentPropertiesUnplaced,
+            unplaced.len(),
+            format!(
+                "component(s) store a part number or a description that no product definition states: {}",
+                unplaced.join("; ")
+            ),
+        ),
+    ]
+    .into_iter()
+    .filter(|(_, count, _)| *count != 0)
+    .map(|(code, count, what)| code.note(format!("{count} {what}")))
+    .collect()
+}
+
+/// States `value` in `field`; false where `field` holds another value.
+fn state_text(field: &mut Option<String>, value: Option<&String>) -> bool {
+    value.is_none_or(|value| field.get_or_insert_with(|| value.clone()) == value)
+}
+
 /// A Fusion component, which holds bodies and occurrences alike and has no
 /// kind, stored in its design.
 fn component_definition(id: ProductDefinitionId, bodies: Vec<BodyId>) -> ProductDefinition {
@@ -2637,13 +2775,16 @@ pub(crate) fn neutral_transform(
 
 #[cfg(test)]
 mod tests {
+    mod component_properties;
     mod copy_paste;
+    mod derived_copies;
     mod instance_names;
     mod legacy_inserts;
     mod owners;
     mod path_poses;
 
     use crate::design::test_support::identity_matrix;
+    use crate::loss::F3dLossCode;
     use crate::records::feature::{
         assembly_features::{
             DesignComponentOccurrence, DesignCopyPasteComponentOperation,

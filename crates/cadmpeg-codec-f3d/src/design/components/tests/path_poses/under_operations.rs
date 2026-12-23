@@ -201,6 +201,32 @@ fn a_moved_derived_occurrence_stands_at_its_component_path_without_a_derive_assu
 }
 
 #[test]
+fn an_occurrence_that_a_derive_does_not_place_stays_suppressed_at_its_component_path() {
+    let (mut carriers, components) = fixture(1);
+    let mut scope = scope(DesignFeatureKind::DerivedInstance);
+    if let DesignScopePayloadMut::DerivedInstance(slot) = scope.payload_mut() {
+        let mut construction =
+            derived_construction(by_record(&carriers, FIRST), 701, 700, first_placement());
+        construction.placements.clear();
+        *slot = Some(construction);
+    }
+    let path = record(&mut carriers, FIRST, &[u64::from(FIRST)], moved());
+    let projection = project_with_scopes(&carriers, &components, &[path], &[scope]);
+    let id = instance(&carriers, &[FIRST]);
+    assert_close(world(&projection, &id), millimetres(moved()));
+    let suppressed = projection
+        .occurrences
+        .iter()
+        .find(|occurrence| occurrence.id == id)
+        .and_then(|occurrence| occurrence.suppressed);
+    assert_eq!(suppressed, Some(true));
+    assert!(has(
+        &projection,
+        F3dLossCode::FeatureDerivedInstanceUnplacedSuppressed
+    ));
+}
+
+#[test]
 fn a_superseded_component_path_leaves_the_placement_of_the_operation() {
     for operation in [paste, pattern] {
         let (mut carriers, components) = fixture(2);

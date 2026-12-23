@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use super::{persistent_design_links, persistent_subentity_tags, Brep};
+use super::{body_link_groups, persistent_design_links, persistent_subentity_tags, Brep};
 use crate::records::recipes::CreationTimestamp;
 use crate::records::sketch_links::{PersistentDesignLink, PersistentSubentityTag, SketchCurveLink};
 use cadmpeg_asm::brep::annotations::AnnotationRecord;
@@ -147,6 +147,56 @@ fn generic_tag_payload_binds_legacy_body_design_links() {
         ],
     );
     assert_eq!(persistent_design_links(&attribute).unwrap().len(), 1);
+}
+
+#[test]
+fn a_body_group_links_its_design_id_and_tells_whether_it_states_its_length() {
+    for (version, terminators) in [(2, 1), (3, 2)] {
+        let groups = [
+            (3, "301", 1),
+            (4, "1092", 7),
+            (4, "900", 42),
+            (3, "1096", 5),
+            (5, "12345", 27),
+            (1, "9", 2),
+        ];
+        let attribute = generic_tag_attribute(
+            AttributeTarget::Body(BodyId::mint("f3d:test:body#1").expect("identity grammar")),
+            (version, version),
+            6,
+            groups
+                .into_iter()
+                .flat_map(|(length, id, reference)| {
+                    [
+                        AttributeValue::Integer(length),
+                        AttributeValue::String(id.into()),
+                        AttributeValue::Integer(reference),
+                    ]
+                    .into_iter()
+                    .chain(std::iter::repeat_n(AttributeValue::Integer(0), terminators))
+                })
+                .collect(),
+        );
+        let read = body_link_groups(&attribute).unwrap();
+        assert_eq!(
+            read.iter()
+                .map(|group| (
+                    group.link.ordinal,
+                    group.link.design_id.as_str(),
+                    group.link.design_reference,
+                    group.states_length
+                ))
+                .collect::<Vec<_>>(),
+            [
+                (0, "301", 1, true),
+                (1, "1092", 7, true),
+                (2, "900", 42, false),
+                (3, "1096", 5, false),
+                (4, "12345", 27, true),
+                (5, "9", 2, true)
+            ]
+        );
+    }
 }
 
 #[test]

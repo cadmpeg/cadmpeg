@@ -5,9 +5,12 @@ use std::io::Cursor;
 use cadmpeg_ir::codec::{Codec, DecodeOptions};
 use cadmpeg_ir::design::dimension::{ParameterRef, RefTarget};
 use cadmpeg_ir::design::expr::{self as expr, Expression, ExpressionDialect, ExpressionToken};
-use cadmpeg_ir::design::ids::ParameterId;
+use cadmpeg_ir::design::feature::{Feature, FeatureDefinition, FeatureOperation, OperationFamily};
+use cadmpeg_ir::design::ids::{FeatureId, ParameterId};
 use cadmpeg_ir::design::options::NativeOptions;
-use cadmpeg_ir::design::parameter::{DesignParameter, ParameterDefinition, ParameterValue};
+use cadmpeg_ir::design::parameter::{
+    DesignParameter, ParameterDefinition, ParameterOwner, ParameterValue,
+};
 use cadmpeg_ir::design::units::{Quantity, UnitSymbol, ValueKind};
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::report::check::{Check, Finding};
@@ -1199,7 +1202,7 @@ fn the_manager_types_a_dimension_of_unread_kind_as_the_length_it_stores() {
 }
 
 #[test]
-fn a_global_variable_in_the_expression_stores_no_value_beside_it() {
+fn a_global_variable_in_the_expression_stores_its_evaluated_number_beside_it() {
     let mut first = true;
     let owned = sides(
         &mut first,
@@ -1220,9 +1223,164 @@ fn a_global_variable_in_the_expression_stores_no_value_beside_it() {
         stored_of(walked),
         [Some(Stored {
             assigned: Some(0.047),
-            reads: vec![None, Some(0.022)]
+            reads: vec![Some(12.5), Some(0.022)]
         })]
     );
+}
+
+/// The relation of a line that assigns a global variable: its sides hold no
+/// token.
+fn unstored() -> Vec<u8> {
+    vec![0, 0]
+}
+
+/// A line that reads a global variable stores the variable's evaluated number
+/// beside the name. The number confirms the variable's constant expression,
+/// and through it the value of a dimension that the variable drives, whose
+/// display rounds that value.
+#[test]
+fn a_global_variable_takes_its_evaluated_number_and_confirms_what_it_drives() {
+    let keywords = br#"<Keywords><Boss id="4" Name="Boss" Type="Boss"><Dimension Name="Lead">11.11</Dimension></Boss></Keywords>"#;
+    let decoded = |evaluated: &str| {
+        let mut first = true;
+        let lead = sides(
+            &mut first,
+            ("Lead@Boss", 0.011_112_5),
+            &[Token::Global("H", evaluated)],
+        );
+        decode_relations(
+            keywords,
+            MILLIMETRE,
+            2,
+            &[
+                ("\"H\"= 0.4375 * 25.4'Head", unstored()),
+                ("\"Lead@Boss\" = \"H\"", lead),
+            ],
+        )
+    };
+    let (ir, losses) = decoded("11.1125");
+    let global = parameter(&ir, "H");
+    assert_eq!(global.value, Some(number(11.1125)));
+    assert_eq!(neutral_text(global).0, "0.4375 * 25.4");
+    let lead = parameter(&ir, "Lead");
+    assert_eq!(lead.kind, Some(ValueKind::Quantity(Quantity::LENGTH)));
+    let Some(ParameterValue::Number(value)) = &lead.value else {
+        panic!("a length: {:?}", lead.value)
+    };
+    assert!((value.get() - 11.1125).abs() < 1e-12);
+    assert_eq!(neutral_text(lead).1, vec![reference_to(global)]);
+    assert!(messages(&losses, SldprtLossCode::DesignParameterValueUnread).is_empty());
+    assert_no_design_findings(&ir);
+
+    // A number that the constant expression does not give confirms nothing.
+    let (ir, losses) = decoded("12.5");
+    assert!(matches!(
+        parameter(&ir, "H").definition,
+        ParameterDefinition::Expression(Expression::Source { .. })
+    ));
+    assert_eq!(parameter(&ir, "Lead").value, None);
+    assert!(!messages(&losses, SldprtLossCode::DesignParameterValueUnread).is_empty());
+}
+
+/// The names that [`super::results`] confirms in a part of `unit` whose one line
+/// drives `target`, a dimension of the feature `Boss` of `kind`, to `metres`,
+/// by `right`, which reads `read` with the number 4.
+fn confirmed(
+    kind: ValueKind,
+    (right, read): (&str, DesignParameter),
+    metres: f64,
+    unit: UnitSymbol,
+) -> usize {
+    let target = owned_by("Boss", valued("D2", kind, number(4.0)));
+    let managers = Managers(vec![Manager {
+        slot: 0,
+        lines: Walk::Lines(vec![Relation {
+            text: format!("\"D2@Boss\" = {right}"),
+            stored: Some(Stored {
+                assigned: Some(metres),
+                reads: vec![Some(4.0)],
+            }),
+        }]),
+    }]);
+    let manager = std::collections::HashMap::from([(target.id.clone(), metres)]);
+    super::results(
+        &[target, read],
+        &manager,
+        &Linking {
+            managers: &managers,
+            scope: &super::super::root_definition(),
+            active: None,
+            features: &[named_feature("Boss"), named_feature("Fillet")],
+            length_unit: Some(unit),
+            tolerances: &CadIr::empty().tolerances,
+        },
+    )
+    .len()
+}
+
+fn feature_id(name: &str) -> FeatureId {
+    FeatureId::mint(format!("sldprt:model:feature#{name}")).unwrap()
+}
+
+fn owned_by(feature: &str, parameter: DesignParameter) -> DesignParameter {
+    DesignParameter {
+        owner: Some(ParameterOwner::Feature(feature_id(feature))),
+        ..parameter
+    }
+}
+
+fn named_feature(name: &str) -> Feature {
+    Feature {
+        id: feature_id(name),
+        name: Some(name.to_owned()),
+        suppressed: None,
+        definition: FeatureDefinition {
+            operation: FeatureOperation::unresolved(OperationFamily::Extrude),
+            assembly: None,
+            refine: None,
+            fuzzy_tolerance: None,
+        },
+        placement: None,
+        component: None,
+        driven_by: None,
+        unstated: None,
+        native_ref: None,
+    }
+}
+
+/// A line that reads global variables only gives a length in document units.
+/// A line that reads a feature's dimensionless parameter does not, and a line
+/// that drives a count gives no length.
+#[test]
+fn only_global_variables_give_a_length_in_document_units() {
+    let real = ValueKind::Quantity(Quantity::REAL);
+    let unread = ValueKind::Native(cadmpeg_core::nonblank_const!("sldprt:dimension"));
+    let global = || ("\"R\" * 2.468", valued("R", real.clone(), number(4.0)));
+    let scaler = || {
+        (
+            "\"R@Fillet\" * 2.468",
+            owned_by("Fillet", valued("R", real.clone(), number(4.0))),
+        )
+    };
+    let millimetre = UnitSymbol::Mm;
+    assert_eq!(
+        confirmed(unread.clone(), global(), 0.009_872, millimetre),
+        1
+    );
+    assert_eq!(
+        confirmed(unread.clone(), scaler(), 0.009_872, millimetre),
+        0
+    );
+    // In a part in metres the count and the length of the line are one number.
+    let count = || ("\"R\"", valued("R", real.clone(), number(4.0)));
+    assert_eq!(confirmed(unread, count(), 4.0, UnitSymbol::M), 1);
+    for kind in [
+        ValueKind::Integer,
+        ValueKind::Quantity(Quantity::REAL),
+        ValueKind::Quantity(Quantity::ANGLE),
+    ] {
+        assert_eq!(confirmed(kind, count(), 4.0, UnitSymbol::M), 0);
+    }
 }
 
 /// A part of `keywords` whose length unit is `unit` and whose length

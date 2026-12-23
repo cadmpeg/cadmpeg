@@ -77,6 +77,7 @@ mod work_geometry;
 mod body_ownership;
 mod chamfer_sets;
 mod dimensions;
+mod documents;
 mod emboss;
 mod extrude_operands;
 mod images;
@@ -156,6 +157,8 @@ impl<'a> std::ops::Deref for Ctx<'a, '_> {
 }
 
 struct Indexes<'a> {
+    /// The ASM histories of each document.
+    documents: documents::DocumentHistories<'a>,
     recipe_tags: crate::design::decode::dimension_frames::RecipeTags<'a>,
     /// The decoded document, for model-side body, face, and edge identity.
     ir: &'a CadIr,
@@ -358,6 +361,7 @@ impl<'a, 'd> Ctx<'a, 'd> {
             decode,
             token,
             indexes: std::sync::Arc::new(Indexes {
+                documents: documents::DocumentHistories::new(&native.asm_histories),
                 recipe_tags: crate::design::decode::dimension_frames::RecipeTags::new(
                     &native.persistent_subentity_tags,
                 ),
@@ -413,7 +417,8 @@ fn has_compacted_member(namespace: &cadmpeg_ir::NativeNamespace) -> bool {
     let mut all_members = crate::history_records::fast_map::FastSet::default();
     let mut full_members = crate::history_records::fast_map::FastSet::default();
     for (arena, records) in namespace.arenas() {
-        let never_linked = native::F3dNative::is_never_linked_source_backed(arena.as_str());
+        let never_linked = native::F3dNative::is_never_linked_source_backed(arena.as_str())
+            && !native::F3dNative::is_standalone_only_source_backed(arena.as_str());
         for record in records {
             if let Some(key) = member_key(record.id()) {
                 all_members.insert(key);
@@ -540,23 +545,23 @@ fn validate_loaded(
     let scope_histories = if compacted_with_source {
         HashMap::new()
     } else {
-        let scope_histories = history::scope_histories::bind_scope_histories(
-            &native.design_parameter_scopes,
-            &native.design_body_bindings,
-            &native.design_body_recipe_operands,
-            native_edge_recipe_faces(native),
-            &native.asm_histories,
-            &mut Vec::new(),
-        );
-        // discarded-value: the decoder reported these losses when it bound the operands.
-        let _ = history::face_operand_history::bind_face_operand_history_candidates(
-            decode,
-            &mut expected_face_operands,
-            &native.design_parameter_scopes,
-            &native.design_construction_operand_groups,
-            &native.construction_recipes,
-            history::binding_histories::BindingHistories::Shared(&native.asm_histories),
-            &scope_histories,
+        let scope_histories = ctx.documents.scope_histories(native);
+        expected_face_operands = ctx.documents.bind(
+            expected_face_operands,
+            |operand| &operand.id,
+            |operands, histories| {
+                // discarded-value: the decoder reported these losses when it bound the operands.
+                let _ = history::face_operand_history::bind_face_operand_history_candidates(
+                    decode,
+                    operands,
+                    &native.design_parameter_scopes,
+                    &native.design_construction_operand_groups,
+                    &native.construction_recipes,
+                    history::binding_histories::BindingHistories::Shared(histories),
+                    &scope_histories,
+                )?;
+                Ok::<_, CodecError>(())
+            },
         )?;
         scope_histories
     };

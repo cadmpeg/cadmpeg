@@ -146,7 +146,11 @@ const OPTIONAL_ARENAS: &[&str] = &[
     "drawing_reference_tables",
     "drawing_record_issues",
     "pm_dc_pattern_operands",
+    "am_dc_constraints",
     "am_dc_feature_items",
+    "am_dc_work_axes",
+    "am_dc_work_planes",
+    "am_dc_work_points",
 ];
 
 pub(crate) fn validate_native(
@@ -1088,10 +1092,8 @@ fn validate_features_with_raw(
                     .map(|reference| reference.index()),
             )
             .chain(
-                feature
-                    .property_slots
-                    .iter()
-                    .map(|reference| reference.index()),
+                crate::feature::circpat::record_words(feature)
+                    .map(super::pmdc::PmDcReference::index),
             );
         if raw.get(&(
             feature.identity.segment_token.as_str(),
@@ -1223,6 +1225,23 @@ fn validate_features_with_raw(
                 point,
                 value,
             } => references.extend([transform.index(), point.index(), value.index()]),
+            PmDcFeaturePropertyKind::VariableFilletSet {
+                edges,
+                stations,
+                control,
+            } => references.extend([edges.index(), stations.index(), control.index()]),
+            PmDcFeaturePropertyKind::FilletStation {
+                point,
+                radius,
+                edge,
+            } => references.extend([point.index(), radius.index(), edge.index()]),
+            PmDcFeaturePropertyKind::FilletStations { items, extra } => references.extend(
+                items
+                    .references()
+                    .iter()
+                    .chain(extra.references())
+                    .map(|r| r.index()),
+            ),
             PmDcFeaturePropertyKind::FilletEdgeSet {
                 edges,
                 radius,
@@ -2863,16 +2882,28 @@ fn segment_majors(data: &NativeData) -> HashMap<&str, u8> {
 }
 
 /// The assembly design scope against the one the typed grounding records
-/// project: the same occurrences, grounding, and unproduced bodies.
+/// project: the same occurrences, grounding, and unproduced bodies. A history
+/// or a user parameter states the scope without grounding, and the history
+/// adds the roots and current states.
 pub(crate) fn assembly_scope_findings(
     ir: &CadIr,
     grounded: &std::collections::BTreeSet<cadmpeg_ir::ids::OccurrenceId>,
 ) -> Vec<Finding> {
-    let expected = crate::design_v11::assembly::scope(ir, grounded);
-    if expected
-        .as_ref()
-        .is_ok_and(|expected| ir.design.scopes.as_slice() == expected.as_slice())
-    {
+    let authored = !ir.design.parameters.is_empty()
+        || ir.design.scopes.iter().any(|scope| !scope.roots.is_empty());
+    let matches = match (
+        crate::design_v11::assembly::scope_for(ir, grounded, authored),
+        ir.design.scopes.as_slice(),
+    ) {
+        (Ok(None), []) => true,
+        (Ok(Some(expected)), [scope]) => {
+            scope.definition == expected.definition
+                && scope.occurrences == expected.occurrences
+                && scope.unproduced == expected.unproduced
+        }
+        _ => false,
+    };
+    if matches {
         return Vec::new();
     }
     vec![finding(

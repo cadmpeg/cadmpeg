@@ -102,6 +102,7 @@ pub(crate) enum Termination {
     Blind(NonZeroLength),
     ThroughAll,
     ToPlane(PlaneTarget),
+    JoinedFace(FaceRead),
     ToFace {
         native: String,
         source: FaceSelection,
@@ -469,6 +470,20 @@ impl Operation {
         let mut faces: Vec<_> = self.faces().into_iter().collect();
         if let Self::Shell { overrides, .. } = self {
             faces.extend(overrides.iter().map(|(faces, _, _)| faces));
+        }
+        if let Self::Extrude { extent, .. } = self {
+            let sides = match extent.as_ref() {
+                Extent::One(side) | Extent::Symmetric(side) => vec![side],
+                Extent::Two { first, second } => vec![first, second],
+            };
+            faces.extend(
+                sides
+                    .into_iter()
+                    .filter_map(|side| match &side.termination {
+                        Termination::JoinedFace(face) => Some(face),
+                        _ => None,
+                    }),
+            );
         }
         faces
     }

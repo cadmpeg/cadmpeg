@@ -94,6 +94,11 @@ impl FixedLayout for ParasolidFixedLayout {
         intersection_data_schema_header_end(stream, at)
     }
 
+    fn find_schema_declaration(&self, stream: &[u8], from: usize) -> Option<(usize, usize)> {
+        cadmpeg_core::bytes::find_from(stream, TYPE_38_SCHEMA_HEADER, from)
+            .map(|at| (at, at + TYPE_38_SCHEMA_HEADER.len()))
+    }
+
     fn nurbs(&self) -> NurbsLayout {
         NurbsLayout {
             surface_u_periodic: surf_desc::U_PERIODIC,
@@ -159,6 +164,12 @@ pub const TYPE_38_SCHEMA_HEADER: &[u8] = &[
 
 /// The end offset of the complete type-38 schema header at `offset`.
 fn intersection_data_schema_header_end(stream: &[u8], offset: usize) -> Option<usize> {
+    if stream.get(offset) != Some(&0x00)
+        || stream.get(offset.checked_add(1)?) != Some(&0x26)
+        || stream.get(offset.checked_add(2)?) != Some(&0x0c)
+    {
+        return None;
+    }
     let end = offset.checked_add(TYPE_38_SCHEMA_HEADER.len())?;
     (stream.get(offset..end) == Some(TYPE_38_SCHEMA_HEADER)).then_some(end)
 }
