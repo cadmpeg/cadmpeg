@@ -255,6 +255,35 @@ fn valid_input_selections(
         })
 }
 
+/// Whether the plane entity of the frame of `scope` is absent, or the
+/// constructed plane entity directly before the scope.
+fn valid_plane_entity(
+    ctx: &Ctx,
+    scope: &records::feature::scope::DesignParameterScope,
+    native_stream: &str,
+) -> bool {
+    use crate::design::decode::{
+        operands::work_constructions::stream_registrations,
+        placement_construction::work_planes::is_entity_before_scope,
+    };
+    let Some(entity) = scope
+        .work_plane_frame()
+        .and_then(|frame| frame.work_plane_entity)
+    else {
+        return true;
+    };
+    native_stream
+        .strip_prefix("f3d:")
+        .and_then(crate::ids::decode_identity_key_component)
+        .is_some_and(|entry| {
+            is_entity_before_scope(
+                &stream_registrations(&ctx.native.design_types, &entry),
+                entity,
+                scope.record_index,
+            )
+        })
+}
+
 pub(super) fn valid_work_plane_construction(
     ctx: &Ctx,
     scope: &records::feature::scope::DesignParameterScope,
@@ -263,6 +292,9 @@ pub(super) fn valid_work_plane_construction(
     let Some(frame) = scope.work_plane_frame() else {
         return true;
     };
+    if !valid_plane_entity(ctx, scope, native_stream) {
+        return false;
+    }
     let placements = &ctx.native.design_placement_constructions;
     let typed_operand =
         crate::design::decode::placement_construction::work_planes::has_operand(scope, placements);
@@ -270,6 +302,7 @@ pub(super) fn valid_work_plane_construction(
         let solved = records::feature::scope::DesignWorkPlaneTransform {
             input_selections: None,
             work_plane_construction: None,
+            work_plane_entity: None,
             ..frame.clone()
         };
         return crate::design::decode::placement_construction::work_planes::solved_frame(

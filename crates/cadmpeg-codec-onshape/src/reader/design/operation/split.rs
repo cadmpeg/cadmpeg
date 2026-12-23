@@ -1,5 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
-use super::{picks, Context, FeatureOperation, NativeOptions, Reading, Source, Value};
+use super::{
+    picks, Assumption, Context, FeatureOperation, NativeOptions, OnshapeLossCode, Reading, Source,
+    Value,
+};
 use cadmpeg_ir::design::ops::body::{
     DeleteFaces, Heal, Kept, Split, SplitMethod, SplitMode, SplitTool, ToolExtension,
 };
@@ -32,7 +35,85 @@ fn controls(source: &Source<'_>, allowed: &[&str]) -> Reading<()> {
     Ok(())
 }
 
-pub(super) fn project(source: &Source<'_>, context: &Context<'_, '_>) -> Reading<FeatureOperation> {
+/// The indices of the earlier `NEW` surface extrudes whose bodies `query` selects, when it
+/// selects nothing else.
+pub(super) fn extruded_sheets(
+    query: &Value,
+    source: &Source<'_>,
+    context: &Context<'_, '_>,
+) -> Option<Vec<usize>> {
+    let leaves = crate::reader::query::resolved_leaves(query).ok()?;
+    if leaves.is_empty() {
+        return None;
+    }
+    leaves
+        .iter()
+        .map(|leaf| {
+            if leaf["entityType"] != "BODY" || leaf["queryType"] != "SWEPT_BODY" {
+                return None;
+            }
+            let [operation] = leaf["operationId"].as_array()?.as_slice() else {
+                return None;
+            };
+            let native = operation.as_str()?.strip_suffix(".opExtrude")?;
+            let id = crate::reader::id("feature", native);
+            context.sources.features.iter().position(|candidate| {
+                candidate.id == id
+                    && candidate.ordinal < source.ordinal
+                    && candidate.kind() == Some("extrude")
+                    && candidate.peek_tag("bodyType") == Some("SURFACE")
+                    && candidate.peek_tag("surfaceOperationType") == Some("NEW")
+            })
+        })
+        .collect()
+}
+
+const SHEET_OMITTED: &str = "the rollback states omit the sheet tool, also directly after the \
+                             surface extrude that creates it; the sheet is read as present at \
+                             the split";
+
+/// How the rollback states hold the sheet bodies that a split tool selects.
+enum SheetTool {
+    Listed,
+    /// No state lists the sheet, so its absence at the split does not show that it was consumed.
+    Omitted,
+}
+
+fn sheet_tool(
+    source: &Source<'_>,
+    context: &Context<'_, '_>,
+    ids: &[&str],
+    queries: &[Value],
+    input: &[String],
+) -> Option<SheetTool> {
+    let mut creators = Vec::new();
+    for query in queries {
+        creators.extend(extruded_sheets(query, source, context)?);
+    }
+    let lists = |bodies: &[String], id: &str| bodies.iter().any(|body| body == id);
+    let absent: Vec<_> = ids.iter().filter(|id| !lists(input, id)).collect();
+    if absent.is_empty() {
+        return Some(SheetTool::Listed);
+    }
+    creators
+        .into_iter()
+        .all(|index| {
+            context.sources.features.get(index).is_some_and(|creator| {
+                context.seeds.contains(&creator.id)
+                    && context
+                        .topology
+                        .input_state(creator.ordinal + 1, source.record)
+                        .is_some_and(|after| absent.iter().all(|id| !lists(&after.bodies, id)))
+            })
+        })
+        .then_some(SheetTool::Omitted)
+}
+
+pub(super) fn project(
+    source: &Source<'_>,
+    context: &Context<'_, '_>,
+) -> Reading<(FeatureOperation, Option<Assumption>)> {
+    let mut assumed = None;
     match source.kind() {
         Some("deleteFace") => {
             controls(source, &["deleteFaceType", "entities", "includeFillet"])?;
@@ -45,12 +126,13 @@ pub(super) fn project(source: &Source<'_>, context: &Context<'_, '_>) -> Reading
                 Some("CAP") => Heal::Fill { tangent: None },
                 _ => return Err("deleteFace: gap closure mode is unresolved".into()),
             };
-            Ok(FeatureOperation::DeleteFaces(Box::new(DeleteFaces {
+            let operation = FeatureOperation::DeleteFaces(Box::new(DeleteFaces {
                 faces: picks::selected_in(source, "entities", context.state(source).as_deref())?,
                 heal: Some(heal),
                 native_options: NativeOptions::new(),
                 source_settings: NativeOptions::new(),
-            })))
+            }));
+            Ok((operation, None))
         }
         Some("split" | "splitPart") => {
             controls(
@@ -162,13 +244,21 @@ pub(super) fn project(source: &Source<'_>, context: &Context<'_, '_>) -> Reading
                     if ids.is_empty() {
                         return Err("tool: the split tool selection is empty".into());
                     }
-                    state
-                        .selection(
-                            source.record,
-                            tool,
-                            crate::reader::topology::OperandKind::Face,
-                        )
-                        .map_err(|reason| format!("tool: {reason}"))?;
+                    match sheet_tool(source, context, &ids, queries, &state.input.bodies) {
+                        Some(SheetTool::Listed) => {}
+                        Some(SheetTool::Omitted) => {
+                            assumed = Some((OnshapeLossCode::SplitToolStateAssumed, SHEET_OMITTED));
+                        }
+                        None => {
+                            state
+                                .selection(
+                                    source.record,
+                                    tool,
+                                    crate::reader::topology::OperandKind::Face,
+                                )
+                                .map_err(|reason| format!("tool: {reason}"))?;
+                        }
+                    }
                     let target_ids = picks::ids(source, targets)?;
                     if target_ids.is_empty()
                         || target_ids
@@ -253,7 +343,7 @@ pub(super) fn project(source: &Source<'_>, context: &Context<'_, '_>) -> Reading
             }
             source.usage.ignore_false(&["useSketchPlaneDirection"]);
             source.usage.ignore_empty_queries(&["directionQuery"]);
-            Ok(FeatureOperation::Split(Box::new(Split {
+            let operation = FeatureOperation::Split(Box::new(Split {
                 mode: SplitMode::ByTools {
                     targets: Some(picks::selected_in(
                         source,
@@ -284,7 +374,8 @@ pub(super) fn project(source: &Source<'_>, context: &Context<'_, '_>) -> Reading
                 },
                 native_options: NativeOptions::new(),
                 source_settings: NativeOptions::new(),
-            })))
+            }));
+            Ok((operation, assumed))
         }
         _ => Err("feature type is unresolved".into()),
     }
