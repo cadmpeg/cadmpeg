@@ -8,19 +8,22 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Debug;
 use std::path::Path;
 
-use cadmpeg_core::decode::ResourceLimits;
 use cadmpeg_core::json;
 use serde::de::DeserializeOwned;
 
 use super::*;
-use crate::design::construction::{
-    AxisValue, ConstructionInput, ConstructionKind, FrameAxis, FrameValue, InputReference,
-    InputRole, PlaneValue, Relation, ScalarDimension, Subject,
-};
-use crate::design::dimension::Dimension;
+use crate::design::construction::{FrameAxis, ScalarDimension};
 use crate::design::feature::FeatureOperation;
-use crate::design::ids::ParameterId;
-use crate::design::names::{NameKind, TopoName};
+use crate::design::names::NameKind;
+use crate::design::ops::shared::tests::fixtures::{
+    angle, bound as parameter, fraction, id, length, lit as literal, nonnegative as non_negative,
+    nonnegative_real as non_negative_real, positive_real, real, text, unread,
+};
+use crate::design::ops::shared::tests::generated::{
+    axis_construction, direction_construction, face_selection as selection, frame_construction,
+    instance_orientations, path_axis_controls, path_roll_controls, plane_construction,
+    point_construction,
+};
 use crate::design::ops::shared::{
     Alignment, AxisLimits, Bounds, ChainLayout, ChainLink, ChainLinks, Coupling, DimensionRun,
     DimensionTable, DriveAxis, DriveMode, Increment, InstanceOrientation, JointConnector,
@@ -32,159 +35,13 @@ use crate::design::ops::shared::{
     CircularLayout, CompositeStage, LinearLayout, MirrorLayout, ScaleLayout,
 };
 use crate::design::options::{NativeOption, SymmetricMeasure};
-use crate::design::read;
-use crate::design::selection::{
-    Anchor, MemberOrder, Members, PathStep, PickTarget, Picked, Picks, Selection, StepRef,
-    Unordered,
-};
+use crate::design::selection::{PathStep, StepRef, Unordered};
 use crate::design::tests::unit_variants::{self, assert_units_refuse_value, Reader};
-use crate::math::Point3;
-use crate::scalar::{
-    Angle, FiniteReal, Fraction, Length, NonNegativeLength, NonNegativeReal, NonZeroReal,
-    PositiveReal,
-};
-use crate::units::FinitePoint3;
-use crate::units::UnitVector3;
-
-fn id<T>(kind: &str, key: u32) -> T
-where
-    T: TryFrom<String>,
-    T::Error: Debug,
-{
-    T::try_from(format!("test:design:{kind}#{key}")).unwrap()
-}
-
-fn text(value: &str) -> NonBlankString {
-    NonBlankString::new(value).unwrap()
-}
-
-fn literal<T>(value: T) -> Dimension<T> {
-    Dimension::Literal(value)
-}
-
-fn parameter<T>(key: u32) -> Dimension<T> {
-    Dimension::Parameter(id::<ParameterId>("parameter", key))
-}
-
-fn length(value: f64) -> Length {
-    Length::new(value).unwrap()
-}
-
-fn angle(value: f64) -> Angle {
-    Angle::new(value).unwrap()
-}
-
-fn real(value: f64) -> FiniteReal {
-    FiniteReal::new(value).unwrap()
-}
-
-fn non_negative(value: f64) -> NonNegativeLength {
-    NonNegativeLength::new(value).unwrap()
-}
-
-fn non_negative_real(value: f64) -> NonNegativeReal {
-    NonNegativeReal::new(value).unwrap()
-}
-
-fn positive_real(value: f64) -> PositiveReal {
-    PositiveReal::new(value).unwrap()
-}
-
-fn fraction(value: f64) -> Fraction {
-    Fraction::new(value).unwrap()
-}
-
-fn point(x: f64, y: f64, z: f64) -> FinitePoint3 {
-    FinitePoint3::new(Point3 { x, y, z }).unwrap()
-}
+use crate::scalar::{Angle, Length, NonZeroReal};
+use crate::test_support::round_trip::{read_desktop, refuses, to_value, Report};
 
 fn occurrence(key: u32) -> OccurrenceId {
     id("occurrence", key)
-}
-
-fn picked(key: u32) -> Picked {
-    Picked {
-        target: PickTarget::Entity(TopoName::Generated {
-            kind: NameKind::Face,
-            feature: id("feature", key),
-            role: None,
-            generator: None,
-            index: None,
-        }),
-        context: None,
-        native: None,
-        domain: None,
-        witness: None,
-        resolved: None,
-        resolution: None,
-    }
-}
-
-fn selection<O: MemberOrder>(key: u32) -> Selection<O> {
-    Selection {
-        at: Anchor::Input,
-        picks: Picks::Named(Members::new(vec![picked(key)]).unwrap()),
-        native: None,
-    }
-}
-
-fn unread<O: MemberOrder>() -> Selection<O> {
-    Selection {
-        at: Anchor::Current,
-        picks: Picks::Unread,
-        native: None,
-    }
-}
-
-fn construction<K: ConstructionKind>(resolved: Option<K::Value>) -> Construction<K> {
-    Construction {
-        inputs: vec![ConstructionInput {
-            role: Some(InputRole {
-                subject: Subject::Whole,
-                relation: Relation::Coincident,
-            }),
-            reference: Some(InputReference::Picks(selection(90))),
-            value: None,
-            reversed: None,
-        }],
-        after: Vec::new(),
-        solution: None,
-        mode: None,
-        resolved,
-        resolved_in: BTreeMap::new(),
-    }
-}
-
-fn point_construction() -> Construction<kinds::Point> {
-    construction(Some(point(1.0, 2.0, 3.0)))
-}
-
-fn direction_construction() -> Construction<kinds::Direction> {
-    construction(Some(UnitVector3::Z_AXIS))
-}
-
-fn axis_construction() -> Construction<kinds::Axis> {
-    construction(Some(AxisValue {
-        origin: point(0.0, 0.0, 0.0),
-        direction: UnitVector3::Z_AXIS,
-    }))
-}
-
-fn plane_construction() -> Construction<kinds::Plane> {
-    construction(Some(PlaneValue {
-        origin: point(0.0, 0.0, 0.0),
-        normal: UnitVector3::Z_AXIS,
-        x_axis: UnitVector3::X_AXIS,
-    }))
-}
-
-fn frame_construction() -> Construction<kinds::Frame> {
-    construction(Some(FrameValue {
-        origin: point(0.0, 0.0, 1.0),
-        x_axis: UnitVector3::X_AXIS,
-        y_axis: UnitVector3::Y_AXIS,
-        z_axis: UnitVector3::Z_AXIS,
-    }))
 }
 
 fn options() -> NativeOptions {
@@ -201,78 +58,8 @@ fn settings() -> NativeOptions {
     )])
 }
 
-/// Writes `value`, reads it back strictly under the desktop ceilings, writes
-/// it again, and requires the same bytes and the same value.
-fn round_trip<T: Serialize + DeserializeOwned + PartialEq + Debug>(
-    value: &T,
-) -> Result<(), String> {
-    let first = json::to_string(value).map_err(|error| error.to_string())?;
-    let back: T = read::from_str(&first, &ResourceLimits::desktop())
-        .map_err(|error| format!("{first}: {error}"))?;
-    let second = json::to_string(&back).map_err(|error| error.to_string())?;
-    if first != second {
-        return Err(format!("{first} wrote back as {second}"));
-    }
-    if &back != value {
-        return Err(format!("{first} read back as another value"));
-    }
-    Ok(())
-}
-
-fn to_value<T: Serialize>(value: &T) -> serde_json::Value {
-    json::to_value(value).unwrap()
-}
-
 fn reads<T: DeserializeOwned + Debug>(text: &str) -> T {
-    read::from_str(text, &ResourceLimits::desktop()).unwrap()
-}
-
-/// Reads `text`, requires a refusal, and returns its message.
-fn refuses<T: DeserializeOwned + Debug>(text: &str) -> String {
-    match read::from_str::<T>(text, &ResourceLimits::desktop()) {
-        Ok(value) => panic!("{text} was read as {value:?}"),
-        Err(error) => error.to_string(),
-    }
-}
-
-#[derive(Default)]
-struct Report {
-    failures: Vec<String>,
-}
-
-impl Report {
-    fn check<T: Serialize + DeserializeOwned + PartialEq + Debug>(
-        &mut self,
-        name: &str,
-        samples: Vec<T>,
-    ) {
-        if samples.is_empty() {
-            self.failures.push(format!("{name} has no sample"));
-        }
-        for sample in samples {
-            if let Err(error) = round_trip(&sample) {
-                self.failures.push(format!("{name}: {error}"));
-            }
-        }
-    }
-
-    /// Requires one sample per variant, told apart by the wire tag.
-    fn variants<T: Serialize>(&mut self, name: &str, samples: &[T], expected: usize) {
-        let tags = samples
-            .iter()
-            .map(|sample| match to_value(sample) {
-                serde_json::Value::Object(mut fields) => fields.remove("kind").unwrap_or_default(),
-                tag => tag,
-            })
-            .map(|tag| tag.to_string())
-            .collect::<BTreeSet<_>>();
-        if tags.len() != expected {
-            self.failures.push(format!(
-                "{name}: {} of {expected} variants sampled",
-                tags.len()
-            ));
-        }
-    }
+    read_desktop(text).unwrap()
 }
 
 fn pair_elements() -> Vec<PairElement> {
@@ -286,7 +73,7 @@ fn up_to_fills<Q>(pitch: Q) -> Vec<UpToFill<Q>> {
 fn loci() -> Vec<Locus> {
     vec![
         Locus::Centroid,
-        Locus::Point(Box::new(point_construction())),
+        Locus::Point(Box::new(point_construction(NameKind::Face))),
     ]
 }
 
@@ -385,7 +172,7 @@ fn linear_runs() -> Vec<LinearRun> {
     pattern_runs(length(10.0))
         .into_iter()
         .map(|run| LinearRun {
-            direction: direction_construction(),
+            direction: direction_construction(NameKind::Face),
             run,
         })
         .collect()
@@ -394,26 +181,7 @@ fn linear_runs() -> Vec<LinearRun> {
 fn path_references() -> Vec<PathReference> {
     vec![
         PathReference::PlaneNormal,
-        PathReference::Direction(Box::new(direction_construction())),
-    ]
-}
-
-fn instance_orientations() -> Vec<InstanceOrientation> {
-    vec![
-        InstanceOrientation::Fixed,
-        InstanceOrientation::Follow,
-        InstanceOrientation::Frenet,
-        InstanceOrientation::Rolled {
-            reference: PathReference::PlaneNormal,
-            reference_axis: FrameAxis::Y,
-            seed_axis: None,
-        },
-        InstanceOrientation::Rolled {
-            reference: PathReference::Direction(Box::new(direction_construction())),
-            reference_axis: FrameAxis::Z,
-            seed_axis: Some(Box::new(direction_construction())),
-        },
-        InstanceOrientation::Native(text("nx:orientation_3")),
+        PathReference::Direction(Box::new(direction_construction(NameKind::Face))),
     ]
 }
 
@@ -458,7 +226,10 @@ fn dimension_tables() -> Vec<DimensionTable> {
 
 fn chain_links() -> Vec<ChainLink> {
     vec![ChainLink {
-        pins: [axis_construction(), axis_construction()],
+        pins: [
+            axis_construction(NameKind::Face),
+            axis_construction(NameKind::Face),
+        ],
     }]
 }
 
@@ -498,13 +269,13 @@ fn pattern_layouts() -> Vec<PatternLayout> {
             seed_only: None,
         }),
         PatternLayout::Circular(CircularLayout {
-            axis: axis_construction(),
+            axis: axis_construction(NameKind::Face),
             angular: pattern_runs(angle(0.5)).remove(0),
             radial: pattern_runs(length(4.0)).pop(),
             orientation: Some(InstanceOrientation::Follow),
         }),
         PatternLayout::Circular(CircularLayout {
-            axis: axis_construction(),
+            axis: axis_construction(NameKind::Face),
             angular: pattern_runs(angle(0.25)).remove(1),
             radial: None,
             orientation: None,
@@ -525,12 +296,12 @@ fn pattern_layouts() -> Vec<PatternLayout> {
         PatternLayout::Dimensions(dimension_runs()),
         PatternLayout::Table(dimension_tables().remove(0)),
         PatternLayout::Mirror(MirrorLayout {
-            plane: plane_construction(),
+            plane: plane_construction(NameKind::Face),
             stitch_tolerance: Some(literal(length(0.01))),
         }),
         PatternLayout::Composite(vec![
             CompositeStage::Mirror(MirrorLayout {
-                plane: plane_construction(),
+                plane: plane_construction(NameKind::Face),
                 stitch_tolerance: None,
             }),
             CompositeStage::Scale(ScaleLayout {
@@ -542,7 +313,7 @@ fn pattern_layouts() -> Vec<PatternLayout> {
         PatternLayout::Scale(ScaleLayout {
             factor: Some(parameter(3)),
             count: Some(literal(2)),
-            center: Locus::Point(Box::new(point_construction())),
+            center: Locus::Point(Box::new(point_construction(NameKind::Face))),
         }),
         PatternLayout::Follow(selection(8)),
         PatternLayout::Chain(chain_layouts().remove(0)),
@@ -556,10 +327,10 @@ fn placement_bases() -> Vec<PlacementBase> {
 
 fn joint_connectors() -> Vec<JointConnector> {
     vec![
-        JointConnector::Frame(frame_construction()),
-        JointConnector::Plane(plane_construction()),
-        JointConnector::Axis(axis_construction()),
-        JointConnector::Point(point_construction()),
+        JointConnector::Frame(frame_construction(NameKind::Face)),
+        JointConnector::Plane(plane_construction(NameKind::Face)),
+        JointConnector::Axis(axis_construction(NameKind::Face)),
+        JointConnector::Point(point_construction(NameKind::Face)),
         JointConnector::Entity(selection(10)),
     ]
 }
@@ -737,36 +508,6 @@ fn path_positions() -> Vec<PathPosition> {
     ]
 }
 
-fn path_axis_controls() -> Vec<PathAxisControl> {
-    vec![
-        PathAxisControl::Free,
-        PathAxisControl::FollowPath {
-            axis: FrameAxis::X,
-            flip: Some(literal(false)),
-        },
-        PathAxisControl::FollowPath {
-            axis: FrameAxis::Y,
-            flip: None,
-        },
-    ]
-}
-
-fn path_roll_controls() -> Vec<PathRollControl> {
-    vec![
-        PathRollControl::Free,
-        PathRollControl::UpVector {
-            vector: Box::new(direction_construction()),
-            axis: FrameAxis::Z,
-            flip: Some(literal(true)),
-        },
-        PathRollControl::UpVector {
-            vector: Box::new(direction_construction()),
-            axis: FrameAxis::Y,
-            flip: None,
-        },
-    ]
-}
-
 fn couplings() -> Vec<Coupling> {
     vec![
         Coupling::Gear {
@@ -797,7 +538,7 @@ fn joint_kinds() -> Vec<JointKind> {
     vec![
         JointKind::Motion {
             motion: JointMotion::Revolute { axis: FrameAxis::Z },
-            axes: Some(Box::new(frame_construction())),
+            axes: Some(Box::new(frame_construction(NameKind::Face))),
             offset: joint_offsets().remove(0),
             limits: axis_limits(),
             drives: joint_drives(),
@@ -845,11 +586,11 @@ fn joint_kinds() -> Vec<JointKind> {
         },
         JointKind::PointOnAxis { distance: None },
         JointKind::Symmetric {
-            plane: plane_construction(),
+            plane: plane_construction(NameKind::Face),
         },
         JointKind::Width {
             pair: Box::new([
-                JointConnector::Plane(plane_construction()),
+                JointConnector::Plane(plane_construction(NameKind::Face)),
                 JointConnector::Entity(selection(11)),
             ]),
             mode: Some(WidthMode::Free),
@@ -895,8 +636,8 @@ fn joints() -> Vec<Joint> {
     vec![
         Joint {
             connectors: [
-                JointConnector::Frame(frame_construction()),
-                JointConnector::Frame(frame_construction()),
+                JointConnector::Frame(frame_construction(NameKind::Face)),
+                JointConnector::Frame(frame_construction(NameKind::Face)),
             ],
             kind: joint_kinds().remove(0),
             alignment: Some(Alignment::Opposed),
@@ -906,7 +647,7 @@ fn joints() -> Vec<Joint> {
         Joint {
             connectors: [
                 JointConnector::Entity(unread()),
-                JointConnector::Point(point_construction()),
+                JointConnector::Point(point_construction(NameKind::Face)),
             ],
             kind: JointKind::Concentric,
             alignment: None,
@@ -920,7 +661,7 @@ fn places() -> Vec<Place> {
     vec![
         Place {
             occurrence: occurrence(1),
-            placement: Some(frame_construction()),
+            placement: Some(frame_construction(NameKind::Face)),
             scale: Some(ScaleFactors::Uniform(parameter(9))),
             base: Some(PlacementBase::OwnOccurrence),
             constraints: joints(),
@@ -940,7 +681,7 @@ fn places() -> Vec<Place> {
         },
         Place {
             occurrence: occurrence(5),
-            placement: Some(frame_construction()),
+            placement: Some(frame_construction(NameKind::Face)),
             scale: Some(ScaleFactors::PerAxis {
                 factors: [2.0, -1.0, 0.5]
                     .map(|factor| Some(literal(NonZeroReal::new(factor).unwrap()))),
@@ -1103,14 +844,14 @@ fn mirror_components() -> Vec<MirrorComponents> {
     vec![
         MirrorComponents {
             seeds: selection(16),
-            plane: plane_construction(),
+            plane: plane_construction(NameKind::Face),
             results: mirror_results(),
             native_options: options(),
             source_settings: settings(),
         },
         MirrorComponents {
             seeds: unread(),
-            plane: plane_construction(),
+            plane: plane_construction(NameKind::Face),
             results: Vec::new(),
             native_options: NativeOptions::new(),
             source_settings: NativeOptions::new(),
@@ -1274,7 +1015,10 @@ fn every_shared_layout_type_round_trips() {
     report.check("Spacing<Angle>", spacings(angle(0.2)));
     report.check("UpToFill<Length>", up_to_fills(length(2.0)));
     report.check("Locus", loci());
-    report.check("InstanceOrientation", instance_orientations());
+    report.check(
+        "InstanceOrientation",
+        instance_orientations("nx:orientation_3"),
+    );
     report.check("PathReference", path_references());
     report.check("Increment", increments());
     report.check("DimensionRun", dimension_runs());
@@ -1312,7 +1056,11 @@ fn every_variant_is_sampled() {
     report.variants("Spacing", &spacings(length(1.0)), 7);
     report.variants("UpToFill", &up_to_fills(length(1.0)), 2);
     report.variants("Locus", &loci(), 2);
-    report.variants("InstanceOrientation", &instance_orientations(), 5);
+    report.variants(
+        "InstanceOrientation",
+        &instance_orientations("nx:orientation_3"),
+        5,
+    );
     report.variants("PathReference", &path_references(), 2);
     assert!(report.failures.is_empty(), "{:#?}", report.failures);
 }
@@ -1340,10 +1088,10 @@ fn the_tag_forms_of_the_family() {
         to_value(&DriveAxis::Translation { axis: FrameAxis::X }),
         json!({"kind": "translation", "axis": "x"})
     );
-    let mut frame = to_value(&frame_construction());
+    let mut frame = to_value(&frame_construction(NameKind::Face));
     frame["kind"] = json!("frame");
     assert_eq!(
-        to_value(&JointConnector::Frame(frame_construction())),
+        to_value(&JointConnector::Frame(frame_construction(NameKind::Face))),
         frame
     );
     assert_eq!(

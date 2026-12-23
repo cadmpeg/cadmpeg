@@ -21,6 +21,26 @@ fn source_kind(operation: &FeatureOperation) -> Option<&str> {
     }
 }
 
+/// The parameter that states the thickness of the one sheet-metal rule of
+/// `ir`, which `case` decodes.
+#[track_caller]
+fn rule_thickness<'a>(
+    ir: &'a cadmpeg_ir::document::CadIr,
+    case: &str,
+) -> &'a cadmpeg_ir::design::parameter::DesignParameter {
+    let [rule] = ir.design.sheet_metal_rules.as_slice() else {
+        panic!("one rule from {case}");
+    };
+    let Some(Dimension::Parameter(thickness)) = &rule.thickness else {
+        panic!("thickness parameter from {case}");
+    };
+    ir.design
+        .parameters
+        .iter()
+        .find(|parameter| &parameter.id == thickness)
+        .unwrap()
+}
+
 #[test]
 fn template_defaults_reference_the_projected_parameters_and_apply_the_rule() {
     let decoded = super::decode(sldprt_with_keyword_classes(
@@ -407,23 +427,12 @@ fn a_thickness_named_in_another_language_is_the_rules_thickness() {
             &[(class, "Rule", 31)],
         ));
         let ir = decoded.ir();
-        let [rule] = ir.design.sheet_metal_rules.as_slice() else {
-            panic!("one rule from {class}");
-        };
-        let Some(Dimension::Parameter(thickness)) = &rule.thickness else {
-            panic!("thickness parameter from {class}");
-        };
-        let parameter = ir
-            .design
-            .parameters
-            .iter()
-            .find(|p| &p.id == thickness)
-            .unwrap();
+        let parameter = rule_thickness(ir, class);
         assert!(parameter
             .name
             .as_ref()
             .is_some_and(|name| *name == "Label B"));
-        assert!(is_length(ir, thickness), "{class}");
+        assert!(is_length(ir, &parameter.id), "{class}");
     }
 }
 
@@ -600,14 +609,7 @@ fn a_localized_template_thickness_keeps_its_parameter_link() {
         br#"<Keywords><Feature Name="Rule" Type="Blech" id="31"><Dimension Name="D1">R3.7mm</Dimension><Dimension Name="Dicke">1.3mm</Dimension></Feature></Keywords>"#,
         &[("moTemplateSheetMetal_c", "Rule", 31)],
     ));
-    let ir = decoded.ir();
-    let [rule] = ir.design.sheet_metal_rules.as_slice() else {
-        panic!("one rule");
-    };
-    let Some(Dimension::Parameter(id)) = &rule.thickness else {
-        panic!("linked thickness");
-    };
-    let parameter = ir.design.parameters.iter().find(|p| &p.id == id).unwrap();
+    let parameter = rule_thickness(decoded.ir(), "localized thickness");
     assert_eq!(parameter.name.as_ref().unwrap().as_str(), "Dicke");
     let Some(cadmpeg_ir::design::parameter::ParameterValue::Number(value)) = parameter.value else {
         panic!("numeric thickness");

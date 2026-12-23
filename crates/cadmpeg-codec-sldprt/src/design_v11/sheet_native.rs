@@ -5,11 +5,11 @@ use std::collections::BTreeMap;
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_ir::design::feature::{Feature, FeatureOperation};
 use cadmpeg_ir::design::ids::FeatureId;
-use cadmpeg_ir::design::ops::sheet_metal::{SheetMetal, SheetMetalKind};
-use cadmpeg_ir::ids::Identity;
+use cadmpeg_ir::design::ops::sheet_metal::SheetMetalKind;
 use cadmpeg_ir::report::loss::LossNote;
 
 use super::break_corner;
+use super::sheet_metal::restate_native;
 use crate::loss::SldprtLossCode;
 use crate::records::{self, FeatureHistory};
 
@@ -116,15 +116,9 @@ pub(super) fn project(
             let Some(kind) = kind_of(record, &history.features) else {
                 continue;
             };
-            let mut matching = features.iter_mut().filter(|feature| {
-                feature.native_ref.as_ref().map(Identity::as_str) == Some(record.id.as_str())
-            });
-            let Some(feature) = matching.next() else {
+            let Some(feature) = super::sole_feature_of_record(features, record.id.as_str()) else {
                 continue;
             };
-            if matching.next().is_some() {
-                continue;
-            }
             if state(&mut feature.definition.operation, kind) {
                 if kind == BREAK_CORNER_KIND {
                     let reason = corners_unproven
@@ -153,63 +147,32 @@ pub(super) fn project(
 }
 
 fn state(operation: &mut FeatureOperation, kind: &str) -> bool {
-    let FeatureOperation::Native {
-        native_options,
-        source_settings,
-        marker: None,
-        ..
-    } = operation
-    else {
+    if !matches!(operation, FeatureOperation::Native { marker: None, .. }) {
         return false;
-    };
+    }
     let Some(kind) = NonBlankString::new(format!("sldprt:{kind}")) else {
         return false;
     };
-    *operation = FeatureOperation::SheetMetal(Box::new(SheetMetal {
-        kind: SheetMetalKind::Native(kind),
-        native_options: std::mem::take(native_options),
-        source_settings: std::mem::take(source_settings),
-    }));
-    true
+    restate_native(operation, SheetMetalKind::Native(kind))
 }
 
 #[cfg(test)]
 mod tests {
-    use std::collections::BTreeMap;
+    use crate::test_support::history::bare_feature;
+    use crate::test_support::history::history;
 
     use super::{kind_of, state};
-    use crate::records::{Feature as Record, FeatureHistory};
+    use crate::records::Feature as Record;
     use cadmpeg_ir::design::feature::FeatureOperation;
     use cadmpeg_ir::design::ops::sheet_metal::SheetMetalKind;
 
     fn record(id: u32, kind: &str, class: Option<&str>) -> Record {
         Record {
-            id: format!("sldprt:history:feature#{id}"),
-            parent: "history".into(),
-            xml_tag: "Feature".into(),
-            tree_parent: None,
-            source_id: None,
             ordinal: id,
             name: format!("Name{id}"),
             kind: kind.into(),
             input_class: class.map(str::to_owned),
-            suppressed: false,
-            parameters: BTreeMap::new(),
-            dimension_properties: BTreeMap::new(),
-            properties: BTreeMap::new(),
-            text: None,
-            content: Vec::new(),
-        }
-    }
-
-    fn history(features: Vec<Record>) -> FeatureHistory {
-        FeatureHistory {
-            id: "history".into(),
-            part_name: None,
-            properties: BTreeMap::new(),
-            content: Vec::new(),
-            configurations: Vec::new(),
-            features,
+            ..bare_feature(&format!("sldprt:history:feature#{id}"))
         }
     }
 

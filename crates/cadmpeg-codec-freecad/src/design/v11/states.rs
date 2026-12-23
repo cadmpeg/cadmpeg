@@ -698,6 +698,61 @@ fn tip_state_ids(
     Ok(ids)
 }
 
+/// The face, edge and vertex ids that one set of arenas holds.
+struct EntityIds<'a> {
+    faces: HashSet<&'a str>,
+    edges: HashSet<&'a str>,
+    vertices: HashSet<&'a str>,
+}
+
+impl<'a> EntityIds<'a> {
+    fn new(faces: &'a [Face], edges: &'a [Edge], vertices: &'a [Vertex]) -> Self {
+        Self {
+            faces: faces.iter().map(|face| face.id.as_str()).collect(),
+            edges: edges.iter().map(|edge| edge.id.as_str()).collect(),
+            vertices: vertices.iter().map(|vertex| vertex.id.as_str()).collect(),
+        }
+    }
+}
+
+/// Names the held entity `id` with the mapped name of `occurrence`, unless it
+/// has a name.
+fn name_occurrence(
+    entries: &mut BTreeMap<EntityRef, NameEntry>,
+    held: &EntityIds<'_>,
+    map: &crate::native::element_map::ElementMapRecord,
+    occurrence: &crate::topology_transfer::TopologyOccurrence,
+    id: &str,
+) -> Result<(), CodecError> {
+    let holds = match occurrence.indexed_name {
+        "Face" => held.faces.contains(id),
+        "Edge" => held.edges.contains(id),
+        "Vertex" => held.vertices.contains(id),
+        _ => false,
+    };
+    if !holds {
+        return Ok(());
+    }
+    let Some(mapped) = map
+        .maps
+        .resolve_name(occurrence.indexed_name, occurrence.source_index)
+    else {
+        return Ok(());
+    };
+    let Some(text) = NonBlankString::new(mapped) else {
+        return Ok(());
+    };
+    let entity = mint_entity(occurrence.indexed_name, id)?;
+    entries.entry(entity).or_insert(NameEntry {
+        name: None,
+        native: Some(NativeName {
+            codec: cadmpeg_ir::codec_id!("fcstd"),
+            value: NativeNameValue::Text(text),
+        }),
+    });
+    Ok(())
+}
+
 fn populate_current_names(
     ir: &mut CadIr,
     element_maps: &[crate::native::element_map::ElementMapRecord],
@@ -706,24 +761,11 @@ fn populate_current_names(
     if ir.design.scopes.is_empty() || element_maps.is_empty() {
         return Ok(());
     }
-    let faces = ir
-        .geometry
-        .faces
-        .iter()
-        .map(|face| face.id.as_str())
-        .collect::<HashSet<_>>();
-    let edges = ir
-        .geometry
-        .edges
-        .iter()
-        .map(|edge| edge.id.as_str())
-        .collect::<HashSet<_>>();
-    let vertices = ir
-        .geometry
-        .vertices
-        .iter()
-        .map(|vertex| vertex.id.as_str())
-        .collect::<HashSet<_>>();
+    let held = EntityIds::new(
+        &ir.geometry.faces,
+        &ir.geometry.edges,
+        &ir.geometry.vertices,
+    );
     let maps = element_maps
         .iter()
         .map(|map| (map.property.as_str(), map))
@@ -734,32 +776,7 @@ fn populate_current_names(
             continue;
         };
         let id = occurrence.topology_id.as_str();
-        let held = match occurrence.indexed_name {
-            "Face" => faces.contains(id),
-            "Edge" => edges.contains(id),
-            "Vertex" => vertices.contains(id),
-            _ => false,
-        };
-        if !held {
-            continue;
-        }
-        let Some(mapped) = map
-            .maps
-            .resolve_name(occurrence.indexed_name, occurrence.source_index)
-        else {
-            continue;
-        };
-        let Some(text) = NonBlankString::new(mapped) else {
-            continue;
-        };
-        let entity = mint_entity(occurrence.indexed_name, id)?;
-        entries.entry(entity).or_insert(NameEntry {
-            name: None,
-            native: Some(NativeName {
-                codec: cadmpeg_ir::codec_id!("fcstd"),
-                value: NativeNameValue::Text(text),
-            }),
-        });
+        name_occurrence(&mut entries, &held, map, occurrence, id)?;
     }
     ir.design.names = NameTable::from(entries);
     Ok(())
@@ -805,52 +822,13 @@ fn element_names_for_state(
     let Some(items) = occurrences.get(property) else {
         return Ok(BTreeMap::new());
     };
-    let faces = records
-        .faces
-        .iter()
-        .map(|face| face.id.as_str())
-        .collect::<HashSet<_>>();
-    let edges = records
-        .edges
-        .iter()
-        .map(|edge| edge.id.as_str())
-        .collect::<HashSet<_>>();
-    let vertices = records
-        .vertices
-        .iter()
-        .map(|vertex| vertex.id.as_str())
-        .collect::<HashSet<_>>();
+    let held = EntityIds::new(&records.faces, &records.edges, &records.vertices);
     let mut entries = BTreeMap::new();
     for occurrence in items {
         let id = id_map
             .get(occurrence.topology_id.as_str())
             .map_or(occurrence.topology_id.as_str(), String::as_str);
-        let held = match occurrence.indexed_name {
-            "Face" => faces.contains(id),
-            "Edge" => edges.contains(id),
-            "Vertex" => vertices.contains(id),
-            _ => false,
-        };
-        if !held {
-            continue;
-        }
-        let Some(mapped) = map
-            .maps
-            .resolve_name(occurrence.indexed_name, occurrence.source_index)
-        else {
-            continue;
-        };
-        let Some(text) = NonBlankString::new(mapped) else {
-            continue;
-        };
-        let entity = mint_entity(occurrence.indexed_name, id)?;
-        entries.entry(entity).or_insert(NameEntry {
-            name: None,
-            native: Some(NativeName {
-                codec: cadmpeg_ir::codec_id!("fcstd"),
-                value: NativeNameValue::Text(text),
-            }),
-        });
+        name_occurrence(&mut entries, &held, map, occurrence, id)?;
     }
     Ok(entries)
 }

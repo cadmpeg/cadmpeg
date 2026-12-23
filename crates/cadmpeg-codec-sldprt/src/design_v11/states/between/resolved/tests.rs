@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
+use cadmpeg_test_support::design::bare_feature;
 use std::collections::{BTreeMap, HashMap};
 
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
@@ -10,7 +11,7 @@ use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::evaluation::{
     Evaluation, EvaluationStatus, HeldState, StateBase, StateContent, StateDelta,
 };
-use cadmpeg_ir::design::feature::{Feature, FeatureDefinition, FeatureOperation};
+use cadmpeg_ir::design::feature::{Feature, FeatureOperation};
 use cadmpeg_ir::design::ids::EvaluationId;
 use cadmpeg_ir::design::ids::{ConfigurationId, FeatureId};
 use cadmpeg_ir::design::names::{NameEntry, NativeNameValue};
@@ -651,22 +652,10 @@ fn every_operand_resolves_and_its_path_names_it() {
 }
 
 fn feature(name: &str, operation: FeatureOperation) -> Feature {
-    Feature {
-        unstated: None,
-        id: FeatureId::mint(format!("sldprt:model:feature#{name}")).unwrap(),
-        name: None,
-        suppressed: None,
-        definition: FeatureDefinition {
-            operation,
-            assembly: None,
-            refine: None,
-            fuzzy_tolerance: None,
-        },
-        placement: None,
-        component: None,
-        driven_by: None,
-        native_ref: None,
-    }
+    bare_feature(
+        FeatureId::mint(format!("sldprt:model:feature#{name}")).unwrap(),
+        operation,
+    )
 }
 
 fn after(feature: &Feature) -> Evaluated {
@@ -933,23 +922,30 @@ fn first_pick(op: &FeatureOperation) -> cadmpeg_ir::design::selection::Picked {
     }
 }
 
+/// Binds the first of the named `picks` to an edge that no face or end names.
+fn bind_first_to_bounded_edge<O: cadmpeg_ir::design::selection::MemberOrder>(
+    picks: &mut cadmpeg_ir::design::selection::Picks<O>,
+) {
+    if let cadmpeg_ir::design::selection::Picks::Named(members) = picks {
+        let mut v = members.as_slice().to_vec();
+        v[0].target = cadmpeg_ir::design::selection::PickTarget::Entity(
+            cadmpeg_ir::design::names::TopoName::Bounded {
+                faces: std::collections::BTreeSet::new(),
+                ends: std::collections::BTreeSet::new(),
+                index: None,
+            },
+        );
+        *members = cadmpeg_ir::design::selection::Members::new(v).unwrap();
+    }
+}
+
 fn entity_fillet(locals: &[u32]) -> FeatureOperation {
     let mut op = fillet_op(locals);
     if let FeatureOperation::Fillet(fillet) = &mut op {
         if let cadmpeg_ir::design::ops::dressup::FilletSet::Edges { edges, .. } =
             &mut fillet.sets[0]
         {
-            if let cadmpeg_ir::design::selection::Picks::Named(members) = &mut edges.picks {
-                let mut v = members.as_slice().to_vec();
-                v[0].target = cadmpeg_ir::design::selection::PickTarget::Entity(
-                    cadmpeg_ir::design::names::TopoName::Bounded {
-                        faces: std::collections::BTreeSet::new(),
-                        ends: std::collections::BTreeSet::new(),
-                        index: None,
-                    },
-                );
-                *members = cadmpeg_ir::design::selection::Members::new(v).unwrap();
-            }
+            bind_first_to_bounded_edge(&mut edges.picks);
         }
     }
     op
@@ -958,19 +954,7 @@ fn entity_fillet(locals: &[u32]) -> FeatureOperation {
 fn entity_chamfer(locals: &[u32]) -> FeatureOperation {
     let mut op = chamfer(locals);
     if let FeatureOperation::Chamfer(chamfer) = &mut op {
-        if let cadmpeg_ir::design::selection::Picks::Named(members) =
-            &mut chamfer.sets[0].edges.picks
-        {
-            let mut v = members.as_slice().to_vec();
-            v[0].target = cadmpeg_ir::design::selection::PickTarget::Entity(
-                cadmpeg_ir::design::names::TopoName::Bounded {
-                    faces: std::collections::BTreeSet::new(),
-                    ends: std::collections::BTreeSet::new(),
-                    index: None,
-                },
-            );
-            *members = cadmpeg_ir::design::selection::Members::new(v).unwrap();
-        }
+        bind_first_to_bounded_edge(&mut chamfer.sets[0].edges.picks);
     }
     op
 }

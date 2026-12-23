@@ -4,7 +4,8 @@
 use crate::test_support::test_a5a8::a8_surface_stream;
 use crate::test_support::test_b5::{
     append_b5_record, b5_analytic_line_pcurve_payload, b5_closed_triangle_stream,
-    b5_isoparametric_line_pcurve_payload, b5_linear_pcurve_payload, b5_plane_payload,
+    b5_isoparametric_line_pcurve_payload, b5_linear_pcurve_payload,
+    b5_linear_pcurve_payload_with_knots, b5_plane_payload,
     b5_transverse_isoparametric_line_pcurve_payload,
 };
 use crate::test_support::test_bytes::{le_f32, le_f64};
@@ -18,11 +19,7 @@ fn b5_frame_walk_ignores_markers_inside_payloads() {
     }
     append_b5_record(&mut bytes, 0x06, 1, &payload);
     bytes.extend_from_slice(&b5_closed_triangle_stream());
-    let graph = crate::test_support::with_service_context(|ctx| {
-        crate::families::b5::graph::parse(ctx, &bytes, &mut crate::nurbs::LaneRefusals::new())
-    })
-    .expect("parse the graph")
-    .expect("length-closed B5 graph");
+    let graph = crate::test_support::test_b5::parsed_graph(&bytes);
     assert_eq!(graph.faces.len(), 1);
     assert_eq!(graph.loops.len(), 1);
     assert_eq!(graph.vertices.raw_points().len(), 3);
@@ -51,11 +48,7 @@ fn b5_analytic_line_pcurve_resolves_to_clamped_linear_form() {
         &b5_transverse_isoparametric_line_pcurve_payload(100, -4.0, [1.0, 7.0]),
     );
     append_b5_record(&mut bytes, 0x5e, 603, &[]);
-    let graph = crate::test_support::with_service_context(|ctx| {
-        crate::families::b5::graph::parse(ctx, &bytes, &mut crate::nurbs::LaneRefusals::new())
-    })
-    .expect("parse the graph")
-    .expect("length-closed B5 graph");
+    let graph = crate::test_support::test_b5::parsed_graph(&bytes);
     let pcurve = graph.pcurves.get(&600).expect("analytic line pcurve");
     assert_eq!(pcurve.degree, 1);
     assert_eq!(
@@ -115,11 +108,7 @@ fn b5_circle_pcurve_rejects_nonfinite_derived_poles() {
     }
     append_b5_record(&mut bytes, 0x19, 600, &payload);
 
-    let graph = crate::test_support::with_service_context(|ctx| {
-        crate::families::b5::graph::parse(ctx, &bytes, &mut crate::nurbs::LaneRefusals::new())
-    })
-    .expect("parse the graph")
-    .expect("length-closed B5 graph");
+    let graph = crate::test_support::test_b5::parsed_graph(&bytes);
     assert!(!graph.pcurves.contains_key(&600));
 }
 
@@ -133,11 +122,7 @@ fn b5_line_pcurve_rejects_nonfinite_derived_poles() {
         &b5_analytic_line_pcurve_payload(0, [f64::MAX, 0.0], [f64::MAX, 0.0], [1.0, 2.0]),
     );
 
-    let graph = crate::test_support::with_service_context(|ctx| {
-        crate::families::b5::graph::parse(ctx, &bytes, &mut crate::nurbs::LaneRefusals::new())
-    })
-    .expect("parse the graph")
-    .expect("length-closed B5 graph");
+    let graph = crate::test_support::test_b5::parsed_graph(&bytes);
     assert!(!graph.pcurves.contains_key(&600));
 }
 
@@ -154,12 +139,76 @@ fn b5_pcurve_lift_rejects_nonfinite_world_endpoints() {
         &b5_isoparametric_line_pcurve_payload(100, f64::MAX, [0.0, 1.0]),
     );
 
-    let graph = crate::test_support::with_service_context(|ctx| {
-        crate::families::b5::graph::parse(ctx, &bytes, &mut crate::nurbs::LaneRefusals::new())
-    })
-    .expect("parse the graph")
-    .expect("length-closed B5 graph");
+    let graph = crate::test_support::test_b5::parsed_graph(&bytes);
     assert!(graph.pcurves[&600].lifted_endpoints.is_none());
+}
+
+#[test]
+fn revolution_profile_resolves_through_a_wrapped_plane_pcurve() {
+    let mut bytes = Vec::new();
+    append_b5_record(&mut bytes, 0x27, 0x100, &b5_plane_payload([0.0; 3]));
+    append_b5_record(
+        &mut bytes,
+        0x21,
+        0x140,
+        &b5_linear_pcurve_payload_with_knots(0x100, [3.0, 5.0], [1.0, 3.0], [1.0, 5.0]),
+    );
+    let mut wrapper = vec![0x81, 0x18, 0x40, 0x01, 0x81, 0x01];
+    for value in [3.0, 5.0, 0.0] {
+        wrapper.extend_from_slice(&le_f64(value));
+    }
+    wrapper.push(0x01);
+    append_b5_record(&mut bytes, 0x24, 0x150, &wrapper);
+    let mut revolution = vec![0x81, 0x18, 0x50, 0x01];
+    let angular_range = [1.0, 1.0 + std::f64::consts::PI];
+    for value in [
+        [0.0, 0.0, 0.0],
+        [1.0, 0.0, 0.0],
+        [0.0, 0.0, -1.0],
+        [0.0, 1.0, 0.0],
+    ]
+    .into_iter()
+    .flatten()
+    .chain(angular_range)
+    .chain([0.0, 2.0])
+    {
+        revolution.extend_from_slice(&le_f64(value));
+    }
+    revolution.extend_from_slice(&[0x05, 0x05]);
+    for value in [2.0, 1.0, 1.0, 0.0] {
+        revolution.extend_from_slice(&le_f64(value));
+    }
+    revolution.push(0x01);
+    revolution.extend_from_slice(&le_f64(1.0 + std::f64::consts::FRAC_PI_2));
+    append_b5_record(&mut bytes, 0x2d, 0x160, &revolution);
+
+    let revolution = crate::test_support::with_service_context(|ctx| {
+        let frames = crate::families::b5::graph::collect_object_stream_frames(&bytes);
+        let mut refusals = crate::nurbs::LaneRefusals::new();
+        let graph = crate::families::b5::graph::targeted_geometry_graph_from_frames(
+            ctx,
+            &bytes,
+            &frames,
+            &mut refusals,
+        )
+        .expect("parse the graph")
+        .expect("geometry graph");
+        crate::families::b5::transfer::resolved_surface_geometry(ctx, &graph, 0x160, &mut refusals)
+            .expect("resolve the revolution")
+            .expect("revolution geometry")
+    });
+    let point = cadmpeg_ir::eval::decode::surface_point(
+        cadmpeg_ir::eval::admission::EvaluationAdmission::Standard,
+        &revolution,
+        4.0,
+        1.0 + std::f64::consts::FRAC_PI_2,
+    )
+    .expect("point on the revolution")
+    .get();
+    // The scale halves the angle, which starts at the reference axis.
+    let (sin, cos) = (0.5 + std::f64::consts::FRAC_PI_4).sin_cos();
+    let expected = cadmpeg_ir::math::Point3::new(cos, 4.0, -sin);
+    assert!(point.distance(expected) < 1.0e-12, "{point:?}");
 }
 
 #[test]
@@ -204,7 +253,7 @@ fn b5_object_graph_resolves_face_loop_pcurve_and_edge_members() {
         (143, 1.0),
         (151, 1.0),
         (159, 0.0),
-        (168, std::f64::consts::PI),
+        (168, std::f64::consts::FRAC_PI_2),
     ] {
         revolution[offset..offset + 8].copy_from_slice(&le_f64(value));
     }
@@ -250,11 +299,7 @@ fn b5_object_graph_resolves_face_loop_pcurve_and_edge_members() {
         }
     }
 
-    let graph = crate::test_support::with_service_context(|ctx| {
-        crate::families::b5::graph::parse(ctx, &bytes, &mut crate::nurbs::LaneRefusals::new())
-    })
-    .expect("parse the graph")
-    .expect("B5 object topology");
+    let graph = crate::test_support::test_b5::parsed_graph(&bytes);
     assert_eq!(graph.faces[0].surface, 100);
     assert_eq!(graph.faces[0].loops, vec![400]);
     assert_eq!(

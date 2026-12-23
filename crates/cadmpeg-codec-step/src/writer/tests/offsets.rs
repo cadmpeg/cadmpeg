@@ -1,8 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use std::io::Cursor;
-
-use cadmpeg_ir::codec::{Codec, DecodeOptions};
 use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
 use cadmpeg_ir::geometry::surface_payloads::OffsetSurfaceConstruction;
 use cadmpeg_ir::geometry::{ProceduralSurface, Surface, SurfaceGeometry};
@@ -10,7 +7,8 @@ use cadmpeg_ir::ids::{ProceduralSurfaceId, SurfaceId};
 use cadmpeg_ir::scalar::FiniteReal;
 use cadmpeg_ir::CadIr;
 
-use crate::{export::write_step, loss::StepLossCode, StepCodec, StepSchema, StepWriteOptions};
+use crate::test_support::exchange::{decode_source, written_step};
+use crate::{loss::StepLossCode, StepSchema};
 
 fn offset(ir: &mut CadIr, support: SurfaceId, distance: f64) -> Surface {
     let index = ir.geometry.procedural_surfaces.len();
@@ -125,8 +123,7 @@ fn neutral_offsets_preserve_a_closed_cube_in_each_schema() {
         StepSchema::Ap214,
         StepSchema::Ap242Edition3,
     ] {
-        let mut bytes = Vec::new();
-        let report = write_step(&ir, &mut bytes, schema, &StepWriteOptions::default()).unwrap();
+        let (bytes, report) = written_step(&ir, schema);
         assert!(
             !report.losses.iter().any(|loss| {
                 loss.code == StepLossCode::GeometryCarrierNotWritten.kind()
@@ -135,7 +132,7 @@ fn neutral_offsets_preserve_a_closed_cube_in_each_schema() {
             "{:?}",
             report.losses
         );
-        let text = std::str::from_utf8(&bytes).unwrap();
+        let text = &bytes;
         assert_eq!(text.matches("OFFSET_SURFACE(").count(), 12);
         assert_eq!(text.matches("SURFACE_OF_LINEAR_EXTRUSION(").count(), 6);
         assert_eq!(text.matches("RECTANGULAR_TRIMMED_SURFACE(").count(), 6);
@@ -146,11 +143,7 @@ fn neutral_offsets_preserve_a_closed_cube_in_each_schema() {
         assert_eq!(text.matches("MANIFOLD_SOLID_BREP(").count(), 1);
         assert_eq!(text.matches("CLOSED_SHELL(").count(), 1);
         assert!(!text.contains("OPEN_SHELL("));
-        let decoded = StepCodec::default()
-            .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
-            .unwrap()
-            .into_parts()
-            .0;
+        let decoded = decode_source(bytes).into_parts().0;
         assert_eq!(decoded.geometry.faces.len(), 6);
         assert_eq!(decoded.geometry.bodies.len(), 1);
         assert_eq!(
@@ -187,17 +180,8 @@ fn tangent_extended_offset_keeps_its_unwritten_loss() {
     ir.geometry.faces[0].surface = surface.id.clone();
     ir.geometry.surfaces.push(surface);
     ir.finalize();
-    let mut bytes = Vec::new();
-    let report = write_step(
-        &ir,
-        &mut bytes,
-        StepSchema::Ap214,
-        &StepWriteOptions::default(),
-    )
-    .unwrap();
-    assert!(!std::str::from_utf8(&bytes)
-        .unwrap()
-        .contains("OFFSET_SURFACE("));
+    let (bytes, report) = written_step(&ir, StepSchema::Ap214);
+    assert!(!bytes.contains("OFFSET_SURFACE("));
     assert!(report
         .losses
         .iter()
@@ -254,15 +238,7 @@ fn a_tangent_extended_offset_of_a_linear_sweep_is_written_as_an_offset() {
     ir.geometry.faces[0].surface = surface.id.clone();
     ir.geometry.surfaces.push(surface);
     ir.finalize();
-    let mut bytes = Vec::new();
-    write_step(
-        &ir,
-        &mut bytes,
-        StepSchema::Ap214,
-        &StepWriteOptions::default(),
-    )
-    .unwrap();
-    let text = std::str::from_utf8(&bytes).unwrap();
+    let (text, _) = written_step(&ir, StepSchema::Ap214);
     assert!(text.contains("OFFSET_SURFACE("));
     assert!(text.contains("SURFACE_OF_LINEAR_EXTRUSION("));
 }
@@ -292,19 +268,12 @@ fn nested_offsets_follow_the_written_support_normal() {
     let outer = offset(&mut ir, inner.id.clone(), -3.0);
     ir.geometry.surfaces.extend([inner, outer]);
     ir.finalize();
-    let mut bytes = Vec::new();
-    let report = write_step(
-        &ir,
-        &mut bytes,
-        StepSchema::Ap214,
-        &StepWriteOptions::default(),
-    )
-    .unwrap();
+    let (bytes, report) = written_step(&ir, StepSchema::Ap214);
     assert!(!report
         .losses
         .iter()
         .any(|loss| loss.code == StepLossCode::GeometryCarrierNotWritten.kind()));
-    let text = std::str::from_utf8(&bytes).unwrap();
+    let text = &bytes;
     let offsets: Vec<_> = text
         .lines()
         .filter(|line| line.contains("OFFSET_SURFACE("))
@@ -349,19 +318,10 @@ fn subset_endpoint_order_supplies_missing_senses() {
     });
     ir.geometry.procedural_surfaces.push(construction);
     ir.finalize();
-    let mut bytes = Vec::new();
-    let report = write_step(
-        &ir,
-        &mut bytes,
-        StepSchema::Ap214,
-        &StepWriteOptions::default(),
-    )
-    .unwrap();
+    let (bytes, report) = written_step(&ir, StepSchema::Ap214);
     assert!(!report
         .losses
         .iter()
         .any(|loss| loss.code == StepLossCode::GeometryCarrierNotWritten.kind()));
-    assert!(std::str::from_utf8(&bytes)
-        .unwrap()
-        .contains(",4.,2.,3.,5.,.F.,.T.)"));
+    assert!(bytes.contains(",4.,2.,3.,5.,.F.,.T.)"));
 }

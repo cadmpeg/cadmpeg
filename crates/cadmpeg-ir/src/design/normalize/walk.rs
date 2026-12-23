@@ -11,6 +11,19 @@
 //! holds the impls of the selection, construction, and expression types
 //! themselves.
 
+/// Implements [`Walk`] for each listed type. An entry states the type's fields,
+/// or its variants, as the patterns that destructure it: the walk visits every
+/// name a pattern binds, in written order, and `_` skips a field. That order
+/// decides the order of what the walk reports, so do not sort the names.
+macro_rules! normalize_fields {
+    ($($shape:ident $type:ty $(where $param:ident $(: $bound:path)?)? { $($body:tt)* })*) => {$(
+        impl<$($param $(: $bound)?)?> Walk for $type {
+            fn walk(&mut self, into: &mut Visit<'_, '_>) -> Result<(), CodecError> {
+                crate::walk_bound::walk_bound!(self, into, $shape { $($body)* })
+            }
+        }
+    )*};
+}
 mod assembly;
 mod body;
 mod datum;
@@ -109,37 +122,16 @@ impl<K: Kinded> Walk for Construction<K> {
     }
 }
 
-impl Walk for ConstructionInput {
-    fn walk(&mut self, into: &mut Visit<'_, '_>) -> Result<(), CodecError> {
-        let Self {
-            role: _,
-            reference,
-            value: _,
-            reversed: _,
-        } = self;
-        reference.walk(into)
-    }
-}
-
-impl Walk for InputReference {
-    fn walk(&mut self, into: &mut Visit<'_, '_>) -> Result<(), CodecError> {
-        match self {
-            Self::Picks(selection) => selection.walk(into),
-            Self::Built(construction) => construction.walk(into),
-        }
-    }
-}
-
-impl Walk for AnyConstruction {
-    fn walk(&mut self, into: &mut Visit<'_, '_>) -> Result<(), CodecError> {
-        match self {
-            Self::Point(construction) => construction.walk(into),
-            Self::Direction(construction) => construction.walk(into),
-            Self::Axis(construction) => construction.walk(into),
-            Self::Plane(construction) => construction.walk(into),
-            Self::Frame(construction) => construction.walk(into),
-            Self::Curve(construction) => construction.walk(into),
-        }
+normalize_fields! {
+    struct ConstructionInput { role: _, reference, value: _, reversed: _ }
+    enum InputReference { Picks(selection), Built(construction) }
+    enum AnyConstruction {
+        Point(construction),
+        Direction(construction),
+        Axis(construction),
+        Plane(construction),
+        Frame(construction),
+        Curve(construction),
     }
 }
 

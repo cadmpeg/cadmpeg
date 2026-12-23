@@ -144,7 +144,7 @@ impl DialectClassification {
 #[cfg(test)]
 mod tests {
     use cadmpeg_core::decode::View;
-    use cadmpeg_core::dialect::Admission;
+    use cadmpeg_core::dialect::{Admission, DialectId};
 
     use super::registry_ids::{
         EDRAWINGS_HSF_18_00, EDRAWINGS_HSF_19_00, EDRAWINGS_HSF_19_10, EDRAWINGS_UNKNOWN,
@@ -159,39 +159,36 @@ mod tests {
         read_wrapper(View::over_retained(&member)).unwrap().version
     }
 
+    /// Asserts that `text` is admitted without loss as `dialect` under its
+    /// declared version, and returns the grammar that reads it.
+    #[track_caller]
+    fn admitted(text: &str, dialect: &DialectId) -> Grammar {
+        let version = version(text);
+        let classification = classify(Some(&version));
+        assert!(classification.loss().is_none(), "version {text}");
+        let grammar = classification.grammar();
+        let matched = classification.into_matched();
+        assert_eq!(matched.dialect(), dialect);
+        assert_eq!(matched.admission(), &Admission::Admitted);
+        assert_eq!(matched.declared().values().collect::<Vec<_>>(), [text]);
+        grammar
+    }
+
     #[test]
     fn the_observed_version_is_admitted_with_its_declared_version() {
-        let version = version("19.10");
-        let classification = classify(Some(&version));
-        assert!(classification.loss().is_none());
-        let matched = classification.into_matched();
-        assert_eq!(matched.dialect(), &EDRAWINGS_HSF_19_10);
-        assert_eq!(matched.admission(), &Admission::Admitted);
-        assert_eq!(matched.declared().values().collect::<Vec<_>>(), ["19.10"]);
+        admitted("19.10", &EDRAWINGS_HSF_19_10);
     }
 
     #[test]
     fn the_solidworks_version_is_admitted_with_its_grammar() {
-        let version = version("18.00");
-        let classification = classify(Some(&version));
-        assert!(classification.loss().is_none());
-        assert_eq!(classification.grammar(), Grammar::SolidWorks);
-        let matched = classification.into_matched();
-        assert_eq!(matched.dialect(), &EDRAWINGS_HSF_18_00);
-        assert_eq!(matched.admission(), &Admission::Admitted);
-        assert_eq!(matched.declared().values().collect::<Vec<_>>(), ["18.00"]);
+        let grammar = admitted("18.00", &EDRAWINGS_HSF_18_00);
+        assert_eq!(grammar, Grammar::SolidWorks);
     }
 
     #[test]
     fn the_late_solidworks_version_is_admitted_with_its_grammar() {
-        let version = version("19.00");
-        let classification = classify(Some(&version));
-        assert!(classification.loss().is_none());
-        assert_eq!(classification.grammar(), Grammar::SolidWorksLate);
-        let matched = classification.into_matched();
-        assert_eq!(matched.dialect(), &EDRAWINGS_HSF_19_00);
-        assert_eq!(matched.admission(), &Admission::Admitted);
-        assert_eq!(matched.declared().values().collect::<Vec<_>>(), ["19.00"]);
+        let grammar = admitted("19.00", &EDRAWINGS_HSF_19_00);
+        assert_eq!(grammar, Grammar::SolidWorksLate);
     }
 
     #[test]

@@ -105,12 +105,9 @@ fn dropped_ids(message: &str) -> Vec<String> {
 }
 
 fn unreadable_messages(result: &cadmpeg_ir::DecodeResult) -> Vec<String> {
-    result
-        .report()
-        .losses
-        .iter()
-        .filter(|loss| loss.code.to_string() == "decode/record.unreadable")
-        .map(|loss| loss.message.clone())
+    cadmpeg_test_support::losses::charged(&result.report().losses, "decode/record.unreadable")
+        .into_iter()
+        .map(str::to_owned)
         .collect()
 }
 

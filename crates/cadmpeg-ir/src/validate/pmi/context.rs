@@ -9,6 +9,7 @@
 //! `Surface` and `Subd` have none without a path: the specification names no
 //! owner for them. One target with no context means the annotation has none.
 
+use cadmpeg_core::collections::insert_consistent;
 use std::cell::OnceCell;
 use std::collections::HashMap;
 
@@ -55,10 +56,10 @@ impl<'a> Context<'a> {
         for definition in &ir.model.product_definitions {
             definitions.insert(definition.id.as_str(), definition);
             for body in &definition.bodies {
-                note(&mut body_definition, body.as_str(), definition.id.as_str());
+                insert_consistent(&mut body_definition, body.as_str(), definition.id.as_str());
             }
             for occurrence in &definition.occurrences {
-                note(
+                insert_consistent(
                     &mut occurrence_definition,
                     occurrence.as_str(),
                     definition.id.as_str(),
@@ -101,7 +102,7 @@ impl<'a> Context<'a> {
                     continue;
                 };
                 match body {
-                    Some(body) => note(&mut edge_body, coedge.edge.as_str(), body),
+                    Some(body) => insert_consistent(&mut edge_body, coedge.edge.as_str(), body),
                     None => poison(&mut edge_body, coedge.edge.as_str()),
                 }
             }
@@ -113,7 +114,7 @@ impl<'a> Context<'a> {
                     continue;
                 };
                 match body {
-                    Some(body) => note(&mut edge_body, id.as_str(), body),
+                    Some(body) => insert_consistent(&mut edge_body, id.as_str(), body),
                     None => poison(&mut edge_body, id.as_str()),
                 }
             }
@@ -132,13 +133,17 @@ impl<'a> Context<'a> {
             let body = loop_body.get(loop_.id.as_str()).copied();
             match &loop_.boundary {
                 LoopBoundary::Vertex { vertex, .. } => match body {
-                    Some(body) => note(&mut vertex_body, vertex.as_str(), body),
+                    Some(body) => insert_consistent(&mut vertex_body, vertex.as_str(), body),
                     None => poison(&mut vertex_body, vertex.as_str()),
                 },
                 LoopBoundary::Ring(ring) => {
                     for vertex_use in ring.vertex_uses() {
                         match body {
-                            Some(body) => note(&mut vertex_body, vertex_use.vertex.as_str(), body),
+                            Some(body) => insert_consistent(
+                                &mut vertex_body,
+                                vertex_use.vertex.as_str(),
+                                body,
+                            ),
                             None => poison(&mut vertex_body, vertex_use.vertex.as_str()),
                         }
                     }
@@ -152,7 +157,7 @@ impl<'a> Context<'a> {
                     continue;
                 };
                 match body {
-                    Some(body) => note(&mut vertex_body, id.as_str(), body),
+                    Some(body) => insert_consistent(&mut vertex_body, id.as_str(), body),
                     None => poison(&mut vertex_body, id.as_str()),
                 }
             }
@@ -415,20 +420,6 @@ impl<'a> PmiContexts<'a> {
     }
 }
 
-/// Record `value` as `key`'s owner. A second, different owner is no owner.
-fn note<'a>(map: &mut HashMap<&'a str, Option<&'a str>>, key: &'a str, value: &'a str) {
-    match map.entry(key) {
-        std::collections::hash_map::Entry::Vacant(slot) => {
-            slot.insert(Some(value));
-        }
-        std::collections::hash_map::Entry::Occupied(mut slot) => {
-            if slot.get().is_some_and(|existing| existing != value) {
-                slot.insert(None);
-            }
-        }
-    }
-}
-
 fn poison<'a>(map: &mut HashMap<&'a str, Option<&'a str>>, key: &'a str) {
     map.insert(key, None);
 }
@@ -441,7 +432,7 @@ fn inherit<'a>(
     edge: &str,
 ) {
     match edges.get(edge).copied() {
-        Some(Some(body)) => note(vertices, vertex, body),
+        Some(Some(body)) => insert_consistent(vertices, vertex, body),
         Some(None) => poison(vertices, vertex),
         None => {}
     }

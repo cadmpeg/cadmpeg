@@ -11,7 +11,7 @@ use crate::records::references::DesignClassTag;
 use crate::records::sketch_placement::SketchPlacementMatrix;
 use crate::records::topology::entity_selection::SelectionSerializationForm;
 use cadmpeg_ir::scalar::FiniteReal;
-use serde::ser::{SerializeSeq, SerializeStruct};
+use serde::ser::SerializeStruct;
 use serde::{Deserialize, Serialize};
 
 /// Domain of the two scalar limits carried by a legacy As-built scope.
@@ -829,11 +829,7 @@ struct OwnerRecordIndices<'a>(&'a [Located<u32>]);
 
 impl Serialize for OwnerRecordIndices<'_> {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        let mut seq = serializer.serialize_seq(Some(self.0.len()))?;
-        for owner in self.0 {
-            seq.serialize_element(&owner.value)?;
-        }
-        seq.end()
+        serializer.collect_seq(self.0.iter().map(|owner| &owner.value))
     }
 }
 
@@ -841,11 +837,7 @@ struct OwnerValueOffsets<'a>(&'a [Located<u32>]);
 
 impl Serialize for OwnerValueOffsets<'_> {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        let mut seq = serializer.serialize_seq(Some(self.0.len()))?;
-        for owner in self.0 {
-            seq.serialize_element(&owner.offset)?;
-        }
-        seq.end()
+        serializer.collect_seq(self.0.iter().map(|owner| &owner.offset))
     }
 }
 

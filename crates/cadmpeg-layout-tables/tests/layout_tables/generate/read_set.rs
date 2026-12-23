@@ -253,7 +253,11 @@ fn scope(
     let mut body = Vec::new();
     let mut index = 0;
     while index < tokens.len() {
-        if matches!(&tokens[index], TokenTree::Ident(ident) if ident == "use") {
+        // `use<'a>` is a capture bound of an `impl` type, not an import.
+        let captures = tokens
+            .get(index + 1)
+            .is_some_and(|token| is_punct(token, '<'));
+        if matches!(&tokens[index], TokenTree::Ident(ident) if ident == "use") && !captures {
             let end = tokens[index..]
                 .iter()
                 .position(|token| is_punct(token, ';'))
@@ -444,6 +448,17 @@ mod tests {
                 ("header", "OFFSET"),
                 ("header", "VALUE")
             ])
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn a_capture_bound_is_not_an_import() -> Result<(), String> {
+        assert_eq!(
+            reads(
+                "use crate::layout::header as h; fn f<'a>() -> impl Sized + use<'a> { h::LEN } const M: u8 = h::MAGIC;"
+            )?,
+            expected(&[("header", "LEN"), ("header", "MAGIC")])
         );
         Ok(())
     }

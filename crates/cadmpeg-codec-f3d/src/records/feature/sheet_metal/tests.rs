@@ -51,22 +51,13 @@ fn edge_flange_operation_borrowed_wire_matches_owned_wire_bytes() {
 
 #[test]
 fn edge_flange_operation_native_retained_limit_refuses_before_clone() {
-    #[derive(serde::Serialize)]
-    struct NestedRecord<'a> {
-        id: &'static str,
-        value: &'a DesignEdgeFlangeOperation,
-    }
     let operation: DesignEdgeFlangeOperation =
         json::from_value(edge_flange_wire_for_borrowed("two_sides_per_edge")).unwrap();
-    let record = NestedRecord {
-        id: "f3d:native:edge-flange#0",
-        value: &operation,
-    };
-    crate::test_support::native_fixture::assert_borrowed_native_retained_limit(
-        &record,
+    crate::test_support::native_fixture::assert_nested_native_retained_limit(
+        "f3d:native:edge-flange#0",
+        &operation,
         "design_parameter_scopes",
-        || super::EDGE_FLANGE_OPERATION_CLONE_COUNT.with(|count| count.set(0)),
-        || super::EDGE_FLANGE_OPERATION_CLONE_COUNT.with(std::cell::Cell::get),
+        &super::EDGE_FLANGE_OPERATION_CLONE_COUNT,
     );
 }
 

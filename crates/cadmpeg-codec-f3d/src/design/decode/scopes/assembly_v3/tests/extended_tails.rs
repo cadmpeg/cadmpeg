@@ -1,24 +1,6 @@
+use super::decode_alignment;
 use super::*;
 use cadmpeg_core::serde_erase::json;
-
-fn decode(
-    bytes: &[u8],
-    scope: &DesignParameterScope,
-    owners: &[DesignParameterOwner],
-    types: &StreamTypes<'_>,
-) -> Option<DesignAssemblyAlignment> {
-    crate::test_support::with_decode_context(|ctx| {
-        alignment(
-            ctx,
-            bytes,
-            &IndexedRecordOffsets::build(bytes),
-            scope,
-            owners,
-            types,
-        )
-    })
-    .unwrap()
-}
 
 fn extended_fixture(
     typed: bool,
@@ -129,7 +111,7 @@ fn extended_tails_preserve_reference_offsets_and_independent_alignment_lanes() {
                         extended_fixture(typed, expanded, identity, first_owner, 0);
                     for joint_version in [3, 4, 5] {
                         types.insert(29, (JOINT_TYPE_GUID, joint_version));
-                        let decoded = decode(&bytes, &scope, &owners, &types).unwrap();
+                        let decoded = decode_alignment(&bytes, &scope, &owners, &types).unwrap();
                         let width = if typed { 51 } else { 11 };
                         assert_eq!(
                             scope.frame_length(),
@@ -162,13 +144,13 @@ fn extended_tails_preserve_reference_offsets_and_independent_alignment_lanes() {
 fn extended_tails_keep_counted_owners_and_project_unresolved_operands() {
     for count in [0, 2] {
         for (typed, qualified) in [(false, false), (false, true), (true, false)] {
-            let (mut bytes, mut scope, owners, mut types) =
+            let (mut bytes, scope, owners, mut types) =
                 extended_fixture(typed, true, false, 0, count);
             types.insert(29, (JOINT_TYPE_GUID, 5));
             if qualified {
                 append_locator_paths(&mut bytes, &mut types, Some((false, 2)));
             }
-            let decoded = decode(&bytes, &scope, &owners, &types).unwrap();
+            let decoded = decode_alignment(&bytes, &scope, &owners, &types).unwrap();
             assert_eq!(
                 decoded
                     .additional_owner_run
@@ -177,15 +159,7 @@ fn extended_tails_keep_counted_owners_and_project_unresolved_operands() {
                 if count == 0 { None } else { Some(2) }
             );
             assert!(valid_alignment(&scope, &decoded, &types, &owners));
-            if let DesignScopePayloadMut::Assemble(slot) = scope.payload_mut() {
-                *slot = Some(decoded);
-            }
-            let projected = crate::design::assembly::project_assembly_joints(
-                &[scope],
-                &[],
-                &crate::design::components::ComponentInserts::default(),
-                &[],
-            );
+            let projected = project_alignment(scope, decoded);
             assert_eq!(projected.joints.len(), 1);
             assert_eq!(
                 projected.losses.iter().any(|loss| loss.code
@@ -255,7 +229,7 @@ fn typed_extended_tails_admit_scope_metadata_and_shift_previous_history() {
 #[test]
 fn extended_tails_refuse_invalid_type_reference_state_extent_and_native_offsets() {
     let (bytes, scope, owners, types) = extended_fixture(false, false, true, 4, 0);
-    let decoded = decode(&bytes, &scope, &owners, &types).unwrap();
+    let decoded = decode_alignment(&bytes, &scope, &owners, &types).unwrap();
     let at = usize::try_from(scope.feature_ordinal_offset()).unwrap();
     for (offset, value) in [
         (at + 30, 0),
@@ -267,18 +241,18 @@ fn extended_tails_refuse_invalid_type_reference_state_extent_and_native_offsets(
     ] {
         let mut damaged = bytes.clone();
         damaged[offset] = value;
-        assert!(decode(&damaged, &scope, &owners, &types).is_none());
+        assert!(decode_alignment(&damaged, &scope, &owners, &types).is_none());
     }
     for end in 0..bytes.len() - 11 {
-        assert!(decode(&bytes[..end], &scope, &owners, &types).is_none());
+        assert!(decode_alignment(&bytes[..end], &scope, &owners, &types).is_none());
     }
     let mut nonfinite = bytes.clone();
     nonfinite[at + 49..at + 57].copy_from_slice(&f64::NAN.to_le_bytes());
-    assert!(decode(&nonfinite, &scope, &owners, &types).is_none());
+    assert!(decode_alignment(&nonfinite, &scope, &owners, &types).is_none());
     for target in [(OTHER_GUID, 1), (ADDITIONAL_TAIL_TYPE_GUID, 0)] {
         let mut damaged = types.clone();
         damaged.insert(63, target);
-        assert!(decode(&bytes, &scope, &owners, &damaged).is_none());
+        assert!(decode_alignment(&bytes, &scope, &owners, &damaged).is_none());
         assert!(!valid_alignment(&scope, &decoded, &damaged, &owners));
     }
     for reference in [

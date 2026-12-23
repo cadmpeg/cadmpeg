@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Framed curve representations selected by consolidated parameter relations.
 
-use crate::wire::bytes::AllocationReferenceEncoding;
+use crate::wire::bytes::AllocationReference;
 use crate::wire::compact_unsigned::CompactUnsigned;
 use crate::wire::records::{ConsolidatedFamily, ConsolidatedRecord};
 
@@ -20,8 +20,8 @@ pub(crate) fn class25_representations<'a>(
     relation: &Class25ParameterMap,
 ) -> Class25Representations<'a> {
     Class25Representations {
-        target: curve_representation(journal, origin, relation.source_operand),
-        source: curve_representation(journal, origin, relation.target_operand),
+        target: curve_representation(journal, origin, relation.target_operand),
+        source: curve_representation(journal, origin, relation.source_operand),
     }
 }
 
@@ -37,22 +37,13 @@ fn curve_representation<'a>(
                 | (ConsolidatedFamily::B, 0x18 | 0x19 | 0x20 | 0x21)
         )
     };
-    let target = match operand.encoding {
-        AllocationReferenceEncoding::WidthCoded => {
-            journal.resolve_weighted_distance(origin, operand.value)
-        }
-        AllocationReferenceEncoding::BackwardDistance => journal
-            .resolve_record_distance(origin, operand.value)
-            .filter(|candidate| is_curve_rep(candidate))
-            .or_else(|| journal.resolve_weighted_distance(origin, operand.value)),
-        AllocationReferenceEncoding::OwnedChild => {
-            journal.resolve_owned_child(origin, operand.value)
-        }
-        AllocationReferenceEncoding::Selector2
-        | AllocationReferenceEncoding::TaggedU8
-        | AllocationReferenceEncoding::TaggedU16
-        | AllocationReferenceEncoding::TaggedU24 => None,
-    }?;
+    let target = journal.resolve_reference(
+        origin,
+        AllocationReference {
+            value: operand.value,
+            encoding: operand.encoding,
+        },
+    )?;
     is_curve_rep(target).then_some(target)
 }
 

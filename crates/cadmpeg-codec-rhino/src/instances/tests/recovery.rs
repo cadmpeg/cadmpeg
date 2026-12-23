@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+use super::transforms::object;
 use cadmpeg_core::serde_erase::json;
 use cadmpeg_test_support::EditableDecodeResult;
 
@@ -104,21 +105,12 @@ fn definition(id: [u8; 16], member: [u8; 16], metadata: Metadata) -> Vec<u8> {
 }
 
 fn point(id: [u8; 16], x: f64) -> Vec<u8> {
-    let archive = ArchiveVersion::V8;
-    let mut attributes = bytes::tagged_attributes(&[], 0);
-    attributes[1..17].copy_from_slice(&id);
-    let body = [
-        bytes::short_chunk(archive, 0x8200_0071, 1),
-        bytes::class_wrapper(
-            archive,
-            bytes::POINT_CLASS,
-            &bytes::point_payload([x, 0.0, 0.0]),
-        ),
-        bytes::crc_chunk(archive, 0x0200_8072, &attributes),
-        bytes::short_chunk(archive, 0x8200_007f, 0),
-    ]
-    .concat();
-    bytes::nested_crc_chunk(archive, 0x2000_8070, &body)
+    object(
+        1,
+        bytes::POINT_CLASS,
+        id,
+        &bytes::point_payload([x, 0.0, 0.0]),
+    )
 }
 
 fn document(definitions: &[Vec<u8>], objects: &[Vec<u8>]) -> Vec<u8> {

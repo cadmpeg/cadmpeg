@@ -1,10 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 use super::{parse_relation_expression, EPS_RELATION_VALUE};
-use crate::curve::tests::evaluate_expression_program;
-use crate::curve::{
-    CurveExpressionLine, CurveExpressionQuantity, CurveExpressionValue, ExternalRelationSymbols,
-    RelationEvaluationContext,
-};
+use crate::curve::tests::evaluate_source;
+use crate::curve::tests::length;
+use crate::curve::tests::number;
+use crate::curve::{CurveExpressionQuantity, CurveExpressionValue, RelationEvaluationContext};
 use std::collections::BTreeMap;
 
 #[test]
@@ -40,73 +39,33 @@ fn power_prefix_case_preserves_physical_scale() {
 
 #[test]
 fn bracketed_relation_units_are_not_dependencies() {
-    let lines = [
-        CurveExpressionLine {
-            text: "length=5[mm]+offset[inch]".to_owned(),
-            offset: 0,
-        },
-        CurveExpressionLine {
-            text: "compound=pressure[N/mm^2]".to_owned(),
-            offset: 1,
-        },
-        CurveExpressionLine {
-            text: "fall=G*2[s]^2".to_owned(),
-            offset: 2,
-        },
-    ];
-    let assignments =
-        evaluate_expression_program(&lines, None, &ExternalRelationSymbols::default());
+    let assignments = evaluate_source(&[
+        "length=5[mm]+offset[inch]",
+        "compound=pressure[N/mm^2]",
+        "fall=G*2[s]^2",
+    ])
+    .assignments;
 
     assert_eq!(assignments[0].dependencies, ["offset"]);
     assert_eq!(assignments[0].value, None);
     assert_eq!(assignments[1].dependencies, ["pressure"]);
     assert_eq!(assignments[1].value, None);
     assert!(assignments[2].dependencies.is_empty());
-    assert_eq!(
-        assignments[2].value,
-        Some(CurveExpressionValue::Length(
-            cadmpeg_ir::scalar::FiniteReal::new(39_200.0).expect("finite relation fixture")
-        ))
-    );
+    assert_eq!(assignments[2].value, Some(length(39_200.0)));
 
     let values = BTreeMap::new();
     let cases = [
-        (
-            "5[mm]+.2[cm]",
-            CurveExpressionValue::Length(
-                cadmpeg_ir::scalar::FiniteReal::new(7.0).expect("finite relation fixture"),
-            ),
-        ),
-        (
-            "1[inch]",
-            CurveExpressionValue::Length(
-                cadmpeg_ir::scalar::FiniteReal::new(25.4).expect("finite relation fixture"),
-            ),
-        ),
+        ("5[mm]+.2[cm]", length(7.0)),
+        ("1[inch]", length(25.4)),
         (
             "PI[rad]",
             CurveExpressionValue::Angle(
                 cadmpeg_ir::scalar::FiniteReal::new(180.0).expect("finite relation fixture"),
             ),
         ),
-        (
-            "sin(PI[rad]/2)",
-            CurveExpressionValue::Number(
-                cadmpeg_ir::scalar::FiniteReal::new(1.0).expect("finite relation fixture"),
-            ),
-        ),
-        (
-            "1[mm]*2",
-            CurveExpressionValue::Length(
-                cadmpeg_ir::scalar::FiniteReal::new(2.0).expect("finite relation fixture"),
-            ),
-        ),
-        (
-            "1[mm]/.1[cm]",
-            CurveExpressionValue::Number(
-                cadmpeg_ir::scalar::FiniteReal::new(1.0).expect("finite relation fixture"),
-            ),
-        ),
+        ("sin(PI[rad]/2)", number(1.0)),
+        ("1[mm]*2", length(2.0)),
+        ("1[mm]/.1[cm]", number(1.0)),
     ];
     for (expression, expected) in cases {
         let actual = parse_relation_expression::<CurveExpressionValue>(
@@ -162,9 +121,7 @@ fn bracketed_relation_units_are_not_dependencies() {
             &values,
             RelationEvaluationContext::default(),
         ),
-        Some(CurveExpressionValue::Number(
-            cadmpeg_ir::scalar::FiniteReal::new(1.0).expect("finite relation fixture")
-        ))
+        Some(number(1.0))
     );
     for expression in [
         "1[sq_in]/1[in]^2",
@@ -194,10 +151,7 @@ fn bracketed_relation_units_are_not_dependencies() {
             &values,
             RelationEvaluationContext::default(),
         ),
-        Some(CurveExpressionValue::Number(
-            cadmpeg_ir::scalar::FiniteReal::new(6_894.757_293_168_361)
-                .expect("finite relation fixture")
-        ))
+        Some(number(6_894.757_293_168_361))
     );
     for (expression, expected_kelvin) in [
         ("0[C]", 273.15),
@@ -255,9 +209,7 @@ fn bracketed_relation_units_are_not_dependencies() {
             &values,
             RelationEvaluationContext::default(),
         ),
-        Some(CurveExpressionValue::Length(
-            cadmpeg_ir::scalar::FiniteReal::new(2.0).expect("finite relation fixture")
-        ))
+        Some(length(2.0))
     );
     assert_eq!(
         parse_relation_expression::<CurveExpressionValue>(
@@ -265,9 +217,7 @@ fn bracketed_relation_units_are_not_dependencies() {
             &values,
             RelationEvaluationContext::default(),
         ),
-        Some(CurveExpressionValue::Length(
-            cadmpeg_ir::scalar::FiniteReal::new(20.0).expect("finite relation fixture")
-        ))
+        Some(length(20.0))
     );
     assert_eq!(
         parse_relation_expression::<CurveExpressionValue>(
@@ -275,59 +225,17 @@ fn bracketed_relation_units_are_not_dependencies() {
             &values,
             RelationEvaluationContext::default(),
         ),
-        Some(CurveExpressionValue::Number(
-            cadmpeg_ir::scalar::FiniteReal::new(1.0).expect("finite relation fixture")
-        ))
+        Some(number(1.0))
     );
     let dimensioned_cases = [
-        (
-            "if(1,2[cm],1[inch])",
-            CurveExpressionValue::Length(
-                cadmpeg_ir::scalar::FiniteReal::new(20.0).expect("finite relation fixture"),
-            ),
-        ),
-        (
-            "bound(30[mm],1[cm],2[cm])",
-            CurveExpressionValue::Length(
-                cadmpeg_ir::scalar::FiniteReal::new(20.0).expect("finite relation fixture"),
-            ),
-        ),
-        (
-            "dead(25[mm],1[cm],2[cm])",
-            CurveExpressionValue::Length(
-                cadmpeg_ir::scalar::FiniteReal::new(5.0).expect("finite relation fixture"),
-            ),
-        ),
-        (
-            "mod(25[mm],1[cm])",
-            CurveExpressionValue::Length(
-                cadmpeg_ir::scalar::FiniteReal::new(5.0).expect("finite relation fixture"),
-            ),
-        ),
-        (
-            "sign(2[cm],-1[s])",
-            CurveExpressionValue::Length(
-                cadmpeg_ir::scalar::FiniteReal::new(-20.0).expect("finite relation fixture"),
-            ),
-        ),
-        (
-            "ceil(2.1[mm])",
-            CurveExpressionValue::Length(
-                cadmpeg_ir::scalar::FiniteReal::new(3.0).expect("finite relation fixture"),
-            ),
-        ),
-        (
-            "ceil(12.5[mm],-1)",
-            CurveExpressionValue::Length(
-                cadmpeg_ir::scalar::FiniteReal::new(20.0).expect("finite relation fixture"),
-            ),
-        ),
-        (
-            "floor(2.19[cm],1)",
-            CurveExpressionValue::Length(
-                cadmpeg_ir::scalar::FiniteReal::new(21.9).expect("finite relation fixture"),
-            ),
-        ),
+        ("if(1,2[cm],1[inch])", length(20.0)),
+        ("bound(30[mm],1[cm],2[cm])", length(20.0)),
+        ("dead(25[mm],1[cm],2[cm])", length(5.0)),
+        ("mod(25[mm],1[cm])", length(5.0)),
+        ("sign(2[cm],-1[s])", length(-20.0)),
+        ("ceil(2.1[mm])", length(3.0)),
+        ("ceil(12.5[mm],-1)", length(20.0)),
+        ("floor(2.19[cm],1)", length(21.9)),
         (
             "atan(1)",
             CurveExpressionValue::Angle(

@@ -21,6 +21,7 @@ mod cam;
 use std::borrow::Cow;
 
 use cadmpeg_core::decode::u64_from_index;
+use cadmpeg_core::text::write_separated;
 
 use cadmpeg_ir::annotations::StreamHandle;
 use cadmpeg_ir::native::NativeToken;
@@ -937,83 +938,51 @@ fn give_up_unparsed_parameter_records(
     Ok(())
 }
 
-fn report_parameter_trailer_flags(
-    report: &mut DecodeBody,
-    flagged: &[crate::design::decode::parameters::StreamParameterCount],
-) {
-    for parameters in flagged {
-        push_loss_vec(
-            &mut report.losses,
+/// Report each per-stream count of parameter frames that states something the
+/// decoder does not interpret or has to assume.
+fn report_parameter_findings(report: &mut DecodeBody, prereqs: &prereqs::ProductPrereqs) {
+    for (counts, code, subject, finding) in [
+        (
+            &prereqs.design_parameter_trailer_flags,
             F3dLossCode::ParameterTrailerFlagUninterpreted,
-            format_args!(
-                "{} decoded parameter(s) in {} set an uninterpreted flag in the expression trailer.",
-                parameters.count, parameters.stream
-            ),
-        );
-    }
-}
-
-fn report_parameter_header_flags(
-    report: &mut DecodeBody,
-    flagged: &[crate::design::decode::parameters::StreamParameterCount],
-) {
-    for parameters in flagged {
-        push_loss_vec(
-            &mut report.losses,
-            F3dLossCode::ParameterHeaderFlagUninterpreted,
-            format_args!(
-                "{} decoded parameter(s) in {} set the header flag at offset 21; the flag is not interpreted (f3d-open-items.md DR-1007).",
-                parameters.count, parameters.stream
-            ),
-        );
-    }
-}
-
-fn report_parameter_driven_flags(
-    report: &mut DecodeBody,
-    flagged: &[crate::design::decode::parameters::StreamParameterCount],
-) {
-    for parameters in flagged {
-        push_loss_vec(
-            &mut report.losses,
+            "parameter(s)",
+            "set an uninterpreted flag in the expression trailer.",
+        ),
+        (
+            &prereqs.design_parameter_driven_flags,
             F3dLossCode::ParameterDrivenFlagAssumed,
-            format_args!(
-                "{} decoded parameter(s) in {} set the second flag byte of the expression trailer, read as the driven flag (f3d-open-items.md DR-144).",
-                parameters.count, parameters.stream
-            ),
-        );
-    }
-}
-
-fn report_parameter_owner_trailer_flags(
-    report: &mut DecodeBody,
-    flagged: &[crate::design::decode::parameters::StreamParameterCount],
-) {
-    for owners in flagged {
-        push_loss_vec(
-            &mut report.losses,
-            F3dLossCode::ParameterOwnerTrailerFlagUninterpreted,
-            format_args!(
-                "{} decoded parameter owner(s) in {} set the final byte of the compact trailer before the companion reference; the flag is not interpreted.",
-                owners.count, owners.stream
-            ),
-        );
-    }
-}
-
-fn report_parameter_null_owners(
-    report: &mut DecodeBody,
-    null_owners: &[crate::design::decode::parameters::StreamParameterCount],
-) {
-    for parameters in null_owners {
-        push_loss_vec(
-            &mut report.losses,
+            "parameter(s)",
+            "set the second flag byte of the expression trailer, read as the driven flag (f3d-open-items.md DR-144).",
+        ),
+        (
+            &prereqs.design_parameter_null_owners,
             F3dLossCode::ParameterOwnerUnstored,
-            format_args!(
-                "{} decoded parameter(s) in {} store the null owner in the compact null-owner form; they are read without an owner binding.",
-                parameters.count, parameters.stream
-            ),
-        );
+            "parameter(s)",
+            "store the null owner in the compact null-owner form; they are read without an owner binding.",
+        ),
+        (
+            &prereqs.design_parameter_header_flags,
+            F3dLossCode::ParameterHeaderFlagUninterpreted,
+            "parameter(s)",
+            "set the header flag at offset 21; the flag is not interpreted (f3d-open-items.md DR-1007).",
+        ),
+        (
+            &prereqs.design_parameter_owner_trailer_flags,
+            F3dLossCode::ParameterOwnerTrailerFlagUninterpreted,
+            "parameter owner(s)",
+            "set the final byte of the compact trailer before the companion reference; the flag is not interpreted.",
+        ),
+    ] {
+        for held in counts {
+            push_loss_vec(
+                &mut report.losses,
+                code,
+                format_args!(
+                    "{} decoded {subject} in {} {finding}",
+                    held.count, held.stream
+                ),
+            );
+        }
     }
 }
 
@@ -1960,14 +1929,7 @@ impl<'a> F3dDecodeSession<'a> {
             &mut self.given_up,
             &prereqs.design_parameter_unparsed,
         )?;
-        report_parameter_trailer_flags(&mut self.report, &prereqs.design_parameter_trailer_flags);
-        report_parameter_driven_flags(&mut self.report, &prereqs.design_parameter_driven_flags);
-        report_parameter_null_owners(&mut self.report, &prereqs.design_parameter_null_owners);
-        report_parameter_header_flags(&mut self.report, &prereqs.design_parameter_header_flags);
-        report_parameter_owner_trailer_flags(
-            &mut self.report,
-            &prereqs.design_parameter_owner_trailer_flags,
-        );
+        report_parameter_findings(&mut self.report, &prereqs);
         report_unparsed_parameter_owners(
             &mut self.report,
             prereqs.design_parameter_owner_unparsed.len(),
@@ -3017,13 +2979,18 @@ pub(crate) fn start_standalone<'h>(
     token: NativeToken,
     scan: &ContainerScan<'_>,
     buffers: &mut container::ProjectionBuffers<'_, 'h>,
+    full_native: bool,
 ) -> Result<StandalonePrepared<'h>, CodecError> {
     let mut decoded = standalone(
         std::mem::take(&mut buffers.solved),
         ctx,
         token,
         scan,
-        NativeCompact::Standalone,
+        if full_native {
+            NativeCompact::Off
+        } else {
+            NativeCompact::Standalone
+        },
     )?;
     let body_tails = projection_tails(ctx, scan, &mut decoded);
     decoded.records.compact_histories(
@@ -3047,19 +3014,22 @@ pub(crate) fn finish_standalone(
     token: NativeToken,
     source_image: &[u8],
     prepared: StandalonePrepared<'_>,
+    full_native: bool,
 ) -> Result<Decoded, CodecError> {
     let StandalonePrepared {
         decoded,
         body_tails,
         histories,
     } = prepared;
+    let pre_compact: Option<PreCompactHook> =
+        (!full_native).then_some(compact_root_source_backed_for_states);
     let mut decoded = project_document(
         ctx,
         token,
         decoded,
         body_tails,
         crate::design_v11::states::HistorySource::Standalone(&histories),
-        Some(compact_root_source_backed_for_states),
+        pre_compact,
     )?;
     drop(histories);
     decoded.clear_projection_inputs();
@@ -3069,7 +3039,9 @@ pub(crate) fn finish_standalone(
     {
         decoded.retain_image(source_image)?;
     }
-    compact_source_backed_native(token, &mut decoded.ir, &mut decoded.source_fidelity);
+    if !full_native {
+        compact_source_backed_native(token, &mut decoded.ir, &mut decoded.source_fidelity);
+    }
     Ok(decoded.into_decoded())
 }
 
@@ -3495,7 +3467,7 @@ fn decode_scanned_document<'a>(
                     (wave_breps.len() > 1).then(|| total_brep_capacities(&streams));
                 if decoded_brep_count > 1 {
                     if let Some(totals) = total_capacities.take() {
-                        reserve_additional_brep_capacities(&mut brep, &totals);
+                        reserve_brep_capacities(&mut brep, &totals, |total, _| Some(total));
                     }
                 }
                 for (&candidate, stream) in wave_breps.iter().zip(streams) {
@@ -3509,7 +3481,7 @@ fn decode_scanned_document<'a>(
                     if let Some(part) = stream.part {
                         if decoded_brep_count == 1 {
                             if let Some(totals) = total_capacities.take() {
-                                reserve_remaining_brep_capacities(&mut brep, &totals);
+                                reserve_brep_capacities(&mut brep, &totals, usize::checked_sub);
                             }
                         }
                         if primary_model_brep.is_none() {
@@ -3602,12 +3574,19 @@ struct MeshProjection {
     unjoined: usize,
 }
 
+/// Append each asset that neither `prior` nor `assets` holds. One id that
+/// carries two different projections is malformed.
 fn extend_unique_assets(
+    prior: &[cadmpeg_ir::assets::Asset],
     assets: &mut Vec<cadmpeg_ir::assets::Asset>,
     incoming: Vec<cadmpeg_ir::assets::Asset>,
 ) -> Result<(), CodecError> {
     for asset in incoming {
-        match assets.iter().find(|existing| existing.id == asset.id) {
+        match prior
+            .iter()
+            .chain(assets.iter())
+            .find(|existing| existing.id == asset.id)
+        {
             Some(existing) if existing != &asset => {
                 return Err(CodecError::malformed(format_args!(
                     "F3D embedded asset {} has conflicting projections",
@@ -3909,7 +3888,7 @@ fn project_mesh_bodies(
             &texture.asset,
         )?);
     }
-    extend_unique_assets(&mut ir.model.assets, texture_assets)?;
+    extend_unique_assets(&[], &mut ir.model.assets, texture_assets)?;
     let mut texture_tables = std::collections::HashMap::new();
     for feature in &native.design_mesh_features {
         let mut texture_table = Vec::new();
@@ -6007,74 +5986,19 @@ fn total_brep_capacities(streams: &[Result<ModelStream, CodecError>]) -> BrepCap
     caps
 }
 
-fn reserve_additional_brep_capacities(brep: &mut Brep, totals: &BrepCapacities) {
+/// Reserve in each arena of `brep` the number of records that `extra` derives
+/// from the arena's total in `totals` and its current length.
+fn reserve_brep_capacities(
+    brep: &mut Brep,
+    totals: &BrepCapacities,
+    extra: impl Fn(usize, usize) -> Option<usize>,
+) {
     macro_rules! reserve_asm {
         ($($field:ident),+ $(,)?) => {
             $(
-                if totals.$field > 0 {
-                    brep.asm.$field.reserve(totals.$field);
-                }
-            )+
-        };
-    }
-    macro_rules! reserve_brep {
-        ($($field:ident),+ $(,)?) => {
-            $(
-                if totals.$field > 0 {
-                    brep.$field.reserve(totals.$field);
-                }
-            )+
-        };
-    }
-    reserve_asm!(
-        bodies,
-        regions,
-        shells,
-        faces,
-        loops,
-        coedges,
-        edges,
-        vertices,
-        points,
-        surfaces,
-        curves,
-        pcurves,
-        procedural_surfaces,
-        procedural_curves,
-        edge_continuities,
-        edge_ownerships,
-        vertex_ownerships,
-        face_sidedness,
-        face_native_keys,
-        tolerant_coedge_parameters,
-        tolerant_edge_tails,
-        tolerant_vertex_tails,
-        mesh_surface_sentinels,
-        transform_hints,
-        body_native_keys,
-        wire_topologies,
-        attributes,
-        unknowns,
-        annotation_records,
-        unbounded_faces,
-        undecoded_procedural_curve_edges,
-        approximated_procedural_curve_edges,
-    );
-    reserve_brep!(
-        sketch_curve_links,
-        persistent_design_links,
-        persistent_subentity_tags,
-        creation_timestamps,
-    );
-}
-
-fn reserve_remaining_brep_capacities(brep: &mut Brep, totals: &BrepCapacities) {
-    macro_rules! reserve_asm {
-        ($($field:ident),+ $(,)?) => {
-            $(
-                if let Some(extra) = totals.$field.checked_sub(brep.asm.$field.len()) {
-                    if extra > 0 {
-                        brep.asm.$field.reserve(extra);
+                if let Some(count) = extra(totals.$field, brep.asm.$field.len()) {
+                    if count > 0 {
+                        brep.asm.$field.reserve(count);
                     }
                 }
             )+
@@ -6083,9 +6007,9 @@ fn reserve_remaining_brep_capacities(brep: &mut Brep, totals: &BrepCapacities) {
     macro_rules! reserve_brep {
         ($($field:ident),+ $(,)?) => {
             $(
-                if let Some(extra) = totals.$field.checked_sub(brep.$field.len()) {
-                    if extra > 0 {
-                        brep.$field.reserve(extra);
+                if let Some(count) = extra(totals.$field, brep.$field.len()) {
+                    if count > 0 {
+                        brep.$field.reserve(count);
                     }
                 }
             )+
@@ -6683,7 +6607,7 @@ fn build_geometry_ir(
     }
     let mut ir = CadIr::empty();
     let (source_attributes, tolerances) =
-        source_attributes_and_tolerances(scan, primary_model_brep)?;
+        source_attributes_and_tolerances(scan, Some(primary_model_brep))?;
     ir.tolerances = tolerances;
     let Brep {
         asm,
@@ -6760,10 +6684,11 @@ fn admit_kernel_tolerances(
     Ok(tolerances)
 }
 
-/// Source metadata attributes and kernel tolerances from the primary model BREP header.
+/// Source metadata attributes and kernel tolerances from the header of the model
+/// carrier `brep`.
 fn source_attributes_and_tolerances(
     scan: &ContainerScan,
-    primary_model_brep: &BrepFacts,
+    brep: Option<&BrepFacts>,
 ) -> Result<(std::collections::BTreeMap<String, String>, Tolerances), CodecError> {
     let mut attributes = std::collections::BTreeMap::new();
     if let Some(folder) = scan.design_asset_folder() {
@@ -6772,39 +6697,41 @@ fn source_attributes_and_tolerances(
             attributes.insert("asset_folder".to_owned(), copy);
         }
     }
-    {
-        let copy = primary_model_brep.name.clone();
-        attributes.insert("active_brep".to_owned(), copy);
-    }
     if let Some(unit) = crate::design::decode::units::decode_document_length_unit(scan) {
         attributes.insert("modeling_length_unit".to_owned(), unit);
     }
 
     let mut tolerances = Tolerances::default();
-    if let Some(h) = primary_model_brep
-        .kernel
-        .as_ref()
-        .and_then(crate::container::KernelFraming::model_metadata)
-    {
-        if let Some(pf) = &h.product_family {
-            {
-                let copy = pf.to_owned();
-                attributes.insert("product_family".to_owned(), copy);
-            }
+    if let Some(brep) = brep {
+        {
+            let copy = brep.name.clone();
+            attributes.insert("active_brep".to_owned(), copy);
         }
-        if let Some(pv) = &h.product_version {
-            {
-                let copy = pv.to_owned();
-                attributes.insert("product_version".to_owned(), copy);
+        if let Some(h) = brep
+            .kernel
+            .as_ref()
+            .and_then(crate::container::KernelFraming::model_metadata)
+        {
+            if let Some(pf) = &h.product_family {
+                {
+                    let copy = pf.to_owned();
+                    attributes.insert("product_family".to_owned(), copy);
+                }
             }
-        }
-        if let Some(sd) = &h.save_date {
-            {
-                let copy = sd.to_owned();
-                attributes.insert("save_date".to_owned(), copy);
+            if let Some(pv) = &h.product_version {
+                {
+                    let copy = pv.to_owned();
+                    attributes.insert("product_version".to_owned(), copy);
+                }
             }
+            if let Some(sd) = &h.save_date {
+                {
+                    let copy = sd.to_owned();
+                    attributes.insert("save_date".to_owned(), copy);
+                }
+            }
+            tolerances = admit_kernel_tolerances(h.linear, h.angular)?;
         }
-        tolerances = admit_kernel_tolerances(h.linear, h.angular)?;
     }
 
     Ok((attributes, tolerances))
@@ -6815,13 +6742,9 @@ struct KindCounts<'a>(&'a std::collections::BTreeMap<String, usize>);
 
 impl std::fmt::Display for KindCounts<'_> {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        for (index, (name, count)) in self.0.iter().enumerate() {
-            if index != 0 {
-                formatter.write_str(", ")?;
-            }
-            write!(formatter, "{name}={count}")?;
-        }
-        Ok(())
+        write_separated(formatter, self.0, ", ", |formatter, (name, count)| {
+            write!(formatter, "{name}={count}")
+        })
     }
 }
 
@@ -7064,48 +6987,10 @@ fn build_metadata_ir(scan: &ContainerScan) -> Result<MetadataIr, CodecError> {
     let mut ir = CadIr::empty();
     let mut unknowns = Vec::new();
 
-    let mut attributes = std::collections::BTreeMap::new();
-    if let Some(folder) = scan.design_asset_folder() {
-        {
-            let copy = folder.to_owned();
-            attributes.insert("asset_folder".to_owned(), copy);
-        }
-    }
-    if let Some(unit) = crate::design::decode::units::decode_document_length_unit(scan) {
-        attributes.insert("modeling_length_unit".to_owned(), unit);
-    }
-
-    if let Some(brep) = container::select_fallback_brep(scan) {
-        {
-            let copy = brep.name.clone();
-            attributes.insert("active_brep".to_owned(), copy);
-        }
-        if let Some(h) = brep
-            .kernel
-            .as_ref()
-            .and_then(crate::container::KernelFraming::model_metadata)
-        {
-            if let Some(pf) = &h.product_family {
-                {
-                    let copy = pf.to_owned();
-                    attributes.insert("product_family".to_owned(), copy);
-                }
-            }
-            if let Some(pv) = &h.product_version {
-                {
-                    let copy = pv.to_owned();
-                    attributes.insert("product_version".to_owned(), copy);
-                }
-            }
-            if let Some(sd) = &h.save_date {
-                {
-                    let copy = sd.to_owned();
-                    attributes.insert("save_date".to_owned(), copy);
-                }
-            }
-            ir.tolerances = admit_kernel_tolerances(h.linear, h.angular)?;
-        }
-
+    let brep = container::select_fallback_brep(scan);
+    let (attributes, tolerances) = source_attributes_and_tolerances(scan, brep)?;
+    ir.tolerances = tolerances;
+    if let Some(brep) = brep {
         append_metadata_unknown(&mut unknowns, brep)?;
     }
 
@@ -7315,7 +7200,7 @@ pub(crate) fn resolve_face_appearance_bindings(
             continue;
         }
         let mut face_guids = strings().filter(|value| {
-            crate::bytes::is_guid_hyphenated(value)
+            cadmpeg_core::text::is_guid_hyphenated(value)
                 && value.bytes().all(|byte| !byte.is_ascii_uppercase())
         });
         let (1, Some(face_guid), None) =

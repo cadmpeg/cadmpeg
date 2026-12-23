@@ -1,8 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::*;
-use crate::design_v11::body::tests::{group, names, scope, Document, SCOPE, STREAM};
-use crate::design_v11::parameters::OwnerPlace;
+use crate::design_v11::body::tests::{group, names, place_last_parameter, scope, Document};
 use crate::records::feature::scope::DesignScopePayload;
 use crate::records::identity::Located;
 use crate::test_support::real;
@@ -24,19 +23,7 @@ fn placed(
         ValueKind::Quantity(quantity),
         ParameterValue::Number(real(value)),
     );
-    let ordinal = document.parameters.len() - 1;
-    let native = format!("{STREAM}:design-parameter#{ordinal}");
-    document.parameters[ordinal].native_ref = cadmpeg_ir::native::native_record_id(native.clone());
-    document.places.insert(
-        native,
-        OwnerPlace {
-            list: (STREAM.to_owned(), SCOPE),
-            ordinal: u32::try_from(ordinal).unwrap(),
-            owner_index: record,
-            evaluated: real(value),
-        },
-    );
-    document
+    place_last_parameter(document, record, value)
 }
 
 fn at<T>(value: T) -> Located<T> {

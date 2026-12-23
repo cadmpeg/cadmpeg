@@ -222,6 +222,32 @@ fn a_rational_quarter_cylinder_inverts_its_edges() {
     assert_eq!(bbox.value().kind, BoxKind::Tight);
 }
 
+/// A sheet of one bilinear face with poles `rows`, bounded by lines through
+/// `corners` in order from `corners[start]`.
+fn bilinear_sheet(rows: [[[f64; 3]; 2]; 2], corners: &[[f64; 3]], start: usize) -> CadIr {
+    let mut builder = Builder::new();
+    let surface = builder.nurbs(
+        (1, vec![0.0, 0.0, 1.0, 1.0]),
+        (1, vec![0.0, 0.0, 1.0, 1.0]),
+        &rows.map(|row| row.map(|pole| (pole, 1.0)).to_vec()),
+    );
+    let vertices: Vec<_> = corners
+        .iter()
+        .map(|corner| builder.vertex(*corner))
+        .collect();
+    let ring: Vec<_> = (0..corners.len())
+        .map(|step| {
+            let from = (start + step) % corners.len();
+            (
+                builder.line(&vertices[from], &vertices[(from + 1) % corners.len()]),
+                Sense::Forward,
+            )
+        })
+        .collect();
+    builder.face(&surface, Sense::Forward, &[ring], true);
+    builder.finish(BodyKind::Sheet)
+}
+
 /// The triangle `(0,0,0)`, `(1,0,0)`, `(0,1,0)` as a bilinear patch whose
 /// `v = 1` side collapses to the origin, bounded by its three straight sides
 /// from each corner in turn: the patch is the whole face, of area 1/2. At
@@ -231,30 +257,11 @@ fn a_rational_quarter_cylinder_inverts_its_edges() {
 fn a_patch_with_a_collapsed_side_measures_its_whole_area() {
     let (apex, first_corner, second_corner) = ([0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]);
     for start in 0..3 {
-        let mut builder = Builder::new();
-        let surface = builder.nurbs(
-            (1, vec![0.0, 0.0, 1.0, 1.0]),
-            (1, vec![0.0, 0.0, 1.0, 1.0]),
-            &[
-                vec![(first_corner, 1.0), (apex, 1.0)],
-                vec![(second_corner, 1.0), (apex, 1.0)],
-            ],
+        let ir = bilinear_sheet(
+            [[first_corner, apex], [second_corner, apex]],
+            &[first_corner, second_corner, apex],
+            start,
         );
-        let vertices: Vec<_> = [first_corner, second_corner, apex]
-            .iter()
-            .map(|corner| builder.vertex(*corner))
-            .collect();
-        let ring: Vec<_> = (0..3)
-            .map(|step| {
-                let from = (start + step) % 3;
-                (
-                    builder.line(&vertices[from], &vertices[(from + 1) % 3]),
-                    Sense::Forward,
-                )
-            })
-            .collect();
-        builder.face(&surface, Sense::Forward, &[ring], true);
-        let ir = builder.finish(BodyKind::Sheet);
         let report = measure(&ir, &faces());
         assert_measured(&report.faces[0].measures.area, 0.5, 1.0);
     }
@@ -274,29 +281,11 @@ fn a_strip_narrower_than_the_allowance_measures_its_whole_area() {
         [1.0, width, 0.0],
         [1.0, 0.0, 0.0],
     ];
-    let mut builder = Builder::new();
-    let surface = builder.nurbs(
-        (1, vec![0.0, 0.0, 1.0, 1.0]),
-        (1, vec![0.0, 0.0, 1.0, 1.0]),
-        &[
-            vec![(corners[0], 1.0), (corners[3], 1.0)],
-            vec![(corners[1], 1.0), (corners[2], 1.0)],
-        ],
+    let ir = bilinear_sheet(
+        [[corners[0], corners[3]], [corners[1], corners[2]]],
+        &corners,
+        0,
     );
-    let vertices: Vec<_> = corners
-        .iter()
-        .map(|corner| builder.vertex(*corner))
-        .collect();
-    let ring: Vec<_> = (0..4)
-        .map(|from| {
-            (
-                builder.line(&vertices[from], &vertices[(from + 1) % 4]),
-                Sense::Forward,
-            )
-        })
-        .collect();
-    builder.face(&surface, Sense::Forward, &[ring], true);
-    let ir = builder.finish(BodyKind::Sheet);
     let report = measure(&ir, &faces());
     assert_measured(&report.faces[0].measures.area, width, 1.0);
 }
