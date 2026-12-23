@@ -359,7 +359,7 @@ fn position_with_an_empty_reference_table_reads_joints_and_rows_in_each_version(
     crate::test_support::lp_utf16(&mut external, "link");
     external.push(0);
     let rows = [(0, 700, Some(MOVED)), (1, 700, None), (0, 703, Some(MOVED))];
-    for (version, typed) in [(4, false), (4, true), (5, false), (6, false)] {
+    for (version, typed) in [(4, false), (4, true), (5, false), (6, false), (6, true)] {
         for flag in [false, true] {
             for (joint_count, rows) in [(0, &rows[..]), (2, &rows[..]), (2, &[]), (0, &[])] {
                 let context = format!("{version} {typed} {flag} {joint_count} {}", rows.len());
@@ -393,7 +393,11 @@ fn position_with_an_empty_reference_table_reads_joints_and_rows_in_each_version(
                     ("layout of class version 5", version == 5),
                     ("adds a zero word", version == 6 && flag),
                     ("field order of version 5", version == 6 && joint_count != 0),
-                    ("flag byte of a row", version == 6 && row_flag),
+                    ("flag byte of a row", row_flag),
+                    (
+                        "an inline type GUID",
+                        version == 6 && typed && !rows.is_empty(),
+                    ),
                     ("one zero byte", false),
                 ] {
                     assert_eq!(assumed.contains(text), named, "{context}: {text}");
@@ -691,6 +695,11 @@ fn version_four_row_keeps_its_fixed_place_after_a_prefix_that_is_not_a_joint_lis
     let mut no_row = bytes.clone();
     no_row[joint_count_at..95].fill(0);
     no_row[joint_count_at + 4] = 1;
+    let mut row_flag = nonfinite.clone();
+    row_flag[99] = 1;
+    let positions = read(&row_flag, &scope, &types).unwrap();
+    assert!(assumptions(&row_flag, &scope, &positions)
+        .is_some_and(|note| note.message.contains("flag byte of a row")));
     for changed in [nonfinite, no_row] {
         let positions = read(&changed, &scope, &types).unwrap();
         assert!(positions.prefix.is_none());

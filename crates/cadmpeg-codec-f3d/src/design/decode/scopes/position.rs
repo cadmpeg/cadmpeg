@@ -60,6 +60,16 @@ pub(super) fn admits_locator_version(position: DesignPositionVersion, locator: u
 /// operation base type.
 const LONG_SUFFIX_ZEROS: usize = suffix::ZERO_TAIL_VALUE.len();
 
+/// Whether the target reference of `row` stores the text of a type GUID after
+/// its record index.
+fn stores_inline_guid(bytes: &[u8], row: &DesignCapturedPosition) -> bool {
+    usize::try_from(row.target.offset)
+        .ok()
+        .and_then(|at| at.checked_add(std::mem::size_of::<u64>()))
+        .and_then(|at| View::u32_le_at(bytes, at))
+        == Some(suffix::IDENTITY_LENGTH_VALUE)
+}
+
 /// The loss for the assumptions that read `positions` (DR-4471).
 pub(super) fn assumptions(
     bytes: &[u8],
@@ -69,11 +79,10 @@ pub(super) fn assumptions(
     let mut assumed = Vec::new();
     match (&positions.prefix, positions.class_version) {
         (None, _) => assumed.push(
-            "the one row is read at its fixed place, and the bytes before it are not read"
-                .to_owned(),
+            "the one row is read at its fixed place after a prefix that is not read".to_owned(),
         ),
         (Some(_), DesignPositionVersion::V4 | DesignPositionVersion::V5) => assumed.push(format!(
-            "the prefix, the rows and the suffix have the layout of class version {}",
+            "the prefix, the rows, the suffix and the path locators have the layout of class version {}",
             u32::from(positions.class_version)
         )),
         (Some(prefix), DesignPositionVersion::V6) => {
@@ -87,10 +96,15 @@ pub(super) fn assumptions(
                         .to_owned(),
                 );
             }
-            if positions.rows.iter().any(|row| row.flag) {
-                assumed.push("the set flag byte of a row does not change the row".to_owned());
+            if positions.rows.iter().any(|row| stores_inline_guid(bytes, row)) {
+                assumed.push(
+                    "an inline type GUID in a row reference moves the rest of the row".to_owned(),
+                );
             }
         }
+    }
+    if positions.rows.iter().any(|row| row.flag) {
+        assumed.push("the set flag byte of a row does not change the row".to_owned());
     }
     let long_suffix = usize::try_from(scope.reference_count_offset())
         .is_ok_and(|end| identity_before_zeros(bytes, end, LONG_SUFFIX_ZEROS).is_some());
