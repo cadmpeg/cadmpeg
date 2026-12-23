@@ -5,6 +5,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use cadmpeg_core::decode::test_support::service_decode_context;
 use cadmpeg_ir::ids::{OccurrenceId, ProductDefinitionId};
 use cadmpeg_ir::products::{Occurrence, ProductDefinition, Storage};
+use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::CadIr;
 
@@ -41,17 +42,22 @@ fn displacement(ir: &CadIr, id: &str) -> f64 {
         .occurrences
         .iter()
         .find(|row| row.id.as_str() == id)
-        .and_then(|row| row.transform)
+        .unwrap()
+        .transform
         .map_or(0.0, |transform| transform.rows()[0][3])
 }
 
 /// An archive that places its member twice. The member places the component
-/// `sub` at each of `placements` and one `part`, and `sub` owns the rigid group
-/// of its own origin, at 5 mm along x, and that part.
-fn archive(placements: &[f64]) -> (CadIr, Vec<ScopeJoint>, BTreeMap<OccurrenceId, String>) {
+/// `sub` at each of `placements` and an occurrence of each of `members`, which
+/// are given by name, definition and x displacement. `sub` owns the rigid group
+/// of those occurrences, after its own origin at 5 mm along x where `origin`.
+fn archive(
+    placements: &[f64],
+    origin: bool,
+    members: &[(&str, ProductDefinitionId, f64)],
+) -> (CadIr, Vec<ScopeJoint>, BTreeMap<OccurrenceId, String>) {
     let ctx = service_decode_context();
     let definition = crate::ids::member_definition_id(None, "k1").unwrap();
-    let part = occurrence("f3d:k1@model:occurrence#part");
     let mut occurrences = placements
         .iter()
         .enumerate()
@@ -63,22 +69,38 @@ fn archive(placements: &[f64]) -> (CadIr, Vec<ScopeJoint>, BTreeMap<OccurrenceId
             )
         })
         .collect::<Vec<_>>();
-    occurrences.push(Occurrence::new(part.clone(), component("part"), None));
-    let mut group = ScopeJoint::fixed(
-        "f3d:k1@model:joint#group",
-        SCOPE,
-        [
-            Operand::root(ORIGIN.to_owned(), Vec::new()),
-            Operand::occurrence(part, "part".to_owned(), Vec::new()),
-        ],
-    );
-    group.connectors[0].frame = along_x(5.0);
+    let mut operands = Vec::new();
+    if origin {
+        operands.push(Operand::root(ORIGIN.to_owned(), Vec::new()));
+    }
+    for (name, prototype, x) in members {
+        let id = occurrence(&format!("f3d:k1@model:occurrence#{name}"));
+        operands.push(Operand::occurrence(
+            id.clone(),
+            (*name).to_owned(),
+            Vec::new(),
+        ));
+        occurrences.push(Occurrence::new(id, prototype.clone(), Some(along_x(*x))));
+    }
+    let first = operands.remove(0);
+    let group = operands
+        .into_iter()
+        .enumerate()
+        .map(|(at, second)| {
+            let id = format!("f3d:k1@model:joint#group-{at}");
+            let mut joint = ScopeJoint::fixed(&id, SCOPE, [first.clone(), second]);
+            if origin {
+                joint.connectors[0].frame = along_x(5.0);
+            }
+            joint
+        })
+        .collect();
     let member = MemberDefinition {
         asset: None,
         definition: definition.clone(),
         scope: "k1".to_owned(),
         occurrences,
-        joints: vec![group],
+        joints: group,
         table: crate::xref::XrefTable::default(),
     };
 
@@ -130,35 +152,42 @@ fn archive(placements: &[f64]) -> (CadIr, Vec<ScopeJoint>, BTreeMap<OccurrenceId
     (ir, joints, scopes)
 }
 
-/// The group of an archive member takes the origin of its component in the
-/// coordinates of the member: neither an occurrence that places the member nor
-/// the second instance of the member takes part.
+/// State the poses of the rigid groups of `ir`.
+fn state(
+    ir: &mut CadIr,
+    joints: &mut [ScopeJoint],
+    scopes: &BTreeMap<OccurrenceId, String>,
+    losses: &mut Vec<LossNote>,
+) {
+    crate::design::assembly::rigid_group_poses::state_member_poses(
+        &service_decode_context(),
+        cadmpeg_ir::codec::Codec::native_token(&crate::F3dCodec),
+        ir,
+        joints,
+        &BTreeSet::new(),
+        scopes,
+        losses,
+    )
+    .unwrap();
+}
+
+/// The origin of a component of an archive member has an occurrence and gives
+/// the other members of the group no pose, in each instance of the member.
 #[test]
-fn a_group_of_an_archive_member_places_its_members_from_the_origin_of_its_component() {
-    for (placements, placed, origin) in [
-        (&[50.0][..], 55.0, None),
-        (&[50.0, 0.0][..], 5.0, Some("f3d:k1@model:occurrence#sub-1")),
-        (
-            &[50.0, 90.0][..],
-            0.0,
-            Some("f3d:k1@model:occurrence#sub-0"),
-        ),
+fn an_origin_in_an_archive_member_gives_the_other_members_no_pose() {
+    for (placements, origin) in [
+        (&[50.0][..], None),
+        (&[50.0, 0.0][..], Some("f3d:k1@model:occurrence#sub-1")),
+        (&[50.0, 90.0][..], Some("f3d:k1@model:occurrence#sub-0")),
     ] {
-        let (mut ir, mut joints, scopes) = archive(placements);
+        let part = ("part", component("part"), 0.0);
+        let (mut ir, mut joints, scopes) = archive(placements, true, &[part]);
         let mut losses = Vec::new();
-        crate::design::assembly::rigid_group_poses::state_member_poses(
-            &service_decode_context(),
-            cadmpeg_ir::codec::Codec::native_token(&crate::F3dCodec),
-            &mut ir,
-            &mut joints,
-            &BTreeSet::new(),
-            &scopes,
-            &mut losses,
-        )
-        .unwrap();
-        let part = displacement(&ir, "f3d:k1@model:occurrence#part");
-        assert!((part - placed).abs() < 1e-9, "{placements:?}: {part}");
-        assert!((displacement(&ir, "f3d:model:occurrence#k1") - 1000.0).abs() < 1e-9);
+        state(&mut ir, &mut joints, &scopes, &mut losses);
+        for instance in ["k1", "k2"] {
+            let id = format!("f3d:{instance}@model:occurrence#part");
+            assert!(displacement(&ir, &id).abs() < 1e-9, "{placements:?}: {id}");
+        }
         let [joint] = joints.as_slice() else {
             panic!("one joint: {joints:?}")
         };
@@ -173,5 +202,27 @@ fn a_group_of_an_archive_member_places_its_members_from_the_origin_of_its_compon
         let codes = crate::test_support::loss_codes(&losses);
         let assumed = F3dLossCode::AssemblyRigidGroupOriginUnplaced.kind();
         assert_eq!(codes, vec![assumed; usize::from(origin.is_some())]);
+        assert!(losses
+            .iter()
+            .all(|loss| loss.message.ends_with("gives the other members no pose")));
+    }
+}
+
+/// A linked design of an archive member that a group moves from the identity
+/// stays out of the count of joint-placed occurrences of the host.
+#[test]
+fn a_moved_occurrence_of_an_archive_member_keeps_the_joint_placed_loss_of_the_host() {
+    let linked = ("linked", crate::xref::document_definition_id("l.f3d"), 0.0);
+    let part = |name, x| (name, component("part"), x);
+    let agreed = vec![part("a", 20.0), linked.clone()];
+    let majority = vec![part("a", 20.0), part("b", 20.0), part("c", 30.0), linked];
+    for members in [agreed, majority] {
+        let (mut ir, mut joints, scopes) = archive(&[0.0], false, &members);
+        let host = crate::design::assembly::joint_placed_occurrence_loss(1).unwrap();
+        let mut losses = vec![host.clone()];
+        state(&mut ir, &mut joints, &scopes, &mut losses);
+        let moved = displacement(&ir, "f3d:k1@model:occurrence#linked");
+        assert!((moved - 20.0).abs() < 1e-9, "{moved}");
+        assert!(losses.contains(&host), "{losses:?}");
     }
 }
