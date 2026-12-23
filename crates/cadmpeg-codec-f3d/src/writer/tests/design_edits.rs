@@ -10,10 +10,14 @@
     clippy::trivially_copy_pass_by_ref
 )]
 
-use crate::test_support::native_fixture::f3d_native;
+use crate::test_support::native_fixture::{decode_full, f3d_native, update_f3d_native};
 use crate::test_support::round_trip::rewrite_and_decode_full;
-use crate::test_support::smbh_geometry_fixture::synthetic_geometry_smbh;
-use crate::test_support::zip_fixture::f3d_with_smbh_and_protein;
+use crate::test_support::smbh_geometry_fixture::{
+    synthetic_geometry_smbh, synthetic_geometry_with_history_smbh,
+};
+use crate::test_support::zip_fixture::{
+    f3d_with_smbh, f3d_with_smbh_and_protein, with_design_asset_base,
+};
 
 #[test]
 fn generated_f3d_rewrites_design_recipe_and_persistent_reference() {
@@ -315,4 +319,39 @@ fn generated_f3d_rewrites_design_recipe_and_persistent_reference() {
             .map(|value| value.get()),
         Some(1.8)
     );
+}
+
+/// A base name of a Design asset folder that a record id escapes.
+const ESCAPED_ASSET_BASE: &str = "Fusion Asset: 100%";
+
+#[test]
+fn a_history_edit_is_written_to_a_brep_stream_whose_name_its_record_ids_escape() {
+    let source = with_design_asset_base(
+        &f3d_with_smbh(&synthetic_geometry_with_history_smbh()),
+        ESCAPED_ASSET_BASE,
+    );
+    let (mut edited, _, fidelity) = decode_full(&source).into_parts();
+    let expected = update_f3d_native(&mut edited, |native| {
+        let state = &mut native.asm_histories[0].states_mut()[0];
+        state.version_flag += 1;
+        state.version_flag
+    });
+
+    let round_trip = rewrite_and_decode_full(&edited, &fidelity, "escaped-stream history");
+    assert_eq!(
+        f3d_native(round_trip.ir()).asm_histories[0].states()[0].version_flag,
+        expected
+    );
+}
+
+#[test]
+fn history_records_are_restored_from_a_brep_stream_whose_name_their_ids_escape() {
+    let source = with_design_asset_base(
+        &f3d_with_smbh(&synthetic_geometry_with_history_smbh()),
+        ESCAPED_ASSET_BASE,
+    );
+    let decoded = decode_full(&source);
+    assert!(f3d_native(decoded.ir()).asm_histories[0].holds_state_headers_only());
+    let histories = crate::test_support::history::with_state_children(&source, decoded.ir());
+    assert!(!histories[0].holds_state_headers_only());
 }

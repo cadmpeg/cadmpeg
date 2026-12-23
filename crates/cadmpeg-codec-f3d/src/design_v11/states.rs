@@ -4319,9 +4319,8 @@ impl<'a> HistoryBreps<'a> {
             .histories
             .iter()
             .filter_map(|history| {
-                let stream = crate::history::history_stream(&history.id)?;
                 Some((
-                    crate::ids::decode_identity_key_component(stream)?,
+                    crate::history::history_stream(&history.id)?,
                     history
                         .states()
                         .iter()
