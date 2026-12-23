@@ -16,6 +16,7 @@ use crate::feature::{
     PmDcPatternFeature, PmDcPatternFeaturePayload, CIRCULAR_PATTERN_FEATURE_TYPE,
 };
 use crate::record_identity::{Located, RecordTypeId};
+use crate::test_support::reference_list::reference_list_bytes;
 use crate::test_support::test_fixtures::{content_at, parse};
 
 fn circular(slots: Vec<crate::pmdc::PmDcReference>) -> PmDcPatternFeature {
@@ -106,25 +107,8 @@ fn a_suppression_record_refuses_the_original_as_a_left_out_copy() {
 
 /// A list of references, as a record body states it.
 fn list(values: &[u32]) -> Vec<u8> {
-    let mut bytes = 2u16.to_le_bytes().to_vec();
-    bytes.extend_from_slice(&0x3000u16.to_le_bytes());
-    bytes.extend_from_slice(
-        &u32::try_from(values.len())
-            .expect("length fits")
-            .to_le_bytes(),
-    );
-    if !values.is_empty() {
-        bytes.extend_from_slice(
-            &u32::try_from(values.len())
-                .expect("length fits")
-                .to_le_bytes(),
-        );
-        bytes.extend_from_slice(&0u32.to_le_bytes());
-    }
-    for value in values {
-        bytes.extend_from_slice(&(value | 0x8000_0000).to_le_bytes());
-    }
-    bytes
+    let qualified: Vec<_> = values.iter().map(|value| value | 0x8000_0000).collect();
+    reference_list_bytes(&qualified)
 }
 
 #[test]

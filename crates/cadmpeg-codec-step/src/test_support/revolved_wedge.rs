@@ -5,20 +5,14 @@
 use cadmpeg_ir::geometry::analytic::{
     CircleCurve, CylinderSurface, LineCurve, PlaneSurface, SphereSurface, TorusSurface,
 };
-use cadmpeg_ir::geometry::{
-    Curve, CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, Surface, SurfaceGeometry,
-};
-use cadmpeg_ir::ids::{
-    BodyId, CoedgeId, CurveId, EdgeId, FaceId, IdentityError, LoopId, PointId, RegionId, ShellId,
-    SurfaceId, VertexId,
-};
+use cadmpeg_ir::geometry::{SolvedCurveGeometry, SolvedSurfaceGeometry, Surface, SurfaceGeometry};
+use cadmpeg_ir::ids::{BodyId, CoedgeId, EdgeId, FaceId, LoopId, RegionId, ShellId, SurfaceId};
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::topology::{
-    Body, BodyKind, Coedge, Edge, EdgeCarrier, Face, FaceLoops, Loop, LoopBoundary, LoopRing,
-    Point, Region, Sense, Shell, Vertex,
+    Body, BodyKind, Coedge, Face, FaceLoops, Loop, LoopBoundary, LoopRing, Region, Sense, Shell,
 };
-use cadmpeg_ir::units::FinitePoint3;
 use cadmpeg_ir::CadIr;
+use cadmpeg_test_support::model::{id, push_edge, push_vertex};
 
 /// A point `(rho, z)` of the meridian plane.
 pub(crate) type Meridian = [f64; 2];
@@ -38,10 +32,6 @@ pub(crate) enum Piece {
         center: Meridian,
         material_inside: bool,
     },
-}
-
-fn id<T>(mint: fn(String) -> Result<T, IdentityError>, kind: &str, key: &str) -> T {
-    mint(format!("test:model:{kind}#{key}")).expect("identity grammar")
 }
 
 fn on_plane(point: Meridian, angle: f64) -> Point3 {
@@ -67,46 +57,9 @@ impl Builder {
         for (index, (start, _)) in self.profile.clone().into_iter().enumerate() {
             for (side, angle) in self.angles.into_iter().enumerate() {
                 let key = format!("{index}-{side}");
-                let position =
-                    FinitePoint3::new(on_plane(start, angle)).expect("finite profile point");
-                self.ir.geometry.points.push(Point::new(
-                    id(PointId::mint, "point", &key),
-                    position,
-                    None,
-                ));
-                self.ir.geometry.vertices.push(Vertex {
-                    id: id(VertexId::mint, "vertex", &key),
-                    point: id(PointId::mint, "point", &key),
-                    tolerance: None,
-                });
+                push_vertex(&mut self.ir, &key, on_plane(start, angle));
             }
         }
-    }
-
-    fn edge(
-        &mut self,
-        key: &str,
-        geometry: SolvedCurveGeometry,
-        range: [f64; 2],
-        ends: [String; 2],
-    ) {
-        self.ir.geometry.curves.push(Curve {
-            parameter_range: None,
-            id: id(CurveId::mint, "curve", key),
-            geometry: CurveGeometry::Solved(geometry),
-            source_object: None,
-        });
-        let [start, end] = ends;
-        self.ir.geometry.edges.push(Edge {
-            id: id(EdgeId::mint, "edge", key),
-            carrier: EdgeCarrier::new(Some(id(CurveId::mint, "curve", key)), Some(range))
-                .expect("bounded edge"),
-            ends: Some(cadmpeg_ir::topology::EdgeEnds::new(
-                id(VertexId::mint, "vertex", &start),
-                id(VertexId::mint, "vertex", &end),
-            )),
-            tolerance: None,
-        });
     }
 
     /// The circle swept by each profile point, and the piece on each side plane.
@@ -121,20 +74,22 @@ impl Builder {
                 start[0],
             )
             .expect("swept circle");
-            self.edge(
+            push_edge(
+                &mut self.ir,
                 &format!("swept-{index}"),
                 SolvedCurveGeometry::Circle(circle),
                 [first, last],
-                [format!("{index}-0"), format!("{index}-1")],
+                [&format!("{index}-0"), &format!("{index}-1")],
             );
             for (side, angle) in self.angles.into_iter().enumerate() {
                 let (geometry, range) = meridian_curve(start, piece, angle);
                 let next = (index + 1) % count;
-                self.edge(
+                push_edge(
+                    &mut self.ir,
                     &format!("meridian-{index}-{side}"),
                     geometry,
                     range,
-                    [format!("{index}-{side}"), format!("{next}-{side}")],
+                    [&format!("{index}-{side}"), &format!("{next}-{side}")],
                 );
             }
         }

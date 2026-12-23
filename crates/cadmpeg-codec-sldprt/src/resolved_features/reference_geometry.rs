@@ -41,9 +41,11 @@ use crate::layout::coordinate_system_two_point_tail as two_pt_tail;
 use crate::layout::coordinate_system_xy_tail as xy_tail;
 use crate::layout::reference_plane_data_head as data_head;
 use crate::layout::reference_point_long_solved_cache as pt_long;
+use crate::layout::reference_point_middle_solved_cache as pt_middle;
 use crate::layout::reference_point_short_solved_cache as pt_short;
 use crate::layout::sketch_block_instance_name_tail as instance_tail;
 use crate::records::ObjectId;
+use crate::sole::unanimous;
 use cadmpeg_core::decode::{index_from_u64, u64_from_index};
 
 const EPS_REFERENCE_GEOMETRY_RECONCILE_REFERENCE_PLANE_FRAME_WITH_SOURCE_E9: f64 = 1e-9;
@@ -86,14 +88,6 @@ fn reconcile_reference_plane_frame_with_source(
         Some((explicit, SketchPlaneUAxisSource::Native))
     } else {
         Some((constraint, SketchPlaneUAxisSource::ConstructedMidPlane))
-    }
-}
-
-fn plane_frame_source(feature: &crate::records::Feature) -> String {
-    match feature.source_id {
-        Some(crate::records::FeatureSource::Reserved) => "-1".to_owned(),
-        Some(crate::records::FeatureSource::Id(id)) => id.value().to_string(),
-        None => feature.id.clone(),
     }
 }
 
@@ -152,14 +146,7 @@ pub(super) fn reference_planes(
     }
     for lane in lanes {
         let names = FeatureObjectNames::new(&lane.names);
-        let mut starts = Vec::new();
-        for (history_index, history) in histories.iter().enumerate() {
-            for (feature_index, feature) in history.features.iter().enumerate() {
-                if let Some(name) = names.of(feature) {
-                    starts.push((name.offset, history_index, feature_index));
-                }
-            }
-        }
+        let mut starts = names.feature_offsets(histories);
         starts.sort_by_key(|left| left.0);
         for (index, &(start, history_index, feature_index)) in starts.iter().enumerate() {
             let feature = &histories[history_index].features[feature_index];
@@ -416,7 +403,7 @@ pub(super) fn reference_planes(
             let Some(plane) = principal_plane_with_siblings(feature, &history.features) else {
                 continue;
             };
-            let reference = plane_frame_source(feature);
+            let reference = feature.source_text();
             frames_by_reference.push((
                 reference,
                 (history_index, feature_index),
@@ -426,7 +413,7 @@ pub(super) fn reference_planes(
     }
     for (&index, &frame) in &unique_frames {
         let feature = &histories[index.0].features[index.1];
-        let reference = plane_frame_source(feature);
+        let reference = feature.source_text();
         frames_by_reference.push((reference, index, frame));
     }
     for (&index, frames) in &reference_frame_candidates {
@@ -435,7 +422,7 @@ pub(super) fn reference_planes(
         }
         let mut sources = Vec::new();
         for &reference in frames {
-            let selected = select_reference_plane_frame_source(
+            let selected = unanimous(
                 frames_by_reference
                     .iter()
                     .filter(|(_, candidate_index, candidate)| {
@@ -468,7 +455,7 @@ pub(super) fn reference_planes(
         let Some(distance) = distance(index) else {
             continue;
         };
-        if let Some(source) = select_reference_plane_frame_source(
+        if let Some(source) = unanimous(
             frames_by_reference
                 .iter()
                 .filter(|(_, candidate_index, candidate)| {
@@ -765,6 +752,34 @@ fn offset_plane_distance(
     (displayed, displayed.is_some())
 }
 
+/// Record `value` for `key`. A key with two values of different identity has
+/// none.
+fn agree<'a, T, K: PartialEq>(
+    candidates: &mut HashMap<&'a str, Option<T>>,
+    key: &'a str,
+    value: T,
+    identity: impl Fn(&T) -> K,
+) {
+    if let Some(existing) = candidates.get_mut(key) {
+        if existing
+            .as_ref()
+            .is_some_and(|existing| identity(existing) != identity(&value))
+        {
+            *existing = None;
+        }
+    } else {
+        candidates.insert(key, Some(value));
+    }
+}
+
+/// The value of each key that has one.
+fn agreed_values<T>(candidates: HashMap<&str, Option<T>>) -> HashMap<String, T> {
+    candidates
+        .into_iter()
+        .filter_map(|(id, value)| Some((id.to_owned(), value?)))
+        .collect()
+}
+
 /// The solved model-space position of each reference point, by the id of its
 /// record.
 pub(super) fn reference_points(
@@ -774,14 +789,7 @@ pub(super) fn reference_points(
     let mut candidates = HashMap::<&str, Option<Point3>>::new();
     for lane in lanes {
         let names = FeatureObjectNames::new(&lane.names);
-        let mut starts = Vec::new();
-        for (history_index, history) in histories.iter().enumerate() {
-            for (feature_index, feature) in history.features.iter().enumerate() {
-                if let Some(name) = names.of(feature) {
-                    starts.push((name.offset, history_index, feature_index));
-                }
-            }
-        }
+        let mut starts = names.feature_offsets(histories);
         starts.sort_by_key(|left| left.0);
         for (index, &(_, history_index, feature_index)) in starts.iter().enumerate() {
             let feature = &histories[history_index].features[feature_index];
@@ -796,24 +804,17 @@ pub(super) fn reference_points(
                 .and_then(|next| usize::try_from(next.0).ok())
                 .unwrap_or(lane.native_payload.len());
             if let Some(point) = resolved_reference_point(&lane.native_payload, name, record_end) {
-                let key = feature.id.as_str();
-                if let Some(existing) = candidates.get_mut(key) {
-                    if existing.is_some_and(|existing| {
-                        reference_point_key(&existing) != reference_point_key(&point)
-                    }) {
-                        *existing = None;
-                    }
-                } else {
-                    candidates.insert(key, Some(point));
-                }
+                agree(
+                    &mut candidates,
+                    feature.id.as_str(),
+                    point,
+                    reference_point_key,
+                );
             }
         }
     }
 
-    candidates
-        .into_iter()
-        .filter_map(|(id, point)| Some((id.to_owned(), point?)))
-        .collect()
+    agreed_values(candidates)
 }
 
 fn resolved_reference_point(
@@ -821,7 +822,8 @@ fn resolved_reference_point(
     name: &FeatureInputName,
     record_end: usize,
 ) -> Option<Point3> {
-    const HEADER_PREFIX: [u8; 8] = [0, 0, 0, 0, 0, 0, 0, 0xc0];
+    const HEADER_ZEROS: [u8; 7] = [0; 7];
+    const SCHEMA_BYTES: [u8; 2] = [0x40, 0xc0];
     const NATIVE_TO_IR: f64 = 1000.0;
 
     let object_id = name.object_id.and_then(ObjectId::value)?;
@@ -830,7 +832,8 @@ fn resolved_reference_point(
         .checked_add(NAME_MARKER.len() + 1)?
         .checked_add(name.value.encode_utf16().count().checked_mul(2)?)?;
     let header = payload.get(name_end..name_end.checked_add(16)?)?;
-    if header[..HEADER_PREFIX.len()] != HEADER_PREFIX
+    if header[..HEADER_ZEROS.len()] != HEADER_ZEROS
+        || !SCHEMA_BYTES.contains(&header[HEADER_ZEROS.len()])
         || header[pt_short::OBJECT_ID..pt_short::ZERO_AFTER_ID] != object_id.to_le_bytes()
         || header[pt_short::ZERO_AFTER_ID..pt_short::ZERO_AFTER_ID + 4] != [0; 4]
     {
@@ -844,6 +847,13 @@ fn resolved_reference_point(
             pt_short::CONSTRUCTION_FORM,
             pt_short::ZERO_TRAILER,
             pt_short::LEN,
+        ),
+        (
+            pt_middle::ZERO_BEFORE_POSITION,
+            pt_middle::POSITION,
+            pt_middle::CONSTRUCTION_FORM,
+            pt_middle::ZERO_TRAILER,
+            pt_middle::LEN,
         ),
         (
             pt_long::ZERO_BEFORE_POSITION,
@@ -902,14 +912,7 @@ pub(super) fn coordinate_systems(
     let mut candidates = HashMap::<&str, Option<AxesFrame>>::new();
     for lane in lanes {
         let names = FeatureObjectNames::new(&lane.names);
-        let mut starts = Vec::new();
-        for (history_index, history) in histories.iter().enumerate() {
-            for (feature_index, feature) in history.features.iter().enumerate() {
-                if let Some(name) = names.of(feature) {
-                    starts.push((name.offset, history_index, feature_index));
-                }
-            }
-        }
+        let mut starts = names.feature_offsets(histories);
         starts.sort_by_key(|left| left.0);
         for (index, &(start, history_index, feature_index)) in starts.iter().enumerate() {
             let feature = &histories[history_index].features[feature_index];
@@ -927,25 +930,17 @@ pub(super) fn coordinate_systems(
                 continue;
             };
             if let Some(frame) = resolved_coordinate_system(ctx, record)? {
-                let key = feature.id.as_str();
-                if let Some(existing) = candidates.get_mut(key) {
-                    if existing.is_some_and(|existing| {
-                        coordinate_system_frame_key(&existing)
-                            != coordinate_system_frame_key(&frame)
-                    }) {
-                        *existing = None;
-                    }
-                } else {
-                    candidates.insert(key, Some(frame));
-                }
+                agree(
+                    &mut candidates,
+                    feature.id.as_str(),
+                    frame,
+                    coordinate_system_frame_key,
+                );
             }
         }
     }
 
-    Ok(candidates
-        .into_iter()
-        .filter_map(|(id, frame)| Some((id.to_owned(), frame?)))
-        .collect())
+    Ok(agreed_values(candidates))
 }
 
 fn resolved_coordinate_system(
@@ -1578,16 +1573,6 @@ fn coordinate_system_frame_key(
     ]
 }
 
-fn select_reference_plane_frame_source<'a>(
-    candidates: impl Iterator<Item = &'a str>,
-) -> Option<&'a str> {
-    let mut candidates = candidates;
-    let source = candidates.next()?;
-    candidates
-        .all(|candidate| candidate == source)
-        .then_some(source)
-}
-
 fn offset_plane_reference_frame_matches(
     reference: (Point3, Vector3, Vector3),
     offset: (Point3, Vector3, Vector3),
@@ -2134,14 +2119,7 @@ pub(super) fn reference_axes(
     }
     for lane in lanes {
         let names = FeatureObjectNames::new(&lane.names);
-        let mut starts = Vec::new();
-        for (history_index, history) in histories.iter().enumerate() {
-            for (feature_index, feature) in history.features.iter().enumerate() {
-                if let Some(name) = names.of(feature) {
-                    starts.push((name.offset, history_index, feature_index));
-                }
-            }
-        }
+        let mut starts = names.feature_offsets(histories);
         starts.sort_by_key(|left| left.0);
         for (index, &(start, history_index, feature_index)) in starts.iter().enumerate() {
             let feature = &histories[history_index].features[feature_index];
@@ -3090,7 +3068,9 @@ fn frame_origin_contains_string(bytes: &[u8]) -> bool {
     })
 }
 
-fn fixed_reference_plane_frame(bytes: &[u8]) -> Option<(Point3, Vector3, Vector3)> {
+/// The origin, in millimetres, the normal and the two axes of a fixed-frame
+/// reference plane record.
+fn fixed_reference_plane_vectors(bytes: &[u8]) -> Option<(Point3, [Vector3; 3])> {
     const NATIVE_TO_IR: f64 = 1000.0;
     if bytes.len() != fixed_plane::LEN || bytes.get(fixed_plane::FRAME_MARKER) != Some(&1) {
         return None;
@@ -3099,31 +3079,30 @@ fn fixed_reference_plane_frame(bytes: &[u8]) -> Option<(Point3, Vector3, Vector3
         let value = View::f64_le_at(bytes, offset)?;
         value.is_finite().then_some(value)
     };
-    let native_origin = [
-        scalar(fixed_plane::ORIGIN)?,
-        scalar(fixed_plane::ORIGIN + 8)?,
-        scalar(fixed_plane::ORIGIN + 16)?,
-    ];
+    let vector = |offset| {
+        Some(Vector3::new(
+            scalar(offset)?,
+            scalar(offset + 8)?,
+            scalar(offset + 16)?,
+        ))
+    };
     let origin = Point3::new(
-        native_origin[0] * NATIVE_TO_IR,
-        native_origin[1] * NATIVE_TO_IR,
-        native_origin[2] * NATIVE_TO_IR,
+        scalar(fixed_plane::ORIGIN)? * NATIVE_TO_IR,
+        scalar(fixed_plane::ORIGIN + 8)? * NATIVE_TO_IR,
+        scalar(fixed_plane::ORIGIN + 16)? * NATIVE_TO_IR,
     );
-    let normal = Vector3::new(
-        scalar(fixed_plane::NORMAL)?,
-        scalar(fixed_plane::NORMAL + 8)?,
-        scalar(fixed_plane::NORMAL + 16)?,
-    );
-    let u_axis = Vector3::new(
-        scalar(fixed_plane::U_AXIS)?,
-        scalar(fixed_plane::U_AXIS + 8)?,
-        scalar(fixed_plane::U_AXIS + 16)?,
-    );
-    let v_axis = Vector3::new(
-        scalar(fixed_plane::V_AXIS)?,
-        scalar(fixed_plane::V_AXIS + 8)?,
-        scalar(fixed_plane::V_AXIS + 16)?,
-    );
+    Some((
+        origin,
+        [
+            vector(fixed_plane::NORMAL)?,
+            vector(fixed_plane::U_AXIS)?,
+            vector(fixed_plane::V_AXIS)?,
+        ],
+    ))
+}
+
+fn fixed_reference_plane_frame(bytes: &[u8]) -> Option<(Point3, Vector3, Vector3)> {
+    let (origin, [normal, u_axis, v_axis]) = fixed_reference_plane_vectors(bytes)?;
     ([normal, u_axis, v_axis]
         .into_iter()
         .all(|vector| (vector.norm() - 1.0).abs() <= REFERENCE_PLANE_FRAME_TOLERANCE)
@@ -3134,34 +3113,7 @@ fn fixed_reference_plane_frame(bytes: &[u8]) -> Option<(Point3, Vector3, Vector3
 }
 
 fn repeated_normal_reference_plane_frame(bytes: &[u8]) -> Option<(Point3, Vector3, Vector3)> {
-    const NATIVE_TO_IR: f64 = 1000.0;
-    if bytes.len() != fixed_plane::LEN || bytes.get(fixed_plane::FRAME_MARKER) != Some(&1) {
-        return None;
-    }
-    let scalar = |offset| {
-        let value = View::f64_le_at(bytes, offset)?;
-        value.is_finite().then_some(value)
-    };
-    let origin = Point3::new(
-        scalar(fixed_plane::ORIGIN)? * NATIVE_TO_IR,
-        scalar(fixed_plane::ORIGIN + 8)? * NATIVE_TO_IR,
-        scalar(fixed_plane::ORIGIN + 16)? * NATIVE_TO_IR,
-    );
-    let normal = Vector3::new(
-        scalar(fixed_plane::NORMAL)?,
-        scalar(fixed_plane::NORMAL + 8)?,
-        scalar(fixed_plane::NORMAL + 16)?,
-    );
-    let first_axis = Vector3::new(
-        scalar(fixed_plane::U_AXIS)?,
-        scalar(fixed_plane::U_AXIS + 8)?,
-        scalar(fixed_plane::U_AXIS + 16)?,
-    );
-    let second_axis = Vector3::new(
-        scalar(fixed_plane::V_AXIS)?,
-        scalar(fixed_plane::V_AXIS + 8)?,
-        scalar(fixed_plane::V_AXIS + 16)?,
-    );
+    let (origin, [normal, first_axis, second_axis]) = fixed_reference_plane_vectors(bytes)?;
     let unit = |vector: Vector3| (vector.norm() - 1.0).abs() <= REFERENCE_PLANE_FRAME_TOLERANCE;
     let plane_axis = |vector: Vector3| {
         unit(vector) && normal.dot(vector).abs() <= REFERENCE_PLANE_FRAME_TOLERANCE

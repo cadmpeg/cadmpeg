@@ -2,9 +2,10 @@
 //! Validate the common settings carrier's indexed and typed links.
 
 use super::{design_stream, Ctx};
-use crate::layout::sheet_metal_settings_leading_prefix as leading_prefix;
 use crate::layout::sheet_metal_settings_prefix as settings_prefix;
-use crate::records::sheet_metal_settings::{PRESENTATION_GUID, RULE_GUID, SETTINGS_GUID};
+use crate::records::sheet_metal_settings::{
+    slot_roles_hold, PRESENTATION_GUID, RULE_GUID, SETTINGS_GUID,
+};
 use cadmpeg_ir::report::check::{Check, Finding};
 
 pub(super) fn validate(ctx: &Ctx<'_, '_>, findings: &mut Vec<Finding>) {
@@ -60,15 +61,9 @@ pub(super) fn validate(ctx: &Ctx<'_, '_>, findings: &mut Vec<Finding>) {
         let expected_pair = header.and_then(|header| {
             let header_width =
                 cadmpeg_core::decode::u64_from_index(header.class_tag.as_str().len()) + 8;
-            // The leading-reference form has no mask word.
-            let prefix = if settings.inputs.leading_reference().is_some() {
-                leading_prefix::LEADING_REFERENCE
-            } else {
-                settings_prefix::LEN
-            };
             let version_flags = settings.inputs.rule_reference_tail_width();
             let delta = header_width
-                + cadmpeg_core::decode::u64_from_index(prefix)
+                + cadmpeg_core::decode::u64_from_index(settings_prefix::LEN)
                 + settings.inputs.optional_width()
                 + 33
                 + version_flags
@@ -79,6 +74,9 @@ pub(super) fn validate(ctx: &Ctx<'_, '_>, findings: &mut Vec<Finding>) {
             u32::try_from(index)
                 .ok()
                 .is_some_and(|index| ctx.records_by_index.contains_key(&(stream, index)))
+        });
+        let slot_roles = slot_roles_hold(settings.mask, settings.inputs.slots(), |index, guid| {
+            typed(index, guid, None)
         });
         let valid = unique
             && class_matches
@@ -91,6 +89,7 @@ pub(super) fn validate(ctx: &Ctx<'_, '_>, findings: &mut Vec<Finding>) {
             )
             && typed(settings.rule_record_index, RULE_GUID, None)
             && typed(settings.presentation_record_index, PRESENTATION_GUID, None)
+            && settings.slot_roles_assumed != slot_roles
             && references_resolve;
         if !valid {
             super::push_constant_finding(

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Occurrence grounding from the assembly state reader.
 
-use std::collections::{BTreeMap, BTreeSet, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use cadmpeg_core::decode::{ArenaClass, DecodeContext, DecodeDepth};
 use cadmpeg_core::CodecError;
@@ -9,10 +9,34 @@ use cadmpeg_ir::codec::DecodeBody;
 use cadmpeg_ir::design::scope::{DesignScope, OccurrenceDesign};
 use cadmpeg_ir::ids::{BodyId, OccurrenceId};
 use cadmpeg_ir::native::NativeToken;
+use cadmpeg_ir::products::Occurrence;
 use cadmpeg_ir::CadIr;
 
 pub(crate) mod constraints;
 pub(crate) mod features;
+
+/// The occurrences of the model by numeric occurrence id, each as `value` of
+/// it. An id that two occurrences state maps to `None`.
+fn occurrence_index<T>(ir: &CadIr, value: impl Fn(&Occurrence) -> T) -> HashMap<u32, Option<T>> {
+    let mut index = HashMap::new();
+    for occurrence in &ir.model.occurrences {
+        let Some(key) = occurrence
+            .id
+            .as_str()
+            .strip_prefix("inventor:assembly:instance#")
+        else {
+            continue;
+        };
+        let Ok(id) = key.parse::<u32>() else {
+            continue;
+        };
+        index
+            .entry(id)
+            .and_modify(|entry| *entry = None)
+            .or_insert_with(|| Some(value(occurrence)));
+    }
+    index
+}
 
 pub(crate) fn project(
     ctx: &DecodeContext<'_>,
@@ -150,7 +174,7 @@ pub(crate) fn stateless_history(
         .ok_or_else(|| CodecError::malformed("Inventor assembly sketch history has no scope"))?;
     projected_scope.occurrences = scope.occurrences;
     projected_scope.unproduced = scope.unproduced;
-    super::parameters::project(ctx, ir, reads.parameters, records)?;
+    super::parameters::project(ctx, ir, reads.parameters, records, &BTreeSet::new())?;
     losses.extend(super::sketches::project(ctx, ir, reads)?);
     super::outputs::project(ir, results, bodies);
     super::omissions::charge(
@@ -227,7 +251,7 @@ pub(crate) fn parameters(
             )));
         }
     }
-    super::parameters::project(ctx, ir, &selected, records)?;
+    super::parameters::project(ctx, ir, &selected, records, &BTreeSet::new())?;
     Ok(())
 }
 
@@ -333,9 +357,8 @@ mod tests {
     #[test]
     fn assembly_sketch_history_keeps_curves_constraints_and_grounding() {
         use crate::feature::node::{NodeKind, Nodes};
-        use crate::sketch::read::{
-            frame_value, ReadCurve, ReadEntity, ReadSketch, SketchAxes, SketchReads,
-        };
+        use crate::sketch::read::{ReadCurve, ReadEntity, ReadSketch, SketchAxes, SketchReads};
+        use cadmpeg_ir::design::construction::FrameValue;
         use cadmpeg_ir::design::feature::FeatureOperation;
         use cadmpeg_ir::design::ids::FeatureId;
         use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
@@ -384,7 +407,7 @@ mod tests {
                 id: sketch.clone(),
                 owner: owner.clone(),
                 name: Some("profile".into()),
-                frame: frame_value(axes.origin, axes.normal, axes.u_axis),
+                frame: FrameValue::from_normal_and_u_axis(axes.origin, axes.normal, axes.u_axis),
                 axes,
                 profiles: Vec::new(),
                 native_ref: Some("inventor:pmdc:sketch#profile".into()),

@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
+use crate::test_support::operand_group_frame;
+
 #[test]
 fn face_operand_rejects_overflowed_node_offset() {
     use crate::records::{
@@ -52,12 +54,7 @@ fn face_operand_rejects_overflowed_node_offset() {
         ..Default::default()
     };
     let error = crate::test_support::with_decode_context(|service_ctx| {
-        let ctx = super::super::Ctx::new(
-            &ir,
-            &native,
-            service_ctx,
-            cadmpeg_ir::codec::Codec::native_token(&crate::F3dCodec),
-        );
+        let ctx = super::validation_ctx(&ir, &native, service_ctx);
         super::super::face_operands::validate_face_operands(&ctx, &mut Vec::new(), &[]).unwrap_err()
     });
     assert!(
@@ -275,21 +272,7 @@ fn rectangular_pattern_bodies_b_admits_face_recipes_only() {
                 }],
                 lost_edge_references: Vec::new(),
                 frame: crate::records::topology::construction::DesignConstructionOperandGroupFrame::try_from(
-                    crate::records::topology::construction::DesignConstructionOperandGroupFrameDraft {
-                        member_count_offset: 221,
-                        auxiliary_records: Vec::new(),
-                        auxiliary_paths: Vec::new(),
-                        trailing_records: Vec::new(),
-                        trailing_transforms: Vec::new(),
-                        trailing_dual_transforms: Vec::new(),
-                        trailing_flags: Vec::new(),
-                        opaque_index: 1,
-                        opaque_index_offset: 271,
-                        opaque_scalar: 0.0,
-                        opaque_scalar_offset: 275,
-                        variant: false,
-                        closing_flag: false,
-                    },
+                    operand_group_frame(221, 271),
                 )
                 .unwrap(),
                 operand_role: DesignConstructionOperandRole::Other(role),
@@ -379,12 +362,7 @@ fn rectangular_pattern_bodies_b_admits_face_recipes_only() {
             )
             .unwrap();
         crate::test_support::with_decode_context(|service_ctx| {
-            let ctx = super::super::Ctx::new(
-                &ir,
-                &native,
-                service_ctx,
-                cadmpeg_ir::codec::Codec::native_token(&crate::F3dCodec),
-            );
+            let ctx = super::validation_ctx(&ir, &native, service_ctx);
             let mut findings = Vec::new();
             super::super::face_operands::validate_face_operands(&ctx, &mut findings, &[]).unwrap();
             findings.into_iter().any(|finding| {

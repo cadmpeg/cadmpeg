@@ -1,6 +1,5 @@
 use crate::families::standard::records::{
-    standard_surface_record_groups, standard_surface_records, surface_prefixes,
-    StandardSurfaceRecord,
+    standard_surface_records, surface_prefixes, surface_roster_census, StandardSurfaceRecord,
 };
 
 const SURFACES: [(u8, u8); 5] = [(0x32, 2), (0x33, 26), (0x34, 26), (0x35, 18), (0x38, 30)];
@@ -17,41 +16,38 @@ fn analytic_record(kind: u8, parameter_length: u8) -> Vec<u8> {
 fn assert_strict_rejection(bytes: &[u8]) {
     assert_eq!(surface_prefixes(bytes).len(), 1);
     assert!(standard_surface_records(bytes, 1).is_none());
-    assert!(crate::test_support::with_service_context(|ctx| {
-        standard_surface_record_groups(ctx, bytes)
-    })
-    .expect("parse strict surface groups")
-    .is_empty());
+    assert_eq!(
+        crate::test_support::with_service_context(|ctx| surface_roster_census(ctx, bytes))
+            .expect("parse strict surface groups")
+            .rosters,
+        0
+    );
+}
+
+/// Every surface kind is refused when the `word`th float of its bounds is `value`.
+#[track_caller]
+fn assert_bounds_word_rejected(word: usize, value: f32) {
+    for (kind, parameter_length) in SURFACES {
+        let mut bytes = analytic_record(kind, parameter_length);
+        let at = usize::from(parameter_length) + 6 + 4 * word;
+        bytes[at..at + 4].copy_from_slice(&value.to_le_bytes());
+        assert_strict_rejection(&bytes);
+    }
 }
 
 #[test]
 fn strict_roster_rejects_nonfinite_bounds() {
-    for (kind, parameter_length) in SURFACES {
-        let mut bytes = analytic_record(kind, parameter_length);
-        let bounds = usize::from(parameter_length) + 6;
-        bytes[bounds..bounds + 4].copy_from_slice(&f32::NAN.to_le_bytes());
-        assert_strict_rejection(&bytes);
-    }
+    assert_bounds_word_rejected(0, f32::NAN);
 }
 
 #[test]
 fn strict_roster_rejects_negative_extents() {
-    for (kind, parameter_length) in SURFACES {
-        let mut bytes = analytic_record(kind, parameter_length);
-        let extent = usize::from(parameter_length) + 6 + 12;
-        bytes[extent..extent + 4].copy_from_slice(&(-1.0f32).to_le_bytes());
-        assert_strict_rejection(&bytes);
-    }
+    assert_bounds_word_rejected(3, -1.0);
 }
 
 #[test]
 fn strict_roster_rejects_noncontaining_sphere() {
-    for (kind, parameter_length) in SURFACES {
-        let mut bytes = analytic_record(kind, parameter_length);
-        let bounds = usize::from(parameter_length) + 6;
-        bytes[bounds..bounds + 4].copy_from_slice(&1.0f32.to_le_bytes());
-        assert_strict_rejection(&bytes);
-    }
+    assert_bounds_word_rejected(0, 1.0);
 }
 
 #[test]
@@ -83,11 +79,9 @@ fn strict_roster_preserves_raw_zero_boundary_forms() {
         assert_eq!(prefix.target, 1);
         assert_eq!(prefix.kind.marker(), kind);
         assert_eq!(
-            crate::test_support::with_service_context(|ctx| {
-                standard_surface_record_groups(ctx, &bytes)
-            })
-            .expect("one raw surface group")
-            .len(),
+            crate::test_support::with_service_context(|ctx| { surface_roster_census(ctx, &bytes) })
+                .expect("one raw surface group")
+                .rosters,
             1
         );
     }

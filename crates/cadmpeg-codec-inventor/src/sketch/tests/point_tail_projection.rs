@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
+use super::{face_placement, projection};
 use std::collections::BTreeSet;
 
 use super::*;
@@ -34,13 +35,6 @@ fn paired_on_square(operands: [u32; 2]) -> SketchInventory {
     });
     inventory.entities[0] = located(point, POINT_TYPE, 3);
     inventory
-}
-
-fn project_square(inventory: &SketchInventory) -> SketchProjection {
-    let arena = DecodeArena::new();
-    let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::service())
-        .expect("projection context");
-    project(&ctx, inventory, &[]).expect("sketch projection")
 }
 
 fn read_id<'a>(projected: &'a SketchProjection, native: &str) -> &'a str {
@@ -101,7 +95,7 @@ fn assert_closed_square(projected: &SketchProjection, inventory: &SketchInventor
 fn a_paired_point_on_two_lines_is_coincident_with_each() {
     // Scalars 0.25 and 0.75 are not the endpoint parameters 0 and 1.
     let inventory = paired_on_square([0x8000_0008, 0x8000_000b]);
-    let projected = project_square(&inventory);
+    let projected = projection(&inventory);
     assert_closed_square(&projected, &inventory);
     assert_eq!(projected.unprojected_paired, 0);
     assert!(
@@ -130,7 +124,7 @@ fn a_paired_point_on_two_lines_is_coincident_with_each() {
 #[test]
 fn a_paired_point_off_its_lines_stays_native() {
     let inventory = paired_on_square([0x8000_0009, 0x8000_000a]);
-    let projected = project_square(&inventory);
+    let projected = projection(&inventory);
     assert_closed_square(&projected, &inventory);
     assert!(projected.reads.constraints.is_empty());
     assert_eq!(projected.unprojected_paired, 1);
@@ -147,23 +141,13 @@ fn a_paired_point_off_its_lines_stays_native() {
 
 #[test]
 fn a_face_exclusion_does_not_recount_paired_points() {
-    use crate::record_identity::Located;
-    use crate::sketch::{exclude_face_placed, FacePlacementPayload, FACE_PLACEMENT_TYPE};
+    use crate::sketch::exclude_face_placed;
 
     let inventory = paired_on_square([0x8000_0008, 0x8000_000b]);
-    let mut projected = project_square(&inventory);
+    let mut projected = projection(&inventory);
     assert_eq!(projected.unprojected_paired, 0);
     assert_eq!(projected.reads.constraints.len(), 2);
-    let face = Located::new(
-        FacePlacementPayload {
-            save_version_major: 22,
-            header: inventory.sketches[0].header.clone(),
-            transform: PmDcReference::new(1, false).expect("transform reference"),
-        },
-        crate::record_identity::RecordTypeId::from_bytes(FACE_PLACEMENT_TYPE),
-        cadmpeg_ir::identity_key!("segment"),
-        11,
-    );
+    let face = face_placement(&inventory.sketches[0].header, 1, 11);
     exclude_face_placed(&mut projected, &inventory, &[face]).expect("face exclusion");
     assert!(projected.reads.constraints.is_empty());
     assert_eq!(projected.assembly_face_constraints, 2);

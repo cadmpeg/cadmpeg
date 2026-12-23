@@ -6,8 +6,9 @@ use cadmpeg_core::decode::{bounded_len, u64_from_index};
 use cadmpeg_core::decode::View;
 use cadmpeg_core::CodecError;
 
-use crate::bytes::{is_guid_hyphenated, lp_ascii_filtered_view, lp_ascii_strict, lp_utf16_bounded};
+use crate::bytes::{lp_ascii_filtered_view, lp_ascii_strict, lp_utf16_bounded};
 use crate::records::entity_header::SegmentTypeData;
+use cadmpeg_core::text::is_guid_hyphenated;
 
 /// Serializer magic that selects the modern `MetaStream` header group.
 pub(crate) const MODERN_SERIALIZER_MAGIC: u32 = 1234;
@@ -137,6 +138,45 @@ pub(crate) fn primary_record_frames(
     Ok(frames)
 }
 
+/// The primary record frames of the type `type_guid` of `module`, each with a
+/// header that selects that type. `name` names the record in errors.
+pub(crate) fn typed_record_frames(
+    bytes: &[u8],
+    meta: &MetaStream,
+    module: &str,
+    type_guid: &str,
+    name: std::fmt::Arguments<'_>,
+) -> Result<Vec<PrimaryRecordFrame>, CodecError> {
+    let mut typed_entities = std::collections::HashMap::new();
+    for (ordinal, design_type) in meta.types.iter().enumerate().filter(|(_, design_type)| {
+        design_type.module == module
+            && design_type
+                .type_guid
+                .as_str()
+                .eq_ignore_ascii_case(type_guid)
+    }) {
+        for &entity in design_type.entities.values() {
+            typed_entities.insert(entity, ordinal);
+        }
+    }
+    let mut frames = Vec::new();
+    for frame in primary_record_frames(meta, bytes.len())? {
+        let Some(&ordinal) = typed_entities.get(&frame.entity_id) else {
+            continue;
+        };
+        let header = bytes.get(frame.start..frame.member_end).ok_or_else(|| {
+            CodecError::malformed(format_args!("F3D {name} index is outside its BulkStream"))
+        })?;
+        if !indexed_header_selects(header, ordinal, frame.entity_id) {
+            return Err(CodecError::malformed(format_args!(
+                "F3D {name} header disagrees with its registered primary index"
+            )));
+        }
+        frames.push(frame);
+    }
+    Ok(frames)
+}
+
 fn take_counted_run(bytes: &[u8], at: &mut usize, stride: usize) -> Option<()> {
     let count = usize::try_from(View::u32_le_at(bytes, *at)?).ok()?;
     let start = at.checked_add(4)?;
@@ -192,24 +232,28 @@ fn require<T>(value: Option<T>, field: &'static str, offset: usize) -> Result<T,
     value.ok_or(ParseFailure { field, offset })
 }
 
-fn take_version_guid(
+/// Take one LP-UTF16 string of `lengths` code units that `accepts` takes,
+/// after a zero u32 where `allow_zero_prefix` permits one.
+fn take_version_string(
     bytes: &[u8],
     at: &mut usize,
     field: &'static str,
+    lengths: std::ops::RangeInclusive<usize>,
     allow_zero_prefix: bool,
+    accepts: impl Fn(&str) -> bool,
 ) -> Result<(), ParseFailure> {
     let initial = *at;
     for prefix_len in [0, 4] {
         if prefix_len != 0 && (!allow_zero_prefix || View::u32_le_at(bytes, initial) != Some(0)) {
             continue;
         }
-        let Some(guid_at) = initial.checked_add(prefix_len) else {
+        let Some(text_at) = initial.checked_add(prefix_len) else {
             continue;
         };
-        let Some((guid, next)) = lp_utf16_bounded(bytes, guid_at, 36..=36) else {
+        let Some((text, next)) = lp_utf16_bounded(bytes, text_at, lengths.clone()) else {
             continue;
         };
-        if is_guid_hyphenated(&guid) {
+        if accepts(&text) {
             *at = next;
             return Ok(());
         }
@@ -218,6 +262,22 @@ fn take_version_guid(
         field,
         offset: initial,
     })
+}
+
+fn take_version_guid(
+    bytes: &[u8],
+    at: &mut usize,
+    field: &'static str,
+    allow_zero_prefix: bool,
+) -> Result<(), ParseFailure> {
+    take_version_string(
+        bytes,
+        at,
+        field,
+        36..=36,
+        allow_zero_prefix,
+        is_guid_hyphenated,
+    )
 }
 
 /// Take the context's asset identity: a GUID, or a GUID joined to its version
@@ -261,30 +321,19 @@ fn take_version_asset(bytes: &[u8], at: &mut usize) -> Result<(), ParseFailure> 
 }
 
 fn take_version_urn(bytes: &[u8], at: &mut usize) -> Result<(), ParseFailure> {
-    let initial = *at;
-    for prefix_len in [0, 4] {
-        if prefix_len != 0 && View::u32_le_at(bytes, initial) != Some(0) {
-            continue;
-        }
-        let Some(urn_at) = initial.checked_add(prefix_len) else {
-            continue;
-        };
-        let Some((urn, next)) = lp_utf16_bounded(bytes, urn_at, 1..=1024) else {
-            continue;
-        };
-        let urn = urn.as_bytes();
-        if urn.len() > 4
-            && urn[..4].eq_ignore_ascii_case(b"urn:")
-            && urn[4..].iter().all(u8::is_ascii_graphic)
-        {
-            *at = next;
-            return Ok(());
-        }
-    }
-    Err(ParseFailure {
-        field: "version-context version URN",
-        offset: initial,
-    })
+    take_version_string(
+        bytes,
+        at,
+        "version-context version URN",
+        1..=1024,
+        true,
+        |urn| {
+            let urn = urn.as_bytes();
+            urn.len() > 4
+                && urn[..4].eq_ignore_ascii_case(b"urn:")
+                && urn[4..].iter().all(u8::is_ascii_graphic)
+        },
+    )
 }
 
 fn take_version_context(bytes: &[u8], at: &mut usize) -> Result<(), ParseFailure> {

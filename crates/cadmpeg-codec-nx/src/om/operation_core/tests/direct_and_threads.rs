@@ -1,5 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 use super::{core_for_decode, inherited, wire, OperationCore, OperationPayload};
+use crate::om::tests::assert_classes_required;
+use crate::test_support::test_bytes::with_byte;
+use crate::test_support::type_definitions;
 use cadmpeg_core::serde_erase::json;
 
 fn body(b: &mut Vec<u8>, endpoint: u8) {
@@ -112,34 +115,25 @@ fn direct_and_physical_thread_cores_require_complete_storage_and_owning_classes(
             );
         }
         for offset in [0, bytes.len() - 3] {
-            let mut invalid = bytes.clone();
-            invalid[offset] = 0;
-            assert!(json::from_value::<OperationCore>(wire(kind, invalid)).is_err());
+            assert!(
+                json::from_value::<OperationCore>(wire(kind, with_byte(&bytes, offset, 0)))
+                    .is_err()
+            );
         }
         let mut extra = bytes.clone();
         extra.push(0);
         assert!(json::from_value::<OperationCore>(wire(kind, extra)).is_err());
-        let mut classes: Vec<_> = names
-            .into_iter()
-            .enumerate()
-            .map(|(offset, name)| crate::om::TypeDefinition {
-                offset,
-                name,
-                registry_tail: &[],
-            })
-            .collect();
+        let mut classes = type_definitions(names);
         crate::test_support::with_decode_context(|_ctx| {
             let payload = OperationPayload::new(&bytes, 0, label).unwrap();
             assert_eq!(
                 core_for_decode(payload, &classes).unwrap().byte_len(),
                 bytes.len()
             );
-            for index in 0..classes.len() {
-                let name = classes[index].name;
-                classes[index].name = "UGS::OTHER";
-                assert!(core_for_decode(payload, &classes).is_none());
-                classes[index].name = name;
-            }
+            let count = classes.len();
+            assert_classes_required(&mut classes, 0..count, |classes| {
+                core_for_decode(payload, classes).is_some()
+            });
         });
     }
 }

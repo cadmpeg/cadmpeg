@@ -797,7 +797,6 @@ fn native_attribute_base(records: &mut Vec<u8>, next: i64, previous: i64, owner:
 fn native_persistent_design_attribute(
     records: &mut Vec<u8>,
     links: &[&PersistentDesignLink],
-    kind: i64,
     next: i64,
     previous: i64,
     owner: i64,
@@ -806,7 +805,7 @@ fn native_persistent_design_attribute(
     native_ident(records, "attrib")?;
     native_attribute_base(records, next, previous, owner);
     native_string(records, "generic_tag_attrib_def")?;
-    for value in [kind, kind, -1] {
+    for value in [3, 3, -1] {
         native_i64(records, value);
     }
     native_string(records, "generic_tag_attrib_def ")?;
@@ -816,8 +815,13 @@ fn native_persistent_design_attribute(
             .map_err(|_| CodecError::NotImplemented("too many persistent body IDs".into()))?,
     );
     for link in links {
-        native_i64(records, kind);
-        native_string(records, link.design_id.as_str())?;
+        let design_id = link.design_id.as_str();
+        native_i64(
+            records,
+            i64::try_from(design_id.len())
+                .map_err(|_| CodecError::NotImplemented("persistent body ID length".into()))?,
+        );
+        native_string(records, design_id)?;
         for value in [link.design_reference, 0, 0] {
             native_i64(records, value);
         }
@@ -1067,7 +1071,6 @@ pub(super) fn encode_source_less_attributes(
         native_persistent_design_attribute(
             records,
             links,
-            3,
             next,
             previous,
             native_record_index(owners.body, body_ordinal)?,

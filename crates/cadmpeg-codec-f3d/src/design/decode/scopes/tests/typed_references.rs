@@ -259,12 +259,32 @@ fn typed_zero_body_base_feature_reads_its_typed_metadata_reference() {
 /// `measurement`, with or without a side-two taper reference, with the target
 /// option `option`.
 fn symmetric_typed_prologue(taper: bool, option: u32, measurement: u32) -> (Vec<u8>, usize) {
+    typed_distance_prologue(22, [3, 2, 0], option, taper, measurement)
+}
+
+/// A typed-reference distance prologue with its operation at offset
+/// `operation`, 22 or 26, and with `target_option` and a tail that ends with
+/// `last`.
+fn typed_distance_prologue(
+    operation: usize,
+    [direction, face_extend, second_side]: [u32; 3],
+    target_option: u32,
+    taper: bool,
+    last: u32,
+) -> (Vec<u8>, usize) {
     let mut bytes = Vec::new();
     bytes.extend_from_slice(&3u32.to_le_bytes());
     bytes.extend_from_slice(b"320");
     bytes.extend_from_slice(&652u32.to_le_bytes());
-    bytes.extend_from_slice(&[0; 11]);
-    for value in [4u32, 3, 2] {
+    if operation == 26 {
+        bytes.extend_from_slice(&[0; 9]);
+        bytes.extend_from_slice(&1u32.to_le_bytes());
+        bytes.extend_from_slice(&[0; 2]);
+    } else {
+        bytes.extend_from_slice(&[0; 11]);
+    }
+    assert_eq!(bytes.len(), operation);
+    for value in [4u32, direction, face_extend] {
         bytes.extend_from_slice(&value.to_le_bytes());
     }
     bytes.extend_from_slice(&[0, 1, 0, 0, 0, 0]);
@@ -279,8 +299,8 @@ fn symmetric_typed_prologue(taper: bool, option: u32, measurement: u32) -> (Vec<
     bytes.push(0);
     bytes.extend_from_slice(&1u32.to_le_bytes());
     bytes.extend_from_slice(&[0; 5]);
-    bytes.extend_from_slice(&option.to_le_bytes());
-    bytes.extend_from_slice(&0u32.to_le_bytes());
+    bytes.extend_from_slice(&target_option.to_le_bytes());
+    bytes.extend_from_slice(&second_side.to_le_bytes());
     bytes.extend_from_slice(&[0; 6]);
     if taper {
         typed_reference(&mut bytes, 704);
@@ -288,9 +308,21 @@ fn symmetric_typed_prologue(taper: bool, option: u32, measurement: u32) -> (Vec<
         bytes.push(0);
     }
     bytes.push(0);
-    let measurement_offset = bytes.len();
-    bytes.extend_from_slice(&measurement.to_le_bytes());
-    (bytes, measurement_offset)
+    let last_offset = bytes.len();
+    bytes.extend_from_slice(&last.to_le_bytes());
+    (bytes, last_offset)
+}
+
+fn read_typed_prologue(
+    bytes: &[u8],
+    members: &[u32],
+) -> Option<crate::records::feature::extrude::DesignExtrudePrologue> {
+    crate::design::decode::scopes::extrude::exact_typed_extrude_prologue(
+        bytes,
+        0,
+        bytes.len(),
+        members,
+    )
 }
 
 #[test]
@@ -329,19 +361,178 @@ fn typed_symmetric_extrude_prologue_reads_its_measurement_word() {
 }
 
 #[test]
-fn typed_symmetric_extrude_prologue_refuses_target_option_one() {
+fn typed_symmetric_extrude_prologue_keeps_target_option_one_as_an_opaque_word() {
+    use crate::records::feature::extrude::{DesignExtrudeMeasurement, DesignExtrudePrologue};
     for taper in [false, true] {
-        for word in [1, 2, 3] {
-            let (bytes, _) = symmetric_typed_prologue(taper, 1, word);
-            assert!(
-                crate::design::decode::scopes::extrude::exact_typed_extrude_prologue(
-                    &bytes,
-                    0,
-                    bytes.len(),
-                    &[701, 702, 703, 704],
-                )
-                .is_none()
+        for (last, measurement) in [
+            (1, Some(DesignExtrudeMeasurement::WholeTravel)),
+            (2, Some(DesignExtrudeMeasurement::EachSide)),
+            (0, None),
+            (3, None),
+        ] {
+            let (bytes, _) = symmetric_typed_prologue(taper, 1, last);
+            let prologue = read_typed_prologue(&bytes, &[701, 702, 703, 704]);
+            assert_eq!(
+                prologue
+                    .and_then(DesignExtrudePrologue::distance_tail)
+                    .map(|tail| (tail.target_option, tail.measurement)),
+                measurement.map(|measurement| (1, measurement))
             );
+            assert_eq!(
+                prologue
+                    .and_then(DesignExtrudePrologue::opaque_distance_word)
+                    .map(|word| word.value.get()),
+                measurement.map(|_| 1)
+            );
+            assert_eq!(prologue.is_some(), measurement.is_some());
+        }
+    }
+}
+
+#[test]
+fn a_typed_two_sided_distance_keeps_a_nonzero_target_option_or_last_word() {
+    use crate::records::feature::extrude::DesignExtrudeExtent;
+    let members = [701, 702, 703, 704];
+    for operation in [22, 26] {
+        let (bytes, last_offset) = typed_distance_prologue(operation, [2, 2, 1], 2, true, 2);
+        let prologue = read_typed_prologue(&bytes, &members).expect("two-sided typed prologue");
+        assert_eq!(
+            prologue.extent(),
+            Some(DesignExtrudeExtent::TwoSidedDistance)
+        );
+        assert!(prologue.distance_tail().is_none());
+        let word = prologue.opaque_distance_word().expect("target option 2");
+        assert_eq!(word.value.get(), 2);
+        // Second-side value, six zeros, taper reference, and one zero.
+        let target_option_offset = last_offset - (4 + 4 + 6 + 51 + 1);
+        assert_eq!(
+            word.byte_offset,
+            u64::try_from(target_option_offset).unwrap()
+        );
+
+        for (face_extend, target_option, last) in [
+            (2, 2, 0),
+            (2, 2, 1),
+            (2, 2, 3),
+            (2, 3, 2),
+            (2, 3, 3),
+            (0, 2, 2),
+        ] {
+            let (bytes, _) =
+                typed_distance_prologue(operation, [2, face_extend, 1], target_option, true, last);
+            assert!(
+                read_typed_prologue(&bytes, &members).is_none(),
+                "face extend {face_extend}, target option {target_option}, last word {last}"
+            );
+        }
+        assert!(
+            read_typed_prologue(&bytes, &members[..3]).is_none(),
+            "a taper outside the scope"
+        );
+
+        for (face_extend, taper, last) in [
+            (0, true, 0),
+            (0, false, 0),
+            (2, true, 0),
+            (0, true, 1),
+            (0, false, 2),
+            (2, true, 2),
+            (2, false, 0x7a31_0c55),
+        ] {
+            let (bytes, last_offset) =
+                typed_distance_prologue(operation, [2, face_extend, 1], 0, taper, last);
+            let prologue = read_typed_prologue(&bytes, &members).expect("target option 0");
+            assert_eq!(
+                prologue.extent(),
+                Some(DesignExtrudeExtent::TwoSidedDistance)
+            );
+            assert_eq!(
+                prologue
+                    .opaque_distance_word()
+                    .map(|word| (word.value.get(), word.byte_offset)),
+                (last != 0).then_some((last, u64::try_from(last_offset).unwrap()))
+            );
+        }
+        let (bytes, _) = typed_distance_prologue(operation, [2, 0, 1], 0, true, 1);
+        let prologue =
+            read_typed_prologue(&bytes, &members[..3]).expect("a taper outside the scope");
+        assert!(prologue.opaque_distance_word().is_none());
+    }
+}
+
+#[test]
+fn a_typed_one_sided_distance_keeps_a_nonzero_target_option_or_last_word() {
+    use crate::records::feature::extrude::DesignExtrudeExtent;
+    let members = [701, 702, 703];
+    for operation in [22, 26] {
+        for (face_extend, target_option, last, kept) in [
+            (2, 0, 0, None),
+            (2, 0, 2, Some((2, false))),
+            (0, 0, 2, Some((2, false))),
+            (2, 0, 0x7a31_0c55, Some((0x7a31_0c55, false))),
+            (2, 868_581_616, 2, Some((868_581_616, true))),
+        ] {
+            let (bytes, last_offset) =
+                typed_distance_prologue(operation, [1, face_extend, 0], target_option, false, last);
+            let prologue = read_typed_prologue(&bytes, &members).expect("one-sided typed prologue");
+            assert_eq!(
+                prologue.extent(),
+                Some(DesignExtrudeExtent::OneSidedDistance)
+            );
+            // Second-side value, six zeros, an absent taper slot, and one zero.
+            let target_option_offset = last_offset - (4 + 4 + 6 + 1 + 1);
+            assert_eq!(
+                prologue
+                    .opaque_distance_word()
+                    .map(|word| (word.value.get(), word.byte_offset)),
+                kept.map(|(value, in_target_option)| {
+                    let at = if in_target_option {
+                        target_option_offset
+                    } else {
+                        last_offset
+                    };
+                    (value, u64::try_from(at).unwrap())
+                })
+            );
+        }
+    }
+}
+
+#[test]
+fn a_typed_symmetric_distance_keeps_an_opaque_word_beside_its_measurement() {
+    use crate::records::feature::extrude::{
+        DesignExtrudeExtent, DesignExtrudeMeasurement, DesignExtrudePrologue,
+    };
+    const WORD: u32 = 0x7a31_0c55;
+    let members = [701, 702, 703, 704];
+    for operation in [22, 26] {
+        for (second_side, taper) in [(0, false), (1, true)] {
+            for (last, measurement) in [
+                (1, Some(DesignExtrudeMeasurement::WholeTravel)),
+                (2, Some(DesignExtrudeMeasurement::EachSide)),
+                (0, None),
+                (3, None),
+            ] {
+                let (bytes, _) =
+                    typed_distance_prologue(operation, [3, 2, second_side], WORD, taper, last);
+                let prologue = read_typed_prologue(&bytes, &members);
+                assert_eq!(
+                    prologue
+                        .and_then(DesignExtrudePrologue::distance_tail)
+                        .map(|tail| tail.measurement),
+                    measurement
+                );
+                assert_eq!(
+                    prologue
+                        .and_then(DesignExtrudePrologue::opaque_distance_word)
+                        .map(|word| word.value.get()),
+                    measurement.map(|_| WORD)
+                );
+                assert_eq!(
+                    prologue.and_then(DesignExtrudePrologue::extent),
+                    measurement.map(|_| DesignExtrudeExtent::SymmetricDistance)
+                );
+            }
         }
     }
 }

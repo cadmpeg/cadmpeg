@@ -5,16 +5,18 @@ use super::sheet_metal_rule_record;
 use crate::bytes::lp_ascii_filtered_view;
 use crate::container::ContainerScan;
 use crate::layout::sheet_metal_settings_prefix as settings_prefix;
+use crate::loss::F3dLossCode;
 use crate::metastream::{primary_record_frames, PrimaryRecordFrame};
 use crate::records::identity::Located;
 use crate::records::sheet_metal_settings::{
-    DesignSheetMetalSettings, DesignSheetMetalSettingsInputs, DesignSheetMetalSettingsWire,
-    V3RuleReferenceTail, PAIRED_GUID, PRESENTATION_GUID, RULE_GUID, SETTINGS_GUID,
-    V3_LEADING_ZERO_RUN,
+    slot_roles_hold, DesignSheetMetalSettings, DesignSheetMetalSettingsInputs,
+    DesignSheetMetalSettingsWire, V3RuleReferenceTail, PAIRED_GUID, PRESENTATION_GUID, RULE_GUID,
+    SETTINGS_GUID,
 };
 use cadmpeg_core::container::{ContainerEntry, ContainerRole};
 use cadmpeg_core::decode::{u64_from_index, View};
 use cadmpeg_core::CodecError;
+use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::{FiniteReal, NonNegativeReal, PositiveReal};
 use std::collections::{HashMap, HashSet};
 
@@ -62,6 +64,26 @@ pub(crate) fn linked_record_indices(settings: &[DesignSheetMetalSettings]) -> Ve
                 .map(move |index| (stream.clone(), index))
         })
         .collect()
+}
+
+/// The losses of the settings records that decode under an assumption.
+pub(crate) fn assumptions(settings: &[DesignSheetMetalSettings]) -> Vec<LossNote> {
+    let mut losses = Vec::new();
+    for settings in settings {
+        if settings.mask_order_assumed {
+            losses.push(F3dLossCode::SheetMetalSettingsMaskOrderAssumed.note(format!(
+                "Sheet-metal settings record {} has version 3 and closes only with its mask before its optional references; that order is assumed (DR-09A).",
+                settings.id()
+            )));
+        }
+        if settings.slot_roles_assumed {
+            losses.push(F3dLossCode::SheetMetalSettingsSlotRoleAssumed.note(format!(
+                "Sheet-metal settings record {} has optional slots, slot types or mask bits that do not agree with the known slot roles; mask bit 4 and slot 1 are assumed to override the bend radius (DR-09A).",
+                settings.id()
+            )));
+        }
+    }
+    losses
 }
 
 pub(crate) fn decode_settings(
@@ -163,12 +185,13 @@ fn rule_thickness(
 }
 
 struct SettingsFields {
-    mask: Option<u32>,
+    mask: u32,
     inputs: DesignSheetMetalSettingsInputs,
     rule: u64,
     presentation: u64,
     owner: u64,
     context: u64,
+    mask_order_assumed: bool,
 }
 
 fn header<'a>(view: &mut View<'a>, record_index: u64) -> Option<&'a str> {
@@ -267,6 +290,11 @@ impl SettingsStream<'_> {
             ":design-sheet-metal-settings#",
             u64_from_index(frame.start),
         );
+        let slot_roles = slot_roles_hold(fields.mask, fields.inputs.slots(), |record, guid| {
+            self.by_entity
+                .get(&record)
+                .is_some_and(|(found, _)| found.eq_ignore_ascii_case(guid))
+        });
         DesignSheetMetalSettings::try_from(DesignSheetMetalSettingsWire {
             id,
             record_index: frame.entity_id,
@@ -283,13 +311,24 @@ impl SettingsStream<'_> {
             rule_bend_radius: rule.bend_radius,
             rule_k_factor: rule.k_factor,
             rule_values_assumed: rule.assumed,
+            mask_order_assumed: fields.mask_order_assumed,
+            slot_roles_assumed: !slot_roles,
         })
         .map_err(CodecError::Malformed)
     }
 }
 
-/// The mask-and-slots reading comes first; a version-3 frame that it does not
-/// close is read as the leading-reference form.
+fn optional_slots<const N: usize>(view: &mut View<'_>) -> Option<[Option<u64>; N]> {
+    let mut slots = [None; N];
+    for slot in &mut slots {
+        *slot = local(view).ok()?;
+    }
+    Some(slots)
+}
+
+/// Version 2 stores the override mask before its optional references, and
+/// version 3 stores it after them. A version-3 frame that closes only in the
+/// order of version 2 is read in that order as an assumption.
 fn parse_settings(
     bytes: &[u8],
     frame: PrimaryRecordFrame,
@@ -298,22 +337,37 @@ fn parse_settings(
     types: &HashMap<u64, (&str, u32)>,
     registrations: &[crate::records::entity_header::SegmentTypeData],
 ) -> Option<SettingsFields> {
-    parse_form(bytes, frame, version, primary, types, registrations, false).or_else(|| {
-        if version != 3 {
-            return None;
-        }
-        parse_form(bytes, frame, version, primary, types, registrations, true)
-    })
+    let read = |mask_first| {
+        parse_order(
+            bytes,
+            frame,
+            version,
+            primary,
+            types,
+            registrations,
+            mask_first,
+        )
+    };
+    match version {
+        2 => read(true),
+        3 => read(false).or_else(|| {
+            Some(SettingsFields {
+                mask_order_assumed: true,
+                ..read(true)?
+            })
+        }),
+        _ => None,
+    }
 }
 
-fn parse_form(
+fn parse_order(
     bytes: &[u8],
     frame: PrimaryRecordFrame,
     version: u32,
     primary: &HashSet<u64>,
     types: &HashMap<u64, (&str, u32)>,
     registrations: &[crate::records::entity_header::SegmentTypeData],
-    leading: bool,
+    mask_first: bool,
 ) -> Option<SettingsFields> {
     let mut view = View::over_retained(bytes.get(frame.start..frame.end)?);
     let primary_class = header(&mut view, frame.entity_id)?;
@@ -330,56 +384,48 @@ fn parse_form(
     if view.take(settings_prefix::OVERRIDE_MASK)? != [0; settings_prefix::OVERRIDE_MASK] {
         return None;
     }
-    let mask = if leading { None } else { Some(view.u32_le()?) };
-    let (inputs, rule) = match version {
+    let leading_mask = if mask_first {
+        Some(view.u32_le()?)
+    } else {
+        None
+    };
+    let (mask, inputs, rule) = match version {
         2 => {
-            let mut slots = [None; 7];
-            for slot in &mut slots {
-                *slot = local(&mut view).ok()?;
-            }
+            let slots = optional_slots(&mut view)?;
             let rule = local(&mut view).ok()??;
             if view.take(4)? != [0; 4] {
                 return None;
             }
-            (DesignSheetMetalSettingsInputs::V2 { slots }, rule)
+            (
+                leading_mask?,
+                DesignSheetMetalSettingsInputs::V2 { slots },
+                rule,
+            )
         }
         3 => {
-            let mut slots = [None; 9];
-            let mut first = None;
-            if leading {
-                first = Some(local(&mut view).ok()??);
-                if view.take(V3_LEADING_ZERO_RUN)? != [0; V3_LEADING_ZERO_RUN] {
-                    return None;
-                }
-            } else {
-                for slot in &mut slots {
-                    *slot = local(&mut view).ok()?;
-                }
-            }
+            let slots = optional_slots(&mut view)?;
+            let mask = match leading_mask {
+                Some(mask) => mask,
+                None => view.u32_le()?,
+            };
             let rule = local(&mut view).ok()??;
             let rule_reference_tail = match view.u8()? {
                 0 if view.u8()? == 0 => V3RuleReferenceTail::ZeroPair,
                 1 if view.take(2)? == [0, 0] => V3RuleReferenceTail::OneZeroPair,
                 _ => return None,
             };
-            let inputs = match first {
-                Some(first) => DesignSheetMetalSettingsInputs::V3LeadingReference {
-                    first,
-                    rule_reference_tail,
-                },
-                None => DesignSheetMetalSettingsInputs::V3 {
-                    slots,
-                    rule_reference_tail,
-                },
+            let inputs = DesignSheetMetalSettingsInputs::V3 {
+                slots,
+                rule_reference_tail,
             };
-            (inputs, rule)
+            (mask, inputs, rule)
         }
         _ => return None,
     };
     if inputs
-        .leading_reference()
+        .slots()
         .iter()
-        .chain(inputs.slots().iter().flatten())
+        .flatten()
         .any(|id| !primary.contains(id))
     {
         return None;
@@ -425,6 +471,7 @@ fn parse_form(
         presentation,
         owner,
         context,
+        mask_order_assumed: false,
     })
 }
 

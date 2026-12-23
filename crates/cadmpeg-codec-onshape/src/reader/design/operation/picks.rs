@@ -42,13 +42,7 @@ pub(super) fn pick(target: PickTarget) -> Picked {
 }
 
 pub(super) fn selection<O: MemberOrder>(picks: Vec<Picked>) -> Mapping<Selection<O>> {
-    Ok(Selection {
-        at: Anchor::Input,
-        picks: Picks::Named(
-            Members::new(picks).map_err(|_| "the selection is empty or repeats a pick")?,
-        ),
-        native: None,
-    })
+    Selection::named(Anchor::Input, picks).map_err(|_| "the selection is empty or repeats a pick")
 }
 
 pub(in crate::reader::design) fn support(
@@ -129,18 +123,50 @@ pub(super) fn ids<'a>(source: &Source<'a>, key: &'static str) -> Reading<Vec<&'a
     Ok(ids)
 }
 
+/// The native references the query list states: its explicit ids, and for a
+/// suppressed feature also the text of each query that stores no id.
+pub(super) fn references<'a>(source: &Source<'a>, key: &'static str) -> Reading<Vec<&'a str>> {
+    let mut references = ids(source, key)?;
+    if source.suppressed == Some(true) {
+        for query in rows(features::parameter(source.record, key)?, "queries").unwrap_or_default() {
+            let text = query
+                .get("queryString")
+                .and_then(serde_json::Value::as_str)
+                .filter(|text| query::needs_deterministic_ids(query) && !references.contains(text));
+            references.extend(text);
+        }
+    }
+    Ok(references)
+}
+
 pub(super) fn edge_picks(
     source: &Source<'_>,
     key: &str,
     ids: &[&str],
     state: Option<&InputState>,
 ) -> Mapping<Vec<Picked>> {
+    witnessed_picks(source, key, ids, |id| {
+        state
+            .and_then(|state| state.samples.iter().find(|sample| sample.edge == id))
+            .map(witness)
+    })
+}
+
+/// A native pick of `id` under the feature that produces it, if one is known.
+fn produced(source: &Source<'_>, key: &str, id: &str) -> Mapping<Picked> {
+    native(id, source.producer(key, id).map(NativeOwner::Feature))
+}
+
+fn witnessed_picks(
+    source: &Source<'_>,
+    key: &str,
+    ids: &[&str],
+    witness_of: impl Fn(&str) -> Option<Witness>,
+) -> Mapping<Vec<Picked>> {
     ids.iter()
         .map(|id| {
-            let mut picked = native(id, source.producer(key, id).map(NativeOwner::Feature))?;
-            picked.witness = state
-                .and_then(|state| state.samples.iter().find(|sample| sample.edge == *id))
-                .map(witness);
+            let mut picked = produced(source, key, id)?;
+            picked.witness = witness_of(id);
             Ok(picked)
         })
         .collect()
@@ -260,7 +286,7 @@ pub(super) fn selected_in<O: MemberOrder>(
         source.usage.account(&[key]);
         return Ok(selection(vec![pick(target)])?);
     }
-    let ids = ids(source, key)?;
+    let ids = references(source, key)?;
     if ids.is_empty() {
         return Err(Refusal::new(
             Cause::Parameter(key.to_owned()),
@@ -276,15 +302,11 @@ pub(super) fn face_picks(
     ids: &[&str],
     state: Option<&InputState>,
 ) -> Mapping<Vec<Picked>> {
-    ids.iter()
-        .map(|id| {
-            let mut picked = native(id, source.producer(key, id).map(NativeOwner::Feature))?;
-            picked.witness = state
-                .and_then(|state| state.faces.iter().find(|sample| sample.face == *id))
-                .and_then(face_witness);
-            Ok(picked)
-        })
-        .collect()
+    witnessed_picks(source, key, ids, |id| {
+        state
+            .and_then(|state| state.faces.iter().find(|sample| sample.face == id))
+            .and_then(face_witness)
+    })
 }
 
 fn face_witness(sample: &FaceSample) -> Option<Witness> {
@@ -371,7 +393,7 @@ pub(super) fn selected<O: MemberOrder>(
     source: &Source<'_>,
     key: &'static str,
 ) -> Reading<Selection<O>> {
-    let ids = ids(source, key)?;
+    let ids = references(source, key)?;
     if ids.is_empty() {
         return Err(Refusal::new(
             Cause::Parameter(key.to_owned()),
@@ -388,7 +410,7 @@ pub(super) fn owned_ids<O: MemberOrder>(
 ) -> Mapping<Selection<O>> {
     selection(
         ids.into_iter()
-            .map(|id| native(id, source.producer(key, id).map(NativeOwner::Feature)))
+            .map(|id| produced(source, key, id))
             .collect::<Mapping<_>>()?,
     )
 }

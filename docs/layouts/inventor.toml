@@ -6905,3 +6905,63 @@ name = "automatic_blending_slot_16"
 type = "bool8"
 source = "spec"
 anchor = "Slot 16 selects automatic blending"
+
+[[record]]
+name = "variable_fillet_set"
+kind = "byte"
+section = "13.1"
+anchor = "the set stores three references in order"
+size = 12
+note = "Offsets start after the versioned content header."
+parsed_by = "crates/cadmpeg-codec-inventor/src/feature/fillet/variable.rs"
+
+[[record.field]]
+name = "edges"
+offset = 0
+type = "u32"
+source = "spec"
+anchor = "the set stores three references in order"
+
+[[record.field]]
+name = "stations"
+offset = 4
+type = "u32"
+source = "spec"
+anchor = "the set stores three references in order"
+
+[[record.field]]
+name = "control"
+offset = 8
+type = "u32"
+source = "spec"
+anchor = "the set stores three references in order"
+
+[[record]]
+name = "variable_fillet_station"
+kind = "byte"
+section = "13.1"
+anchor = "three references after its content header"
+size = 12
+note = "Offsets start after the versioned content header."
+parsed_by = "crates/cadmpeg-codec-inventor/src/feature/fillet/variable.rs"
+
+[[record.field]]
+name = "point"
+offset = 0
+type = "u32"
+source = "spec"
+anchor = "three references after its content header"
+
+[[record.field]]
+name = "radius"
+offset = 4
+type = "u32"
+source = "spec"
+anchor = "three references after its content header"
+
+[[record.field]]
+name = "edge"
+offset = 8
+type = "u32"
+source = "spec"
+anchor = "three references after its content header"

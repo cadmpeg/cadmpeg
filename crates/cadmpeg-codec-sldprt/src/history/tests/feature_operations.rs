@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Combine, revolution, sweep, operand, and XML-family projection tests.
 
+use super::{classed_part, decode_source, keyword_part};
 use cadmpeg_test_support::EditableDecodeResult;
 
 use std::io::Cursor;
@@ -87,6 +88,110 @@ fn assert_sweep_path(ir: &cadmpeg_ir::CadIr, consumer: &str, producer: &str) -> 
         panic!("native path name")
     };
     name.as_str().to_owned()
+}
+
+fn append_body_path(payload: &mut Vec<u8>, local_id: u32) {
+    payload.extend_from_slice(&1u32.to_le_bytes());
+    payload.extend_from_slice(&[0, 3, 0, 0]);
+    payload.extend_from_slice(&[0; 4]);
+    payload.extend_from_slice(&[
+        0x7d, 0xc3, 0x94, 0x25, 0xad, 0x49, 0xb2, 0x54, 0x7d, 0xc3, 0x94, 0x25, 0xad, 0x49, 0xb2,
+        0x54,
+    ]);
+    payload.extend_from_slice(&[0, 0]);
+    payload.extend_from_slice(&[0x32, 0x80, 0, 0]);
+    payload.extend_from_slice(&[1; 12]);
+    payload.extend_from_slice(&local_id.to_le_bytes());
+}
+
+fn combine_payload(has_selection: bool) -> Vec<u8> {
+    let mut payload = resolved_feature_classes_with_ids(&[("moCombineBodies_c", "Combine", 119)]);
+    if has_selection {
+        append_body_path(&mut payload, 6);
+        append_body_path(&mut payload, 7);
+    }
+    payload
+}
+
+fn sweep_payload(has_path: bool) -> Vec<u8> {
+    let mut payload = resolved_feature_classes_with_ids(&[("moSweep_c", "Sweep", 137)]);
+    if has_path {
+        payload.extend_from_slice(&[0xff, 0xff, 0x01, 0x00]);
+        let path_class = b"moGeneralCurveRef_w";
+        payload.extend_from_slice(&u16::try_from(path_class.len()).unwrap().to_le_bytes());
+        payload.extend_from_slice(path_class);
+    }
+    payload
+}
+
+/// Asserts that the part keeps the selections of the feature `name` with the
+/// configuration whose lane stores them, whichever configuration is active.
+/// The lane of `Default` stores the selections of `payload(true)`, and the
+/// lane of `Alternate` stores none. `assert_state` checks one definition
+/// against whether it has the selections.
+#[track_caller]
+fn assert_selections_stay_with_their_configuration(
+    keywords: &[u8],
+    name: &str,
+    payload: fn(bool) -> Vec<u8>,
+    assert_state: impl Fn(&cadmpeg_ir::design::feature::FeatureDefinition, bool),
+) {
+    for (active, active_selected) in [("Default", true), ("Alternate", false)] {
+        let mut source = sldprt_with_body(&triangle_body());
+        source.extend(make_block(0x42, "swXmlContents/KeyWords", keywords));
+        source.extend(make_block(
+            0x42,
+            "Contents/Config-0-ResolvedFeatures",
+            &payload(true),
+        ));
+        source.extend(make_block(
+            0x42,
+            "Contents/Config-1-ResolvedFeatures",
+            &payload(false),
+        ));
+        source.extend(make_block(
+            0x43,
+            "Contents/SolidWorks",
+            format!(r#"<swSolidWorks><swModel swConfigurationName="{active}"/></swSolidWorks>"#)
+                .as_bytes(),
+        ));
+        let decoded = SldprtCodec
+            .decode(&mut Cursor::new(source), &DecodeOptions::default())
+            .unwrap();
+        let ir = decoded.ir();
+        let feature = ir
+            .design
+            .features
+            .iter()
+            .find(|feature| feature.name.as_deref() == Some(name))
+            .unwrap();
+        assert_state(&feature.definition, active_selected);
+        let other_name = if active_selected {
+            "Alternate"
+        } else {
+            "Default"
+        };
+        let other = ir
+            .design
+            .configurations
+            .iter()
+            .find(|configuration| {
+                configuration
+                    .name
+                    .as_ref()
+                    .is_some_and(|name| name.as_str() == other_name)
+            })
+            .unwrap();
+        let own = other
+            .overrides
+            .features
+            .get(&feature.id)
+            .and_then(|state| state.definition.as_ref())
+            .expect("other definition");
+        assert_state(own, !active_selected);
+        let report = cadmpeg_ir::validate_neutral(ir).unwrap();
+        assert!(report.findings.is_empty(), "{:?}", report.findings);
+    }
 }
 
 #[test]
@@ -194,16 +299,7 @@ fn native_feature_records_keep_topology_selection_names() {
 fn a_scope_that_names_no_body_has_no_named_body_output() {
     use cadmpeg_ir::design::names::TopoName;
     use cadmpeg_ir::design::refs::EntityRef;
-    let mut source = sldprt_with_body(&triangle_body());
-    source.extend(make_block(
-        0x42,
-        "swXmlContents/KeyWords",
-        br#"<Keywords><Feature Name="Scoped" Type="Custom" id="1" Scope="MissingBody"/></Keywords>"#,
-    ));
-
-    let decoded = SldprtCodec
-        .decode(&mut Cursor::new(source), &DecodeOptions::default())
-        .unwrap();
+    let decoded = decode_source(keyword_part(br#"<Keywords><Feature Name="Scoped" Type="Custom" id="1" Scope="MissingBody"/></Keywords>"#));
 
     let ir = decoded.ir();
     let feature = ir
@@ -242,21 +338,13 @@ fn decode_dispatches_typed_features_by_xml_family() {
     use cadmpeg_ir::design::ops::dressup::{ChamferSize, FilletSet, FilletSize, HoleShape};
     use cadmpeg_ir::design::parameter::{ParameterOwner, ParameterValue};
 
-    let mut source = sldprt_with_body(&triangle_body());
-    source.extend(make_block(
-        0x42,
-        "swXmlContents/KeyWords",
-        br#"<Keywords>
+    let decoded = decode_source(keyword_part(br#"<Keywords>
             <Sketch Name="Profile" Type="CustomSketch" id="51"/>
             <ReferencePoint Name="Origin" Type="CustomDatum" id="52"/>
             <Fillet Name="Round" Type="CustomFillet" id="53" Dependencies="51,52,51" Algorithm="RollingBall"><Dimension Name="Radius">2mm</Dimension></Fillet>
             <Chamfer Name="Bevel" Type="CustomChamfer" id="54"><Dimension Name="Distance">3mm</Dimension></Chamfer>
             <Hole Name="Drill" Type="CustomHole" id="55"><Dimension Name="Diameter">4mm</Dimension><Dimension Name="Depth">5mm</Dimension></Hole>
-        </Keywords>"#,
-    ));
-    let decoded = SldprtCodec
-        .decode(&mut Cursor::new(source), &DecodeOptions::default())
-        .unwrap();
+        </Keywords>"#));
     let decoded = EditableDecodeResult::from(decoded);
     let ir = decoded.ir();
     let feature = |name: &str| {
@@ -422,30 +510,6 @@ fn decode_retains_compact_combine_with_unresolved_semantics_as_native() {
 fn decode_does_not_globalize_configuration_local_combine_selection() {
     use cadmpeg_ir::design::{feature::FeatureOperation, selection::Picks};
 
-    fn append_body_path(payload: &mut Vec<u8>, local_id: u32) {
-        payload.extend_from_slice(&1u32.to_le_bytes());
-        payload.extend_from_slice(&[0, 3, 0, 0]);
-        payload.extend_from_slice(&[0; 4]);
-        payload.extend_from_slice(&[
-            0x7d, 0xc3, 0x94, 0x25, 0xad, 0x49, 0xb2, 0x54, 0x7d, 0xc3, 0x94, 0x25, 0xad, 0x49,
-            0xb2, 0x54,
-        ]);
-        payload.extend_from_slice(&[0, 0]);
-        payload.extend_from_slice(&[0x32, 0x80, 0, 0]);
-        payload.extend_from_slice(&[1; 12]);
-        payload.extend_from_slice(&local_id.to_le_bytes());
-    }
-
-    fn combine_payload(has_selection: bool) -> Vec<u8> {
-        let mut payload =
-            resolved_feature_classes_with_ids(&[("moCombineBodies_c", "Combine", 119)]);
-        if has_selection {
-            append_body_path(&mut payload, 6);
-            append_body_path(&mut payload, 7);
-        }
-        payload
-    }
-
     let resolved_selection = combine_payload(true);
     assert_eq!(
         (12..resolved_selection.len())
@@ -582,103 +646,25 @@ fn decode_does_not_globalize_configuration_local_combine_selection() {
 #[test]
 fn combine_selections_stay_with_their_configuration() {
     use cadmpeg_ir::design::{feature::FeatureOperation, selection::Picks};
-    fn append_body_path(payload: &mut Vec<u8>, local_id: u32) {
-        payload.extend_from_slice(&1u32.to_le_bytes());
-        payload.extend_from_slice(&[0, 3, 0, 0]);
-        payload.extend_from_slice(&[0; 4]);
-        payload.extend_from_slice(&[
-            0x7d, 0xc3, 0x94, 0x25, 0xad, 0x49, 0xb2, 0x54, 0x7d, 0xc3, 0x94, 0x25, 0xad, 0x49,
-            0xb2, 0x54,
-        ]);
-        payload.extend_from_slice(&[0, 0]);
-        payload.extend_from_slice(&[0x32, 0x80, 0, 0]);
-        payload.extend_from_slice(&[1; 12]);
-        payload.extend_from_slice(&local_id.to_le_bytes());
-    }
 
-    fn combine_payload(has_selection: bool) -> Vec<u8> {
-        let mut payload =
-            resolved_feature_classes_with_ids(&[("moCombineBodies_c", "Combine", 119)]);
-        if has_selection {
-            append_body_path(&mut payload, 6);
-            append_body_path(&mut payload, 7);
-        }
-        payload
-    }
-
-    for (active, active_selected) in [("Default", true), ("Alternate", false)] {
-        let mut source = sldprt_with_body(&triangle_body());
-        source.extend(make_block(0x42, "swXmlContents/KeyWords", br#"<Keywords><Configuration Name="Default" SourceIndex="0"/><Configuration Name="Alternate" SourceIndex="1"/><Feature Name="Combine" Type="Localized" id="119" Operation="Join"/></Keywords>"#));
-        source.extend(make_block(
-            0x42,
-            "Contents/Config-0-ResolvedFeatures",
-            &combine_payload(true),
-        ));
-        source.extend(make_block(
-            0x42,
-            "Contents/Config-1-ResolvedFeatures",
-            &combine_payload(false),
-        ));
-        source.extend(make_block(
-            0x43,
-            "Contents/SolidWorks",
-            format!(r#"<swSolidWorks><swModel swConfigurationName="{active}"/></swSolidWorks>"#)
-                .as_bytes(),
-        ));
-        let decoded = SldprtCodec
-            .decode(&mut Cursor::new(source), &DecodeOptions::default())
-            .unwrap();
-        let ir = decoded.ir();
-        let feature = ir
-            .design
-            .features
-            .iter()
-            .find(|feature| feature.name.as_deref() == Some("Combine"))
-            .unwrap();
-        let state = |definition: &cadmpeg_ir::design::feature::FeatureDefinition| {
+    assert_selections_stay_with_their_configuration(
+        br#"<Keywords><Configuration Name="Default" SourceIndex="0"/><Configuration Name="Alternate" SourceIndex="1"/><Feature Name="Combine" Type="Localized" id="119" Operation="Join"/></Keywords>"#,
+        "Combine",
+        combine_payload,
+        |definition, selected| {
             let FeatureOperation::Combine(combine) = &definition.operation else {
                 panic!("combine")
             };
-            (
+            let state = (
                 combine
                     .target
                     .as_ref()
                     .is_some_and(|target| matches!(target.picks, Picks::Named(_))),
                 matches!(combine.tools.picks, Picks::Named(_)),
-            )
-        };
-        assert_eq!(
-            state(&feature.definition),
-            (active_selected, active_selected),
-            "active {active}: {:?}",
-            feature.definition
-        );
-        let other_name = if active_selected {
-            "Alternate"
-        } else {
-            "Default"
-        };
-        let other = ir
-            .design
-            .configurations
-            .iter()
-            .find(|configuration| {
-                configuration
-                    .name
-                    .as_ref()
-                    .is_some_and(|name| name.as_str() == other_name)
-            })
-            .unwrap();
-        let own = other
-            .overrides
-            .features
-            .get(&feature.id)
-            .and_then(|state| state.definition.as_ref())
-            .expect("other combine definition");
-        assert_eq!(state(own), (!active_selected, !active_selected));
-        let report = cadmpeg_ir::validate_neutral(ir).unwrap();
-        assert!(report.findings.is_empty(), "{:?}", report.findings);
-    }
+            );
+            assert_eq!(state, (selected, selected), "{definition:?}");
+        },
+    );
 }
 
 #[test]
@@ -689,15 +675,7 @@ fn decode_projects_generic_revolution_with_explicit_operation() {
         parameter::ParameterValue,
     };
 
-    let mut source = sldprt_with_body(&triangle_body());
-    source.extend(make_block(
-        0x42,
-        "swXmlContents/KeyWords",
-        br#"<Keywords><Revolution Name="Generic" Type="GenericRevolution" id="43" Operation="Cut" AxisOrigin="0mm,0mm,0mm" AxisDirection="0,0,1"><Dimension Name="Angle">180deg</Dimension></Revolution></Keywords>"#,
-    ));
-    let decoded = SldprtCodec
-        .decode(&mut Cursor::new(source), &DecodeOptions::default())
-        .unwrap();
+    let decoded = decode_source(keyword_part(br#"<Keywords><Revolution Name="Generic" Type="GenericRevolution" id="43" Operation="Cut" AxisOrigin="0mm,0mm,0mm" AxisDirection="0,0,1"><Dimension Name="Angle">180deg</Dimension></Revolution></Keywords>"#));
     let ir = decoded.ir();
     let feature = ir
         .design
@@ -866,17 +844,6 @@ fn decode_does_not_globalize_configuration_local_sweep_section() {
         feature::FeatureOperation, ops::swept::SweepSection, selection::Picks,
     };
 
-    fn sweep_payload(has_path: bool) -> Vec<u8> {
-        let mut payload = resolved_feature_classes_with_ids(&[("moSweep_c", "Sweep", 137)]);
-        if has_path {
-            payload.extend_from_slice(&[0xff, 0xff, 0x01, 0x00]);
-            let path_class = b"moGeneralCurveRef_w";
-            payload.extend_from_slice(&u16::try_from(path_class.len()).unwrap().to_le_bytes());
-            payload.extend_from_slice(path_class);
-        }
-        payload
-    }
-
     let mut source = sldprt_with_body(&triangle_body());
     source.extend(make_block(
         0x42,
@@ -942,84 +909,19 @@ fn sweep_sections_stay_with_their_configuration() {
     use cadmpeg_ir::design::{
         feature::FeatureOperation, ops::swept::SweepSection, selection::Picks,
     };
-    fn sweep_payload(has_path: bool) -> Vec<u8> {
-        let mut payload = resolved_feature_classes_with_ids(&[("moSweep_c", "Sweep", 137)]);
-        if has_path {
-            payload.extend_from_slice(&[0xff, 0xff, 0x01, 0x00]);
-            let path_class = b"moGeneralCurveRef_w";
-            payload.extend_from_slice(&u16::try_from(path_class.len()).unwrap().to_le_bytes());
-            payload.extend_from_slice(path_class);
-        }
-        payload
-    }
 
-    for (active, active_selected) in [("Default", true), ("Alternate", false)] {
-        let mut source = sldprt_with_body(&triangle_body());
-        source.extend(make_block(0x42, "swXmlContents/KeyWords", br#"<Keywords><Configuration Name="Default" SourceIndex="0"/><Configuration Name="Alternate" SourceIndex="1"/><Feature Name="Sweep" Type="Localized" id="137"/></Keywords>"#));
-        source.extend(make_block(
-            0x42,
-            "Contents/Config-0-ResolvedFeatures",
-            &sweep_payload(true),
-        ));
-        source.extend(make_block(
-            0x42,
-            "Contents/Config-1-ResolvedFeatures",
-            &sweep_payload(false),
-        ));
-        source.extend(make_block(
-            0x43,
-            "Contents/SolidWorks",
-            format!(r#"<swSolidWorks><swModel swConfigurationName="{active}"/></swSolidWorks>"#)
-                .as_bytes(),
-        ));
-        let decoded = SldprtCodec
-            .decode(&mut Cursor::new(source), &DecodeOptions::default())
-            .unwrap();
-        let ir = decoded.ir();
-        let feature = ir
-            .design
-            .features
-            .iter()
-            .find(|feature| feature.name.as_deref() == Some("Sweep"))
-            .unwrap();
-        let selected = |definition: &cadmpeg_ir::design::feature::FeatureDefinition| {
+    assert_selections_stay_with_their_configuration(
+        br#"<Keywords><Configuration Name="Default" SourceIndex="0"/><Configuration Name="Alternate" SourceIndex="1"/><Feature Name="Sweep" Type="Localized" id="137"/></Keywords>"#,
+        "Sweep",
+        sweep_payload,
+        |definition, selected| {
             let FeatureOperation::Sweep(sweep) = &definition.operation else {
                 panic!("sweep")
             };
-            matches!(&sweep.section, SweepSection::Profile(profile) if matches!(profile.picks, Picks::Named(_)))
-        };
-        assert_eq!(
-            selected(&feature.definition),
-            active_selected,
-            "active {active}: {:?}",
-            feature.definition
-        );
-        let other_name = if active_selected {
-            "Alternate"
-        } else {
-            "Default"
-        };
-        let other = ir
-            .design
-            .configurations
-            .iter()
-            .find(|configuration| {
-                configuration
-                    .name
-                    .as_ref()
-                    .is_some_and(|name| name.as_str() == other_name)
-            })
-            .unwrap();
-        let own = other
-            .overrides
-            .features
-            .get(&feature.id)
-            .and_then(|state| state.definition.as_ref())
-            .expect("other sweep definition");
-        assert_eq!(selected(own), !active_selected);
-        let report = cadmpeg_ir::validate_neutral(ir).unwrap();
-        assert!(report.findings.is_empty(), "{:?}", report.findings);
-    }
+            let state = matches!(&sweep.section, SweepSection::Profile(profile) if matches!(profile.picks, Picks::Named(_)));
+            assert_eq!(state, selected, "{definition:?}");
+        },
+    );
 }
 
 #[test]
@@ -1175,11 +1077,7 @@ fn an_unresolved_sweep_profile_keeps_its_feature_dependency() {
         refs::Member,
         selection::{NativeOwner, PickTarget, Picks},
     };
-    let mut source = sldprt_with_body(&triangle_body());
-    source.extend(make_block(0x42, "swXmlContents/KeyWords", br#"<Keywords><Sweep Name="Sweep" Type="Sweep" id="9" Profile="8"/><Sketch Name="Profile" Type="Sketch" id="8"/></Keywords>"#));
-    let decoded = SldprtCodec
-        .decode(&mut Cursor::new(source), &DecodeOptions::default())
-        .unwrap();
+    let decoded = decode_source(keyword_part(br#"<Keywords><Sweep Name="Sweep" Type="Sweep" id="9" Profile="8"/><Sketch Name="Profile" Type="Sketch" id="8"/></Keywords>"#));
     let ir = decoded.ir();
     let profile = ir
         .design
@@ -1516,11 +1414,7 @@ fn pattern_seed_sources_keep_order_and_regeneration_dependencies() {
         refs::Member,
         selection::{PickTarget, Picks},
     };
-    let mut source = sldprt_with_body(&triangle_body());
-    source.extend(make_block(0x42, "swXmlContents/KeyWords", br#"<Keywords><Feature Name="Pattern" Type="CirPattern" id="3" Seeds="2,1,99"><Dimension Name="D1">3</Dimension><Dimension Name="D3">360deg</Dimension></Feature><Extrusion Name="First" Type="Cut" id="1"/><Extrusion Name="Second" Type="Cut" id="2"/></Keywords>"#));
-    let decoded = SldprtCodec
-        .decode(&mut Cursor::new(source), &DecodeOptions::default())
-        .unwrap();
+    let decoded = decode_source(keyword_part(br#"<Keywords><Feature Name="Pattern" Type="CirPattern" id="3" Seeds="2,1,99"><Dimension Name="D1">3</Dimension><Dimension Name="D3">360deg</Dimension></Feature><Extrusion Name="First" Type="Cut" id="1"/><Extrusion Name="Second" Type="Cut" id="2"/></Keywords>"#));
     let ir = decoded.ir();
     let feature = |name: &str| {
         ir.design
@@ -1567,15 +1461,7 @@ fn a_circular_pattern_reads_its_count_and_angle_from_the_dimensions_its_record_n
         selection::{PickTarget, Picks},
     };
 
-    let mut source = sldprt_with_body(&triangle_body());
-    source.extend(make_block(
-        0x42,
-        "swXmlContents/KeyWords",
-        br#"<Keywords><Extrusion Name="Cut-Extrude2" Type="Cut" id="41"/><Feature Name="CirPattern1" Type="CirPattern" id="86" AxisOrigin="0mm,5mm,0mm" AxisDirection="0,0,1" Seeds="41" CountDimension="D1" AngleDimension="D3"><Dimension Name="D1">6</Dimension><Dimension Name="D3">360deg</Dimension></Feature></Keywords>"#,
-    ));
-    let decoded = SldprtCodec
-        .decode(&mut Cursor::new(source), &DecodeOptions::default())
-        .unwrap();
+    let decoded = decode_source(keyword_part(br#"<Keywords><Extrusion Name="Cut-Extrude2" Type="Cut" id="41"/><Feature Name="CirPattern1" Type="CirPattern" id="86" AxisOrigin="0mm,5mm,0mm" AxisDirection="0,0,1" Seeds="41" CountDimension="D1" AngleDimension="D3"><Dimension Name="D1">6</Dimension><Dimension Name="D3">360deg</Dimension></Feature></Keywords>"#));
     let ir = decoded.ir();
     let seed = ir
         .design
@@ -1638,8 +1524,8 @@ fn source_operation_settings_are_typed_or_named_as_unread() {
         feature::FeatureOperation,
         options::{BodyForm, Boolean, BooleanOp},
     };
-    let mut source = sldprt_with_body(&triangle_body());
-    source.extend(make_block(0x42, "swXmlContents/KeyWords", br#"<Keywords>
+    let decoded = decode_source(classed_part(
+        br#"<Keywords>
         <Extrusion Name="Boss" Type="BossExtrude" id="1" Direction="1,0,0" Operation="NewBody"><Dimension Name="Depth">2mm</Dimension></Extrusion>
         <Revolution Name="Turn" Type="Revolution" id="2"><Dimension Name="Angle">90deg</Dimension><Dimension Name="Angle2">30deg</Dimension></Revolution>
         <Draft Name="Draft" Type="Draft" id="3" Outward="true"><Dimension Name="Angle">5deg</Dimension></Draft>
@@ -1648,15 +1534,9 @@ fn source_operation_settings_are_typed_or_named_as_unread() {
         <Feature Name="SheetSweep" Type="Surface-Sweep" id="5"/>
         <Feature Name="SheetLoft" Type="Surface-Loft" id="6"/>
         <Rib Name="Rib" Type="Rib" id="7" Operation="Cut"/>
-    </Keywords>"#));
-    source.extend(make_block(
-        0x42,
-        "Contents/Config-0-ResolvedFeatures",
-        &resolved_feature_classes_with_ids(&[("moExtrusion_c", "Boss", 1)]),
+    </Keywords>"#,
+        &[("moExtrusion_c", "Boss", 1)],
     ));
-    let decoded = SldprtCodec
-        .decode(&mut Cursor::new(source), &DecodeOptions::default())
-        .unwrap();
     let feature = |name: &str| {
         decoded
             .ir()
@@ -1683,6 +1563,14 @@ fn source_operation_settings_are_typed_or_named_as_unread() {
             if matches!(transform.mode, Some(cadmpeg_ir::design::ops::body::TransformMode::Move))
     ));
     assert!(matches!(
+        &feature("Move").definition.operation,
+        FeatureOperation::TransformBodies(transform)
+            if matches!(&transform.mode, Some(cadmpeg_ir::design::ops::body::TransformMode::Copy {
+                count: Some(cadmpeg_ir::design::dimension::Dimension::Literal(2)),
+                divisions: None,
+            }))
+    ));
+    assert!(matches!(
         &feature("Draft").definition.operation,
         FeatureOperation::Draft(draft) if draft.sets[0].angle.is_none()
     ));
@@ -1704,7 +1592,10 @@ fn source_operation_settings_are_typed_or_named_as_unread() {
     for (name, operand) in [
         ("Turn", "the second direction of a revolve"),
         ("Draft", "the outward direction of a draft"),
-        ("Move", "the copies of a body move"),
+        (
+            "Move",
+            "how the motion of a body move is divided over its copies",
+        ),
     ] {
         assert!(
             note.message.contains(feature(name).id.as_str()) && note.message.contains(operand),
@@ -1717,20 +1608,10 @@ fn source_operation_settings_are_typed_or_named_as_unread() {
 #[test]
 fn a_hole_without_a_stated_end_does_not_gain_a_blind_depth() {
     use cadmpeg_ir::design::feature::FeatureOperation;
-    let mut source = sldprt_with_body(&triangle_body());
-    source.extend(make_block(
-        0x42,
-        "swXmlContents/KeyWords",
+    let decoded = decode_source(classed_part(
         br#"<Keywords><Feature Name="Hole" Type="HoleWizard" id="9"/></Keywords>"#,
+        &[("moHoleWzd_c", "Hole", 9)],
     ));
-    source.extend(make_block(
-        0x42,
-        "Contents/Config-0-ResolvedFeatures",
-        &resolved_feature_classes_with_ids(&[("moHoleWzd_c", "Hole", 9)]),
-    ));
-    let decoded = SldprtCodec
-        .decode(&mut Cursor::new(source), &DecodeOptions::default())
-        .unwrap();
     let feature = decoded
         .ir()
         .design

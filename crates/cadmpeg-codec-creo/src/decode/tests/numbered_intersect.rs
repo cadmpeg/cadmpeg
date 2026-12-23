@@ -3,6 +3,9 @@
 
 use crate::decode::operation::{Edges, ExtrudeExtent, RevolutionAxis};
 use crate::decode::sketch::axis::SectionAxis;
+use crate::decode::tests::service_feature_plane_equations;
+use crate::test_support::surface_row;
+use crate::test_support::{feature_entity_table, prefixed_table_entry};
 use crate::vecmath::normalize;
 use cadmpeg_ir::scalar::NonZeroLength;
 
@@ -45,21 +48,6 @@ use cadmpeg_ir::ids::{CurveId, EdgeId, ProceduralSurfaceId, SurfaceId};
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::scalar::{Angle, Length};
 use std::collections::{BTreeMap, BTreeSet};
-
-fn service_feature_plane_equations(
-    scan: &crate::container::ContainerScan<'_>,
-    ir: &CadIr,
-    source_carriers: &crate::decode::source_carriers::SourceUnitCarriers,
-    feature_id: u32,
-) -> Option<Vec<([f64; 3], [f64; 3])>> {
-    crate::decode::sweep::planes::feature_plane_equations(scan, ir, source_carriers, feature_id)
-        .map(|planes| {
-            planes
-                .into_iter()
-                .map(|plane| (plane.origin, plane.normal))
-                .collect::<Vec<_>>()
-        })
-}
 
 fn feature_edge_selection_with_service(
     scan: &crate::container::ContainerScan<'_>,
@@ -135,16 +123,10 @@ fn signed_distance_without_a_spanning_line_requires_equal_endpoint_coordinate() 
         parameter_frames: Vec::new(),
         outlines: Vec::new(),
         variables: None,
-        segments: Some(crate::feature::definitions::FeatureSegmentTable {
-            declared_count: 2,
-            has_elided_prototype: false,
-            entity_ref: None,
-            rows: (vec![line(10, [1, 3]), line(11, [2, 4])])
-                .into_iter()
-                .map(crate::feature::segment_rows::SegmentRow::Ordinary)
-                .collect(),
-            offset: 0,
-        }),
+        segments: Some(crate::test_support::segment_table(vec![
+            line(10, [1, 3]),
+            line(11, [2, 4]),
+        ])),
         trim_entities: None,
         trim_vertices: None,
         order_table: None,
@@ -246,14 +228,13 @@ fn signed_distance_without_a_spanning_line_requires_equal_endpoint_coordinate() 
 
 #[test]
 fn linear_plane_extent_requires_complete_generated_plane_evidence() {
-    let row = |id| crate::surface::SurfaceRow {
-        id,
-        kind: crate::surface::SurfaceKind::Plane,
-        feature_id: 917,
-        reversed: false,
-        boundary_type: crate::surface::BoundaryType::Code00,
-        next_surface: 0,
-        offset: usize::try_from(id).expect("fixture index fits usize"),
+    let row = |id| {
+        surface_row(
+            id,
+            crate::surface::SurfaceKind::Plane,
+            917,
+            usize::try_from(id).expect("fixture index fits usize"),
+        )
     };
     let plane = |id, z| crate::surface::OutlinePlane {
         surface_id: id,
@@ -294,14 +275,13 @@ fn linear_plane_extent_requires_complete_generated_plane_evidence() {
 
 #[test]
 fn hole_outline_placement_requires_complete_feature_plane_evidence() {
-    let row = |id| crate::surface::SurfaceRow {
-        id,
-        kind: crate::surface::SurfaceKind::Plane,
-        feature_id: 911,
-        reversed: false,
-        boundary_type: crate::surface::BoundaryType::Code00,
-        next_surface: 0,
-        offset: usize::try_from(id).expect("fixture index fits usize"),
+    let row = |id| {
+        surface_row(
+            id,
+            crate::surface::SurfaceKind::Plane,
+            911,
+            usize::try_from(id).expect("fixture index fits usize"),
+        )
     };
     let plane = |id, z| crate::surface::OutlinePlane {
         surface_id: id,
@@ -334,14 +314,13 @@ fn hole_outline_placement_requires_complete_feature_plane_evidence() {
 
 #[test]
 fn hole_outline_placement_preserves_stored_plane_order() {
-    let row = |id| crate::surface::SurfaceRow {
-        id,
-        kind: crate::surface::SurfaceKind::Plane,
-        feature_id: 911,
-        reversed: false,
-        boundary_type: crate::surface::BoundaryType::Code00,
-        next_surface: 0,
-        offset: usize::try_from(id).expect("fixture index fits usize"),
+    let row = |id| {
+        surface_row(
+            id,
+            crate::surface::SurfaceKind::Plane,
+            911,
+            usize::try_from(id).expect("fixture index fits usize"),
+        )
     };
     let plane = |id, z| crate::surface::OutlinePlane {
         surface_id: id,
@@ -504,26 +483,13 @@ fn normalization_rejects_overflowed_finite_vectors() {
 
 #[test]
 fn class_100_entity_reference_depends_on_its_unique_generator() {
-    let entry =
-        |entity_id, class_id, source_entity_id| crate::feature::entity::FeatureEntityTableEntry {
-            payload: crate::feature::entity::entry_payload(class_id, source_entity_id, None, None),
-
-            entity_id,
-            prefixed: true,
-            offset: 0,
-            end_offset: 0,
-        };
+    let entry = |entity_id, class_id, source_entity_id| {
+        prefixed_table_entry(entity_id, class_id, source_entity_id)
+    };
     let table = |feature_id: u32,
                  table_class_id: u32,
                  entries: Vec<crate::feature::entity::FeatureEntityTableEntry>| {
-        crate::feature::entity::FeatureEntityTable::new(
-            feature_id,
-            table_class_id,
-            entries,
-            &std::collections::BTreeSet::new(),
-            0,
-        )
-        .with_surface_ids([])
+        feature_entity_table(feature_id, table_class_id, entries).with_surface_ids([])
     };
     let producer = table(175, 67, vec![entry(192, 200, Some(175))]);
     let consumer = table(416, 100, vec![entry(192, 98, None)]);
@@ -638,38 +604,22 @@ fn class_100_entity_reference_depends_on_its_unique_generator() {
 
 #[test]
 fn owned_output_entity_depends_on_its_prior_surface_target() {
-    let entry =
-        |entity_id, class_id, source_entity_id| crate::feature::entity::FeatureEntityTableEntry {
-            payload: crate::feature::entity::entry_payload(class_id, source_entity_id, None, None),
-
-            entity_id,
-            prefixed: true,
-            offset: 0,
-            end_offset: 0,
-        };
+    let entry = |entity_id, class_id, source_entity_id| {
+        prefixed_table_entry(entity_id, class_id, source_entity_id)
+    };
     let table = |table_class_id, entries: Vec<crate::feature::entity::FeatureEntityTableEntry>| {
-        crate::feature::entity::FeatureEntityTable::new(
-            2976,
-            table_class_id,
-            entries,
-            &std::collections::BTreeSet::new(),
-            0,
-        )
-        .with_surface_ids([])
+        feature_entity_table(2976, table_class_id, entries).with_surface_ids([])
     };
     let tables = vec![
         table(67, vec![entry(2997, 200, Some(2976))]),
         table(100, vec![entry(2997, 98, None)]),
     ];
-    let surface = crate::surface::SurfaceRow {
-        id: 98,
-        kind: crate::surface::SurfaceKind::Extrusion(crate::surface::ExtrusionVariant::Linear),
-        feature_id: 97,
-        reversed: false,
-        boundary_type: crate::surface::BoundaryType::Code00,
-        next_surface: 0,
-        offset: 0,
-    };
+    let surface = surface_row(
+        98,
+        crate::surface::SurfaceKind::Extrusion(crate::surface::ExtrusionVariant::Linear),
+        97,
+        0,
+    );
 
     assert_eq!(
         feature_output_surface_dependencies(&tables, std::slice::from_ref(&surface), 2976),
@@ -770,15 +720,7 @@ fn surface_merge_quilt_roster_links_every_unique_generator() {
 
 #[test]
 fn generated_surface_faces_require_unique_rows_and_materialized_producers() {
-    let row = |id, feature_id| crate::surface::SurfaceRow {
-        id,
-        kind: crate::surface::SurfaceKind::Plane,
-        feature_id,
-        reversed: false,
-        boundary_type: crate::surface::BoundaryType::Code00,
-        next_surface: 0,
-        offset: 0,
-    };
+    let row = |id, feature_id| surface_row(id, crate::surface::SurfaceKind::Plane, feature_id, 0);
     let rows = [row(98, 97), row(145, 144)];
     let producers = BTreeSet::from([
         IrFeatureId::mint("creo:model:feature#97".to_string()).expect("identity grammar"),
@@ -849,15 +791,7 @@ fn surface_merge_quilts_resolve_through_unique_generated_surface_outputs() {
         )
         .with_surface_ids([])
     };
-    let row = |id, feature_id| crate::surface::SurfaceRow {
-        id,
-        kind: crate::surface::SurfaceKind::Plane,
-        feature_id,
-        reversed: false,
-        boundary_type: crate::surface::BoundaryType::Code00,
-        next_surface: 0,
-        offset: 0,
-    };
+    let row = |id, feature_id| surface_row(id, crate::surface::SurfaceKind::Plane, feature_id, 0);
     let replay =
         |feature_id, quilt_ids, offset| crate::feature::rows::FeatureSurfaceMergeAffectedIds {
             feature_id,
@@ -1121,29 +1055,23 @@ fn conflicting_empty_and_nonempty_edge_selections_remain_unresolved() {
     );
 }
 
+/// Feature 50's curve 59 between surfaces 61 and 62.
+fn generator_intersection_row() -> crate::curve::CurveTopologyRow {
+    crate::curve::CurveTopologyRow {
+        type_byte: 8,
+        directions: [1, 0xf6],
+        offset: 100,
+        ..crate::test_support::curve_topology_row(59, 50, [61, 62])
+    }
+}
+
 #[test]
 fn geometry_generator_features_join_surface_and_curve_evidence() {
     let mut scan = crate::test_support::empty_container_scan();
-    scan.surfaces.rows.push(crate::surface::SurfaceRow {
-        id: 61,
-        kind: crate::surface::SurfaceKind::Plane,
-        feature_id: 50,
-        reversed: false,
-        boundary_type: crate::surface::BoundaryType::Code00,
-        next_surface: 0,
-        offset: 200,
-    });
-    scan.curves
-        .topology_rows
-        .push(crate::curve::CurveTopologyRow {
-            id: 59,
-            type_byte: 8,
-            feature_id: 50,
-            directions: [1, 0xf6],
-            faces: [std::num::NonZeroU32::new(61), std::num::NonZeroU32::new(62)],
-            next_edges: [59, 59],
-            offset: 100,
-        });
+    scan.surfaces
+        .rows
+        .push(surface_row(61, crate::surface::SurfaceKind::Plane, 50, 200));
+    scan.curves.topology_rows.push(generator_intersection_row());
 
     assert_eq!(
         geometry_generator_features(&scan),
@@ -1167,26 +1095,10 @@ fn model_feature_ids_include_row_backed_generated_producers() {
         body_offset: 1,
         offset: 0,
     });
-    scan.surfaces.rows.push(crate::surface::SurfaceRow {
-        id: 61,
-        kind: crate::surface::SurfaceKind::Plane,
-        feature_id: 50,
-        reversed: false,
-        boundary_type: crate::surface::BoundaryType::Code00,
-        next_surface: 0,
-        offset: 200,
-    });
-    scan.curves
-        .topology_rows
-        .push(crate::curve::CurveTopologyRow {
-            id: 59,
-            type_byte: 8,
-            feature_id: 50,
-            directions: [1, 0xf6],
-            faces: [std::num::NonZeroU32::new(61), std::num::NonZeroU32::new(62)],
-            next_edges: [59, 59],
-            offset: 100,
-        });
+    scan.surfaces
+        .rows
+        .push(surface_row(61, crate::surface::SurfaceKind::Plane, 50, 200));
+    scan.curves.topology_rows.push(generator_intersection_row());
 
     let available_features = model_feature_ids(&scan).expect("compute the model feature IDs");
     assert_eq!(
@@ -1279,13 +1191,10 @@ fn complementary_split_outlines_establish_a_cylinder_carrier() {
         [[-0.3125, 1.3125], [0.3125, 1.625]],
         [[-0.3125, 1.625], [0.3125, 1.9375]],
     ];
-    let plane = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
-        cadmpeg_ir::geometry::analytic::PlaneSurface::try_new(
-            Point3::new(0.0, 0.0, -1.0),
-            Vector3::new(0.0, 0.0, 1.0),
-            Vector3::new(1.0, 0.0, 0.0),
-        )
-        .expect("valid PlaneSurface fixture"),
+    let plane = SurfaceGeometry::Solved(crate::test_support::plane_geometry(
+        [0.0, 0.0, -1.0],
+        [0.0, 0.0, 1.0],
+        [1.0, 0.0, 0.0],
     ));
     assert_eq!(
         cylinder_from_complementary_outline_bounds(&plane, bounds),
@@ -1303,13 +1212,10 @@ fn complementary_split_outlines_establish_a_cylinder_carrier() {
 
 #[test]
 fn split_outline_carrier_requires_complementary_square_bounds() {
-    let plane = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
-        cadmpeg_ir::geometry::analytic::PlaneSurface::try_new(
-            Point3::new(0.0, 0.0, 0.0),
-            Vector3::new(0.0, 0.0, 1.0),
-            Vector3::new(1.0, 0.0, 0.0),
-        )
-        .expect("valid PlaneSurface fixture"),
+    let plane = SurfaceGeometry::Solved(crate::test_support::plane_geometry(
+        [0.0, 0.0, 0.0],
+        [0.0, 0.0, 1.0],
+        [1.0, 0.0, 0.0],
     ));
     assert!(cylinder_from_complementary_outline_bounds(
         &plane,

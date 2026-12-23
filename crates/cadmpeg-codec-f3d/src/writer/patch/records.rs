@@ -19,6 +19,7 @@ use super::edits::{
 };
 use cadmpeg_asm::edit::AsmEditSet;
 use cadmpeg_asm::nurbs::reader::LEN_TO_MM;
+use cadmpeg_asm::sab::Record;
 
 const EPS_RECORDS_LINE_SCALAR_COUNT_E9: f64 = 1.0e-9;
 
@@ -77,10 +78,10 @@ pub(super) fn patch_lost_edge_references(
             reference.class_tag.as_bytes(),
             "lost-edge class tag",
         )?;
-        patch_u32_at(
+        patch_bytes_at(
             bytes,
             reference.record_index_offset(),
-            reference.record_index,
+            &reference.record_index.to_le_bytes(),
             "lost-edge record index",
         )?;
     }
@@ -150,7 +151,7 @@ pub(super) fn patch_act_links(
                 "ACT registry flag",
             ),
         ] {
-            patch_u32_at(bytes, offset, value, field)?;
+            patch_bytes_at(bytes, offset, &value.to_le_bytes(), field)?;
         }
         patch_utf16_if_changed(
             bytes,
@@ -233,32 +234,22 @@ pub(super) fn patch_entity_headers(
 ) -> Result<(), CodecError> {
     for edit in edits {
         if let Some(reference) = &edit.record_reference {
-            patch_u32_at(
+            patch_bytes_at(
                 bytes,
                 reference.offset,
-                reference.value,
+                &reference.value.to_le_bytes(),
                 "entity-header record reference",
             )?;
         }
         for reference in &edit.references {
-            patch_u32_at(
+            patch_bytes_at(
                 bytes,
                 reference.offset,
-                reference.value,
+                &reference.value.to_le_bytes(),
                 "entity-header child reference",
             )?;
         }
     }
-    Ok(())
-}
-
-fn patch_u32_at(bytes: &mut [u8], offset: u64, value: u32, field: &str) -> Result<(), CodecError> {
-    let start = usize::try_from(offset)
-        .map_err(|_| CodecError::malformed(format_args!("{field} offset exceeds address space")))?;
-    bytes
-        .get_mut(start..start + 4)
-        .ok_or_else(|| CodecError::malformed(format_args!("{field} is truncated")))?
-        .copy_from_slice(&value.to_le_bytes());
     Ok(())
 }
 
@@ -292,19 +283,30 @@ pub(super) fn patch_body_members(
 
 pub(super) fn patch_body_visibilities(
     bytes: &mut [u8],
-    edits: &[(u64, bool)],
+    edits: &[super::edits::BodyVisibilityEdit],
 ) -> Result<(), CodecError> {
-    for &(offset, visible) in edits {
-        let at = usize::try_from(offset).map_err(|_| {
-            CodecError::Malformed("body-visibility offset exceeds address space".into())
-        })?;
-        let flag = bytes
-            .get_mut(at)
-            .filter(|flag| **flag <= 1)
-            .ok_or_else(|| {
-                CodecError::Malformed("body-visibility flag is missing or invalid".into())
+    for edit in edits {
+        // A shown body needs both flags. A settled display flag alone hides one.
+        let node = (edit.hidden_flag, !edit.visible);
+        let flags = match edit.display {
+            Some(display) if edit.visible || !display.is_settled() => {
+                vec![node, (display.flag_offset, edit.visible)]
+            }
+            Some(display) => vec![(display.flag_offset, false)],
+            None => vec![node],
+        };
+        for (offset, value) in flags {
+            let at = usize::try_from(offset).map_err(|_| {
+                CodecError::Malformed("body-visibility offset exceeds address space".into())
             })?;
-        *flag = u8::from(!visible);
+            let flag = bytes
+                .get_mut(at)
+                .filter(|flag| **flag <= 1)
+                .ok_or_else(|| {
+                    CodecError::Malformed("body-visibility flag is missing or invalid".into())
+                })?;
+            *flag = u8::from(value);
+        }
     }
     Ok(())
 }
@@ -325,45 +327,59 @@ pub(super) fn patch_design_body_keys(
     Ok(())
 }
 
-pub(super) fn patch_body_native_keys(
+/// Applies `patch` to the record of each edit. `family` names the edit in the
+/// refusal for a missing record.
+fn patch_asm_records<T>(
     bytes: &mut [u8],
-    edits: &BTreeMap<usize, i64>,
+    edits: &BTreeMap<usize, T>,
+    family: &str,
+    patch: impl Fn(&mut [u8], &AsmEditSet, &Record, usize, &T) -> Result<(), CodecError>,
 ) -> Result<(), CodecError> {
     if edits.is_empty() {
         return Ok(());
     }
     AsmEditSet::apply(bytes, |bytes, asm_edits| {
-        for (record_index, key) in edits {
+        for (record_index, edit) in edits {
             let record = asm_edits.record(*record_index).ok_or_else(|| {
                 CodecError::malformed(format_args!(
-                    "F3D body-key record {record_index} is missing"
+                    "F3D {family} record {record_index} is missing"
                 ))
             })?;
+            patch(bytes, asm_edits, record, *record_index, edit)?;
+        }
+        Ok(())
+    })
+}
+
+pub(super) fn patch_body_native_keys(
+    bytes: &mut [u8],
+    edits: &BTreeMap<usize, i64>,
+) -> Result<(), CodecError> {
+    patch_asm_records(
+        bytes,
+        edits,
+        "body-key",
+        |bytes, asm_edits, record, record_index, key| {
             if record.head() != "body" {
                 return Err(CodecError::malformed(format_args!(
                     "F3D body-key record {record_index} is not a body"
                 )));
             }
             asm_edits.patch_integer_field(bytes, record, 1, 0x04, *key)?;
-        }
-        Ok(())
-    })
+            Ok(())
+        },
+    )
 }
 
 pub(super) fn patch_transform_hints(
     bytes: &mut [u8],
     edits: &BTreeMap<usize, [bool; 3]>,
 ) -> Result<(), CodecError> {
-    if edits.is_empty() {
-        return Ok(());
-    }
-    AsmEditSet::apply(bytes, |bytes, asm_edits| {
-        for (record_index, flags) in edits {
-            let record = asm_edits.record(*record_index).ok_or_else(|| {
-                CodecError::malformed(format_args!(
-                    "F3D transform-hint record {record_index} is missing"
-                ))
-            })?;
+    patch_asm_records(
+        bytes,
+        edits,
+        "transform-hint",
+        |bytes, asm_edits, record, record_index, flags| {
             if !record.name.ends_with("transform") {
                 return Err(CodecError::malformed(format_args!(
                     "F3D transform-hint record {record_index} is {}, not a transform",
@@ -373,25 +389,20 @@ pub(super) fn patch_transform_hints(
             for (index, flag) in (5usize..=7).zip(flags) {
                 asm_edits.patch_boolean_field(bytes, record, index, *flag)?;
             }
-        }
-        Ok(())
-    })
+            Ok(())
+        },
+    )
 }
 
 pub(super) fn patch_tolerant_coedge_parameters(
     bytes: &mut [u8],
     edits: &BTreeMap<usize, [f64; 2]>,
 ) -> Result<(), CodecError> {
-    if edits.is_empty() {
-        return Ok(());
-    }
-    AsmEditSet::apply(bytes, |bytes, asm_edits| {
-        for (record_index, range) in edits {
-            let record = asm_edits.record(*record_index).ok_or_else(|| {
-                CodecError::malformed(format_args!(
-                    "F3D tolerant-coedge record {record_index} is missing"
-                ))
-            })?;
+    patch_asm_records(
+        bytes,
+        edits,
+        "tolerant-coedge",
+        |bytes, asm_edits, record, record_index, range| {
             if record.head() != "tcoedge" {
                 return Err(CodecError::malformed(format_args!(
                     "F3D tolerant-coedge record {record_index} is {}",
@@ -402,23 +413,20 @@ pub(super) fn patch_tolerant_coedge_parameters(
                 let offset = asm_edits.required_payload_field(bytes, record, index, 0x06)?;
                 AsmEditSet::patch_f64_payload(bytes, offset + 1, value)?;
             }
-        }
-        Ok(())
-    })
+            Ok(())
+        },
+    )
 }
 
 pub(super) fn patch_wire_topologies(
     bytes: &mut [u8],
     edits: &BTreeMap<usize, cadmpeg_asm::brep::records::WireSide>,
 ) -> Result<(), CodecError> {
-    if edits.is_empty() {
-        return Ok(());
-    }
-    AsmEditSet::apply(bytes, |bytes, asm_edits| {
-        for (record_index, side) in edits {
-            let record = asm_edits.record(*record_index).ok_or_else(|| {
-                CodecError::malformed(format_args!("F3D wire record {record_index} is missing"))
-            })?;
+    patch_asm_records(
+        bytes,
+        edits,
+        "wire",
+        |bytes, asm_edits, record, record_index, side| {
             if record.head() != "wire" {
                 return Err(CodecError::malformed(format_args!(
                     "F3D wire record {record_index} is {}",
@@ -427,25 +435,20 @@ pub(super) fn patch_wire_topologies(
             }
             let is_in = matches!(side, cadmpeg_asm::brep::records::WireSide::In);
             asm_edits.patch_boolean_field(bytes, record, 7, is_in)?;
-        }
-        Ok(())
-    })
+            Ok(())
+        },
+    )
 }
 
 pub(super) fn patch_edge_ownerships(
     bytes: &mut [u8],
     edits: &BTreeMap<usize, i64>,
 ) -> Result<(), CodecError> {
-    if edits.is_empty() {
-        return Ok(());
-    }
-    AsmEditSet::apply(bytes, |bytes, asm_edits| {
-        for (record_index, owner) in edits {
-            let record = asm_edits.record(*record_index).ok_or_else(|| {
-                CodecError::malformed(format_args!(
-                    "F3D edge-ownership record {record_index} is missing"
-                ))
-            })?;
+    patch_asm_records(
+        bytes,
+        edits,
+        "edge-ownership",
+        |bytes, asm_edits, record, record_index, owner| {
             if !matches!(record.head(), "edge" | "tedge") {
                 return Err(CodecError::malformed(format_args!(
                     "F3D edge-ownership record {record_index} is {}",
@@ -453,9 +456,9 @@ pub(super) fn patch_edge_ownerships(
                 )));
             }
             asm_edits.patch_integer_field(bytes, record, 7, 0x0c, *owner)?;
-        }
-        Ok(())
-    })
+            Ok(())
+        },
+    )
 }
 
 pub(super) fn patch_construction_recipes(

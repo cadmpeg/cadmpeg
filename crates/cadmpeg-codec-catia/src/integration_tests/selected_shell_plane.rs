@@ -1,5 +1,7 @@
 use crate::layout::b5_plane_payload;
-use cadmpeg_ir::topology::Sense;
+use crate::test_support::test_b5::append_b5_record;
+use cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange;
+use cadmpeg_ir::topology::{PcurveUse, Sense};
 
 use super::{assert_valid, decode};
 use crate::test_support::test_container::{
@@ -51,23 +53,12 @@ fn baseline_source() -> Vec<u8> {
     standard_catpart_from_streams(&main, &surfaces)
 }
 
-fn record(bytes: &mut Vec<u8>, class: u8, identity: u32, payload: &[u8]) {
-    bytes.extend_from_slice(&[
-        0xb5,
-        0x03,
-        class,
-        u8::try_from(payload.len()).expect("short record"),
-    ]);
-    bytes.extend_from_slice(&identity.to_le_bytes());
-    bytes.extend_from_slice(payload);
-}
-
 fn selected_plane_source(ambiguous: bool, invalid_sign: bool, reverse_chart: bool) -> Vec<u8> {
     let (mut main, surfaces) = complete_streams();
-    record(&mut main, 0x65, 10, &[0x81, 0x8b, 0x05, 0x0d]);
-    record(&mut main, 0x60, 11, &[0x81, 0x8c]);
+    append_b5_record(&mut main, 0x65, 10, &[0x81, 0x8b, 0x05, 0x0d]);
+    append_b5_record(&mut main, 0x60, 11, &[0x81, 0x8c]);
     let sign = u8::from(!invalid_sign);
-    record(
+    append_b5_record(
         &mut main,
         0x61,
         12,
@@ -77,7 +68,7 @@ fn selected_plane_source(ambiguous: bool, invalid_sign: bool, reverse_chart: boo
         ],
     );
     for (face, carrier, terminal) in [(1, 30, 3), (2, 31, 5), (3, 32, 3), (4, 33, 3)] {
-        record(
+        append_b5_record(
             &mut main,
             0x5f,
             face,
@@ -122,15 +113,21 @@ fn selected_plane_source(ambiguous: bool, invalid_sign: bool, reverse_chart: boo
     ] {
         plane[offset..offset + 8].copy_from_slice(&1.0_f64.to_le_bytes());
     }
-    record(&mut main, 0x27, 31, &plane);
+    append_b5_record(&mut main, 0x27, 31, &plane);
     if ambiguous {
-        record(&mut main, 0x65, 13, &[0x81, 0x8b, 0x05, 0x0d]);
+        append_b5_record(&mut main, 0x65, 13, &[0x81, 0x8b, 0x05, 0x0d]);
     }
     standard_catpart_from_streams(&main, &surfaces)
 }
 
+fn traversed(pcurve: &PcurveUse) -> [f64; 2] {
+    pcurve
+        .parameter_range
+        .map_or([0.0, 1.0], DirectedParameterRange::endpoints)
+}
+
 #[test]
-fn selected_shell_plane_parity_changes_only_the_oriented_face_normal() {
+fn selected_shell_plane_parity_turns_the_face_and_its_boundary_component() {
     let baseline = decode(baseline_source());
     assert_eq!(baseline.ir().geometry.faces.len(), 4);
     for reverse_chart in [false, true] {
@@ -142,12 +139,31 @@ fn selected_shell_plane_parity_changes_only_the_oriented_face_normal() {
             .find(|face| face.id.as_str() == "catia:standard:face#1")
             .expect("plane face");
         assert_eq!(face.sense, Sense::Forward);
-        face.sense = if reverse_chart {
-            Sense::Reversed
-        } else {
-            Sense::Forward
-        };
-        assert_eq!(corrected.ir().geometry, expected);
+        if reverse_chart {
+            face.sense = Sense::Reversed;
+        }
+        let mut geometry = corrected.ir().geometry.clone();
+        for (side, before) in geometry.coedges.iter_mut().zip(&expected.coedges) {
+            assert_eq!(side.sense != before.sense, reverse_chart);
+            side.sense = before.sense;
+            for (use_, before) in side.pcurves.iter_mut().zip(&before.pcurves) {
+                let mut range = traversed(before);
+                if reverse_chart {
+                    range.reverse();
+                }
+                assert_eq!(traversed(use_), range);
+                use_.parameter_range = before.parameter_range;
+            }
+        }
+        for (loop_, before) in geometry.loops.iter_mut().zip(&expected.loops) {
+            let mut sides = loop_.coedges().to_vec();
+            if reverse_chart {
+                sides.reverse();
+            }
+            assert_eq!(sides, before.coedges());
+            loop_.boundary = before.boundary.clone();
+        }
+        assert_eq!(geometry, expected);
         assert_eq!(corrected.ir().model, baseline.ir().model);
         assert_valid(&corrected);
     }

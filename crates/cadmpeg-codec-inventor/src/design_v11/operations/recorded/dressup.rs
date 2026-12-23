@@ -20,19 +20,6 @@ use crate::feature::operation::operands::{
 
 use super::super::{selections, swept, Projected};
 
-fn controls() -> new::BlendControls {
-    new::BlendControls {
-        corner_style: None,
-        corners: Vec::new(),
-        limits: Vec::new(),
-        keep: None,
-        transitions: Vec::new(),
-        overflow: None,
-        keep_features: None,
-        round_corners: None,
-    }
-}
-
 /// A wall whose side the record does not state.
 fn wall(thickness: PositiveLength) -> Thickness {
     Thickness::OneSide {
@@ -49,7 +36,29 @@ pub(super) fn fillet(sets: &[FilletSet]) -> Projected<FeatureOperation> {
                 Ok(new::FilletSet::Edges {
                     edges: selections::edges(&set.edges)?,
                     section: new::FilletSection {
-                        size: Some(new::FilletSize::Radius(Dimension::Literal(set.radius))),
+                        size: Some(if set.stations.is_empty() {
+                            new::FilletSize::Radius(Dimension::Literal(set.radius))
+                        } else {
+                            let mut points = Vec::new();
+                            for (point, radius, _) in &set.stations {
+                                points.push(new::ValueStation {
+                                    at: new::StationAt::Point(Construction::<kinds::Point> {
+                                        resolved: Some(*point),
+                                        inputs: Vec::new(),
+                                        after: Vec::new(),
+                                        solution: None,
+                                        mode: None,
+                                        resolved_in: BTreeMap::default(),
+                                    }),
+                                    value: Some(Dimension::Literal(*radius)),
+                                });
+                            }
+                            new::FilletSize::Variable(new::Stations {
+                                points,
+                                law: None,
+                                chain_start: None,
+                            })
+                        }),
                         profile: None,
                         weight: None,
                     },
@@ -58,7 +67,7 @@ pub(super) fn fillet(sets: &[FilletSet]) -> Projected<FeatureOperation> {
                 })
             })
             .collect::<Projected<_>>()?,
-        controls: controls(),
+        controls: new::BlendControls::default(),
         native_options: BTreeMap::default(),
         source_settings: BTreeMap::default(),
     })))
@@ -127,7 +136,7 @@ pub(super) fn chamfer(
             flip,
             measure: None,
         }],
-        controls: controls(),
+        controls: new::BlendControls::default(),
         native_options: BTreeMap::default(),
         source_settings: BTreeMap::default(),
     })))

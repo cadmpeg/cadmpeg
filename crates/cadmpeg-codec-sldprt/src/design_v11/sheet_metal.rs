@@ -10,7 +10,7 @@ use cadmpeg_ir::design::feature::{Feature, FeatureOperation, OperationFamily};
 use cadmpeg_ir::design::ids::SheetMetalRuleId;
 use cadmpeg_ir::design::ids::{FeatureId, ParameterId};
 use cadmpeg_ir::design::ops::sheet_metal::{
-    BendAllowance, BendSpec, SheetMetal, SheetMetalKind, SheetMetalRule,
+    BendAllowance, BendSpec, RadiusSide, SheetMetal, SheetMetalKind, SheetMetalRule,
 };
 use cadmpeg_ir::design::ops::sketch::{Sketch, SpatialSketch};
 use cadmpeg_ir::design::options::{NativeOption, NativeOptions};
@@ -33,6 +33,45 @@ use crate::resolved_features::conversions::Conversion;
 use crate::resolved_features::edge_flanges::EdgeFlange;
 use crate::resolved_features::sheet_classes::{BODY_CLASS, TEMPLATE_CLASS};
 use crate::resolved_features::template_dimensions::{same_length, TemplateDimensions};
+
+/// The position in `features` of the feature that the record `native_ref`
+/// names, when its operation is still native.
+pub(super) fn native_position(features: &[Feature], native_ref: &str) -> Option<usize> {
+    features
+        .iter()
+        .position(|feature| {
+            feature
+                .native_ref
+                .as_ref()
+                .map(cadmpeg_ir::ids::Identity::as_str)
+                == Some(native_ref)
+        })
+        .filter(|&at| {
+            matches!(
+                features[at].definition.operation,
+                FeatureOperation::Native { .. }
+            )
+        })
+}
+
+/// Restate a native `operation` as a sheet-metal one of `kind` that keeps its
+/// native values. `false` for another operation.
+pub(super) fn restate_native(operation: &mut FeatureOperation, kind: SheetMetalKind) -> bool {
+    let FeatureOperation::Native {
+        native_options,
+        source_settings,
+        ..
+    } = operation
+    else {
+        return false;
+    };
+    *operation = FeatureOperation::SheetMetal(Box::new(SheetMetal {
+        kind,
+        native_options: std::mem::take(native_options),
+        source_settings: std::mem::take(source_settings),
+    }));
+    true
+}
 
 /// What the sheet-metal features are typed from besides the timeline.
 #[derive(Default)]
@@ -120,7 +159,7 @@ fn project_templates(features: &mut [Feature], rules: &[SheetMetalRule]) -> Vec<
             source_settings,
         }));
         notes.push(SldprtLossCode::DesignSheetTemplateFieldsUnread.note(
-            "the sheet-metal template retains body selection, bend radius side, relief and remaining settings in its native record",
+            "the sheet-metal template retains body selection, relief and remaining settings in its native record",
         ));
     }
     notes
@@ -368,8 +407,9 @@ pub(super) fn rules(
                 name: None,
                 thickness: thickness.map(Dimension::Parameter),
                 bend: BendSpec {
+                    // `D1` is the inner radius (sldprt.md §2, sheet metal).
+                    radius_side: radius.is_some().then_some(RadiusSide::Inside),
                     radius: radius.map(Dimension::Parameter),
-                    radius_side: None,
                     relief: None,
                 },
                 allowance,
@@ -592,42 +632,27 @@ mod tests {
     use crate::history::project::neutral_feature_id;
     use crate::records::{Feature as Record, FeatureHistory, FeatureSource};
     use crate::resolved_features::template_dimensions::TemplateDimensions;
+    use crate::test_support::history::bare_feature;
     use cadmpeg_core::text::NonBlankString;
     use cadmpeg_ir::design::feature::{
         Feature, FeatureDefinition, FeatureOperation, OperationFamily,
     };
     use cadmpeg_ir::design::ids::FeatureId;
-    use std::collections::{BTreeMap, HashMap};
+    use std::collections::HashMap;
 
     fn record(id: u32, source: u32, kind: &str, class: Option<&str>) -> Record {
         Record {
-            id: format!("sldprt:history:feature#{id}"),
-            parent: "history".into(),
-            xml_tag: "Feature".into(),
-            tree_parent: None,
             source_id: FeatureSource::try_from(source.to_string().as_str()).ok(),
             ordinal: id,
             name: format!("Name{id}"),
             kind: kind.into(),
             input_class: class.map(str::to_owned),
-            suppressed: false,
-            parameters: BTreeMap::new(),
-            dimension_properties: BTreeMap::new(),
-            properties: BTreeMap::new(),
-            text: None,
-            content: Vec::new(),
+            ..bare_feature(&format!("sldprt:history:feature#{id}"))
         }
     }
 
     fn history(features: Vec<Record>) -> [FeatureHistory; 1] {
-        [FeatureHistory {
-            id: "history".into(),
-            part_name: None,
-            properties: BTreeMap::new(),
-            content: Vec::new(),
-            configurations: Vec::new(),
-            features,
-        }]
+        [crate::test_support::history::history(features)]
     }
 
     fn id(record: u32) -> FeatureId {

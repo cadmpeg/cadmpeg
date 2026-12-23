@@ -2,6 +2,7 @@
 //! Lower complete zero-entity endpoint relations into neutral B-rep topology.
 
 use cadmpeg_core::decode::{u64_from_index, WorkBudget};
+use cadmpeg_ir::eval::nurbs_domain_knots;
 
 use std::collections::{HashMap, HashSet};
 
@@ -1037,12 +1038,8 @@ fn pcurve_parameter_range(pcurve: &PcurveGeometry) -> Option<[f64; 2]> {
     let PcurveGeometry::Nurbs { nurbs } = pcurve else {
         return None;
     };
-    let degree = usize::try_from(nurbs.degree()).ok()?;
-    let range = [
-        *nurbs.knots().get(degree)?,
-        *nurbs.knots().get(nurbs.pole_rows().count())?,
-    ];
-    (range[0] < range[1]).then_some(range)
+    nurbs_domain_knots(nurbs.degree(), nurbs.knots(), nurbs.pole_rows().count())
+        .filter(|[lower, upper]| lower < upper)
 }
 
 fn curve_orientation(
@@ -1499,10 +1496,8 @@ mod tests {
             Point3::new(0.0, 1.0, 0.0),
         ];
         let mut runs = vec![run(10, 1, points, false), run(11, 4, points, true)];
-        runs[1].supports[1].model_parameters = Some(crate::test_support::test_b5::finite_pair([
-            0.0,
-            std::f64::consts::FRAC_PI_2,
-        ]));
+        runs[1].supports[1].model_parameters =
+            Some(crate::test_support::test_b5::finite_pair([0.0, 2.0]));
         let curve_ids = runs
             .iter()
             .flat_map(|run| run.supports.iter())
@@ -1534,15 +1529,14 @@ mod tests {
                     .expect("test endpoints")
                     .map(FinitePoint3::get);
                 let geometry = if support.record_ordinal == 5 {
-                    CurveGeometry::Solved(SolvedCurveGeometry::Ellipse(
-                        cadmpeg_ir::geometry::analytic::EllipseCurve::try_new(
-                            points[0],
-                            Vector3::new(0.0, 0.0, 1.0),
-                            Vector3::new(1.0, 0.0, 0.0),
-                            1.0,
-                            1.0,
+                    CurveGeometry::Solved(SolvedCurveGeometry::Parabola(
+                        cadmpeg_ir::geometry::analytic::ParabolaCurve::try_new(
+                            points[1],
+                            Vector3::new(0.0, 0.0, -1.0),
+                            Vector3::new(-1.0, 0.0, 0.0),
+                            0.25,
                         )
-                        .expect("valid EllipseCurve fixture"),
+                        .expect("valid ParabolaCurve fixture"),
                     ))
                 } else {
                     CurveGeometry::Solved(SolvedCurveGeometry::Line(

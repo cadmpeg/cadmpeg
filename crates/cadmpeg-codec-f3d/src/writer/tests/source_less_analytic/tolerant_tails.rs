@@ -1,15 +1,61 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Tolerant edge and vertex tails through a write and decode cycle.
 
-use std::io::Cursor;
-
-use cadmpeg_ir::codec::{Codec, DecodeOptions};
+use cadmpeg_asm::brep::records::{EvaluatedToleranceSlot, TolerantVertexTail};
+use cadmpeg_ir::ids::VertexId;
 
 use super::finite_tolerance_pair;
-use crate::test_support::native_fixture::{f3d_native, f3d_native_mut, TestEncode};
+use crate::test_support::native_fixture::{decode_full, f3d_native, f3d_native_mut, TestEncode};
+use crate::test_support::round_trip::{decode_full_smbh, into_source_less};
 use crate::test_support::smbh_geometry_fixture::synthetic_geometry_smbh;
-use crate::test_support::zip_fixture::f3d_with_smbh;
 use crate::F3dCodec;
+
+/// A tail of `vertex` with unset leading tolerances.
+fn vertex_tail(vertex: VertexId, evaluated_slot: EvaluatedToleranceSlot) -> TolerantVertexTail {
+    TolerantVertexTail {
+        source_namespace: cadmpeg_asm::brep::records::identity::NativeRecordNamespace::new(
+            crate::ids::ID_FORMAT,
+        ),
+        vertex,
+        record_index: 0,
+        leading_tolerances: finite_tolerance_pair([-1.0, -1.0]),
+        evaluated_slot,
+    }
+}
+
+/// Writes the generated triangle with a vertex tail of `evaluated_slot` and no
+/// neutral tolerance, decodes it, asserts that the vertex of the tail keeps no
+/// tolerance, and returns the decoded tail.
+#[track_caller]
+fn round_trip_without_tolerance(
+    evaluated_slot: EvaluatedToleranceSlot,
+    encode_context: &str,
+) -> TolerantVertexTail {
+    let mut source_less = into_source_less(decode_full_smbh(&synthetic_geometry_smbh()));
+    let tolerant_vertex = source_less.geometry.vertices[0].id.clone();
+    assert_eq!(source_less.geometry.vertices[0].tolerance, None);
+    f3d_native_mut(&mut source_less).tolerant_vertex_tails =
+        vec![vertex_tail(tolerant_vertex, evaluated_slot)];
+    let mut encoded = Vec::new();
+    F3dCodec
+        .encode(&source_less, &mut encoded)
+        .expect(encode_context);
+    let round_trip = decode_full(&encoded);
+    let vertex = round_trip
+        .ir()
+        .geometry
+        .vertices
+        .iter()
+        .find(|vertex| {
+            f3d_native(round_trip.ir())
+                .tolerant_vertex_tails
+                .iter()
+                .any(|tail| tail.vertex == vertex.id)
+        })
+        .expect("tolerant vertex survives");
+    assert_eq!(vertex.tolerance, None);
+    f3d_native(round_trip.ir()).tolerant_vertex_tails[0].clone()
+}
 
 #[test]
 fn tolerant_edge_and_vertex_tails_round_trip_all_trailing_forms() {
@@ -23,19 +69,7 @@ fn tolerant_edge_and_vertex_tails_round_trip_all_trailing_forms() {
         (Some(2), Some(2)),
         (None, None),
     ] {
-        let source = f3d_with_smbh(&synthetic_geometry_smbh());
-        let decoded = F3dCodec
-            .decode(&mut Cursor::new(source), &DecodeOptions::default())
-            .expect("generated planar triangle decode");
-        let (mut source_less, _, _) = decoded.into_parts();
-        source_less.source = None;
-        source_less
-            .set_native_unknowns(
-                &cadmpeg_core::decode::test_support::service_decode_context(),
-                "f3d",
-                &[],
-            )
-            .unwrap();
+        let mut source_less = into_source_less(decode_full_smbh(&synthetic_geometry_smbh()));
         source_less.geometry.vertices[0].tolerance = Some(
             cadmpeg_ir::scalar::PositiveLength::new(0.025).expect("positive finite tolerance"),
         );
@@ -46,17 +80,12 @@ fn tolerant_edge_and_vertex_tails_round_trip_all_trailing_forms() {
         let tolerant_edge = source_less.geometry.edges[0].id.clone();
         {
             let mut native = f3d_native_mut(&mut source_less);
-            native.tolerant_vertex_tails = vec![cadmpeg_asm::brep::records::TolerantVertexTail {
-                source_namespace: cadmpeg_asm::brep::records::identity::NativeRecordNamespace::new(
-                    crate::ids::ID_FORMAT,
-                ),
-                vertex: tolerant_vertex,
-                record_index: 0,
-                leading_tolerances: finite_tolerance_pair([-1.0, -1.0]),
-                evaluated_slot: cadmpeg_asm::brep::records::EvaluatedToleranceSlot::Evaluated {
+            native.tolerant_vertex_tails = vec![vertex_tail(
+                tolerant_vertex,
+                EvaluatedToleranceSlot::Evaluated {
                     trailing: vertex_trailing,
                 },
-            }];
+            )];
             native.tolerant_edge_tails = vec![cadmpeg_asm::brep::records::TolerantEdgeTail {
                 source_namespace: cadmpeg_asm::brep::records::identity::NativeRecordNamespace::new(
                     crate::ids::ID_FORMAT,
@@ -71,9 +100,7 @@ fn tolerant_edge_and_vertex_tails_round_trip_all_trailing_forms() {
         F3dCodec
             .encode(&source_less, &mut encoded)
             .expect("tolerant tail encode");
-        let round_trip = F3dCodec
-            .decode(&mut Cursor::new(encoded), &DecodeOptions::default())
-            .expect("tolerant tail round trip");
+        let round_trip = crate::test_support::native_fixture::decode_full(&encoded);
         assert_eq!(
             f3d_native(round_trip.ir()).tolerant_edge_tails[0].entity_revision,
             22800
@@ -96,59 +123,13 @@ fn an_unset_tolerant_vertex_sentinel_round_trips_without_a_neutral_tolerance() {
     // The `-1` unset evaluated slot is a marker rather than a length: the
     // neutral vertex carries no tolerance, the native tail keeps the unset
     // fact, and generation writes the sentinel back into a tvertex record.
-    let source = f3d_with_smbh(&synthetic_geometry_smbh());
-    let decoded = F3dCodec
-        .decode(&mut Cursor::new(source), &DecodeOptions::default())
-        .expect("generated planar triangle decode");
-    let (mut source_less, _, _) = decoded.into_parts();
-    source_less.source = None;
-    source_less
-        .set_native_unknowns(
-            &cadmpeg_core::decode::test_support::service_decode_context(),
-            "f3d",
-            &[],
-        )
-        .unwrap();
-    let tolerant_vertex = source_less.geometry.vertices[0].id.clone();
-    assert_eq!(source_less.geometry.vertices[0].tolerance, None);
-    {
-        let mut native = f3d_native_mut(&mut source_less);
-        native.tolerant_vertex_tails = vec![cadmpeg_asm::brep::records::TolerantVertexTail {
-            source_namespace: cadmpeg_asm::brep::records::identity::NativeRecordNamespace::new(
-                crate::ids::ID_FORMAT,
-            ),
-            vertex: tolerant_vertex,
-            record_index: 0,
-            leading_tolerances: finite_tolerance_pair([-1.0, -1.0]),
-            evaluated_slot: cadmpeg_asm::brep::records::EvaluatedToleranceSlot::Unset {
-                trailing: Some(0),
-            },
-        }];
-    }
-    let mut encoded = Vec::new();
-    F3dCodec
-        .encode(&source_less, &mut encoded)
-        .expect("unset tolerant vertex encode");
-    let round_trip = F3dCodec
-        .decode(&mut Cursor::new(encoded), &DecodeOptions::default())
-        .expect("unset tolerant vertex round trip");
-    let vertex = round_trip
-        .ir()
-        .geometry
-        .vertices
-        .iter()
-        .find(|vertex| {
-            f3d_native(round_trip.ir())
-                .tolerant_vertex_tails
-                .iter()
-                .any(|tail| tail.vertex == vertex.id)
-        })
-        .expect("tolerant vertex survives");
-    assert_eq!(vertex.tolerance, None);
-    let tail = &f3d_native(round_trip.ir()).tolerant_vertex_tails[0];
+    let tail = round_trip_without_tolerance(
+        EvaluatedToleranceSlot::Unset { trailing: Some(0) },
+        "unset tolerant vertex encode",
+    );
     assert_eq!(
         tail.evaluated_slot,
-        cadmpeg_asm::brep::records::EvaluatedToleranceSlot::Unset { trailing: Some(0) }
+        EvaluatedToleranceSlot::Unset { trailing: Some(0) }
     );
     assert_eq!(
         tail.leading_tolerances
@@ -156,63 +137,17 @@ fn an_unset_tolerant_vertex_sentinel_round_trips_without_a_neutral_tolerance() {
         [-1.0, -1.0]
     );
 }
+
 #[test]
 fn an_absent_tolerant_vertex_slot_round_trips_without_a_neutral_tolerance() {
     // A tvertex record that ends before the evaluated slot has no neutral
     // tolerance; the native tail keeps the absent fact and generation writes
     // only the leading slots back.
-    let source = f3d_with_smbh(&synthetic_geometry_smbh());
-    let decoded = F3dCodec
-        .decode(&mut Cursor::new(source), &DecodeOptions::default())
-        .expect("generated planar triangle decode");
-    let (mut source_less, _, _) = decoded.into_parts();
-    source_less.source = None;
-    source_less
-        .set_native_unknowns(
-            &cadmpeg_core::decode::test_support::service_decode_context(),
-            "f3d",
-            &[],
-        )
-        .unwrap();
-    let tolerant_vertex = source_less.geometry.vertices[0].id.clone();
-    assert_eq!(source_less.geometry.vertices[0].tolerance, None);
-    {
-        let mut native = f3d_native_mut(&mut source_less);
-        native.tolerant_vertex_tails = vec![cadmpeg_asm::brep::records::TolerantVertexTail {
-            source_namespace: cadmpeg_asm::brep::records::identity::NativeRecordNamespace::new(
-                crate::ids::ID_FORMAT,
-            ),
-            vertex: tolerant_vertex,
-            record_index: 0,
-            leading_tolerances: finite_tolerance_pair([-1.0, -1.0]),
-            evaluated_slot: cadmpeg_asm::brep::records::EvaluatedToleranceSlot::Absent {},
-        }];
-    }
-    let mut encoded = Vec::new();
-    F3dCodec
-        .encode(&source_less, &mut encoded)
-        .expect("absent tolerant vertex encode");
-    let round_trip = F3dCodec
-        .decode(&mut Cursor::new(encoded), &DecodeOptions::default())
-        .expect("absent tolerant vertex round trip");
-    let vertex = round_trip
-        .ir()
-        .geometry
-        .vertices
-        .iter()
-        .find(|vertex| {
-            f3d_native(round_trip.ir())
-                .tolerant_vertex_tails
-                .iter()
-                .any(|tail| tail.vertex == vertex.id)
-        })
-        .expect("tolerant vertex survives");
-    assert_eq!(vertex.tolerance, None);
-    let tail = &f3d_native(round_trip.ir()).tolerant_vertex_tails[0];
-    assert_eq!(
-        tail.evaluated_slot,
-        cadmpeg_asm::brep::records::EvaluatedToleranceSlot::Absent {}
+    let tail = round_trip_without_tolerance(
+        EvaluatedToleranceSlot::Absent {},
+        "absent tolerant vertex encode",
     );
+    assert_eq!(tail.evaluated_slot, EvaluatedToleranceSlot::Absent {});
     assert_eq!(tail.evaluated_slot.trailing(), None);
     assert_eq!(
         tail.leading_tolerances

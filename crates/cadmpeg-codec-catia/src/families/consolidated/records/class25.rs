@@ -7,8 +7,17 @@ use cadmpeg_ir::topology::IncreasingParameterInterval;
 use serde::{Deserialize, Serialize};
 
 use crate::wire::bytes::{allocation_reference, AllocationReferenceEncoding};
+use crate::wire::records::{ConsolidatedFamily, ConsolidatedRecord};
 
 use super::parameter_relation::{endpoints_agree, TargetSites};
+
+/// Whether `record` frames a class-25 parameter map.
+pub(crate) fn is_class25_record(record: &ConsolidatedRecord) -> bool {
+    matches!(
+        (record.family(), record.class()),
+        (ConsolidatedFamily::A | ConsolidatedFamily::B, 0x23 | 0x25)
+    )
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(try_from = "u16", into = "u16")]
@@ -144,8 +153,8 @@ pub(crate) enum Class25SourceRelation {
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub(crate) struct Class25ParameterMap {
-    pub(crate) source_operand: Class25Operand,
     pub(crate) target_operand: Class25Operand,
+    pub(crate) source_operand: Class25Operand,
     pub(crate) selector: Class25Selector,
     pub(crate) target_range: IncreasingParameterInterval,
     pub(crate) accuracy: Class25Accuracy,
@@ -177,8 +186,8 @@ fn parse_with_limit(
         return None;
     }
     let mut at = 1;
-    let source_operand = allocation_reference(payload, &mut at)?;
     let target_operand = allocation_reference(payload, &mut at)?;
+    let source_operand = allocation_reference(payload, &mut at)?;
     let lead = *payload.get(at)?;
     if !matches!(lead, 0x0a | 0x0b) {
         return None;
@@ -278,8 +287,22 @@ fn parse_with_limit(
         _ => return None,
     };
     let accuracy = if lead == 0x0a {
+        const FIT_TOLERANCE_RELATIVE_ROUNDING: f64 = 1.0e-12;
         let fit_tolerance = NonNegativeReal::new(view.f64_le()?)?;
-        if fit_tolerance.get() < signed.get().abs() {
+        let source_mag = match &source {
+            Class25SourceRelation::Absent => 0.0,
+            Class25SourceRelation::Affine { range, .. }
+            | Class25SourceRelation::Sampled { range, .. } => {
+                range.lower().abs().max(range.upper().abs())
+            }
+        };
+        let rounding = FIT_TOLERANCE_RELATIVE_ROUNDING
+            * target_range
+                .lower()
+                .abs()
+                .max(target_range.upper().abs())
+                .max(source_mag);
+        if fit_tolerance.get() + rounding < signed.get().abs() {
             return None;
         }
         Class25Accuracy::Fitted {
@@ -295,13 +318,13 @@ fn parse_with_limit(
         }
     };
     view.is_empty().then_some(Class25ParameterMap {
-        source_operand: Class25Operand {
-            value: source_operand.value,
-            encoding: source_operand.encoding,
-        },
         target_operand: Class25Operand {
             value: target_operand.value,
             encoding: target_operand.encoding,
+        },
+        source_operand: Class25Operand {
+            value: source_operand.value,
+            encoding: source_operand.encoding,
         },
         selector,
         target_range,

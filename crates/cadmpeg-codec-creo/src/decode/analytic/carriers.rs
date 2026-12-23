@@ -767,18 +767,23 @@ pub(in crate::decode) fn retain_unresolved_surface_carriers(
     }
     let mut curve_ids =
         ExactIdPositions::new(ir.geometry.curves.iter().map(|curve| curve.id.as_str()));
-    for row in crate::identity::uniquely_identified_rows(&scan.curves.topology_rows, |row| row.id) {
-        let id =
-            crate::identity::compose_checked::<CurveId>(&crate::identity::VISIBGEOM_CURVE, row.id)?;
+    let joined_topology_rows: Vec<_> = scan.curves.joined_topology_rows().cloned().collect();
+    for row in crate::identity::uniquely_identified_rows(&joined_topology_rows, |row| row.id) {
+        let (curve_namespace, section_name) = scan.curves.curve_namespace(row.id);
+        let id = crate::identity::compose_checked::<CurveId>(curve_namespace, row.id)?;
         if curve_ids.contains(id.as_str()) {
             continue;
         }
         annotate(
             annotations,
             &id,
-            "VisibGeom",
+            section_name,
             cadmpeg_core::decode::u64_from_index(row.offset),
-            "unresolved_visible_curve_carrier",
+            if section_name == "NovisGeom" {
+                "unresolved_nonvisible_curve_carrier"
+            } else {
+                "unresolved_visible_curve_carrier"
+            },
             Exactness::Unknown,
         )?;
         ctx.charge_entities(1, "admit Creo model curves")?;
@@ -796,7 +801,7 @@ pub(in crate::decode) fn retain_unresolved_surface_carriers(
                     geometry_role: None,
                     format: cadmpeg_ir::codec_id!("creo"),
                     object_id: crate::identity::source_object_id_checked(format_args!(
-                        "VisibGeom:{}",
+                        "{section_name}:{}",
                         row.id
                     ))?,
                     instance_path: Vec::new(),
@@ -1461,19 +1466,14 @@ pub(in crate::decode) fn periodic_twin_partners(scan: &ContainerScan) -> BTreeMa
 #[cfg(test)]
 mod namespace_tests {
     use super::native_face_orientations;
+    use crate::test_support::surface_row;
 
     #[test]
     fn periodic_twin_partner_follows_a_constant_u_seam() {
         let mut scan = crate::test_support::empty_container_scan();
-        scan.surfaces.rows.push(crate::surface::SurfaceRow {
-            id: 2,
-            kind: crate::surface::SurfaceKind::Cylinder,
-            feature_id: 1,
-            reversed: false,
-            boundary_type: crate::surface::BoundaryType::Code00,
-            next_surface: 0,
-            offset: 0,
-        });
+        scan.surfaces
+            .rows
+            .push(surface_row(2, crate::surface::SurfaceKind::Cylinder, 1, 0));
         scan.curves
             .topology_rows
             .push(crate::curve::CurveTopologyRow {

@@ -16,14 +16,13 @@ use cadmpeg_ir::design::ops::swept::{Guide, Loft, LoftShape, Section, SectionFor
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::report::loss::LossNote;
 
-use crate::extents::{double_slot, is, output, profile_selection, slot, PART_CLASS};
-use crate::features::{feature_id, function_span, Kind, Listed};
+use crate::extents::{double_slot, is, output, profile_selection, slot};
+use crate::features::{feature_id, part_functions, Listed};
 use crate::layout::loft_slots;
 use crate::loss::SolidEdgeLossCode;
 use crate::psm::{Cluster, Object, TypeTable};
-use crate::sketches::{
-    loft_guide_words, loft_section_words, stated_sketch, LOFT_FUNCTION, LOFT_SECTION_STRIDE,
-};
+use crate::sketches::loft_guides::loft_guides;
+use crate::sketches::{loft_section_words, stated_sketch, LOFT_FUNCTION, LOFT_SECTION_STRIDE};
 
 /// The fewest sections a loft has.
 const MIN_SECTIONS: usize = 2;
@@ -85,6 +84,7 @@ fn loft(
     owner: &FeatureId,
     object: &Object<'_>,
     end: usize,
+    losses: &mut Vec<LossNote>,
 ) -> Result<FeatureOperation, String> {
     let mut sections = Vec::new();
     for word in loft_section_words(cluster, types, object, end) {
@@ -106,14 +106,21 @@ fn loft(
         ));
     }
     let mut guides = Vec::new();
-    for word in loft_guide_words(cluster, types, object, end, sections.len()) {
-        let profile = word.map_err(|()| "a guide slot names no profile".to_owned())?;
+    let stored = loft_guides(cluster, types, object, end, sections.len());
+    for word in stored.words {
+        let profile = word.map_err(|()| "the guide list does not read".to_owned())?;
         let sketch = stated_sketch(ir, owner, profile, "guide")?;
         guides.push(Guide {
             path: profile_selection(&sketch)?,
             tangency: None,
             influence: None,
         });
+    }
+    if stored.assumed {
+        losses.push(SolidEdgeLossCode::FeatureLoftGuidesAssumed.note(format!(
+            "loft feature object {:#x}: the profiles that an operand list after the sections names are assumed to be guide curves",
+            object.id
+        )));
     }
     let closed = closed(cluster, types, object, end, sections.len()).map(Dimension::Literal);
     Ok(FeatureOperation::Loft(Box::new(Loft {
@@ -151,24 +158,11 @@ pub(crate) fn project(
     ir: &mut CadIr,
     losses: &mut Vec<LossNote>,
 ) {
-    for entry in listed {
-        let Kind::Function(Some(function)) = &entry.kind else {
-            continue;
-        };
-        if function != LOFT_FUNCTION {
-            continue;
-        }
-        let Some(object) = cluster.object(entry.object) else {
-            continue;
-        };
-        if types.class_name(object.form, object.flags) != Some(PART_CLASS) {
-            continue;
-        }
-        let Some((_, end)) = function_span(&object) else {
-            continue;
-        };
-        let id = feature_id(entry.object);
-        match loft(cluster, types, ir, &id, &object, end) {
+    for (object_id, function, object, end) in
+        part_functions(cluster, types, listed, |function| function == LOFT_FUNCTION)
+    {
+        let id = feature_id(object_id);
+        match loft(cluster, types, ir, &id, &object, end, losses) {
             Ok(operation) => {
                 let extent_unread = matches!(&operation, FeatureOperation::Loft(loft)
                     if loft.shape.closed.is_none()
@@ -181,16 +175,14 @@ pub(crate) fn project(
                 }
                 if extent_unread {
                     losses.push(SolidEdgeLossCode::FeatureExtentUnread.note(format!(
-                        "the extent objects of loft feature object {:#x} state neither an open \
-                         nor a closed loft",
-                        entry.object
+                        "the extent objects of loft feature object {object_id:#x} state neither an open \
+                         nor a closed loft"
                     )));
                 }
             }
             Err(reason) => losses.push(SolidEdgeLossCode::FeatureExtentUnread.note(format!(
-                "the loft of feature object {:#x} ({function}) does not read: {reason}; the \
-                 feature stays unresolved",
-                entry.object
+                "the loft of feature object {object_id:#x} ({function}) does not read: {reason}; the \
+                 feature stays unresolved"
             ))),
         }
     }

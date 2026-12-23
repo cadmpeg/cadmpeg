@@ -20,7 +20,6 @@ const EPS_TABULATED_ENDPOINT_ROUNDING: f64 = 1e-4;
 const EPS_TABULATED_FRAME_EXACT: f64 = 1.0e-9;
 const EPS_PLANAR_COORDINATE: f64 = 1.0e-12;
 const EPS_FILLET_ANGULAR_SWEEP: f64 = 1.0e-9;
-const EPS_FILLET_QUADRANT_PAD: f64 = 1.0e-6;
 const EPS_FILLET_ARC_WEIGHT: f64 = 1.0e-6;
 
 /// Names one saved-section spline entity by its stored entity identifier and
@@ -590,6 +589,12 @@ pub(in super::super) fn extruded_nurbs_surface(
 
 /// Build an exact rational-quadratic-in-`u` by cubic-interpolated-in-`v`
 /// tensor-product [`NurbsSurface`] for a decoded `fillet_srf` (`0x29`) carrier.
+///
+/// The native `u` chart is the rolling-ball sweep angle. A rational
+/// quadratic arc is exact in its own rational parameter, not in angle, so
+/// the sweep is split into short rational-quadratic spans whose knots are the
+/// native angles. Each span stays an exact circular arc, while evaluation at
+/// the native angle matches the source chart within stored-sample precision.
 pub(in crate::decode) fn rolling_ball_fillet_nurbs_surface(
     ctx: &DecodeContext<'_>,
     carrier: &crate::surface::fillet::FilletSurfaceCarrier,
@@ -598,21 +603,23 @@ pub(in crate::decode) fn rolling_ball_fillet_nurbs_surface(
     use cadmpeg_ir::geometry::nurbs::{NurbsSurfaceAxis, NurbsSurfaceLanes};
     use cadmpeg_ir::math::Point3;
 
+    const FILLET_ANGLE_STEP: f64 = 0.01;
+
     let [u0, u1] = carrier.u_bounds;
     let sweep = u1 - u0;
     if !u0.is_finite() || !u1.is_finite() || sweep <= EPS_FILLET_ANGULAR_SWEEP {
         return Ok(None);
     }
-    let segments: u8 = if sweep <= std::f64::consts::FRAC_PI_2 + EPS_FILLET_QUADRANT_PAD {
-        1
-    } else if sweep <= std::f64::consts::PI + EPS_FILLET_QUADRANT_PAD {
-        2
-    } else if sweep <= 3.0 * std::f64::consts::FRAC_PI_2 + EPS_FILLET_QUADRANT_PAD {
-        3
-    } else {
-        4
+    let segment_count_f64 = (sweep / FILLET_ANGLE_STEP).ceil();
+    if !segment_count_f64.is_finite() || segment_count_f64 > f64::from(u16::MAX) {
+        return Ok(None);
+    }
+    let Some(segments_u16) = (1..=u16::MAX).find(|&count| f64::from(count) >= segment_count_f64)
+    else {
+        return Ok(None);
     };
-    let delta = sweep / f64::from(segments);
+    let segments = usize::from(segments_u16);
+    let delta = sweep / f64::from(segments_u16);
     let half = 0.5 * delta;
     let w_mid = half.cos();
     if !w_mid.is_finite() || w_mid <= EPS_FILLET_ARC_WEIGHT {
@@ -620,24 +627,26 @@ pub(in crate::decode) fn rolling_ball_fillet_nurbs_surface(
     }
     let inv_w_mid = 1.0 / w_mid;
 
-    let mut u_knots = Vec::with_capacity(2 * usize::from(segments) + 4);
+    let mut u_knots = Vec::with_capacity(2 * segments + 4);
     u_knots.extend([u0, u0, u0]);
     for segment in 1..segments {
-        let knot = u0 + f64::from(segment) * delta;
+        let Some(segment_f64) = u16::try_from(segment).ok().map(f64::from) else {
+            return Ok(None);
+        };
+        let knot = u0 + segment_f64 * delta;
         u_knots.push(knot);
         u_knots.push(knot);
     }
     u_knots.extend([u1, u1, u1]);
 
-    let u_count = 2 * usize::from(segments) + 1;
+    let u_count = 2 * segments + 1;
     let mut u_profile = Vec::with_capacity(u_count);
     for segment in 0..segments {
-        let start_angle = if segment == 0 {
-            u0
-        } else {
-            u0 + f64::from(segment) * delta
+        let Some(segment_f64) = u16::try_from(segment).ok().map(f64::from) else {
+            return Ok(None);
         };
-        let mid_angle = u0 + (f64::from(segment) + 0.5) * delta;
+        let start_angle = u0 + segment_f64 * delta;
+        let mid_angle = u0 + (segment_f64 + 0.5) * delta;
         u_profile.push((1.0, start_angle.cos(), start_angle.sin()));
         u_profile.push((
             w_mid,
@@ -687,41 +696,54 @@ pub(in crate::decode) fn rolling_ball_fillet_nurbs_surface(
         return Ok(None);
     };
 
-    let mut pole_rows = Vec::with_capacity(u_count);
-    let mut weight_rows = Vec::with_capacity(u_count);
     let Some(system) = InterpolationSystem::new(ctx, &carrier.params)? else {
         return Ok(None);
     };
+    let Some(c_controls) = system.controls(&carrier.ctr_points, [c_d0, c_d1]) else {
+        return Ok(None);
+    };
+    let Some(r_controls) = system.controls(&radials, [r_d0, r_d1]) else {
+        return Ok(None);
+    };
+    let Some(b_controls) = system.controls(&perp_vectors, [b_d0, b_d1]) else {
+        return Ok(None);
+    };
+    if c_controls.len() != r_controls.len() || c_controls.len() != b_controls.len() {
+        return Ok(None);
+    }
+    let v_count = c_controls.len();
 
+    // The three carrier vector splines are linear, so every `u` row is a
+    // fixed linear combination of these three interpolated control lanes.
+    let mut pole_rows = Vec::with_capacity(u_count);
+    let mut weight_rows = Vec::with_capacity(u_count);
     for (weight, coeff_r, coeff_b) in u_profile {
-        let mut row_points = Vec::with_capacity(station_count);
-        for index in 0..station_count {
+        let mut row = Vec::with_capacity(v_count);
+        for index in 0..v_count {
             let point = add(
-                carrier.ctr_points[index],
+                c_controls[index],
                 add(
-                    scale(radials[index], coeff_r),
-                    scale(perp_vectors[index], coeff_b),
+                    scale(r_controls[index], coeff_r),
+                    scale(b_controls[index], coeff_b),
                 ),
             );
-            row_points.push(point);
+            row.push(Point3::new(point[0], point[1], point[2]));
         }
-        let deriv0 = add(c_d0, add(scale(r_d0, coeff_r), scale(b_d0, coeff_b)));
-        let deriv1 = add(c_d1, add(scale(r_d1, coeff_r), scale(b_d1, coeff_b)));
-        let Some(controls) = system.controls(&row_points, [deriv0, deriv1]) else {
-            return Ok(None);
-        };
-        let v_count = controls.len();
-        pole_rows.push(
-            controls
-                .into_iter()
-                .map(|[x, y, z]| Point3::new(x, y, z))
-                .collect(),
-        );
+        pole_rows.push(row);
         weight_rows.push(ctx.alloc_filled(v_count, weight, "creo rolling-ball fillet weights")?);
     }
+    let par_v_span = carrier.par_v[1] - carrier.par_v[0];
+    if !par_v_span.is_finite() || par_v_span <= 0.0 {
+        return Ok(None);
+    }
+    let v_knots = system
+        .knots
+        .into_iter()
+        .map(|knot| (knot - carrier.par_v[0]) / par_v_span)
+        .collect::<Vec<_>>();
     let Ok(surface) = NurbsSurface::from_lanes(
         NurbsSurfaceAxis::new(2, u_knots, false),
-        NurbsSurfaceAxis::new(3, system.knots, false),
+        NurbsSurfaceAxis::new(3, v_knots, false),
         NurbsSurfaceLanes::new(pole_rows, Some(weight_rows)),
         false,
     ) else {
@@ -1307,34 +1329,29 @@ mod tests {
         }
     }
 
+    /// The sketch geometry of `spline` with the refusals its conversion states.
+    fn spline_geometry_and_records(
+        spline: &crate::feature::definitions::FeatureSavedSpline,
+    ) -> (Option<SectionGeometry>, Vec<String>) {
+        let mut refusal = crate::lane_refusal::LaneRefusals::new();
+        let geometry = crate::decode::with_service_context(|ctx| {
+            super::saved_spline_sketch_geometry(ctx, spline, &mut refusal)
+        })
+        .expect("test spline allocation");
+        (geometry, refusal.take_records())
+    }
+
     #[test]
     fn a_planar_saved_spline_is_sketch_geometry_and_states_no_refusal() {
-        let mut refusal = crate::lane_refusal::LaneRefusals::new();
-        assert!(
-            crate::decode::with_service_context(|ctx| super::saved_spline_sketch_geometry(
-                ctx,
-                &planar_or_offset_spline(0.0),
-                &mut refusal
-            ))
-            .expect("test spline allocation")
-            .is_some()
-        );
-        assert!(refusal.take_records().is_empty());
+        let (geometry, records) = spline_geometry_and_records(&planar_or_offset_spline(0.0));
+        assert!(geometry.is_some());
+        assert!(records.is_empty());
     }
 
     #[test]
     fn a_non_planar_saved_spline_states_the_interpolation_point_that_left_the_sketch_plane() {
-        let mut refusal = crate::lane_refusal::LaneRefusals::new();
-        assert!(
-            crate::decode::with_service_context(|ctx| super::saved_spline_sketch_geometry(
-                ctx,
-                &planar_or_offset_spline(2.0),
-                &mut refusal
-            ))
-            .expect("test spline allocation")
-            .is_none()
-        );
-        let records = refusal.take_records();
+        let (geometry, records) = spline_geometry_and_records(&planar_or_offset_spline(2.0));
+        assert!(geometry.is_none());
         assert_eq!(records.len(), 1);
         // The fixture states `z = 2` at interpolation point 1, and the note
         // names that point and that number: both are bytes of the record.
@@ -1354,17 +1371,8 @@ mod tests {
             .expect("endpoint tangents")
             .value[1] = [1.0, 0.0, 3.0];
 
-        let mut refusal = crate::lane_refusal::LaneRefusals::new();
-        assert!(
-            crate::decode::with_service_context(|ctx| super::saved_spline_sketch_geometry(
-                ctx,
-                &spline,
-                &mut refusal
-            ))
-            .expect("test spline allocation")
-            .is_none()
-        );
-        let records = refusal.take_records();
+        let (geometry, records) = spline_geometry_and_records(&spline);
+        assert!(geometry.is_none());
         assert_eq!(records.len(), 1);
         assert_eq!(
             records[0],

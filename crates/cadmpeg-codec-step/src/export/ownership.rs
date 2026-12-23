@@ -82,6 +82,8 @@ impl<'a> ConstructionOnly<'a> {
         ir: &'a CadIr,
         ctx: &DecodeContext<'_>,
         resolve: impl Fn(&str) -> Option<&'a str>,
+        curve_owners: &cadmpeg_ir::document::ProceduralOwners<'a, cadmpeg_ir::ids::CurveId>,
+        surface_owners: &cadmpeg_ir::document::ProceduralOwners<'a, cadmpeg_ir::ids::SurfaceId>,
     ) -> Result<Self, CodecError> {
         let mut named_elsewhere = FastSet::default();
         let mut name = |id: &str| {
@@ -149,7 +151,6 @@ impl<'a> ConstructionOnly<'a> {
                 }
             }
         };
-        let curve_owners = ir.geometry.procedural_curve_owners();
         for curve in &ir.geometry.procedural_curves {
             let owner = curve_owners
                 .get(curve.id.as_str())
@@ -159,7 +160,6 @@ impl<'a> ConstructionOnly<'a> {
                 Ok(())
             })?;
         }
-        let surface_owners = ir.geometry.procedural_surface_owners();
         for surface in &ir.geometry.procedural_surfaces {
             let owner = surface_owners
                 .get(surface.id.as_str())

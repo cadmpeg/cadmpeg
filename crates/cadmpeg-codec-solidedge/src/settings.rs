@@ -2,6 +2,8 @@
 //! Document settings: the typed property sets of `PSMcluster0` and the
 //! document unit system they select (`docs/formats/solidedge.md` §2).
 
+use std::collections::BTreeSet;
+
 use cadmpeg_core::decode::{DecodeContext, View};
 use cadmpeg_ir::design::units::{UnitSymbol, UnitSystem};
 use cadmpeg_ir::report::loss::LossNote;
@@ -108,8 +110,8 @@ fn walk(ctx: &DecodeContext<'_>, bytes: &[u8], start: usize) -> Option<(Property
     Some((PropertySet { index, properties }, at))
 }
 
-/// One record: `u32` name byte count `n`, `n` bytes of NUL-terminated
-/// UTF-16LE name, `u32` identifier, `u32` flag, `u32` type, and the value.
+/// One record: `u32` name byte count `n`, `n` bytes of UTF-16LE name
+/// filled with NUL, `u32` identifier, `u32` flag, `u32` type, and the value.
 fn record(ctx: &DecodeContext<'_>, bytes: &[u8], at: usize) -> Option<(Property, usize)> {
     let length = usize::try_from(View::u32_le_at(bytes, at)?).ok()?;
     if !(4..=MAX_NAME_BYTES).contains(&length) || length % 2 != 0 {
@@ -117,11 +119,12 @@ fn record(ctx: &DecodeContext<'_>, bytes: &[u8], at: usize) -> Option<(Property,
     }
     let start = at.checked_add(4)?;
     let raw = bytes.get(start..start.checked_add(length)?)?;
-    if raw[length - 2..] != [0, 0] {
+    let units = raw.chunks_exact(2).position(|unit| unit == [0, 0])?;
+    if raw[units * 2..].iter().any(|byte| *byte != 0) {
         return None;
     }
     let name = ctx
-        .utf16le_text(raw, length / 2 - 1, false, "Solid Edge property name")
+        .utf16le_text(raw, units, false, "Solid Edge property name")
         .ok()?;
     if name.is_empty() || name.chars().any(char::is_control) {
         return None;
@@ -164,7 +167,8 @@ pub(crate) fn unit_system(sets: &[PropertySet], losses: &mut Vec<LossNote>) -> O
         .find(|set| set.index == UNITS_SET_INDEX && set.word(LENGTH_PROPERTY).is_some())
     else {
         losses.push(SolidEdgeLossCode::UnitsUnread.note(format!(
-            "no {CLUSTER_STREAM} property set with index {UNITS_SET_INDEX} stores {LENGTH_PROPERTY}; the document unit system is not transferred"
+            "{}; the document unit system is not transferred",
+            absent_length_unit(sets)
         )));
         return None;
     };
@@ -186,6 +190,30 @@ pub(crate) fn unit_system(sets: &[PropertySet], losses: &mut Vec<LossNote>) -> O
         mass: None,
         time: None,
     })
+}
+
+/// What `sets` lack where the units set stores no length unit code.
+fn absent_length_unit(sets: &[PropertySet]) -> String {
+    if sets.iter().any(|set| set.index == UNITS_SET_INDEX) {
+        return format!(
+            "the {CLUSTER_STREAM} property set with index {UNITS_SET_INDEX} stores no {LENGTH_PROPERTY} code"
+        );
+    }
+    let others: BTreeSet<_> = sets
+        .iter()
+        .filter(|set| set.word(LENGTH_PROPERTY).is_some())
+        .map(|set| set.index)
+        .collect();
+    let absent =
+        format!("{CLUSTER_STREAM} has no complete property set with index {UNITS_SET_INDEX}");
+    if others.is_empty() {
+        return format!("{absent}, and no other complete set stores {LENGTH_PROPERTY}");
+    }
+    let others: Vec<_> = others.iter().map(u32::to_string).collect();
+    format!(
+        "{absent}; {LENGTH_PROPERTY} is stored at index {}",
+        others.join(", ")
+    )
 }
 
 fn resolve(

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
+use crate::design::test_support::with_test_decode_context;
 use crate::records::decal::DesignRecordHeader;
 use crate::records::feature::scope::DesignParameterScope;
 use crate::records::recipes::ConstructionRecipe;
@@ -14,20 +15,18 @@ fn parse_edge_operand(
     recipes: &[ConstructionRecipe],
     terminal_group_limit: Option<u64>,
 ) -> Option<crate::records::topology::edge_identity::DesignEdgeOperand> {
-    let arena = cadmpeg_core::decode::DecodeArena::new();
-    let policy = cadmpeg_core::decode::DecodePolicy::default();
-    let (ctx, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes(&[], &arena, &policy)
-        .expect("test context");
-    crate::design::decode::operands::recipe_operands::parse_edge_operand(
-        &ctx,
-        bytes,
-        records,
-        scope,
-        (ordinal, header),
-        recipes,
-        terminal_group_limit,
-    )
-    .map(|result| result.expect("recipe allocation admitted"))
+    with_test_decode_context(|ctx| {
+        crate::design::decode::operands::recipe_operands::parse_edge_operand(
+            ctx,
+            bytes,
+            records,
+            scope,
+            (ordinal, header),
+            recipes,
+            terminal_group_limit,
+        )
+        .map(|result| result.expect("recipe allocation admitted"))
+    })
 }
 
 fn parse_face_operand(
@@ -39,25 +38,23 @@ fn parse_face_operand(
     header: &DesignRecordHeader,
     recipes: &[ConstructionRecipe],
 ) -> Option<crate::records::topology::face::DesignFaceOperand> {
-    let arena = cadmpeg_core::decode::DecodeArena::new();
-    let policy = cadmpeg_core::decode::DecodePolicy::default();
-    let (ctx, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes(&[], &arena, &policy)
-        .expect("test context");
-    crate::design::decode::operands::face_operand_frames::parse_face_operand(
-        &ctx,
-        bytes,
-        records,
-        crate::design::decode::operands::face_operand_frames::FaceOperandFrame {
-            registered_frame: None,
-            scope,
-            scope_reference_ordinal: ordinal,
-            group_ownership,
-            next_byte_offset,
-            header,
-        },
-        recipes,
-    )
-    .map(|result| result.expect("recipe allocation admitted"))
+    with_test_decode_context(|ctx| {
+        crate::design::decode::operands::face_operand_frames::parse_face_operand(
+            ctx,
+            bytes,
+            records,
+            crate::design::decode::operands::face_operand_frames::FaceOperandFrame {
+                registered_frame: None,
+                scope,
+                scope_reference_ordinal: ordinal,
+                group_ownership,
+                next_byte_offset,
+                header,
+            },
+            recipes,
+        )
+        .map(|result| result.expect("recipe allocation admitted"))
+    })
 }
 
 fn parse_vertex_recipe(
