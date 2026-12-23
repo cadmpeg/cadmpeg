@@ -153,7 +153,10 @@ fn a_contour_flange_states_the_side_of_its_first_picked_curve() {
         }
         assert_eq!(flange["thickness"]["kind"], "one_side", "{sheet}");
         let thickness = &flange["thickness"]["value"];
-        assert!(thickness["value"].is_null(), "{sheet}");
+        assert!(
+            (scalar(&ir, &thickness["value"]) - 2.5).abs() < 1e-9,
+            "{sheet}"
+        );
         assert_eq!(thickness["side"]["kind"].as_str(), side, "{sheet}");
         let stored = &sheet["native_options"]["f3d:contour_flange_side"];
         assert_eq!(stored.is_object(), side.is_none(), "{sheet}");
@@ -201,8 +204,12 @@ fn a_contour_flange_travels_along_the_normal_of_its_sketch() {
             let distance = end(&ir, &extent[limit]);
             assert!((distance - expected).abs() < 1e-9, "{limit}: {sheet}");
         }
-        let side = &sheet["kind"]["value"]["thickness"]["value"]["side"];
-        assert_eq!(side["kind"], "right", "{sheet}");
+        let thickness = &sheet["kind"]["value"]["thickness"]["value"];
+        assert_eq!(thickness["side"]["kind"], "right", "{sheet}");
+        assert!(
+            (scalar(&ir, &thickness["value"]) - 2.5).abs() < 1e-9,
+            "{sheet}"
+        );
         let mut codes = result.report().losses.iter().map(|loss| &loss.code);
         assert!(!codes.any(|code| code.to_string().ends_with(VECTOR_ASSUMED)));
 
