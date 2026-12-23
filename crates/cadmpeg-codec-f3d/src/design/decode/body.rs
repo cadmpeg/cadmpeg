@@ -14,7 +14,7 @@ use crate::layout::snapshot_body_map_plain_prefix as snapshot_prefix;
 use crate::layout::snapshot_body_map_plain_tail as snapshot_tail;
 use crate::metastream::next_indexed_record_offset;
 use crate::records::{
-    bodies::{DesignBodyBinding, DesignBodyBounds, DesignBodyMember},
+    bodies::{BodyDisplay, DesignBodyBinding, DesignBodyBounds, DesignBodyMember},
     entity_header::{DesignEntityHeader, DESIGN_MODULE_BODY},
     recipes::{ConstructionRecipe, ConstructionRecipeKind, ConstructionRecipeSelector},
 };
@@ -1407,6 +1407,87 @@ pub(crate) struct DecodedBodyVisibility {
     pub(crate) entity_suffix: u64,
     pub(crate) browser_node_entity: u64,
     pub(crate) visible: bool,
+    pub(crate) display: Option<BodyDisplay>,
+}
+
+/// The first type version of a body-presentation record whose display members
+/// are read. [`BodyDisplay::is_settled`] states the version with a settled
+/// meaning.
+const BODY_DISPLAY_FIRST_VERSION: u32 = 13;
+
+/// The display members of the body-presentation record of type version
+/// `record_version` in `start..end`. The
+/// byte `1` and the display flag stand before the one run of four f64 `-1`,
+/// and the f32 opacity after it.
+fn body_display(
+    bytes: &[u8],
+    start: usize,
+    end: usize,
+    record_version: u32,
+) -> Option<BodyDisplay> {
+    const UNSET: [u8; 8] = (-1.0f64).to_le_bytes();
+    let run = UNSET.repeat(4);
+    let record = bytes.get(start..end)?;
+    let mut runs = memchr::memmem::find_iter(record, &run);
+    let at = runs.next()?;
+    if runs.next().is_some() {
+        return None;
+    }
+    let flag_at = at.checked_sub(1)?;
+    let shown = match record.get(flag_at.checked_sub(1)?..=flag_at)? {
+        [1, 0] => false,
+        [1, 1] => true,
+        _ => return None,
+    };
+    let opacity = View::f32_le_at(record, at + run.len())?;
+    (0.0..=1.0).contains(&opacity).then_some(BodyDisplay {
+        flag_offset: u64_from_index(start + flag_at),
+        shown,
+        opacity,
+        record_version,
+    })
+}
+
+/// The display members of each body-presentation record of a stream, by its
+/// entity ID, which is the entity suffix of its body.
+fn body_displays(
+    bytes: &[u8],
+    metadata: &crate::metastream::MetaStream,
+) -> Result<HashMap<u64, BodyDisplay>, CodecError> {
+    let bodies = metadata
+        .types
+        .iter()
+        .filter(|row| {
+            row.version >= BODY_DISPLAY_FIRST_VERSION
+                && row
+                    .type_guid
+                    .as_str()
+                    .eq_ignore_ascii_case(crate::records::presentation::BODY_PRESENTATION_TYPE_GUID)
+        })
+        .flat_map(|row| {
+            let version = row.version;
+            row.entities.values().map(move |entity| (*entity, version))
+        })
+        .collect::<HashMap<u64, u32>>();
+    if bodies.is_empty() {
+        return Ok(HashMap::new());
+    }
+    Ok(
+        crate::metastream::primary_record_frames(metadata, bytes.len())?
+            .into_iter()
+            .filter_map(|frame| {
+                Some((
+                    frame.entity_id,
+                    body_display(
+                        bytes,
+                        frame.start,
+                        frame.end,
+                        *bodies.get(&frame.entity_id)?,
+                    )?,
+                ))
+            })
+            .collect(),
+    )
 }
 
 pub(crate) fn decode_all_body_visibility(
@@ -1426,6 +1507,7 @@ pub(crate) fn decode_all_body_visibility(
         };
         let hidden_by_entity =
             typed_browser_node_hidden_flags_from_scan(scan, &entry.name, bytes, &metadata)?;
+        let displays = body_displays(bytes, &metadata)?;
         for record in selected_body_map_records(bytes, &metadata)? {
             for binding in record.bindings {
                 let Some(node) = hidden_by_entity.get(&binding.entity_suffix) else {
@@ -1442,6 +1524,7 @@ pub(crate) fn decode_all_body_visibility(
                         entity_suffix: binding.entity_suffix,
                         browser_node_entity: node.entity,
                         visible: !node.hidden,
+                        display: displays.get(&binding.entity_suffix).copied(),
                     },
                 );
             }
@@ -1639,6 +1722,30 @@ mod tests {
     use crate::test_support::push_reference_u64;
     use crate::test_support::zip_fixture::with_scan;
     use std::collections::HashSet;
+
+    #[test]
+    fn body_display_reads_one_run_with_admitted_neighbours() {
+        use crate::test_support::body_display_fixture::display_members;
+
+        let read = |record: &[u8]| super::body_display(record, 0, record.len(), 19);
+        let display = read(&display_members(0, 0.25)).expect("one run");
+        assert_eq!(
+            (display.flag_offset, display.shown, display.opacity),
+            (1, false, 0.25)
+        );
+        let mut leading = display_members(1, 1.0);
+        leading[0] = 0;
+        for refused in [
+            Vec::new(),
+            leading,
+            display_members(2, 1.0),
+            display_members(1, 1.5),
+            display_members(1, f32::NAN),
+            [display_members(1, 1.0), display_members(1, 1.0)].concat(),
+        ] {
+            assert_eq!(read(&refused), None);
+        }
+    }
 
     #[test]
     fn body_members_decode_one_member_identity() {
