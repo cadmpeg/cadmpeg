@@ -19,7 +19,9 @@ const EPS_ENDPOINT: f64 = 1e-6;
 /// with no end, and an error a curve whose ends are not known.
 fn ends(curve: &PlanarCurve) -> Result<Option<[(f64, f64); 2]>, ()> {
     match curve {
-        PlanarCurve::Point(_) | PlanarCurve::Circle { .. } => Ok(None),
+        PlanarCurve::Point(_)
+        | PlanarCurve::Circle { .. }
+        | PlanarCurve::Ellipse { range: None, .. } => Ok(None),
         PlanarCurve::Line { start, end } => {
             let (a, b) = (start.get(), end.get());
             Ok(Some([(a.u, a.v), (b.u, b.v)]))
@@ -33,6 +35,19 @@ fn ends(curve: &PlanarCurve) -> Result<Option<[(f64, f64); 2]>, ()> {
             let (c, r) = (center.get(), radius.get());
             let at = |angle: f64| (c.u + r * angle.cos(), c.v + r * angle.sin());
             Ok(Some([at(start.get()), at(end.get())]))
+        }
+        PlanarCurve::Ellipse {
+            center,
+            major,
+            radii: [first, second],
+            range: Some(range),
+        } => {
+            let (c, [x, y]) = (center.get(), major.get());
+            Ok(Some(range.map(|angle| {
+                let along = first.get() * angle.get().cos();
+                let across = second.get() * angle.get().sin();
+                (c.u + along * x - across * y, c.v + along * y + across * x)
+            })))
         }
         PlanarCurve::Nurbs(spline) => {
             // The reader takes the order from the first knot, so the start is
@@ -196,8 +211,8 @@ fn open_chain(
         let clockwise = curves
             .iter()
             .filter(|(key, curve)| {
-                matches!(curve, PlanarCurve::Arc { .. })
-                    && crate::sketches::clockwise_member(cluster, *key)
+                matches!(curve, PlanarCurve::Arc { .. } | PlanarCurve::Ellipse { .. })
+                    && crate::sketches::clockwise_member(cluster, types, *key)
             })
             .map(|(key, _)| *key)
             .collect();
