@@ -173,7 +173,7 @@ fn sweep_candidate_pairs_matches_brute_force_overlapping_order() {
 }
 
 #[test]
-fn cached_atomic_and_trimmed_regions_keep_work_charge_parity() {
+fn cached_atomic_regions_charge_one_build() {
     let (sketch, entities, _, _) = super::coincident_circle_arc_arrangement();
     let tol = ARRANGEMENT_FACE_TEST_TOLERANCE;
     let work_first = super::local_profile_work();
@@ -213,6 +213,6 @@ fn cached_atomic_and_trimmed_regions_keep_work_charge_parity() {
         assert_eq!(first_len, uncached.len());
         assert_eq!(second_len, uncached.len());
         assert_eq!(first_consumed, work_first.arrangement.consumed());
-        assert_eq!(second_consumed, first_consumed);
+        assert_eq!(second_consumed, 0);
     });
 }

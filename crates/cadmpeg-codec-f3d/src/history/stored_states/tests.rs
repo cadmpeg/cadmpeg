@@ -122,20 +122,19 @@ impl super::Sink for Collected {
     }
 }
 
-/// The retained bytes that `work` charges under the desktop policy.
-fn retained(work: impl FnOnce(&DecodeContext<'_>)) -> u64 {
+/// The entities that `work` charges under the desktop policy.
+fn entities(work: impl FnOnce(&DecodeContext<'_>)) -> u64 {
     crate::test_support::with_decode_policy(&DecodePolicy::desktop(), |ctx| {
-        let before = ctx.retained_bytes_available();
         work(ctx);
-        before - ctx.retained_bytes_available()
+        ctx.usage().entities
     })
 }
 
-/// The read of the head of the history `bytes` under a retained-byte
-/// allowance of `limit`, which leaves the decode unrefused.
+/// The read of the head of the history `bytes` under an allowance of `limit`
+/// entities, which leaves the decode unrefused.
 fn read_within(bytes: &[u8], limit: u64) -> Result<Read, String> {
     let mut policy = DecodePolicy::desktop();
-    policy.limits.max_retained_bytes = limit;
+    policy.limits.max_entities = limit;
     crate::test_support::with_decode_policy(&policy, |ctx| {
         let reader = StateReader::new(Tolerances::default(), MAX_STATE_WORK);
         let read = read_head(ctx, bytes, &reader).expect("no ceiling");
@@ -172,9 +171,9 @@ fn a_task_past_the_decode_limits_gives_up_and_leaves_the_decode_unrefused() {
 }
 
 #[test]
-fn a_head_past_the_retained_allowance_left_is_not_read_and_the_decode_goes_on() {
+fn a_head_past_the_entity_allowance_left_is_not_read_and_the_decode_goes_on() {
     let bytes = crate::history::tests::budgets::geometry_history(true);
-    let total = retained(|ctx| {
+    let total = entities(|ctx| {
         let reader = StateReader::new(Tolerances::default(), MAX_STATE_WORK);
         assert!(read_head(ctx, &bytes, &reader).expect("no ceiling").is_ok());
     });
@@ -320,17 +319,13 @@ fn read_unnamed(
 #[test]
 fn a_plain_head_want_that_is_not_read_leaves_an_earlier_state_readable() {
     let bytes = crate::history::tests::budgets::geometry_history(true);
-    let earlier = retained(|ctx| {
+    let head = entities(|ctx| {
         let reader = StateReader::new(Tolerances::default(), MAX_STATE_WORK);
-        assert!(read_unnamed(ctx, &bytes, &plain_wants(&[1]), &reader).is_ok());
+        assert!(read_unnamed(ctx, &bytes, &BTreeSet::new(), &reader).is_ok());
     });
-    let both = retained(|ctx| {
-        let reader = StateReader::new(Tolerances::default(), MAX_STATE_WORK);
-        assert!(read_unnamed(ctx, &bytes, &plain_wants(&[1, 2]), &reader).is_ok());
-    });
-    assert!(both > earlier);
     let mut policy = DecodePolicy::desktop();
-    policy.limits.max_retained_bytes = earlier;
+    // The state before the head holds no entity.
+    policy.limits.max_entities = head;
     crate::test_support::with_decode_policy(&policy, |ctx| {
         let reader = StateReader::new(Tolerances::default(), MAX_STATE_WORK);
         let (read, states) =
@@ -559,20 +554,112 @@ fn each_stored_state_of_a_namespaced_blob_decodes_as_the_model_decode_does() {
 fn each_stored_state_that_does_not_fit_is_refused_as_the_model_decode_refuses_it() {
     let bytes = CHANGES.history_smbh();
     let (current, wanted) = head_bodies_and_states(&bytes);
-    let head = retained(|ctx| {
+    let head = entities(|ctx| {
         read_states(ctx, &bytes, &current, &BTreeSet::new());
     });
-    let all = retained(|ctx| {
+    let read_within = |limit| {
+        let mut policy = DecodePolicy::desktop();
+        policy.limits.max_entities = limit;
+        crate::test_support::with_decode_policy(&policy, |ctx| {
+            read_states(ctx, &bytes, &current, &wanted)
+        })
+    };
+    let refused = read_within(head);
+    assert_eq!(refused.len(), CHANGES.states);
+    assert!(refused.iter().all(|(_, records)| records.is_err()));
+    // The records of one state at a time need room, however many are read.
+    let read = read_within(2 * head);
+    assert_eq!(read.len(), CHANGES.states);
+    assert!(read.iter().all(|(_, records)| records.is_ok()));
+}
+
+#[test]
+fn the_decode_gets_back_the_charges_of_the_stored_states() {
+    let bytes = CHANGES.history_smbh();
+    let (current, wanted) = head_bodies_and_states(&bytes);
+    let head = entities(|ctx| {
+        read_states(ctx, &bytes, &current, &BTreeSet::new());
+    });
+    let all = entities(|ctx| {
         read_states(ctx, &bytes, &current, &wanted);
     });
-    assert!(all > head);
-    let mut policy = DecodePolicy::desktop();
-    policy.limits.max_retained_bytes = head + (all - head) / 2;
-    let states = crate::test_support::with_decode_policy(&policy, |ctx| {
-        read_states(ctx, &bytes, &current, &wanted)
+    assert_eq!(all, head);
+}
+
+#[test]
+fn the_states_kept_for_later_steps_fit_the_entity_limit_together() {
+    use crate::design_v11::states::steps::{Change, Current, Stepper};
+
+    let scale = crate::test_support::history_stream::DesignScale {
+        states: 28,
+        bodies: 28,
+        faces_per_body: 2,
+        updates_per_state: 2,
+    };
+    let bytes = scale.history_smbh();
+    let (current_bodies, wanted) = head_bodies_and_states(&bytes);
+    // Enough states for the parallel walk.
+    assert!(wanted.len() >= 24);
+    let head = entities(|ctx| {
+        read_states(ctx, &bytes, &current_bodies, &BTreeSet::new());
     });
-    assert!(states.iter().any(|(_, records)| records.is_ok()));
-    assert!(states.iter().any(|(_, records)| records.is_err()));
+    let current_topology = cadmpeg_ir::document::Topology::default();
+    let current = Current::new(&current_topology);
+    let names = std::collections::HashSet::new();
+    let in_walk_order: Vec<Option<Want>> = wanted.iter().rev().cloned().map(Some).collect();
+    let mut against_walk_order = in_walk_order.clone();
+    against_walk_order[1..].reverse();
+    let mut one_state_again = in_walk_order.clone();
+    one_state_again.push(in_walk_order[in_walk_order.len() / 2].clone());
+
+    let steps = |targets: &[Option<Want>], workers: usize, limit: u64| {
+        let mut policy = DecodePolicy::desktop();
+        policy.limits.max_entities = limit;
+        crate::test_support::with_decode_policy(&policy, |ctx| {
+            let reader = StateReader::new(Tolerances::default(), MAX_STATE_WORK);
+            let mut stepper = Stepper::new(targets.to_vec(), false, &current, &names, "");
+            let held = HeadBodies {
+                prefix: "",
+                current: &current_bodies,
+                keys: &BTreeSet::new(),
+                ordinal_keys: false,
+                unnamed: false,
+                unconsumed: &BTreeSet::new(),
+            };
+            let read = reader
+                .read_with_workers(ctx, &blob(&bytes), &held, &wanted, &mut stepper, workers)
+                .unwrap();
+            assert!(read.is_ok());
+            assert_eq!(ctx.resource_refusal(), None);
+            assert_eq!(ctx.usage().entities, head);
+            stepper.finish()
+        })
+    };
+    let complete = |steps: &crate::design_v11::states::steps::Steps| {
+        steps
+            .changes
+            .iter()
+            .all(|change| !matches!(change, Change::Failed(_)))
+    };
+
+    // Room for the head and a few states of the size of the head.
+    let few = 5 * head;
+    let all = DecodePolicy::desktop().limits.max_entities;
+    assert!(complete(&steps(&in_walk_order, 1, few)));
+    assert!(!complete(&steps(&against_walk_order, 1, few)));
+    assert!(complete(&steps(&against_walk_order, 1, all)));
+    let limits = [2 * head, 5 * head / 2];
+    for targets in [&in_walk_order, &against_walk_order, &one_state_again] {
+        for limit in limits.into_iter().chain([few, all]) {
+            let serial = steps(targets, 1, limit);
+            for workers in [2, 8] {
+                assert!(
+                    steps(targets, workers, limit) == serial,
+                    "{workers} workers with a limit of {limit} entities"
+                );
+            }
+        }
+    }
 }
 
 #[test]
@@ -877,12 +964,12 @@ fn streaming_parallel_matches_serial_above_24mib_and_reproduces_refusals() {
 
     let run_stepper = |workers: usize,
                        work_limit: usize,
-                       max_retained_bytes: u64,
+                       max_entities: u64,
                        max_recursion_depth: u64,
                        stop_after: Option<usize>|
      -> (Result<Steps, String>, usize, Option<String>) {
         let mut policy = DecodePolicy::default();
-        policy.limits.max_retained_bytes = max_retained_bytes;
+        policy.limits.max_entities = max_entities;
         policy.limits.max_recursion_depth = max_recursion_depth;
         crate::test_support::with_decode_policy(&policy, |ctx| {
             let reader = StateReader::new(Tolerances::default(), work_limit);
@@ -918,7 +1005,7 @@ fn streaming_parallel_matches_serial_above_24mib_and_reproduces_refusals() {
     let baseline = run_stepper(
         1,
         MAX_STATE_WORK,
-        default_policy.limits.max_retained_bytes,
+        default_policy.limits.max_entities,
         default_policy.limits.max_recursion_depth,
         None,
     );
@@ -929,7 +1016,7 @@ fn streaming_parallel_matches_serial_above_24mib_and_reproduces_refusals() {
             run_stepper(
                 workers,
                 MAX_STATE_WORK,
-                default_policy.limits.max_retained_bytes,
+                default_policy.limits.max_entities,
                 default_policy.limits.max_recursion_depth,
                 None,
             ),
@@ -939,14 +1026,14 @@ fn streaming_parallel_matches_serial_above_24mib_and_reproduces_refusals() {
             run_stepper(
                 workers,
                 MAX_STATE_WORK,
-                default_policy.limits.max_retained_bytes,
+                default_policy.limits.max_entities,
                 default_policy.limits.max_recursion_depth,
                 Some(12),
             ),
             run_stepper(
                 1,
                 MAX_STATE_WORK,
-                default_policy.limits.max_retained_bytes,
+                default_policy.limits.max_entities,
                 default_policy.limits.max_recursion_depth,
                 Some(12),
             )
@@ -956,14 +1043,14 @@ fn streaming_parallel_matches_serial_above_24mib_and_reproduces_refusals() {
                 run_stepper(
                     workers,
                     budget,
-                    default_policy.limits.max_retained_bytes,
+                    default_policy.limits.max_entities,
                     default_policy.limits.max_recursion_depth,
                     None,
                 ),
                 run_stepper(
                     1,
                     budget,
-                    default_policy.limits.max_retained_bytes,
+                    default_policy.limits.max_entities,
                     default_policy.limits.max_recursion_depth,
                     None,
                 )
@@ -973,21 +1060,21 @@ fn streaming_parallel_matches_serial_above_24mib_and_reproduces_refusals() {
             run_stepper(
                 workers,
                 MAX_STATE_WORK,
-                default_policy.limits.max_retained_bytes,
+                default_policy.limits.max_entities,
                 18,
                 None,
             ),
             run_stepper(
                 1,
                 MAX_STATE_WORK,
-                default_policy.limits.max_retained_bytes,
+                default_policy.limits.max_entities,
                 18,
                 None,
             )
         );
     }
 
-    let retained_bytes = retained(|ctx| {
+    let charged = entities(|ctx| {
         let reader = StateReader::new(Tolerances::default(), MAX_STATE_WORK);
         let mut stepper = Stepper::new(targets.clone(), false, &current, &names, "");
         drop(reader.read_with_workers(
@@ -1006,7 +1093,8 @@ fn streaming_parallel_matches_serial_above_24mib_and_reproduces_refusals() {
             1,
         ));
     });
-    for limit in [retained_bytes, retained_bytes.saturating_sub(1), 0] {
+    assert!(charged > 0);
+    for limit in [2 * charged, charged + charged / 2, charged, charged - 1, 0] {
         let serial_refusal = run_stepper(
             1,
             MAX_STATE_WORK,

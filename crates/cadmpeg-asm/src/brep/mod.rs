@@ -62,8 +62,8 @@ pub(crate) type FastMap<K, V> = HashMap<K, V, cadmpeg_ir::index::FastBuildHasher
 pub(crate) type FastSet<T> = HashSet<T, cadmpeg_ir::index::FastBuildHasher>;
 
 use self::annotations::{
-    charge_annotation_records_dense, emit_annotation_records_dense,
-    emit_unknown_annotation_records_dense, AnnotationDenseInputs, AnnotationRecord,
+    emit_annotation_records_dense, emit_unknown_annotation_records_dense, AnnotationDenseInputs,
+    AnnotationRecord,
 };
 use self::attributes::attribute_owner;
 use self::emit::{
@@ -544,8 +544,8 @@ enum Purpose<'a> {
     Model(&'a [u8]),
     Neutral(&'a [u8]),
     /// A model decode whose caller keeps only the neutral geometry and the
-    /// unknown records. It charges what the model decode charges, and builds
-    /// no annotations, withheld records or record-kind counts.
+    /// unknown records. It builds no annotations, withheld records or
+    /// record-kind counts.
     State(&'a [u8]),
     /// A [`Purpose::State`] decode of one unit of a record table, which
     /// records the pass and record that emit each row ([`units`]).
@@ -700,9 +700,8 @@ pub fn decode_with_table(
 /// [`decode_with_table`] decodes it for [`DecodePurpose::Model`], for a
 /// caller that keeps only the neutral geometry and the unknown records.
 ///
-/// The decode charges what the model decode charges. The graph holds no
-/// annotation records, no withheld records and no counts of other record
-/// kinds.
+/// The graph holds no annotation records, no withheld records and no counts
+/// of other record kinds.
 pub fn decode_with_carriers(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     records: &[impl AsRef<Record>],
@@ -787,8 +786,7 @@ pub fn inspect_with_table(
 }
 
 /// Inspect a materialized state with its source bytes. The graph keeps the
-/// source locations of its unknown records only, and the decode charges the
-/// annotation records of every other entity as the model decode builds them.
+/// source locations of its unknown records only.
 pub fn inspect_with_source(
     scratch: &ScratchContext<'_>,
     records: &[Record],
@@ -1164,14 +1162,6 @@ fn decode_graph_with_workers(
                     emit_annotation_records_dense::<false>
                 };
                 emit(ctx, &mut out, records, &ann_inputs, &mut id_cache)?;
-            } else {
-                charge_annotation_records_dense(
-                    ctx,
-                    &mut out,
-                    records,
-                    &ann_inputs,
-                    &mut id_cache,
-                )?;
             }
         }
 
