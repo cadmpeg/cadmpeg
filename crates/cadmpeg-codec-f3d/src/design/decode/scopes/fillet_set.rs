@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Fillet set lists named by the prefix of a parameter-owned `Fillet` scope.
 
-use super::shared_frames::marked_record_reference;
+use super::shared_frames::{marked_record_reference, Members};
 use crate::bytes::lp_ascii_filtered_view;
 use crate::design::design_feature_family;
 use crate::design::DesignFeatureFamily;
@@ -161,58 +161,6 @@ struct StoredSet {
     ordinal: u32,
     /// Whether padding whose meaning is open holds a nonzero byte.
     padding_holds_bytes: bool,
-}
-
-/// A nullable reference of a current set frame.
-#[derive(Clone, Copy)]
-enum Nullable {
-    Absent,
-    Record(u32),
-}
-
-impl Nullable {
-    fn record(self) -> Option<u32> {
-        match self {
-            Self::Absent => None,
-            Self::Record(record) => Some(record),
-        }
-    }
-}
-
-/// Reads the members of a current set frame in stored order.
-struct Members<'a>(View<'a>);
-
-impl Members<'_> {
-    fn zeros(&mut self, len: usize) -> Option<()> {
-        self.0
-            .take(len)?
-            .iter()
-            .all(|byte| *byte == 0)
-            .then_some(())
-    }
-
-    /// A marked reference, or the zero byte of an absent one.
-    fn reference(&mut self) -> Option<Nullable> {
-        match self.0.u8()? {
-            0 => return Some(Nullable::Absent),
-            1 => {}
-            _ => return None,
-        }
-        let target = self.0.u32_le()?;
-        self.zeros(REFERENCE_LEN - 5)?;
-        Some(Nullable::Record(target))
-    }
-
-    fn run(&mut self) -> Option<Vec<u32>> {
-        let stored = self.0.u32_le()?;
-        let count = self.0.counted(u64::from(stored), REFERENCE_LEN)?.get();
-        (0..count).map(|_| self.reference()?.record()).collect()
-    }
-
-    /// Whether four padding bytes hold a value.
-    fn padding(&mut self) -> Option<bool> {
-        Some(self.0.take(PADDING_LEN)?.iter().any(|byte| *byte != 0))
-    }
 }
 
 fn current_set(bytes: &[u8], start: usize) -> Option<StoredSet> {

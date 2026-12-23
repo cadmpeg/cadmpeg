@@ -485,17 +485,20 @@ fn assume_bevels(stored: &DesignChamferScope, sets: &[BevelSet<'_>], source: &mu
         let members = sets
             .iter()
             .filter_map(|bevel| bevel.group)
-            .find(|group| group.record_index == set.group_record_index)
+            .find(|group| Some(group.record_index) == set.group_record_index)
             .map(|group| group.members().len());
-        if !treatment_sets::tangent_chain_byte(set) {
+        if set.distance_reversed.is_none() {
             source.assume(
                 F3dLossCode::ChamferTangentChainAssumed,
                 format_args!(
-                    "the flag byte of set {} is read as its tangent-chain flag and its group as the edges that it treats (DR-460)",
+                    "the one flag byte of set {} is read as its tangent-chain flag (DR-460)",
                     set.record_index
                 ),
             );
-        } else if members.is_some_and(|members| u32::try_from(members) != Ok(set.entry_count)) {
+        }
+        if set.entry_count != 0
+            && members.is_some_and(|members| u32::try_from(members) != Ok(set.entry_count))
+        {
             source.assume(
                 F3dLossCode::ChamferTangentChainAssumed,
                 format_args!(

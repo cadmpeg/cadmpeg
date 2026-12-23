@@ -692,6 +692,8 @@ pub(crate) enum F3dLossCode {
     FeatureFilletSetConflict,
     /// A Chamfer set list pairs groups and specifications against owner order.
     FeatureChamferSetConflict,
+    /// A Chamfer set list without a known version of each of its classes is read by the one known layout that fits it.
+    FeatureChamferSetLayoutAssumed,
     /// Emboss controls, native pairs, and selected contours have no neutral mapping.
     EmbossControlsNative,
     FeatureShellAuxiliaryReferencesNative,
@@ -2062,6 +2064,7 @@ impl F3dLossCode {
             Self::FeatureScopePayloadUninterpreted => "feature.scope-payload-uninterpreted",
             Self::FeatureFilletSetConflict => "feature.fillet-set-conflict",
             Self::FeatureChamferSetConflict => "feature.chamfer-set-conflict",
+            Self::FeatureChamferSetLayoutAssumed => "feature.chamfer-set-layout-assumed",
             Self::FeatureScopeEnvelopeSuperseded => "feature.scope-envelope-superseded",
             Self::FeaturePointDirectionInputsUnrepresented => {
                 "feature.point-direction-inputs-unrepresented"
@@ -3090,6 +3093,7 @@ impl F3dLossCode {
             | Self::FeatureScopePayloadUninterpreted
             | Self::FeatureFilletSetConflict
             | Self::FeatureChamferSetConflict
+            | Self::FeatureChamferSetLayoutAssumed
             | Self::FeatureScopeEnvelopeSuperseded
             | Self::ParameterUnprojected
             | Self::ParameterOwnerUnparsed
@@ -3796,6 +3800,7 @@ impl F3dLossCode {
             | Self::FeatureScopePayloadUninterpreted
             | Self::FeatureFilletSetConflict
             | Self::FeatureChamferSetConflict
+            | Self::FeatureChamferSetLayoutAssumed
             | Self::FeatureScopeEnvelopeSuperseded
             | Self::ParameterUnprojected
             | Self::ParameterOwnerUnrecognized
@@ -4660,6 +4665,7 @@ mod tests {
                 "feature.scope-payload-uninterpreted",
                 "feature.fillet-set-conflict",
                 "feature.chamfer-set-conflict",
+                "feature.chamfer-set-layout-assumed",
                 "feature.emboss-controls-native",
                 "feature.shell-auxiliary-references-native",
                 "feature.emboss-prefix-unparsed",

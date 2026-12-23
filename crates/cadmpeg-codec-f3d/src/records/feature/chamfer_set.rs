@@ -15,11 +15,11 @@ pub(crate) struct DesignChamferScope {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(try_from = "DesignChamferSetListWire")]
 pub(crate) struct DesignChamferSetList {
-    /// Byte run before the entry run.
-    pub(crate) form: DesignChamferSetListForm,
     /// Corner treatment where edges of the list meet.
     pub(crate) corner_type: DesignChamferCornerType,
-    /// Key of each entry of the prefix entry run, in stored order.
+    /// Flag byte before the entry count.
+    pub(crate) flag: bool,
+    /// Key of each entry of the prefix entry run, in stored order. The run can be empty.
     pub(crate) entry_keys: Vec<u64>,
     /// Chamfer sets in prefix order.
     pub(crate) sets: Vec<DesignChamferSet>,
@@ -35,8 +35,8 @@ impl DesignChamferSetList {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct DesignChamferSetListWire {
-    form: DesignChamferSetListForm,
     corner_type: DesignChamferCornerType,
+    flag: bool,
     entry_keys: Vec<u64>,
     sets: Vec<DesignChamferSet>,
 }
@@ -45,8 +45,18 @@ impl TryFrom<DesignChamferSetListWire> for DesignChamferSetList {
     type Error = &'static str;
 
     fn try_from(wire: DesignChamferSetListWire) -> Result<Self, Self::Error> {
-        if wire.sets.is_empty() || wire.entry_keys.is_empty() {
-            return Err("a chamfer set list names at least one set and one entry");
+        if wire.sets.is_empty() {
+            return Err("a chamfer set list names at least one set");
+        }
+        if wire
+            .sets
+            .iter()
+            .any(|set| (set.entry_count == 0) != wire.entry_keys.is_empty())
+        {
+            return Err("each chamfer set has an entry unless the entry run is empty");
+        }
+        if wire.sets.iter().any(|set| set.group().is_none()) {
+            return Err("a chamfer set names an edge group or a face group");
         }
         if wire.entry_keys.first() == Some(&0)
             || wire.entry_keys.windows(2).any(|pair| pair[0] >= pair[1])
@@ -55,8 +65,8 @@ impl TryFrom<DesignChamferSetListWire> for DesignChamferSetList {
             return Err("chamfer entry keys are positive and strictly increasing");
         }
         Ok(Self {
-            form: wire.form,
             corner_type: wire.corner_type,
+            flag: wire.flag,
             entry_keys: wire.entry_keys,
             sets: wire.sets,
         })
@@ -75,16 +85,6 @@ pub(crate) enum DesignChamferCornerType {
     Blend,
 }
 
-/// Byte run before the entry run of a `Chamfer` scope prefix.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub(crate) enum DesignChamferSetListForm {
-    /// `00 01`.
-    Current,
-    /// `01`.
-    Compact,
-}
-
 /// One chamfer set record: an edge group and the owners of its dimensional specification.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -95,8 +95,13 @@ pub(crate) struct DesignChamferSet {
     pub(crate) byte_offset: u64,
     /// Frame length up to the set's paired indexed header.
     pub(crate) frame_length: u64,
-    /// Construction-operand group of the scope that this set treats.
-    pub(crate) group_record_index: u32,
+    /// Edge construction-operand group of the scope that this set treats.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_group_record_index"
+    )]
+    pub(crate) group_record_index: Option<u32>,
     /// Face-role construction-operand group whose faces add to the set's selection.
     #[serde(
         default,
@@ -106,16 +111,34 @@ pub(crate) struct DesignChamferSet {
     pub(crate) face_group_record_index: Option<u32>,
     /// Parameter owners of the set's dimensional specification.
     pub(crate) spec: DesignChamferSetSpec,
-    /// Indexed record referenced after the fixed words.
+    /// Indexed record referenced after the no-result and rolled-back flags.
     pub(crate) auxiliary_record_index: u32,
     /// Number of prefix entries that name this set.
     pub(crate) entry_count: u32,
     /// Edge-set tangent-chain flag.
     pub(crate) tangent_chain: bool,
-    /// Distance-angle setback-side reversal.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub(crate) distance_reversed: bool,
+    /// Setback-side reversal; `None` when the frame stores one flag byte.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_distance_reversed"
+    )]
+    pub(crate) distance_reversed: Option<bool>,
+    /// No-result flag of the item level.
+    pub(crate) no_result: bool,
+    /// Rolled-back flag of the item level.
+    pub(crate) rolled_back: bool,
 }
+
+impl DesignChamferSet {
+    /// The edge group, else the face group.
+    pub(crate) fn group(&self) -> Option<u32> {
+        self.group_record_index.or(self.face_group_record_index)
+    }
+}
+
+cadmpeg_core::named_optional_field!(deserialize_group_record_index, u32, "group_record_index");
+cadmpeg_core::named_optional_field!(deserialize_distance_reversed, bool, "distance_reversed");
 
 cadmpeg_core::named_optional_field!(
     deserialize_face_group_record_index,

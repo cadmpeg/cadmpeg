@@ -77,12 +77,15 @@ pub(super) fn validate(ctx: &Ctx<'_, '_>, findings: &mut Vec<Finding>) {
                 }
             };
             let roles = set.face_group_record_index.is_none_or(|face_group| {
-                has_role(set.group_record_index, DesignOperandRole::BODIES_B)
+                set.group_record_index
+                    .is_none_or(|group| has_role(group, DesignOperandRole::BODIES_B))
                     && has_role(face_group, DesignOperandRole::ROLE_0X10)
             });
             spec && roles
-                && std::iter::once(set.group_record_index)
-                    .chain(set.face_group_record_index)
+                && set.group().is_some()
+                && [set.group_record_index, set.face_group_record_index]
+                    .into_iter()
+                    .flatten()
                     .all(|group| {
                         groups.insert(group)
                             && scope
@@ -90,7 +93,10 @@ pub(super) fn validate(ctx: &Ctx<'_, '_>, findings: &mut Vec<Finding>) {
                                 .values()
                                 .any(|member| *member == group)
                     })
-        }) && list.sets.iter().all(|set| set.entry_count > 0)
+        }) && list
+            .sets
+            .iter()
+            .all(|set| (set.entry_count == 0) == list.entry_keys.is_empty())
             && list
                 .sets
                 .iter()

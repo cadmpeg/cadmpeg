@@ -48,9 +48,11 @@ fn chamfer_scope(sets: &Value) -> DesignParameterScope {
     let DesignScopePayloadMut::Chamfer(slot) = scope.payload_mut() else {
         panic!("chamfer scope")
     };
+    let empty = sets[0]["entry_count"] == 0;
+    let entry_keys: &[u64] = if empty { &[] } else { &[1] };
     slot.sets = Some(
         json::from_value(cadmpeg_core::json!({
-            "form": "current", "corner_type": "miter", "entry_keys": [1], "sets": sets
+            "corner_type": "miter", "flag": true, "entry_keys": entry_keys, "sets": sets
         }))
         .unwrap(),
     );
@@ -555,7 +557,8 @@ fn bevel(record: u32, group: u32, spec: &Value) -> Value {
         "record_index": record, "byte_offset": 0, "frame_length": if equal { 83 } else { 93 },
         "group_record_index": group, "spec": spec,
         "auxiliary_record_index": 1, "entry_count": 1,
-        "tangent_chain": true, "distance_reversed": !equal
+        "tangent_chain": true, "distance_reversed": !equal,
+        "no_result": false, "rolled_back": false
     })
 }
 
@@ -737,7 +740,7 @@ fn a_tangent_chain_keeps_the_rule_of_the_picks_that_it_extends() {
 }
 
 #[test]
-fn the_flag_byte_of_every_set_form_states_the_tangent_chain() {
+fn the_flag_byte_of_every_set_states_the_tangent_chain() {
     let equal = cadmpeg_core::json!({
         "kind": "equal_distance", "distance_owner_record_index": 20
     });
@@ -749,26 +752,26 @@ fn the_flag_byte_of_every_set_form_states_the_tangent_chain() {
         "kind": "distance_angle",
         "distance_owner_record_index": 20, "angle_owner_record_index": 24
     });
-    for (spec, frame_length, assumed) in [
-        (&equal, 83, false),
-        (&distances, 93, false),
-        (&angle, 93, false),
-        (&equal, 82, true),
-        (&equal, 93, true),
-        (&distances, 83, true),
-        (&distances, 82, true),
-        (&angle, 82, true),
+    for (spec, one_flag) in [
+        (&equal, false),
+        (&distances, false),
+        (&angle, false),
+        (&equal, true),
+        (&distances, true),
+        (&angle, true),
     ] {
         for tangent_chain in [false, true] {
             let mut set = bevel(200, 100, spec);
-            set["frame_length"] = frame_length.into();
+            if one_flag {
+                set.as_object_mut().unwrap().remove("distance_reversed");
+            }
             set["tangent_chain"] = tangent_chain.into();
             let stated = Document::new([chamfer_scope(&cadmpeg_core::json!([set]))])
                 .groups([group(0, 100, &[101], EDGES)])
                 .owners([(20, 0.1), (24, 0.5)])
                 .stated();
             let case = format!(
-                "{} frame {frame_length}, flag {tangent_chain}",
+                "{}, one flag {one_flag}, flag {tangent_chain}",
                 spec["kind"]
             );
             assert_eq!(
@@ -779,7 +782,7 @@ fn the_flag_byte_of_every_set_form_states_the_tangent_chain() {
             assert!(!stated.lost("the tangent-chain flag"), "{case}");
             assert_eq!(
                 stated.noted(F3dLossCode::ChamferTangentChainAssumed),
-                assumed,
+                one_flag,
                 "{case}"
             );
         }
@@ -818,9 +821,13 @@ fn a_group_whose_members_differ_from_the_entries_is_an_assumed_tangent_chain() {
         "kind": "two_distances",
         "first_owner_record_index": 20, "second_owner_record_index": 24
     });
-    for (members, assumed) in [(&[101][..], false), (&[101, 102, 103][..], true)] {
+    for (members, entry_count, assumed) in [
+        (&[101][..], 1, false),
+        (&[101, 102, 103][..], 1, true),
+        (&[101, 102, 103][..], 0, false),
+    ] {
         let mut set = bevel(200, 100, &spec);
-        set["entry_count"] = 1.into();
+        set["entry_count"] = entry_count.into();
         let stated = Document::new([chamfer_scope(&cadmpeg_core::json!([set]))])
             .groups([group(0, 100, members, EDGES)])
             .owners([(20, 0.1), (24, 0.2)])
@@ -828,20 +835,20 @@ fn a_group_whose_members_differ_from_the_entries_is_an_assumed_tangent_chain() {
         assert_eq!(
             stated.noted(F3dLossCode::ChamferTangentChainAssumed),
             assumed,
-            "{} members",
+            "{} members, {entry_count} entries",
             members.len()
         );
     }
 }
 
 #[test]
-fn a_compact_set_without_its_edge_group_charges_the_assumed_tangent_chain() {
+fn a_set_with_one_flag_and_without_its_edge_group_charges_the_assumed_tangent_chain() {
     let equal = cadmpeg_core::json!({
         "kind": "equal_distance", "distance_owner_record_index": 20
     });
     for tangent_chain in [false, true] {
         let mut set = bevel(200, 100, &equal);
-        set["frame_length"] = 82.into();
+        set.as_object_mut().unwrap().remove("distance_reversed");
         set["tangent_chain"] = tangent_chain.into();
         let stated = Document::new([chamfer_scope(&cadmpeg_core::json!([set]))])
             .groups([group(0, 110, &[111], DesignOperandRole::ROLE_0X10)])
@@ -856,6 +863,37 @@ fn a_compact_set_without_its_edge_group_charges_the_assumed_tangent_chain() {
             "flag {tangent_chain}"
         );
     }
+}
+
+#[test]
+fn a_set_with_a_face_group_only_sizes_that_group() {
+    let mut set = bevel(
+        200,
+        100,
+        &cadmpeg_core::json!({
+            "kind": "equal_distance", "distance_owner_record_index": 20
+        }),
+    );
+    set.as_object_mut().unwrap().remove("group_record_index");
+    set["face_group_record_index"] = 100.into();
+    let stated = Document::new([chamfer_scope(&cadmpeg_core::json!([set]))])
+        .groups([group(0, 100, &[101, 102], DesignOperandRole::ROLE_0X10)])
+        .owners([(20, 0.1)])
+        .stated();
+    let [set] = chamfer(&stated).sets.as_slice() else {
+        panic!("one set")
+    };
+    assert_eq!(
+        set.size,
+        Some(ChamferSize::Distance(Dimension::Literal(
+            PositiveLength::new(1.0).unwrap()
+        )))
+    );
+    let edges_of = SelectionRule::Of {
+        kind: NameKind::Edge,
+    };
+    assert_eq!(term(&set.edges), (&edges_of, true));
+    assert!(!stated.noted(F3dLossCode::ChamferTangentChainAssumed));
 }
 
 #[test]
