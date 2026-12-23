@@ -68,6 +68,7 @@ mod operand;
 mod operation;
 mod pattern;
 mod pipe;
+mod placed;
 mod primitive;
 pub(crate) mod primitive_placement;
 pub(crate) mod resolve;
