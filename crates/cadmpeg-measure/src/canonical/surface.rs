@@ -37,6 +37,52 @@ pub(crate) struct Partials {
     pub(crate) dv: Vector3,
 }
 
+/// Solve the normal-range 2×2 Gauss-Newton system directly in IEEE-754
+/// binary64, falling back to `least_squares_step` for extreme scales or
+/// ill-conditioned Jacobians.
+#[inline]
+pub(super) fn fast_gauss_newton_step(
+    du: FiniteVector3,
+    dv: FiniteVector3,
+    residual: Vector3,
+) -> Option<(
+    cadmpeg_ir::scalar::FiniteReal,
+    cadmpeg_ir::scalar::FiniteReal,
+)> {
+    let (du_v, dv_v) = (du.get(), dv.get());
+    let du_s = du_v.x.abs().max(du_v.y.abs()).max(du_v.z.abs());
+    let dv_s = dv_v.x.abs().max(dv_v.y.abs()).max(dv_v.z.abs());
+    let res_s = residual.x.abs().max(residual.y.abs()).max(residual.z.abs());
+    if (1.0e-100..=1.0e100).contains(&du_s)
+        && (1.0e-100..=1.0e100).contains(&dv_s)
+        && res_s <= 1.0e100
+    {
+        if res_s == 0.0 {
+            return Some((
+                cadmpeg_ir::scalar::FiniteReal::ZERO,
+                cadmpeg_ir::scalar::FiniteReal::ZERO,
+            ));
+        }
+        let juu = du_v.dot(du_v);
+        let juv = du_v.dot(dv_v);
+        let jvv = dv_v.dot(dv_v);
+        let j_det = juu * jvv - juv * juv;
+        if j_det > 1.0e-14 * (juu * jvv) {
+            let gu = du_v.dot(residual);
+            let gv = dv_v.dot(residual);
+            let step_u = (jvv * gu - juv * gv) / j_det;
+            let step_v = (juu * gv - juv * gu) / j_det;
+            if let (Some(step_u), Some(step_v)) = (
+                cadmpeg_ir::scalar::FiniteReal::new(step_u),
+                cadmpeg_ir::scalar::FiniteReal::new(step_v),
+            ) {
+                return Some((step_u, step_v));
+            }
+        }
+    }
+    cadmpeg_ir::math::solve::least_squares_step(du, dv, residual)
+}
+
 /// The point with its first and second partials.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct SecondPartials {
@@ -544,6 +590,15 @@ impl<'ir> NurbsChart<'ir> {
             return Ok(None);
         }
         let [u, v] = self.in_domain([u, v]);
+        if let Some(fast) = super::column::nurbs_surface_second_partials_fast(
+            eval,
+            self.surface,
+            u,
+            v,
+            self.placement,
+        )? {
+            return Ok(Some(fast));
+        }
         let local = eval.work.evaluate(eval.ctx, |admission| {
             cadmpeg_ir::eval::nurbs_surface_second_partials(admission, self.surface, u, v)
         })?;
@@ -596,11 +651,9 @@ impl<'ir> NurbsChart<'ir> {
             ) else {
                 break;
             };
-            let Some((step_u, step_v)) = cadmpeg_ir::math::solve::least_squares_step(
-                du,
-                dv,
-                point.vector_from(partials.point),
-            ) else {
+            let Some((step_u, step_v)) =
+                fast_gauss_newton_step(du, dv, point.vector_from(partials.point))
+            else {
                 break;
             };
             let step = [step_u.get(), step_v.get()];
@@ -736,11 +789,9 @@ impl<'ir> NurbsChart<'ir> {
             ) else {
                 break;
             };
-            let Some((step_u, step_v)) = cadmpeg_ir::math::solve::least_squares_step(
-                du,
-                dv,
-                point.vector_from(partials.point),
-            ) else {
+            let Some((step_u, step_v)) =
+                fast_gauss_newton_step(du, dv, point.vector_from(partials.point))
+            else {
                 break;
             };
             let step = [step_u.get(), step_v.get()];

@@ -262,6 +262,7 @@ fn authored_width(ir: &mut CadIr, rename: bool) -> cadmpeg_ir::design::ids::Para
         &BTreeSet::new(),
         &BTreeSet::new(),
         &ir.design.parameters,
+        &ir.model.product_definitions,
         &mut Vec::new(),
     )
     .records;

@@ -334,7 +334,10 @@ pub(super) fn compact_edge_selections(
         class_name_end.and_then(|offset| View::u16_le_at(&lane.native_payload, offset));
     for (object_index, &(name, feature, _)) in objects.iter().enumerate() {
         let kind = native_object_class(feature.input_class.as_deref().unwrap_or_default());
-        if !matches!(kind, NativeClassKind::Fillet | NativeClassKind::Chamfer) {
+        if !matches!(
+            kind,
+            NativeClassKind::Fillet | NativeClassKind::Chamfer | NativeClassKind::LinearPattern
+        ) {
             continue;
         }
         let Some(start) = usize::try_from(name.offset).ok() else {
@@ -349,9 +352,11 @@ pub(super) fn compact_edge_selections(
         } else {
             object_end
         };
+        let pattern = kind == NativeClassKind::LinearPattern;
         let direct_child = compact_edge_class
             .and_then(|class| usize::try_from(class.offset).ok())
-            .filter(|offset| (start..end).contains(offset));
+            .filter(|offset| (start..end).contains(offset))
+            .filter(|_| !pattern);
         let mut selections = Vec::new();
         if let Some(child_start) = direct_child {
             let selection = match lane.native_payload.get(child_start..end) {
@@ -362,11 +367,15 @@ pub(super) fn compact_edge_selections(
                 selections.push(selection);
             }
         }
-        if let Some(token) = compact_edge_token {
+        if let Some(token) = compact_edge_token.filter(|_| !pattern) {
             let repeated = repeated_edge_selections(ctx, &lane.native_payload, start, end, token)?;
             selections.extend(repeated);
         }
-        let interval = edge_selection_vectors_in_interval(ctx, &lane.native_payload, start, end)?;
+        let mut interval =
+            edge_selection_vectors_in_interval(ctx, &lane.native_payload, start, end)?;
+        if pattern {
+            direction_edges(&mut interval, &lane.native_payload, start, end);
+        }
         selections.extend(interval);
         selections.sort_unstable_by_key(|left| left.0);
         selections.dedup_by_key(|selection| selection.0);
@@ -432,6 +441,34 @@ pub(super) fn compact_edge_selections(
     }
     Ok(result)
 }
+
+/// Keeps of `vectors`, the edge vectors of the linear pattern from `start` to
+/// `end`, the one that ends each line reference of a direction: the last
+/// vector between the line block before it and its own (`line_blocks`). A
+/// stream that states no map count can belong to a part of a version whose
+/// line blocks are not read, and keeps none.
+fn direction_edges(vectors: &mut Vec<(usize, Vec<u32>)>, payload: &[u8], start: usize, end: usize) {
+    if crate::archive::resolved_count(payload).is_none() {
+        vectors.clear();
+        return;
+    }
+    let mut from = start;
+    let kept = super::axes::line_blocks(payload, start, end, None)
+        .iter()
+        .filter_map(|block| {
+            let range = from..block.start;
+            from = block.start;
+            let last = vectors.iter().rev().find(|(at, _)| range.contains(at))?;
+            let reference = last.0..block.start;
+            (reference.len() <= DIRECTION_EDGE_REACH).then_some(last.0)
+        })
+        .collect::<Vec<_>>();
+    vectors.retain(|(at, _)| kept.contains(at));
+}
+
+/// The most bytes between the vector of an edge and the line block of the
+/// direction that the edge gives.
+const DIRECTION_EDGE_REACH: usize = 400;
 
 /// The native object id of the feature `consumer`, where no other feature of
 /// `features` carries it.

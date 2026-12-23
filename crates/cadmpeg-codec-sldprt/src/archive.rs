@@ -43,7 +43,10 @@ use std::collections::{HashMap, HashSet};
 
 use cadmpeg_core::decode::{u64_from_index, DecodeContext, View};
 use cadmpeg_core::CodecError;
+use cadmpeg_ir::index::FastBuildHasher;
 use cadmpeg_ir::report::decode::{Coverage, CoverageKey};
+
+type FastMap<K, V> = HashMap<K, V, FastBuildHasher>;
 
 use crate::container::ContainerScan;
 
@@ -516,8 +519,11 @@ impl<'p, 'a, 'c> ObjectStream<'p, 'a, 'c> {
         }
     }
 
-    /// The index of the pair. Each walk charges it.
+    /// The index of the pair, built and charged at its first use.
     fn index(&self) -> Result<&StreamIndex<'p>, CodecError> {
+        if let Some(index) = self.index.get() {
+            return Ok(index);
+        }
         let index_bytes = TAG_INDICES
             .checked_mul(std::mem::size_of::<Vec<usize>>())
             .and_then(|bytes| bytes.checked_add(self.payload.len()))
@@ -542,27 +548,27 @@ struct StreamIndex<'p> {
     /// Occurrences of each class tag word, by 15-bit index, in stream order.
     tags: Vec<Vec<usize>>,
     /// Occurrences of each unique body opening, in stream order.
-    openings: HashMap<&'p [u8], Vec<usize>>,
+    openings: FastMap<&'p [u8], Vec<usize>>,
     /// Occurrences of each unique body opening in the feature stream, in stream order.
-    feature_openings: HashMap<&'p [u8], Vec<usize>>,
+    feature_openings: FastMap<&'p [u8], Vec<usize>>,
     /// How many declarations open with each body opening.
-    opening_counts: HashMap<&'p [u8], usize>,
+    opening_counts: FastMap<&'p [u8], usize>,
     /// Unique body openings that a reference site reads, by class.
-    site_openings: HashMap<&'p [u8], &'p str>,
+    site_openings: FastMap<&'p [u8], &'p str>,
 }
 
 impl<'p> StreamIndex<'p> {
     fn new(payload: &'p [u8], features: &'p [u8]) -> Self {
         let declarations = declarations(payload);
-        let mut opening_counts = HashMap::<&[u8], usize>::new();
+        let mut opening_counts = FastMap::<&[u8], usize>::default();
         for declaration in &declarations {
             *opening_counts
                 .entry(opening(payload, declaration.body))
                 .or_default() += 1;
         }
         let unique = |bytes: &[u8]| opening_counts.get(bytes) == Some(&1) && distinct_bytes(bytes);
-        let mut site_openings = HashMap::new();
-        let mut openings = HashMap::<&[u8], Vec<usize>>::new();
+        let mut site_openings = FastMap::default();
+        let mut openings = FastMap::<&[u8], Vec<usize>>::default();
         for declaration in &declarations {
             let bytes = opening(payload, declaration.body);
             if unique(bytes) {
@@ -572,18 +578,24 @@ impl<'p> StreamIndex<'p> {
                 }
             }
         }
-        // A window is hashed only where its first byte starts an opening.
-        let mut starts = [false; 256];
+        // A window is hashed only where its first two bytes start an opening.
+        let mut starts = [0u64; 1024];
         for bytes in openings.keys() {
-            starts[usize::from(bytes[0])] = true;
+            if let (Some(&b0), Some(&b1)) = (bytes.first(), bytes.get(1)) {
+                let code = (usize::from(b0) << 8) | usize::from(b1);
+                starts[code >> 6] |= 1u64 << (code & 63);
+            }
         }
         let candidates = |stream: &'p [u8]| {
             stream
                 .windows(OPENING_LEN)
                 .enumerate()
-                .filter(move |(_, window)| starts[usize::from(window[0])])
+                .filter(move |(_, window)| {
+                    let code = (usize::from(window[0]) << 8) | usize::from(window[1]);
+                    (starts[code >> 6] & (1u64 << (code & 63))) != 0
+                })
         };
-        let mut feature_openings = HashMap::<&[u8], Vec<usize>>::new();
+        let mut feature_openings = FastMap::<&[u8], Vec<usize>>::default();
         if !openings.is_empty() {
             for (at, window) in candidates(payload) {
                 if let Some(found) = openings.get_mut(window) {
@@ -628,14 +640,14 @@ struct Walker<'p, 'a, 'c> {
     bound: Option<i64>,
     next: i64,
     /// Map index to class name.
-    known: HashMap<i64, &'p str>,
-    classes: HashMap<&'p str, Class>,
+    known: FastMap<i64, &'p str>,
+    classes: FastMap<&'p str, Class>,
     /// Class names in declaration order.
     order: Vec<&'p str>,
     /// Classes declared since the last confirmed declaration.
     since: Vec<&'p str>,
     /// For each index a class left, the offset at which it left.
-    released: HashMap<i64, usize>,
+    released: FastMap<i64, usize>,
     /// The exact map and counter at an offset, applied when the walk reaches it.
     seed: Option<Seed>,
 }
@@ -668,11 +680,11 @@ impl<'p, 'a, 'c> Walker<'p, 'a, 'c> {
             index: stream.index()?,
             bound,
             next: first,
-            known: HashMap::new(),
-            classes: HashMap::new(),
+            known: FastMap::default(),
+            classes: FastMap::default(),
             order: Vec::new(),
             since: Vec::new(),
-            released: HashMap::new(),
+            released: FastMap::default(),
             seed: None,
         })
     }
@@ -743,7 +755,7 @@ impl<'p, 'a, 'c> Walker<'p, 'a, 'c> {
 
     /// Replaces the map and counter with `seed`'s exact state.
     fn apply(&mut self, seed: &Seed) {
-        let mut known = HashMap::new();
+        let mut known = FastMap::default();
         for (&index, name) in &seed.known {
             let Some((&held, _)) = self.classes.get_key_value(name.as_str()) else {
                 continue;
@@ -1161,8 +1173,7 @@ impl<'p, 'a, 'c> Walker<'p, 'a, 'c> {
         let mut count = 0;
         let sites = &self.index.tags[key];
         let start = sites.partition_point(|&site| site < at);
-        // Preserve the scan budget charged for the skipped prefix.
-        let mut scanned = start;
+        let mut scanned = 0_usize;
         let mut free = at;
         for &site in &sites[start..] {
             scanned = scanned.checked_add(1).ok_or_else(count_overflow)?;
