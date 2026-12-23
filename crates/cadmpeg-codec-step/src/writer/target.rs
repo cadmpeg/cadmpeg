@@ -9,7 +9,9 @@ use cadmpeg_ir::codec::write::{
 };
 use cadmpeg_ir::native::NativeToken;
 
-use crate::export::{write_step_outcome_overlay, EdgeRecoveryOverlay};
+use crate::export::{
+    write_step_outcome_overlay, write_step_outcome_overlay_sink, EdgeRecoveryOverlay,
+};
 use crate::loss::StepLossCode;
 use crate::options::StepSchema;
 use crate::StepCodec;
@@ -39,14 +41,28 @@ pub(crate) fn plan(
     let sampled_agreements = recovered.sampled_agreements;
     let sampled_fits = recovered.sampled_fits;
     let residual_limit = recovered.residual_limit;
-    let outcome = write_step_outcome_overlay(
-        input.ir,
-        &mut bytes,
-        schema,
-        &codec.options,
-        recovered.overlay,
-        context,
-    )?;
+    let (outcome, spooled_digest) = if let Some(spool) = input.spool {
+        let mut sink = cadmpeg_ir::codec::write::SpoolSink::new(spool);
+        let outcome = write_step_outcome_overlay_sink(
+            input.ir,
+            &mut sink,
+            schema,
+            &codec.options,
+            recovered.overlay,
+            context,
+        )?;
+        (outcome, Some(sink.finish()))
+    } else {
+        let outcome = write_step_outcome_overlay(
+            input.ir,
+            &mut bytes,
+            schema,
+            &codec.options,
+            recovered.overlay,
+            context,
+        )?;
+        (outcome, None)
+    };
     let mut losses = outcome.losses;
     if !sampled_agreements.is_empty() {
         losses.push(StepLossCode::EdgePcurveAgreementSampled.note(format!(
@@ -109,7 +125,10 @@ pub(crate) fn plan(
         );
         body.losses = losses;
         body.notes = outcome.notes;
-        body
+        match spooled_digest {
+            Some(digest) => body.with_spooled(digest),
+            None => body,
+        }
     })
 }
 

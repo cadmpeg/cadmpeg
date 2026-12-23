@@ -287,6 +287,9 @@ pub(super) fn validate_parameter_scopes(
             .contour_flange_operation()
             .is_none_or(|operation| operation.valid_for_scope(scope))
             && scope
+                .bend_operation()
+                .is_none_or(|operation| operation.valid_for_scope(scope))
+            && scope
                 .unfold_operation()
                 .is_none_or(|operation| operation.valid_for_scope(scope))
             && scope

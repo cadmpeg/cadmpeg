@@ -31,7 +31,7 @@ use crate::psm::{Cluster, Object, SpaceMap, TypeTable, SPACE_MAP_STREAM, TYPE_TA
 /// The class of a feature stored as a part function.
 const PART_CLASS: &str = "CLSID_JMPart";
 /// The class of a feature stored as a mirror copy or pattern.
-const GROUP_CLASS: &str = "CLSID_JMGroup";
+pub(crate) const GROUP_CLASS: &str = "CLSID_JMGroup";
 /// The class of a feature-tree folder.
 const FOLDER_CLASS: &str = "CLSID_JMFeatureGroup";
 /// The class of a feature that creates a construction body.
@@ -1349,7 +1349,8 @@ pub(crate) fn project<'a>(
             DesignEntries::Unproved => false,
         };
         if one_design_body {
-            crate::body_targets::project(&listed, ir);
+            let record = crate::body_records::sole_design_body(&cluster, &types);
+            crate::body_targets::project(&listed, record.as_ref(), ir, losses);
         }
     }
     let pending = ir

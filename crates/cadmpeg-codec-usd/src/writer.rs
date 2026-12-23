@@ -197,6 +197,7 @@ pub(crate) fn plan(
     target: &ResolvedWrite<'_>,
     packaged: bool,
     holding: bool,
+    spool: Option<&dyn cadmpeg_core::decode::Spool>,
 ) -> Result<(ExportBody, Vec<Member>, Vec<Value>), CodecError> {
     let version = target
         .synthesized_row()
@@ -222,7 +223,8 @@ pub(crate) fn plan(
     if holding {
         writer.out = Emitter::holding();
     }
-    let (text, stored, holds_prims) = writer.layer();
+    let (text, spooled, stored, holds_prims) =
+        writer.layer_with_workers_and_spool(cadmpeg_core::parallelism(), spool);
     // A face the session refused is no unmeshed face but the session's
     // refusal (§2.5).
     if let Some(limit) = ctx.resource_refusal() {
@@ -240,7 +242,7 @@ pub(crate) fn plan(
     let body = {
         // A USD layer holds no native record of any format.
         let mut body = ExportBody::new(
-            text.into_bytes(),
+            text.map_or_else(Vec::new, String::into_bytes),
             cadmpeg_ir::report::export::EntityCensus {
                 basis: cadmpeg_ir::report::export::CensusBasis::IrArenas,
                 counts: written.census(),
@@ -253,7 +255,10 @@ pub(crate) fn plan(
         );
         body.losses = losses;
         body.notes = vec![format!("USDA {version} text layer, {}", units_note(metres))];
-        body
+        match spooled {
+            Some(digest) => body.with_spooled(digest),
+            None => body,
+        }
     };
     Ok((body, members, stored))
 }
@@ -445,11 +450,15 @@ fn extent(out: &mut Emitter, bounds: Option<([f32; 3], [f32; 3])>) {
 }
 
 fn mesh_properties(out: &mut Emitter, units: f64, tessellation: &Tessellation) {
-    let mut points = Vec::new();
+    let mut points = Vec::with_capacity(tessellation.vertex_count());
+    let mut points_past_range = false;
     let mut bounds: Option<([f32; 3], [f32; 3])> = None;
     for vertex in tessellation.vertices() {
         let (scene, values) = scene_point(out, units, vertex.get());
-        points.push(scene);
+        if !points_past_range && scene.into_iter().any(past_binary32) {
+            points_past_range = true;
+        }
+        points.push(values);
         bounds = Some(grow(bounds, values));
     }
     extent(out, bounds);
@@ -490,20 +499,36 @@ fn mesh_properties(out: &mut Emitter, units: f64, tessellation: &Tessellation) {
             let texts: Vec<String> = normals.iter().map(|normal| floats(normal)).collect();
             out.array("normal3f[] normals", &texts, " (");
         } else {
-            out.values("normal3f[] normals", &normals, " (", &text::FLOATS);
+            out.values("normal3f[] normals", &normals, " (", &text::FLOATS_CLEAN);
         }
         out.line(&format!("    interpolation = {}", quoted(interpolation)));
         out.line(")");
     }
-    out.values("point3f[] points", &points, "", &text::POINTS);
+    if points_past_range {
+        let points_f64: Vec<[f64; 3]> = tessellation
+            .vertices()
+            .iter()
+            .map(|vertex| {
+                let point = vertex.get();
+                [point.x, point.y, point.z].map(|value| value / units)
+            })
+            .collect();
+        out.values("point3f[] points", &points_f64, "", &text::POINTS);
+    } else {
+        out.values("point3f[] points", &points, "", &text::POINTS_F32);
+    }
 }
 
 struct Writer<'ir> {
-    pending: std::collections::VecDeque<&'ir Body>,
+    pending: std::collections::VecDeque<brep_array::QueuedBody<'ir>>,
     prepared: std::collections::VecDeque<brep_array::Prepared<'ir>>,
     definitions: FastMap<&'ir ProductDefinitionId, &'ir ProductDefinition>,
     occurrences: FastMap<&'ir OccurrenceId, &'ir Occurrence>,
     occurrence_bindings: FastMap<&'ir OccurrenceId, &'ir cadmpeg_ir::appearance::AppearanceBinding>,
+    /// Pre-indexed direct display color lookups when no complex binding exists.
+    has_complex_color_bindings: bool,
+    direct_tess_color: FastMap<&'ir cadmpeg_ir::tessellation::TessellationId, Option<Color>>,
+    direct_body_color: FastMap<&'ir BodyId, Option<Color>>,
     ir: &'ir CadIr,
     /// The header version.
     version: &'static str,
@@ -544,7 +569,7 @@ struct Writer<'ir> {
     index: cadmpeg_ir::index::ModelIndex<'ir>,
     /// The edges that one coedge uses, counted at the first apex loop.
     /// The arena position of each region, shell, face, and edge.
-    positions: BTreeMap<&'ir str, usize>,
+    positions: FastMap<&'ir str, u32>,
     /// The mesh bodies of each definition that states product structure, in
     /// arena order.
     definition_meshes: BTreeMap<&'ir ProductDefinitionId, Vec<&'ir Tessellation>>,
@@ -732,6 +757,70 @@ impl<'ir> Writer<'ir> {
                 placing.extend(placers.get(id).into_iter().flatten().copied());
             }
         }
+        let (index, positions) = {
+            let geom_count = ir.geometry.regions.len()
+                + ir.geometry.shells.len()
+                + ir.geometry.faces.len()
+                + ir.geometry.edges.len();
+            if cadmpeg_core::parallelism() > 1 && geom_count >= 1024 {
+                let mut index_slot = None;
+                let mut pos_slot = None;
+                std::thread::scope(|scope| {
+                    scope.spawn(|| {
+                        let idx = cadmpeg_ir::index::ModelIndex::new_model_only(ir);
+                        idx.warm_geometry();
+                        index_slot = Some(idx);
+                    });
+                    scope.spawn(|| {
+                        pos_slot = Some(positions(ir));
+                    });
+                });
+                (
+                    index_slot.unwrap_or_else(|| {
+                        let idx = cadmpeg_ir::index::ModelIndex::new_model_only(ir);
+                        idx.warm_geometry();
+                        idx
+                    }),
+                    pos_slot.unwrap_or_else(|| positions(ir)),
+                )
+            } else {
+                let idx = cadmpeg_ir::index::ModelIndex::new_model_only(ir);
+                idx.warm_geometry();
+                (idx, positions(ir))
+            }
+        };
+        let appearance_colors: FastMap<_, _> = ir
+            .model
+            .appearances
+            .iter()
+            .filter_map(|a| Some((&a.id, a.base_color?)))
+            .collect();
+        let mut has_complex_color_bindings = false;
+        let mut direct_tess_color: FastMap<_, Option<Color>> = FastMap::default();
+        let mut direct_body_color: FastMap<_, Option<Color>> = FastMap::default();
+        for binding in &ir.model.appearance_bindings {
+            if binding.target.state.is_some()
+                || binding.target.path.is_some()
+                || binding.precedence == Some(cadmpeg_ir::appearance::AppearancePrecedence::Outer)
+            {
+                has_complex_color_bindings = true;
+                break;
+            }
+            let color = appearance_colors.get(&binding.appearance).copied();
+            match &binding.target.entity {
+                AppearanceTarget::Tessellation(id) => {
+                    direct_tess_color.entry(id).or_insert(color);
+                }
+                AppearanceTarget::Body(id) => {
+                    direct_body_color.entry(id).or_insert(color);
+                }
+                AppearanceTarget::Definition(_) | AppearanceTarget::Occurrence(_) => {
+                    has_complex_color_bindings = true;
+                    break;
+                }
+                _ => {}
+            }
+        }
         Self {
             ir,
             version,
@@ -744,6 +833,9 @@ impl<'ir> Writer<'ir> {
             definitions,
             occurrences,
             occurrence_bindings,
+            has_complex_color_bindings,
+            direct_tess_color,
+            direct_body_color,
             face_bindings: BTreeSet::new(),
             written_display_meshes: BTreeSet::new(),
             body_tessellations: {
@@ -764,12 +856,8 @@ impl<'ir> Writer<'ir> {
             paths: BTreeMap::new(),
             target_paths: BTreeMap::new(),
             physics: physics::Plan::new(ir, millimetres_per_unit),
-            index: {
-                let index = cadmpeg_ir::index::ModelIndex::new_model_only(ir);
-                index.warm_geometry();
-                index
-            },
-            positions: positions(ir),
+            index,
+            positions,
             definition_meshes,
             preformatted_meshes: std::collections::HashMap::with_hasher(
                 cadmpeg_ir::index::FastBuildHasher::default(),
@@ -831,11 +919,22 @@ impl<'ir> Writer<'ir> {
     /// The layer text, the values it holds beside it, and whether it holds
     /// a prim. Every prim writes a record of the document; the layer
     /// metadata is the writer's own.
-    fn layer(&mut self) -> (String, Vec<Value>, bool) {
-        self.layer_with_workers(cadmpeg_core::parallelism())
+    #[cfg(test)]
+    fn layer_with_workers(&mut self, workers: usize) -> (String, Vec<Value>, bool) {
+        let (text, _, stored, holds) = self.layer_with_workers_and_spool(workers, None);
+        (text.unwrap_or_default(), stored, holds)
     }
 
-    fn layer_with_workers(&mut self, workers: usize) -> (String, Vec<Value>, bool) {
+    fn layer_with_workers_and_spool(
+        &mut self,
+        workers: usize,
+        spool: Option<&dyn cadmpeg_core::decode::Spool>,
+    ) -> (
+        Option<String>,
+        Option<cadmpeg_ir::hash::digest::Sha256Digest>,
+        Vec<Value>,
+        bool,
+    ) {
         // A root definition the source names, or one that owns bodies beside
         // stating structure, is written as the root prim; an unnamed one is
         // the layer itself, and its occurrences are the root prims.
@@ -994,20 +1093,109 @@ impl<'ir> Writer<'ir> {
         self.mesh_options.clear();
         self.tessellator =
             cadmpeg_tessellate::Tessellator::new(self.ir, cadmpeg_tessellate::Options::default());
+        if let Some(spool) = spool {
+            let mut chunked = std::mem::take(&mut self.out).into_chunks();
+            if !chunked.meta.has_physx_placeholders && chunked.meta.prims.is_empty() {
+                self.unwritten.rounded_points = chunked.meta.rounded;
+                self.unwritten.past_range_values = chunked.meta.values;
+                let mut skip = initial.text.len();
+                let mut holds_prims = false;
+                for chunk in &chunked.chunks {
+                    if skip >= chunk.len() {
+                        skip -= chunk.len();
+                        continue;
+                    }
+                    if !chunk[skip..].trim().is_empty() {
+                        holds_prims = true;
+                        break;
+                    }
+                    skip = 0;
+                }
+                let actual = default_prim;
+                let header_changed =
+                    actual != first || kilograms != (physics || !self.physics.is_empty());
+                if header_changed {
+                    let corrected =
+                        self.header(actual.as_deref(), physics || !self.physics.is_empty());
+                    let mut remove = initial.text.len();
+                    while remove > 0 {
+                        let Some(front) = chunked.chunks.first_mut() else {
+                            break;
+                        };
+                        if remove >= front.len() {
+                            remove -= front.len();
+                            chunked.chunks.remove(0);
+                        } else {
+                            front.replace_range(..remove, "");
+                            remove = 0;
+                        }
+                    }
+                    chunked.chunks.insert(0, corrected.text);
+                }
+                let mut sink = cadmpeg_ir::codec::write::SpoolSink::new(spool);
+                for chunk in chunked.chunks {
+                    sink.write_shared(std::sync::Arc::new(chunk.into_bytes()));
+                }
+                self.unwritten.solver_properties += self.physics.unwritten_settings;
+                self.unwritten.past_range_values.extend(initial.values);
+                return (None, Some(sink.finish()), chunked.meta.stored, holds_prims);
+            }
+            // Rare fallback: reassemble when placeholders or dropped prims require rewrites.
+            let total: usize = chunked.chunks.iter().map(String::len).sum();
+            let mut prims = String::with_capacity(total);
+            for chunk in chunked.chunks {
+                prims.push_str(&chunk);
+            }
+            self.unwritten.rounded_points = chunked.meta.rounded;
+            self.unwritten.past_range_values = chunked.meta.values;
+            let (prims, unresolved) = if chunked.meta.has_physx_placeholders {
+                for (occurrence, path) in &self.paths {
+                    if let Some(key) =
+                        physx::placeholder(&cadmpeg_ir::physics::solver::SolverTarget::Occurrence {
+                            occurrence: occurrence.clone(),
+                        })
+                    {
+                        self.target_paths.insert(key, path.clone());
+                    }
+                }
+                physx::resolve(&prims, &self.target_paths)
+            } else {
+                (prims, 0)
+            };
+            let cut = text::cut_links(prims, &chunked.meta.prims);
+            let mut prims = cut.text;
+            self.unwritten.past_range_prims = chunked.meta.prims;
+            self.unwritten.cut_links = cut.links;
+            self.unwritten.cut_links.extend(cut.needing.iter().cloned());
+            self.unwritten.solver_properties += unresolved + self.physics.unwritten_settings;
+            let holds_prims = !prims[initial.text.len()..].trim().is_empty();
+            let actual = default_prim.filter(|name| {
+                let path = format!("/{name}");
+                !self.unwritten.past_range_prims.contains(&path) && !cut.needing.contains(&path)
+            });
+            if actual != first || kilograms != (physics || !self.physics.is_empty()) {
+                let corrected = self.header(actual.as_deref(), physics || !self.physics.is_empty());
+                prims.replace_range(..initial.text.len(), &corrected.text);
+            }
+            self.unwritten.past_range_values.extend(initial.values);
+            let mut sink = cadmpeg_ir::codec::write::SpoolSink::new(spool);
+            sink.write_shared(std::sync::Arc::new(prims.into_bytes()));
+            return (None, Some(sink.finish()), chunked.meta.stored, holds_prims);
+        }
         let finished = std::mem::take(&mut self.out).finish();
         self.unwritten.rounded_points = finished.rounded;
         self.unwritten.past_range_values = finished.values;
         let prims = finished.text;
-        for (occurrence, path) in &self.paths {
-            if let Some(key) =
-                physx::placeholder(&cadmpeg_ir::physics::solver::SolverTarget::Occurrence {
-                    occurrence: occurrence.clone(),
-                })
-            {
-                self.target_paths.insert(key, path.clone());
-            }
-        }
         let (prims, unresolved) = if finished.has_physx_placeholders {
+            for (occurrence, path) in &self.paths {
+                if let Some(key) =
+                    physx::placeholder(&cadmpeg_ir::physics::solver::SolverTarget::Occurrence {
+                        occurrence: occurrence.clone(),
+                    })
+                {
+                    self.target_paths.insert(key, path.clone());
+                }
+            }
             physx::resolve(&prims, &self.target_paths)
         } else {
             (prims, 0)
@@ -1029,7 +1217,7 @@ impl<'ir> Writer<'ir> {
             prims.replace_range(..initial.text.len(), &corrected.text);
         }
         self.unwritten.past_range_values.extend(initial.values);
-        (prims, finished.stored, holds_prims)
+        (Some(prims), None, finished.stored, holds_prims)
     }
 
     fn header(&self, default_prim: Option<&str>, physics: bool) -> text::Finished {
@@ -1167,46 +1355,96 @@ impl<'ir> Writer<'ir> {
             .collect()
     }
 
-    // Follow the same expansion and reference rules as occurrence(). Only
-    // references are queued here. Geometry is materialized one batch at a time.
+    // Follow the same expansion, collapse, and reference rules as occurrence().
+    // Each queued body carries its exact enclosing parent depth so parallel
+    // formatting hits Emitter::append's O(1) move path without re-indenting.
     fn queue_occurrence(
         &self,
         occurrence: &Occurrence,
         ancestors: &[&Occurrence],
-        queue: &mut std::collections::VecDeque<&'ir Body>,
+        depth: usize,
+        is_root: bool,
+        queue: &mut std::collections::VecDeque<brep_array::QueuedBody<'ir>>,
     ) {
         let Some(definition) = self.definitions.get(&occurrence.prototype) else {
             return;
         };
-        let (_, expand, path) = Self::effective(occurrence, ancestors);
+        let (effective, expand, path) = Self::effective(occurrence, ancestors);
         if !expand && self.shared.contains_key(&definition.id) {
             return;
         }
-        queue.extend(self.definition_bodies(definition));
-        for child in self.owned_occurrences(definition) {
-            if expand || self.arc_reference(child).is_none() {
-                self.queue_occurrence(child, &path, queue);
-            }
+        let bodies = self.definition_bodies(definition);
+        let meshes = self.definition_meshes(&occurrence.prototype);
+        let children: Vec<&'ir Occurrence> = self
+            .owned_occurrences(definition)
+            .into_iter()
+            .filter(|child| expand || self.arc_reference(child).is_none())
+            .collect();
+        let collapsed_single_body = !is_root
+            && children.is_empty()
+            && !self
+                .physics
+                .has_primitives(Some(&occurrence.id), Some(&occurrence.prototype))
+            && matches!(
+                (bodies.as_slice(), meshes.as_slice()),
+                ([body], [])
+                    if self.occurrence_binding(effective.as_ref()).is_none()
+                        && named_as(body, effective.name.as_deref().unwrap_or("Occurrence"))
+            );
+        let inner_depth = if collapsed_single_body {
+            depth
+        } else {
+            depth + 1
+        };
+        for body in bodies {
+            queue.push_back(brep_array::QueuedBody {
+                body,
+                parent_depth: inner_depth,
+            });
+        }
+        for child in children {
+            self.queue_occurrence(child, &path, inner_depth, false, queue);
         }
     }
 
     fn queue_scene(&mut self, roots: &[&Occurrence]) {
         let mut queue = std::collections::VecDeque::new();
         for root in roots {
-            self.queue_occurrence(root, &[], &mut queue);
+            self.queue_occurrence(root, &[], 0, true, &mut queue);
         }
-        queue.extend(
-            self.ir
-                .geometry
-                .bodies
-                .iter()
-                .filter(|body| !self.owned.contains(&body.id)),
-        );
-        for id in self.shared.keys() {
+        for body in self
+            .ir
+            .geometry
+            .bodies
+            .iter()
+            .filter(|body| !self.owned.contains(&body.id))
+        {
+            queue.push_back(brep_array::QueuedBody {
+                body,
+                parent_depth: 0,
+            });
+        }
+        for (id, name) in &self.shared {
             if let Some(definition) = self.definitions.get(id) {
-                queue.extend(self.definition_bodies(definition));
-                for child in self.owned_occurrences(definition) {
-                    self.queue_occurrence(child, &[], &mut queue);
+                let bodies = self.definition_bodies(definition);
+                let occurrences = self.owned_occurrences(definition);
+                let meshes = self.definition_meshes(&definition.id);
+                let primitives = self.physics.has_primitives(None, Some(id));
+                let single_body_depth = if !primitives
+                    && matches!(bodies.as_slice(), [b] if occurrences.is_empty() && meshes.is_empty() && named_as(b, name))
+                {
+                    1
+                } else {
+                    2
+                };
+                for body in bodies {
+                    queue.push_back(brep_array::QueuedBody {
+                        body,
+                        parent_depth: single_body_depth,
+                    });
+                }
+                for child in occurrences {
+                    self.queue_occurrence(child, &[], 2, false, &mut queue);
                 }
             }
         }
@@ -1925,7 +2163,7 @@ pub(super) fn whole_domain_of(
 
 pub(super) fn body_faces_of<'ir>(
     index: &cadmpeg_ir::index::ModelIndex<'ir>,
-    positions: &BTreeMap<&'ir str, usize>,
+    positions: &FastMap<&'ir str, u32>,
     body: &Body,
 ) -> Vec<(
     &'ir cadmpeg_ir::topology::Face,
@@ -1960,11 +2198,11 @@ pub(super) fn body_faces_of<'ir>(
 }
 
 pub(super) fn ordered_records<'ir, T>(
-    positions: &BTreeMap<&'ir str, usize>,
+    positions: &FastMap<&'ir str, u32>,
     records: impl Iterator<Item = &'ir T>,
     id: impl Fn(&T) -> &str,
 ) -> Vec<&'ir T> {
-    let mut out: Vec<(usize, &'ir T)> = records
+    let mut out: Vec<(u32, &'ir T)> = records
         .filter_map(|record| Some((*positions.get(id(record))?, record)))
         .collect();
     out.sort_by_key(|(position, _)| *position);
@@ -2102,6 +2340,21 @@ impl<'ir> Writer<'ir> {
             self.out
                 .line(&format!("    interpolation = {}", quoted(interpolation)));
             self.out.line(")");
+        } else if instance.is_none()
+            && !self.has_complex_color_bindings
+            && tessellation.is_none_or(|t| t.state.is_none())
+            && !matches!(tessellation.map(|t| &t.of), Some(Meshed::Definition { .. }))
+        {
+            let effective = self
+                .direct_tess_color
+                .get(tessellation_id)
+                .copied()
+                .flatten();
+            let body_color = body.and_then(|body| {
+                body.color
+                    .or_else(|| self.direct_body_color.get(&body.id).copied().flatten())
+            });
+            self.color_primvars(effective.or(body_color));
         } else {
             let mut target = cadmpeg_ir::references::InstanceTarget::new(
                 AppearanceTarget::Tessellation(tessellation_id.clone()),
@@ -3123,20 +3376,36 @@ fn model_up_axis(ir: &CadIr) -> UpAxis {
     ir.up_axis.unwrap_or(DEFAULT_UP_AXIS)
 }
 
-fn positions(ir: &CadIr) -> BTreeMap<&str, usize> {
+fn positions(ir: &CadIr) -> FastMap<&str, u32> {
     let geometry = &ir.geometry;
-    let mut out = BTreeMap::new();
+    let total = geometry
+        .regions
+        .len()
+        .checked_add(geometry.shells.len())
+        .and_then(|n| n.checked_add(geometry.faces.len()))
+        .and_then(|n| n.checked_add(geometry.edges.len()))
+        .unwrap_or(0);
+    let mut out =
+        FastMap::with_capacity_and_hasher(total, cadmpeg_ir::index::FastBuildHasher::default());
     for (position, region) in geometry.regions.iter().enumerate() {
-        out.insert(region.id.as_str(), position);
+        if let Ok(p) = u32::try_from(position) {
+            out.insert(region.id.as_str(), p);
+        }
     }
     for (position, shell) in geometry.shells.iter().enumerate() {
-        out.insert(shell.id.as_str(), position);
+        if let Ok(p) = u32::try_from(position) {
+            out.insert(shell.id.as_str(), p);
+        }
     }
     for (position, face) in geometry.faces.iter().enumerate() {
-        out.insert(face.id.as_str(), position);
+        if let Ok(p) = u32::try_from(position) {
+            out.insert(face.id.as_str(), p);
+        }
     }
     for (position, edge) in geometry.edges.iter().enumerate() {
-        out.insert(edge.id.as_str(), position);
+        if let Ok(p) = u32::try_from(position) {
+            out.insert(edge.id.as_str(), p);
+        }
     }
     out
 }

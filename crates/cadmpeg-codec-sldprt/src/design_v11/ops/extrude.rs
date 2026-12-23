@@ -413,10 +413,16 @@ pub(super) fn extrude(mut reader: Reader<'_>) -> FeatureOperation {
         Some(StartCondition::Offset) => {
             spec.and_then(|spec| reader.start_offset(spec, sketch.as_ref(), direction.as_ref()))
         }
-        Some(StartCondition::Unresolved) => {
-            reader.unread("where an extrude starts");
-            None
-        }
+        Some(StartCondition::Unresolved) => match spec.and_then(|spec| spec.start_face.as_ref()) {
+            Some(face) => Some(ExtrudeOrigin::Faces {
+                faces: reader.face(None, Some(face), None, STARTS_AT),
+                offset: None,
+            }),
+            None => {
+                reader.unread(STARTS_AT);
+                None
+            }
+        },
         Some(StartCondition::ProfilePlane) => Some(ExtrudeOrigin::ProfilePlane),
         None => {
             if spec.is_some() {
@@ -463,6 +469,11 @@ pub(super) fn extrude(mut reader: Reader<'_>) -> FeatureOperation {
 /// the profile normal, or its negative, where the travel lies on that line.
 const EPS_STORED_TRAVEL_ALIGNMENT: f64 = 1.0e-9;
 
+/// The clause of an extrude whose start is unread.
+const STARTS_AT: &str = "where an extrude starts";
+/// The clause of an extrude that ends at a face that is unread.
+const ENDS_AT: &str = "the face an extrude ends at";
+
 /// The names of the dimension of the first depth, and of the second.
 const DEPTHS: [[&str; 2]; 2] = [["Depth", "D1"], ["Depth2", "D2"]];
 
@@ -478,7 +489,7 @@ impl Reader<'_> {
         direction: Option<&ExtrudeDirection>,
     ) -> Option<ExtrudeOrigin> {
         let Some(offset) = spec.start_offset.as_ref() else {
-            self.unread("where an extrude starts");
+            self.unread(STARTS_AT);
             return None;
         };
         let travel = spec.travel.or_else(|| {
@@ -496,7 +507,7 @@ impl Reader<'_> {
             return None;
         };
         let Some(distance) = self.named_size(&offset.dimension, &LENGTH, Length::new) else {
-            self.unread("where an extrude starts");
+            self.unread(STARTS_AT);
             return None;
         };
         let distance = match distance {
@@ -843,7 +854,12 @@ impl Reader<'_> {
                     }
                 }
                 Some(Limit::ToGeometry {
-                    target: self.face(selection.as_deref(), walked.as_ref(), reference.as_str()),
+                    target: self.face(
+                        selection.as_deref(),
+                        walked.as_ref(),
+                        reference.as_str(),
+                        ENDS_AT,
+                    ),
                     offset: None,
                     extend: None,
                     far: None,
@@ -1012,12 +1028,14 @@ impl Reader<'_> {
     }
 
     /// The face that the surface selection `selection` holds, else the face `walked`,
-    /// whose reference in the lanes is `reference`.
+    /// whose reference in the lanes is `reference`; `clause` states the operand
+    /// where neither is read.
     fn face(
         &mut self,
         selection: Option<&str>,
         walked: Option<&WalkedFace>,
         reference: Option<&str>,
+        clause: &'static str,
     ) -> SetSelection {
         if let Some(WalkedFace {
             list,
@@ -1042,7 +1060,7 @@ impl Reader<'_> {
             });
         let faces = stored.and_then(|face| self.faces(std::iter::once(&face)));
         faces.unwrap_or_else(|| {
-            let mut unread = self.unread_picks("the face an extrude ends at");
+            let mut unread = self.unread_picks(clause);
             unread.native = reference.and_then(|text| vec![text.to_owned()].try_into().ok());
             unread
         })
