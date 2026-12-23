@@ -85,6 +85,7 @@ impl WalkStepCompactor for StepCompactor<'_> {
                 outcome: Err("the records of the state stepped from are not held".to_owned()),
                 sequence: curr.sequence,
                 records: None,
+                count: curr.records.entity_count(),
             };
         };
         let dirty = prior.as_ref().and_then(|_| {
@@ -145,6 +146,7 @@ impl WalkStepCompactor for StepCompactor<'_> {
             outcome,
             sequence: curr.sequence,
             records: None,
+            count: curr.records.entity_count(),
         }
     }
 }
@@ -241,6 +243,8 @@ pub(crate) struct Stepper<'c, 'r> {
     previous_named: Option<HashSet<String>>,
     /// The wanted states read and not yet stepped into.
     pending: BTreeMap<Want, Result<StateRecords, String>>,
+    /// The number of records of the states in `pending`.
+    kept: usize,
     first: Target,
     changes: Vec<Change>,
     stop: Stopping<'c>,
@@ -402,7 +406,7 @@ impl Sink for Stepper<'_, '_> {
             self.settled = true;
         }
         if self.uses.contains_key(want) {
-            self.pending.insert(want.clone(), records);
+            self.keep(want.clone(), records);
             self.advance();
         }
     }
@@ -436,6 +440,10 @@ impl Sink for Stepper<'_, '_> {
             self.released = Some(state.records.clone());
         }
         Some(*state)
+    }
+
+    fn kept(&self) -> usize {
+        self.kept
     }
 
     fn restore(&mut self, records: StateRecords) {
@@ -561,6 +569,12 @@ impl Sink for Stepper<'_, '_> {
     }
 }
 
+fn record_count(state: &Result<StateRecords, String>) -> usize {
+    state
+        .as_ref()
+        .map_or(0, |state| state.records.entity_count())
+}
+
 impl<'c, 'r> Stepper<'c, 'r> {
     /// A stepper along `targets` of a history whose states keep the
     /// `unnamed` bodies of the head, and whose record ids begin with
@@ -606,6 +620,7 @@ impl<'c, 'r> Stepper<'c, 'r> {
             previous: (first, Held::Empty),
             previous_named: None,
             pending: BTreeMap::new(),
+            kept: 0,
             first: Target::default(),
             changes: Vec::new(),
             stop: Stopping::Unchecked,
@@ -670,6 +685,21 @@ impl<'c, 'r> Stepper<'c, 'r> {
         }
     }
 
+    /// Keeps the state `want` until a step goes into it.
+    fn keep(&mut self, want: Want, records: Result<StateRecords, String>) {
+        self.kept += record_count(&records);
+        if let Some(replaced) = self.pending.insert(want, records) {
+            self.kept -= record_count(&replaced);
+        }
+    }
+
+    /// The kept state `want`, which the sink no longer keeps.
+    fn take(&mut self, want: &Want) -> Option<Result<StateRecords, String>> {
+        let records = self.pending.remove(want)?;
+        self.kept -= record_count(&records);
+        Some(records)
+    }
+
     fn advance(&mut self) {
         while let Some(target) = self.targets.get(self.changes.len() + 1) {
             if self.stopped() {
@@ -680,7 +710,7 @@ impl<'c, 'r> Stepper<'c, 'r> {
                 None => Held::Empty,
                 Some(want) if self.targets.first().and_then(Option::as_ref) == Some(want) => {
                     if self.unnamed {
-                        match self.pending.remove(want) {
+                        match self.take(want) {
                             Some(Ok(records)) => Held::State(Box::new(records)),
                             Some(Err(_)) => Held::Head,
                             None if self.settled => Held::Head,
@@ -690,7 +720,7 @@ impl<'c, 'r> Stepper<'c, 'r> {
                         Held::Head
                     }
                 }
-                Some(want) => match self.pending.remove(want) {
+                Some(want) => match self.take(want) {
                     None => return,
                     Some(Err(reason)) => {
                         self.changes.push(Change::Failed(reason));
@@ -877,7 +907,7 @@ impl<'c, 'r> Stepper<'c, 'r> {
             let (left, records) = std::mem::replace(&mut self.previous, (target, next));
             if let (Some(want), Held::State(records)) = (left, records) {
                 if self.uses.get(&want).is_some_and(|uses| *uses > 0) {
-                    self.pending.insert(want, Ok(*records));
+                    self.keep(want, Ok(*records));
                 }
             }
             let previous = self.previous.0.as_ref().map(|want| want.state);

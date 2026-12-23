@@ -20,7 +20,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_asm::kernel_header::RefWidth;
-use cadmpeg_core::decode::{DecodeArena, DecodeContext, Rollback, WorkBudget};
+use cadmpeg_core::decode::{u64_from_index, DecodeArena, DecodeContext, Rollback, WorkBudget};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::document::{CadIr, Topology};
 use cadmpeg_ir::ids::BodyId;
@@ -104,13 +104,41 @@ fn transient<T>(
     }
 }
 
-/// The read of the record table of one stored state as a [`transient`] task.
-fn state_task<T>(
+/// The read of the record table of one stored state as a [`transient`] task,
+/// beside `kept` records of other states.
+fn state_task(
     ctx: &DecodeContext<'_>,
-    work: impl FnOnce(&DecodeContext<'_>) -> Result<Result<T, String>, CodecError>,
-) -> Result<Result<T, String>, CodecError> {
-    fitting("its record table", transient(ctx, work))
+    kept: usize,
+    work: impl FnOnce(&DecodeContext<'_>) -> Result<Result<StateRecords, String>, CodecError>,
+) -> Result<Result<StateRecords, String>, CodecError> {
+    match fitting(RECORD_TABLE, transient(ctx, work))? {
+        Ok(state) => Ok(fits_beside(ctx, kept, state.records.entity_count())?.map(|()| state)),
+        Err(reason) => Ok(Err(reason)),
+    }
 }
+
+/// Whether `ctx` has room for the `count` records of a state together with
+/// `kept` records of other states.
+fn fits_beside(
+    ctx: &DecodeContext<'_>,
+    kept: usize,
+    count: usize,
+) -> Result<Result<(), String>, CodecError> {
+    if kept == 0 {
+        return Ok(Ok(()));
+    }
+    let total = u64_from_index(kept.saturating_add(count));
+    fitting(
+        RECORD_TABLE,
+        transient(ctx, |attempt| {
+            attempt.charge_entities(total, "keep F3D stored states")?;
+            Ok(Ok(()))
+        }),
+    )
+}
+
+/// What a stored state that has no room is refused for.
+const RECORD_TABLE: &str = "its record table";
 
 /// The model blob of one ASM history.
 pub(crate) struct Blob<'a> {
@@ -292,6 +320,8 @@ pub(crate) struct CompactStep {
     pub(crate) outcome: Result<Box<dyn std::any::Any + Send>, String>,
     pub(crate) sequence: u64,
     pub(crate) records: Option<Box<StateRecords>>,
+    /// The number of records of the state.
+    pub(crate) count: usize,
 }
 
 /// Revision comparison input passed to [`StepCompactor::compact_step`].
@@ -360,6 +390,11 @@ pub(crate) trait Sink {
     /// read next, do not take.
     fn release(&mut self, _want: &Want) -> Option<StateRecords> {
         None
+    }
+    /// The number of records of the states that the sink keeps for later
+    /// steps.
+    fn kept(&self) -> usize {
+        0
     }
     /// Takes back the records that [`Sink::release`] gave, where the
     /// records of the state read next do not take them.
@@ -688,7 +723,7 @@ impl StateReader {
                 }
                 let projection = at_head && want.consumed.is_empty();
                 *decoder.prior.borrow_mut() = sink.release(want);
-                let decoded = state_task(ctx, |ctx| {
+                let decoded = state_task(ctx, sink.kept(), |ctx| {
                     #[cfg(test)]
                     decoder.check_state(ctx, |ctx| {
                         Ok(decoder
@@ -916,7 +951,7 @@ impl StateReader {
                     }
                     let projection = at_head && want.consumed.is_empty();
                     *head_decoder.prior.borrow_mut() = sink.release(want);
-                    let mut records = state_task(ctx, |attempt| {
+                    let mut records = state_task(ctx, sink.kept(), |attempt| {
                         head_decoder.state(
                             attempt,
                             versions,
@@ -1034,7 +1069,7 @@ impl StateReader {
                     }
                 }
                 *serial_decoder.prior.borrow_mut() = released;
-                let decoded = state_task(ctx, |attempt| {
+                let decoded = state_task(ctx, sink.kept(), |attempt| {
                     serial_decoder.state(
                         attempt,
                         &versions,
@@ -1066,7 +1101,8 @@ impl StateReader {
         let run_segment = |local_ctx: &DecodeContext<'_>,
                            seg: &PlannedSegment,
                            compactor: Option<&dyn StepCompactor>,
-                           drop_last_records: bool|
+                           drop_last_records: bool,
+                           kept: &std::sync::atomic::AtomicU64|
          -> Option<SegmentOutput> {
             let noop_budget = WorkBudget::new(usize::MAX);
             let local_decoder = factory.make(&noop_budget, seg.first_seq, 1);
@@ -1172,7 +1208,7 @@ impl StateReader {
                 if let Some(prev_rec) = prev_state.take() {
                     *local_decoder.prior.borrow_mut() = Some(prev_rec);
                 }
-                let decoded = state_task(local_ctx, |attempt| {
+                let decoded = state_task(local_ctx, 0, |attempt| {
                     local_decoder.state(
                         attempt,
                         &versions,
@@ -1239,6 +1275,11 @@ impl StateReader {
                         }
                         drop(restored_prev);
                         records.prior = None;
+                        let count = u64_from_index(records.records.entity_count());
+                        let before = kept.fetch_add(count, std::sync::atomic::Ordering::Relaxed);
+                        if before.saturating_add(count) > local_ctx.policy().limits.max_entities {
+                            return None;
+                        }
                         if i + 1 < seg.items.len() {
                             prev_state = Some(prior_for_patch(&records));
                         }
@@ -1406,8 +1447,9 @@ impl StateReader {
                     (s, seg, drop_last)
                 })
                 .collect();
+            let kept = std::sync::atomic::AtomicU64::new(0);
             let forks = ctx.fork_each(wave_width, &seg_tasks, |local, &(_, seg, drop_last)| {
-                run_segment(local, seg, compactor.as_deref(), drop_last)
+                run_segment(local, seg, compactor.as_deref(), drop_last, &kept)
             });
             drop(compactor);
             let forks_len = forks.len();
@@ -1446,6 +1488,21 @@ impl StateReader {
                         sink.state(&item.want, Err(reason));
                         continue;
                     }
+                    let count = match &outcome {
+                        SegmentItemOutcome::Full(Ok(records), _) => {
+                            Some(records.records.entity_count())
+                        }
+                        SegmentItemOutcome::Full(Err(_), _) => None,
+                        SegmentItemOutcome::Compact(step, _) => Some(step.count),
+                    };
+                    let room = match count {
+                        Some(count) => fits_beside(ctx, sink.kept(), count)?,
+                        None => Ok(()),
+                    };
+                    let outcome = match room {
+                        Ok(()) => outcome,
+                        Err(reason) => SegmentItemOutcome::Full(Err(reason), None),
+                    };
                     match outcome {
                         SegmentItemOutcome::Full(outcome, _) => {
                             let outcome = outcome.map(|records| *records);
@@ -1529,7 +1586,7 @@ impl StateReader {
                     }
                     let projection = at_head && want.consumed.is_empty();
                     *tail_decoder.prior.borrow_mut() = sink.release(want);
-                    let decoded = state_task(ctx, |attempt| {
+                    let decoded = state_task(ctx, sink.kept(), |attempt| {
                         tail_decoder.state(
                             attempt,
                             versions,

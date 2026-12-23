@@ -565,6 +565,77 @@ fn the_decode_gets_back_the_charges_of_the_stored_states() {
 }
 
 #[test]
+fn the_states_kept_for_later_steps_fit_the_entity_limit_together() {
+    use crate::design_v11::states::steps::{Change, Current, Stepper};
+
+    let scale = crate::test_support::history_stream::DesignScale {
+        states: 48,
+        bodies: 48,
+        faces_per_body: 2,
+        updates_per_state: 2,
+    };
+    let bytes = scale.history_smbh();
+    let (current_bodies, wanted) = head_bodies_and_states(&bytes);
+    let head = entities(|ctx| {
+        read_states(ctx, &bytes, &current_bodies, &BTreeSet::new());
+    });
+    let current_topology = cadmpeg_ir::document::Topology::default();
+    let current = Current::new(&current_topology);
+    let names = std::collections::HashSet::new();
+    let in_walk_order: Vec<Option<Want>> = wanted.iter().rev().cloned().map(Some).collect();
+    let mut against_walk_order = in_walk_order.clone();
+    against_walk_order[1..].reverse();
+
+    let steps = |targets: &[Option<Want>], workers: usize, limit: u64| {
+        let mut policy = DecodePolicy::desktop();
+        policy.limits.max_entities = limit;
+        crate::test_support::with_decode_policy(&policy, |ctx| {
+            let reader = StateReader::new(Tolerances::default(), MAX_STATE_WORK);
+            let mut stepper = Stepper::new(targets.to_vec(), false, &current, &names, "");
+            let held = HeadBodies {
+                prefix: "",
+                current: &current_bodies,
+                keys: &BTreeSet::new(),
+                ordinal_keys: false,
+                unnamed: false,
+                unconsumed: &BTreeSet::new(),
+            };
+            let read = reader
+                .read_with_workers(ctx, &blob(&bytes), &held, &wanted, &mut stepper, workers)
+                .unwrap();
+            assert!(read.is_ok());
+            assert_eq!(ctx.resource_refusal(), None);
+            assert_eq!(ctx.usage().entities, head);
+            stepper.finish()
+        })
+    };
+    let complete = |steps: &crate::design_v11::states::steps::Steps| {
+        steps
+            .changes
+            .iter()
+            .all(|change| !matches!(change, Change::Failed(_)))
+    };
+
+    // Room for the head and a few states of the size of the head.
+    let few = 5 * head;
+    let all = DecodePolicy::desktop().limits.max_entities;
+    assert!(complete(&steps(&in_walk_order, 1, few)));
+    assert!(!complete(&steps(&against_walk_order, 1, few)));
+    assert!(complete(&steps(&against_walk_order, 1, all)));
+    for targets in [&in_walk_order, &against_walk_order] {
+        for limit in [few, all] {
+            let serial = steps(targets, 1, limit);
+            for workers in [2, 4, 8] {
+                assert!(
+                    steps(targets, workers, limit) == serial,
+                    "{workers} workers with a limit of {limit} entities"
+                );
+            }
+        }
+    }
+}
+
+#[test]
 fn a_stored_state_names_as_dirty_only_the_records_of_the_bodies_it_changes() {
     let bytes = CHANGES.history_smbh();
     let (current, wanted) = head_bodies_and_states(&bytes);
