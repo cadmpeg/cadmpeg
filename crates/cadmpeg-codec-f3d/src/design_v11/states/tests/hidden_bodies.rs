@@ -327,6 +327,7 @@ fn head_reads(
     design: &Design,
     stored: &Stored,
     held: BTreeSet<BodyId>,
+    consumed: Consumed,
 ) -> Vec<Result<Walk, String>> {
     let arena = DecodeArena::new();
     let (ctx, _) =
@@ -366,7 +367,7 @@ fn head_reads(
             &histories,
             &[held],
             &heads,
-            &[Consumed::default()],
+            &[consumed],
             &[vec![head.clone()], vec![head]],
             &current,
         )
@@ -380,7 +381,12 @@ fn a_history_whose_items_all_want_its_head_is_read_where_its_current_bodies_have
         name: "BREP.x",
         states: &[1],
     };
-    let reads = head_reads(&design, &stored, design.scope.bodies.clone());
+    let reads = head_reads(
+        &design,
+        &stored,
+        design.scope.bodies.clone(),
+        Consumed::default(),
+    );
     let [owned] = reads.as_slice() else {
         panic!("one read");
     };
@@ -388,7 +394,7 @@ fn a_history_whose_items_all_want_its_head_is_read_where_its_current_bodies_have
         owned.as_ref().err().map(String::as_str),
         Some("the blob has no ASM header")
     );
-    let reads = head_reads(&design, &stored, BTreeSet::new());
+    let reads = head_reads(&design, &stored, BTreeSet::new(), Consumed::default());
     let [unowned] = reads.as_slice() else {
         panic!("one read");
     };
@@ -396,6 +402,32 @@ fn a_history_whose_items_all_want_its_head_is_read_where_its_current_bodies_have
         unowned.as_ref().err().map(String::as_str),
         Some("its states are not read")
     );
+}
+
+/// The head is read for the hidden bodies that no body-map pair names, also
+/// where a timeline item owns the scope that selects the consumed body.
+#[test]
+fn a_history_with_a_body_that_an_unlisted_scope_selects_is_read() {
+    let design = design(&["a", "b", "c"], "c", vec![body("1", None)]);
+    let stored = Stored {
+        name: "BREP.x",
+        states: &[1],
+    };
+    for (unlisted_scope, reason) in [
+        (false, "its states are not read"),
+        (true, "the blob has no ASM header"),
+    ] {
+        let consumed = Consumed {
+            placed: BTreeMap::from([(7, Some(0))]),
+            unlisted_scope,
+            ..Consumed::default()
+        };
+        let reads = head_reads(&design, &stored, BTreeSet::new(), consumed);
+        let [read] = reads.as_slice() else {
+            panic!("one read");
+        };
+        assert_eq!(read.as_ref().err().map(String::as_str), Some(reason));
+    }
 }
 
 #[test]

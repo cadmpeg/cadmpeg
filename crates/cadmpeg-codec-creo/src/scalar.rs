@@ -3123,6 +3123,15 @@ pub(crate) fn decode_stateful_scalar_run(
             return Some((value, 1, end));
         }
     }
+    if matches!(
+        kind,
+        StatefulScalarKind::Pcurve
+            | StatefulScalarKind::LegacyTwoChart
+            | StatefulScalarKind::RevolutionEndpoint
+    ) && token == 0x04
+    {
+        return Some((f64::from_bits(0x3fef_ffff_ffff_ffff), 1, cursor + 1));
+    }
     if matches!(kind, StatefulScalarKind::RevolutionEndpoint)
         && matches!(token, 0x19 | 0x32 | 0x1b | 0x34)
     {
@@ -3132,6 +3141,13 @@ pub(crate) fn decode_stateful_scalar_run(
         if let Some((value, end)) = plane_tiny_literal(body, cursor) {
             return value.is_finite().then_some((value, 1, end));
         }
+    }
+    if matches!(
+        kind,
+        StatefulScalarKind::Plane | StatefulScalarKind::CylinderRotation
+    ) && token == 0x0d
+    {
+        return Some((0.25, 1, cursor + 1));
     }
     let run = match token {
         0xe4..=0xe6 => (previous?, usize::from(token - 0xe3), cursor + 1),
@@ -3147,6 +3163,21 @@ pub(crate) fn decode_stateful_scalar_run(
             (previous?, usize::try_from(count).ok()?, end)
         }
         0x18 => (0.0, 1, cursor + 1),
+        0xea if matches!(
+            kind,
+            StatefulScalarKind::Pcurve
+                | StatefulScalarKind::LegacyTwoChart
+                | StatefulScalarKind::RevolutionEndpoint
+        ) =>
+        {
+            let bytes = body.get(cursor + 1..cursor + 4)?;
+            (
+                // endian-exception: reconstructed-scalar
+                f64::from_be_bytes([bytes[0], bytes[1], bytes[2], 0, 0, 0, 0, 0]),
+                1,
+                cursor + 4,
+            )
+        }
         0x12 if matches!(
             kind,
             StatefulScalarKind::Pcurve

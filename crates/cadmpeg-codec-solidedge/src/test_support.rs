@@ -372,6 +372,8 @@ pub(crate) enum Feature<'a> {
         valid_source: bool,
         linked: bool,
         suppressed: bool,
+        /// Declare the source and site classes under their older names.
+        older_classes: bool,
     },
     /// A `CLSID_JMPart` with this function name and state word.
     PartState(&'a str, u32),
@@ -444,15 +446,16 @@ pub(crate) fn feature_document_streams(
                 valid_source,
                 linked,
                 suppressed,
+                older_classes,
             } => {
                 let mut body = part_body_state("JMPartCopyFunction", u32::from(*suppressed) * 0x10);
                 let end = body.len();
                 body.resize(end + crate::layout::part_copy::SECOND_SOURCE + 4, 0);
                 let source_id = 1000 + id * 10;
-                classes.push(if *valid_source {
-                    "CLSID_JMPartReference"
-                } else {
-                    "OtherObject"
+                classes.push(match (*valid_source, *older_classes) {
+                    (true, false) => "CLSID_JMPartReference",
+                    (true, true) => "JMPartReference Object",
+                    (false, _) => "OtherObject",
                 });
                 objects.push(Object {
                     id: source_id,
@@ -470,7 +473,11 @@ pub(crate) fn feature_document_streams(
                     let source = objects.last_mut().unwrap();
                     source.body.resize(24, 0);
                     source.body[20..24].copy_from_slice(&4000_u32.to_le_bytes());
-                    classes.push("CLSID_JSite");
+                    classes.push(if *older_classes {
+                        "JSite"
+                    } else {
+                        "CLSID_JSite"
+                    });
                     objects.push(Object {
                         id: 4000,
                         form: u16::try_from(classes.len() - 1).unwrap(),
@@ -548,6 +555,7 @@ pub(crate) fn feature_document_streams(
     if features
         .iter()
         .any(|f| matches!(f, Feature::PartCopy { linked: true, .. }))
+        && !extra.iter().any(|(name, _)| *name == "JSite4000/\u{1}Ole")
     {
         streams.push((
             "JSite4000/\u{1}Ole",
@@ -575,6 +583,8 @@ pub(crate) fn feature_document_streams(
 pub(crate) enum Member2d {
     /// A line from (x0, y0) to (x1, y1).
     Line([f64; 4]),
+    /// A line with its own object identifier.
+    KeyedLine(u32, [f64; 4]),
     /// A circle by centre x, y and radius.
     Circle([f64; 3]),
     /// An arc by centre x, y, radius, start angle and end angle.
@@ -593,6 +603,8 @@ pub(crate) enum Member2d {
     Deleted,
     /// The identifier of the member at this earlier index, listed again.
     Repeat(usize),
+    /// The identifier of a member object that another profile group stores.
+    Shared(u32),
     /// A hole position by x and y.
     Hole([f64; 2]),
     /// A spline by its poles and its knots with their multiplicities.
@@ -638,13 +650,22 @@ pub(crate) fn profile_group(
             ids.push(ids[*earlier]);
             continue;
         }
-        let id = first_member + u32::try_from(index).unwrap();
+        if let Member2d::Shared(id) = member {
+            ids.push(*id);
+            continue;
+        }
+        let id = match member {
+            Member2d::KeyedLine(id, _) => *id,
+            _ => first_member + u32::try_from(index).unwrap(),
+        };
         ids.push(id);
         let (form, body) = match member {
-            Member2d::None | Member2d::AssumedEmpty | Member2d::Repeat(_) => {
+            Member2d::None | Member2d::AssumedEmpty | Member2d::Repeat(_) | Member2d::Shared(_) => {
                 panic!("handled above")
             }
-            Member2d::Line(values) => (8, curve_body(&values[..], 42)),
+            Member2d::Line(values) | Member2d::KeyedLine(_, values) => {
+                (8, curve_body(&values[..], 42))
+            }
             Member2d::Circle(values) => (9, curve_body(&values[..3], 34)),
             Member2d::Arc(values) => (10, arc_body(values, 1)),
             Member2d::DirectedArc(values, direction) => (10, arc_body(values, *direction)),
@@ -1505,17 +1526,20 @@ pub(crate) use container::{
 mod navigator;
 use navigator::folder_body;
 pub(crate) use navigator::{
-    names_stream, navigator_body, navigator_body_last, part_body, part_body_state,
+    names_stream, navigator_body, navigator_body_last, navigator_body_sections, part_body,
+    part_body_state, NavigatorSection,
 };
 
 mod profiles;
-pub(crate) use profiles::{part_body_with_profile, profile_2d_body, profile_body, ProfileFrame};
+pub(crate) use profiles::{
+    part_body_with_profile, profile_2d_body, profile_body, second_member_table, ProfileFrame,
+};
 use profiles::{put_reals, put_words};
 
 mod patterns;
 pub(crate) use patterns::{
-    fast_mirror_document, mirror_document, mirror_document_listing, pattern_document, MirrorSpec,
-    PatternSpec,
+    fast_mirror_document, mirror_document, mirror_document_listing, mirror_of_mirror_document,
+    pattern_document, MirrorSpec, PatternSpec, FIRST_COPY, SECOND_MIRROR,
 };
 
 mod assembly;
@@ -1640,8 +1664,8 @@ pub(crate) fn break_stream(mut file: Vec<u8>, value: &str) -> Vec<u8> {
 mod partitions;
 pub(crate) use partitions::{
     body_entry, construction_tolerant_partition, cube_partition, disc_partition, edge_sp_partition,
-    intersection_ring_partition, intersection_swept_support_partition, role_partition,
-    role_partition_with_identifier, solid_regions_with_void_shell_partition,
+    intersection_ring_partition, intersection_swept_support_partition, older_body_entry,
+    role_partition, role_partition_with_identifier, solid_regions_with_void_shell_partition,
     solid_with_cavity_partition, sphere_partition, spun_partition, swept_ring_partition,
     two_solid_regions_partition, uncarried_ring_partition, uncarried_swept_ring_partition,
     wire_members_partition,
@@ -1692,3 +1716,54 @@ pub(crate) fn assembly_copy_body(name: &str, reference: u32, plane: u32) -> Vec<
 }
 
 pub(crate) mod legacy;
+
+/// One body record of a `CLSID_JMPartOwner` object (§12.3).
+pub(crate) fn body_record(
+    kind: u8,
+    form: u32,
+    creator: u32,
+    features: &[u32],
+    name: &str,
+) -> Vec<u8> {
+    let mut bytes = vec![1, 0, kind, 0x84];
+    bytes.extend(form.to_le_bytes());
+    if form & 0x8000_0000 != 0 {
+        bytes.extend([0; 8]);
+    }
+    bytes.extend(1_u32.to_le_bytes());
+    bytes.extend(0_u32.to_le_bytes());
+    bytes.push(1);
+    bytes.extend(creator.to_le_bytes());
+    bytes.extend(u32::try_from(features.len()).unwrap().to_le_bytes());
+    for feature in features {
+        bytes.extend(feature.to_le_bytes());
+    }
+    if form & 1 == 0 {
+        bytes.extend(1_u32.to_le_bytes());
+    } else {
+        bytes.extend(
+            u32::try_from(name.encode_utf16().count())
+                .unwrap()
+                .to_le_bytes(),
+        );
+        for unit in name.encode_utf16() {
+            bytes.extend(unit.to_le_bytes());
+        }
+        bytes.extend(1_u32.to_le_bytes());
+    }
+    bytes
+}
+
+/// A `CLSID_JMPartOwner` object, frame included, with `entries` table entries,
+/// at least one (§12.3).
+pub(crate) fn part_owner_bodies(entries: u32, records: &[Vec<u8>]) -> Vec<u8> {
+    let count = usize::try_from(entries).unwrap();
+    let mut bytes = vec![0; 59 + count.div_ceil(8) + 16 * count + 399];
+    bytes[33..37].copy_from_slice(&entries.to_le_bytes());
+    bytes.extend(u32::try_from(records.len()).unwrap().to_le_bytes());
+    for record in records {
+        bytes.extend(record);
+    }
+    bytes.extend(15_u32.to_le_bytes());
+    bytes
+}
