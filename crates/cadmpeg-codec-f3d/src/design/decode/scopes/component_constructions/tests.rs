@@ -3,92 +3,16 @@ use cadmpeg_core::decode::u64_from_index;
 
 use super::exact_component_insert_construction;
 use crate::records::feature::scope::DesignParameterScope;
+use crate::test_support::component_insert_frames::{
+    compact_carrier, header, typed_reference, typed_relation, COMPANION_TYPE_GUID,
+    COMPONENT_INSERT_TYPE_GUID, NULL_GUID, ROLE, TRANSFORM,
+};
 use crate::test_support::lp_utf16;
 
 mod compact_legacy_insert;
 mod partial_placement;
 mod tail_form_insert;
 mod typed_insert;
-
-const ROLE: &str = "b2231f72-46dc-40fa-b8e8-10cd208d7df8";
-const NULL_GUID: &str = "00000000-0000-0000-0000-000000000000";
-const TRANSFORM: [[f64; 4]; 4] = [
-    [1.0, 0.0, 0.0, 0.0],
-    [0.0, 1.0, 0.0, 0.0],
-    [0.0, 0.0, 1.0, 2.5],
-    [0.0, 0.0, 0.0, 1.0],
-];
-
-fn header(bytes: &mut Vec<u8>, class_tag: [u8; 3], record_index: u32) {
-    bytes.extend_from_slice(&3_u32.to_le_bytes());
-    bytes.extend_from_slice(&class_tag);
-    bytes.extend_from_slice(&record_index.to_le_bytes());
-}
-
-fn legacy_target(bytes: &mut Vec<u8>) {
-    bytes.push(1);
-    bytes.extend_from_slice(&159_u64.to_le_bytes());
-    bytes.push(1);
-    bytes.extend_from_slice(&0x0102_0304_0506_0708_u64.to_le_bytes());
-    bytes.push(0);
-    bytes.extend_from_slice(&36_u32.to_le_bytes());
-    bytes.extend_from_slice(b"E03784ED-5E19-4E14-B9F2-3B07017018CD");
-    bytes.push(0);
-}
-
-/// A compact legacy typed placement with identity flag `0`.
-fn compact_carrier(ordinal: u32, matrix: [[f64; 4]; 4]) -> Vec<u8> {
-    let mut bytes = Vec::new();
-    header(&mut bytes, *b"298", 10);
-    bytes.extend_from_slice(&[0; 8]);
-    bytes.push(1);
-    bytes.extend_from_slice(&1_u32.to_le_bytes());
-    legacy_target(&mut bytes);
-    bytes.extend_from_slice(&11_u32.to_le_bytes());
-    bytes.push(0);
-    bytes.extend_from_slice(&ordinal.to_le_bytes());
-    for guid in [
-        "11111111-2222-3333-4444-555555555555",
-        "66666666-7777-8888-9999-aaaaaaaaaaaa",
-    ] {
-        bytes.extend(crate::bytes::lp_utf16_bytes(guid).unwrap());
-    }
-    bytes.push(0);
-    legacy_target(&mut bytes);
-    bytes.push(0);
-    for value in matrix.into_iter().flatten() {
-        bytes.extend_from_slice(&value.to_le_bytes());
-    }
-    bytes.extend_from_slice(&0_u32.to_le_bytes());
-    bytes.extend(crate::bytes::lp_utf16_bytes(ROLE).unwrap());
-    bytes.extend_from_slice(&[0, 1, 4, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
-    bytes
-}
-
-const COMPONENT_INSERT_TYPE_GUID: &str = "428B5C6E-8F2C-42D7-83B7-2C09BD91F83E";
-const COMPANION_TYPE_GUID: &str = "6CCF41D5-40BE-48ED-A834-18F3EAED6C57";
-
-fn typed_reference(bytes: &mut Vec<u8>, target: u32, type_guid: &str) {
-    bytes.push(1);
-    bytes.extend_from_slice(&u64::from(target).to_le_bytes());
-    bytes.extend_from_slice(&36_u32.to_le_bytes());
-    bytes.extend_from_slice(type_guid.as_bytes());
-    bytes.extend_from_slice(&[0, 0]);
-}
-
-/// A typed 177-byte relation, its paired header, and the scope header.
-fn typed_relation(carrier_type: &str, scope_type: &str, scope: u32) -> Vec<u8> {
-    let mut bytes = Vec::new();
-    header(&mut bytes, *b"351", 20);
-    bytes.extend_from_slice(&[0; 10]);
-    typed_reference(&mut bytes, 10, carrier_type);
-    bytes.extend_from_slice(&[0, 0]);
-    typed_reference(&mut bytes, 21, COMPANION_TYPE_GUID);
-    bytes.push(0);
-    typed_reference(&mut bytes, scope, scope_type);
-    header(&mut bytes, *b"266", 20);
-    bytes
-}
 
 fn tested_component_insert_construction(
     bytes: &[u8],

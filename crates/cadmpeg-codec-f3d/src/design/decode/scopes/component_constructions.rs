@@ -42,7 +42,7 @@ use cadmpeg_ir::report::loss::LossNote;
 
 use crate::loss::F3dLossCode;
 
-pub(super) fn exact_component_insert_construction(
+pub(crate) fn exact_component_insert_construction(
     bytes: &[u8],
     records: &IndexedRecordOffsets,
     scope: &DesignParameterScope,
@@ -98,7 +98,7 @@ pub(super) fn component_insert_construction(
 /// The construction of a scope that matches an entry of
 /// [`assembly_features::INSERT_TAIL_FORMS`] by its stored lengths and by its
 /// prologue bytes, read as the frame of the map of that entry.
-fn tail_form_component_insert_construction(
+pub(crate) fn tail_form_component_insert_construction(
     bytes: &[u8],
     records: &IndexedRecordOffsets,
     scope: &DesignParameterScope,
