@@ -3,8 +3,9 @@
 //! references (`f3d.md` §3.1, DR-4486).
 
 use super::super::{
-    decode_sketch_curve_identities_from_stream, planar_curve_tail_for_payload, PlanarCurveTail,
-    SketchCurveIdentity, CURRENT_SKETCH_CIRCULAR_TYPE, PLANAR_ANALYTIC_PAYLOAD_LEN,
+    decode_sketch_curve_identities_from_stream, planar_curve_tail_for_payload, CircularFixedState,
+    PlanarCurveTail, SketchCurveIdentity, CURRENT_SKETCH_CIRCULAR_TYPE,
+    PLANAR_ANALYTIC_PAYLOAD_LEN,
 };
 use crate::loss::F3dLossCode;
 use crate::records::sketch_geometry::SketchCurveGeometry;
@@ -69,7 +70,7 @@ fn the_last_pad_byte_of_a_circular_tail_reads_the_tail_and_its_fixed_state() {
                         construction: Some(false),
                         short: true,
                         fixed: None,
-                        fixed_circular: true,
+                        circular: CircularFixedState::Fixed,
                         typed_assumed: false,
                         pad_byte_assumed: first == 1,
                     }),
@@ -85,7 +86,7 @@ fn a_zero_last_pad_byte_states_no_fixed_circular_curve() {
     for references in [1, 3] {
         for lane in [0, 1] {
             let tail = read(&short_tail(references, [0; 3], 0, lane), false).expect("a tail");
-            assert!(!tail.fixed_circular);
+            assert_eq!(tail.circular, CircularFixedState::Unstated);
             assert_eq!(tail.fixed, None);
             assert_eq!(tail.construction, Some(lane == 1));
         }
@@ -125,7 +126,7 @@ fn the_last_pad_byte_before_three_opaque_bytes_states_a_fixed_circular_curve() {
                     construction: Some(false),
                     short: false,
                     fixed: None,
-                    fixed_circular: true,
+                    circular: CircularFixedState::Fixed,
                     typed_assumed: false,
                     pad_byte_assumed: false,
                 }),
@@ -161,7 +162,9 @@ fn the_references_after_the_lane_belong_to_the_fixed_tail() {
             tail.truncate(tail.len() - CLOSING_LEN);
             let count_at = tail.len();
             tail.extend_from_slice(&closing_fields(count));
-            assert!(read(&tail, false).is_some_and(|tail| tail.fixed_circular));
+            assert!(
+                read(&tail, false).is_some_and(|tail| tail.circular == CircularFixedState::Fixed)
+            );
             for at in [count_at, count_at + 4, count_at + 9, count_at + 14] {
                 let mut changed = tail.clone();
                 changed[at] += 1;
@@ -187,7 +190,8 @@ fn a_tail_whose_fields_sit_one_byte_off_states_no_fixed_circular_curve() {
             after_pad.insert(fields - 1, 0);
             for moved in [later, earlier, after_pad] {
                 assert!(
-                    read(&moved, false).is_none_or(|tail| !tail.fixed_circular),
+                    read(&moved, false)
+                        .is_none_or(|tail| tail.circular == CircularFixedState::Unstated),
                     "{references} references: {moved:?}"
                 );
             }
@@ -261,7 +265,7 @@ fn the_last_pad_byte_leaves_a_line_tail_of_one_or_three_references_unread() {
 #[test]
 fn a_circular_tail_of_two_references_states_no_fixed_circular_curve() {
     let tail = read(&short_tail(2, [0, 0, 1], 0, 0), false).expect("a tail");
-    assert!(!tail.fixed_circular);
+    assert_eq!(tail.circular, CircularFixedState::Unstated);
     assert_eq!(tail.fixed, Some(true));
 }
 

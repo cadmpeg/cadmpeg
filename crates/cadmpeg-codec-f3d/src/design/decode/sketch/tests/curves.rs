@@ -921,7 +921,7 @@ fn lane_tail(opaque: &[u8], lane: u32) -> Vec<u8> {
 
 #[test]
 fn a_planar_tail_with_two_opaque_bytes_moves_its_lane_one_byte_earlier() {
-    use crate::design::decode::sketch::{planar_curve_tail, PlanarCurveTail};
+    use crate::design::decode::sketch::{planar_curve_tail, CircularFixedState, PlanarCurveTail};
     for (lane, construction) in [(0, false), (1, true)] {
         assert_eq!(
             planar_curve_tail(&lane_tail(&[1, 0, 0], lane), 133),
@@ -930,7 +930,7 @@ fn a_planar_tail_with_two_opaque_bytes_moves_its_lane_one_byte_earlier() {
                 construction: Some(construction),
                 short: false,
                 fixed: Some(false),
-                fixed_circular: false,
+                circular: CircularFixedState::Unstated,
                 typed_assumed: false,
                 pad_byte_assumed: false
             })
@@ -942,7 +942,7 @@ fn a_planar_tail_with_two_opaque_bytes_moves_its_lane_one_byte_earlier() {
                 construction: Some(construction),
                 short: true,
                 fixed: Some(false),
-                fixed_circular: false,
+                circular: CircularFixedState::Unstated,
                 typed_assumed: false,
                 pad_byte_assumed: false
             })
@@ -957,7 +957,7 @@ fn a_planar_tail_with_two_opaque_bytes_moves_its_lane_one_byte_earlier() {
             construction: Some(true),
             short: true,
             fixed: Some(false),
-            fixed_circular: false,
+            circular: CircularFixedState::Unstated,
             typed_assumed: false,
             pad_byte_assumed: false
         })

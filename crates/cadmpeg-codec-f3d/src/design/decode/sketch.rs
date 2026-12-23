@@ -4635,7 +4635,8 @@ fn decode_sketch_curve_identities_with_frames(
         if planar_tail.is_some_and(|tail| tail.short) {
             short_tails += 1;
         }
-        if planar_tail.is_some_and(|tail| tail.short && tail.fixed_circular) {
+        if planar_tail.is_some_and(|tail| tail.short && tail.circular == CircularFixedState::Fixed)
+        {
             short_fixed_arcs += 1;
         }
         if let Some(tail) = planar_tail.filter(|tail| tail.pad_byte_assumed) {
@@ -4733,7 +4734,7 @@ fn decode_sketch_curve_identities_with_frames(
             construction,
             fixed: fixed.filter(|_| unit_line).or_else(|| {
                 planar_tail
-                    .is_some_and(|tail| tail.fixed_circular)
+                    .is_some_and(|tail| tail.circular == CircularFixedState::Fixed)
                     .then_some(true)
             }),
         });
@@ -5260,6 +5261,16 @@ const PLANAR_ANALYTIC_PAYLOAD_LEN: usize = 96;
 /// Bytes of the planar tail that the reference run, pad, and marker occupy.
 const PLANAR_TAIL_WINDOW_LEN: usize = 80;
 
+/// What a planar tail after one or three references states of the fixed state
+/// of its circular curve.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum CircularFixedState {
+    /// The curve is fixed.
+    Fixed,
+    /// The decoder reads no fixed state.
+    Unstated,
+}
+
 /// Fields of the planar analytic tail after its reference run and pad.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct PlanarCurveTail {
@@ -5272,7 +5283,7 @@ pub(crate) struct PlanarCurveTail {
     pub(crate) fixed: Option<bool>,
     /// The last pad byte after one or three references of a circular profile
     /// curve is `1`, which a fixed arc or circle stores.
-    pub(crate) fixed_circular: bool,
+    pub(crate) circular: CircularFixedState,
     /// The tail follows two inline-typed point references and is read at the
     /// DR-463 field positions.
     pub(crate) typed_assumed: bool,
@@ -5286,7 +5297,7 @@ pub(crate) struct PlanarCurveTail {
 /// Read the planar analytic tail that follows the payload at
 /// `geometry_offset`: `N` (1 to 3) marked references, `P` pad bytes (zero,
 /// except the first and third after two references, which are `0` or `1`, and
-/// the pad of [`PlanarCurveTail::fixed_circular`]),
+/// the pad of [`CircularFixedState::Fixed`]),
 /// three or two opaque bytes, the marker, the u32 lane, and the construction
 /// flag. The two-byte form has a u32 lane of `0` or `1` and a flag byte of
 /// `1`. Two inline-typed sketch-point references can take the place of the
@@ -5342,7 +5353,7 @@ fn planar_curve_tail_for_payload(
         && read.construction == Some(false)
         && complete_unprojected_tail(fields, read.short))
     .then_some(PlanarCurveTail {
-        fixed_circular: true,
+        circular: CircularFixedState::Fixed,
         ..read
     })
 }
@@ -5397,7 +5408,7 @@ fn planar_tail_fields(tail: &[u8], pad: &TailPad, references: usize) -> Option<P
             construction: Some(lane == 1),
             short: true,
             fixed: (references == 2).then_some(pad.last == 1),
-            fixed_circular: false,
+            circular: CircularFixedState::Unstated,
             typed_assumed: false,
             pad_byte_assumed: pad.first == 1 && (lane == 1 || pad.last == 1),
         });
@@ -5412,7 +5423,7 @@ fn planar_tail_fields(tail: &[u8], pad: &TailPad, references: usize) -> Option<P
         }),
         short: false,
         fixed: (references == 2).then_some(pad.last == 1),
-        fixed_circular: false,
+        circular: CircularFixedState::Unstated,
         typed_assumed: false,
         pad_byte_assumed: pad.first == 1 && (fields.lane, fields.flag) == (Some(0), Some(1)),
     })
@@ -5519,7 +5530,7 @@ fn typed_point_reference_tail(payload: &[u8], start: usize) -> Option<PlanarCurv
         construction: (lane == 1).then_some(pad.first == 1),
         short: false,
         fixed: Some(false),
-        fixed_circular: false,
+        circular: CircularFixedState::Unstated,
         typed_assumed: true,
         pad_byte_assumed: false,
     })
@@ -5550,7 +5561,7 @@ fn inline_guid_control_frame_tail(payload: &[u8], start: usize) -> Option<Planar
         construction: Some(true),
         short: false,
         fixed: Some(false),
-        fixed_circular: false,
+        circular: CircularFixedState::Unstated,
         typed_assumed: false,
         pad_byte_assumed: false,
     })
