@@ -1257,7 +1257,10 @@ pub(crate) fn split_item(r: &mut Reader<'_>) -> Res<V> {
 #[cfg(test)]
 mod tests;
 
-use super::super::reader::{bad, MarkOwner, ParameterRecord, Ptr, Reader, Res, Stop, V, WalkedSweep, WalkedThread, WalkedThreadEnd};
+use super::super::reader::{
+    bad, MarkOwner, ParameterRecord, Ptr, Reader, Res, Stop, WalkedSweep, WalkedThread,
+    WalkedThreadEnd, V,
+};
 use super::endspec::{
     up_to_body_handle, uptoface, uptoface_at, UPTOFACE_LEAD, UP_TO_BODY_SHORT_ZEROS,
 };
