@@ -3,6 +3,7 @@
 //! test of an edge flange's pick points against its edges. All lengths are in
 //! millimetres.
 
+use cadmpeg_ir::math::array::cross;
 use std::collections::HashMap;
 
 use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, Surface, SurfaceGeometry};
@@ -35,14 +36,6 @@ pub(super) fn scale(a: Vec3, factor: f64) -> Vec3 {
 
 pub(super) fn dot(a: Vec3, b: Vec3) -> f64 {
     a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
-}
-
-pub(super) fn cross(a: Vec3, b: Vec3) -> Vec3 {
-    [
-        a[1] * b[2] - a[2] * b[1],
-        a[2] * b[0] - a[0] * b[2],
-        a[0] * b[1] - a[1] * b[0],
-    ]
 }
 
 pub(super) fn unit(a: Vec3) -> Option<Vec3> {

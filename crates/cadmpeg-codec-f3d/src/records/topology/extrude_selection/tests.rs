@@ -33,21 +33,12 @@ fn extrude_selection_group_borrowed_wire_matches_owned_wire_bytes() {
 
 #[test]
 fn extrude_selection_group_native_retained_limit_refuses_before_clone() {
-    #[derive(serde::Serialize)]
-    struct NestedRecord<'a> {
-        id: &'static str,
-        value: &'a super::DesignExtrudeSelectionGroup,
-    }
     let group = selection_group();
-    let record = NestedRecord {
-        id: "f3d:native:extrude-group#0",
-        value: &group,
-    };
-    crate::test_support::native_fixture::assert_borrowed_native_retained_limit(
-        &record,
+    crate::test_support::native_fixture::assert_nested_native_retained_limit(
+        "f3d:native:extrude-group#0",
+        &group,
         "design_parameter_scopes",
-        || super::EXTRUDE_SELECTION_GROUP_CLONE_COUNT.with(|count| count.set(0)),
-        || super::EXTRUDE_SELECTION_GROUP_CLONE_COUNT.with(std::cell::Cell::get),
+        &super::EXTRUDE_SELECTION_GROUP_CLONE_COUNT,
     );
 }
 
@@ -66,40 +57,28 @@ fn extrude_selection_member_borrowed_wire_matches_owned_wire_bytes() {
 
 #[test]
 fn extrude_selection_member_native_retained_limit_refuses_before_clone() {
-    #[derive(serde::Serialize)]
-    struct NestedRecord<'a> {
-        id: &'static str,
-        value: &'a super::DesignExtrudeSelectionMember,
-    }
     let member = selection_member();
-    let record = NestedRecord {
-        id: "f3d:native:extrude-member#0",
-        value: &member,
-    };
-    crate::test_support::native_fixture::assert_borrowed_native_retained_limit(
-        &record,
+    crate::test_support::native_fixture::assert_nested_native_retained_limit(
+        "f3d:native:extrude-member#0",
+        &member,
         "design_parameter_scopes",
-        || super::EXTRUDE_SELECTION_MEMBER_CLONE_COUNT.with(|count| count.set(0)),
-        || super::EXTRUDE_SELECTION_MEMBER_CLONE_COUNT.with(std::cell::Cell::get),
+        &super::EXTRUDE_SELECTION_MEMBER_CLONE_COUNT,
     );
 }
 
 #[test]
 fn extrude_selection_group_members_preserve_wire_and_reject_unequal_offsets() {
     let wire = r#"{"id":"group","scope_record_index":7,"scope_reference_ordinal":0,"record_index":9,"byte_offset":0,"class_tag":"277","member_count_offset":32,"members":[10,11],"member_offsets":[37,48],"opaque_index":1,"opaque_index_offset":58,"opaque_scalar":0.0,"opaque_scalar_offset":62,"variant":false,"paired_class_tag":"259","paired_byte_offset":111}"#;
-    let group: super::DesignExtrudeSelectionGroup =
-        serde_json::from_str(wire).expect("selection group");
-    assert_eq!(json::to_string(&group).expect("selection wire"), wire);
+    crate::test_support::assert_wire_preserved::<super::DesignExtrudeSelectionGroup>(wire);
     for offsets in ["[]", "[37]", "[37,48,59]"] {
         let invalid = wire.replace(
             "\"member_offsets\":[37,48]",
             &format!("\"member_offsets\":{offsets}"),
         );
-        let error = serde_json::from_str::<super::DesignExtrudeSelectionGroup>(&invalid)
-            .expect_err("unequal member arrays")
-            .to_string();
-        assert!(error.contains("members"));
-        assert!(error.contains("member_offsets"));
+        crate::test_support::assert_wire_refused::<super::DesignExtrudeSelectionGroup>(
+            &invalid,
+            &["members", "member_offsets"],
+        );
     }
 }
 

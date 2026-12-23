@@ -2,9 +2,7 @@
 
 use super::exact_scale_operation;
 use crate::design::decode::parameters::parse_design_parameter_record;
-use crate::design::decode::scopes::parameter_scope::{
-    parse_parameter_scope, parse_parameter_scope_with_type_guid,
-};
+use crate::design::decode::scopes::parameter_scope::parse_parameter_scope_with_type_guid;
 use crate::design::test_support::{indexed_record_offsets_for_test, parameter_record};
 use crate::records::feature::body_ops::{DesignScaleFactors, DesignScaleOperation};
 use crate::records::feature::scope::DesignParameterScope;
@@ -506,9 +504,7 @@ fn legacy_scale_with_extended_tail_requires_a_complete_scope_envelope() {
 }
 
 fn parse_scope(bytes: &[u8], start: usize) -> Option<DesignParameterScope> {
-    let records = indexed_record_offsets_for_test(bytes);
-    let class_tag = "350".to_owned().try_into().unwrap();
-    parse_parameter_scope(bytes, &records, 100, &class_tag, u64_from_index(start)).unwrap()
+    crate::design::test_support::parse_scope_record(bytes, 100, "350", start)
 }
 
 fn decode_typed_scale(bytes: &[u8]) -> Option<DesignScaleOperation> {

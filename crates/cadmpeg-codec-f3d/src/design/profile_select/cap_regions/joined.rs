@@ -11,6 +11,7 @@ use crate::design::geometry::{atomic_sketch_regions, atomic_sketch_regions_cache
 use crate::design::profile_select::{ResolvedProfileSelection, ScopedExtrudeProfileResolution};
 use crate::design::profiles::PlanarProfileRef;
 use crate::design::sketches::{Sketch, SketchGeometry};
+use crate::history_records::sole_relation_members;
 use crate::history_records::{
     AsmHistoricalEnvelope, AsmHistoricalTopology, AsmHistoricalTransition,
 };
@@ -136,15 +137,10 @@ fn body_faces(topology: &AsmHistoricalTopology, body: i64) -> Option<Vec<i64>> {
             return None;
         }
     }
-    let relation = |rows: &[crate::history_records::AsmHistoricalRelation], owner| {
-        let mut matching = rows.iter().filter(|row| row.owner_ref == owner);
-        let values = matching.next()?.member_refs.clone();
-        matching.next().is_none().then_some(values)
-    };
     let mut faces = Vec::new();
-    for region in relation(&topology.body_regions, body)? {
-        for shell in relation(&topology.region_shells, region)? {
-            faces.extend(relation(&topology.shell_faces, shell)?);
+    for &region in sole_relation_members(&topology.body_regions, body)? {
+        for &shell in sole_relation_members(&topology.region_shells, region)? {
+            faces.extend(sole_relation_members(&topology.shell_faces, shell)?);
         }
     }
     Some(faces)

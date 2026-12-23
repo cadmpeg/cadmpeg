@@ -121,23 +121,11 @@ pub(crate) fn source_selectors(
 mod tests {
     use super::suffix;
     use crate::design::decode::meta::DesignPrimaryFrame;
-    use crate::records::entity_header::{BaseTypeGuid, SegmentTypeData};
-    use crate::records::identity::ReferenceRun;
+    use crate::design::test_support::design_type;
+    use crate::records::entity_header::SegmentTypeData;
 
     fn kind(guid: &str, base: &str, version: u32) -> SegmentTypeData {
-        SegmentTypeData {
-            byte_offset: 0,
-            type_guid: guid.to_owned().try_into().unwrap(),
-            type_guid_offset: 0,
-            base_type_guid: BaseTypeGuid::Guid {
-                value: base.to_owned().try_into().unwrap(),
-                offset: 0,
-            },
-            version,
-            version_offset: 0,
-            module: "EntityTracking".into(),
-            entities: ReferenceRun::unlocated(Vec::new()),
-        }
+        design_type(guid, Some(base), version, "EntityTracking", Vec::new())
     }
 
     #[test]

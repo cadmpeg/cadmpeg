@@ -23,9 +23,7 @@ pub(crate) fn curve_point(
     parameter: f64,
 ) -> Result<Option<FinitePoint3>, CodecError> {
     Ok(cadmpeg_ir::eval::finite_or_refusal(
-        cadmpeg_ir::eval::decode::outer_refusal(cadmpeg_ir::eval::decode::curve_point(
-            ctx, curve, parameter,
-        ))?,
+        cadmpeg_ir::eval::decode::curve_point(ctx, curve, parameter),
     )?)
 }
 
@@ -41,9 +39,7 @@ pub(crate) fn curve_tangent(
     parameter: f64,
 ) -> Result<Option<cadmpeg_ir::units::FiniteVector3>, CodecError> {
     Ok(cadmpeg_ir::eval::finite_or_refusal(
-        cadmpeg_ir::eval::decode::outer_refusal(cadmpeg_ir::eval::decode::curve_tangent(
-            ctx, curve, parameter,
-        ))?,
+        cadmpeg_ir::eval::decode::curve_tangent(ctx, curve, parameter),
     )?)
 }
 
@@ -59,9 +55,7 @@ pub(crate) fn pcurve_uv(
     parameter: f64,
 ) -> Result<Option<cadmpeg_ir::units::FinitePoint2>, CodecError> {
     Ok(cadmpeg_ir::eval::finite_or_refusal(
-        cadmpeg_ir::eval::decode::outer_refusal(cadmpeg_ir::eval::decode::pcurve_uv(
-            ctx, pcurve, parameter,
-        ))?,
+        cadmpeg_ir::eval::decode::pcurve_uv(ctx, pcurve, parameter),
     )?)
 }
 
@@ -77,9 +71,7 @@ pub(crate) fn nurbs_curve_point(
     parameter: f64,
 ) -> Result<Option<FinitePoint3>, CodecError> {
     Ok(cadmpeg_ir::eval::finite_or_refusal(
-        cadmpeg_ir::eval::decode::outer_refusal(cadmpeg_ir::eval::decode::nurbs_curve_point_at(
-            ctx, curve, parameter,
-        ))?,
+        cadmpeg_ir::eval::decode::nurbs_curve_point_at(ctx, curve, parameter),
     )?)
 }
 
@@ -96,9 +88,7 @@ pub(crate) fn nurbs_surface_point(
     v: f64,
 ) -> Result<Option<FinitePoint3>, CodecError> {
     Ok(cadmpeg_ir::eval::finite_or_refusal(
-        cadmpeg_ir::eval::decode::outer_refusal(cadmpeg_ir::eval::decode::nurbs_surface_point(
-            ctx, surface, u, v,
-        ))?,
+        cadmpeg_ir::eval::decode::nurbs_surface_point(ctx, surface, u, v),
     )?)
 }
 
@@ -1577,9 +1567,7 @@ pub(crate) fn surface_point(
     v: f64,
 ) -> Result<Option<FinitePoint3>, CodecError> {
     Ok(cadmpeg_ir::eval::finite_or_refusal(
-        cadmpeg_ir::eval::decode::outer_refusal(cadmpeg_ir::eval::decode::surface_point(
-            ctx, surface, u, v,
-        ))?,
+        cadmpeg_ir::eval::decode::surface_point(ctx, surface, u, v),
     )?)
 }
 
@@ -1597,9 +1585,7 @@ pub(crate) fn solved_surface_point(
 ) -> Result<Option<FinitePoint3>, CodecError> {
     let (u, v) = wrap_periodic_surface_uv(surface, u, v);
     Ok(cadmpeg_ir::eval::finite_or_refusal(
-        cadmpeg_ir::eval::decode::outer_refusal(cadmpeg_ir::eval::decode::surface_point_solved(
-            ctx, surface, u, v,
-        ))?,
+        cadmpeg_ir::eval::decode::surface_point_solved(ctx, surface, u, v),
     )?)
 }
 

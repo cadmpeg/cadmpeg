@@ -35,12 +35,18 @@ fn assert_native_dimensions(ir: &cadmpeg_ir::CadIr, expected: &[(&str, &str, &st
     }
 }
 
+/// Decodes the triangle part whose Keywords are `keywords`.
+fn decode_keywords_part(keywords: &[u8]) -> cadmpeg_ir::codec::DecodeResult {
+    let mut source = sldprt_with_body(&triangle_body());
+    source.extend(make_block(0x42, "swXmlContents/KeyWords", keywords));
+    SldprtCodec
+        .decode(&mut Cursor::new(source), &DecodeOptions::default())
+        .unwrap()
+}
+
 #[test]
 fn decode_degrades_nonfinite_feature_dimensions() {
-    let mut source = sldprt_with_body(&triangle_body());
-    source.extend(make_block(
-        0x42,
-        "swXmlContents/KeyWords",
+    let decoded = decode_keywords_part(
         br#"<Keywords>
             <Extrusion Name="Extrude" Type="BossExtrude" id="1"><Dimension Name="Depth">NaNmm</Dimension></Extrusion>
             <Fillet Name="Fillet" Type="Fillet" id="2"><Dimension Name="Radius">infmm</Dimension></Fillet>
@@ -48,10 +54,7 @@ fn decode_degrades_nonfinite_feature_dimensions() {
             <Dome Name="Dome" Type="Dome" id="4" Faces="face:1" Elliptical="false" Reverse="false"><Dimension Name="Height">infmm</Dimension></Dome>
             <Revolve Name="Revolve" Type="Revolve" id="5" AxisOrigin="0mm,0mm,0mm" AxisDirection="0,0,1" Operation="Join"><Dimension Name="Angle">NaNrad</Dimension></Revolve>
         </Keywords>"#,
-    ));
-    let decoded = SldprtCodec
-        .decode(&mut Cursor::new(source), &DecodeOptions::default())
-        .unwrap();
+    );
     assert_native_dimensions(
         decoded.ir(),
         &[
@@ -66,10 +69,7 @@ fn decode_degrades_nonfinite_feature_dimensions() {
 
 #[test]
 fn decode_degrades_nonpositive_feature_dimensions() {
-    let mut source = sldprt_with_body(&triangle_body());
-    source.extend(make_block(
-        0x42,
-        "swXmlContents/KeyWords",
+    let decoded = decode_keywords_part(
         br#"<Keywords>
             <Extrusion Name="Extrude" Type="BossExtrude" id="1"><Dimension Name="Depth">0mm</Dimension></Extrusion>
             <Fillet Name="Fillet" Type="Fillet" id="2"><Dimension Name="Radius">-1mm</Dimension></Fillet>
@@ -78,10 +78,7 @@ fn decode_degrades_nonpositive_feature_dimensions() {
             <Hole Name="Hole" Type="Hole" id="5"><Dimension Name="Diameter">0mm</Dimension><Dimension Name="Depth">5mm</Dimension></Hole>
             <Chamfer Name="Chamfer" Type="Chamfer" id="6"><Dimension Name="Distance">-3mm</Dimension></Chamfer>
         </Keywords>"#,
-    ));
-    let decoded = SldprtCodec
-        .decode(&mut Cursor::new(source), &DecodeOptions::default())
-        .unwrap();
+    );
     assert_native_dimensions(
         decoded.ir(),
         &[
@@ -97,10 +94,7 @@ fn decode_degrades_nonpositive_feature_dimensions() {
 
 #[test]
 fn decode_retains_invalid_feature_directions_and_angles_as_native() {
-    let mut source = sldprt_with_body(&triangle_body());
-    source.extend(make_block(
-        0x42,
-        "swXmlContents/KeyWords",
+    let decoded = decode_keywords_part(
         br#"<Keywords>
             <Feature Name="Seed" Type="NativeSeed" id="1"/>
             <Pattern Name="Pattern" Type="LinearPattern" id="2" Seeds="1" Direction="0,0,0"><Dimension Name="Spacing">2mm</Dimension><Dimension Name="Count">2</Dimension></Pattern>
@@ -110,10 +104,7 @@ fn decode_retains_invalid_feature_directions_and_angles_as_native() {
             <Sweep Name="Sweep" Type="Sweep" id="6" Profile="1" Path="1" Operation="Join"><Dimension Name="Scale">inf</Dimension></Sweep>
             <Rib Name="Rib" Type="Rib" id="7" Profile="1" Direction="0,0,0" BothSides="false" Operation="Join"><Dimension Name="Thickness">2mm</Dimension></Rib>
         </Keywords>"#,
-    ));
-    let decoded = SldprtCodec
-        .decode(&mut Cursor::new(source), &DecodeOptions::default())
-        .unwrap();
+    );
     assert_native_dimensions(
         decoded.ir(),
         &[

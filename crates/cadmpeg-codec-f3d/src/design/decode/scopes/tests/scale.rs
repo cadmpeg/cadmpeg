@@ -3,6 +3,7 @@
 use cadmpeg_core::decode::u64_from_index;
 
 use crate::design::decode::scopes::direct_face::exact_scale_operation;
+use crate::design::test_support::append_point_data;
 use crate::records::feature::scope::DesignParameterScope;
 use std::collections::HashMap;
 
@@ -81,6 +82,36 @@ fn modern_localized_scale_resolves_explicit_point_data_center() {
     }
 }
 
+/// `Scale` scope 100 of `frame_length` bytes that references
+/// `reference_members`.
+fn scale_scope(frame_length: u64, reference_members: Vec<u32>) -> DesignParameterScope {
+    let mut scope = DesignParameterScope::empty(
+        "generated:scale#100",
+        crate::records::feature::scope::DesignFeatureKind::Scale,
+        100,
+    );
+    scope
+        .try_edit(|draft| {
+            draft.frame_length = frame_length;
+            draft.reference_members =
+                crate::records::identity::ReferenceRun::unlocated(reference_members);
+            draft.layout_fixture_in_frame();
+        })
+        .unwrap();
+    scope
+}
+
+/// Moves the reference count of `scope` to the offset `at`.
+fn move_reference_count(scope: &mut DesignParameterScope, at: u64) {
+    scope
+        .try_edit(|draft| {
+            draft.reference_count_offset = at;
+            draft.layout_fixture_references();
+            draft.layout_fixture_tail();
+        })
+        .unwrap();
+}
+
 fn modern_scale_fixture() -> (Vec<u8>, DesignParameterScope, usize) {
     let mut bytes = vec![0; 317];
     bytes[20..24].copy_from_slice(&1u32.to_le_bytes());
@@ -94,23 +125,9 @@ fn modern_scale_fixture() -> (Vec<u8>, DesignParameterScope, usize) {
     bytes[64..68].copy_from_slice(&1u32.to_le_bytes());
     write_null_guid(&mut bytes, 79);
 
-    let position_at = append_point_data(&mut bytes, 105, [104, 103]);
-    let mut scope = DesignParameterScope::empty(
-        "generated:scale#100",
-        crate::records::feature::scope::DesignFeatureKind::Scale,
-        100,
-    );
-    scope
-        .try_edit(|draft| {
-            draft.frame_length = 317;
-            draft.reference_count_offset = 158;
-            draft.reference_members =
-                crate::records::identity::ReferenceRun::unlocated(vec![101, 102, 103, 104, 105]);
-            draft.paired_byte_offset = draft.byte_offset + draft.frame_length;
-            draft.layout_fixture_references();
-            draft.layout_fixture_tail();
-        })
-        .unwrap();
+    let position_at = append_scale_center(&mut bytes);
+    let mut scope = scale_scope(317, vec![101, 102, 103, 104, 105]);
+    move_reference_count(&mut scope, 158);
     scope.source_kind = Some("Maßstab".to_owned());
     (bytes, scope, position_at)
 }
@@ -133,52 +150,16 @@ fn legacy_scale_fixture(extra_reference: bool) -> (Vec<u8>, DesignParameterScope
     bytes[60..64].copy_from_slice(&1u32.to_le_bytes());
     write_null_guid(&mut bytes, 75);
 
-    let position_at = append_point_data(&mut bytes, 105, [104, 103]);
-    let mut scope = DesignParameterScope::empty(
-        "generated:scale#100",
-        crate::records::feature::scope::DesignFeatureKind::Scale,
-        100,
-    );
-    scope
-        .try_edit(|draft| {
-            draft.frame_length = u64_from_index(frame_length);
-            draft.reference_count_offset = 154;
-            draft.reference_members =
-                crate::records::identity::ReferenceRun::unlocated(reference_members);
-            draft.paired_byte_offset = draft.byte_offset + draft.frame_length;
-            draft.layout_fixture_references();
-            draft.layout_fixture_tail();
-        })
-        .unwrap();
+    let position_at = append_scale_center(&mut bytes);
+    let mut scope = scale_scope(u64_from_index(frame_length), reference_members);
+    move_reference_count(&mut scope, 154);
     (bytes, scope, position_at)
 }
 
-fn append_point_data(bytes: &mut Vec<u8>, record_index: u32, input_records: [u32; 2]) -> usize {
-    let point_at = bytes.len();
-    bytes.extend_from_slice(&3u32.to_le_bytes());
-    bytes.extend_from_slice(b"282");
-    bytes.extend_from_slice(&record_index.to_le_bytes());
-    bytes.extend_from_slice(&0u32.to_le_bytes());
-    bytes.extend_from_slice(&[0; 27]);
-    let position_at = bytes.len();
-    for value in [1.25f64, -2.5, 3.75] {
-        bytes.extend_from_slice(&value.to_le_bytes());
-    }
-    bytes.extend_from_slice(&7u32.to_le_bytes());
-    for _ in 0..3 {
-        bytes.extend_from_slice(&(-1.0f64).to_le_bytes());
-    }
-    bytes.extend_from_slice(&2u32.to_le_bytes());
-    for target in input_records {
-        bytes.push(1);
-        bytes.extend_from_slice(&u64::from(target).to_le_bytes());
-        bytes.extend_from_slice(&[0, 0]);
-    }
-    bytes.resize(point_at + 208, 0);
-    bytes.extend_from_slice(&3u32.to_le_bytes());
-    bytes.extend_from_slice(b"259");
-    bytes.extend_from_slice(&record_index.to_le_bytes());
-    position_at
+/// Appends the scale center, point record 105. Returns the offset of its
+/// position.
+fn append_scale_center(bytes: &mut Vec<u8>) -> usize {
+    append_point_data(bytes, 105, [1.25, -2.5, 3.75], 7, [104, 103])[1]
 }
 
 #[test]
@@ -337,22 +318,8 @@ fn matrix_scale_fixture(marker: u8, per_axis: bool) -> (Vec<u8>, DesignParameter
     {
         bytes[at + 132 + 2 * i..at + 134 + 2 * i].copy_from_slice(&code.to_le_bytes());
     }
-    append_point_data(&mut bytes, 105, [104, 103]);
-    let mut scope = DesignParameterScope::empty(
-        "generated:scale#100",
-        crate::records::feature::scope::DesignFeatureKind::Scale,
-        100,
-    );
-    scope
-        .try_edit(|draft| {
-            draft.frame_length = 500;
-            draft.reference_members =
-                crate::records::identity::ReferenceRun::unlocated(vec![101, 102, 103, 104, 105]);
-            draft.paired_byte_offset = 500;
-            draft.layout_fixture_references();
-            draft.layout_fixture_tail();
-        })
-        .unwrap();
+    append_scale_center(&mut bytes);
+    let scope = scale_scope(500, vec![101, 102, 103, 104, 105]);
     (bytes, scope, at)
 }
 

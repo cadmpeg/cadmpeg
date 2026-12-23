@@ -230,12 +230,7 @@ pub(crate) fn parse_with_states(
     }
     let item = cursor.reference("face selector item")?;
     cursor.finish("face selector")?;
-    let mut names = ctx.alloc_filled(
-        generators.values().len(),
-        0,
-        "retain Inventor face selector generators",
-    )?;
-    names.copy_from_slice(generators.values());
+    let names = generators.retained_values(ctx, "retain Inventor face selector generators")?;
     Ok(Some(FaceSelector {
         source: header.source_index,
         state,
@@ -292,12 +287,7 @@ pub(super) fn parse_direct(
     let context = cursor.reference("direct face selector context")?;
     let key = cursor.u32("direct face selector key")?;
     cursor.finish("direct face selector")?;
-    let mut names = ctx.alloc_filled(
-        generators.values().len(),
-        0,
-        "retain Inventor face selector generators",
-    )?;
-    names.copy_from_slice(generators.values());
+    let names = generators.retained_values(ctx, "retain Inventor face selector generators")?;
     Ok(Some(FaceSelector {
         source: header.source_index,
         state: -1,
@@ -311,21 +301,37 @@ pub(super) fn parse_direct(
     }))
 }
 
-/// Whether the selector names a surface body, a face item, and a context
-/// through qualified references to records of those types, and its
-/// `topology` word equals the `source_index` of the body record.
-pub(super) fn links(
-    selector: &FaceSelector,
+/// Whether the `body`, `item`, and `context` of a selector are qualified
+/// references to a surface body, a record of `item_type`, and a context record,
+/// and its `topology` word equals the `source_index` of the body record.
+pub(super) fn selector_links(
+    [body, item, context]: [PmDcReference; 3],
+    body_source: u32,
+    item_type: [u8; 16],
     type_at: impl Fn(u32) -> Option<[u8; 16]>,
     body_source_at: impl Fn(u32) -> Option<u32>,
 ) -> bool {
     let target = |reference: PmDcReference, expected| {
         reference.qualified() && reference.record_ordinal().and_then(&type_at) == Some(expected)
     };
-    target(selector.body, BODY_TYPE)
-        && selector.body.record_ordinal().and_then(&body_source_at) == Some(selector.body_source)
-        && target(selector.item, super::FACE_ITEM_TYPE)
-        && target(selector.context, CONTEXT_TYPE)
+    target(body, BODY_TYPE)
+        && body.record_ordinal().and_then(&body_source_at) == Some(body_source)
+        && target(item, item_type)
+        && target(context, CONTEXT_TYPE)
+}
+
+pub(super) fn links(
+    selector: &FaceSelector,
+    type_at: impl Fn(u32) -> Option<[u8; 16]>,
+    body_source_at: impl Fn(u32) -> Option<u32>,
+) -> bool {
+    selector_links(
+        [selector.body, selector.item, selector.context],
+        selector.body_source,
+        super::FACE_ITEM_TYPE,
+        type_at,
+        body_source_at,
+    )
 }
 
 /// Whether the record is a surface of kind `kind`, directly or as a history

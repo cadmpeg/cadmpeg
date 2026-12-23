@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use crate::design::decode::scopes::parameter_scope::parse_parameter_scope;
 use crate::test_support::lp_utf16;
 
 const SCOPE_RECORD: u32 = 2180;
@@ -26,23 +25,13 @@ fn remove_body_scope(lane_high_byte: u64, class_word: u32) -> Vec<u8> {
     lp_utf16(&mut bytes, "RemoveBody-Top Half (1)");
     bytes.extend_from_slice(&[0; 7]);
 
-    let lane_ids = [0x8eu8, 0x8d, 0x8c];
-    bytes.push(1);
-    bytes.push(lane_ids[0]);
-    bytes.extend_from_slice(&lane_high_byte.to_le_bytes());
-    bytes.extend_from_slice(&[0; 2]);
-    bytes.extend_from_slice(&u32::MAX.to_le_bytes());
-    bytes.extend_from_slice(&class_word.to_le_bytes());
-    bytes.extend_from_slice(&0.25f64.to_le_bytes());
-    bytes.extend_from_slice(&class_word.to_le_bytes());
-    bytes.push(1);
-    bytes.push(lane_ids[1]);
-    bytes.extend_from_slice(&lane_high_byte.to_le_bytes());
-    bytes.extend_from_slice(&[0, 1, 0, 0]);
-    bytes.push(1);
-    bytes.push(lane_ids[2]);
-    bytes.extend_from_slice(&lane_high_byte.to_le_bytes());
-    bytes.extend_from_slice(&[0; 3]);
+    crate::design::test_support::push_named_tail_lanes(
+        &mut bytes,
+        [0x8e, 0x8d, 0x8c],
+        lane_high_byte,
+        u32::MAX,
+        class_word,
+    );
 
     bytes.extend_from_slice(&3u32.to_le_bytes());
     bytes.extend_from_slice(b"260");
@@ -51,15 +40,7 @@ fn remove_body_scope(lane_high_byte: u64, class_word: u32) -> Vec<u8> {
 }
 
 fn parse(bytes: &[u8]) -> Option<crate::records::feature::scope::DesignParameterScope> {
-    let class_tag = crate::records::references::DesignClassTag::try_from("396".to_owned()).unwrap();
-    parse_parameter_scope(
-        bytes,
-        &crate::design::test_support::indexed_record_offsets_for_test(bytes),
-        SCOPE_RECORD,
-        &class_tag,
-        0,
-    )
-    .unwrap()
+    crate::design::test_support::parse_scope_record(bytes, SCOPE_RECORD, "396", 0)
 }
 
 #[test]

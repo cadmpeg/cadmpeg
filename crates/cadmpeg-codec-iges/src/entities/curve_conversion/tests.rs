@@ -3,6 +3,7 @@ use super::{
     angularly_equal, elliptical_arc_nurbs, parabolic_arc_nurbs, quarter_turn_spans,
     ANGULAR_TOLERANCE,
 };
+use crate::test_support::nurbs_curve_at;
 
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::scalar::PositiveLength;
@@ -83,12 +84,7 @@ fn an_ellipse_arc_has_exact_rational_quadratic_points() {
         ),
         (std::f64::consts::FRAC_PI_2, Point3::new(1.0, 4.0, 3.0)),
     ] {
-        let actual = cadmpeg_ir::eval::decode::nurbs_curve_point_at(
-            cadmpeg_ir::eval::admission::EvaluationAdmission::Standard,
-            &curve,
-            parameter,
-        )
-        .expect("ellipse NURBS evaluates");
+        let actual = nurbs_curve_at(&curve, parameter).expect("ellipse NURBS evaluates");
         assert!(
             actual.distance(expected) <= 1.0e-12,
             "{actual:?} != {expected:?}"
@@ -112,12 +108,7 @@ fn a_parabola_arc_has_exact_quadratic_points() {
         (1.0, Point3::new(3.0, 6.0, 3.0)),
         (3.0, Point3::new(19.0, 14.0, 3.0)),
     ] {
-        let actual = cadmpeg_ir::eval::decode::nurbs_curve_point_at(
-            cadmpeg_ir::eval::admission::EvaluationAdmission::Standard,
-            &curve,
-            parameter,
-        )
-        .expect("parabola NURBS evaluates");
+        let actual = nurbs_curve_at(&curve, parameter).expect("parabola NURBS evaluates");
         assert!(
             actual.distance(expected) <= 1.0e-12,
             "{actual:?} != {expected:?}"

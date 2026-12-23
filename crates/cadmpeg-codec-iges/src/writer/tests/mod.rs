@@ -1,5 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
+use crate::test_support::coedges_of;
+use crate::test_support::decode;
+use crate::test_support::decoded_with;
 use cadmpeg_test_support::EditableDecodeResult;
 
 use super::card;
@@ -27,8 +30,6 @@ use super::WRITER_SENDER_PRODUCT;
 use super::WRITER_UNITS_NAME;
 use crate::entities::curve_conversion::ANGULAR_TOLERANCE;
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::codec::write::{target::TargetRequest, EncodeInput, Encoder};
-use cadmpeg_ir::codec::{Codec, DecodeOptions};
 
 use cadmpeg_ir::geometry::pcurve::{LinePcurve, Pcurve, PcurveGeometry, PcurveMetadata};
 use cadmpeg_ir::geometry::Curve;
@@ -36,7 +37,9 @@ use cadmpeg_ir::geometry::CurveGeometry;
 use cadmpeg_ir::geometry::SolvedCurveGeometry;
 use cadmpeg_ir::geometry::SolvedSurfaceGeometry;
 use cadmpeg_ir::geometry::SurfaceGeometry;
-use cadmpeg_ir::ids::{CurveId, EdgeId, PointId, VertexId};
+use cadmpeg_ir::ids::{
+    CoedgeId, CurveId, EdgeId, FaceId, LoopId, PointId, ShellId, SurfaceId, VertexId,
+};
 use cadmpeg_ir::math::Point2;
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::math::Vector3;
@@ -47,7 +50,6 @@ use cadmpeg_ir::topology::Sense;
 use cadmpeg_ir::topology::{Edge, PcurveUse, Point, Vertex};
 use cadmpeg_ir::CadIr;
 use std::f64::consts::TAU;
-use std::io::Cursor;
 use std::time::UNIX_EPOCH;
 
 #[test]
@@ -57,13 +59,25 @@ fn generated_card_sequence_exhaustion_is_not_implemented() {
 }
 
 use crate::loss::IgesLossCode;
+use crate::test_support::plan_at;
 use crate::test_support::test_cards::fixed_ascii_with_global;
 use crate::test_support::test_curves_and_surfaces::point_file_with_global;
 use crate::test_support::test_drawing_and_trimming::trimmed_plane_with_inner_loop_file;
 use crate::test_support::test_solids_and_structure::parametrically_bounded_plane_file;
 use crate::test_support::test_surface_fixtures::trimmed_plane_file;
 use crate::writer::Entity;
-use crate::{IgesCodec, IgesVersion};
+use crate::IgesVersion;
+use cadmpeg_ir::codec::DecodeResult;
+use cadmpeg_ir::report::export::ExportReport;
+use cadmpeg_ir::report::loss::LossNote;
+use cadmpeg_ir::topology::{Coedge, Face, FaceLoops, LoopBoundary, LoopRing};
+
+/// `ir` written, with the losses of the write and the document that reads
+/// back with no loss.
+fn written_and_read(ir: &CadIr) -> (Vec<LossNote>, CadIr) {
+    let (losses, bytes) = written(ir, IgesVersion::V5_3);
+    (losses, decoded_with(&bytes, &[]))
+}
 
 mod body_placement;
 
@@ -80,20 +94,14 @@ macro_rules! test_ctx {
 
 /// Synthesizes `ir` in one encode session under the desktop limits.
 fn synthesize(ir: &CadIr, version: IgesVersion) -> Result<super::Synthesis, super::Unwritten> {
-    crate::test_support::with_policy_context(
-        &[],
-        &cadmpeg_core::decode::DecodePolicy {
-            limits: cadmpeg_core::decode::ResourceLimits::desktop(),
-        },
-        |ctx| {
-            super::synthesize(
-                ctx,
-                cadmpeg_ir::codec::Codec::native_token(&crate::IgesCodec),
-                ir,
-                version,
-            )
-        },
-    )
+    crate::test_support::with_desktop_context(|ctx| {
+        super::synthesize(
+            ctx,
+            cadmpeg_ir::codec::Codec::native_token(&crate::IgesCodec),
+            ir,
+            version,
+        )
+    })
 }
 
 /// The file synthesized from `ir` with its losses and native dispositions,
@@ -108,20 +116,123 @@ pub(super) fn synthesis_and_dispositions(
     ),
     cadmpeg_core::CodecError,
 > {
-    crate::test_support::with_policy_context(
+    crate::test_support::with_desktop_context(|ctx| {
+        super::target::synthesis_and_dispositions(
+            ctx,
+            cadmpeg_ir::codec::Codec::native_token(&crate::IgesCodec),
+            ir,
+            version,
+        )
+    })
+}
+
+/// The losses of the plan that writes `ir` at `version`, and the written bytes.
+#[track_caller]
+pub(super) fn written(ir: &CadIr, version: IgesVersion) -> (Vec<LossNote>, Vec<u8>) {
+    let plan = plan_at(version, ir, None).expect("the document is written");
+    let losses = plan.report().losses.clone();
+    let mut bytes = Vec::new();
+    plan.write_to(&mut bytes).expect("the file is written");
+    (losses, bytes)
+}
+
+/// The report and the bytes of the write of `ir` at `version`, without source
+/// bytes.
+#[track_caller]
+pub(super) fn write_at(ir: &CadIr, version: IgesVersion) -> (ExportReport, Vec<u8>) {
+    let plan = plan_at(version, ir, None).expect("the document is writable");
+    let mut written = Vec::new();
+    let report = plan.write_to(&mut written).expect("the file is written");
+    (report, written)
+}
+
+/// Asserts that `decoded` reports no loss and that its neutral model is valid.
+#[track_caller]
+pub(super) fn assert_lossless_and_valid(decoded: &DecodeResult) {
+    assert!(
+        decoded.report().losses.is_empty(),
+        "{:#?}",
+        decoded.report().losses
+    );
+    let validation =
+        cadmpeg_ir::validate_neutral(decoded.ir()).expect("validate the neutral model");
+    assert!(validation.is_ok(), "{:#?}", validation.findings);
+}
+
+/// The coedges of the loops of `face`, in loop order.
+#[track_caller]
+fn face_coedges<'a>(read: &'a CadIr, face: &Face) -> Vec<&'a Coedge> {
+    face.loops
+        .stated()
+        .flat_map(|loop_id| {
+            let loop_ = read
+                .geometry
+                .loops
+                .iter()
+                .find(|loop_| loop_.id == *loop_id)
+                .expect("the face loop reads back");
+            coedges_of(read, loop_)
+        })
+        .collect()
+}
+
+/// The points of `support` at `steps` equal steps of each parameter curve of
+/// `coedges`, and the parameters of the two ends of each curve.
+#[track_caller]
+fn pcurve_samples(
+    read: &CadIr,
+    support: &SolvedSurfaceGeometry,
+    coedges: &[&Coedge],
+    steps: u32,
+) -> (Vec<Point3>, Vec<[f64; 2]>) {
+    let arena = cadmpeg_core::decode::DecodeArena::new();
+    let (ctx, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes(
         &[],
-        &cadmpeg_core::decode::DecodePolicy {
-            limits: cadmpeg_core::decode::ResourceLimits::desktop(),
-        },
-        |ctx| {
-            super::target::synthesis_and_dispositions(
-                ctx,
-                cadmpeg_ir::codec::Codec::native_token(&crate::IgesCodec),
-                ir,
-                version,
-            )
-        },
+        &arena,
+        &cadmpeg_core::decode::DecodePolicy::default(),
     )
+    .expect("an evaluation context");
+    let mut points = Vec::new();
+    let mut ends = Vec::new();
+    for pcurve_use in coedges.iter().flat_map(|coedge| &coedge.pcurves) {
+        let pcurve = read
+            .geometry
+            .pcurves
+            .iter()
+            .find(|pcurve| pcurve.id == pcurve_use.pcurve)
+            .expect("the parameter curve reads back");
+        let [start, end] = pcurve
+            .parameter_range()
+            .expect("a bounded parameter curve")
+            .get();
+        for step in 0..=steps {
+            let parameter = (f64::from(step) / f64::from(steps)).mul_add(end - start, start);
+            let uv = cadmpeg_ir::eval::decode::pcurve_uv(&ctx, &pcurve.geometry, parameter)
+                .expect("a parameter point")
+                .get();
+            if step == 0 || step == steps {
+                ends.push([uv.u, uv.v]);
+            }
+            points.push(
+                cadmpeg_ir::eval::decode::surface_point_solved(&ctx, support, uv.u, uv.v)
+                    .expect("a point on the support")
+                    .get(),
+            );
+        }
+    }
+    (points, ends)
+}
+
+/// The position of each point of `ir`, in arena order.
+fn positions(ir: &CadIr) -> Vec<[f64; 3]> {
+    ir.geometry
+        .points
+        .iter()
+        .map(|point| {
+            let position = point.position().get();
+            [position.x, position.y, position.z]
+        })
+        .collect()
 }
 
 mod cages;
@@ -142,14 +253,37 @@ mod quarantine;
 mod revolved_restatement;
 mod roundtrip;
 
+/// Asserts that the IGES 5.3 curve entity of `geometry` over `span` is not
+/// implemented.
+#[track_caller]
+fn assert_curve_refused(
+    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
+    geometry: &SolvedCurveGeometry,
+    span: Option<&CurveSpan>,
+) {
+    assert!(matches!(
+        curve_entity(ctx, geometry, span, IgesVersion::V5_3),
+        Err(CodecError::NotImplemented(_))
+    ));
+}
+
+/// Asserts that the IGES 5.3 surface entities of `geometry` are not implemented.
+#[track_caller]
+fn assert_surface_refused(geometry: &SolvedSurfaceGeometry) {
+    assert!(matches!(
+        surface_entities(
+            &cadmpeg_core::decode::test_support::service_decode_context(),
+            geometry,
+            0,
+            IgesVersion::V5_3
+        ),
+        Err(CodecError::NotImplemented(_))
+    ));
+}
+
 fn accepts_procedural_reduction_loss(taxonomy: cadmpeg_ir::report::loss::LossTaxonomy) -> bool {
-    matches!(
-        taxonomy,
-        cadmpeg_ir::report::loss::LossTaxonomy::PassthroughRecordOmitted
-            | cadmpeg_ir::report::loss::LossTaxonomy::ProceduralReduced
-            | cadmpeg_ir::report::loss::LossTaxonomy::MetadataNotTransferred
-            | cadmpeg_ir::report::loss::LossTaxonomy::AttributesNotTransferred
-    )
+    taxonomy == cadmpeg_ir::report::loss::LossTaxonomy::ProceduralReduced
+        || accepts_non_manifold_write_loss(taxonomy)
 }
 
 fn accepts_non_manifold_write_loss(taxonomy: cadmpeg_ir::report::loss::LossTaxonomy) -> bool {
@@ -163,12 +297,7 @@ fn accepts_non_manifold_write_loss(taxonomy: cadmpeg_ir::report::loss::LossTaxon
 
 #[test]
 fn completes_a_mixed_unclassified_plane_boundary_with_computed_parameter_curves() {
-    let decoded = IgesCodec
-        .decode(
-            &mut Cursor::new(trimmed_plane_with_inner_loop_file()),
-            &DecodeOptions::default(),
-        )
-        .expect("synthetic mixed-loop fixture decodes");
+    let decoded = decode(trimmed_plane_with_inner_loop_file());
     let mut decoded = EditableDecodeResult::from(decoded);
     let model_only_loop_id = decoded.ir().geometry.faces[0]
         .loops
@@ -211,13 +340,8 @@ fn completes_a_mixed_unclassified_plane_boundary_with_computed_parameter_curves(
             .retain(|pcurve| used_pcurves.contains(&pcurve.id));
     }
 
-    let plan = IgesCodec
-        .plan(
-            EncodeInput::new(decoded.ir(), None).with_target(TargetRequest::Explicit(
-                IgesVersion::V5_3.descriptor().id.as_str(),
-            )),
-        )
-        .expect("the representable part is written");
+    let plan =
+        plan_at(IgesVersion::V5_3, decoded.ir(), None).expect("the representable part is written");
     let losses = &plan.report().losses;
     assert!(
         !losses
@@ -227,9 +351,7 @@ fn completes_a_mixed_unclassified_plane_boundary_with_computed_parameter_curves(
     );
     let mut written = Vec::new();
     plan.write_to(&mut written).expect("the file is written");
-    let read = IgesCodec
-        .decode(&mut Cursor::new(written), &DecodeOptions::default())
-        .expect("the written file decodes");
+    let read = decode(written);
     let geometry = &read.ir().geometry;
     assert_eq!(geometry.faces.len(), decoded.ir().geometry.faces.len());
     assert!(geometry
@@ -437,12 +559,7 @@ fn generated_global_uses_fixed_profile_and_emitted_coordinate_bound() {
         None,
     ));
 
-    let plan = crate::IgesCodec
-        .plan(
-            EncodeInput::new(&ir, None).with_target(TargetRequest::Explicit(
-                IgesVersion::V5_3.descriptor().id.as_str(),
-            )),
-        )
+    let plan = plan_at(IgesVersion::V5_3, &ir, None)
         .expect("NURBS curve has a supported semantic writer profile");
     let mut written = Vec::new();
     plan.write_to(&mut written)
@@ -542,13 +659,7 @@ fn encode_uses_neutral_linear_tolerance_as_global_floor() {
         None,
     ));
 
-    let plan = crate::IgesCodec
-        .plan(
-            EncodeInput::new(&ir, None).with_target(TargetRequest::Explicit(
-                IgesVersion::V5_3.descriptor().id.as_str(),
-            )),
-        )
-        .expect("neutral tolerance floor is writable");
+    let plan = plan_at(IgesVersion::V5_3, &ir, None).expect("neutral tolerance floor is writable");
     let mut written = Vec::new();
     let report = plan
         .write_to(&mut written)
@@ -570,20 +681,10 @@ fn encode_uses_neutral_linear_tolerance_as_global_floor() {
 #[test]
 fn encode_reports_when_source_resolution_is_raised_for_geometry() {
     let global = b"1H,,1H;,7Hproduct,8Hpart.igs,7Hcadmpeg,3H0.1,32,38,6,308,15,0H,1.0,2,2HMM,1,1.0,15H20260714.000000,0.001,1000.0,6Hauthor,3Horg,11,0,0H,0H;";
-    let decoded = IgesCodec
-        .decode(
-            &mut Cursor::new(point_file_with_global(global)),
-            &DecodeOptions::default(),
-        )
-        .expect("source resolution witness decodes");
+    let decoded = decode(point_file_with_global(global));
     assert_eq!(decoded.ir().tolerances.linear.get(), 0.001);
 
-    let plan = crate::IgesCodec
-        .plan(
-            EncodeInput::new(decoded.ir(), None).with_target(TargetRequest::Explicit(
-                IgesVersion::V5_3.descriptor().id.as_str(),
-            )),
-        )
+    let plan = plan_at(IgesVersion::V5_3, decoded.ir(), None)
         .expect("source resolution witness is writable");
     let mut written = Vec::new();
     let report = plan
@@ -714,21 +815,9 @@ fn target_profiles_cover_every_emitted_entity_form() {
 #[test]
 fn generated_boundary_records_use_the_declared_dependent_status() {
     let regenerate = |bytes| {
-        let decoded = IgesCodec
-            .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
-            .expect("fixture decodes");
-        let plan = IgesCodec
-            .plan(
-                EncodeInput::new(decoded.ir(), None).with_target(TargetRequest::Explicit(
-                    IgesVersion::V5_3.descriptor().id.as_str(),
-                )),
-            )
-            .expect("fixture has a semantic writer profile");
-        let mut written = Vec::new();
-        plan.write_to(&mut written).expect("writer succeeds");
-        IgesCodec
-            .decode(&mut Cursor::new(written), &DecodeOptions::default())
-            .expect("generated IGES decodes")
+        let decoded = decode(bytes);
+        let (_, written) = write_at(decoded.ir(), IgesVersion::V5_3);
+        decode(written)
     };
     let status = |ir: &CadIr, entity_type: i64| {
         ir.native
@@ -854,15 +943,7 @@ fn cone_semi_angle_outside_iges_interval_is_not_implemented() {
         -0.5,
     )
     .expect("the IR admits a finite signed cone angle");
-    assert!(matches!(
-        surface_entities(
-            &cadmpeg_core::decode::test_support::service_decode_context(),
-            &SolvedSurfaceGeometry::Cone(cone),
-            0,
-            IgesVersion::V5_3
-        ),
-        Err(CodecError::NotImplemented(_))
-    ));
+    assert_surface_refused(&SolvedSurfaceGeometry::Cone(cone));
 }
 
 #[test]
@@ -874,15 +955,7 @@ fn negative_sphere_radius_is_not_implemented() {
         -1.0,
     )
     .expect("the IR admits a negative nonzero sphere radius");
-    assert!(matches!(
-        surface_entities(
-            &cadmpeg_core::decode::test_support::service_decode_context(),
-            &SolvedSurfaceGeometry::Sphere(sphere),
-            0,
-            IgesVersion::V5_3
-        ),
-        Err(CodecError::NotImplemented(_))
-    ));
+    assert_surface_refused(&SolvedSurfaceGeometry::Sphere(sphere));
 }
 
 #[test]
@@ -896,15 +969,7 @@ fn torus_radii_outside_iges_interval_are_not_implemented() {
             minor_radius,
         )
         .expect("the IR admits any finite nonzero tube radius");
-        assert!(matches!(
-            surface_entities(
-                &cadmpeg_core::decode::test_support::service_decode_context(),
-                &SolvedSurfaceGeometry::Torus(torus),
-                0,
-                IgesVersion::V5_3
-            ),
-            Err(CodecError::NotImplemented(_))
-        ));
+        assert_surface_refused(&SolvedSurfaceGeometry::Torus(torus));
     }
 }
 
@@ -1173,54 +1238,46 @@ fn revolution_sweep_that_overflows_between_finite_endpoints_is_refused() {
     assert!(!text.contains("not finite"));
 }
 
-#[test]
-fn face_loop_order_places_the_explicit_outer_loop_first() {
-    use cadmpeg_ir::ids::{FaceId, LoopId, ShellId, SurfaceId};
-    use cadmpeg_ir::topology::Face;
-
+/// A face that states `loops`, and a document that holds `ids` in order as
+/// one-coedge rings of that face.
+fn face_with_ring_loops(loops: FaceLoops, ids: [LoopId; 2]) -> (Face, CadIr) {
     let face_id = FaceId::mint("test:model:face#face").expect("valid identity");
-    let inner_id = LoopId::mint("test:model:loop#inner").expect("valid identity");
-    let outer_id = LoopId::mint("test:model:loop#outer").expect("valid identity");
     let face = Face {
         id: face_id.clone(),
         shell: ShellId::mint("test:model:shell#shell").expect("valid identity"),
         surface: SurfaceId::mint("test:model:surface#surface").expect("valid identity"),
         sense: Sense::Forward,
-        loops: cadmpeg_ir::topology::FaceLoops::classified(
-            outer_id.clone(),
-            vec![inner_id.clone()],
-        ),
+        loops,
         name: None,
         color: None,
         tolerance: None,
     };
     let mut ir = CadIr::empty();
-    ir.geometry.loops = vec![
-        Loop {
-            id: inner_id,
+    ir.geometry.loops = ids
+        .into_iter()
+        .map(|id| Loop {
+            id,
             face: face_id.clone(),
-            boundary: cadmpeg_ir::topology::LoopBoundary::Ring(
-                cadmpeg_ir::topology::LoopRing::new(
-                    vec![cadmpeg_ir::ids::CoedgeId::mint("test:model:coedge#dummy")
-                        .expect("identity grammar")],
+            boundary: LoopBoundary::Ring(
+                LoopRing::new(
+                    vec![CoedgeId::mint("test:model:coedge#dummy").expect("identity grammar")],
                     Vec::new(),
                 )
                 .expect("valid loop ring"),
             ),
-        },
-        Loop {
-            id: outer_id.clone(),
-            face: face_id,
-            boundary: cadmpeg_ir::topology::LoopBoundary::Ring(
-                cadmpeg_ir::topology::LoopRing::new(
-                    vec![cadmpeg_ir::ids::CoedgeId::mint("test:model:coedge#dummy")
-                        .expect("identity grammar")],
-                    Vec::new(),
-                )
-                .expect("valid loop ring"),
-            ),
-        },
-    ];
+        })
+        .collect();
+    (face, ir)
+}
+
+#[test]
+fn face_loop_order_places_the_explicit_outer_loop_first() {
+    let inner_id = LoopId::mint("test:model:loop#inner").expect("valid identity");
+    let outer_id = LoopId::mint("test:model:loop#outer").expect("valid identity");
+    let (face, ir) = face_with_ring_loops(
+        FaceLoops::classified(outer_id.clone(), vec![inner_id.clone()]),
+        [inner_id, outer_id.clone()],
+    );
 
     let ordered =
         face_loop_order(&TopologyIndex::new(&ir), &face).expect("both face loops resolve");
@@ -1229,52 +1286,12 @@ fn face_loop_order_places_the_explicit_outer_loop_first() {
 
 #[test]
 fn face_loop_order_does_not_promote_an_unclassified_loop() {
-    use cadmpeg_ir::ids::{FaceId, LoopId, ShellId, SurfaceId};
-    use cadmpeg_ir::topology::Face;
-
-    let face_id = FaceId::mint("test:model:face#face").expect("valid identity");
     let inner_id = LoopId::mint("test:model:loop#inner").expect("valid identity");
     let unclassified_id = LoopId::mint("test:model:loop#unclassified").expect("valid identity");
-    let face = Face {
-        id: face_id.clone(),
-        shell: ShellId::mint("test:model:shell#shell").expect("valid identity"),
-        surface: SurfaceId::mint("test:model:surface#surface").expect("valid identity"),
-        sense: Sense::Forward,
-        loops: cadmpeg_ir::topology::FaceLoops::unspecified(vec![
-            unclassified_id.clone(),
-            inner_id.clone(),
-        ]),
-        name: None,
-        color: None,
-        tolerance: None,
-    };
-    let mut ir = CadIr::empty();
-    ir.geometry.loops = vec![
-        Loop {
-            id: inner_id,
-            face: face_id.clone(),
-            boundary: cadmpeg_ir::topology::LoopBoundary::Ring(
-                cadmpeg_ir::topology::LoopRing::new(
-                    vec![cadmpeg_ir::ids::CoedgeId::mint("test:model:coedge#dummy")
-                        .expect("identity grammar")],
-                    Vec::new(),
-                )
-                .expect("valid loop ring"),
-            ),
-        },
-        Loop {
-            id: unclassified_id.clone(),
-            face: face_id,
-            boundary: cadmpeg_ir::topology::LoopBoundary::Ring(
-                cadmpeg_ir::topology::LoopRing::new(
-                    vec![cadmpeg_ir::ids::CoedgeId::mint("test:model:coedge#dummy")
-                        .expect("identity grammar")],
-                    Vec::new(),
-                )
-                .expect("valid loop ring"),
-            ),
-        },
-    ];
+    let (face, ir) = face_with_ring_loops(
+        FaceLoops::unspecified(vec![unclassified_id.clone(), inner_id.clone()]),
+        [inner_id, unclassified_id.clone()],
+    );
 
     let ordered =
         face_loop_order(&TopologyIndex::new(&ir), &face).expect("both face loops resolve");
@@ -1312,15 +1329,7 @@ fn unrepresentable_conic_coefficients_are_not_implemented() {
         1e-200,
     )
     .expect("the IR admits finite ordered positive ellipse radii");
-    assert!(matches!(
-        curve_entity(
-            &ctx,
-            &SolvedCurveGeometry::Ellipse(ellipse),
-            None,
-            IgesVersion::V5_3
-        ),
-        Err(CodecError::NotImplemented(_))
-    ));
+    assert_curve_refused(&ctx, &SolvedCurveGeometry::Ellipse(ellipse), None);
 }
 
 #[test]
@@ -1334,19 +1343,15 @@ fn negative_nurbs_weights_are_not_implemented() {
         false,
     )
     .expect("the IR admits finite nonzero signed NURBS weights");
-    assert!(matches!(
-        curve_entity(
-            &ctx,
-            &SolvedCurveGeometry::Nurbs(curve),
-            Some(&CurveSpan {
-                range: cadmpeg_ir::units::FiniteVector::new([0.0, 1.0]).expect("finite test range"),
-                start: Point3::new(0.0, 0.0, 0.0),
-                end: Point3::new(1.0, 0.0, 0.0),
-            }),
-            IgesVersion::V5_3
-        ),
-        Err(CodecError::NotImplemented(_))
-    ));
+    assert_curve_refused(
+        &ctx,
+        &SolvedCurveGeometry::Nurbs(curve),
+        Some(&CurveSpan {
+            range: cadmpeg_ir::units::FiniteVector::new([0.0, 1.0]).expect("finite test range"),
+            start: Point3::new(0.0, 0.0, 0.0),
+            end: Point3::new(1.0, 0.0, 0.0),
+        }),
+    );
 
     let axis =
         || cadmpeg_ir::geometry::nurbs::NurbsSurfaceAxis::new(1, vec![0.0, 0.0, 1.0, 1.0], false);
@@ -1363,15 +1368,7 @@ fn negative_nurbs_weights_are_not_implemented() {
         false,
     )
     .expect("the IR admits finite nonzero signed NURBS weights");
-    assert!(matches!(
-        surface_entities(
-            &cadmpeg_core::decode::test_support::service_decode_context(),
-            &SolvedSurfaceGeometry::Nurbs(surface),
-            0,
-            IgesVersion::V5_3
-        ),
-        Err(CodecError::NotImplemented(_))
-    ));
+    assert_surface_refused(&SolvedSurfaceGeometry::Nurbs(surface));
 }
 
 #[test]
@@ -1391,15 +1388,7 @@ fn empty_nurbs_surface_domain_is_not_implemented() {
         false,
     )
     .expect("the IR admits a nondecreasing knot vector with an empty active domain");
-    assert!(matches!(
-        surface_entities(
-            &cadmpeg_core::decode::test_support::service_decode_context(),
-            &SolvedSurfaceGeometry::Nurbs(surface),
-            0,
-            IgesVersion::V5_3
-        ),
-        Err(CodecError::NotImplemented(_))
-    ));
+    assert_surface_refused(&SolvedSurfaceGeometry::Nurbs(surface));
 }
 
 #[test]
@@ -1431,15 +1420,11 @@ fn hyperbola_endpoint_overflow_is_not_implemented() {
         start: Point3::new(1.0, 0.0, 0.0),
         end: Point3::new(1.0, 0.0, 0.0),
     };
-    assert!(matches!(
-        curve_entity(
-            &ctx,
-            &SolvedCurveGeometry::Hyperbola(hyperbola),
-            Some(&span),
-            IgesVersion::V5_3
-        ),
-        Err(CodecError::NotImplemented(_))
-    ));
+    assert_curve_refused(
+        &ctx,
+        &SolvedCurveGeometry::Hyperbola(hyperbola),
+        Some(&span),
+    );
 }
 
 #[test]
@@ -1457,15 +1442,7 @@ fn parabola_endpoint_overflow_is_not_implemented() {
         start: Point3::new(0.0, 0.0, 0.0),
         end: Point3::new(0.0, 0.0, 0.0),
     };
-    assert!(matches!(
-        curve_entity(
-            &ctx,
-            &SolvedCurveGeometry::Parabola(parabola),
-            Some(&span),
-            IgesVersion::V5_3
-        ),
-        Err(CodecError::NotImplemented(_))
-    ));
+    assert_curve_refused(&ctx, &SolvedCurveGeometry::Parabola(parabola), Some(&span));
 }
 
 #[test]
@@ -1495,10 +1472,7 @@ fn zero_conic_parameter_span_is_not_implemented() {
         SolvedCurveGeometry::Parabola(parabola),
         SolvedCurveGeometry::Hyperbola(hyperbola),
     ] {
-        assert!(matches!(
-            curve_entity(&ctx, &geometry, Some(&span), IgesVersion::V5_3),
-            Err(CodecError::NotImplemented(_))
-        ));
+        assert_curve_refused(&ctx, &geometry, Some(&span));
     }
 }
 
@@ -1521,19 +1495,15 @@ fn decreasing_polyline_parameters_are_not_implemented() {
     .expect("nonempty polyline samples");
     let polyline = PolylineCurve::new(PolylineSamples::Parameterized { vertices }, 0.0)
         .expect("the IR admits finite strictly decreasing polyline parameters");
-    assert!(matches!(
-        curve_entity(
-            &ctx,
-            &SolvedCurveGeometry::Polyline(polyline),
-            Some(&CurveSpan {
-                range: cadmpeg_ir::units::FiniteVector::new([0.0, 1.0]).expect("finite test range"),
-                start: Point3::new(0.0, 0.0, 0.0),
-                end: Point3::new(1.0, 0.0, 0.0),
-            }),
-            IgesVersion::V5_3
-        ),
-        Err(CodecError::NotImplemented(_))
-    ));
+    assert_curve_refused(
+        &ctx,
+        &SolvedCurveGeometry::Polyline(polyline),
+        Some(&CurveSpan {
+            range: cadmpeg_ir::units::FiniteVector::new([0.0, 1.0]).expect("finite test range"),
+            start: Point3::new(0.0, 0.0, 0.0),
+            end: Point3::new(1.0, 0.0, 0.0),
+        }),
+    );
 }
 
 /// The Type 104 parabola coefficient `-4f` of a finite focal distance

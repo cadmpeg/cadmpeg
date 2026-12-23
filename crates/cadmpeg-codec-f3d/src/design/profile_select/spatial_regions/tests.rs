@@ -185,35 +185,42 @@ fn frame<'a>(
     }
 }
 
+/// The profiles that the stored rings of `regions` name in the fixture sketch.
+fn stored_profiles(regions: &[Vec<Vec<(u32, u32)>>]) -> Option<Vec<u32>> {
+    let (sketch, entities, identities) = fixture();
+    let operand = operand(regions);
+    stored_region_profiles(&frame(&operand, &sketch, &entities, &identities))
+}
+
 #[test]
 fn a_ring_that_names_one_profile_boundary_selects_that_profile() {
-    let (sketch, entities, identities) = fixture();
-    let operand = operand(&[
-        vec![vec![(3, 0), (1, 0), (4, 0), (2, 0)]],
-        vec![vec![(6, 0)]],
-    ]);
-    let frame = frame(&operand, &sketch, &entities, &identities);
-    assert_eq!(stored_region_profiles(&frame), Some(vec![0, 2]));
+    assert_eq!(
+        stored_profiles(&[
+            vec![vec![(3, 0), (1, 0), (4, 0), (2, 0)]],
+            vec![vec![(6, 0)]],
+        ]),
+        Some(vec![0, 2])
+    );
 }
 
 #[test]
 fn a_selected_region_with_a_hole_ring_stays_unresolved() {
-    let (sketch, entities, identities) = fixture();
     // The square with the projected inner square as its hole.
-    let operand = operand(&[vec![
-        vec![(1, 0), (2, 0), (3, 0), (4, 0)],
-        vec![(7, 70), (8, 80), (9, 90), (10, 100)],
-    ]]);
-    let frame = frame(&operand, &sketch, &entities, &identities);
-    assert_eq!(stored_region_profiles(&frame), None);
+    assert_eq!(
+        stored_profiles(&[vec![
+            vec![(1, 0), (2, 0), (3, 0), (4, 0)],
+            vec![(7, 70), (8, 80), (9, 90), (10, 100)],
+        ]]),
+        None
+    );
 }
 
 #[test]
 fn a_ring_of_curves_in_no_profile_stays_unresolved() {
-    let (sketch, entities, identities) = fixture();
-    let operand = operand(&[vec![vec![(7, 70), (8, 80), (9, 90), (10, 100)]]]);
-    let frame = frame(&operand, &sketch, &entities, &identities);
-    assert_eq!(stored_region_profiles(&frame), None);
+    assert_eq!(
+        stored_profiles(&[vec![vec![(7, 70), (8, 80), (9, 90), (10, 100)]]]),
+        None
+    );
 }
 
 #[test]
@@ -256,10 +263,7 @@ fn a_ring_of_coincident_circles_names_the_profile_of_its_first_member() {
 
 #[test]
 fn a_ring_that_names_part_of_a_profile_boundary_stays_unresolved() {
-    let (sketch, entities, identities) = fixture();
-    let operand = operand(&[vec![vec![(1, 0), (2, 0), (3, 0)]]]);
-    let frame = frame(&operand, &sketch, &entities, &identities);
-    assert_eq!(stored_region_profiles(&frame), None);
+    assert_eq!(stored_profiles(&[vec![vec![(1, 0), (2, 0), (3, 0)]]]), None);
 }
 
 #[test]

@@ -6,6 +6,7 @@ use crate::design::profiles::{
     PlanarProfileRef, ProfileRef, SketchProfileBoundaryUse, SketchProfileRegion,
 };
 use crate::design::sketches::{SketchEntity, SketchGeometry};
+use crate::design::test_support::empty_sketch;
 use crate::loss::F3dLossCode;
 use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
 use crate::test_support::extrusion::new_body;
@@ -99,23 +100,6 @@ fn open_curve_keeps_its_loss_without_a_selecting_feature_or_in_another_sketch() 
     let extrusion = extrude_of_regions(&scope, &other, vec![boundary(curve.id())]);
     let notes = unprofiled_curve_losses(vec![unprofiled(curve.id())], &[extrusion], &[curve]);
     assert_eq!(notes[0].code, F3dLossCode::SketchCurveUnprofiled.kind());
-}
-
-fn empty_sketch(id: SketchId) -> crate::design::sketches::Sketch {
-    crate::design::sketches::Sketch {
-        id,
-        name: None,
-        visible: None,
-        frame: crate::design::sketches::SketchFrame::new(
-            cadmpeg_ir::math::Point3::new(0.0, 0.0, 0.0),
-            cadmpeg_ir::math::Vector3::new(0.0, 0.0, 1.0),
-            cadmpeg_ir::math::Vector3::new(1.0, 0.0, 0.0),
-        )
-        .unwrap(),
-        origin: None,
-        profiles: Vec::new(),
-        native_ref: None,
-    }
 }
 
 #[test]

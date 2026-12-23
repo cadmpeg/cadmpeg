@@ -3,19 +3,17 @@
 //! its `design` records, and written as SLDPRT: the output is the one the
 //! decoded part writes with the same edit.
 
+use crate::test_support::tessellation::sldprt_with_body_and_display_payload;
 use std::io::Cursor;
-use std::num::NonZeroI8;
 
 use cadmpeg_ir::codec::write::target::TargetRequest;
 use cadmpeg_ir::codec::write::{EncodeInput, Encoder};
 use cadmpeg_ir::codec::{Codec, DecodeOptions, DecodeResult};
 use cadmpeg_ir::design::dimension::Dimension;
-use cadmpeg_ir::design::edit::Literal;
 use cadmpeg_ir::design::ids::{FeatureId, ParameterId};
-use cadmpeg_ir::design::units::{Unit, UnitFactor, UnitSymbol};
 use cadmpeg_ir::report::loss::LossNote;
-use cadmpeg_ir::scalar::FiniteReal;
 use cadmpeg_ir::{CadIr, RetainedSourceRecord, SourceFidelity};
+use cadmpeg_test_support::design::millimetres;
 
 use crate::test_support::container::{make_block, native_envelope_fixture, sldprt_with_body};
 use crate::test_support::native::sldprt_native;
@@ -102,16 +100,6 @@ fn depth(ir: &CadIr) -> ParameterId {
         .clone()
 }
 
-fn millimetres(value: f64) -> Literal {
-    Literal::Number {
-        value: FiniteReal::new(value).expect("finite"),
-        unit: Unit(vec![UnitFactor {
-            symbol: UnitSymbol::Mm,
-            power: NonZeroI8::new(1).expect("power"),
-        }]),
-    }
-}
-
 #[test]
 fn a_saved_part_writes_an_edited_dimension_as_its_decode_does() {
     let decoded = decode(part());
@@ -176,7 +164,9 @@ fn the_native_patch_and_history_comparison_share_the_partition() {
     use cadmpeg_ir::units::FinitePoint3;
 
     let mut body = triangle_body();
-    body.extend(crate::test_support::parasolid::edge_use(40, 999));
+    body.extend(cadmpeg_parasolid::test_support::parasolid::edge_use(
+        40, 999,
+    ));
     let source = part_with_history(&body);
     let decoded = decode(source.clone());
     let mut ir = decoded.ir().clone();
@@ -293,9 +283,7 @@ fn undecodable() -> Vec<u8> {
         .expect("face tessellation class")
         + marker.len();
     payload[header..header + 4].copy_from_slice(&2_u32.to_le_bytes());
-    let mut source = sldprt_with_body(&triangle_body());
-    source.extend(make_block(0x41, "Contents/DisplayLists", &payload));
-    source
+    sldprt_with_body_and_display_payload(&triangle_body(), &payload)
 }
 
 /// A retained source that does not decode restores no history: the edited

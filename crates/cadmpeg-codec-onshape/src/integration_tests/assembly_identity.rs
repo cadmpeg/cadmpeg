@@ -1,27 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Assembly identity keys, repeated records, mate scope and malformed frames.
-use crate::test_support::{assembly::*, read_bytes, Charge, Report};
+use crate::test_support::{assembly::*, Charge, Report};
 use cadmpeg_core::json;
-use serde_json::Value;
-use std::path::Path;
 
-fn decode(bytes: &[u8]) -> (crate::reader::Model, Report) {
-    let mut report = Report::default();
-    let model = read_bytes(Path::new("synthetic.onshape-bundle"), bytes, &mut report).unwrap();
-    let validation = cadmpeg_ir::validate::validate_neutral(&model.ir).unwrap();
-    assert!(
-        !validation
-            .findings
-            .iter()
-            .any(|finding| finding.severity == cadmpeg_ir::report::Severity::Error),
-        "{:?}",
-        validation.findings
-    );
-    (model, report)
-}
-fn read(definition: Value) -> (crate::reader::Model, Report) {
-    decode(&bundle(definition))
-}
 fn count(report: &Report, code: &str, detail: &str, charge: Charge) -> usize {
     report
         .losses()

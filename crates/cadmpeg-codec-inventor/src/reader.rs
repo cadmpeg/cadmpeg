@@ -157,6 +157,19 @@ pub(crate) fn take_child<'a>(
         .map_err(|error| error.during(field))?)
 }
 
+/// Takes the bytes from the position of `view` to its end as a bounded window.
+pub(crate) fn take_rest<'a>(
+    view: &mut View<'a>,
+    field: &'static str,
+) -> Result<View<'a>, CodecError> {
+    let rest = view
+        .child(view.position(), view.end())
+        .ok_or_else(|| CodecError::malformed(format_args!("Inventor {field} range is invalid")))?;
+    view.seek(view.end())
+        .ok_or_else(|| CodecError::malformed(format_args!("Inventor {field} range is invalid")))?;
+    Ok(rest)
+}
+
 /// Returns a copy of `view` positioned at an absolute position in its space.
 ///
 /// A position the window does not hold is the truncation the caller was about

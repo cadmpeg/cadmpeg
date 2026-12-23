@@ -13,6 +13,7 @@ use crate::feature::maps::RegionRead;
 use crate::feature::node::{Node, NodeKind, Nodes};
 use crate::feature::operation::operands::{Bend, BendRelief, EdgeRead, GeneratedEdge, InputEdge};
 use crate::feature::operation::Operations;
+use crate::test_support::design_node;
 
 const ATTACHMENT: &str = "inventor:edges#attachment";
 
@@ -30,18 +31,9 @@ fn nonnegative(value: f64) -> NonNegativeLength {
 
 fn node(key: &str) -> Node {
     Node {
-        id: feature_id(key),
-        record: format!("inventor:pmdc:feature#{key}"),
-        ordinal: 0,
         name: None,
-        suppressed: Some(false),
-        placed: true,
-        below_end: false,
-        flat_pattern: false,
-        holder: crate::feature::history::WorkGeometryHolder::User,
-        inputs: Vec::new(),
-        shown: None,
         kind: NodeKind::Feature("sheet_metal".to_owned()),
+        ..design_node(key, 0)
     }
 }
 

@@ -4,9 +4,10 @@ use super::{complete_cap_envelope_body, withhold_unresolved_cap_envelopes, CAP_S
 use crate::feature::rows::FeatureRow;
 use crate::feature::schema::SchemaClass;
 use crate::surface::{
-    InlineSurfaceCarrier, InlineType26MinorRadius, PositionalCylinderFrame, SurfaceBodyBoundary,
-    SurfaceKind, SurfaceParameterCarrier, SurfaceParameterRecord,
+    InlineSurfaceCarrier, SurfaceKind, SurfaceParameterCarrier, SurfaceParameterRecord,
 };
+use crate::test_support::feature_entity_table;
+use crate::test_support::positional_cylinder_frame;
 
 fn scalar(value: f64) -> Vec<u8> {
     let bytes = value.to_be_bytes();
@@ -41,28 +42,24 @@ fn body(tail: bool) -> Vec<u8> {
 }
 
 fn record(bytes: Vec<u8>) -> SurfaceParameterRecord {
-    let frame = PositionalCylinderFrame::new(
+    let frame = positional_cylinder_frame(
         [8.0, -9.0, 2.0],
         [0.0, 0.0, 1.0],
         [1.0, 0.0, 0.0],
         0.75,
         Some(4.0),
-    )
-    .expect("finite fixture frame");
+    );
     SurfaceParameterRecord {
-        surface_id: 17,
         body: bytes,
-        scalar_tokens: Vec::new(),
-        opaque_spans: Vec::new(),
-        scalar_frames: Vec::new(),
-        carrier: SurfaceParameterCarrier::Resolved(InlineSurfaceCarrier::Cylinder {
-            frame,
-            split_bounds: None,
-        }),
-        type26_minor_radius: InlineType26MinorRadius::Absent,
-        boundary: SurfaceBodyBoundary::CompoundClose,
-        offset: 30,
         body_offset: 38,
+        ..crate::test_support::resolved_surface_parameters(
+            17,
+            30,
+            InlineSurfaceCarrier::Cylinder {
+                frame,
+                split_bounds: None,
+            },
+        )
     }
 }
 
@@ -76,14 +73,13 @@ fn signed_origin_companion() -> SurfaceParameterRecord {
     }
     let mut record = record(bytes);
     record.carrier = SurfaceParameterCarrier::Resolved(InlineSurfaceCarrier::Cylinder {
-        frame: PositionalCylinderFrame::new(
+        frame: positional_cylinder_frame(
             [0.17, 2.125, 1.9],
             [0.0, 0.0, -1.0],
             [0.0, -1.0, 0.0],
             0.125,
             None,
-        )
-        .expect("companion cylinder"),
+        ),
         split_bounds: None,
     });
     record
@@ -94,10 +90,11 @@ fn companion_origin_sign_is_owned_by_class932() {
     for (class, expected) in [(932, -0.17), (913, 0.17)] {
         let mut scan = crate::test_support::empty_container_scan();
         scan.features.rows = vec![feature(class)];
-        scan.surfaces.rows = vec![crate::decode::tests::surface_row(
+        scan.surfaces.rows = vec![crate::test_support::surface_row(
             17,
-            6,
             SurfaceKind::Cylinder,
+            6,
+            0,
         )];
         scan.surfaces.parameters = vec![signed_origin_companion()];
         crate::decode::with_service_context(|ctx| {
@@ -185,10 +182,11 @@ fn cap_envelope_withholding_preserves_raw_body_without_numeric_claims() {
     let bytes = body(true);
     let mut scan = crate::container::scan_bytes_ok(crate::test_support::build_prt("cap", &[]));
     scan.features.rows = vec![feature(932)];
-    scan.surfaces.rows = vec![crate::decode::tests::surface_row(
+    scan.surfaces.rows = vec![crate::test_support::surface_row(
         17,
-        6,
         SurfaceKind::Cylinder,
+        6,
+        0,
     )];
     scan.surfaces.parameters = vec![record(bytes.clone())];
     crate::decode::with_service_context(|ctx| {
@@ -208,10 +206,11 @@ fn cap_envelope_withholding_preserves_raw_body_without_numeric_claims() {
 #[test]
 fn cap_envelope_withholding_requires_unambiguous_cylinder_owner() {
     let mut scan = crate::container::scan_bytes_ok(crate::test_support::build_prt("cap", &[]));
-    scan.surfaces.rows = vec![crate::decode::tests::surface_row(
+    scan.surfaces.rows = vec![crate::test_support::surface_row(
         17,
-        6,
         SurfaceKind::Cylinder,
+        6,
+        0,
     )];
     scan.surfaces.parameters = vec![record(body(true))];
     for classes in [vec![], vec![feature(913)], vec![feature(932), feature(913)]] {
@@ -235,24 +234,21 @@ fn cap_envelope_withholding_requires_unambiguous_cylinder_owner() {
 fn cap_envelope_withholding_blocks_feature_membership_circle_fallback() {
     let mut scan = crate::test_support::empty_container_scan();
     scan.features.rows = vec![feature(932)];
-    scan.surfaces.rows = vec![crate::decode::tests::surface_row(
+    scan.surfaces.rows = vec![crate::test_support::surface_row(
         17,
-        6,
         SurfaceKind::Cylinder,
+        6,
+        0,
     )];
     scan.surfaces.parameters = vec![record(body(true))];
-    scan.features
-        .entity_tables
-        .push(crate::feature::entity::FeatureEntityTable::new(
-            6,
-            80,
-            vec![
-                crate::feature::entity::dummy_table_entry(22),
-                crate::feature::entity::dummy_table_entry(23),
-            ],
-            &std::collections::BTreeSet::new(),
-            0,
-        ));
+    scan.features.entity_tables.push(feature_entity_table(
+        6,
+        80,
+        vec![
+            crate::feature::entity::dummy_table_entry(22),
+            crate::feature::entity::dummy_table_entry(23),
+        ],
+    ));
     let circle = |id, z| {
         crate::reference::ReferenceCircle::try_new(
             id,

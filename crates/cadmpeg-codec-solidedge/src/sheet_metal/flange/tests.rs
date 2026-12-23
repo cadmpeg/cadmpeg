@@ -1,9 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 #![allow(clippy::unwrap_used)]
 
-use std::io::Cursor;
-
-use cadmpeg_ir::codec::{Codec, DecodeOptions, DecodeResult};
+use cadmpeg_ir::codec::DecodeResult;
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::FeatureOperation;
 use cadmpeg_ir::design::ops::sheet_metal::{
@@ -14,7 +12,6 @@ use cadmpeg_ir::design::options::NativeOption;
 use cadmpeg_ir::design::selection::Picks;
 
 use crate::test_support::{flange_document, variable_table, FlangeSpec};
-use crate::SolidEdgeCodec;
 
 /// Agreement of a computed millimetre or radian value with the hand-computed
 /// one.
@@ -25,12 +22,7 @@ fn decode(specs: &[FlangeSpec]) -> DecodeResult {
 }
 
 fn decode_with(specs: &[FlangeSpec], streams: &[(&str, Vec<u8>)]) -> DecodeResult {
-    SolidEdgeCodec
-        .decode(
-            &mut Cursor::new(flange_document(specs, streams)),
-            &DecodeOptions::default(),
-        )
-        .unwrap()
+    crate::test_support::decode(flange_document(specs, streams))
 }
 
 fn codes(result: &DecodeResult) -> Vec<String> {

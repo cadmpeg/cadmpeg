@@ -20,6 +20,8 @@
 //! The rows of each arena take the order that the decode of the whole table
 //! gives them: the order of the passes that emit them, then of the records.
 
+use cadmpeg_core::bytes::bytes_eq;
+use cadmpeg_ir::disjoint_set;
 use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
 
@@ -193,20 +195,6 @@ macro_rules! arena_names {
     };
 }
 asm_arenas!(arena_names);
-
-const fn bytes_eq(a: &[u8], b: &[u8]) -> bool {
-    if a.len() != b.len() {
-        return false;
-    }
-    let mut i = 0;
-    while i < a.len() {
-        if a[i] != b[i] {
-            return false;
-        }
-        i += 1;
-    }
-    true
-}
 
 const fn arena_idx(name: &str) -> Option<usize> {
     let target = name.as_bytes();
@@ -658,13 +646,12 @@ impl TraceSummary {
     }
 }
 
-fn stats_add(dst: &mut Stats, src: &Stats) {
-    dst.mesh_surface_faces += src.mesh_surface_faces;
-    dst.nurbs_surfaces += src.nurbs_surfaces;
-    dst.nurbs_curves += src.nurbs_curves;
-    dst.partial_procedural_supports += src.partial_procedural_supports;
-    dst.helix_axes_assumed += src.helix_axes_assumed;
-    for (target, source) in [
+/// One per-kind count map and the map of the same kind that changes it.
+type KindCounts<'a> = (&'a mut BTreeMap<String, usize>, &'a BTreeMap<String, usize>);
+
+/// The per-kind count maps of `dst`, each with the same map of `src`.
+fn kind_counts<'a>(dst: &'a mut Stats, src: &'a Stats) -> [KindCounts<'a>; 5] {
+    [
         (
             &mut dst.missing_face_surface_kinds,
             &src.missing_face_surface_kinds,
@@ -673,7 +660,16 @@ fn stats_add(dst: &mut Stats, src: &Stats) {
         (&mut dst.procedural_curve_kinds, &src.procedural_curve_kinds),
         (&mut dst.undecoded_pcurve_kinds, &src.undecoded_pcurve_kinds),
         (&mut dst.other_record_kinds, &src.other_record_kinds),
-    ] {
+    ]
+}
+
+fn stats_add(dst: &mut Stats, src: &Stats) {
+    dst.mesh_surface_faces += src.mesh_surface_faces;
+    dst.nurbs_surfaces += src.nurbs_surfaces;
+    dst.nurbs_curves += src.nurbs_curves;
+    dst.partial_procedural_supports += src.partial_procedural_supports;
+    dst.helix_axes_assumed += src.helix_axes_assumed;
+    for (target, source) in kind_counts(dst, src) {
         for (kind, count) in source {
             *target.entry(kind.clone()).or_default() += count;
         }
@@ -686,16 +682,7 @@ fn stats_sub(dst: &mut Stats, src: &Stats) {
     dst.nurbs_curves -= src.nurbs_curves;
     dst.partial_procedural_supports -= src.partial_procedural_supports;
     dst.helix_axes_assumed -= src.helix_axes_assumed;
-    for (target, source) in [
-        (
-            &mut dst.missing_face_surface_kinds,
-            &src.missing_face_surface_kinds,
-        ),
-        (&mut dst.unknown_surface_kinds, &src.unknown_surface_kinds),
-        (&mut dst.procedural_curve_kinds, &src.procedural_curve_kinds),
-        (&mut dst.undecoded_pcurve_kinds, &src.undecoded_pcurve_kinds),
-        (&mut dst.other_record_kinds, &src.other_record_kinds),
-    ] {
+    for (target, source) in kind_counts(dst, src) {
         for (kind, count) in source {
             if let std::collections::btree_map::Entry::Occupied(mut entry) =
                 target.entry(kind.clone())
@@ -776,15 +763,6 @@ fn references(record: &Record) -> impl Iterator<Item = usize> + '_ {
         Token::Ref(target) => usize::try_from(target).ok(),
         _ => None,
     })
-}
-
-fn find(parent: &mut [usize], mut at: usize) -> usize {
-    while parent[at] != at {
-        let up = parent[parent[at]];
-        parent[at] = up;
-        at = up;
-    }
-    at
 }
 
 fn malformed(what: &'static str) -> CodecError {
@@ -2156,20 +2134,17 @@ impl StreamUnits {
                 let Ok(local_target) = local_target else {
                     return Err(malformed("an ASM record refers into a unit it is not in"));
                 };
-                let (a, b) = (find(&mut parent, local_at), find(&mut parent, local_target));
-                if a != b {
-                    parent[a.max(b)] = a.min(b);
-                }
+                disjoint_set::union_to_least(&mut parent, local_at, local_target);
             }
         }
         let dangling = dangling
             .into_iter()
-            .map(|local_at| find(&mut parent, local_at))
+            .map(|local_at| disjoint_set::root(&mut parent, local_at))
             .collect::<FastSet<_>>();
         let mut members = BTreeMap::<usize, Vec<usize>>::new();
         for (local_at, &at) in dirty_positions.iter().enumerate() {
             members
-                .entry(find(&mut parent, local_at))
+                .entry(disjoint_set::root(&mut parent, local_at))
                 .or_default()
                 .push(at);
         }
@@ -2214,7 +2189,7 @@ impl StreamUnits {
                 .chunks(members.len().div_ceil(2 * workers))
                 .collect::<Vec<_>>();
             for fork in ctx.fork_each(workers, &chunks, |local, chunk| {
-                let carriers = super::carriers::StreamCarriers::new(table);
+                let carriers = super::carriers::StreamCarriers::reach_only(table);
                 chunk
                     .iter()
                     .map(|(_, positions)| {

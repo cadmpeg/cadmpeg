@@ -59508,7 +59508,7 @@ section = "1.4"
 anchor = "A compact legacy external placement uses the 88-byte legacy target prefix."
 size = 218
 parsed_by = "crates/cadmpeg-codec-f3d/src/xref.rs"
-note = "Offsets start after the complete property-presence block."
+note = "Offsets start after the complete property-presence block, or after the one-byte ordinal prefix when the frame stores one."
 
 [[record.field]]
 name = "ordinal"
