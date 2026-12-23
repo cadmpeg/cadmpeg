@@ -7,7 +7,9 @@ use super::{absent_start_group, Group, Measure, Measures, EPS_PARALLEL};
 use crate::design::extrude_travel::LimitGroups;
 use crate::design::profile_select::face_profile_sets::side_is_stated;
 use crate::design_v11::body::Source;
-use crate::records::feature::extrude::{DesignExtrudePrologue, DesignExtrudeStart};
+use crate::records::feature::extrude::{
+    DesignExtrudeExtent, DesignExtrudePrologue, DesignExtrudeStart,
+};
 use crate::records::topology::extrude_selection::DesignOperandRole;
 
 /// Smallest distance in millimetres between a start plane and a target plane
@@ -39,26 +41,47 @@ pub(super) fn toward(
     })
 }
 
-/// Whether the target of the first side lies ahead of the start in the
-/// direction `sign`, and the target of the second side behind it, each with and
-/// without its offset.
-pub(super) fn divide(
-    targets: [Option<&Group>; 2],
-    sign: f64,
+/// Whether each target of a two-sided extrusion lies on its own side of the
+/// start, with and without its offset: the first side runs in the direction
+/// that `reversed` states, and the second side against it. An extrusion of
+/// another form holds no such target.
+pub(super) fn on_sides(
+    reversed: bool,
     prologue: DesignExtrudePrologue,
     measures: &Measures,
     faces: &LimitGroups<'_>,
     source: &Source<'_>,
 ) -> bool {
+    use DesignExtrudeExtent as Form;
+    let targets = match prologue.extent() {
+        Some(
+            Form::TwoSidedToFaces
+            | Form::TwoSidedToTargetsOptionZero
+            | Form::TwoSidedToTargetsOptionTwo,
+        ) => faces.two_ends().map(Some),
+        Some(Form::TwoSidedTargetToDistanceOptionZero) => [Some(faces.end()), None],
+        Some(
+            Form::TwoSidedDistanceToFace
+            | Form::TwoSidedDistanceToFaceControlOne
+            | Form::TwoSidedThroughAllToFace,
+        ) => [None, Some(faces.end())],
+        _ => return true,
+    };
     let Some(heights) = Heights::read(prologue, measures, faces, source) else {
         return false;
     };
-    let lies = |side: usize, sign: f64| {
-        heights
-            .target(targets[side], side)
-            .is_some_and(|places| places.iter().all(|place| place * sign > EPS_TRAVEL_MM))
-    };
-    lies(0, sign) && lies(1, -sign)
+    let ahead = if reversed { -1.0 } else { 1.0 };
+    targets
+        .into_iter()
+        .zip([ahead, -ahead])
+        .enumerate()
+        .all(|(side, (target, sign))| {
+            target.is_none_or(|group| {
+                heights
+                    .target(group, side)
+                    .is_some_and(|places| places.iter().all(|place| place * sign > EPS_TRAVEL_MM))
+            })
+        })
 }
 
 /// The heights of the limits of an extrusion along its profile normal.

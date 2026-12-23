@@ -217,6 +217,119 @@ fn two_targets_that_do_not_lie_on_their_sides_are_charged() {
     }
 }
 
+/// A target on one side and another extent on the other: the target of the first
+/// side lies ahead of the start and the target of the second side behind it, or
+/// the direction is charged. The sign of a first-side distance gives the
+/// direction.
+#[test]
+fn one_target_that_does_not_lie_on_its_side_is_charged() {
+    use DesignExtrudeExtent as Extent;
+    for (extent, distance, z, stored, expected, assumed) in [
+        (
+            Extent::TwoSidedTargetToDistanceOptionZero,
+            5.0,
+            8.0,
+            false,
+            false,
+            false,
+        ),
+        (
+            Extent::TwoSidedTargetToDistanceOptionZero,
+            5.0,
+            -8.0,
+            false,
+            false,
+            true,
+        ),
+        (
+            Extent::TwoSidedTargetToDistanceOptionZero,
+            5.0,
+            -8.0,
+            true,
+            true,
+            false,
+        ),
+        (
+            Extent::TwoSidedThroughAllToFace,
+            0.0,
+            -8.0,
+            false,
+            false,
+            false,
+        ),
+        (
+            Extent::TwoSidedThroughAllToFace,
+            0.0,
+            8.0,
+            false,
+            false,
+            true,
+        ),
+        (
+            Extent::TwoSidedThroughAllToFace,
+            0.0,
+            8.0,
+            true,
+            true,
+            false,
+        ),
+        (
+            Extent::TwoSidedDistanceToFace,
+            5.0,
+            -8.0,
+            false,
+            false,
+            false,
+        ),
+        (Extent::TwoSidedDistanceToFace, 5.0, 8.0, false, false, true),
+        (
+            Extent::TwoSidedDistanceToFace,
+            -5.0,
+            8.0,
+            false,
+            true,
+            false,
+        ),
+        (
+            Extent::TwoSidedDistanceToFace,
+            -5.0,
+            -8.0,
+            false,
+            true,
+            true,
+        ),
+        (
+            Extent::TwoSidedDistanceToFaceControlOne,
+            5.0,
+            -8.0,
+            false,
+            false,
+            false,
+        ),
+        (
+            Extent::TwoSidedDistanceToFaceControlOne,
+            5.0,
+            8.0,
+            false,
+            false,
+            true,
+        ),
+    ] {
+        let form = Form {
+            reversed: stored,
+            ..to(extent)
+        };
+        let document = over_face_at(z, form, UP, false).groups([end(1, 120, 121)]);
+        let stated = length(document, "AlongDistance", distance).stated();
+        assert_eq!(
+            reversed(&stated),
+            Some(expected),
+            "{extent:?} {distance} {z}"
+        );
+        assert_eq!(stated.noted(ASSUMED), assumed, "{extent:?} {distance} {z}");
+    }
+}
+
 /// `document` with the plane face of slot 9 at z 0 as its profile in place of
 /// the sketch. The outward normal of the face is +Z, or -Z where `down`. The
 /// operation field lies at scope offset `operation`.

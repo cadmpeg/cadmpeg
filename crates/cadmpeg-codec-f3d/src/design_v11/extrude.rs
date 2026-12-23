@@ -816,17 +816,13 @@ fn extent(
             | Form::TwoSidedToTargetsOptionTwo
             | Form::TwoSidedToFaces,
         ) => {
-            let ends = faces.two_ends();
-            let [first, second] = ends;
-            let start = target(-along, second, 1, source);
-            let end = target(along, first, 0, source);
-            if !target_side::divide(ends, along, prologue, measures, faces, source) {
-                losses.push(target_direction(
-                    source,
-                    "by its stored direction reversal: its first target is not read ahead of its start and its second target behind it",
-                ));
-            }
-            (Some(stored_reversed), start, end, Sides::Two)
+            let [first, second] = faces.two_ends();
+            (
+                Some(stored_reversed),
+                target(-along, second, 1, source),
+                target(along, first, 0, source),
+                Sides::Two,
+            )
         }
         Some(Form::SymmetricDistance) => {
             let amount = measures.along.as_ref().and_then(|along| along.length(sign));
@@ -894,6 +890,14 @@ fn extent(
             Sides::One,
         ),
     };
+    if reversed
+        .is_some_and(|reversed| !target_side::on_sides(reversed, prologue, measures, faces, source))
+    {
+        losses.push(target_direction(
+            source,
+            "as its stored direction reversal or the sign of its distance states: a target of its two sides is not read on its own side of the start",
+        ));
+    }
     Extent {
         reversed,
         span: Some(Span::Between {

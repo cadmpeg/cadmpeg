@@ -1631,7 +1631,7 @@ A one-sided Extrude with direction reversal `0` whose start and target are disti
 - A target offset that moves the target plane across the start plane, or off it: the decoder travels to the moved plane.
 - A start or a target that is not read as one plane parallel to the profile plane, such as an inclined plane, a curved face, a body, a vertex, several faces, a plane of another component, or a target in the start plane: the decoder takes the direction-reversal byte.
 - A profile that is not a sketch and not one planar body face whose outward normal is the profile normal: the decoder takes the direction-reversal byte.
-- Two targets: the decoder takes the direction-reversal byte. It reports no loss where the first target lies ahead of the start plane in that direction and the second target behind it, each with and without its offset.
+- A two-sided Extrude with a target on one side or on both: with a distance on the first side and a target on the second, the sign of a signed `AlongDistance` gives the direction, and the direction-reversal byte gives it for a distance that is a magnitude. In the other forms (two targets, a target with a distance on the second side, through all with a target on the second side) the decoder takes the direction-reversal byte. The first side runs in that direction and the second side against it. The decoder reports no loss where each target is read as a parallel plane on its own side of the start plane, with and without its offset.
 
 The class-keyed `415 / 265` reference-aware form is a symmetric-distance Extrude variant. Its primary header anchors the frame, and the paired header begins at the class-keyed frame length:
 
