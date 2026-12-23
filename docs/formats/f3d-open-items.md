@@ -4425,7 +4425,7 @@ A compact Sketch-point termination of an Extrude is tracked in DR-480.
 
 ### DR-490. Operand containers of unqualified Assemble connectors
 
-**Question.** Which occurrence or document contains a connector when its scope retains the connector reference and frame but its operand qualifier does not decode?
+**Question.** Which occurrence or document contains a connector when its scope retains the connector reference and frame but its operand qualifier does not decode, or its path has a skipped wrapper index and does not select an occurrence completely?
 
 **Known.** The Assemble connector grammar in §3.1 of `f3d.md` retains two native references, their operand-local frames, alignment scalars, and facing. Each reference identifies a source record within the Design stream.
 

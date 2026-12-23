@@ -171,9 +171,16 @@ pub(super) fn assembly_alignment(
         Some(5) => by_version(),
         Some(3) if scope.kind() == scope::DesignFeatureKind::Assemble => {
             let stated = by_version()?;
-            let Some(fixed) = by_span()? else {
+            let Some(mut fixed) = by_span()? else {
                 return Ok(stated);
             };
+            // Only the version-3 grammar states the operands of a path whose
+            // wrapper skips an index.
+            if super::assembly_v3::has_wrapper_gap(scope, &fixed, stream_types) {
+                fixed.form = fixed
+                    .operand_frames()
+                    .map(|frames| assembly::DesignAssemblyAlignmentForm::Frames { frames });
+            }
             if let Some(mut stated) = stated {
                 if !is_qualified(&fixed) {
                     return Ok(Some(stated));

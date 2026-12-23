@@ -163,6 +163,19 @@ pub(super) fn unread_scope_grammar(
     ))
 }
 
+/// Whether the wrapper of an operand path of `alignment` skips an index.
+pub(super) fn has_wrapper_gap(
+    scope: &DesignParameterScope,
+    alignment: &DesignAssemblyAlignment,
+    types: &StreamTypes<'_>,
+) -> bool {
+    alignment.operand_path_refs().is_some_and(|paths| {
+        paths
+            .into_iter()
+            .any(|path| crate::design::assembly::path_has_wrapper_gap(scope, path, types))
+    })
+}
+
 pub(crate) fn relation_only(
     scope: &DesignParameterScope,
     alignment: &DesignAssemblyAlignment,

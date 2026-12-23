@@ -842,14 +842,11 @@ pub(super) fn validate_parameter_scopes(
                                     );
                                 let envelope_ends = paths.each_ref().map(|path| {
                                     let link = path.link();
-                                    let skipped_index = (rigid_as_built || compact_as_built)
-                                        && design::assembly::typed_as_built_path_wrapper_gap(
-                                            link.locator_record_index,
-                                            path.record_index,
-                                            link.wrapper_record_index,
-                                            stream_types,
-                                        )
-                                        && path.two_keys_in_one_typed_record();
+                                    let skipped_index = design::assembly::path_has_wrapper_gap(
+                                        scope,
+                                        path,
+                                        stream_types,
+                                    );
                                     let continuation_count = if counted_wrapper && !skipped_index {
                                         link.wrapper_record_index
                                             .checked_sub(link.locator_record_index)?
