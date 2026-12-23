@@ -184,6 +184,15 @@ pub(super) fn project(
                         "{}: flange relief settings remain unread in the native record",
                         features[at].id
                     )));
+                if let Some(FlangeWidth::FromEnds { .. }) = &built.flange.width {
+                    out.notes
+                        .push(SldprtLossCode::DesignSheetFlangeExtentAssumed.note(format!(
+                            "{}: the stored extent option of the flange along its edge is not \
+                             read; its distances from the two ends of the edge are those of its \
+                             bend in the final body",
+                            features[at].id
+                        )));
+                }
                 features[at].unstated = Some(cadmpeg_ir::topology::Unstated::Members);
                 restate_native(
                     &mut features[at].definition.operation,

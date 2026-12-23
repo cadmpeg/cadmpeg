@@ -812,6 +812,10 @@ pub(crate) enum SldprtLossCode {
     DesignSheetFlangeUnread,
     /// A neutral flange retains unread relief settings in its native record.
     DesignSheetFlangeReliefUnread,
+    /// A flange over a part of its edge states the two setbacks of its bend
+    /// faces from the ends of the edge in the final body. The stored extent
+    /// option, a width from a corner or two offsets, is not read.
+    DesignSheetFlangeExtentAssumed,
     /// A sheet-metal template states both `Thickness` and `Dicke`; the
     /// decoder binds `Thickness` and leaves `Dicke` unbound.
     DesignSheetThicknessNameConflict,
@@ -1500,6 +1504,7 @@ impl SldprtLossCode {
             Self::DesignSheetWallFirstFlagUnread => "design.sheet-wall-first-flag-unread",
             Self::DesignSheetFlangeUnread => "design.sheet-flange-unread",
             Self::DesignSheetFlangeReliefUnread => "design.sheet-flange-relief-unread",
+            Self::DesignSheetFlangeExtentAssumed => "design.sheet-flange-extent-assumed",
             Self::DesignSheetThicknessNameConflict => "design.sheet-thickness-name-conflict",
             Self::DesignSheetConvertUnread => "design.sheet-convert-unread",
             Self::DesignSheetCornerReliefUnread => "design.sheet-corner-relief-unread",
@@ -1982,6 +1987,7 @@ impl SldprtLossCode {
             | Self::DesignSheetWallFirstFlagUnread
             | Self::DesignSheetFlangeUnread
             | Self::DesignSheetFlangeReliefUnread
+            | Self::DesignSheetFlangeExtentAssumed
             | Self::DesignSheetThicknessNameConflict
             | Self::DesignSheetConvertUnread
             | Self::DesignSheetCornerReliefUnread
@@ -2114,6 +2120,7 @@ impl SldprtLossCode {
             | Self::DesignSheetWallFirstFlagUnread
             | Self::DesignSheetFlangeUnread
             | Self::DesignSheetFlangeReliefUnread
+            | Self::DesignSheetFlangeExtentAssumed
             | Self::DesignSheetThicknessNameConflict
             | Self::DesignSheetConvertUnread
             | Self::DesignSheetCornerReliefUnread
@@ -2843,6 +2850,7 @@ mod tests {
                 "design.sheet-wall-first-flag-unread",
                 "design.sheet-flange-unread",
                 "design.sheet-flange-relief-unread",
+                "design.sheet-flange-extent-assumed",
                 "design.sheet-thickness-name-conflict",
                 "design.sheet-convert-unread",
                 "design.sheet-corner-relief-unread",

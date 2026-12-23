@@ -1,6 +1,8 @@
 use super::*;
+use cadmpeg_ir::design::names::CodecName;
 use cadmpeg_ir::design::ops::sheet_metal::SheetMetal;
 use cadmpeg_ir::design::options::{NativeOption, NativeOptions};
+use cadmpeg_ir::report::loss::LossKind;
 
 const TOLERANCE: f64 = 1.0e-12;
 
@@ -150,8 +152,23 @@ fn cube_with_bend(inner: f64, outer: f64) -> cadmpeg_ir::CadIr {
     ir
 }
 
-#[test]
-fn a_typed_flange_pick_names_the_flange_and_lies_on_the_base_flange_sheet() {
+/// An edge flange that `project` types.
+struct Typed {
+    feature: Feature,
+    base: FeatureId,
+    flange: Flange,
+    options: NativeOptions,
+    settings: NativeOptions,
+    notes: Vec<LossNote>,
+    /// The corners of the base flange's sheet.
+    ring: Vec<Vec3>,
+}
+
+/// Type a flange with one retained native option and setting. The bend of the
+/// final body runs from 0 to 10 along the x axis. The picked edge of the sheet
+/// runs along that axis between `ends`, and the outline sketch of the flange
+/// is a rectangle as wide as the bend.
+fn typed_flange(ends: [f64; 2], retained: (&CodecName, &NativeOption)) -> Typed {
     use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
     use cadmpeg_ir::design::ops::sketch::{EntityDefinition, PlanarCurve};
     use cadmpeg_ir::scalar::PositiveLength;
@@ -169,6 +186,7 @@ fn a_typed_flange_pick_names_the_flange_and_lies_on_the_base_flange_sheet() {
             <Dimension Name="D4">1.25</Dimension>
             <Dimension Name="D1">2</Dimension>
         </Feature>
+        <Feature Name="Outline" Type="Sketch" id="35"/>
     </Keywords>"#;
     let ir = super::super::tests::part_with_history(keywords, &[]);
     let native = crate::test_support::native::sldprt_native(&ir);
@@ -186,32 +204,31 @@ fn a_typed_flange_pick_names_the_flange_and_lies_on_the_base_flange_sheet() {
             .position(|feature| feature.name.as_deref() == Some(name))
             .expect("a feature of that name")
     };
-    let (base, edge, bend) = (
+    let (base, edge, bend, outline) = (
         by_name(&timeline, "Base"),
         by_name(&timeline, "Edge"),
         by_name(&timeline, "Bend"),
+        by_name(&timeline, "Outline"),
     );
     let record = |at: usize| timeline.features[at].native_ref.clone().unwrap();
     let (edge_record, bend_record) = (record(edge), record(bend));
-    let (edge_id, base_id) = (
-        timeline.features[edge].id.clone(),
-        timeline.features[base].id.clone(),
-    );
+    let outline_record = record(outline);
+    let base_id = timeline.features[base].id.clone();
 
-    // The base flange's sketch: a 10 by 10 square in the plane z = 0.
+    // The base flange's sketch: a rectangle 10 deep in the plane z = 0.
     let sketch = SketchId::mint("synthetic:test:sketch#s".to_owned()).unwrap();
-    let corners = [[0.0, 0.0], [10.0, 0.0], [10.0, 10.0], [0.0, 10.0]];
+    let [left, right] = ends;
+    let corners = [[left, 0.0], [right, 0.0], [right, 10.0], [left, 10.0]];
+    let outline_sketch = SketchId::mint("synthetic:test:sketch#o".to_owned()).unwrap();
+    let outline_corners = [[0.0, 0.0], [10.0, 0.0], [10.0, 12.0], [0.0, 12.0]];
+    timeline.features[outline].definition.operation =
+        FeatureOperation::Sketch(outline_sketch.clone());
     let at = |corner: [f64; 2]| {
         FinitePoint2::new(cadmpeg_ir::math::Point2::new(corner[0], corner[1])).unwrap()
     };
-    let ids = (0..4)
-        .map(|index| SketchEntityId::mint(format!("synthetic:test:id#l{index}")).unwrap())
-        .collect::<Vec<_>>();
-    let entities = ids
-        .iter()
-        .enumerate()
-        .map(|(index, id)| SketchEntity {
-            id: id.clone(),
+    let lines = |sketch: &SketchId, key: &str, corners: [[f64; 2]; 4]| {
+        std::array::from_fn::<_, 4, _>(|index| SketchEntity {
+            id: SketchEntityId::mint(format!("synthetic:test:id#{key}{index}")).unwrap(),
             sketch: sketch.clone(),
             definition: EntityDefinition::Free(PlanarCurve::Line {
                 start: at(corners[index]),
@@ -225,6 +242,14 @@ fn a_typed_flange_pick_names_the_flange_and_lies_on_the_base_flange_sheet() {
             source_settings: NativeOptions::new(),
             native_ref: None,
         })
+    };
+    let sheet_lines = lines(&sketch, "l", corners);
+    let ids = sheet_lines
+        .each_ref()
+        .map(|line: &SketchEntity<Planar>| line.id.clone());
+    let entities = sheet_lines
+        .into_iter()
+        .chain(lines(&outline_sketch, "o", outline_corners))
         .collect::<Vec<_>>();
     let mut read = DesignRead::default();
     read.sketches.push(Sketch {
@@ -314,7 +339,7 @@ fn a_typed_flange_pick_names_the_flange_and_lies_on_the_base_flange_sheet() {
         bend: Some(bend_record.to_string()),
         bends: vec![bend_record.to_string()],
         children_disagree: false,
-        outline: None,
+        outline: Some(outline_record.to_string()),
         form: Some(Form {
             position: Some(Position::MaterialInside),
             datum: Some(Datum::OuterSharp),
@@ -352,8 +377,7 @@ fn a_typed_flange_pick_names_the_flange_and_lies_on_the_base_flange_sheet() {
         entities: &entities,
         stated: &read,
     };
-    let key = cadmpeg_ir::codec_name!("sldprt:retained_setting");
-    let value = NativeOption::Text(Dimension::Literal(NonBlankString::new("stored").unwrap()));
+    let (key, value) = retained;
     let FeatureOperation::Native {
         native_options,
         source_settings,
@@ -367,23 +391,77 @@ fn a_typed_flange_pick_names_the_flange_and_lies_on_the_base_flange_sheet() {
     let typed = project(&mut timeline.features, &brep, &inputs);
     assert!(typed.unprojected.is_empty(), "{:?}", typed.unprojected);
 
-    assert_eq!(typed.notes.len(), 1);
-    assert_eq!(
-        typed.notes[0].code,
-        SldprtLossCode::DesignSheetFlangeReliefUnread.kind()
-    );
-    assert_eq!(
-        timeline.features[edge].unstated,
-        Some(cadmpeg_ir::topology::Unstated::Members)
-    );
-    let FeatureOperation::SheetMetal(sheet) = &timeline.features[edge].definition.operation else {
+    let feature = timeline.features[edge].clone();
+    let FeatureOperation::SheetMetal(sheet) = &feature.definition.operation else {
         panic!("sheet metal")
     };
-    assert_eq!(sheet.native_options.get(&key), Some(&value));
-    assert_eq!(sheet.source_settings.get(&key), Some(&value));
     let SheetMetalKind::Flange(flange) = &sheet.kind else {
         panic!("flange")
     };
+    Typed {
+        base: base_id,
+        flange: flange.clone(),
+        options: sheet.native_options.clone(),
+        settings: sheet.source_settings.clone(),
+        notes: typed.notes,
+        ring: polygon(&inputs, &sketch)
+            .expect("the base flange's polygon")
+            .0,
+        feature,
+    }
+}
+
+fn retained() -> (CodecName, NativeOption) {
+    (
+        cadmpeg_ir::codec_name!("sldprt:retained_setting"),
+        NativeOption::Text(Dimension::Literal(NonBlankString::new("stored").unwrap())),
+    )
+}
+
+fn codes(typed: &Typed) -> Vec<LossKind> {
+    typed.notes.iter().map(|note| note.code.clone()).collect()
+}
+
+#[test]
+fn a_flange_on_a_part_of_its_edge_names_the_assumed_extent_option() {
+    let (key, value) = retained();
+    let typed = typed_flange([-3.0, 14.0], (&key, &value));
+    let setback = |value| NonNegativeLength::new(value).map(Dimension::Literal);
+    assert_eq!(
+        typed.flange.width,
+        Some(FlangeWidth::FromEnds {
+            first: setback(3.0),
+            second: setback(4.0),
+        })
+    );
+    assert_eq!(
+        codes(&typed),
+        [
+            SldprtLossCode::DesignSheetFlangeReliefUnread.kind(),
+            SldprtLossCode::DesignSheetFlangeExtentAssumed.kind(),
+        ]
+    );
+    let message = &typed.notes[1].message;
+    assert!(message.contains(typed.feature.id.as_str()));
+    assert!(message.contains("extent option"));
+}
+
+#[test]
+fn a_typed_flange_pick_names_the_flange_and_lies_on_the_base_flange_sheet() {
+    let (key, value) = retained();
+    let typed = typed_flange([0.0, 10.0], (&key, &value));
+    assert_eq!(
+        codes(&typed),
+        [SldprtLossCode::DesignSheetFlangeReliefUnread.kind()]
+    );
+    assert_eq!(
+        typed.feature.unstated,
+        Some(cadmpeg_ir::topology::Unstated::Members)
+    );
+    assert_eq!(typed.options.get(&key), Some(&value));
+    assert_eq!(typed.settings.get(&key), Some(&value));
+    let flange = &typed.flange;
+    assert_eq!(flange.width, Some(FlangeWidth::Full));
     assert!(flange.bend.relief.is_none());
     assert_eq!(flange.position, Some(BendPosition::MaterialInside));
     assert_eq!(flange.height_datum, Some(HeightDatum::OuterSharp));
@@ -396,11 +474,11 @@ fn a_typed_flange_pick_names_the_flange_and_lies_on_the_base_flange_sheet() {
     assert_eq!(
         picked.target,
         PickTarget::Native {
-            within: Some(NativeOwner::Feature(edge_id.clone()))
+            within: Some(NativeOwner::Feature(typed.feature.id.clone()))
         }
     );
-    assert_ne!(edge_id, base_id);
-    let (ring, _) = polygon(&inputs, &sketch).expect("the base flange's polygon");
+    assert_ne!(typed.feature.id, typed.base);
+    let ring = &typed.ring;
     let [start, end] = picked
         .witness
         .as_ref()
