@@ -34,7 +34,7 @@ A local work cap (`4`) stops work that runs too long. Charge it for the work tha
 - Where independent decodes share a store, such as the saved states of one site, thread timing decides which decode computes an entry. Each decode then pays the recorded work of an entry the first time that it uses the entry.
 - A small bounded table that a thread keeps for speed is not charged, because thread timing decides which use fills it. To fill it must cost at most a fixed multiple of what each use charges.
 
-A session ceiling (`3`) counts the size of the output, not work. Charge it for each record that the decode builds, also when the result comes from a store. Do not charge it for a record that the decode does not build. Records that a walk builds for one step and then drops must fit in what is left, and the session gets their charges back. Where the walk keeps such records for a later step, all the kept records must fit together.
+A session ceiling (`3`) counts the size of the output, not work. Charge it for each record that the decode builds, also when the result comes from a store. Do not charge it for a record that the decode does not build. Records that a walk builds for one step and then drops must fit in what is left, and the session gets their charges back. Where the walk keeps such records for later steps, the records of the next state must fit beside them.
 
 ## Proportional allowances
 

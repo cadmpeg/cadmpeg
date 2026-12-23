@@ -1102,8 +1102,15 @@ impl StateReader {
                            seg: &PlannedSegment,
                            compactor: Option<&dyn StepCompactor>,
                            drop_last_records: bool,
-                           kept: &std::sync::atomic::AtomicU64|
+                           kept: &std::sync::atomic::AtomicUsize|
          -> Option<SegmentOutput> {
+            // The states that the segments of a wave hold until their commit
+            // fit together in what the decode has left.
+            let holds = |state: &StateRecords| {
+                let count = state.records.entity_count();
+                let before = kept.fetch_add(count, std::sync::atomic::Ordering::Relaxed);
+                matches!(fits_beside(local_ctx, before, count), Ok(Ok(())))
+            };
             let noop_budget = WorkBudget::new(usize::MAX);
             let local_decoder = factory.make(&noop_budget, seg.first_seq, 1);
             let mut versions = seg.start_versions.clone();
@@ -1265,6 +1272,9 @@ impl StateReader {
                                             prev_state = Some(prior_for_patch(&records));
                                         }
                                         if !(i + 1 == seg.items.len() && drop_last_records) {
+                                            if !holds(&records) {
+                                                return None;
+                                            }
                                             step.records = Some(Box::new(records));
                                         }
                                     }
@@ -1275,9 +1285,7 @@ impl StateReader {
                         }
                         drop(restored_prev);
                         records.prior = None;
-                        let count = u64_from_index(records.records.entity_count());
-                        let before = kept.fetch_add(count, std::sync::atomic::Ordering::Relaxed);
-                        if before.saturating_add(count) > local_ctx.policy().limits.max_entities {
+                        if !holds(&records) {
                             return None;
                         }
                         if i + 1 < seg.items.len() {
@@ -1447,7 +1455,7 @@ impl StateReader {
                     (s, seg, drop_last)
                 })
                 .collect();
-            let kept = std::sync::atomic::AtomicU64::new(0);
+            let kept = std::sync::atomic::AtomicUsize::new(0);
             let forks = ctx.fork_each(wave_width, &seg_tasks, |local, &(_, seg, drop_last)| {
                 run_segment(local, seg, compactor.as_deref(), drop_last, &kept)
             });

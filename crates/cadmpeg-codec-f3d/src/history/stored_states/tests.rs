@@ -569,13 +569,15 @@ fn the_states_kept_for_later_steps_fit_the_entity_limit_together() {
     use crate::design_v11::states::steps::{Change, Current, Stepper};
 
     let scale = crate::test_support::history_stream::DesignScale {
-        states: 48,
-        bodies: 48,
+        states: 28,
+        bodies: 28,
         faces_per_body: 2,
         updates_per_state: 2,
     };
     let bytes = scale.history_smbh();
     let (current_bodies, wanted) = head_bodies_and_states(&bytes);
+    // Enough states for the parallel walk.
+    assert!(wanted.len() >= 24);
     let head = entities(|ctx| {
         read_states(ctx, &bytes, &current_bodies, &BTreeSet::new());
     });
@@ -585,6 +587,8 @@ fn the_states_kept_for_later_steps_fit_the_entity_limit_together() {
     let in_walk_order: Vec<Option<Want>> = wanted.iter().rev().cloned().map(Some).collect();
     let mut against_walk_order = in_walk_order.clone();
     against_walk_order[1..].reverse();
+    let mut one_state_again = in_walk_order.clone();
+    one_state_again.push(in_walk_order[in_walk_order.len() / 2].clone());
 
     let steps = |targets: &[Option<Want>], workers: usize, limit: u64| {
         let mut policy = DecodePolicy::desktop();
@@ -622,10 +626,11 @@ fn the_states_kept_for_later_steps_fit_the_entity_limit_together() {
     assert!(complete(&steps(&in_walk_order, 1, few)));
     assert!(!complete(&steps(&against_walk_order, 1, few)));
     assert!(complete(&steps(&against_walk_order, 1, all)));
-    for targets in [&in_walk_order, &against_walk_order] {
-        for limit in [few, all] {
+    let limits = [2 * head, 5 * head / 2];
+    for targets in [&in_walk_order, &against_walk_order, &one_state_again] {
+        for limit in limits.into_iter().chain([few, all]) {
             let serial = steps(targets, 1, limit);
-            for workers in [2, 4, 8] {
+            for workers in [2, 8] {
                 assert!(
                     steps(targets, workers, limit) == serial,
                     "{workers} workers with a limit of {limit} entities"
