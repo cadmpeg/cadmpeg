@@ -82,7 +82,7 @@ pub(crate) fn mark(
             .filter(|definition| definition.root_entity == owner.target)
             .count()
             == 1;
-        if !at_root && !(unique && instantiated.contains(&(stream, owner.target))) {
+        if !(at_root || unique && instantiated.contains(&(stream, owner.target))) {
             continue;
         }
         if let Some(pose) = &mut reference.current_pose {
