@@ -4361,7 +4361,7 @@ A compact Sketch-point termination of an Extrude is tracked in DR-480.
 
 **Conflict.** None.
 
-**Note.** The decoder applies the rule of the common recipe form.
+**Note.** The decoder applies the rule of the common recipe form and reports `history.sweep-own-edge-assumed` where the other rules do not select the same edge.
 
 ### DR-620. Partial Sweep sections and controls
 

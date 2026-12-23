@@ -379,6 +379,7 @@ impl EdgeOperandPlan<'_> {
             .map(|(_, reading, operand, state, edge)| match reading {
                 EdgeReading::OneSideZeroBased => one_side_zero_based_note(&operand, state, edge),
                 EdgeReading::WireReference => crate::loss::F3dLossCode::HistoricalSweepWireReferenceAssumed.note(format!("edge operand {operand} reads wire edge slot {edge} of history state {state} as the sweep path because its persistent references name only that wire edge; the remaining recipe program is not interpreted")),
+                EdgeReading::OwnReference => crate::loss::F3dLossCode::HistoricalSweepOwnEdgeAssumed.note(format!("edge operand {operand} reads edge slot {edge} of history state {state} as the sweep path because the first reference of its counted prelude names that edge, as in the recipes of a Loft and a Ruled Surface (DR-4641)")),
                 _ => inferred_edge_selection_note(&operand, state, edge),
             })
             .collect();
@@ -702,11 +703,12 @@ pub(super) fn bind_historical_edge_operand<'a>(
         );
         return Ok(EdgeReading::Plain);
     }
-    if matches!(
-        crate::design::design_feature_family(&scope.kind()),
-        Some(crate::design::DesignFeatureFamily::Sweep | crate::design::DesignFeatureFamily::Loft)
-    ) {
-        return resolve_swept_edge_in_topology(operand, topology, topology_queries);
+    if let Some(
+        family @ (crate::design::DesignFeatureFamily::Sweep
+        | crate::design::DesignFeatureFamily::Loft),
+    ) = crate::design::design_feature_family(&scope.kind())
+    {
+        return resolve_swept_edge_in_topology(operand, family, topology, topology_queries);
     }
     if crate::design::design_feature_family(&scope.kind())
         == Some(crate::design::DesignFeatureFamily::Revolve)
@@ -996,6 +998,9 @@ pub(crate) fn one_side_zero_based_note(
 pub(super) enum EdgeReading {
     /// The persistent references name one wire edge.
     WireReference,
+    /// The reference of a Sweep recipe to the edge itself names the edge, and
+    /// the faces of the recipe do not select it.
+    OwnReference,
     /// A proven reading, or no edge.
     Plain,
     /// The named faces alone select the edge.
@@ -1153,12 +1158,18 @@ fn bind_loft_previous_edge_operand(
             &mut topology_queries,
         );
     }
-    let reading = resolve_swept_edge_in_topology(operand, topology, &mut topology_queries)?;
+    let reading = resolve_swept_edge_in_topology(
+        operand,
+        crate::design::DesignFeatureFamily::Loft,
+        topology,
+        &mut topology_queries,
+    )?;
     Ok(operand.resolved_edge_slot.map(|edge| (reading, edge)))
 }
 
 fn resolve_swept_edge_in_topology<'a>(
     operand: &mut crate::records::topology::edge_identity::DesignEdgeOperand,
+    family: crate::design::DesignFeatureFamily,
     topology: &'a AsmHistoricalTopology,
     topology_queries: &mut TopologyQueryCache<'a>,
 ) -> Result<EdgeReading, cadmpeg_core::CodecError> {
@@ -1181,28 +1192,30 @@ fn resolve_swept_edge_in_topology<'a>(
         .collect::<Vec<_>>();
     operand.recipe_selectors =
         super::selection::recipe_selector_candidates(operand.recipe_structure.as_ref(), &contexts);
-    operand.resolved_edge_slot = super::own_edge::own_edge(operand, topology, edge_contexts)
-        .or_else(|| {
-            crate::design::edge_resolve::unique_incidence_edge_shared_by_reference_faces(
-                &operand.recipe_selectors,
-                reference_edge_sets.iter().map(Vec::as_slice),
-            )
-        })
-        .or_else(|| {
-            side_one_recipe_edge(
-                operand.recipe_structure.as_ref(),
-                &operand.recipe_reference_contexts,
-                &operand.recipe_selectors,
-                &operand.preceding_boundary_edge_slots,
-            )
-        });
-    if operand.resolved_edge_slot.is_none() {
-        operand.resolved_edge_slot = unique_open_boundary_recipe_edge(
+    let own = super::own_edge::own_edge(operand, topology, edge_contexts);
+    let by_faces = crate::design::edge_resolve::unique_incidence_edge_shared_by_reference_faces(
+        &operand.recipe_selectors,
+        reference_edge_sets.iter().map(Vec::as_slice),
+    )
+    .or_else(|| {
+        side_one_recipe_edge(
+            operand.recipe_structure.as_ref(),
+            &operand.recipe_reference_contexts,
+            &operand.recipe_selectors,
+            &operand.preceding_boundary_edge_slots,
+        )
+    })
+    .or_else(|| {
+        unique_open_boundary_recipe_edge(
             &operand.recipe_references,
             operand.recipe_structure.as_ref(),
             topology,
             edge_contexts,
-        );
+        )
+    });
+    operand.resolved_edge_slot = own.or(by_faces);
+    if family == crate::design::DesignFeatureFamily::Sweep && own.is_some() && own != by_faces {
+        return Ok(EdgeReading::OwnReference);
     }
     if operand.resolved_edge_slot.is_none() && operand.recipe_structure.is_none() {
         operand.resolved_edge_slot = named_wire_edge(&operand.recipe_references, topology);

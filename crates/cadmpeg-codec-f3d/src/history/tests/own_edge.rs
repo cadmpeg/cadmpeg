@@ -84,23 +84,18 @@ const TWO_FACES: [i32; 17] = [0, -1, 2, 1, -1, 2, -1, 1, -1, 2, 1, -1, 2, -1, 0,
 /// The edge that a `Loft` recipe `program` selects where `named` carry the
 /// name of its reference to the edge.
 fn selected(program: &[i32], named: &[i64]) -> Option<i64> {
-    let (edge, notes) = selected_in(program, &REFERENCES, sheet(named));
+    let (edge, notes) = selected_in(DesignFeatureKind::Loft, program, &REFERENCES, sheet(named));
     assert!(notes.is_empty(), "{notes:?}");
     edge
 }
 
 fn selected_in(
+    kind: DesignFeatureKind,
     program: &[i32],
     references: &[Names<'_>],
     before: AsmHistoricalTopology,
 ) -> (Option<i64>, Vec<String>) {
-    let (operand, notes) = bind_recipe(
-        DesignFeatureKind::Loft,
-        program,
-        references,
-        before,
-        sheet(&[]),
-    );
+    let (operand, notes) = bind_recipe(kind, program, references, before, sheet(&[]));
     assert!(operand.recipe_structure.is_some());
     (operand.resolved_edge_slot, notes)
 }
@@ -134,7 +129,12 @@ fn a_negative_design_reference_names_no_edge_and_no_face() {
         &[("first", &[50, -60])],
         &[("second", &[50])],
     ];
-    let (edge, _) = selected_in(&FREE_EDGE, &references, sheet_with_second_names(-60));
+    let (edge, _) = selected_in(
+        DesignFeatureKind::Loft,
+        &FREE_EDGE,
+        &references,
+        sheet_with_second_names(-60),
+    );
     assert_eq!(edge, Some(FREE[0]));
 }
 
@@ -145,7 +145,12 @@ fn two_edges_with_the_names_select_none_of_the_two() {
         &[("first", &[50, 60])],
         &[("second", &[50])],
     ];
-    let (edge, _) = selected_in(&FREE_EDGE, &references, sheet_with_second_names(60));
+    let (edge, _) = selected_in(
+        DesignFeatureKind::Loft,
+        &FREE_EDGE,
+        &references,
+        sheet_with_second_names(60),
+    );
     assert!(edge.is_none_or(|edge| !FREE.contains(&edge)));
 }
 
@@ -155,8 +160,43 @@ fn a_recipe_that_counts_one_face_names_a_free_edge() {
     // Of the edges that carry the name, one is free and bounds the face.
     assert_eq!(selected(&FREE_EDGE, &[FREE[0], COMMON]), Some(FREE[0]));
     assert_eq!(selected(&FREE_EDGE, &[COMMON]), None);
-    assert_eq!(selected(&FREE_EDGE, &[FREE[1]]), None);
     assert_eq!(selected(&FREE_EDGE, &[]), None);
+}
+
+#[test]
+fn an_edge_away_from_the_counted_face_is_not_selected() {
+    let references: [Names<'_>; 3] = [
+        &[("edge", &[50])],
+        &[("first", &[50])],
+        &[("no face", &[50])],
+    ];
+    let (edge, _) = selected_in(
+        DesignFeatureKind::Loft,
+        &FREE_EDGE,
+        &references,
+        sheet(&[FREE[1]]),
+    );
+    assert_eq!(edge, None);
+}
+
+#[test]
+fn a_sweep_path_that_its_own_reference_alone_selects_is_assumed() {
+    let select = |kind, named: &[i64]| selected_in(kind, &FREE_EDGE, &REFERENCES, sheet(named));
+    // The faces of the recipe admit both free edges, and the counted face one.
+    let assumed = vec!["history.sweep-own-edge-assumed".to_owned()];
+    assert_eq!(
+        select(DesignFeatureKind::Sweep, &FREE),
+        (Some(FREE[0]), assumed)
+    );
+    assert_eq!(
+        select(DesignFeatureKind::Loft, &FREE),
+        (Some(FREE[0]), Vec::new())
+    );
+    // The faces of the recipe select the same edge.
+    assert_eq!(
+        select(DesignFeatureKind::Sweep, &[FREE[0]]),
+        (Some(FREE[0]), Vec::new())
+    );
 }
 
 #[test]
