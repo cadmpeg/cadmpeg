@@ -160,7 +160,9 @@ that gate.
   carrier remains excluded from cross-face pcurve endpoint reconciliation until
   the spline trim join is defined. Those uses require the common boundary and
   topology gates. Incomplete, duplicate, conflicting, or non-visible carriers
-  remain native.
+  remain native. Scoped non-visible topology rows join the visible graph only
+  when they close a same-face successor cycle; their curve, edge, and loop
+  identities use the `NovisGeom` namespace.
 - Legacy ASCII `Sld_VisGeom.active_geom.crv_array` joins complete curve objects
   to their two face references, two successor references, signed endpoint
   directions, and bounded `crv_pnt_arr` endpoint witnesses. These rows use the

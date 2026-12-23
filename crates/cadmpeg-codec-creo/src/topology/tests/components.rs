@@ -122,3 +122,25 @@ fn open_topology_membership_keeps_ten_thousand_rows_open() {
     assert!(edges.iter().all(|edge| edge.next.is_none()));
     assert!(loops.is_empty());
 }
+
+#[test]
+fn scoped_nonvisible_successors_join_only_closing_same_face_cycles() {
+    let mut visible = row(1, 2);
+    visible.faces = [std::num::NonZeroU32::new(10), std::num::NonZeroU32::new(20)];
+    visible.next_edges = [2, 0];
+    let mut closing = row(2, 1);
+    closing.faces = [std::num::NonZeroU32::new(10), std::num::NonZeroU32::new(30)];
+    closing.next_edges = [1, 0];
+    let mut unrelated = row(3, 4);
+    unrelated.faces = [std::num::NonZeroU32::new(40), std::num::NonZeroU32::new(50)];
+    unrelated.next_edges = [4, 0];
+    let selected = super::super::scoped_nonvisible_successors(
+        &[visible.clone()],
+        &[closing.clone(), unrelated],
+    );
+    assert_eq!(selected.len(), 1);
+    assert_eq!(selected[0].id, 2);
+    let mut components = super::super::face_components(&[visible]).expect("face components");
+    super::super::extend_component_curves(&mut components, &[closing]);
+    assert!(components[0].curve_ids().contains(&2));
+}

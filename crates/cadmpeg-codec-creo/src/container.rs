@@ -590,11 +590,57 @@ pub(crate) struct CurveScan {
     /// Curve rows from the separate invisible and construction geometry
     /// namespace. These rows do not participate in model topology.
     pub(crate) nonvisible_topology_rows: Vec<CurveTopologyRow>,
+    /// Non-visible curve rows joined as same-face successor targets of the
+    /// visible topology graph.
+    pub(crate) scoped_nonvisible_topology_rows: Vec<CurveTopologyRow>,
     /// Complete one-sided curve rows from the DEPDB cross-section namespace.
     pub(crate) cross_section_rows: Vec<DepdbCurveRow>,
 }
 
 impl CurveScan {
+    /// Model topology rows, including the scoped non-visible successor rows.
+    pub(crate) fn joined_topology_rows(&self) -> impl Iterator<Item = &CurveTopologyRow> {
+        self.topology_rows
+            .iter()
+            .chain(&self.scoped_nonvisible_topology_rows)
+    }
+
+    /// Whether `curve_id` names only a scoped non-visible topology row.
+    pub(crate) fn is_nonvisible_curve(&self, curve_id: u32) -> bool {
+        self.scoped_nonvisible_topology_rows
+            .iter()
+            .any(|row| row.id == curve_id)
+            && !self.topology_rows.iter().any(|row| row.id == curve_id)
+    }
+
+    /// The curve identity namespace and section name of `curve_id`.
+    pub(crate) fn curve_namespace(
+        &self,
+        curve_id: u32,
+    ) -> (&'static cadmpeg_ir::ids::IdentityNamespace, &'static str) {
+        const VISIBLE: &cadmpeg_ir::ids::IdentityNamespace = &crate::identity::VISIBGEOM_CURVE;
+        const NONVISIBLE: &cadmpeg_ir::ids::IdentityNamespace = &crate::identity::NOVISGEOM_CURVE;
+        if self.is_nonvisible_curve(curve_id) {
+            (NONVISIBLE, "NovisGeom")
+        } else {
+            (VISIBLE, "VisibGeom")
+        }
+    }
+
+    /// The edge identity namespace of `curve_id`.
+    pub(crate) fn edge_namespace(
+        &self,
+        curve_id: u32,
+    ) -> &'static cadmpeg_ir::ids::IdentityNamespace {
+        const VISIBLE: &cadmpeg_ir::ids::IdentityNamespace = &crate::identity::VISIBGEOM_EDGE;
+        const NONVISIBLE: &cadmpeg_ir::ids::IdentityNamespace = &crate::identity::NOVISGEOM_EDGE;
+        if self.is_nonvisible_curve(curve_id) {
+            NONVISIBLE
+        } else {
+            VISIBLE
+        }
+    }
+
     pub(crate) fn legacy_two_chart_paths(&self) -> impl Iterator<Item = &TwoChartPcurveSamples> {
         self.two_chart_pcurves
             .iter()
@@ -3170,9 +3216,19 @@ pub(crate) fn scan_bytes<'a>(
         prototype_pcurves(&model_geometry_sections, &mut local_work_cap_losses)?;
     let bound_prototype_pcurves =
         curve::bind_prototype_pcurves(&prototype_pcurves, &curve_prototype_topology);
-    let (half_edges, loops) = topology::build(&curve_topology_rows)?;
+    let scoped_nonvisible_topology_rows = topology::scoped_nonvisible_successors(
+        &curve_topology_rows,
+        &nonvisible_curve_topology_rows,
+    );
+    let joined_topology_rows: Vec<_> = curve_topology_rows
+        .iter()
+        .chain(&scoped_nonvisible_topology_rows)
+        .cloned()
+        .collect();
+    let (half_edges, loops) = topology::build(&joined_topology_rows)?;
     let vertex_orbits = topology::vertex_orbits(&half_edges)?;
-    let face_components = topology::face_components(&curve_topology_rows)?;
+    let mut face_components = topology::face_components(&curve_topology_rows)?;
+    topology::extend_component_curves(&mut face_components, &joined_topology_rows);
     let datum_planes = datum_planes(sections, &mut local_work_cap_losses)?;
     let feature_operation_states = feature_operation_states(sections)?;
     let model_dimensions = model_dimensions(sections)?;
@@ -3404,6 +3460,7 @@ pub(crate) fn scan_bytes<'a>(
             bound_prototype_pcurves,
             topology_rows: curve_topology_rows,
             nonvisible_topology_rows: nonvisible_curve_topology_rows,
+            scoped_nonvisible_topology_rows,
             cross_section_rows: cross_section_curve_rows,
         },
         topology: TopologyScan {

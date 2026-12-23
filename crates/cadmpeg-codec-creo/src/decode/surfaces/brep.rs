@@ -3022,6 +3022,7 @@ struct GatedComponents<'a, 'b> {
     neutral_edge_curves: &'a BTreeSet<u32>,
     edge_vertices: &'a BTreeMap<u32, [u32; 2]>,
     native_pcurves: &'a NativePcurveCandidates,
+    scan: &'a ContainerScan<'b>,
 }
 
 impl GatedComponents<'_, '_> {
@@ -3039,8 +3040,8 @@ impl GatedComponents<'_, '_> {
                 return Ok(Vec::new());
             }
             let mut records = vec![
-                compose_checked(&crate::identity::VISIBGEOM_CURVE, curve_id)?,
-                compose_checked(&crate::identity::VISIBGEOM_EDGE, curve_id)?,
+                compose_checked(self.scan.curves.curve_namespace(curve_id).0, curve_id)?,
+                compose_checked(self.scan.curves.edge_namespace(curve_id), curve_id)?,
             ];
             for vertex in self.edge_vertices.get(&curve_id).into_iter().flatten() {
                 records.push(compose_checked(&crate::identity::VISIBGEOM_VERTEX, vertex)?);
@@ -3235,6 +3236,7 @@ impl BrepShellReferences {
         shell: &NeutralShellSpec,
         shell_id: &ShellId,
         face_shell_ids: &mut BTreeMap<FaceRegionKey, ShellId>,
+        scan: &ContainerScan,
     ) -> Result<Self, cadmpeg_core::CodecError> {
         for face_id in &shell.faces {
             face_shell_ids.insert(
@@ -3245,7 +3247,7 @@ impl BrepShellReferences {
         let mut edge_ids = Vec::new();
         for curve_id in &shell.wire_curves {
             edge_ids.push(crate::identity::compose_checked::<EdgeId>(
-                &crate::identity::VISIBGEOM_EDGE,
+                scan.curves.edge_namespace(*curve_id),
                 *curve_id,
             )?);
         }
@@ -3541,16 +3543,17 @@ pub(in super::super) fn transfer_native_brep(
     }
     let native_edge_vertices =
         crate::topology::edge_vertex_pairs(&scan.topology.half_edge_vertex_incidence);
-    let mut model_curves = NumberedIdentityPositions::new(
+    let joined_topology_rows: Vec<_> = scan.curves.joined_topology_rows().cloned().collect();
+    let mut model_curves = NumberedIdentityPositions::new_with_prefixes(
         ir.geometry.curves.iter().map(|curve| curve.id.as_str()),
-        "creo:visibgeom:curve#",
+        &["creo:visibgeom:curve#", "creo:novisgeom:curve#"],
     );
     let BrepEdgeIndexes {
         edge_vertices,
         mut model_curve_counts,
         admitted_edge_curves,
     } = BrepEdgeIndexes::from_rows(
-        &scan.curves.topology_rows,
+        &joined_topology_rows,
         &native_edge_vertices,
         solved_vertices,
         &model_curves,
@@ -3562,7 +3565,7 @@ pub(in super::super) fn transfer_native_brep(
     let mut proved_generators = BTreeSet::new();
     let mut proved_cylinder_intersections = BTreeSet::new();
     let mut sampled_pcurves = BTreeMap::<(u32, u32), PcurveGeometry>::new();
-    for row in crate::identity::uniquely_identified_rows(&scan.curves.topology_rows, |row| row.id) {
+    for row in crate::identity::uniquely_identified_rows(&joined_topology_rows, |row| row.id) {
         let (Some(vertices), [Some(first), Some(second)]) = (edge_vertices.get(&row.id), row.faces)
         else {
             continue;
@@ -3675,10 +3678,8 @@ pub(in super::super) fn transfer_native_brep(
                     None
                 };
                 if let Some(sampled) = sampled {
-                    let id = crate::identity::compose_checked::<CurveId>(
-                        &crate::identity::VISIBGEOM_CURVE,
-                        row.id,
-                    )?;
+                    let (curve_namespace, section_name) = scan.curves.curve_namespace(row.id);
+                    let id = crate::identity::compose_checked::<CurveId>(curve_namespace, row.id)?;
                     let range = cadmpeg_ir::topology::IncreasingParameterInterval::new([0.0, 1.0]);
                     if let Some(position) = position {
                         let candidate = &mut ir.geometry.curves[position];
@@ -3698,7 +3699,7 @@ pub(in super::super) fn transfer_native_brep(
                                     geometry_role: None,
                                     format: cadmpeg_ir::codec_id!("creo"),
                                     object_id: crate::identity::source_object_id_checked(
-                                        format_args!("VisibGeom:{}", row.id),
+                                        format_args!("{section_name}:{}", row.id),
                                     )?,
                                     instance_path: Vec::new(),
                                 }),
@@ -3708,7 +3709,7 @@ pub(in super::super) fn transfer_native_brep(
                     annotate(
                         annotations,
                         &id,
-                        "VisibGeom",
+                        section_name,
                         cadmpeg_core::decode::u64_from_index(row.offset),
                         "sampled_surface_intersection",
                         Exactness::Derived,
@@ -3722,10 +3723,8 @@ pub(in super::super) fn transfer_native_brep(
                     continue;
                 }
                 if let Some((geometry, witness)) = candidate {
-                    let id = crate::identity::compose_checked::<CurveId>(
-                        &crate::identity::VISIBGEOM_CURVE,
-                        row.id,
-                    )?;
+                    let (curve_namespace, section_name) = scan.curves.curve_namespace(row.id);
+                    let id = crate::identity::compose_checked::<CurveId>(curve_namespace, row.id)?;
                     let range = cadmpeg_ir::topology::IncreasingParameterInterval::new([0.0, 1.0]);
                     if let Some(position) = position {
                         let candidate = &mut ir.geometry.curves[position];
@@ -3745,7 +3744,7 @@ pub(in super::super) fn transfer_native_brep(
                                     geometry_role: None,
                                     format: cadmpeg_ir::codec_id!("creo"),
                                     object_id: crate::identity::source_object_id_checked(
-                                        format_args!("VisibGeom:{}", row.id),
+                                        format_args!("{section_name}:{}", row.id),
                                     )?,
                                     instance_path: Vec::new(),
                                 }),
@@ -3755,7 +3754,7 @@ pub(in super::super) fn transfer_native_brep(
                     annotate(
                         annotations,
                         &id,
-                        "VisibGeom",
+                        section_name,
                         cadmpeg_core::decode::u64_from_index(row.offset),
                         witness,
                         Exactness::Derived,
@@ -3821,10 +3820,8 @@ pub(in super::super) fn transfer_native_brep(
             });
             match generator {
                 Some(Ok(generator)) => {
-                    let id = crate::identity::compose_checked::<CurveId>(
-                        &crate::identity::VISIBGEOM_CURVE,
-                        row.id,
-                    )?;
+                    let (curve_namespace, section_name) = scan.curves.curve_namespace(row.id);
+                    let id = crate::identity::compose_checked::<CurveId>(curve_namespace, row.id)?;
                     if let Some(position) = position {
                         source_carriers.replace_curve_geometry(
                             ctx,
@@ -3845,7 +3842,7 @@ pub(in super::super) fn transfer_native_brep(
                                     geometry_role: None,
                                     format: cadmpeg_ir::codec_id!("creo"),
                                     object_id: crate::identity::source_object_id_checked(
-                                        format_args!("VisibGeom:{}", row.id),
+                                        format_args!("{section_name}:{}", row.id),
                                     )?,
                                     instance_path: Vec::new(),
                                 }),
@@ -3855,7 +3852,7 @@ pub(in super::super) fn transfer_native_brep(
                     annotate(
                         annotations,
                         &id,
-                        "VisibGeom",
+                        section_name,
                         cadmpeg_core::decode::u64_from_index(row.offset),
                         "stored_revolution_generator",
                         Exactness::Derived,
@@ -4148,7 +4145,7 @@ pub(in super::super) fn transfer_native_brep(
         row_offsets,
         curve_faces,
         eligible_face_ids,
-    } = BrepEligibleFaceIndexes::from_faces(&eligible_faces, &scan.curves.topology_rows);
+    } = BrepEligibleFaceIndexes::from_faces(&eligible_faces, &joined_topology_rows);
     let mut admitted_components = admitted_face_components(scan, &eligible_face_ids);
     let mut eligible_regions = BTreeMap::new();
     for (face_id, loops) in &eligible_faces {
@@ -4284,6 +4281,7 @@ pub(in super::super) fn transfer_native_brep(
             neutral_edge_curves: &neutral_edge_curves,
             edge_vertices: &edge_vertices,
             native_pcurves: &native_pcurves,
+            scan,
         }
         .face_records()?;
         return Ok(NativeBrepTransferSummary {
@@ -4302,9 +4300,9 @@ pub(in super::super) fn transfer_native_brep(
         ir.geometry.vertices.iter().map(|item| item.id.as_str()),
         "creo:visibgeom:vertex#",
     );
-    let mut numbered_curves = NumberedIdentityPositions::new(
+    let mut numbered_curves = NumberedIdentityPositions::new_with_prefixes(
         ir.geometry.curves.iter().map(|item| item.id.as_str()),
-        "creo:visibgeom:curve#",
+        &["creo:visibgeom:curve#", "creo:novisgeom:curve#"],
     );
     let mut exact_curves =
         ExactIdPositions::new(ir.geometry.curves.iter().map(|item| item.id.as_str()));
@@ -4350,10 +4348,8 @@ pub(in super::super) fn transfer_native_brep(
     let mut bounded_circle_curves: BTreeSet<_> = revolution_ranges.keys().copied().collect();
     for curve_id in &neutral_edge_curves {
         let [start, end] = edge_vertices[curve_id];
-        let curve = crate::identity::compose_checked::<CurveId>(
-            &crate::identity::VISIBGEOM_CURVE,
-            *curve_id,
-        )?;
+        let (curve_namespace, curve_section_name) = scan.curves.curve_namespace(*curve_id);
+        let curve = crate::identity::compose_checked::<CurveId>(curve_namespace, *curve_id)?;
         let points = [solved_vertices[&start], solved_vertices[&end]];
         let unbacked_closed_edge = start == end
             && closed_single_edge_curves.contains(curve_id)
@@ -4474,13 +4470,13 @@ pub(in super::super) fn transfer_native_brep(
             None
         };
         let id = crate::identity::compose_checked::<EdgeId>(
-            &crate::identity::VISIBGEOM_EDGE,
+            scan.curves.edge_namespace(*curve_id),
             *curve_id,
         )?;
         annotate(
             annotations,
             &id,
-            "VisibGeom",
+            curve_section_name,
             cadmpeg_core::decode::u64_from_index(row_offsets.get(curve_id).copied().unwrap_or(0)),
             "curve_topology_edge",
             Exactness::Derived,
@@ -4510,9 +4506,13 @@ pub(in super::super) fn transfer_native_brep(
             annotate(
                 annotations,
                 &curve,
-                "VisibGeom",
+                curve_section_name,
                 cadmpeg_core::decode::u64_from_index(offset),
-                "opaque_native_curve_carrier",
+                if curve_section_name == "NovisGeom" {
+                    "opaque_native_nonvisible_curve_carrier"
+                } else {
+                    "opaque_native_curve_carrier"
+                },
                 Exactness::Unknown,
             )?;
             ctx.charge_entities(1, "admit Creo model curves")?;
@@ -4530,7 +4530,7 @@ pub(in super::super) fn transfer_native_brep(
                         geometry_role: None,
                         format: cadmpeg_ir::codec_id!("creo"),
                         object_id: cadmpeg_core::text::NonBlankString::new(format!(
-                            "VisibGeom:{curve_id}"
+                            "{curve_section_name}:{curve_id}"
                         ))
                         .ok_or_else(|| {
                             cadmpeg_core::CodecError::malformed(
@@ -4607,7 +4607,7 @@ pub(in super::super) fn transfer_native_brep(
                 continue;
             }
             let BrepShellReferences { edge_ids } =
-                BrepShellReferences::from_shell(shell, &shell_id, &mut face_shell_ids)?;
+                BrepShellReferences::from_shell(shell, &shell_id, &mut face_shell_ids, scan)?;
             ctx.charge_entities(1, "admit Creo model shells")?;
             let shell_entity = Shell::with_members(
                 crate::identity::copy_checked_id(shell_id.as_str())?,
@@ -4667,6 +4667,8 @@ pub(in super::super) fn transfer_native_brep(
             let face_source_namespace =
                 if visible_row.is_none() && (active_datum.is_some() || active_plane.is_some()) {
                     "ActDatums"
+                } else if namespaces.prefix(*face_id) == "creo:novisgeom:surface#" {
+                    "NovisGeom"
                 } else {
                     "VisibGeom"
                 };
@@ -4694,7 +4696,7 @@ pub(in super::super) fn transfer_native_brep(
                             geometry_role: None,
                             format: cadmpeg_ir::codec_id!("creo"),
                             object_id: cadmpeg_core::text::NonBlankString::new(format!(
-                                "VisibGeom:{face_id}"
+                                "{face_source_namespace}:{face_id}"
                             ))
                             .ok_or_else(|| {
                                 cadmpeg_core::CodecError::malformed(
@@ -5115,7 +5117,7 @@ pub(in super::super) fn transfer_native_brep(
                             id,
                             owner_loop: crate::identity::copy_checked_id(loop_id.as_str())?,
                             edge: crate::identity::compose_checked(
-                                &crate::identity::VISIBGEOM_EDGE,
+                                scan.curves.edge_namespace(half_edge.curve_id),
                                 half_edge.curve_id,
                             )?,
                             radial_next,

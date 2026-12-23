@@ -533,6 +533,109 @@ pub(crate) fn selected_body_count(
     (declared_body_count.is_none() && first_quilt_ptr.is_none()).then_some(face_component_count)
 }
 
+/// Return the non-visible curve rows that close same-face cycles for faces
+/// already referenced by visible curve rows.
+///
+/// A non-visible row joins only when a same-face successor walk from a
+/// visible row side reaches a closed cycle that uses it. Other non-visible
+/// rows stay out of the model topology.
+pub(crate) fn scoped_nonvisible_successors(
+    visible: &[CurveTopologyRow],
+    nonvisible: &[CurveTopologyRow],
+) -> Vec<CurveTopologyRow> {
+    let visible_by_id: BTreeMap<u32, &CurveTopologyRow> =
+        crate::identity::uniquely_identified_rows(visible, |row| row.id)
+            .into_iter()
+            .map(|row| (row.id, row))
+            .collect();
+    let nonvisible_by_id: BTreeMap<u32, &CurveTopologyRow> =
+        crate::identity::uniquely_identified_rows(nonvisible, |row| row.id)
+            .into_iter()
+            .filter(|row| !visible_by_id.contains_key(&row.id))
+            .map(|row| (row.id, row))
+            .collect();
+    let mut selected = BTreeSet::new();
+    for start in visible_by_id.values() {
+        for start_side in [Side::Zero.index(), Side::One.index()] {
+            let Some(face) = start.faces[start_side] else {
+                continue;
+            };
+            let mut visited = BTreeMap::<(u32, usize), usize>::new();
+            let mut path = Vec::<(u32, bool)>::new();
+            let mut current = (start.id, start_side, false);
+            loop {
+                if let Some(&index) = visited.get(&(current.0, current.1)) {
+                    let cycle = &path[index..];
+                    if cycle.iter().any(|(_, nonvisible)| *nonvisible) {
+                        for (id, nonvisible) in cycle {
+                            if *nonvisible {
+                                selected.insert(*id);
+                            }
+                        }
+                    }
+                    break;
+                }
+                visited.insert((current.0, current.1), path.len());
+                path.push((current.0, current.2));
+                let row = if current.2 {
+                    nonvisible_by_id.get(&current.0).copied()
+                } else {
+                    visible_by_id.get(&current.0).copied()
+                };
+                let Some(row) = row else {
+                    break;
+                };
+                let next_id = row.next_edges[current.1];
+                if next_id == 0 {
+                    break;
+                }
+                let (next_row, is_nonvisible) = if let Some(row) = visible_by_id.get(&next_id) {
+                    (*row, false)
+                } else if let Some(row) = nonvisible_by_id.get(&next_id) {
+                    (*row, true)
+                } else {
+                    break;
+                };
+                let side = if next_row.faces[0] == Some(face) && next_row.faces[1] != Some(face) {
+                    Side::Zero.index()
+                } else if next_row.faces[1] == Some(face) && next_row.faces[0] != Some(face) {
+                    Side::One.index()
+                } else {
+                    break;
+                };
+                current = (next_id, side, is_nonvisible);
+            }
+        }
+    }
+    selected
+        .into_iter()
+        .filter_map(|id| nonvisible_by_id.get(&id).copied().cloned())
+        .collect()
+}
+
+/// Add the joined successor curve identifiers to each visible component.
+pub(crate) fn extend_component_curves(
+    components: &mut [FaceComponent],
+    joined_rows: &[CurveTopologyRow],
+) {
+    let rows = crate::identity::uniquely_identified_rows(joined_rows, |row| row.id);
+    for component in components {
+        let faces: BTreeSet<u32> = component.face_ids.iter().copied().collect();
+        let mut curves: BTreeSet<u32> = component.curve_ids.iter().copied().collect();
+        for row in &rows {
+            if row
+                .faces
+                .iter()
+                .flatten()
+                .any(|face| faces.contains(&face.get()))
+            {
+                curves.insert(row.id);
+            }
+        }
+        component.curve_ids = curves.into_iter().collect();
+    }
+}
+
 /// Build half-edges and closed loops from uniquely identified curve topology
 /// rows. Repeated curve identifiers define no derived topology because a
 /// half-edge identity cannot distinguish their sides.
