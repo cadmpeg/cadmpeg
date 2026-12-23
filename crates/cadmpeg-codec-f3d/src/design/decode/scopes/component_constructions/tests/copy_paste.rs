@@ -6,7 +6,7 @@ use crate::records::feature::assembly_features::{
 use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
 use crate::records::identity::ReferenceRun;
 use crate::records::sketch_placement::SketchPlacementMatrix;
-use std::num::NonZeroU32;
+use std::num::{NonZeroU32, NonZeroU64};
 
 #[test]
 fn copy_paste_matrices_keep_their_source_locations() {
@@ -95,6 +95,24 @@ fn copy_paste_matrices_keep_their_source_locations() {
             { exact_copy_paste_component_operation(&bytes, &records, &scope, &occurrences) }
                 .unwrap()
                 .unwrap();
+        for (sourced, bound) in [(true, true), (false, false)] {
+            let mut other = occurrence(
+                1599,
+                0,
+                "aaaaaaaa-1111-2222-3333-cccccccccccc",
+                DesignComponentOccurrencePlacement::Base,
+            );
+            if sourced {
+                other = other
+                    .with_source_record(NonZeroU64::new(90).unwrap())
+                    .unwrap();
+            }
+            let occurrences = [&[other], &occurrences[..]].concat();
+            let beside =
+                exact_copy_paste_component_operation(&bytes, &records, &scope, &occurrences)
+                    .unwrap();
+            assert_eq!(beside, bound.then(|| operation.clone()));
+        }
         assert_eq!(operation.source_transform, source);
         assert_eq!(operation.copied_transform, copied);
         assert_eq!(

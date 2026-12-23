@@ -8558,7 +8558,7 @@ Parsed by:
 
 Spec §3.1 · layout: byte offsets · size: 209 B
 
-Offsets are relative to the carrier's indexed header. The identity tail or the matrix tail follows at offset 209. This record describes the frame with a 36-code-unit occurrence GUID. A decimal occurrence key of k UTF-16 code units moves every field from offset 196 on by 2(36 - k) bytes toward the frame start. An eleven-byte local reference to a source record can replace the zero byte at offset 196 and moves every field from offset 197 on by ten bytes.
+Offsets are relative to the carrier's indexed header. The identity tail or the matrix tail follows at offset 209. This record describes the frame with a 36-code-unit occurrence GUID. A decimal occurrence key of k UTF-16 code units moves every field from offset 196 on by 2(36 - k) bytes toward the frame start.
 
 Parsed by:
 - `crates/cadmpeg-codec-f3d/src/design/decode/components.rs`
@@ -8581,8 +8581,48 @@ Unstated regions:
 
 - `0..11` (11 B): Indexed header.
 - `33..35` (2 B): Two zero trailing bytes of the local component reference.
-- `196..197` (1 B): Zero separator, or the first byte of a source reference.
+- `196..197` (1 B): Zero separator.
 - `206..208` (2 B): Zero trailing field of the repeated component-record reference.
+
+## `local_component_occurrence_sourced_prefix`
+
+Spec §3.1 · layout: byte offsets · size: 219 B
+
+Offsets are relative to the carrier's indexed header. The identity tail or the matrix tail follows at offset 219.
+
+Parsed by:
+- `crates/cadmpeg-codec-f3d/src/design/decode/components.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 196 | 11 | `source_reference` | `bytes[11]` | little | spec | An untyped local reference to a nonzero source record can replace the zero byte at offset 196 |
+| 207 | 9 | `component_reference_repeat` | `bytes[9]` | little | spec | the repeated component reference is at offset 207 |
+| 218 | 1 | `identity_flag` | `u8` | little | spec | the identity flag at offset 218 |
+
+Unstated regions:
+
+- `0..196` (196 B): The fields of `local_component_occurrence_prefix` before its zero separator, at the same offsets.
+- `216..218` (2 B): Zero trailing field of the repeated component-record reference.
+
+## `local_component_occurrence_empty_attributes_sourced_prefix`
+
+Spec §3.1 · layout: byte offsets · size: 223 B
+
+Offsets are relative to the carrier's indexed header. The identity tail or the matrix tail follows at offset 223.
+
+Parsed by:
+- `crates/cadmpeg-codec-f3d/src/design/decode/components.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 200 | 11 | `source_reference` | `bytes[11]` | little | spec | can store the same reference in place of its zero byte at offset 200 |
+| 211 | 9 | `component_reference_repeat` | `bytes[9]` | little | spec | the repeated component reference is then at offset 211 |
+| 222 | 1 | `identity_flag` | `u8` | little | spec | the identity flag at offset 222 |
+
+Unstated regions:
+
+- `0..200` (200 B): The fields of `local_component_occurrence_empty_attributes_prefix` before its zero separator, at the same offsets.
+- `220..222` (2 B): Zero trailing field of the repeated component-record reference.
 
 ## `local_component_occurrence_identity_tail`
 
@@ -12543,7 +12583,7 @@ Unstated regions:
 
 Spec §3.1 · layout: byte offsets · size: 213 B
 
-Offsets are relative to the indexed header. The identity or matrix tail follows at offset 213. An eleven-byte local reference to a source record can replace the zero byte at offset 200 and moves every field from offset 201 on by ten bytes.
+Offsets are relative to the indexed header. The identity or matrix tail follows at offset 213.
 
 Parsed by:
 - `crates/cadmpeg-codec-f3d/src/design/decode/components.rs`
@@ -12567,7 +12607,7 @@ Unstated regions:
 
 - `0..11` (11 B): Indexed header.
 - `33..35` (2 B): Two zero trailing bytes of the local component reference.
-- `200..201` (1 B): Zero separator, or the first byte of a source reference.
+- `200..201` (1 B): Zero separator.
 - `210..212` (2 B): Zero trailing field of the repeated component-record reference.
 
 ## `placement_v16_solved_prefix`

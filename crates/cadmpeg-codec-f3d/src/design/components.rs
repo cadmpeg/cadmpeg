@@ -402,6 +402,74 @@ fn agreed_fallback_bodies(
     agreed
 }
 
+/// The fixed frames with a source reference whose links lie in a cycle of the
+/// owner graph `children` without the links of `cut`.
+fn sourced_cycle_links<'a>(
+    children: &BTreeMap<u64, Vec<&'a DesignComponentOccurrence>>,
+    components: &StreamComponents,
+    cut: &BTreeSet<&str>,
+) -> Vec<&'a str> {
+    let links = children
+        .values()
+        .flatten()
+        .filter(|carrier| !cut.contains(carrier.id.as_str()))
+        .filter_map(|carrier| {
+            let target = components.roots.get(&carrier.component_record_index)?;
+            Some((*carrier, target.root_entity))
+        })
+        .collect::<Vec<_>>();
+    let mut targets = BTreeMap::<u64, Vec<u64>>::new();
+    let mut owners = BTreeMap::<u64, Vec<u64>>::new();
+    for (carrier, target) in &links {
+        targets
+            .entry(carrier.owner_entity)
+            .or_default()
+            .push(*target);
+        owners
+            .entry(*target)
+            .or_default()
+            .push(carrier.owner_entity);
+    }
+    let mut seen = BTreeSet::new();
+    let mut finished = Vec::new();
+    for start in targets.keys() {
+        let mut stack = vec![(*start, false)];
+        while let Some((entity, exit)) = stack.pop() {
+            if exit {
+                finished.push(entity);
+            } else if seen.insert(entity) {
+                stack.push((entity, true));
+                stack.extend(
+                    targets
+                        .get(&entity)
+                        .into_iter()
+                        .flatten()
+                        .map(|target| (*target, false)),
+                );
+            }
+        }
+    }
+    // Entities that reach each other get the same group.
+    let mut groups = BTreeMap::new();
+    for group in finished.into_iter().rev() {
+        let mut stack = vec![group];
+        while let Some(entity) = stack.pop() {
+            if let std::collections::btree_map::Entry::Vacant(entry) = groups.entry(entity) {
+                entry.insert(group);
+                stack.extend(owners.get(&entity).into_iter().flatten());
+            }
+        }
+    }
+    links
+        .into_iter()
+        .filter(|(carrier, target)| {
+            carrier.has_fixed_source_record()
+                && groups.get(&carrier.owner_entity) == groups.get(target)
+        })
+        .map(|(carrier, _)| carrier.id.as_str())
+        .collect()
+}
+
 /// Reason a local occurrence carrier stays unplaced.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 enum Unplaced {
@@ -1143,6 +1211,9 @@ impl<'a> Projector<'a> {
                     colors.insert(entity, 1);
                     stack.push((entity, true));
                     for carrier in children.get(&entity).into_iter().flatten().rev() {
+                        if carrier.has_fixed_source_record() {
+                            continue;
+                        }
                         let Some(target) = components.roots.get(&carrier.component_record_index)
                         else {
                             continue;
@@ -1155,6 +1226,7 @@ impl<'a> Projector<'a> {
                     }
                 }
             }
+            cyclic.extend(sourced_cycle_links(&children, components, &cyclic));
             *self.unplaced.entry(Unplaced::OwnerCycle).or_default() += cyclic.len();
             for carrier in children
                 .values()

@@ -245,14 +245,23 @@ fn admitted_stream_occurrences(
     }
     let superseded = admit_occurrence_envelopes(&mut occurrences, primary, typed_primary);
     drop_class_256_first_matrices(&mut occurrences, &mut dropped)?;
-    yield_to_registered(&mut occurrences, typed_primary, &mut dropped)?;
-    drop_repeated_occurrence_keys(&mut occurrences, &mut dropped)?;
+    let mut sourced = take_where(
+        &mut occurrences,
+        DesignComponentOccurrence::has_fixed_source_record,
+    );
+    yield_to_other_forms(&mut sourced, &occurrences, &mut dropped)?;
+    for frames in [&mut occurrences, &mut sourced] {
+        yield_to_registered(frames, typed_primary, &mut dropped)?;
+        drop_repeated_occurrence_keys(frames, &mut dropped)?;
+    }
+    occurrences.append(&mut sourced);
+    occurrences.sort_by_key(DesignComponentOccurrence::byte_offset);
     // A readable frame projects even when its source registration
     // disagrees; the loss names that assumption.
     losses.extend(
         occurrences
             .iter()
-            .filter_map(|occurrence| unregistered_source_loss(occurrence, source_entities)),
+            .filter_map(|occurrence| unregistered_source_loss(occurrence, stream, source_entities)),
     );
     losses.extend(unregistered_leading_flag_loss(&occurrences, typed_primary));
     Ok(AdmittedOccurrences {
@@ -421,14 +430,19 @@ fn occurrence_source_entities(
 /// Design segment does not register to the occurrence source type.
 fn unregistered_source_loss(
     occurrence: &DesignComponentOccurrence,
+    stream: &str,
     registered: &std::collections::BTreeSet<u64>,
 ) -> Option<cadmpeg_ir::report::loss::LossNote> {
     let source = occurrence.source_record_index()?;
     (!registered.contains(&source)).then(|| {
-        crate::loss::F3dLossCode::LocalOccurrenceSourceUnregistered.note(format!(
+        let note = crate::loss::F3dLossCode::LocalOccurrenceSourceUnregistered.note(format!(
             "local component occurrence {} names source record {source}, which its Design segment does not register to the occurrence source type; the occurrence projects from its frame as if the source were registered",
             occurrence.id
-        ))
+        ));
+        match frame_at(stream, occurrence.byte_offset()) {
+            Some(frame) if occurrence.has_fixed_source_record() => note.with_provenance(frame),
+            _ => note,
+        }
     })
 }
 
@@ -627,6 +641,34 @@ where
         format!(
             "{} class-256 local component-occurrence frame(s) store a matrix at ordinal one, and a class-256 carrier places a matrix only after its first occurrence, so none of them is an occurrence: {ids}.",
             dropped.len(),
+        )
+    })
+}
+
+/// Drop the fixed frames with a source reference that state the occurrence key
+/// of a frame of another form. Keys compare without case.
+fn yield_to_other_forms<'s, F>(
+    sourced: &mut Vec<DesignComponentOccurrence>,
+    others: &[DesignComponentOccurrence],
+    out: &mut DroppedFrames<'_, F>,
+) -> Result<(), CodecError>
+where
+    F: Fn(&DesignComponentOccurrence) -> Option<RecordFrame<'s>>,
+{
+    if sourced.is_empty() {
+        return Ok(());
+    }
+    let stated = others
+        .iter()
+        .map(|occurrence| occurrence.occurrence_guid.identity_key())
+        .collect::<std::collections::BTreeSet<_>>();
+    let yielded = take_where(sourced, |occurrence| {
+        stated.contains(&occurrence.occurrence_guid.identity_key())
+    });
+    out.give_up(&yielded, Cause::Undecoded, |ids| {
+        format!(
+            "{} fixed local component-occurrence frame(s) with a source reference yield to a frame of another form that states the same occurrence key: {ids}.",
+            yielded.len(),
         )
     })
 }
@@ -1274,14 +1316,14 @@ impl FixedFrameShape {
             name_units: 0,
             source: None,
         };
-        let mut separator = shape.offset(prefix::COMPONENT_REFERENCE_REPEAT - 1);
-        if frame.get(separator) != Some(&0) {
-            let (source, None) = crate::bytes::take_reference(frame, &mut separator)?.local()?
-            else {
-                return None;
-            };
-            shape.source = Some(std::num::NonZeroU64::new(source)?);
-        }
+        let separator = shape.offset(prefix::COMPONENT_REFERENCE_REPEAT - 1);
+        shape.source = match frame.get(separator)? {
+            0 => None,
+            1 if frame.get(separator + MARKED_U64..separator + MARKED_U64 + 2)? == [0; 2] => Some(
+                std::num::NonZeroU64::new(View::u64_le_at(frame, separator + 1)?)?,
+            ),
+            _ => return None,
+        };
         let (name_at, empty_length) = match frame.get(shape.offset(prefix::IDENTITY_FLAG))? {
             1 => (
                 prefix::LEN + identity_tail::INSTANCE_NAME_LENGTH,
@@ -2512,58 +2554,146 @@ mod tests {
                 let mut null = sourced.clone();
                 null[separator + 1..separator + 9].fill(0);
                 assert!(exact_component_occurrence(&null, 0, STREAM).is_none());
-                for refused in [
-                    &[7, 0][..],
-                    &[0, 1, 5, 0, 0, 0],
-                    &[&[36, 0, 0, 0][..], COMPONENT.as_bytes(), &[0; 2]].concat(),
-                ] {
-                    let mut tail = sourced.clone();
-                    tail.splice(separator + 9..separator + 11, refused.iter().copied());
-                    assert!(exact_component_occurrence(&tail, 0, STREAM).is_none());
+                for (at, value) in [(0, 2), (9, 7), (10, 7)] {
+                    let mut refused = sourced.clone();
+                    refused[separator + at] = value;
+                    assert!(exact_component_occurrence(&refused, 0, STREAM).is_none());
                 }
             }
         }
     }
 
     #[test]
-    fn a_source_reference_moves_a_short_key_frame_and_a_named_frame() {
+    fn a_sourced_frame_with_another_key_or_a_name_is_unread() {
         const STREAM: &str = "f3d:Design/BulkStream.dat";
-        const NAME: &str = "Bracket:Left";
-        let name = NAME
-            .encode_utf16()
-            .flat_map(u16::to_le_bytes)
-            .collect::<Vec<_>>();
-        for (key, name) in [("7", &[][..]), (OCCURRENCE, &name)] {
+        let library = format!("board|sheet|{}|x|R12", "f".repeat(18));
+        assert_eq!(library.len(), 36);
+        for (key, name) in [("7", ""), (&library, ""), (OCCURRENCE, "Bracket:Left")] {
+            let units = |text: &str| u32::try_from(text.len()).unwrap().to_le_bytes();
+            let utf16 = |text: &str| {
+                text.encode_utf16()
+                    .flat_map(u16::to_le_bytes)
+                    .collect::<Vec<_>>()
+            };
             let mut frame = plain_fixed_frame(true);
-            frame.splice(341..341, name.iter().copied());
-            frame[337..341].copy_from_slice(&u32::try_from(name.len() / 2).unwrap().to_le_bytes());
-            let units = key.encode_utf16().count();
-            frame.splice(124..196, key.encode_utf16().flat_map(u16::to_le_bytes));
-            frame[120..124].copy_from_slice(&u32::try_from(units).unwrap().to_le_bytes());
+            frame[337..341].copy_from_slice(&units(name));
+            frame.splice(341..341, utf16(name));
+            frame.splice(124..196, utf16(key));
+            frame[120..124].copy_from_slice(&units(key));
             let without = exact_component_occurrence(&frame, 0, STREAM).unwrap();
-            let sourced = with_source_reference(frame, 124 + 2 * units);
-            let record = exact_component_occurrence(&sourced, 0, STREAM).unwrap();
-            assert_eq!(record.occurrence_guid.as_str(), key);
-            assert_eq!(record.instance_name(), (!name.is_empty()).then_some(NAME));
-            assert_eq!(record.source_record_index(), Some(90));
-            assert_eq!(record.placement(), without.placement());
-            assert_eq!(
-                record.transform().unwrap().offset,
-                without.transform().unwrap().offset + 10
-            );
-            let wire = json::to_value(&record).unwrap();
-            assert_eq!(
-                wire["owner_entity_offset"].as_u64().unwrap(),
-                json::to_value(&without).unwrap()["owner_entity_offset"]
-                    .as_u64()
-                    .unwrap()
-                    + 10
-            );
-            assert_eq!(
-                json::from_value::<super::DesignComponentOccurrence>(wire).unwrap(),
-                record
-            );
+            assert_eq!(without.occurrence_guid.as_str(), key);
+            assert_eq!(without.instance_name().unwrap_or_default(), name);
+            let sourced = with_source_reference(frame, 124 + 2 * key.len());
+            assert!(exact_component_occurrence(&sourced, 0, STREAM).is_none());
+
+            let source = std::num::NonZeroU64::new(90).unwrap();
+            let wire = json::to_value(&without).unwrap();
+            assert!(without.with_source_record(source).is_err());
+            let sourced = with_source_reference(plain_fixed_frame(true), 196);
+            let sourced = exact_component_occurrence(&sourced, 0, STREAM).unwrap();
+            let mut refused = json::to_value(&sourced).unwrap();
+            for field in ["occurrence_guid", "instance_name", "owner_entity_offset"] {
+                if let Some(value) = wire.get(field) {
+                    refused[field] = value.clone();
+                }
+            }
+            refused["owner_entity_offset"] =
+                cadmpeg_core::json!(refused["owner_entity_offset"].as_u64().unwrap() + 10);
+            assert!(json::from_value::<super::DesignComponentOccurrence>(refused).is_err());
+            assert!(name.is_empty() || sourced.with_instance_name(name.to_owned()).is_err());
         }
+    }
+
+    /// The admitted offsets and the give-up texts of `frames`, in this order
+    /// with records 20, 21 and so on. The type row registers the records of
+    /// `registered`.
+    fn admitted(frames: &[&[u8]], registered: &[u64]) -> (Vec<u64>, Vec<String>) {
+        let mut bytes = Vec::new();
+        let mut primary = std::collections::BTreeSet::new();
+        for (record, frame) in (20_u32..).zip(frames) {
+            let start = bytes.len();
+            primary.insert((
+                u64::from(record),
+                cadmpeg_core::decode::u64_from_index(start),
+            ));
+            bytes.extend_from_slice(frame);
+            bytes[start + 7..start + 11].copy_from_slice(&record.to_le_bytes());
+        }
+        let typed = primary
+            .iter()
+            .copied()
+            .filter(|(record, _)| registered.contains(record))
+            .collect();
+        let admitted = crate::test_support::with_decode_context(|ctx| {
+            super::admitted_stream_occurrences(
+                ctx,
+                &bytes,
+                "Design/BulkStream.dat",
+                &std::collections::BTreeMap::new(),
+                &std::collections::BTreeSet::from([90]),
+                &primary,
+                &typed,
+            )
+            .unwrap()
+        });
+        assert!(admitted.losses.is_empty(), "{:#?}", admitted.losses);
+        (
+            admitted
+                .occurrences
+                .iter()
+                .map(DesignComponentOccurrence::byte_offset)
+                .collect(),
+            admitted
+                .given_up
+                .iter()
+                .map(|frame| frame.reason().1.to_owned())
+                .collect(),
+        )
+    }
+
+    #[test]
+    fn a_sourced_frame_takes_no_occurrence_from_another_frame_form() {
+        let plain = plain_fixed_frame(false);
+        let sourced = with_source_reference(plain_fixed_frame(true), 196);
+        let after_plain = cadmpeg_core::decode::u64_from_index(plain.len());
+        let after_sourced = cadmpeg_core::decode::u64_from_index(sourced.len());
+        for registered in [&[][..], &[20], &[21], &[20, 21]] {
+            for (frames, kept) in [
+                ([&plain[..], &sourced], 0),
+                ([&sourced, &plain], after_sourced),
+            ] {
+                let (offsets, texts) = admitted(&frames, registered);
+                assert_eq!(offsets, [kept], "{registered:?}");
+                let [text] = &texts[..] else {
+                    panic!("one given-up frame: {texts:?}")
+                };
+                assert!(text.contains("with a source reference yield"), "{text}");
+            }
+        }
+        // Keys compare without case.
+        let mut upper = sourced.clone();
+        for unit in upper[124..196].chunks_exact_mut(2) {
+            unit[0] = unit[0].to_ascii_uppercase();
+        }
+        assert_ne!(upper, sourced);
+        let (offsets, _) = admitted(&[&upper, &plain], &[]);
+        assert_eq!(offsets, [after_sourced]);
+        // Two frames of the other form still refuse each other.
+        let (offsets, texts) = admitted(&[&plain, &sourced, &plain], &[]);
+        assert!(offsets.is_empty());
+        assert_eq!(texts.len(), 3);
+        // Sourced frames follow the key rules among themselves.
+        let (offsets, _) = admitted(&[&sourced, &sourced], &[]);
+        assert!(offsets.is_empty());
+        let (offsets, _) = admitted(&[&sourced, &sourced], &[21]);
+        assert_eq!(offsets, [after_sourced]);
+        // Another key leaves both frames, in the order of the stream.
+        let mut other = sourced;
+        other[124] ^= 1;
+        let (offsets, texts) = admitted(&[&other, &plain], &[]);
+        assert_eq!((offsets, texts.len()), (vec![0, after_sourced], 0));
+        let (offsets, _) = admitted(&[&plain, &other], &[]);
+        assert_eq!(offsets, [0, after_plain]);
     }
 
     #[test]
@@ -2620,15 +2750,15 @@ mod tests {
 
     #[test]
     fn an_occurrence_with_an_unregistered_source_projects_with_a_loss() {
-        for bytes in [
-            attributed_with_source_record(),
-            with_source_reference(plain_fixed_frame(true), 196),
+        for (bytes, located) in [
+            (attributed_with_source_record(), false),
+            (with_source_reference(plain_fixed_frame(true), 196), true),
         ] {
-            check_source_registration(&bytes);
+            check_source_registration(&bytes, located);
         }
     }
 
-    fn check_source_registration(bytes: &[u8]) {
+    fn check_source_registration(bytes: &[u8], located: bool) {
         use crate::metastream::MetaStream;
         let row = |guid: &str, entities: &[u64]| crate::records::entity_header::SegmentTypeData {
             byte_offset: 0,
@@ -2688,6 +2818,8 @@ mod tests {
                 crate::loss::F3dLossCode::LocalOccurrenceSourceUnregistered.kind()
             );
             assert!(losses[0].message.contains("source record 90"));
+            let frame = super::frame_at("Design/BulkStream.dat", 0).unwrap();
+            assert_eq!(losses[0].provenance, located.then_some(frame));
         }
     }
 

@@ -1760,15 +1760,15 @@ The first closing reference run identifies a direct contained child by its local
 
 ### DR-83. Attributed occurrence members and occurrence source references
 
-**Question.** What do the two bytes before the occurrence ordinal of an attributed local component occurrence store? What do the marked record reference after its occurrence key, and a source reference to a record without the source type, name?
+**Question.** What do the two bytes before the occurrence ordinal of an attributed local component occurrence store? What do the marked record reference after its occurrence key, and a source reference to a record without the source type, name? Can a fixed untyped frame store a source reference beside a decimal key, a library component key or a nonempty instance name?
 
-**Known.** `f3d.md` §3.1 "An attributed local component occurrence carries a counted attribute run and an occurrence key." gives the frame. The two bytes are `00 00` or `01 00`, and `00 00` is the common value. The reference of each frame names a different record, and the named records increase in the order of the frames. A fixed untyped frame with a source reference stores a GUID occurrence key and an empty instance name; the decoder also reads such a frame with a decimal key or a nonempty name.
+**Known.** `f3d.md` §3.1 "An attributed local component occurrence carries a counted attribute run and an occurrence key." gives the frame. The two bytes are `00 00` or `01 00`, and `00 00` is the common value. The reference of each frame names a different record, and the named records increase in the order of the frames. A fixed untyped frame with a source reference stores a GUID occurrence key and an empty instance name, with or without an empty attribute list. The reference beside a decimal key, a library component key or a nonempty instance name is a candidate; the decoder does not read such a frame.
 
-**Need.** The two bytes can be a grounding state of the occurrence. A controlled attributed or fixed untyped occurrence must identify the marked source reference when its target has no type registration.
+**Need.** The two bytes can be a grounding state of the occurrence. A controlled attributed or fixed untyped occurrence must identify the marked source reference when its target has no type registration. For the candidates: a save of an occurrence with a source reference whose instance is renamed, or whose occurrence key is decimal or a library component key.
 
 **Conflict.** None.
 
-**Note.** The decoder reads an unregistered source of an attributed frame or a fixed untyped frame as a component occurrence and reports `assembly.local-occurrence-source-unregistered`.
+**Note.** The decoder reads an unregistered source of an attributed frame or a fixed untyped frame as a component occurrence and reports `assembly.local-occurrence-source-unregistered`. A fixed untyped frame with a source reference yields to a frame of another form that states the same occurrence key. Where it is one of several candidates for the source of a `CopyPaste`, the seed of a component `R-Pattern` or the carrier that places the owner of an external reference, the decoder takes the one candidate of another form. In a cycle of the component owner graph, the decoder cuts the links of these frames; it cuts a cycle that has no such link as if these frames were absent.
 
 ### DR-84. Occurrence identity lists of a typed path
 

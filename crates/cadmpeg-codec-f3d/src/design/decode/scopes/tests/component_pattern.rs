@@ -38,7 +38,7 @@ fn component_pattern_keeps_seed_and_generated_instances() {
         })
         .unwrap()
     };
-    let occurrences = [
+    let mut occurrences = vec![
         occurrence(100, 500, SEED, DesignComponentOccurrencePlacement::Base),
         occurrence(
             101,
@@ -97,6 +97,21 @@ fn component_pattern_keeps_seed_and_generated_instances() {
     if let DesignScopePayloadMut::RectangularPattern(slot) = scope.payload_mut() {
         *slot = Some(construction);
     }
+    let other = || {
+        occurrence(
+            99,
+            400,
+            "aaaaaaaa-bbbb-4ccc-8ddd-dddddddddddd",
+            DesignComponentOccurrencePlacement::Base,
+        )
+    };
+    occurrences.push(other());
+    let mut refused = scope.clone();
+    bind_component_pattern_occurrences(&mut refused, &occurrences).unwrap();
+    assert_eq!(refused, scope);
+    occurrences.pop();
+    let source = std::num::NonZeroU64::new(90).unwrap();
+    occurrences.push(other().with_source_record(source).unwrap());
     bind_component_pattern_occurrences(&mut scope, &occurrences).unwrap();
     let Some(DesignRectangularPatternInstances::Components {
         component_guid,

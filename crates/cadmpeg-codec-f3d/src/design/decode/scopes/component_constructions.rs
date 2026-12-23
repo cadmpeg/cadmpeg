@@ -1342,7 +1342,7 @@ pub(super) fn exact_copy_paste_component_operation(
         if copied_candidates.next().is_some() {
             return None;
         }
-        let mut source_candidates = occurrences.iter().filter(|occurrence| {
+        let source_candidates = occurrences.iter().filter(|occurrence| {
             native_stream(&occurrence.id) == Some(stream)
                 && occurrence.byte_offset() < copied.byte_offset()
                 && occurrence
@@ -1351,10 +1351,7 @@ pub(super) fn exact_copy_paste_component_operation(
                     .eq_ignore_ascii_case(copied.component_guid.as_str())
                 && occurrence.transform().is_none()
         });
-        let source = source_candidates.next()?;
-        if source_candidates.next().is_some() {
-            return None;
-        }
+        let source = assembly_features::unique_carrier(source_candidates)?;
         Some(Ok(DesignCopyPasteComponentOperation {
             relation_record_index,
             source_occurrence_record_index: source.record_index,
@@ -1411,7 +1408,7 @@ pub(super) fn bind_component_pattern_occurrences(
     let Some(component_guid) = component_guid else {
         return Ok(());
     };
-    let mut seed_candidates = occurrences.iter().filter(|occurrence| {
+    let seed_candidates = occurrences.iter().filter(|occurrence| {
         native_stream(&occurrence.id) == Some(stream)
             && occurrence.byte_offset() < byte_offset
             && occurrence
@@ -1423,12 +1420,9 @@ pub(super) fn bind_component_pattern_occurrences(
                 assembly_features::DesignComponentOccurrencePlacement::Base
             )
     });
-    let Some(seed) = seed_candidates.next() else {
+    let Some(seed) = assembly_features::unique_carrier(seed_candidates) else {
         return Ok(());
     };
-    if seed_candidates.next().is_some() {
-        return Ok(());
-    }
     let Some(seed_frame) = instances.frames().next().copied() else {
         return Ok(());
     };

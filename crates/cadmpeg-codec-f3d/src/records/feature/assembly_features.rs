@@ -489,9 +489,15 @@ const BASE_OWNER_OFFSET: u64 = 219;
 const PLACED_OWNER_OFFSET: u64 = 347;
 /// Bytes of one row-major 4 x 4 f64 matrix.
 const MATRIX_BYTES: u64 = 128;
-/// Bytes that a marked local reference to a source record adds to a fixed
-/// frame, which stores it in place of one zero byte.
-pub(crate) const SOURCE_REFERENCE_SHIFT: usize = 1 + 8 + 2 - 1;
+/// Bytes that the reference to a source record adds to a fixed frame.
+pub(crate) const SOURCE_REFERENCE_SHIFT: usize =
+    crate::layout::local_component_occurrence_sourced_prefix::LEN
+        - crate::layout::local_component_occurrence_prefix::LEN;
+const _: () = assert!(
+    SOURCE_REFERENCE_SHIFT
+        == crate::layout::local_component_occurrence_empty_attributes_sourced_prefix::LEN
+            - crate::layout::local_component_occurrence_empty_attributes_prefix::LEN
+);
 /// UTF-16 code units of a hyphenated GUID occurrence key.
 const GUID_KEY_UNITS: usize = 36;
 
@@ -530,6 +536,22 @@ pub(crate) struct DesignComponentOccurrence {
     instance_name: Option<String>,
     /// The source record that a fixed untyped frame references.
     fixed_source_record_index: Option<NonZeroU64>,
+}
+
+/// The one carrier of `candidates`. Among several, the one that is no fixed
+/// frame with a source reference.
+pub(crate) fn unique_carrier<'a>(
+    mut candidates: impl Iterator<Item = &'a DesignComponentOccurrence>,
+) -> Option<&'a DesignComponentOccurrence> {
+    let first = candidates.next()?;
+    let Some(second) = candidates.next() else {
+        return Some(first);
+    };
+    let mut others = [first, second]
+        .into_iter()
+        .chain(candidates)
+        .filter(|carrier| !carrier.has_fixed_source_record());
+    others.next().filter(|_| others.next().is_none())
 }
 
 pub(crate) const OCCURRENCE_OWNER_TYPE_GUID: &str = "904F885E-D859-4755-A7EF-6EBED8732FAD";
@@ -786,11 +808,21 @@ impl DesignComponentOccurrence {
         ) {
             return Err("only a fixed untyped frame stores this source reference".into());
         }
+        if !crate::bytes::is_guid_relaxed(self.occurrence_guid.as_str())
+            || self.instance_name.is_some()
+        {
+            return Err("a frame with this source reference stores a GUID key and no name".into());
+        }
         self.fixed_source_record_index = Some(source);
         self.instance_name_bytes()
             .and_then(|bytes| self.owner_entity_offset_checked(bytes))
             .ok_or("component occurrence offsets overflow byte_offset")?;
         Ok(self)
+    }
+
+    /// Whether this is a fixed untyped frame with a source reference.
+    pub(crate) fn has_fixed_source_record(&self) -> bool {
+        self.fixed_source_record_index.is_some()
     }
 
     /// Bytes that the source reference of a fixed untyped frame adds.
@@ -808,6 +840,9 @@ impl DesignComponentOccurrence {
         }
         if name.is_empty() {
             return Err("a stored instance name is nonempty".into());
+        }
+        if self.fixed_source_record_index.is_some() {
+            return Err("a fixed frame with a source reference stores no instance name".into());
         }
         self.instance_name = Some(name);
         self.instance_name_bytes()

@@ -123,10 +123,14 @@ fn an_identity_owner_carrier_places_external_members_when_body_projection_is_def
 
 #[test]
 fn a_unique_owner_chain_composes_and_unresolved_owners_keep_the_root_placement() {
-    for case in ["unique", "ambiguous", "unreachable", "cycle"] {
+    for case in ["unique", "sourced", "ambiguous", "unreachable", "cycle"] {
         let (mut carriers, components) = nested_fixture();
         if case != "ambiguous" {
-            carriers.pop();
+            let other = carriers.pop().unwrap();
+            if case == "sourced" {
+                let source = std::num::NonZeroU64::new(90).unwrap();
+                carriers.push(other.with_source_record(source).unwrap());
+            }
         }
         if case == "unreachable" {
             carriers[0].owner_entity = 999;
@@ -151,7 +155,7 @@ fn a_unique_owner_chain_composes_and_unresolved_owners_keep_the_root_placement()
             &[],
         )
         .unwrap();
-        if case == "unique" {
+        if ["unique", "sourced"].contains(&case) {
             assert!(projection.losses.is_empty());
             assert_eq!(projection.occurrences.len(), 1);
             assert_eq!(
@@ -463,5 +467,76 @@ fn attach_history_container_owners_resolves_single_and_multi_component_streams()
     assert_eq!(
         no_comp_owners[&format!("{}:design-body-binding#1000", super::STREAM)].container_owner,
         Some(doc_root)
+    );
+}
+
+#[test]
+fn a_cycle_cuts_the_link_of_a_sourced_frame_before_any_other_link() {
+    const EMPTY: (u64, u64) = (100, 101);
+    let mut components = two_component_stream(Some(276));
+    components.get_mut(super::STREAM).unwrap().roots.insert(
+        EMPTY.0,
+        crate::design::decode::components::ComponentDefinition {
+            root_entity: EMPTY.1,
+            context_uuid: super::guid("00000000-0000-4000-8000-000000000010"),
+            name: None,
+        },
+    );
+    let link = |record: u64, component: u64, owner: u64, sourced: bool| {
+        let mut link = carrier(
+            record,
+            &format!("00000000-0000-4000-8000-{record:012}"),
+            DesignComponentOccurrencePlacement::Base,
+            owner,
+        );
+        link.component_record_index = component;
+        if sourced {
+            link = link
+                .with_source_record(std::num::NonZeroU64::new(90).unwrap())
+                .unwrap();
+        }
+        link
+    };
+    let placed = |carriers: &[_]| {
+        let projection = super::project_carriers(carriers, &components, &[super::COMPONENT_BODY]);
+        let cycle = crate::loss::F3dLossCode::LocalOccurrenceOwnerCycle.kind();
+        (
+            projection
+                .occurrences
+                .iter()
+                .filter_map(|occurrence| occurrence.native_ref.as_ref())
+                .filter_map(|id| id.as_str().rsplit('#').next()?.parse::<u64>().ok())
+                .collect::<BTreeSet<_>>(),
+            projection.losses.iter().any(|loss| loss.code == cycle),
+        )
+    };
+    let bracket = link(400, 159, DOCUMENT_ROOT, false);
+    // The walk starts at the bracket, so the sourced link leads it to the
+    // document and then back through the plain link.
+    let back = link(401, 276, COMPONENT_ROOT, true);
+    let outside = link(402, EMPTY.0, DOCUMENT_ROOT, true);
+    assert_eq!(
+        placed(&[bracket.clone(), back, outside]),
+        (BTreeSet::from([400, 402]), true)
+    );
+    // A longer cycle, with the sourced link between two plain links.
+    let nested = link(403, EMPTY.0, COMPONENT_ROOT, true);
+    let closing = link(404, 159, EMPTY.1, false);
+    assert_eq!(
+        placed(&[bracket.clone(), nested, closing]),
+        (BTreeSet::from([400]), true)
+    );
+    // A cycle of plain links is cut where it is cut without the sourced link,
+    // which leads a walk from the first component into the cycle elsewhere.
+    let closing = link(405, 276, COMPONENT_ROOT, false);
+    let beside = link(406, 276, EMPTY.1, true);
+    let alone = placed(&[bracket.clone(), closing.clone()]);
+    assert_eq!(alone, (BTreeSet::new(), true));
+    assert_eq!(placed(&[bracket.clone(), closing, beside]), alone);
+    // Links without a cycle stay.
+    let nested = link(403, EMPTY.0, COMPONENT_ROOT, true);
+    assert_eq!(
+        placed(&[bracket, nested]),
+        (BTreeSet::from([400, 403]), false)
     );
 }
