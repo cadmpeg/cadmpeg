@@ -2,6 +2,7 @@
 //! Trimmed sketch-region resolution for sketches whose arrangement requires
 //! NURBS intersections or custom tolerance cuts outside `cadmpeg-ir`.
 
+use super::ellipse::{ClosedCurve, EllipseArc};
 use super::nurbs_intersections::{split_parameters_for_spans, NurbsSpans};
 use super::{directed_angle_parameter, point_distance, point_segment_distance};
 use crate::design::profiles::SketchProfileBoundaryUse;
@@ -61,6 +62,7 @@ enum TrimmedCurve {
     Nurbs {
         spans: NurbsSpans,
     },
+    Ellipse(EllipseArc),
 }
 
 #[derive(Clone)]
@@ -309,7 +311,7 @@ impl TrimmedCurve {
             SketchGeometry::Curve(PlanarCurve::Nurbs(curve)) => Some(Self::Nurbs {
                 spans: NurbsSpans::build(curve)?,
             }),
-            _ => None,
+            geometry => EllipseArc::of(geometry).map(Self::Ellipse),
         }
     }
 
@@ -327,6 +329,7 @@ impl TrimmedCurve {
                 ]
             }
             Self::Nurbs { spans } => spans.bounds(),
+            Self::Ellipse(ellipse) => ellipse.bounds(),
         }
     }
 
@@ -336,11 +339,34 @@ impl TrimmedCurve {
             Self::Circle { .. } => [0.0, TAU],
             Self::Arc { start, end, .. } => [*start, *end],
             Self::Nurbs { spans } => spans.domain(),
+            Self::Ellipse(ellipse) => ellipse.range(),
         }
     }
 
-    fn is_circle(&self) -> bool {
-        matches!(self, Self::Circle { .. })
+    /// The largest radius of a circle or a whole ellipse, which closes by
+    /// itself.
+    fn closed_radius(&self) -> Option<f64> {
+        match self {
+            Self::Circle { radius, .. } => Some(*radius),
+            Self::Ellipse(ellipse) if ellipse.is_closed() => Some(ellipse.largest_radius()),
+            _ => None,
+        }
+    }
+
+    /// The angle, from zero to a full turn, of a point of a closed curve
+    /// within `eps_cut` of `point`.
+    fn closed_angle(&self, point: Point2, eps_cut: f64) -> Option<f64> {
+        let angle = match self {
+            Self::Circle { center, radius } => {
+                if (point_distance(point, *center) - radius).abs() > eps_cut {
+                    return None;
+                }
+                (point.v - center.v).atan2(point.u - center.u)
+            }
+            Self::Ellipse(ellipse) => ellipse.angle_of(point, eps_cut)?,
+            _ => return None,
+        };
+        Some(angle.rem_euclid(TAU))
     }
 
     fn point_at(&self, t: f64) -> Option<Point2> {
@@ -353,11 +379,12 @@ impl TrimmedCurve {
                 Point2::new(center.u + radius * t.cos(), center.v + radius * t.sin()),
             ),
             Self::Nurbs { spans } => spans.eval_point(t),
+            Self::Ellipse(ellipse) => Some(ellipse.point(t)),
         }
     }
 
     fn endpoints(&self) -> Option<[Point2; 2]> {
-        if self.is_circle() {
+        if self.closed_radius().is_some() {
             return None;
         }
         let [a, b] = self.domain();
@@ -393,6 +420,7 @@ impl TrimmedCurve {
                 }
                 Some(sum)
             }
+            Self::Ellipse(ellipse) => Some(ellipse.doubled_area(from, to, about)),
         }
     }
 }
@@ -478,7 +506,7 @@ fn orient_ring(
     }
 
     if let [only] = steps.as_slice() {
-        if only.fragment.is_none() && curves[only.curve_index].1.is_circle() {
+        if only.fragment.is_none() && curves[only.curve_index].1.closed_radius().is_some() {
             return Some(vec![BoundaryUse::whole(only.entity.clone())]);
         }
     }
@@ -523,24 +551,22 @@ fn intersection_points(
         }
     }
     for (_, curve, _) in curves {
-        if let TrimmedCurve::Circle { center, radius } = curve {
-            let angles = super::arrangement_circle_angles(
-                &points,
-                *center,
-                PositiveLength::try_from(*radius).ok()?,
-                eps_cut,
-            );
-            let extra = match angles.as_slice() {
-                [] => [Some(0.0), Some(std::f64::consts::PI)],
-                [angle] => [Some(angle + std::f64::consts::PI), None],
-                _ => [None, None],
-            };
-            for angle in extra.into_iter().flatten() {
-                points.push(Point2::new(
-                    center.u + radius * angle.cos(),
-                    center.v + radius * angle.sin(),
-                ));
-            }
+        let closed = match curve {
+            TrimmedCurve::Circle { center, radius } => ClosedCurve::Circle {
+                center: *center,
+                radius: PositiveLength::try_from(*radius).ok()?,
+            },
+            TrimmedCurve::Ellipse(ellipse) if ellipse.is_closed() => ClosedCurve::Ellipse(*ellipse),
+            _ => continue,
+        };
+        let angles = closed.angles(&points, eps_cut);
+        let extra = match angles.as_slice() {
+            [] => [Some(0.0), Some(std::f64::consts::PI)],
+            [angle] => [Some(angle + std::f64::consts::PI), None],
+            _ => [None, None],
+        };
+        for angle in extra.into_iter().flatten() {
+            points.push(closed.point(angle));
         }
     }
     Some(points)
@@ -563,15 +589,29 @@ fn compute_pieces(
                 .collect();
             split_parameters_for_spans(spans, curve.domain(), &filtered, eps_cut)?
         }
-        TrimmedCurve::Circle { center, radius } => {
+        TrimmedCurve::Ellipse(ellipse) if !ellipse.is_closed() => {
+            let [start, end] = ellipse.range();
+            let mut params = vec![start, end];
+            for pt in points.iter().copied() {
+                if !point_in_box(pt, *curve_bounds, eps_cut) {
+                    continue;
+                }
+                if let Some(frac) = ellipse.fraction_of(pt, [start, end], eps_cut) {
+                    if frac > 0.0 && frac < 1.0 {
+                        params.push(start + frac * (end - start));
+                    }
+                }
+            }
+            dedup_open_parameters(curve, params, [start, end], eps_end)?
+        }
+        TrimmedCurve::Circle { .. } | TrimmedCurve::Ellipse(_) => {
+            let radius = curve.closed_radius()?;
             let mut cuts = Vec::new();
             for pt in points.iter().copied() {
                 if !point_in_box(pt, *curve_bounds, eps_cut) {
                     continue;
                 }
-                if (point_distance(pt, *center) - radius).abs() <= eps_cut {
-                    cuts.push((pt.v - center.v).atan2(pt.u - center.u).rem_euclid(TAU));
-                }
+                cuts.extend(curve.closed_angle(pt, eps_cut));
             }
             cuts.sort_by(f64::total_cmp);
             let mut deduped: Vec<f64> = Vec::new();
@@ -697,7 +737,7 @@ fn cover_curve(
     interval: [f64; 2],
     eps_end: f64,
 ) -> Option<Vec<CoveredPiece>> {
-    if let TrimmedCurve::Circle { radius, .. } = *curve {
+    if let Some(radius) = curve.closed_radius() {
         let [low, high] = [interval[0].min(interval[1]), interval[0].max(interval[1])];
         let span = high - low;
         if span * radius >= TAU * radius - eps_end {

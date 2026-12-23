@@ -12,7 +12,11 @@ use crate::design::profiles::{PlanarProfileRef, ProfileRef, SketchProfileRegion}
 use cadmpeg_ir::design::ids::SketchId;
 use cadmpeg_ir::design::regions::Arrangements;
 use cadmpeg_ir::design::selection::{BoundaryUse, SketchRegion};
+use cadmpeg_ir::report::loss::LossNote;
 
+use crate::design::decode::operands::sketch_profiles::{
+    separate_sketch_profiles, unresolved_profile_group_loss,
+};
 use crate::design::extrude_travel::LimitGroups;
 use crate::design::extrusions::Extrusion;
 use crate::design::face_resolve::{body_recipe_faces, group_faces};
@@ -20,6 +24,7 @@ use crate::design::profile_select::resolved_sketch_profile_regions;
 use crate::design::revolutions::Revolution;
 use crate::history::extrude_target::Targets;
 use crate::ids::native_stream;
+use crate::loss::F3dLossCode;
 use crate::records::feature::path_features::DesignRevolveTravel;
 use crate::records::feature::scope::{DesignParameterScope, DesignScopePayload};
 use crate::records::feature::swept_selection::{
@@ -469,10 +474,12 @@ impl OperandSources<'_> {
 }
 
 /// State the regions that the sketch profile operands of each scope select.
+/// Returns the loss of each Extrude whose operands name several sketches.
 pub(crate) fn bind_operand_regions(
     scopes: &mut [DesignParameterScope],
     sources: &OperandSources<'_>,
-) {
+) -> Vec<LossNote> {
+    let mut losses = Vec::new();
     let mut grouped = HashMap::<_, Vec<_>>::new();
     for group in sources.groups {
         if let Some(operand) = &group.sketch_profile {
@@ -493,8 +500,13 @@ pub(crate) fn bind_operand_regions(
     for scope in scopes {
         let stream = native_stream(&scope.id);
         let grouped = grouped.get(&(stream, scope.record_index));
+        let separate = scope
+            .extrude_native_profiles()
+            .filter(|profiles| separate_sketch_profiles(profiles))
+            .unwrap_or_default();
         let operands = scope
             .sketch_profiles()
+            .chain(separate)
             .chain(grouped.into_iter().flatten().copied());
         let mut bound = Vec::<DesignProfileRegions>::new();
         for operand in operands {
@@ -509,6 +521,22 @@ pub(crate) fn bind_operand_regions(
                     .bound_regions(stream, operand)
                     .or_else(|| sources.regions(stream, operand))
             }));
+        }
+        if !separate.is_empty() {
+            let read = separate.iter().all(|operand| {
+                bound
+                    .iter()
+                    .any(|held| held.record_index == operand.record_index)
+            });
+            losses.push(if read {
+                F3dLossCode::FeatureExtrudeProfileGroupUnionAssumed.note(format!(
+                    "Extrude scope record {} is read to extrude the regions of its {} Sketch-profile operands on several Sketches together (DR-165).",
+                    scope.record_index,
+                    separate.len()
+                ))
+            } else {
+                unresolved_profile_group_loss(separate.len())
+            });
         }
         scope.profile_regions = bound;
         let mut group_profiles = Vec::<DesignGroupProfile>::new();
@@ -540,6 +568,7 @@ pub(crate) fn bind_operand_regions(
         }
         scope.group_profiles = group_profiles;
     }
+    losses
 }
 
 fn member_slots(
@@ -736,22 +765,26 @@ fn whole_circle_boundary_indexed(
     let Some(first) = boundary.first() else {
         return unchanged();
     };
-    let is_circle = match entities_by_id {
+    let is_closed_curve = match entities_by_id {
         Some(by_id) => by_id.get(&first.entity).is_some_and(|entity| {
             matches!(
                 entity.geometry,
-                SketchGeometry::Curve(PlanarCurve::Circle { .. })
+                SketchGeometry::Curve(
+                    PlanarCurve::Circle { .. } | PlanarCurve::Ellipse { range: None, .. }
+                )
             )
         }),
         None => entities.iter().any(|entity| {
             entity.id() == &first.entity
                 && matches!(
                     entity.geometry,
-                    SketchGeometry::Curve(PlanarCurve::Circle { .. })
+                    SketchGeometry::Curve(
+                        PlanarCurve::Circle { .. } | PlanarCurve::Ellipse { range: None, .. }
+                    )
                 )
         }),
     };
-    if !is_circle
+    if !is_closed_curve
         || boundary
             .iter()
             .any(|usage| usage.entity != first.entity || usage.reversed != first.reversed)

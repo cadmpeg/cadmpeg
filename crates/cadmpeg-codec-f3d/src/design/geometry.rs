@@ -43,11 +43,13 @@ macro_rules! geometric {
 }
 
 mod counted_incidence;
+mod ellipse;
 pub(super) mod loop_nesting;
 pub(super) mod member_loop_union;
 mod nurbs_intersections;
 mod trimmed_region;
 
+use ellipse::{ClosedCurve, EllipseArc};
 pub(crate) use trimmed_region::{
     detached_curves, trimmed_sketch_region, trimmed_sketch_region_cached, TrimmedSketchCache,
 };
@@ -2078,7 +2080,7 @@ pub(super) fn arrangement_region_containing_points(
 }
 
 /// A box that holds the whole of `entity`, or `None` when the curve has no
-/// bounded box this reading knows: a reference line or a bounded ellipse.
+/// bounded box this reading knows, such as a reference line.
 fn arrangement_focus_bounds(entity: &crate::design::sketches::SketchEntity) -> Option<[Point2; 2]> {
     match &entity.geometry {
         SketchGeometry::Curve(PlanarCurve::Point(position)) => {
@@ -2097,7 +2099,10 @@ fn arrangement_focus_bounds(entity: &crate::design::sketches::SketchEntity) -> O
                 Point2::new(center.u + radius, center.v + radius),
             ])
         }
-        _ => outside_curve_bounds(entity),
+        geometry => match EllipseArc::of(geometry) {
+            Some(ellipse) => Some(ellipse.bounds()),
+            None => outside_curve_bounds(entity),
+        },
     }
 }
 
@@ -2288,7 +2293,7 @@ pub(super) fn arrangement_region_matching_curve_program(
 }
 
 /// The regions that counted member rings select in the arrangement of the
-/// non-construction lines, circles, circular arcs, bounded ellipses, and
+/// non-construction lines, circles, circular arcs, ellipses, and
 /// nonperiodic NURBS of `sketch`. Each ring names its curves and whether the
 /// boundary traverses each against the curve's direction. A ring that
 /// matches the outer ring of a face selects that face, and a ring that
@@ -3177,13 +3182,14 @@ impl MemberRingRegions {
 }
 
 /// Whether the arrangement of every curve holds `entity`: a line, circle,
-/// circular arc, bounded ellipse, or nonperiodic NURBS, or a point or text,
+/// circular arc, ellipse, or nonperiodic NURBS, or a point or text,
 /// which bound no face.
 fn arrangement_family(entity: &crate::design::sketches::SketchEntity) -> bool {
     matches!(
         &entity.geometry,
-        SketchGeometry::Curve(PlanarCurve::Point(_) | PlanarCurve::Circle { .. })
-            | SketchGeometry::Text(_)
+        SketchGeometry::Curve(
+            PlanarCurve::Point(_) | PlanarCurve::Circle { .. } | PlanarCurve::Ellipse { .. }
+        ) | SketchGeometry::Text(_)
     ) || sketch_geometry_parameter_range(&entity.geometry).is_some()
 }
 
@@ -3310,12 +3316,12 @@ enum ArrangementMode {
 }
 
 /// The bounded faces of the arrangement of the non-construction lines,
-/// circles, circular arcs, bounded ellipses, and nonperiodic NURBS of
+/// circles, circular arcs, ellipses, and nonperiodic NURBS of
 /// `sketch` when `all_curves` holds or the sketch has no profile loop, and
 /// otherwise of the curves of its profile loops. The nodes are the end points
 /// of these curves and the intersection points of every two non-construction
-/// lines, circular arcs, or circles that are not collinear line segments. A
-/// node splits a line, circular arc, or circle that passes through it.
+/// curves that are not collinear line segments. A node splits a curve that
+/// passes through it.
 /// `None` when the arrangement is undefined, which includes two edges that
 /// meet away from their common nodes.
 fn curve_arrangement_faces(
@@ -3627,6 +3633,9 @@ fn arrangement_intersection_nodes(
             SketchGeometry::Curve(PlanarCurve::Nurbs(curve)) => {
                 nurbs_intersections::NurbsSpans::build(curve).map(ArrangementCurveKind::Nurbs)
             }
+            SketchGeometry::Curve(PlanarCurve::Ellipse { .. }) => EllipseArc::of(&entity.geometry)?
+                .spans()
+                .map(ArrangementCurveKind::Nurbs),
             _ => profile_use_segment(entity, false).map(ArrangementCurveKind::Analytic),
         })
         .collect::<Vec<_>>();
@@ -4105,7 +4114,7 @@ fn sketch_arrangement_faces_with_nodes(
     let intersection_count = nodes.len();
     let mut endpoint_nodes = crate::history_records::fast_map::FastSet::default();
     let mut pending = Vec::<(SketchProfileBoundaryUse, usize)>::new();
-    let mut circles = Vec::new();
+    let mut closed_curves = Vec::new();
     let mut closed_nurbs = Vec::new();
     let mut candidate_uses = Vec::new();
     if all_curves || sketch.profiles.is_empty() {
@@ -4114,10 +4123,8 @@ fn sketch_arrangement_faces_with_nodes(
             .into_iter()
             .filter(|entity| !entity.construction)
             .filter(|entity| {
-                matches!(
-                    &entity.geometry,
-                    SketchGeometry::Curve(PlanarCurve::Circle { .. })
-                ) || sketch_geometry_parameter_range(&entity.geometry).is_some()
+                ClosedCurve::of(&entity.geometry).is_some()
+                    || sketch_geometry_parameter_range(&entity.geometry).is_some()
             })
         {
             let entity = entity.id().clone();
@@ -4146,8 +4153,8 @@ fn sketch_arrangement_faces_with_nodes(
         let index = geometric!(work.entity_position(entities, &use_.entity));
         let entity = &entities[index];
         entity_map.entry(entity.id()).or_insert(entity);
-        if let SketchGeometry::Curve(PlanarCurve::Circle { center, radius }) = entity.geometry {
-            circles.push((use_, index, center.get(), radius));
+        if let Some(closed) = ClosedCurve::of(&entity.geometry) {
+            closed_curves.push((use_, index, closed));
             continue;
         }
         let range = geometric!(sketch_geometry_parameter_range(&entity.geometry));
@@ -4185,11 +4192,11 @@ fn sketch_arrangement_faces_with_nodes(
         ));
     }
     let mut synthetic_nodes = Vec::new();
-    for (use_, curve, center, radius) in circles {
-        if radius.get() <= tolerance {
+    for (use_, curve, closed) in closed_curves {
+        if closed.smallest_radius() <= tolerance {
             return Ok(None);
         }
-        let mut angles = arrangement_circle_angles(&nodes, center, radius, tolerance);
+        let mut angles = closed.angles(&nodes, tolerance);
         if angles.len() < 2 {
             let additional = if angles.is_empty() {
                 [Some(0.0), Some(std::f64::consts::PI)]
@@ -4198,19 +4205,12 @@ fn sketch_arrangement_faces_with_nodes(
             };
             for angle in additional.into_iter().flatten() {
                 let count = nodes.len();
-                let index = arrangement_node(
-                    &mut nodes,
-                    Point2::new(
-                        center.u + radius.get() * angle.cos(),
-                        center.v + radius.get() * angle.sin(),
-                    ),
-                    tolerance,
-                );
+                let index = arrangement_node(&mut nodes, closed.point(angle), tolerance);
                 if nodes.len() > count {
                     synthetic_nodes.push(index);
                 }
             }
-            angles = arrangement_circle_angles(&nodes, center, radius, tolerance);
+            angles = closed.angles(&nodes, tolerance);
         }
         if angles.len() < 2 {
             return Ok(None);
@@ -4799,7 +4799,8 @@ impl DepartureCurvature {
 /// How `edge` leaves its start node, or its end node when `reverse`. A line
 /// leaves along its direction with curvature zero, a circular arc along its
 /// tangent with curvature `1 / r` signed by its turn, and a clamped NURBS end
-/// along its first nonzero control leg with the sign of its first turn.
+/// along its first nonzero control leg with the sign of its first turn. An
+/// ellipse leaves along its tangent with its curvature.
 /// Another edge leaves along the first chord of its polyline with an unknown
 /// curvature. `None` when the edge has no polyline step.
 fn arrangement_departure(
@@ -4863,6 +4864,15 @@ fn arrangement_departure(
                 });
             }
             Some(nurbs_departure(curve, forward_t).unwrap_or(chord_departure))
+        }
+        SketchGeometry::Curve(PlanarCurve::Ellipse { .. }) => {
+            let (angle, curvature) = EllipseArc::of(&entity.geometry)?
+                .part(edge.boundary.parameter_range.endpoints())
+                .ray(reverse == edge.boundary.reversed);
+            Some(Departure {
+                angle,
+                curvature: DepartureCurvature::Exact(curvature),
+            })
         }
         _ => Some(chord_departure),
     }
@@ -5216,67 +5226,57 @@ fn arrangement_nurbs_edges_meet_only_at_nodes(
 ) -> Option<bool> {
     let left_entity = entities.get(&left.boundary.entity).copied()?;
     let right_entity = entities.get(&right.boundary.entity).copied()?;
-    let left_nurbs = match &left_entity.geometry {
-        SketchGeometry::Curve(PlanarCurve::Nurbs(curve)) => Some(curve),
-        _ => None,
-    };
-    let right_nurbs = match &right_entity.geometry {
-        SketchGeometry::Curve(PlanarCurve::Nurbs(curve)) => Some(curve),
-        _ => None,
-    };
-    if left_nurbs.is_none() && right_nurbs.is_none() {
-        return None;
+    let left_range = left.boundary.parameter_range.endpoints();
+    let right_range = right.boundary.parameter_range.endpoints();
+    if left.boundary.entity == right.boundary.entity
+        && matches!(
+            &left_entity.geometry,
+            SketchGeometry::Curve(PlanarCurve::Nurbs(_) | PlanarCurve::Ellipse { .. })
+        )
+        && (left_range[0].max(left_range[1]) <= right_range[0].min(right_range[1])
+            || right_range[0].max(right_range[1]) <= left_range[0].min(left_range[1]))
+    {
+        return Some(true);
     }
-    let hits = match (left_nurbs, right_nurbs) {
-        (Some(lc), Some(rc)) => {
-            if left.boundary.entity == right.boundary.entity {
-                let lr = left.boundary.parameter_range.endpoints();
-                let rr = right.boundary.parameter_range.endpoints();
-                if lr[0].max(lr[1]) <= rr[0].min(rr[1]) || rr[0].max(rr[1]) <= lr[0].min(lr[1]) {
-                    return Some(true);
-                }
-            }
-            let (Some(ls), Some(rs)) = (
-                nurbs_intersections::NurbsSpans::build(lc),
-                nurbs_intersections::NurbsSpans::build(rc),
-            ) else {
+    // The spans of a NURBS or an elliptical edge, and the part of these spans
+    // that the edge takes.
+    let edge_spans = |geometry: &SketchGeometry, range: [f64; 2]| match geometry {
+        SketchGeometry::Curve(PlanarCurve::Nurbs(curve)) => {
+            Some((nurbs_intersections::NurbsSpans::build(curve), Some(range)))
+        }
+        _ => EllipseArc::of(geometry).map(|ellipse| (ellipse.part(range).spans(), None)),
+    };
+    let hits = match (
+        edge_spans(&left_entity.geometry, left_range),
+        edge_spans(&right_entity.geometry, right_range),
+    ) {
+        (Some((left_spans, left_part)), Some((right_spans, right_part))) => {
+            let (Some(left_spans), Some(right_spans)) = (left_spans, right_spans) else {
                 return Some(false);
             };
             nurbs_intersections::nurbs_nurbs_intersections(
-                &ls,
-                Some(left.boundary.parameter_range.endpoints()),
-                &rs,
-                Some(right.boundary.parameter_range.endpoints()),
+                &left_spans,
+                left_part,
+                &right_spans,
+                right_part,
                 tolerance,
             )
         }
-        (Some(curve), None) => {
-            let Some(segment) = arrangement_analytic_segment_mapped(right, entities) else {
+        (Some((spans, part)), None) => {
+            let (Some(segment), Some(spans)) =
+                (arrangement_analytic_segment_mapped(right, entities), spans)
+            else {
                 return Some(false);
             };
-            let Some(spans) = nurbs_intersections::NurbsSpans::build(curve) else {
-                return Some(false);
-            };
-            nurbs_intersections::nurbs_analytic_intersections(
-                &spans,
-                Some(left.boundary.parameter_range.endpoints()),
-                &segment,
-                tolerance,
-            )
+            nurbs_intersections::nurbs_analytic_intersections(&spans, part, &segment, tolerance)
         }
-        (None, Some(curve)) => {
-            let Some(segment) = arrangement_analytic_segment_mapped(left, entities) else {
+        (None, Some((spans, part))) => {
+            let (Some(segment), Some(spans)) =
+                (arrangement_analytic_segment_mapped(left, entities), spans)
+            else {
                 return Some(false);
             };
-            let Some(spans) = nurbs_intersections::NurbsSpans::build(curve) else {
-                return Some(false);
-            };
-            nurbs_intersections::nurbs_analytic_intersections(
-                &spans,
-                Some(right.boundary.parameter_range.endpoints()),
-                &segment,
-                tolerance,
-            )
+            nurbs_intersections::nurbs_analytic_intersections(&spans, part, &segment, tolerance)
         }
         (None, None) => return None,
     };
@@ -5819,6 +5819,16 @@ fn arrangement_split_parameters(
                 }
             }
         }
+        SketchGeometry::Curve(PlanarCurve::Ellipse { .. }) => {
+            let ellipse = geometric!(EllipseArc::of(geometry));
+            for point in nodes {
+                if let Some(parameter) = ellipse.fraction_of(*point, range, tolerance) {
+                    if parameter > 0.0 && parameter < 1.0 {
+                        parameters.push(range[0] + parameter * (range[1] - range[0]));
+                    }
+                }
+            }
+        }
         _ => {}
     }
     parameters.sort_by(|left, right| {
@@ -6248,7 +6258,16 @@ fn arrangement_edges_coincident(
             right.boundary.parameter_range.endpoints(),
             tolerance,
         ),
-        _ => false,
+        (left_geometry, right_geometry) => EllipseArc::of(left_geometry)
+            .zip(EllipseArc::of(right_geometry))
+            .is_some_and(|(left_ellipse, right_ellipse)| {
+                left_ellipse
+                    .part(left.boundary.parameter_range.endpoints())
+                    .covers_interior_of(
+                        &right_ellipse.part(right.boundary.parameter_range.endpoints()),
+                        tolerance,
+                    )
+            }),
     })
 }
 
@@ -6264,7 +6283,7 @@ fn certified_pieces_bounds(pieces: &[CertifiedPiece]) -> Option<[Point2; 2]> {
 }
 
 /// Certify one arrangement edge in its direction: a line or arc exactly, or
-/// a whole non-periodic NURBS as chord tubes.
+/// an ellipse or a whole non-periodic NURBS as chord tubes.
 fn arrangement_edge_pieces(
     edge: &SketchArrangementEdge,
     entities: &[crate::design::sketches::SketchEntity],
@@ -6279,6 +6298,20 @@ fn arrangement_edge_pieces(
             return Ok(Some(vec![piece.reversed()]));
         }
         return Ok(Some(vec![piece]));
+    }
+    let scale = edge
+        .polyline
+        .iter()
+        .flat_map(|point| [point.u.abs(), point.v.abs()])
+        .fold(1.0_f64, f64::max);
+    let target_error = (tolerance * scale).sqrt().max(64.0 * f64::EPSILON * scale);
+    if let Some(ellipse) = EllipseArc::of(&entity.geometry) {
+        return Ok(ellipse_pieces(
+            &ellipse.part(edge.boundary.parameter_range.endpoints()),
+            edge.boundary.reversed,
+            target_error,
+            work,
+        ));
     }
     let SketchGeometry::Curve(PlanarCurve::Nurbs(curve)) = &entity.geometry else {
         return Ok(None);
@@ -6295,12 +6328,6 @@ fn arrangement_edge_pieces(
     {
         return Ok(None);
     }
-    let scale = edge
-        .polyline
-        .iter()
-        .flat_map(|point| [point.u.abs(), point.v.abs()])
-        .fold(1.0_f64, f64::max);
-    let target_error = (tolerance * scale).sqrt().max(64.0 * f64::EPSILON * scale);
     let tubes = geometric!(certified_nurbs_tubes_in_range(
         curve,
         Some([edge_min, edge_max]),
@@ -6313,6 +6340,26 @@ fn arrangement_edge_pieces(
         return Ok(Some(pieces.rev().map(|piece| piece.reversed()).collect()));
     }
     Ok(Some(pieces.collect()))
+}
+
+/// The chord tubes of an ellipse or elliptical arc in the direction of its
+/// use. `None` when the tubes are too many, which marks `work`.
+fn ellipse_pieces(
+    ellipse: &EllipseArc,
+    reversed: bool,
+    target_error: f64,
+    work: &ProfileGeometryWork,
+) -> Option<Vec<CertifiedPiece>> {
+    let Some(tubes) = ellipse.tubes(target_error) else {
+        work.densification_skipped.set(true);
+        return None;
+    };
+    let pieces = tubes.into_iter().map(CertifiedPiece::Tube);
+    Some(if reversed {
+        pieces.rev().map(|piece| piece.reversed()).collect()
+    } else {
+        pieces.collect()
+    })
 }
 
 fn arrangement_analytic_segment_mapped(
@@ -6361,6 +6408,10 @@ pub(super) fn sketch_geometry_parameter_range(
             curve.knots()[index_from_u32(curve.degree())],
             curve.knots()[curve.pole_rows().count()],
         ]),
+        SketchGeometry::Curve(PlanarCurve::Ellipse {
+            range: Some([start, end]),
+            ..
+        }) => Some([start.get(), end.get()]),
         _ => None,
     }
 }
@@ -6431,6 +6482,9 @@ fn sketch_geometry_speed_bound(
         SketchGeometry::Curve(PlanarCurve::Nurbs(curve)) if !curve.periodic() => {
             nurbs_speed_bound(curve)
         }
+        SketchGeometry::Curve(PlanarCurve::Ellipse { .. }) => {
+            EllipseArc::of(geometry).map(|ellipse| ellipse.largest_radius())
+        }
         _ if range[0] == range[1] => None,
         _ => None,
     }
@@ -6464,7 +6518,7 @@ pub(super) fn sketch_geometry_point(
             ))?
             .map(Point2::from)
         }
-        _ => None,
+        _ => EllipseArc::of(geometry).map(|ellipse| ellipse.point(parameter)),
     })
 }
 
@@ -6494,6 +6548,12 @@ fn point_on_profile_boundary_use(
                     && parameter <= 1.0 + tolerance / radius.get()
             })
         }
+        SketchGeometry::Curve(PlanarCurve::Ellipse { .. }) => EllipseArc::of(&entity.geometry)
+            .is_some_and(|ellipse| {
+                ellipse
+                    .part(use_.parameter_range.endpoints())
+                    .holds(point, tolerance)
+            }),
         _ => true,
     }
 }
@@ -6977,6 +7037,14 @@ fn nesting_spline_loop(
         let mut added = Vec::new();
         if let Some(segment) = profile_use_segment(entity, usage.reversed) {
             added.push(CertifiedPiece::Exact(segment));
+        } else if let Some(ellipse) = EllipseArc::of(&entity.geometry) {
+            let scale = ellipse
+                .bounds()
+                .iter()
+                .flat_map(|corner| [corner.u.abs(), corner.v.abs()])
+                .fold(1.0_f64, f64::max);
+            let target_error = (tolerance * scale).sqrt().max(64.0 * f64::EPSILON * scale);
+            added = ellipse_pieces(&ellipse, usage.reversed, target_error, work)?;
         } else {
             let SketchGeometry::Curve(PlanarCurve::Nurbs(curve)) = &entity.geometry else {
                 return None;
@@ -7113,7 +7181,7 @@ struct CertifiedProfileLoop {
 enum CertifiedPiece {
     /// A sketch line or circular arc, which the tests use exactly.
     Exact(ProfileBoundarySegment),
-    /// A chord within `error` of one NURBS span.
+    /// A chord within `error` of one NURBS span or one part of an ellipse.
     Tube(CertifiedCurveTube),
 }
 
@@ -7353,7 +7421,13 @@ impl ProfileBoundary {
             | (Self::Circle { center, radius }, Self::CircularArcLoop(arc_loop)) => arc_loop
                 .iter()
                 .any(|segment| point_boundary_segment_distance(*center, segment) <= radius.get()),
-            (Self::CertifiedLoop(_), _) | (_, Self::CertifiedLoop(_)) => return false,
+            (Self::CertifiedLoop(_), _) | (_, Self::CertifiedLoop(_)) => {
+                let (Some(left), Some(right)) = (self.certified_loop(), other.certified_loop())
+                else {
+                    return false;
+                };
+                !certified_pieces_separated(&left.pieces, &right.pieces)
+            }
         };
         !intersects && !self.strictly_contains(other) && !other.strictly_contains(self)
     }
@@ -7693,6 +7767,8 @@ fn certified_profile_loop(
         let entity = geometric!(work.find_entity(entities, &use_.entity));
         let entity_pieces = if let Some(segment) = profile_use_segment(entity, use_.reversed) {
             vec![CertifiedPiece::Exact(segment)]
+        } else if let Some(ellipse) = EllipseArc::of(&entity.geometry) {
+            geometric!(ellipse_pieces(&ellipse, use_.reversed, target_error, work))
         } else {
             let SketchGeometry::Curve(PlanarCurve::Nurbs(curve)) = &entity.geometry else {
                 return Ok(None);
@@ -8671,7 +8747,7 @@ pub(super) fn point_on_sketch_entity(
                 tolerance / radius.get(),
             )
         }
-        _ => false,
+        geometry => EllipseArc::of(geometry).is_some_and(|ellipse| ellipse.holds(point, tolerance)),
     })()
 }
 
@@ -8745,10 +8821,7 @@ pub(super) fn closed_sketch_profiles<'a>(
         .into_iter()
         .filter(|entity| &entity.sketch == sketch && !entity.construction)
     {
-        if matches!(
-            entity.geometry,
-            SketchGeometry::Curve(PlanarCurve::Circle { .. })
-        ) {
+        if ClosedCurve::of(&entity.geometry).is_some() {
             let id = entity.id().clone();
             let profile = vec![SketchEntityUse {
                 entity: id,
@@ -8854,7 +8927,11 @@ pub(super) fn closed_sketch_profiles<'a>(
             if component.iter().all(|edge| {
                 matches!(
                     &edges[*edge].0.geometry,
-                    SketchGeometry::Curve(PlanarCurve::Line { .. } | PlanarCurve::Arc { .. })
+                    SketchGeometry::Curve(
+                        PlanarCurve::Line { .. }
+                            | PlanarCurve::Arc { .. }
+                            | PlanarCurve::Ellipse { .. }
+                    )
                 )
             }) {
                 let mut pruned = component.clone();
@@ -8916,7 +8993,11 @@ pub(super) fn closed_sketch_profiles<'a>(
                                     && angle_dist(e1.get(), s2.get()) <= angular_tolerance;
                                 same_sweep && (same_dir || opp_dir)
                             }
-                            _ => false,
+                            (first, second) => EllipseArc::of(first)
+                                .zip(EllipseArc::of(second))
+                                .is_some_and(|(first, second)| {
+                                    first.covers_interior_of(&second, linear_tolerance)
+                                }),
                         }
                     });
                     if let Some(canon_edge) = dup_of {
@@ -9185,7 +9266,10 @@ fn outgoing_half_edge_ray(
                 turn / radius.get(),
             )
         }
-        _ => {
+        geometry => {
+            if let Some(ellipse) = EllipseArc::of(geometry) {
+                return ellipse.ray(!reversed);
+            }
             let (from, to) = if reversed { (end, start) } else { (start, end) };
             ((to.v - from.v).atan2(to.u - from.u), 0.0)
         }
@@ -9311,8 +9395,13 @@ fn branched_line_profiles(
                     let c = center.get();
                     twice_area += r * r * d_theta + c.u * (to.v - from.v) - c.v * (to.u - from.u);
                 }
-                _ => {
-                    twice_area += from.u * to.v - from.v * to.u;
+                geometry => {
+                    twice_area +=
+                        EllipseArc::of(geometry).map_or(from.u * to.v - from.v * to.u, |ellipse| {
+                            let [start, end] = ellipse.range();
+                            let [start, end] = if reversed { [end, start] } else { [start, end] };
+                            ellipse.doubled_area(start, end, Point2::new(0.0, 0.0))
+                        });
                 }
             }
             let id = edges[edge].0.id().clone();
@@ -9582,7 +9671,9 @@ pub(super) fn sketch_entity_endpoints(
                 .zip(end)
                 .map(|(start, end)| [*start.as_raw(), *end.as_raw()])
         }
-        _ => None,
+        geometry => EllipseArc::of(geometry)
+            .filter(|ellipse| !ellipse.is_closed())
+            .map(|ellipse| ellipse.range().map(|angle| ellipse.point(angle))),
     })
 }
 

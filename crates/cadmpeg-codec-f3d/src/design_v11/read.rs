@@ -46,6 +46,7 @@ use crate::design::decode::meta::{
     classify_origin_entity, component_origins, is_construction_plane_entity, sole_origin,
     OriginClassification, OriginEntity,
 };
+use crate::design::decode::operands::sketch_profiles::separate_sketch_profiles;
 use crate::ids::native_stream;
 use crate::records::canvas::DesignCanvasImage;
 use crate::records::decal::DesignDecalImage;
@@ -2254,6 +2255,9 @@ impl<'a> Read<'a> {
         &self,
         scope: &'a DesignParameterScope,
     ) -> Option<OrderedSelection> {
+        if let Some(selection) = self.separate_profiles(scope) {
+            return Some(selection);
+        }
         let groups = self
             .groups(scope)
             .iter()
@@ -2288,6 +2292,29 @@ impl<'a> Read<'a> {
                 .collect(),
         };
         selections::selection(picks).ok()
+    }
+
+    /// The regions of several sketches that the sketch-profile operands of an
+    /// extrusion select, in stored order. `None` when a profile group lists
+    /// another member.
+    fn separate_profiles(&self, scope: &'a DesignParameterScope) -> Option<OrderedSelection> {
+        let profiles = scope
+            .extrude_native_profiles()
+            .filter(|profiles| separate_sketch_profiles(profiles))?;
+        let mut members = self
+            .groups(scope)
+            .iter()
+            .filter(|group| group.role() == DesignOperandRole::PROFILE)
+            .flat_map(|group| group.members());
+        let operands = |record: u32| profiles.iter().any(|held| held.record_index == record);
+        if !members.all(|member| operands(member.value)) {
+            return None;
+        }
+        let picks = profiles
+            .iter()
+            .map(|profile| self.sketch_profile_picks(scope, profile))
+            .collect::<Option<Vec<_>>>()?;
+        selections::selection(picks.into_iter().flatten().collect()).ok()
     }
 
     /// The group of the edges that a sheet sweeps in place of a profile.
@@ -2438,6 +2465,15 @@ impl<'a> Read<'a> {
         scope: &'a DesignParameterScope,
         profile: &DesignSketchProfileOperand,
     ) -> Option<Selection<O>> {
+        selections::selection(self.sketch_profile_picks(scope, profile)?).ok()
+    }
+
+    /// The picks of the sketch or of its regions that `profile` selects.
+    fn sketch_profile_picks(
+        &self,
+        scope: &'a DesignParameterScope,
+        profile: &DesignSketchProfileOperand,
+    ) -> Option<Vec<Picked>> {
         let stream = native_stream(&scope.id)?;
         let PickTarget::Native {
             within: Some(within),
@@ -2450,20 +2486,21 @@ impl<'a> Read<'a> {
         };
         if profile.region_selection.is_none() {
             let whole = PickTarget::Sketch(sketch.clone());
-            return selections::selection(vec![named(whole, profile.record_index)]).ok();
+            return Some(vec![named(whole, profile.record_index)]);
         }
-        let picks = scope
-            .profile_regions
-            .iter()
-            .find(|held| held.record_index == profile.record_index)
-            .and_then(|held| self.selected_regions(&held.selected))
-            .unwrap_or_else(|| {
-                let part = PickTarget::Native {
-                    within: Some(within.clone()),
-                };
-                vec![named(part, profile.record_index)]
-            });
-        selections::selection(picks).ok()
+        Some(
+            scope
+                .profile_regions
+                .iter()
+                .find(|held| held.record_index == profile.record_index)
+                .and_then(|held| self.selected_regions(&held.selected))
+                .unwrap_or_else(|| {
+                    let part = PickTarget::Native {
+                        within: Some(within.clone()),
+                    };
+                    vec![named(part, profile.record_index)]
+                }),
+        )
     }
 }
 

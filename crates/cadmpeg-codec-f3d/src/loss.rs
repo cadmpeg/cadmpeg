@@ -983,7 +983,7 @@ pub(crate) enum F3dLossCode {
     FeatureExtrudeProfileGroupNative,
     /// An extrude selects only sketch text and its cut was not projected.
     FeatureExtrudeSketchTextSkipped,
-    /// Multiple same-sketch region operands are composed as the union of their regions.
+    /// Several region operands of one Extrude are composed as the union of their regions.
     FeatureExtrudeProfileGroupUnionAssumed,
     /// An Extrude profile names a Sketch entity that the Design stream does not register.
     FeatureExtrudeProfileSketchAbsent,

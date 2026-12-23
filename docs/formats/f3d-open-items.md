@@ -896,15 +896,15 @@ option `2`, and side extents `[1, 0]`.
 
 ### DR-165. Composition of multiple Sketch-profile operands
 
-**Question.** How does one Extrude profile group combine Sketch-profile operands from different Sketches when their nested selections use region and bounded-face forms?
+**Question.** Does one Extrude profile group that lists several Sketch-profile operands always take the union of their selections, and how does it combine region and bounded-face forms?
 
-**Known.** Each member uses the Sketch-profile frame in `f3d.md` §3.1. Each frame stores an asset UUID and a decimal Sketch entity suffix. Its nested selection can carry counted profile regions or a bounded-face recipe. The construction group preserves member order.
+**Known.** Each member uses the Sketch-profile frame in `f3d.md` §3.1. Each frame stores an asset UUID and a decimal Sketch entity suffix. Its nested selection can carry counted profile regions or a bounded-face recipe. The construction group preserves member order. Operands with region selections on different Sketches select regions of the Sketch that each one names.
 
-**Need.** A rule that combines the member selections and their Sketch frames into the complete extrusion profile.
+**Need.** Extrudes whose operands select overlapping regions, regions of Sketches on different planes, or a region beside a bounded face.
 
 **Conflict.** None.
 
-**Note.** The decoder retains each profile operand in the native scope. When all operands of an Extrude group name the same planar Sketch and each carries a region selection, the decoder composes them as the union of their selected regions under `feature.extrude-profile-group-union-assumed`. Every other multi-operand group, and any same-sketch group whose composition cannot run (including on a spatial Sketch), stays native and emits `feature.extrude-profile-group-native`.
+**Note.** The decoder retains each profile operand in the native scope. When all operands of an Extrude group name the same planar Sketch and each carries a region selection, the decoder composes them as the union of their selected regions under `feature.extrude-profile-group-union-assumed`. When the operands name different planar Sketches and each region selection names closed loops of its Sketch, the profile lists the regions of every operand in member order, under the same loss. Every other multi-operand group, and any same-sketch group whose composition cannot run (including on a spatial Sketch), stays native and emits `feature.extrude-profile-group-native`.
 
 ### DR-257. Entity-selection serialization form
 
