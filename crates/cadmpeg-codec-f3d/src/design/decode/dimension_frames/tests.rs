@@ -1051,7 +1051,7 @@ fn a_position_without_ordered_references_does_not_end_an_interval() {
     for (kind, members, interval, after) in [
         ("Position", Vec::new(), (58, 400), None),
         ("Position", vec![55], (58, 80), Some((1, 80))),
-        ("Extrude", Vec::new(), (58, 80), Some((1, 80))),
+        ("Extrude", vec![55], (58, 80), Some((1, 80))),
     ] {
         let mut scope = DesignParameterScope::empty(
             "f3d:native:parameter-scope#12",

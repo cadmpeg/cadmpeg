@@ -717,7 +717,7 @@ pub(crate) enum F3dLossCode {
     /// expression trailer that the decoder reads as the driven flag.
     ParameterDrivenFlagAssumed,
     /// The payload of a parameter companion passes a parameter with the null
-    /// owner in the wide form.
+    /// owner in the wide form, or a Position scope without ordered references.
     ParameterCompanionPayloadAssumed,
     /// Decoded parameter owners store a set final flag byte in the compact trailer.
     ParameterOwnerTrailerFlagUninterpreted,

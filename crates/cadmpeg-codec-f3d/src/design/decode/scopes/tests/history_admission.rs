@@ -1044,6 +1044,15 @@ fn unresolved_position_envelopes_without_references_do_not_end_the_decode() {
             vec![100],
             "1 duplicate",
         ),
+        (
+            vec![
+                position(100, 1, vec![7]),
+                position(300, 2, Vec::new()),
+                position(500, 1, vec![7]),
+            ],
+            vec![500],
+            "1 duplicate",
+        ),
     ] {
         let mut scopes = variants;
         let superseded = with_test_ctx(|ctx| {

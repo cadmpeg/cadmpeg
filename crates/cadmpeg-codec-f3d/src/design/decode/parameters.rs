@@ -2395,11 +2395,9 @@ pub(crate) fn companions_past_a_parameter<S: std::hash::BuildHasher>(
     companions: &[DesignParameterCompanion],
     inputs: &ParameterCompanionInputs<'_, S>,
 ) -> std::collections::BTreeMap<String, usize> {
-    companions_past(
-        companions,
-        inputs,
-        CompanionBounds::interval_passes_a_parameter,
-    )
+    companions_past(companions, inputs, |bounds, companion, length| {
+        bounds.interval_passes_a_parameter(companion, length)
+    })
 }
 
 /// The number of companions of each stream scope whose interval passes a
@@ -2408,11 +2406,9 @@ pub(crate) fn companions_past_a_position<S: std::hash::BuildHasher>(
     companions: &[DesignParameterCompanion],
     inputs: &ParameterCompanionInputs<'_, S>,
 ) -> std::collections::BTreeMap<String, usize> {
-    companions_past(
-        companions,
-        inputs,
-        CompanionBounds::interval_passes_a_position,
-    )
+    companions_past(companions, inputs, |bounds, companion, length| {
+        bounds.interval_passes_a_position(companion, length)
+    })
 }
 
 fn companions_past<S: std::hash::BuildHasher>(

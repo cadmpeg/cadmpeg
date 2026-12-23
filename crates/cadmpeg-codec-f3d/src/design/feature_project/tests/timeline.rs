@@ -135,8 +135,8 @@ fn a_position_without_references_keeps_the_order_of_a_stream_without_a_timeline(
     };
     let position = |members| scope(3, DesignFeatureKind::native("Position"), 1, members);
     let sketches = [
-        scope(1, DesignFeatureKind::Sketch, 2, Vec::new()),
-        scope(2, DesignFeatureKind::Sketch, 1, Vec::new()),
+        scope(1, DesignFeatureKind::Sketch, 2, vec![7]),
+        scope(2, DesignFeatureKind::Sketch, 1, vec![7]),
     ];
     let order = |scopes: &[DesignParameterScope]| {
         crate::design::feature_project::scope_order::authored_scope_ordinals_per_stream(scopes, &[])

@@ -545,7 +545,7 @@ mod tests {
         for (kind, members, expected) in [
             ("Position", Vec::new(), vec![100, 900]),
             ("Position", vec![7], vec![100, 500, 900]),
-            ("Extrude", Vec::new(), vec![100, 500, 900]),
+            ("Extrude", vec![7], vec![100, 500, 900]),
         ] {
             let mut scope = DesignParameterScope::empty(
                 "f3d:stream:design-parameter-scope#500",

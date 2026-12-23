@@ -1639,8 +1639,9 @@ pub(crate) fn has_duplicate_scope_keys(scopes: &[DesignParameterScope]) -> bool 
 /// companion suppression flag, it takes the flags of the latest earlier
 /// envelope that stores them before its own start. Groups are resolved in record order,
 /// so their notes and the first unresolved group are the same on every decode.
-/// An unresolved group remains an error, except that its Position envelopes
-/// without ordered references are not decoded and leave the choice to the rest.
+/// An unresolved group remains an error. Position envelopes without ordered
+/// references take no part in a group that has other envelopes, and an
+/// unresolved group of them alone is not decoded.
 pub(crate) fn admit_history_bound_scope_variants(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     scopes: &mut Vec<DesignParameterScope>,
@@ -1658,6 +1659,35 @@ pub(crate) fn admit_history_bound_scope_variants(
     }
 
     for indices in groups.values() {
+        let without_references = indices
+            .iter()
+            .copied()
+            .filter(|index| super::position::has_no_references(&scopes[*index]))
+            .collect::<Vec<_>>();
+        let left_out = |count: usize| {
+            format!(
+                "{count} duplicate envelope(s) of Position record {} without ordered references were not decoded.",
+                scopes[indices[0]].record_index
+            )
+        };
+        let all_without_references = without_references.len() == indices.len();
+        let referenced;
+        let indices = if without_references.is_empty() || all_without_references {
+            indices
+        } else {
+            superseded
+                .tail_flags
+                .push(left_out(without_references.len()));
+            for index in &without_references {
+                admitted[*index] = false;
+            }
+            referenced = indices
+                .iter()
+                .copied()
+                .filter(|index| admitted[*index])
+                .collect::<Vec<_>>();
+            &referenced
+        };
         let [first, following @ ..] = indices.as_slice() else {
             continue;
         };
@@ -1773,26 +1803,17 @@ pub(crate) fn admit_history_bound_scope_variants(
                 carried_flags.extend(carried.map(|flags| (later, flags)));
                 later
             }
-            _ => {
-                let mut others = indices
-                    .iter()
-                    .copied()
-                    .filter(|index| !super::position::has_no_references(&scopes[*index]));
-                let other = others.next();
-                let left_out = indices.len() - usize::from(other.is_some());
-                if others.next().is_some() || left_out == 0 {
-                    return Err(CodecError::Malformed(
-                        "Design scope record identity has unresolved duplicate envelopes".into(),
-                    ));
-                }
-                superseded.tail_flags.push(format!(
-                    "{left_out} duplicate envelope(s) of Position record {} without ordered references were not decoded: no envelope is selected.",
-                    scopes[*first].record_index
-                ));
+            _ if all_without_references => {
+                superseded.tail_flags.push(left_out(indices.len()));
                 for index in indices {
-                    admitted[*index] = Some(*index) == other;
+                    admitted[*index] = false;
                 }
                 continue;
+            }
+            _ => {
+                return Err(CodecError::Malformed(
+                    "Design scope record identity has unresolved duplicate envelopes".into(),
+                ));
             }
         };
         for index in indices {
