@@ -295,75 +295,21 @@ pub fn walk_entity_versions_until(
     archived_ids: &[i64],
     mut visit: impl FnMut(usize, &BTreeMap<i64, i64>) -> bool,
 ) -> ControlFlow<(), bool> {
-    let mut by_node = crate::brep::FastMap::with_capacity_and_hasher(
-        states.len(),
-        cadmpeg_ir::index::FastBuildHasher::default(),
-    );
-    for (ordinal, state) in states.iter().enumerate() {
-        by_node.insert(state.node_index, ordinal);
-    }
-    if by_node.len() != states.len() {
-        return ControlFlow::Continue(false);
-    }
-    let mut heads = states
-        .iter()
-        .enumerate()
-        .filter(|(_, state)| state.previous_ref.is_none())
-        .map(|(ordinal, _)| ordinal);
-    let Some(mut ordinal) = heads.next() else {
-        return ControlFlow::Continue(false);
-    };
-    if heads.next().is_some() {
-        return ControlFlow::Continue(false);
-    }
-
-    let mut versions = BTreeMap::new();
-    for id in 0..active_count {
-        versions.insert(id, id);
-    }
-    let mut visited = crate::brep::FastSet::with_capacity_and_hasher(
-        states.len(),
-        cadmpeg_ir::index::FastBuildHasher::default(),
-    );
-    loop {
-        let state = &states[ordinal];
-        if !visited.insert(state.node_index) {
-            return ControlFlow::Continue(false);
-        }
-        if !visit(ordinal, &versions) {
-            return ControlFlow::Break(());
-        }
-        for change in &state.changes {
-            match *change {
-                EntityChange::Update { old, new } => {
-                    if !versions.contains_key(&new) || archived_ids.binary_search(&old).is_err() {
-                        return ControlFlow::Continue(false);
-                    }
-                    versions.insert(new, old);
-                }
-                EntityChange::Insert { new } => {
-                    if versions.remove(&new).is_none() {
-                        return ControlFlow::Continue(false);
-                    }
-                }
-                EntityChange::Delete { old } => {
-                    if versions.contains_key(&old) || archived_ids.binary_search(&old).is_err() {
-                        return ControlFlow::Continue(false);
-                    }
-                    versions.insert(old, old);
-                }
+    walk_version_chain::<_, cadmpeg_ir::index::FastBuildHasher>(
+        states,
+        || {
+            (0..active_count)
+                .map(|id| (id, id))
+                .collect::<BTreeMap<_, _>>()
+        },
+        archived_ids,
+        |ordinal, versions| {
+            if visit(ordinal, versions) {
+                ControlFlow::Continue(())
+            } else {
+                ControlFlow::Break(())
             }
-        }
-        let Some(next) = state.next_ref else {
-            break;
-        };
-        let Some(&next_ordinal) = by_node.get(&next) else {
-            return ControlFlow::Continue(false);
-        };
-        ordinal = next_ordinal;
-    }
-    ControlFlow::Continue(
-        visited.len() == states.len() && versions.len() == 1 && versions.get(&0) == Some(&0),
+        },
     )
 }
 
@@ -635,38 +581,17 @@ impl<'a, S: std::hash::BuildHasher + Default> EntityVersionWalker<'a, S> {
             }
             WalkerState::Yielded(prev_ordinal) => {
                 let prev_state = &self.states[prev_ordinal];
-                for change in &prev_state.changes {
-                    match *change {
-                        EntityChange::Update { old, new } => {
-                            if !self.versions.contains_key(new)
-                                || !has_archived_id(self.archived_ids, self.archived_range, old)
-                            {
-                                self.state = WalkerState::Done(false);
-                                return None;
-                            }
-                            self.versions.insert(new, old);
-                        }
-                        EntityChange::Insert { new } => {
-                            if self.versions.remove(new).is_none() {
-                                self.state = WalkerState::Done(false);
-                                return None;
-                            }
-                        }
-                        EntityChange::Delete { old } => {
-                            if self.versions.contains_key(old)
-                                || !has_archived_id(self.archived_ids, self.archived_range, old)
-                            {
-                                self.state = WalkerState::Done(false);
-                                return None;
-                            }
-                            self.versions.insert(old, old);
-                        }
+                for &change in &prev_state.changes {
+                    if !rewind_change(&mut self.versions, change, |id| {
+                        has_archived_id(self.archived_ids, self.archived_range, id)
+                    }) {
+                        self.state = WalkerState::Done(false);
+                        return None;
                     }
                 }
                 let Some(next) = prev_state.next_ref else {
-                    let complete = self.visited_count == self.states.len()
-                        && self.versions.len() == 1
-                        && self.versions.get(0) == Some(0);
+                    let complete =
+                        self.visited_count == self.states.len() && self.versions.is_origin();
                     self.state = WalkerState::Done(complete);
                     return None;
                 };
@@ -729,7 +654,26 @@ pub fn try_walk_entity_versions_hashed<S: std::hash::BuildHasher + Default>(
     states: &[DeltaStateView<'_>],
     active_count: i64,
     archived_ids: &[i64],
-    mut visit: impl FnMut(usize, &HashMap<i64, i64, S>) -> ControlFlow<()>,
+    visit: impl FnMut(usize, &HashMap<i64, i64, S>) -> ControlFlow<()>,
+) -> ControlFlow<(), bool> {
+    let identity = || {
+        let capacity = usize::try_from(active_count).unwrap_or(0);
+        let mut versions = HashMap::<i64, i64, S>::with_capacity_and_hasher(capacity, S::default());
+        for id in 0..active_count {
+            versions.insert(id, id);
+        }
+        versions
+    };
+    walk_version_chain::<_, S>(states, identity, archived_ids, visit)
+}
+
+/// Walk the chain from its unique head, rewinding the map that `identity`
+/// builds. `visit` sees each state's map before that state's changes apply.
+fn walk_version_chain<M: VersionMap, S: std::hash::BuildHasher + Default>(
+    states: &[DeltaStateView<'_>],
+    identity: impl FnOnce() -> M,
+    archived_ids: &[i64],
+    mut visit: impl FnMut(usize, &M) -> ControlFlow<()>,
 ) -> ControlFlow<(), bool> {
     let archived_range = contiguous_archived_range(archived_ids);
     let mut by_node =
@@ -752,11 +696,7 @@ pub fn try_walk_entity_versions_hashed<S: std::hash::BuildHasher + Default>(
         return ControlFlow::Continue(false);
     }
 
-    let initial_cap = usize::try_from(active_count).unwrap_or(0);
-    let mut versions = HashMap::<i64, i64, S>::with_capacity_and_hasher(initial_cap, S::default());
-    for id in 0..active_count {
-        versions.insert(id, id);
-    }
+    let mut versions = identity();
     let mut visited = HashSet::<i64, S>::with_capacity_and_hasher(states.len(), S::default());
     loop {
         let state = &states[ordinal];
@@ -764,29 +704,11 @@ pub fn try_walk_entity_versions_hashed<S: std::hash::BuildHasher + Default>(
             return ControlFlow::Continue(false);
         }
         visit(ordinal, &versions)?;
-        for change in &state.changes {
-            match *change {
-                EntityChange::Update { old, new } => {
-                    if !versions.contains_key(&new)
-                        || !has_archived_id(archived_ids, archived_range, old)
-                    {
-                        return ControlFlow::Continue(false);
-                    }
-                    versions.insert(new, old);
-                }
-                EntityChange::Insert { new } => {
-                    if versions.remove(&new).is_none() {
-                        return ControlFlow::Continue(false);
-                    }
-                }
-                EntityChange::Delete { old } => {
-                    if versions.contains_key(&old)
-                        || !has_archived_id(archived_ids, archived_range, old)
-                    {
-                        return ControlFlow::Continue(false);
-                    }
-                    versions.insert(old, old);
-                }
+        for &change in &state.changes {
+            if !rewind_change(&mut versions, change, |id| {
+                has_archived_id(archived_ids, archived_range, id)
+            }) {
+                return ControlFlow::Continue(false);
             }
         }
         let Some(next) = state.next_ref else {
@@ -797,9 +719,96 @@ pub fn try_walk_entity_versions_hashed<S: std::hash::BuildHasher + Default>(
         };
         ordinal = next_ordinal;
     }
-    ControlFlow::Continue(
-        visited.len() == states.len() && versions.len() == 1 && versions.get(&0) == Some(&0),
-    )
+    ControlFlow::Continue(visited.len() == states.len() && versions.is_origin())
+}
+
+/// A slot-to-record map that a state walk rewinds.
+trait VersionMap {
+    fn contains_slot(&self, slot: i64) -> bool;
+    fn set_slot(&mut self, slot: i64, record: i64);
+    /// Returns whether the slot was live.
+    fn remove_slot(&mut self, slot: i64) -> bool;
+    /// Whether the map is `{0: 0}`.
+    fn is_origin(&self) -> bool;
+}
+
+impl VersionMap for BTreeMap<i64, i64> {
+    fn contains_slot(&self, slot: i64) -> bool {
+        self.contains_key(&slot)
+    }
+
+    fn set_slot(&mut self, slot: i64, record: i64) {
+        self.insert(slot, record);
+    }
+
+    fn remove_slot(&mut self, slot: i64) -> bool {
+        self.remove(&slot).is_some()
+    }
+
+    fn is_origin(&self) -> bool {
+        self.len() == 1 && self.get(&0) == Some(&0)
+    }
+}
+
+impl<S: std::hash::BuildHasher> VersionMap for HashMap<i64, i64, S> {
+    fn contains_slot(&self, slot: i64) -> bool {
+        self.contains_key(&slot)
+    }
+
+    fn set_slot(&mut self, slot: i64, record: i64) {
+        self.insert(slot, record);
+    }
+
+    fn remove_slot(&mut self, slot: i64) -> bool {
+        self.remove(&slot).is_some()
+    }
+
+    fn is_origin(&self) -> bool {
+        self.len() == 1 && self.get(&0) == Some(&0)
+    }
+}
+
+impl VersionMap for SlotVersions {
+    fn contains_slot(&self, slot: i64) -> bool {
+        self.contains_key(slot)
+    }
+
+    fn set_slot(&mut self, slot: i64, record: i64) {
+        self.insert(slot, record);
+    }
+
+    fn remove_slot(&mut self, slot: i64) -> bool {
+        self.remove(slot).is_some()
+    }
+
+    fn is_origin(&self) -> bool {
+        self.len() == 1 && self.get(0) == Some(0)
+    }
+}
+
+/// Undo one bulletin-board change. Returns false when the change contradicts
+/// the map or names a revision that `archived` rejects.
+fn rewind_change(
+    versions: &mut impl VersionMap,
+    change: EntityChange,
+    archived: impl Fn(i64) -> bool,
+) -> bool {
+    match change {
+        EntityChange::Update { old, new } => {
+            if !versions.contains_slot(new) || !archived(old) {
+                return false;
+            }
+            versions.set_slot(new, old);
+        }
+        EntityChange::Insert { new } => return versions.remove_slot(new),
+        EntityChange::Delete { old } => {
+            if versions.contains_slot(old) || !archived(old) {
+                return false;
+            }
+            versions.set_slot(old, old);
+        }
+    }
+    true
 }
 
 /// Framed records of a history stream: the active `RecordTable` and the

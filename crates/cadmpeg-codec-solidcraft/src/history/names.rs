@@ -111,7 +111,7 @@ pub(super) struct FaceCatalog<'a> {
 
 /// The neutral name of a `SolidCraft` face name, when it is one this decoder stores.
 pub(super) fn parse_face(name: &str, catalog: FaceCatalog<'_>) -> Option<TopoName> {
-    let body = strip_tie(name);
+    let body = trailing_tie(name).0;
     if let Some((stem, items)) = peel_qualifiers(body) {
         let mut parsed = parse_face(stem, catalog)?;
         let mut markers = Vec::new();
@@ -248,20 +248,21 @@ fn split_marker(item: &str) -> Option<(u64, SplitSide)> {
     Some((id.parse().ok()?, side))
 }
 
-fn strip_tie(name: &str) -> &str {
+/// Splits the `#<digits>` tie suffix from a topology name.
+pub(crate) fn trailing_tie(name: &str) -> (&str, Option<&str>) {
     let Some(index) = name.rfind('#') else {
-        return name;
+        return (name, None);
     };
     let digits = &name[index + 1..];
     if !digits.is_empty() && digits.bytes().all(|byte| byte.is_ascii_digit()) {
-        &name[..index]
+        (&name[..index], Some(digits))
     } else {
-        name
+        (name, None)
     }
 }
 
 fn peel_qualifiers(name: &str) -> Option<(&str, Vec<&str>)> {
-    let name = strip_tie(name);
+    let name = trailing_tie(name).0;
     if !name.ends_with(']') {
         return None;
     }

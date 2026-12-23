@@ -9,15 +9,15 @@
 
 use crate::kernel_header::RefWidth;
 use crate::nurbs::reader::{
-    construction_marker_positions, is_periodic, marker_at, marker_positions, read_control_points,
-    read_knots, take_tagged_int, BsplineMarker, KnotLayout, ReadPoles3, INT_WIDTHS, LEN_TO_MM,
+    collect_poles, construction_marker_positions, is_periodic, marker_at, marker_positions,
+    read_control_points, read_knots, take_tagged_int, BsplineMarker, KnotLayout, ReadPoles3,
+    INT_WIDTHS, LEN_TO_MM,
 };
 use crate::nurbs::subtypes;
 use crate::nurbs::toks;
 use crate::nurbs::toks::Cur;
 use crate::sab::Token;
 use cadmpeg_ir::geometry::nurbs::{NurbsCurve, NurbsSurface, NurbsSurfaceAxis};
-use cadmpeg_ir::math::Point3;
 
 use crate::nurbs::toks::take_knot_table as knots;
 
@@ -36,22 +36,7 @@ macro_rules! propagate_resource {
 /// Read `count` control points in the marker-selected form, scaling positions to
 /// millimetres. Token-space counterpart of [`read_control_points`].
 fn control_points(cur: &mut Cur<'_>, count: usize, marker: BsplineMarker) -> Option<ReadPoles3> {
-    let mut poles = ReadPoles3::with_capacity(marker.rational(), count);
-    for _ in 0..count {
-        let mut comps = [0.0f64; 4];
-        for comp in comps.iter_mut().take(marker.cp_dims()) {
-            *comp = cur.take_f64()?;
-        }
-        poles.push(
-            Point3::new(
-                comps[0] * LEN_TO_MM,
-                comps[1] * LEN_TO_MM,
-                comps[2] * LEN_TO_MM,
-            ),
-            comps[3],
-        )?;
-    }
-    Some(poles)
+    collect_poles(count, marker, || cur.take_f64())
 }
 
 /// Decode a surface `nubs`/`nurbs` block at token `marker_pos`, returning the

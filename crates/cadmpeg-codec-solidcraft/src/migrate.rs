@@ -167,22 +167,27 @@ fn features(value: &mut Value) -> impl Iterator<Item = &mut Value> {
         .flatten()
 }
 
-/// Format 28: a two-sided extrude follows its direction; an older one
-/// ignored a negative direction, so the step makes it positive.
-fn two_sided_direction(value: &mut Value) {
-    for feature in features(value) {
+/// The extent record of each solid or surface extrude.
+fn extrude_extents(value: &mut Value) -> impl Iterator<Item = &mut Map<String, Value>> {
+    features(value).filter_map(|feature| {
         if !matches!(
             feature.get("type").and_then(Value::as_str),
             Some("extrude" | "surface_extrude")
         ) {
-            continue;
+            return None;
         }
-        if let Some(extent) = feature.get_mut("extent").and_then(Value::as_object_mut) {
-            if extent.get("distance2").is_some_and(|d| !d.is_null())
-                && extent.get("direction").and_then(Value::as_str) == Some("negative")
-            {
-                extent.insert("direction".to_owned(), Value::from("positive"));
-            }
+        feature.get_mut("extent").and_then(Value::as_object_mut)
+    })
+}
+
+/// Format 28: a two-sided extrude follows its direction; an older one
+/// ignored a negative direction, so the step makes it positive.
+fn two_sided_direction(value: &mut Value) {
+    for extent in extrude_extents(value) {
+        if extent.get("distance2").is_some_and(|d| !d.is_null())
+            && extent.get("direction").and_then(Value::as_str) == Some("negative")
+        {
+            extent.insert("direction".to_owned(), Value::from("positive"));
         }
     }
 }
@@ -191,16 +196,7 @@ fn two_sided_direction(value: &mut Value) {
 /// distances stays on its own side; an older one followed the first side
 /// across the sketch plane, which the step marks.
 fn second_follows_first(value: &mut Value) {
-    for feature in features(value) {
-        if !matches!(
-            feature.get("type").and_then(Value::as_str),
-            Some("extrude" | "surface_extrude")
-        ) {
-            continue;
-        }
-        let Some(extent) = feature.get_mut("extent").and_then(Value::as_object_mut) else {
-            continue;
-        };
+    for extent in extrude_extents(value) {
         let plain = extent.get("distance2").is_some_and(|d| !d.is_null())
             && extent.get("to").is_none_or(Value::is_null)
             && extent.get("through_all").and_then(Value::as_bool) != Some(true)

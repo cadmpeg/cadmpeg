@@ -20,7 +20,7 @@ mod constraints;
 mod expr;
 mod fit;
 mod make;
-mod names;
+pub(crate) mod names;
 mod operations;
 mod sketch;
 

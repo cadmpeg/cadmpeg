@@ -115,6 +115,15 @@ impl ReadPoles3 {
 /// Millimetres per ASM model-space length unit (centimetres).
 pub const LEN_TO_MM: f64 = 10.0;
 
+/// A stored ASM model-space location in millimetres.
+pub(crate) fn millimetres(value: [f64; 3]) -> Point3 {
+    Point3::new(
+        value[0] * LEN_TO_MM,
+        value[1] * LEN_TO_MM,
+        value[2] * LEN_TO_MM,
+    )
+}
+
 pub(crate) const NUBS_MARKER: &[u8] = b"\x0d\x04nubs";
 
 const NURBS_MARKER: &[u8] = b"\x0d\x05nurbs";
@@ -382,24 +391,30 @@ pub(super) fn read_control_points(
     count: usize,
     marker: BsplineMarker,
 ) -> Option<ReadPoles3> {
+    collect_poles(count, marker, || {
+        if *b.get(*pos)? != 0x06 {
+            return None;
+        }
+        let value = View::f64_le_at(b, *pos + 1)?;
+        *pos += 9;
+        Some(value)
+    })
+}
+
+/// Collect `count` control points in the marker-selected form from the doubles
+/// that `next` reads, scaling the positions to millimetres.
+pub(super) fn collect_poles(
+    count: usize,
+    marker: BsplineMarker,
+    mut next: impl FnMut() -> Option<f64>,
+) -> Option<ReadPoles3> {
     let mut poles = ReadPoles3::with_capacity(marker.rational(), count);
     for _ in 0..count {
         let mut comps = [0.0f64; 4];
         for comp in comps.iter_mut().take(marker.cp_dims()) {
-            if *b.get(*pos)? != 0x06 {
-                return None;
-            }
-            *comp = View::f64_le_at(b, *pos + 1)?;
-            *pos += 9;
+            *comp = next()?;
         }
-        poles.push(
-            Point3::new(
-                comps[0] * LEN_TO_MM,
-                comps[1] * LEN_TO_MM,
-                comps[2] * LEN_TO_MM,
-            ),
-            comps[3],
-        )?;
+        poles.push(millimetres([comps[0], comps[1], comps[2]]), comps[3])?;
     }
     Some(poles)
 }
@@ -412,6 +427,22 @@ pub(super) fn is_periodic(enum_val: i64) -> bool {
 pub(super) enum Nullable<T> {
     Null,
     Value(T),
+}
+
+/// Read a field that the `sentinel` identifier marks absent and `value` reads
+/// otherwise.
+pub(super) fn decode_nullable<T>(
+    bytes: &[u8],
+    position: &mut usize,
+    sentinel: &str,
+    value: impl FnOnce(&mut usize) -> Option<T>,
+) -> Option<Nullable<T>> {
+    let saved = *position;
+    if take_native_ident(bytes, position).as_deref() == Some(sentinel) {
+        return Some(Nullable::Null);
+    }
+    *position = saved;
+    value(position).map(Nullable::Value)
 }
 
 impl<T> Nullable<T> {
@@ -508,12 +539,7 @@ pub(super) fn take_range_value(bytes: &[u8], position: &mut usize) -> Option<f64
     if matches!(bytes.get(*position), Some(0x0a | 0x0b)) {
         *position += 1;
     }
-    if bytes.get(*position) != Some(&0x06) {
-        return None;
-    }
-    let value = View::f64_le_at(bytes, *position + 1)?;
-    *position += 9;
-    Some(value)
+    take_f64(bytes, position)
 }
 
 pub(super) fn take_optional_range_value(

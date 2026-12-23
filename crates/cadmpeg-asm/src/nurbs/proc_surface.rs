@@ -13,7 +13,7 @@ use crate::nurbs::proc_curve::{
     embedded_surface_with_ranges, optional_embedded_surface_with_bounds, optional_helix_revision,
     EmbeddedSupport,
 };
-use crate::nurbs::reader::{normalized, take_native_ident, Nullable, LEN_TO_MM};
+use crate::nurbs::reader::{decode_nullable, millimetres, normalized, Nullable, LEN_TO_MM};
 use crate::nurbs::toks::{self, Cur, SubtypeTable};
 use crate::nurbs::two_section_skin::ruled_two_section_skin;
 use crate::sab::Token;
@@ -697,14 +697,11 @@ pub(super) fn decode_nullable_embedded_pcurve(
     position: &mut usize,
     int_width: RefWidth,
 ) -> Option<Nullable<PcurveNurbs>> {
-    let saved = *position;
-    if take_native_ident(bytes, position).as_deref() == Some("nullbs") {
-        return Some(Nullable::Null);
-    }
-    *position = saved;
-    let (pcurve, end) = decode_pcurve_block_with_end(bytes, *position, int_width)?;
-    *position = end;
-    Some(Nullable::Value(pcurve))
+    decode_nullable(bytes, position, "nullbs", |position| {
+        let (pcurve, end) = decode_pcurve_block_with_end(bytes, *position, int_width)?;
+        *position = end;
+        Some(pcurve)
+    })
 }
 
 /// Decode a `nullbs`-or-2D-block pcurve slot. Token-space counterpart of
@@ -1973,71 +1970,14 @@ fn revision_loft_section(
     let mut entries = Vec::new();
     for _ in 0..count {
         let parameter = cur.take_f64()?;
-        let member_count = usize::try_from(cur.take_long()?).ok()?;
-        // Each member consumes at least its type-code token.
-        let member_count = bounded_len(
-            cadmpeg_core::decode::u64_from_index(member_count),
-            1,
-            cur.rest().len(),
-        )?;
-        let mut profile = Vec::new();
-        for _ in 0..member_count {
-            let type_code = cur.take_long()?;
-            let curve = embedded_base_curve_resolving_refs(cur, table)?;
-            let endpoints = [
-                cur.take_optional_range_value()?.value(),
-                cur.take_optional_range_value()?.value(),
-            ];
-            let data = match revision_loft_profile_data(
-                ctx,
-                cur,
-                table,
-                type_code,
-                asm_extension_present,
-                endpoints,
-            )? {
-                Ok(data) => data,
-                Err(error) => return Some(Err(error)),
-            };
-            profile.push(EmbeddedLoftProfileMember { curve, data });
-        }
-        let saved = cur.pos();
-        let path_curve = if cur.take_ident() == Some("null_curve") {
-            None
-        } else {
-            cur.set_pos(saved);
-            let curve = embedded_base_curve_resolving_refs(cur, table)?;
-            let endpoints = [
-                cur.take_optional_range_value()?.value(),
-                cur.take_optional_range_value()?.value(),
-            ];
-            Some(EmbeddedRevisionLoftPathCurve {
-                geometry: curve,
-                endpoints,
-            })
+        let (profile, path) = match revision_cl_scale(ctx, cur, table, asm_extension_present)? {
+            Ok(block) => block,
+            Err(error) => return Some(Err(error)),
         };
-        let auxiliary_count = usize::try_from(cur.take_long()?).ok()?;
-        // Each auxiliary consumes at least its curve-block marker token.
-        let auxiliary_count = bounded_len(
-            cadmpeg_core::decode::u64_from_index(auxiliary_count),
-            1,
-            cur.rest().len(),
-        )?;
-        let mut auxiliaries = Vec::new();
-        for _ in 0..auxiliary_count {
-            let (auxiliary, auxiliary_end) = curve_block(cur.toks(), cur.pos())?;
-            cur.set_pos(auxiliary_end);
-            auxiliaries.push(auxiliary);
-        }
-        let flag = cur.take_long()?;
         entries.push(EmbeddedLoftSectionEntry {
             parameter,
             profile,
-            path: EmbeddedLoftPath {
-                layout: EmbeddedLoftPathLayout::Revision(path_curve),
-                auxiliaries,
-                flag,
-            },
+            path,
         });
     }
     Some(Ok(entries))
@@ -2803,11 +2743,7 @@ fn law_expression_resolving(
         "null_law" => Some(Ok(EmbeddedLawExpression::Null)),
         "TRANS" => {
             if matches!(cur.peek(), Some(Token::Vector3(_))) {
-                let mut vectors = [Vector3::new(0.0, 0.0, 0.0); 4];
-                for vector in &mut vectors {
-                    let value = cur.take_vector3()?;
-                    *vector = Vector3::new(value[0], value[1], value[2]);
-                }
+                let vectors: [_; 4] = take_vectors(cur)?;
                 let scale = cur.take_f64()?;
                 let flags = [cur.take_bool()?, cur.take_bool()?, cur.take_bool()?];
                 return Some(Ok(EmbeddedLawExpression::TransformVec {
@@ -3347,11 +3283,7 @@ fn net_spl_sur(
         *parameter = cur.take_f64()?;
     }
     let flag = cur.take_long()?;
-    let mut directions = [Vector3::new(0.0, 0.0, 0.0); 4];
-    for direction in &mut directions {
-        let value = cur.take_vector3()?;
-        *direction = Vector3::new(value[0], value[1], value[2]);
-    }
+    let directions: [_; 4] = take_vectors(&mut cur)?;
     let formulas = [
         propagate_resource!(law_formula(ctx, &mut cur)?),
         propagate_resource!(law_formula(ctx, &mut cur)?),
@@ -3405,11 +3337,7 @@ fn sweep_spl_sur(
         let (spine, spine_end) = curve_block(span, cur.pos())?;
         cur.set_pos(spine_end);
         let secondary_kind = cur.take_enum()?;
-        let mut directions = [Vector3::new(0.0, 0.0, 0.0); 5];
-        for direction in &mut directions {
-            let value = cur.take_vector3()?;
-            *direction = Vector3::new(value[0], value[1], value[2]);
-        }
+        let directions: [_; 5] = take_vectors(&mut cur)?;
         let origin = cur.take_position()?;
         let mut parameters = [0.0; 4];
         for parameter in &mut parameters {
@@ -3458,11 +3386,7 @@ fn sweep_spl_sur(
             point[1] * LEN_TO_MM,
             point[2] * LEN_TO_MM,
         );
-        let mut directions = [Vector3::new(0.0, 0.0, 0.0); 3];
-        for direction in &mut directions {
-            let value = cur.take_vector3()?;
-            *direction = Vector3::new(value[0], value[1], value[2]);
-        }
+        let directions: [_; 3] = take_vectors(&mut cur)?;
         if matches!(cur.peek(), Some(Token::Long(_))) {
             let branch = cur.take_long()?;
             let trajectory_flag = cur.take_bool()?;
@@ -3653,11 +3577,7 @@ fn revision_sweep_sur(
         point[1] * LEN_TO_MM,
         point[2] * LEN_TO_MM,
     );
-    let mut directions = [Vector3::new(0.0, 0.0, 0.0); 3];
-    for direction in &mut directions {
-        let value = cur.take_vector3()?;
-        *direction = Vector3::new(value[0], value[1], value[2]);
-    }
+    let directions: [_; 3] = take_vectors(&mut cur)?;
     let (profile, tail, path_endpoints) = if matches!(cur.peek(), Some(Token::Str(_))) {
         let first_law = propagate_resource!(sweep_law_expression(ctx, &mut cur)?);
         let first_mode = cur.take_long()?;
@@ -4574,18 +4494,10 @@ pub(crate) fn copy_revision_discontinuities(source: &[Vec<f64>; 6]) -> [Vec<f64>
 fn deformable_surface_frame(
     cur: &mut Cur<'_>,
 ) -> Option<cadmpeg_ir::geometry::deformable_surfaces::DeformableSurfaceFrame> {
-    let mut leading_vectors = [Vector3::new(0.0, 0.0, 0.0); 4];
-    for vector in &mut leading_vectors {
-        let value = cur.take_vector3()?;
-        *vector = Vector3::new(value[0], value[1], value[2]);
-    }
+    let leading_vectors: [_; 4] = take_vectors(cur)?;
     let leading_parameter = cur.take_f64()?;
     let leading_flags = [cur.take_bool()?, cur.take_bool()?, cur.take_bool()?];
-    let mut secondary_vectors = [Vector3::new(0.0, 0.0, 0.0); 3];
-    for vector in &mut secondary_vectors {
-        let value = cur.take_vector3()?;
-        *vector = Vector3::new(value[0], value[1], value[2]);
-    }
+    let secondary_vectors: [_; 3] = take_vectors(cur)?;
     let secondary_parameter = cur.take_f64()?;
     let secondary_flags = [cur.take_bool()?, cur.take_bool()?];
     let point = cur.take_position()?;
@@ -4604,11 +4516,7 @@ fn deformable_surface_frame(
             secondary_vectors,
             secondary_parameter,
             secondary_flags,
-            point: Point3::new(
-                point[0] * LEN_TO_MM,
-                point[1] * LEN_TO_MM,
-                point[2] * LEN_TO_MM,
-            ),
+            point: millimetres(point),
             trailing_flags,
         },
     )
@@ -4617,11 +4525,7 @@ fn deformable_surface_frame(
 fn deformable_vector_frame(
     cur: &mut Cur<'_>,
 ) -> Option<cadmpeg_ir::geometry::deformable_surfaces::DeformableVectorFrame> {
-    let mut vectors = [Vector3::new(0.0, 0.0, 0.0); 4];
-    for vector in &mut vectors {
-        let value = cur.take_vector3()?;
-        *vector = Vector3::new(value[0], value[1], value[2]);
-    }
+    let vectors: [_; 4] = take_vectors(cur)?;
     Some(
         cadmpeg_ir::geometry::deformable_surfaces::DeformableVectorFrame {
             vectors,
@@ -4631,27 +4535,24 @@ fn deformable_vector_frame(
     )
 }
 
+fn take_vectors<const N: usize>(cur: &mut Cur<'_>) -> Option<[Vector3; N]> {
+    let mut vectors = [Vector3::new(0.0, 0.0, 0.0); N];
+    for vector in &mut vectors {
+        let value = cur.take_vector3()?;
+        *vector = Vector3::new(value[0], value[1], value[2]);
+    }
+    Some(vectors)
+}
+
 fn revision_deformable_mode3(
     cur: &mut Cur<'_>,
 ) -> Option<cadmpeg_ir::geometry::deformable_surfaces::DeformableSurfaceData> {
-    let mut leading_vectors = [Vector3::new(0.0, 0.0, 0.0); 4];
-    for vector in &mut leading_vectors {
-        let value = cur.take_vector3()?;
-        *vector = Vector3::new(value[0], value[1], value[2]);
-    }
+    let leading_vectors: [_; 4] = take_vectors(cur)?;
     let leading_parameter = cur.take_f64()?;
     let leading_flags = [cur.take_bool()?, cur.take_bool()?, cur.take_bool()?];
     let point = cur.take_position()?;
-    let trailing_point = Point3::new(
-        point[0] * LEN_TO_MM,
-        point[1] * LEN_TO_MM,
-        point[2] * LEN_TO_MM,
-    );
-    let mut trailing_vectors = [Vector3::new(0.0, 0.0, 0.0); 2];
-    for vector in &mut trailing_vectors {
-        let value = cur.take_vector3()?;
-        *vector = Vector3::new(value[0], value[1], value[2]);
-    }
+    let trailing_point = millimetres(point);
+    let trailing_vectors: [_; 2] = take_vectors(cur)?;
     let frame_parameter = cur.take_f64()?;
     let frame_flags = [cur.take_bool()?, cur.take_bool()?];
     let parameters = [cur.take_f64()?, cur.take_f64()?, cur.take_f64()?];
@@ -4730,11 +4631,7 @@ fn defm_spl_sur(toks: &[Token]) -> Option<DecodedProceduralSurface> {
             let second_parameter = cur.take_f64()?;
             let (curve, curve_end) = curve_block(span, cur.pos())?;
             cur.set_pos(curve_end);
-            let mut vectors = [Vector3::new(0.0, 0.0, 0.0); 4];
-            for vector in &mut vectors {
-                let value = cur.take_vector3()?;
-                *vector = Vector3::new(value[0], value[1], value[2]);
-            }
+            let vectors: [_; 4] = take_vectors(&mut cur)?;
             let frame_parameter = cur.take_f64()?;
             let flags = [cur.take_bool()?, cur.take_bool()?, cur.take_bool()?];
             let count = usize::try_from(cur.take_long()?).ok()?;
@@ -4757,11 +4654,7 @@ fn defm_spl_sur(toks: &[Token]) -> Option<DecodedProceduralSurface> {
             }
         }
         6 => {
-            let mut leading_vectors = [Vector3::new(0.0, 0.0, 0.0); 4];
-            for vector in &mut leading_vectors {
-                let value = cur.take_vector3()?;
-                *vector = Vector3::new(value[0], value[1], value[2]);
-            }
+            let leading_vectors: [_; 4] = take_vectors(&mut cur)?;
             let leading_parameter = cur.take_f64()?;
             let leading_flags = [cur.take_bool()?, cur.take_bool()?, cur.take_bool()?];
             let selector = cur.take_long()?;
@@ -4796,11 +4689,7 @@ fn defm_spl_sur(toks: &[Token]) -> Option<DecodedProceduralSurface> {
             }
         }
         8 => {
-            let mut vectors = [Vector3::new(0.0, 0.0, 0.0); 4];
-            for vector in &mut vectors {
-                let value = cur.take_vector3()?;
-                *vector = Vector3::new(value[0], value[1], value[2]);
-            }
+            let vectors: [_; 4] = take_vectors(&mut cur)?;
             EmbeddedDeformableSurfaceData::Resolved(DeformableSurfaceData::Minimal {
                 vectors,
                 selector: cur.take_long()?,

@@ -41,7 +41,7 @@ use serde_json::{Map, Value};
 
 use super::make;
 use super::malformed;
-use super::sketch::{cross, dot, V3};
+use super::sketch::{self, cross, dot, V3};
 use crate::loss::SolidcraftLossCode;
 
 /// How far from zero a frame axis may be and still be absent.
@@ -126,14 +126,6 @@ fn rows(matrix: &Value) -> Option<[[f64; 4]; 3]> {
     Some([0, 1, 2].map(|row| [x[row], y[row], z[row], t[row]]))
 }
 
-fn vector(value: Option<&Value>) -> Option<V3> {
-    let items = value?.as_array()?;
-    let [x, y, z] = items.as_slice() else {
-        return None;
-    };
-    Some([x.as_f64()?, y.as_f64()?, z.as_f64()?])
-}
-
 fn unit(v: V3) -> Option<V3> {
     let norm = dot(v, v).sqrt();
     (norm.is_finite() && norm > AXIS_EPSILON).then(|| v.map(|c| c / norm))
@@ -171,14 +163,14 @@ fn snap_frame(origin: &Value) -> Option<Snap> {
     let snap = origin.get("snap")?;
     match snap.get("type")?.as_str()? {
         "frame" => frame(
-            vector(snap.get("origin"))?,
-            vector(snap.get("z"))?,
-            vector(snap.get("x")),
+            sketch::direction(snap.get("origin"))?,
+            sketch::direction(snap.get("z"))?,
+            sketch::direction(snap.get("x")),
         ),
         "point" => frame(
-            vector(snap.get("point"))?,
-            vector(snap.get("z")).unwrap_or([0.0, 0.0, 1.0]),
-            vector(snap.get("x")),
+            sketch::direction(snap.get("point"))?,
+            sketch::direction(snap.get("z")).unwrap_or([0.0, 0.0, 1.0]),
+            sketch::direction(snap.get("x")),
         ),
         _ => None,
     }

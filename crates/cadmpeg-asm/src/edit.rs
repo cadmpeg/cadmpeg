@@ -212,6 +212,22 @@ impl AsmEditSet {
         Self::required_payload_field_at(bytes, record, self.ref_width, index, tag)
     }
 
+    /// Locate the value token of one payload field.
+    fn payload_field(
+        bytes: &[u8],
+        record: &Record,
+        ref_width: RefWidth,
+        index: usize,
+    ) -> Result<(usize, sab::Token), CodecError> {
+        sab::payload_token(bytes, record, ref_width, index).ok_or_else(|| {
+            CodecError::malformed(format_args!(
+                "{} record {} lacks payload field {index}",
+                record.head(),
+                record.index
+            ))
+        })
+    }
+
     /// Locate a payload value token with an explicit stream integer width.
     pub fn required_payload_field_at(
         bytes: &[u8],
@@ -220,13 +236,7 @@ impl AsmEditSet {
         index: usize,
         tag: u8,
     ) -> Result<usize, CodecError> {
-        let (offset, _) = sab::payload_token(bytes, record, ref_width, index).ok_or_else(|| {
-            CodecError::malformed(format_args!(
-                "{} record {} lacks payload field {index}",
-                record.head(),
-                record.index
-            ))
-        })?;
+        let (offset, _) = Self::payload_field(bytes, record, ref_width, index)?;
         if bytes.get(offset) != Some(&tag) {
             return Err(CodecError::malformed(format_args!(
                 "{} record {} payload field {index} is not tag {tag:#04x}",
@@ -244,14 +254,7 @@ impl AsmEditSet {
         record: &Record,
         index: usize,
     ) -> Result<(usize, f64), CodecError> {
-        let (offset, token) =
-            sab::payload_token(bytes, record, self.ref_width, index).ok_or_else(|| {
-                CodecError::malformed(format_args!(
-                    "{} record {} lacks payload field {index}",
-                    record.head(),
-                    record.index
-                ))
-            })?;
+        let (offset, token) = Self::payload_field(bytes, record, self.ref_width, index)?;
         let sab::Token::Double(value) = token else {
             return Err(CodecError::malformed(format_args!(
                 "{} record {} payload field {index} is not tag 0x06",
@@ -269,14 +272,7 @@ impl AsmEditSet {
         record: &Record,
         index: usize,
     ) -> Result<(usize, [f64; 3]), CodecError> {
-        let (offset, token) =
-            sab::payload_token(bytes, record, self.ref_width, index).ok_or_else(|| {
-                CodecError::malformed(format_args!(
-                    "{} record {} lacks payload field {index}",
-                    record.head(),
-                    record.index
-                ))
-            })?;
+        let (offset, token) = Self::payload_field(bytes, record, self.ref_width, index)?;
         let sab::Token::Vector3(value) = token else {
             return Err(CodecError::malformed(format_args!(
                 "{} record {} payload field {index} is not tag 0x14",
@@ -308,14 +304,7 @@ impl AsmEditSet {
         index: usize,
         sense: Sense,
     ) -> Result<(), CodecError> {
-        let (offset, _) =
-            sab::payload_token(bytes, record, self.ref_width, index).ok_or_else(|| {
-                CodecError::malformed(format_args!(
-                    "{} record {} lacks payload field {index}",
-                    record.head(),
-                    record.index
-                ))
-            })?;
+        let (offset, _) = Self::payload_field(bytes, record, self.ref_width, index)?;
         if !matches!(bytes.get(offset), Some(0x0a | 0x0b)) {
             return Err(CodecError::malformed(format_args!(
                 "{} record {} payload field {index} is not a sense token",
@@ -920,24 +909,14 @@ impl AsmEditSet {
         record: &Record,
         tolerance: f64,
     ) -> Result<(), CodecError> {
-        let record_bytes = record.bytes_in(bytes)?;
-        let layout = crate::nurbs::core::final_surface_patch_layout(record_bytes, self.ref_width)
-            .ok_or_else(|| {
-            CodecError::malformed(format_args!(
-                "spline record {} has no solved surface cache",
-                record.index
-            ))
-        })?;
-        if record_bytes.get(layout.end()) != Some(&0x06) {
-            return Err(CodecError::NotImplemented(format!(
-                "spline record {} has no writable fit-tolerance carrier",
-                record.index
-            )));
-        }
-        Self::patch_f64_payload(
+        let layout =
+            crate::nurbs::core::final_surface_patch_layout(record.bytes_in(bytes)?, self.ref_width);
+        Self::patch_cache_fit(
             bytes,
-            record.offset + layout.end() + 1,
-            tolerance / LEN_TO_MM,
+            record,
+            layout.map(|layout| layout.end()),
+            ("spline", "surface"),
+            tolerance,
         )
     }
 
@@ -948,25 +927,39 @@ impl AsmEditSet {
         record: &Record,
         tolerance: f64,
     ) -> Result<(), CodecError> {
-        let record_bytes = record.bytes_in(bytes)?;
-        let layout = crate::nurbs::core::final_curve_patch_layout(record_bytes, self.ref_width)
-            .ok_or_else(|| {
-                CodecError::malformed(format_args!(
-                    "intcurve record {} has no solved curve cache",
-                    record.index
-                ))
-            })?;
-        if record_bytes.get(layout.end()) != Some(&0x06) {
+        let layout =
+            crate::nurbs::core::final_curve_patch_layout(record.bytes_in(bytes)?, self.ref_width);
+        Self::patch_cache_fit(
+            bytes,
+            record,
+            layout.map(|layout| layout.end()),
+            ("intcurve", "curve"),
+            tolerance,
+        )
+    }
+
+    /// Write the fit tolerance that follows a solved cache ending at
+    /// `cache_end`.
+    fn patch_cache_fit(
+        bytes: &mut [u8],
+        record: &Record,
+        cache_end: Option<usize>,
+        (head, cache): (&str, &str),
+        tolerance: f64,
+    ) -> Result<(), CodecError> {
+        let end = cache_end.ok_or_else(|| {
+            CodecError::malformed(format_args!(
+                "{head} record {} has no solved {cache} cache",
+                record.index
+            ))
+        })?;
+        if record.bytes_in(bytes)?.get(end) != Some(&0x06) {
             return Err(CodecError::NotImplemented(format!(
-                "intcurve record {} has no writable fit-tolerance carrier",
+                "{head} record {} has no writable fit-tolerance carrier",
                 record.index
             )));
         }
-        Self::patch_f64_payload(
-            bytes,
-            record.offset + layout.end() + 1,
-            tolerance / LEN_TO_MM,
-        )
+        Self::patch_f64_payload(bytes, record.offset + end + 1, tolerance / LEN_TO_MM)
     }
 
     /// Apply a homogeneous transform to one ASM transform record.

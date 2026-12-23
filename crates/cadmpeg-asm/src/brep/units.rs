@@ -658,13 +658,12 @@ impl TraceSummary {
     }
 }
 
-fn stats_add(dst: &mut Stats, src: &Stats) {
-    dst.mesh_surface_faces += src.mesh_surface_faces;
-    dst.nurbs_surfaces += src.nurbs_surfaces;
-    dst.nurbs_curves += src.nurbs_curves;
-    dst.partial_procedural_supports += src.partial_procedural_supports;
-    dst.helix_axes_assumed += src.helix_axes_assumed;
-    for (target, source) in [
+/// One per-kind count map and the map of the same kind that changes it.
+type KindCounts<'a> = (&'a mut BTreeMap<String, usize>, &'a BTreeMap<String, usize>);
+
+/// The per-kind count maps of `dst`, each with the same map of `src`.
+fn kind_counts<'a>(dst: &'a mut Stats, src: &'a Stats) -> [KindCounts<'a>; 5] {
+    [
         (
             &mut dst.missing_face_surface_kinds,
             &src.missing_face_surface_kinds,
@@ -673,7 +672,16 @@ fn stats_add(dst: &mut Stats, src: &Stats) {
         (&mut dst.procedural_curve_kinds, &src.procedural_curve_kinds),
         (&mut dst.undecoded_pcurve_kinds, &src.undecoded_pcurve_kinds),
         (&mut dst.other_record_kinds, &src.other_record_kinds),
-    ] {
+    ]
+}
+
+fn stats_add(dst: &mut Stats, src: &Stats) {
+    dst.mesh_surface_faces += src.mesh_surface_faces;
+    dst.nurbs_surfaces += src.nurbs_surfaces;
+    dst.nurbs_curves += src.nurbs_curves;
+    dst.partial_procedural_supports += src.partial_procedural_supports;
+    dst.helix_axes_assumed += src.helix_axes_assumed;
+    for (target, source) in kind_counts(dst, src) {
         for (kind, count) in source {
             *target.entry(kind.clone()).or_default() += count;
         }
@@ -686,16 +694,7 @@ fn stats_sub(dst: &mut Stats, src: &Stats) {
     dst.nurbs_curves -= src.nurbs_curves;
     dst.partial_procedural_supports -= src.partial_procedural_supports;
     dst.helix_axes_assumed -= src.helix_axes_assumed;
-    for (target, source) in [
-        (
-            &mut dst.missing_face_surface_kinds,
-            &src.missing_face_surface_kinds,
-        ),
-        (&mut dst.unknown_surface_kinds, &src.unknown_surface_kinds),
-        (&mut dst.procedural_curve_kinds, &src.procedural_curve_kinds),
-        (&mut dst.undecoded_pcurve_kinds, &src.undecoded_pcurve_kinds),
-        (&mut dst.other_record_kinds, &src.other_record_kinds),
-    ] {
+    for (target, source) in kind_counts(dst, src) {
         for (kind, count) in source {
             if let std::collections::btree_map::Entry::Occupied(mut entry) =
                 target.entry(kind.clone())

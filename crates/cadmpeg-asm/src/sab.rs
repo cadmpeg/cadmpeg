@@ -529,16 +529,7 @@ impl TokenSlice {
         if tokens.is_empty() {
             return Self::empty();
         }
-        let Ok(len) = u32::try_from(tokens.len()) else {
-            return Self::empty();
-        };
-        let flags = Self::compute_flags(&tokens);
-        Self {
-            slab: Arc::from(tokens),
-            start: 0,
-            len,
-            flags,
-        }
+        Self::from(Arc::<[Token]>::from(tokens))
     }
 
     /// Return the underlying slice of tokens.
@@ -664,16 +655,7 @@ impl From<&[Token]> for TokenSlice {
         if tokens.is_empty() {
             return Self::empty();
         }
-        let Ok(len) = u32::try_from(tokens.len()) else {
-            return Self::empty();
-        };
-        let flags = Self::compute_flags(tokens);
-        Self {
-            slab: Arc::from(tokens),
-            start: 0,
-            len,
-            flags,
-        }
+        Self::from(Arc::<[Token]>::from(tokens))
     }
 }
 

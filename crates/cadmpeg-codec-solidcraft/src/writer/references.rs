@@ -5,6 +5,7 @@ use std::cell::OnceCell;
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::lower::{Lineage, ProducerMeta};
+use crate::history::names::trailing_tie;
 use cadmpeg_core::{json, CodecError};
 use cadmpeg_ir::design::construction::FrameValue;
 use cadmpeg_ir::design::names::{GenerationRole, Generator, NameKind, SplitSide, TopoName};
@@ -604,18 +605,6 @@ fn qualify_piece(parent: &str, marker: &str) -> Result<String, CodecError> {
         Some(tie) => format!("{qualified}#{tie}"),
         None => qualified,
     })
-}
-
-fn trailing_tie(name: &str) -> (&str, Option<&str>) {
-    let Some(index) = name.rfind('#') else {
-        return (name, None);
-    };
-    let digits = &name[index + 1..];
-    if !digits.is_empty() && digits.bytes().all(|byte| byte.is_ascii_digit()) {
-        (&name[..index], Some(digits))
-    } else {
-        (name, None)
-    }
 }
 
 fn piece_qualifiers(name: &str) -> Result<Option<(&str, Vec<&str>)>, CodecError> {
