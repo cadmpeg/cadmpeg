@@ -533,18 +533,14 @@ fn presetless_assignment_matches_only_its_visual_guid() {
     };
 
     assert!(
-        super::appearance_for_assignment(std::slice::from_ref(&appearance), &assignment)
-            .expect("valid preset-less assignment")
-            .is_none()
+        super::appearance_for_assignment(std::slice::from_ref(&appearance), &assignment).is_none()
     );
 
     assignment.visual_guid =
         crate::records::references::DesignVisualToken::try_from(appearance_guid.to_owned())
             .unwrap();
     assert!(
-        super::appearance_for_assignment(std::slice::from_ref(&appearance), &assignment)
-            .expect("exact visual-token assignment")
-            .is_some()
+        super::appearance_for_assignment(std::slice::from_ref(&appearance), &assignment).is_some()
     );
 
     assignment.visual_guid = crate::records::references::DesignVisualToken::try_from(
@@ -557,9 +553,7 @@ fn presetless_assignment_matches_only_its_visual_guid() {
     });
     appearance.name = Some("Prism-017".into());
     assert!(
-        super::appearance_for_assignment(std::slice::from_ref(&appearance), &assignment)
-            .expect("present preset-name fallback")
-            .is_some()
+        super::appearance_for_assignment(std::slice::from_ref(&appearance), &assignment).is_some()
     );
 }
 
@@ -592,7 +586,6 @@ fn complete_visual_token_selects_one_revision_record() {
                 .unwrap(),
             None,
         )
-        .expect("unique complete visual token")
         .expect("revised appearance exists");
     assert_eq!(selected.id.as_str(), "f3d:test:appearance#revised");
 
@@ -600,15 +593,14 @@ fn complete_visual_token_selects_one_revision_record() {
         appearance("f3d:test:appearance#first", revised_token),
         appearance("f3d:test:appearance#second", revised_token),
     ];
-    assert!(matches!(
-        super::AppearanceIndex::new(&duplicates).visual_token(
+    assert!(super::AppearanceIndex::new(&duplicates)
+        .visual_token(
             &duplicates,
             &crate::records::references::DesignVisualToken::try_from(revised_token.to_owned())
                 .unwrap(),
             None
-        ),
-        Err(cadmpeg_core::CodecError::Malformed(_))
-    ));
+        )
+        .is_none());
 }
 
 #[test]
@@ -631,17 +623,76 @@ fn visual_preset_fallback_requires_one_content() {
         appearance("f3d:test:appearance#second", "PrismMetalSchema"),
     ];
 
-    assert!(matches!(
-        super::AppearanceIndex::new(&appearances).visual_token(
+    assert!(super::AppearanceIndex::new(&appearances)
+        .visual_token(
             &appearances,
             &crate::records::references::DesignVisualToken::try_from(
                 "11111111-2222-3333-4444-555555555555".to_owned()
             )
             .unwrap(),
             Some("Prism-017"),
-        ),
-        Ok(None)
+        )
+        .is_none());
+}
+
+#[test]
+fn equal_content_covers_each_stated_value_and_no_texture_identifier() {
+    let texture = |guid: &str, path: &str| {
+        cadmpeg_core::serde_erase::json::from_value::<cadmpeg_ir::appearance::TextureRef>(
+            cadmpeg_core::json!({
+                "asset_guid": {"kind": "guid", "value": guid},
+                "slot": "generic_diffuse",
+                "schema": "UnifiedBitmapSchema",
+                "paths": [path],
+                "mapping": {}
+            }),
+        )
+        .unwrap()
+    };
+    let first = cadmpeg_ir::appearance::Appearance {
+        id: cadmpeg_ir::ids::AppearanceId::mint("f3d:test:appearance#first").unwrap(),
+        name: Some("Prism-017".into()),
+        asset_guid: Some("first".into()),
+        library_id: None,
+        visual_guid: None,
+        physical_token: None,
+        schema: None,
+        category: None,
+        base_color: None,
+        properties: std::collections::BTreeMap::new(),
+        textures: vec![texture("11111111-2222-3333-4444-555555555501", "a.png")],
+    };
+    let changed = |change: &dyn Fn(&mut cadmpeg_ir::appearance::Appearance)| {
+        let mut second = first.clone();
+        second.id = cadmpeg_ir::ids::AppearanceId::mint("f3d:test:appearance#second").unwrap();
+        second.asset_guid = Some("second".into());
+        change(&mut second);
+        super::same_content(&first, &second)
+    };
+    assert!(changed(&|_| {}));
+    assert!(changed(&|second| {
+        second.textures = vec![texture("11111111-2222-3333-4444-555555555502", "a.png")];
+    }));
+    assert!(!changed(&|second| {
+        second.textures = vec![texture("11111111-2222-3333-4444-555555555501", "b.png")];
+    }));
+    assert!(!changed(&|second| second.textures.clear()));
+    assert!(!changed(
+        &|second| second.library_id = Some("library".into())
     ));
+    assert!(!changed(
+        &|second| second.schema = Some("GenericSchema".into())
+    ));
+    assert!(!changed(&|second| second.category = Some("Metal".into())));
+    assert!(!changed(&|second| {
+        second.base_color = cadmpeg_ir::topology::Color::new(0.0, 0.0, 0.0, 1.0);
+    }));
+    assert!(!changed(&|second| {
+        second.properties.insert(
+            "surface_roughness".to_owned().try_into().unwrap(),
+            0.5_f64.try_into().unwrap(),
+        );
+    }));
 }
 
 #[test]

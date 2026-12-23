@@ -6822,7 +6822,7 @@ pub(crate) fn resolve_face_appearance_bindings(
             continue;
         };
         let appearance = if let Some(token) = assignment.visual_guid {
-            appearance_index.visual_token(&ir.model.appearances, token, None)?
+            appearance_index.visual_token(&ir.model.appearances, token, None)
         } else {
             losses.push(F3dLossCode::FaceAppearanceAmbiguous.note(format!(
                 "{} face(s) share a material GUID with distinct visual tokens; \

@@ -993,6 +993,98 @@ fn an_owner_of_an_earlier_type_version_joins_through_the_snapshot_maps() {
     }
 }
 
+/// The presentation reader does not read the first physical-material token, so
+/// no material envelope joins that owner.
+#[test]
+fn an_owner_without_a_read_envelope_in_two_snapshot_pairs_is_unresolved() {
+    let decode = |pairs: &[(u64, u64)], phys_token| {
+        crate::test_support::native_fixture::decode_full(&synthetic_rgba_f3d_with_maps(
+            &RgbaBodyMaps {
+                modern: None,
+                snapshot: Some(pairs),
+                edited_base_feature: None,
+                hidden: None,
+            },
+            &[RgbaOwnerSpec {
+                entity: 985,
+                rgba: [0.2, 0.4, 0.6, 1.0],
+                phys_guid: "22222222-2222-3333-4444-555555555521",
+                phys_token,
+                body_name: "Plate",
+                visual_guid: "11111111-2222-3333-4444-555555555521",
+            }],
+            &synthetic_rgba_protein_zip(&[], &[]),
+        ))
+    };
+    let single = decode(&[(42, 985)], "Material-018");
+    assert!(f3d_native(single.ir())
+        .design_material_assignments
+        .is_empty());
+    assert_eq!(owner_losses(&single), 0);
+    for phys_token in ["Material-018", "PrismMaterial-018"] {
+        assert_eq!(
+            owner_losses(&decode(&[(42, 985), (43, 985)], phys_token)),
+            1,
+            "{phys_token}"
+        );
+    }
+}
+
+/// Two appearance records have the visual token of the owner when the case of
+/// its letters is left out.
+#[test]
+fn of_two_records_that_differ_in_case_the_token_selects_the_one_of_its_case() {
+    let lower = "aaaaaaaa-2222-3333-4444-555555555541";
+    let upper = "AAAAAAAA-2222-3333-4444-555555555541";
+    let mixed = "AAAAaaaa-2222-3333-4444-555555555541";
+    let protein = synthetic_rgba_protein_zip(
+        &[
+            (lower, "Steel Satin", [0.2, 0.4, 0.6, 1.0]),
+            (upper, "Aluminum Blue", [0.8, 0.3, 0.1, 1.0]),
+        ],
+        &[],
+    );
+    for (visual, selected) in [
+        (lower, Some("Steel Satin")),
+        (upper, Some("Aluminum Blue")),
+        (mixed, None),
+    ] {
+        let archive = synthetic_rgba_f3d_with_maps(
+            &RgbaBodyMaps {
+                modern: None,
+                snapshot: Some(&[(42, 985)]),
+                edited_base_feature: None,
+                hidden: None,
+            },
+            &[RgbaOwnerSpec {
+                entity: 985,
+                rgba: [0.2, 0.4, 0.6, 1.0],
+                phys_guid: "22222222-2222-3333-4444-555555555541",
+                phys_token: "PrismMaterial-018",
+                body_name: "Plate",
+                visual_guid: visual,
+            }],
+            &protein,
+        );
+        let result = crate::test_support::native_fixture::decode_full(&archive);
+        let model = &result.ir().model;
+        let shown = model.appearance_bindings.first().map(|binding| {
+            model
+                .appearances
+                .iter()
+                .find(|appearance| appearance.id == binding.appearance)
+                .and_then(|appearance| appearance.name.as_deref())
+                .unwrap()
+        });
+        assert_eq!(shown, selected, "{visual}");
+        assert_eq!(
+            unread_losses(&result.report().losses),
+            usize::from(selected.is_none()),
+            "{visual}"
+        );
+    }
+}
+
 fn unread_losses(losses: &[cadmpeg_ir::report::loss::LossNote]) -> usize {
     losses
         .iter()
@@ -1025,6 +1117,22 @@ fn an_ambiguous_preset_of_an_owner_without_a_body_charges_no_unread_appearance()
     assert_eq!(unread_losses(&materials.losses), 0);
 }
 
+#[test]
+fn a_face_entry_with_an_ambiguous_preset_and_no_colour_charges_the_unread_appearance() {
+    let red = cadmpeg_ir::topology::Color::new(1.0, 0.0, 0.0, 1.0);
+    for (color, unread) in [(None, 1), (red, 0)] {
+        let face = crate::materials::FaceAppearanceAssignment {
+            face_guid: "33333333-2222-3333-4444-555555555531".to_owned(),
+            visual_guid: PRESET_VISUAL.to_owned().try_into().unwrap(),
+            color,
+        };
+        let materials =
+            materials_with_a_preset_and_faces([0.8, 0.3, 0.1, 1.0], &[(44, 985)], &[face]);
+        assert!(materials.bindings.is_empty());
+        assert_eq!(unread_losses(&materials.losses), unread);
+    }
+}
+
 const PRESET_VISUAL: &str = "11111111-2222-3333-4444-555555555531";
 
 fn bound_appearance(
@@ -1042,6 +1150,14 @@ fn bound_appearance(
 fn materials_with_a_preset_of_two_records(
     second: [f64; 4],
     pairs: &[(u64, u64)],
+) -> crate::materials::DecodedMaterials {
+    materials_with_a_preset_and_faces(second, pairs, &[])
+}
+
+fn materials_with_a_preset_and_faces(
+    second: [f64; 4],
+    pairs: &[(u64, u64)],
+    faces: &[crate::materials::FaceAppearanceAssignment],
 ) -> crate::materials::DecodedMaterials {
     let visual = PRESET_VISUAL;
     let protein = synthetic_rgba_protein_zip(
@@ -1076,7 +1192,8 @@ fn materials_with_a_preset_of_two_records(
     let bindings = f3d_native(decoded.ir()).design_body_bindings.clone();
     with_scan(&archive, |scan| {
         let ctx = cadmpeg_core::decode::test_support::service_decode_context();
-        let assets = crate::materials::decode_assets(&ctx, scan).unwrap();
+        let mut assets = crate::materials::decode_assets(&ctx, scan).unwrap();
+        assets.face_assignments.extend_from_slice(faces);
         let mut assignments = assets.design_assignments().unwrap();
         assert_eq!(assignments.len(), 1);
         assignments[0].visual_preset = Some(crate::records::identity::RecordedValue {
