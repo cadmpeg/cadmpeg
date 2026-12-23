@@ -40,21 +40,7 @@ pub(crate) const INTERSECTION_FUNCTION: &str = "JMIntersectionCurveAssocFunc";
 const ALL_FACES_NAME: &[u8] = b"JMGetAllFacesOfFeature\0";
 
 fn function_end(bytes: &[u8]) -> Option<usize> {
-    let name = b"JMOffsetSurfaceAssocFunc\0";
-    let mut ends = bytes
-        .windows(name.len())
-        .enumerate()
-        .filter_map(|(at, value)| {
-            (value == name
-                && at
-                    .checked_sub(4)
-                    .and_then(|start| View::u32_le_at(bytes, start))
-                    .and_then(|count| usize::try_from(count).ok())
-                    == Some(name.len()))
-            .then_some(at + name.len())
-        });
-    let end = ends.next()?;
-    ends.next().is_none().then_some(end)
+    counted_name_end(bytes, b"JMOffsetSurfaceAssocFunc\0")
 }
 
 fn read_offset(
