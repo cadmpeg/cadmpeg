@@ -3163,6 +3163,9 @@ A circular body pattern can write a counted end after its display objects. The e
 - `moCompEdge_c` names an edge by the hops of its `moEdgeRef_c`: the two faces beside it, then the faces at its ends.
 - `moCompVertex_c` names a vertex by the hops of its `moVertexRef_c`, the faces that meet at it.
 - `moCompSketchEntHandle_c` with an `sgPointHandle` names a point of the sketch of its feature number. The reference holds the point after the handle block of the component, as three little-endian f64 in metres in model coordinates, or in the block of the extrusion. The decoder takes the one point entity of the sketch within 1e-5 mm of that position.
+- `moCompSolidBody_c` and `moCompSurfaceBody_c` name a body by the first hop of its `moFaceRef_c`, the list of a face of the body. The design states the body of the feature that the producer of that list names, with the list as its native name.
+
+The bodies that a feature selects are the first run of body components in its object, each body once. In a `moMirrorSolid_c` they are the mirrored bodies, before the reference of the mirror plane. In a `moMoveCopyBody_c`, a `moScale_c` and a `moDeleteBody_c` they are the moved, scaled and selected bodies. A `moCombineBodies_c` writes one body component, the target, and then one `moSolidRef_w` for each tool.
 
 A component in an assembly context names an entity of another document. An edge or face selection whose own hop tags do not settle takes the lists that the walk read at the same marker.
 

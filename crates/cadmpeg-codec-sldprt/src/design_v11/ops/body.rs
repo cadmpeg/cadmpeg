@@ -97,6 +97,9 @@ impl Reader<'_> {
                 })
                 .collect()
         });
+        if let Some(bodies) = self.walked_bodies() {
+            return bodies;
+        }
         match picks.map(Members::new) {
             Some(Ok(picks)) => self.selection(Picks::Named(picks)),
             _ => self.unread_picks("the bodies"),
@@ -106,13 +109,16 @@ impl Reader<'_> {
 
 pub(super) fn combine(mut reader: Reader<'_>) -> FeatureOperation {
     let stored = reader.context.read.objects.combines.get(&reader.record.id);
+    let (target, tools) = reader
+        .walked_combine()
+        .map_or((None, None), |(target, tools)| (Some(target), Some(tools)));
     let target = Some(
-        stored
-            .and_then(|stored| reader.body(&stored.target))
+        target
+            .or_else(|| reader.body(&stored?.target))
             .unwrap_or_else(|| reader.unread_picks("the target body of a combine")),
     );
-    let tools = stored
-        .and_then(|stored| reader.body(&stored.tools))
+    let tools = tools
+        .or_else(|| reader.body(&stored?.tools))
         .unwrap_or_else(|| reader.unread_picks("the tool bodies of a combine"));
     let op = match super::swept::source_boolean(reader.record) {
         Some(super::swept::SourceBoolean::Apply(op)) => Some(op),
