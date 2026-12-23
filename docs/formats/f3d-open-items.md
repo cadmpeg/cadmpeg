@@ -1216,7 +1216,7 @@ The version-5 `Assemble` tail stores a reference or a null slot after its first 
 
 ### DR-1070. The history of an item state that several histories store
 
-**Question.** Where several `.smbh` histories of a document store a state whose identity is the current history-state identity of a timeline item, and the item's parameter scope stores no body-map entity suffix, whole-body recipe, or edge-selection recipe that selects one of them, or selects one that the parameter scope of another item selects for the same identity, which history holds the state after the item?
+**Question.** Where several `.smbh` histories of a document store a state whose identity is the current history-state identity of a timeline item, and the item's parameter scope stores no body-map entity suffix, whole-body recipe, or edge-selection recipe that selects one of them, or selects one that the parameter scope of another item selects for the same identity, and the persistent identities of the scope select none (`f3d.md` "**Persistent-id table.**"), which history holds the state after the item?
 
 **Known.** `f3d.md` §3.1 "**States of a document.**" gives the state after a timeline item: the stored state with the item's current identity, in the one history that stores it, or in the history that the item's parameter scope selects. Each history numbers its states on a counter of its own, and two histories of one document store states with equal identities. The current identities of the items that commit a state can decrease from one item to a later one when the later item lies in another history: a timeline stores the current identities `3` and `4` for two items and `3` for a later item, in a document whose two histories store the states `2`, `3`, `4` and `2`, `3`.
 
@@ -1228,11 +1228,11 @@ The version-5 `Assemble` tail stores a reference or a null slot after its first 
 
 **Question.** A `.smbh` history can store states whose identities are above the current history-state identity of the last timeline item that commits a state to it, and states whose identities lie above the current identity of an item and up to the preceding identity of the next later item of that history. Which timeline position, if any, holds each such state, and does the current geometry of the blob equal the last of them or the state of the last item?
 
-**Known.** `f3d.md` §3.1 "**States of a document.**" gives the state after a timeline item: the stored state whose identity is the item's current history-state identity, and the tiling of a history's chain by the states of its items. The `delta_state` chain of a history numbers its states on a counter of its own, and its head is the state with the largest identity. A history stores the states `2` to `7`, and its last item stores the current identity `6`. An item stores the current identity `4`, and the next later item of its history stores the preceding identity `9`. A component-mirror item of several components and a PCB item store null identities and own scopes that commit states to several histories, and no timeline item is one of those scopes. Each state after the root state has one bulletin board (DR-1054). The current geometry of the blob holds the records that its head state holds.
+**Known.** `f3d.md` §3.1 "**States of a document.**" gives the state after a timeline item: the stored state whose identity is the item's current history-state identity, and the tiling of a history's chain by the states of its items. The `delta_state` chain of a history numbers its states on a counter of its own, and its head is the state with the largest identity. A history stores the states `2` to `7`, and its last item stores the current identity `6`. An item stores the current identity `4`, and the next later item of its history stores the preceding identity `9`. The linked-scope table (`f3d.md` "**Linked-scope table.**") joins to a timeline item the other scopes of the item, and their states are states of the item. A component-mirror item of several components and a PCB item store null identities and own scopes that commit states to several histories, and no timeline item is one of those scopes. Each state after the root state has one bulletin board (DR-1054). The current geometry of the blob holds the records that its head state holds.
 
 **Need.** A Sketch and a new-body `Extrude`, then a `Fillet` of one edge, saved once with the timeline marker at the end and once after a `Move` of the body that stores no history-state identity: for each save, the identity of the head compared with the current identity of the last item, the bulletin boards of the states above that identity, and the records of each such state compared with the current geometry.
 
-**Note.** The decoder reads no state for a PCB item, for a component-mirror item whose scope stores no history-state identity, and for a component-mirror item that owns several scopes. Where one of those several scopes has a result body that only the history holds, the decoder takes the state of that scope as the state of the item. It takes each history that no timeline item selects at its head in every state, also before the item that owns the scopes of that history, and charges `history.state-unread` for the item. Where exactly one timeline item after the last item of the history stores no scope tail, the decoder takes that item to store the head state, with the state of the last item before it, and charges `history.state-inferred`. The decoder does the same for the one item with no scope tail between two items of a history whose stored states do not meet. The decoder queues the one `RemoveBody` item whose scope tail stores no state id only into its deleted-body history (`tailless[entry.deleted_in]`). Stateless assembly items emit `history.state-held` or `history.state-poses-assumed` and remain counted in `open_after`. Where no later item that stores no state, no scope tail, or an unplaced state follows the last item of the history, and the head of the history equals the current geometry, the decoder takes the head to be the state after that item and charges no loss. Elsewhere the decoder takes the current state to hold the change of the states after the last item, states the item's evaluation from the state with its current identity, and charges `history.state-tail-assumed`. Between two items of a history whose stored states do not meet, where no single item with no scope tail lies between them, it states the evaluations of the two items from their own states, takes the state before the later item as the state of that history after each item between them, and charges `history.state-inferred`.
+**Note.** The decoder reads no state for a PCB item, for a component-mirror item whose scope stores no history-state identity, and for a component-mirror item that owns several scopes. Where one of those several scopes has a result body that only the history holds, the decoder takes the state of that scope as the state of the item. It takes each history that no timeline item selects at its head in every state, also before the item that owns the scopes of that history, and charges `history.state-unread` for the item. Where exactly one timeline item after the last item of the history stores no scope tail, the decoder takes that item to store the head state, with the state of the last item before it, and charges `history.state-inferred`. The decoder does the same for the one item with no scope tail between two items of a history whose stored states do not meet. The decoder queues the one `RemoveBody` item whose scope tail stores no state id only into its deleted-body history (`tailless[entry.deleted_in]`). Stateless assembly items emit `history.state-held` or `history.state-poses-assumed` and remain counted in `open_after`. Where no later item that stores no state, no scope tail, or an unplaced state follows the last item of the history, and the head of the history equals the current geometry, the decoder takes the head to be the state after that item and charges no loss. The decoder also charges no loss where the states after the last item change no geometry. Elsewhere the decoder takes the current state to hold the change of the states after the last item, states the item's evaluation from the state with its current identity, and charges `history.state-tail-assumed`. Between two items of a history whose stored states do not meet, where no single item with no scope tail lies between them, it states the evaluations of the two items from their own states, takes the state before the later item as the state of that history after each item between them, and charges `history.state-inferred`.
 
 ### DR-1054. Bulletin board of a state that changes an earlier body
 
@@ -1412,7 +1412,7 @@ In a design with three solid bodies, records 193 to 200 are the further design b
 
 **Question.** What does a one-byte ordinal prefix with value `1` state in an attributed local component occurrence or a compact legacy external placement, in place of value `0`?
 
-**Known.** `f3d.md` §3.1 "A version-two attributed local occurrence also permits a one-byte zero ordinal prefix." defines both prefix values and the shared frame layout. `f3d.md` §1.4 "A compact legacy external placement can store a one-byte ordinal prefix" gives the prefix of an external placement. A class-`416` carrier in an inserted document stores prefix byte `1` and u32 ordinal `1`, followed by the carrier GUID and the occurrence key. The rest of its frame has the zero-prefix layout: a null identity reference, the repeated component reference, identity flag `1`, nine zero bytes, and the root owner entity. The carrier instances a body-owning component definition that no other carrier instances.
+**Known.** `f3d.md` §3.1 "A version-two attributed local occurrence also permits a one-byte zero ordinal prefix." defines both prefix values and the shared frame layout. `f3d.md` §1.4 "A compact legacy external placement can store a one-byte ordinal prefix" gives the prefix of an external placement. The two-byte prefix form stores `isGroundToParent` as its first byte, and the one-byte prefix can be the same member. A class-`416` carrier in an inserted document stores prefix byte `1` and u32 ordinal `1`, followed by the carrier GUID and the occurrence key. The rest of its frame has the zero-prefix layout: a null identity reference, the repeated component reference, identity flag `1`, nine zero bytes, and the root owner entity. The carrier instances a body-owning component definition that no other carrier instances.
 
 **Need.** Saves that change only this prefix byte while the occurrence and its placement stay fixed, or a writer-side definition of the byte.
 
@@ -1490,13 +1490,13 @@ In a design with three solid bodies, records 193 to 200 are the further design b
 
 ### DR-4065C. Flag byte of a flagged `NewComponent` creation-step relation
 
-**Question.** What does the flag byte of a flagged `NewComponent` creation-step relation record encode?
+**Question.** What does the flag byte of a flagged `NewComponent` creation-step relation record encode, where the type table of the segment registers no version `2` of the scope-member type?
 
-**Known.** A `NewComponent` creation step can store a flagged relation form whose carrier reference names the component's occurrence record. The decoder ignores the flag byte and binds the occurrence through the carrier reference.
+**Known.** A `NewComponent` creation step can store a flagged relation form whose carrier reference names the component's occurrence record. `f3d.md` §3.1 "**Scope-member byte.**" gives the byte where the segment registers version `2` of the scope-member type `A0A15D26-1F3B-4120-A3F1-9CDDA189AB74`. In another segment the decoder ignores the byte and binds the occurrence through the carrier reference.
 
 **Need.** Paired saves that create a new internal component once in the root component and once below a nested component, varying activation, grounding, and visibility at creation time, comparing the creation-step relation records.
 
-**Note.** Flagged steps report `history.new-component-step-flag-assumed`.
+**Note.** Flagged steps of such a segment report `history.new-component-step-flag-assumed`.
 
 ### DR-4065D. Unresolved `Extrude` start-face and span-end limit picks
 
@@ -1520,9 +1520,9 @@ In a design with three solid bodies, records 193 to 200 are the further design b
 
 ### DR-4065F. History disambiguation for state pairs shared by several `.smbh` histories
 
-**Question.** Which Design field binds a body-recipe operand or an edge-recipe scope to its `.smbh` history when its `(previous, current)` state-identity pair exists in more than one history?
+**Question.** Which Design field binds a body-recipe operand or an edge-recipe scope to its `.smbh` history when its `(previous, current)` state-identity pair exists in more than one history and the persistent identities of the scope select none of them?
 
-**Known.** Two or more `.smbh` histories in one design can reuse the same numeric state-identity pair. For a body-recipe operand, the decoder picks the history whose BREP holds every candidate face of the operand. For an edge-recipe scope, the decoder picks the history whose BREP agrees with every qualified edge-recipe face candidate, or the only remaining candidate history not held by another scope sharing that state pair.
+**Known.** Two or more `.smbh` histories in one design can reuse the same numeric state-identity pair. `f3d.md` "**Persistent-id table.**" gives the history of a scope whose persistent identities occur in the tags of one of these histories, and the decoder binds a body-recipe operand of such a scope to that history. A scope that makes no face or edge, such as a move or a removal, has no identity in the tags. For a body-recipe operand, the decoder picks the history whose BREP holds every candidate face of the operand. `f3d.md` §3.1 "A form-three body-recipe reference" gives the body link that proves this history. For an edge-recipe scope, the decoder picks the history whose BREP agrees with every qualified edge-recipe face candidate, or the only remaining candidate history not held by another scope sharing that state pair.
 
 **Need.** Controlled saves of a multi-component design with at least two separate `.smbh` histories whose state-identity counters overlap, tracing any explicit history-blob reference on the scope or operand records.
 
@@ -1530,9 +1530,9 @@ In a design with three solid bodies, records 193 to 200 are the further design b
 
 ### DR-4387B. Body slot of an operand without a state pair of one history
 
-**Question.** Which history holds the body of a body-recipe operand whose scope stores no history state, or whose state pair occurs in several histories without a candidate face that selects one?
+**Question.** Which history holds the body of a body-recipe operand whose scope stores no history state, or whose state pair occurs in several histories without a candidate face that selects one, where the Design reference and selector of its recipe do not name one body link of one history?
 
-**Known.** A body slot is local to one history. Operands with one recipe identity (`f3d.md` §3.1 "A form-three body-recipe reference") select one body when their scopes enter states of one history. DR-4065F asks for the field that selects the history of a shared state pair.
+**Known.** A body slot is local to one history. Operands with one recipe identity (`f3d.md` §3.1 "A form-three body-recipe reference") select one body when their scopes enter states of one history. The same section gives the body where one body link of one history has the Design id and Design reference of the recipe over all states. DR-4065F asks for the field that selects the history of a shared state pair.
 
 **Need.** A design with bodies in two histories and a `RemoveBody` without a history state that removes the body of one of them, after another feature selects the same body.
 
@@ -1582,13 +1582,25 @@ In a design with three solid bodies, records 193 to 200 are the further design b
 
 ### DR-4065K. `Sketch` owner scope tails storing no history state
 
-**Question.** Which field orders a `Sketch` owner scope in history order when its scope tail stores no state identity of a timeline item?
+**Question.** Which field orders a `Sketch` owner scope in history order when its scope tail stores no state identity of a timeline item and no result owner of one timeline item lists the Sketch?
 
-**Known.** A `Sketch` owner whose scope tail references no timeline-item state identity has no state-based position in the history order. The decoder places such an owner at index `0` (the start of the history order).
+**Known.** `f3d.md` "**Result owner.**" gives the reference run that lists the Sketches that a timeline item stores as results, and such a Sketch stands directly before that item. A `Sketch` owner with neither a timeline-item state identity nor such an item has no known position. The decoder places it at index `0` (the start of the history order).
 
 **Need.** Controlled saves containing a `Sketch` with no history-state tail created before a feature, between two features, and after a feature, comparing the scope timeline links and owner order.
 
 **Note.** Owners placed by fallback report `history.sketch-owner-assumed`.
+
+### DR-4065R. Occurrence poses and membership before a later item
+
+**Question.** Which records give the pose of each occurrence, and the set of occurrences, after each timeline item that precedes an item that moves, removes, or re-owns occurrences?
+
+**Known.** `f3d.md` "**States of a document.**" gives the states before an item that only creates the occurrences that it places. An operation table (`f3d.md` §1.4 "**Direct operation-table poses.**") names one operation reference for each entry, in timeline order, and stores one matrix for each entry. In a table whose final entry has the flag pair `01 01`, the operation of that entry removes the occurrence. The matrix of an entry differs from the matrix of the entry before it only where the operation is a Position scope or an Assemble scope. A cut-and-paste item gives an occurrence another owner, and a body-to-component item moves a body into a new component. The tables do not state the owner before the first of these items or the membership of the body before the second.
+
+**Need.** The meaning of the first and the second flag byte of an entry. Saves of a design with one nested occurrence that a joint moves and that a later item removes, before and after each of the two items: the entries of the operation table of the occurrence and of its containing occurrence, and the poses that the design shows at each timeline position.
+
+**Conflict.** None.
+
+**Note.** The decoder reads only the final entry of an operation table. The states before such an item take the current poses and occurrence membership, and the decoder reports `history.state-poses-assumed`. DR-1253 holds the table forms with an empty path and their versions.
 
 ### DR-4065L. `Extrude` face operands binding several complete counted boundaries
 
@@ -1758,13 +1770,21 @@ The first closing reference run identifies a direct contained child by its local
 
 **Need.** A save of a joint whose lane stores flags that differ, with the state of its minimum and of its maximum. An `As-built` slider with a nonzero rest value.
 
+### DR-4242. Occurrence that a pin fixes
+
+**Question.** Which occurrence does a timeline item of type `21E03EC1-0E53-406D-A852-6D088D4D1E95` fix, and which state of the item releases it?
+
+**Known.** `f3d.md` §3.1 "An attributed local component occurrence carries a counted attribute run and an occurrence key." gives `isGroundToParent` and names the pin type. The record after the pin record is a locator of type `2E3AC990-483D-4A55-8662-C064B976A957`, and the next record is an occurrence path of type `96CBEA21-17E0-4BCB-BA77-04EA87B47934`. In a document with a pin, the decoder states no grounding for an occurrence of that document whose `isGroundToParent` is `0`, and charges `assembly.occurrence-pin-native`.
+
+**Need.** Saves of a pin on a root occurrence, on an occurrence inside another component, and on an occurrence of a linked design, each with the pin active, suppressed, and after the timeline marker, with the application's grounding of every occurrence.
+
 ### DR-83. Attributed occurrence members
 
-**Question.** What do the two bytes before the occurrence ordinal and the marked record reference after the occurrence key of an attributed local component occurrence store?
+**Question.** What does the second byte before the occurrence ordinal of an attributed or a leading-flag local component occurrence store, and what does the marked record reference after the occurrence key of the attributed form store?
 
-**Known.** `f3d.md` §3.1 "An attributed local component occurrence carries a counted attribute run and an occurrence key." gives the frame. The two bytes are `00 00` or `01 00`, and `00 00` is the common value. The reference of each frame names a different record, and the named records increase in the order of the frames.
+**Known.** `f3d.md` §3.1 "An attributed local component occurrence carries a counted attribute run and an occurrence key." gives the attributed frame, and "A leading-flag local component occurrence stores its identity flag before its GUIDs." gives the other form. In both forms the first byte before the ordinal is `isGroundToParent`, and the second byte is `0`. The reference of each attributed frame names a different record, and the named records increase in the order of the frames.
 
-**Need.** The two bytes can be a grounding state of the occurrence. A controlled attributed occurrence must identify the marked source reference when its target has no type registration.
+**Need.** A save whose second byte is nonzero. A controlled attributed occurrence must identify the marked source reference when its target has no type registration.
 
 **Conflict.** None.
 
@@ -3203,18 +3223,6 @@ DR-481 tracks a Chamfer group with two bounded-face members and a nonempty trans
 **Conflict.** None.
 
 **Note.** The decoder reads the pixel size of the image from its PNG or JPEG header. It states a mirrored image where an odd number of these hold: the second byte after `V` is set, the third byte is set, `N` is opposite to `U x V`. It keeps the scope code and the first byte as the Decal options `f3d:decal_scope_code` and `f3d:decal_flag`.
-
-### DR-256. Ordinal prefix of a leading-flag local component occurrence
-
-**Question.** What does the u16 ordinal prefix at offset 44 of a leading-flag local component occurrence state?
-
-**Known.** The prefix is `1` for the first new component of a Design and for a pasted second instance of that component, and `0` for a later new component. Its value is independent of the occurrence's grounded, light-bulb, visibility, active, and isolated states. The attributed frame stores two bytes after its attribute run, before its ordinal.
-
-**Need.** A Fusion control that changes the prefix of one occurrence with all other carrier fields equal.
-
-**Conflict.** None.
-
-**Note.** The decoder validates `ordinal_prefix` as one byte (`0` or `1`, only when no GUID marker is present) or two bytes, keeps it in the native occurrence frame, and checks the one-byte value `1` during placement handling.
 
 ### DR-294. Flag bytes of the three-flag Loft prefixes
 

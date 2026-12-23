@@ -4,18 +4,23 @@
 use cadmpeg_core::serde_erase::json;
 use serde::de::DeserializeOwned;
 use serde::Serialize;
+use std::cell::Cell;
 use std::io::Write;
+use std::thread::LocalKey;
 
 use cadmpeg_ir::codec::write::Encoder;
 
 use crate::F3dCodec;
 
+/// Asserts that a retained ceiling one byte below the stored `record` refuses
+/// it before `clone_count` moves, and that the refused namespace then stores it.
+/// Returns the stored record.
+#[track_caller]
 pub(crate) fn assert_borrowed_native_retained_limit<T: Serialize>(
     record: &T,
     arena_name: &str,
-    reset_clone_count: impl FnOnce(),
-    clone_count: impl Fn() -> usize,
-) {
+    clone_count: &'static LocalKey<Cell<usize>>,
+) -> serde_json::Value {
     use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy, ResourceDimension};
 
     let arena = DecodeArena::new();
@@ -34,17 +39,39 @@ pub(crate) fn assert_borrowed_native_retained_limit<T: Serialize>(
     policy.limits.max_retained_bytes = u64::try_from(text.len()).unwrap() - 1;
     let (limited, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).unwrap();
     let mut namespace = cadmpeg_ir::NativeNamespace::default();
-    reset_clone_count();
+    clone_count.with(|count| count.set(0));
     let error = namespace
         .set_arena(&limited, arena_name, std::slice::from_ref(record))
         .unwrap_err();
-    assert_eq!(clone_count(), 0);
+    assert_eq!(clone_count.with(Cell::get), 0);
     assert!(matches!(
         cadmpeg_core::CodecError::from(error),
         cadmpeg_core::CodecError::ResourceLimit(limit)
             if limit.dimension == ResourceDimension::RetainedBytes
                 && limit.operation == "serialize native record"
     ));
+    namespace
+        .set_arena(&service, arena_name, std::slice::from_ref(record))
+        .unwrap();
+    json::to_value(&namespace.arenas()[arena_name][0]).unwrap()
+}
+
+/// [`assert_borrowed_native_retained_limit`] for a `value` that a native record
+/// holds under `id`.
+#[track_caller]
+pub(crate) fn assert_nested_native_retained_limit<T: Serialize>(
+    id: &str,
+    value: &T,
+    arena_name: &str,
+    clone_count: &'static LocalKey<Cell<usize>>,
+) {
+    #[derive(Serialize)]
+    struct NestedRecord<'a, T> {
+        id: &'a str,
+        value: &'a T,
+    }
+
+    assert_borrowed_native_retained_limit(&NestedRecord { id, value }, arena_name, clone_count);
 }
 
 pub(crate) trait TestEncode {
@@ -79,9 +106,19 @@ pub(crate) fn f3d_native(ir: &cadmpeg_ir::document::CadIr) -> crate::native::F3d
 
 /// Decode `bytes` retaining every source-backed native arena (matching the
 /// writer baseline reader rather than compacted decode output).
+#[track_caller]
 pub(crate) fn decode_full(bytes: &[u8]) -> cadmpeg_ir::codec::DecodeResult {
     decode_full_with_options(bytes, &cadmpeg_ir::codec::DecodeOptions::default())
         .expect("admit full F3D decode")
+}
+
+/// [`decode_full`], checked against the neutral validation rules.
+#[track_caller]
+pub(crate) fn decode_full_valid(bytes: &[u8]) -> cadmpeg_ir::codec::DecodeResult {
+    let result = decode_full(bytes);
+    let validation = cadmpeg_ir::validate_neutral(result.ir()).unwrap();
+    assert!(validation.is_ok(), "{validation:#?}");
+    result
 }
 
 /// Decode `bytes` with `options`, retaining every source-backed native arena.

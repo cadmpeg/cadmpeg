@@ -3,8 +3,9 @@
 
 #![allow(clippy::unwrap_used)]
 
-use crate::test_support::test_bytes::put_ref;
-use crate::test_support::test_streams::{
+use cadmpeg_core::bytes::find;
+use cadmpeg_parasolid::test_support::fixed_record::put_ref;
+use cadmpeg_parasolid::test_support::fixed_streams::{
     charted_intersection_curve_topology_partition_stream, ext11_charted_intersection_curve_stream,
     two_support_charted_intersection_curve_stream,
 };
@@ -148,13 +149,10 @@ fn intersection_support_completion_requires_one_unique_incident_complement() {
 #[test]
 fn intersection_rejection_report_counts_kept_constructions_by_cause() {
     let mut stream = two_support_charted_intersection_curve_stream();
-    let construction = stream
-        .windows(4)
-        .position(|window| window == [0, 38, 0, 12])
-        .unwrap();
+    let construction = find(&stream, &[0, 38, 0, 12]).unwrap();
     put_ref(&mut stream, construction + 19, 998);
     let bytes = crate::test_support::test_prt::prt_with_partition(&stream);
-    crate::test_support::with_decode_context_over(
+    cadmpeg_core::decode::test_support::with_decode_context_over(
         &bytes,
         |_| {},
         |ctx| {
@@ -182,16 +180,13 @@ fn intersection_rejection_report_counts_kept_constructions_by_cause() {
 #[test]
 fn intersection_records_that_share_an_identity_are_each_given_up() {
     let mut stream = two_support_charted_intersection_curve_stream();
-    let construction = stream
-        .windows(4)
-        .position(|window| window == [0, 38, 0, 12])
-        .unwrap();
+    let construction = find(&stream, &[0, 38, 0, 12]).unwrap();
     let payload = stream[construction + 2..construction + 31].to_vec();
     let declared = stream.len();
     stream.extend_from_slice(cadmpeg_parasolid::xt::layout_profile::TYPE_38_SCHEMA_HEADER);
     stream.extend_from_slice(&payload);
     let bytes = crate::test_support::test_prt::prt_with_partition(&stream);
-    crate::test_support::with_decode_context_over(
+    cadmpeg_core::decode::test_support::with_decode_context_over(
         &bytes,
         |_| {},
         |ctx| {
@@ -242,7 +237,7 @@ fn unselected_parameter_complement_does_not_change_primary_chart() {
         &ext11_charted_intersection_curve_stream(),
     );
     let file = crate::test_support::test_prt::prt_with_streams(&[&base, &delta]);
-    crate::test_support::with_decode_context_over(
+    cadmpeg_core::decode::test_support::with_decode_context_over(
         &file,
         |_| {},
         |ctx| {
@@ -314,10 +309,7 @@ fn intersection_pcurve_attachment_requires_face_incidence() {
 #[test]
 fn an_intersection_record_that_names_no_surface_is_given_up() {
     let mut stream = two_support_charted_intersection_curve_stream();
-    let construction = stream
-        .windows(4)
-        .position(|window| window == [0, 38, 0, 12])
-        .unwrap();
+    let construction = find(&stream, &[0, 38, 0, 12]).unwrap();
     put_ref(&mut stream, construction + 19, 1);
     put_ref(&mut stream, construction + 21, 1);
     let graph = cadmpeg_parasolid::xt::topology::Graph::parse(
@@ -330,7 +322,7 @@ fn an_intersection_record_that_names_no_surface_is_given_up() {
     assert_eq!(node.pos(), construction);
     let length = node.end() - node.pos();
     let bytes = crate::test_support::test_prt::prt_with_partition(&stream);
-    crate::test_support::with_decode_context_over(
+    cadmpeg_core::decode::test_support::with_decode_context_over(
         &bytes,
         |_| {},
         |ctx| {

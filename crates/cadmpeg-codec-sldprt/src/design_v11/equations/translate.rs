@@ -405,7 +405,7 @@ impl Typing<'_> {
                 } else {
                     (MulOp::Divide, -1)
                 };
-                Some((Node::mul(left, op, right), combined(first, second, sign)?))
+                Some((Node::mul(left, op, right), first.combined(second, sign)?))
             }
         }
     }
@@ -419,15 +419,4 @@ fn kind_quantity(kind: &ValueKind) -> Option<Quantity> {
         ValueKind::Integer => Some(Quantity::REAL),
         ValueKind::Boolean | ValueKind::Text | ValueKind::Native(_) => None,
     }
-}
-
-/// `left` times `right` raised to `sign`.
-fn combined(left: Quantity, right: Quantity, sign: i8) -> Option<Quantity> {
-    let term = |a: i8, b: i8| a.checked_add(b.checked_mul(sign)?);
-    Some(Quantity {
-        length: term(left.length, right.length)?,
-        mass: term(left.mass, right.mass)?,
-        angle: term(left.angle, right.angle)?,
-        time: term(left.time, right.time)?,
-    })
 }

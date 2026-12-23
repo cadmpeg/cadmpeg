@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use cadmpeg_ir::design::feature::{Feature, FeatureOperation, Link, StoredOrigin};
-use cadmpeg_ir::ids::Identity;
 use cadmpeg_ir::report::loss::LossNote;
 
 use crate::loss::SldprtLossCode;
@@ -45,15 +44,9 @@ pub(super) fn project(
         let Some((code, unread)) = link_unread(record.input_class.as_deref()) else {
             continue;
         };
-        let mut matching = features.iter_mut().filter(|feature| {
-            feature.native_ref.as_ref().map(Identity::as_str) == Some(record.id.as_str())
-        });
-        let Some(feature) = matching.next() else {
+        let Some(feature) = super::sole_feature_of_record(features, record.id.as_str()) else {
             continue;
         };
-        if matching.next().is_some() {
-            continue;
-        }
         if state(&mut feature.definition.operation) {
             losses.push(code.note(format!(
                 "feature {}: {unread} are unread; current bodies and native values are retained \
@@ -65,18 +58,8 @@ pub(super) fn project(
 }
 
 fn state(operation: &mut FeatureOperation) -> bool {
-    let FeatureOperation::Native {
-        native_options,
-        source_settings,
-        ..
-    } = operation
-    else {
-        return false;
-    };
-    *operation = FeatureOperation::Stored {
-        bodies: None,
-        tessellations: Vec::new(),
-        origin: StoredOrigin::Linked(Box::new(Link {
+    super::keep_stored(operation, || {
+        StoredOrigin::Linked(Box::new(Link {
             source: None,
             document: None,
             transform: None,
@@ -84,11 +67,8 @@ fn state(operation: &mut FeatureOperation) -> bool {
             associative: None,
             state: None,
             native_ref: None,
-        })),
-        native_options: std::mem::take(native_options),
-        source_settings: std::mem::take(source_settings),
-    };
-    true
+        }))
+    })
 }
 
 #[cfg(test)]

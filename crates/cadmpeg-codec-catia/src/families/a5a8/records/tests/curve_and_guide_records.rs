@@ -100,6 +100,82 @@ fn guide_curve_parser_accepts_frame_bounded_site_count() {
 }
 
 #[test]
+fn u32_guide_curve_accepts_the_same_site_count_as_the_compact_reader() {
+    let curves = crate::families::a5a8::records::a5_guide_curves(&u32_guide_curve_stream(4097));
+    assert_eq!(curves.len(), 1);
+    assert_eq!(curves[0].degree, 5);
+    assert_eq!(curves[0].sites.len(), 4097);
+    assert_eq!(curves[0].sites[0].point.get(), [0.0, 0.0, 0.0]);
+    assert_eq!(curves[0].sites[4096].knot.get(), 4096.0);
+}
+
+fn u32_guide_curve_stream(count: u32) -> Vec<u8> {
+    let mut payload = Vec::new();
+    payload.extend_from_slice(&count.to_le_bytes());
+    payload.extend_from_slice(&5u32.to_le_bytes());
+    payload.extend_from_slice(&count.to_le_bytes());
+    payload.push(0x04);
+    for site in 0..count {
+        payload.extend_from_slice(&le_f64(f64::from(site)));
+    }
+    payload.push(0x01);
+    for block in 0..3 {
+        for _site in 0..count {
+            let values = if block == 0 {
+                [0.0, 0.0, 0.0, 1.0, 0.0, 0.0]
+            } else {
+                [0.0; 6]
+            };
+            for value in values {
+                payload.extend_from_slice(&le_f64(value));
+            }
+        }
+    }
+    let mut tail = [0u8; 48];
+    tail[16..24].copy_from_slice(&le_f64(0.0));
+    tail[24..32].copy_from_slice(&le_f64(1.0));
+    tail[40..48].copy_from_slice(&le_f64(1.0));
+    payload.extend_from_slice(&tail);
+    let mut record = vec![0xa5, 0x03, 0x39];
+    record.extend_from_slice(
+        &u32::try_from(payload.len())
+            .expect("payload length")
+            .to_le_bytes(),
+    );
+    record.push(0x05);
+    record.extend_from_slice(&payload);
+    record
+}
+
+#[test]
+fn spanning_class_39_guide_reads_the_reassembled_payload() {
+    let mut bytes = vec![0xb2, 0x03, 0x20, 0x01, 0x05, 0xaa];
+    bytes.extend_from_slice(&u32_guide_curve_stream(2));
+    let split = 18;
+    let sources = [vec![
+        crate::wire::records::SourceExtent::within(&bytes, 0, split).expect("first extent"),
+        crate::wire::records::SourceExtent::within(&bytes, split, bytes.len())
+            .expect("second extent"),
+    ]];
+    let records = crate::wire::records::consolidated_records_in_sources(&bytes, &sources)
+        .expect("scan spanning guide");
+    let guide = records
+        .iter()
+        .find(|record| record.class() == 0x39)
+        .expect("class-39 frame");
+    assert!(guide.payload().is_none());
+    let curves =
+        crate::families::a5a8::records::a5_guide_curves_from_records(&bytes, &sources, &records);
+    assert_eq!(curves.len(), 1);
+    assert_eq!(curves[0].sites.len(), 2);
+    let (curve, limits) =
+        crate::families::a5a8::records::a39_guide_and_limits(&bytes, &sources, guide)
+            .expect("reassembled ruled guide");
+    assert_eq!(curve.sites.len(), 2);
+    assert_eq!([limits.v, limits.guides], [[0.0, 1.0]; 2]);
+}
+
+#[test]
 fn guide_curve_parser_rejects_nonfinite_jet_channels() {
     for offset in [12, 124, 220] {
         let mut bytes = a5_guide_curve_stream();
@@ -152,8 +228,56 @@ fn a8_curve_parser_accepts_frame_bounded_site_count() {
 }
 
 #[test]
+fn a8_curve_parser_reads_the_u32_form() {
+    let compact = a8_freeform_curve_stream();
+    let mut payload = vec![0x80];
+    for value in [2_u32, 5, 0, 0, 2, 0] {
+        payload.extend_from_slice(&value.to_le_bytes());
+    }
+    payload.extend_from_slice(&compact[18..34]);
+    for multiplicity in [6_u32; 2] {
+        payload.extend_from_slice(&multiplicity.to_le_bytes());
+    }
+    payload.extend_from_slice(&compact[36..36 + 480]);
+    payload.extend_from_slice(&[0; 63]);
+    let stream = |payload: &[u8]| {
+        let mut bytes = compact[..3].to_vec();
+        let length = u32::try_from(payload.len()).expect("payload length");
+        bytes.extend_from_slice(&length.to_le_bytes());
+        bytes.extend_from_slice(&compact[7..11]);
+        bytes.extend_from_slice(payload);
+        bytes
+    };
+    let read = |bytes: &[u8]| crate::families::a5a8::records::a8_freeform_curves(bytes);
+    let mut wide = read(&stream(&payload));
+    let mut expected = read(&compact);
+    assert_eq!(wide.len(), 1);
+    assert!(wide[0].wide && !expected[0].wide);
+    expected[0].wide = true;
+    assert_eq!(wide.remove(0), expected.remove(0));
+    payload.pop();
+    assert!(read(&stream(&payload)).is_empty());
+}
+
+#[test]
+fn a8_station_with_a_short_chord_and_no_angle_takes_the_angle_of_the_chord() {
+    let read = |angle: f64| {
+        let mut bytes = a8_freeform_curve_stream();
+        for (at, value) in [(60, angle.cos()), (68, angle.sin()), (108, 0.0)] {
+            bytes[at..at + 8].copy_from_slice(&le_f64(value));
+        }
+        crate::families::a5a8::records::a8_freeform_curves(&bytes)
+    };
+    let curves = read(0.005);
+    assert_eq!(curves.len(), 1);
+    assert_eq!(curves[0].chord_angles, 1);
+    assert!((curves[0].sites[0].site.theta.get() - 0.005).abs() <= 1e-12);
+    assert!(read(0.02).is_empty());
+}
+
+#[test]
 fn a8_curve_parser_accepts_each_object_frame_flag() {
-    for flag in [0x03, 0x13, 0x83] {
+    for flag in [0x03, 0x13, 0x83, 0x93] {
         let mut bytes = a8_freeform_curve_stream();
         bytes[1] = flag;
         assert_eq!(
@@ -186,7 +310,7 @@ fn indexed_a5_record_decoders_match_one_shot_wrappers() {
     let records = crate::wire::records::consolidated_records(&guide);
     let one_shot = crate::families::a5a8::records::a5_guide_curves(&guide);
     let indexed =
-        { crate::families::a5a8::records::a5_guide_curves_from_records(&guide, &records) };
+        { crate::families::a5a8::records::a5_guide_curves_from_records(&guide, &[], &records) };
     assert_eq!(one_shot.len(), indexed.len());
     for (one_shot, indexed) in one_shot.iter().zip(&indexed) {
         assert_eq!(one_shot.pos, indexed.pos);
@@ -353,6 +477,20 @@ fn decode_float_packed_stream_transfers_a8_nurbs() {
             .map(|source| (source.format.as_str(), source.object_id.as_str())),
         Some(("catia", "cgm-surface:decafbad"))
     );
+}
+
+#[test]
+fn a_stream_with_a_freeform_curve_at_any_position_can_hold_one() {
+    let can_hold = crate::families::a5a8::records::can_hold_freeform_curves;
+    let curve = a5_freeform_curve_stream();
+    for lead in [0, 1, 7] {
+        let mut bytes = vec![0x32; lead];
+        assert!(!can_hold(&bytes));
+        bytes.extend_from_slice(&curve);
+        assert!(can_hold(&bytes));
+        assert!(!can_hold(&bytes[..bytes.len() - 1]));
+    }
+    assert!(can_hold(&a6_freeform_curve_stream()));
 }
 
 #[test]

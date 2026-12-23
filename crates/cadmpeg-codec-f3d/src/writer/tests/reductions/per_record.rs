@@ -15,6 +15,7 @@ use cadmpeg_ir::geometry::ProceduralCurve;
 use crate::loss::F3dLossCode;
 use crate::records::configuration::DesignConfiguration;
 use crate::test_support::native_fixture::{f3d_native, update_f3d_native};
+use crate::test_support::round_trip::into_source_less;
 use crate::test_support::smbh_curves_fixture::synthetic_geometry_with_subset_curve_smbh;
 use crate::test_support::smbh_geometry_fixture::synthetic_geometry_smbh;
 use crate::test_support::zip_fixture::f3d_with_configuration;
@@ -148,15 +149,7 @@ fn with_configuration_rule(name: &str) -> CadIr {
             &DecodeOptions::default(),
         )
         .expect("a configuration rule decodes");
-    let (mut ir, _, _) = decoded.into_parts();
-    ir.source = None;
-    ir.set_native_unknowns(
-        &cadmpeg_core::decode::test_support::service_decode_context(),
-        "f3d",
-        &[],
-    )
-    .expect("no native unknowns");
-    ir
+    into_source_less(decoded)
 }
 
 #[test]

@@ -34,12 +34,9 @@ fn unreadable_records(result: &EditableDecodeResult) -> Vec<String> {
 }
 
 fn loss_messages(result: &EditableDecodeResult, code: CreoLossCode) -> Vec<String> {
-    result
-        .report()
-        .losses
-        .iter()
-        .filter(|loss| loss.code == code.kind())
-        .map(|loss| loss.message.clone())
+    cadmpeg_test_support::losses::charged_kind(&result.report().losses, &code.kind())
+        .into_iter()
+        .map(str::to_owned)
         .collect()
 }
 
@@ -486,12 +483,9 @@ fn a_family_instance_row_has_an_unresolved_prototype() {
 
 /// The `record.undecoded` messages, in report order.
 fn charges(result: &EditableDecodeResult) -> Vec<String> {
-    result
-        .report()
-        .losses
-        .iter()
-        .filter(|loss| loss.code == record_undecoded_kind())
-        .map(|loss| loss.message.clone())
+    cadmpeg_test_support::losses::charged_kind(&result.report().losses, &record_undecoded_kind())
+        .into_iter()
+        .map(str::to_owned)
         .collect()
 }
 

@@ -5,8 +5,9 @@
 //! tool. A hole is drilled again on the model from before the pattern. A
 //! stated method that is not that replay is refused.
 
+use cadmpeg_test_support::solidcraft::feature;
+use cadmpeg_test_support::solidcraft::rectangle;
 use std::io::Cursor;
-use std::path::PathBuf;
 use std::process::Command;
 
 use cadmpeg_core::json;
@@ -18,6 +19,7 @@ use cadmpeg_ir::document::CadIr;
 use cadmpeg_test_support::EditableDecodeResult;
 use serde_json::Value;
 
+use crate::test_support::{run_eval, solidcraft_cli};
 use crate::SolidcraftCodec;
 
 fn decode(document: &Value) -> EditableDecodeResult {
@@ -47,15 +49,6 @@ fn write_back(ir: &CadIr) -> Result<Value, String> {
     plan.write_to(&mut bytes)
         .map_err(|error| error.to_string())?;
     cadmpeg_core::serde_erase::json::from_slice(&bytes).map_err(|error| error.to_string())
-}
-
-fn feature<'a>(document: &'a Value, name: &str) -> &'a Value {
-    document["features"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|feature| feature["name"] == name)
-        .unwrap_or_else(|| panic!("missing {name}"))
 }
 
 fn saved(ir: &CadIr, name: &str) -> Value {
@@ -99,48 +92,14 @@ fn set_method(ir: &mut CadIr, method: Option<PatternMethod>) {
     *slot = method;
 }
 
-fn solidcraft_cli() -> Option<PathBuf> {
-    if let Some(explicit) = std::env::var_os("SOLIDCRAFT_CLI") {
-        let path = PathBuf::from(explicit);
-        assert!(
-            path.is_file(),
-            "SOLIDCRAFT_CLI not found: {}",
-            path.display()
-        );
-        return Some(path);
-    }
-    std::env::var_os("HOME")
-        .map(|home| PathBuf::from(home).join(".local/bin/solidcraft-cli"))
-        .filter(|path| path.is_file())
-}
-
 fn evaluate(cli: &std::path::Path, name: &str, document: &Value) -> Value {
-    let path = std::env::temp_dir().join(format!("solidcraft-{name}-{}.sc", std::process::id()));
-    let report_path =
-        std::env::temp_dir().join(format!("solidcraft-{name}-{}.json", std::process::id()));
-    std::fs::write(&path, serde_json::to_vec(document).unwrap()).unwrap();
-    let output = Command::new(cli)
-        .args([
-            "eval",
-            &path.to_string_lossy(),
-            "--json-out",
-            &report_path.to_string_lossy(),
-        ])
-        .output()
-        .unwrap();
-    assert!(
-        output.status.success(),
-        "{name} eval failed {}\n{}",
-        output.status,
-        String::from_utf8_lossy(&output.stderr)
-    );
-    cadmpeg_core::serde_erase::json::from_slice(&std::fs::read(&report_path).unwrap())
-        .unwrap_or_else(|_| {
-            panic!(
-                "{name} report was not json\n{}",
-                String::from_utf8_lossy(&output.stderr)
-            )
-        })
+    let (report, stderr) = run_eval(cli, name, &serde_json::to_vec(document).unwrap());
+    cadmpeg_core::serde_erase::json::from_slice(&report).unwrap_or_else(|_| {
+        panic!(
+            "{name} report was not json\n{}",
+            String::from_utf8_lossy(&stderr)
+        )
+    })
 }
 
 fn volume(report: &Value) -> f64 {
@@ -178,39 +137,12 @@ fn origin(name: &str) -> Value {
     json!({"type": "origin", "name": name})
 }
 
-fn rectangle(id: u64, name: &str, plane: Value, corners: [[f64; 2]; 4]) -> Value {
-    let mut feature = json!({
-        "id": id,
-        "name": name,
-        "suppressed": false,
-        "type": "sketch",
-        "sketch": {
-            "points": [
-                {"id": "origin", "pos": [0.0, 0.0]},
-                {"id": "p1", "pos": corners[0]},
-                {"id": "p2", "pos": corners[1]},
-                {"id": "p3", "pos": corners[2]},
-                {"id": "p4", "pos": corners[3]}
-            ],
-            "curves": [
-                {"id": "c1", "type": "line", "a": 1, "b": 2},
-                {"id": "c2", "type": "line", "a": 2, "b": 3},
-                {"id": "c3", "type": "line", "a": 3, "b": 4},
-                {"id": "c4", "type": "line", "a": 4, "b": 1}
-            ],
-            "constraints": []
-        }
-    });
-    feature["plane"] = plane;
-    feature
-}
-
 fn plate(width: f64, depth: f64, height: &str) -> Vec<Value> {
     vec![
         rectangle(
             1,
             "SketchBase",
-            origin("XY"),
+            &origin("XY"),
             [[0.0, 0.0], [width, 0.0], [width, depth], [0.0, depth]],
         ),
         json!({
@@ -245,7 +177,7 @@ fn split_face_chain_keeps_live_parameters_and_the_face_role() {
             rectangle(
                 1,
                 "Sketch1",
-                origin("XY"),
+                &origin("XY"),
                 [[0.0, 0.0], [40.0, 0.0], [40.0, 30.0], [0.0, 30.0]],
             ),
             json!({
@@ -266,7 +198,7 @@ fn split_face_chain_keeps_live_parameters_and_the_face_role() {
             rectangle(
                 5,
                 "Sketch2",
-                json!({
+                &json!({
                     "type": "face",
                     "plane": {
                         "origin": [20.0, 25.0, 10.0],
@@ -311,7 +243,7 @@ fn split_face_chain_keeps_live_parameters_and_the_face_role() {
             rectangle(
                 8,
                 "Sketch3",
-                origin("XY"),
+                &origin("XY"),
                 [[100.0, 0.0], [108.0, 0.0], [108.0, 8.0], [100.0, 8.0]],
             ),
             json!({
@@ -412,9 +344,15 @@ fn split_face_chain_keeps_live_parameters_and_the_face_role() {
 
 #[test]
 fn pattern_method_follows_the_seed_and_a_mismatch_is_refused() {
-    let blind = blind_cut_pattern();
+    let blind = cut_pattern(
+        "blind",
+        &json!({"distance": "4 mm", "direction": "negative"}),
+    );
     let hole = hole_pattern("hole-method", 20.0, "10", "15 mm");
-    let through = through_all_pattern();
+    let through = cut_pattern(
+        "through",
+        &json!({"distance": "1 mm", "direction": "negative", "through_all": true}),
+    );
     let decoded_blind = decode(&blind);
     let decoded_hole = decode(&hole);
     let decoded_through = decode(&through);
@@ -572,77 +510,54 @@ fn circular_parameters_write_their_names() {
     );
 }
 
-fn blind_cut_pattern() -> Value {
+/// An 8 mm square cut in a plate and `Pattern1` over it.
+fn cut_pattern(name: &str, extent: &Value) -> Value {
     let mut features = plate(40.0, 30.0, "10 mm");
     features.push(rectangle(
         3,
         "SketchCut",
-        origin("XY"),
+        &origin("XY"),
         [[10.0, 10.0], [18.0, 10.0], [18.0, 18.0], [10.0, 18.0]],
     ));
     features.push(json!({
         "id": 4, "name": "Cut1", "suppressed": false, "type": "extrude",
         "sketch": 3, "profiles": {"type": "all"}, "operation": "cut",
         "participants": ["Body1"],
-        "extent": {"distance": "4 mm", "direction": "negative"}
+        "extent": extent
     }));
-    features.push(json!({
-        "id": 5, "name": "Pattern1", "suppressed": false, "type": "pattern",
-        "features": [4],
-        "pattern": {"type": "rectangular", "dir1": [1.0, 0.0, 0.0], "count1": "2", "spacing1": "12 mm"}
-    }));
-    document("blind", json!([]), features)
+    features.push(pair_pattern(5, 4, "12 mm"));
+    document(name, json!([]), features)
 }
 
-fn through_all_pattern() -> Value {
-    let mut features = plate(40.0, 30.0, "10 mm");
-    features.push(rectangle(
-        3,
-        "SketchCut",
-        origin("XY"),
-        [[10.0, 10.0], [18.0, 10.0], [18.0, 18.0], [10.0, 18.0]],
-    ));
-    features.push(json!({
-        "id": 4, "name": "Cut1", "suppressed": false, "type": "extrude",
-        "sketch": 3, "profiles": {"type": "all"}, "operation": "cut",
-        "participants": ["Body1"],
-        "extent": {"distance": "1 mm", "direction": "negative", "through_all": true}
-    }));
-    features.push(json!({
-        "id": 5, "name": "Pattern1", "suppressed": false, "type": "pattern",
-        "features": [4],
-        "pattern": {"type": "rectangular", "dir1": [1.0, 0.0, 0.0], "count1": "2", "spacing1": "12 mm"}
-    }));
-    document("through", json!([]), features)
+/// A simple hole down from the top face at `x` on the centre line.
+fn hole(id: u64, name: &str, x: f64, diameter: &str, depth: &str) -> Value {
+    json!({
+        "id": id, "name": name, "suppressed": false, "type": "hole",
+        "position": [x, 20.0, 20.0], "direction": [0.0, 0.0, -1.0],
+        "diameter": diameter, "depth": depth, "hole": {"type": "simple"}
+    })
+}
+
+/// `Pattern1`, two instances of `seed` along X.
+fn pair_pattern(id: u64, seed: u64, spacing: &str) -> Value {
+    json!({
+        "id": id, "name": "Pattern1", "suppressed": false, "type": "pattern",
+        "features": [seed],
+        "pattern": {"type": "rectangular", "dir1": [1.0, 0.0, 0.0], "count1": "2", "spacing1": spacing}
+    })
 }
 
 fn hole_pattern(name: &str, diameter: f64, depth: &str, spacing: &str) -> Value {
     let mut features = plate(80.0, 40.0, "20 mm");
-    features.push(json!({
-        "id": 3, "name": "Hole1", "suppressed": false, "type": "hole",
-        "position": [30.0, 20.0, 20.0], "direction": [0.0, 0.0, -1.0],
-        "diameter": diameter.to_string(), "depth": depth, "hole": {"type": "simple"}
-    }));
-    features.push(json!({
-        "id": 4, "name": "Pattern1", "suppressed": false, "type": "pattern",
-        "features": [3],
-        "pattern": {"type": "rectangular", "dir1": [1.0, 0.0, 0.0], "count1": "2", "spacing1": spacing}
-    }));
+    features.push(hole(3, "Hole1", 30.0, &diameter.to_string(), depth));
+    features.push(pair_pattern(4, 3, spacing));
     document(name, json!([]), features)
 }
 
 fn two_holes() -> Value {
     let mut features = plate(80.0, 40.0, "20 mm");
-    features.push(json!({
-        "id": 3, "name": "Hole1", "suppressed": false, "type": "hole",
-        "position": [30.0, 20.0, 20.0], "direction": [0.0, 0.0, -1.0],
-        "diameter": "20", "depth": "10", "hole": {"type": "simple"}
-    }));
-    features.push(json!({
-        "id": 4, "name": "Hole2", "suppressed": false, "type": "hole",
-        "position": [35.0, 20.0, 20.0], "direction": [0.0, 0.0, -1.0],
-        "diameter": "20", "depth": "10", "hole": {"type": "simple"}
-    }));
+    features.push(hole(3, "Hole1", 30.0, "20", "10"));
+    features.push(hole(4, "Hole2", 35.0, "20", "10"));
     document("two-holes", json!([]), features)
 }
 
@@ -651,7 +566,7 @@ fn stepped_blind_cut() -> Value {
         rectangle(
             1,
             "SketchBase",
-            origin("XY"),
+            &origin("XY"),
             [[0.0, 0.0], [80.0, 0.0], [80.0, 40.0], [0.0, 40.0]],
         ),
         json!({
@@ -662,7 +577,7 @@ fn stepped_blind_cut() -> Value {
         rectangle(
             3,
             "SketchPad",
-            origin("XY"),
+            &origin("XY"),
             [[0.0, 0.0], [40.0, 0.0], [40.0, 40.0], [0.0, 40.0]],
         ),
         json!({
@@ -674,7 +589,7 @@ fn stepped_blind_cut() -> Value {
         rectangle(
             5,
             "SketchCut",
-            json!({"type": "offset", "base": {"type": "origin", "name": "XY"}, "distance": "20 mm"}),
+            &json!({"type": "offset", "base": {"type": "origin", "name": "XY"}, "distance": "20 mm"}),
             [[6.0, 16.0], [14.0, 16.0], [14.0, 24.0], [6.0, 24.0]],
         ),
         json!({
@@ -683,11 +598,7 @@ fn stepped_blind_cut() -> Value {
             "participants": ["Body1"],
             "extent": {"distance": "15 mm", "direction": "negative"}
         }),
-        json!({
-            "id": 7, "name": "Pattern1", "suppressed": false, "type": "pattern",
-            "features": [6],
-            "pattern": {"type": "rectangular", "dir1": [1.0, 0.0, 0.0], "count1": "2", "spacing1": "40 mm"}
-        }),
+        pair_pattern(7, 6, "40 mm"),
     ];
     document("step-blind", json!([]), features)
 }
@@ -695,16 +606,8 @@ fn stepped_blind_cut() -> Value {
 fn stepped_hole() -> Value {
     let mut features = stepped_blind_cut()["features"].as_array().unwrap().clone();
     features.truncate(4);
-    features.push(json!({
-        "id": 5, "name": "Hole1", "suppressed": false, "type": "hole",
-        "position": [10.0, 20.0, 20.0], "direction": [0.0, 0.0, -1.0],
-        "diameter": "8", "depth": "15", "hole": {"type": "simple"}
-    }));
-    features.push(json!({
-        "id": 6, "name": "Pattern1", "suppressed": false, "type": "pattern",
-        "features": [5],
-        "pattern": {"type": "rectangular", "dir1": [1.0, 0.0, 0.0], "count1": "2", "spacing1": "40 mm"}
-    }));
+    features.push(hole(5, "Hole1", 10.0, "8", "15"));
+    features.push(pair_pattern(6, 5, "40 mm"));
     document("step-hole", json!([]), features)
 }
 

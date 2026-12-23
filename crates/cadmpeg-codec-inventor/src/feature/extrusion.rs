@@ -406,11 +406,7 @@ pub(super) fn indexed_operands(
         enum16(source, 6, PmDcFeatureEnumFamily::Extent, index)?
     };
     let symmetric = boolean(source, 7, index)?;
-    let second_extent = source
-        .properties
-        .references()
-        .get(29)
-        .is_some_and(|reference| reference.index() != 0);
+    let second_extent = source.slot_is_set(29);
     let first = extrusion_side(
         source,
         index,

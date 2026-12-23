@@ -128,6 +128,16 @@ pub(crate) struct SegmentTypeData {
     pub(crate) entities: ReferenceRun<u64>,
 }
 
+impl SegmentTypeData {
+    /// Whether this row registers the type GUID, in any letter case, at
+    /// `version` from `module`.
+    pub(crate) fn is_registered_as(&self, (guid, version, module): (&str, u32, &str)) -> bool {
+        self.type_guid.as_str().eq_ignore_ascii_case(guid)
+            && self.version == version
+            && self.module == module
+    }
+}
+
 /// An identified type registration whose native key binds its `MetaStream` offset.
 #[derive(Debug, PartialEq, Deserialize)]
 #[cfg_attr(not(test), derive(Clone))]

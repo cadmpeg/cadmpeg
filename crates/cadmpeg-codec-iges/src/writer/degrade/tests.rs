@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
+use cadmpeg_test_support::losses::charged;
 use std::io::Cursor;
 
 use cadmpeg_ir::codec::{Codec, DecodeOptions};
@@ -17,27 +18,13 @@ use crate::{IgesCodec, IgesVersion};
 use cadmpeg_core::CodecError;
 
 fn desktop<T>(write: impl FnOnce(&cadmpeg_core::decode::DecodeContext<'_>) -> T) -> T {
-    crate::test_support::with_policy_context(
-        &[],
-        &cadmpeg_core::decode::DecodePolicy {
-            limits: cadmpeg_core::decode::ResourceLimits::desktop(),
-        },
-        write,
-    )
+    crate::test_support::with_desktop_context(write)
 }
 
 fn cube() -> CadIr {
     let mut ir = unit_cube().expect("the example cube builds");
     add_document_root(&mut ir);
     ir
-}
-
-fn charged<'a>(losses: &'a [cadmpeg_ir::report::loss::LossNote], code: &str) -> Vec<&'a str> {
-    losses
-        .iter()
-        .filter(|loss| loss.code.to_string() == code)
-        .map(|loss| loss.message.as_str())
-        .collect()
 }
 
 #[test]

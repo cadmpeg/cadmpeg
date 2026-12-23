@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 use crate::feature::operation::{Operation, SplitFaceTool};
+use crate::feature::split::tests::property_by_index;
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
 
 use crate::test_support::split::{
@@ -251,11 +252,7 @@ fn admit(
 ) -> Result<Operation, split::NativeReason> {
     split::noted(
         source,
-        |index| {
-            properties
-                .iter()
-                .find(|p| p.identity.record_ordinal + 1 == index)
-        },
+        property_by_index(properties),
         |_| Some(crate::feature::history_feature_id(&source.identity).expect("synthetic plane")),
         |_| None,
     )
@@ -478,7 +475,7 @@ fn sketch_face_fixture() -> (
         KERNEL_ENTITY_LINK_TYPE,
     };
     use crate::pmdc::PmDcContentHeader;
-    use crate::sketch::read::{frame_value, ReadCurve, ReadEntity, ReadSketch, SketchAxes};
+    use crate::sketch::read::{ReadCurve, ReadEntity, ReadSketch, SketchAxes};
     use crate::sketch::{PmDcSketchEntity, PmDcSketchPayload};
     use cadmpeg_core::serde_erase::json;
     use cadmpeg_ir::design::ids::{FeatureId, SketchId};
@@ -628,7 +625,11 @@ fn sketch_face_fixture() -> (
         id: sketch_id.clone(),
         owner: FeatureId::mint("test:design:feature#sketch").expect("owner"),
         name: None,
-        frame: frame_value(axes.origin, axes.normal, axes.u_axis),
+        frame: cadmpeg_ir::design::construction::FrameValue::from_normal_and_u_axis(
+            axes.origin,
+            axes.normal,
+            axes.u_axis,
+        ),
         axes,
         profiles: Vec::new(),
         native_ref: None,

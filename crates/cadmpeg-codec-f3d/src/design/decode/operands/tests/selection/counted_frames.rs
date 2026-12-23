@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 use crate::design::decode::operands::extrude_selections::bind_extrude_selection_geometry;
 use crate::design::decode::operands::extrude_selections::bind_extrude_selection_identities;
+use crate::test_support::push_marked_reference;
 use cadmpeg_core::decode::u64_from_index;
 use cadmpeg_core::serde_erase::json;
 
@@ -755,25 +756,20 @@ fn plain_extrude_scope() -> DesignParameterScope {
 /// A plain-reference group with one member and `separator` between its two
 /// nested-record references.
 fn plain_group_bytes(separator: &[u8]) -> (Vec<u8>, usize) {
-    let reference = |bytes: &mut Vec<u8>, target: u32| {
-        bytes.push(1);
-        bytes.extend_from_slice(&target.to_le_bytes());
-        bytes.extend_from_slice(&[0; 6]);
-    };
     let mut bytes = Vec::new();
     indexed_header(&mut bytes, *b"331", 100);
     bytes.extend_from_slice(&[0; 10]);
-    reference(&mut bytes, 12);
+    push_marked_reference(&mut bytes, 12);
     bytes.extend_from_slice(&1u32.to_le_bytes());
-    reference(&mut bytes, 200);
+    push_marked_reference(&mut bytes, 200);
     bytes.extend_from_slice(&180u32.to_le_bytes());
     bytes.extend_from_slice(&0.25f64.to_le_bytes());
     bytes.extend_from_slice(&180u32.to_le_bytes());
-    reference(&mut bytes, 102);
+    push_marked_reference(&mut bytes, 102);
     bytes.extend_from_slice(separator);
-    reference(&mut bytes, 101);
+    push_marked_reference(&mut bytes, 101);
     bytes.push(0);
-    reference(&mut bytes, 12);
+    push_marked_reference(&mut bytes, 12);
     let paired_at = bytes.len();
     indexed_header(&mut bytes, *b"259", 100);
     (bytes, paired_at)

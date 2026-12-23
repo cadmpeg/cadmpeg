@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 use super::SymbolicThreadConstruction;
+use crate::test_support::test_wire::with_member;
 use cadmpeg_core::serde_erase::json;
 
 #[derive(serde::Serialize)]
@@ -30,9 +31,9 @@ fn symbolic_thread_wire_requires_exact_atoms_reference_widths_and_span() {
         ("byte_len", cadmpeg_core::json!(29)),
         ("source_offset", cadmpeg_core::json!(u64::MAX)),
     ] {
-        let mut invalid = wire.clone();
-        invalid[key] = value;
-        assert!(json::from_value::<SymbolicThreadConstruction>(invalid).is_err());
+        assert!(
+            json::from_value::<SymbolicThreadConstruction>(with_member(&wire, key, value)).is_err()
+        );
     }
     for coordinate in [
         cadmpeg_core::json!({"value":0.0,"raw":"0000"}),

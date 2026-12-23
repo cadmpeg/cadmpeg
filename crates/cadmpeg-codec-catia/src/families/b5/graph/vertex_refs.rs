@@ -32,7 +32,7 @@ impl B5VertexRef {
 }
 
 /// Vertex coordinates and edge references admitted against their table bounds.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, Default, PartialEq)]
 pub(in crate::families) struct B5Vertices {
     raw: Vec<FinitePoint3>,
     logical: Vec<B5LogicalVertex>,

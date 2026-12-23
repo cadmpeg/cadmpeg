@@ -205,27 +205,43 @@ pub(crate) fn to_compact_canonical_json_string<T: Serialize + ?Sized>(
 #[derive(Default)]
 struct Compact {
     bytes: Vec<u8>,
+    tokens: JsonTokens,
+}
+
+/// Tells the spaces and line feeds between the tokens of a JSON text, read
+/// byte by byte, from the bytes of the tokens.
+#[derive(Default)]
+pub(crate) struct JsonTokens {
     in_string: bool,
     escaped: bool,
+}
+
+impl JsonTokens {
+    /// Whether `byte`, the next byte of the text, belongs to a token.
+    pub(crate) fn keeps(&mut self, byte: u8) -> bool {
+        if self.in_string {
+            if self.escaped {
+                self.escaped = false;
+            } else if byte == b'\\' {
+                self.escaped = true;
+            } else if byte == b'"' {
+                self.in_string = false;
+            }
+        } else if byte == b' ' || byte == b'\n' {
+            return false;
+        } else if byte == b'"' {
+            self.in_string = true;
+        }
+        true
+    }
 }
 
 impl std::io::Write for Compact {
     fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
         for &byte in buf {
-            if self.in_string {
-                if self.escaped {
-                    self.escaped = false;
-                } else if byte == b'\\' {
-                    self.escaped = true;
-                } else if byte == b'"' {
-                    self.in_string = false;
-                }
-            } else if byte == b' ' || byte == b'\n' {
-                continue;
-            } else if byte == b'"' {
-                self.in_string = true;
+            if self.tokens.keeps(byte) {
+                self.bytes.push(byte);
             }
-            self.bytes.push(byte);
         }
         Ok(buf.len())
     }

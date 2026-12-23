@@ -276,7 +276,7 @@ impl PoleValue<FinitePoint3> for FinitePoint3 {
     }
 }
 
-fn map_pole<P: PoleValue<T>, T>(point: P) -> Result<T, NurbsError> {
+pub(super) fn map_pole<P: PoleValue<T>, T>(point: P) -> Result<T, NurbsError> {
     match point.admit() {
         Some(point) => Ok(point),
         None => Err(NurbsError::Structure(
@@ -285,60 +285,18 @@ fn map_pole<P: PoleValue<T>, T>(point: P) -> Result<T, NurbsError> {
     }
 }
 
-fn map_curve_poles<P: PoleValue<T>, T>(
-    poles: NurbsPoles3<P>,
-) -> Result<NurbsPoles3<T>, NurbsError> {
-    Ok(match poles {
-        NurbsPoles3::Polynomial { points } => NurbsPoles3::Polynomial {
-            points: points
-                .into_iter()
-                .map(map_pole)
-                .collect::<Result<Vec<_>, NurbsError>>()?,
-        },
-        NurbsPoles3::Rational { points } => NurbsPoles3::Rational {
-            points: points
-                .into_iter()
-                .map(|pole| {
-                    Ok(WeightedPole3 {
-                        point: map_pole(pole.point)?,
-                        weight: pole.weight,
-                    })
-                })
-                .collect::<Result<Vec<_>, NurbsError>>()?,
-        },
-    })
-}
-
-fn map_surface_poles<P: PoleValue<T>, T>(
-    grid: NurbsPoleGrid<P>,
-) -> Result<NurbsPoleGrid<T>, NurbsError> {
-    Ok(match grid {
-        NurbsPoleGrid::Polynomial { rows } => NurbsPoleGrid::Polynomial {
-            rows: rows
-                .into_iter()
-                .map(|row| {
-                    row.into_iter()
-                        .map(map_pole)
-                        .collect::<Result<Vec<_>, NurbsError>>()
-                })
-                .collect::<Result<Vec<_>, NurbsError>>()?,
-        },
-        NurbsPoleGrid::Rational { rows } => NurbsPoleGrid::Rational {
-            rows: rows
-                .into_iter()
-                .map(|row| {
-                    row.into_iter()
-                        .map(|pole| {
-                            Ok(WeightedPole3 {
-                                point: map_pole(pole.point)?,
-                                weight: pole.weight,
-                            })
-                        })
-                        .collect::<Result<Vec<_>, NurbsError>>()
-                })
-                .collect::<Result<Vec<_>, NurbsError>>()?,
-        },
-    })
+/// Build one row for each pole and weight pair, in order.
+pub(super) fn pair_weights<P, W, T, E>(
+    points: Vec<P>,
+    weights: Vec<W>,
+    mut row: impl FnMut(usize, P, W) -> Result<T, E>,
+) -> Result<Vec<T>, E> {
+    points
+        .into_iter()
+        .zip(weights)
+        .enumerate()
+        .map(|(index, (point, value))| row(index, point, value))
+        .collect()
 }
 
 /// Pair each pole with its weight.
@@ -347,17 +305,12 @@ fn weighted_poles<P, W, E>(
     weights: Vec<W>,
     mut weight: impl FnMut(usize, W) -> Result<NonZeroReal, E>,
 ) -> Result<Vec<WeightedPole3<P>>, E> {
-    points
-        .into_iter()
-        .zip(weights)
-        .enumerate()
-        .map(|(index, (point, value))| {
-            Ok(WeightedPole3 {
-                point,
-                weight: weight(index, value)?,
-            })
+    pair_weights(points, weights, |index, point, value| {
+        Ok(WeightedPole3 {
+            point,
+            weight: weight(index, value)?,
         })
-        .collect()
+    })
 }
 
 impl NurbsPoles3<FinitePoint3> {
@@ -1163,7 +1116,7 @@ impl NurbsSurface {
             v_knots.knot_count(),
             &poles,
         )?;
-        let poles = P::admit_surface_poles(poles, |poles| map_surface_poles(poles))?;
+        let poles = P::admit_surface_poles(poles, |poles| poles.try_map_points(map_pole))?;
         let u_knots = admit_knots(u_knots, "u_")?;
         let v_knots = admit_knots(v_knots, "v_")?;
         Ok(NurbsSurface {
@@ -1485,7 +1438,7 @@ impl NurbsCurve {
         periodic: bool,
     ) -> Result<Self, NurbsError> {
         require_curve_cardinality(degree, knots.knot_count(), poles.count(), "control_points")?;
-        let poles = P::admit_curve_poles(poles, |poles| map_curve_poles(poles))?;
+        let poles = P::admit_curve_poles(poles, |poles| poles.try_map_points(map_pole))?;
         let knots = admit_knots(knots, "")?;
         Ok(NurbsCurve {
             degree,

@@ -8,7 +8,6 @@ use cadmpeg_core::decode::{u64_from_index, DecodeContext, View};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::annotations::StreamHandle;
 use cadmpeg_ir::document::{CadIr, SourceMeta, Topology};
-use cadmpeg_ir::ids::BodyId;
 use cadmpeg_ir::schema::rewrite::typed::{IdentityMap, RewriteIdentities};
 use cadmpeg_ir::topology::Color;
 use cadmpeg_ir::unknown::part::GivenUpPart;
@@ -16,7 +15,7 @@ use cadmpeg_ir::{AnnotationBuilder, StreamName, UnknownRecord};
 use cadmpeg_parasolid::records::node_type::{ATTRIBUTE, FACE, REAL_VALUES};
 use cadmpeg_parasolid::records::primary::Node;
 use cadmpeg_parasolid::records::PrimaryRecords;
-use cadmpeg_parasolid::xt::driver::{XtHost, XtHostHooks, XtSelection};
+use cadmpeg_parasolid::xt::driver::{XtHost, XtHostHooks};
 use cadmpeg_parasolid::xt::graph::ParsedStreams;
 use cadmpeg_parasolid::xt::identity::{
     ParasolidAnnotationProfile, XtIdScope, XtIdentityKind, XtIdentityProfile, XtProfiles,
@@ -347,15 +346,6 @@ impl XtHostHooks for TransmitHost {
 
     fn ring_partners(&self) -> cadmpeg_parasolid::xt::project::RingPartners {
         cadmpeg_parasolid::xt::project::RingPartners::Required
-    }
-
-    fn select_streams(
-        &mut self,
-        _ctx: &DecodeContext<'_>,
-        _parsed: &ParsedStreams<'_>,
-        _body_node_ids: &BTreeMap<BodyId, BTreeSet<u32>>,
-    ) -> Result<Option<XtSelection>, CodecError> {
-        Ok(None)
     }
 
     fn source_meta(&mut self, _parsed: &ParsedStreams<'_>) -> Result<SourceMeta, CodecError> {

@@ -5,9 +5,16 @@
 #![allow(clippy::default_trait_access)]
 
 use super::*;
+use crate::test_support::fixed_streams::{
+    blend_surface_topology_partition_stream, offset_surface_topology_partition_stream,
+    topology_partition_stream, trimmed_topology_partition_stream,
+    variable_status_framed_deltas_stream,
+};
 
-use crate::xmt::NonNullXmt;
-use crate::xt::framing::{read_sequence_at, read_xmt};
+use crate::test_support::fixed_layout::{
+    boundary_override, intersection_data_schema_header_end, TYPE_38_SCHEMA_HEADER,
+};
+use crate::test_support::fixed_record::{self, put_f64, put_ref, put_vec3, record};
 use crate::xt::layout::{ChartLayout, NurbsLayout};
 use crate::xt::record::FixedLayout;
 
@@ -17,25 +24,6 @@ use crate::xt::record::FixedLayout;
 /// shifts, and the two schema boundaries the fixtures use. The graph algorithm
 /// under test reads them only through [`FixedLayout`].
 struct FixtureLayout;
-
-/// Parasolid `MEMBER_OF_FEATURE` record tag.
-const MEMBER_OF_FEATURE: u8 = 91;
-
-/// Whether a complete `MEMBER_OF_FEATURE` frame with a non-null owner starts at
-/// `pos`.
-fn member_of_feature_frame(stream: &[u8], pos: usize) -> bool {
-    let frame = |identity_at: usize| -> Option<()> {
-        let (xmt, extra) = read_xmt(stream, identity_at)?;
-        NonNullXmt::try_from(xmt).ok()?;
-        let mut at = identity_at.checked_add(2 + extra + 4)?;
-        let references = read_sequence_at::<6>(stream, &mut at)?;
-        NonNullXmt::try_from(references[1]).ok()?;
-        stream.get(pos..at).map(|_| ())
-    };
-    let identity_at = pos + 2;
-    frame(identity_at).is_some()
-        || (stream.get(identity_at) == Some(&0xff) && frame(identity_at + 1).is_some())
-}
 
 impl FixedLayout for FixtureLayout {
     fn kind(&self, tag: u8) -> Option<u16> {
@@ -90,232 +78,14 @@ impl FixedLayout for FixtureLayout {
     }
 
     fn boundary_override(&self, stream: &[u8], at: usize) -> bool {
-        if self.schema_declaration_end(stream, at).is_some() {
-            return true;
-        }
-        let Some(&tag) = at.checked_add(1).and_then(|position| stream.get(position)) else {
-            return false;
-        };
-        tag == MEMBER_OF_FEATURE && member_of_feature_frame(stream, at)
+        boundary_override(stream, at)
     }
 
     fn schema_declaration_end(&self, stream: &[u8], at: usize) -> Option<usize> {
-        let end = at.checked_add(TYPE_38_SCHEMA_HEADER.len())?;
-        (stream.get(at..end) == Some(TYPE_38_SCHEMA_HEADER)).then_some(end)
+        intersection_data_schema_header_end(stream, at)
     }
 }
 
-/// Type-38 first-use edit adding the support-UV `intersection_data` pointer.
-const TYPE_38_SCHEMA_HEADER: &[u8] = &[
-    0x00, 0x26, 0x0c, 0x43, 0x43, 0x43, 0x43, 0x43, 0x43, 0x43, 0x43, 0x43, 0x43, 0x43, 0x41, 0x11,
-    0x69, 0x6e, 0x74, 0x65, 0x72, 0x73, 0x65, 0x63, 0x74, 0x69, 0x6f, 0x6e, 0x5f, 0x64, 0x61, 0x74,
-    0x61, 0x00, 0xcc, 0x00, 0x01, 0x5a,
-];
-
-fn be_f64(v: f64) -> [u8; 8] {
-    v.to_be_bytes()
-}
-
-fn put_vec3(rec: &mut [u8], at: usize, xyz: [f64; 3]) {
-    for (i, v) in xyz.iter().enumerate() {
-        rec[at + 8 * i..at + 8 * i + 8].copy_from_slice(&be_f64(*v));
-    }
-}
-
-fn put_f64(rec: &mut [u8], at: usize, v: f64) {
-    rec[at..at + 8].copy_from_slice(&be_f64(v));
-}
-
-fn put_ref(rec: &mut [u8], at: usize, value: u16) {
-    rec[at..at + 2].copy_from_slice(&value.to_be_bytes());
-}
-
-fn record(tag: u8, len: usize) -> Vec<u8> {
-    let mut r = [0u8].repeat(len);
-    r[0] = 0x00;
-    r[1] = tag;
-    r
-}
-
-const DELTAS_PREAMBLE: &[u8] =
-    b"PS\x00\x00\x00,: TRANSMIT FILE (deltas) created by modeller\x00\x00\x00\x0fSCH_TEST_1_9999\x00";
-
-fn link_partition_face(stream: &mut [u8], reference: u16) {
-    let face = stream
-        .windows(4)
-        .position(|window| window == [0, 14, 0, 4])
-        .expect("face record");
-    put_ref(stream, face + 26, reference);
-}
-
-fn topology_partition_stream() -> Vec<u8> {
-    let mut s = Vec::new();
-    s.extend_from_slice(b"PS\x00\x00\x00/: TRANSMIT FILE (partition) created by modeller\x00\x00\x00\x0fSCH_TEST_1_9999\x00");
-
-    let mut body = record(12, 24);
-    put_ref(&mut body, 2, 2);
-    s.extend_from_slice(&body);
-
-    let mut shell = record(13, 24);
-    put_ref(&mut shell, 2, 3);
-    put_ref(&mut shell, 8, 1); // attributes
-    put_ref(&mut shell, 10, 2); // body
-    put_ref(&mut shell, 12, 1); // next shell
-    put_ref(&mut shell, 14, 4); // first face
-    put_ref(&mut shell, 16, 1); // sentinel
-    put_ref(&mut shell, 18, 1); // sentinel
-    put_ref(&mut shell, 20, 12); // region
-    put_ref(&mut shell, 22, 1); // sentinel
-    s.extend_from_slice(&shell);
-
-    let mut face = record(14, 39);
-    put_ref(&mut face, 2, 4);
-    put_f64(&mut face, 10, 0.000_2); // 0.2 mm
-    put_ref(&mut face, 18, 1); // next face
-    put_ref(&mut face, 20, 1); // previous face
-    put_ref(&mut face, 22, 5); // loop
-    put_ref(&mut face, 24, 3); // shell
-    put_ref(&mut face, 26, 6); // plane
-    face[28] = b'+';
-    s.extend_from_slice(&face);
-
-    let mut loop_ = record(15, 16);
-    put_ref(&mut loop_, 2, 5);
-    put_ref(&mut loop_, 10, 7); // fin
-    put_ref(&mut loop_, 12, 4); // face
-    put_ref(&mut loop_, 14, 1); // next loop
-    s.extend_from_slice(&loop_);
-
-    let mut fin = record(17, 23);
-    put_ref(&mut fin, 2, 7);
-    put_ref(&mut fin, 6, 5); // loop
-    put_ref(&mut fin, 8, 7); // next (one-fin ring)
-    put_ref(&mut fin, 10, 7); // previous
-    put_ref(&mut fin, 12, 10); // vertex
-    put_ref(&mut fin, 14, 1); // no partner fin
-    put_ref(&mut fin, 16, 8); // edge
-    put_ref(&mut fin, 18, 9); // curve
-    fin[22] = b'+';
-    s.extend_from_slice(&fin);
-
-    let mut edge = record(16, 32);
-    put_ref(&mut edge, 2, 8);
-    put_f64(&mut edge, 10, 0.000_3); // 0.3 mm
-    put_ref(&mut edge, 18, 7); // fin
-    put_ref(&mut edge, 24, 9); // curve
-    s.extend_from_slice(&edge);
-
-    let mut plane = record(50, 91);
-    put_ref(&mut plane, 2, 6);
-    plane[18] = b'+';
-    put_vec3(&mut plane, 19, [0.0, 0.0, 0.0]);
-    put_vec3(&mut plane, 43, [0.0, 0.0, 1.0]);
-    put_vec3(&mut plane, 67, [1.0, 0.0, 0.0]);
-    s.extend_from_slice(&plane);
-
-    let mut line = record(30, 67);
-    put_ref(&mut line, 2, 9);
-    line[18] = b'+';
-    put_vec3(&mut line, 19, [0.0, 0.0, 0.0]);
-    put_vec3(&mut line, 43, [1.0, 0.0, 0.0]);
-    s.extend_from_slice(&line);
-
-    let mut vertex = record(18, 28);
-    put_ref(&mut vertex, 2, 10);
-    put_ref(&mut vertex, 16, 11); // point
-    put_f64(&mut vertex, 18, 0.000_1); // 0.1 mm
-    s.extend_from_slice(&vertex);
-
-    let mut region = record(19, 16);
-    put_ref(&mut region, 2, 12);
-    s.extend_from_slice(&region);
-
-    let mut point = record(29, 40);
-    put_ref(&mut point, 2, 11);
-    put_vec3(&mut point, 16, [0.01, 0.02, 0.03]);
-    s.extend_from_slice(&point);
-    s
-}
-
-fn offset_surface_topology_partition_stream() -> Vec<u8> {
-    let mut stream = topology_partition_stream();
-    link_partition_face(&mut stream, 12);
-
-    let mut offset = record(60, 31);
-    put_ref(&mut offset, 2, 12);
-    offset[18] = b'+';
-    offset[19] = b'V';
-    offset[20] = 1;
-    put_ref(&mut offset, 21, 6);
-    put_f64(&mut offset, 23, 0.002_5);
-    stream.extend(offset);
-    stream
-}
-
-fn blend_surface_topology_partition_stream() -> Vec<u8> {
-    let mut stream = topology_partition_stream();
-    link_partition_face(&mut stream, 12);
-
-    let mut blend = record(56, 66);
-    put_ref(&mut blend, 2, 12);
-    blend[18] = b'+';
-    blend[19] = b'R';
-    put_ref(&mut blend, 20, 6);
-    put_ref(&mut blend, 22, 6);
-    put_ref(&mut blend, 24, 1);
-    put_f64(&mut blend, 26, -0.003);
-    put_f64(&mut blend, 34, 0.003);
-    put_f64(&mut blend, 42, 1.0);
-    put_f64(&mut blend, 50, 1.0);
-    for at in [58, 60, 62, 64] {
-        put_ref(&mut blend, at, 1);
-    }
-    stream.extend(blend);
-    stream
-}
-
-fn trimmed_topology_partition_stream() -> Vec<u8> {
-    let mut stream = topology_partition_stream();
-    let edge = stream
-        .windows(4)
-        .position(|window| window == [0, 16, 0, 8])
-        .expect("edge record");
-    put_ref(&mut stream, edge + 24, 12);
-    let mut trim = record(133, 85);
-    put_ref(&mut trim, 2, 12);
-    trim[18] = b'+';
-    put_ref(&mut trim, 19, 9);
-    put_f64(&mut trim, 69, 0.000_25);
-    put_f64(&mut trim, 77, 0.000_75);
-    // The closed edge's single vertex sits at the trim range's midpoint on the
-    // basis line so both trimmed endpoints fall inside the edge's stored
-    // 0.3 mm tolerance; the point record is the topology stream's last
-    // 40 bytes, before the trim record is appended.
-    let point_vec = stream.len() - 40 + 16;
-    put_vec3(&mut stream, point_vec, [0.000_5, 0.0, 0.0]);
-    stream.extend(trim);
-    stream
-}
-
-fn variable_status_framed_deltas_stream() -> Vec<u8> {
-    let mut stream = DELTAS_PREAMBLE.to_vec();
-    stream.extend_from_slice(&15u16.to_be_bytes());
-    stream.extend_from_slice(&(-100i16).to_be_bytes());
-    stream.extend_from_slice(&0u16.to_be_bytes());
-    stream.extend_from_slice(&8u32.to_be_bytes());
-    for reference in [1u16, 2, 3, 4] {
-        stream.extend_from_slice(&reference.to_be_bytes());
-        stream.push(1);
-    }
-    stream.extend_from_slice(&17u16.to_be_bytes());
-    stream.extend_from_slice(&101u16.to_be_bytes());
-    stream.extend_from_slice(&9u32.to_be_bytes());
-    for reference in [1u16, 2] {
-        stream.extend_from_slice(&reference.to_be_bytes());
-        stream.push(1);
-    }
-    stream
-}
 #[test]
 fn unique_candidate_filter_reuses_input_storage() {
     let candidates = [9, 7, 2, 7, 4, 7]
@@ -1113,20 +883,8 @@ fn shell_record(xmt: u16, face: u16, last_face: u16) -> Vec<u8> {
 }
 
 fn face_record(xmt: u16, next_face: u16, shell: u16) -> Vec<u8> {
-    let mut face = record(14, 39);
-    put_ref(&mut face, 2, xmt);
-    put_f64(&mut face, 10, 0.000_2);
-    for (at, value) in [
-        (8, 1),
-        (18, next_face),
-        (20, 1),
-        (22, 5),
-        (24, shell),
-        (26, 6),
-    ] {
-        put_ref(&mut face, at, value);
-    }
-    face[28] = b'+';
+    let mut face = fixed_record::face_record(xmt, 0.000_2, [next_face, 1, 5, shell, 6]);
+    put_ref(&mut face, 8, 1);
     face
 }
 

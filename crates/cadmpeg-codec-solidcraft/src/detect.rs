@@ -298,20 +298,11 @@ impl<'a> TopLevel<'a> {
 
 #[cfg(test)]
 mod tests {
-    use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
-    use cadmpeg_ir::codec::{Codec, Confidence};
+    use cadmpeg_ir::codec::Confidence;
+    use cadmpeg_test_support::detection::confidence;
     use cadmpeg_test_support::zip_fixture::{archive, RawEntry};
 
     use crate::SolidcraftCodec;
-
-    fn detect(bytes: &[u8]) -> Confidence {
-        let arena = DecodeArena::new();
-        let (ctx, root) =
-            DecodeContext::from_root_bytes(bytes, &arena, &DecodePolicy::default()).unwrap();
-        let confidence = SolidcraftCodec.detect(&ctx, root).unwrap();
-        ctx.finish_session().unwrap();
-        confidence
-    }
 
     #[test]
     fn tagged_json_designs_are_high() {
@@ -319,14 +310,17 @@ mod tests {
             r#"{"format":"solidcraft/57","name":"A","features":[]}"#,
             "\u{feff}\n {\n  \"name\": \"A\", \"params\": [{\"format\": 1}],\n  \"format\": \"solvecraft/13\"\n}",
         ] {
-            assert_eq!(detect(text.as_bytes()), Confidence::High, "{text}");
+            assert_eq!(confidence(&SolidcraftCodec, text.as_bytes()), Confidence::High, "{text}");
         }
     }
 
     #[test]
     fn untagged_json_with_params_and_features_is_medium() {
         assert_eq!(
-            detect(br#"{"name":"A","params":[],"features":[{"type":"box"}]}"#),
+            confidence(
+                &SolidcraftCodec,
+                br#"{"name":"A","params":[],"features":[{"type":"box"}]}"#
+            ),
             Confidence::Medium
         );
     }
@@ -341,7 +335,11 @@ mod tests {
             "[1,2]",
             "",
         ] {
-            assert_eq!(detect(text.as_bytes()), Confidence::No, "{text}");
+            assert_eq!(
+                confidence(&SolidcraftCodec, text.as_bytes()),
+                Confidence::No,
+                "{text}"
+            );
         }
     }
 
@@ -351,13 +349,13 @@ mod tests {
             RawEntry::stored("document.json", br#"{"format":"solidcraft/57"}"#),
             RawEntry::stored("container.json", br#"{"format":"solidcraft-container/1"}"#),
         ]);
-        assert_eq!(detect(&bytes), Confidence::High);
+        assert_eq!(confidence(&SolidcraftCodec, &bytes), Confidence::High);
     }
 
     #[test]
     fn a_zip_without_the_design_members_is_low() {
         let bytes = archive(&[RawEntry::stored("readme.txt", b"text")]);
-        assert_eq!(detect(&bytes), Confidence::Low);
+        assert_eq!(confidence(&SolidcraftCodec, &bytes), Confidence::Low);
     }
 
     #[test]
@@ -366,6 +364,9 @@ mod tests {
             RawEntry::stored("document.json", br#"{"format":"solidcraft/57"}"#),
             RawEntry::stored("container.json", br#"{"format":"solidcraft-container/1"}"#),
         ]);
-        assert_eq!(detect(&bytes[..60]), Confidence::Medium);
+        assert_eq!(
+            confidence(&SolidcraftCodec, &bytes[..60]),
+            Confidence::Medium
+        );
     }
 }

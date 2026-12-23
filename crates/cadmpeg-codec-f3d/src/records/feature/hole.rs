@@ -8,7 +8,7 @@ use crate::records::references::DesignClassTag;
 use crate::records::topology::entity_selection::DesignEntitySelectionFaceCandidate;
 use crate::records::topology::entity_selection::SelectionSerializationForm;
 use cadmpeg_ir::scalar::FiniteReal;
-use serde::{ser::SerializeSeq, Deserialize, Serialize};
+use serde::{Deserialize, Serialize};
 
 cadmpeg_core::named_optional_field!(
     deserialize_curve_secondary_identity,
@@ -542,11 +542,7 @@ struct InputRecordIndices<'a>(&'a [Located<u32>]);
 
 impl Serialize for InputRecordIndices<'_> {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        let mut seq = serializer.serialize_seq(Some(self.0.len()))?;
-        for record in self.0 {
-            seq.serialize_element(&record.value)?;
-        }
-        seq.end()
+        serializer.collect_seq(self.0.iter().map(|record| &record.value))
     }
 }
 
@@ -554,11 +550,7 @@ struct InputRecordOffsets<'a>(&'a [Located<u32>]);
 
 impl Serialize for InputRecordOffsets<'_> {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        let mut seq = serializer.serialize_seq(Some(self.0.len()))?;
-        for record in self.0 {
-            seq.serialize_element(&record.offset)?;
-        }
-        seq.end()
+        serializer.collect_seq(self.0.iter().map(|record| &record.offset))
     }
 }
 

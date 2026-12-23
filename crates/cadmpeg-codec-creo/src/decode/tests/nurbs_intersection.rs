@@ -2,14 +2,12 @@
 
 use crate::curve::CurveTopologyRow;
 use crate::decode::surfaces::transfer_curves::transfer_carrier_intersection_curves;
+use crate::test_support::{cylinder_geometry, model_surface, plane_geometry, surface_row};
 use crate::topology::{HalfEdge, HalfEdgeId, HalfEdgeVertexIncidence};
 use cadmpeg_ir::document::CadIr;
-use cadmpeg_ir::geometry::{
-    nurbs::NurbsCurve, Curve, CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, Surface,
-    SurfaceGeometry,
-};
-use cadmpeg_ir::ids::{CurveId, SurfaceId};
-use cadmpeg_ir::math::{Point3, Vector3};
+use cadmpeg_ir::geometry::{nurbs::NurbsCurve, Curve, CurveGeometry, SolvedCurveGeometry};
+use cadmpeg_ir::ids::CurveId;
+use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::AnnotationBuilder;
 use std::collections::BTreeSet;
 
@@ -17,13 +15,9 @@ const EPS_POSITION: f64 = 1e-12;
 
 fn topology_row(id: u32, faces: [u32; 2]) -> CurveTopologyRow {
     CurveTopologyRow {
-        id,
         type_byte: 0x05,
-        feature_id: 0,
         directions: [0x01, 0xf6],
-        faces: faces.map(std::num::NonZeroU32::new),
-        next_edges: [id, id],
-        offset: 0,
+        ..crate::test_support::curve_topology_row(id, 0, faces)
     }
 }
 
@@ -59,15 +53,7 @@ fn carrier_scan() -> crate::container::ContainerScan<'static> {
             } else {
                 crate::surface::SurfaceKind::Plane
             };
-            crate::surface::SurfaceRow {
-                id,
-                kind,
-                feature_id: 0,
-                reversed: false,
-                boundary_type: crate::surface::BoundaryType::Code00,
-                next_surface: 0,
-                offset: 0,
-            }
+            surface_row(id, kind, 0, 0)
         })
         .collect();
     scan.curves.topology_rows = vec![topology_row(10, [0, 0]), topology_row(20, [1, 2])];
@@ -131,56 +117,22 @@ fn carrier_scan() -> crate::container::ContainerScan<'static> {
 fn source_ir() -> CadIr {
     let mut ir = CadIr::empty();
     ir.geometry.surfaces.extend([
-        Surface {
-            id: SurfaceId::mint("creo:visibgeom:surface#1".to_string()).expect("identity grammar"),
-            geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(
-                cadmpeg_ir::geometry::analytic::CylinderSurface::try_new(
-                    Point3::new(0.0, 0.0, 0.0),
-                    Vector3::new(0.0, 0.0, 1.0),
-                    Vector3::new(1.0, 0.0, 0.0),
-                    3.0,
-                )
-                .expect("valid CylinderSurface fixture"),
-            )),
-            source_object: None,
-        },
-        Surface {
-            id: SurfaceId::mint("creo:visibgeom:surface#3".to_string()).expect("identity grammar"),
-            geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
-                cadmpeg_ir::geometry::analytic::PlaneSurface::try_new(
-                    Point3::new(0.0, 5.0_f64.sqrt(), 0.0),
-                    Vector3::new(0.0, 1.0, 0.0),
-                    Vector3::new(1.0, 0.0, 0.0),
-                )
-                .expect("valid PlaneSurface fixture"),
-            )),
-            source_object: None,
-        },
-        Surface {
-            id: SurfaceId::mint("creo:visibgeom:surface#4".to_string()).expect("identity grammar"),
-            geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
-                cadmpeg_ir::geometry::analytic::PlaneSurface::try_new(
-                    Point3::new(0.0, 0.0, 0.0),
-                    Vector3::new(0.0, 0.0, 1.0),
-                    Vector3::new(1.0, 0.0, 0.0),
-                )
-                .expect("valid PlaneSurface fixture"),
-            )),
-            source_object: None,
-        },
-        Surface {
-            id: SurfaceId::mint("creo:visibgeom:surface#2".to_string()).expect("identity grammar"),
-            geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(
-                cadmpeg_ir::geometry::analytic::CylinderSurface::try_new(
-                    Point3::new(4.0, 0.0, 0.0),
-                    Vector3::new(0.0, 0.0, 1.0),
-                    Vector3::new(1.0, 0.0, 0.0),
-                    3.0,
-                )
-                .expect("valid CylinderSurface fixture"),
-            )),
-            source_object: None,
-        },
+        model_surface(
+            1,
+            cylinder_geometry([0.0, 0.0, 0.0], [0.0, 0.0, 1.0], [1.0, 0.0, 0.0], 3.0),
+        ),
+        model_surface(
+            3,
+            plane_geometry([0.0, 5.0_f64.sqrt(), 0.0], [0.0, 1.0, 0.0], [1.0, 0.0, 0.0]),
+        ),
+        model_surface(
+            4,
+            plane_geometry([0.0, 0.0, 0.0], [0.0, 0.0, 1.0], [1.0, 0.0, 0.0]),
+        ),
+        model_surface(
+            2,
+            cylinder_geometry([4.0, 0.0, 0.0], [0.0, 0.0, 1.0], [1.0, 0.0, 0.0], 3.0),
+        ),
     ]);
     let y = 5.0_f64.sqrt();
     ir.geometry.curves.push(Curve {

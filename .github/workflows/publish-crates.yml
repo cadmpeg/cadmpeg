@@ -17,6 +17,17 @@ on:
 jobs:
   publish:
     runs-on: ubuntu-latest
+    env:
+      # `.cargo/config.toml` sets `jobs = 6` for developer machines. On the
+      # 16 GiB Linux runner, six concurrent `dev`-profile rustc processes with
+      # debuginfo exhaust memory and swap while `cargo publish --workspace`
+      # verifies `cadmpeg-registry`, killing the runner agent ("received a
+      # shutdown signal" / "lost communication with the server"). Cap jobs to
+      # match `.github/build-setup.yml`, and disable incremental compilation
+      # and debuginfo as in `ci.yml`.
+      CARGO_BUILD_JOBS: 2
+      CARGO_INCREMENTAL: 0
+      CARGO_PROFILE_DEV_DEBUG: 0
     steps:
       - name: Checkout
         uses: actions/checkout@v7.0.1

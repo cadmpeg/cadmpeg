@@ -10,6 +10,14 @@ use super::{ANALYTIC_CURVE_ENDPOINT_TOLERANCE, STANDARD_FACE_BOUNDS_TOLERANCE};
 
 const ARC_BOUND_SOURCE_ROUNDOFF_FACTOR: f64 = 3.0;
 
+/// The binary32 error of a stored bound computed from `values`.
+pub(super) fn source_roundoff(values: [f64; 3]) -> f64 {
+    let scale = values
+        .into_iter()
+        .fold(1.0, |scale: f64, value| scale.max(value.abs()));
+    ARC_BOUND_SOURCE_ROUNDOFF_FACTOR * f64::from(f32::EPSILON) * scale
+}
+
 pub(in crate::families::standard::decode) fn support_bounds(
     face_bounds: &[Option<StandardFaceBounds>],
     support: &StandardCurveSupport,
@@ -85,6 +93,23 @@ fn branch_fits_bounds(
         .iter()
         .flatten()
         .all(|bounds| branch_bounds_gap(center, cosine, sine, range, bounds).1 == 0.0)
+}
+
+/// The largest [`branch_bounds_gap`] values over `bounds`.
+pub(in crate::families::standard::decode) fn branch_bounds_gaps(
+    center: Point3,
+    cosine: Vector3,
+    sine: Vector3,
+    range: [f64; 2],
+    bounds: &[StandardFaceBounds],
+) -> (f64, f64) {
+    bounds
+        .iter()
+        .fold((0.0_f64, 0.0_f64), |(raw, admitted), bounds| {
+            let (other_raw, other_admitted) =
+                branch_bounds_gap(center, cosine, sine, range, bounds);
+            (raw.max(other_raw), admitted.max(other_admitted))
+        })
 }
 
 pub(in crate::families::standard::decode) fn branch_bounds_gap(
