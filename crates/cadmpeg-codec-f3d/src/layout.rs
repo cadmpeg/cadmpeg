@@ -7330,7 +7330,7 @@ pub(crate) mod sheet_metal_settings_leading_prefix {
 /// Spec §3.1. Record length 209 B.
 ///
 /// ```text
-/// Offsets are relative to the carrier's indexed header. The identity tail or the matrix tail follows at offset 209. This record describes the frame with a 36-code-unit occurrence GUID. A decimal occurrence key of k UTF-16 code units moves every field from offset 196 on by 2(36 - k) bytes toward the frame start.
+/// Offsets are relative to the carrier's indexed header. The identity tail or the matrix tail follows at offset 209. This record describes the frame with a 36-code-unit occurrence GUID. A decimal occurrence key of k UTF-16 code units moves every field from offset 196 on by 2(36 - k) bytes toward the frame start. An eleven-byte local reference to a source record can replace the zero byte at offset 196 and moves every field from offset 197 on by ten bytes.
 /// ```
 pub(crate) mod local_component_occurrence_prefix {
     /// Record length in bytes. Spec §3.1.
@@ -10956,7 +10956,7 @@ pub(crate) mod derived_base_mirror_companion {
 /// Spec §3.1. Record length 213 B.
 ///
 /// ```text
-/// Offsets are relative to the indexed header. The identity or matrix tail follows at offset 213.
+/// Offsets are relative to the indexed header. The identity or matrix tail follows at offset 213. An eleven-byte local reference to a source record can replace the zero byte at offset 200 and moves every field from offset 201 on by ten bytes.
 /// ```
 pub(crate) mod local_component_occurrence_empty_attributes_prefix {
     /// Record length in bytes. Spec §3.1.

@@ -1225,6 +1225,8 @@ struct FixedFrameShape {
     key_units: usize,
     /// UTF-16 code units of the instance name.
     name_units: usize,
+    /// The record that a source reference in place of the separator names.
+    source: Option<std::num::NonZeroU64>,
 }
 
 impl FixedFrameShape {
@@ -1233,12 +1235,25 @@ impl FixedFrameShape {
         (GUID_UNITS_USIZE - self.key_units) * 2
     }
 
-    /// The offset of the field at `at` of the GUID-keyed, unnamed frame.
+    /// Bytes a source reference adds in place of the separator byte.
+    fn source_bytes(self) -> usize {
+        self.source.map_or(0, |_| {
+            crate::records::feature::assembly_features::SOURCE_REFERENCE_SHIFT
+        })
+    }
+
+    /// The offset of the field at `at` of the GUID-keyed, unnamed frame
+    /// without a source reference.
     fn offset(self, at: usize) -> usize {
         let at_shifted = if at >= prefix::OCCURRENCE_ORDINAL {
             at + self.shift
         } else {
             at
+        };
+        let at_shifted = if at >= prefix::COMPONENT_REFERENCE_REPEAT {
+            at_shifted + self.source_bytes()
+        } else {
+            at_shifted
         };
         if at >= prefix::COMPONENT_REFERENCE_REPEAT - 1 {
             at_shifted - self.short_key_bytes()
@@ -1257,7 +1272,16 @@ impl FixedFrameShape {
             shift,
             key_units,
             name_units: 0,
+            source: None,
         };
+        let mut separator = shape.offset(prefix::COMPONENT_REFERENCE_REPEAT - 1);
+        if frame.get(separator) != Some(&0) {
+            let (source, None) = crate::bytes::take_reference(frame, &mut separator)?.local()?
+            else {
+                return None;
+            };
+            shape.source = Some(std::num::NonZeroU64::new(source)?);
+        }
         let (name_at, empty_length) = match frame.get(shape.offset(prefix::IDENTITY_FLAG))? {
             1 => (
                 prefix::LEN + identity_tail::INSTANCE_NAME_LENGTH,
@@ -1312,6 +1336,7 @@ fn fixed_component_occurrence_frame(
         shift,
         name_units,
         key_units,
+        source,
     } = shape;
     let empty_attributes = shift != 0;
     let name_bytes = name_units.checked_mul(2)?;
@@ -1325,6 +1350,7 @@ fn fixed_component_occurrence_frame(
         let record_index = View::u32_le_at(bytes, after_tag)?;
         let frame_length = (end.checked_sub(start)? + shape.short_key_bytes())
             .checked_sub(shift)?
+            .checked_sub(shape.source_bytes())?
             .checked_sub(name_bytes)?;
         let at = |relative: usize| start + offset(relative);
         if !matches!(frame_length, BASE_FRAME_LENGTH | PLACED_FRAME_LENGTH)
@@ -1334,7 +1360,8 @@ fn fixed_component_occurrence_frame(
             || (!empty_attributes
                 && bytes.get(at(prefix::PATH_TERMINATOR)) != Some(&prefix::PATH_TERMINATOR_VALUE))
             || bytes.get(at(prefix::COMPONENT_REFERENCE)) != Some(&1)
-            || bytes.get(at(prefix::COMPONENT_REFERENCE_REPEAT) - 1) != Some(&0)
+            || (source.is_none()
+                && bytes.get(at(prefix::COMPONENT_REFERENCE_REPEAT - 1)) != Some(&0))
             || bytes.get(at(prefix::COMPONENT_REFERENCE_REPEAT)) != Some(&1)
         {
             return None;
@@ -1353,7 +1380,7 @@ fn fixed_component_occurrence_frame(
                 .is_none()
             || View::u32_le_at(bytes, at(prefix::OCCURRENCE_GUID)) != u32::try_from(key_units).ok()
             || bytes
-                .get(at(prefix::OCCURRENCE_GUID) + 4..at(prefix::COMPONENT_REFERENCE_REPEAT) - 1)
+                .get(at(prefix::OCCURRENCE_GUID) + 4..at(prefix::COMPONENT_REFERENCE_REPEAT - 1))
                 .is_none()
             || bytes.get(
                 at(prefix::COMPONENT_REFERENCE_REPEAT) + MARKED_U64..at(prefix::IDENTITY_FLAG),
@@ -1453,7 +1480,7 @@ fn fixed_component_occurrence_frame(
         key_units..=key_units,
     )?;
     if after_component != start + offset(prefix::OCCURRENCE_GUID)
-        || after_occurrence != start + offset(prefix::COMPONENT_REFERENCE_REPEAT) - 1
+        || after_occurrence != start + offset(prefix::COMPONENT_REFERENCE_REPEAT - 1)
     {
         return None;
     }
@@ -1482,6 +1509,9 @@ fn fixed_component_occurrence_frame(
     .ok()?;
     if empty_attributes {
         occurrence = occurrence.with_empty_attributes().ok()?;
+    }
+    if let Some(source) = source {
+        occurrence = occurrence.with_source_record(source).ok()?;
     }
     if let Some(name) = instance_name {
         occurrence = occurrence.with_instance_name(name).ok()?;
@@ -2358,10 +2388,124 @@ mod tests {
         bytes
     }
 
+    /// `frame` with a reference to record 90 in place of the separator byte
+    /// before the repeated component reference.
+    fn with_source_reference(mut frame: Vec<u8>, separator: usize) -> Vec<u8> {
+        assert_eq!(frame[separator..separator + 2], [0, 1]);
+        let mut reference = vec![1];
+        reference.extend_from_slice(&90_u64.to_le_bytes());
+        reference.extend_from_slice(&[0; 2]);
+        frame.splice(separator..=separator, reference);
+        frame
+    }
+
+    /// An untyped fixed frame without attributes.
+    fn plain_fixed_frame(matrix: bool) -> Vec<u8> {
+        let mut frame = empty_attribute_frame(matrix);
+        frame[39] = 0;
+        frame.drain(40..44);
+        frame
+    }
+
     #[test]
-    fn attributed_occurrence_with_an_unregistered_source_projects_with_a_loss() {
+    fn a_fixed_occurrence_reads_the_source_reference_before_its_repeated_component() {
+        const STREAM: &str = "f3d:Design/BulkStream.dat";
+        for empty_attributes in [false, true] {
+            for matrix in [false, true] {
+                let (frame, separator) = if empty_attributes {
+                    (empty_attribute_frame(matrix), 200)
+                } else {
+                    (plain_fixed_frame(matrix), 196)
+                };
+                let without = exact_component_occurrence(&frame, 0, STREAM).unwrap();
+                assert_eq!(without.source_record_index(), None);
+                let sourced = with_source_reference(frame, separator);
+                let record = exact_component_occurrence(&sourced, 0, STREAM).unwrap();
+                assert_eq!(record.source_record_index(), Some(90));
+                assert_eq!(
+                    record.component_record_index,
+                    without.component_record_index
+                );
+                assert_eq!(record.component_guid, without.component_guid);
+                assert_eq!(record.occurrence_guid, without.occurrence_guid);
+                assert_eq!(record.placement(), without.placement());
+                assert_eq!(record.owner_entity, without.owner_entity);
+
+                let (wire, plain) = (
+                    json::to_value(&record).unwrap(),
+                    json::to_value(&without).unwrap(),
+                );
+                assert_eq!(wire["source_record_index"], 90);
+                assert!(plain.get("source_record_index").is_none());
+                for (field, moved) in [
+                    ("component_guid_offset", 0),
+                    ("occurrence_guid_offset", 0),
+                    ("owner_entity_offset", 10),
+                ] {
+                    assert_eq!(
+                        wire[field].as_u64().unwrap(),
+                        plain[field].as_u64().unwrap() + moved,
+                        "{field}"
+                    );
+                }
+                assert_eq!(
+                    record.transform().map(|transform| transform.offset),
+                    without.transform().map(|transform| transform.offset + 10)
+                );
+                assert_eq!(
+                    json::from_value::<super::DesignComponentOccurrence>(wire.clone()).unwrap(),
+                    record
+                );
+                let mut unsourced = wire;
+                unsourced
+                    .as_object_mut()
+                    .unwrap()
+                    .remove("source_record_index");
+                assert!(json::from_value::<super::DesignComponentOccurrence>(unsourced).is_err());
+
+                let mut null = sourced.clone();
+                null[separator + 1..separator + 9].fill(0);
+                assert!(exact_component_occurrence(&null, 0, STREAM).is_none());
+                let mut tail = sourced;
+                tail[separator + 9] = 7;
+                assert!(exact_component_occurrence(&tail, 0, STREAM).is_none());
+            }
+        }
+    }
+
+    #[test]
+    fn only_a_fixed_untyped_frame_states_a_source_beside_its_attributes() {
+        let record = attributed_component_occurrence(
+            &attributed_with_source_record(),
+            0,
+            "f3d:Design/BulkStream.dat",
+        )
+        .unwrap();
+        let mut wire = json::to_value(&record).unwrap();
+        assert!(wire.get("source_record_index").is_none());
+        wire["source_record_index"] = cadmpeg_core::json!(90);
+        assert!(json::from_value::<super::DesignComponentOccurrence>(wire).is_err());
+
+        let mut typed = typed_fixed(false, false);
+        typed[4..7].copy_from_slice(b"256");
+        let typed = exact_component_occurrence(&typed, 0, "f3d:Design/BulkStream.dat").unwrap();
+        let mut wire = json::to_value(&typed).unwrap();
+        wire["source_record_index"] = cadmpeg_core::json!(90);
+        assert!(json::from_value::<super::DesignComponentOccurrence>(wire).is_err());
+    }
+
+    #[test]
+    fn an_occurrence_with_an_unregistered_source_projects_with_a_loss() {
+        for bytes in [
+            attributed_with_source_record(),
+            with_source_reference(plain_fixed_frame(true), 196),
+        ] {
+            check_source_registration(&bytes);
+        }
+    }
+
+    fn check_source_registration(bytes: &[u8]) {
         use crate::metastream::MetaStream;
-        let bytes = attributed_with_source_record();
         let row = |guid: &str, entities: &[u64]| crate::records::entity_header::SegmentTypeData {
             byte_offset: 0,
             type_guid: guid.to_owned().try_into().unwrap(),
@@ -2387,7 +2531,7 @@ mod tests {
             let admitted = crate::test_support::with_decode_context(|ctx| {
                 super::admitted_stream_occurrences(
                     ctx,
-                    &bytes,
+                    bytes,
                     "Design/BulkStream.dat",
                     &std::collections::BTreeMap::new(),
                     &super::occurrence_source_entities(meta),
