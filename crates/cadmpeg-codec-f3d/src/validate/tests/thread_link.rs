@@ -82,9 +82,9 @@ fn a_thread_links_its_hole_and_its_face_groups() {
 }
 
 #[test]
-fn a_thread_group_stands_before_its_members_in_the_reference_table() {
+fn a_thread_group_stands_at_its_ordinal_in_the_reference_table() {
     assert!(!holds(&[101, 100], |_| {}));
-    assert!(!holds(&[100, 102], |_| {}));
+    assert!(holds(&[100, 102, 101], |_| {}));
     for groups in [cadmpeg_core::json!([101]), cadmpeg_core::json!([100, 100])] {
         assert!(!holds(&[100, 101], |wire| {
             wire["face_group_record_indices"] = groups.clone();

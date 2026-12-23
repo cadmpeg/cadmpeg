@@ -80,8 +80,7 @@ pub(super) enum ThreadRefusal {
     Prefix,
     /// The members after the side byte read in no layout.
     Members,
-    /// The named groups and owners disagree with the scope or with the owner
-    /// records.
+    /// The scope reference table does not list each named group once.
     References,
 }
 
@@ -141,7 +140,8 @@ pub(super) struct StoredThread {
     pub(super) construction: DesignThreadConstruction,
     /// `None` in a record without that member.
     pub(super) entries: Option<usize>,
-    /// Whether the record has another layout than type version `5` (DR-142).
+    /// Whether a member is read as in type version `5` in a record that does not
+    /// settle it (DR-142).
     pub(super) assumed_layout: bool,
 }
 
@@ -332,7 +332,8 @@ fn thread_members(
         Hand::Left
     };
     at += 1;
-    if View::u32_le_at(record, at)? == 0 {
+    let zero_block = View::u32_le_at(record, at)? == 0;
+    if zero_block {
         if record.get(at..at.checked_add(GROUP_LIST_ZERO_BLOCK)?)? != [0; GROUP_LIST_ZERO_BLOCK] {
             return None;
         }
@@ -372,7 +373,10 @@ fn thread_members(
             face_group_record_indices,
         },
         entries,
-        assumed_layout: typed || !(layout.entries && layout.designation_copy && layout.hole),
+        assumed_layout: typed
+            || !zero_block
+            || !(layout.entries && layout.designation_copy && layout.hole)
+            || (external && full_length && hole.is_some()),
     })
 }
 
@@ -429,7 +433,7 @@ pub(super) fn thread_losses(
 ) -> impl Iterator<Item = LossNote> {
     let layout = stored.assumed_layout.then(|| {
         crate::loss::F3dLossCode::ThreadLayoutAssumed.note(format!(
-            "Thread scope {} has another layout than type version 5; its members, with its side, hand, and full-length flag, are read with the assumption that they have the order of that version (DR-142).",
+            "Thread scope {} has another layout than type version 5, or is external with a Hole and the full-length flag; its members, with its side, hand, full-length and modeled flags, are read with the assumption that they have the order and the meaning of that version (DR-142).",
             scope.id
         ))
     });
@@ -462,12 +466,12 @@ fn thread_modeled_flag_loss(
     scope: &DesignParameterScope,
     stored: &StoredThread,
 ) -> Option<LossNote> {
-    (stored.entries.is_none()
+    (stored.assumed_layout
         && !stored.construction.modeled
         && scope.history_state_id().is_none())
     .then(|| {
         crate::loss::F3dLossCode::ThreadModeledFlagAssumed.note(format!(
-            "Thread scope {} has no face-entry count, commits no history state, and stores modeled flag 0; it is read as a cosmetic thread, and a modeled thread stores the same value in such a scope (DR-142).",
+            "Thread scope {} has no face entries in an assumed layout, commits no history state, and stores modeled flag 0; it is read as a cosmetic thread, and a modeled thread can store the same value in such a scope (DR-142).",
             scope.id
         ))
     })

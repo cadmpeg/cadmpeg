@@ -522,6 +522,7 @@ fn the_paired_header_ends_the_record() {
             .try_edit(|draft| {
                 draft.paired_byte_offset = paired_byte_offset;
                 draft.frame_length = paired_byte_offset;
+                draft.layout_fixture_tail();
             })
             .unwrap();
         stored_thread(&bytes, &scope).err()
@@ -542,7 +543,10 @@ fn the_offsets_count_from_the_start_of_the_stream() {
     scope
         .try_edit(|draft| {
             draft.byte_offset = 50;
+            draft.reference_count_offset += 50;
+            draft.layout_fixture_references();
             draft.paired_byte_offset = 1250;
+            draft.layout_fixture_tail();
         })
         .unwrap();
     let bytes = [vec![7; 50], record.bytes()].concat();
@@ -638,6 +642,53 @@ fn an_inline_type_names_the_role_of_its_reference() {
             record.decode_bytes(&other).err(),
             Some(ThreadRefusal::Members)
         );
+    }
+}
+
+#[test]
+fn a_member_that_type_version_five_does_not_settle_charges_an_assumed_layout() {
+    let five = Record::version_five;
+    let full = |side, hole| Record {
+        side,
+        hole: Some(hole),
+        full_length: 1,
+        ..five()
+    };
+    for (record, assumed) in [
+        (five(), false),
+        (
+            Record {
+                zero_block: false,
+                ..five()
+            },
+            true,
+        ),
+        (
+            Record {
+                typed: true,
+                ..five()
+            },
+            true,
+        ),
+        (full(1, 0), false),
+        (full(0, HOLE), false),
+        (full(1, HOLE), true),
+        (Record::entries_without_copy(), true),
+    ] {
+        let stored = record.decode().ok().unwrap();
+        assert_eq!(stored.assumed_layout, assumed, "{record:?}");
+        let codes = thread_losses(&scope(&record.table()), &stored, &owners(0.0, 2.0))
+            .map(|loss| loss.code)
+            .collect::<Vec<_>>();
+        let expected = if assumed {
+            vec![
+                F3dLossCode::ThreadLayoutAssumed.kind(),
+                F3dLossCode::ThreadModeledFlagAssumed.kind(),
+            ]
+        } else {
+            Vec::new()
+        };
+        assert_eq!(codes, expected);
     }
 }
 

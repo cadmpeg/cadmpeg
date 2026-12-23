@@ -488,13 +488,14 @@ pub(crate) enum F3dLossCode {
     FeatureEdgeGroupMembersLost,
     /// Feature scopes have no complete neutral feature definition.
     FeatureDefinitionIncomplete,
-    /// A Thread scope without face entries stores modeled flag `0`, which is read as a cosmetic thread.
+    /// A Thread scope of an assumed layout without face entries stores modeled
+    /// flag `0`, which is read as a cosmetic thread.
     ThreadModeledFlagAssumed,
     /// A Thread scope stores face-entry count `0` for a thread whose
     /// modeled flag is `1`; the thread is read as modeled.
     ThreadModeledEntriesAbsent,
-    /// A Thread scope has another layout than type version `5`; its members are
-    /// read in the order of that version.
+    /// A member of a Thread scope is read as in type version `5` in a record that
+    /// does not settle it.
     ThreadLayoutAssumed,
     /// A Thread scope names a length or an offset owner that its reference
     /// table or the owner records do not confirm.
@@ -4583,6 +4584,8 @@ mod tests {
                 "feature.definition-incomplete",
                 "feature.thread-modeled-flag-assumed",
                 "feature.thread-modeled-entries-absent",
+                "feature.thread-layout-assumed",
+                "feature.thread-owner-unresolved",
                 "feature.thread-face-radius-above-major-assumed",
                 "feature.thread-hole-native",
                 "feature.thread-construction-unresolved",

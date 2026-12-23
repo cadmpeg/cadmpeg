@@ -1532,20 +1532,10 @@ pub(super) fn validate_parameter_scopes(
                                     && group.scope_record_index == scope.record_index
                                     && group.record_index == *record_index
                                     && group.role() == DesignOperandRole::ROLE_0X10
-                                    && usize::try_from(group.scope_reference_ordinal).is_ok_and(
-                                        |ordinal| {
-                                            table.values().skip(ordinal).take(1).eq([record_index])
-                                                && group
-                                                    .members()
-                                                    .iter()
-                                                    .map(|member| member.value)
-                                                    .eq(table
-                                                        .values()
-                                                        .skip(ordinal + 1)
-                                                        .take(group.members().len())
-                                                        .copied())
-                                        },
-                                    )
+                                    && usize::try_from(group.scope_reference_ordinal)
+                                        .ok()
+                                        .and_then(|ordinal| table.values().nth(ordinal))
+                                        == Some(record_index)
                             });
                             groups.next().is_some() && groups.next().is_none()
                         })
