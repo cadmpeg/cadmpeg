@@ -322,11 +322,6 @@ pub(super) fn local_nurbs_surface_foot(
                 None,
             )
         };
-        let mut normal = du.cross(dv);
-        let mut length = normal.norm();
-        if !(length > 0.0 && length.is_finite()) {
-            return Ok(None);
-        }
         let mut r = p.vector_from(point);
         let mut dist_sq = r.dot(r);
         let mut gu = du.dot(r);
@@ -362,11 +357,6 @@ pub(super) fn local_nurbs_surface_foot(
                 du = jdu;
                 dv = jdv;
                 second = jsecond;
-                normal = du.cross(dv);
-                length = normal.norm();
-                if !(length > 0.0 && length.is_finite()) {
-                    return Ok(None);
-                }
                 r = p.vector_from(point);
                 dist_sq = r.dot(r);
                 gu = du.dot(r);
@@ -443,6 +433,11 @@ pub(super) fn local_nurbs_surface_foot(
         let move_norm = (move_x * move_x + move_y * move_y + move_z * move_z).sqrt();
         let next = project_uv(uv.0 + step_u, uv.1 + step_v);
         if move_norm <= LOCAL_FOOT_STEP_TOLERANCE_MM || (next.0 == uv.0 && next.1 == uv.1) {
+            let normal = du.cross(dv);
+            let length = normal.norm();
+            if !(length > 0.0 && length.is_finite()) {
+                return Ok(None);
+            }
             return Ok(Some((
                 p,
                 cadmpeg_ir::math::Vector3::new(
