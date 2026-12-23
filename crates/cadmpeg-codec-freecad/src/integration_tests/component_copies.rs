@@ -907,11 +907,12 @@ fn stored_polar_arrays_divide_their_angle_as_their_copies_stand() {
         ("Array001", 3, turn),
         ("Array003", 4, turn / 2.0),
     ] {
-        assert_eq!(copies(ir, name).len(), copies_of as usize, "{name}");
+        let placed = usize::try_from(copies_of).expect("copy count");
+        assert_eq!(copies(ir, name).len(), placed, "{name}");
         let FeatureOperation::ComponentPattern(pattern) = operation(ir, name) else {
             panic!("{name} is a pattern");
         };
-        assert_eq!(pattern.instances.len(), copies_of as usize - 1, "{name}");
+        assert_eq!(pattern.instances.len(), placed - 1, "{name}");
         let PatternLayout::Circular(layout) = &pattern.layout else {
             panic!("{name} is a circular layout");
         };
