@@ -36,7 +36,7 @@ const SOURCE_TYPES: [(&str, DesignDerivedSourceKind); 2] = [
     (SKETCH_TYPE, DesignDerivedSourceKind::Sketch),
 ];
 
-/// How a record spells its source document.
+/// How a record spells the document that it names.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Form {
     /// A source element with the asset GUID of its document and the URN of a
@@ -67,9 +67,10 @@ enum Document {
 }
 
 impl Document {
-    /// Whether this document is `root`. `None` where a zero identity names no
-    /// document, and where the asset GUID and the cloud file disagree.
-    fn is(&self, root: &Self) -> Option<bool> {
+    /// Whether the identity of this document equals that of `root`. `None`
+    /// where an identity is zero, and where the asset GUID and the cloud file
+    /// disagree.
+    fn matches(&self, root: &Self) -> Option<bool> {
         match (self, root) {
             (Self::Key(key), Self::Key(root)) => (*key != 0 && *root != 0).then_some(key == root),
             (
@@ -194,7 +195,7 @@ impl Fields<'_> {
     }
 }
 
-/// What a frame states of its source document and scopes.
+/// What a frame states of the document that it names and of its scopes.
 #[derive(Debug, PartialEq, Eq)]
 struct Parsed {
     ordinal: u32,
@@ -274,9 +275,9 @@ fn parse(frame: &[u8], record_index: u32, form: Form) -> Option<Parsed> {
             sources.push(Some(DesignDerivedSource {
                 kind,
                 record_index: element.record,
-                in_source_document: root
+                matches_source_identity: root
                     .as_ref()
-                    .and_then(|root| element.document.is(&root.document)),
+                    .and_then(|root| element.document.matches(&root.document)),
             }));
         }
         fields.reference()?;

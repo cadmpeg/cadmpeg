@@ -21,7 +21,7 @@ use super::super::exactness::Mark;
 use super::super::timeline::Projected;
 use super::{define, definition, definition_id, index, link_items, linked, Linked};
 use crate::loss::F3dLossCode;
-use crate::records::feature::derived_base::DesignDerivedBaseOwner;
+use crate::records::feature::derived_base::{DesignDerivedBaseOwner, DesignDerivedBaseSource};
 use crate::records::feature::derived_context::{
     DesignDerivedContext, DesignDerivedContextScope, DesignDerivedSource,
     DesignDerivedSourceKind::{self, Body, Sketch},
@@ -56,13 +56,13 @@ fn context(record_index: u32, scopes: &[&[Option<Element>]]) -> DesignDerivedCon
                 sources: sources
                     .iter()
                     .map(|source| {
-                        source.map(
-                            |(kind, record_index, in_source_document)| DesignDerivedSource {
+                        source.map(|(kind, record_index, matches_source_identity)| {
+                            DesignDerivedSource {
                                 kind,
                                 record_index,
-                                in_source_document,
-                            },
-                        )
+                                matches_source_identity,
+                            }
+                        })
                     })
                     .collect(),
             })
@@ -71,15 +71,21 @@ fn context(record_index: u32, scopes: &[&[Option<Element>]]) -> DesignDerivedCon
     .unwrap()
 }
 
-/// The link of `context`, and what it leaves unread of the source. The field
-/// that its assumption names is stated.
-fn link(context: &DesignDerivedContext) -> (Link, Option<&'static str>) {
+/// The records of the scopes of `context`.
+fn all(context: &DesignDerivedContext) -> BTreeSet<u32> {
+    let scopes = context.scopes.iter();
+    scopes.map(|scope| scope.scope_record_index).collect()
+}
+
+/// The link of `context` for its scopes `led`, and what it leaves unread of
+/// the source. The field that its assumption names is stated.
+fn link(context: &DesignDerivedContext, led: &BTreeSet<u32>) -> (Link, Option<&'static str>) {
     let Linked {
         origin,
         unread,
         assumed,
         field,
-    } = linked(context);
+    } = linked(context, led);
     assert!(assumed.contains("`Source v17`"), "{assumed}");
     let operation = stored(origin.clone());
     let value = cadmpeg_core::serde_erase::json::to_value(&operation).unwrap();
@@ -142,7 +148,7 @@ fn each_source_body_in_the_source_document_is_one_pick_of_the_link() {
             ],
         ],
     );
-    let (link, unread) = link(&context);
+    let (link, unread) = link(&context, &all(&context));
     assert_eq!(unread, None);
     assert!(link.document.is_none() && link.transform.is_none() && link.scale.is_none());
     assert_eq!(
@@ -175,7 +181,7 @@ fn each_source_body_in_the_source_document_is_one_pick_of_the_link() {
 /// unread of the source. The link names the source document alone.
 fn unread(scopes: &[&[Option<Element>]]) -> &'static str {
     let context = context(40, scopes);
-    let (link, unread) = link(&context);
+    let (link, unread) = link(&context, &all(&context));
     assert!(link.source.is_none());
     assert_eq!(
         link.document.expect("the document").definition,
@@ -189,7 +195,10 @@ fn a_record_that_names_no_body_links_the_document() {
     let scopes: [&[&[Option<Element>]]; 5] =
         [&[], &[&[]], &[&[None]], &[&[], &[None]], &[&[None; 2]]];
     for scopes in scopes {
-        assert_eq!(unread(scopes), "the source bodies");
+        assert_eq!(
+            unread(scopes),
+            "the source bodies (the derive record names none)"
+        );
     }
 }
 
@@ -199,7 +208,7 @@ fn a_source_that_is_not_a_body_of_the_source_document_leaves_the_bodies_unread()
     for (other, reason) in [
         (
             Some((Body, 856, Some(false))),
-            "the source bodies (the derive record names one in another document)",
+            "the source bodies (the derive record names one with another document identity)",
         ),
         (
             Some((Body, 856, None)),
@@ -211,7 +220,7 @@ fn a_source_that_is_not_a_body_of_the_source_document_leaves_the_bodies_unread()
         ),
         (
             None,
-            "the source bodies (the derive record names none for a part of its scopes)",
+            "the source bodies (the derive record names none for a scope or for a reference of a scope)",
         ),
     ] {
         assert_eq!(unread(&[&[inside, other]]), reason);
@@ -219,18 +228,74 @@ fn a_source_that_is_not_a_body_of_the_source_document_leaves_the_bodies_unread()
     }
     assert_eq!(
         unread(&[&[inside], &[]]),
-        "the source bodies (the derive record names none for a part of its scopes)"
+        "the source bodies (the derive record names none for a scope or for a reference of a scope)"
     );
     let above = Some((Body, 1 << 63, IN));
-    assert_eq!(unread(&[&[above]]), "the source bodies");
+    assert_eq!(
+        unread(&[&[above]]),
+        "the source bodies (the record index of one exceeds the range of a name)"
+    );
 }
 
-fn owned_scope(record: u32, owner: u32) -> DesignParameterScope {
-    let mut scope = DesignParameterScope::empty(
-        &format!("{STREAM}:design-parameter-scope#{record}"),
+#[test]
+fn the_sources_of_a_scope_that_the_feature_does_not_hold_are_no_picks() {
+    let context = context(
+        40,
+        &[&[Some((Body, 855, IN))], &[Some((Body, 856, IN))], &[]],
+    );
+    let picked = |led: &[u32]| {
+        let (link, unread) = link(&context, &led.iter().copied().collect());
+        let picks = link.source.map(|source| match source.picks {
+            Picks::Named(picks) => picks
+                .into_vec()
+                .into_iter()
+                .map(|pick| pick.native.unwrap().value)
+                .collect::<Vec<_>>(),
+            other => panic!("{other:?}"),
+        });
+        (picks, unread)
+    };
+    let record = |record| NativeNameValue::Integers(vec![record]);
+    assert_eq!(picked(&[41]), (Some(vec![record(855)]), None));
+    assert_eq!(picked(&[42]), (Some(vec![record(856)]), None));
+    assert_eq!(
+        picked(&[41, 42]),
+        (Some(vec![record(855), record(856)]), None)
+    );
+    assert_eq!(
+        picked(&[43]),
+        (
+            None,
+            Some("the source bodies (the derive record names none)")
+        )
+    );
+}
+
+fn derived_scope(stream: &str, record: u32) -> DesignParameterScope {
+    DesignParameterScope::empty(
+        &format!("{stream}:design-parameter-scope#{record}"),
         DesignFeatureKind::native("Derived Base Feature"),
         record,
-    );
+    )
+}
+
+/// A source-pair scope that no history captures and that stores no state.
+fn source_pair_scope(record: u32, owner: u64) -> DesignParameterScope {
+    let located = |value| Located { value, offset: 0 };
+    let mut scope = derived_scope(STREAM, record);
+    scope.derived_base_source = Some(DesignDerivedBaseSource {
+        parameter_body: located(1),
+        result_body: located(7),
+        owner_record: located(owner),
+        source_body: located(2),
+        result_repeat_offset: 0,
+        snapshot: None,
+    });
+    scope
+}
+
+fn owned_scope(stream: &str, record: u32, owner: u32) -> DesignParameterScope {
+    let mut scope = derived_scope(stream, record);
     scope.derived_base_owner = Some(DesignDerivedBaseOwner {
         record_index: Located {
             value: owner,
@@ -249,6 +314,7 @@ fn only_the_native_item_of_a_record_without_a_scope_becomes_a_link() {
         context(50, &[&[None]]),
         context(70, &[]),
         context(80, &[]),
+        context(90, &[]),
     ];
     let mut projected = Projected::default();
     for (record, item, stream, operation) in [
@@ -257,6 +323,7 @@ fn only_the_native_item_of_a_record_without_a_scope_becomes_a_link() {
         (60, 60, STREAM, native()),
         (70, 70, STREAM, native()),
         (80, 80, STREAM, native()),
+        (90, 90, STREAM, native()),
         (
             41,
             40,
@@ -276,7 +343,11 @@ fn only_the_native_item_of_a_record_without_a_scope_becomes_a_link() {
     link_items(
         &mut documents,
         &index(&contexts),
-        &[owned_scope(71, 70)],
+        &[
+            owned_scope(STREAM, 71, 70),
+            source_pair_scope(91, 90),
+            owned_scope("f3d:Other/BulkStream.dat", 81, 80),
+        ],
         (&mut marks, &mut incomplete),
         &mut losses,
     );
@@ -309,10 +380,10 @@ fn only_the_native_item_of_a_record_without_a_scope_becomes_a_link() {
     let expected = expected
         .iter()
         .flat_map(|feature| {
-            let assumed = linked(&contexts[0]).assumed;
+            let assumed = linked(&contexts[0], &BTreeSet::new()).assumed;
             [
                 F3dLossCode::FeatureDesignOperandOmitted.note(format!(
-                    "feature {feature}: the design operation does not state the source bodies, the frame of the derived bodies."
+                    "feature {feature}: the design operation does not state the source bodies (the derive record names none), the frame of the derived bodies."
                 )),
                 F3dLossCode::FeatureDerivedSourceAssumed
                     .note(format!("feature {feature}: {assumed}.")),
@@ -326,7 +397,7 @@ fn only_the_native_item_of_a_record_without_a_scope_becomes_a_link() {
 fn design(contexts: &[DesignDerivedContext]) -> CadIr {
     let mut ir = CadIr::empty();
     for context in contexts {
-        let origin = linked(context).origin;
+        let origin = linked(context, &all(context)).origin;
         let feature = feature(context.record_index, stored(origin));
         ir.design.features.push(feature);
     }
@@ -364,20 +435,66 @@ fn named(ir: &CadIr) -> Vec<ProductDefinitionId> {
     named
 }
 
+/// The definitions of records that `change` alters, by the first record of
+/// each.
+fn definitions_of<const N: usize>(
+    records: [u32; N],
+    change: impl Fn(&mut [DesignDerivedContext; N]),
+) -> Vec<usize> {
+    let mut contexts = records.map(|record| context(record, &[]));
+    change(&mut contexts);
+    let mut ir = design(&contexts);
+    define(&service_decode_context(), &mut ir, &contexts).unwrap();
+    let named = named(&ir);
+    defined(&ir)
+        .iter()
+        .map(|id| named.iter().position(|named| named == id).unwrap())
+        .collect()
+}
+
 #[test]
-fn each_linked_source_document_has_one_external_definition() {
-    let ctx = service_decode_context();
-    let mut contexts = [40, 50, 60, 70, 80].map(|record| context(record, &[]));
-    contexts[1].source_asset = Some(ASSET.to_ascii_uppercase());
-    contexts[2].source_name = "Other v2".to_owned();
-    contexts[3].source_version_urn = Some(VERSION.replace("17", "18"));
-    contexts[4].source_name = "Unlinked v1".to_owned();
-    let mut ir = design(&contexts[..4]);
-    define(&ctx, &mut ir, &contexts).unwrap();
-    assert_eq!(
-        defined(&ir),
-        [0, 2, 3].map(|at| definition_id(&contexts[at]))
-    );
+fn the_records_of_one_cloud_file_version_share_one_definition() {
+    let found = definitions_of([40, 50, 60, 70], |contexts| {
+        contexts[1].source_name = "Other v17".to_owned();
+        contexts[2].source_asset = None;
+        contexts[3].source_version_urn = Some(VERSION.replace("17", "18"));
+    });
+    assert_eq!(found, [0, 3]);
+}
+
+#[test]
+fn the_records_of_one_asset_and_name_share_one_definition() {
+    let asset = "aaaaaaaa-2222-4333-8444-555555555555";
+    let found = definitions_of([40, 50, 60, 70], |contexts| {
+        for context in contexts.iter_mut() {
+            context.source_version_urn = None;
+            context.source_asset = Some(asset.to_owned());
+        }
+        contexts[1].source_asset = Some(asset.to_ascii_uppercase());
+        contexts[2].source_name = "Source v18".to_owned();
+        contexts[3].source_asset = Some(ASSET.to_owned());
+    });
+    assert_eq!(found, [0, 2, 3]);
+}
+
+#[test]
+fn a_record_that_stores_only_a_name_has_its_own_definition() {
+    let found = definitions_of([40, 50], |contexts| {
+        for context in contexts {
+            context.source_version_urn = None;
+            context.source_asset = None;
+        }
+    });
+    assert_eq!(found, [0, 1]);
+}
+
+#[test]
+fn a_record_that_no_feature_links_defines_no_document() {
+    let mut contexts = [40, 50].map(|record| context(record, &[]));
+    contexts[1].source_version_urn = Some(VERSION.replace("17", "18"));
+    let mut ir = design(&contexts[..1]);
+    define(&service_decode_context(), &mut ir, &contexts).unwrap();
+    assert_eq!(defined(&ir), [definition_id(&contexts[0])]);
 }
 
 #[test]

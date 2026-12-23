@@ -18,8 +18,8 @@ fn record() -> serde_json::Value {
             {
                 "scope_record_index": 42,
                 "sources": [
-                    { "kind": "body", "record_index": 855, "in_source_document": true },
-                    { "kind": "sketch", "record_index": 860, "in_source_document": false },
+                    { "kind": "body", "record_index": 855, "matches_source_identity": true },
+                    { "kind": "sketch", "record_index": 860, "matches_source_identity": false },
                     { "kind": "body", "record_index": 861 },
                     null
                 ]
@@ -50,7 +50,7 @@ fn a_derived_context_off_its_rules_is_refused() {
     let scope = |index: u32| cadmpeg_core::json!({ "scope_record_index": index });
     let no_body = cadmpeg_core::json!([{
         "scope_record_index": 41,
-        "sources": [{ "kind": "body", "record_index": 0, "in_source_document": true }]
+        "sources": [{ "kind": "body", "record_index": 0, "matches_source_identity": true }]
     }]);
     for (key, value) in [
         (
@@ -70,6 +70,12 @@ fn a_derived_context_off_its_rules_is_refused() {
         ("scopes", cadmpeg_core::json!([scope(40)])),
         ("scopes", cadmpeg_core::json!([scope(41), scope(41)])),
         ("scopes", no_body),
+        ("source_asset", serde_json::Value::Null),
+        ("source_version_urn", serde_json::Value::Null),
+        (
+            "scopes",
+            cadmpeg_core::json!([{ "scope_record_index": 41, "other": 1 }]),
+        ),
         ("other", cadmpeg_core::json!(1)),
     ] {
         let mut changed = record();
@@ -79,7 +85,20 @@ fn a_derived_context_off_its_rules_is_refused() {
 }
 
 #[test]
-fn a_record_with_a_cloud_file_and_no_asset_settles_no_source_element() {
+fn a_source_element_off_its_rules_is_refused() {
+    for (key, value) in [
+        ("matches_source_identity", serde_json::Value::Null),
+        ("kind", cadmpeg_core::json!("face")),
+        ("other", cadmpeg_core::json!(1)),
+    ] {
+        let mut changed = record();
+        changed["scopes"][1]["sources"][0][key] = value.clone();
+        assert!(read(changed).is_err(), "{key}: {value}");
+    }
+}
+
+#[test]
+fn a_record_with_a_cloud_file_and_no_asset_compares_no_source_element() {
     let mut changed = record();
     changed.as_object_mut().unwrap().remove("source_asset");
     assert!(read(changed.clone()).is_err());
@@ -88,7 +107,7 @@ fn a_record_with_a_cloud_file_and_no_asset_settles_no_source_element() {
         .iter_mut()
         .filter_map(|source| source.as_object_mut())
     {
-        source.remove("in_source_document");
+        source.remove("matches_source_identity");
     }
     assert!(read(changed.clone()).is_ok());
     let mut key = record();

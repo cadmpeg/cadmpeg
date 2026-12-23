@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-//! The source document of an older derive operation.
+//! The document that an older derive operation names.
 
 use serde::{Deserialize, Serialize};
 
@@ -8,7 +8,11 @@ use crate::records::identity::NativeRecordId;
 
 cadmpeg_core::named_optional_field!(deserialize_source_asset, String, "source_asset");
 cadmpeg_core::named_optional_field!(deserialize_source_version_urn, String, "source_version_urn");
-cadmpeg_core::named_optional_field!(deserialize_in_source_document, bool, "in_source_document");
+cadmpeg_core::named_optional_field!(
+    deserialize_matches_source_identity,
+    bool,
+    "matches_source_identity"
+);
 
 /// The kind of a source element.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -25,14 +29,16 @@ pub(crate) struct DesignDerivedSource {
     pub(crate) kind: DesignDerivedSourceKind,
     /// The record of the element in its document.
     pub(crate) record_index: u64,
-    /// Whether that document is the source document of the operation. Absent
-    /// where the identities that the record stores do not settle it.
+    /// Whether the document identity of the element equals the identity of
+    /// the root component element. Absent where the record has no root
+    /// component element, where an identity is zero, and where the asset GUID
+    /// and the cloud file disagree.
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_in_source_document"
+        deserialize_with = "deserialize_matches_source_identity"
     )]
-    pub(crate) in_source_document: Option<bool>,
+    pub(crate) matches_source_identity: Option<bool>,
 }
 
 /// One derived base scope of a derive operation.
@@ -46,8 +52,8 @@ pub(crate) struct DesignDerivedContextScope {
     pub(crate) sources: Vec<Option<DesignDerivedSource>>,
 }
 
-/// A `DerivedContext` record: one derive operation, its source document, and
-/// its derived base scopes.
+/// A `DerivedContext` record: one derive operation, the document that it
+/// names, and its derived base scopes.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(try_from = "Wire")]
 pub(crate) struct DesignDerivedContext {
@@ -55,14 +61,13 @@ pub(crate) struct DesignDerivedContext {
     pub(crate) byte_offset: u64,
     pub(crate) record_index: u32,
     pub(crate) ordinal: u32,
-    /// The display name of the source document with its version.
+    /// The display name of the document with its version.
     pub(crate) source_name: String,
-    /// The GUID of the source document's Design asset, absent where the
-    /// record stores the zero GUID.
+    /// The asset GUID of the document, absent where the record stores the zero
+    /// GUID.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) source_asset: Option<String>,
-    /// The cloud file of the source document at the version that the
-    /// operation read.
+    /// The cloud file of the document with its version.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) source_version_urn: Option<String>,
     /// The scopes, in stored order.
@@ -110,7 +115,7 @@ impl TryFrom<Wire> for DesignDerivedContext {
                 .as_deref()
                 .is_some_and(|urn| urn.trim().is_empty())
         {
-            return Err("derived context names no source document".into());
+            return Err("derived context names no document".into());
         }
         let mut sources = wire
             .scopes
@@ -118,9 +123,9 @@ impl TryFrom<Wire> for DesignDerivedContext {
             .flat_map(|scope| scope.sources.iter().flatten());
         if wire.source_version_urn.is_some()
             && wire.source_asset.is_none()
-            && sources.any(|source| source.in_source_document.is_some())
+            && sources.any(|source| source.matches_source_identity.is_some())
         {
-            return Err("derived context settles a source element without its asset".into());
+            return Err("derived context compares a source element without its asset".into());
         }
         if distinct.len() != wire.scopes.len()
             || distinct.contains(&0)

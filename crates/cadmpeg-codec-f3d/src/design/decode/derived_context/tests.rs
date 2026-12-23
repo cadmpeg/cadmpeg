@@ -17,13 +17,15 @@ use crate::test_support::{indexed_header, lp_ascii, lp_utf16, push_reference_u64
 const RECORD: u32 = 470;
 const ASSET: &str = "1111abcd-2222-4333-8444-555555555555";
 const OTHER_ASSET: &str = "9999abcd-2222-4333-8444-555555555555";
+/// The value of each GUID that the reader does not keep.
+const UNKEPT: &str = "ffffabcd-2222-4333-8444-555555555555";
 const URN: &str = "urn:adsk.wipprod:fs.file:vf.abc?version=3";
 const OTHER_URN: &str = "urn:adsk.wipprod:fs.file:vf.xyz?version=3";
 const TAG: [u8; 3] = *b"256";
 const KEY: u64 = 7;
 
-/// A source element of a scope: its record, and whether its document is the
-/// source document. A record of `SKETCH` or more is a sketch.
+/// A source element of a scope: its record, and whether it has the document
+/// identity of the root component element. A record of `SKETCH` or more is a sketch.
 type Body = (u64, bool);
 const SKETCH: u64 = 1000;
 
@@ -39,6 +41,12 @@ impl Frame {
         self.fixed
             .extend(self.bytes.len()..self.bytes.len() + bytes.len());
         self.bytes.extend_from_slice(bytes);
+    }
+
+    /// A GUID that the reader does not keep. Its first hyphen has one value.
+    fn guid(&mut self) {
+        self.fixed.push(self.bytes.len() + 4 + 2 * 8);
+        self.text(UNKEPT);
     }
 
     fn text(&mut self, text: &str) {
@@ -65,9 +73,9 @@ impl Frame {
         self.fixed(&[0]);
         lp_ascii(&mut self.bytes, type_guid);
         if form == Form::Urn {
-            self.text(OTHER_ASSET);
+            self.guid();
             self.fixed(&[1]);
-            self.text(OTHER_ASSET);
+            self.guid();
             self.text(if in_source { URN } else { OTHER_URN });
         } else {
             self.fixed(&[0]);
@@ -83,10 +91,10 @@ fn frame(form: Form, asset: &str, plain: &[u32], entries: &[(u32, &[Option<Body>
     indexed_header(&mut frame.bytes, TAG, RECORD);
     assert_eq!(frame.bytes.len(), HEADER_LEN);
     frame.fixed(&[0; 10]);
-    frame.text(OTHER_ASSET);
+    frame.guid();
     frame.reference(482);
     frame.reference(472);
-    frame.text(OTHER_ASSET);
+    frame.guid();
     frame
         .bytes
         .extend_from_slice(&0x5d55_2347_4504_4334u64.to_le_bytes());
@@ -166,14 +174,14 @@ fn frame(form: Form, asset: &str, plain: &[u32], entries: &[(u32, &[Option<Body>
 }
 
 fn scope(scope_record_index: u32, sources: &[Option<Body>]) -> DesignDerivedContextScope {
-    let source = |(record_index, in_source_document)| DesignDerivedSource {
+    let source = |(record_index, matches_source_identity)| DesignDerivedSource {
         kind: if record_index < SKETCH {
             DesignDerivedSourceKind::Body
         } else {
             DesignDerivedSourceKind::Sketch
         },
         record_index,
-        in_source_document: Some(in_source_document),
+        matches_source_identity: Some(matches_source_identity),
     };
     DesignDerivedContextScope {
         scope_record_index,
@@ -182,7 +190,7 @@ fn scope(scope_record_index: u32, sources: &[Option<Body>]) -> DesignDerivedCont
 }
 
 #[test]
-fn a_record_states_its_source_document_and_the_scopes_of_both_runs() {
+fn a_record_states_the_document_that_it_names_and_the_scopes_of_both_runs() {
     for (form, urn) in [(Form::Key, None), (Form::Urn, Some(URN.to_owned()))] {
         let entries: [(u32, &[Option<Body>]); 4] = [
             (490, &[Some((855, true))]),
@@ -211,16 +219,16 @@ fn a_record_states_its_source_document_and_the_scopes_of_both_runs() {
     }
 }
 
-/// A record without a source element does not state which document its body
-/// elements name.
+/// A record without a root component element has no identity to compare.
 #[test]
-fn a_body_of_a_record_without_a_source_element_is_in_no_stated_document() {
+fn a_body_of_a_record_without_a_root_element_compares_with_no_identity() {
     let frame = frame(Form::Name, ASSET, &[], &[(490, &[Some((855, true))])]);
-    assert_eq!(in_source_document(&frame.bytes, Form::Name), None);
+    assert_eq!(matches_source_identity(&frame.bytes, Form::Name), None);
 }
 
-/// Whether the one body of the record `bytes` is in its source document.
-fn in_source_document(bytes: &[u8], form: Form) -> Option<bool> {
+/// Whether the one body of the record `bytes` has the document identity of
+/// the root component element.
+fn matches_source_identity(bytes: &[u8], form: Form) -> Option<bool> {
     let parsed = parse(bytes, RECORD, form).expect("a record");
     let [scope] = parsed.scopes.as_slice() else {
         panic!("one scope: {parsed:?}");
@@ -229,7 +237,7 @@ fn in_source_document(bytes: &[u8], form: Form) -> Option<bool> {
         panic!("one body: {scope:?}");
     };
     assert_eq!(body.record_index, 855);
-    body.in_source_document
+    body.matches_source_identity
 }
 
 /// `bytes` with the runs `from` of the ordinals `which` replaced by `to`.
@@ -256,10 +264,10 @@ fn text(value: &str) -> Vec<u8> {
 }
 
 #[test]
-fn a_zero_identity_names_no_source_document() {
+fn a_zero_identity_is_not_compared() {
     let entries: [(u32, &[Option<Body>]); 1] = [(490, &[Some((855, true))])];
     let key = frame(Form::Key, ASSET, &[], &entries).bytes;
-    assert_eq!(in_source_document(&key, Form::Key), Some(true));
+    assert_eq!(matches_source_identity(&key, Form::Key), Some(true));
     let element = |record: u64, key: u64| {
         [&[1], &record.to_le_bytes()[..], &[1], &key.to_le_bytes()].concat()
     };
@@ -267,26 +275,38 @@ fn a_zero_identity_names_no_source_document() {
         let changed = records.iter().fold(key.clone(), |bytes, record| {
             replaced(&bytes, &element(*record, KEY), &element(*record, 0), &[0])
         });
-        assert_eq!(in_source_document(&changed, Form::Key), None, "{records:?}");
+        assert_eq!(
+            matches_source_identity(&changed, Form::Key),
+            None,
+            "{records:?}"
+        );
     }
 
     let file = frame(Form::Urn, ASSET, &[], &entries).bytes;
-    assert_eq!(in_source_document(&file, Form::Urn), Some(true));
+    assert_eq!(matches_source_identity(&file, Form::Urn), Some(true));
     for assets in [&[0, 1, 2][..], &[0, 1], &[2]] {
         let changed = replaced(&file, &text(ASSET), &text(ZERO_GUID), assets);
-        assert_eq!(in_source_document(&changed, Form::Urn), None, "{assets:?}");
+        assert_eq!(
+            matches_source_identity(&changed, Form::Urn),
+            None,
+            "{assets:?}"
+        );
         let changed = replaced(&changed, &text(URN), &text(OTHER_URN), &[1]);
-        assert_eq!(in_source_document(&changed, Form::Urn), None, "{assets:?}");
+        assert_eq!(
+            matches_source_identity(&changed, Form::Urn),
+            None,
+            "{assets:?}"
+        );
     }
 }
 
 #[test]
-fn a_cloud_file_element_states_its_document_where_both_its_identities_agree() {
+fn a_cloud_file_element_is_compared_where_both_its_identities_agree() {
     let body = |asset: &str, urn: &str| {
         let bytes = frame(Form::Urn, ASSET, &[], &[(490, &[Some((855, true))])]).bytes;
         let bytes = replaced(&bytes, &text(ASSET), &text(asset), &[2]);
         let bytes = replaced(&bytes, &text(URN), &text(urn), &[1]);
-        in_source_document(&bytes, Form::Urn)
+        matches_source_identity(&bytes, Form::Urn)
     };
     assert_eq!(body(ASSET, URN), Some(true));
     assert_eq!(body(&ASSET.to_ascii_uppercase(), URN), Some(true));
@@ -630,10 +650,7 @@ fn a_text_or_a_reference_off_its_form_leaves_the_record_unread() {
     for (from, to) in [
         (text(KIND), text("ExternalDerive")),
         (text(ASSET), text("1111abcd-2222-4333-8444-55555555555g")),
-        (
-            text(OTHER_ASSET),
-            text("9999abcd02222-4333-8444-555555555555"),
-        ),
+        (text(UNKEPT), text("ffffabcd02222-4333-8444-555555555555")),
         (reference(482), reference(0)),
         (reference(482), reference(482 + (1 << 32))),
         (element(3), element(0)),

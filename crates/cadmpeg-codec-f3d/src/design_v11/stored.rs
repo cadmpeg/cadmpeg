@@ -139,13 +139,21 @@ pub(super) fn derived_base(source: &mut Source<'_>) -> Option<FeatureOperation> 
     let link = source
         .read
         .derived_context(source.scope)
-        .map(super::derived_context::linked);
+        .map(|(context, led)| {
+            let part = led.len() < context.scopes.len();
+            (super::derived_context::linked(context, &led), part)
+        });
     match (&mut operation, link) {
-        (FeatureOperation::Stored { origin: base, .. }, Some(link)) => {
+        (FeatureOperation::Stored { origin: base, .. }, Some((link, part))) => {
             *base = link.origin;
             source.assume(F3dLossCode::FeatureDerivedSourceAssumed, link.assumed);
             source.mark(link.field, cadmpeg_ir::Exactness::Inferred);
             source.unread.extend(link.unread);
+            if part {
+                source
+                    .unread
+                    .push("the sources of the other scopes of the derive record");
+            }
             if !snapshot {
                 source.unread.push(super::derived_context::UNREAD_FRAME);
             }

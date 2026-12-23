@@ -375,13 +375,15 @@ pub(crate) fn project_with_states(
         &records.design_timeline_groups,
         losses,
     )?;
-    derived_context::link_items(
-        &mut documents,
-        &derived_context::index(&records.design_derived_contexts),
-        scope_records,
-        (&mut marks, &mut incomplete),
-        losses,
-    );
+    if history {
+        derived_context::link_items(
+            &mut documents,
+            &derived_context::index(&records.design_derived_contexts),
+            scope_records,
+            (&mut marks, &mut incomplete),
+            losses,
+        );
+    }
     let mut tails = state_tails(records, walk.map(|walk| walk.scope_histories));
     if let Some(histories) = member_scope_histories {
         for scope in &records.design_parameter_scopes {
