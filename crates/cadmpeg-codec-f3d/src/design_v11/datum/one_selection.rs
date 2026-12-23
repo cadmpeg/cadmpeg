@@ -6,7 +6,6 @@ use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::units::{Quantity, ValueKind};
 
 use super::{design_stream, evaluated, extra_offset_zero, sole_type, RuleReading};
-use crate::design::decode::placement_construction::work_planes::ANGLE_REF_TYPE;
 use crate::design_v11::body::{self, Source};
 use crate::design_v11::selections;
 use crate::records::entity_header::SegmentTypeData;
@@ -35,13 +34,6 @@ struct Form {
 
 fn form(ref_type: u32) -> Option<Form> {
     match ref_type {
-        ANGLE_REF_TYPE => Some(Form {
-            admits: |data| is_persistent(data) || is_recipe(data),
-            refused: "its compact angle input is not one entity or recipe selection",
-            operand: "the axis of the plane",
-            relation: Relation::Coincident,
-            unchecked: "the plane takes its angle relation from placement refType 3 and its RotateAngle owner; its compact table stores one selection, taken as the axis, and no parent-plane selection, so the parent remains unread and the relation is not checked against the solved frame",
-        }),
         LINE_ANGLE_REF_TYPE => Some(Form {
             admits: is_persistent,
             refused: "its line input is not one persistent entity selection",
@@ -60,13 +52,13 @@ fn form(ref_type: u32) -> Option<Form> {
     }
 }
 
-/// The inputs of a work plane whose reference table holds the `RotateAngle`
-/// owner, the placement and one selection: the selection with the relation of
-/// the placement's `refType` 3, 4 or 10, then an angle with an unread
-/// reference. The placement and the selection follow the owner in either
-/// order, and for `refType` 4 an `ExtraOffset` owner can end the table. `None`
-/// for another `refType`, no unique placement, or a `refType` 3 table of
-/// another form; otherwise why the inputs are not stated.
+/// The inputs of a work plane whose placement has `refType` 4 or 10 and whose
+/// reference table holds the `RotateAngle` owner, the placement and one
+/// selection: the selection with the relation of the `refType`, then an angle
+/// with an unread reference. The placement and the selection follow the owner
+/// in either order, and for `refType` 4 an `ExtraOffset` owner can end the
+/// table. `None` for another `refType` or no unique placement; otherwise why
+/// the inputs are not stated.
 pub(super) fn rule(source: &mut Source<'_>) -> Option<Result<RuleReading, &'static str>> {
     let placement = crate::design::decode::placement_construction::work_planes::unique_placement(
         source.scope,
@@ -102,7 +94,7 @@ pub(super) fn rule(source: &mut Source<'_>) -> Option<Result<RuleReading, &'stat
         },
     );
     let Some((owner, selection)) = table else {
-        return (ref_type != ANGLE_REF_TYPE).then_some(Err(
+        return Some(Err(
             "its reference table is not the RotateAngle owner, the placement, and one selection",
         ));
     };

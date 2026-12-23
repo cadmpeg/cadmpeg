@@ -206,27 +206,6 @@ fn a_one_selection_work_plane_states_its_selection_and_its_angle() {
 
     for (ref_type, selection, table, alter, relation) in [
         (
-            3,
-            Recipe,
-            SelectionFirst,
-            Alter::Nothing,
-            Relation::Coincident,
-        ),
-        (
-            3,
-            Recipe,
-            PlacementFirst,
-            Alter::Nothing,
-            Relation::Coincident,
-        ),
-        (
-            3,
-            Entity,
-            PlacementFirst,
-            Alter::Nothing,
-            Relation::Coincident,
-        ),
-        (
             4,
             Entity,
             SelectionFirst,
@@ -296,8 +275,8 @@ fn a_one_selection_work_plane_of_another_form_stays_unread() {
     let plain = |alter| (4, Entity, SelectionFirst, alter);
     for ((ref_type, selection, table, alter), reason) in [
         (
-            (3, Other, SelectionFirst, Alter::Nothing),
-            "its compact angle input is not one entity or recipe selection",
+            (4, Other, SelectionFirst, Alter::Nothing),
+            "its line input is not one persistent entity selection",
         ),
         (
             (4, Recipe, SelectionFirst, Alter::Nothing),
