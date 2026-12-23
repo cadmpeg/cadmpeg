@@ -5,6 +5,7 @@ use std::collections::BTreeMap;
 
 use cadmpeg_ir::design::construction::{PlaneValue, Relation, ScalarDimension};
 use cadmpeg_ir::scalar::SlopeAngle;
+use cadmpeg_ir::units::FinitePoint3;
 
 use crate::design::extrude::{
     ExtrudeClass, ReadDirection, ReadDirectionSource, ReadExtent, ReadExtrude, ReadInnerTaper,
