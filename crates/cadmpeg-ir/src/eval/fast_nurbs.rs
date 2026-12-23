@@ -25,7 +25,8 @@
 //! exact path.
 //!
 //! An evaluation reports the steps of its span search and its bases, and
-//! [`TERM_WORK`] for each term of each sum.
+//! [`TERM_WORK`] for each term of each sum. A curve sum of at most two terms
+//! reports no terms.
 
 use super::basis::{bspline_span_counting, bspline_span_hinted};
 use super::decode::INLINE_SUPPORT;
