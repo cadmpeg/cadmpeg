@@ -438,7 +438,7 @@ The class-290 primary paired with class-261 uses the same six-byte fields on its
 
 **Note.** The decoder reports `feature.timeline-owner-competing` or `feature.timeline-owner-unpaired` for the respective cases.
 
-### DR-4284A. Timeline item of a consuming scope without one owner
+### DR-4490. Timeline item of a consuming scope without one owner
 
 **Question.** Which timeline item consumes a body when each consuming scope that selects the body is no timeline item and no one known timeline item owns it?
 
