@@ -31,18 +31,9 @@ fn alias_row_retained_limit_refuses_json_record() {
     let row = native.alias_rows.first().expect("alias row");
     let arena_name = "alias_rows";
     let json_len = json::to_vec(row).expect("alias JSON").len();
-    let limit = u64::try_from(json_len - 1).expect("small JSON");
-    let refused = crate::test_support::with_retained_limit(limit, |ctx| {
-        let mut namespace = cadmpeg_ir::NativeNamespace::default();
-        namespace.set_arena(ctx, arena_name, std::slice::from_ref(row))
-    });
-    let error = refused.expect_err("record exceeds retained-byte limit");
-    assert!(error.to_string().contains("RetainedBytes"), "{error}");
+    crate::test_support::assert_retained_limit_refuses(arena_name, row, json_len);
     crate::test_support::with_service_context(|ctx| {
-        let mut namespace = cadmpeg_ir::NativeNamespace::default();
-        namespace
-            .set_arena(ctx, arena_name, std::slice::from_ref(row))
-            .expect("store the native arena");
+        crate::test_support::store_record(ctx, arena_name, row);
     });
 }
 
@@ -55,18 +46,9 @@ fn value_schema_selection_retained_limit_refuses_json_record() {
         .expect("selection");
     let arena_name = "value_schema_selections";
     let json_len = json::to_vec(selection).expect("selection JSON").len();
-    let limit = u64::try_from(json_len - 1).expect("small JSON");
-    let refused = crate::test_support::with_retained_limit(limit, |ctx| {
-        let mut namespace = cadmpeg_ir::NativeNamespace::default();
-        namespace.set_arena(ctx, arena_name, std::slice::from_ref(selection))
-    });
-    let error = refused.expect_err("record exceeds retained-byte limit");
-    assert!(error.to_string().contains("RetainedBytes"), "{error}");
+    crate::test_support::assert_retained_limit_refuses(arena_name, selection, json_len);
     crate::test_support::with_service_context(|ctx| {
-        let mut namespace = cadmpeg_ir::NativeNamespace::default();
-        namespace
-            .set_arena(ctx, arena_name, std::slice::from_ref(selection))
-            .expect("store the native arena");
+        crate::test_support::store_record(ctx, arena_name, selection);
     });
 }
 

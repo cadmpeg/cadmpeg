@@ -142,14 +142,8 @@ fn curve_record<'a>(
     value: u32,
     encoding: AllocationReferenceEncoding,
 ) -> Option<&'a ConsolidatedRecord> {
-    let is_class25 = |record: &ConsolidatedRecord| {
-        matches!(
-            (record.family(), record.class()),
-            (ConsolidatedFamily::A | ConsolidatedFamily::B, 0x23 | 0x25)
-        )
-    };
     let record = journal.resolve_reference(origin, AllocationReference { value, encoding })?;
-    is_class25(record).then_some(record)
+    class25::is_class25_record(record).then_some(record)
 }
 
 struct CompactEdgeEndpoints {

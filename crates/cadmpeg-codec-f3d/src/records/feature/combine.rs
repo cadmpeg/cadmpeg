@@ -806,12 +806,6 @@ mod tests {
     };
     use cadmpeg_core::serde_erase::json;
 
-    #[derive(serde::Serialize)]
-    struct NestedRecord<'a, T: serde::Serialize> {
-        id: &'static str,
-        value: &'a T,
-    }
-
     #[test]
     fn combine_destination_preserves_component_intent_and_browser_node() {
         for browser_node_record_index in [None, Some(777)] {
@@ -911,15 +905,11 @@ mod tests {
     #[test]
     fn combine_external_identity_native_retained_limit_refuses_before_clone() {
         let identity = external_identity(true);
-        let record = NestedRecord {
-            id: "f3d:native:combine-external-identity#0",
-            value: &identity,
-        };
-        crate::test_support::native_fixture::assert_borrowed_native_retained_limit(
-            &record,
+        crate::test_support::native_fixture::assert_nested_native_retained_limit(
+            "f3d:native:combine-external-identity#0",
+            &identity,
             "design_parameter_scopes",
-            || COMBINE_EXTERNAL_IDENTITY_CLONE_COUNT.with(|count| count.set(0)),
-            || COMBINE_EXTERNAL_IDENTITY_CLONE_COUNT.with(std::cell::Cell::get),
+            &COMBINE_EXTERNAL_IDENTITY_CLONE_COUNT,
         );
     }
 
@@ -993,15 +983,11 @@ mod tests {
     #[test]
     fn combine_operation_native_retained_limit_refuses_before_clone() {
         let operation = operation(true);
-        let record = NestedRecord {
-            id: "f3d:native:combine-operation#0",
-            value: &operation,
-        };
-        crate::test_support::native_fixture::assert_borrowed_native_retained_limit(
-            &record,
+        crate::test_support::native_fixture::assert_nested_native_retained_limit(
+            "f3d:native:combine-operation#0",
+            &operation,
             "design_parameter_scopes",
-            || COMBINE_OPERATION_CLONE_COUNT.with(|count| count.set(0)),
-            || COMBINE_OPERATION_CLONE_COUNT.with(std::cell::Cell::get),
+            &COMBINE_OPERATION_CLONE_COUNT,
         );
     }
 }

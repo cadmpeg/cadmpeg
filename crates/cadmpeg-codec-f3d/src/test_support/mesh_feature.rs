@@ -75,3 +75,11 @@ pub(crate) fn mesh_feature_fixture(
     }))
     .expect("mesh feature")
 }
+
+/// A mesh operation reference field: the marker, the target and six zero bytes.
+pub(crate) fn reference(target: u32) -> [u8; 11] {
+    let mut bytes = [0; 11];
+    bytes[0] = 1;
+    bytes[1..5].copy_from_slice(&target.to_le_bytes());
+    bytes
+}

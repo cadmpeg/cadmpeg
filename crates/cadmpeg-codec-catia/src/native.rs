@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! CATIA-native ownership and design records retained outside the neutral model.
 
+use cadmpeg_core::text::is_decimal_digits;
 use cadmpeg_ir::native::bytes::NativeBytes;
 
 use cadmpeg_core::decode::u64_from_index;
@@ -4187,9 +4188,7 @@ fn relation_parameter_symbol(parameter: &str) -> bool {
     parameter
         .strip_prefix('#')
         .and_then(|parameter| parameter.strip_suffix('_'))
-        .is_some_and(|digits| {
-            !digits.is_empty() && digits.bytes().all(|byte| byte.is_ascii_digit())
-        })
+        .is_some_and(is_decimal_digits)
 }
 
 fn entity_suffix_framing(suffix: &[u8]) -> Option<CatiaEntitySuffixFraming> {

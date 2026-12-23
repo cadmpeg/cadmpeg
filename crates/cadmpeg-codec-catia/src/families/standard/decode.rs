@@ -979,21 +979,24 @@ mod consolidated_analytic_refinement_tests {
     use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
     use cadmpeg_ir::math::{Point3, Vector3};
 
-    #[test]
-    fn unique_quantized_torus_refines_every_matching_face_to_binary64() {
-        let mut bytes = crate::test_support::test_b2::b2_torus_stream();
+    /// Give a B2 carrier stream a center x that needs binary64, and return
+    /// it with that value and its binary32 rounding.
+    fn with_binary64_center_x(mut bytes: Vec<u8>) -> (Vec<u8>, f64, f64) {
         let exact_x = 1.000_000_01_f64;
         bytes[5..13].copy_from_slice(&exact_x.to_le_bytes());
+        let coarse_x = f64::from(
+            cadmpeg_core::convert::f32_from_f64(exact_x).expect("fixture value fits f32"),
+        );
+        (bytes, exact_x, coarse_x)
+    }
+
+    #[test]
+    fn unique_quantized_torus_refines_every_matching_face_to_binary64() {
+        let (bytes, exact_x, coarse_x) =
+            with_binary64_center_x(crate::test_support::test_b2::b2_torus_stream());
         let coarse = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Torus(
             cadmpeg_ir::geometry::analytic::TorusSurface::try_new(
-                Point3::new(
-                    f64::from(
-                        cadmpeg_core::convert::f32_from_f64(exact_x)
-                            .expect("fixture value fits f32"),
-                    ),
-                    2.0,
-                    3.0,
-                ),
+                Point3::new(coarse_x, 2.0, 3.0),
                 Vector3::new(0.0, 0.0, 1.0),
                 Vector3::new(1.0, 0.0, 0.0),
                 7.0,
@@ -1051,19 +1054,11 @@ mod consolidated_analytic_refinement_tests {
 
     #[test]
     fn sphere_refinement_requires_one_matching_consolidated_carrier() {
-        let mut bytes = crate::test_support::test_b2::b2_sphere_stream();
-        let exact_x = 1.000_000_01_f64;
-        bytes[5..13].copy_from_slice(&exact_x.to_le_bytes());
+        let (mut bytes, exact_x, coarse_x) =
+            with_binary64_center_x(crate::test_support::test_b2::b2_sphere_stream());
         let coarse = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Sphere(
             cadmpeg_ir::geometry::analytic::SphereSurface::try_new(
-                Point3::new(
-                    f64::from(
-                        cadmpeg_core::convert::f32_from_f64(exact_x)
-                            .expect("fixture value fits f32"),
-                    ),
-                    2.0,
-                    3.0,
-                ),
+                Point3::new(coarse_x, 2.0, 3.0),
                 Vector3::new(0.0, 0.0, 1.0),
                 Vector3::new(1.0, 0.0, 0.0),
                 5.0,

@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 use crate::feature::maps::BodyForm;
 use crate::feature::operation::{Operation, TrimSide};
+use crate::feature::split::tests::assert_checks_slots_and_types;
+use crate::feature::split::tests::property_by_index;
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
 
 use crate::{
@@ -12,7 +14,6 @@ use crate::{
         ProjectionIndex,
     },
     pmdc::PmDcReference,
-    record_identity::RecordTypeId,
     test_support::split::{boolean, set_kind, set_marker, set_slot, set_version, trim_fixture},
 };
 
@@ -20,16 +21,7 @@ fn admit(
     source: &PmDcFeature,
     properties: &[PmDcFeatureProperty],
 ) -> Result<Operation, split::NativeReason> {
-    split::noted(
-        source,
-        |index| {
-            properties
-                .iter()
-                .find(|p| p.identity.record_ordinal + 1 == index)
-        },
-        |_| None,
-        |_| None,
-    )
+    split::noted(source, property_by_index(properties), |_| None, |_| None)
 }
 
 #[test]
@@ -89,33 +81,11 @@ fn surface_trim_reads_its_side_and_uses_the_input_body_as_result() {
 
 #[test]
 fn surface_trim_checks_each_slot_type_and_qualifier() {
-    for slot in 0..10 {
-        let (mut source, properties) = trim_fixture();
-        let old = source.properties.references()[slot];
-        let replacement = if old.index() == 0 {
-            reference(62)
-        } else {
-            reference(0)
-        };
-        set_slot(&mut source, slot, replacement);
-        assert!(admit(&source, &properties).is_err(), "slot {slot}");
-        let (mut source, properties) = trim_fixture();
-        let old = source.properties.references()[slot];
-        set_slot(
-            &mut source,
-            slot,
-            PmDcReference::new(old.index(), !old.qualified()).expect("reference"),
-        );
-        assert!(admit(&source, &properties).is_err(), "qualifier {slot}");
-    }
-    for position in [0, 1, 2, 3, 4, 5, 7, 10] {
-        let (source, mut properties) = trim_fixture();
-        properties[position].identity.type_id = RecordTypeId::from_bytes([0; 16]);
-        assert!(admit(&source, &properties).is_err(), "type {position}");
-    }
-    let (mut source, properties) = trim_fixture();
-    source.identity.type_id = RecordTypeId::from_bytes([0; 16]);
-    assert!(admit(&source, &properties).is_err());
+    assert_checks_slots_and_types(
+        trim_fixture,
+        |source, properties| admit(source, properties).is_err(),
+        &[0, 1, 2, 3, 4, 5, 7, 10],
+    );
 }
 
 #[test]

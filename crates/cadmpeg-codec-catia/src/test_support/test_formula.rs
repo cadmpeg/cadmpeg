@@ -1,8 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Formula CATPart builders.
 
-use crate::test_support::test_bytes::be32;
-use crate::test_support::test_container::standard_catpart;
 use crate::test_support::test_object_graph::{
     catalog_stream, entity_table_record_with_definition_and_value, object_graph_from_records,
     object_graph_record,
@@ -311,11 +309,7 @@ impl FormulaStream {
 }
 
 fn catpart_with_stream(stream: Vec<u8>) -> Vec<u8> {
-    let mut file = standard_catpart();
-    file.splice(16..16, stream);
-    let file_len = u32::try_from(file.len()).expect("bounded CATPart fixture");
-    file[8..12].copy_from_slice(&be32(file_len));
-    file
+    crate::test_support::test_container::standard_catpart_with_outer_body(stream)
 }
 
 /// One formula entity that no relation applies.

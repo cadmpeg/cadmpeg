@@ -147,12 +147,7 @@ pub(super) fn fit_tolerance(
             value: node.curve_ref,
             encoding: node.reference_encodings[0],
         },
-        |r| {
-            matches!(
-                (r.family(), r.class()),
-                (ConsolidatedFamily::A | ConsolidatedFamily::B, 0x23 | 0x25)
-            )
-        },
+        class25::is_class25_record,
     )?;
     let origin = journal.index(record.source_index(), record.source_range().start)?;
     let map = fitted_map(data.get(record.payload()?)?)?;

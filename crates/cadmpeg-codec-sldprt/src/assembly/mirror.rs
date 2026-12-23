@@ -33,6 +33,7 @@ use cadmpeg_ir::units::{FinitePoint3, UnitVector3};
 
 use super::METRES_TO_MILLIMETRES;
 use crate::layout::component_mirror_plane as stored_plane;
+use crate::sole::sole;
 
 /// The `KeyWords` feature type of a component mirror.
 pub(super) const KEYWORD_TYPE: &str = "MirrorComponent";
@@ -159,14 +160,6 @@ fn named_object(bytes: &[u8], at: usize) -> Option<(Vec<u16>, u32, usize)> {
     Some((units, id, after + 12))
 }
 
-fn vector(bytes: &[u8], at: usize) -> Option<[f64; 3]> {
-    Some([
-        View::f64_le_at(bytes, at)?,
-        View::f64_le_at(bytes, at + 8)?,
-        View::f64_le_at(bytes, at + 16)?,
-    ])
-}
-
 fn dot(a: [f64; 3], b: [f64; 3]) -> f64 {
     a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
 }
@@ -180,8 +173,8 @@ fn near(a: f64, b: f64, tolerance: f64) -> bool {
 /// the scale 1. The third frame column is the normal or its opposite, and the
 /// frame origin lies on the plane.
 fn plane_at(bytes: &[u8], at: usize) -> Option<PlaneValue> {
-    let point = vector(bytes, at.checked_add(stored_plane::POINT)?)?;
-    let normal = vector(bytes, at.checked_add(stored_plane::NORMAL)?)?;
+    let point = View::f64s_le_at::<3>(bytes, at.checked_add(stored_plane::POINT)?)?;
+    let normal = View::f64s_le_at::<3>(bytes, at.checked_add(stored_plane::NORMAL)?)?;
     if !near(dot(normal, normal), 1.0, EPS_PLANE_FRAME) {
         return None;
     }
@@ -191,19 +184,19 @@ fn plane_at(bytes: &[u8], at: usize) -> Option<PlaneValue> {
     let (columns, translation, scale) = match flag {
         0 => (
             [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]],
-            vector(bytes, frame)?,
+            View::f64s_le_at::<3>(bytes, frame)?,
             frame + 24,
         ),
         1 => {
             let rows = [
-                vector(bytes, frame)?,
-                vector(bytes, frame + 24)?,
-                vector(bytes, frame + 48)?,
+                View::f64s_le_at::<3>(bytes, frame)?,
+                View::f64s_le_at::<3>(bytes, frame + 24)?,
+                View::f64s_le_at::<3>(bytes, frame + 48)?,
             ];
             let column = |index: usize| [rows[0][index], rows[1][index], rows[2][index]];
             (
                 [column(0), column(1), column(2)],
-                vector(bytes, at + stored_plane::TRANSLATION)?,
+                View::f64s_le_at::<3>(bytes, at + stored_plane::TRANSLATION)?,
                 at + stored_plane::SCALE,
             )
         }
@@ -290,11 +283,6 @@ fn pattern_component(bytes: &[u8]) -> Option<(u32, u32)> {
     named.then_some((feature, component))
 }
 
-fn only<T>(mut items: impl Iterator<Item = T>) -> Option<T> {
-    let first = items.next()?;
-    items.next().is_none().then_some(first)
-}
-
 fn reversal_of(code: u16) -> Option<MirrorReversal> {
     match code {
         0 => Some(MirrorReversal::Z),
@@ -373,13 +361,13 @@ fn operands(
             "it does not have exactly one seed component",
         ));
     };
-    let seed = only(instances.iter().filter(|item| item.stamp == Some(stamp))).ok_or(
+    let seed = sole(instances.iter().filter(|item| item.stamp == Some(stamp))).ok_or(
         Untyped::Unjoined("its seed stamp does not name one placed component"),
     )?;
     let result = made
         .filter(|(feature, _)| *feature == listed.id)
         .and_then(|(_, component)| {
-            only(
+            sole(
                 instances
                     .iter()
                     .filter(|item| item.component == Some(component)),

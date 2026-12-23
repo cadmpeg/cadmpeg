@@ -47,21 +47,21 @@ impl Owners {
         product: Graph<'_, '_>,
         field: &str,
     ) -> Result<Self, CodecError> {
-        let mut owners = HashMap::new();
+        let mut pairs = Vec::new();
         for record in product.records() {
             let members = record.fields().members(field);
             ctx.charge_entities(
                 u64_from_index(members.len()),
                 "index CATIA product list members",
             )?;
-            for member in members.into_iter().flatten() {
-                owners
-                    .entry(member)
-                    .and_modify(|owner| *owner = None)
-                    .or_insert(Some(record.entity.entity_id));
-            }
+            pairs.extend(
+                members
+                    .into_iter()
+                    .flatten()
+                    .map(|member| (member, record.entity.entity_id)),
+            );
         }
-        Ok(Self(owners))
+        Ok(Self(cadmpeg_core::collections::unique_values(pairs)))
     }
 
     pub(super) fn of_member(&self, member: u32) -> Option<u32> {

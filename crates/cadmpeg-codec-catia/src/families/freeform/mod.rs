@@ -67,6 +67,17 @@ const EPS_APEX_ALIGNMENT: f64 = 1.0e-12;
 // resource-cap: MAX_PATCH_RECORD_VISITS_PER_RECORD = 4
 const MAX_PATCH_RECORD_VISITS_PER_RECORD: usize = 64;
 
+/// The parameter at `fraction` of an interval, exact at both ends.
+fn interval_parameter([lo, hi]: [f64; 2], fraction: f64) -> f64 {
+    if fraction == 0.0 {
+        lo
+    } else if fraction == 1.0 {
+        hi
+    } else {
+        (hi - lo).mul_add(fraction, lo)
+    }
+}
+
 #[derive(Clone)]
 struct FreeformSurfaceCarrier {
     pos: usize,
@@ -1844,7 +1855,7 @@ fn freeform_surface_carriers_scoped(
             let pos = sources
                 .get(record.source_index())
                 .and_then(|extents| {
-                    owned_patch::sheet_group::file_offset(extents, record.source_range().start)
+                    crate::wire::records::physical_offset(extents, record.source_range().start)
                 })
                 .unwrap_or_else(|| record.byte_offset());
             scoped.by_a5_offset.entry(pos).or_default().extend(notes);

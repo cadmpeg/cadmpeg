@@ -3,6 +3,8 @@
 mod free_analytic;
 mod wire;
 
+use super::{assert_lossless_and_valid, write_at};
+use crate::test_support::decode;
 use cadmpeg_test_support::{edit, EditableDecodeResult};
 
 use super::{accepts_non_manifold_write_loss, accepts_procedural_reduction_loss};
@@ -59,20 +61,13 @@ fn assert_charged(plan: &cadmpeg_ir::codec::write::ExportPlan, code: &str, text:
 #[test]
 fn encode_regenerates_a_degraded_type_102_as_an_exact_composite_carrier() {
     for version in [IgesVersion::V4_0, IgesVersion::V5_0] {
-        let decoded = IgesCodec
-            .decode(
-                &mut Cursor::new(composite_curve_with_join_gap(0.001_001)),
-                &DecodeOptions::default(),
-            )
-            .unwrap();
+        let decoded = decode(composite_curve_with_join_gap(0.001_001));
         let plan = plan_at(version, decoded.ir(), None);
         let plan = plan
             .unwrap_or_else(|error| panic!("{version:?} Type 102 semantic plan refused: {error}"));
         let mut written = Vec::new();
         let report = plan.write_to(&mut written).unwrap();
-        let round_trip = IgesCodec
-            .decode(&mut Cursor::new(written), &DecodeOptions::default())
-            .unwrap();
+        let round_trip = decode(written);
         assert!(!report.losses.iter().any(|loss| {
             loss.code.taxonomy() == cadmpeg_ir::report::loss::LossTaxonomy::GeometryNotTransferred
         }));
@@ -113,33 +108,17 @@ fn encode_regenerates_a_degraded_type_102_as_an_exact_composite_carrier() {
 
 #[test]
 fn encode_regenerates_a_bounded_sheet_with_resolution_tolerances() {
-    let decoded = IgesCodec
-        .decode(
-            &mut Cursor::new(bounded_plane_with_resolution_gap_file()),
-            &DecodeOptions::default(),
-        )
-        .unwrap();
-    let plan = plan_at(IgesVersion::V5_3, decoded.ir(), None).unwrap();
-    let mut written = Vec::new();
-    plan.write_to(&mut written).unwrap();
+    let decoded = decode(bounded_plane_with_resolution_gap_file());
+    let (_, written) = write_at(decoded.ir(), IgesVersion::V5_3);
     let (global, _) =
         crate::test_support::parse_global(&crate::card::scan(&written).unwrap()).unwrap();
     let context = global.length_context().unwrap();
     assert_eq!(context.minimum_resolution_mm(), 0.01);
 
-    let round_trip = IgesCodec
-        .decode(&mut Cursor::new(written), &DecodeOptions::default())
-        .unwrap();
+    let round_trip = decode(written);
     assert_eq!(round_trip.ir().geometry.faces.len(), 1);
     assert_eq!(round_trip.ir().geometry.loops.len(), 1);
-    assert!(
-        round_trip.report().losses.is_empty(),
-        "{:#?}",
-        round_trip.report().losses
-    );
-    let validation =
-        cadmpeg_ir::validate_neutral(round_trip.ir()).expect("validate the neutral model");
-    assert!(validation.is_ok(), "{:#?}", validation.findings);
+    assert_lossless_and_valid(&round_trip);
 }
 
 #[test]
@@ -168,71 +147,44 @@ fn encode_replays_an_unchanged_iges_source_image() {
     assert_eq!(written, bytes);
 }
 
+/// Asserts that a one-point document written at `version` reads back without
+/// loss and declares `name`.
+#[track_caller]
+fn assert_point_target(version: IgesVersion, name: &str) {
+    let mut ir = CadIr::empty();
+    ir.geometry.points.push(Point::new(
+        PointId::mint(format!("test:model:point#{name}")).expect("identity grammar"),
+        cadmpeg_ir::units::FinitePoint3::new(Point3::new(4.0, 5.0, 6.0))
+            .expect("a finite position is a point"),
+        None,
+    ));
+    let (report, written) = write_at(&ir, version);
+    assert!(report.losses.is_empty(), "{name}: {:#?}", report.losses);
+
+    let decoded = decode(written);
+    assert_eq!(
+        decoded.report().dialects().unwrap().primary().declared()["effective_version"],
+        name
+    );
+    assert_eq!(decoded.ir().geometry.points.len(), 1);
+    assert!(
+        decoded.report().losses.is_empty(),
+        "{name}: {:#?}",
+        decoded.report().losses
+    );
+}
+
 #[test]
 fn encode_emits_and_decodes_the_requested_legacy_iges_targets() {
     for (version, name) in [(IgesVersion::V5_1, "5.1"), (IgesVersion::V5_2, "5.2")] {
-        let mut ir = CadIr::empty();
-        ir.geometry.points.push(Point::new(
-            PointId::mint(format!("test:model:point#{name}")).expect("identity grammar"),
-            cadmpeg_ir::units::FinitePoint3::new(Point3::new(4.0, 5.0, 6.0))
-                .expect("a finite position is a point"),
-            None,
-        ));
-        let plan = plan_at(version, &ir, None).unwrap();
-        let mut written = Vec::new();
-        let report = plan.write_to(&mut written).unwrap();
-        assert!(report.losses.is_empty(), "{name}: {:#?}", report.losses);
-
-        let decoded = IgesCodec
-            .decode(
-                &mut Cursor::new(written.as_slice()),
-                &DecodeOptions::default(),
-            )
-            .unwrap();
-        assert_eq!(
-            decoded.report().dialects().unwrap().primary().declared()["effective_version"],
-            name
-        );
-        assert_eq!(decoded.ir().geometry.points.len(), 1);
-        assert!(
-            decoded.report().losses.is_empty(),
-            "{name}: {:#?}",
-            decoded.report().losses
-        );
+        assert_point_target(version, name);
     }
 }
 
 #[test]
 fn encode_emits_the_versioned_point_targets_for_4_0_and_5_0() {
     for (version, name) in [(IgesVersion::V4_0, "4.0"), (IgesVersion::V5_0, "5.0")] {
-        let mut ir = CadIr::empty();
-        ir.geometry.points.push(Point::new(
-            PointId::mint(format!("test:model:point#{name}")).expect("identity grammar"),
-            cadmpeg_ir::units::FinitePoint3::new(Point3::new(4.0, 5.0, 6.0))
-                .expect("a finite position is a point"),
-            None,
-        ));
-        let plan = plan_at(version, &ir, None).unwrap();
-        let mut written = Vec::new();
-        let report = plan.write_to(&mut written).unwrap();
-        assert!(report.losses.is_empty(), "{name}: {:#?}", report.losses);
-
-        let decoded = IgesCodec
-            .decode(
-                &mut Cursor::new(written.as_slice()),
-                &DecodeOptions::default(),
-            )
-            .unwrap();
-        assert_eq!(
-            decoded.report().dialects().unwrap().primary().declared()["effective_version"],
-            name
-        );
-        assert_eq!(decoded.ir().geometry.points.len(), 1);
-        assert!(
-            decoded.report().losses.is_empty(),
-            "{name}: {:#?}",
-            decoded.report()
-        );
+        assert_point_target(version, name);
     }
 }
 
@@ -306,12 +258,7 @@ fn encode_emits_the_legacy_plane_target_for_4_0_and_5_0() {
 
 #[test]
 fn encode_writes_open_shells_before_iges_5_3_as_unjoined_trimmed_surfaces() {
-    let decoded = IgesCodec
-        .decode(
-            &mut Cursor::new(explicit_non_manifold_open_shell_file()),
-            &DecodeOptions::default(),
-        )
-        .unwrap();
+    let decoded = decode(explicit_non_manifold_open_shell_file());
     for version in [IgesVersion::V5_1, IgesVersion::V5_2] {
         let plan = plan_at(version, decoded.ir(), None)
             .unwrap_or_else(|error| panic!("{version:?}: {error}"));
@@ -329,9 +276,7 @@ fn encode_writes_open_shells_before_iges_5_3_as_unjoined_trimmed_surfaces() {
         );
         let mut written = Vec::new();
         plan.write_to(&mut written).unwrap();
-        let read = IgesCodec
-            .decode(&mut Cursor::new(written), &DecodeOptions::default())
-            .unwrap();
+        let read = decode(written);
         assert_eq!(read.ir().geometry.faces.len(), 3, "{version:?}");
     }
 }
@@ -348,14 +293,7 @@ fn encode_drops_only_the_open_shell_faces_before_iges_5_3_beside_a_solid() {
             Ok(entity)
         }
     }
-    let mut ir = IgesCodec
-        .decode(
-            &mut Cursor::new(explicit_non_manifold_open_shell_file()),
-            &DecodeOptions::default(),
-        )
-        .unwrap()
-        .ir()
-        .clone();
+    let mut ir = decode(explicit_non_manifold_open_shell_file()).ir().clone();
     let cube = cadmpeg_ir::examples::unit_cube().unwrap();
     let cube_body = cube.geometry.bodies[0].id.to_string();
     ir.geometry
@@ -382,11 +320,7 @@ fn encode_drops_only_the_open_shell_faces_before_iges_5_3_beside_a_solid() {
 
 #[test]
 fn encode_does_not_replay_a_source_with_the_wrong_version() {
-    let decoded = EditableDecodeResult::from(
-        IgesCodec
-            .decode(&mut Cursor::new(point_file()), &DecodeOptions::default())
-            .unwrap(),
-    );
+    let decoded = EditableDecodeResult::from(decode(point_file()));
     let plan = plan_at(
         IgesVersion::V5_2,
         decoded.ir(),
@@ -400,9 +334,7 @@ fn encode_does_not_replay_a_source_with_the_wrong_version() {
 
     let mut written = Vec::new();
     plan.write_to(&mut written).unwrap();
-    let round_trip = IgesCodec
-        .decode(&mut Cursor::new(written), &DecodeOptions::default())
-        .unwrap();
+    let round_trip = decode(written);
     assert_eq!(
         round_trip.report().dialects().unwrap().primary().declared()["effective_version"],
         "5.2"
@@ -454,9 +386,7 @@ fn encode_regenerates_an_edited_point_from_neutral_ir() {
 
 #[test]
 fn encode_regenerates_a_finite_line_from_neutral_ir() {
-    let decoded = IgesCodec
-        .decode(&mut Cursor::new(line_file(0)), &DecodeOptions::default())
-        .unwrap();
+    let decoded = decode(line_file(0));
     let (mut ir, _, fidelity) = decoded.into_parts();
     let moved = ir.geometry.points[0].position().get();
     ir.geometry.points[0].set_position(
@@ -511,9 +441,7 @@ fn encode_regenerates_a_finite_line_from_neutral_ir() {
 
 #[test]
 fn encode_omits_unsupported_curve_geometry_and_names_it() {
-    let decoded = IgesCodec
-        .decode(&mut Cursor::new(line_file(0)), &DecodeOptions::default())
-        .unwrap();
+    let decoded = decode(line_file(0));
     let (mut ir, _, _) = decoded.into_parts();
     ir.geometry.curves[0].geometry =
         CurveGeometry::Solved(SolvedCurveGeometry::Unknown { record: None });
@@ -541,68 +469,52 @@ fn encode_writes_an_empty_source_less_model_as_the_empty_file() {
     assert!(sections.contains(&b'T'));
     assert!(!sections.contains(&b'D'));
     assert!(!sections.contains(&b'P'));
-    let decoded = IgesCodec
-        .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
-        .unwrap();
+    let decoded = decode(bytes);
     assert!(decoded.ir().geometry.bodies.is_empty());
+}
+
+/// Asserts that a write of the document of `fixture`, after `strip` removes
+/// neutral geometry from it, charges the omitted native records.
+#[track_caller]
+fn assert_native_record_omitted(fixture: Vec<u8>, strip: impl FnOnce(&mut CadIr)) {
+    let (mut ir, _, _) = decode(fixture).into_parts();
+    strip(&mut ir);
+
+    let plan = plan_at(IgesVersion::V5_3, &ir, None).unwrap();
+    assert_charged(
+        &plan,
+        "export/native.records-omitted",
+        "whose entity has no neutral geometry for the semantic writer to encode: iges:",
+    );
 }
 
 #[test]
 fn encode_omits_a_native_curve_without_neutral_geometry_and_names_it() {
-    let decoded = IgesCodec
-        .decode(&mut Cursor::new(line_file(0)), &DecodeOptions::default())
-        .unwrap();
-    let (mut ir, _, _) = decoded.into_parts();
-    ir.geometry.curves.clear();
-    ir.geometry.edges.clear();
-    ir.geometry.vertices.clear();
-    ir.geometry.points.clear();
-    ir.geometry.bodies.clear();
-    ir.geometry.regions.clear();
-    ir.geometry.shells.clear();
-
-    let plan = plan_at(IgesVersion::V5_3, &ir, None).unwrap();
-    assert_charged(
-        &plan,
-        "export/native.records-omitted",
-        "whose entity has no neutral geometry for the semantic writer to encode: iges:",
-    );
+    assert_native_record_omitted(line_file(0), |ir| {
+        ir.geometry.curves.clear();
+        ir.geometry.edges.clear();
+        ir.geometry.vertices.clear();
+        ir.geometry.points.clear();
+        ir.geometry.bodies.clear();
+        ir.geometry.regions.clear();
+        ir.geometry.shells.clear();
+    });
 }
 
 #[test]
 fn encode_omits_a_native_point_without_neutral_geometry_and_names_it() {
-    let decoded = IgesCodec
-        .decode(&mut Cursor::new(point_file()), &DecodeOptions::default())
-        .unwrap();
-    let (mut ir, _, _) = decoded.into_parts();
-    ir.geometry.points.clear();
-    ir.geometry.vertices.clear();
-    ir.geometry.bodies.clear();
-    ir.geometry.regions.clear();
-    ir.geometry.shells.clear();
-
-    let plan = plan_at(IgesVersion::V5_3, &ir, None).unwrap();
-    assert_charged(
-        &plan,
-        "export/native.records-omitted",
-        "whose entity has no neutral geometry for the semantic writer to encode: iges:",
-    );
+    assert_native_record_omitted(point_file(), |ir| {
+        ir.geometry.points.clear();
+        ir.geometry.vertices.clear();
+        ir.geometry.bodies.clear();
+        ir.geometry.regions.clear();
+        ir.geometry.shells.clear();
+    });
 }
 
 #[test]
 fn encode_omits_a_native_surface_without_neutral_geometry_and_names_it() {
-    let decoded = IgesCodec
-        .decode(&mut Cursor::new(plane_file()), &DecodeOptions::default())
-        .unwrap();
-    let (mut ir, _, _) = decoded.into_parts();
-    ir.geometry.surfaces.clear();
-
-    let plan = plan_at(IgesVersion::V5_3, &ir, None).unwrap();
-    assert_charged(
-        &plan,
-        "export/native.records-omitted",
-        "whose entity has no neutral geometry for the semantic writer to encode: iges:",
-    );
+    assert_native_record_omitted(plane_file(), |ir| ir.geometry.surfaces.clear());
 }
 
 #[test]
@@ -631,9 +543,7 @@ fn encode_regenerates_supported_analytic_and_spline_curves() {
         ),
     ];
     for (name, bytes) in fixtures {
-        let decoded = IgesCodec
-            .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
-            .unwrap();
+        let decoded = decode(bytes);
         let plan = plan_at(IgesVersion::V5_3, decoded.ir(), None)
             .unwrap_or_else(|error| panic!("{name}: {error}"));
         let mut written = Vec::new();
@@ -701,14 +611,10 @@ fn encode_regenerates_planar_and_nurbs_surfaces() {
         },
     ]);
 
-    let plan = plan_at(IgesVersion::V5_3, &ir, None).unwrap();
-    let mut written = Vec::new();
-    let report = plan.write_to(&mut written).unwrap();
+    let (report, written) = write_at(&ir, IgesVersion::V5_3);
     assert!(report.losses.is_empty(), "{:#?}", report.losses);
 
-    let decoded = IgesCodec
-        .decode(&mut Cursor::new(written), &DecodeOptions::default())
-        .unwrap();
+    let decoded = decode(written);
     assert_eq!(decoded.ir().geometry.surfaces.len(), 2);
     let plane = decoded
         .ir()
@@ -730,14 +636,7 @@ fn encode_regenerates_planar_and_nurbs_surfaces() {
     assert!((origin.z - 6.0).abs() < 1.0e-10);
     assert_eq!(*normal, Vector3::new(0.0, 0.0, 1.0));
     assert_eq!(*u_axis, Vector3::new(1.0, 0.0, 0.0));
-    assert!(
-        decoded.report().losses.is_empty(),
-        "{:#?}",
-        decoded.report().losses
-    );
-    let validation =
-        cadmpeg_ir::validate_neutral(decoded.ir()).expect("validate the neutral model");
-    assert!(validation.is_ok(), "{:#?}", validation.findings);
+    assert_lossless_and_valid(&decoded);
     let entities = &decoded.ir().native.namespace_any("iges").unwrap().arenas()["entities"];
     assert!(entities.iter().any(|record| {
         record.field("entity_type").and_then(|value| value.as_i64()) == Some(190)
@@ -749,18 +648,11 @@ fn encode_regenerates_planar_and_nurbs_surfaces() {
 
 #[test]
 fn encode_reduces_exact_procedural_carriers_to_solved_geometry() {
-    let decoded = IgesCodec
-        .decode(
-            &mut Cursor::new(composite_ruled_surface_file()),
-            &DecodeOptions::default(),
-        )
-        .unwrap();
+    let decoded = decode(composite_ruled_surface_file());
     assert_eq!(decoded.ir().geometry.procedural_surfaces.len(), 1);
     assert_eq!(decoded.ir().geometry.procedural_curves.len(), 2);
 
-    let plan = plan_at(IgesVersion::V5_3, decoded.ir(), None).unwrap();
-    let mut written = Vec::new();
-    let report = plan.write_to(&mut written).unwrap();
+    let (report, written) = write_at(decoded.ir(), IgesVersion::V5_3);
     assert!(
         report.losses.iter().any(|loss| {
             loss.code == IgesLossCode::ProceduralReduced.kind()
@@ -800,29 +692,15 @@ fn encode_reduces_exact_procedural_carriers_to_solved_geometry() {
         .iter()
         .all(|loss| loss.message.starts_with("1 standalone edge record")));
 
-    let round_trip = IgesCodec
-        .decode(&mut Cursor::new(written), &DecodeOptions::default())
-        .unwrap();
+    let round_trip = decode(written);
     assert_eq!(round_trip.ir().geometry.surfaces.len(), 1);
     assert!(round_trip.ir().geometry.curves.is_empty());
-    assert!(
-        round_trip.report().losses.is_empty(),
-        "{:#?}",
-        round_trip.report().losses
-    );
-    let validation =
-        cadmpeg_ir::validate_neutral(round_trip.ir()).expect("validate the neutral model");
-    assert!(validation.is_ok(), "{:#?}", validation.findings);
+    assert_lossless_and_valid(&round_trip);
 }
 
 #[test]
 fn encode_drops_a_cylindrical_face_with_only_a_repeated_seam() {
-    let decoded = IgesCodec
-        .decode(
-            &mut Cursor::new(explicit_cylinder_seam_file()),
-            &DecodeOptions::default(),
-        )
-        .unwrap();
+    let decoded = decode(explicit_cylinder_seam_file());
 
     let plan = plan_at(IgesVersion::V5_3, decoded.ir(), None).unwrap();
     assert_charged(
@@ -1058,9 +936,7 @@ fn encode_regenerates_a_single_face_trimmed_sheet() {
         coedge.sense = Sense::Reversed;
     }
 
-    let plan = plan_at(IgesVersion::V5_3, &ir, None).unwrap();
-    let mut written = Vec::new();
-    let report = plan.write_to(&mut written).unwrap();
+    let (report, written) = write_at(&ir, IgesVersion::V5_3);
     assert!(report.losses.is_empty(), "{:#?}", report.losses);
     assert_eq!(report.census.counts.get("102_composite_curve"), Some(&2));
     assert_eq!(
@@ -1070,9 +946,7 @@ fn encode_regenerates_a_single_face_trimmed_sheet() {
     assert_eq!(report.census.counts.get("141_boundary"), None);
     assert_eq!(report.census.counts.get("144_trimmed_surface"), Some(&1));
 
-    let decoded = IgesCodec
-        .decode(&mut Cursor::new(written), &DecodeOptions::default())
-        .unwrap();
+    let decoded = decode(written);
     assert!(decoded
         .ir()
         .geometry
@@ -1083,136 +957,58 @@ fn encode_regenerates_a_single_face_trimmed_sheet() {
     assert_eq!(decoded.ir().geometry.loops.len(), 1);
     assert_eq!(decoded.ir().geometry.coedges.len(), 1);
     assert_eq!(decoded.ir().geometry.pcurves.len(), 1);
-    assert!(
-        decoded.report().losses.is_empty(),
-        "{:#?}",
-        decoded.report().losses
-    );
-    let validation =
-        cadmpeg_ir::validate_neutral(decoded.ir()).expect("validate the neutral model");
-    assert!(validation.is_ok(), "{:#?}", validation.findings);
+    assert_lossless_and_valid(&decoded);
 }
 
 #[test]
 fn encode_regenerates_a_decoded_trimmed_sheet_without_source_bytes() {
-    let decoded = IgesCodec
-        .decode(
-            &mut Cursor::new(trimmed_plane_file()),
-            &DecodeOptions::default(),
-        )
-        .unwrap();
-    let plan = plan_at(IgesVersion::V5_3, decoded.ir(), None).unwrap();
-    let mut written = Vec::new();
-    plan.write_to(&mut written).unwrap();
-    let round_trip = IgesCodec
-        .decode(&mut Cursor::new(written), &DecodeOptions::default())
-        .unwrap();
+    let decoded = decode(trimmed_plane_file());
+    let (_, written) = write_at(decoded.ir(), IgesVersion::V5_3);
+    let round_trip = decode(written);
     assert_eq!(round_trip.ir().geometry.faces.len(), 1);
     assert_eq!(round_trip.ir().geometry.loops.len(), 1);
-    assert!(
-        round_trip.report().losses.is_empty(),
-        "{:#?}",
-        round_trip.report().losses
-    );
-    let validation =
-        cadmpeg_ir::validate_neutral(round_trip.ir()).expect("validate the neutral model");
-    assert!(validation.is_ok(), "{:#?}", validation.findings);
+    assert_lossless_and_valid(&round_trip);
 }
 
 #[test]
 fn encode_regenerates_decoded_trimmed_sheet_inner_loop_without_source_bytes() {
-    let decoded = IgesCodec
-        .decode(
-            &mut Cursor::new(trimmed_plane_with_inner_loop_file()),
-            &DecodeOptions::default(),
-        )
-        .unwrap();
-    let plan = plan_at(IgesVersion::V5_3, decoded.ir(), None).unwrap();
-    let mut written = Vec::new();
-    plan.write_to(&mut written).unwrap();
-    let round_trip = IgesCodec
-        .decode(&mut Cursor::new(written), &DecodeOptions::default())
-        .unwrap();
+    let decoded = decode(trimmed_plane_with_inner_loop_file());
+    let (_, written) = write_at(decoded.ir(), IgesVersion::V5_3);
+    let round_trip = decode(written);
     assert_eq!(round_trip.ir().geometry.faces.len(), 1);
     assert_eq!(round_trip.ir().geometry.loops.len(), 2);
-    assert!(
-        round_trip.report().losses.is_empty(),
-        "{:#?}",
-        round_trip.report().losses
-    );
-    let validation =
-        cadmpeg_ir::validate_neutral(round_trip.ir()).expect("validate the neutral model");
-    assert!(validation.is_ok(), "{:#?}", validation.findings);
+    assert_lossless_and_valid(&round_trip);
 }
 
 #[test]
 fn encode_regenerates_decoded_model_curve_bounded_sheet_without_source_bytes() {
-    let decoded = IgesCodec
-        .decode(
-            &mut Cursor::new(bounded_plane_file()),
-            &DecodeOptions::default(),
-        )
-        .unwrap();
-    let plan = plan_at(IgesVersion::V5_3, decoded.ir(), None).unwrap();
-    let mut written = Vec::new();
-    let report = plan.write_to(&mut written).unwrap();
+    let decoded = decode(bounded_plane_file());
+    let (report, written) = write_at(decoded.ir(), IgesVersion::V5_3);
     assert_eq!(report.census.counts.get("143_bounded_surface"), Some(&1));
-    let round_trip = IgesCodec
-        .decode(&mut Cursor::new(written), &DecodeOptions::default())
-        .unwrap();
+    let round_trip = decode(written);
     assert_eq!(round_trip.ir().geometry.faces.len(), 1);
     assert_eq!(round_trip.ir().geometry.loops.len(), 1);
-    assert!(
-        round_trip.report().losses.is_empty(),
-        "{:#?}",
-        round_trip.report().losses
-    );
-    let validation =
-        cadmpeg_ir::validate_neutral(round_trip.ir()).expect("validate the neutral model");
-    assert!(validation.is_ok(), "{:#?}", validation.findings);
+    assert_lossless_and_valid(&round_trip);
 }
 
 #[test]
 fn encode_regenerates_decoded_parametric_bounded_sheet_without_source_bytes() {
-    let decoded = IgesCodec
-        .decode(
-            &mut Cursor::new(parametrically_bounded_plane_file()),
-            &DecodeOptions::default(),
-        )
-        .unwrap();
-    let plan = plan_at(IgesVersion::V5_3, decoded.ir(), None).unwrap();
-    let mut written = Vec::new();
-    let report = plan.write_to(&mut written).unwrap();
+    let decoded = decode(parametrically_bounded_plane_file());
+    let (report, written) = write_at(decoded.ir(), IgesVersion::V5_3);
     assert_eq!(report.census.counts.get("143_bounded_surface"), Some(&1));
-    let round_trip = IgesCodec
-        .decode(&mut Cursor::new(written), &DecodeOptions::default())
-        .unwrap();
+    let round_trip = decode(written);
     assert_eq!(round_trip.ir().geometry.faces.len(), 1);
     assert_eq!(round_trip.ir().geometry.loops.len(), 1);
     assert_eq!(round_trip.ir().geometry.pcurves.len(), 1);
-    assert!(
-        round_trip.report().losses.is_empty(),
-        "{:#?}",
-        round_trip.report().losses
-    );
-    let validation =
-        cadmpeg_ir::validate_neutral(round_trip.ir()).expect("validate the neutral model");
-    assert!(validation.is_ok(), "{:#?}", validation.findings);
+    assert_lossless_and_valid(&round_trip);
 }
 
 #[test]
 fn encode_declares_topology_preferences_and_hierarchy_consistently() {
     let regenerate = |source: Vec<u8>| {
-        let decoded = IgesCodec
-            .decode(&mut Cursor::new(source), &DecodeOptions::default())
-            .expect("source fixture decodes");
-        let plan = plan_at(IgesVersion::V5_3, decoded.ir(), None)
-            .expect("fixture is semantically writable");
-        let mut written = Vec::new();
-        plan.write_to(&mut written).expect("write succeeds");
-        IgesCodec
-            .decode(&mut Cursor::new(written), &DecodeOptions::default())
-            .expect("generated IGES decodes")
+        let decoded = decode(source);
+        let (_, written) = write_at(decoded.ir(), IgesVersion::V5_3);
+        decode(written)
     };
     let parameter = |result: &cadmpeg_ir::codec::DecodeResult, entity_type: i64, index: usize| {
         result.ir().native.namespace_any("iges").unwrap().arenas()["entities"]
@@ -1243,12 +1039,7 @@ fn encode_declares_topology_preferences_and_hierarchy_consistently() {
 
 #[test]
 fn encode_drops_a_bounded_sheet_with_disagreeing_pcurve_endpoints() {
-    let decoded = IgesCodec
-        .decode(
-            &mut Cursor::new(parametrically_bounded_plane_file()),
-            &DecodeOptions::default(),
-        )
-        .unwrap();
+    let decoded = decode(parametrically_bounded_plane_file());
     let mut decoded = EditableDecodeResult::from(decoded);
     {
         let mut ir = decoded.ir_mut();
@@ -1277,12 +1068,7 @@ fn encode_drops_a_bounded_sheet_with_disagreeing_pcurve_endpoints() {
 
 #[test]
 fn encode_regenerates_decoded_multi_pcurve_bounded_sheet_without_source_bytes() {
-    let decoded = IgesCodec
-        .decode(
-            &mut Cursor::new(multi_pcurve_boundary_file()),
-            &DecodeOptions::default(),
-        )
-        .unwrap();
+    let decoded = decode(multi_pcurve_boundary_file());
     let coedge = decoded
         .ir()
         .geometry
@@ -1292,38 +1078,22 @@ fn encode_regenerates_decoded_multi_pcurve_bounded_sheet_without_source_bytes() 
         .unwrap_or_else(|| panic!("losses={:#?}", decoded.report().losses));
     assert_eq!(coedge.pcurves.len(), 2);
 
-    let plan = plan_at(IgesVersion::V5_3, decoded.ir(), None).unwrap();
-    let mut written = Vec::new();
-    let report = plan.write_to(&mut written).unwrap();
+    let (report, written) = write_at(decoded.ir(), IgesVersion::V5_3);
     assert_eq!(report.census.counts.get("141_boundary"), Some(&1));
     assert_eq!(report.census.counts.get("143_bounded_surface"), Some(&1));
 
-    let round_trip = IgesCodec
-        .decode(&mut Cursor::new(written), &DecodeOptions::default())
-        .unwrap();
+    let round_trip = decode(written);
     assert_eq!(round_trip.ir().geometry.faces.len(), 1);
     assert_eq!(round_trip.ir().geometry.loops.len(), 1);
     assert_eq!(round_trip.ir().geometry.pcurves.len(), 2);
     let round_coedge = round_trip.ir().geometry.coedges.first().unwrap();
     assert_eq!(round_coedge.pcurves.len(), 2);
-    assert!(
-        round_trip.report().losses.is_empty(),
-        "{:#?}",
-        round_trip.report().losses
-    );
-    let validation =
-        cadmpeg_ir::validate_neutral(round_trip.ir()).expect("validate the neutral model");
-    assert!(validation.is_ok(), "{:#?}", validation.findings);
+    assert_lossless_and_valid(&round_trip);
 }
 
 #[test]
 fn encode_regenerates_a_reversed_multi_pcurve_bounded_sheet() {
-    let decoded = IgesCodec
-        .decode(
-            &mut Cursor::new(multi_pcurve_boundary_file()),
-            &DecodeOptions::default(),
-        )
-        .unwrap();
+    let decoded = decode(multi_pcurve_boundary_file());
     let mut decoded = EditableDecodeResult::from(decoded);
     {
         let mut ir = decoded.ir_mut();
@@ -1364,39 +1134,21 @@ fn encode_regenerates_a_reversed_multi_pcurve_bounded_sheet() {
         }
     }
 
-    let plan = plan_at(IgesVersion::V5_3, decoded.ir(), None).unwrap();
-    let mut written = Vec::new();
-    let report = plan.write_to(&mut written).unwrap();
+    let (report, written) = write_at(decoded.ir(), IgesVersion::V5_3);
     assert_eq!(report.census.counts.get("141_boundary"), Some(&1));
     assert_eq!(report.census.counts.get("143_bounded_surface"), Some(&1));
 
-    let round_trip = IgesCodec
-        .decode(&mut Cursor::new(written), &DecodeOptions::default())
-        .unwrap();
+    let round_trip = decode(written);
     assert_eq!(round_trip.ir().geometry.coedges.len(), 1);
     assert_eq!(round_trip.ir().geometry.coedges[0].sense, Sense::Reversed);
     assert_eq!(round_trip.ir().geometry.coedges[0].pcurves.len(), 2);
-    assert!(
-        round_trip.report().losses.is_empty(),
-        "{:#?}",
-        round_trip.report().losses
-    );
-    let validation =
-        cadmpeg_ir::validate_neutral(round_trip.ir()).expect("validate the neutral model");
-    assert!(validation.is_ok(), "{:#?}", validation.findings);
+    assert_lossless_and_valid(&round_trip);
 }
 
 #[test]
 fn encode_regenerates_decoded_manifold_brep_without_source_bytes() {
-    let decoded = IgesCodec
-        .decode(
-            &mut Cursor::new(explicit_tetrahedron_solid_file()),
-            &DecodeOptions::default(),
-        )
-        .unwrap();
-    let plan = plan_at(IgesVersion::V5_3, decoded.ir(), None).unwrap();
-    let mut written = Vec::new();
-    let report = plan.write_to(&mut written).unwrap();
+    let decoded = decode(explicit_tetrahedron_solid_file());
+    let (report, written) = write_at(decoded.ir(), IgesVersion::V5_3);
     assert!(
         !report.losses.iter().any(|loss| {
             loss.code.to_string() == "export/native.records-omitted"
@@ -1419,9 +1171,7 @@ fn encode_regenerates_decoded_manifold_brep_without_source_bytes() {
     assert_eq!(report.census.counts.get("510_face"), Some(&4));
     assert_eq!(report.census.counts.get("514_shell"), Some(&1));
 
-    let round_trip = IgesCodec
-        .decode(&mut Cursor::new(written), &DecodeOptions::default())
-        .unwrap();
+    let round_trip = decode(written);
     let body = round_trip
         .ir()
         .geometry
@@ -1440,24 +1190,12 @@ fn encode_regenerates_decoded_manifold_brep_without_source_bytes() {
         .collect::<std::collections::BTreeSet<_>>();
     assert_eq!(topology_edge_ids.len(), 6);
     assert_eq!(round_trip.ir().geometry.coedges.len(), 12);
-    assert!(
-        round_trip.report().losses.is_empty(),
-        "{:#?}",
-        round_trip.report().losses
-    );
-    let validation =
-        cadmpeg_ir::validate_neutral(round_trip.ir()).expect("validate the neutral model");
-    assert!(validation.is_ok(), "{:#?}", validation.findings);
+    assert_lossless_and_valid(&round_trip);
 }
 
 #[test]
 fn encode_orients_a_source_less_brep_pcurve_for_a_reversed_edge_use() {
-    let decoded = IgesCodec
-        .decode(
-            &mut Cursor::new(explicit_tetrahedron_solid_file()),
-            &DecodeOptions::default(),
-        )
-        .unwrap();
+    let decoded = decode(explicit_tetrahedron_solid_file());
     let mut decoded = EditableDecodeResult::from(decoded);
     let coedge_index = decoded
         .ir()
@@ -1562,14 +1300,10 @@ fn encode_orients_a_source_less_brep_pcurve_for_a_reversed_edge_use() {
             parameter_range: None,
         });
 
-    let plan = plan_at(IgesVersion::V5_3, decoded.ir(), None).unwrap();
-    let mut written = Vec::new();
-    let report = plan.write_to(&mut written).unwrap();
+    let (report, written) = write_at(decoded.ir(), IgesVersion::V5_3);
     assert_eq!(report.census.counts.get("508_loop"), Some(&4));
 
-    let round_trip = IgesCodec
-        .decode(&mut Cursor::new(written), &DecodeOptions::default())
-        .unwrap();
+    let round_trip = decode(written);
     assert_eq!(round_trip.ir().geometry.pcurves.len(), 1);
     assert!(round_trip
         .ir()
@@ -1577,54 +1311,26 @@ fn encode_orients_a_source_less_brep_pcurve_for_a_reversed_edge_use() {
         .coedges
         .iter()
         .any(|coedge| coedge.pcurves.len() == 1));
-    assert!(
-        round_trip.report().losses.is_empty(),
-        "{:#?}",
-        round_trip.report().losses
-    );
-    let validation =
-        cadmpeg_ir::validate_neutral(round_trip.ir()).expect("validate the neutral model");
-    assert!(validation.is_ok(), "{:#?}", validation.findings);
+    assert_lossless_and_valid(&round_trip);
 }
 
 #[test]
 fn encode_regenerates_decoded_vertex_only_pole_loop_without_source_bytes() {
-    let decoded = IgesCodec
-        .decode(
-            &mut Cursor::new(explicit_vertex_loop_file()),
-            &DecodeOptions::default(),
-        )
-        .unwrap();
-    let plan = plan_at(IgesVersion::V5_3, decoded.ir(), None).unwrap();
-    let mut written = Vec::new();
-    plan.write_to(&mut written).unwrap();
+    let decoded = decode(explicit_vertex_loop_file());
+    let (_, written) = write_at(decoded.ir(), IgesVersion::V5_3);
 
-    let round_trip = IgesCodec
-        .decode(&mut Cursor::new(written), &DecodeOptions::default())
-        .unwrap();
+    let round_trip = decode(written);
     assert_eq!(round_trip.ir().geometry.faces.len(), 1);
     assert_eq!(round_trip.ir().geometry.loops.len(), 1);
     let loop_ = &round_trip.ir().geometry.loops[0];
     assert!(loop_.coedges().is_empty());
     assert!(loop_.singular_vertex().is_some());
-    assert!(
-        round_trip.report().losses.is_empty(),
-        "{:#?}",
-        round_trip.report().losses
-    );
-    let validation =
-        cadmpeg_ir::validate_neutral(round_trip.ir()).expect("validate the neutral model");
-    assert!(validation.is_ok(), "{:#?}", validation.findings);
+    assert_lossless_and_valid(&round_trip);
 }
 
 #[test]
 fn encode_preserves_an_unclassified_brep_loop_without_an_outer_marker() {
-    let decoded = IgesCodec
-        .decode(
-            &mut Cursor::new(explicit_vertex_loop_file()),
-            &DecodeOptions::default(),
-        )
-        .unwrap();
+    let decoded = decode(explicit_vertex_loop_file());
     let mut decoded = EditableDecodeResult::from(decoded);
     {
         let mut ir = decoded.ir_mut();
@@ -1636,13 +1342,9 @@ fn encode_preserves_an_unclassified_brep_loop_without_an_outer_marker() {
         ir.geometry.faces[0].loops = cadmpeg_ir::topology::FaceLoops::unspecified(ids);
     }
 
-    let plan = plan_at(IgesVersion::V5_3, decoded.ir(), None).unwrap();
-    let mut written = Vec::new();
-    plan.write_to(&mut written).unwrap();
+    let (_, written) = write_at(decoded.ir(), IgesVersion::V5_3);
 
-    let round_trip = IgesCodec
-        .decode(&mut Cursor::new(written), &DecodeOptions::default())
-        .unwrap();
+    let round_trip = decode(written);
     assert_eq!(
         round_trip
             .ir()
@@ -1663,27 +1365,18 @@ fn encode_preserves_an_unclassified_brep_loop_without_an_outer_marker() {
 
 #[test]
 fn encode_declares_the_largest_topology_tolerance_as_minimum_resolution() {
-    let decoded = IgesCodec
-        .decode(
-            &mut Cursor::new(explicit_vertex_loop_file()),
-            &DecodeOptions::default(),
-        )
-        .unwrap();
+    let decoded = decode(explicit_vertex_loop_file());
     let mut decoded = EditableDecodeResult::from(decoded);
     decoded.ir_mut().geometry.vertices[0].tolerance =
         Some(cadmpeg_ir::scalar::PositiveLength::new(0.25).expect("positive finite tolerance"));
 
-    let plan = plan_at(IgesVersion::V5_3, decoded.ir(), None).unwrap();
-    let mut written = Vec::new();
-    plan.write_to(&mut written).unwrap();
+    let (_, written) = write_at(decoded.ir(), IgesVersion::V5_3);
     let (global, _) =
         crate::test_support::parse_global(&crate::card::scan(&written).unwrap()).unwrap();
     let context = global.length_context().unwrap();
     assert_eq!(context.minimum_resolution_mm(), 0.25);
 
-    let round_trip = IgesCodec
-        .decode(&mut Cursor::new(written), &DecodeOptions::default())
-        .unwrap();
+    let round_trip = decode(written);
     assert!(
         round_trip.report().losses.is_empty(),
         "{:#?}",
@@ -1693,15 +1386,8 @@ fn encode_declares_the_largest_topology_tolerance_as_minimum_resolution() {
 
 #[test]
 fn encode_regenerates_decoded_non_manifold_sheet_without_source_bytes() {
-    let decoded = IgesCodec
-        .decode(
-            &mut Cursor::new(explicit_non_manifold_open_shell_file()),
-            &DecodeOptions::default(),
-        )
-        .unwrap();
-    let plan = plan_at(IgesVersion::V5_3, decoded.ir(), None).unwrap();
-    let mut written = Vec::new();
-    let report = plan.write_to(&mut written).unwrap();
+    let decoded = decode(explicit_non_manifold_open_shell_file());
+    let (report, written) = write_at(decoded.ir(), IgesVersion::V5_3);
     assert!(
         report
             .losses
@@ -1711,9 +1397,7 @@ fn encode_regenerates_decoded_non_manifold_sheet_without_source_bytes() {
         report.losses
     );
 
-    let round_trip = IgesCodec
-        .decode(&mut Cursor::new(written), &DecodeOptions::default())
-        .unwrap();
+    let round_trip = decode(written);
     let body = round_trip
         .ir()
         .geometry
@@ -1785,24 +1469,12 @@ fn encode_regenerates_decoded_non_manifold_sheet_without_source_bytes() {
             .unwrap();
     }
     assert_eq!(current.id, shared_uses[0].id);
-    assert!(
-        round_trip.report().losses.is_empty(),
-        "{:#?}",
-        round_trip.report().losses
-    );
-    let validation =
-        cadmpeg_ir::validate_neutral(round_trip.ir()).expect("validate the neutral model");
-    assert!(validation.is_ok(), "{:#?}", validation.findings);
+    assert_lossless_and_valid(&round_trip);
 }
 
 #[test]
 fn encode_places_a_brep_outer_loop_first_when_face_storage_is_reordered() {
-    let decoded = IgesCodec
-        .decode(
-            &mut Cursor::new(explicit_non_manifold_open_shell_file()),
-            &DecodeOptions::default(),
-        )
-        .unwrap();
+    let decoded = decode(explicit_non_manifold_open_shell_file());
     let mut decoded = EditableDecodeResult::from(decoded);
     let body = decoded
         .ir()
@@ -1902,13 +1574,9 @@ fn encode_places_a_brep_outer_loop_first_when_face_storage_is_reordered() {
         .position(|loop_id| *loop_id == moved_loop_id)
         .unwrap();
 
-    let plan = plan_at(IgesVersion::V5_3, decoded.ir(), None).unwrap();
-    let mut written = Vec::new();
-    plan.write_to(&mut written).unwrap();
+    let (_, written) = write_at(decoded.ir(), IgesVersion::V5_3);
 
-    let round_trip = IgesCodec
-        .decode(&mut Cursor::new(written), &DecodeOptions::default())
-        .unwrap();
+    let round_trip = decode(written);
     let entities = &round_trip
         .ir()
         .native

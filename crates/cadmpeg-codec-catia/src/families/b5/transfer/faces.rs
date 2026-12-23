@@ -603,11 +603,7 @@ mod tests {
     fn native_face_with_inner_loop() -> B5Graph {
         let bytes =
             crate::test_support::test_b5::b5_closed_triangle_stream_with_native_vertex_chain();
-        let mut graph = crate::test_support::with_service_context(|ctx| {
-            super::super::super::graph::parse(ctx, &bytes, &mut crate::nurbs::LaneRefusals::new())
-        })
-        .expect("service decode")
-        .expect("native triangle graph");
+        let mut graph = crate::test_support::test_b5::parsed_graph(&bytes);
         let outer_id = graph.faces[0].loops[0];
         let outer = graph.loops.get_mut(&outer_id).expect("owned outer loop");
         outer.metadata.framing_controls =
@@ -674,11 +670,7 @@ mod tests {
         let mut graph = native_face_with_inner_loop();
         let bytes =
             crate::test_support::test_b5::b5_closed_triangle_stream_with_native_vertex_chain();
-        let mut carrier = crate::test_support::with_service_context(|ctx| {
-            super::super::super::graph::parse(ctx, &bytes, &mut crate::nurbs::LaneRefusals::new())
-        })
-        .expect("service decode")
-        .expect("native plane graph");
+        let mut carrier = crate::test_support::test_b5::parsed_graph(&bytes);
         let id = graph.faces[0].surface;
         graph.surfaces.insert(
             id,
@@ -697,7 +689,7 @@ mod tests {
         graph
             .loops
             .get_mut(&outer)
-            .expect("native outer")
+            .expect("outer loop")
             .metadata
             .framing_controls[0] = B5FramingControl::Control05;
         assert_eq!(native_sense(&graph), Some(Sense::Forward));
@@ -741,11 +733,7 @@ mod tests {
             env!("CARGO_MANIFEST_DIR"),
             "/tests/fixtures/float_packed_native_plane_negative.catpart"
         ));
-        let mut graph = crate::test_support::with_service_context(|ctx| {
-            super::super::super::graph::parse(ctx, bytes, &mut crate::nurbs::LaneRefusals::new())
-        })
-        .expect("service decode")
-        .expect("negative native plane graph");
+        let mut graph = crate::test_support::test_b5::parsed_graph(bytes);
         let mut second = graph.faces[0].clone();
         second.object_id += 1;
         let mut loop_ = graph.loops[&second.loops[0]].clone();

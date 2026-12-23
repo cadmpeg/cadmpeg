@@ -1,11 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Selections of the operands of projected features.
 
-use crate::history_records::{AsmHistoricalFaceSample, HistoricalFaceSurface};
+use crate::history_records::AsmHistoricalFaceSample;
 use cadmpeg_ir::design::selection::{
-    Anchor, MemberOrder, Members, PickTarget, Picked, Picks, Selection, Witness,
+    Anchor, MemberOrder, PickTarget, Picked, Picks, Selection, Witness,
 };
-use cadmpeg_ir::geometry::InlineSurface;
 
 pub(super) type Projected<T> = Result<T, &'static str>;
 
@@ -22,11 +21,7 @@ pub(super) fn picked(target: PickTarget) -> Picked {
 }
 
 pub(super) fn selection<O: MemberOrder>(picks: Vec<Picked>) -> Projected<Selection<O>> {
-    Ok(Selection {
-        at: Anchor::Input,
-        picks: Picks::Named(Members::new(picks)?),
-        native: None,
-    })
+    Selection::named(Anchor::Input, picks)
 }
 
 pub(super) fn unread<O: MemberOrder>() -> Selection<O> {
@@ -39,16 +34,8 @@ pub(super) fn unread<O: MemberOrder>() -> Selection<O> {
 
 /// The geometry that an input state holds for a face.
 pub(super) fn face_witness(sample: &AsmHistoricalFaceSample) -> Witness {
-    let surface = match &sample.surface {
-        HistoricalFaceSurface::Plane(value) => InlineSurface::Plane(*value),
-        HistoricalFaceSurface::Cylinder(value) => InlineSurface::Cylinder(*value),
-        HistoricalFaceSurface::Cone(value) => InlineSurface::Cone(*value),
-        HistoricalFaceSurface::Sphere(value) => InlineSurface::Sphere(*value),
-        HistoricalFaceSurface::Torus(value) => InlineSurface::Torus(*value),
-        HistoricalFaceSurface::Nurbs(value) => InlineSurface::Nurbs(value.0.as_ref().clone()),
-    };
     Witness {
-        surface: Some(surface),
+        surface: Some(sample.surface.inline()),
         ..Witness::default()
     }
 }

@@ -150,7 +150,7 @@ fn feature_operation(
                 flip: None,
                 measure: None,
             }],
-            controls: blend_controls(),
+            controls: BlendControls::default(),
             native_options: NativeOptions::new(),
             source_settings: NativeOptions::new(),
         })),
@@ -299,13 +299,10 @@ fn feature_operation(
 const PLACEHOLDER_CLASS: &str = "feature";
 
 fn native(class: &str) -> Result<FeatureOperation, CodecError> {
-    Ok(FeatureOperation::Native {
-        kind: CodecName::new(&cadmpeg_ir::codec_id!("catia"), class)
+    Ok(FeatureOperation::native(
+        CodecName::new(&cadmpeg_ir::codec_id!("catia"), class)
             .ok_or_else(|| CodecError::malformed("CATIA compact class name is blank"))?,
-        marker: None,
-        native_options: NativeOptions::new(),
-        source_settings: NativeOptions::new(),
-    })
+    ))
 }
 
 const fn unread<O: MemberOrder>(place: Place<'_>) -> Selection<O> {
@@ -425,7 +422,7 @@ fn curve(kind: Curve, place: Place<'_>) -> FeatureOperation {
 fn fillet(set: FilletSet) -> FeatureOperation {
     FeatureOperation::Fillet(Box::new(Fillet {
         sets: vec![set],
-        controls: blend_controls(),
+        controls: BlendControls::default(),
         native_options: NativeOptions::new(),
         source_settings: NativeOptions::new(),
     }))
@@ -443,7 +440,6 @@ pub(super) const fn blend_controls() -> BlendControls {
         round_corners: None,
     }
 }
-
 fn offset(result: OffsetResult, place: Place<'_>) -> FeatureOperation {
     FeatureOperation::Offset(Box::new(Offset {
         sets: vec![OffsetSet {

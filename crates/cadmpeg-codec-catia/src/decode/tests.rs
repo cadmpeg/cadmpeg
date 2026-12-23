@@ -369,10 +369,7 @@ fn unresolved_outer_stream_identity_withholds_every_modeling_graph() {
         .position(|window| window == name.as_slice())
         .expect("synthetic outer stream descriptor");
     bytes[offset] = b'x';
-    let scan = crate::test_support::with_service_context(|ctx| {
-        crate::container::scan_bytes(ctx, bytes.clone())
-    })
-    .expect("complete container");
+    let scan = crate::test_support::scan_service(bytes.clone());
     assert!(scan.has_outer_container_declarations);
     assert!(scan.outer_container_declarations.is_empty());
     let decoded = CatiaCodec

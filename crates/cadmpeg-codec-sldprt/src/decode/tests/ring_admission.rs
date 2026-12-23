@@ -8,8 +8,10 @@ use cadmpeg_ir::codec::{Codec, DecodeOptions};
 use cadmpeg_ir::document::Topology;
 
 use crate::test_support::container::{make_block, outer_header};
-use crate::test_support::parasolid::sequence::{loopless_nodes, sequence_of, F};
+use crate::test_support::parasolid::sequence::loopless_nodes;
+use crate::test_support::parasolid::sequence::node_fields;
 use crate::SldprtCodec;
+use cadmpeg_parasolid::test_support::sequence::{sequence_of, F};
 
 fn decode(nodes: &[(u16, u16, Vec<F>)]) -> Topology {
     let (payload, _) = sequence_of(nodes);
@@ -37,7 +39,7 @@ fn ellipse_sheet(partner: bool) -> Vec<(u16, u16, Vec<F>)> {
         (15, 6, vec![I(5), P(1), P(7), P(5), P(1)]),
         (17, 7, vec![P(1), P(6), P(7), P(7), P(1), P(if partner {11} else {1}), P(8), P(1), P(1), C(b'+')]),
         (17, 11, vec![P(1), P(1), P(1), P(1), P(1), P(7), P(8), P(1), P(1), C(b'-')]),
-        (16, 8, vec![I(6), P(1), R(crate::test_support::parasolid::sequence::NULL_REAL), P(7), P(1), P(1), P(21), P(1), P(1), P(2)]),
+        (16, 8, vec![I(6), P(1), R(cadmpeg_parasolid::test_support::sequence::NULL_REAL), P(7), P(1), P(1), P(21), P(1), P(1), P(2)]),
         (32, 21, vec![I(7), P(1), P(1), P(1), P(1), P(1), C(b'+'), V([0.0; 3]), V([0.0, 0.0, 1.0]), V([1.0, 0.0, 0.0]), R(0.007), R(0.002)]),
     ]);
     nodes
@@ -90,11 +92,7 @@ fn decreasing_bounds_require_a_full_traversal_and_reciprocal_fins() {
         let mut nodes = ellipse_sheet(partner);
         bound_ellipse(&mut nodes, range);
         if same_sense {
-            nodes
-                .iter_mut()
-                .find(|(kind, attr, _)| (*kind, *attr) == (17, 11))
-                .unwrap()
-                .2[9] = F::C(b'+');
+            node_fields(&mut nodes, 17, 11)[9] = F::C(b'+');
         }
         let out = decode(&nodes);
         assert!(out.edges.is_empty());

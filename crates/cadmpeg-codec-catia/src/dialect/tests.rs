@@ -8,7 +8,6 @@ use super::{
     classify, dialect_loss, matched, DECLARED_BUILD_DATE, DECLARED_HOT_FIX, DECLARED_RELEASE,
     DECLARED_SERVICE_PACK, DECLARED_VERSION,
 };
-use crate::container;
 use crate::test_support::test_container::{
     outer_body_catpart, outer_container_catpart, summary_preview_segment,
 };
@@ -104,10 +103,7 @@ fn every_registry_row_is_witnessed_by_the_fixture_it_cites() {
     let mut seen = BTreeSet::new();
     for witness in WITNESSES {
         let bytes = fixture_bytes(witness.fixture);
-        let scan = crate::test_support::with_service_context(|ctx| {
-            container::scan_bytes(ctx, bytes.as_slice())
-        })
-        .expect("scan the container");
+        let scan = crate::test_support::scan_service(bytes.as_slice());
         let matched = classify_service(&scan);
 
         assert_eq!(matched.format(), FORMAT, "{}", witness.fixture);
@@ -130,10 +126,7 @@ fn every_registry_row_is_witnessed_by_the_fixture_it_cites() {
 fn admission_is_admitted_exactly_when_no_dialect_unverified_loss_is_charged() {
     for witness in WITNESSES {
         let bytes = fixture_bytes(witness.fixture);
-        let scan = crate::test_support::with_service_context(|ctx| {
-            container::scan_bytes(ctx, bytes.as_slice())
-        })
-        .expect("scan the container");
+        let scan = crate::test_support::scan_service(bytes.as_slice());
         let matched = classify_service(&scan);
         let charged = dialect_loss(&matched).is_some();
 
@@ -190,10 +183,7 @@ fn the_totality_row_is_residual_without_a_substituted_grammar() {
 #[test]
 fn the_last_save_declaration_is_recorded_as_the_source_wrote_it() {
     let bytes = outer_body_catpart(&summary_preview_segment());
-    let scan = crate::test_support::with_service_context(|ctx| {
-        container::scan_bytes(ctx, bytes.as_slice())
-    })
-    .expect("scan the container");
+    let scan = crate::test_support::scan_service(bytes.as_slice());
     let matched = classify_service(&scan);
 
     assert_eq!(matched.declared()[DECLARED_VERSION], "5");
@@ -212,10 +202,7 @@ fn the_last_save_declaration_is_recorded_as_the_source_wrote_it() {
 fn an_absent_declaration_leaves_the_identity_intact() {
     for witness in WITNESSES {
         let bytes = fixture_bytes(witness.fixture);
-        let scan = crate::test_support::with_service_context(|ctx| {
-            container::scan_bytes(ctx, bytes.as_slice())
-        })
-        .expect("scan the container");
+        let scan = crate::test_support::scan_service(bytes.as_slice());
         let matched = classify_service(&scan);
         assert_eq!(
             matched.declared().is_empty(),

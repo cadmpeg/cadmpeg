@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::*;
+use cadmpeg_test_support::model::bilinear_surface;
 
 const SMALL_PARAMETER_DOMAIN: f64 = 1e-12;
 
@@ -50,29 +51,13 @@ fn standard_limit_curve_finds_interior_point_on_wide_finite_domain() {
     assert!((parameter / f64::MAX + 0.6).abs() <= 0.01);
 }
 
-use cadmpeg_ir::geometry::nurbs::{NurbsSurfaceAxis, NurbsSurfaceLanes};
-fn audit_plane(d: [f64; 2], s: f64) -> NurbsSurface {
-    NurbsSurface::from_lanes(
-        NurbsSurfaceAxis::new(1, vec![d[0], d[0], d[1], d[1]], false),
-        NurbsSurfaceAxis::new(1, vec![0., 0., 1., 1.], false),
-        NurbsSurfaceLanes::new(
-            vec![
-                vec![Point3::new(0., 0., 0.), Point3::new(0., s, 0.)],
-                vec![Point3::new(s, 0., 0.), Point3::new(s, s, 0.)],
-            ],
-            None,
-        ),
-        false,
-    )
-    .expect("valid bilinear surface")
-}
 #[test]
 fn numerical_0922b_surface_membership_wide_chart() {
     for d in [[0., 1.], [-1e308, 1e308]] {
         let r = point_on_nurbs_surface(
             &cadmpeg_core::decode::test_support::service_decode_context(),
             Point3::new(0.3, 0.7, 0.),
-            &audit_plane(d, 1.),
+            &bilinear_surface(d, 1.),
         );
         println!("CATIA plane chart{d:?}: {r:?}");
         assert_eq!(r, Ok(true));
@@ -84,7 +69,7 @@ fn numerical_0922b_surface_membership_large_plane() {
         let r = point_on_nurbs_surface(
             &cadmpeg_core::decode::test_support::service_decode_context(),
             Point3::new(0.3 * scale, 0.7 * scale, 0.),
-            &audit_plane([0., 1.], scale),
+            &bilinear_surface([0., 1.], scale),
         );
         println!("CATIA plane scale{scale:e}: {r:?}");
         assert_eq!(r, Ok(true));

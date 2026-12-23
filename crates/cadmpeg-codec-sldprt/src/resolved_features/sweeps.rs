@@ -3,19 +3,20 @@
 mod paths;
 pub(super) mod read;
 
-use super::component_paths::component_feature_precedes;
 use super::scalars::FeatureObjectNames;
 use super::selections::{
     compact_child_prefix_at, compact_general_curve_ref_at, compact_profile_general_curve_ref_at,
     declared_general_curve_profile_prefix, header_word_source_at, identified_section_prefix_at,
     section_profile_source_at, short_component_source_at,
 };
+use super::terminations::sweep_source_feature;
 use crate::design_read::nodes::{Node, Role};
 use crate::design_read::sketches::{Sketch, SketchEntity};
 use crate::design_read::spatial_sketches::SpatialSketchEntity;
 use crate::design_read::SweepPath;
 use crate::loss::SldprtLossCode;
 use crate::records::{FeatureHistory, FeatureInputLane};
+use crate::sole::sole;
 use cadmpeg_ir::design::ids::{SketchEntityId, SpatialSketchEntityId};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::PositiveLength;
@@ -25,22 +26,6 @@ pub(crate) struct Geometry<'a> {
     pub(crate) sketches: &'a [Sketch],
     pub(crate) entities: &'a mut Vec<SketchEntity>,
     pub(crate) spatial_entities: &'a mut Vec<SpatialSketchEntity>,
-}
-
-fn producer<'a>(
-    source: u32,
-    consumer: &crate::records::Feature,
-    histories: &'a [FeatureHistory],
-) -> Option<&'a crate::records::Feature> {
-    let mut candidates = histories
-        .iter()
-        .flat_map(|history| &history.features)
-        .filter(|feature| {
-            feature.source_value() == Some(source) && feature.parent == consumer.parent
-        });
-    let feature = candidates.next()?;
-    (candidates.next().is_none() && component_feature_precedes(feature.into(), consumer.into()))
-        .then_some(feature)
 }
 
 fn bind_path(
@@ -401,7 +386,11 @@ pub(crate) fn operands(
     let source = operand.source;
     Some(SweepOperands {
         path: source
-            .and_then(|source| producer(source, record, histories))
+            .and_then(|source| {
+                sweep_source_feature(source, record, histories, |feature| {
+                    feature.parent == record.parent
+                })
+            })
             .map(|feature| feature.id.clone()),
         radius: operand.radius_mm.and_then(PositiveLength::new),
     })
@@ -484,14 +473,13 @@ pub(crate) fn sweeps<'map>(
             "sldprt:feature-input:sweep-path:{lane_key}:{}",
             operand.offset
         );
-        let selected = operand
-            .source
-            .and_then(|source| producer(source, record, histories));
-        let selected = selected.and_then(|selected| {
-            let mut matches = nodes.iter().filter(|node| node.native_ref == selected.id);
-            let node = matches.next()?;
-            matches.next().is_none().then_some(node)
+        let selected = operand.source.and_then(|source| {
+            sweep_source_feature(source, record, histories, |feature| {
+                feature.parent == record.parent
+            })
         });
+        let selected = selected
+            .and_then(|selected| sole(nodes.iter().filter(|node| node.native_ref == selected.id)));
         let resolved = selected.and_then(|producer| {
             if !matches!(producer.role, Role::Sketch(_) | Role::SpatialSketch(_)) {
                 return Some((SweepPath::Direct, Vec::new()));

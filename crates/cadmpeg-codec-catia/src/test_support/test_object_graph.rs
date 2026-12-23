@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Object-graph, entity-table, catalog, and value-block CATPart builders.
 
-use crate::test_support::test_bytes::be32;
-use crate::test_support::test_container::{outer_container_catpart, standard_catpart};
+use crate::native::entity_record::CatiaEntityRecordBody;
+use crate::test_support::test_container::{
+    outer_container_catpart, standard_catpart_with_outer_body,
+};
 
 pub(crate) fn outer_container_object_graph_catpart() -> (Vec<u8>, u64) {
     outer_container_catpart(&object_graph_stream())
@@ -160,6 +162,14 @@ pub(crate) fn value_block_stream(payload: &[u8]) -> Vec<u8> {
     bytes
 }
 
+/// The standard part with `stream` and then a catalog of `names` in its outer body.
+pub(crate) fn catpart_with_catalog(mut stream: Vec<u8>, names: &[&str]) -> Vec<u8> {
+    let mut entries = vec!["CATCatalogManager", "catalogManager", "catalogLinks", ""];
+    entries.extend_from_slice(names);
+    stream.extend(catalog_stream(&entries));
+    standard_catpart_with_outer_body(stream)
+}
+
 pub(crate) fn standard_catpart_with_object_graph() -> Vec<u8> {
     let records = [
         object_graph_record(
@@ -172,11 +182,7 @@ pub(crate) fn standard_catpart_with_object_graph() -> Vec<u8> {
         ),
     ];
     let graph = entity_backed_object_graph(&records, &[1, 2]);
-    let mut file = standard_catpart();
-    file.splice(16..16, graph);
-    let file_len = u32::try_from(file.len()).unwrap();
-    file[8..12].copy_from_slice(&be32(file_len));
-    file
+    standard_catpart_with_outer_body(graph)
 }
 
 pub(crate) fn standard_catpart_with_nested_design_objects() -> Vec<u8> {
@@ -186,30 +192,20 @@ pub(crate) fn standard_catpart_with_nested_design_objects() -> Vec<u8> {
         object_graph_record(&[0x12, 0x85, 0x84], &[0xfe]),
     ];
     let graph = entity_backed_object_graph(&records, &[1, 2, 3]);
-    let mut file = standard_catpart();
-    file.splice(16..16, graph);
-    let file_len = u32::try_from(file.len()).unwrap();
-    file[8..12].copy_from_slice(&be32(file_len));
-    file
+    standard_catpart_with_outer_body(graph)
 }
 
 pub(crate) fn standard_catpart_with_catalog() -> Vec<u8> {
-    let catalog = catalog_stream(&[
-        "CATCatalogManager",
-        "catalogManager",
-        "catalogLinks",
-        "",
-        "Sketch",
-        "Pad",
-        "GSMLoft",
-        "GSMPointBetweenValues",
-        "GSMPlaneAngle",
-    ]);
-    let mut file = standard_catpart();
-    file.splice(16..16, catalog);
-    let file_len = u32::try_from(file.len()).unwrap();
-    file[8..12].copy_from_slice(&be32(file_len));
-    file
+    catpart_with_catalog(
+        Vec::new(),
+        &[
+            "Sketch",
+            "Pad",
+            "GSMLoft",
+            "GSMPointBetweenValues",
+            "GSMPlaneAngle",
+        ],
+    )
 }
 
 pub(crate) fn standard_catpart_with_value_block() -> Vec<u8> {
@@ -217,18 +213,7 @@ pub(crate) fn standard_catpart_with_value_block() -> Vec<u8> {
     stream.extend(value_block_stream(&[
         0x81, 0x83, 0x32, 5, 0, 0, 0, 0x83, 0x82,
     ]));
-    stream.extend(catalog_stream(&[
-        "CATCatalogManager",
-        "catalogManager",
-        "catalogLinks",
-        "",
-        "VPGlobal",
-    ]));
-    let mut file = standard_catpart();
-    file.splice(16..16, stream);
-    let file_len = u32::try_from(file.len()).unwrap();
-    file[8..12].copy_from_slice(&be32(file_len));
-    file
+    catpart_with_catalog(stream, &["VPGlobal"])
 }
 
 pub(crate) fn standard_catpart_with_entity_value_schema_selection() -> Vec<u8> {
@@ -239,18 +224,7 @@ pub(crate) fn standard_catpart_with_entity_value_schema_selection() -> Vec<u8> {
     let mut stream = entity_table_record_with_value(1, &value);
     stream.push(0xde);
     stream.extend(object_graph_from_records(&records));
-    stream.extend(catalog_stream(&[
-        "CATCatalogManager",
-        "catalogManager",
-        "catalogLinks",
-        "",
-        "TargetValue",
-    ]));
-    let mut file = standard_catpart();
-    file.splice(16..16, stream);
-    let file_len = u32::try_from(file.len()).expect("bounded CATPart fixture");
-    file[8..12].copy_from_slice(&be32(file_len));
-    file
+    catpart_with_catalog(stream, &["TargetValue"])
 }
 
 pub(crate) fn standard_catpart_with_crossing_entity_value_packet() -> Vec<u8> {
@@ -262,18 +236,7 @@ pub(crate) fn standard_catpart_with_crossing_entity_value_packet() -> Vec<u8> {
     let mut stream = entity_table_record_with_value(1, &value);
     stream.push(0xde);
     stream.extend(object_graph_from_records(&records));
-    stream.extend(catalog_stream(&[
-        "CATCatalogManager",
-        "catalogManager",
-        "catalogLinks",
-        "",
-        "TargetValue",
-    ]));
-    let mut file = standard_catpart();
-    file.splice(16..16, stream);
-    let file_len = u32::try_from(file.len()).expect("bounded CATPart fixture");
-    file[8..12].copy_from_slice(&be32(file_len));
-    file
+    catpart_with_catalog(stream, &["TargetValue"])
 }
 
 pub(crate) fn standard_catpart_with_numeric_entity_value_pair() -> Vec<u8> {
@@ -285,27 +248,12 @@ pub(crate) fn standard_catpart_with_numeric_entity_value_pair() -> Vec<u8> {
     let mut stream = entity_table_record_with_value(1, &value);
     stream.push(0xde);
     stream.extend(object_graph_from_records(&records));
-    let mut file = standard_catpart();
-    file.splice(16..16, stream);
-    let file_len = u32::try_from(file.len()).expect("bounded CATPart fixture");
-    file[8..12].copy_from_slice(&be32(file_len));
-    file
+    standard_catpart_with_outer_body(stream)
 }
 
 pub(crate) fn standard_catpart_with_visualization_values_only() -> Vec<u8> {
-    let mut stream = value_block_stream(&[0x32, 5, 0, 0, 0, 0x83]);
-    stream.extend(catalog_stream(&[
-        "CATCatalogManager",
-        "catalogManager",
-        "catalogLinks",
-        "",
-        "VPGlobal",
-    ]));
-    let mut file = standard_catpart();
-    file.splice(16..16, stream);
-    let file_len = u32::try_from(file.len()).unwrap();
-    file[8..12].copy_from_slice(&be32(file_len));
-    file
+    let stream = value_block_stream(&[0x32, 5, 0, 0, 0, 0x83]);
+    catpart_with_catalog(stream, &["VPGlobal"])
 }
 
 pub(crate) fn standard_catpart_with_design_class(class: &str) -> Vec<u8> {
@@ -314,19 +262,7 @@ pub(crate) fn standard_catpart_with_design_class(class: &str) -> Vec<u8> {
         object_graph_record(&[0x12, 0x86, 0x83], &[0xfe]),
     ]);
     stream.extend(value_block_stream(&[0x81]));
-    stream.extend(catalog_stream(&[
-        "CATCatalogManager",
-        "catalogManager",
-        "catalogLinks",
-        "",
-        "CurrentFeature",
-        class,
-    ]));
-    let mut file = standard_catpart();
-    file.splice(16..16, stream);
-    let file_len = u32::try_from(file.len()).unwrap();
-    file[8..12].copy_from_slice(&be32(file_len));
-    file
+    catpart_with_catalog(stream, &["CurrentFeature", class])
 }
 
 pub(crate) fn design_object(
@@ -347,5 +283,15 @@ pub(crate) fn design_object(
         field_classes: Vec::new(),
         relations: Vec::new(),
         parallel_reference_table: None,
+    }
+}
+
+/// A nested entity body that holds only `value_payload`.
+pub(crate) fn nested_value_body(value_payload: Vec<u8>) -> CatiaEntityRecordBody {
+    CatiaEntityRecordBody::Nested {
+        definition_prefix: Vec::new(),
+        definition_suffix: Vec::new(),
+        value_payload,
+        record_suffix: Vec::new(),
     }
 }

@@ -101,20 +101,19 @@ impl SceneTree {
 
     /// The symbol of each entity that one symbol displays.
     pub(crate) fn symbols(&self, mds: &[u8]) -> BTreeMap<u32, Symbol> {
-        let mut symbols = BTreeMap::new();
-        for representation in self.representations.iter().filter(|rep| rep.auxiliary) {
-            let Some(node) = self.nodes.get(representation.node) else {
-                continue;
-            };
-            let symbol = mds.get(representation.span.clone()).and_then(symbol);
-            symbols
-                .entry(node.entity_id)
-                .and_modify(|stated| *stated = None)
-                .or_insert(symbol);
-        }
+        let symbols = cadmpeg_core::collections::unique_values(
+            self.representations
+                .iter()
+                .filter(|rep| rep.auxiliary)
+                .filter_map(|representation| {
+                    let node = self.nodes.get(representation.node)?;
+                    let symbol = mds.get(representation.span.clone()).and_then(symbol);
+                    Some((node.entity_id, symbol))
+                }),
+        );
         symbols
             .into_iter()
-            .filter_map(|(entity_id, symbol)| Some((entity_id, symbol?)))
+            .filter_map(|(entity_id, symbol)| Some((entity_id, symbol??)))
             .collect()
     }
 

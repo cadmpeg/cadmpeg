@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
+use super::require_ordered_records;
 use crate::native::chamfer::{CatiaConsolidatedChamfer, CatiaObjectChamfer};
 use crate::native::class61::CatiaConsolidatedClass61Record;
 use cadmpeg_core::decode::u64_from_index;
@@ -51,40 +52,25 @@ use std::collections::{HashMap, HashSet};
 pub(in crate::native) fn validate_rolling_ball_continuations(
     records: &[crate::native::rolling_ball_continuation::CatiaRollingBallContinuation],
 ) -> Result<(), cadmpeg_ir::NativeConvertError> {
-    for (i, r) in records.iter().enumerate() {
-        if r.id != format!("catia:consolidated:rolling-ball-continuation#{i}")
-            || !crate::native::rolling_ball_continuation::valid_record(r)
-            || (i > 0
-                && (records[i - 1].source_index, records[i - 1].source_offset)
-                    >= (r.source_index, r.source_offset))
-        {
-            return Err(cadmpeg_ir::NativeConvertError::InvalidOwner(
-                "invalid rolling-ball continuation source identity or fields".to_owned(),
-            ));
-        }
-    }
-    Ok(())
+    require_ordered_records(
+        records,
+        "consolidated:rolling-ball-continuation",
+        |r| (&r.id, (r.source_index, r.source_offset)),
+        |r| !crate::native::rolling_ball_continuation::valid_record(r),
+        |_| "invalid rolling-ball continuation source identity or fields".to_owned(),
+    )
 }
 
 pub(in crate::native) fn validate_four_reference_edges(
     records: &[crate::native::four_reference_edge::CatiaConsolidatedFourReferenceEdge],
 ) -> Result<(), cadmpeg_ir::NativeConvertError> {
-    for (ordinal, record) in records.iter().enumerate() {
-        let order_valid = ordinal == 0
-            || (
-                records[ordinal - 1].source_index,
-                records[ordinal - 1].source_offset,
-            ) < (record.source_index, record.source_offset);
-        if record.id != format!("catia:consolidated:four-reference-edge#{ordinal}")
-            || !crate::native::four_reference_edge::valid_payload(record)
-            || !order_valid
-        {
-            return Err(cadmpeg_ir::NativeConvertError::InvalidOwner(
-                "invalid four-reference edge source identity or payload".to_owned(),
-            ));
-        }
-    }
-    Ok(())
+    require_ordered_records(
+        records,
+        "consolidated:four-reference-edge",
+        |record| (&record.id, (record.source_index, record.source_offset)),
+        |record| !crate::native::four_reference_edge::valid_payload(record),
+        |_| "invalid four-reference edge source identity or payload".to_owned(),
+    )
 }
 
 impl CatiaNative {

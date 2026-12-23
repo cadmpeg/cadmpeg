@@ -448,23 +448,18 @@ impl<'r, 'a> Names<'r, 'a> {
 
     /// The stated feature of the stored solid of each body.
     fn stored_solids(&self) -> HashMap<u32, Option<FeatureId>> {
-        let mut solids = HashMap::new();
-        for (entity, feature) in &self.stated.features {
-            let owner = self
-                .named
-                .record(self.graph, *entity)
-                .filter(|record| record.class() == SOLID)
-                .and_then(|record| record.object.owner_entity_id())
-                .and_then(|owner| self.named.record(self.graph, owner))
-                .filter(|owner| BODY_CLASSES.contains(&owner.class()));
-            if let Some(owner) = owner {
-                solids
-                    .entry(owner.entity.entity_id)
-                    .and_modify(|solid| *solid = None)
-                    .or_insert_with(|| Some(feature.clone()));
-            }
-        }
-        solids
+        cadmpeg_core::collections::unique_values(self.stated.features.iter().filter_map(
+            |(entity, feature)| {
+                let owner = self
+                    .named
+                    .record(self.graph, *entity)
+                    .filter(|record| record.class() == SOLID)
+                    .and_then(|record| record.object.owner_entity_id())
+                    .and_then(|owner| self.named.record(self.graph, owner))
+                    .filter(|owner| BODY_CLASSES.contains(&owner.class()))?;
+                Some((owner.entity.entity_id, feature.clone()))
+            },
+        ))
     }
 
     /// What the record `entity_id` selects for the feature `user`. A face has

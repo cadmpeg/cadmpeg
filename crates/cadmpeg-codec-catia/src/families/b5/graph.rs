@@ -2032,14 +2032,11 @@ pub(in crate::families) fn edge_support_pcurve_references_from_frames(
                 continue;
             };
 
-            edge_wrappers
-                .entry(frame.object_id)
-                .and_modify(|stored| {
-                    if stored.is_some_and(|stored| stored != wrapper) {
-                        *stored = None;
-                    }
-                })
-                .or_insert(Some(wrapper));
+            cadmpeg_core::collections::insert_consistent(
+                &mut edge_wrappers,
+                frame.object_id,
+                wrapper,
+            );
         } else if frame.family == 0xb5 && frame.class == 0x23 {
             let mut references = record_references(&record);
             let (Some(first), Some(second), None) =
@@ -2049,14 +2046,11 @@ pub(in crate::families) fn edge_support_pcurve_references_from_frames(
             };
             let references = [first, second];
 
-            wrappers
-                .entry(frame.object_id)
-                .and_modify(|stored| {
-                    if stored.is_some_and(|stored| stored != references) {
-                        *stored = None;
-                    }
-                })
-                .or_insert(Some(references));
+            cadmpeg_core::collections::insert_consistent(
+                &mut wrappers,
+                frame.object_id,
+                references,
+            );
         }
     }
     let mut resolved = BTreeMap::new();
@@ -2739,7 +2733,7 @@ fn parameter_incidence(record: &B5Record) -> Option<B5ParameterIncidence> {
         let parameter = f64_le(&record.payload, position)?;
         let next = position.checked_add(8)?;
         position = next;
-        let control = wire::tokens::compact_uint(&record.payload, &mut position)?;
+        let control = wire::bytes::compact_int(&record.payload, &mut position)?;
         lanes.push(B5IncidenceLane {
             curve,
             parameter,

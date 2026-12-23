@@ -562,24 +562,9 @@ mod tests {
         nearest_pole_witnesses_point, nurbs_surface_excludes_point, nurbs_surface_witness_distance,
         refine_nurbs_surface_point, NurbsSurface, Point2, Point3,
     };
+    use cadmpeg_test_support::model::unit_square_surface;
 
     use cadmpeg_ir::geometry::nurbs::{NurbsSurfaceAxis, NurbsSurfaceLanes};
-
-    fn surface() -> NurbsSurface {
-        NurbsSurface::from_lanes(
-            NurbsSurfaceAxis::new(1, vec![0.0, 0.0, 1.0, 1.0], false),
-            NurbsSurfaceAxis::new(1, vec![0.0, 0.0, 1.0, 1.0], false),
-            NurbsSurfaceLanes::new(
-                vec![
-                    vec![Point3::new(0.0, 0.0, 0.0), Point3::new(0.0, 1.0, 0.0)],
-                    vec![Point3::new(1.0, 0.0, 0.0), Point3::new(1.0, 1.0, 0.0)],
-                ],
-                None,
-            ),
-            false,
-        )
-        .expect("unit square")
-    }
 
     /// A rational quadratic arch over two u spans, extruded along v.
     fn arch() -> NurbsSurface {
@@ -714,14 +699,14 @@ mod tests {
 
     #[test]
     fn subdivided_bound_defers_points_within_tolerance() {
-        let surface = surface();
+        let surface = unit_square_surface();
         let near = Point3::new(0.3, 0.7, 0.5 * super::NURBS_SURFACE_MEMBERSHIP_TOLERANCE);
         assert!(!nurbs_surface_excludes_point(&surface, near));
     }
 
     #[test]
     fn membership_stops_after_a_complete_point_witness() {
-        let surface = surface();
+        let surface = unit_square_surface();
         crate::test_support::with_service_context(|ctx| {
             let distance =
                 nurbs_surface_witness_distance(ctx, &surface, Point3::new(0.3, 0.7, 0.0))
@@ -733,7 +718,7 @@ mod tests {
 
     #[test]
     fn stationary_refinement_does_not_repeat_the_same_evaluation() {
-        let surface = surface();
+        let surface = unit_square_surface();
         crate::test_support::with_service_context(|ctx| {
             let distance = refine_nurbs_surface_point(
                 ctx,

@@ -1,8 +1,9 @@
+use crate::test_support::read_entity;
 use cadmpeg_core::serde_erase::json;
 use std::collections::HashMap;
 
 use crate::feature::maps::{BoundaryPiece, ProfileRead, RegionRead};
-use crate::sketch::read::{frame_value, CurveUse, ReadCurve, ReadEntity, ReadSketch, SketchAxes};
+use crate::sketch::read::{CurveUse, ReadCurve, ReadEntity, ReadSketch, SketchAxes};
 use cadmpeg_ir::attributes::AttributeValue;
 use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
 use cadmpeg_ir::design::ops::sketch::PlanarCurve;
@@ -116,18 +117,26 @@ fn point(u: f64, v: f64) -> FinitePoint2 {
 
 fn entity(ordinal: u32, curve: PlanarCurve) -> ReadEntity {
     ReadEntity {
-        id: SketchEntityId::mint(format!("inventor:design:sketch-entity#segment-{ordinal}"))
-            .expect("entity id"),
-        sketch: sketch_id(),
-        curve: ReadCurve::geometric(curve),
-        construction: false,
         native_ref: Some(format!("inventor:pmdc:sketch-entity#segment-{ordinal}")),
-        endpoint_refs: Vec::new(),
+        ..read_entity(
+            format!("inventor:design:sketch-entity#segment-{ordinal}"),
+            sketch_id(),
+            ReadCurve::geometric(curve),
+        )
     }
 }
 
 /// A 20 mm square from the origin with a 3 mm circle at its center, on the
 /// model XY plane. Square sides are entities 11 through 14; the circle is 15.
+/// The regions of a profile that names its regions.
+#[track_caller]
+fn regions_of(profile: ProfileRead) -> Vec<RegionRead> {
+    let ProfileRead::Regions { regions, .. } = profile else {
+        panic!("profile regions");
+    };
+    regions
+}
+
 fn square_with_hole() -> (ReadSketch, Vec<ReadEntity>) {
     let corners = [(0.0, 0.0), (20.0, 0.0), (20.0, 20.0), (0.0, 20.0)];
     let mut entities = (0..4)
@@ -169,7 +178,11 @@ fn square_with_hole() -> (ReadSketch, Vec<ReadEntity>) {
         owner: cadmpeg_ir::design::ids::FeatureId::mint("inventor:design:feature#sketch-owner")
             .expect("owner"),
         name: None,
-        frame: frame_value(axes.origin, axes.normal, axes.u_axis),
+        frame: cadmpeg_ir::design::construction::FrameValue::from_normal_and_u_axis(
+            axes.origin,
+            axes.normal,
+            axes.u_axis,
+        ),
         axes,
         profiles: vec![uses(0..4), uses(4..5)],
         native_ref: Some("inventor:pmdc:sketch#segment-2".into()),
@@ -204,7 +217,7 @@ fn edge_through(
     }
 }
 
-fn kernel_link(ordinal: u32, entity_id: u32) -> PmDcKernelEntityLink {
+pub(super) fn kernel_link(ordinal: u32, entity_id: u32) -> PmDcKernelEntityLink {
     Located::new(
         PmDcKernelEntityLinkPayload {
             save_version_major: 22,
@@ -419,9 +432,7 @@ fn custom_edge_names_restore_a_selected_loop_that_the_sketch_table_lacks() {
     let profile = index
         .regions("segment", SKETCH_ORDINAL, &sketch, &[20])
         .expect("selected square resolves");
-    let ProfileRead::Regions { regions, .. } = profile else {
-        panic!("profile regions");
-    };
+    let regions = regions_of(profile);
     let [RegionRead::Loops { outer, holes, .. }] = regions.as_slice() else {
         panic!("one loop")
     };
@@ -450,9 +461,7 @@ fn a_region_selection_inside_another_region_is_a_face_of_its_own() {
             &[false, false],
         )
         .expect("resolved profile");
-    let ProfileRead::Regions { regions, .. } = profile else {
-        panic!("profile regions");
-    };
+    let regions = regions_of(profile);
     assert_eq!(
         regions.as_slice(),
         [loop_region(&sketch, 0, &[1]), loop_region(&sketch, 1, &[])]
@@ -518,9 +527,7 @@ fn an_inner_loop_selection_is_only_a_hole_of_the_region_before_it() {
             &[false, true],
         )
         .expect("resolved profile");
-    let ProfileRead::Regions { regions, .. } = profile else {
-        panic!("profile regions");
-    };
+    let regions = regions_of(profile);
     assert_eq!(regions.as_slice(), [loop_region(&sketch, 0, &[1])]);
     // An inner loop that no region selection encloses has no region.
     assert!(index
@@ -586,17 +593,13 @@ fn a_loop_inside_another_selected_loop_is_a_hole_of_its_region() {
     let profile = index
         .regions("segment", SKETCH_ORDINAL, &sketch, &[20, 21])
         .expect("resolved profile");
-    let ProfileRead::Regions { regions, .. } = profile else {
-        panic!("profile regions");
-    };
+    let regions = regions_of(profile);
     assert_eq!(regions.as_slice(), [loop_region(&sketch, 0, &[1])]);
     // The circle alone selects the disc.
     let disc = index
         .regions("segment", SKETCH_ORDINAL, &sketch, &[21])
         .expect("resolved disc");
-    let ProfileRead::Regions { regions, .. } = disc else {
-        panic!("profile regions");
-    };
+    let regions = regions_of(disc);
     assert_eq!(regions.as_slice(), [loop_region(&sketch, 1, &[])]);
 }
 
@@ -720,9 +723,7 @@ fn a_curve_that_a_block_instance_places_resolves_through_the_instance_identifier
     let profile = index
         .regions("segment", SKETCH_ORDINAL, &sketch, &[20, 21])
         .expect("resolved profile");
-    let ProfileRead::Regions { regions, .. } = profile else {
-        panic!("profile regions");
-    };
+    let regions = regions_of(profile);
     assert_eq!(regions.as_slice(), [loop_region(&sketch, 0, &[1])]);
 }
 
@@ -844,9 +845,7 @@ fn a_block_instance_orders_curves_by_definition_link_and_bases_on_max_sketch_id(
     let profile = index
         .regions("segment", SKETCH_ORDINAL, &sketch, &[20, 21])
         .expect("resolved profile");
-    let ProfileRead::Regions { regions, .. } = profile else {
-        panic!("profile regions");
-    };
+    let regions = regions_of(profile);
     assert_eq!(regions.as_slice(), [loop_region(&sketch, 0, &[1])]);
 }
 
@@ -1024,9 +1023,7 @@ fn a_ring_along_parts_of_curves_is_a_trimmed_region() {
     let profile = index
         .regions("segment", SKETCH_ORDINAL, &sketch, &[20])
         .expect("resolved profile");
-    let ProfileRead::Regions { regions, .. } = profile else {
-        panic!("profile regions");
-    };
+    let regions = regions_of(profile);
     let boundary_use = |ordinal: u32, range: [f64; 2]| BoundaryPiece {
         entity: SketchEntityId::mint(format!("inventor:design:sketch-entity#segment-{ordinal}"))
             .expect("entity id"),
@@ -1071,9 +1068,7 @@ fn trimmed_boundary(
     let profile = index
         .regions("segment", SKETCH_ORDINAL, sketch, &[20])
         .expect("resolved profile");
-    let ProfileRead::Regions { regions, .. } = profile else {
-        panic!("profile regions");
-    };
+    let regions = regions_of(profile);
     let [region] = regions.as_slice() else {
         panic!("one region");
     };

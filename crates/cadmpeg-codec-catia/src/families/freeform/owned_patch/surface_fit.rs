@@ -10,6 +10,8 @@ use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::units::UnitVector3;
 
+use super::interval_parameter as parameter;
+
 const DEGREE: usize = 3;
 pub(in crate::families::freeform) const FIT_ERROR_MM: f64 = 0.0002;
 // resource-cap: MAX_CELLS = 4
@@ -37,16 +39,6 @@ pub(super) fn offset_point(
     let normal =
         UnitVector3::normalized_by_largest_component(partials.du.get().cross(partials.dv.get()))?;
     Some(partials.point.get().translated(*normal.as_raw(), distance))
-}
-
-fn parameter([a, b]: [f64; 2], fraction: f64) -> f64 {
-    if fraction == 0.0 {
-        a
-    } else if fraction == 1.0 {
-        b
-    } else {
-        (b - a).mul_add(fraction, a)
-    }
 }
 
 fn control_row([a, b, c, d]: [Point3; 4]) -> [Point3; 4] {

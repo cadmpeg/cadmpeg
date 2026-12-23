@@ -4,7 +4,6 @@
 #![allow(clippy::doc_markdown)]
 
 use cadmpeg_test_support::wire;
-
 use std::io::Cursor;
 
 use cadmpeg_ir::codec::{Codec, DecodeOptions};

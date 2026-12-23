@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
+use super::curves::curve_record_head;
 use crate::design::decode::sketch::{
     decode_derived_sketch_point_record, decode_sketch_point_companion, decode_sketch_point_record,
     is_derived_sketch_point_type, SKETCH_CONTAINER_TYPE_GUID, SKETCH_POINT_COMPANION_TYPE,
@@ -438,16 +439,7 @@ fn group_stream(members: &[u32], group_owner: u32) -> (Vec<u8>, crate::metastrea
     let group = geometry_group(members, group_owner);
     let mut owner = Vec::new();
     push_header(&mut owner, "260", OWNER);
-    let mut curve = Vec::new();
-    push_header(&mut curve, "261", 60);
-    curve.extend_from_slice(&[0; 9]);
-    curve.push(1);
-    curve.extend_from_slice(&2u32.to_le_bytes());
-    for (name, value) in [("crv_primary_id", 700u64), ("crv_secondary_id", 0)] {
-        lp_ascii(&mut curve, name);
-        lp_ascii(&mut curve, "IntrinsicMetaTypeuint64");
-        curve.extend_from_slice(&value.to_le_bytes());
-    }
+    let mut curve = curve_record_head("261", 60, 700);
     push_reference(&mut curve, 50, None);
     let mut bytes = Vec::new();
     let mut records = Vec::new();

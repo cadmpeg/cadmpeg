@@ -3,7 +3,7 @@
 
 use std::collections::{hash_map::Entry, BTreeMap, BTreeSet, HashMap, HashSet};
 
-use cadmpeg_core::decode::{index_from_u32, u64_from_index};
+use cadmpeg_core::decode::u64_from_index;
 
 use cadmpeg_core::decode::View;
 use cadmpeg_ir::math::Vector3;
@@ -11,8 +11,10 @@ use cadmpeg_ir::native::bytes::NativeBytes;
 use cadmpeg_ir::scalar::{FiniteReal, PositiveReal};
 
 use super::conics::ChartFunction;
+pub(super) use super::finite_f64_le;
 use super::records::E5Surface;
 use super::support::E5EdgeSupport;
+use super::{expand_knots, read_lane};
 use crate::families::chart_curve::{ChartCurve, ChartShape};
 use crate::wire;
 
@@ -1747,10 +1749,6 @@ fn parse_function_pcurve(surface: u32, view: &mut View<'_>) -> Option<E5Pcurve> 
 
 const E5_NURBS_PCURVE_TAIL_BYTES: usize = super::limit_program::CurveLimits::LEN;
 
-pub(super) fn finite_f64_le(view: &mut View<'_>) -> Option<FiniteReal> {
-    FiniteReal::new(view.f64_le()?)
-}
-
 fn parse_nurbs_pcurve(payload: &[u8], position: usize, surface: u32) -> Option<E5Pcurve> {
     let mut view = View::over_retained(payload);
     view.seek(position)?;
@@ -1848,56 +1846,20 @@ fn expand_nurbs_knots_limited(
     multiplicities: &[u32],
     max_control_count: usize,
 ) -> Option<(Vec<FiniteReal>, usize)> {
-    if knots.len() != multiplicities.len()
-        || knots.is_empty()
-        || knots.windows(2).any(|pair| pair[0] >= pair[1])
-        || multiplicities.contains(&0)
-    {
+    if knots.is_empty() {
         return None;
     }
-
-    let total = multiplicities
-        .iter()
-        .try_fold(0usize, |total, &multiplicity| {
-            total.checked_add(index_from_u32(multiplicity))
-        })?;
-    let (degree, control_count) = usize::try_from(degree)
-        .ok()
-        .and_then(|degree| Some((degree, total.checked_sub(degree.checked_add(1)?)?)))?;
-    if control_count <= degree || control_count > max_control_count {
-        return None;
-    }
-
-    let mut expanded = Vec::new();
-
-    for (knot, multiplicity) in knots.iter().zip(multiplicities) {
-        expanded.extend(std::iter::repeat_with(|| *knot).take(index_from_u32(*multiplicity)));
-    }
-    (expanded.len() == total).then_some((expanded, control_count))
+    expand_knots(degree, knots, multiplicities, |_, control_count| {
+        control_count <= max_control_count
+    })
 }
 
 fn read_finite_lane(view: &mut View<'_>, count: usize) -> Option<Vec<FiniteReal>> {
-    let count_u64 = u64_from_index(count);
-    view.counted(count_u64, 8)?;
-    let mut values = Vec::new();
-
-    for _ in 0..count {
-        let value = finite_f64_le(view)?;
-        values.push(value);
-    }
-    Some(values)
+    read_lane(view, count, 8, finite_f64_le)
 }
 
 fn read_u32_lane(view: &mut View<'_>, count: usize) -> Option<Vec<u32>> {
-    let count_u64 = u64_from_index(count);
-    view.counted(count_u64, 4)?;
-    let mut values = Vec::new();
-
-    for _ in 0..count {
-        let value = view.u32_le()?;
-        values.push(value);
-    }
-    Some(values)
+    read_lane(view, count, 4, View::u32_le)
 }
 
 fn parse_jet_pcurve(payload: &[u8], position: usize, surface: u32) -> Option<E5Pcurve> {

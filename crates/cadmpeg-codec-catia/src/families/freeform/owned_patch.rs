@@ -39,6 +39,7 @@ use crate::wire::records::{
     ConsolidatedRecord, SourceExtent,
 };
 
+use super::interval_parameter;
 use super::rolling_ball_patch::fit_rectangular_patch;
 use roster::{Member, RecordKey};
 
@@ -326,16 +327,6 @@ fn boundary(
         u: [u_min, u_max],
         radius,
     })
-}
-
-fn interval_parameter([lo, hi]: [f64; 2], fraction: f64) -> f64 {
-    if fraction == 0.0 {
-        lo
-    } else if fraction == 1.0 {
-        hi
-    } else {
-        (hi - lo).mul_add(fraction, lo)
-    }
 }
 
 fn near(a: f64, b: f64) -> bool {

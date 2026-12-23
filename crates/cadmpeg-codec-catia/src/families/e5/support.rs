@@ -1,9 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Complete E5 boundary and equivalent-parameter support programs.
 
-use cadmpeg_core::decode::{u64_from_index, View};
+use cadmpeg_core::decode::View;
 use cadmpeg_ir::scalar::{FiniteReal, NonNegativeLength, NonZeroReal};
 use serde::{Deserialize, Serialize};
+
+use super::{finite_f64_le as finite, read_lane};
 
 const MAP_ARITHMETIC_ULPS: f64 = 32.0;
 
@@ -302,9 +304,6 @@ fn within(values: &[FiniteReal], limits: [FiniteReal; 2]) -> bool {
         })
 }
 
-fn finite(view: &mut View<'_>) -> Option<FiniteReal> {
-    FiniteReal::new(view.f64_le()?)
-}
 fn range(view: &mut View<'_>) -> Option<[FiniteReal; 2]> {
     Some([finite(view)?, finite(view)?])
 }
@@ -369,13 +368,7 @@ fn admitted_wide_sample_count(class: u8, payload: &[u8]) -> Option<bool> {
 }
 
 fn sample_lane(view: &mut View<'_>, count: usize) -> Option<Vec<FiniteReal>> {
-    view.counted(u64_from_index(count), 8)?;
-    let mut values = Vec::new();
-    for _ in 0..count {
-        let value = finite(view)?;
-        values.push(value);
-    }
-    Some(values)
+    read_lane(view, count, 8, finite)
 }
 
 /// Read `80+n mode 00` or `n:u32le mode 00`, where `n` counts the programs.

@@ -879,11 +879,17 @@ pub(crate) fn records_are_contiguous(records: &[ConsolidatedRecord]) -> bool {
 #[must_use]
 #[cfg(test)]
 pub(crate) fn consolidated_records(data: &[u8]) -> Vec<ConsolidatedRecord> {
+    consolidated_records_in_image(data).expect("read the consolidated records from the sources")
+}
+
+/// Inventory the records of an image that is one record source.
+pub(crate) fn consolidated_records_in_image(
+    data: &[u8],
+) -> Result<Vec<ConsolidatedRecord>, CodecError> {
     consolidated_records_in_sources(
         data,
         std::iter::once(std::iter::once(SourceExtent::whole(data))),
     )
-    .expect("read the consolidated records from the sources")
 }
 
 /// A physical record-source extent proved to lie inside the image it indexes.
@@ -917,6 +923,19 @@ impl SourceExtent {
     pub(crate) fn range(&self) -> Range<usize> {
         self.0.clone()
     }
+}
+
+/// The image offset of `logical` in the stream that concatenates `source`.
+pub(crate) fn physical_offset(source: &[SourceExtent], logical: usize) -> Option<usize> {
+    let mut offset = logical;
+    for extent in source {
+        let range = extent.range();
+        if offset < range.len() {
+            return range.start.checked_add(offset);
+        }
+        offset -= range.len();
+    }
+    None
 }
 
 /// Inventory length-closed consolidated A/B records in disjoint physical
@@ -1443,14 +1462,17 @@ pub(crate) fn family_frames_from_records(
     records
         .iter()
         .filter(move |record| record.family == family && record.class == class)
-        .filter_map(|record| {
-            Some(ConsolidatedFrame {
-                pos: record.byte_offset(),
-                payload: record.payload()?.start,
-                end: record.range()?.end,
-                header_token: record.header_token(),
-            })
-        })
+        .filter_map(consolidated_frame)
+}
+
+/// The frame of a record that has one contiguous payload.
+pub(crate) fn consolidated_frame(record: &ConsolidatedRecord) -> Option<ConsolidatedFrame> {
+    Some(ConsolidatedFrame {
+        pos: record.byte_offset(),
+        payload: record.payload()?.start,
+        end: record.range()?.end,
+        header_token: record.header_token(),
+    })
 }
 
 #[cfg(test)]

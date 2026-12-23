@@ -3854,14 +3854,12 @@ mod tests {
     mod rolling_spans;
     mod roster_priority;
 
-    #[test]
-    fn trim_retains_existing_affine_station_before_companion_fallback() {
+    /// The trim of an endpoint-station fixture's mapped spline edge on its plane.
+    fn mapped_spline_trim(bytes: &[u8]) -> super::Trim {
         use super::*;
         use crate::wire::bytes::AllocationReferenceEncoding;
         use crate::wire::records::consolidated_records;
 
-        let bytes =
-            include_bytes!("../../../../tests/fixtures/endpoint_stations/mapped-priority.bin");
         let records = consolidated_records(bytes);
         let resolve = |index: usize, reference: AllocationReference| {
             let value = usize::try_from(reference.value).ok()?;
@@ -3885,9 +3883,16 @@ mod tests {
         let carrier = source
             .carrier(&ir, 10, &carriers, &mut refusal)
             .expect("fixture plane");
-        let trim = source
+        source
             .trim(0, &[0x0b, 0x17], &mut 0, &carrier, &mut refusal, None)
-            .expect("mapped spline trim");
+            .expect("mapped spline trim")
+    }
+
+    #[test]
+    fn trim_retains_existing_affine_station_before_companion_fallback() {
+        let trim = mapped_spline_trim(include_bytes!(
+            "../../../../tests/fixtures/endpoint_stations/mapped-priority.bin"
+        ));
         assert_eq!(trim.stations, [Some(7.0), Some(7.5)]);
         assert_eq!(trim.primary_stations, [None, None]);
         assert_eq!(trim.mapped_range, Some([0.0, 8.0]));

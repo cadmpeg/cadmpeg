@@ -1,16 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-fn b2_frame(class: u8, token: u8, payload: &[u8]) -> Vec<u8> {
-    let mut out = vec![
-        0xb2,
-        0x03,
-        class,
-        u8::try_from(payload.len()).unwrap(),
-        token,
-    ];
-    out.extend_from_slice(payload);
-    out
-}
+use crate::test_support::test_b2::{b2_frame, uv_line_payload};
 
 fn a5_frame(class: u8, token: u8, payload: &[u8]) -> Vec<u8> {
     let mut out = vec![0xa5, 0x03, class];
@@ -55,14 +45,6 @@ fn u32_bilinear_patch() -> Vec<u8> {
     tail[148..152].copy_from_slice(&[0xfe, 0xff, 0xfe, 0xff]);
     payload.extend_from_slice(&tail);
     payload
-}
-
-fn uv_line_payload(support_ref: u8) -> Vec<u8> {
-    let mut out = vec![support_ref, 0x00, 0x00];
-    for v in [0.0_f64, 0.0, 1.0, 0.0, 0.0, 1.0] {
-        out.extend_from_slice(&v.to_le_bytes());
-    }
-    out
 }
 
 fn compact_ref(distance: u32) -> u8 {

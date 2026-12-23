@@ -752,19 +752,12 @@ fn connectors<'f>(family: &'f NamedRecord<'_>) -> Option<&'f [u32]> {
 /// The instances of each definition by name. A name of two instances has
 /// `None`.
 fn named_instances(structure: &Structure) -> HashMap<(u32, &str), Option<&Instance>> {
-    let mut named = HashMap::new();
-    for definition in &structure.definitions {
-        for instance in &definition.instances {
-            let Some(name) = instance.name.as_deref() else {
-                continue;
-            };
-            named
-                .entry((definition.entity_id, name))
-                .and_modify(|stored| *stored = None)
-                .or_insert(Some(instance));
-        }
-    }
-    named
+    cadmpeg_core::collections::unique_values(structure.definitions.iter().flat_map(|definition| {
+        definition.instances.iter().filter_map(|instance| {
+            let name = instance.name.as_deref()?;
+            Some(((definition.entity_id, name), instance))
+        })
+    }))
 }
 
 /// The relation of type `kind` between two elements.

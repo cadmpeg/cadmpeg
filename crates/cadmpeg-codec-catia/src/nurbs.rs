@@ -2169,10 +2169,9 @@ mod tests {
         .is_none());
     }
 
-    #[test]
-    fn circular_helix_cache_preserves_exact_interval_endpoints() {
-        let range = [0.125, 1.570_797_917_999_999_6];
-        let definition = ProceduralCurveDefinition::Helix(
+    /// A circular helix of radius one and unit pitch about the z axis.
+    fn unit_circle_helix(range: [f64; 2]) -> ProceduralCurveDefinition {
+        ProceduralCurveDefinition::Helix(
             cadmpeg_ir::geometry::helix::HelixCurveConstruction::try_new(
                 range,
                 cadmpeg_ir::geometry::helix::HelixFrame {
@@ -2186,7 +2185,13 @@ mod tests {
                 None,
             )
             .expect("valid HelixCurveConstruction fixture"),
-        );
+        )
+    }
+
+    #[test]
+    fn circular_helix_cache_preserves_exact_interval_endpoints() {
+        let range = [0.125, 1.570_797_917_999_999_6];
+        let definition = unit_circle_helix(range);
 
         let cache = circular_helix_cache(
             &definition,
@@ -2213,21 +2218,7 @@ mod tests {
         // so a step of the whole turn states one segment and any shorter step
         // states more than one.
         let range = [0.0, 4.0];
-        let definition = ProceduralCurveDefinition::Helix(
-            cadmpeg_ir::geometry::helix::HelixCurveConstruction::try_new(
-                range,
-                cadmpeg_ir::geometry::helix::HelixFrame {
-                    center: Point3::new(0.0, 0.0, 0.0),
-                    major: Vector3::new(1.0, 0.0, 0.0),
-                    minor: Vector3::new(0.0, 1.0, 0.0),
-                    pitch: Vector3::new(0.0, 0.0, 1.0),
-                    axis: Vector3::new(0.0, 0.0, 1.0),
-                },
-                0.0,
-                None,
-            )
-            .expect("valid HelixCurveConstruction fixture"),
-        );
+        let definition = unit_circle_helix(range);
         // The major axis is a unit vector, so the radius is one and the
         // requested tolerance is the relative tolerance.
         let cache = |tolerance| {
@@ -2298,21 +2289,7 @@ mod tests {
 
     #[test]
     fn circular_helix_cache_rejects_invalid_frame_and_output() {
-        let definition = ProceduralCurveDefinition::Helix(
-            cadmpeg_ir::geometry::helix::HelixCurveConstruction::try_new(
-                [0.0, 1.0],
-                cadmpeg_ir::geometry::helix::HelixFrame {
-                    center: Point3::new(0.0, 0.0, 0.0),
-                    major: Vector3::new(1.0, 0.0, 0.0),
-                    minor: Vector3::new(0.0, 1.0, 0.0),
-                    pitch: Vector3::new(0.0, 0.0, 1.0),
-                    axis: Vector3::new(0.0, 0.0, 1.0),
-                },
-                0.0,
-                None,
-            )
-            .expect("valid HelixCurveConstruction fixture"),
-        );
+        let definition = unit_circle_helix([0.0, 1.0]);
         let mut non_axial_pitch = definition.clone();
         if let ProceduralCurveDefinition::Helix(helix_payload) = &mut non_axial_pitch {
             let angle_range = *helix_payload.angle_range();
@@ -2664,21 +2641,7 @@ mod tests {
 
     #[test]
     fn circular_helix_cache_builds_a_unit_pitch_helix() {
-        let definition = ProceduralCurveDefinition::Helix(
-            cadmpeg_ir::geometry::helix::HelixCurveConstruction::try_new(
-                [0.0, 1.0],
-                cadmpeg_ir::geometry::helix::HelixFrame {
-                    center: Point3::new(0.0, 0.0, 0.0),
-                    major: Vector3::new(1.0, 0.0, 0.0),
-                    minor: Vector3::new(0.0, 1.0, 0.0),
-                    pitch: Vector3::new(0.0, 0.0, 1.0),
-                    axis: Vector3::new(0.0, 0.0, 1.0),
-                },
-                0.0,
-                None,
-            )
-            .expect("valid helix fixture"),
-        );
+        let definition = unit_circle_helix([0.0, 1.0]);
         let tolerance = PositiveReal::new(2.0).expect("positive fixture tolerance");
         assert!(circular_helix_cache(
             &definition,
@@ -2712,21 +2675,7 @@ mod tests {
 
     #[test]
     fn a_circular_helix_counts_its_pitch_from_angle_zero() {
-        let helix = ProceduralCurveDefinition::Helix(
-            cadmpeg_ir::geometry::helix::HelixCurveConstruction::try_new(
-                [std::f64::consts::PI, std::f64::consts::TAU],
-                cadmpeg_ir::geometry::helix::HelixFrame {
-                    center: Point3::new(0.0, 0.0, 0.0),
-                    major: Vector3::new(1.0, 0.0, 0.0),
-                    minor: Vector3::new(0.0, 1.0, 0.0),
-                    pitch: Vector3::new(0.0, 0.0, 1.0),
-                    axis: Vector3::new(0.0, 0.0, 1.0),
-                },
-                0.0,
-                None,
-            )
-            .expect("admitted helix"),
-        );
+        let helix = unit_circle_helix([std::f64::consts::PI, std::f64::consts::TAU]);
         let point = circular_helix_point(&helix, std::f64::consts::PI).expect("finite helix point");
         assert!((point.x + 1.0).abs() < DOMAIN_ROUNDING);
         assert!((point.z - 0.5).abs() < DOMAIN_ROUNDING);

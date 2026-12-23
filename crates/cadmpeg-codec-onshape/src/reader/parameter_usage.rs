@@ -71,21 +71,20 @@ impl<'a> ParameterUsage<'a> {
     }
 
     pub(super) fn ignore_value(&self, keys: &[&str], value: &Value) {
-        for &key in keys {
-            if features::parameter(self.record, key)
-                .is_ok_and(|row| row.get("value") == Some(value))
-            {
-                self.account(&[key]);
-            }
-        }
+        self.ignore_rows(keys, |row| row.get("value") == Some(value));
     }
 
     pub(super) fn ignore_empty_queries(&self, keys: &[&str]) {
+        self.ignore_rows(keys, |row| {
+            row.get("queries")
+                .is_none_or(|queries| queries.as_array().is_some_and(Vec::is_empty))
+        });
+    }
+
+    /// Accounts each of `keys` whose parameter row satisfies `ignored`.
+    fn ignore_rows(&self, keys: &[&str], ignored: impl Fn(&Value) -> bool) {
         for &key in keys {
-            if features::parameter(self.record, key).is_ok_and(|row| {
-                row.get("queries")
-                    .is_none_or(|queries| queries.as_array().is_some_and(Vec::is_empty))
-            }) {
+            if features::parameter(self.record, key).is_ok_and(&ignored) {
                 self.account(&[key]);
             }
         }

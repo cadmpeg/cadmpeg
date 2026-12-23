@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 use super::{CoreView, MoveFaceCore};
+use crate::test_support::test_bytes::with_byte;
+use crate::test_support::type_definitions;
 use cadmpeg_core::serde_erase::json;
 
 use crate::test_support::move_face::core;
@@ -54,22 +56,17 @@ fn move_face_core_wire_rejects_incomplete_storage_and_trailing_lane() {
         view.images_start + 6,
         bytes.len() - 3,
     ] {
-        let mut invalid = bytes.clone();
-        invalid[at] = 0;
-        assert!(CoreView::parse(&invalid).is_none(), "mutation {at}");
+        assert!(
+            CoreView::parse(&with_byte(&bytes, at, 0)).is_none(),
+            "mutation {at}"
+        );
     }
 }
 
 #[test]
 fn move_face_class_boundary_requires_the_owning_components() {
     use crate::om::operation_record::OperationPayload;
-    let mut classes: Vec<_> = (0..68)
-        .map(|i| crate::om::TypeDefinition {
-            offset: i,
-            name: "UGS::OTHER",
-            registry_tail: &[],
-        })
-        .collect();
+    let mut classes = type_definitions(std::iter::repeat_n("UGS::OTHER", 68));
     for (index, name) in [
         (14, super::CLASSES[0]),
         (15, super::BODY_IMAGE_CLASS),

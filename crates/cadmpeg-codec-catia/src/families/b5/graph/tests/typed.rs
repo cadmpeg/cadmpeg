@@ -28,11 +28,7 @@ fn decode_reports_structurally_typed_unresolved_b5_faces() {
         &[0x82, 0x18, 100, 0, 0x18, 0xe7, 0x03, 0x03],
     );
     append_b5_record(&mut stream, 0x5e, 903, &[]);
-    let graph = crate::test_support::with_service_context(|ctx| {
-        crate::families::b5::graph::parse(ctx, &stream, &mut crate::nurbs::LaneRefusals::new())
-    })
-    .expect("parse the graph")
-    .expect("typed unresolved face graph");
+    let graph = crate::test_support::test_b5::parsed_graph(&stream);
     assert_eq!(graph.face_records.len(), 2);
     assert_eq!(graph.faces.len(), 1);
     let result = CatiaCodec
@@ -83,11 +79,7 @@ fn decode_reports_typed_distinct_surface_b5_faces() {
     face_payload.push(0x05);
     append_b5_record(&mut stream, 0x5f, 902, &face_payload);
 
-    let graph = crate::test_support::with_service_context(|ctx| {
-        crate::families::b5::graph::parse(ctx, &stream, &mut crate::nurbs::LaneRefusals::new())
-    })
-    .expect("parse the graph")
-    .expect("typed multi-surface graph");
+    let graph = crate::test_support::test_b5::parsed_graph(&stream);
     assert_eq!(graph.face_records.len(), 2);
     assert_eq!(graph.faces.len(), 1);
 

@@ -281,57 +281,7 @@ fn frame_kernel_records(
 pub(crate) fn select_assembly_carrier<'a>(
     segments: &[SegmentDescriptor<'a>],
 ) -> ActiveCarrierState<'a> {
-    let is_brep = |segment: &&SegmentDescriptor<'a>| matches!(segment.kind, SegmentKind::AmBRep);
-    let brep_count = segments.iter().filter(is_brep).count();
-    let Some(segment) = segments.iter().rfind(is_brep).filter(|_| brep_count == 1) else {
-        return ActiveCarrierState::Unavailable(format!(
-            "assembly document has {brep_count} AmBRep segments; expected one"
-        ));
-    };
-    let SegmentBulkState::Framed(bulk) = &segment.bulk else {
-        return ActiveCarrierState::Unavailable("AmBRep bulk stream is unavailable".to_owned());
-    };
-    let table = match &bulk.records {
-        RecordFrameState::Framed(table) => table,
-        RecordFrameState::Unavailable(_) => {
-            return ActiveCarrierState::Unavailable(
-                "AmBRep record table is unavailable".to_owned(),
-            );
-        }
-    };
-    let is_carrier = |record: &&RseRecordFrame<'a>| record.type_id == KERNEL_RECORD_TYPE_ID;
-    let carrier_count = table.records.iter().filter(is_carrier).count();
-    let Some(record) = table
-        .records
-        .iter()
-        .rfind(is_carrier)
-        .filter(|_| carrier_count == 1)
-    else {
-        return ActiveCarrierState::Unavailable(format!(
-            "AmBRep contains {carrier_count} typed kernel-carrier records; expected one"
-        ));
-    };
-    let Some(version) = segment.registry.map(|join| join.version_major) else {
-        return ActiveCarrierState::Unavailable(
-            "AmBRep segment version is unavailable from the registry".to_owned(),
-        );
-    };
-    match parse_carrier(
-        record.payload,
-        segment.pair.token.key(),
-        record.ordinal,
-        record.payload_offset,
-        version,
-    ) {
-        Ok(carrier) => ActiveCarrierState::Selected(carrier),
-        Err(error) => ActiveCarrierState::Unreadable {
-            segment_token: segment.pair.token.key().clone(),
-            record_ordinal: record.ordinal,
-            payload_offset: record.payload_offset,
-            payload: record.payload,
-            detail: error.to_string(),
-        },
-    }
+    select_carrier(segments, &SegmentKind::AmBRep, "assembly", "AmBRep")
 }
 
 pub(crate) fn select_active_carrier<'a>(
@@ -341,22 +291,31 @@ pub(crate) fn select_active_carrier<'a>(
     if !matches!(document_kind, DocumentKind::Part) {
         return ActiveCarrierState::NotApplicable;
     }
-    let is_brep = |segment: &&SegmentDescriptor<'a>| matches!(segment.kind, SegmentKind::PmBRep);
+    select_carrier(segments, &SegmentKind::PmBRep, "part", "PmBRep")
+}
+
+/// Selects the one kernel-carrier record of the one segment of `kind`. The
+/// refusal text calls the document `document` and the segment `name`.
+fn select_carrier<'a>(
+    segments: &[SegmentDescriptor<'a>],
+    kind: &SegmentKind,
+    document: &str,
+    name: &str,
+) -> ActiveCarrierState<'a> {
+    let is_brep = |segment: &&SegmentDescriptor<'a>| segment.kind == *kind;
     let brep_count = segments.iter().filter(is_brep).count();
     let Some(segment) = segments.iter().rfind(is_brep).filter(|_| brep_count == 1) else {
         return ActiveCarrierState::Unavailable(format!(
-            "part document has {brep_count} PmBRep segments; expected one"
+            "{document} document has {brep_count} {name} segments; expected one"
         ));
     };
     let SegmentBulkState::Framed(bulk) = &segment.bulk else {
-        return ActiveCarrierState::Unavailable("PmBRep bulk stream is unavailable".to_owned());
+        return ActiveCarrierState::Unavailable(format!("{name} bulk stream is unavailable"));
     };
     let table = match &bulk.records {
         RecordFrameState::Framed(table) => table,
         RecordFrameState::Unavailable(_) => {
-            return ActiveCarrierState::Unavailable(
-                "PmBRep record table is unavailable".to_owned(),
-            );
+            return ActiveCarrierState::Unavailable(format!("{name} record table is unavailable"));
         }
     };
     let is_carrier = |record: &&RseRecordFrame<'a>| record.type_id == KERNEL_RECORD_TYPE_ID;
@@ -368,13 +327,13 @@ pub(crate) fn select_active_carrier<'a>(
         .filter(|_| carrier_count == 1)
     else {
         return ActiveCarrierState::Unavailable(format!(
-            "PmBRep contains {carrier_count} typed kernel-carrier records; expected one"
+            "{name} contains {carrier_count} typed kernel-carrier records; expected one"
         ));
     };
     let Some(version) = segment.registry.map(|join| join.version_major) else {
-        return ActiveCarrierState::Unavailable(
-            "PmBRep segment version is unavailable from the registry".to_owned(),
-        );
+        return ActiveCarrierState::Unavailable(format!(
+            "{name} segment version is unavailable from the registry"
+        ));
     };
     match parse_carrier(
         record.payload,
@@ -775,16 +734,31 @@ mod tests {
         });
     }
 
-    #[test]
-    fn asm_carrier_uses_header_boundary_and_shared_decoder() {
-        let asm = empty_asm_fixture();
-        let bytes = carrier_fixture(&asm, 23);
+    /// Frames `kernel` as the carrier of a segment at `segment_version_major`
+    /// and decodes it.
+    fn decode_carrier(
+        kernel: &[u8],
+        segment_version_major: u8,
+    ) -> (KernelFamily, DecodedKernelCarrier) {
+        let bytes = carrier_fixture(kernel, segment_version_major);
         let arena = DecodeArena::new();
         let (ctx, view) = DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::default())
             .expect("synthetic carrier fits policy");
-        let carrier = parse_carrier(view, &cadmpeg_ir::identity_key!("token"), 7, 100, 23)
-            .expect("carrier parses");
-        let decoded = decode_test_carrier(&ctx, &carrier).expect("ASM carrier decodes");
+        let carrier = parse_carrier(
+            view,
+            &cadmpeg_ir::identity_key!("token"),
+            7,
+            100,
+            segment_version_major,
+        )
+        .expect("carrier parses");
+        let decoded = decode_test_carrier(&ctx, &carrier).expect("carrier decodes");
+        (carrier.family, decoded)
+    }
+
+    #[test]
+    fn asm_carrier_uses_header_boundary_and_shared_decoder() {
+        let (_, decoded) = decode_carrier(&empty_asm_fixture(), 23);
 
         assert_eq!(decoded.header.width.bytes(), 4);
         assert_eq!(decoded.header.metadata.save_format_version, Some(700));
@@ -799,16 +773,9 @@ mod tests {
 
     #[test]
     fn acis_carrier_uses_32_bit_header_and_shared_decoder() {
-        let acis = empty_acis_fixture();
-        let bytes = carrier_fixture(&acis, 17);
-        let arena = DecodeArena::new();
-        let (ctx, view) = DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::default())
-            .expect("synthetic carrier fits policy");
-        let carrier = parse_carrier(view, &cadmpeg_ir::identity_key!("token"), 7, 100, 17)
-            .expect("carrier parses");
-        let decoded = decode_test_carrier(&ctx, &carrier).expect("ACIS carrier decodes");
+        let (family, decoded) = decode_carrier(&empty_acis_fixture(), 17);
 
-        assert_eq!(carrier.family, KernelFamily::Acis);
+        assert_eq!(family, KernelFamily::Acis);
         assert_eq!(decoded.header.width.bytes(), 4);
         assert_eq!(decoded.header.metadata.save_format_version, Some(21_800));
         assert_eq!(
@@ -825,15 +792,10 @@ mod tests {
         // carrier is read. Proved on records, not on an empty stream: the same
         // sphere body decodes at 70000 as at 21800.
         let decode = |save_format_version: u32| {
-            let bytes = carrier_fixture(&acis_sphere_kernel_stream(save_format_version), 17);
-            let arena = DecodeArena::new();
-            let (ctx, view) =
-                DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::default())
-                    .expect("synthetic carrier fits policy");
-            let carrier = parse_carrier(view, &cadmpeg_ir::identity_key!("token"), 7, 100, 17)
-                .expect("carrier parses");
-            assert_eq!(carrier.family, KernelFamily::Acis);
-            decode_test_carrier(&ctx, &carrier).expect("ACIS carrier decodes")
+            let (family, decoded) =
+                decode_carrier(&acis_sphere_kernel_stream(save_format_version), 17);
+            assert_eq!(family, KernelFamily::Acis);
+            decoded
         };
 
         let verified = decode(21_800);
@@ -858,20 +820,7 @@ mod tests {
     #[test]
     fn pre_15_segment_version_attempts_the_nearest_footer_and_reads_the_same_records() {
         let decode = |segment_version_major| {
-            let bytes = carrier_fixture(&acis_sphere_kernel_stream(21_800), segment_version_major);
-            let arena = DecodeArena::new();
-            let (ctx, view) =
-                DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::default())
-                    .expect("synthetic carrier fits policy");
-            let carrier = parse_carrier(
-                view,
-                &cadmpeg_ir::identity_key!("token"),
-                7,
-                100,
-                segment_version_major,
-            )
-            .expect("nearest footer frames");
-            decode_test_carrier(&ctx, &carrier).expect("ACIS carrier decodes")
+            decode_carrier(&acis_sphere_kernel_stream(21_800), segment_version_major).1
         };
 
         let in_band = decode(15);

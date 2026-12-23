@@ -4,7 +4,7 @@
 use super::blends::RollingBallJetStations;
 use super::helix::HelixSurfaceConstruction;
 use super::legacy_cache::{
-    clear_revision_form_tolerance, write_revision_form_tolerance, CacheContractError, FitTolerance,
+    clear_revision_form_tolerance, write_contract_tolerance, CacheContractError, FitTolerance,
     LegacyCache, LegacyCacheSlot, RevisionCacheWrite, ToleranceWrite, NO_LEGACY_SLOT,
 };
 use super::revision_forms::{
@@ -367,14 +367,9 @@ impl ProceduralSurfaceDefinition {
             Self::RevisionSkin { construction } => construction.cache.write_fit_tolerance(write),
             Self::RevisionG2Blend { construction } => construction.cache.write_fit_tolerance(write),
             Self::Sweep(payload) => payload.write_revision_fit_tolerance(write),
-            Self::TSpline { construction } => write_revision_form_tolerance(
-                construction
-                    .cache
-                    .as_mut()
-                    .and_then(super::legacy_cache::CacheContract::form_mut)
-                    .map(|form| &mut form.cache),
-                write,
-            ),
+            Self::TSpline { construction } => {
+                write_contract_tolerance(construction.cache.as_mut(), |form| &mut form.cache, write)
+            }
             Self::Deformable(payload) => payload.write_revision_fit_tolerance(write),
             Self::Blend(payload) => payload.write_revision_fit_tolerance(write),
             Self::Compound(_)

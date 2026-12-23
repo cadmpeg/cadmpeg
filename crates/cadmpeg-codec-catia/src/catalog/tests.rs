@@ -8,6 +8,26 @@ use crate::test_support::test_object_graph::catalog_stream;
 
 use super::parse;
 
+/// A dictionary body: the `86` count and `entries`, each behind its one-byte
+/// inclusive length.
+fn short_entries(entries: &[&str]) -> Vec<u8> {
+    let mut body = vec![0x86];
+    for entry in entries {
+        body.push(u8::try_from(entry.len() + 1).expect("fixture entry fits in u8"));
+        body.extend_from_slice(entry.as_bytes());
+    }
+    body
+}
+
+/// A `7C 02` catalog whose inclusive length covers `body`.
+fn catalog_frame(body: &[u8]) -> Vec<u8> {
+    let total_len = u32::try_from(6 + body.len()).expect("fixture catalog length fits in u32");
+    let mut bytes = vec![0x7c, 0x02];
+    bytes.extend_from_slice(&total_len.to_le_bytes());
+    bytes.extend_from_slice(body);
+    bytes
+}
+
 #[test]
 fn catalog_accepts_utf8_and_expression_line_feeds() {
     let entries = [
@@ -17,19 +37,8 @@ fn catalog_accepts_utf8_and_expression_line_feeds() {
         "",
         "angle\n°",
     ];
-    let mut body = vec![0x86];
-    for entry in entries {
-        body.push(u8::try_from(entry.len() + 1).expect("fixture entry fits in u8"));
-        body.extend_from_slice(entry.as_bytes());
-    }
-    let total_len = 6 + body.len();
-    let mut bytes = vec![0x7c, 0x02];
-    bytes.extend_from_slice(
-        &u32::try_from(total_len)
-            .expect("fixture catalog length fits in u32")
-            .to_le_bytes(),
-    );
-    bytes.extend_from_slice(&body);
+    let body = short_entries(&entries);
+    let bytes = catalog_frame(&body);
     let catalogs = parse(&bytes).catalogs;
     assert_eq!(catalogs.len(), 1);
     assert_eq!(catalogs[0].entries[4].value, "angle\n°");
@@ -45,11 +54,7 @@ fn catalog_rejects_a_count_larger_than_the_framed_entry_bytes() {
 fn catalog_accepts_zero_tagged_u32_entry_lengths() {
     let long = "x".repeat(300);
     let entries = ["CATCatalogManager", "catalogManager", "catalogLinks", ""];
-    let mut body = vec![0x86];
-    for entry in entries {
-        body.push(u8::try_from(entry.len() + 1).expect("fixture entry fits in u8"));
-        body.extend_from_slice(entry.as_bytes());
-    }
+    let mut body = short_entries(&entries);
     body.push(0);
     body.extend_from_slice(
         &u32::try_from(long.len())
@@ -57,14 +62,7 @@ fn catalog_accepts_zero_tagged_u32_entry_lengths() {
             .to_le_bytes(),
     );
     body.extend_from_slice(long.as_bytes());
-    let total_len = 6 + body.len();
-    let mut bytes = vec![0x7c, 0x02];
-    bytes.extend_from_slice(
-        &u32::try_from(total_len)
-            .expect("fixture catalog length fits in u32")
-            .to_le_bytes(),
-    );
-    bytes.extend_from_slice(&body);
+    let bytes = catalog_frame(&body);
     let catalogs = parse(&bytes).catalogs;
     assert_eq!(catalogs.len(), 1);
     assert_eq!(catalogs[0].entries[4].value, long);

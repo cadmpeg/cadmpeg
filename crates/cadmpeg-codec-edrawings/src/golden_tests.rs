@@ -8,16 +8,11 @@
 //! `UPDATE_GOLDEN_FIXTURES=1` rewrites the three files and `UPDATE_GOLDEN=1`
 //! rewrites the snapshots their comparison rejects.
 
-use cadmpeg_core::serde_erase::json;
-use std::io::Cursor;
 use std::path::PathBuf;
 
-use cadmpeg_core::decode::InspectOptions;
-use cadmpeg_ir::codec::{Codec, DecodeOptions};
-use cadmpeg_test_support::golden::{snapshot_text, Branch, Harness};
-use cadmpeg_test_support::EditableDecodeResult;
+use cadmpeg_test_support::golden::{decode_snapshot, inspect_snapshot, Branch, Harness};
 
-use crate::test_support::hsf::{box_shells, matrix, BodySpec, Item, ModelSpec, NodeSpec};
+use crate::test_support::hsf::{box_shells, matrix, Item, ModelSpec};
 use crate::test_support::models::{
     annotation_stream, assembly, assembly_fixture, cube_fixture, cube_part, solidworks_assembly,
     solidworks_fixture,
@@ -44,52 +39,14 @@ fn fixture_path(name: &str) -> PathBuf {
 
 fn branches() -> [Branch; 2] {
     [
-        Branch::named("inspect", inspect_snapshot),
-        Branch::named("decode", decode_snapshot),
+        Branch::named("inspect", |bytes| inspect_snapshot(&EdrawingsCodec, bytes)),
+        Branch::named("decode", |bytes| decode_snapshot(&EdrawingsCodec, bytes)),
     ]
-}
-
-fn inspect_snapshot(bytes: &[u8]) -> String {
-    let value = match EdrawingsCodec.inspect(&mut Cursor::new(bytes), &InspectOptions::default()) {
-        Ok(summary) => json::to_value(summary).expect("serialize inspect summary"),
-        Err(error) => cadmpeg_core::json!({ "inspect_error": error.to_string() }),
-    };
-    snapshot_text(&value)
-}
-
-fn decode_snapshot(bytes: &[u8]) -> String {
-    let value = match EdrawingsCodec.decode(&mut Cursor::new(bytes), &DecodeOptions::default()) {
-        Ok(result) => {
-            let result = EditableDecodeResult::from(result);
-            cadmpeg_core::json!({
-                "ir": result.ir(),
-                "report": result.report(),
-                "source_fidelity": cadmpeg_test_support::golden::fidelity_snapshot(result.ir(), result.source_fidelity()),
-            })
-        }
-        Err(error) => cadmpeg_core::json!({ "decode_error": error.to_string() }),
-    };
-    snapshot_text(&value)
 }
 
 fn single(items: Vec<Item>, placement: Option<[f32; 12]>) -> Vec<u8> {
     part_package(
-        &ModelSpec {
-            document: "single.sldprt".into(),
-            bodies: vec![BodySpec {
-                colour: None,
-                subs: vec![items],
-            }],
-            tree: vec![NodeSpec::Part {
-                segment: "instance0".into(),
-                name: "single".into(),
-                body: 0,
-                matrix: placement,
-                user_name: false,
-            }],
-            state: None,
-        }
-        .stream(),
+        &ModelSpec::one_part("single.sldprt", "instance0", "single", items, placement).stream(),
     )
 }
 

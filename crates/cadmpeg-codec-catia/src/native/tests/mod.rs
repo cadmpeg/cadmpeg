@@ -17,3 +17,13 @@ mod wire_projection;
 mod zero_entity_records;
 
 mod rolling_ball_continuations;
+
+/// Decode `bytes` and load the stored CATIA native namespace.
+#[track_caller]
+fn decode_and_load(
+    bytes: Vec<u8>,
+) -> (cadmpeg_ir::codec::DecodeResult, crate::native::CatiaNative) {
+    let decoded = crate::test_support::decode_catpart(bytes);
+    let native = crate::test_support::load_native(&decoded);
+    (decoded, native)
+}

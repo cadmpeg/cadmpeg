@@ -2617,16 +2617,21 @@ fn main_data_stream(
     data: &[u8],
     dir: &InnerDir,
 ) -> Result<Option<Vec<u8>>, CodecError> {
-    let Some(main) = unique_largest_descriptor(
+    let Some(stream) = reconstruct_main_data_stream(data, dir) else {
+        return Ok(None);
+    };
+    ctx.retain_bytes(u64_from_index(stream.len()), "catia_logical_stream_bytes")?;
+    Ok(Some(stream))
+}
+
+/// The logical stream of the unique largest `MainDataStream` descriptor.
+fn reconstruct_main_data_stream(data: &[u8], dir: &InnerDir) -> Option<Vec<u8>> {
+    let main = unique_largest_descriptor(
         dir.descriptors
             .iter()
             .filter(|descriptor| descriptor.name == "MainDataStream"),
-    ) else {
-        return Ok(None);
-    };
-    let stream = reconstruct_logical_stream(data, main, dir.inner);
-    ctx.retain_bytes(u64_from_index(stream.len()), "catia_logical_stream_bytes")?;
-    Ok(Some(stream))
+    )?;
+    Some(reconstruct_logical_stream(data, main, dir.inner))
 }
 
 fn unique_largest_descriptor<'a>(

@@ -5,6 +5,7 @@
 //! loss accounting, neutral-model admissibility, source metadata, generic
 //! vector/range helpers, and the metadata/geometry/container report builders.
 
+use cadmpeg_core::collections::unique_values;
 use cadmpeg_core::convert::{f64_from_index, truncate_f64_to_usize};
 
 use cadmpeg_core::decode::ArenaClass;
@@ -277,17 +278,11 @@ fn curve_construction_reads(definition: &ProceduralCurveDefinition) -> Option<Ve
 fn unique_owners<'a, K: Eq + std::hash::Hash>(
     carriers: impl IntoIterator<Item = (Option<K>, Carrier<'a>)>,
 ) -> HashMap<K, Option<Carrier<'a>>> {
-    let mut owners = HashMap::new();
-    for (construction, carrier) in carriers {
-        let Some(construction) = construction else {
-            continue;
-        };
-        owners
-            .entry(construction)
-            .and_modify(|owner| *owner = None)
-            .or_insert(Some(carrier));
-    }
-    owners
+    unique_values(
+        carriers
+            .into_iter()
+            .filter_map(|(construction, carrier)| Some((construction?, carrier))),
+    )
 }
 
 /// Carriers that are solved, or that a construction resolves from resolved
@@ -1347,25 +1342,24 @@ mod route_tests {
         assert_eq!(crate::assemble::unwrap_angle(-f64::MAX, f64::MAX), f64::MAX);
     }
 
+    fn is_admissible(ir: &mut CadIr) -> bool {
+        neutral_model_is_admissible(
+            &cadmpeg_core::decode::test_support::service_decode_context(),
+            ir,
+            &[],
+        )
+        .expect("check that the neutral model is admissible")
+    }
+
     #[test]
     fn neutral_model_admissibility_rejects_invalid_topology() {
         let mut valid = CadIr::empty();
-        assert!(neutral_model_is_admissible(
-            &cadmpeg_core::decode::test_support::service_decode_context(),
-            &mut valid,
-            &[]
-        )
-        .expect("check that the neutral model is admissible"));
+        assert!(is_admissible(&mut valid));
 
         let mut invalid =
             cadmpeg_test_support::admissibility::rejected_missing_region("catia:test")
                 .expect("fixture identities are valid");
-        assert!(!neutral_model_is_admissible(
-            &cadmpeg_core::decode::test_support::service_decode_context(),
-            &mut invalid,
-            &[]
-        )
-        .expect("check that the neutral model is admissible"));
+        assert!(!is_admissible(&mut invalid));
     }
 
     /// A finding of a check outside the admission set does not drop a
@@ -1374,33 +1368,18 @@ mod route_tests {
     fn neutral_model_admissibility_ignores_findings_outside_its_checks() {
         let mut ir = cadmpeg_test_support::admissibility::rejected_outside_admission("catia:test")
             .expect("fixture identities are valid");
-        assert!(neutral_model_is_admissible(
-            &cadmpeg_core::decode::test_support::service_decode_context(),
-            &mut ir,
-            &[]
-        )
-        .expect("check that the neutral model is admissible"));
+        assert!(is_admissible(&mut ir));
     }
 
     /// Phase 5 freeze: shared builders must match the CATIA admission gate.
     #[test]
     fn phase5_freeze_shared_admissibility_fixtures() {
         let mut accepted = cadmpeg_test_support::admissibility::accepted_empty();
-        assert!(neutral_model_is_admissible(
-            &cadmpeg_core::decode::test_support::service_decode_context(),
-            &mut accepted,
-            &[]
-        )
-        .expect("check that the neutral model is admissible"));
+        assert!(is_admissible(&mut accepted));
         let mut rejected =
             cadmpeg_test_support::admissibility::rejected_missing_region("catia:test")
                 .expect("fixture identities are valid");
-        assert!(!neutral_model_is_admissible(
-            &cadmpeg_core::decode::test_support::service_decode_context(),
-            &mut rejected,
-            &[]
-        )
-        .expect("check that the neutral model is admissible"));
+        assert!(!is_admissible(&mut rejected));
     }
 
     /// Decimal object-id keys reach the gate in native traversal order, in which
@@ -1433,12 +1412,7 @@ mod route_tests {
             .iter()
             .any(|finding| finding.check == cadmpeg_ir::report::check::Check::ArenaOrder));
 
-        neutral_model_is_admissible(
-            &cadmpeg_core::decode::test_support::service_decode_context(),
-            &mut ir,
-            &[],
-        )
-        .expect("check that the neutral model is admissible");
+        is_admissible(&mut ir);
 
         assert_eq!(
             ir.geometry

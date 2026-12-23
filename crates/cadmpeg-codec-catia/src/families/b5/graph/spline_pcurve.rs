@@ -28,11 +28,11 @@ pub(super) fn parse(record: &B5Record) -> Option<B5Pcurve> {
     let surface = wire::tokens::object_ref(payload, &mut at)?;
     (payload.get(at) == Some(&0x01)).then_some(())?;
     at += 1;
-    let degree = wire::tokens::compact_uint(payload, &mut at)?;
+    let degree = wire::bytes::compact_int(payload, &mut at)?;
     ((1..=5).contains(&degree) && payload.get(at..at + 2) == Some(&[0x01, 0x01])).then_some(())?;
     at += 2;
-    let knot_count = usize::try_from(wire::tokens::compact_uint(payload, &mut at)?).ok()?;
-    let first_active = usize::try_from(wire::tokens::compact_uint(payload, &mut at)?).ok()?;
+    let knot_count = usize::try_from(wire::bytes::compact_int(payload, &mut at)?).ok()?;
+    let first_active = usize::try_from(wire::bytes::compact_int(payload, &mut at)?).ok()?;
     let knot_end = at.checked_add(knot_count.checked_mul(8)?)?;
     (knot_count >= 2 && knot_end <= payload.len()).then_some(())?;
     let distinct_knots = (at..knot_end)
@@ -49,7 +49,7 @@ pub(super) fn parse(record: &B5Record) -> Option<B5Pcurve> {
     let mut multiplicities = Vec::new();
     let mut expanded = 0_usize;
     for index in 0..knot_count {
-        let multiplicity = wire::tokens::compact_uint(payload, &mut at)?;
+        let multiplicity = wire::bytes::compact_int(payload, &mut at)?;
         let admitted = if index == 0 || index + 1 == knot_count {
             multiplicity == degree + 1
         } else {
@@ -68,8 +68,8 @@ pub(super) fn parse(record: &B5Record) -> Option<B5Pcurve> {
         .collect::<Option<Vec<_>>>()?;
     at = pole_end;
     let ordinals = [
-        wire::tokens::compact_uint(payload, &mut at)?,
-        wire::tokens::compact_uint(payload, &mut at)?,
+        wire::bytes::compact_int(payload, &mut at)?,
+        wire::bytes::compact_int(payload, &mut at)?,
     ];
     let [lower, upper, one, zero] = read_f64_array::<4>(payload, at)?;
     at += 32;

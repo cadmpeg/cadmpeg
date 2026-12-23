@@ -417,11 +417,7 @@ pub(super) fn named<O: MemberOrder>(
     at: Anchor,
     picks: Vec<Picked>,
 ) -> Result<Selection<O>, CodecError> {
-    Ok(Selection {
-        at,
-        picks: Picks::Named(Members::new(picks).map_err(CodecError::malformed)?),
-        native: None,
-    })
+    Selection::named(at, picks).map_err(CodecError::malformed)
 }
 
 pub(super) const fn picked(target: PickTarget) -> Picked {
@@ -461,14 +457,7 @@ pub(super) fn own_body<O: MemberOrder>(place: Place<'_>) -> Result<Selection<O>,
 }
 
 pub(super) fn construction<K: ConstructionKind>(input: ConstructionInput) -> Construction<K> {
-    Construction {
-        inputs: vec![input],
-        after: Vec::new(),
-        solution: None,
-        mode: None,
-        resolved: None,
-        resolved_in: BTreeMap::new(),
-    }
+    Construction::new(vec![input], None)
 }
 
 /// A construction on `picks` whose relation is not read.

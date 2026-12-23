@@ -10,7 +10,6 @@ use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::design::ids::{SketchConstraintId, SketchEntityId, SketchId};
 use cadmpeg_ir::design::ops::sketch::{DerivationMode, Planar, PlanarCurve, SketchRelation};
 use cadmpeg_ir::math::{Point3, Vector3};
-use cadmpeg_ir::units::UnitVector3;
 use cadmpeg_ir::units::{FinitePoint3, FiniteVector3};
 
 /// The placement a sketch's support record states: origin, normal, and the
@@ -25,18 +24,11 @@ pub(crate) struct SketchFrame {
 impl SketchFrame {
     /// The design frame: origin, u as x, normal as z, and z × x as y.
     pub(crate) fn design(self) -> Option<FrameValue> {
-        let origin = FinitePoint3::new(self.origin)?;
-        let normal = FiniteVector3::new(self.normal)?;
-        let u_axis = FiniteVector3::new(self.u_axis)?;
-        let x_axis = UnitVector3::normalized_nonzero(u_axis)?;
-        let z_axis = UnitVector3::normalized_nonzero(normal)?;
-        let y_axis = UnitVector3::normalized(z_axis.as_raw().cross(*x_axis.as_raw()))?;
-        Some(FrameValue {
-            origin,
-            x_axis,
-            y_axis,
-            z_axis,
-        })
+        FrameValue::from_normal_and_u_axis(
+            FinitePoint3::new(self.origin)?,
+            FiniteVector3::new(self.normal)?,
+            FiniteVector3::new(self.u_axis)?,
+        )
     }
 }
 

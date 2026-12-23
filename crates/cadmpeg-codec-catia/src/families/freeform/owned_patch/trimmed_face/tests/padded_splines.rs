@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 use super::super::*;
+use crate::test_support::test_b2::b2_frame;
 use crate::wire::records::consolidated_records;
 
 fn padded_payload(leading: usize, control: u8) -> Vec<u8> {
@@ -32,14 +33,7 @@ fn padded_terminal_reading_keeps_the_stored_spline_and_active_interval() {
     for leading in [0, 2] {
         let payload = padded_payload(leading, 9);
         assert!(trim_curves::spline(&payload).is_none());
-        let mut bytes = vec![
-            0xb2,
-            3,
-            0x21,
-            u8::try_from(payload.len()).expect("payload"),
-            5,
-        ];
-        bytes.extend(payload);
+        let bytes = b2_frame(0x21, 5, &payload);
         let records = consolidated_records(&bytes);
         assert_eq!(records.len(), 1);
         let source = Source {

@@ -6,10 +6,11 @@ use std::collections::BTreeSet;
 use crate::families::b5::graph::{one_face_on_each_plane, AXIS_SYSTEM_CARRIERS};
 use crate::wire::bytes::allocation_reference;
 use crate::wire::records::{
-    ConsolidatedFamily as Family, ConsolidatedFrameFlag as Flag, ConsolidatedRecord, SourceExtent,
+    physical_offset as file_offset, ConsolidatedFamily as Family, ConsolidatedFrameFlag as Flag,
+    ConsolidatedRecord, SourceExtent,
 };
 
-use super::{file_offset, payload, Allocations, SelectedGroups};
+use super::{payload, Allocations, SelectedGroups};
 
 /// The wire edges of the groups that one visible-body list names.
 #[derive(Default)]

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Bounded polynomial approximation of a native rolling-ball face carrier.
 
+use super::interval_parameter;
 use super::parameter_cache::memoize;
 
 use cadmpeg_core::convert::f64_from_index;
@@ -425,7 +426,7 @@ fn fit_bezier_lanes_seeded<const N: usize>(
             let samples = (0..=EDGE_DEGREE)
                 .map(|index| {
                     let fraction = f64_from_index(index)? / f64_from_index(EDGE_DEGREE)?;
-                    evaluate(interpolate_interval([lower, upper], fraction))
+                    evaluate(interval_parameter([lower, upper], fraction))
                 })
                 .collect::<Option<Vec<_>>>()?;
             let mut poles = [[0.0; N]; EDGE_DEGREE + 1];
@@ -441,7 +442,7 @@ fn fit_bezier_lanes_seeded<const N: usize>(
             let mut maximum_error = 0.0_f64;
             for (index, coefficients) in holdout_coefficients.iter().enumerate() {
                 let fraction = f64_from_index(index)? / f64_from_index(EDGE_HOLDOUT_STEPS)?;
-                let actual = evaluate(interpolate_interval([lower, upper], fraction))?;
+                let actual = evaluate(interval_parameter([lower, upper], fraction))?;
                 let mut predicted = [0.0; N];
                 for (pole, coefficient) in poles.iter().zip(coefficients) {
                     for (value, control) in predicted.iter_mut().zip(pole) {
@@ -494,16 +495,6 @@ fn fit_bezier_lanes_seeded<const N: usize>(
         spans = next;
     }
     None
-}
-
-fn interpolate_interval([lo, hi]: [f64; 2], fraction: f64) -> f64 {
-    if fraction == 0.0 {
-        lo
-    } else if fraction == 1.0 {
-        hi
-    } else {
-        (hi - lo).mul_add(fraction, lo)
-    }
 }
 
 pub(super) fn closed_patch(

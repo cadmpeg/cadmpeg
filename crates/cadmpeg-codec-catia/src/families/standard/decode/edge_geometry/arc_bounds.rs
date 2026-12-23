@@ -95,6 +95,23 @@ fn branch_fits_bounds(
         .all(|bounds| branch_bounds_gap(center, cosine, sine, range, bounds).1 == 0.0)
 }
 
+/// The largest [`branch_bounds_gap`] values over `bounds`.
+pub(in crate::families::standard::decode) fn branch_bounds_gaps(
+    center: Point3,
+    cosine: Vector3,
+    sine: Vector3,
+    range: [f64; 2],
+    bounds: &[StandardFaceBounds],
+) -> (f64, f64) {
+    bounds
+        .iter()
+        .fold((0.0_f64, 0.0_f64), |(raw, admitted), bounds| {
+            let (other_raw, other_admitted) =
+                branch_bounds_gap(center, cosine, sine, range, bounds);
+            (raw.max(other_raw), admitted.max(other_admitted))
+        })
+}
+
 pub(in crate::families::standard::decode) fn branch_bounds_gap(
     center: Point3,
     cosine: Vector3,

@@ -544,10 +544,7 @@ fn e5_governing_run_rejects_two_runs_of_the_population() {
 
 #[test]
 fn decode_e5_stream_transfers_circle_carrier() {
-    let scan = crate::test_support::with_service_context(|ctx| {
-        crate::container::scan_bytes(ctx, e5_catpart())
-    })
-    .expect("scan the container");
+    let scan = crate::test_support::scan_service(e5_catpart());
     assert_eq!(scan.variant, Variant::E5Stream);
     let mut cur = Cursor::new(e5_catpart());
     let result = CatiaCodec
@@ -568,9 +565,7 @@ fn decode_e5_stream_transfers_circle_carrier() {
         .links
         .iter()
         .any(|link| link.as_str() == "catia:e5:surf#0"));
-    let validation =
-        cadmpeg_ir::validate::validate_neutral(result.ir()).expect("validate the neutral model");
-    assert!(validation.is_ok(), "findings: {:?}", validation.findings);
+    crate::test_support::assert_neutral_valid(result.ir());
 }
 
 #[test]
@@ -627,9 +622,7 @@ fn decode_e5_stream_transfers_standalone_d8_carrier() {
     assert!((point.y - expected).abs() < TEST_TOLERANCE);
     assert!(point.z.abs() < TEST_TOLERANCE);
 
-    let validation =
-        cadmpeg_ir::validate::validate_neutral(result.ir()).expect("validate the neutral model");
-    assert!(validation.is_ok(), "findings: {:?}", validation.findings);
+    crate::test_support::assert_neutral_valid(result.ir());
 }
 
 #[test]
@@ -684,20 +677,7 @@ fn decode_e5_stream_transfers_reference_closed_torus_topology() {
     let stream = e5_torus_topology_stream();
     crate::families::e5::graph::parse_topology(&stream).expect("generated E5 topology");
     let file = object_main_catpart(&stream);
-    assert_eq!(
-        crate::test_support::with_service_context(|ctx| crate::container::scan_bytes(
-            ctx,
-            file.clone()
-        ))
-        .expect("scan the container")
-        .variant,
-        Variant::E5Stream
-    );
-
-    let mut cur = Cursor::new(file);
-    let result = CatiaCodec
-        .decode(&mut cur, &DecodeOptions::default())
-        .unwrap();
+    let result = crate::test_support::decode_catpart_as(file, Variant::E5Stream);
 
     assert_eq!(result.ir().geometry.bodies.len(), 1);
     assert_eq!(result.ir().geometry.faces.len(), 1);
@@ -742,9 +722,7 @@ fn decode_e5_stream_transfers_reference_closed_torus_topology() {
         .iter()
         .all(|loss| { loss.code.category() != cadmpeg_ir::report::loss::LossCategory::Topology }));
 
-    let validation =
-        cadmpeg_ir::validate::validate_neutral(result.ir()).expect("validate the neutral model");
-    assert!(validation.is_ok(), "findings: {:?}", validation.findings);
+    crate::test_support::assert_neutral_valid(result.ir());
 }
 
 #[test]
@@ -1206,10 +1184,7 @@ fn decode_e5_stream_binds_file_level_vertex_run() {
     assert!(!record_range.contains(&vertex_file_start));
     assert!(crate::families::e5::records::e5_vertices(&file[record_range], 4).is_empty());
     assert_eq!(crate::families::e5::records::e5_vertices(&file, 4).len(), 4);
-    let scan = crate::test_support::with_service_context(|ctx| {
-        crate::container::scan_bytes(ctx, file.clone())
-    })
-    .expect("scan the container");
+    let scan = crate::test_support::scan_service(file.clone());
     assert_eq!(scan.variant, Variant::E5Stream);
 
     let result = CatiaCodec

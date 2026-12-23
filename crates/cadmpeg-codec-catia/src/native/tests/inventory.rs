@@ -3,13 +3,10 @@
 
 #![allow(clippy::doc_markdown)]
 
+use super::decode_and_load;
 use cadmpeg_core::decode::u64_from_index;
 
 use cadmpeg_test_support::wire;
-
-use std::io::Cursor;
-
-use cadmpeg_ir::codec::{Codec, DecodeOptions};
 
 use crate::test_support::test_bytes::be32;
 use crate::test_support::test_container::{
@@ -21,7 +18,6 @@ use crate::test_support::test_object_graph::{
     outer_container_object_graph_catpart, standard_catpart_with_catalog,
     standard_catpart_with_object_graph, standard_catpart_with_value_block, value_block_stream,
 };
-use crate::CatiaCodec;
 
 #[test]
 fn decode_persists_external_references_in_native_namespace() {
@@ -30,17 +26,7 @@ fn decode_persists_external_references_in_native_namespace() {
     let file_len = u32::try_from(file.len()).expect("external-reference fixture length");
     file[8..12].copy_from_slice(&be32(file_len));
 
-    let decoded = CatiaCodec
-        .decode(&mut Cursor::new(file), &DecodeOptions::default())
-        .expect("decode external-reference fixture");
-    let native = crate::native::CatiaNative::load(
-        decoded
-            .ir()
-            .native
-            .namespace_any("catia")
-            .expect("CATIA native namespace"),
-    )
-    .expect("load CATIA native namespace");
+    let (_, native) = decode_and_load(file);
     let [reference] = native.external_references.as_slice() else {
         panic!("one external reference");
     };
@@ -268,20 +254,7 @@ fn native_design_inventory_excludes_alias_rows_inside_catalog_entries() {
 
 #[test]
 fn decode_retains_outer_object_graph_order_and_references() {
-    let decoded = CatiaCodec
-        .decode(
-            &mut Cursor::new(standard_catpart_with_object_graph()),
-            &DecodeOptions::default(),
-        )
-        .expect("decode generated object graph part");
-    let native = crate::native::CatiaNative::load(
-        decoded
-            .ir()
-            .native
-            .namespace_any("catia")
-            .expect("CATIA namespace"),
-    )
-    .expect("load CATIA native records");
+    let (decoded, native) = decode_and_load(standard_catpart_with_object_graph());
 
     assert_eq!(native.object_graphs.len(), 1);
     let graph = &native.object_graphs[0];
@@ -471,20 +444,7 @@ fn object_graphs_retain_exact_outer_container_declarations() {
 
 #[test]
 fn decode_retains_catalog_schema_names_without_promoting_features() {
-    let decoded = CatiaCodec
-        .decode(
-            &mut Cursor::new(standard_catpart_with_catalog()),
-            &DecodeOptions::default(),
-        )
-        .expect("decode generated catalog part");
-    let native = crate::native::CatiaNative::load(
-        decoded
-            .ir()
-            .native
-            .namespace_any("catia")
-            .expect("CATIA namespace"),
-    )
-    .expect("load CATIA native records");
+    let (decoded, native) = decode_and_load(standard_catpart_with_catalog());
 
     assert_eq!(native.catalogs.len(), 1);
     assert_eq!(native.catalogs[0].entries[4].value, "Sketch");
@@ -497,20 +457,7 @@ fn decode_retains_catalog_schema_names_without_promoting_features() {
 
 #[test]
 fn decode_retains_value_blocks_at_their_schema_boundary() {
-    let decoded = CatiaCodec
-        .decode(
-            &mut Cursor::new(standard_catpart_with_value_block()),
-            &DecodeOptions::default(),
-        )
-        .expect("decode generated value block part");
-    let native = crate::native::CatiaNative::load(
-        decoded
-            .ir()
-            .native
-            .namespace_any("catia")
-            .expect("CATIA namespace"),
-    )
-    .expect("load CATIA native records");
+    let (decoded, native) = decode_and_load(standard_catpart_with_value_block());
 
     assert_eq!(native.value_blocks.len(), 1);
     assert_eq!(

@@ -1,10 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Compact-atom, compact-int, and reference-token readers.
 //!
-//! `object_ref` and `compact_uint` expose the `(&[u8], &mut usize)` signature
-//! used by the `b5` and `e5` scan loops. `object_ref` and `compact_uint` are thin
-//! adapters over [`Cursor`], which owns the byte semantics; `counted_refs`
-//! composes `object_ref`. The free-function surface is the settled boundary
+//! `object_ref` exposes the `(&[u8], &mut usize)` signature used by the `b5`
+//! and `e5` scan loops. It is a thin adapter over [`Cursor`], which owns the
+//! byte semantics; `counted_refs` composes it. The free-function surface is the settled boundary
 //! between those position-threading loops and the cursor.
 
 use super::cursor::Cursor;
@@ -18,16 +17,6 @@ use cadmpeg_core::decode::View;
 pub(crate) fn object_ref(bytes: &[u8], position: &mut usize) -> Option<u32> {
     let mut cursor = Cursor::new_at(bytes, *position)?;
     let value = cursor.object_ref()?;
-    *position = cursor.position();
-    Some(value)
-}
-
-/// Reads a compact unsigned integer at `*position`, advancing past it.
-///
-/// See [`Cursor::compact_uint`] for the encoding.
-pub(crate) fn compact_uint(bytes: &[u8], position: &mut usize) -> Option<u32> {
-    let mut cursor = Cursor::new_at(bytes, *position)?;
-    let value = cursor.compact_uint()?;
     *position = cursor.position();
     Some(value)
 }

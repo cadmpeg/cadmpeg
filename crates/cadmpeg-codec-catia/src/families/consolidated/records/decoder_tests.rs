@@ -28,7 +28,9 @@ use crate::test_support::test_b2::{
 };
 use crate::test_support::test_b5::append_b5_record;
 use crate::test_support::test_bytes::{be32, le_f32};
-use crate::test_support::test_container::{standard_catpart, standard_catpart_from_streams};
+use crate::test_support::test_container::{
+    standard_catpart, standard_catpart_from_streams, standard_catpart_with_outer_body,
+};
 use crate::CatiaCodec;
 
 fn parsed_compact_edge_endpoints(
@@ -44,6 +46,13 @@ fn parsed_owner_boundary_cycles(
 ) -> Vec<crate::families::consolidated::records::ConsolidatedOwnerBoundaryCycle> {
     let endpoints = parsed_compact_edge_endpoints(bytes, records);
     super::consolidated_owner_boundary_cycles_from_records(bytes, records, &endpoints)
+}
+
+fn resolved_edge_blocks(
+    data: &[u8],
+) -> Vec<crate::families::consolidated::records::ResolvedConsolidatedEdgeBlock> {
+    crate::families::consolidated::records::resolve_consolidated_edge_blocks(data)
+        .expect("evaluator allocation succeeds")
 }
 
 #[test]
@@ -147,8 +156,7 @@ fn indexed_resolver_matches_the_one_shot_resolver_identity() {
                 })
                 .collect::<Vec<_>>()
         };
-    let one_shot = crate::families::consolidated::records::resolve_consolidated_edge_blocks(&bytes)
-        .expect("resolve the consolidated edge blocks");
+    let one_shot = resolved_edge_blocks(&bytes);
     let indexed = crate::test_support::with_service_context(|ctx| {
         crate::families::consolidated::records::resolve_consolidated_edge_blocks_from_records(
             ctx,
@@ -256,10 +264,7 @@ fn a5_edge_block_does_not_cross_an_intervening_framed_record() {
 fn a5_edge_binding_resolves_cylinder_by_endpoint_lifts() {
     use crate::families::consolidated::records::ConsolidatedSupportBinding;
 
-    let blocks = crate::families::consolidated::records::resolve_consolidated_edge_blocks(
-        &a5_cylinder_bound_edge_stream(),
-    )
-    .expect("evaluator allocation succeeds");
+    let blocks = resolved_edge_blocks(&a5_cylinder_bound_edge_stream());
     assert_eq!(blocks.len(), 1);
     assert!(matches!(
         blocks[0].supports[0],
@@ -287,8 +292,7 @@ fn b2_edge_binding_resolves_direction_bearing_plane_by_endpoint_lifts() {
         }
     }
 
-    let blocks = crate::families::consolidated::records::resolve_consolidated_edge_blocks(&bytes)
-        .expect("evaluator allocation succeeds");
+    let blocks = resolved_edge_blocks(&bytes);
     assert_eq!(blocks.len(), 1);
     assert!(matches!(
         blocks[0].supports[0],
@@ -311,10 +315,7 @@ fn b2_edge_binding_resolves_direction_bearing_plane_by_endpoint_lifts() {
 fn a5_edge_binding_resolves_partner_nurbs_carrier() {
     use crate::families::consolidated::records::ConsolidatedSupportBinding;
 
-    let blocks = crate::families::consolidated::records::resolve_consolidated_edge_blocks(
-        &a5_nurbs_bound_edge_stream(0.0),
-    )
-    .expect("evaluator allocation succeeds");
+    let blocks = resolved_edge_blocks(&a5_nurbs_bound_edge_stream(0.0));
     assert!(matches!(
         blocks[0].supports[0],
         Some(ConsolidatedSupportBinding::Cylinder { .. })
@@ -331,10 +332,7 @@ fn a5_edge_binding_resolves_partner_nurbs_carrier() {
 fn a5_edge_binding_resolves_constant_normal_offset_carrier() {
     use crate::families::consolidated::records::ConsolidatedSupportBinding;
 
-    let blocks = crate::families::consolidated::records::resolve_consolidated_edge_blocks(
-        &a5_nurbs_bound_edge_stream(1.25),
-    )
-    .expect("evaluator allocation succeeds");
+    let blocks = resolved_edge_blocks(&a5_nurbs_bound_edge_stream(1.25));
     assert!(matches!(
         blocks[0].supports[1],
         Some(ConsolidatedSupportBinding::NurbsCarrier { offset, .. }) if (offset.get().abs() - 1.25).abs() < 1.0e-6
@@ -347,10 +345,7 @@ fn a5_edge_binding_resolves_constant_normal_offset_carrier() {
 fn a5_edge_binding_jointly_resolves_two_direct_nurbs_carriers() {
     use crate::families::consolidated::records::ConsolidatedSupportBinding;
 
-    let blocks = crate::families::consolidated::records::resolve_consolidated_edge_blocks(
-        &a5_nurbs_pair_bound_edge_stream(false),
-    )
-    .expect("evaluator allocation succeeds");
+    let blocks = resolved_edge_blocks(&a5_nurbs_pair_bound_edge_stream(false));
     assert_eq!(blocks.len(), 1);
     assert!(
         blocks[0].supports.iter().all(|support| {
@@ -368,10 +363,7 @@ fn a5_edge_binding_jointly_resolves_two_direct_nurbs_carriers() {
 
 #[test]
 fn a5_edge_binding_rejects_nonunique_direct_nurbs_carrier_pairs() {
-    let blocks = crate::families::consolidated::records::resolve_consolidated_edge_blocks(
-        &a5_nurbs_pair_bound_edge_stream(true),
-    )
-    .expect("evaluator allocation succeeds");
+    let blocks = resolved_edge_blocks(&a5_nurbs_pair_bound_edge_stream(true));
     assert_eq!(blocks.len(), 1);
     assert_eq!(blocks[0].supports, [None, None]);
     assert!(blocks[0].shared_loci.is_none());
@@ -382,10 +374,7 @@ fn a5_edge_binding_rejects_nonunique_direct_nurbs_carrier_pairs() {
 fn a5_edge_binding_resolves_circle_by_constant_v_and_arc_range() {
     use crate::families::consolidated::records::ConsolidatedSupportBinding;
 
-    let blocks = crate::families::consolidated::records::resolve_consolidated_edge_blocks(
-        &a5_circle_bound_edge_stream(),
-    )
-    .expect("evaluator allocation succeeds");
+    let blocks = resolved_edge_blocks(&a5_circle_bound_edge_stream());
     assert!(matches!(
         blocks[0].supports[0],
         Some(ConsolidatedSupportBinding::Circle { .. })
@@ -402,8 +391,7 @@ fn a5_edge_binding_uses_circle_identity_to_break_geometric_ties() {
     duplicate[6..8].copy_from_slice(&0x1235_u16.to_le_bytes());
     bytes.extend_from_slice(&duplicate);
 
-    let blocks = crate::families::consolidated::records::resolve_consolidated_edge_blocks(&bytes)
-        .expect("evaluator allocation succeeds");
+    let blocks = resolved_edge_blocks(&bytes);
     assert!(matches!(
         blocks[0].supports[0],
         Some(ConsolidatedSupportBinding::Circle { pos }) if pos == original_circle_offset
@@ -415,8 +403,7 @@ fn a5_edge_binding_rejects_duplicate_circle_identities() {
     let mut bytes = a5_circle_bound_edge_stream();
     bytes.extend_from_slice(&b2_circle_stream());
 
-    let blocks = crate::families::consolidated::records::resolve_consolidated_edge_blocks(&bytes)
-        .expect("evaluator allocation succeeds");
+    let blocks = resolved_edge_blocks(&bytes);
     assert!(blocks[0].supports[0].is_none());
 }
 
@@ -430,8 +417,7 @@ fn a5_edge_binding_rejects_an_identity_with_a_conflicting_circle_chart() {
     conflicting[40..48].copy_from_slice(&1.0_f64.to_le_bytes());
     bytes.extend_from_slice(&conflicting);
 
-    let blocks = crate::families::consolidated::records::resolve_consolidated_edge_blocks(&bytes)
-        .expect("evaluator allocation succeeds");
+    let blocks = resolved_edge_blocks(&bytes);
     assert!(blocks[0].supports[0].is_none());
 }
 
@@ -439,10 +425,7 @@ fn a5_edge_binding_rejects_an_identity_with_a_conflicting_circle_chart() {
 fn a5_edge_binding_resolves_cone_by_endpoint_lifts() {
     use crate::families::consolidated::records::ConsolidatedSupportBinding;
 
-    let blocks = crate::families::consolidated::records::resolve_consolidated_edge_blocks(
-        &a5_cone_bound_edge_stream(),
-    )
-    .expect("evaluator allocation succeeds");
+    let blocks = resolved_edge_blocks(&a5_cone_bound_edge_stream());
     assert!(matches!(
         blocks[0].supports[0],
         Some(ConsolidatedSupportBinding::Cone { .. })
@@ -454,10 +437,7 @@ fn a5_edge_binding_resolves_cone_by_endpoint_lifts() {
 fn a5_edge_binding_resolves_torus_by_scaled_chart_endpoint_lifts() {
     use crate::families::consolidated::records::ConsolidatedSupportBinding;
 
-    let blocks = crate::families::consolidated::records::resolve_consolidated_edge_blocks(
-        &a5_torus_bound_edge_stream(),
-    )
-    .expect("evaluator allocation succeeds");
+    let blocks = resolved_edge_blocks(&a5_torus_bound_edge_stream());
     assert!(blocks[0]
         .supports
         .iter()
@@ -472,10 +452,8 @@ fn a5_edge_binding_resolves_torus_by_scaled_chart_endpoint_lifts() {
 fn a5_edge_binding_resolves_sphere_by_endpoint_lifts() {
     use crate::families::consolidated::records::ConsolidatedSupportBinding;
 
-    let blocks = crate::families::consolidated::records::resolve_consolidated_edge_blocks(
-        &crate::test_support::test_a5_bound::a5_sphere_bound_edge_stream(),
-    )
-    .expect("evaluator allocation succeeds");
+    let blocks =
+        resolved_edge_blocks(&crate::test_support::test_a5_bound::a5_sphere_bound_edge_stream());
     assert!(blocks[0]
         .supports
         .iter()
@@ -490,10 +468,9 @@ fn a5_edge_binding_resolves_sphere_by_endpoint_lifts() {
 fn a5_edge_binding_reads_sphere_jets_as_radius_scaled_angles() {
     use crate::families::consolidated::records::ConsolidatedSupportBinding;
 
-    let blocks = crate::families::consolidated::records::resolve_consolidated_edge_blocks(
+    let blocks = resolved_edge_blocks(
         &crate::test_support::test_a5_bound::a5_sphere_bound_sixth_turn_stream(),
-    )
-    .expect("evaluator allocation succeeds");
+    );
     assert!(blocks[0]
         .supports
         .iter()
@@ -508,8 +485,7 @@ fn a5_edge_binding_rejects_duplicate_sphere_endpoint_lifts() {
     let mut bytes = crate::test_support::test_a5_bound::a5_sphere_bound_edge_stream();
     bytes.extend_from_slice(&crate::test_support::test_b2::b2_sphere_stream());
 
-    let blocks = crate::families::consolidated::records::resolve_consolidated_edge_blocks(&bytes)
-        .expect("evaluator allocation succeeds");
+    let blocks = resolved_edge_blocks(&bytes);
     assert_eq!(blocks[0].supports, [None, None]);
 }
 
@@ -518,8 +494,7 @@ fn a5_edge_binding_rejects_duplicate_torus_endpoint_lifts() {
     let mut bytes = a5_torus_bound_edge_stream();
     bytes.extend_from_slice(&crate::test_support::test_b2::b2_torus_stream());
 
-    let blocks = crate::families::consolidated::records::resolve_consolidated_edge_blocks(&bytes)
-        .expect("evaluator allocation succeeds");
+    let blocks = resolved_edge_blocks(&bytes);
     assert_eq!(blocks[0].supports, [None, None]);
 }
 
@@ -590,8 +565,7 @@ fn consolidated_support_resolution_withholds_cross_family_matches() {
         }
     }
 
-    let resolved = crate::families::consolidated::records::resolve_consolidated_edge_blocks(&bytes)
-        .expect("evaluator allocation succeeds");
+    let resolved = resolved_edge_blocks(&bytes);
     let [edge] = resolved.as_slice() else {
         panic!("one consolidated edge block");
     };
@@ -604,8 +578,7 @@ fn consolidated_support_identity_mismatch_does_not_fall_back_to_geometry() {
     let mut bytes = a5_cone_bound_edge_stream();
     bytes.extend_from_slice(&b2_wide_cylinder_stream_with_operand(0x1234));
 
-    let resolved = crate::families::consolidated::records::resolve_consolidated_edge_blocks(&bytes)
-        .expect("evaluator allocation succeeds");
+    let resolved = resolved_edge_blocks(&bytes);
     let [edge] = resolved.as_slice() else {
         panic!("one consolidated edge block");
     };
@@ -670,14 +643,7 @@ fn consolidated_edge_use_run_owns_adjacent_compact_definition() {
             }
         )
     ));
-    let mut namespace = cadmpeg_ir::NativeNamespace::default();
-    native
-        .store(&mut namespace)
-        .expect("store preceding definition");
-    assert_eq!(
-        crate::native::CatiaNative::load(&namespace).expect("load preceding definition"),
-        native
-    );
+    crate::test_support::assert_native_round_trip(&native);
     let mut wrong_operand = bytes.clone();
     wrong_operand[6] = 0x09;
     assert!(super::consolidated_edge_use_runs(&wrong_operand).is_empty());
@@ -713,14 +679,7 @@ fn consolidated_edge_use_run_accepts_compact_successor_layout() {
         Some(ConsolidatedEdgeDefinitionData::Compact24 { operand: 10 })
     );
     let native = crate::native::CatiaNative::decode(&bytes);
-    let mut namespace = cadmpeg_ir::NativeNamespace::default();
-    native
-        .store(&mut namespace)
-        .expect("store successor layout");
-    assert_eq!(
-        crate::native::CatiaNative::load(&namespace).expect("load successor layout"),
-        native
-    );
+    crate::test_support::assert_native_round_trip(&native);
     for (offset, sense) in [(28, 0x84), (37, 0x88)] {
         let mut wrong_sense = bytes;
         wrong_sense[offset] = sense;
@@ -1034,21 +993,26 @@ fn endpoint_cycle_requires_connected_incidence() {
     ]));
 }
 
-#[test]
-fn compact_endpoint_walk_resolves_children_and_backward_edge_links() {
+/// A compact edge and two vertex records followed by `tail`, with the offsets
+/// of the two vertices.
+fn compact_walk_stream(tail: &[u8]) -> (Vec<u8>, [usize; 2]) {
     let first_edge = [
         0xb2, 0x03, 0x5e, 0x09, 0x05, 0x06, 0x20, 0x03, 0x07, 0x06, 0x30, 0x06, 0x31, 0x21,
     ];
     let vertex = [0xb2, 0x03, 0x5d, 0x02, 0x05, 0x03, 0x00];
-    let second_edge = [
-        0xb2, 0x03, 0x5e, 0x09, 0x05, 0x06, 0x21, 0x09, 0x0d, 0x06, 0x32, 0x06, 0x33, 0x21,
-    ];
-    let first_vertex_pos = first_edge.len();
-    let second_vertex_pos = first_vertex_pos + vertex.len();
     let mut bytes = first_edge.to_vec();
     bytes.extend_from_slice(&vertex);
     bytes.extend_from_slice(&vertex);
-    bytes.extend_from_slice(&second_edge);
+    bytes.extend_from_slice(tail);
+    (bytes, [first_edge.len(), first_edge.len() + vertex.len()])
+}
+
+#[test]
+fn compact_endpoint_walk_resolves_children_and_backward_edge_links() {
+    let second_edge = [
+        0xb2, 0x03, 0x5e, 0x09, 0x05, 0x06, 0x21, 0x09, 0x0d, 0x06, 0x32, 0x06, 0x33, 0x21,
+    ];
+    let (bytes, [first_vertex_pos, second_vertex_pos]) = compact_walk_stream(&second_edge);
     let records = crate::wire::records::consolidated_records(&bytes);
     let endpoints = parsed_compact_edge_endpoints(&bytes, &records);
 
@@ -1065,22 +1029,12 @@ fn compact_endpoint_walk_resolves_children_and_backward_edge_links() {
 
 #[test]
 fn compact_endpoint_walk_follows_a_deferring_chain_past_any_recursion_limit() {
-    let first_edge = [
-        0xb2, 0x03, 0x5e, 0x09, 0x05, 0x06, 0x20, 0x03, 0x07, 0x06, 0x30, 0x06, 0x31, 0x21,
-    ];
-    let vertex = [0xb2, 0x03, 0x5d, 0x02, 0x05, 0x03, 0x00];
     let deferring_edge = [
         0xb2, 0x03, 0x5e, 0x09, 0x05, 0x06, 0x21, 0x05, 0x05, 0x06, 0x32, 0x06, 0x33, 0x21,
     ];
     let chain = 2_000;
-    let first_vertex_pos = first_edge.len();
-    let second_vertex_pos = first_vertex_pos + vertex.len();
-    let mut bytes = first_edge.to_vec();
-    bytes.extend_from_slice(&vertex);
-    bytes.extend_from_slice(&vertex);
-    for _ in 0..chain {
-        bytes.extend_from_slice(&deferring_edge);
-    }
+    let (bytes, [first_vertex_pos, second_vertex_pos]) =
+        compact_walk_stream(&deferring_edge.repeat(chain));
     let records = crate::wire::records::consolidated_records(&bytes);
     let endpoints = parsed_compact_edge_endpoints(&bytes, &records);
 
@@ -1251,12 +1205,7 @@ fn consolidated_edge_definition_decodes_typed_class25_maps() {
                 .control,
             0x02
         );
-        let mut namespace = cadmpeg_ir::NativeNamespace::default();
-        native.store(&mut namespace).expect("store described map");
-        assert_eq!(
-            crate::native::CatiaNative::load(&namespace).expect("load described map"),
-            native
-        );
+        crate::test_support::assert_native_round_trip(&native);
     }
 }
 
@@ -1368,24 +1317,13 @@ fn consolidated_analytic_circle_run_binds_adjacent_carrier() {
         [0.0, 10.0]
     );
 
-    let mut namespace = cadmpeg_ir::NativeNamespace::default();
-    native
-        .store(&mut namespace)
-        .expect("store analytic circle binding");
-    assert_eq!(
-        crate::native::CatiaNative::load(&namespace).expect("load analytic circle binding"),
-        native
-    );
+    crate::test_support::assert_native_round_trip(&native);
 
     let mut inconsistent = native.clone();
     inconsistent.consolidated_circles[0].range =
         cadmpeg_ir::topology::IncreasingParameterInterval::new([-1.0, 10.0])
             .expect("increasing contradictory circle interval");
-    let mut inconsistent_namespace = cadmpeg_ir::NativeNamespace::default();
-    inconsistent
-        .store(&mut inconsistent_namespace)
-        .expect("store contradictory circle");
-    assert!(crate::native::CatiaNative::load(&inconsistent_namespace).is_err());
+    crate::test_support::assert_native_load_refuses(&inconsistent);
 
     let mut invalid = native;
     invalid.consolidated_edge_nodes[0]
@@ -1393,11 +1331,7 @@ fn consolidated_analytic_circle_run_binds_adjacent_carrier() {
         .as_mut()
         .expect("analytic circle binding")
         .circle = "missing".to_string();
-    let mut invalid_namespace = cadmpeg_ir::NativeNamespace::default();
-    invalid
-        .store(&mut invalid_namespace)
-        .expect("store invalid analytic circle binding");
-    assert!(crate::native::CatiaNative::load(&invalid_namespace).is_err());
+    crate::test_support::assert_native_load_refuses(&invalid);
 
     let circle_end = parameter.len() + circle.len() + 10;
     let mut broken = bytes[..circle_end].to_vec();
@@ -1450,10 +1384,7 @@ fn a5_topology_edge_run_preserves_uses_and_native_endpoint_identities() {
 
 #[test]
 fn decode_transfers_exact_consolidated_line_profiles() {
-    let mut file = standard_catpart();
-    file.splice(16..16, b2_line_profile_stream());
-    let file_len = u32::try_from(file.len()).expect("bounded CATPart fixture");
-    file[8..12].copy_from_slice(&be32(file_len));
+    let file = standard_catpart_with_outer_body(b2_line_profile_stream());
     let decoded = CatiaCodec
         .decode(&mut Cursor::new(file), &DecodeOptions::default())
         .expect("decode consolidated line profile");

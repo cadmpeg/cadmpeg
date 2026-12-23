@@ -219,14 +219,12 @@ impl DisplayBoundary {
                 }
             }
         }
-        let mut next = HashMap::<usize, Option<usize>>::new();
-        for &(from, to) in &edges {
-            if !edges.contains(&(to, from)) {
-                next.entry(from)
-                    .and_modify(|branch| *branch = None)
-                    .or_insert(Some(to));
-            }
-        }
+        let next = cadmpeg_core::collections::unique_values(
+            edges
+                .iter()
+                .copied()
+                .filter(|&(from, to)| !edges.contains(&(to, from))),
+        );
         let mut corners = HashMap::new();
         for vertex in loop_vertices(ir, index, face) {
             let Some(position) = vertex_point(ir, index, vertex) else {
@@ -843,13 +841,7 @@ fn segment_distance(start: [f64; 3], end: [f64; 3], point: [f64; 3]) -> f64 {
     )
 }
 
-fn cross(left: [f64; 3], right: [f64; 3]) -> [f64; 3] {
-    [
-        left[1] * right[2] - left[2] * right[1],
-        left[2] * right[0] - left[0] * right[2],
-        left[0] * right[1] - left[1] * right[0],
-    ]
-}
+use cadmpeg_ir::math::array::cross;
 
 #[cfg(test)]
 mod tests {

@@ -7,8 +7,17 @@ use cadmpeg_ir::topology::IncreasingParameterInterval;
 use serde::{Deserialize, Serialize};
 
 use crate::wire::bytes::{allocation_reference, AllocationReferenceEncoding};
+use crate::wire::records::{ConsolidatedFamily, ConsolidatedRecord};
 
 use super::parameter_relation::{endpoints_agree, TargetSites};
+
+/// Whether `record` frames a class-25 parameter map.
+pub(crate) fn is_class25_record(record: &ConsolidatedRecord) -> bool {
+    matches!(
+        (record.family(), record.class()),
+        (ConsolidatedFamily::A | ConsolidatedFamily::B, 0x23 | 0x25)
+    )
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(try_from = "u16", into = "u16")]

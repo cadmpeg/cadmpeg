@@ -2,6 +2,7 @@
 //! Lower complete zero-entity endpoint relations into neutral B-rep topology.
 
 use cadmpeg_core::decode::{u64_from_index, WorkBudget};
+use cadmpeg_ir::eval::nurbs_domain_knots;
 
 use std::collections::{HashMap, HashSet};
 
@@ -1037,12 +1038,8 @@ fn pcurve_parameter_range(pcurve: &PcurveGeometry) -> Option<[f64; 2]> {
     let PcurveGeometry::Nurbs { nurbs } = pcurve else {
         return None;
     };
-    let degree = usize::try_from(nurbs.degree()).ok()?;
-    let range = [
-        *nurbs.knots().get(degree)?,
-        *nurbs.knots().get(nurbs.pole_rows().count())?,
-    ];
-    (range[0] < range[1]).then_some(range)
+    nurbs_domain_knots(nurbs.degree(), nurbs.knots(), nurbs.pole_rows().count())
+        .filter(|[lower, upper]| lower < upper)
 }
 
 fn curve_orientation(

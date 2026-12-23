@@ -31,9 +31,7 @@ fn decode_accounts_for_unresolved_legacy_entity_runs() {
     }
     bytes.extend(b"\xde\x04\xfe\xfe\x12CATCatalogManager");
 
-    let decoded = CatiaCodec
-        .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
-        .expect("decode legacy identity run");
+    let decoded = crate::test_support::decode_catpart(bytes);
     assert_eq!(
         wire::coverage_count(
             decoded.report(),

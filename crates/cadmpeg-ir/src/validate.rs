@@ -17,6 +17,7 @@ use crate::report::{
 use crate::source_fidelity::SourceFidelity;
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
 use cadmpeg_core::CodecError;
+use std::collections::BTreeMap;
 
 /// Narrow admissibility predicates as documented `Check` subsets.
 #[doc(hidden)]
@@ -58,6 +59,15 @@ use topology::graphs::{
 };
 use topology::procedural_owners::check_procedural_owners;
 use topology::{check_subdivision_schemes, check_tolerances, check_topology_tolerances};
+
+/// The records by identity. A repeated identity keeps its first record.
+fn by_id<'a, T>(records: &'a [T], id: impl Fn(&'a T) -> &'a str) -> BTreeMap<&'a str, &'a T> {
+    let mut index = BTreeMap::new();
+    for record in records {
+        index.entry(id(record)).or_insert(record);
+    }
+    index
+}
 
 fn record_finding(
     findings: &mut Vec<Finding>,
@@ -331,12 +341,7 @@ const EAGER_RECORDS: usize = 4096;
 
 /// The number of records of `ir`'s model arenas.
 fn record_count(ir: &CadIr) -> usize {
-    macro_rules! count_records {
-        ($($field:ident: $ty:ty, $home:ident, $doc:literal, [$($attribute:meta),*] $(, [$($schema_attr:meta),*])?;)*) => {
-            0 $(+ ir.$home.$field.len())*
-        };
-    }
-    crate::document::arena_registry!(count_records)
+    crate::document::arena_lengths(ir).iter().sum()
 }
 
 /// The verdict of the run whose pass a thread runs, and that pass's position

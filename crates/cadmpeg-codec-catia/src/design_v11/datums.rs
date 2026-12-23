@@ -48,7 +48,7 @@ pub(super) fn origin(plane: PrincipalPlane, at: Anchor) -> Result<DatumElement, 
         value: None,
         reversed: None,
     };
-    Ok(DatumElement::Plane(construction(
+    Ok(DatumElement::Plane(Construction::new(
         vec![input],
         Placed::Plane(principal(plane)).plane(),
     )))

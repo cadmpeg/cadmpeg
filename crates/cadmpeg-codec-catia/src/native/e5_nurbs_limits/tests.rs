@@ -1,23 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 use super::{derive, records, CatiaE5NurbsLimitRecord, LimitProgram};
+use crate::test_support::test_e5::append_nurbs_axis;
 use crate::test_support::{test_e5::append_e5_record, with_entity_limit, with_service_context};
 use cadmpeg_core::serde_erase::json;
 
-fn axis(bytes: &mut Vec<u8>) {
-    for word in [1_u32, 0, 0, 2, 0] {
-        bytes.extend_from_slice(&word.to_le_bytes());
-    }
-    for knot in [0.0_f64, 1.0] {
-        bytes.extend_from_slice(&knot.to_le_bytes());
-    }
-    for multiplicity in [2_u32, 2] {
-        bytes.extend_from_slice(&multiplicity.to_le_bytes());
-    }
-}
-
 fn curve() -> Vec<u8> {
     let mut payload = vec![0x81, 0x87, 0, 0];
-    axis(&mut payload);
+    append_nurbs_axis(&mut payload, 1);
     for coordinate in [0.0_f64, 0.0, 1.0, 1.0] {
         payload.extend_from_slice(&coordinate.to_le_bytes());
     }
@@ -38,8 +27,8 @@ fn curve() -> Vec<u8> {
 
 fn surface(mode: u16) -> Vec<u8> {
     let mut payload = vec![0x80];
-    axis(&mut payload);
-    axis(&mut payload);
+    append_nurbs_axis(&mut payload, 1);
+    append_nurbs_axis(&mut payload, 1);
     payload.extend_from_slice(&mode.to_le_bytes());
     for coordinate in [
         0.0_f64, 0.0, 0.0, 0.0, 1.0, 0.0, 1.0, 0.0, 0.0, 1.0, 1.0, 0.0,

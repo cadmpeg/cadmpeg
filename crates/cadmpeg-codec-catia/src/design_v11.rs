@@ -273,12 +273,9 @@ pub(crate) fn state_unproduced(
     let Some(scope) = ir.design.scopes.first() else {
         return Ok(losses);
     };
-    let current = scope
-        .current
-        .iter()
-        .flat_map(|state| &state.bodies)
-        .collect::<BTreeSet<_>>();
-    let unproduced = unproduced_bodies(ir, &scope.definition, &current);
+    let spanned = ir.spanned_definitions(&scope.definition);
+    let unproduced =
+        ir.unproduced_bodies(scope, |definition| spanned.contains(definition.as_str()));
     if unproduced.is_empty() {
         return Ok(losses);
     }

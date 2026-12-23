@@ -12,12 +12,7 @@ fn entity(payload: Vec<u8>) -> CatiaEntityRecord {
         ordinal: 0,
         byte_offset: 0,
         lead: 0,
-        body: CatiaEntityRecordBody::Nested {
-            definition_prefix: Vec::new(),
-            definition_suffix: Vec::new(),
-            value_payload: payload,
-            record_suffix: Vec::new(),
-        },
+        body: crate::test_support::test_object_graph::nested_value_body(payload),
         definition_schema_selections: Vec::new(),
         compact_class: None,
         entity_id: 1,

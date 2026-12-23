@@ -7,8 +7,11 @@ use super::{
 };
 use crate::carchive::reader::Stop;
 use crate::carchive::rules::feature::M12345;
-use crate::test_support::carchive::{inline_declaration, put_f64s, put_u32, reader_over};
-use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
+use crate::test_support::carchive::declaration;
+use crate::test_support::carchive::read_with;
+use crate::test_support::carchive::read_with_classes;
+use crate::test_support::carchive::{inline_declaration, put_f64s, put_u32};
+use crate::test_support::cstring;
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -35,32 +38,19 @@ fn empty_fourteen_byte_entries_precede_an_offset_chain() {
     for (zeros, expected) in [(14, Some(14)), (84, Some(84)), (154, Some(154)), (16, None)] {
         let mut bytes = vec![0; zeros];
         bytes.extend_from_slice(&offset_chain());
-        let arena = DecodeArena::new();
-        let (ctx, _root) = DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::desktop())
-            .expect("context");
-        let reader = reader_over(&ctx, &bytes);
-        assert_eq!(
-            super::empty_chain_entries(&reader),
-            expected,
-            "{zeros} zero bytes"
-        );
+        read_with(&bytes, None, |reader| {
+            assert_eq!(
+                super::empty_chain_entries(reader),
+                expected,
+                "{zeros} zero bytes"
+            );
+        });
     }
 }
 
 /// Runs `check` on a reader over `bytes`.
 fn with_reader(bytes: &[u8], check: impl FnOnce(&mut Reader<'_>)) {
-    let arena = DecodeArena::new();
-    let (ctx, _root) =
-        DecodeContext::from_root_bytes(bytes, &arena, &DecodePolicy::desktop()).expect("context");
-    check(&mut reader_over(&ctx, bytes));
-}
-
-/// An inline class declaration of schema 1.
-fn declaration(name: &str) -> Vec<u8> {
-    let mut bytes = vec![0xff, 0xff, 1, 0];
-    bytes.extend_from_slice(&u16::try_from(name.len()).expect("short name").to_le_bytes());
-    bytes.extend_from_slice(name.as_bytes());
-    bytes
+    read_with(bytes, None, check);
 }
 
 /// The bytes of a plane record up to its name, with `mark` before the name.
@@ -433,20 +423,6 @@ fn a_profile_valued_handle_form_ends_after_ten_values() {
     });
 }
 
-/// A framed UTF-16 `CString` of `text`.
-fn cstring(text: &str) -> Vec<u8> {
-    let mut bytes = vec![
-        0xff,
-        0xfe,
-        0xff,
-        u8::try_from(text.len()).expect("short text"),
-    ];
-    for unit in text.encode_utf16() {
-        bytes.extend_from_slice(&unit.to_le_bytes());
-    }
-    bytes
-}
-
 /// The tail of a handle with a string: the u32, u16 `0`, a null pointer, the
 /// 20 bytes before the two i32 `-12345`, a zero u32, the version, 18 zero
 /// bytes and the entity name.
@@ -466,16 +442,14 @@ fn named_handle_tail(version: u32) -> Vec<u8> {
 /// Reads the tail at the start of `bytes`; returns its entity name and where
 /// the read ended.
 fn read_tail(bytes: &[u8]) -> Result<(Option<String>, usize), Stop> {
-    let arena = DecodeArena::new();
-    let (ctx, _root) =
-        DecodeContext::from_root_bytes(bytes, &arena, &DecodePolicy::desktop()).expect("context");
-    let mut reader = Reader::new(&ctx, bytes, 0, HashMap::new(), 0, Some(11000));
-    let tail = cseh_tail(&mut reader, false)?;
-    let V::List(items) = tail else {
-        panic!("a list");
-    };
-    let name = items.get(1).and_then(V::as_str).map(str::to_owned);
-    Ok((name, reader.p))
+    read_with(bytes, Some(11000), |reader| {
+        let tail = cseh_tail(reader, false)?;
+        let V::List(items) = tail else {
+            panic!("a list");
+        };
+        let name = items.get(1).and_then(V::as_str).map(str::to_owned);
+        Ok((name, reader.p))
+    })
 }
 
 /// A handle tail whose named block holds two u32 in place of its two i32 `-12345`, `version` and
@@ -492,16 +466,14 @@ fn worded_handle_tail(version: u32, zeros: usize) -> Vec<u8> {
 
 /// [`read_tail`] in a file of `swVersion` `file_version`.
 fn read_tail_at(bytes: &[u8], file_version: u32) -> Result<(Option<String>, usize), Stop> {
-    let arena = DecodeArena::new();
-    let (ctx, _root) =
-        DecodeContext::from_root_bytes(bytes, &arena, &DecodePolicy::desktop()).expect("context");
-    let mut reader = Reader::new(&ctx, bytes, 0, HashMap::new(), 0, Some(file_version));
-    let tail = cseh_tail(&mut reader, false)?;
-    let V::List(items) = tail else {
-        panic!("a list");
-    };
-    let name = items.get(1).and_then(V::as_str).map(str::to_owned);
-    Ok((name, reader.p))
+    read_with(bytes, Some(file_version), |reader| {
+        let tail = cseh_tail(reader, false)?;
+        let V::List(items) = tail else {
+            panic!("a list");
+        };
+        let name = items.get(1).and_then(V::as_str).map(str::to_owned);
+        Ok((name, reader.p))
+    })
 }
 
 #[test]
@@ -623,14 +595,12 @@ fn read_relation_then(bytes: &[u8], tail: &[u8], version: u32) -> Result<usize, 
     let mut padded = bytes.to_vec();
     padded.extend_from_slice(tail);
     padded.extend_from_slice(&[0; 64]);
-    let arena = DecodeArena::new();
-    let (ctx, _root) =
-        DecodeContext::from_root_bytes(&padded, &arena, &DecodePolicy::desktop()).expect("context");
     let known = HashMap::from([(1, Arc::<str>::from("sgPointHandle"))]);
-    let mut reader = Reader::new(&ctx, &padded, 0, known, 2, Some(version));
-    let (group, kind) = core(&mut reader, 3)?;
-    assert_eq!((group, kind), (3, Rel::Core));
-    Ok(reader.p)
+    read_with_classes(&padded, known, 2, Some(version), |reader| {
+        let (group, kind) = core(reader, 3)?;
+        assert_eq!((group, kind), (3, Rel::Core));
+        Ok(reader.p)
+    })
 }
 
 /// Reads one relation from `bytes` followed by padding, in a file of `version`.
@@ -733,12 +703,10 @@ fn line_bytes(zeros: usize, indices: [u16; 2]) -> Vec<u8> {
 fn read_line(bytes: &[u8], version: u32) -> Result<usize, Stop> {
     let mut padded = bytes.to_vec();
     padded.extend_from_slice(&[0; 64]);
-    let arena = DecodeArena::new();
-    let (ctx, _root) =
-        DecodeContext::from_root_bytes(&padded, &arena, &DecodePolicy::desktop()).expect("context");
-    let mut reader = Reader::new(&ctx, &padded, 0, HashMap::new(), 0, Some(version));
-    line(&mut reader)?;
-    Ok(reader.p)
+    read_with(&padded, Some(version), |reader| {
+        line(reader)?;
+        Ok(reader.p)
+    })
 }
 
 #[test]
@@ -772,13 +740,10 @@ fn an_open_selector_line_preserves_endpoint_cells_without_resolving_them() {
             let selector = crate::layout::sketch_record_head::SELECTOR;
             bytes[selector..selector + 2].copy_from_slice(&5_u16.to_le_bytes());
             bytes.extend_from_slice(&[0; 64]);
-            let arena = DecodeArena::new();
-            let (ctx, _root) =
-                DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::desktop())
-                    .expect("context");
-            let mut reader = Reader::new(&ctx, &bytes, 0, HashMap::new(), 0, Some(version));
-            let value = line(&mut reader).expect("line record");
-            assert_eq!(reader.p, end);
+            let (value, read) = read_with(&bytes, Some(version), |reader| {
+                (line(reader).expect("line record"), reader.p)
+            });
+            assert_eq!(read, end);
             assert_eq!(value.get("sel"), &V::from(5_u16));
             assert_eq!(value.get("i0"), &V::from(indices[0]));
             assert_eq!(value.get("i1"), &V::from(indices[1]));
@@ -808,12 +773,10 @@ fn projected_head() -> Vec<u8> {
 fn probe_listed_point(bytes: &[u8]) -> (Result<bool, Stop>, usize) {
     let mut padded = bytes.to_vec();
     padded.extend_from_slice(&[0; 64]);
-    let arena = DecodeArena::new();
-    let (ctx, _root) =
-        DecodeContext::from_root_bytes(&padded, &arena, &DecodePolicy::desktop()).expect("context");
-    let mut reader = Reader::new(&ctx, &padded, 0, HashMap::new(), 0, Some(11000));
-    let found = listed_point_follows(&mut reader);
-    (found, reader.p)
+    read_with(&padded, Some(11000), |reader| {
+        let found = listed_point_follows(reader);
+        (found, reader.p)
+    })
 }
 
 #[test]
@@ -866,11 +829,9 @@ fn block_definition_trailer(zeros: usize) -> Vec<u8> {
 fn read_plane_trailer(bytes: &[u8]) -> (Result<(), Stop>, usize) {
     let mut padded = bytes.to_vec();
     padded.extend_from_slice(&[0; 64]);
-    let arena = DecodeArena::new();
-    let (ctx, _root) =
-        DecodeContext::from_root_bytes(&padded, &arena, &DecodePolicy::desktop()).expect("context");
-    let mut reader = Reader::new(&ctx, &padded, 0, HashMap::new(), 0, Some(11000));
-    (planetrailer(&mut reader, false), reader.p)
+    read_with(&padded, Some(11000), |reader| {
+        (planetrailer(reader, false), reader.p)
+    })
 }
 
 /// A short plane trailer: the zero bytes, the kind byte, i32 `-5`, u32 `0`, the identifier, the
@@ -888,11 +849,9 @@ fn short_plane_trailer(word: u32, rest: &[u8]) -> Vec<u8> {
 /// Reads the short plane trailer at the start of `bytes`; returns the result and the read
 /// position.
 fn read_short_plane_trailer(bytes: &[u8]) -> (Result<(), Stop>, usize) {
-    let arena = DecodeArena::new();
-    let (ctx, _root) =
-        DecodeContext::from_root_bytes(bytes, &arena, &DecodePolicy::desktop()).expect("context");
-    let mut reader = Reader::new(&ctx, bytes, 0, HashMap::new(), 0, Some(11000));
-    (planetrailer(&mut reader, true), reader.p)
+    read_with(bytes, Some(11000), |reader| {
+        (planetrailer(reader, true), reader.p)
+    })
 }
 
 #[test]
@@ -962,13 +921,11 @@ fn long_trailer_ending(hops: &[u16], end: &[u8]) -> Vec<u8> {
 /// Reads an unpadded long plane trailer: the result, the read position and the layout assumptions
 /// the read recorded. The padded helper cannot see the end of the stream.
 fn read_unpadded_plane_trailer(bytes: &[u8]) -> (Result<(), Stop>, usize, Vec<String>) {
-    let arena = DecodeArena::new();
-    let (ctx, _root) =
-        DecodeContext::from_root_bytes(bytes, &arena, &DecodePolicy::desktop()).expect("context");
-    let mut reader = Reader::new(&ctx, bytes, 0, HashMap::new(), 0, Some(11000));
-    let read = planetrailer(&mut reader, false);
-    let at = reader.p;
-    (read, at, reader.layout_assumptions)
+    read_with(bytes, Some(11000), |reader| {
+        let read = planetrailer(reader, false);
+        let at = reader.p;
+        (read, at, reader.layout_assumptions.clone())
+    })
 }
 
 #[test]
@@ -1067,19 +1024,17 @@ fn external_edge(file_version: u32, zeros: usize, version: u32) -> Vec<u8> {
 /// Reads the reference at the start of `bytes` in a file of `swVersion` `version`; returns the name of
 /// the external entity and where the read ended.
 fn read_external_edge(bytes: &[u8], version: u32) -> Result<(Option<String>, usize), Stop> {
-    let arena = DecodeArena::new();
-    let (ctx, _root) =
-        DecodeContext::from_root_bytes(bytes, &arena, &DecodePolicy::desktop()).expect("context");
-    let mut reader = Reader::new(&ctx, bytes, 0, HashMap::new(), 0, Some(version));
-    let value = sketchextref(&mut reader)?;
-    let name = value
-        .as_list()
-        .and_then(|items| items.get(1))
-        .and_then(V::as_list)
-        .and_then(|items| items.get(1))
-        .and_then(V::as_str)
-        .map(str::to_owned);
-    Ok((name, reader.p))
+    read_with(bytes, Some(version), |reader| {
+        let value = sketchextref(reader)?;
+        let name = value
+            .as_list()
+            .and_then(|items| items.get(1))
+            .and_then(V::as_list)
+            .and_then(|items| items.get(1))
+            .and_then(V::as_str)
+            .map(str::to_owned);
+        Ok((name, reader.p))
+    })
 }
 
 #[test]
@@ -1133,17 +1088,15 @@ fn external_vertex(file_version: u32, near: usize, version: u32, tail_zeros: usi
 
 /// The name of the vertex that `sketchextref` reads at the start of `bytes` and where the read ended.
 fn read_external_vertex(bytes: &[u8], version: u32) -> Result<(Option<String>, usize), Stop> {
-    let arena = DecodeArena::new();
-    let (ctx, _root) =
-        DecodeContext::from_root_bytes(bytes, &arena, &DecodePolicy::desktop()).expect("context");
-    let mut reader = Reader::new(&ctx, bytes, 0, HashMap::new(), 0, Some(version));
-    let value = sketchextref(&mut reader)?;
-    let name = value
-        .as_list()
-        .and_then(|items| items.get(2))
-        .and_then(V::as_str)
-        .map(str::to_owned);
-    Ok((name, reader.p))
+    read_with(bytes, Some(version), |reader| {
+        let value = sketchextref(reader)?;
+        let name = value
+            .as_list()
+            .and_then(|items| items.get(2))
+            .and_then(V::as_str)
+            .map(str::to_owned);
+        Ok((name, reader.p))
+    })
 }
 
 #[test]
@@ -1259,12 +1212,10 @@ fn zero_word_then_settings_block(lead: usize) -> Vec<u8> {
 
 /// Whether the zero word of the settings block lies behind position `at` of `bytes`.
 fn zeros_behind_at(bytes: &[u8], at: usize) -> bool {
-    let arena = DecodeArena::new();
-    let (ctx, _root) =
-        DecodeContext::from_root_bytes(bytes, &arena, &DecodePolicy::desktop()).expect("context");
-    let mut reader = Reader::new(&ctx, bytes, 0, HashMap::new(), 0, Some(11000));
-    reader.p = at;
-    settings_zeros_behind(&reader)
+    read_with(bytes, Some(11000), |reader| {
+        reader.p = at;
+        settings_zeros_behind(reader)
+    })
 }
 
 #[test]
@@ -1345,12 +1296,10 @@ fn handle_triple_block() -> Vec<u8> {
 /// Reads the temporary axis at the start of `bytes` in a file of `swVersion` `version`; returns where the
 /// read ended.
 fn read_temp_axis(bytes: &[u8], version: u32) -> Result<usize, Stop> {
-    let arena = DecodeArena::new();
-    let (ctx, _root) =
-        DecodeContext::from_root_bytes(bytes, &arena, &DecodePolicy::desktop()).expect("context");
-    let mut reader = Reader::new(&ctx, bytes, 0, HashMap::new(), 0, Some(version));
-    tempaxis(&mut reader)?;
-    Ok(reader.p)
+    read_with(bytes, Some(version), |reader| {
+        tempaxis(reader)?;
+        Ok(reader.p)
+    })
 }
 
 #[test]
@@ -1400,11 +1349,9 @@ fn a_temporary_axis_tail_of_eight_zero_bytes_reads_with(point_x: f64) {
     bytes.extend([0; 7]);
     bytes.extend(cstring("n"));
     let read = |version| {
-        let arena = DecodeArena::new();
-        let (ctx, _root) = DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::desktop())
-            .expect("context");
-        let mut reader = Reader::new(&ctx, &bytes, 0, HashMap::new(), 0, Some(version));
-        tempaxis_tail(&mut reader, "tail").map(|()| reader.p)
+        read_with(&bytes, Some(version), |reader| {
+            tempaxis_tail(reader, "tail").map(|()| reader.p)
+        })
     };
     assert_eq!(read(7000), Ok(8), "{point_x}");
     assert_eq!(read(8000), Ok(8), "{point_x}");
@@ -1417,11 +1364,9 @@ fn a_temporary_axis_tail_below_9000_needs_a_unit_direction_and_a_name() {
     put_f64s(&mut bytes, &[0.25, 0.5, 0.0, 1.5, 0.0, 0.5, 0.5]);
     bytes.extend([0; 7]);
     bytes.extend(cstring("n"));
-    let arena = DecodeArena::new();
-    let (ctx, _root) =
-        DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::desktop()).expect("context");
-    let mut reader = Reader::new(&ctx, &bytes, 0, HashMap::new(), 0, Some(7000));
-    assert!(tempaxis_tail(&mut reader, "tail").is_err());
+    read_with(&bytes, Some(7000), |reader| {
+        assert!(tempaxis_tail(reader, "tail").is_err());
+    });
 }
 
 #[test]
@@ -1451,12 +1396,10 @@ fn a_line_axis_whose_temporary_axis_holds_the_axis_ends_at_the_next_object() {
     bytes.resize(bytes.len() + 52, 0);
     let next = bytes.len();
     bytes.extend(inline_declaration("moDisplayDim_c"));
-    let arena = DecodeArena::new();
-    let (ctx, _root) =
-        DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::desktop()).expect("context");
-    let mut reader = Reader::new(&ctx, &bytes, 0, HashMap::new(), 0, Some(20000));
-    crate::carchive::rules::feature::lineaxis(&mut reader).expect("the line axis reads");
-    assert_eq!(reader.p, next);
+    read_with(&bytes, Some(20000), |reader| {
+        crate::carchive::rules::feature::lineaxis(reader).expect("the line axis reads");
+        assert_eq!(reader.p, next);
+    });
 }
 
 #[test]
@@ -1472,12 +1415,10 @@ fn a_line_axis_whose_temporary_axis_ends_with_two_halves_ends_at_the_next_object
     bytes.resize(bytes.len() + super::TEMP_AXIS_HALVES_BLOCK - 52 - 16, 0);
     let next = bytes.len();
     bytes.extend(inline_declaration("moDisplayDim_c"));
-    let arena = DecodeArena::new();
-    let (ctx, _root) =
-        DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::desktop()).expect("context");
-    let mut reader = Reader::new(&ctx, &bytes, 0, HashMap::new(), 0, Some(20000));
-    crate::carchive::rules::feature::lineaxis(&mut reader).expect("the line axis reads");
-    assert_eq!(reader.p, next);
+    read_with(&bytes, Some(20000), |reader| {
+        crate::carchive::rules::feature::lineaxis(reader).expect("the line axis reads");
+        assert_eq!(reader.p, next);
+    });
 }
 
 #[test]
@@ -1559,9 +1500,8 @@ fn a_plane_trailer_with_a_chooser_and_no_object_or_zero_bytes_after_its_hops_sto
     assert!(matches!(read_plane_trailer(&bytes).0, Err(Stop::Bad(_))));
 }
 
-/// A point handle's tail can end, after the point, with u32 `0` before the next object.
-#[test]
-fn a_point_handle_tail_can_end_with_a_zero_word() {
+/// A point handle's tail up to and including its point.
+fn point_handle_tail() -> Vec<u8> {
     let mut bytes = vec![0; 4];
     bytes.extend_from_slice(&[1, 0]);
     bytes.extend_from_slice(&[0, 0]);
@@ -1572,32 +1512,42 @@ fn a_point_handle_tail_can_end_with_a_zero_word() {
     bytes.extend_from_slice(&[0; 12]);
     bytes.extend_from_slice(&[0xff; 4]);
     put_f64s(&mut bytes, &[0.015, 0.015, -0.022]);
+    bytes
+}
+
+/// Reads the point handle tail at the start of `bytes` and asserts a point of three values and
+/// that the read stops at `end`.
+#[track_caller]
+fn assert_point_handle_tail(bytes: &[u8], end: usize) {
+    read_with(bytes, Some(18000), |reader| {
+        let tail = cseh_tail(reader, false).expect("the tail reads");
+        let V::List(items) = tail else {
+            panic!("a list");
+        };
+        assert_eq!(items.get(1).and_then(V::as_list).map(<[V]>::len), Some(3));
+        assert_eq!(reader.p, end);
+    });
+}
+
+/// A point handle's tail can end, after the point, with u32 `0` before the next object.
+#[test]
+fn a_point_handle_tail_can_end_with_a_zero_word() {
+    let mut bytes = point_handle_tail();
     bytes.extend_from_slice(&[0; 4]);
     let end = bytes.len();
     bytes.extend(crate::test_support::carchive::declaration("moCompFace_c"));
-    let arena = DecodeArena::new();
-    let (ctx, _root) =
-        DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::desktop()).expect("context");
-    let mut reader = Reader::new(&ctx, &bytes, 0, HashMap::new(), 0, Some(18000));
-    let tail = cseh_tail(&mut reader, false).expect("the tail reads");
-    let V::List(items) = tail else {
-        panic!("a list");
-    };
-    assert_eq!(items.get(1).and_then(V::as_list).map(<[V]>::len), Some(3));
-    assert_eq!(reader.p, end);
+    assert_point_handle_tail(&bytes, end);
 }
 
 /// Reads the end of a dimension tail at the start of `bytes` under the class map `known`.
 fn tail_handle_end_of(bytes: &[u8], known: &[(u32, &str)]) -> Option<usize> {
-    let arena = DecodeArena::new();
-    let (ctx, _root) =
-        DecodeContext::from_root_bytes(bytes, &arena, &DecodePolicy::desktop()).expect("context");
     let known = known
         .iter()
         .map(|&(index, name)| (index, Arc::<str>::from(name)))
         .collect();
-    let reader = Reader::new(&ctx, bytes, 0, known, 8, Some(18000));
-    super::tail_handle_end(&reader).expect("the tail reads")
+    read_with_classes(bytes, known, 8, Some(18000), |reader| {
+        super::tail_handle_end(reader).expect("the tail reads")
+    })
 }
 
 /// A dimension tail's three u16 and u16 `0`, then `handle`, the handle's ten bytes and `zeros`
@@ -1643,27 +1593,9 @@ fn a_dimension_tail_with_another_object_after_its_words_has_no_handle_end() {
 /// A point handle's tail can end, after the point, with zero bytes up to the stream's end.
 #[test]
 fn a_point_handle_tail_can_end_with_zero_bytes_at_the_stream_end() {
-    let mut bytes = vec![0; 4];
-    bytes.extend_from_slice(&[1, 0]);
-    bytes.extend_from_slice(&[0, 0]);
-    bytes.extend_from_slice(&[0; 20]);
-    bytes.extend_from_slice(&M12345);
-    bytes.extend_from_slice(&[0; 4]);
-    bytes.extend_from_slice(&18000_u32.to_le_bytes());
-    bytes.extend_from_slice(&[0; 12]);
-    bytes.extend_from_slice(&[0xff; 4]);
-    put_f64s(&mut bytes, &[0.015, 0.015, -0.022]);
+    let mut bytes = point_handle_tail();
     bytes.extend_from_slice(&[0; 6]);
-    let arena = DecodeArena::new();
-    let (ctx, _root) =
-        DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::desktop()).expect("context");
-    let mut reader = Reader::new(&ctx, &bytes, 0, HashMap::new(), 0, Some(18000));
-    let tail = cseh_tail(&mut reader, false).expect("the tail reads");
-    let V::List(items) = tail else {
-        panic!("a list");
-    };
-    assert_eq!(items.get(1).and_then(V::as_list).map(<[V]>::len), Some(3));
-    assert_eq!(reader.p, bytes.len());
+    assert_point_handle_tail(&bytes, bytes.len());
 }
 
 mod face_support;
@@ -1710,13 +1642,11 @@ fn a_handle_tail_context_component_can_end_with_a_point() {
     }
     let end = bytes.len();
     bytes.extend(crate::test_support::carchive::declaration("moCompFace_c"));
-    let arena = DecodeArena::new();
-    let (ctx, _root) =
-        DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::desktop()).expect("context");
-    let mut reader = Reader::new(&ctx, &bytes, 0, HashMap::new(), 0, Some(16000));
-    let tail = cseh_tail(&mut reader, false).expect("the tail reads");
-    assert!(tail.get("point").truthy());
-    assert_eq!(reader.p, end);
+    read_with(&bytes, Some(16000), |reader| {
+        let tail = cseh_tail(reader, false).expect("the tail reads");
+        assert!(tail.get("point").truthy());
+        assert_eq!(reader.p, end);
+    });
 }
 
 /// The standard tail after a context component (twelve zero bytes, i32 `-1`,
@@ -1741,17 +1671,15 @@ fn a_handle_tail_context_component_with_a_named_pointer_is_not_a_point() {
         }
         let end = bytes.len();
         bytes.extend(crate::test_support::carchive::declaration("moCompFace_c"));
-        let arena = DecodeArena::new();
-        let (ctx, _root) = DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::desktop())
-            .expect("context");
-        let mut reader = Reader::new(&ctx, &bytes, 0, HashMap::new(), 0, Some(16000));
-        let tail = cseh_tail(&mut reader, false).expect("the tail reads");
-        let V::List(items) = &tail else {
-            panic!("the standard tail is a pointer and a name: {tail:?}");
-        };
-        assert_eq!(items.len(), 2);
-        assert_eq!(items[1].as_str(), Some("Line1"));
-        assert_eq!(reader.p, end);
+        read_with(&bytes, Some(16000), |reader| {
+            let tail = cseh_tail(reader, false).expect("the tail reads");
+            let V::List(items) = &tail else {
+                panic!("the standard tail is a pointer and a name: {tail:?}");
+            };
+            assert_eq!(items.len(), 2);
+            assert_eq!(items[1].as_str(), Some("Line1"));
+            assert_eq!(reader.p, end);
+        });
     }
 }
 
@@ -1864,12 +1792,10 @@ fn comp_profile(ending: &[u8]) -> Vec<u8> {
 
 /// Reads a component profile from `bytes`; returns its value and where the read ended.
 fn read_comp_profile(bytes: &[u8]) -> (V, usize) {
-    let arena = DecodeArena::new();
-    let (ctx, _root) =
-        DecodeContext::from_root_bytes(bytes, &arena, &DecodePolicy::desktop()).expect("context");
-    let mut reader = Reader::new(&ctx, bytes, 0, HashMap::new(), 0, Some(19000));
-    let value = super::compprofile(&mut reader).expect("component profile");
-    (value, reader.p)
+    read_with(bytes, Some(19000), |reader| {
+        let value = super::compprofile(reader).expect("component profile");
+        (value, reader.p)
+    })
 }
 
 /// Twelve zero bytes, i32 `-1` and the identifier `0x12c5`.

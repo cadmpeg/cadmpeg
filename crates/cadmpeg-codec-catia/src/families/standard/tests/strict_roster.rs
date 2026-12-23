@@ -24,34 +24,30 @@ fn assert_strict_rejection(bytes: &[u8]) {
     );
 }
 
-#[test]
-fn strict_roster_rejects_nonfinite_bounds() {
+/// Every surface kind is refused when the `word`th float of its bounds is `value`.
+#[track_caller]
+fn assert_bounds_word_rejected(word: usize, value: f32) {
     for (kind, parameter_length) in SURFACES {
         let mut bytes = analytic_record(kind, parameter_length);
-        let bounds = usize::from(parameter_length) + 6;
-        bytes[bounds..bounds + 4].copy_from_slice(&f32::NAN.to_le_bytes());
+        let at = usize::from(parameter_length) + 6 + 4 * word;
+        bytes[at..at + 4].copy_from_slice(&value.to_le_bytes());
         assert_strict_rejection(&bytes);
     }
+}
+
+#[test]
+fn strict_roster_rejects_nonfinite_bounds() {
+    assert_bounds_word_rejected(0, f32::NAN);
 }
 
 #[test]
 fn strict_roster_rejects_negative_extents() {
-    for (kind, parameter_length) in SURFACES {
-        let mut bytes = analytic_record(kind, parameter_length);
-        let extent = usize::from(parameter_length) + 6 + 12;
-        bytes[extent..extent + 4].copy_from_slice(&(-1.0f32).to_le_bytes());
-        assert_strict_rejection(&bytes);
-    }
+    assert_bounds_word_rejected(3, -1.0);
 }
 
 #[test]
 fn strict_roster_rejects_noncontaining_sphere() {
-    for (kind, parameter_length) in SURFACES {
-        let mut bytes = analytic_record(kind, parameter_length);
-        let bounds = usize::from(parameter_length) + 6;
-        bytes[bounds..bounds + 4].copy_from_slice(&1.0f32.to_le_bytes());
-        assert_strict_rejection(&bytes);
-    }
+    assert_bounds_word_rejected(0, 1.0);
 }
 
 #[test]

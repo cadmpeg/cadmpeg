@@ -26,30 +26,10 @@ fn standard_empty_vertex_population_creates_no_owner_or_annotations() {
 
 #[test]
 fn standard_surface_entity_limit_refuses_before_first_surface_append() {
-    let bytes = crate::test_support::test_container::standard_catpart();
-    let scan = crate::test_support::with_service_context(|ctx| {
-        crate::container::scan_bytes(ctx, bytes.clone())
-    })
-    .expect("scan the container");
-    let arena = cadmpeg_core::decode::DecodeArena::new();
-    let mut policy = cadmpeg_core::decode::DecodePolicy::service();
-    policy.limits.max_entities = 1;
-    let (ctx, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes(&bytes, &arena, &policy)
-        .expect("standard fixture fits the input-byte limit");
-    let result = crate::families::standard::decode::try_decode_standard(
-        &ctx,
-        &scan,
-        &mut crate::nurbs::LaneRefusals::new(),
+    super::super::assert_standard_entity_refusal(
+        &crate::test_support::test_container::standard_catpart(),
+        1,
     );
-    let Err(cadmpeg_core::CodecError::ResourceLimit(limit)) = result else {
-        panic!("first standard surface must exceed the entity limit");
-    };
-    assert_eq!(
-        limit.dimension,
-        cadmpeg_core::decode::ResourceDimension::Entities
-    );
-    assert_eq!(limit.used, 1);
-    assert_eq!(limit.operation, "admit CATIA family model entity");
 }
 
 #[test]

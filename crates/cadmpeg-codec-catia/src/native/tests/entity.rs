@@ -12,8 +12,7 @@ use std::io::Cursor;
 
 use cadmpeg_ir::codec::{Codec, DecodeOptions};
 
-use crate::test_support::test_bytes::be32;
-use crate::test_support::test_container::standard_catpart;
+use crate::test_support::test_container::standard_catpart_with_outer_body;
 use crate::test_support::test_object_graph::{
     catalog_stream, entity_backed_object_graph, entity_table_record_with_definition_and_value,
     entity_table_record_with_value, inline_object_graph_record, object_graph_from_records,
@@ -218,10 +217,7 @@ fn native_namespace_retains_and_validates_complete_entity_reference_signatures()
     assert_eq!(signature.signature(), "2(E)");
     assert_eq!(signature.signature_offset(), 12);
 
-    let mut file = standard_catpart();
-    file.splice(16..16, bytes.clone());
-    let file_len = u32::try_from(file.len()).expect("bounded CATPart fixture");
-    file[8..12].copy_from_slice(&be32(file_len));
+    let file = standard_catpart_with_outer_body(bytes.clone());
     let decoded = CatiaCodec
         .decode(&mut Cursor::new(file), &DecodeOptions::default())
         .expect("decode reference signatures");

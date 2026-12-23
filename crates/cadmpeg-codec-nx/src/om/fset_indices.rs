@@ -144,6 +144,7 @@ impl FsetIndexLane {
 mod tests {
     use super::{prefix, FsetIndexLane, FsetIndexValues};
     use crate::om::operation_record::OperationPayload;
+    use crate::test_support::test_bytes::with_byte;
 
     fn payload(lane: &[u8]) -> Vec<u8> {
         let mut bytes = vec![49];
@@ -188,9 +189,8 @@ mod tests {
         let good = payload(&[1, 3, 0x85, 0x17, 94, 0, 3, 0]);
         crate::test_support::with_decode_context(|_ctx| {
             for (offset, value) in [(0, 0), (1, 1), (22, 4), (23, 0xff), (28, 1)] {
-                let mut bytes = good.clone();
-                bytes[offset] = value;
-                let record = OperationPayload::new(&bytes, 100, "FSET").unwrap();
+                let edited = with_byte(&good, offset, value);
+                let record = OperationPayload::new(&edited, 100, "FSET").unwrap();
                 assert!(FsetIndexLane::read(record, 200).unwrap().is_none());
             }
             let record = OperationPayload::new(&good[..28], 100, "FSET").unwrap();

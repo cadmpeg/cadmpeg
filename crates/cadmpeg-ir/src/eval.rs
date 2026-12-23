@@ -93,6 +93,7 @@ mod test_support;
 use admission::EvaluationRefusal;
 use analytic_partials::{analytic_surface_partials, analytic_surface_second_partials};
 use basis::fill_bspline_basis;
+pub use basis::{bspline_span_counting, differentiate_window_const};
 use contact_track::{variable_blend_contact_track, ContactTrack, TrackOrder};
 use depth::{ModelEvaluationDepthGuard, ModelEvaluationIdentity};
 use jet_section::rolling_ball_jet_section;
@@ -1423,10 +1424,17 @@ fn offset(base: Point3, terms: &[(f64, Vector3)]) -> Point3 {
     )
 }
 
-/// One coordinate of [`offset`] through `product_sum`.
+/// [`offset_coordinate`] kept out of line from [`offset`], whose f64 pass
+/// settles almost every coordinate.
 #[cold]
 #[inline(never)]
 fn summed_offset(base: f64, terms: &[(f64, Vector3)], component: fn(&Vector3) -> f64) -> f64 {
+    offset_coordinate(base, terms, component)
+}
+
+/// One coordinate of `base + Σ factorᵢ · directionᵢ` through `product_sum`.
+#[inline]
+fn offset_coordinate<V>(base: f64, terms: &[(f64, V)], component: fn(&V) -> f64) -> f64 {
     match crate::math::sum::product_sum(
         std::iter::once(Some([1.0, base])).chain(
             terms
@@ -1718,6 +1726,15 @@ pub(crate) fn bounded_curve_domain(curve: &crate::geometry::Curve) -> Option<[f6
     }
 }
 
+/// The knots at index `degree` and at index `pole_count`, which bound the
+/// domain of a NURBS carrier. `None` when the knot vector holds neither; the
+/// pair is not checked to increase.
+#[must_use]
+pub fn nurbs_domain_knots(degree: u32, knots: &[f64], pole_count: usize) -> Option<[f64; 2]> {
+    let degree = usize::try_from(degree).ok()?;
+    Some([*knots.get(degree)?, *knots.get(pole_count)?])
+}
+
 /// Effective knot domain of a structurally evaluable NURBS curve.
 pub fn nurbs_curve_parameter_domain(
     curve: &NurbsCurve,
@@ -1745,7 +1762,9 @@ pub fn nurbs_pcurve_parameter_domain(
     crate::topology::IncreasingParameterInterval::new([lower, upper])
 }
 
-const NURBS_SEARCH_MAX_INTERVALS: usize = 512;
+/// The most knot intervals that one curve or surface parameter search visits.
+// resource-cap: MAX_NURBS_SEARCH_INTERVALS = 4
+pub const MAX_NURBS_SEARCH_INTERVALS: usize = 512;
 const MODEL_CURVE_PARAMETER_SEARCH_MAX_NEWTON_ITERATIONS: usize = 12;
 
 #[derive(Clone, Copy)]
@@ -1874,7 +1893,7 @@ fn nurbs_curve_parameter_near_point_with_nonnegative_tolerance(
         let mut examined = 0usize;
         while let Some([start, end]) = intervals.pop() {
             examined += 1;
-            if examined > NURBS_SEARCH_MAX_INTERVALS {
+            if examined > MAX_NURBS_SEARCH_INTERVALS {
                 return Ok(None);
             }
             let middle = start.midpoint(end);
@@ -2037,7 +2056,9 @@ fn validated_nurbs_curve_weights(curve: &NurbsCurve) -> Option<ValidatedNurbsWei
     Some(ValidatedNurbsWeights::Rational(weights))
 }
 
-fn nurbs_curve_speed_bound_about(curve: &NurbsCurve, origin: Point3) -> Option<FiniteReal> {
+/// Speed bound of a structurally valid rational NURBS curve, with the control
+/// points taken relative to `origin`.
+pub fn nurbs_curve_speed_bound_about(curve: &NurbsCurve, origin: Point3) -> Option<FiniteReal> {
     speed_bound_by(
         curve.degree(),
         curve.knots(),
@@ -2053,7 +2074,9 @@ fn nurbs_curve_speed_bound_about(curve: &NurbsCurve, origin: Point3) -> Option<F
     )
 }
 
-fn interval_distance_to_parameter(interval: [FiniteReal; 2], parameter: FiniteReal) -> f64 {
+/// The distance from `parameter` to `interval`; zero inside it.
+#[must_use]
+pub fn interval_distance_to_parameter(interval: [FiniteReal; 2], parameter: FiniteReal) -> f64 {
     let [lower, upper] = interval.map(FiniteReal::get);
     let parameter = parameter.get();
     if parameter < lower {
@@ -2095,7 +2118,12 @@ impl Ord for SearchInterval {
 }
 
 /// Retain only the nearest knot intervals that the bounded search can visit.
-fn bounded_nearest_intervals(boundaries: &[FiniteReal], seed: FiniteReal) -> Vec<[FiniteReal; 2]> {
+/// The nearest interval is last.
+#[must_use]
+pub fn bounded_nearest_intervals(
+    boundaries: &[FiniteReal],
+    seed: FiniteReal,
+) -> Vec<[FiniteReal; 2]> {
     let mut nearest = BinaryHeap::new();
     for pair in boundaries.windows(2) {
         if pair[0] >= pair[1] {
@@ -2105,7 +2133,7 @@ fn bounded_nearest_intervals(boundaries: &[FiniteReal], seed: FiniteReal) -> Vec
             bounds: [pair[0], pair[1]],
             distance: interval_distance_to_parameter([pair[0], pair[1]], seed),
         };
-        if nearest.len() < NURBS_SEARCH_MAX_INTERVALS {
+        if nearest.len() < MAX_NURBS_SEARCH_INTERVALS {
             nearest.push(candidate);
         } else if let Some(mut farthest) = nearest.peek_mut() {
             if candidate < *farthest {
@@ -2133,7 +2161,7 @@ fn bounded_tail_intervals(boundaries: &[f64]) -> PcurveIntervals {
     let mut truncated = false;
     for pair in boundaries.windows(2).rev() {
         if pair[0] < pair[1] {
-            if intervals.len() == NURBS_SEARCH_MAX_INTERVALS {
+            if intervals.len() == MAX_NURBS_SEARCH_INTERVALS {
                 truncated = true;
                 break;
             }
@@ -2149,15 +2177,23 @@ fn bounded_tail_intervals(boundaries: &[f64]) -> PcurveIntervals {
     }
 }
 
+/// What [`nearest_boundary_witness`] finds.
 #[derive(Debug, PartialEq)]
-enum BoundaryWitness {
+pub enum BoundaryWitness {
+    /// The distance of a boundary is not evaluable.
     Invalid,
+    /// No boundary lies within the tolerance.
     NoMatch,
+    /// The admissible boundary nearest the seed.
     Found(FiniteReal),
 }
 
 /// Find the nearest admissible distinct boundary without cloning and sorting knots.
-fn nearest_boundary_witness<F>(
+///
+/// # Errors
+///
+/// Returns the refusal of `distance`.
+pub fn nearest_boundary_witness<F>(
     boundaries: &[FiniteReal],
     seed: FiniteReal,
     tolerance: f64,
@@ -2697,7 +2733,7 @@ pub fn nurbs_pcurve_contains_point(
             .windows(2)
             .filter(|pair| pair[0] < pair[1])
             .count();
-        return (spans > 0 && spans <= NURBS_SEARCH_MAX_INTERVALS).then_some(false);
+        return (spans > 0 && spans <= MAX_NURBS_SEARCH_INTERVALS).then_some(false);
     }
     let speed_bound = speed_bound_by(
         degree,
@@ -2719,7 +2755,7 @@ pub fn nurbs_pcurve_contains_point(
             break;
         };
         examined += 1;
-        if examined > NURBS_SEARCH_MAX_INTERVALS {
+        if examined > MAX_NURBS_SEARCH_INTERVALS {
             return None;
         }
         let middle = start.midpoint(end);
@@ -3265,9 +3301,9 @@ pub fn nurbs_surface_partials<'ctx, 'arena: 'ctx>(
     u_at: f64,
     v_at: f64,
 ) -> Result<SurfacePartials<FinitePoint3, FiniteVector3>, EvaluationFailure<Point3>> {
-    let scratch = decode::Scratch::new(admission);
-    let result = (|| nurbs_surface_first_order(&scratch, surface, u_at, v_at)?.partials())();
-    scratch.settle(result)
+    decode::Scratch::evaluate(admission, |scratch| {
+        nurbs_surface_first_order(scratch, surface, u_at, v_at)?.partials()
+    })
 }
 
 /// [`nurbs_surface_partials`] reusing and updating a caller-supplied NURBS
@@ -3279,11 +3315,9 @@ pub fn nurbs_surface_partials_with_hint<'ctx, 'arena: 'ctx>(
     v_at: f64,
     span_hint: &mut Option<[usize; 2]>,
 ) -> Result<SurfacePartials<FinitePoint3, FiniteVector3>, EvaluationFailure<Point3>> {
-    let scratch = decode::Scratch::new(admission);
-    let result = (|| {
-        nurbs_surface_first_order_with_hint(&scratch, surface, u_at, v_at, span_hint)?.partials()
-    })();
-    scratch.settle(result)
+    decode::Scratch::evaluate(admission, |scratch| {
+        nurbs_surface_first_order_with_hint(scratch, surface, u_at, v_at, span_hint)?.partials()
+    })
 }
 
 /// Evaluate a tensor-product NURBS surface's point and first partials (within
@@ -3297,9 +3331,9 @@ pub fn nurbs_surface_foot_jet_with_hint<'ctx, 'arena: 'ctx>(
     v_at: f64,
     span_hint: &mut Option<[usize; 2]>,
 ) -> Result<SurfaceFootJet<FinitePoint3, FiniteVector3>, EvaluationFailure<Point3>> {
-    let scratch = decode::Scratch::new(admission);
-    let result = nurbs_surface_foot_jet_local_with_hint(&scratch, surface, u_at, v_at, span_hint);
-    scratch.settle(result)
+    decode::Scratch::evaluate(admission, |scratch| {
+        nurbs_surface_foot_jet_local_with_hint(scratch, surface, u_at, v_at, span_hint)
+    })
 }
 
 /// Evaluate a tensor-product NURBS surface and its exact rational first and
@@ -3328,11 +3362,9 @@ pub fn nurbs_surface_second_partials_with_hint<'ctx, 'arena: 'ctx>(
     v_at: f64,
     span_hint: &mut Option<[usize; 2]>,
 ) -> Result<SurfaceSecondPartials<FinitePoint3, FiniteVector3>, EvaluationFailure<Point3>> {
-    let scratch = decode::Scratch::new(admission);
-    let result = (|| {
-        nurbs_surface_jet_with_hint(&scratch, surface, u_at, v_at, span_hint)?.second_partials()
-    })();
-    scratch.settle(result)
+    decode::Scratch::evaluate(admission, |scratch| {
+        nurbs_surface_jet_with_hint(scratch, surface, u_at, v_at, span_hint)?.second_partials()
+    })
 }
 
 fn nurbs_surface_partials_evaluation_cost(surface: &NurbsSurface) -> Option<usize> {
@@ -3394,9 +3426,9 @@ pub fn curve_tangent_solved<'ctx, 'arena: 'ctx>(
     geometry: &SolvedCurveGeometry,
     t: f64,
 ) -> Result<FiniteVector3, EvaluationFailure<()>> {
-    let scratch = decode::Scratch::new(admission);
-    let result = curve_derivative_evaluation(&scratch, geometry, t, CurveDerivative::First);
-    scratch.settle(result)
+    decode::Scratch::evaluate(admission, |scratch| {
+        curve_derivative_evaluation(scratch, geometry, t, CurveDerivative::First)
+    })
 }
 
 /// Evaluate the exact second derivative of a directly stored curve, or report
@@ -3406,9 +3438,9 @@ pub fn curve_second_derivative_solved<'ctx, 'arena: 'ctx>(
     geometry: &SolvedCurveGeometry,
     t: f64,
 ) -> Result<FiniteVector3, EvaluationFailure<()>> {
-    let scratch = decode::Scratch::new(admission);
-    let result = curve_derivative_evaluation(&scratch, geometry, t, CurveDerivative::Second);
-    scratch.settle(result)
+    decode::Scratch::evaluate(admission, |scratch| {
+        curve_derivative_evaluation(scratch, geometry, t, CurveDerivative::Second)
+    })
 }
 
 fn nurbs_curve_evaluation_cost(curve: &NurbsCurve) -> Option<usize> {
@@ -6186,9 +6218,9 @@ pub fn surface_partials_solved<'ctx, 'arena: 'ctx>(
     u: f64,
     v: f64,
 ) -> Result<SurfacePartials<FinitePoint3, FiniteVector3>, EvaluationFailure<Point3>> {
-    let scratch = decode::Scratch::new(admission);
-    let result = (|| surface_first_order_solved(&scratch, geometry, u, v)?.partials())();
-    scratch.settle(result)
+    decode::Scratch::evaluate(admission, |scratch| {
+        surface_first_order_solved(scratch, geometry, u, v)?.partials()
+    })
 }
 
 /// The raw point of an analytic surface at `(u, v)`, or none for a carrier
@@ -6421,9 +6453,9 @@ pub fn surface_second_partials_solved<'ctx, 'arena: 'ctx>(
     u: f64,
     v: f64,
 ) -> Result<SurfaceSecondPartials<FinitePoint3, FiniteVector3>, EvaluationFailure<Point3>> {
-    let scratch = decode::Scratch::new(admission);
-    let result = (|| surface_jet_solved(&scratch, geometry, u, v)?.second_partials())();
-    scratch.settle(result)
+    decode::Scratch::evaluate(admission, |scratch| {
+        surface_jet_solved(scratch, geometry, u, v)?.second_partials()
+    })
 }
 
 /// Evaluate a surface carrier against the caller's index of its model, which
@@ -7823,6 +7855,30 @@ fn circular_arc_first_order(
     })
 }
 
+/// The rounded chamfer's result, or the circular section's where the chamfer
+/// route states none.
+fn either_cross_section<T, R>(
+    ruled: Result<T, EvaluationFailure<R>>,
+    circular: impl FnOnce() -> Result<T, EvaluationFailure<R>>,
+) -> Result<T, EvaluationFailure<R>> {
+    match ruled {
+        Ok(value) => Ok(value),
+        Err(EvaluationFailure::WorkExhausted) => Err(EvaluationFailure::WorkExhausted),
+        Err(EvaluationFailure::ResourceLimit(limit)) => {
+            Err(EvaluationFailure::ResourceLimit(limit))
+        }
+        // The routes need different cross sections, so at most one reaches
+        // past its structure: its failure outside the finite range is the
+        // evaluation's.
+        Err(ruled) => circular().map_err(|circular| match ruled {
+            EvaluationFailure::NonFinite(_) => ruled,
+            EvaluationFailure::NoValue => circular,
+            EvaluationFailure::WorkExhausted => EvaluationFailure::WorkExhausted,
+            EvaluationFailure::ResourceLimit(limit) => EvaluationFailure::ResourceLimit(limit),
+        }),
+    }
+}
+
 /// The point of a variable blend: the zero-radius rounded chamfer's, or the
 /// circular section's.
 fn cacheless_variable_blend_point(
@@ -7832,24 +7888,11 @@ fn cacheless_variable_blend_point(
     u: f64,
     v: f64,
 ) -> Result<Point3, EvaluationFailure<Point3>> {
-    match cacheless_ruled_variable_blend_point(admission, index, payload, u, v) {
-        Ok(point) => Ok(point),
-        Err(EvaluationFailure::WorkExhausted) => Err(EvaluationFailure::WorkExhausted),
-        Err(EvaluationFailure::ResourceLimit(limit)) => {
-            Err(EvaluationFailure::ResourceLimit(limit))
-        }
-        // The routes need different cross sections, so at most one reaches
-        // past its structure: its failure outside the finite range is the
-        // evaluation's.
-        Err(ruled) => cacheless_circular_variable_blend_point(admission, index, payload, u, v)
-            .map_err(|circular| match ruled {
-                EvaluationFailure::NonFinite(()) => ruled,
-                EvaluationFailure::NoValue => circular,
-                EvaluationFailure::WorkExhausted => EvaluationFailure::WorkExhausted,
-                EvaluationFailure::ResourceLimit(limit) => EvaluationFailure::ResourceLimit(limit),
-            })
-            .map_err(|failure| failure.map(|()| UNREACHED_POINT)),
-    }
+    either_cross_section(
+        cacheless_ruled_variable_blend_point(admission, index, payload, u, v),
+        || cacheless_circular_variable_blend_point(admission, index, payload, u, v),
+    )
+    .map_err(|failure| failure.map(|()| UNREACHED_POINT))
 }
 
 /// The point and first partials of a variable blend: the zero-radius rounded
@@ -7861,25 +7904,10 @@ fn cacheless_variable_blend_first_order(
     u: f64,
     v: f64,
 ) -> Result<SurfaceFirstOrder, EvaluationFailure<Point3>> {
-    match cacheless_ruled_variable_blend_first_order(admission, index, payload, u, v) {
-        Ok(order) => Ok(order),
-        Err(EvaluationFailure::WorkExhausted) => Err(EvaluationFailure::WorkExhausted),
-        Err(EvaluationFailure::ResourceLimit(limit)) => {
-            Err(EvaluationFailure::ResourceLimit(limit))
-        }
-        // The routes need different cross sections, so at most one reaches
-        // past its structure: its failure outside the finite range is the
-        // evaluation's.
-        Err(ruled) => cacheless_circular_variable_blend_first_order(
-            admission, index, payload, u, v,
-        )
-        .map_err(|circular| match ruled {
-            EvaluationFailure::NonFinite(_) => ruled,
-            EvaluationFailure::NoValue => circular,
-            EvaluationFailure::WorkExhausted => EvaluationFailure::WorkExhausted,
-            EvaluationFailure::ResourceLimit(limit) => EvaluationFailure::ResourceLimit(limit),
-        }),
-    }
+    either_cross_section(
+        cacheless_ruled_variable_blend_first_order(admission, index, payload, u, v),
+        || cacheless_circular_variable_blend_first_order(admission, index, payload, u, v),
+    )
 }
 
 /// The jet of a ruled surface between two model curves, or why its point
@@ -8626,6 +8654,23 @@ fn vector_sum(terms: &[(f64, Vector3)]) -> Vector3 {
     Vector3::new(point.x, point.y, point.z)
 }
 
+/// [`pcurve_uv_differential`] at a finite `t`, refused where the evaluation
+/// recorded a refusal.
+fn admitted_pcurve_evaluation(
+    scratch: &decode::Scratch<'_, '_>,
+    geometry: &PcurveGeometry,
+    t: f64,
+    order: PcurveOrder,
+) -> Result<PcurveEvaluation, EvaluationFailure<Point2>> {
+    let t = FiniteReal::new(t).ok_or(EvaluationFailure::NoValue)?;
+    let evaluated =
+        pcurve_uv_differential(scratch, geometry, t, order).ok_or(EvaluationFailure::NoValue)?;
+    match evaluated.refusal {
+        Some(refusal) => Err(refusal.into()),
+        None => Ok(evaluated),
+    }
+}
+
 /// Evaluate the exact first derivative of a directly stored pcurve.
 ///
 /// The derivative is finite only where the carrier's evaluation is: an
@@ -8638,17 +8683,9 @@ pub fn pcurve_tangent<'ctx, 'arena: 'ctx>(
     geometry: &PcurveGeometry,
     t: f64,
 ) -> Result<FinitePoint2, EvaluationFailure<Point2>> {
-    let scratch = decode::Scratch::new(admission);
-    let result = (|| {
-        let t = FiniteReal::new(t).ok_or(EvaluationFailure::NoValue)?;
-        let evaluated = pcurve_uv_differential(&scratch, geometry, t, PcurveOrder::Differential)
-            .ok_or(EvaluationFailure::NoValue)?;
-        if let Some(refusal) = evaluated.refusal {
-            return Err(refusal.into());
-        }
-        evaluated.tangent
-    })();
-    scratch.settle(result)
+    decode::Scratch::evaluate(admission, |scratch| {
+        admitted_pcurve_evaluation(scratch, geometry, t, PcurveOrder::Differential)?.tangent
+    })
 }
 
 /// A pcurve's point and first derivative at one parameter, each with its own
@@ -8673,15 +8710,7 @@ pub fn pcurve_point_and_tangent<'ctx, 'arena: 'ctx>(
     t: f64,
 ) -> PcurvePointTangent {
     let scratch = decode::Scratch::new(admission);
-    let evaluated = (|| {
-        let t = FiniteReal::new(t).ok_or(EvaluationFailure::NoValue)?;
-        let evaluated = pcurve_uv_differential(&scratch, geometry, t, PcurveOrder::Differential)
-            .ok_or(EvaluationFailure::NoValue)?;
-        match evaluated.refusal {
-            Some(refusal) => Err(refusal.into()),
-            None => Ok(evaluated),
-        }
-    })();
+    let evaluated = admitted_pcurve_evaluation(&scratch, geometry, t, PcurveOrder::Differential);
     let (point, tangent) = match evaluated {
         Ok(evaluated) => (
             evaluated.point.map_err(EvaluationFailure::NonFinite),
@@ -9656,20 +9685,10 @@ fn states_pcurve_acceleration(geometry: &PcurveGeometry) -> bool {
 }
 
 fn offset2(base: Point2, terms: &[(f64, Point2)]) -> Point2 {
-    let coordinate = |base: f64, component: fn(&Point2) -> f64| match crate::math::sum::product_sum(
-        std::iter::once(Some([1.0, base])).chain(
-            terms
-                .iter()
-                .map(|(factor, vector)| Some([*factor, component(vector)])),
-        ),
-    ) {
-        crate::math::sum::ProductSum::Value(value) => {
-            value.finite().map_or(f64::NAN, FiniteReal::get)
-        }
-        crate::math::sum::ProductSum::Zero => 0.0,
-        crate::math::sum::ProductSum::Undefined => f64::NAN,
-    };
-    Point2::new(coordinate(base.u, |p| p.u), coordinate(base.v, |p| p.v))
+    Point2::new(
+        offset_coordinate(base.u, terms, |p| p.u),
+        offset_coordinate(base.v, terms, |p| p.v),
+    )
 }
 
 /// Whether a test asks each evaluation step to charge as it goes, so that
@@ -9695,16 +9714,10 @@ pub fn curve_second_derivative<'ctx, 'arena: 'ctx>(
     geometry: &CurveGeometry,
     t: f64,
 ) -> Result<FiniteVector3, EvaluationFailure<()>> {
-    let scratch = decode::Scratch::new(admission);
-    let result = (|| {
-        curve_derivative_evaluation(
-            &scratch,
-            geometry.solved().ok_or(EvaluationFailure::NoValue)?,
-            t,
-            CurveDerivative::Second,
-        )
-    })();
-    scratch.settle(result)
+    decode::Scratch::evaluate(admission, |scratch| {
+        let geometry = geometry.solved().ok_or(EvaluationFailure::NoValue)?;
+        curve_derivative_evaluation(scratch, geometry, t, CurveDerivative::Second)
+    })
 }
 
 /// Evaluate the first partial derivatives of a surface carrier, or report
@@ -9716,17 +9729,10 @@ pub fn surface_partials<'ctx, 'arena: 'ctx>(
     u: f64,
     v: f64,
 ) -> Result<SurfacePartials<FinitePoint3, FiniteVector3>, EvaluationFailure<Point3>> {
-    let scratch = decode::Scratch::new(admission);
-    let result = (|| {
-        surface_first_order_solved(
-            &scratch,
-            geometry.solved().ok_or(EvaluationFailure::NoValue)?,
-            u,
-            v,
-        )?
-        .partials()
-    })();
-    scratch.settle(result)
+    decode::Scratch::evaluate(admission, |scratch| {
+        let geometry = geometry.solved().ok_or(EvaluationFailure::NoValue)?;
+        surface_first_order_solved(scratch, geometry, u, v)?.partials()
+    })
 }
 
 /// Evaluate the second partial derivatives of a surface carrier, or report
@@ -9738,17 +9744,10 @@ pub fn surface_second_partials<'ctx, 'arena: 'ctx>(
     u: f64,
     v: f64,
 ) -> Result<SurfaceSecondPartials<FinitePoint3, FiniteVector3>, EvaluationFailure<Point3>> {
-    let scratch = decode::Scratch::new(admission);
-    let result = (|| {
-        surface_jet_solved(
-            &scratch,
-            geometry.solved().ok_or(EvaluationFailure::NoValue)?,
-            u,
-            v,
-        )?
-        .second_partials()
-    })();
-    scratch.settle(result)
+    decode::Scratch::evaluate(admission, |scratch| {
+        let geometry = geometry.solved().ok_or(EvaluationFailure::NoValue)?;
+        surface_jet_solved(scratch, geometry, u, v)?.second_partials()
+    })
 }
 
 /// Analytic surface parameters of the point on a surface carrier.
@@ -9767,16 +9766,10 @@ fn surface_first_order<'ctx, 'arena: 'ctx>(
     u: f64,
     v: f64,
 ) -> Result<SurfaceFirstOrder, EvaluationFailure<Point3>> {
-    let scratch = decode::Scratch::new(admission);
-    let result = (|| {
-        surface_first_order_solved(
-            &scratch,
-            geometry.solved().ok_or(EvaluationFailure::NoValue)?,
-            u,
-            v,
-        )
-    })();
-    scratch.settle(result)
+    decode::Scratch::evaluate(admission, |scratch| {
+        let geometry = geometry.solved().ok_or(EvaluationFailure::NoValue)?;
+        surface_first_order_solved(scratch, geometry, u, v)
+    })
 }
 
 /// [`surface_jet_solved`] of a surface carrier's solved geometry. A
@@ -9787,16 +9780,10 @@ fn surface_jet<'ctx, 'arena: 'ctx>(
     u: f64,
     v: f64,
 ) -> Result<SurfaceJet, EvaluationFailure<Point3>> {
-    let scratch = decode::Scratch::new(admission);
-    let result = (|| {
-        surface_jet_solved(
-            &scratch,
-            geometry.solved().ok_or(EvaluationFailure::NoValue)?,
-            u,
-            v,
-        )
-    })();
-    scratch.settle(result)
+    decode::Scratch::evaluate(admission, |scratch| {
+        let geometry = geometry.solved().ok_or(EvaluationFailure::NoValue)?;
+        surface_jet_solved(scratch, geometry, u, v)
+    })
 }
 
 #[cfg(test)]
