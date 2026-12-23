@@ -18,6 +18,7 @@ fn candidate(brep: &str, slot: i64) -> SketchDerivationResolvedSource {
         brep_source: Some(brep.to_owned()),
         entity_kind: SketchDerivationEntityKind::Face,
         slot,
+        history_assumed: false,
     }
 }
 
@@ -27,6 +28,24 @@ fn run_resolve_with_model(
     occurrence_records: Vec<u32>,
     transform: Option<cadmpeg_ir::transform::Transform>,
 ) -> Option<Vec<EntityRef>> {
+    resolve_with_losses(
+        live_faces,
+        (None, candidates),
+        occurrence_records,
+        transform,
+    )
+    .0
+}
+
+fn resolve_with_losses(
+    live_faces: &[&str],
+    (resolved_source, candidates): (
+        Option<SketchDerivationResolvedSource>,
+        Vec<SketchDerivationResolvedSource>,
+    ),
+    occurrence_records: Vec<u32>,
+    transform: Option<cadmpeg_ir::transform::Transform>,
+) -> (Option<Vec<EntityRef>>, Vec<LossNote>) {
     let sketch_id = SketchId::mint("f3d:model:sketch#1").unwrap();
     let f1 = FeatureId::mint("f3d:model:feature#1").unwrap();
     let f2 = FeatureId::mint("f3d:model:feature#2").unwrap();
@@ -159,7 +178,7 @@ fn run_resolve_with_model(
         sketch_reference: SCOPE,
         source_reference: 200,
         results: vec![Some(1)],
-        resolved_source: None,
+        resolved_source,
         resolved_sketch_source: None,
         sibling_candidates: candidates,
         sibling_occurrence_records: occurrence_records,
@@ -188,7 +207,7 @@ fn run_resolve_with_model(
     let Picks::Named(members) = &drv.source.picks else {
         panic!("expected named");
     };
-    members.as_slice()[0].resolved.clone()
+    (members.as_slice()[0].resolved.clone(), losses)
 }
 
 fn run_resolve(
@@ -229,4 +248,37 @@ fn sibling_candidates_bind_unique_live_and_reject_ambiguous_or_dead() {
         run_resolve_with_model(&[c_live, c_dead], cands, vec![300], Some(rot_tx)),
         None
     );
+}
+
+#[test]
+fn an_assumed_history_keeps_the_source_and_reports_it() {
+    let live = "f3d:brep/live.smbh/brep:entity#448";
+    let expected = Some(vec![EntityRef::Face(FaceId::mint(live).unwrap())]);
+    for history_assumed in [false, true] {
+        let source = |brep, slot| SketchDerivationResolvedSource {
+            history_assumed,
+            ..candidate(brep, slot)
+        };
+        let one = (Some(source("live.smbh", 448)), Vec::new());
+        let several = (
+            None,
+            vec![source("live.smbh", 448), source("dead.smbh", 1062)],
+        );
+        for sources in [one, several] {
+            let (resolved, losses) = resolve_with_losses(&[live], sources, Vec::new(), None);
+            assert_eq!(resolved, expected);
+            let code = F3dLossCode::DesignSketchDerivationHistoryAssumed.kind();
+            let assumed: Vec<_> = losses.iter().filter(|loss| loss.code == code).collect();
+            assert_eq!(assumed.len(), usize::from(history_assumed));
+            assert!(assumed
+                .iter()
+                .all(|loss| loss.message.starts_with("sketch f3d:model:sketch#1: ")));
+        }
+        let dead = (Some(source("dead.smbh", 1062)), Vec::new());
+        let (resolved, losses) = resolve_with_losses(&[live], dead, Vec::new(), None);
+        assert_eq!(resolved, None);
+        assert!(losses
+            .iter()
+            .all(|loss| loss.code != F3dLossCode::DesignSketchDerivationHistoryAssumed.kind()));
+    }
 }
