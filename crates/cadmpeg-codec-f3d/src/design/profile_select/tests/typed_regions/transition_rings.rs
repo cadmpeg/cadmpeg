@@ -2,10 +2,12 @@
 //! Region selections whose Extrude also has a group that shows whole loops.
 
 use super::*;
+use crate::design::profile_select::tests::after_state_picks::rectangle_cap;
 use crate::design::profile_select::{
     bind_extrude_profile_selections, ExtrudeBindInputs, SketchCurveSelectionResolution,
 };
 use crate::design::profiles::{PlanarProfileRef, ProfileRef};
+use crate::history_records::AsmHistoricalTopology;
 use crate::loss::F3dLossCode;
 use crate::records::feature::scope::{
     DesignExtrudeScope, DesignParameterScope, DesignScopePayload,
@@ -125,17 +127,19 @@ fn bind_form(
     picks: &[u64],
 ) -> Bound {
     let work = ProfileGeometryWork::new();
-    bind_with_work(&work, form, segments, loops, stored, picks)
+    bind_with_work(&work, form, segments, loops, stored, Some(picks))
 }
 
 /// [`bind_form`] with the work budget that the profiles of the design share.
+/// Without `picks` the scope has no selection group, and the state after the
+/// Extrude has the cap of [`CAPPED_PART`].
 fn bind_with_work(
     work: &ProfileGeometryWork,
     form: Form,
     segments: &[Segment],
     loops: &[&[Segment]],
     stored: Stored<'_>,
-    picks: &[u64],
+    picks: Option<&[u64]>,
 ) -> Bound {
     let placements = [placement()];
     let sketch_id = neutral_sketch_id(&placements[0]);
@@ -209,7 +213,7 @@ fn bind_with_work(
         }
     }))
     .unwrap();
-    let scope = DesignParameterScope::empty(
+    let mut scope = DesignParameterScope::empty(
         "stream:scope#7",
         DesignScopePayload::Extrude(Some(DesignExtrudeScope {
             extrude_profile: (form == Form::Counted).then_some(operand),
@@ -223,6 +227,32 @@ fn bind_with_work(
     } else {
         (Vec::new(), Vec::new())
     };
+    let histories = if picks.is_none() {
+        scope
+            .try_edit(|draft| {
+                draft.frame_length = 124;
+                draft.paired_byte_offset = 124;
+                draft.history_state_id = Some(2);
+                draft.previous_history_state_id = Some(1);
+                draft.previous_history_state_id_offset = Some(78);
+            })
+            .unwrap();
+        let mut topology = AsmHistoricalTopology::default();
+        rectangle_cap(&mut topology, 100, 0.0, 2.0);
+        let mut state = crate::test_support::history::linked_state(2, None);
+        state.1 = Some(topology);
+        vec![crate::test_support::history::history(
+            "stream:history".into(),
+            0,
+            None,
+            false,
+            vec![state],
+        )]
+    } else {
+        Vec::new()
+    };
+    let with_group = picks.is_some();
+    let picks = picks.unwrap_or_default();
     let mut selection_group = selection_group();
     let mut picked = Vec::new();
     if !picks.is_empty() {
@@ -243,7 +273,11 @@ fn bind_with_work(
         bind_extrude_profile_selections(
             std::slice::from_mut(&mut extrusion),
             &ExtrudeBindInputs {
-                groups: &selection_groups,
+                groups: if with_group {
+                    &selection_groups[..]
+                } else {
+                    &[]
+                },
                 members: &picked,
                 sketches: &sketches,
                 curve_resolution: &SketchCurveSelectionResolution {
@@ -261,7 +295,7 @@ fn bind_with_work(
                     entities: &entities,
                     spatial_sketches: &[],
                     spatial_entities: &[],
-                    histories: &[],
+                    histories: &histories,
                     scope_histories: &HashMap::new(),
                     linear_tolerance: 1.0e-7,
                     angular_tolerance: 1.0e-9,
@@ -421,7 +455,7 @@ fn a_closed_ring_replaces_the_whole_loop_without_shared_work() {
         &segments,
         &[&RECTANGLE],
         &[(0, false, &LEFT_PART)],
-        &[],
+        Some(&[]),
     );
     assert!(matches!(
         bound.regions(),
@@ -444,7 +478,7 @@ fn a_ring_that_reaches_its_own_cap_keeps_the_regions_of_the_transition() {
         &segments,
         &[&RECTANGLE],
         PART_TWICE,
-        &[],
+        Some(&[]),
     );
     let ProfileRef::Planar(PlanarProfileRef::SketchProfiles { profiles, .. }) = &bound.profile
     else {
@@ -457,6 +491,35 @@ fn a_ring_that_reaches_its_own_cap_keeps_the_regions_of_the_transition() {
         .losses()
         .iter()
         .any(|loss| loss.code == F3dLossCode::FeatureProfileArrangementCapped.kind()));
+}
+
+/// The part of a rectangle of 4 by 3 left of its divider.
+const CAPPED_PART: [Segment; 6] = [
+    (BOTTOM, (0.0, 0.0), (4.0, 0.0)),
+    (RIGHT, (4.0, 0.0), (4.0, 3.0)),
+    (TOP, (4.0, 3.0), (0.0, 3.0)),
+    (LEFT, (0.0, 3.0), (0.0, 0.0)),
+    (DIVIDER, (2.0, 0.0), (2.0, 3.0)),
+    (UNLISTED, (0.0, 1.5), (2.0, 1.5)),
+];
+
+/// The stored rings state the picked part, so the cap adds no assumption.
+#[test]
+fn a_closed_ring_comes_before_the_cap_of_the_state_after_it() {
+    let work = ProfileGeometryWork::new();
+    let bound = bind_with_work(
+        &work,
+        Form::Counted,
+        &CAPPED_PART,
+        &[&CAPPED_PART[..4]],
+        PART_TWICE,
+        None,
+    );
+    assert!(matches!(
+        bound.regions(),
+        [SketchProfileRegion::Trimmed { .. }]
+    ));
+    assert!(bound.losses.is_empty(), "{:?}", bound.losses);
 }
 
 /// The Sketch lost the divider, and the loop holds every other stored curve.
