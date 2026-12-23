@@ -37,7 +37,7 @@ const TOOL_SKETCH: u16 = 1;
 const TOOL_WORK_PLANE: u16 = 2;
 /// Slot-3 tool value that selects the slot-8 surface-body wrapper.
 const TOOL_SURFACE: u16 = 3;
-/// Slot of the two-body result collection.
+/// Slot of the solid-split result collection.
 const RESULT_SLOT: usize = 9;
 
 pub(crate) const SPLIT_ENUM_TYPE: [u8; 16] = [
@@ -430,7 +430,7 @@ fn charge_assumptions(
             if face::count_assumed(source, index) {
                 charge(
                     Code::FeatureSplitFaceCountAssumed,
-                    "Read every face item and selector of the Split face collection as a selected face.",
+                    "Read every face item of the Split face collection as a selected face.",
                 );
             }
             charge(
@@ -461,12 +461,14 @@ fn charge_assumptions(
             if matches!(tool, super::operation::SplitTool::Sketch { .. }) {
                 charge(Code::FeatureSplitSketchToolAssumed, SKETCH_TOOL);
             }
-            let results = super::slot_property(source, RESULT_SLOT, index);
-            if matches!(
-                results.map(|property| &property.kind),
-                Some(PmDcFeaturePropertyKind::References { items, .. })
-                    if items.references().len() > 2
-            ) {
+            if super::references(
+                source,
+                RESULT_SLOT,
+                PmDcFeatureReferenceFamily::ObjectCollection,
+                index,
+            )
+            .is_some_and(|results| results.references().len() > 2)
+            {
                 charge(
                     Code::FeatureSplitResultCountAssumed,
                     "Read more than two Split result bodies as the pieces of one solid split.",

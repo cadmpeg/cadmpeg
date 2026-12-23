@@ -366,7 +366,7 @@ pub(crate) enum InventorLossCode {
     FeatureSplitSketchToolAssumed,
     /// A solid Split reads more than two result bodies.
     FeatureSplitResultCountAssumed,
-    /// A selected-face Split reads more than one face item or selector.
+    /// A selected-face Split reads more than one face item.
     FeatureSplitFaceCountAssumed,
     /// Selected Split faces retain their historical selector identity.
     FeatureSplitFaceSelectionNative,

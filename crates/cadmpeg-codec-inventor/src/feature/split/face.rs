@@ -113,6 +113,7 @@ pub(super) fn definition<'a>(
         return None;
     }
     let mut distinct_items = HashSet::new();
+    let mut distinct_selectors = HashSet::new();
     for item in items {
         if !distinct_items.insert(item.index()) {
             return None;
@@ -122,9 +123,10 @@ pub(super) fn definition<'a>(
         else {
             return None;
         };
-        if index_references.marker() != 2
-            || index_references.values().is_empty()
-            || index_references.values().contains(&0)
+        let [selector] = index_references.values() else {
+            return None;
+        };
+        if index_references.marker() != 2 || *selector == 0 || !distinct_selectors.insert(*selector)
         {
             return None;
         }
@@ -158,23 +160,10 @@ pub(super) fn definition<'a>(
     })
 }
 
-/// Whether the face collection selects more than one item or selector.
+/// Whether the face collection lists more than one item.
 pub(super) fn count_assumed(source: &PmDcFeature, index: &ProjectionIndex<'_>) -> bool {
-    let token = source.identity.segment_token.as_str();
-    let Some(PmDcFeaturePropertyKind::References { items, .. }) =
-        crate::feature::slot_property(source, 2, index).map(|property| &property.kind)
-    else {
-        return false;
-    };
-    items.references().len() > 1
-        || items.references().iter().any(|item| {
-            matches!(
-                crate::feature::resolve_property(token, item.index(), index)
-                    .map(|property| &property.kind),
-                Some(PmDcFeaturePropertyKind::FaceItem { index_references })
-                    if index_references.values().len() > 1
-            )
-        })
+    crate::feature::references(source, 2, PmDcFeatureReferenceFamily::FaceCollection, index)
+        .is_some_and(|items| items.references().len() > 1)
 }
 
 pub(super) fn controls_assumed(source: &PmDcFeature) -> bool {

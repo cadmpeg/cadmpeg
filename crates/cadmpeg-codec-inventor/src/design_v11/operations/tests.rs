@@ -1861,6 +1861,7 @@ mod pattern_pitches;
 mod pattern_runs;
 mod review;
 mod shell;
+mod split;
 
 #[test]
 fn source_boolean_controls_are_stated_on_the_design_operation() {
