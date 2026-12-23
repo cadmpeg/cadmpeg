@@ -822,22 +822,7 @@ fn an_adjacent_face_without_a_rebuilt_boundary_states_nothing() {
 
 #[test]
 fn an_edge_with_an_omitted_owner_face_states_nothing() {
-    let mut input = input(z());
-    input.surfaces.push(113);
-    add_face(&mut input, 13, &[41], 113);
-    let mut omitted = faces(&[
-        (10, &[30]),
-        (11, &[31]),
-        (12, &[32]),
-        (13, &[32, 33]),
-        (20, &[30, 31, 32]),
-    ]);
-    omitted
-        .coedge_topology
-        .retain(|coedge| coedge.coedge != 130_033);
-    let original = output();
-    omitted.surface_cylinders = original.surface_cylinders;
-    omitted.surface_radii = original.surface_radii;
+    let (input, omitted) = face_13_without_coedge(130_033);
     assert_eq!(
         blends(&input, &omitted),
         None,
@@ -947,6 +932,17 @@ fn a_persistent_face_on_a_new_carrier_states_nothing() {
 
 #[test]
 fn a_neighbour_whose_coedge_row_on_the_blend_edge_is_missing_states_nothing() {
+    let (input, omitted) = face_13_without_coedge(130_032);
+    assert_eq!(
+        blends(&input, &omitted),
+        None,
+        "face 13 lists a coedge on edge 32 without a topology row"
+    );
+}
+
+/// `input(z())` with face 13 on edge 41, and the fillet output in which face
+/// 13 takes edge 32 and coedge `coedge` has no topology row.
+fn face_13_without_coedge(coedge: i64) -> (AsmHistoricalTopology, AsmHistoricalTopology) {
     let mut input = input(z());
     input.surfaces.push(113);
     add_face(&mut input, 13, &[41], 113);
@@ -957,17 +953,11 @@ fn a_neighbour_whose_coedge_row_on_the_blend_edge_is_missing_states_nothing() {
         (13, &[32, 33]),
         (20, &[30, 31, 32]),
     ]);
-    omitted
-        .coedge_topology
-        .retain(|coedge| coedge.coedge != 130_032);
+    omitted.coedge_topology.retain(|row| row.coedge != coedge);
     let original = output();
     omitted.surface_cylinders = original.surface_cylinders;
     omitted.surface_radii = original.surface_radii;
-    assert_eq!(
-        blends(&input, &omitted),
-        None,
-        "face 13 lists a coedge on edge 32 without a topology row"
-    );
+    (input, omitted)
 }
 
 /// Add `face`, bounded by `edges` and bound to `carrier`.

@@ -560,6 +560,54 @@ pub(crate) fn assert_wire_refused<T: serde::de::DeserializeOwned>(wire: &str, fi
     }
 }
 
+/// Reading `wire` as a `T` is refused with an error that contains `fragment`.
+#[track_caller]
+pub(crate) fn assert_value_refused<T: serde::de::DeserializeOwned>(
+    wire: serde_json::Value,
+    fragment: &str,
+) {
+    let Err(error) = cadmpeg_core::serde_erase::json::from_value::<T>(wire.clone()) else {
+        panic!("admitted {wire}");
+    };
+    let error = error.to_string();
+    assert!(
+        error.contains(fragment),
+        "{error:?} does not contain {fragment:?}: {wire}"
+    );
+}
+
+/// `native` keeps `entry`, its one row under `field`, through its JSON form
+/// and through the native arena of the same name.
+#[track_caller]
+pub(crate) fn assert_native_arena_preserves<Row>(
+    native: &crate::native::F3dNative,
+    field: &str,
+    entry: &str,
+) where
+    Row: serde::de::DeserializeOwned + serde::Serialize,
+{
+    let encoded = cadmpeg_core::serde_erase::json::to_string(native).unwrap();
+    assert!(encoded.contains(&format!(r#""{field}":[{entry}]"#)));
+    let decoded: crate::native::F3dNative = serde_json::from_str(&encoded).unwrap();
+    assert_eq!(&decoded, native);
+    let ctx = cadmpeg_core::decode::test_support::service_decode_context();
+    let mut namespace = cadmpeg_ir::NativeNamespace::default();
+    native.store(&ctx, &mut namespace).unwrap();
+    let arena: Vec<Row> = namespace.arena_as(field).unwrap();
+    assert_eq!(
+        cadmpeg_core::serde_erase::json::to_string(&arena).unwrap(),
+        format!("[{entry}]")
+    );
+    assert_eq!(
+        &crate::native::F3dNative::load_inner(
+            &cadmpeg_core::decode::test_support::service_decode_context(),
+            &namespace
+        )
+        .unwrap(),
+        native
+    );
+}
+
 /// The loss codes of `losses`, in order.
 pub(crate) fn loss_codes(
     losses: &[cadmpeg_ir::report::loss::LossNote],

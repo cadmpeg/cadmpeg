@@ -40,8 +40,8 @@ fn current_top_level_manifest_round_trips() {
     assert!(manifest.lineage_urn.is_none());
 }
 
-#[test]
-fn legacy_top_level_manifest_accepts_both_terminal_forms() {
+/// The words that open a top-level manifest, up to its first counted field.
+fn top_level_head() -> Vec<u8> {
     let mut bytes = Vec::new();
     push_ascii(&mut bytes, "3-2-0-0").unwrap();
     push_ascii(&mut bytes, "FusionDocType").unwrap();
@@ -53,6 +53,12 @@ fn legacy_top_level_manifest_accepts_both_terminal_forms() {
     push_u32(&mut bytes, 0x0800_06e1);
     push_u32(&mut bytes, 0);
     push_u32(&mut bytes, 0);
+    bytes
+}
+
+#[test]
+fn legacy_top_level_manifest_accepts_both_terminal_forms() {
+    let mut bytes = top_level_head();
     push_u32(&mut bytes, 1);
     push_utf16(&mut bytes, OTHER_GUID).unwrap();
     push_utf16(&mut bytes, DESIGN_GUID).unwrap();
@@ -85,17 +91,7 @@ fn legacy_top_level_manifest_accepts_both_terminal_forms() {
 #[test]
 fn top_level_manifest_reads_a_secondary_asset_folder_group() {
     fn manifest(secondary: &str) -> Vec<u8> {
-        let mut bytes = Vec::new();
-        push_ascii(&mut bytes, "3-2-0-0").unwrap();
-        push_ascii(&mut bytes, "FusionDocType").unwrap();
-        push_utf16(&mut bytes, ".f3d").unwrap();
-        push_utf16(&mut bytes, "Fusion Document").unwrap();
-        push_utf16(&mut bytes, "A Fusion Document").unwrap();
-        push_utf16(&mut bytes, GENERATED_DOCUMENT_GUID).unwrap();
-        push_utf16(&mut bytes, GENERATED_DOCUMENT_ASSET_GUID).unwrap();
-        push_u32(&mut bytes, 0x0800_06e1);
-        push_u32(&mut bytes, 0);
-        push_u32(&mut bytes, 0);
+        let mut bytes = top_level_head();
         push_utf16(&mut bytes, DESIGN_GUID).unwrap();
         push_u32(&mut bytes, 2);
         push_utf16(&mut bytes, "Design Base").unwrap();
@@ -401,16 +397,23 @@ fn top_level_manifest_rejects_trailing_bytes() {
     assert!(parse_top_level(&bytes).is_err());
 }
 
+/// `manifest` up to the `NA_EXPORT` terminal that it must end with.
+#[track_caller]
+fn without_export_terminal(manifest: &[u8]) -> &[u8] {
+    let mut terminal = vec![1];
+    push_utf16(&mut terminal, "NA_EXPORT").unwrap();
+    manifest
+        .strip_suffix(terminal.as_slice())
+        .expect("the manifest ends with the export terminal")
+}
+
 #[test]
 fn top_level_manifest_reports_unframed_suffix_after_lineage_urn() {
     let original = encode_top_level(DESIGN_GUID, &["Design Base"]).unwrap();
-    let mut terminal = vec![1];
-    push_utf16(&mut terminal, "NA_EXPORT").unwrap();
 
     for version in [TOP_LEVEL_MANIFEST_VERSION, "3-3-0-0"] {
         let mut bytes = with_version(&original, version);
-        assert!(bytes.ends_with(&terminal));
-        bytes.truncate(bytes.len() - terminal.len());
+        bytes.truncate(without_export_terminal(&bytes).len());
         bytes.push(0);
         push_utf16(&mut bytes, OTHER_GUID).unwrap();
         push_utf16(&mut bytes, "urn:synthetic:lineage").unwrap();
@@ -438,10 +441,7 @@ fn top_level_manifest_reports_unframed_suffix_after_lineage_urn() {
 #[test]
 fn top_level_manifest_accepts_the_offline_save_marker() {
     let original = encode_top_level(DESIGN_GUID, &["Design Base"]).unwrap();
-    let mut export = vec![1];
-    push_utf16(&mut export, "NA_EXPORT").unwrap();
-    assert!(original.ends_with(&export));
-    let base = original[..original.len() - export.len()].to_vec();
+    let base = without_export_terminal(&original).to_vec();
 
     let mut offline = base.clone();
     offline.push(1);
@@ -458,13 +458,10 @@ fn top_level_manifest_accepts_the_offline_save_marker() {
 #[test]
 fn top_level_manifest_reports_invalid_lineage_urn() {
     let original = encode_top_level(DESIGN_GUID, &["Design Base"]).unwrap();
-    let mut terminal = vec![1];
-    push_utf16(&mut terminal, "NA_EXPORT").unwrap();
 
     for lineage in ["synthetic:lineage", OTHER_GUID] {
         let mut bytes = original.clone();
-        assert!(bytes.ends_with(&terminal));
-        bytes.truncate(bytes.len() - terminal.len());
+        bytes.truncate(without_export_terminal(&bytes).len());
         bytes.push(0);
         push_utf16(&mut bytes, "Synthetic Document").unwrap();
         push_utf16(&mut bytes, lineage).unwrap();

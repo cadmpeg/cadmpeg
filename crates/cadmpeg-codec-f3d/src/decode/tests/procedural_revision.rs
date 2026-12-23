@@ -31,7 +31,7 @@ use crate::test_support::procedural_support::variable_blend_construction;
 use crate::test_support::round_trip::rewrite_and_decode;
 use crate::test_support::round_trip::{decode_smbh, into_source_less, write_and_decode};
 use crate::test_support::smbh_blends_fixture::{
-    append_generated_variable_blend_side, synthetic_rational_cyl_spl_sur_smbh,
+    append_generated_blend_side, synthetic_rational_cyl_spl_sur_smbh,
     synthetic_ref_cyl_spl_sur_smbh, synthetic_revision_ref_directrix_cyl_spl_sur_smbh,
     synthetic_variable_blend_smbh_with_selector, synthetic_vertex_blend_smbh,
 };
@@ -226,8 +226,8 @@ fn generated_revision_g2_blend_round_trips() {
     let smbh = synthetic_revision_surface_smbh("g2_blend_spl_sur", |surface| {
         t_dbl(surface, 1.0);
         t_dbl(surface, 1.0);
-        append_generated_variable_blend_side(surface, "left", 1.0);
-        append_generated_variable_blend_side(surface, "right", 4.0);
+        append_generated_blend_side(surface, "blend_support_surface", 1.0, 0);
+        append_generated_blend_side(surface, "blendsupcur", 4.0, 5);
         surface.extend_from_slice(&generated_curve_block());
         surface.push(0x0a);
         t_dbl(surface, -1.5);
@@ -254,8 +254,8 @@ fn generated_parameterized_revision_g2_blend_round_trips() {
     let smbh = synthetic_revision_surface_smbh("g2_blend_spl_sur", |surface| {
         t_dbl(surface, 1.0);
         t_dbl(surface, 1.0);
-        append_generated_variable_blend_side(surface, "left", 1.0);
-        append_generated_variable_blend_side(surface, "right", 4.0);
+        append_generated_blend_side(surface, "blend_support_surface", 1.0, 0);
+        append_generated_blend_side(surface, "blendsupcur", 4.0, 5);
         surface.extend_from_slice(&generated_curve_block());
         surface.push(0x0a);
         t_dbl(surface, -1.5);

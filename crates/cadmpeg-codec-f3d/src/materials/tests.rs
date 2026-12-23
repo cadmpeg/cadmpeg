@@ -1764,28 +1764,34 @@ mod appearance_assignments;
 
 mod bulkstream;
 
+/// A generic appearance whose diffuse color is opaque and whose transparency
+/// is `transparency`.
+fn transparent_generic_record(transparency: f64) -> cadmpeg_protein::DecodedRecord {
+    use cadmpeg_protein::property::{DecodedProperty, PropertyContent, PropertyValue};
+    appearance_record(
+        "GenericSchema",
+        std::collections::BTreeMap::from([
+            color_property("generic_diffuse", [0.125, 0.25, 0.375, 1.0]),
+            (
+                "generic_transparency".to_owned(),
+                DecodedProperty {
+                    value_offset: 0,
+                    content: PropertyContent::Value {
+                        value: PropertyValue::Float(
+                            cadmpeg_ir::scalar::FiniteReal::new(transparency).unwrap(),
+                        ),
+                        connections: Vec::new(),
+                    },
+                },
+            ),
+        ]),
+    )
+}
+
 #[test]
 fn generic_transparency_sets_opacity_without_changing_rgb() {
-    use cadmpeg_protein::property::{DecodedProperty, PropertyContent, PropertyValue};
     for transparency in [0.0, 0.25, 0.75, 1.0] {
-        let record = appearance_record(
-            "GenericSchema",
-            std::collections::BTreeMap::from([
-                color_property("generic_diffuse", [0.125, 0.25, 0.375, 1.0]),
-                (
-                    "generic_transparency".to_owned(),
-                    DecodedProperty {
-                        value_offset: 0,
-                        content: PropertyContent::Value {
-                            value: PropertyValue::Float(
-                                cadmpeg_ir::scalar::FiniteReal::new(transparency).unwrap(),
-                            ),
-                            connections: Vec::new(),
-                        },
-                    },
-                ),
-            ]),
-        );
+        let record = transparent_generic_record(transparency);
         let (appearances, _) = schema_appearances(&[record]).unwrap();
         let color = appearances[0].base_color.unwrap();
         assert_eq!([color.r(), color.g(), color.b()], [0.125, 0.25, 0.375]);
@@ -1795,26 +1801,8 @@ fn generic_transparency_sets_opacity_without_changing_rgb() {
 
 #[test]
 fn generic_transparency_refuses_values_outside_the_unit_interval() {
-    use cadmpeg_protein::property::{DecodedProperty, PropertyContent, PropertyValue};
     for transparency in [-0.25, 1.25] {
-        let record = appearance_record(
-            "GenericSchema",
-            std::collections::BTreeMap::from([
-                color_property("generic_diffuse", [0.125, 0.25, 0.375, 1.0]),
-                (
-                    "generic_transparency".to_owned(),
-                    DecodedProperty {
-                        value_offset: 0,
-                        content: PropertyContent::Value {
-                            value: PropertyValue::Float(
-                                cadmpeg_ir::scalar::FiniteReal::new(transparency).unwrap(),
-                            ),
-                            connections: Vec::new(),
-                        },
-                    },
-                ),
-            ]),
-        );
+        let record = transparent_generic_record(transparency);
         let error = schema_appearances(&[record]).unwrap_err();
         assert!(error.to_string().contains("generic_transparency"));
     }

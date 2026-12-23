@@ -3615,28 +3615,11 @@ mod tests {
 
     #[test]
     fn split_stream_interleaves_three_component_segments() {
-        let component_descriptor = [0x81, 0xa1, b'T', 3];
-        let component = |first: f32, second: f32| {
-            let mut payload = Vec::new();
-            payload.extend_from_slice(&first.to_le_bytes());
-            payload.extend_from_slice(&second.to_le_bytes());
-            raw_stream_body(&component_descriptor, 8, &payload)
-        };
-        let parts = [
-            component(1.0, 4.0),
-            component(2.0, 5.0),
-            component(3.0, 6.0),
-        ];
+        let parts = [[1.0, 4.0], [2.0, 5.0], [3.0, 6.0]].map(|pair| split_part(&floats(pair)));
         let descriptor = [
             0x84, 0xa1, b'D', 3, 0xa1, b'I', 0xc3, 0xa1, b'S', 0x93, 20, 20, 20, 0xa1, b'T', 3,
         ];
-        let mut body = Vec::new();
-        body.extend_from_slice(&u16::try_from(descriptor.len()).unwrap().to_le_bytes());
-        body.extend_from_slice(&descriptor);
-        for part in parts {
-            body.extend_from_slice(&part);
-        }
-        let stream = inflate_stream(&body).unwrap();
+        let stream = inflate_stream(&split_body(&descriptor, &parts, &[])).unwrap();
         let expected = [1.0f32, 2.0, 3.0, 4.0, 5.0, 6.0]
             .into_iter()
             .flat_map(f32::to_le_bytes)
@@ -3684,23 +3667,12 @@ mod tests {
 
     #[test]
     fn split_direction_stream_interleaves_two_component_segments() {
-        let component_descriptor = [0x81, 0xa1, b'T', 3];
-        let part = |first: f32, second: f32| {
-            let mut payload = Vec::new();
-            payload.extend_from_slice(&first.to_le_bytes());
-            payload.extend_from_slice(&second.to_le_bytes());
-            raw_stream_body(&component_descriptor, 8, &payload)
-        };
+        let parts = [[1.0, 3.0], [2.0, 4.0]].map(|pair| split_part(&floats(pair)));
         let descriptor = [
             0x85, 0xa1, b'D', 3, 0xa1, b'I', 0xc3, 0xa1, b'S', 0x92, 20, 20, 0xa1, b'T', 3, 0xa1,
             b'U', 0xc3,
         ];
-        let mut body = Vec::new();
-        body.extend_from_slice(&u16::try_from(descriptor.len()).unwrap().to_le_bytes());
-        body.extend_from_slice(&descriptor);
-        body.extend_from_slice(&part(1.0, 3.0));
-        body.extend_from_slice(&part(2.0, 4.0));
-        let stream = inflate_stream(&body).unwrap();
+        let stream = inflate_stream(&split_body(&descriptor, &parts, &[])).unwrap();
         let expected = [1.0f32, 2.0, 3.0, 4.0]
             .into_iter()
             .flat_map(f32::to_le_bytes)
@@ -3713,20 +3685,9 @@ mod tests {
     #[test]
     fn split_direction_components_admit_the_z_flag() {
         let component_descriptor = [0x82, 0xa1, b'T', 3, 0xa1, b'Z', 0xc3];
-        let part = |first: f32, second: f32| {
-            let mut payload = Vec::new();
-            payload.extend_from_slice(&first.to_le_bytes());
-            payload.extend_from_slice(&second.to_le_bytes());
-            raw_stream_body(&component_descriptor, 8, &payload)
-        };
-        let body = |descriptor: &[u8]| {
-            let mut body = Vec::new();
-            body.extend_from_slice(&u16::try_from(descriptor.len()).unwrap().to_le_bytes());
-            body.extend_from_slice(descriptor);
-            body.extend_from_slice(&part(1.0, 3.0));
-            body.extend_from_slice(&part(2.0, 4.0));
-            body
-        };
+        let parts = [[1.0, 3.0], [2.0, 4.0]]
+            .map(|pair| raw_stream_body(&component_descriptor, 8, &floats(pair)));
+        let body = |descriptor: &[u8]| split_body(descriptor, &parts, &[]);
         let packed = [
             0x85, 0xa1, b'D', 3, 0xa1, b'I', 0xc3, 0xa1, b'S', 0x92, 23, 23, 0xa1, b'T', 3, 0xa1,
             b'U', 0xc3,
@@ -3769,6 +3730,10 @@ mod tests {
         let stream = inflate_stream(&body).expect("history beyond one mebibyte");
         assert_eq!(stream.bytes.len(), 1_052_800);
         assert_eq!(stream.bytes, expected);
+    }
+
+    fn floats(values: [f32; 2]) -> Vec<u8> {
+        values.into_iter().flat_map(f32::to_le_bytes).collect()
     }
 
     fn split_part(payload: &[u8]) -> Vec<u8> {

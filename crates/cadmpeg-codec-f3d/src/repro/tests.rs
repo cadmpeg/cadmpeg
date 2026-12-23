@@ -2,6 +2,24 @@
 use super::*;
 use cadmpeg_core::serde_erase::json;
 
+/// The redactions of a document that holds only the body binding `binding`.
+fn binding_redactions(binding: &serde_json::Value) -> BTreeMap<String, String> {
+    let mut document = CadIr::empty();
+    let arena = cadmpeg_core::decode::DecodeArena::new();
+    let policy = cadmpeg_core::decode::DecodePolicy::service();
+    let ctx = cadmpeg_core::decode::DecodeContext::for_loaded_input(&arena, &policy, 0).unwrap();
+    document
+        .native
+        .namespace_any_mut(cadmpeg_ir::codec_id!("f3d"))
+        .set_arena(&ctx, "design_body_bindings", std::slice::from_ref(binding))
+        .unwrap();
+    redactions(
+        cadmpeg_ir::codec::Codec::native_token(&crate::F3dCodec),
+        &document,
+    )
+    .unwrap()
+}
+
 #[test]
 fn repro_streams_keep_member_grammar_and_share_anonymous_owner() {
     let mut owners = BTreeMap::new();
@@ -48,20 +66,7 @@ fn repro_body_binding_accepts_anonymous_stream_and_blob() {
     let mut original = original;
     original.as_object_mut().unwrap().remove("body");
     let _: crate::records::bodies::DesignBodyBinding = json::from_value(original.clone()).unwrap();
-    let mut document = CadIr::empty();
-    let arena = cadmpeg_core::decode::DecodeArena::new();
-    let policy = cadmpeg_core::decode::DecodePolicy::service();
-    let ctx = cadmpeg_core::decode::DecodeContext::for_loaded_input(&arena, &policy, 0).unwrap();
-    document
-        .native
-        .namespace_any_mut(cadmpeg_ir::codec_id!("f3d"))
-        .set_arena(&ctx, "design_body_bindings", &[original.clone()])
-        .unwrap();
-    let replacements = redactions(
-        cadmpeg_ir::codec::Codec::native_token(&crate::F3dCodec),
-        &document,
-    )
-    .unwrap();
+    let replacements = binding_redactions(&original);
     let anonymous = replacements["PLANTED_SOURCE/Design1/BulkStream.dat"].clone();
     original["stream"] = cadmpeg_core::json!(anonymous);
     original["id"] = cadmpeg_core::json!(format!("f3d:{anonymous}:design-body-binding#16"));
@@ -80,20 +85,7 @@ fn repro_xref_stream_keeps_occurrence_and_member_joins() {
         "blob_name":"BREP.PLANTED_FILE.smb", "blob_name_offset":32
     });
     let _: crate::records::bodies::DesignBodyBinding = json::from_value(original.clone()).unwrap();
-    let mut document = CadIr::empty();
-    let arena = cadmpeg_core::decode::DecodeArena::new();
-    let policy = cadmpeg_core::decode::DecodePolicy::service();
-    let ctx = cadmpeg_core::decode::DecodeContext::for_loaded_input(&arena, &policy, 0).unwrap();
-    document
-        .native
-        .namespace_any_mut(cadmpeg_ir::codec_id!("f3d"))
-        .set_arena(&ctx, "design_body_bindings", &[original.clone()])
-        .unwrap();
-    let replacements = redactions(
-        cadmpeg_ir::codec::Codec::native_token(&crate::F3dCodec),
-        &document,
-    )
-    .unwrap();
+    let replacements = binding_redactions(&original);
     original["stream"] = cadmpeg_core::json!(replacements["PLANTED_SOURCE/Design1/BulkStream.dat"]);
     original["id"] = cadmpeg_core::json!(format!(
         "{}:design-body-binding#16",

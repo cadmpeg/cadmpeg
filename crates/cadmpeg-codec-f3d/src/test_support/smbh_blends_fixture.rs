@@ -158,30 +158,6 @@ pub(crate) fn synthetic_rb_blend_spl_sur_smbh() -> Vec<u8> {
     })
 }
 
-fn append_generated_rolling_ball_side(bytes: &mut Vec<u8>, label: &str, x: f64) {
-    push_u8_string(
-        bytes,
-        if label == "left" {
-            "blend_support_surface"
-        } else {
-            "blend_support_curve"
-        },
-    );
-    t_ident(bytes, "plane");
-    t_pos(bytes, [x, 0.0, 0.0]);
-    t_vec(bytes, [0.0, 0.0, 1.0]);
-    t_vec(bytes, [1.0, 0.0, 0.0]);
-    bytes.push(0x0b);
-    bytes.extend_from_slice(&[0x0b; 4]);
-    bytes.extend_from_slice(&generated_curve_block());
-    bytes.extend_from_slice(&[0x0b, 0x0b]);
-    bytes.extend_from_slice(&generated_pcurve_block());
-    t_pos(bytes, [x, 2.0, 3.0]);
-    t_ident(bytes, "nullbs");
-    t_long(bytes, if label == "left" { 3 } else { 4 });
-    t_ident(bytes, "nullbs");
-}
-
 pub(crate) fn synthetic_full_rolling_ball_smbh(name: &str) -> Vec<u8> {
     synthetic_full_rolling_ball_with_tail_smbh(name, 0)
 }
@@ -189,8 +165,8 @@ pub(crate) fn synthetic_full_rolling_ball_smbh(name: &str) -> Vec<u8> {
 pub(crate) fn synthetic_full_rolling_ball_with_tail_smbh(name: &str, tail_form: i64) -> Vec<u8> {
     mixed_smbh_with_spline_surface(name, |surface| {
         t_long(surface, 22507);
-        append_generated_rolling_ball_side(surface, "left", 1.0);
-        append_generated_rolling_ball_side(surface, "right", 4.0);
+        append_generated_blend_side(surface, "blend_support_surface", 1.0, 3);
+        append_generated_blend_side(surface, "blend_support_curve", 4.0, 4);
         surface.extend_from_slice(&generated_curve_block());
         surface.extend_from_slice(&[0x0b, 0x0b]);
         for value in [-0.3, -0.6] {
@@ -232,15 +208,13 @@ pub(crate) fn synthetic_full_rolling_ball_with_tail_smbh(name: &str, tail_form: 
     })
 }
 
-pub(crate) fn append_generated_variable_blend_side(bytes: &mut Vec<u8>, label: &str, x: f64) {
-    push_u8_string(
-        bytes,
-        if label == "left" {
-            "blend_support_surface"
-        } else {
-            "blendsupcur"
-        },
-    );
+pub(crate) fn append_generated_blend_side(
+    bytes: &mut Vec<u8>,
+    support: &str,
+    x: f64,
+    side_form: i64,
+) {
+    push_u8_string(bytes, support);
     t_ident(bytes, "plane");
     t_pos(bytes, [x, 0.0, 0.0]);
     t_vec(bytes, [0.0, 0.0, 1.0]);
@@ -252,7 +226,7 @@ pub(crate) fn append_generated_variable_blend_side(bytes: &mut Vec<u8>, label: &
     bytes.extend_from_slice(&generated_pcurve_block());
     t_pos(bytes, [x, 2.0, 3.0]);
     t_ident(bytes, "nullbs");
-    t_long(bytes, if label == "left" { 0 } else { 5 });
+    t_long(bytes, side_form);
     t_ident(bytes, "nullbs");
 }
 
@@ -426,8 +400,8 @@ fn synthetic_variable_blend_smbh_inner(
 ) -> Vec<u8> {
     mixed_smbh_with_spline_surface(name, |surface| {
         t_long(surface, 23100);
-        append_generated_variable_blend_side(surface, "left", 1.0);
-        append_generated_variable_blend_side(surface, "right", 4.0);
+        append_generated_blend_side(surface, "blend_support_surface", 1.0, 0);
+        append_generated_blend_side(surface, "blendsupcur", 4.0, 5);
         surface.extend_from_slice(&generated_curve_block());
         surface.extend_from_slice(&[0x0b, 0x0b]);
         t_dbl(surface, -0.2);

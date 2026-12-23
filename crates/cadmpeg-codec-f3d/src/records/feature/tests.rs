@@ -1221,14 +1221,10 @@ fn mirror_plane_wire_rejects_partial_placement() {
     }
     for (field, value) in [("plane_origin", origin), ("plane_normal", normal)] {
         let invalid = format!("{prefix},\"{field}\":{value}}}");
-        let error =
-            serde_json::from_str::<crate::records::feature::mirror::DesignMirrorConstruction>(
-                &invalid,
-            )
-            .unwrap_err()
-            .to_string();
-        assert!(error.contains("plane_origin"));
-        assert!(error.contains("plane_normal"));
+        assert_wire_refused::<crate::records::feature::mirror::DesignMirrorConstruction>(
+            &invalid,
+            &["plane_origin", "plane_normal"],
+        );
     }
 }
 

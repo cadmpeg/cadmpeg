@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
+use crate::test_support::assert_native_arena_preserves;
+use crate::test_support::assert_value_refused;
 use crate::test_support::assert_wire_preserved;
 use crate::test_support::assert_wire_refused;
 use cadmpeg_core::serde_erase::json as json_wire;
@@ -475,21 +477,15 @@ fn native_sketch_nurbs_refuses_decreasing_knots_and_negative_weight() {
     });
     let mut decreasing = wire.clone();
     decreasing["knots"] = cadmpeg_core::json!([1.0, 0.0, 1.0, 1.0]);
-    assert!(
-        json_wire::from_value::<crate::records::sketch_geometry::SketchCurveGeometry>(decreasing)
-            .unwrap_err()
-            .to_string()
-            .contains("nondecreasing")
+    assert_value_refused::<crate::records::sketch_geometry::SketchCurveGeometry>(
+        decreasing,
+        "nondecreasing",
     );
     let mut negative_weight = wire;
     negative_weight["weights"] = cadmpeg_core::json!([-1.0, 1.0]);
-    assert!(
-        json_wire::from_value::<crate::records::sketch_geometry::SketchCurveGeometry>(
-            negative_weight
-        )
-        .unwrap_err()
-        .to_string()
-        .contains("positive and finite")
+    assert_value_refused::<crate::records::sketch_geometry::SketchCurveGeometry>(
+        negative_weight,
+        "positive and finite",
     );
 }
 
@@ -506,19 +502,15 @@ fn native_sketch_nurbs_refuses_wrong_cardinality_and_negative_fit_tolerance() {
     });
     let mut wrong_count = wire.clone();
     wrong_count["degree"] = cadmpeg_core::json!(2);
-    assert!(
-        json_wire::from_value::<crate::records::sketch_geometry::SketchCurveGeometry>(wrong_count)
-            .unwrap_err()
-            .to_string()
-            .contains("knot count")
+    assert_value_refused::<crate::records::sketch_geometry::SketchCurveGeometry>(
+        wrong_count,
+        "knot count",
     );
     let mut negative_fit = wire;
     negative_fit["fit_tolerance"] = cadmpeg_core::json!(-0.125);
-    assert!(
-        json_wire::from_value::<crate::records::sketch_geometry::SketchCurveGeometry>(negative_fit)
-            .unwrap_err()
-            .to_string()
-            .contains("fit_tolerance")
+    assert_value_refused::<crate::records::sketch_geometry::SketchCurveGeometry>(
+        negative_fit,
+        "fit_tolerance",
     );
 }
 
@@ -1601,28 +1593,10 @@ fn null_locus_arena_preserves_base_wire_fields_and_order() {
     let entry = r#"{"id":"f3d:test:dimension-locus-pair#0","companion_record_index":1,"governing_companion_record_index":2,"byte_offset":10,"class_tag":"274","record_index":3,"frame_length":80,"null_reference_offset":35,"null_role":0,"null_role_offset":45,"geometry_record_index":41,"geometry_reference_offset":50,"geometry_role":1,"geometry_role_offset":60,"paired_class_tag":"273","paired_byte_offset":90}"#;
     let wire = format!(r#"{{"design_dimension_null_locus_pairs":[{entry}]}}"#);
     let native: crate::native::F3dNative = serde_json::from_str(&wire).unwrap();
-    let encoded = json_wire::to_string(&native).unwrap();
-    assert!(encoded.contains(&format!(r#""design_dimension_null_locus_pairs":[{entry}]"#)));
-    let decoded: crate::native::F3dNative = serde_json::from_str(&encoded).unwrap();
-    assert_eq!(decoded, native);
-    let mut namespace = cadmpeg_ir::NativeNamespace::default();
-    native
-        .store(
-            &cadmpeg_core::decode::test_support::service_decode_context(),
-            &mut namespace,
-        )
-        .unwrap();
-    let arena: Vec<crate::records::dimension_null_locus_wire::Wire> = namespace
-        .arena_as("design_dimension_null_locus_pairs")
-        .unwrap();
-    assert_eq!(json_wire::to_string(&arena).unwrap(), format!("[{entry}]"));
-    assert_eq!(
-        crate::native::F3dNative::load_inner(
-            &cadmpeg_core::decode::test_support::service_decode_context(),
-            &namespace
-        )
-        .unwrap(),
-        native
+    assert_native_arena_preserves::<crate::records::dimension_null_locus_wire::Wire>(
+        &native,
+        "design_dimension_null_locus_pairs",
+        entry,
     );
 }
 

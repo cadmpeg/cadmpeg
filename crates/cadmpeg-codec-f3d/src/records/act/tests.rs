@@ -5,6 +5,7 @@ use crate::records::act::{
     ActRegistryFlag, ActTableReference,
 };
 use crate::records::identity::Located;
+use crate::test_support::assert_value_refused;
 use crate::test_support::native_fixture::reject_changed_id;
 use cadmpeg_core::serde_erase::json;
 use std::collections::BTreeMap;
@@ -187,16 +188,15 @@ fn act_channels_reject_unpaired_keys_and_preserve_split_wire_maps() {
     ] {
         let mut invalid = wire.clone();
         invalid["channel_guid_offsets"] = offsets;
-        let error = json::from_value::<crate::records::act::ActEntity>(invalid).unwrap_err();
-        assert!(error
-            .to_string()
-            .contains("channels and channel_guid_offsets"));
+        assert_value_refused::<crate::records::act::ActEntity>(
+            invalid,
+            "channels and channel_guid_offsets",
+        );
     }
     for guid in ["", "11111111-2222-3333-4444-55555555555z"] {
         let mut invalid = wire.clone();
         invalid["channels"]["Appearance"] = cadmpeg_core::json!(guid);
-        let error = json::from_value::<crate::records::act::ActEntity>(invalid).unwrap_err();
-        assert!(error.to_string().contains("GUID"));
+        assert_value_refused::<crate::records::act::ActEntity>(invalid, "GUID");
     }
     let mut invalid = wire;
     invalid["channels"] = cadmpeg_core::json!({});
@@ -223,8 +223,7 @@ fn act_stream_residue_requires_nonpadding_bytes_and_a_bounded_offset() {
         let mut invalid = wire.clone();
         invalid["channel_class_tail"] = bytes;
         invalid["channel_class_tail_offset"] = offset;
-        let error = json::from_value::<crate::records::act::ActEntity>(invalid).unwrap_err();
-        assert!(error.to_string().contains("channel_class_tail"));
+        assert_value_refused::<crate::records::act::ActEntity>(invalid, "channel_class_tail");
     }
 }
 
@@ -242,8 +241,7 @@ fn act_table_row_derives_the_entity_offset_and_rejects_wire_drift() {
     for offset in [20, 33, 35, u64::MAX] {
         let mut invalid = wire.clone();
         invalid["table_entity_id_offset"] = cadmpeg_core::json!(offset);
-        let error = json::from_value::<crate::records::act::ActEntity>(invalid).unwrap_err();
-        assert!(error.to_string().contains("table_entity_id_offset"));
+        assert_value_refused::<crate::records::act::ActEntity>(invalid, "table_entity_id_offset");
     }
     assert!(crate::records::act::ActTableRow::new(u64::MAX - 13).is_err());
     assert!(crate::records::act::ActTableRow::new(u64::MAX - 14).is_ok());
@@ -321,9 +319,10 @@ fn act_table_reference_derives_target_offset_and_rejects_wire_drift() {
     for offset in [0, 20, 22, u64::MAX] {
         let mut invalid = wire.clone();
         invalid["target_record_offset"] = cadmpeg_core::json!(offset);
-        let error =
-            json::from_value::<crate::records::act::ActTableReference>(invalid).unwrap_err();
-        assert!(error.to_string().contains("target_record_offset"));
+        assert_value_refused::<crate::records::act::ActTableReference>(
+            invalid,
+            "target_record_offset",
+        );
     }
     assert!(crate::records::act::ActTableReference::new(
         format!("stream:act-table-reference#{}", u64::MAX),
@@ -354,14 +353,12 @@ fn act_guid_derives_payload_offset_and_rejects_wire_drift() {
     for offset in [0, 20, 23, 25, u64::MAX] {
         let mut invalid = wire.clone();
         invalid["guid_offset"] = cadmpeg_core::json!(offset);
-        let error = json::from_value::<crate::records::act::ActGuid>(invalid).unwrap_err();
-        assert!(error.to_string().contains("guid_offset"));
+        assert_value_refused::<crate::records::act::ActGuid>(invalid, "guid_offset");
     }
     for text in ["", "01234567-89ab-cdef-0123-456789abcdeg"] {
         let mut invalid = wire.clone();
         invalid["guid"] = cadmpeg_core::json!(text);
-        let error = json::from_value::<crate::records::act::ActGuid>(invalid).unwrap_err();
-        assert!(error.to_string().contains("GUID"));
+        assert_value_refused::<crate::records::act::ActGuid>(invalid, "GUID");
     }
     let text = "01234567-89ab-cdef-0123-456789abcdef";
     assert!(crate::records::act::ActGuid::new(

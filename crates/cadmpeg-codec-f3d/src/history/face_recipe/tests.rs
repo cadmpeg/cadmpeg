@@ -29,27 +29,7 @@ fn topology_with_four_face_edge() -> AsmHistoricalTopology {
         end_vertex: 4,
     });
     for face in [104, 105] {
-        let loop_ = face + 100;
-        let first = face * 10;
-        topology.faces.push(face);
-        topology.face_loops.push(AsmHistoricalRelation {
-            owner_ref: face,
-            member_refs: vec![loop_],
-        });
-        topology.loop_coedges.push(AsmHistoricalRelation {
-            owner_ref: loop_,
-            member_refs: vec![first, first + 1],
-        });
-        for (coedge, edge, other) in [(first, 13, first + 1), (first + 1, 16, first)] {
-            topology.coedge_topology.push(AsmHistoricalCoedge {
-                coedge,
-                owner_loop: loop_,
-                edge,
-                next: other,
-                previous: other,
-                radial_next: 0,
-            });
-        }
+        add_two_edge_face(&mut topology, face, [13, 16]);
     }
     topology
 }
