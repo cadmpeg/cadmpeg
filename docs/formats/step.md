@@ -2293,11 +2293,15 @@ solid. For a region that states more shells, the signed volume of each closed
 shell gives its role: a positive volume bounds material, and a negative volume
 bounds a cavity. Each positive shell is the `outer` shell of its own solid. Each
 negative shell is a void of the positive shell whose axis-aligned box contains
-its box; where several do, of the one with the smallest box. A volume gives a
-role only where its magnitude exceeds its numeric error plus its model
-uncertainty. Where a shell gives no role, no shell is positive, or a negative
-shell has no single container, the writer keeps the stated order, writes the
-first shell as `outer` and each later shell as a void, and reports
+its box. Where several do, it is a void of the one with the smallest box, and
+the writer reports `topology.region-void-owner-assumed`. A volume gives a role
+only where its magnitude exceeds its numeric error plus its model uncertainty.
+A positive shell whose box lies in the box of another positive shell has no
+certain role unless the box of a negative shell lies between the two boxes: it
+can be a cavity whose faces are stated outward. Where a shell gives no role, no
+shell is positive, or a negative shell has no single container, the writer
+keeps the stated order, writes the first shell as `outer` and each later shell
+as a void, and reports
 `topology.region-shell-order-assumed`.
 
 CADIR export decision: a face whose every loop is one edge used forward and

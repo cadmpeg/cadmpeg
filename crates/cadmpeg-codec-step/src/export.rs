@@ -3432,8 +3432,11 @@ impl<'a> Builder<'a> {
                     .bodies
                     .get(region.body.as_str())
                     .is_some_and(|body| body.kind == BodyKind::Solid);
-            let reason = match stated.get(region.id.as_str()).copied() {
-                Some(ShellRoles::Solids(solids)) if written_as_solid => {
+            let roles = stated.get(region.id.as_str()).copied();
+            let reason = match roles {
+                Some(ShellRoles::Solids(solids) | ShellRoles::AssumedVoids { solids, .. })
+                    if written_as_solid =>
+                {
                     if self
                         .children
                         .complete_shells(region)
@@ -3443,6 +3446,12 @@ impl<'a> Builder<'a> {
                             region,
                             solid: Some(solid),
                         }));
+                        if let Some(ShellRoles::AssumedVoids { reason, .. }) = roles {
+                            self.loss(
+                                StepLossCode::RegionVoidOwnerAssumed,
+                                format!("region {}: {reason}", region.id),
+                            );
+                        }
                         continue;
                     }
                     "the stated solids do not list each shell of the region once"

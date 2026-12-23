@@ -72,6 +72,15 @@ pub enum ShellRoles {
     /// The solids of the region. Each lists its outer shell, then its voids.
     /// Together they list every shell of the region once.
     Solids(Vec<Vec<ShellId>>),
+    /// The solids of the region, listed as in [`ShellRoles::Solids`], where
+    /// more than one of them can hold a void. The writer reports the choice as
+    /// `topology.region-void-owner-assumed`.
+    AssumedVoids {
+        /// The solids.
+        solids: Vec<Vec<ShellId>>,
+        /// The assumption.
+        reason: String,
+    },
     /// The roles are not established, for this reason. The region keeps its
     /// stated order, and the writer reports `topology.region-shell-order-assumed`.
     Undecided(String),

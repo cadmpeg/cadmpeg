@@ -353,6 +353,9 @@ pub(crate) enum StepLossCode {
     /// The shell roles of a solid region are not established, so its first
     /// shell was written as the outer shell and each later one as a void.
     RegionShellOrderAssumed,
+    /// A void shell of a solid region lies in the boxes of several of its
+    /// solids and was written as a void of the one with the smallest box.
+    RegionVoidOwnerAssumed,
     /// A solid region was written as a surface model because its shells are open.
     RegionSolidReducedToSheet,
     /// Vertices of unwritable topology were retained as standalone points.
@@ -685,6 +688,7 @@ impl StepLossCode {
             Self::RegionNoWritableOuterShell => "topology.region-no-writable-outer-shell",
             Self::RegionOmittedVoidShell => "topology.region-omitted-void-shell",
             Self::RegionShellOrderAssumed => "topology.region-shell-order-assumed",
+            Self::RegionVoidOwnerAssumed => "topology.region-void-owner-assumed",
             Self::RegionSolidReducedToSheet => "topology.region-solid-reduced-to-sheet",
             Self::RegionVerticesRecovered => "topology.region-vertices-recovered",
             Self::RegionEdgesRecovered => "topology.region-edges-recovered",
@@ -884,7 +888,9 @@ impl StepLossCode {
             | Self::DeclaredMeasureNotWritten
             | Self::DeclaredMeasurePrecisionOmitted => LossTaxonomy::AttributesNotTransferred,
             Self::PlacementReferenceInferred => LossTaxonomy::CarrierAxisInferred,
-            Self::RegionShellOrderAssumed => LossTaxonomy::TopologyGaugeSubstituted,
+            Self::RegionShellOrderAssumed | Self::RegionVoidOwnerAssumed => {
+                LossTaxonomy::TopologyGaugeSubstituted
+            }
             Self::ConflictingRepresentationUnits
             | Self::UncertaintyLengthAmbiguous
             | Self::UncertaintyLengthUnresolved

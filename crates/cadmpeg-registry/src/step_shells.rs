@@ -87,13 +87,13 @@ fn region_shells(ir: &CadIr) -> Vec<RegionShells> {
     regions
         .into_iter()
         .map(|(region, shells)| {
-            let solids = match &measured {
-                Ok(measured) => solids(shells, measured),
+            let roles = match &measured {
+                Ok(measured) => roles(shells, measured),
                 Err(error) => Err(format!("the shells were not measured: {error}")),
             };
             RegionShells {
                 region: region.id.clone(),
-                roles: solids.map_or_else(ShellRoles::Undecided, ShellRoles::Solids),
+                roles: roles.unwrap_or_else(ShellRoles::Undecided),
             }
         })
         .collect()
@@ -233,10 +233,10 @@ fn measure_shells<'ir>(
 
 /// The solids that `shells` bound, each its outer shell and then its voids, or
 /// why their roles are not certain.
-fn solids(
+fn roles(
     shells: &[ShellId],
     measured: &BTreeMap<&ShellId, Result<MeasuredShell, String>>,
-) -> Result<Vec<Vec<ShellId>>, String> {
+) -> Result<ShellRoles, String> {
     let mut outer = Vec::new();
     let mut voids = Vec::new();
     for id in shells {
@@ -250,6 +250,12 @@ fn solids(
     if outer.is_empty() {
         return Err("no shell has a positive volume".to_owned());
     }
+    if let Some((inner, around)) = unseparated(&outer, &voids) {
+        return Err(format!(
+            "shell {inner} of positive volume lies in the box of shell {around} of positive volume, and no cavity shell separates them"
+        ));
+    }
+    let mut assumed = Vec::new();
     for (id, void) in voids {
         let mut containers: Vec<_> = outer
             .iter_mut()
@@ -267,10 +273,49 @@ fn solids(
                     "two shells of positive volume with equal boxes contain the cavity shell {id}"
                 ))
             }
-            [(_, solid), ..] => solid.push(id.clone()),
+            [(_, solid), others @ ..] => {
+                if !others.is_empty() {
+                    assumed.push(format!(
+                        "cavity shell {id} lies in the boxes of {} shells of positive volume and was given to the smallest",
+                        others.len() + 1
+                    ));
+                }
+                solid.push(id.clone());
+            }
         }
     }
-    Ok(outer.into_iter().map(|(_, solid)| solid).collect())
+    let solids = outer.into_iter().map(|(_, solid)| solid).collect();
+    Ok(if assumed.is_empty() {
+        ShellRoles::Solids(solids)
+    } else {
+        ShellRoles::AssumedVoids {
+            solids,
+            reason: assumed.join("; "),
+        }
+    })
+}
+
+/// A shell of positive volume in the box of another one with no cavity shell
+/// between them, and that other shell. The inner one can be a cavity whose
+/// faces are stated outward.
+fn unseparated<'a>(
+    outer: &'a [(&MeasuredShell, Vec<ShellId>)],
+    voids: &[(&ShellId, &MeasuredShell)],
+) -> Option<(&'a ShellId, &'a ShellId)> {
+    let separated = |shell: &MeasuredShell, inner: &MeasuredShell| {
+        voids
+            .iter()
+            .any(|(_, void)| shell.contains(void) && void.contains(inner))
+    };
+    outer
+        .iter()
+        .enumerate()
+        .find_map(|(index, (inner, inner_ids))| {
+            let (_, (_, around_ids)) = outer.iter().enumerate().find(|(other, (shell, _))| {
+                *other != index && shell.contains(inner) && !separated(shell, inner)
+            })?;
+            Some((inner_ids.first()?, around_ids.first()?))
+        })
 }
 
 #[cfg(test)]
