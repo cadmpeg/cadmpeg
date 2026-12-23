@@ -12,6 +12,7 @@ use crate::layout::{
 use crate::records::entity_header::SegmentType;
 use crate::records::feature::assembly::{
     DesignAssemblyAlignment, DesignAssemblyAlignmentForm, DesignAssemblyOperandFrame,
+    DesignAssemblyOperandQualifier, DesignQualifiedAssemblyOperand,
 };
 use crate::records::feature::scope::{
     DesignFeatureKind, DesignJointOriginTransform, DesignParameterScope, DesignScopePayloadMut,
@@ -35,6 +36,7 @@ const ORIGIN_LENGTH: usize = 315;
 const BULK: &str = "FusionAssetName[Active]/Design1/BulkStream.dat";
 const META: &str = "FusionAssetName[Active]/Design1/MetaStream.dat";
 const LOSS_CODE: &str = "assembly.joint-origin-envelope-matrix-discarded";
+const MARKER_LOSS_CODE: &str = "assembly.joint-origin-identity-marker-discarded";
 
 fn write_scope_tail(bytes: &mut Vec<u8>, end: usize, kind: &str, ordinal: u32, members: &[u32]) {
     const TAIL_LENGTH: usize = 78;
@@ -196,10 +198,10 @@ fn assembly_envelope_keeps_a_registered_joint_origin_with_each_carrier() {
         })
         .collect();
     for (envelope_x, carrier_x, expected_losses) in [
-        (0.0, Some(0.0), 0),
-        (0.0, Some(2.0), 1),
-        (0.0, None, 0),
-        (2.0, None, 0),
+        (0.0, Some(0.0), [0, 0]),
+        (0.0, Some(2.0), [1, 0]),
+        (0.0, None, [0, 0]),
+        (2.0, None, [0, 1]),
     ] {
         let types = types(if carrier_x.is_some() { 6 } else { 16 });
         let sources = ParameterScopeSources {
@@ -243,11 +245,10 @@ fn assembly_envelope_keeps_a_registered_joint_origin_with_each_carrier() {
         assert_eq!(origin.joint_origin_reference(), Some(CONSTRUCTION));
         let actual_x = origin.joint_origin_transform().unwrap().rows()[0][3];
         assert!((actual_x - x).abs() < EPS);
-        let losses = decoded
-            .losses
-            .iter()
-            .filter(|note| note.code.local_code() == LOSS_CODE)
-            .count();
+        let losses = [LOSS_CODE, MARKER_LOSS_CODE].map(|code| {
+            let notes = decoded.losses.iter();
+            notes.filter(|note| note.code.local_code() == code).count()
+        });
         assert_eq!(losses, expected_losses);
 
         let mut scopes = decoded.scopes;
@@ -261,7 +262,7 @@ fn assembly_envelope_keeps_a_registered_joint_origin_with_each_carrier() {
         };
         *slot = None;
         let identity_origins = HashMap::from([(offset, identity_frame())]);
-        fill_identity_joint_origins(&bytes, &mut scopes, identity_origins);
+        fill_identity_joint_origins(&bytes, &mut scopes, identity_origins, &mut Vec::new());
         let filled = scopes
             .iter()
             .find(|scope| scope.record_index == ORIGIN)
@@ -286,15 +287,53 @@ fn an_identity_carrier_fills_an_origin_that_no_joint_places_elsewhere() {
     moved[1][3] = 2.5;
     let moved = SketchPlacementMatrix::try_from(moved).unwrap();
     let identity = SketchPlacementMatrix::IDENTITY;
-    for (kind, named, transform, present, filled) in [
-        (DesignFeatureKind::Assemble, ORIGIN, identity, None, true),
-        (DesignFeatureKind::Assemble, ORIGIN, moved, None, false),
-        (DesignFeatureKind::AsBuilt, ORIGIN, moved, None, false),
-        (DesignFeatureKind::Assemble, ORIGIN + 9, moved, None, true),
+    for (kind, named, transform, member, present, filled) in [
         (
             DesignFeatureKind::Assemble,
             ORIGIN,
             identity,
+            None,
+            None,
+            true,
+        ),
+        (
+            DesignFeatureKind::Assemble,
+            ORIGIN,
+            moved,
+            None,
+            None,
+            false,
+        ),
+        (DesignFeatureKind::AsBuilt, ORIGIN, moved, None, None, false),
+        (
+            DesignFeatureKind::AsBuilt,
+            ORIGIN + 9,
+            moved,
+            Some(moved),
+            None,
+            false,
+        ),
+        (
+            DesignFeatureKind::AsBuilt,
+            ORIGIN + 9,
+            moved,
+            Some(identity),
+            None,
+            true,
+        ),
+        (
+            DesignFeatureKind::Assemble,
+            ORIGIN + 9,
+            moved,
+            None,
+            None,
+            true,
+        ),
+        (
+            DesignFeatureKind::Assemble,
+            ORIGIN,
+            identity,
+            None,
             Some(moved),
             false,
         ),
@@ -306,7 +345,7 @@ fn an_identity_carrier_fills_an_origin_that_no_joint_places_elsewhere() {
             transform_offset: 2,
         };
         let located = |value| Located { value, offset: 1 };
-        let alignment = DesignAssemblyAlignment::try_new(
+        let mut alignment = DesignAssemblyAlignment::try_new(
             0.0,
             [0.0; 3],
             vec![located(90), located(91)],
@@ -315,6 +354,17 @@ fn an_identity_carrier_fills_an_origin_that_no_joint_places_elsewhere() {
             }),
         )
         .unwrap();
+        let members = member.map(|transform| DesignQualifiedAssemblyOperand {
+            frame: frame(ORIGIN, transform),
+            qualifier: DesignAssemblyOperandQualifier::JointOrigin {
+                scope_record_index: ORIGIN,
+                class_tag: "307".to_owned().try_into().unwrap(),
+                byte_offset: 0,
+                paired_class_tag: "264".to_owned().try_into().unwrap(),
+                paired_byte_offset: 366,
+            },
+        });
+        alignment.additional_members = members.into_iter().collect();
         let mut joint = DesignParameterScope::empty(
             "f3d:Design/BulkStream.dat:design-parameter-scope#3",
             kind,
@@ -338,8 +388,12 @@ fn an_identity_carrier_fills_an_origin_that_no_joint_places_elsewhere() {
         }
         let identity_origins = HashMap::from([(origin.byte_offset(), identity_frame())]);
         let mut scopes = [joint, origin];
-        fill_identity_joint_origins(&[], &mut scopes, identity_origins);
+        let mut losses = Vec::new();
+        fill_identity_joint_origins(&[], &mut scopes, identity_origins, &mut losses);
         let expected = if filled { Some(identity) } else { present };
         assert_eq!(scopes[1].joint_origin_transform(), expected);
+        let codes: Vec<_> = losses.iter().map(|note| note.code.local_code()).collect();
+        let discarded = [MARKER_LOSS_CODE];
+        assert_eq!(codes, discarded[usize::from(filled)..]);
     }
 }

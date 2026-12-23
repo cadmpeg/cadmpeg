@@ -498,6 +498,7 @@ fn read_streams(
             bytes,
             &mut out[stream_scope_start..],
             identity_joint_origins,
+            &mut losses,
         );
         bind_reciprocal_hole_thread_suppression(bytes, &mut out[stream_scope_start..], &mut losses);
     }
