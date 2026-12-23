@@ -915,8 +915,9 @@ fn a_cacheless_surface_curve_starts_on_its_support_at_its_pcurve_start() {
         )
         .expect("the construction attaches");
     with_decode_context(|ctx| {
+        let index = cadmpeg_ir::index::ModelIndex::new_model_only(&ir);
         let budget = GeometryWorkBudget::from_context(ctx, super::MAX_CLOSED_EDGE_VERTEX_WORK);
-        let start = super::surface_curve_start(&ir, &carrier, &construction, &budget)
+        let start = super::surface_curve_start(&index, &carrier, &construction, &budget)
             .expect("no resource limit")
             .expect("the surface curve evaluates")
             .get();
@@ -1060,8 +1061,9 @@ fn a_surface_curve_on_a_cacheless_rolling_ball_blend_starts_on_a_contact_rail() 
         )
         .expect("the construction attaches");
     with_decode_context(|ctx| {
+        let index = cadmpeg_ir::index::ModelIndex::new_model_only(&ir);
         let budget = GeometryWorkBudget::from_context(ctx, super::MAX_CLOSED_EDGE_VERTEX_WORK);
-        let start = super::surface_curve_start(&ir, &carrier, &construction, &budget)
+        let start = super::surface_curve_start(&index, &carrier, &construction, &budget)
             .expect("no resource limit")
             .expect("the blend evaluates at the pcurve start")
             .get();

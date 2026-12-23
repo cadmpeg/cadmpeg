@@ -35,6 +35,7 @@ fn an_added_ambiguous_cell_uses_its_proven_class_value() {
         classes: std::collections::HashMap::default(),
         stated: [("scalar", Statement::Parameter(StatedParameter::Length(0.0)))].into(),
         named: std::collections::HashMap::default(),
+        numbered: std::collections::HashSet::new(),
     };
     let mut readings = Readings::new(decoded, None, None, std::collections::HashMap::default());
     let timeline = crate::design_v11::tree::timeline(&native.feature_histories).unwrap();
@@ -83,6 +84,7 @@ fn every_unread_added_parameter_is_named_in_a_loss() {
         classes: std::collections::HashMap::default(),
         stated: std::collections::HashMap::default(),
         named: std::collections::HashMap::default(),
+        numbered: std::collections::HashSet::new(),
     };
     let readings = Readings::new(decoded, None, None, std::collections::HashMap::default());
     let timeline = crate::design_v11::tree::timeline(&native.feature_histories).unwrap();
@@ -168,6 +170,7 @@ fn every_untyped_dimension_is_named_in_a_loss() {
         classes: std::collections::HashMap::default(),
         stated: std::collections::HashMap::default(),
         named: std::collections::HashMap::default(),
+        numbered: std::collections::HashSet::new(),
     };
     let readings = Readings::new(decoded, None, None, std::collections::HashMap::default());
     let timeline = crate::design_v11::tree::timeline(&native.feature_histories).unwrap();

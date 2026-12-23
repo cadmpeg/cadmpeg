@@ -1648,8 +1648,8 @@ impl Native {
         (!copies.is_empty()).then(|| crate::give_up::record_text(&copies))
     }
 
-    /// Removes every record of `id` from `codec`'s arena `arena`, returning
-    /// the number removed.
+    /// Removes every record of `id` from `codec`'s arena `arena`, which is in
+    /// identity order, returning the number removed.
     pub(crate) fn remove_records(&mut self, codec: &str, arena: &str, id: &str) -> usize {
         let Some(records) = self
             .0
@@ -1658,9 +1658,13 @@ impl Native {
         else {
             return 0;
         };
-        let before = records.len();
-        records.retain(|record| record.id() != id);
-        before - records.len()
+        let start = records.partition_point(|record| record.id() < id);
+        let count = records[start..]
+            .iter()
+            .take_while(|record| record.id() == id)
+            .count();
+        records.drain(start..start + count);
+        count
     }
 
     /// Counts each namespace record in `references`.

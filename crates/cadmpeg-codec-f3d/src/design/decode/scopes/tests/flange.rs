@@ -13,7 +13,7 @@ struct EdgeFlangeFixture {
     bend_position: u32,
     height_datum: u32,
     reference_side: u32,
-    bend_radius: f64,
+    thickness_copy: f64,
     wrapper: u32,
     settings: u32,
     angle_owner: u32,
@@ -26,7 +26,7 @@ struct EdgeFlangeFixture {
 struct EdgeFlangeFrame {
     bytes: Vec<u8>,
     paired_at: usize,
-    bend_radius_offset: u64,
+    thickness_copy_offset: u64,
 }
 
 #[test]
@@ -80,7 +80,7 @@ fn edge_flange_scope_resolves_every_role_from_its_marked_slot() {
         bend_position: 2,
         height_datum: 1,
         reference_side: 4,
-        bend_radius: 0.25,
+        thickness_copy: 0.25,
         wrapper: 201,
         settings: 207,
         angle_owner: 218,
@@ -139,8 +139,8 @@ fn edge_flange_scope_resolves_every_role_from_its_marked_slot() {
     assert_eq!(operation.height_owner_record_index, 204);
     assert_eq!(operation.angle_owner_record_index, 218);
     assert_eq!(operation.settings_record_index, 207);
-    assert!((operation.bend_radius.get() - 0.25).abs() < EPS_BEND_RADIUS);
-    assert_eq!(operation.bend_radius_offset, frame.bend_radius_offset);
+    assert!((operation.thickness_copy.get() - 0.25).abs() < EPS_BEND_RADIUS);
+    assert_eq!(operation.thickness_copy_offset, frame.thickness_copy_offset);
     assert_eq!(
         operation.bend_position,
         crate::records::feature::sheet_metal::DesignBendPosition::Inside
@@ -177,7 +177,7 @@ fn edge_flange_scope_reads_the_shifted_header_form() {
             bend_position: 3,
             height_datum: 2,
             reference_side: 4,
-            bend_radius: 0.5,
+            thickness_copy: 0.5,
             wrapper: 201,
             settings: 207,
             angle_owner: 218,
@@ -273,8 +273,8 @@ fn legacy_edge_flange_scope_reads_both_classed_single_edge_forms() {
         assert_eq!(operation.height_owner_record_index, 204);
         assert_eq!(operation.angle_owner_record_index, 218);
         assert_eq!(operation.settings_record_index, 207);
-        assert!((operation.bend_radius.get() - 0.254).abs() < EPS_BEND_RADIUS);
-        assert_eq!(operation.bend_radius_offset, 138);
+        assert!((operation.thickness_copy.get() - 0.254).abs() < EPS_BEND_RADIUS);
+        assert_eq!(operation.thickness_copy_offset, 138);
         assert_eq!(
             operation.bend_position,
             crate::records::feature::sheet_metal::DesignBendPosition::Inside
@@ -345,8 +345,8 @@ fn legacy_edge_flange_scope_reads_classed_full_edge_multi_edge_forms() {
         assert_eq!(operation.height_owner_record_index, 219);
         assert_eq!(operation.angle_owner_record_index, 222);
         assert_eq!(operation.settings_record_index, 234);
-        assert!((operation.bend_radius.get() - 0.254).abs() < EPS_BEND_RADIUS);
-        assert_eq!(operation.bend_radius_offset, 165);
+        assert!((operation.thickness_copy.get() - 0.254).abs() < EPS_BEND_RADIUS);
+        assert_eq!(operation.thickness_copy_offset, 165);
         assert_eq!(
             operation.bend_position,
             crate::records::feature::sheet_metal::DesignBendPosition::Inside
@@ -431,8 +431,8 @@ fn legacy_edge_flange_scope_reads_class364_per_edge_width_form() {
         operation.selection.shape().mode(),
         crate::records::feature::sheet_metal::DesignEdgeWidthMode::SymmetricPerEdge
     );
-    assert!((operation.bend_radius.get() - 0.254).abs() < EPS_BEND_RADIUS);
-    assert_eq!(operation.bend_radius_offset, 165);
+    assert!((operation.thickness_copy.get() - 0.254).abs() < EPS_BEND_RADIUS);
+    assert_eq!(operation.thickness_copy_offset, 165);
 }
 
 #[test]
@@ -515,8 +515,8 @@ fn legacy_edge_flange_scope_reads_class325_two_sided_per_edge_form() {
             operation.selection.shape().mode(),
             crate::records::feature::sheet_metal::DesignEdgeWidthMode::TwoSidesPerEdge
         );
-        assert!((operation.bend_radius.get() - 0.254).abs() < EPS_BEND_RADIUS);
-        assert_eq!(operation.bend_radius_offset, 169);
+        assert!((operation.thickness_copy.get() - 0.254).abs() < EPS_BEND_RADIUS);
+        assert_eq!(operation.thickness_copy_offset, 169);
     }
 }
 
@@ -574,8 +574,8 @@ fn legacy_edge_flange_scope_reads_class286_single_edge_form() {
     assert_eq!(operation.height_owner_record_index, 204);
     assert_eq!(operation.angle_owner_record_index, 218);
     assert_eq!(operation.settings_record_index, 207);
-    assert!((operation.bend_radius.get() - 0.25).abs() < EPS_BEND_RADIUS);
-    assert_eq!(operation.bend_radius_offset, 142);
+    assert!((operation.thickness_copy.get() - 0.25).abs() < EPS_BEND_RADIUS);
+    assert_eq!(operation.thickness_copy_offset, 142);
     assert_eq!(
         operation.bend_position,
         crate::records::feature::sheet_metal::DesignBendPosition::Adjacent
@@ -685,8 +685,8 @@ fn legacy_edge_flange_scope_reads_class286_extended_two_sided_per_edge_form() {
     assert_eq!(operation.settings_record_index, 240);
     assert_eq!(operation.height_owner_record_index, 225);
     assert_eq!(operation.angle_owner_record_index, 228);
-    assert!((operation.bend_radius.get() - 0.254).abs() < EPS_BEND_RADIUS);
-    assert_eq!(operation.bend_radius_offset, 169);
+    assert!((operation.thickness_copy.get() - 0.254).abs() < EPS_BEND_RADIUS);
+    assert_eq!(operation.thickness_copy_offset, 169);
 }
 
 #[test]
@@ -699,7 +699,7 @@ fn edge_flange_scope_refuses_a_frame_whose_group_operand_is_absent() {
         bend_position: 1,
         height_datum: 2,
         reference_side: 4,
-        bend_radius: 0.25,
+        thickness_copy: 0.25,
         wrapper: 201,
         settings: 207,
         angle_owner: 218,
@@ -824,7 +824,7 @@ fn edge_flange_frame(fixture: &EdgeFlangeFixture) -> EdgeFlangeFrame {
     write_marked_reference(&mut bytes, angle_at, fixture.angle_owner);
     write_marked_reference(&mut bytes, height_at, fixture.height_owner);
     bytes[side_at..side_at + 4].copy_from_slice(&fixture.reference_side.to_le_bytes());
-    bytes[radius_at..radius_at + 8].copy_from_slice(&fixture.bend_radius.to_le_bytes());
+    bytes[radius_at..radius_at + 8].copy_from_slice(&fixture.thickness_copy.to_le_bytes());
     let result_count = u32::try_from(fixture.result_count).expect("result count fits u32");
     bytes[result_count_at..result_count_at + 4].copy_from_slice(&result_count.to_le_bytes());
     write_marked_reference(&mut bytes, aggregate_at, fixture.aggregate_group);
@@ -833,7 +833,7 @@ fn edge_flange_frame(fixture: &EdgeFlangeFixture) -> EdgeFlangeFrame {
     EdgeFlangeFrame {
         bytes,
         paired_at,
-        bend_radius_offset: u64::try_from(radius_at).expect("radius offset fits u64"),
+        thickness_copy_offset: u64::try_from(radius_at).expect("radius offset fits u64"),
     }
 }
 
@@ -877,7 +877,7 @@ fn edge_flange_to_object_frame(header_shift: usize) -> EdgeFlangeFrame {
     EdgeFlangeFrame {
         bytes,
         paired_at,
-        bend_radius_offset: u64::try_from(radius_at).expect("radius offset fits u64"),
+        thickness_copy_offset: u64::try_from(radius_at).expect("radius offset fits u64"),
     }
 }
 
@@ -905,7 +905,7 @@ fn legacy_edge_flange_frame() -> EdgeFlangeFrame {
     EdgeFlangeFrame {
         bytes,
         paired_at,
-        bend_radius_offset: 138,
+        thickness_copy_offset: 138,
     }
 }
 
@@ -923,7 +923,7 @@ fn legacy_multi_edge_flange_frame() -> EdgeFlangeFrame {
     write_marked_reference(&mut bytes, layout::ANGLE_OWNER_REFERENCE, 222);
     write_marked_reference(&mut bytes, layout::HEIGHT_OWNER_REFERENCE, 219);
     bytes[layout::REFERENCE_SIDE..layout::REFERENCE_SIDE + 4].copy_from_slice(&4u32.to_le_bytes());
-    bytes[layout::INSIDE_BEND_RADIUS..layout::INSIDE_BEND_RADIUS + 8]
+    bytes[layout::THICKNESS_COPY..layout::THICKNESS_COPY + 8]
         .copy_from_slice(&0.254f64.to_le_bytes());
     bytes[layout::RESULT_COUNT..layout::RESULT_COUNT + 4].copy_from_slice(&3u32.to_le_bytes());
     write_marked_reference(&mut bytes, layout::RESULT_ONE_REFERENCE, 501);
@@ -944,7 +944,7 @@ fn legacy_multi_edge_flange_frame() -> EdgeFlangeFrame {
     EdgeFlangeFrame {
         bytes,
         paired_at,
-        bend_radius_offset: u64::try_from(layout::INSIDE_BEND_RADIUS)
+        thickness_copy_offset: u64::try_from(layout::THICKNESS_COPY)
             .expect("bend radius offset fits u64"),
     }
 }
@@ -963,7 +963,7 @@ fn legacy_class364_per_edge_width_flange_frame() -> EdgeFlangeFrame {
     write_marked_reference(&mut bytes, layout::ANGLE_OWNER_REFERENCE, 228);
     write_marked_reference(&mut bytes, layout::HEIGHT_OWNER_REFERENCE, 225);
     bytes[layout::REFERENCE_SIDE..layout::REFERENCE_SIDE + 4].copy_from_slice(&4u32.to_le_bytes());
-    bytes[layout::INSIDE_BEND_RADIUS..layout::INSIDE_BEND_RADIUS + 8]
+    bytes[layout::THICKNESS_COPY..layout::THICKNESS_COPY + 8]
         .copy_from_slice(&0.254f64.to_le_bytes());
     bytes[layout::RESULT_COUNT..layout::RESULT_COUNT + 4].copy_from_slice(&5u32.to_le_bytes());
     for (ordinal, (record_index, trailer)) in
@@ -986,7 +986,7 @@ fn legacy_class364_per_edge_width_flange_frame() -> EdgeFlangeFrame {
     EdgeFlangeFrame {
         bytes,
         paired_at,
-        bend_radius_offset: 165,
+        thickness_copy_offset: 165,
     }
 }
 
@@ -1004,7 +1004,7 @@ fn legacy_class325_two_sided_per_edge_flange_frame() -> EdgeFlangeFrame {
     write_marked_reference(&mut bytes, layout::ANGLE_OWNER_REFERENCE, 228);
     write_marked_reference(&mut bytes, layout::HEIGHT_OWNER_REFERENCE, 225);
     bytes[layout::REFERENCE_SIDE..layout::REFERENCE_SIDE + 4].copy_from_slice(&4u32.to_le_bytes());
-    bytes[layout::INSIDE_BEND_RADIUS..layout::INSIDE_BEND_RADIUS + 8]
+    bytes[layout::THICKNESS_COPY..layout::THICKNESS_COPY + 8]
         .copy_from_slice(&0.254f64.to_le_bytes());
     bytes[layout::RESULT_COUNT..layout::RESULT_COUNT + 4].copy_from_slice(&5u32.to_le_bytes());
     for (ordinal, (record_index, trailer)) in
@@ -1027,7 +1027,7 @@ fn legacy_class325_two_sided_per_edge_flange_frame() -> EdgeFlangeFrame {
     EdgeFlangeFrame {
         bytes,
         paired_at,
-        bend_radius_offset: u64::try_from(layout::INSIDE_BEND_RADIUS)
+        thickness_copy_offset: u64::try_from(layout::THICKNESS_COPY)
             .expect("bend radius offset fits u64"),
     }
 }
@@ -1045,7 +1045,7 @@ fn legacy_class286_single_edge_flange_frame() -> EdgeFlangeFrame {
     write_marked_reference(&mut bytes, layout::ANGLE_OWNER_REFERENCE, 218);
     write_marked_reference(&mut bytes, layout::HEIGHT_OWNER_REFERENCE, 204);
     bytes[layout::REFERENCE_SIDE..layout::REFERENCE_SIDE + 4].copy_from_slice(&4u32.to_le_bytes());
-    bytes[layout::INSIDE_BEND_RADIUS..layout::INSIDE_BEND_RADIUS + 8]
+    bytes[layout::THICKNESS_COPY..layout::THICKNESS_COPY + 8]
         .copy_from_slice(&0.25f64.to_le_bytes());
     bytes[layout::RESULT_COUNT..layout::RESULT_COUNT + 4].copy_from_slice(&1u32.to_le_bytes());
     write_marked_reference(&mut bytes, layout::RESULT_REFERENCE, 501);
@@ -1058,7 +1058,7 @@ fn legacy_class286_single_edge_flange_frame() -> EdgeFlangeFrame {
     EdgeFlangeFrame {
         bytes,
         paired_at,
-        bend_radius_offset: u64::try_from(layout::INSIDE_BEND_RADIUS)
+        thickness_copy_offset: u64::try_from(layout::THICKNESS_COPY)
             .expect("bend radius offset fits u64"),
     }
 }
@@ -1077,7 +1077,7 @@ fn legacy_class286_extended_two_sided_per_edge_flange_frame() -> EdgeFlangeFrame
     write_marked_reference(&mut bytes, layout::ANGLE_OWNER_REFERENCE, 228);
     write_marked_reference(&mut bytes, layout::HEIGHT_OWNER_REFERENCE, 225);
     bytes[layout::REFERENCE_SIDE..layout::REFERENCE_SIDE + 4].copy_from_slice(&4u32.to_le_bytes());
-    bytes[layout::INSIDE_BEND_RADIUS..layout::INSIDE_BEND_RADIUS + 8]
+    bytes[layout::THICKNESS_COPY..layout::THICKNESS_COPY + 8]
         .copy_from_slice(&0.254f64.to_le_bytes());
     bytes[layout::RESULT_COUNT..layout::RESULT_COUNT + 4].copy_from_slice(&5u32.to_le_bytes());
     for (ordinal, (record_index, trailer)) in
@@ -1100,7 +1100,7 @@ fn legacy_class286_extended_two_sided_per_edge_flange_frame() -> EdgeFlangeFrame
     EdgeFlangeFrame {
         bytes,
         paired_at,
-        bend_radius_offset: u64::try_from(layout::INSIDE_BEND_RADIUS)
+        thickness_copy_offset: u64::try_from(layout::THICKNESS_COPY)
             .expect("bend radius offset fits u64"),
     }
 }
