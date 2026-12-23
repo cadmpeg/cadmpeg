@@ -1611,8 +1611,8 @@ pub(crate) struct SketchCurveIdentity {
         deserialize_with = "deserialize_construction"
     )]
     pub(crate) construction: Option<bool>,
-    /// Whether the third pad byte after two point references of a planar
-    /// line that stores a unit auxiliary normal marks the line as fixed.
+    /// The fixed byte of the sketch-curve base members, for a circular curve
+    /// or a line that stores a unit auxiliary normal.
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
@@ -1695,6 +1695,9 @@ pub(crate) struct SketchDerivationResolvedSource {
     pub(crate) entity_kind: SketchDerivationEntityKind,
     /// The ASM historical slot uniquely matched in the entering state.
     pub(crate) slot: i64,
+    /// Whether the selection does not settle the matched history and state.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub(crate) history_assumed: bool,
 }
 
 /// One sketch derivation record: a projection, inclusion or intersection of

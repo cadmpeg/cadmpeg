@@ -2,7 +2,7 @@
 //! Validation of work point, work plane, and vertex recipe constructions.
 
 use super::{design_stream, Ctx};
-use crate::{design, history, records};
+use crate::{design, records};
 use cadmpeg_core::CodecError;
 
 pub(super) fn valid_work_point_construction(
@@ -419,7 +419,6 @@ pub(super) fn valid_vertex_recipe(
     record_index: u32,
     vertex: &records::feature::work_geometry::DesignVertexRecipe,
 ) -> bool {
-    let native = ctx.native;
     let header = ctx.records_by_index.get(&(native_stream, record_index));
     let recipe = ctx.recipes_by_id.get(vertex.recipe_id.as_str());
     let mut expected_references = design::decode::dimension_frames::decode_recipe_references(
@@ -442,15 +441,15 @@ pub(super) fn valid_vertex_recipe(
         Some(resolution) => {
             let state_id = resolution.state_id;
             let vertex_slot = resolution.vertex_slot();
-            let mut states = native
-                .asm_histories
+            let histories = ctx.documents.of(&scope.id);
+            let mut states = histories
                 .iter()
                 .flat_map(|history| history.states().iter().map(move |state| (history, state)))
                 .filter(|(_, state)| state.state_id == state_id);
             states.next().is_some_and(|(history, state)| {
                 states.next().is_none()
                     && history.topology(state).map_or_else(
-                        || history::projection_was_finalized(&native.asm_histories),
+                        || ctx.documents.is_finalized(&scope.id),
                         |topology| topology.vertices.contains(&vertex_slot),
                     )
             })

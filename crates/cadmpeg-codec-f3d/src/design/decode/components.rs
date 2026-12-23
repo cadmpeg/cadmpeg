@@ -467,6 +467,7 @@ pub(crate) fn bind_current_poses(
             carrier_record_index: pose.carrier_record_index,
             frame_bytes: pose.frame_bytes.clone().into(),
             transform,
+            superseded: false,
         });
     }
     ambiguous
@@ -1902,6 +1903,11 @@ fn root_instance_path_count(bytes: &[u8], start: usize, end: usize) -> Option<u3
     View::u32_le_at(frame, root_instance::PATH_COUNT)
 }
 
+/// Whether `record` is the instance record of the root component.
+pub(crate) fn is_root_instance(record: &[u8]) -> bool {
+    root_instance_path_count(record, 0, record.len()).is_some()
+}
+
 /// The component definition named by a root-instance placement record.
 fn root_instance_component(bytes: &[u8], start: usize, end: usize) -> Option<u64> {
     let count = root_instance_path_count(bytes, start, end)?;
@@ -2584,6 +2590,7 @@ mod tests {
                 context_uuid_offset: byte_offset + 12,
                 name: Some("Feet".to_owned()),
                 name_offset: Some(byte_offset + 88),
+                body_context: None,
             }
         };
         let later = space(400, OCCURRENCE);

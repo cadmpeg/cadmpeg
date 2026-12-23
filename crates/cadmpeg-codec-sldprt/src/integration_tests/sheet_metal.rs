@@ -33,7 +33,10 @@ fn template_defaults_reference_the_projected_parameters_and_apply_the_rule() {
     };
     assert_eq!(rule.scope.as_str(), ROOT);
     assert!(rule.allowance.is_none());
-    assert!(rule.bend.radius_side.is_none());
+    assert_eq!(
+        rule.bend.radius_side,
+        Some(cadmpeg_ir::design::ops::sheet_metal::RadiusSide::Inside)
+    );
     let Some(Dimension::Parameter(thickness)) = &rule.thickness else {
         panic!("parameter reference");
     };

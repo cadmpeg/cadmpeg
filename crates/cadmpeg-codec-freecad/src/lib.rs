@@ -53,6 +53,7 @@ use cadmpeg_ir::codec::{CodecBackend, Confidence, DecodeBody, Decoded, FormatId}
 use cadmpeg_ir::document::{CadIr, SourceMeta};
 use cadmpeg_ir::ids::UnknownId;
 use cadmpeg_ir::native::NativeToken;
+use cadmpeg_ir::process::toolpath::ToolpathContent;
 use cadmpeg_ir::report::{
     check::{Check, Finding},
     Severity as FindingSeverity,
@@ -937,7 +938,7 @@ impl CodecBackend for FcstdCodec {
         }
         let unreadable_losses_at = scan.losses.len();
         let mut unreadable_drops = std::collections::BTreeMap::new();
-        let keeps_native = ctx.depth() != DecodeDepth::Geometry && ctx.wants_native("fcstd");
+        let keeps_native = native::keeps_native(ctx);
         let mut omitted_history = false;
         let mut omitted_states = false;
         let mut native = cadmpeg_ir::native::NativeNamespace::default();
@@ -1010,11 +1011,22 @@ impl CodecBackend for FcstdCodec {
                 &scan.data,
                 &mut transfer_losses,
             )?;
+            product::copies::transfer(
+                ctx,
+                &mut product_layer,
+                &graph.objects,
+                &graph.properties,
+                &scan.data,
+                &entry_records,
+                &mut transfer_losses,
+            )?;
             let deferred = std::mem::take(&mut product_layer.deferred);
             let joint_records =
                 joint::transfer(ctx, &graph.objects, &graph.properties, &mut transfer_losses)?;
             let (mut shapes_read, discarded_shapes) = if ctx.wants(Product::StoredStates) {
-                brep::pipeline::read(ctx, &graph.properties, &entry_records, |_| true)?
+                brep::pipeline::read(ctx, &graph.properties, &entry_records, |property| {
+                    !product::copies::repeats_copies(property, &product_layer.records)
+                })?
             } else {
                 parse_listed_payloads(
                     ctx,
@@ -1024,7 +1036,10 @@ impl CodecBackend for FcstdCodec {
                     &joint_records,
                 )?
             };
-            omitted_states = ctx.depth() == DecodeDepth::Design && !discarded_shapes.is_empty();
+            omitted_states = ctx.depth() == DecodeDepth::Design
+                && discarded_shapes
+                    .iter()
+                    .any(|shape| !product::copies::repeats_copies(shape, &product_layer.records));
             omitted_history = ctx.depth() == DecodeDepth::Design
                 && !ctx.wants(Product::ModelingHistory)
                 && graph
@@ -1270,6 +1285,7 @@ impl CodecBackend for FcstdCodec {
             if ctx.depth() < DecodeDepth::Design {
                 let displayed = discarded_shapes
                     .iter()
+                    .filter(|shape| !product::copies::repeats_copies(shape, product_nodes))
                     .filter(|shape| {
                         gui_graph.providers.iter().any(|provider| {
                             provider
@@ -1455,7 +1471,8 @@ impl CodecBackend for FcstdCodec {
                 // Joint dimensions, sketch records and evaluations can name
                 // individual properties even when the writer reads no archive.
                 let design = &ir.design;
-                let referenced = design
+                let stubs = ir.native_unknowns("fcstd")?;
+                let mut referenced = design
                     .parameters
                     .iter()
                     .filter_map(|v| v.native_ref.as_ref())
@@ -1483,8 +1500,28 @@ impl CodecBackend for FcstdCodec {
                             .iter()
                             .filter_map(|v| v.native_ref.as_ref()),
                     )
+                    .chain(stubs.iter().flat_map(|stub| &stub.links))
                     .map(cadmpeg_ir::ids::Identity::as_str)
+                    .chain(ir.process.toolpaths.iter().filter_map(
+                        |toolpath| match &toolpath.content {
+                            ToolpathContent::Native(record) => Some(record.as_str()),
+                            ToolpathContent::Motions { .. } => None,
+                        },
+                    ))
                     .collect::<HashSet<_>>();
+                // A selection and a source setting hold the identity of their
+                // property as text.
+                let property_ids = graph
+                    .properties
+                    .iter()
+                    .map(|property| property.id.as_str())
+                    .collect::<HashSet<_>>();
+                for feature in &design.features {
+                    native::collect_named(feature, &property_ids, &mut referenced)?;
+                }
+                for entity in &design.sketch_entities {
+                    native::collect_named(&entity.source_settings, &property_ids, &mut referenced)?;
+                }
                 if !referenced.is_empty() {
                     native.set_arena_from(
                         ctx,
@@ -1670,8 +1707,9 @@ fn parse_listed_payloads<'g>(
         product::definition_shape_owners(records, joints, &graph.objects, &graph.properties)?;
     let intermediate = design::intermediate_shape_owners(&graph.objects, &graph.properties);
     brep::pipeline::read(ctx, &graph.properties, entries, |property| {
-        !design::holds_intermediate(property, &intermediate)
-            || (property.name == "Shape" && listed.contains(property.owner.as_str()))
+        !product::copies::repeats_copies(property, records)
+            && (!design::holds_intermediate(property, &intermediate)
+                || (property.name == "Shape" && listed.contains(property.owner.as_str())))
     })
 }
 

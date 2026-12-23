@@ -693,6 +693,72 @@ fn a_body_a_consuming_scope_names_leaves_the_model_with_a_bound_cluster() {
 }
 
 #[test]
+fn a_body_that_the_consumed_run_omits_reports_its_assumed_end() {
+    use crate::design::decode::body_consumers::COMBINE_TYPE_GUID;
+    use crate::test_support::component_body_fixture::{
+        history_only_pairs_with_consumer, BodyConsumer, HistoryOnlyContainer as Container,
+        BODY_CONSUMER_NODE, BODY_CONSUMER_SCOPE,
+    };
+    for (container, run, listed, bodies, assumed) in [
+        (Container::Lists(&[]), Some(&[][..]), true, 0, true),
+        // No timeline lists the scope, so it ends the body at no item.
+        (Container::Lists(&[]), Some(&[][..]), false, 0, false),
+        // The run names the body, or does not read.
+        (
+            Container::Lists(&[]),
+            Some(&[BODY_CONSUMER_NODE][..]),
+            true,
+            0,
+            false,
+        ),
+        (Container::Lists(&[]), None, true, 0, false),
+        // A body in the current model ends at no item.
+        (Container::Lists(&[350]), Some(&[][..]), true, 1, false),
+    ] {
+        let (bulk, meta) = history_only_pairs_with_consumer(
+            "BREP.module.smbh",
+            &[(0, 350, None)],
+            container,
+            true,
+            Some(BodyConsumer {
+                consumed_run: run,
+                listed,
+                ..BodyConsumer::of(COMBINE_TYPE_GUID)
+            }),
+        );
+        let bytes = f3d_with_breps_and_design(
+            &[(
+                "BREP.module.smbh",
+                &crate::test_support::smbh_geometry_fixture::synthetic_geometry_smbh(),
+            )],
+            &bulk,
+            &meta,
+        );
+        let result = super::decode(bytes);
+        assert_eq!(result.ir().geometry.bodies.len(), bodies, "{run:?}");
+        let messages = result
+            .report()
+            .losses
+            .iter()
+            .filter(|loss| loss.code == F3dLossCode::ConsumedBodyEndAssumed.kind())
+            .map(|loss| loss.message.as_str())
+            .collect::<Vec<_>>();
+        assert_eq!(
+            messages.len(),
+            usize::from(assumed),
+            "{run:?} {listed} {messages:?}"
+        );
+        for message in messages {
+            assert!(message.contains("Design body 350 "), "{message}");
+            assert!(
+                message.contains(&format!("scope(s) {BODY_CONSUMER_SCOPE} ")),
+                "{message}"
+            );
+        }
+    }
+}
+
+#[test]
 fn history_only_consumed_member_keeps_the_inserted_design_body() {
     use crate::test_support::assembly_fixture::{f3d_without_brep, f3z_archive, XREF_ROLE};
     use crate::test_support::component_body_fixture::{

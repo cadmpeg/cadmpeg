@@ -12,6 +12,9 @@ use cadmpeg_core::CodecError;
 use cadmpeg_ir::attributes::AttributeTarget;
 use cadmpeg_ir::codec::{DecodeBody, Decoded};
 use cadmpeg_ir::document::{CadIr, SourceMeta};
+use cadmpeg_ir::geometry::{
+    CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry,
+};
 use cadmpeg_ir::hash::digest::Sha256Digest;
 use cadmpeg_ir::ids::{Identity, UnknownId};
 use cadmpeg_ir::native::NativeToken;
@@ -606,6 +609,14 @@ fn decode_exchange_mode(
             }
         }
     }
+    let mut unread_carrier_ids = BTreeSet::new();
+    for (carrier, record) in unread_carriers(&mut session.ir) {
+        if let Some(id) = source_record_id(record.as_str()) {
+            // Another stage can claim the instance for a use of its own.
+            session.typed_records.remove(id);
+        }
+        unread_carrier_ids.insert(carrier.to_owned());
+    }
     let (instances, instance_losses) = give_up_instances(
         input,
         exchange,
@@ -649,7 +660,20 @@ fn decode_exchange_mode(
                         .map_err(CodecError::malformed)?;
                 }
             }
+            if unread_carrier_ids.contains(unknown_id.as_str()) {
+                // An instance of the entity CURVE or SURFACE derives the
+                // identity of its own carrier.
+                unknown_id = UnknownId::mint(format!("step:file:retained-data#{id}"))
+                    .map_err(CodecError::malformed)?;
+            }
             opaque_ids.insert(id, unknown_id);
+        }
+        for (_, record) in unread_carriers(&mut session.ir) {
+            if let Some(stored) =
+                source_record_id(record.as_str()).and_then(|id| opaque_ids.get(&id))
+            {
+                record.clone_from(stored);
+            }
         }
 
         for (&id, record) in exchange.records() {
@@ -1682,6 +1706,30 @@ fn opaque_record_id(id: u64, record: &RawRecord) -> Result<UnknownId, CodecError
     let identity = Identity::new(text)
         .map_err(|_| CodecError::WrongFormat("invalid STEP opaque identity".into()))?;
     Ok(UnknownId::from(identity))
+}
+
+/// The identity of each curve and surface carrier whose geometry is not read,
+/// with the opaque record it names.
+fn unread_carriers(ir: &mut CadIr) -> impl Iterator<Item = (&str, &mut UnknownId)> {
+    let curves = ir.geometry.curves.iter_mut().filter_map(|curve| {
+        let CurveGeometry::Solved(SolvedCurveGeometry::Unknown {
+            record: Some(record),
+        }) = &mut curve.geometry
+        else {
+            return None;
+        };
+        Some((curve.id.as_str(), record))
+    });
+    let surfaces = ir.geometry.surfaces.iter_mut().filter_map(|surface| {
+        let SurfaceGeometry::Solved(SolvedSurfaceGeometry::Unknown {
+            record: Some(record),
+        }) = &mut surface.geometry
+        else {
+            return None;
+        };
+        Some((surface.id.as_str(), record))
+    });
+    curves.chain(surfaces)
 }
 
 fn record_targets(

@@ -7,6 +7,7 @@ use crate::records::topology::face::{DesignFaceOperand, DesignFaceRecipeNode};
 use cadmpeg_core::serde_erase::json;
 use std::collections::BTreeSet;
 
+mod feature_side;
 mod profile_cap;
 
 fn topology() -> AsmHistoricalTopology {

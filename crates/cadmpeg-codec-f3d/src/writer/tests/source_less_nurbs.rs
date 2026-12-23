@@ -843,9 +843,7 @@ fn generated_source_less_unit_cube_writes_closed_shared_edge_shell() {
             Some(cadmpeg_asm::sab::Token::Long(0))
         ));
     }
-    let round_trip = F3dCodec
-        .decode(&mut Cursor::new(encoded), &DecodeOptions::default())
-        .expect("source-less unit cube round trip");
+    let round_trip = crate::test_support::native_fixture::decode_full(&encoded);
     assert_eq!(round_trip.ir().geometry.bodies.len(), 1);
     assert_eq!(
         round_trip.ir().geometry.bodies[0].name.as_deref(),

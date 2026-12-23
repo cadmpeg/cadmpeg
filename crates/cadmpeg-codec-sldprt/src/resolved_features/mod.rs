@@ -163,6 +163,8 @@ pub(crate) mod sketch_write;
 
 pub(crate) mod template_dimensions;
 
+mod text_outline;
+
 pub(crate) mod terminations;
 
 pub(crate) mod walked_patterns;

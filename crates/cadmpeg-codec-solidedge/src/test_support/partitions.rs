@@ -153,6 +153,25 @@ pub(crate) fn body_entry(flags: u32, kind: u32, identifier: u32, name: &str) -> 
     bytes
 }
 
+/// A `PartsLiteData` body entry of the older layout.
+pub(crate) fn older_body_entry(flags: u32, kind: u32, identifier: u32) -> Vec<u8> {
+    let feature: Vec<u16> = "Feature_1".encode_utf16().chain([0]).collect();
+    let mut bytes = b"QQQQ".to_vec();
+    for word in [
+        4,
+        flags,
+        kind,
+        identifier,
+        u32::try_from(feature.len()).unwrap(),
+    ] {
+        bytes.extend_from_slice(&word.to_le_bytes());
+    }
+    for unit in feature {
+        bytes.extend_from_slice(&unit.to_le_bytes());
+    }
+    bytes
+}
+
 /// One solid body holding two solid regions and the void region, each solid
 /// region owning one shell with one face on the shared sphere surface.
 pub(crate) fn two_solid_regions_partition() -> Vec<u8> {

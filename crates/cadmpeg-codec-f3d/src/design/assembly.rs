@@ -3,6 +3,7 @@
 mod motion_link;
 pub(crate) mod operand_keys;
 pub(crate) mod rigid_group_poses;
+pub(crate) mod separate_joint;
 
 use cadmpeg_core::decode::u64_from_index;
 
@@ -20,7 +21,7 @@ use crate::loss::F3dLossCode;
 use crate::records::feature::{
     assembly::{
         DesignAssemblyAlignment, DesignAssemblyAxialOperandTarget, DesignAssemblyLimitKind,
-        DesignAssemblyOperandPath, DesignAssemblyOperandQualifier,
+        DesignAssemblyOperandFrame, DesignAssemblyOperandPath, DesignAssemblyOperandQualifier,
     },
     assembly_features::DesignComponentOccurrence,
     scope::DesignParameterScope,
@@ -534,10 +535,17 @@ const RIGID_JOINT_CODE: u32 = 0;
 /// The kind code of a rigid group.
 const RIGID_GROUP_CODE: u32 = 11;
 
+/// The type version of the joint record whose kind code `0` is read as in the
+/// later versions.
+const JOINT_CODE_ASSUMED_VERSION: u32 = 3;
+
 /// What an `As-built` scope in the rigid-group layout is.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum RigidAsBuilt {
     Joint,
+    /// Two members with the kind code of a joint in a version-3 joint record,
+    /// read as a joint.
+    JointAssumed,
     Group,
     /// Two members and no known kind code, read as a group.
     PairAssumed,
@@ -547,13 +555,16 @@ pub(crate) enum RigidAsBuilt {
 
 impl RigidAsBuilt {
     pub(crate) fn is_group(self) -> bool {
-        self != Self::Joint
+        !matches!(self, Self::Joint | Self::JointAssumed)
     }
 }
 
-/// The kind of `scope`, by its member count and the kind code of its joint
-/// record. `None` in another layout.
-pub(crate) fn rigid_as_built_kind(scope: &DesignParameterScope) -> Option<RigidAsBuilt> {
+/// The kind of `scope`, by its member count, and the kind code and the type
+/// version of its joint record. `None` in another layout.
+pub(crate) fn rigid_as_built_kind(
+    scope: &DesignParameterScope,
+    joint_version: Option<u32>,
+) -> Option<RigidAsBuilt> {
     if !rigid_as_built_scope(scope) {
         return None;
     }
@@ -568,6 +579,9 @@ pub(crate) fn rigid_as_built_kind(scope: &DesignParameterScope) -> Option<RigidA
         });
     }
     Some(match code {
+        Some(RIGID_JOINT_CODE) if joint_version == Some(JOINT_CODE_ASSUMED_VERSION) => {
+            RigidAsBuilt::JointAssumed
+        }
         Some(RIGID_JOINT_CODE) => RigidAsBuilt::Joint,
         Some(RIGID_GROUP_CODE) => RigidAsBuilt::Group,
         _ => RigidAsBuilt::PairAssumed,
@@ -623,11 +637,14 @@ const OPERAND_PATH_LOCATOR_TYPE_GUID: &str = "2E3AC990-483D-4A55-8662-C064B976A9
 
 pub(crate) const AS_BUILT_SCOPE_TYPE_GUID: &str = "AA8B3D40-B67D-4AF1-B3CF-E1E00279B5F0";
 
-fn as_built_wrapper_skips_index(locator: u32, path: u32, wrapper: u32) -> bool {
+fn path_wrapper_skips_index(locator: u32, path: u32, wrapper: u32) -> bool {
     locator.checked_add(1) == Some(path) && path.checked_add(2) == Some(wrapper)
 }
 
-pub(crate) fn typed_as_built_path_wrapper_gap(
+/// Whether the wrapper of an operand path of `scope` can skip the index after
+/// the path record.
+pub(crate) fn typed_path_wrapper_gap(
+    scope: &DesignParameterScope,
     locator: u32,
     path: u32,
     wrapper: u32,
@@ -636,18 +653,77 @@ pub(crate) fn typed_as_built_path_wrapper_gap(
     use crate::records::feature::assembly::TYPED_OCCURRENCE_PATH_TYPE_GUID;
     const PATH_WRAPPER_TYPE_GUID: &str = "FF415D89-A1DB-44AC-B824-E9A772B86ED4";
 
-    as_built_wrapper_skips_index(locator, path, wrapper)
+    let registered = |index: u32| types.get(&u64::from(index));
+    let locator_versions = if rigid_as_built_scope(scope) || compact_placement_as_built_scope(scope)
+    {
+        3..=3
+    } else if super::decode::scopes::assembly_v3::registered(scope, types)
+        && registered(scope.record_index).is_some_and(|(_, version)| *version == 3)
+        && path
+            .checked_add(1)
+            .is_some_and(|skipped| registered(skipped).is_none())
+    {
+        2..=3
+    } else {
+        return false;
+    };
+    path_wrapper_skips_index(locator, path, wrapper)
         && [
-            (locator, OPERAND_PATH_LOCATOR_TYPE_GUID, 3),
-            (path, TYPED_OCCURRENCE_PATH_TYPE_GUID, 4),
-            (wrapper, PATH_WRAPPER_TYPE_GUID, 1),
+            (locator, OPERAND_PATH_LOCATOR_TYPE_GUID, locator_versions),
+            (path, TYPED_OCCURRENCE_PATH_TYPE_GUID, 4..=4),
+            (wrapper, PATH_WRAPPER_TYPE_GUID, 1..=1),
         ]
         .into_iter()
-        .all(|(index, guid, version)| {
-            types.get(&u64::from(index)).is_some_and(|(registered, v)| {
-                *v == version && guid.eq_ignore_ascii_case(registered)
+        .all(|(index, guid, versions)| {
+            registered(index).is_some_and(|(type_guid, version)| {
+                versions.contains(version) && guid.eq_ignore_ascii_case(type_guid)
             })
         })
+}
+
+/// Whether the wrapper of a path with the keys of `path` can skip an index: an
+/// `As-built` path has two keys, an `Assemble` path two or more.
+pub(crate) fn path_keys_allow_wrapper_gap(
+    scope: &DesignParameterScope,
+    path: &DesignAssemblyOperandPath,
+) -> bool {
+    if scope.kind() == crate::records::feature::scope::DesignFeatureKind::Assemble {
+        one_typed_record(path) && path.occurrence_guids().len() >= 2
+    } else {
+        path.two_keys_in_one_typed_record()
+    }
+}
+
+/// Whether the wrapper of `path` skips the index after its one typed record.
+pub(crate) fn path_has_wrapper_gap(
+    scope: &DesignParameterScope,
+    path: &DesignAssemblyOperandPath,
+    types: &std::collections::HashMap<u64, (&str, u32)>,
+) -> bool {
+    let link = path.link();
+    path_keys_allow_wrapper_gap(scope, path)
+        && typed_path_wrapper_gap(
+            scope,
+            link.locator_record_index,
+            path.record_index,
+            link.wrapper_record_index,
+            types,
+        )
+}
+
+/// Whether one typed record holds `path`: each record has four identity GUIDs.
+fn one_typed_record(path: &DesignAssemblyOperandPath) -> bool {
+    path.admitted_by_type() && path.identity_guids().len() == 4
+}
+
+fn one_record_path_wrapper_gap(path: &DesignAssemblyOperandPath) -> bool {
+    let link = path.link();
+    one_typed_record(path)
+        && path_wrapper_skips_index(
+            link.locator_record_index,
+            path.record_index,
+            link.wrapper_record_index,
+        )
 }
 
 pub(crate) fn as_built_additional_owner_count(scope: &DesignParameterScope) -> Option<usize> {
@@ -996,10 +1072,14 @@ pub(crate) fn project_assembly_joints_with_paths(
                 {
                     assumed_additional_owner_motion += 1;
                 }
-                if has_unqualified_assembly_connectors(scope) {
+                let native_connectors = joint.has_native_connector();
+                if native_connectors {
                     assumed_connector_operands += 1;
                 }
-                if scope.assembly_alignment().is_some_and(|alignment| {
+                let projected_paths = scope
+                    .assembly_alignment()
+                    .filter(|_| !native_connectors);
+                if projected_paths.is_some_and(|alignment| {
                     alignment
                         .operand_path_refs()
                         .is_some_and(|paths| paths.iter().any(|path| path.is_root()))
@@ -1012,8 +1092,7 @@ pub(crate) fn project_assembly_joints_with_paths(
                 }) {
                     root_contexts += 1;
                 }
-                let paired = scope
-                    .assembly_alignment()
+                let paired = projected_paths
                     .and_then(|alignment| alignment.operand_path_refs())
                     .is_some_and(|paths| {
                         paths
@@ -1028,7 +1107,7 @@ pub(crate) fn project_assembly_joints_with_paths(
                         .iter()
                         .any(|word| word.value != 0)
                 };
-                if scope.assembly_alignment().is_some_and(|alignment| {
+                if projected_paths.is_some_and(|alignment| {
                     alignment
                         .operand_path_refs()
                         .is_some_and(|paths| paths.iter().any(|path| nonzero_word(path)))
@@ -1262,18 +1341,18 @@ pub(crate) fn scope_joint_motion<'a>(
     }
 }
 
-/// The decoded motions that bind to an `Assemble` scope's joint: the joint
-/// record's index is one less than the scope's.
+/// The decoded motions that bind to an `Assemble` scope's joint: those of its
+/// [`separate_joint::joint_record`].
 pub(crate) fn scope_joint_motions<'a>(
     scope: &DesignParameterScope,
     stream: &str,
     motions: &'a [crate::records::feature::joint_motion::DesignJointMotion],
 ) -> Vec<&'a crate::records::feature::joint_motion::DesignJointMotion> {
+    let joint = separate_joint::joint_record(scope);
     motions
         .iter()
         .filter(|motion| {
-            native_stream(&motion.id) == Some(stream)
-                && motion.joint_record_index.checked_add(1) == Some(scope.record_index)
+            native_stream(&motion.id) == Some(stream) && Some(motion.joint_record_index) == joint
         })
         .collect()
 }
@@ -1472,6 +1551,11 @@ fn project_assembly_joint(
             "rigid group joint record states a freedom".into(),
         ));
     }
+    let native_connectors = |frames: &[DesignAssemblyOperandFrame; 2]| {
+        frames
+            .each_ref()
+            .map(|frame| Operand::native_connector(scope.id.clone(), frame.reference_record_index))
+    };
     let (frames, operands, limits) = match alignment.form.as_ref() {
         Some(
             crate::records::feature::assembly::DesignAssemblyAlignmentForm::LegacyAsBuilt421 {
@@ -1506,35 +1590,37 @@ fn project_assembly_joint(
                 scopes,
                 inserts,
                 paths,
-            )
-            .ok_or_else(|| {
-                CodecError::NotImplemented(
-                    "assembly joint operand names no projected occurrence or origin".into(),
-                )
-            })?;
-            (
-                operands.each_ref().map(|operand| operand.frame.clone()),
-                projected,
-                None,
-            )
+            );
+            let frames = operands.each_ref().map(|operand| operand.frame.clone());
+            let skips_index = scope.kind()
+                == crate::records::feature::scope::DesignFeatureKind::Assemble
+                && operands.iter().any(|operand| {
+                    operand
+                        .qualifier
+                        .occurrence_path()
+                        .is_some_and(one_record_path_wrapper_gap)
+                });
+            let projected = if skips_index {
+                let complete = projected.filter(|operands| {
+                    operands.iter().all(|operand| {
+                        operand.subelements.is_empty()
+                            && paths.has_projected_joint_operand(&operand.container)
+                    })
+                });
+                complete.unwrap_or_else(|| native_connectors(&frames))
+            } else {
+                projected.ok_or_else(|| {
+                    CodecError::NotImplemented(
+                        "assembly joint operand names no projected occurrence or origin".into(),
+                    )
+                })?
+            };
+            (frames, projected, None)
         }
         Some(crate::records::feature::assembly::DesignAssemblyAlignmentForm::Frames { frames })
             if has_unqualified_assembly_connectors(scope) =>
         {
-            (
-                frames.clone(),
-                frames.each_ref().map(|frame| {
-                    Operand::external(
-                        None,
-                        scope.id.clone(),
-                        vec![format!(
-                            "construction-record#{}",
-                            frame.reference_record_index
-                        )],
-                    )
-                }),
-                None,
-            )
+            (frames.clone(), native_connectors(frames), None)
         }
         Some(crate::records::feature::assembly::DesignAssemblyAlignmentForm::Frames { .. })
             if AssemblyScopeGeneration::for_scope(scope)
@@ -1846,7 +1932,7 @@ fn project_qualified_operands(
                         .map(|guid| guid.value.as_str().to_ascii_lowercase())
                         .collect::<Vec<_>>();
                     let link = path.link();
-                    let require_complete_local_path = as_built_wrapper_skips_index(
+                    let require_complete_local_path = path_wrapper_skips_index(
                         link.locator_record_index,
                         path.record_index,
                         link.wrapper_record_index,
@@ -2800,38 +2886,69 @@ mod tests {
         assert!(super::rigid_as_built_scope(&null_group[0]));
         // The kind code of a joint record tells a pair, and a larger scope is a
         // group.
-        for (code, group, pair) in [
+        for (code, version, group, pair) in [
             (
                 None,
+                4,
                 super::RigidAsBuilt::Group,
                 super::RigidAsBuilt::PairAssumed,
             ),
             (
                 Some(0),
+                3,
+                super::RigidAsBuilt::GroupAgainstCode,
+                super::RigidAsBuilt::JointAssumed,
+            ),
+            (
+                Some(0),
+                4,
+                super::RigidAsBuilt::GroupAgainstCode,
+                super::RigidAsBuilt::Joint,
+            ),
+            (
+                Some(0),
+                6,
                 super::RigidAsBuilt::GroupAgainstCode,
                 super::RigidAsBuilt::Joint,
             ),
             (
                 Some(11),
+                3,
+                super::RigidAsBuilt::Group,
+                super::RigidAsBuilt::Group,
+            ),
+            (
+                Some(11),
+                6,
                 super::RigidAsBuilt::Group,
                 super::RigidAsBuilt::Group,
             ),
             (
                 Some(5),
+                3,
+                super::RigidAsBuilt::GroupAgainstCode,
+                super::RigidAsBuilt::PairAssumed,
+            ),
+            (
+                Some(5),
+                6,
                 super::RigidAsBuilt::GroupAgainstCode,
                 super::RigidAsBuilt::PairAssumed,
             ),
         ] {
+            let kind = |scope: &super::DesignParameterScope| {
+                super::rigid_as_built_kind(scope, Some(version))
+            };
             let mut scope = null_group[0].clone();
             let alignment = scope.assembly_alignment_mut().unwrap();
             alignment.joint_code =
                 code.map(|value| crate::records::identity::Located { value, offset: 90 });
             assert!(super::joint_code_holds(&scope), "{code:?}");
-            assert_eq!(super::rigid_as_built_kind(&scope), Some(group), "{code:?}");
+            assert_eq!(kind(&scope), Some(group), "{code:?} {version}");
             let alignment = scope.assembly_alignment_mut().unwrap();
             alignment.additional_members.clear();
             assert!(super::joint_code_holds(&scope), "{code:?}");
-            assert_eq!(super::rigid_as_built_kind(&scope), Some(pair), "{code:?}");
+            assert_eq!(kind(&scope), Some(pair), "{code:?} {version}");
         }
         // The kind code belongs to the rigid-group layout.
         let mut assemble = group[0].clone();
@@ -2842,7 +2959,7 @@ mod tests {
                 offset: 90,
             });
         assert!(!super::joint_code_holds(&assemble));
-        assert_eq!(super::rigid_as_built_kind(&assemble), None);
+        assert_eq!(super::rigid_as_built_kind(&assemble, Some(6)), None);
         let projection = super::project_assembly_joints(&null_group, &[], &inserts, &[]);
         assert_eq!(projection.joints.len(), 1);
         let [loss] = projection.losses.as_slice() else {

@@ -1,13 +1,19 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Assembly presentation records.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::json;
 use cadmpeg_ir::appearance::AppearanceTarget;
+use cadmpeg_ir::design::feature::{Feature, FeatureOperation};
 use cadmpeg_ir::document::CadIr;
-use cadmpeg_ir::ids::BodyId;
+use cadmpeg_ir::ids::{BodyId, OccurrenceId, ProductDefinitionId};
+use cadmpeg_ir::products::{Occurrence, ProductDefinition};
+use cadmpeg_ir::report::loss::LossNote;
 use serde_json::{Map, Value};
+
+use super::lower::LoweredFeature;
+use crate::loss::SolidcraftLossCode;
 
 // resource-cap: MAX_OCCURRENCE_PATH_DEPTH = N
 const MAX_OCCURRENCE_PATH_DEPTH: usize = 64;
@@ -27,6 +33,79 @@ pub(super) struct AssemblyPlan {
     pub occurrence_records: Vec<Value>,
     pub has_grounded_occurrence: bool,
     pub hidden_occurrences: Vec<Vec<u64>>,
+    /// Suppressed occurrences, and the occurrences inside omitted components.
+    pub omitted_occurrences: BTreeSet<OccurrenceId>,
+    /// Components that only suppressed occurrences reach. Each keeps its id in
+    /// `components`.
+    pub omitted_components: BTreeSet<ProductDefinitionId>,
+}
+
+/// Refuses an occurrence whose active configuration or arrangement states
+/// another suppression than the occurrence.
+fn refuse_configured_suppression(ir: &CadIr) -> Result<(), cadmpeg_core::CodecError> {
+    for scope in &ir.design.scopes {
+        if scope.active_configuration.is_none() && scope.active_arrangements.is_empty() {
+            continue;
+        }
+        let states = ir
+            .configured_occurrence_states(&scope.definition, scope.active_configuration.as_ref())
+            .map_err(|error| cadmpeg_core::CodecError::NotImplemented(error.to_string()))?;
+        for occurrence in &ir.model.occurrences {
+            let Some(state) = states.get(&occurrence.id) else {
+                continue;
+            };
+            if state.suppressed.unwrap_or(false) != occurrence.suppressed.unwrap_or(false) {
+                return Err(cadmpeg_core::CodecError::NotImplemented(format!(
+                    "the active configuration or arrangement changes the suppression of occurrence {}",
+                    occurrence.id
+                )));
+            }
+        }
+    }
+    Ok(())
+}
+
+/// The definitions that the root and the unplaced definitions reach.
+fn reached<'a>(
+    ir: &'a CadIr,
+    root: Option<&'a ProductDefinitionId>,
+    follow: impl Fn(&Occurrence) -> bool,
+) -> BTreeSet<&'a ProductDefinitionId> {
+    let definitions: BTreeMap<_, _> = ir
+        .model
+        .product_definitions
+        .iter()
+        .map(|product| (&product.id, product))
+        .collect();
+    let occurrences: BTreeMap<_, _> = ir
+        .model
+        .occurrences
+        .iter()
+        .map(|occurrence| (&occurrence.id, occurrence))
+        .collect();
+    let placed: BTreeSet<_> = occurrences
+        .values()
+        .map(|occurrence| &occurrence.prototype)
+        .collect();
+    let mut pending: Vec<_> = definitions
+        .keys()
+        .copied()
+        .filter(|id| Some(*id) == root || !placed.contains(id))
+        .collect();
+    let mut found = BTreeSet::new();
+    while let Some(id) = pending.pop() {
+        if !found.insert(id) {
+            continue;
+        }
+        let children = definitions
+            .get(id)
+            .into_iter()
+            .flat_map(|product| &product.occurrences)
+            .filter_map(|child| occurrences.get(child).copied())
+            .filter(|child| follow(child));
+        pending.extend(children.map(|child| &child.prototype));
+    }
+    found
 }
 
 fn hidden_occurrence_paths(
@@ -124,9 +203,37 @@ impl AssemblyPlan {
                 }
             }
         }
+        refuse_configured_suppression(ir)?;
+        let omitted_components: BTreeSet<_> = reached(ir, root, |_| true)
+            .difference(&reached(ir, root, |occurrence| {
+                occurrence.suppressed != Some(true)
+            }))
+            .map(|id| (*id).clone())
+            .collect();
+        let omitted_owners: BTreeSet<_> = omitted_components
+            .iter()
+            .filter_map(|id| components.get(id).copied())
+            .collect();
+        let omitted_occurrences: BTreeSet<_> = ir
+            .model
+            .occurrences
+            .iter()
+            .filter(|occurrence| {
+                owners.get(&occurrence.id).is_some_and(|owner| {
+                    occurrence.suppressed == Some(true) || omitted_owners.contains(owner)
+                })
+            })
+            .map(|occurrence| occurrence.id.clone())
+            .collect();
+        let written = || {
+            ir.model
+                .occurrences
+                .iter()
+                .filter(|occurrence| !omitted_occurrences.contains(&occurrence.id))
+        };
         let mut occurrences = BTreeMap::new();
         let mut occurrence_records = Vec::new();
-        let grounded_ids: std::collections::BTreeSet<_> = ir
+        let grounded_ids: BTreeSet<_> = ir
             .design
             .scopes
             .iter()
@@ -134,14 +241,14 @@ impl AssemblyPlan {
             .filter_map(|(id, state)| (state.grounded == Some(true)).then_some(id))
             .collect();
         let mut first_parent = BTreeMap::new();
-        for occurrence in &ir.model.occurrences {
+        for occurrence in written() {
             first_parent
                 .entry(&occurrence.prototype)
                 .or_insert_with(|| owners.get(&occurrence.id).copied().unwrap_or(0));
         }
         let mut has_grounded_occurrence = false;
         let mut edges_by_parent = BTreeMap::<u64, Vec<OccurrenceEdge>>::new();
-        for occurrence in &ir.model.occurrences {
+        for occurrence in written() {
             if occurrence.suppressed == Some(true) || !occurrence.overrides.is_empty() {
                 return Err(cadmpeg_core::CodecError::NotImplemented(
                     "unsupported occurrence state".into(),
@@ -185,16 +292,13 @@ impl AssemblyPlan {
             has_grounded_occurrence |= grounded;
             occurrence_records.push(json!({"id": id, "component": component, "parent": parent, "name": occurrence.name.as_deref().unwrap_or("Occurrence"), "transform": matrix, "grounded": grounded}));
         }
-        let hidden_count = ir
-            .model
-            .occurrences
-            .iter()
+        let hidden_count = written()
             .filter(|occurrence| occurrence.visible == Some(false))
             .count();
         let hidden_occurrences = hidden_occurrence_paths(&edges_by_parent, hidden_count)?;
         let component_records = ir.model.product_definitions.iter().filter_map(|product| {
             let id = *components.get(&product.id)?;
-            if id == 0 { return None; }
+            if id == 0 || omitted_components.contains(&product.id) { return None; }
             let parent=first_parent.get(&product.id).copied().unwrap_or(0);
             Some(json!({"id": id, "name": product.label.as_deref().or(product.source_name.as_deref()).unwrap_or("Component"), "parent": parent}))
         }).collect();
@@ -205,7 +309,112 @@ impl AssemblyPlan {
             occurrence_records,
             has_grounded_occurrence,
             hidden_occurrences,
+            omitted_occurrences,
+            omitted_components,
         })
+    }
+
+    pub(super) fn has_omissions(&self) -> bool {
+        !self.omitted_occurrences.is_empty()
+    }
+
+    /// Whether the document holds the component of `product`.
+    pub(super) fn writes(&self, product: &ProductDefinition) -> bool {
+        !self.omitted_components.contains(&product.id)
+    }
+
+    /// Whether a component that the document holds owns a body.
+    pub(super) fn holds_bodies(&self, ir: &CadIr) -> bool {
+        ir.model
+            .product_definitions
+            .iter()
+            .any(|product| self.writes(product) && !product.bodies.is_empty())
+    }
+
+    /// The omitted occurrence that `feature` places or connects.
+    pub(super) fn omitted_operand(
+        &self,
+        feature: &Feature,
+    ) -> Result<Option<&OccurrenceId>, cadmpeg_core::CodecError> {
+        if !self.has_omissions() {
+            return Ok(None);
+        }
+        match &feature.definition.operation {
+            FeatureOperation::Place(place) => Ok(self.omitted_occurrences.get(&place.occurrence)),
+            FeatureOperation::Joint(joint) => {
+                let joint = cadmpeg_core::serde_erase::json::to_value(joint)
+                    .map_err(|error| cadmpeg_core::CodecError::NotImplemented(error.to_string()))?;
+                let mut named = BTreeSet::new();
+                strings(&joint, &mut named);
+                Ok(self
+                    .omitted_occurrences
+                    .iter()
+                    .find(|id| named.contains(id.as_str())))
+            }
+            _ => Ok(None),
+        }
+    }
+
+    /// One loss for each occurrence and each component that the document
+    /// leaves out.
+    pub(super) fn omission_losses(&self, ir: &CadIr, features: &[LoweredFeature]) -> Vec<LossNote> {
+        let mut losses = Vec::new();
+        for occurrence in &ir.model.occurrences {
+            if !self.omitted_occurrences.contains(&occurrence.id) {
+                continue;
+            }
+            let id = &occurrence.id;
+            let name = occurrence
+                .name
+                .as_deref()
+                .map_or_else(String::new, |name| format!(" ({name})"));
+            let reason = if occurrence.suppressed == Some(true) {
+                "It is suppressed"
+            } else {
+                "It is inside a component that only suppressed occurrences reach"
+            };
+            losses.push(
+                SolidcraftLossCode::WriterSuppressedOccurrenceOmitted.note(format!(
+                    "The writer leaves out occurrence {id}{name}. {reason}."
+                )),
+            );
+        }
+        for product in &ir.model.product_definitions {
+            if self.writes(product) {
+                continue;
+            }
+            let id = &product.id;
+            let bodies = product
+                .bodies
+                .iter()
+                .map(BodyId::as_str)
+                .collect::<Vec<_>>()
+                .join(", ");
+            let features = features
+                .iter()
+                .filter(|item| item.feature.component.as_ref() == Some(id))
+                .map(|item| item.feature.id.as_str())
+                .collect::<Vec<_>>()
+                .join(", ");
+            losses.push(
+                SolidcraftLossCode::WriterSuppressedComponentOmitted.note(format!(
+                    "The writer leaves out component {id}. Only suppressed occurrences reach it. Its bodies: [{bodies}]. Its features: [{features}]."
+                )),
+            );
+        }
+        losses
+    }
+}
+
+/// Every string in `value`.
+pub(super) fn strings<'a>(value: &'a Value, found: &mut BTreeSet<&'a str>) {
+    match value {
+        Value::String(value) => {
+            found.insert(value);
+        }
+        Value::Object(fields) => fields.values().for_each(|child| strings(child, found)),
+        Value::Array(items) => items.iter().for_each(|child| strings(child, found)),
+        _ => {}
     }
 }
 
@@ -388,14 +597,51 @@ mod tests {
     }
 
     #[test]
-    fn refuses_suppressed_and_overridden_occurrences_and_maps_hidden_paths() {
+    fn suppressed_occurrence_leaves_the_shared_component() {
         let mut ir = assembly_ir();
         ir.model.occurrences[0].suppressed = Some(true);
-        assert!(matches!(
-            AssemblyPlan::build(&ir),
-            Err(cadmpeg_core::CodecError::NotImplemented(_))
-        ));
+        ir.model.occurrences[0].visible = Some(false);
+        let plan = AssemblyPlan::build(&ir).unwrap();
+        assert_eq!(
+            plan.omitted_occurrences,
+            BTreeSet::from([ir.model.occurrences[0].id.clone()])
+        );
+        assert!(plan.omitted_components.is_empty());
+        assert_eq!(plan.component_records.len(), 1);
+        assert_eq!(plan.occurrence_records.len(), 1);
+        assert!(plan.hidden_occurrences.is_empty());
+        assert!(!plan.occurrences.contains_key(&ir.model.occurrences[0].id));
+    }
 
+    #[test]
+    fn refuses_a_suppressed_root_occurrence() {
+        let mut ir = assembly_ir();
+        let root = ir
+            .model
+            .product_definitions
+            .iter()
+            .find(|product| product.is_root())
+            .unwrap()
+            .id
+            .clone();
+        let mut occurrence = Occurrence::new(
+            "test:model:occurrence#root".try_into().unwrap(),
+            root,
+            Some(cadmpeg_ir::transform::Transform::default()),
+        );
+        ir.model.occurrences.push(occurrence.clone());
+        assert!(AssemblyPlan::build(&ir).is_ok());
+        ir.model.occurrences.pop();
+        occurrence.suppressed = Some(true);
+        ir.model.occurrences.push(occurrence);
+        let Err(cadmpeg_core::CodecError::NotImplemented(reason)) = AssemblyPlan::build(&ir) else {
+            panic!("a suppressed root occurrence is refused");
+        };
+        assert_eq!(reason, "unsupported occurrence state");
+    }
+
+    #[test]
+    fn refuses_overridden_occurrences_and_maps_hidden_paths() {
         let mut ir = assembly_ir();
         ir.model.occurrences[0].visible = Some(false);
         let plan = AssemblyPlan::build(&ir).unwrap();

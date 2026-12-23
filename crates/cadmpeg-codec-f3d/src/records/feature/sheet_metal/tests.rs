@@ -75,7 +75,7 @@ fn hem_operand_indices_derive_from_groups_and_reject_wire_disagreement() {
     let wire = cadmpeg_core::json!({
         "edge_wrapper_record_index":1, "edge_group_record_index":2, "edge_operand_record_index":5,
         "aggregate_group_record_index":6, "aggregate_operand_record_index":9,
-        "parameter_owners":{"kind":"gap_length", "gap_owner_record_index":10, "length_owner_record_index":11},
+        "parameter_owners":{"gap":10, "length":11}, "form":"open", "frame":"version_seven",
         "settings_record_index":12, "thickness_copy":0.25, "thickness_copy_offset":100,
         "bend_position": "adjacent", "flipped": false
     });
@@ -87,12 +87,33 @@ fn hem_operand_indices_derive_from_groups_and_reject_wire_disagreement() {
     for (field, value) in [
         ("flipped", cadmpeg_core::json!(2)),
         ("bend_position", cadmpeg_core::json!("unknown")),
-        ("bend_position", cadmpeg_core::json!("tangent")),
+        ("form", cadmpeg_core::json!("rolled")),
+        ("gap_form", cadmpeg_core::json!("open")),
         ("direction_reversal_byte", cadmpeg_core::json!(0)),
     ] {
         let mut invalid = wire.clone();
         invalid[field] = value;
         assert!(json::from_value::<DesignHemOperation>(invalid).is_err());
+    }
+    for (owners, admitted) in [
+        (cadmpeg_core::json!({"gap":10, "length":11}), true),
+        (cadmpeg_core::json!({"angle":10, "radius":11}), false),
+        (
+            cadmpeg_core::json!({"gap":10, "length":11, "radius":13}),
+            false,
+        ),
+    ] {
+        let mut unstated = wire.clone();
+        unstated["form"] = cadmpeg_core::json!("unstated");
+        unstated["parameter_owners"] = owners;
+        let hem: DesignHemOperation = json::from_value(unstated.clone()).unwrap();
+        assert!(hem.form_is_derived());
+        assert_eq!(hem.takes_gap_form(), admitted);
+        unstated["gap_form"] = cadmpeg_core::json!("open");
+        assert_eq!(
+            json::from_value::<DesignHemOperation>(unstated).is_ok(),
+            admitted
+        );
     }
     let mut operation: DesignHemOperation = json::from_value(wire.clone()).unwrap();
     assert_eq!(json::to_value(operation).unwrap(), wire);

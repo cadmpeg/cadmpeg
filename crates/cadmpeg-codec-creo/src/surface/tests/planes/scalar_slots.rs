@@ -547,3 +547,59 @@ fn plane_envelope_close_admits_oblique_angular_local_system_through_envelope() {
     })
     .expect("oblique angular local system closes the envelope");
 }
+
+#[test]
+fn literal_plane_envelope_reads_world_coordinates_with_one_sign_in_every_slot() {
+    use super::plane_envelopes;
+    use crate::psb;
+    use crate::surface::PlaneEnvelope;
+
+    let world = |prefix: u8, ieee: f64| {
+        let mut token = ieee.to_be_bytes();
+        token[0] = prefix;
+        token
+    };
+    let body = [
+        &[0x0e][..],
+        &world(0x2d, 8.0),
+        &[0x0f],
+        &world(0x46, 2.0),
+        &world(0x2d, 2.0),
+        &[0x0f],
+        &world(0x2d, 4.0),
+        &world(0x46, 8.0),
+        &[0x0f],
+        &world(0x46, 4.0),
+    ]
+    .concat();
+    let mut payload = vec![7, 0x22, 4, 0x01, 0, 0];
+    payload.extend_from_slice(&body);
+    payload.push(psb::token::COMPOUND_CLOSE);
+
+    let envelopes = plane_envelopes(&payload);
+
+    assert_eq!(envelopes.len(), 1);
+    assert_eq!(
+        envelopes[0].envelope,
+        PlaneEnvelope::Compact {
+            prefix: [8.0, 0.0, -2.0].map(Some),
+            corners_3d: [[2.0, 0.0, 4.0].map(Some), [-8.0, 0.0, -4.0].map(Some)],
+        }
+    );
+}
+
+#[test]
+fn literal_plane_envelope_short_of_a_world_coordinate_is_refused() {
+    use super::plane_envelopes;
+    use crate::psb;
+    use crate::surface::rows;
+
+    let mut body = vec![0x0e, 0x0f, 0x0f, 0x0f, 0x0f, 0x0f, 0x0f, 0x0f];
+    body.extend_from_slice(&[0x2d, 0, 0, 0, 0, 0, 0, 0]);
+    let mut payload = vec![7, 0x22, 4, 0x01, 0, 0];
+    payload.extend_from_slice(&body);
+    payload.push(psb::token::COMPOUND_CLOSE);
+
+    assert_eq!(rows(&payload).len(), 1);
+    assert!(plane_envelopes(&payload).is_empty());
+}

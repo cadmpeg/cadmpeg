@@ -326,7 +326,7 @@ pub(crate) fn rebind_joints(
     let mut refused = std::collections::BTreeSet::new();
     for joint in model.joints.iter_mut() {
         let joint_id = joint.id.clone();
-        if complete_scopes.contains(&joint.scope) {
+        if complete_scopes.contains(&joint.scope) && !joint.has_native_connector() {
             if !retain_complete_joint(joint, complete_children, &instances, mode, losses) {
                 refused.insert(joint_id.clone());
             }

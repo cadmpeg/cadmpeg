@@ -1187,3 +1187,142 @@ fn symmetric_distance_surface_extrusion_preserves_extent_and_sheet_output() {
     assert!(!solid);
     assert!(matches!(extent.as_ref(), Extent::Symmetric(_)));
 }
+
+/// Projects a surface extrusion whose profile selection names a kernel wire of
+/// straight `edges` in the plane of a sketch that holds the `lines`.
+fn surface_extrusion_over_wire(
+    lines: &[[(f64, f64); 2]],
+    edges: &[[(f64, f64); 2]],
+) -> ProfileRead {
+    use crate::feature::profile::{EdgeName, ProfileBody, ProfileEdge, ProfileIndex, ProfileWire};
+    use crate::feature::{
+        PmDcKernelEntityLink, PmDcKernelEntityLinkPayload, KERNEL_ENTITY_LINK_TYPE,
+    };
+    use crate::record_identity::{Located, RecordTypeId};
+    use crate::sketch::read::{ReadCurve, ReadEntity};
+    use cadmpeg_ir::design::ids::SketchEntityId;
+    use cadmpeg_ir::design::ops::sketch::PlanarCurve;
+    use cadmpeg_ir::math::{Point2, Point3};
+    use cadmpeg_ir::units::FinitePoint2;
+
+    const BODY_ORDINAL: u32 = 200;
+    const WIRE_KEY: u32 = 7;
+    const NAMING_TYPE: u32 = 44;
+    let edges: Vec<ProfileEdge> = edges
+        .iter()
+        .zip(1..)
+        .map(|([start, end], associative_id)| ProfileEdge {
+            name: Some(EdgeName {
+                naming_type: i64::from(NAMING_TYPE),
+                associative_id,
+            }),
+            start: Point3::new(start.0, start.1, 0.0),
+            end: Point3::new(end.0, end.1, 0.0),
+            middle: None,
+            spline: None,
+        })
+        .collect();
+    let mut profile = None;
+    build_extent_extrusion(
+        ExtentCase {
+            output: Output::Surface,
+            operation: 5,
+            extent: 5,
+            symmetric: false,
+            solid_input: SolidInput::None,
+            plane_side_assumed: false,
+            slot_count: 30,
+            closed_spline: false,
+        },
+        &[],
+        Vec::new(),
+        IDENTITY_MATRIX,
+        |index| {
+            let sketch = index
+                .sketches_by_id
+                .values()
+                .next()
+                .expect("neutral sketch")
+                .id
+                .clone();
+            let point = |(u, v)| FinitePoint2::new(Point2::new(u, v)).expect("point");
+            let entities: Vec<_> = lines
+                .iter()
+                .enumerate()
+                .map(|(ordinal, [start, end])| ReadEntity {
+                    id: SketchEntityId::mint(format!("test:design:sketch-entity#{ordinal}"))
+                        .expect("id"),
+                    sketch: sketch.clone(),
+                    curve: ReadCurve::geometric(PlanarCurve::Line {
+                        start: point(*start),
+                        end: point(*end),
+                    }),
+                    construction: false,
+                    native_ref: None,
+                    endpoint_refs: Vec::new(),
+                })
+                .collect();
+            let bodies = vec![ProfileBody {
+                segment_token: cadmpeg_ir::identity_key!("generated"),
+                record_ordinal: BODY_ORDINAL,
+                wires: vec![ProfileWire {
+                    key: u64::from(WIRE_KEY),
+                    edges,
+                }],
+            }];
+            // The fixture's profile selection names record 51.
+            let links: Vec<PmDcKernelEntityLink> = vec![Located::new(
+                PmDcKernelEntityLinkPayload {
+                    save_version_major: 22,
+                    header_value: 0,
+                    header_id: 0,
+                    selection_source: 0,
+                    state: 4,
+                    body: reference(BODY_ORDINAL + 1),
+                    entity_id: WIRE_KEY,
+                    entity_type: NAMING_TYPE,
+                },
+                RecordTypeId::from_bytes(KERNEL_ENTITY_LINK_TYPE),
+                cadmpeg_ir::identity_key!("generated"),
+                51,
+            )];
+            index.profiles =
+                ProfileIndex::new(bodies.leak(), links.leak(), &[], &[], entities.leak());
+        },
+        |_, _, _, operation| {
+            let Some(Operation::Extrude {
+                profile: read,
+                solid: false,
+                ..
+            }) = operation
+            else {
+                panic!("sheet extrusion");
+            };
+            profile = Some(read.clone());
+        },
+    );
+    profile.expect("projected profile")
+}
+
+#[test]
+fn surface_extrusion_takes_the_curves_of_a_selected_open_wire() {
+    let line = [(0.0, 0.0), (30.0, 0.0)];
+    let ProfileRead::Entities { entities, .. } = surface_extrusion_over_wire(&[line], &[line])
+    else {
+        panic!("sketch curves");
+    };
+    let [entity] = entities.as_slice() else {
+        panic!("one curve");
+    };
+    assert_eq!(entity.as_str(), "test:design:sketch-entity#0");
+}
+
+#[test]
+fn surface_extrusion_keeps_a_trimmed_or_closed_wire_native() {
+    let line = [(0.0, 0.0), (30.0, 0.0)];
+    let trimmed = surface_extrusion_over_wire(&[line], &[[(0.0, 0.0), (20.0, 0.0)]]);
+    assert!(matches!(trimmed, ProfileRead::Selection { .. }));
+    let triangle = [line, [(30.0, 0.0), (0.0, 20.0)], [(0.0, 20.0), (0.0, 0.0)]];
+    let closed = surface_extrusion_over_wire(&triangle, &triangle);
+    assert!(matches!(closed, ProfileRead::Selection { .. }));
+}

@@ -413,7 +413,10 @@
                                       "kind": "generated",
                                       "value": {
                                         "feature": "alibre:step:feature#198",
-                                        "index": 2,
+                                        "generator": {
+                                          "kind": "sketch_entity",
+                                          "value": "alibre:step:sketch-entity#162"
+                                        },
                                         "kind": "face",
                                         "role": {
                                           "kind": "side"
@@ -424,7 +427,10 @@
                                       "kind": "generated",
                                       "value": {
                                         "feature": "alibre:step:feature#198",
-                                        "index": 3,
+                                        "generator": {
+                                          "kind": "sketch_entity",
+                                          "value": "alibre:step:sketch-entity#163"
+                                        },
                                         "kind": "face",
                                         "role": {
                                           "kind": "side"
@@ -476,7 +482,10 @@
                                             "kind": "generated",
                                             "value": {
                                               "feature": "alibre:step:feature#198",
-                                              "index": 2,
+                                              "generator": {
+                                                "kind": "sketch_entity",
+                                                "value": "alibre:step:sketch-entity#162"
+                                              },
                                               "kind": "face",
                                               "role": {
                                                 "kind": "side"
@@ -487,7 +496,10 @@
                                             "kind": "generated",
                                             "value": {
                                               "feature": "alibre:step:feature#198",
-                                              "index": 3,
+                                              "generator": {
+                                                "kind": "sketch_entity",
+                                                "value": "alibre:step:sketch-entity#163"
+                                              },
                                               "kind": "face",
                                               "role": {
                                                 "kind": "side"
@@ -564,7 +576,10 @@
               "kind": "generated",
               "value": {
                 "feature": "alibre:step:feature#198",
-                "index": 2,
+                "generator": {
+                  "kind": "sketch_entity",
+                  "value": "alibre:step:sketch-entity#162"
+                },
                 "kind": "face",
                 "role": {
                   "kind": "side"
@@ -590,7 +605,10 @@
               "kind": "generated",
               "value": {
                 "feature": "alibre:step:feature#198",
-                "index": 4,
+                "generator": {
+                  "kind": "sketch_entity",
+                  "value": "alibre:step:sketch-entity#164"
+                },
                 "kind": "face",
                 "role": {
                   "kind": "side"
@@ -616,7 +634,10 @@
               "kind": "generated",
               "value": {
                 "feature": "alibre:step:feature#198",
-                "index": 3,
+                "generator": {
+                  "kind": "sketch_entity",
+                  "value": "alibre:step:sketch-entity#163"
+                },
                 "kind": "face",
                 "role": {
                   "kind": "side"
@@ -642,7 +663,10 @@
               "kind": "generated",
               "value": {
                 "feature": "alibre:step:feature#198",
-                "index": 1,
+                "generator": {
+                  "kind": "sketch_entity",
+                  "value": "alibre:step:sketch-entity#161"
+                },
                 "kind": "face",
                 "role": {
                   "kind": "side"
@@ -6269,7 +6293,7 @@
       }
     },
     "codec_digests": {},
-    "content_digest": "22b27973cfd3c2a0eefc0c0e97a7ec67d219d6c2eb75ee5c7111f6b6053d92f3",
+    "content_digest": "0d19ac546482dc7c29c474995e4b5e525e48f4853d7cf7fd33978fdf24a793b1",
     "decode_digest": "775c1b6f194395f2460e45007214ae882b3a64bf804d6c7f659912add0e425ed",
     "file_digests": {},
     "retained_records": {},

@@ -1,10 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Tolerant edge and vertex tails through a write and decode cycle.
 
-use std::io::Cursor;
-
-use cadmpeg_ir::codec::{Codec, DecodeOptions};
-
 use super::finite_tolerance_pair;
 use crate::test_support::native_fixture::{f3d_native, f3d_native_mut, TestEncode};
 use crate::test_support::smbh_geometry_fixture::synthetic_geometry_smbh;
@@ -24,9 +20,7 @@ fn tolerant_edge_and_vertex_tails_round_trip_all_trailing_forms() {
         (None, None),
     ] {
         let source = f3d_with_smbh(&synthetic_geometry_smbh());
-        let decoded = F3dCodec
-            .decode(&mut Cursor::new(source), &DecodeOptions::default())
-            .expect("generated planar triangle decode");
+        let decoded = crate::test_support::native_fixture::decode_full(&source);
         let (mut source_less, _, _) = decoded.into_parts();
         source_less.source = None;
         source_less
@@ -71,9 +65,7 @@ fn tolerant_edge_and_vertex_tails_round_trip_all_trailing_forms() {
         F3dCodec
             .encode(&source_less, &mut encoded)
             .expect("tolerant tail encode");
-        let round_trip = F3dCodec
-            .decode(&mut Cursor::new(encoded), &DecodeOptions::default())
-            .expect("tolerant tail round trip");
+        let round_trip = crate::test_support::native_fixture::decode_full(&encoded);
         assert_eq!(
             f3d_native(round_trip.ir()).tolerant_edge_tails[0].entity_revision,
             22800
@@ -97,9 +89,7 @@ fn an_unset_tolerant_vertex_sentinel_round_trips_without_a_neutral_tolerance() {
     // neutral vertex carries no tolerance, the native tail keeps the unset
     // fact, and generation writes the sentinel back into a tvertex record.
     let source = f3d_with_smbh(&synthetic_geometry_smbh());
-    let decoded = F3dCodec
-        .decode(&mut Cursor::new(source), &DecodeOptions::default())
-        .expect("generated planar triangle decode");
+    let decoded = crate::test_support::native_fixture::decode_full(&source);
     let (mut source_less, _, _) = decoded.into_parts();
     source_less.source = None;
     source_less
@@ -129,9 +119,7 @@ fn an_unset_tolerant_vertex_sentinel_round_trips_without_a_neutral_tolerance() {
     F3dCodec
         .encode(&source_less, &mut encoded)
         .expect("unset tolerant vertex encode");
-    let round_trip = F3dCodec
-        .decode(&mut Cursor::new(encoded), &DecodeOptions::default())
-        .expect("unset tolerant vertex round trip");
+    let round_trip = crate::test_support::native_fixture::decode_full(&encoded);
     let vertex = round_trip
         .ir()
         .geometry
@@ -162,9 +150,7 @@ fn an_absent_tolerant_vertex_slot_round_trips_without_a_neutral_tolerance() {
     // tolerance; the native tail keeps the absent fact and generation writes
     // only the leading slots back.
     let source = f3d_with_smbh(&synthetic_geometry_smbh());
-    let decoded = F3dCodec
-        .decode(&mut Cursor::new(source), &DecodeOptions::default())
-        .expect("generated planar triangle decode");
+    let decoded = crate::test_support::native_fixture::decode_full(&source);
     let (mut source_less, _, _) = decoded.into_parts();
     source_less.source = None;
     source_less
@@ -192,9 +178,7 @@ fn an_absent_tolerant_vertex_slot_round_trips_without_a_neutral_tolerance() {
     F3dCodec
         .encode(&source_less, &mut encoded)
         .expect("absent tolerant vertex encode");
-    let round_trip = F3dCodec
-        .decode(&mut Cursor::new(encoded), &DecodeOptions::default())
-        .expect("absent tolerant vertex round trip");
+    let round_trip = crate::test_support::native_fixture::decode_full(&encoded);
     let vertex = round_trip
         .ir()
         .geometry

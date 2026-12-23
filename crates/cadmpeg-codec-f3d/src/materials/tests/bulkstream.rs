@@ -92,17 +92,13 @@ fn single_pass_bulkstream_matches_legacy_binding() {
     ];
     let pair_index = crate::materials::index_body_map(&pairs);
     assert_eq!(
-        crate::materials::unique_body_map_pair_indexed(&pair_index, 11, "body")
-            .unwrap()
+        crate::materials::unique_body_map_pair_indexed(&pair_index, 11)
             .map(|pair| pair.asm_key_offset),
         Some(100)
     );
-    assert!(
-        crate::materials::unique_body_map_pair_indexed(&pair_index, 99, "body")
-            .unwrap()
-            .is_none()
-    );
-    assert!(crate::materials::unique_body_map_pair_indexed(&pair_index, 22, "body").is_err());
+    for entity in [99, 22] {
+        assert!(crate::materials::unique_body_map_pair_indexed(&pair_index, entity).is_none());
+    }
 
     let archive = f3d_with_smbh_and_protein(&synthetic_geometry_smbh());
     with_scan(&archive, |scan| {

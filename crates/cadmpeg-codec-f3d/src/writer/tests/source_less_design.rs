@@ -384,9 +384,7 @@ fn generated_source_less_writes_design_recipes_and_persistent_references() {
             b"IntrinsicMetaTypeuint64"
         );
     }
-    let round_trip = F3dCodec
-        .decode(&mut Cursor::new(encoded), &DecodeOptions::default())
-        .expect("source-less Design BulkStream round trip");
+    let round_trip = crate::test_support::native_fixture::decode_full(&encoded);
     let native = f3d_native(round_trip.ir());
     assert_eq!(native.construction_recipes.len(), 5);
     let body_recipe = native

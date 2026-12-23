@@ -41,6 +41,7 @@ use crate::layout::coordinate_system_two_point_tail as two_pt_tail;
 use crate::layout::coordinate_system_xy_tail as xy_tail;
 use crate::layout::reference_plane_data_head as data_head;
 use crate::layout::reference_point_long_solved_cache as pt_long;
+use crate::layout::reference_point_middle_solved_cache as pt_middle;
 use crate::layout::reference_point_short_solved_cache as pt_short;
 use crate::layout::sketch_block_instance_name_tail as instance_tail;
 use crate::records::ObjectId;
@@ -821,7 +822,8 @@ fn resolved_reference_point(
     name: &FeatureInputName,
     record_end: usize,
 ) -> Option<Point3> {
-    const HEADER_PREFIX: [u8; 8] = [0, 0, 0, 0, 0, 0, 0, 0xc0];
+    const HEADER_ZEROS: [u8; 7] = [0; 7];
+    const SCHEMA_BYTES: [u8; 2] = [0x40, 0xc0];
     const NATIVE_TO_IR: f64 = 1000.0;
 
     let object_id = name.object_id.and_then(ObjectId::value)?;
@@ -830,7 +832,8 @@ fn resolved_reference_point(
         .checked_add(NAME_MARKER.len() + 1)?
         .checked_add(name.value.encode_utf16().count().checked_mul(2)?)?;
     let header = payload.get(name_end..name_end.checked_add(16)?)?;
-    if header[..HEADER_PREFIX.len()] != HEADER_PREFIX
+    if header[..HEADER_ZEROS.len()] != HEADER_ZEROS
+        || !SCHEMA_BYTES.contains(&header[HEADER_ZEROS.len()])
         || header[pt_short::OBJECT_ID..pt_short::ZERO_AFTER_ID] != object_id.to_le_bytes()
         || header[pt_short::ZERO_AFTER_ID..pt_short::ZERO_AFTER_ID + 4] != [0; 4]
     {
@@ -844,6 +847,13 @@ fn resolved_reference_point(
             pt_short::CONSTRUCTION_FORM,
             pt_short::ZERO_TRAILER,
             pt_short::LEN,
+        ),
+        (
+            pt_middle::ZERO_BEFORE_POSITION,
+            pt_middle::POSITION,
+            pt_middle::CONSTRUCTION_FORM,
+            pt_middle::ZERO_TRAILER,
+            pt_middle::LEN,
         ),
         (
             pt_long::ZERO_BEFORE_POSITION,

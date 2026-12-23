@@ -2,10 +2,7 @@
 //! Source-less generation writes what it can encode and charges a loss naming
 //! each item it drops or degrades.
 
-use std::io::Cursor;
-
 use cadmpeg_ir::codec::write::{EncodeInput, Encoder};
-use cadmpeg_ir::codec::{Codec, DecodeOptions};
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::geometry::{Curve, CurveGeometry, SolvedCurveGeometry};
 use cadmpeg_ir::ids::CurveId;
@@ -24,12 +21,7 @@ use crate::test_support::zip_fixture::f3d_with_smbh;
 use crate::F3dCodec;
 
 fn source_less(smbh: &[u8]) -> CadIr {
-    let decoded = F3dCodec
-        .decode(
-            &mut Cursor::new(f3d_with_smbh(smbh)),
-            &DecodeOptions::default(),
-        )
-        .expect("generated fixture decodes");
+    let decoded = crate::test_support::native_fixture::decode_full(&f3d_with_smbh(smbh));
     let (mut ir, _, _) = decoded.into_parts();
     ir.source = None;
     ir
@@ -41,9 +33,7 @@ fn write(ir: &CadIr) -> (ExportReport, CadIr) {
         .plan(EncodeInput::new(ir, None))
         .and_then(|plan| plan.write_to(&mut bytes))
         .expect("the writer writes what it can encode");
-    let decoded = F3dCodec
-        .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
-        .expect("the written file decodes");
+    let decoded = crate::test_support::native_fixture::decode_full(&bytes);
     crate::test_support::assert_decodes_back(&report, decoded.report());
     (report, decoded.into_parts().0)
 }

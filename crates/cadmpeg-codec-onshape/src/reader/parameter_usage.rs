@@ -96,6 +96,12 @@ impl<'a> ParameterUsage<'a> {
         Self::keys(self.record).any(|key| !self.read(key))
     }
 
+    /// Whether [`Self::report`] names the parameter `key`: the record stores it
+    /// and no design field states it.
+    pub(super) fn reports(&self, key: &str) -> bool {
+        self.dispositions.contains_key(key) && !self.read(key)
+    }
+
     /// Whether a design field states the parameter `key`.
     pub(super) fn read(&self, key: &str) -> bool {
         matches!(

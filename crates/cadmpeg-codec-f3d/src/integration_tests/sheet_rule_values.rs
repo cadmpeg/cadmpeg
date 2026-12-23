@@ -8,7 +8,9 @@ use cadmpeg_ir::{Codec, DecodeOptions};
 use serde_json::Value;
 
 use crate::test_support::design_facts::{rows, wire};
-use crate::test_support::sheet_metal_fixture::{f3d_with_edge_flange, f3d_with_unfold};
+use crate::test_support::sheet_metal_fixture::{
+    f3d_with_controlled_edge_flange, f3d_with_edge_flange, f3d_with_unfold,
+};
 use crate::test_support::sheet_metal_rule::Rule;
 use crate::test_support::smbh_geometry_fixture::synthetic_geometry_smbh;
 use crate::F3dCodec;
@@ -16,6 +18,8 @@ use crate::F3dCodec;
 const THICKNESS_READ_AS_RADIUS: &str = "feature.edge-flange-stored-radius-inside-assumed";
 const CONTROLS_NATIVE: &str = "feature.sheet-metal-rule-controls-native";
 const VALUES_ASSUMED: &str = "feature.sheet-metal-rule-values-assumed";
+const MASK_ORDER_ASSUMED: &str = "feature.sheet-metal-settings-mask-order-assumed";
+const SLOT_ROLE_ASSUMED: &str = "feature.sheet-metal-settings-slot-role-assumed";
 
 /// The design of `bytes`, its one sheet-metal operation, and the codes of its
 /// losses.
@@ -81,6 +85,28 @@ fn a_flange_leaves_its_bend_radius_to_its_rule() {
         assert_eq!(rule["allowance"]["kind"], "k_factor", "{rule}");
         assert_literal(&rule["allowance"]["value"], 0.3);
         assert_eq!(charged(&codes, VALUES_ASSUMED), version == 0);
+    }
+}
+
+#[test]
+fn assumed_settings_keep_the_rule_and_charge_the_assumption() {
+    for (mask_at, order, roles) in [
+        (None, false, false),
+        (Some(9), false, true),
+        (Some(0), true, true),
+    ] {
+        let mut controls = [0; 13];
+        if let Some(at) = mask_at {
+            controls[at] = 4;
+        }
+        let bytes =
+            f3d_with_controlled_edge_flange(&synthetic_geometry_smbh(), Rule::new(1), controls);
+        let (ir, flange, codes) = sheet(&bytes);
+        assert_eq!(flange["kind"]["value"]["rule"], rule(&ir)["id"]);
+        assert!(flange["kind"]["value"]["bend"]["radius"].is_null());
+        assert_eq!(charged(&codes, MASK_ORDER_ASSUMED), order, "{codes:?}");
+        assert_eq!(charged(&codes, SLOT_ROLE_ASSUMED), roles, "{codes:?}");
+        assert!(!charged(&codes, "record.undecoded"), "{codes:?}");
     }
 }
 

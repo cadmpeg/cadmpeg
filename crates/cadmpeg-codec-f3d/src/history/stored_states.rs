@@ -314,6 +314,11 @@ pub(crate) trait Sink {
     /// Takes the records of the head that the current bodies reach, and
     /// their sequence number.
     fn head(&mut self, records: Topology, sequence: u64);
+    /// Takes the full state records of the head so the sink may release them
+    /// for the first step.
+    fn head_records(&mut self, records: StateRecords) {
+        self.head(records.records, records.sequence);
+    }
     /// Takes the wanted state `want`, or why it is not read.
     fn state(&mut self, want: &Want, records: Result<StateRecords, String>);
     /// The records of the last state that the sink took, where the sink
@@ -631,7 +636,8 @@ impl StateReader {
                 }) {
                     Ok(found) => {
                         head = Some(found.map(|(found, records)| {
-                            sink.head(records.records, records.sequence);
+                            sink.head_records(records);
+                            decoder.carriers.clear();
                             (state_id, found)
                         }));
                     }
@@ -871,7 +877,7 @@ impl StateReader {
                 }) {
                     Ok(found) => {
                         head = Some(found.map(|(found, records)| {
-                            sink.head(records.records, records.sequence);
+                            sink.head_records(records);
                             next_seq = head_decoder.sequence.get();
                             (state_id, found)
                         }));
@@ -943,15 +949,8 @@ impl StateReader {
                 head = Some(Err("the state revision work bound is reached".to_owned()));
             }
         }
-        let frozen_carriers = std::mem::replace(
-            &mut head_decoder.carriers,
-            cadmpeg_asm::brep::carriers::StreamCarriers::new(subtypes),
-        )
-        .into_frozen();
-        drop(head_decoder);
-        factory.frozen_carriers = Some(std::sync::Arc::new(frozen_carriers));
-
         let Some(Ok((head_id, found))) = head else {
+            drop(head_decoder);
             if head.is_some() {
                 while !sink.done() {
                     let Some(index) = walker.next_step() else {
@@ -981,6 +980,18 @@ impl StateReader {
                 _ => Ok(Err("the history stores no state".to_owned())),
             };
         };
+
+        if sink.done() {
+            drop(head_decoder);
+        } else {
+            let frozen_carriers = std::mem::replace(
+                &mut head_decoder.carriers,
+                cadmpeg_asm::brep::carriers::StreamCarriers::new(subtypes),
+            )
+            .into_frozen();
+            drop(head_decoder);
+            factory.frozen_carriers = Some(std::sync::Arc::new(frozen_carriers));
+        }
 
         let mut pending_undos = Vec::new();
         let mut current_start_versions = None::<SlotVersions>;

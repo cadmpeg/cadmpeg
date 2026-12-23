@@ -220,6 +220,28 @@ pub(crate) fn assignment_appearance_binding_id(
     ))
 }
 
+/// Build the identity of the binding of an occurrence appearance to a body, in
+/// the instance at `path` or, where that is empty, in every instance.
+pub(crate) fn occurrence_appearance_binding_id(
+    stream: &str,
+    entity: u64,
+    body: &cadmpeg_ir::ids::BodyId,
+    path: &[&cadmpeg_ir::ids::OccurrenceId],
+) -> cadmpeg_ir::ids::AppearanceBindingId {
+    let mut key = cadmpeg_ir::ids::IdentityKey::from(entity);
+    let members = std::iter::once(stream)
+        .chain(std::iter::once(body.as_str()))
+        .chain(path.iter().map(|occurrence| occurrence.as_str()));
+    for member in members {
+        let member = cadmpeg_ir::ids::IdentityKeyTail::percent_encode(member);
+        key = key.then(cadmpeg_ir::identity_key!(":")).with_tail(&member);
+    }
+    cadmpeg_ir::ids::AppearanceBindingId::compose(
+        &cadmpeg_ir::identity_namespace!("f3d", "appearance", "occurrence"),
+        key,
+    )
+}
+
 /// Build a face appearance binding identity.
 pub(crate) fn face_appearance_binding_id(
     face_guid: &str,

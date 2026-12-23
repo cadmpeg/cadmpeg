@@ -2004,14 +2004,78 @@ impl Graph {
         let Some(fields) = shell.shell_fields() else {
             return false;
         };
-        fields.attributes.is_none()
-            && fields.sentinel_0.is_none()
+        fields.sentinel_0.is_none()
             && fields.sentinel_1.is_none()
             && fields.body.is_none()
             && fields
                 .region
                 .is_some_and(|region| self.region_body(u32::from(region)).is_some())
             && self.shell_face_count(shell).is_some()
+    }
+
+    /// The number of FACE records of the stream. Where no schema frames the
+    /// nodes, a FACE counts when it names a stored surface carrier or a LOOP
+    /// names it.
+    pub(crate) fn stated_face_count(&self) -> usize {
+        if self.primary_records.is_some() {
+            return self.kind_count(NodeKind::Face);
+        }
+        let surfaces: BTreeSet<u32> = self
+            .nodes
+            .keys()
+            .filter(|(kind, _)| ReferenceRole::for_kind(*kind) == Some(ReferenceRole::Surface))
+            .map(|(_, xmt)| *xmt)
+            .collect();
+        let bounded = self.loop_named_faces();
+        self.of_kind(NodeKind::Face)
+            .filter(|face| {
+                bounded.contains(&face.xmt())
+                    || face
+                        .face_fields()
+                        .and_then(|fields| fields.surface.map(u32::from))
+                        .is_some_and(|surface| surfaces.contains(&surface))
+            })
+            .count()
+    }
+
+    /// Why the stream has no SHELL to project, or `None` when it has one.
+    pub(crate) fn shell_refusal(&self) -> Option<ShellRefusal> {
+        let mut first = None;
+        let mut others = 0;
+        for shell in self.of_kind(NodeKind::Shell) {
+            if self.is_body_shape_shell(shell) || self.is_region_owned_shell(shell) {
+                return None;
+            }
+            if first.is_none() {
+                first = Some((shell.xmt(), self.shell_defect(shell)));
+            } else {
+                others += 1;
+            }
+        }
+        Some(match first {
+            Some((shell_xmt, defect)) => ShellRefusal::Refused {
+                shell_xmt,
+                defect,
+                others,
+            },
+            None => ShellRefusal::Absent,
+        })
+    }
+
+    /// The first condition of a projected shell that `shell` breaks.
+    fn shell_defect(&self, shell: &Node) -> ShellDefect {
+        let Some(fields) = shell.shell_fields() else {
+            return ShellDefect::Fields;
+        };
+        if fields.sentinel_0.is_some() || fields.sentinel_1.is_some() {
+            ShellDefect::WireMembers
+        } else if fields.region.is_none_or(|target| u32::from(target) == 0) {
+            ShellDefect::Region
+        } else if self.shell_owner_body(shell).is_none_or(|body| body == 0) {
+            ShellDefect::Body
+        } else {
+            ShellDefect::FaceChain
+        }
     }
 
     /// Return whether every body-shape face has a non-empty valid loop chain
@@ -2431,8 +2495,7 @@ impl Graph {
         let Some(fields) = shell.shell_fields() else {
             return false;
         };
-        if fields.attributes.is_some()
-            || fields.sentinel_0.is_some()
+        if fields.sentinel_0.is_some()
             || fields.sentinel_1.is_some()
             || fields.body.is_none_or(|target| u32::from(target) == 0)
             || fields.region.is_none_or(|target| u32::from(target) == 0)
@@ -2502,6 +2565,68 @@ impl Graph {
             faces.sort_unstable_by(Ord::cmp);
         }
         Some(faces)
+    }
+}
+
+/// Why no SHELL of a stream is projected.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ShellRefusal {
+    /// The stream holds no SHELL record.
+    Absent,
+    /// The stream holds SHELL records and each one is refused.
+    Refused {
+        /// Identity of the first refused SHELL record.
+        shell_xmt: u32,
+        /// The condition that the first refused SHELL breaks.
+        defect: ShellDefect,
+        /// The number of further refused SHELL records.
+        others: usize,
+    },
+}
+
+/// The condition of a projected shell that a SHELL record breaks.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ShellDefect {
+    /// The fields of the record do not decode.
+    Fields,
+    /// The SHELL names an EDGE or a VERTEX of its own.
+    WireMembers,
+    /// The SHELL names no REGION.
+    Region,
+    /// Neither the SHELL nor its REGION names a BODY.
+    Body,
+    /// The face chain does not close over faces that name the SHELL.
+    FaceChain,
+}
+
+impl std::fmt::Display for ShellRefusal {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Absent => f.write_str("the stream holds no SHELL record"),
+            Self::Refused {
+                shell_xmt,
+                defect,
+                others,
+            } => {
+                write!(f, "SHELL {shell_xmt} {defect}")?;
+                if *others > 0 {
+                    write!(f, ", and {others} further SHELL record(s) are refused")?;
+                }
+                Ok(())
+            }
+        }
+    }
+}
+
+impl std::fmt::Display for ShellDefect {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Self::Fields => "has fields that do not decode",
+            Self::WireMembers => "names an EDGE or a VERTEX of its own",
+            Self::Region => "names no REGION",
+            Self::Body => "names no BODY, and its REGION names none",
+            Self::FaceChain => "has a face chain that does not close over its own faces",
+        })
     }
 }
 

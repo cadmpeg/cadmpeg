@@ -1,12 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Sketches (`docs/formats/solidedge.md` §5): the profile a feature consumes,
 //! stated as one planar design sketch on the stored frame with its lines,
-//! circles, arcs and hole positions. Constraints and dimensions are not read.
+//! circles, arcs, elliptical arcs and hole positions. Constraints and
+//! dimensions are not read.
 //!
 //! A profile that does not read is a loss and the rest of the document still
 //! projects. Stored lengths are metres; the design states millimetres.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::f64::consts::{FRAC_PI_2, TAU};
 
 use cadmpeg_core::decode::{bounded_len, DecodeContext, View};
 use cadmpeg_core::CodecError;
@@ -26,19 +28,23 @@ use cadmpeg_ir::ids::IdentityKey;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::{Angle, PositiveLength};
-use cadmpeg_ir::units::{FinitePoint2, FinitePoint3, UnitVector3};
+use cadmpeg_ir::units::{FinitePoint2, FinitePoint3, UnitVector2, UnitVector3};
 
 use crate::construction;
+use crate::construction_features::EXTRUDE_FUNCTION;
 use crate::extents::profile_selection;
-use crate::features::{feature_id, function_span, Kind, Listed};
+use crate::features::{construction_function, feature_id, function_span, Kind, Listed};
 use crate::layout::{
-    arc_2d, bsp_curve_2d, circle_2d, extent_slots, helix_options, hole_2d, hole_slots, line_2d,
-    loft_slots, profile, profile_2d, profile_extended, sweep_list_entry, sweep_list_header,
-    sweep_profile_lists,
+    arc_2d, bsp_curve_2d, circle_2d, construction_extrude_slots, elliptical_arc_2d, extent_slots,
+    helix_options, hole_2d, hole_slots, line_2d, loft_slots, profile, profile_2d, profile_extended,
+    sweep_list_entry, sweep_list_header, sweep_profile_lists,
 };
 use crate::loss::SolidEdgeLossCode;
+use crate::proxy::PROXY_CLASS;
 use crate::psm::{Cluster, Object, TypeTable};
 
+pub(crate) mod current_members;
+pub(crate) mod loft_guides;
 mod pattern_profile;
 
 /// The class of a feature stored as a part function.
@@ -53,6 +59,7 @@ const PROFILE_2D_CLASS: &str = "CLSID_JProfile2d";
 const LINE_CLASS: &str = "CLSID_JLine2d";
 const CIRCLE_CLASS: &str = "CLSID_JCircle2d";
 const ARC_CLASS: &str = "CLSID_JArc2d";
+const ELLIPTICAL_ARC_CLASS: &str = "Elliptical Arc Object";
 /// Direction of an arc that runs clockwise from its start angle.
 const CLOCKWISE: u8 = 0;
 /// Direction of an arc that runs counterclockwise from its start angle.
@@ -288,6 +295,29 @@ fn sketch_entities(curves: Vec<ListedCurve>) -> (Vec<SketchEntity<Planar>>, usiz
     (entities, shared.len())
 }
 
+/// The curves of `members` that the sketch of `profile` states, in the order
+/// of their identities, which is the order of the document.
+pub(crate) fn written_members(
+    ir: &CadIr,
+    profile: u32,
+    members: impl Iterator<Item = u32>,
+) -> Vec<u32> {
+    let keys = members
+        .flat_map(|member| {
+            [false, true].map(|per_profile| (entity_id(profile, member, per_profile), member))
+        })
+        .collect::<BTreeMap<_, _>>();
+    let sketch = sketch_id(profile);
+    let written = ir
+        .design
+        .sketch_entities
+        .iter()
+        .filter(|entity| entity.sketch == sketch)
+        .filter_map(|entity| keys.get_key_value(&entity.id))
+        .collect::<BTreeMap<_, _>>();
+    written.into_values().copied().collect()
+}
+
 /// Three consecutive `f64` at `at`.
 fn vector(bytes: &[u8], at: usize) -> Option<Vector3> {
     Some(Vector3::new(
@@ -354,15 +384,26 @@ fn hole_position(bytes: &[u8]) -> Option<PlanarCurve> {
     Some(PlanarCurve::Point(point(bytes, hole_2d::X)?))
 }
 
+/// The two angles of a counterclockwise range, with the start below the end. A
+/// range through angle zero keeps its sweep also for a reader that subtracts the
+/// start from the end.
+fn increasing([start, end]: [Angle; 2]) -> Option<[Angle; 2]> {
+    if end.get() >= start.get() {
+        return Some([start, end]);
+    }
+    let turns = ((start.get() - end.get()) / TAU).floor() + 1.0;
+    Some([Angle::new(start.get() - turns * TAU)?, end])
+}
+
 /// An arc (§5.2). The model arc runs counterclockwise, so a clockwise arc
 /// states its two ends in exchanged order.
 fn arc(bytes: &[u8]) -> Option<PlanarCurve> {
     let first = Angle::new(View::f64_le_at(bytes, arc_2d::START_ANGLE)?)?;
     let last = Angle::new(View::f64_le_at(bytes, arc_2d::END_ANGLE)?)?;
-    let (start, end) = match arc_direction(bytes)? {
-        CLOCKWISE => (last, first),
-        _ => (first, last),
-    };
+    let [start, end] = increasing(match arc_direction(bytes)? {
+        CLOCKWISE => [last, first],
+        _ => [first, last],
+    })?;
     Some(PlanarCurve::Arc {
         center: point(bytes, arc_2d::CENTER_X)?,
         radius: PositiveLength::new(View::f64_le_at(bytes, arc_2d::RADIUS)? * MM_PER_M)?,
@@ -376,12 +417,50 @@ fn arc_direction(bytes: &[u8]) -> Option<u8> {
     bytes.get(arc_2d::DIRECTION).copied()
 }
 
+/// An elliptical arc (§5.2). The model ellipse has its major axis first, so a
+/// ratio above one turns the stored axis and the angles by a quarter turn.
+fn elliptical_arc(bytes: &[u8]) -> Option<PlanarCurve> {
+    let axis = point(bytes, elliptical_arc_2d::AXIS_X)?.get();
+    let ratio = View::f64_le_at(bytes, elliptical_arc_2d::RATIO)?;
+    let along = axis.u.hypot(axis.v);
+    let first = PositiveLength::new(along)?;
+    let second = PositiveLength::new(along * ratio)?;
+    let direction = UnitVector2::new([axis.u / along, axis.v / along])?;
+    let (major, radii, turn) = if ratio > 1.0 {
+        (direction.quarter_turn(), [second, first], FRAC_PI_2)
+    } else {
+        (direction, [first, second], 0.0)
+    };
+    let angle = |at: usize| Angle::new(View::f64_le_at(bytes, at)? - turn);
+    let mut range = [
+        angle(elliptical_arc_2d::START_ANGLE)?,
+        angle(elliptical_arc_2d::END_ANGLE)?,
+    ];
+    if *bytes.get(elliptical_arc_2d::DIRECTION)? == CLOCKWISE {
+        range.reverse();
+    }
+    Some(PlanarCurve::Ellipse {
+        center: point(bytes, elliptical_arc_2d::CENTER_X)?,
+        major,
+        radii,
+        range: Some(increasing(range)?),
+    })
+}
+
+/// The direction byte of the arc or elliptical arc `id`.
+fn curve_direction(cluster: &Cluster<'_>, types: &TypeTable, id: u32) -> Option<u8> {
+    let object = cluster.object(id)?;
+    match types.class_name(object.form, object.flags)? {
+        ARC_CLASS => arc_direction(object.bytes),
+        ELLIPTICAL_ARC_CLASS => object.bytes.get(elliptical_arc_2d::DIRECTION).copied(),
+        _ => None,
+    }
+}
+
 /// Whether an arc stores a direction that is neither clockwise nor
 /// counterclockwise.
-fn direction_assumed(cluster: &Cluster<'_>, id: u32) -> bool {
-    cluster
-        .object(id)
-        .and_then(|object| arc_direction(object.bytes))
+fn direction_assumed(cluster: &Cluster<'_>, types: &TypeTable, id: u32) -> bool {
+    curve_direction(cluster, types, id)
         .is_some_and(|direction| !matches!(direction, CLOCKWISE | COUNTERCLOCKWISE))
 }
 
@@ -457,6 +536,7 @@ fn member(cluster: &Cluster<'_>, types: &TypeTable, id: u32) -> Member {
         LINE_CLASS => line(object.bytes),
         CIRCLE_CLASS => circle(object.bytes),
         ARC_CLASS => arc(object.bytes),
+        ELLIPTICAL_ARC_CLASS => elliptical_arc(object.bytes),
         HOLE_2D_CLASS => hole_position(object.bytes),
         SPLINE_CLASS => spline(object.bytes),
         KEYPOINT_CLASS => return Member::Keypoint,
@@ -478,7 +558,10 @@ struct Profile {
     assumed_empty: usize,
     /// Entries that name a deleted object.
     deleted: usize,
+    /// The stated curves that only the second member table names.
+    current: BTreeSet<u32>,
     polynomial_assumed: usize,
+    elliptical_assumed: usize,
     /// Arcs whose direction byte holds neither known value.
     direction_assumed: usize,
     extended_members: bool,
@@ -523,10 +606,10 @@ fn read_profile(cluster: &Cluster<'_>, types: &TypeTable, id: u32) -> Result<Pro
         .object(id)
         .ok_or_else(|| "the cluster holds no such object".to_owned())?;
     let inline = pattern_profile::members(types, &object);
-    let (frame, ids, extended_members, pattern_sources) = if let Some(ids) = inline {
+    let (frame, ids, extended_members, pattern_sources, replacements) = if let Some(ids) = inline {
         let frame = pattern_profile::frame(&object, ids.len())?;
         let sources = pattern_profile::source_profiles(cluster, types, &ids);
-        (frame, ids, false, Some(sources))
+        (frame, ids, false, Some(sources), BTreeMap::new())
     } else {
         match types.class_name(object.form, object.flags) {
             Some(PROFILE_CLASS) => {}
@@ -536,7 +619,8 @@ fn read_profile(cluster: &Cluster<'_>, types: &TypeTable, id: u32) -> Result<Pro
         let frame = frame(object.bytes).ok_or_else(|| "its frame does not read".to_owned())?;
         let (list, extended) = profile_list(cluster, types, &object)?;
         let ids = member_ids(&list).ok_or_else(|| "its member list does not read".to_owned())?;
-        (frame, ids, extended, None)
+        let replacements = current_members::replacements(cluster, types, &list, &ids);
+        (frame, ids, extended, None, replacements)
     };
     let mut profile = Profile {
         frame,
@@ -545,7 +629,9 @@ fn read_profile(cluster: &Cluster<'_>, types: &TypeTable, id: u32) -> Result<Pro
         unread: 0,
         assumed_empty: 0,
         deleted: 0,
+        current: BTreeSet::new(),
         polynomial_assumed: 0,
+        elliptical_assumed: 0,
         direction_assumed: 0,
         extended_members,
         plane_reference: extended_members
@@ -554,10 +640,14 @@ fn read_profile(cluster: &Cluster<'_>, types: &TypeTable, id: u32) -> Result<Pro
         pattern_sources,
     };
     let mut seen = BTreeSet::new();
-    for member_id in ids {
-        if member_id == NO_MEMBER {
+    let mut null_entries = Vec::new();
+    for (index, stored) in ids.into_iter().enumerate() {
+        let replacement = replacements.get(&index).copied();
+        if stored == NO_MEMBER {
+            null_entries.extend(replacement);
             continue;
         }
+        let member_id = replacement.unwrap_or(stored);
         if member_id == ASSUMED_EMPTY_MEMBER {
             profile.assumed_empty += 1;
             continue;
@@ -576,10 +666,14 @@ fn read_profile(cluster: &Cluster<'_>, types: &TypeTable, id: u32) -> Result<Pro
                 if matches!(&curve, PlanarCurve::Nurbs(_)) {
                     profile.polynomial_assumed += 1;
                 }
-                if matches!(&curve, PlanarCurve::Arc { .. })
-                    && direction_assumed(cluster, member_id)
-                {
+                if matches!(&curve, PlanarCurve::Ellipse { .. }) {
+                    profile.elliptical_assumed += 1;
+                }
+                if direction_assumed(cluster, types, member_id) {
                     profile.direction_assumed += 1;
+                }
+                if replacement.is_some() {
+                    profile.current.insert(member_id);
                 }
                 profile.curves.push((member_id, curve));
             }
@@ -587,14 +681,27 @@ fn read_profile(cluster: &Cluster<'_>, types: &TypeTable, id: u32) -> Result<Pro
             Member::Unread => profile.unread += 1,
         }
     }
+    for member_id in null_entries {
+        if !seen.insert(member_id) {
+            continue;
+        }
+        // A null entry can name the axis line, which bounds the region only
+        // where it closes the profile.
+        match member(cluster, types, member_id) {
+            Member::Curve(curve @ PlanarCurve::Line { .. })
+                if current_members::joins_free_ends(&profile.curves, &curve) =>
+            {
+                profile.current.insert(member_id);
+                profile.curves.push((member_id, curve));
+            }
+            _ => profile.unstated += 1,
+        }
+    }
     Ok(profile)
 }
 
-pub(crate) fn clockwise_member(cluster: &Cluster<'_>, key: u32) -> bool {
-    cluster
-        .object(key)
-        .and_then(|object| arc_direction(object.bytes))
-        == Some(CLOCKWISE)
+pub(crate) fn clockwise_member(cluster: &Cluster<'_>, types: &TypeTable, key: u32) -> bool {
+    curve_direction(cluster, types, key) == Some(CLOCKWISE)
 }
 
 pub(crate) fn profile_side_curves(
@@ -604,11 +711,15 @@ pub(crate) fn profile_side_curves(
 ) -> Result<(Vec<(u32, PlanarCurve)>, bool), String> {
     let mut profile = read_profile(cluster, types, id)?;
     for (key, curve) in &mut profile.curves {
-        if let PlanarCurve::Arc { start, end, .. } = curve {
-            let object = cluster.object(*key).ok_or("arc member does not read")?;
-            if arc_direction(object.bytes) == Some(CLOCKWISE) {
-                std::mem::swap(start, end);
-            }
+        if !clockwise_member(cluster, types, *key) {
+            continue;
+        }
+        match curve {
+            PlanarCurve::Arc { start, end, .. } => std::mem::swap(start, end),
+            PlanarCurve::Ellipse {
+                range: Some(range), ..
+            } => range.reverse(),
+            _ => {}
         }
     }
     Ok((profile.curves, profile.unread > 0))
@@ -701,47 +812,6 @@ pub(crate) fn loft_section_words(
     words
 }
 
-/// The guide profile identifiers of a lofted feature with `sections`
-/// sections whose function name ends at `end` (§5.3). A block that is too
-/// short to hold the guide count stores no guide. An error stands for a
-/// guide slot that the block cannot hold or that names no profile object.
-pub(crate) fn loft_guide_words(
-    cluster: &Cluster<'_>,
-    types: &TypeTable,
-    object: &Object<'_>,
-    end: usize,
-    sections: usize,
-) -> Vec<Result<u32, ()>> {
-    let count_at = sections
-        .checked_mul(LOFT_SECTION_STRIDE)
-        .and_then(|span| span.checked_add(LOFT_GUIDE_COUNT_BASE))
-        .and_then(|after| end.checked_add(after));
-    let Some(count) = count_at.and_then(|at| View::u32_le_at(object.bytes, at)) else {
-        return Vec::new();
-    };
-    let mut words = Vec::new();
-    let mut index = 0_usize;
-    while u32::try_from(index).is_ok_and(|done| done < count) {
-        let word = count_at
-            .and_then(|at| at.checked_add(LOFT_GUIDE_FIRST))
-            .and_then(|first| {
-                index
-                    .checked_mul(LOFT_SECTION_STRIDE)
-                    .and_then(|step| first.checked_add(step))
-            })
-            .and_then(|at| View::u32_le_at(object.bytes, at))
-            .filter(|id| pattern_profile::names_profile(cluster, types, *id))
-            .ok_or(());
-        let stop = word.is_err();
-        words.push(word);
-        if stop {
-            break;
-        }
-        index += 1;
-    }
-    words
-}
-
 /// The profile identifiers a feature object stores, in offset order. An
 /// error stands for a stored block that is too short to hold one. Empty where
 /// the object's function stores no profile.
@@ -755,7 +825,7 @@ fn profile_words(
     };
     if matches!(
         function.as_str(),
-        "JMProtrusionFunction" | "JMCutoutFunction"
+        "JMProtrusionFunction" | "JMCutoutFunction" | crate::features::SHEET_CUTOUT_FUNCTION
     ) {
         let run = profile_run(cluster, types, object, end);
         if !run.is_empty() {
@@ -768,9 +838,15 @@ fn profile_words(
     }
     if function == SWEEP_FUNCTION {
         return match sweep_profiles(object, end) {
+            // A trace can be a curve of the model in place of a profile.
             Some(lists) => lists
                 .traces
                 .into_iter()
+                .filter(|&id| {
+                    cluster.object(id).is_none_or(|trace| {
+                        types.class_name(trace.form, trace.flags) != Some(PROXY_CLASS)
+                    })
+                })
                 .chain(lists.sections)
                 .map(Ok)
                 .collect(),
@@ -781,7 +857,7 @@ fn profile_words(
         let mut words = loft_section_words(cluster, types, object, end);
         let sections = words.iter().filter(|word| word.is_ok()).count();
         if sections >= 2 {
-            words.extend(loft_guide_words(cluster, types, object, end, sections));
+            words.extend(loft_guides::loft_guides(cluster, types, object, end, sections).words);
         }
         return words;
     }
@@ -835,17 +911,26 @@ pub(crate) fn project(
         .chain(listed.iter().filter(|entry| !standalone(entry)))
     {
         let direct = matches!(&entry.kind, Kind::Other(class) if class == PROFILE_CLASS);
-        if !direct && !matches!(&entry.kind, Kind::Function(Some(_))) {
+        let surface = matches!(
+            &entry.kind,
+            Kind::Construction(Some(name)) if name == EXTRUDE_FUNCTION
+        );
+        if !direct && !surface && !matches!(&entry.kind, Kind::Function(Some(_))) {
             continue;
         }
         let Some(object) = cluster.object(entry.object) else {
             continue;
         };
-        if !direct && types.class_name(object.form, object.flags) != Some(PART_CLASS) {
+        if !direct && !surface && types.class_name(object.form, object.flags) != Some(PART_CLASS) {
             continue;
         }
         let words = if direct {
             vec![Ok(entry.object)]
+        } else if surface {
+            vec![construction_function(object.bytes)
+                .and_then(|(_, end)| end.checked_add(construction_extrude_slots::PROFILE))
+                .and_then(|at| View::u32_le_at(object.bytes, at))
+                .ok_or(())]
         } else {
             profile_words(cluster, types, &object)
         };
@@ -948,11 +1033,26 @@ pub(crate) fn project(
                     profile.polynomial_assumed
                 )));
             }
+            if profile.elliptical_assumed > 0 {
+                losses.push(SolidEdgeLossCode::SketchEllipticalArcAssumed.note(format!(
+                    "profile object {profile_id:#x} has {} elliptical arc member(s); their start angles \
+                     are read with the rule of their end angles",
+                    profile.elliptical_assumed
+                )));
+            }
             if profile.deleted > 0 {
                 losses.push(SolidEdgeLossCode::SketchDeletedMemberAssumed.note(format!(
                     "profile object {profile_id:#x} has {} member entries whose objects are in the \
                      free list of the space map; they are read as deleted members",
                     profile.deleted
+                )));
+            }
+            if !profile.current.is_empty() {
+                losses.push(SolidEdgeLossCode::SketchCurrentMemberAssumed.note(format!(
+                    "profile object {profile_id:#x} has {} member entries that name no profile \
+                     item; the curves at the same entries of the second member table are read as \
+                     the members",
+                    profile.current.len()
                 )));
             }
             if profile.direction_assumed > 0 {

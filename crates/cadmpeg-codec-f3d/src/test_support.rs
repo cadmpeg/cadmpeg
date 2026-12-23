@@ -25,6 +25,7 @@ use cadmpeg_ir::{report::export::WritePath, CadIr, SourceFidelity};
 use crate::F3dCodec;
 
 pub(crate) mod act_links;
+pub(crate) mod appended_records;
 pub(crate) mod archive_session;
 pub(crate) mod canvas;
 pub(crate) mod configuration_table;
@@ -32,11 +33,13 @@ pub(crate) mod cut_paste;
 pub(crate) mod design_facts;
 pub(crate) mod flange_height_fixture;
 pub(crate) mod fold_fixture;
+pub(crate) mod hem_fixture;
 pub(crate) mod inline_mesh_fixture;
 pub(crate) mod mesh_design_fixture;
 pub(crate) mod mesh_feature;
 pub(crate) mod operand_records;
 pub(crate) mod origin_types;
+pub(crate) mod own_path_fixture;
 pub(crate) mod parameter_machinery;
 pub(crate) mod procedural_support;
 pub(crate) mod producers;
@@ -473,9 +476,11 @@ pub(crate) mod manifest_fixture;
 
 pub(crate) mod appearance_fixture;
 pub(crate) mod body_display_fixture;
+pub(crate) mod occurrence_appearance_fixture;
 pub(crate) mod protein_fixture;
 
 pub(crate) mod empty_attribute_occurrences;
+pub(crate) mod fillet_set_fixture;
 pub(crate) mod ruled_surface_fixture;
 pub(crate) mod scope_stream;
 pub(crate) mod streams_fixture;
@@ -497,6 +502,8 @@ pub(crate) mod history_stream;
 pub(crate) mod body_map_fixture;
 
 pub(crate) mod component_insert_fixture;
+pub(crate) mod component_insert_frames;
+pub(crate) mod repeated_target_placement;
 
 pub(crate) mod lost_edge_fixture;
 
@@ -513,6 +520,7 @@ pub(crate) mod work_plane;
 
 pub(crate) mod component_body_fixture;
 pub(crate) mod component_design;
+pub(crate) mod roster_design;
 
 pub(crate) mod scan_counts;
 

@@ -129,6 +129,22 @@ pub(super) fn ids<'a>(source: &Source<'a>, key: &'static str) -> Reading<Vec<&'a
     Ok(ids)
 }
 
+/// The native references the query list states: its explicit ids, and for a
+/// suppressed feature also the text of each query that stores no id.
+pub(super) fn references<'a>(source: &Source<'a>, key: &'static str) -> Reading<Vec<&'a str>> {
+    let mut references = ids(source, key)?;
+    if source.suppressed == Some(true) {
+        for query in rows(features::parameter(source.record, key)?, "queries").unwrap_or_default() {
+            let text = query
+                .get("queryString")
+                .and_then(serde_json::Value::as_str)
+                .filter(|text| query::needs_deterministic_ids(query) && !references.contains(text));
+            references.extend(text);
+        }
+    }
+    Ok(references)
+}
+
 pub(super) fn edge_picks(
     source: &Source<'_>,
     key: &str,
@@ -260,7 +276,7 @@ pub(super) fn selected_in<O: MemberOrder>(
         source.usage.account(&[key]);
         return Ok(selection(vec![pick(target)])?);
     }
-    let ids = ids(source, key)?;
+    let ids = references(source, key)?;
     if ids.is_empty() {
         return Err(Refusal::new(
             Cause::Parameter(key.to_owned()),
@@ -371,7 +387,7 @@ pub(super) fn selected<O: MemberOrder>(
     source: &Source<'_>,
     key: &'static str,
 ) -> Reading<Selection<O>> {
-    let ids = ids(source, key)?;
+    let ids = references(source, key)?;
     if ids.is_empty() {
         return Err(Refusal::new(
             Cause::Parameter(key.to_owned()),

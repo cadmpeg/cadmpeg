@@ -525,6 +525,41 @@ impl FaceRecipeIndex {
         self.resolve_prepared_boundary(&self.prepare(operand, Lanes::PriorFeature)?, false)
     }
 
+    /// Resolves a counted bounded-face recipe some of whose prefix operands
+    /// bind no tagged face under their token: each such lane holds every
+    /// preceding face that `feature_faces` gives for the operand's first
+    /// Design reference. Several lanes can then hold the same faces, so a node
+    /// can match several boundary edges; the nodes need one node-to-edge
+    /// bijection over a complete boundary, and exactly one face may admit it.
+    pub(super) fn resolve_feature_side_lanes(
+        &self,
+        operand: &DesignFaceOperand,
+        feature_faces: &dyn Fn(i64) -> Vec<i64>,
+    ) -> Result<Option<i64>, BudgetExhausted> {
+        let Some(recipe) = self.prepare_lanes(operand, Lanes::Any, Some(feature_faces)) else {
+            return Ok(None);
+        };
+        let work = WorkBudget::new(MAX_FACE_RECIPE_MATCH_WORK);
+        let mut resolved = None;
+        for &face in &recipe.candidates {
+            let Some(boundary) = self.boundaries.get(&face) else {
+                return Ok(None);
+            };
+            if boundary.len() != recipe.nodes.len()
+                || boundary.iter().collect::<HashSet<_>>().len() != boundary.len()
+            {
+                continue;
+            }
+            if self.program_matches(&recipe.nodes, boundary, &recipe.lanes, &work)? {
+                if resolved.is_some_and(|previous| previous != face) {
+                    return Ok(None);
+                }
+                resolved = Some(face);
+            }
+        }
+        Ok(resolved)
+    }
+
     /// The faces whose complete boundaries the counted recipe of `operand`
     /// binds, or `None` where the index cannot read the recipe.
     pub(super) fn complete_boundaries(&self, operand: &DesignFaceOperand) -> Option<Vec<i64>> {
@@ -602,6 +637,19 @@ impl FaceRecipeIndex {
         operand: &'a DesignFaceOperand,
         reading: Lanes,
     ) -> Option<BoundaryRecipe<'a>> {
+        self.prepare_lanes(operand, reading, None)
+    }
+
+    /// Prepares the recipe of `operand`; with `feature_faces`, each prefix
+    /// operand whose references all name positive Design references and bind
+    /// no tagged face or edge takes the faces that `feature_faces` gives for
+    /// its first Design reference.
+    fn prepare_lanes<'a>(
+        &self,
+        operand: &'a DesignFaceOperand,
+        reading: Lanes,
+        feature_faces: Option<&dyn Fn(i64) -> Vec<i64>>,
+    ) -> Option<BoundaryRecipe<'a>> {
         let (ordinals, nodes) = Self::counted(operand)?;
         let mut lanes = Vec::<BTreeSet<i64>>::new();
         let mut named = Vec::<bool>::new();
@@ -625,6 +673,43 @@ impl FaceRecipeIndex {
                 lane.extend(faces);
             }
             named[ordinal] = true;
+        }
+        if let Some(feature_faces) = feature_faces {
+            if lanes.iter().all(BTreeSet::is_empty) {
+                return None;
+            }
+            let mut filled = false;
+            for (ordinal, lane) in lanes.iter_mut().enumerate() {
+                let mut held = operand
+                    .recipe_references
+                    .iter()
+                    .zip(&ordinals)
+                    .filter(|(_, held)| **held == ordinal)
+                    .map(|(reference, _)| reference)
+                    .peekable();
+                let Some(first) = held.peek().map(|reference| reference.design_reference) else {
+                    continue;
+                };
+                if !lane.is_empty()
+                    || held.any(|reference| {
+                        reference.design_reference < 0
+                            || !reference.candidate_faces.is_empty()
+                            || !reference.candidate_edges.is_empty()
+                            || !reference.alternate_selector_faces.is_empty()
+                    })
+                {
+                    continue;
+                }
+                lane.extend(
+                    feature_faces(first)
+                        .into_iter()
+                        .filter(|slot| self.boundaries.contains_key(slot)),
+                );
+                filled |= !lane.is_empty();
+            }
+            if !filled {
+                return None;
+            }
         }
         let mut candidates = None::<BTreeSet<i64>>;
         for node in &nodes {

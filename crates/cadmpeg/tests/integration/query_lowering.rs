@@ -627,7 +627,7 @@ fn a_refused_report_names_the_refusal() {
     );
 }
 
-#[cfg(feature = "solidcraft")]
+#[cfg(all(feature = "solidcraft", feature = "step"))]
 mod solidcraft_export {
     use std::io::Cursor;
 

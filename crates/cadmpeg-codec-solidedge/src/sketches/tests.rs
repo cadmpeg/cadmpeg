@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 #![allow(clippy::unwrap_used)]
 
-use std::f64::consts::FRAC_PI_2;
+use std::f64::consts::{FRAC_PI_2, TAU};
 use std::io::Cursor;
 
 use cadmpeg_ir::codec::{Codec, DecodeOptions, DecodeResult};
@@ -11,12 +11,15 @@ use cadmpeg_ir::design::ops::sketch::{EntityDefinition, PlanarCurve, SketchPlane
 use cadmpeg_ir::math::{Point2, Vector3};
 use cadmpeg_ir::units::FinitePoint2;
 
+use crate::test_support::pattern_profile::feature_document;
 use crate::test_support::standalone_profiles::protrusion_of_profiles;
 use crate::test_support::{
-    profile_body, profile_group, sketch_document, sketch_document_with_classes, Member2d,
-    ProfileFrame, SKETCH_CLASSES,
+    profile_2d_body, profile_body, profile_group, second_member_table, sketch_document,
+    sketch_document_with_classes, Member2d, ProfileFrame, SKETCH_CLASSES,
 };
 use crate::SolidEdgeCodec;
+
+mod elliptical_arc;
 
 /// Agreement of a computed millimetre coordinate with the hand-computed one.
 const EPS_MM: f64 = 1e-9;
@@ -748,7 +751,7 @@ fn an_arc_runs_in_its_stored_direction() {
     const VALUES: [f64; 5] = [0.034, 0.024, 0.006, 0.25, 2.0];
     for (direction, ends, assumed) in [
         (1, [0.25, 2.0], 0),
-        (0, [2.0, 0.25], 0),
+        (0, [2.0 - TAU, 0.25], 0),
         (2, [0.25, 2.0], 1),
     ] {
         let result = with_members(&XY, &[Member2d::DirectedArc(VALUES, direction)]);
@@ -762,6 +765,181 @@ fn an_arc_runs_in_its_stored_direction() {
             assumed
         );
     }
+}
+
+#[test]
+fn an_arc_through_angle_zero_starts_below_its_end() {
+    // Both members run the short way between the angles 6 and 0.25 radians.
+    for (values, direction) in [
+        ([0.034, 0.024, 0.006, 6.0, 0.25], 1),
+        ([0.034, 0.024, 0.006, 0.25, 6.0], 0),
+    ] {
+        let result = with_members(&XY, &[Member2d::DirectedArc(values, direction)]);
+        let [PlanarCurve::Arc { start, end, .. }] = curves(&result)[..] else {
+            panic!("expected one arc");
+        };
+        assert!((start.get() - (6.0 - TAU)).abs() <= EPS_MM);
+        assert!((end.get() - 0.25).abs() <= EPS_MM);
+    }
+}
+
+/// The decoded profile whose member tables are `first` and `second`. The
+/// objects of `members` have the identifiers 200 and up.
+fn with_tables(members: &[Member2d], first: &[u32], second: &[u32]) -> DecodeResult {
+    with_marked_tables(members, first, second, 1)
+}
+
+fn with_marked_tables(
+    members: &[Member2d],
+    first: &[u32],
+    second: &[u32],
+    marker: u8,
+) -> DecodeResult {
+    let mut group = profile_group(SET, &XY, 1, 200, members);
+    let list = group
+        .iter_mut()
+        .find(|object| object.id == SET + 2)
+        .unwrap();
+    list.body = profile_2d_body(first);
+    list.body.extend(second_member_table(second, marker));
+    decode(sketch_document(EXTRUDE, 72, SET + 1, vec![group]))
+}
+
+/// Two sides of a triangle, its third side, and a deleted object: the
+/// identifiers 200 to 203.
+const TRIANGLE: [Member2d; 4] = [
+    Member2d::Line([0.0, 0.0, 0.01, 0.0]),
+    Member2d::Line([0.01, 0.0, 0.0, 0.01]),
+    Member2d::Line([0.0, 0.01, 0.0, 0.0]),
+    Member2d::Deleted,
+];
+const CURRENT: &str = "sketch.current-member-assumed";
+const RELATIONS: &str = "sketch.relations-unread";
+
+#[test]
+fn the_second_table_names_the_curve_of_an_entry_without_a_profile_item() {
+    // A deleted object, an identifier of no object, and the profile set.
+    for stale in [203, 999, SET] {
+        let result = with_tables(&TRIANGLE, &[200, stale, 202], &[200, 201, 202]);
+        assert_eq!(curves(&result).len(), 3);
+        assert_eq!(messages(&result, CURRENT).len(), 1);
+        for code in ["sketch.unread", "sketch.deleted-member-assumed"] {
+            assert!(messages(&result, code).is_empty());
+        }
+    }
+}
+
+#[test]
+fn an_arc_of_the_second_table_is_stated() {
+    let members = [
+        Member2d::Line([0.0, 0.0, 0.01, 0.0]),
+        Member2d::Arc([0.0, 0.0, 0.01, 0.0, FRAC_PI_2]),
+        Member2d::Line([0.0, 0.01, 0.0, 0.0]),
+    ];
+    let result = with_tables(&members, &[200, 999, 202], &[200, 201, 202]);
+    assert!(curves(&result)
+        .iter()
+        .any(|curve| matches!(curve, PlanarCurve::Arc { .. })));
+}
+
+#[test]
+fn a_null_entry_states_only_a_line_that_closes_the_profile() {
+    let closing = with_tables(&TRIANGLE, &[200, 201, u32::MAX], &[200, 201, 202]);
+    assert_eq!(curves(&closing).len(), 3);
+    assert_eq!(messages(&closing, CURRENT).len(), 1);
+    assert!(messages(&closing, RELATIONS).is_empty());
+
+    let mut apart = TRIANGLE;
+    apart[2] = Member2d::Line([-0.01, 0.01, -0.01, 0.0]);
+    let result = with_tables(&apart, &[200, 201, u32::MAX], &[200, 201, 202]);
+    assert_eq!(curves(&result).len(), 2);
+    assert!(messages(&result, CURRENT).is_empty());
+    assert!(messages(&result, RELATIONS)[0].starts_with("1 profile member(s)"));
+}
+
+#[test]
+fn a_null_entry_does_not_state_an_arc() {
+    let members = [
+        Member2d::Line([0.0, 0.0, 0.01, 0.0]),
+        Member2d::Line([0.0, 0.01, 0.0, 0.0]),
+        Member2d::Arc([0.0, 0.0, 0.01, 0.0, FRAC_PI_2]),
+    ];
+    let result = with_tables(&members, &[200, 201, u32::MAX], &[200, 201, 202]);
+    assert_eq!(curves(&result).len(), 2);
+    assert!(messages(&result, CURRENT).is_empty());
+    assert_eq!(messages(&result, RELATIONS).len(), 1);
+}
+
+#[test]
+fn a_null_entry_does_not_close_a_line_with_the_same_line() {
+    for second in [[0.0, 0.0, 0.01, 0.0], [0.01, 0.0, 0.0, 0.0]] {
+        let members = [TRIANGLE[0], Member2d::Line(second)];
+        let result = with_tables(&members, &[200, u32::MAX], &[200, 201]);
+        assert_eq!(curves(&result).len(), 1);
+        assert!(messages(&result, CURRENT).is_empty());
+    }
+}
+
+#[test]
+fn a_curve_of_the_second_table_that_another_sketch_states_is_a_copy() {
+    let mut objects = profile_group(SET, &XY, 1, 200, &TRIANGLE[..1]);
+    let list = objects
+        .iter_mut()
+        .find(|object| object.id == SET + 2)
+        .unwrap();
+    list.body = profile_2d_body(&[200, 999]);
+    list.body.extend(second_member_table(&[200, 1200], 1));
+    objects.extend(profile_group(1100, &XY, 1, 1200, &TRIANGLE[1..3]));
+    let result = decode(feature_document(
+        EXTRUDE,
+        &[(72, SET + 1), (92, 1101)],
+        objects,
+    ));
+    assert_eq!(
+        pairs(&stated(&result)),
+        [
+            ("101-1200", "101"),
+            ("1101-1200", "1101"),
+            ("1201", "1101"),
+            ("200", "101"),
+        ]
+    );
+    assert_eq!(messages(&result, CURRENT).len(), 1);
+    assert_eq!(messages(&result, SHARED_LINK).len(), 1);
+}
+
+#[test]
+fn an_assumed_empty_entry_does_not_take_the_curve_of_the_second_table() {
+    let result = with_tables(&TRIANGLE, &[200, 201, 0xFFFF_FFFD], &[200, 201, 202]);
+    assert_eq!(curves(&result).len(), 2);
+    assert!(messages(&result, CURRENT).is_empty());
+    assert_eq!(messages(&result, "sketch.empty-member-assumed").len(), 1);
+}
+
+#[test]
+fn a_held_curve_keeps_its_first_identifier() {
+    let mut members = TRIANGLE;
+    members[3] = members[2];
+    let result = with_tables(&members, &[200, 201, 202], &[200, 201, 203]);
+    assert_eq!(curves(&result).len(), 3);
+    assert!(messages(&result, CURRENT).is_empty());
+}
+
+#[test]
+fn a_second_table_that_does_not_pair_supplies_no_curve() {
+    let first = [200, 202, 203];
+    for (second, marker) in [
+        (&[200, 202, 201][..], 0),
+        (&[200, 202, 201, 201][..], 1),
+        (&[202, 200, 201][..], 1),
+    ] {
+        let result = with_marked_tables(&TRIANGLE, &first, second, marker);
+        assert_eq!(curves(&result).len(), 2);
+        assert!(messages(&result, CURRENT).is_empty());
+        assert_eq!(messages(&result, "sketch.deleted-member-assumed").len(), 1);
+    }
+    let shorter = with_tables(&TRIANGLE, &[200, 203, 202], &[200, 201]);
+    assert_eq!(curves(&shorter).len(), 3);
 }
 
 /// The profile group whose profile is object 111 and whose own members start at

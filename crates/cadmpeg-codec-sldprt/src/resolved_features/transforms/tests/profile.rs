@@ -777,11 +777,14 @@ fn marker_backed_sketch_projects_endpoint_backed_lines_and_minor_arcs() {
         content: "Label A".to_owned(),
         format: None,
         anchor: Some(cadmpeg_ir::math::Point2::new(1.0, 2.0)),
+        outline: None,
     }];
     let mut exact = crate::resolved_features::profiles::ExactProfiles::default();
     exact.texts.insert(
         "lane".to_owned(),
         vec![crate::carchive::reader::WalkedText {
+            outline: std::sync::Arc::default(),
+            characters: Vec::new(),
             at: 101,
             content: "Label A".to_owned(),
             position: [0.001, 0.002, 0.003],

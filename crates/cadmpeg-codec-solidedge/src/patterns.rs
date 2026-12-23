@@ -10,7 +10,7 @@
 //! direction. Stored lengths are metres and stored angles are radians; the
 //! design states millimetres.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::decode::View;
 use cadmpeg_ir::design::construction::{kinds, AxisValue, Construction, FrameValue};
@@ -32,8 +32,11 @@ use cadmpeg_ir::units::{FinitePoint3, UnitVector3};
 
 use crate::construction;
 use crate::extents::{model_point, named, real_at, slot, MM_PER_M, PART_CLASS};
-use crate::features::{feature_id, function_span, Kind, Listed};
-use crate::layout::{arc_2d, fast_mirror_slots, line_2d, mirror_group, pattern_group};
+use crate::features::part_groups::{mirror_group as mirror_group_of, MirrorGroup};
+use crate::features::{feature_id, function_span, Kind, Listed, GROUP_CLASS};
+use crate::layout::{
+    arc_2d, fast_mirror_slots, line_2d, mirror_group, pattern_group, pattern_group_older,
+};
 use crate::loss::SolidEdgeLossCode;
 use crate::psm::{Cluster, Object, TypeTable};
 use crate::sketches::{profile_frame, profile_members, PROFILE_AFTER_NAME_SHORT};
@@ -51,6 +54,9 @@ const ARC_CLASS: &str = "CLSID_JArc2d";
 /// group of no seeds; the identifier stands at this offset plus 4 per seed
 /// (§8.2).
 const MIRROR_PLANE_BASE: usize = 325;
+/// Object offset of the copy-list identifier of a mirror of no seeds; the
+/// identifier stands at this offset plus 4 per seed (§8.2).
+pub(crate) const MIRROR_COPIES_BASE: usize = 106;
 /// The class of a mirror plane and of a limiting plane.
 pub(crate) const PLANE_CLASS: &str = "ReferencePlaneObject";
 
@@ -66,6 +72,8 @@ const FIRST_COUNT_AFTER_GUID: usize = 26;
 const SECOND_COUNT_AFTER_GUID: usize = 30;
 const FIRST_STEP_AFTER_GUID: usize = 34;
 const SECOND_STEP_AFTER_GUID: usize = 42;
+/// Bytes by which the parameters of the older pattern object come earlier (§8.1).
+const OLDER_PARAMETER_SHIFT: usize = 8;
 /// The pattern kinds (§8.1).
 const KIND_RECTANGULAR: u32 = 1;
 const KIND_CIRCULAR: u32 = 2;
@@ -252,6 +260,19 @@ fn linear_run(
     })
 }
 
+/// The offset of the seed identifier of a pattern group whose carrier is
+/// `part`. The older group form stores both identifiers later (§8.1).
+fn seed_offset(group: &Object<'_>, part: u32) -> usize {
+    let names_part = |at| View::u32_le_at(group.bytes, at) == Some(part);
+    if !names_part(pattern_group::FAST_PATTERN_PART)
+        && names_part(pattern_group_older::FAST_PATTERN_PART)
+    {
+        pattern_group_older::SEED
+    } else {
+        pattern_group::SEED
+    }
+}
+
 /// The pattern of a group whose `JMFastPatternFunction` part is `part` (§8.1).
 fn read_pattern(
     cluster: &Cluster<'_>,
@@ -266,7 +287,7 @@ fn read_pattern(
         types,
         listed,
         group.id,
-        word(group, pattern_group::SEED, "seed")?,
+        word(group, seed_offset(group, part.id), "seed")?,
     )?;
     let profile = slot(part, end, PROFILE_AFTER_NAME_SHORT)?;
     let frame = profile_frame(cluster, types, profile)
@@ -282,20 +303,31 @@ fn read_pattern(
         return Err("its profile has no single pattern-2d member".to_owned());
     };
     let seeds = seeds(&[seed])?;
-    let base = parameter_base(&object)?;
+    let base = parameter_base(types, &object)?;
     let layout = sketch_layout(cluster, types, &frame, &object, base)?;
     Ok(pattern(seeds, layout))
 }
 
 /// The offset `E` of the parameters of a part pattern's pattern-2d object: the
-/// offset after the last occurrence of the parameter GUID (§8.1).
-fn parameter_base(object: &Object<'_>) -> Result<usize, String> {
-    object
+/// offset after the last occurrence of the parameter GUID, or the offset that
+/// gives the older circular form the same field positions (§8.1).
+fn parameter_base(types: &TypeTable, object: &Object<'_>) -> Result<usize, String> {
+    let after = object
         .bytes
         .windows(PATTERN_GUID.len())
         .rposition(|window| window == PATTERN_GUID)
         .and_then(|at| at.checked_add(PATTERN_GUID.len()))
-        .ok_or_else(|| "the pattern object holds no parameter GUID".to_owned())
+        .ok_or_else(|| "the pattern object holds no parameter GUID".to_owned())?;
+    let kind_at = |base: usize| {
+        base.checked_add(KIND_AFTER_GUID)
+            .and_then(|at| View::u32_le_at(object.bytes, at))
+    };
+    let older = after.checked_sub(OLDER_PARAMETER_SHIFT).filter(|&base| {
+        types.assumed_class(object.form, object.flags).is_some()
+            && !matches!(kind_at(after), Some(KIND_RECTANGULAR | KIND_CIRCULAR))
+            && kind_at(base) == Some(KIND_CIRCULAR)
+    });
+    Ok(older.unwrap_or(after))
 }
 
 /// The layout of the pattern-2d object `object` in the profile frame `frame`,
@@ -322,6 +354,18 @@ pub(crate) fn sketch_layout(
             let [first, second, ..] = lines.as_slice() else {
                 return Err("a rectangular pattern references fewer than two lines".to_owned());
             };
+            // One row with no spacing has no second run.
+            let second = if second_count == 1 && second_step == 0.0 {
+                None
+            } else {
+                Some(linear_run(
+                    frame,
+                    second,
+                    count(second_count, "second")?,
+                    second_step,
+                    "second",
+                )?)
+            };
             let layout = PatternLayout::Linear(LinearLayout {
                 first: linear_run(
                     frame,
@@ -330,14 +374,8 @@ pub(crate) fn sketch_layout(
                     first_step,
                     "first",
                 )?,
-                second: Some(linear_run(
-                    frame,
-                    second,
-                    count(second_count, "second")?,
-                    second_step,
-                    "second",
-                )?),
-                seed_only: Some(Dimension::Literal(false)),
+                seed_only: second.as_ref().map(|_| Dimension::Literal(false)),
+                second,
             });
             Ok(layout)
         }
@@ -373,35 +411,122 @@ pub(crate) fn sketch_layout(
     }
 }
 
-/// The seed identifiers of a mirror group, in stored order, and the offset
-/// of the plane identifier that follows them (§8.2).
+/// The seed count of a mirror group and the bytes of its seed list (§8.2).
+fn mirror_seed_count(group: &Object<'_>) -> Result<(usize, usize), String> {
+    let count = usize::try_from(word(group, mirror_group::SEED_COUNT, "seed count")?)
+        .map_err(|_| "the seed count does not fit".to_owned())?;
+    if count == 0 {
+        return Err("the mirror has no seed".to_owned());
+    }
+    let bytes = count
+        .checked_mul(WORD)
+        .ok_or_else(|| "a seed offset overflows".to_owned())?;
+    Ok((count, bytes))
+}
+
+/// The feature copies that the mirror group `group` made of its seeds: the
+/// unlisted parts that its copy list names, one for each seed (§8.2).
+fn mirror_copies(
+    cluster: &Cluster<'_>,
+    types: &TypeTable,
+    listed: &[Listed],
+    group: &Object<'_>,
+) -> Option<BTreeSet<u32>> {
+    let (count, bytes) = mirror_seed_count(group).ok()?;
+    let id = View::u32_le_at(group.bytes, MIRROR_COPIES_BASE.checked_add(bytes)?)?;
+    let copies = cluster.object(id)?;
+    if types.class_name(copies.form, copies.flags) != Some(GROUP_CLASS)
+        || listed.iter().any(|entry| entry.object == id)
+    {
+        return None;
+    }
+    let named = copies
+        .bytes
+        .windows(WORD)
+        .filter_map(|window| View::u32_le_at(window, 0))
+        .filter(|&id| {
+            cluster
+                .object(id)
+                .is_some_and(|part| types.class_name(part.form, part.flags) == Some(PART_CLASS))
+                && !listed.iter().any(|entry| entry.object == id)
+        })
+        .collect::<BTreeSet<_>>();
+    (named.len() == count).then_some(named)
+}
+
+/// The listed mirror before the group object `group` that made the feature
+/// copy `id`, and every copy that this mirror made (§8.2).
+fn copying_mirror(
+    cluster: &Cluster<'_>,
+    types: &TypeTable,
+    listed: &[Listed],
+    group: u32,
+    id: u32,
+) -> Option<(u32, BTreeSet<u32>)> {
+    let mut mirrors = listed
+        .iter()
+        .take_while(|entry| entry.object != group)
+        .filter(|entry| entry.kind == Kind::Group)
+        .filter_map(|entry| {
+            let mirror = cluster.object(entry.object)?;
+            if group_function_part(cluster, types, &mirror).is_some() {
+                return None;
+            }
+            let copies = mirror_copies(cluster, types, listed, &mirror)?;
+            copies.contains(&id).then_some((entry.object, copies))
+        });
+    let first = mirrors.next()?;
+    mirrors.next().is_none().then_some(first)
+}
+
+/// The seed features of a mirror group, in stored order, and the offset of
+/// the plane identifier that follows them (§8.2). The copies that an earlier
+/// mirror made stand for that mirror when all of them are seeds.
 fn mirror_seeds(
     cluster: &Cluster<'_>,
     types: &TypeTable,
     listed: &[Listed],
     group: &Object<'_>,
 ) -> Result<(Vec<u32>, usize), String> {
-    let count = usize::try_from(word(group, mirror_group::SEED_COUNT, "seed count")?)
-        .map_err(|_| "the seed count does not fit".to_owned())?;
-    if count == 0 {
-        return Err("the mirror has no seed".to_owned());
-    }
+    let (count, bytes) = mirror_seed_count(group)?;
     let overflow = || "a seed offset overflows".to_owned();
-    let bytes = count.checked_mul(WORD).ok_or_else(overflow)?;
     let plane_at = MIRROR_PLANE_BASE.checked_add(bytes).ok_or_else(overflow)?;
-    let mut ids = Vec::new();
+    let mut stored = Vec::new();
     for index in 0..count {
         let at = index
             .checked_mul(WORD)
             .and_then(|offset| offset.checked_add(mirror_group::FIRST_SEED))
             .ok_or_else(overflow)?;
-        ids.push(seed_of(
-            cluster,
-            types,
-            listed,
-            group.id,
-            word(group, at, "seed")?,
-        )?);
+        stored.push(word(group, at, "seed")?);
+    }
+    let distinct = stored.iter().copied().collect::<BTreeSet<_>>();
+    let features = listed
+        .iter()
+        .map(|entry| entry.object)
+        .collect::<BTreeSet<_>>();
+    let mut ids = Vec::new();
+    let mut read = BTreeSet::new();
+    let mut stated = BTreeSet::new();
+    for id in stored.into_iter().filter(|&id| read.insert(id)) {
+        let copied = if features.contains(&id) {
+            None
+        } else {
+            copying_mirror(cluster, types, listed, group.id, id)
+        };
+        let seed = match copied {
+            Some((mirror, copies)) if copies.is_subset(&distinct) => mirror,
+            Some((mirror, copies)) => {
+                return Err(format!(
+                    "the seed {id:#x} is one of {} copies of the mirror {mirror:#x}, and the \
+                     others are not all seeds",
+                    copies.len()
+                ))
+            }
+            None => seed_of(cluster, types, listed, group.id, id)?,
+        };
+        if stated.insert(seed) {
+            ids.push(seed);
+        }
     }
     Ok((ids, plane_at))
 }
@@ -428,6 +553,38 @@ fn read_mirror(
         stitch_tolerance: None,
     });
     Ok(pattern(seeds(&ids)?, layout))
+}
+
+/// The mirror of a group that stores its seeds and plane after its own
+/// function name (§4.2). A seed that is a folder stands for its members.
+fn read_own_mirror(
+    cluster: &Cluster<'_>,
+    types: &TypeTable,
+    listed: &[Listed],
+    group: &Object<'_>,
+    mirror: &MirrorGroup,
+) -> Result<FeatureOperation, String> {
+    let mut ids = Vec::new();
+    for &seed in &mirror.seeds {
+        let members = listed.iter().find_map(|entry| match &entry.kind {
+            Kind::Folder(Some(members)) if entry.object == seed => Some(members.as_slice()),
+            _ => None,
+        });
+        for &id in members.unwrap_or(&[seed]) {
+            ids.push(seed_of(cluster, types, listed, group.id, id)?);
+        }
+    }
+    let (plane, class) = named(cluster, types, mirror.plane, "mirror plane")?;
+    if class != PLANE_CLASS {
+        return Err(format!("the mirror plane object is of class {class}"));
+    }
+    Ok(pattern(
+        seeds(&ids)?,
+        PatternLayout::Mirror(MirrorLayout {
+            plane: crate::reference_planes::plane(&plane)?,
+            stitch_tolerance: None,
+        }),
+    ))
 }
 
 /// The fast-pattern or fast-mirror part of a group and the end of its name.
@@ -504,6 +661,10 @@ pub(crate) fn project(
         let Some(group) = cluster.object(entry.object) else {
             continue;
         };
+        let own_mirror = types
+            .has_legacy_feature_storage()
+            .then(|| mirror_group_of(group.bytes))
+            .flatten();
         let (read, what) = match group_function_part(cluster, types, &group) {
             Some((part, end))
                 if function_span(&part)
@@ -518,13 +679,25 @@ pub(crate) fn project(
                 read_pattern(cluster, types, listed, &group, &part, end),
                 "pattern",
             ),
-            None => (read_mirror(cluster, types, listed, &group), "mirror"),
+            None => match &own_mirror {
+                Some(mirror) => (
+                    read_own_mirror(cluster, types, listed, &group, mirror),
+                    "mirror",
+                ),
+                None => (read_mirror(cluster, types, listed, &group), "mirror"),
+            },
         };
         match read {
             Ok(operation) => {
                 if what == "fast mirror" {
                     losses.push(SolidEdgeLossCode::FeatureMirrorLayoutAssumed.note(
                         "the fast-mirror group seed and function plane are read as a mirror pattern",
+                    ));
+                }
+                if what == "mirror" && own_mirror.is_some() {
+                    losses.push(SolidEdgeLossCode::FeatureMirrorLayoutAssumed.note(
+                        "the seeds and the plane after the function name of an older mirror group \
+                         are read as a mirror pattern",
                     ));
                 }
                 let id = feature_id(entry.object);

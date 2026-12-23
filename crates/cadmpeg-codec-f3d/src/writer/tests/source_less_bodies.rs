@@ -358,6 +358,41 @@ fn generated_source_less_writes_persistent_body_and_sketch_provenance_attributes
 }
 
 #[test]
+fn a_generated_body_link_states_the_length_of_its_design_id() {
+    use crate::records::sketch_links::PersistentDesignLink;
+    use cadmpeg_ir::attributes::AttributeTarget;
+
+    let mut source_less = cadmpeg_ir::examples::unit_cube().expect("unit cube fixture is admitted");
+    let body = source_less.geometry.bodies[0].id.clone();
+    let ids = ["311", "1092", "12345"];
+    f3d_native_mut(&mut source_less).persistent_design_links = (0u32..)
+        .zip(ids)
+        .map(|(ordinal, id)| PersistentDesignLink {
+            id: format!("f3d:generated:persistent-design-link#{ordinal}"),
+            target: AttributeTarget::Body(body.clone()),
+            design_id: id.to_owned().try_into().unwrap(),
+            design_reference: 7,
+            ordinal,
+        })
+        .collect();
+    let mut encoded = Vec::new();
+    F3dCodec
+        .plan(EncodeInput::new(&source_less, None))
+        .and_then(|plan| plan.write_to(&mut encoded))
+        .expect("body links encode");
+    let decoded = crate::test_support::native_fixture::decode_full(&encoded);
+    let native = f3d_native(decoded.ir());
+    assert_eq!(
+        native
+            .persistent_design_links
+            .iter()
+            .map(|link| link.design_id.as_str())
+            .collect::<Vec<_>>(),
+        ids
+    );
+}
+
+#[test]
 fn generated_source_less_drops_lossy_design_link_metadata() {
     use crate::records::sketch_links::{PersistentDesignLink, SketchCurveLink};
     use cadmpeg_ir::attributes::AttributeTarget;

@@ -1830,6 +1830,45 @@ struct ParsedLoopHistoryEntry {
     pub(super) end_offset: usize,
 }
 
+/// The single angular dimension that a `FROM_NONE | TO_ANGLE` rotational
+/// section-sweep row selects, in degrees, with the offset of its mode.
+fn to_angle_degrees(row: &FeatureRow, dimensions: &[ModelDimension]) -> Option<(f64, usize)> {
+    const PARAMETER_CHOICE_PREFIX: &[u8] = &[0x83, 0xdf, 0xf6, 0xe3];
+    const INACTIVE_BLEND_AND_DEPTH: &[u8] = &[0x00, 0x00];
+    const TO_ANGLE_MODE: &[u8] = &[0xea, 0x44, 0x00, 0x00];
+    if !matches!(
+        row.root_schema_class,
+        Some(SchemaClass::Cut | SchemaClass::Protrusion)
+    ) || row.feature_form() != Some(2)
+    {
+        return None;
+    }
+    let schema_end = row.schema_prefix_end()?;
+    let choice_start = find_in(
+        &row.body,
+        PARAMETER_CHOICE_PREFIX,
+        schema_end.checked_add(1)?,
+        row.body.len().min(64),
+    )?
+    .checked_add(PARAMETER_CHOICE_PREFIX.len())?;
+    let angle_start = choice_start.checked_add(INACTIVE_BLEND_AND_DEPTH.len())?;
+    let angle_end = angle_start.checked_add(TO_ANGLE_MODE.len())?;
+    if row.body.get(choice_start..angle_start) != Some(INACTIVE_BLEND_AND_DEPTH)
+        || row.body.get(angle_start..angle_end) != Some(TO_ANGLE_MODE)
+    {
+        return None;
+    }
+    let mut angles = dimensions.iter().filter(|dimension| {
+        dimension.feature_id == Some(row.feature_id) && dimension.dim_type == ANGULAR_DIMENSION_TYPE
+    });
+    let (Some(angle), None) = (angles.next(), angles.next()) else {
+        return None;
+    };
+    Some((angle.value?, row.body_offset.checked_add(angle_start)?))
+}
+
+const FULL_TURN_DEGREES: f64 = 360.0;
+
 /// Decode full-turn rotational termination from section-sweep feature rows.
 ///
 /// The positional `param_choice_ptr` body must select `FROM_NONE | TO_ANGLE`,
@@ -1839,56 +1878,37 @@ pub(crate) fn revolution_extents(
     rows: &[FeatureRow],
     dimensions: &[ModelDimension],
 ) -> Vec<FeatureRevolutionExtent> {
-    const PARAMETER_CHOICE_PREFIX: &[u8] = &[0x83, 0xdf, 0xf6, 0xe3];
-    const INACTIVE_BLEND_AND_DEPTH: &[u8] = &[0x00, 0x00];
-    const TO_ANGLE_MODE: &[u8] = &[0xea, 0x44, 0x00, 0x00];
-    const FULL_TURN_DEGREES: f64 = 360.0;
     let mut result = Vec::new();
     for row in rows {
-        if !matches!(
-            row.root_schema_class,
-            Some(SchemaClass::Cut | SchemaClass::Protrusion)
-        ) {
-            continue;
-        }
-        let Some(schema_end) = row.schema_prefix_end() else {
+        let Some((degrees, offset)) = to_angle_degrees(row, dimensions) else {
             continue;
         };
-        if row.feature_form() != Some(2) {
-            continue;
-        }
-        let Some(choice_start) = find_in(
-            &row.body,
-            PARAMETER_CHOICE_PREFIX,
-            schema_end + 1,
-            row.body.len().min(64),
-        )
-        .map(|at| at + PARAMETER_CHOICE_PREFIX.len()) else {
-            continue;
-        };
-        let angle_start = choice_start + INACTIVE_BLEND_AND_DEPTH.len();
-        if row.body.get(choice_start..angle_start) != Some(INACTIVE_BLEND_AND_DEPTH)
-            || row.body.get(angle_start..angle_start + TO_ANGLE_MODE.len()) != Some(TO_ANGLE_MODE)
-        {
-            continue;
-        }
-        let mut angles = dimensions.iter().filter(|dimension| {
-            dimension.feature_id == Some(row.feature_id)
-                && dimension.dim_type == ANGULAR_DIMENSION_TYPE
-        });
-        let (Some(angle), None) = (angles.next(), angles.next()) else {
-            continue;
-        };
-        if angle.value != Some(FULL_TURN_DEGREES) {
+        if degrees != FULL_TURN_DEGREES {
             continue;
         }
         result.push(FeatureRevolutionExtent {
             feature_id: row.feature_id,
-            offset: row.body_offset + angle_start,
+            offset,
         });
     }
     result.as_mut_slice().sort_by_key(|left| left.offset);
     result
+}
+
+/// The one-sided angle of a feature below a full turn, in degrees. Every row
+/// of the feature must select the same angle. The sense is not part of it.
+pub(crate) fn partial_revolution_degrees(
+    rows: &[FeatureRow],
+    dimensions: &[ModelDimension],
+    feature_id: u32,
+) -> Option<f64> {
+    let mut angles = rows
+        .iter()
+        .filter(|row| row.feature_id == feature_id)
+        .map(|row| to_angle_degrees(row, dimensions).map(|(degrees, _)| degrees));
+    let first = angles.next()??;
+    (first > 0.0 && first < FULL_TURN_DEGREES && angles.all(|angle| angle == Some(first)))
+        .then_some(first)
 }
 
 #[cfg(test)]

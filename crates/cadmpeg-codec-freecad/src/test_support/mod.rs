@@ -82,6 +82,36 @@ pub(crate) fn validate_native(
     })
 }
 
+/// Decodes the whole model of `bytes` for a caller that reads no native
+/// namespace.
+pub(crate) fn decode_without_native(bytes: &[u8]) -> cadmpeg_ir::codec::DecodeResult {
+    use cadmpeg_core::decode::{DecodeDemand, NativeDemand};
+    use cadmpeg_ir::codec::{Codec, DecodeOptions};
+    crate::FcstdCodec
+        .decode(
+            &mut std::io::Cursor::new(bytes),
+            &DecodeOptions {
+                demand: DecodeDemand::everything().with_native(NativeDemand::None),
+                ..DecodeOptions::default()
+            },
+        )
+        .expect("decode without the native namespaces")
+}
+
+/// The identities of the stored property records of `ir`.
+pub(crate) fn stored_properties(
+    ir: &cadmpeg_ir::document::CadIr,
+) -> std::collections::BTreeSet<String> {
+    ir.native
+        .namespace_any("fcstd")
+        .expect("fcstd namespace")
+        .arena_as::<crate::native::PropertyRecord>("properties")
+        .expect("property records")
+        .into_iter()
+        .map(|property| property.id)
+        .collect()
+}
+
 /// The exact-shape payloads of a decoded document, parsed from its retained
 /// properties and entries as the decoder parses them.
 pub(crate) fn shape_payloads(

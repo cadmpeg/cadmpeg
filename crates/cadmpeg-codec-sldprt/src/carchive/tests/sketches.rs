@@ -1,7 +1,7 @@
 //! Sketch records: plane-backed curves, dimension handles, texts, sketch
 //! tails, profile bodies and spline words.
 
-use super::super::reader::{Reader, TextSize, WalkedCharFormat, WalkedText};
+use super::super::reader::{Reader, TextSize, WalkedCharFormat, WalkedCharacter, WalkedText};
 use super::put_cstring;
 use crate::test_support::carchive::{
     inline_declaration, put_empty_cstring, put_f64s, put_u32, reader_over,
@@ -243,6 +243,19 @@ fn a_text_writes_a_baseline_normal_per_character() {
     assert_eq!(
         reader.texts,
         [WalkedText {
+            outline: std::sync::Arc::default(),
+            characters: vec![
+                WalkedCharacter {
+                    position: [1.0, 2.0, 3.0],
+                    loops: 1,
+                    normal: [-1.0, 0.0, 0.0],
+                },
+                WalkedCharacter {
+                    position: [4.0, 5.0, 6.0],
+                    loops: 2,
+                    normal: [0.0, -1.0, 0.0],
+                },
+            ],
             at: 0,
             content: "AB".to_owned(),
             position: [1.0, 2.0, 0.0],
@@ -306,10 +319,13 @@ fn a_text_records_its_font_cap_height_and_position() {
     assert_eq!(
         reader.texts,
         [WalkedText {
+            outline: std::sync::Arc::default(),
+            characters: Vec::new(),
             at: 0,
             content: "AB".to_owned(),
             position: [0.01, -0.02, 0.0],
             format: Some(WalkedCharFormat {
+                outline: std::sync::Arc::default(),
                 at: 36,
                 font: "Font A".to_owned(),
                 size: TextSize::CapHeight(0.004),
@@ -955,4 +971,92 @@ fn a_polygon_reads_a_placeholder_handle_from_7000_with_its_zero_bytes() {
     let mut reader = Reader::new(&ctx, &bytes, 0, HashMap::new(), 0, Some(7000));
     super::super::rules::sketch::polygon(&mut reader, 7).expect("polygon entry");
     assert_eq!(reader.p, bytes.len());
+}
+
+#[test]
+fn a_character_format_keeps_counted_outline_segments_and_points() {
+    let arena = DecodeArena::new();
+    let (ctx, _root) =
+        DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::desktop()).expect("context");
+    let mut bytes = Vec::new();
+    put_cstring(&mut bytes, "Font A");
+    put_f64s(&mut bytes, &[0.004, 0.0, 0.0, 0.001, 1.0, 0.0, 0.0, 1.0]);
+    put_u32(&mut bytes, 0);
+    put_f64s(&mut bytes, &[0.02, 0.005, 0.0, 1.0]);
+    for value in [1, 2, 1, 2, 2, 4] {
+        put_u32(&mut bytes, value);
+    }
+    let points = [
+        [0.0, 0.0, 0.0],
+        [0.001, 0.0, 0.0],
+        [0.001, 0.0, 0.0],
+        [0.001, 0.001, 0.0],
+        [0.0, 0.001, 0.0],
+        [0.0, 0.0, 0.0],
+    ];
+    for point in points {
+        put_f64s(&mut bytes, &point);
+    }
+    let mut reader = reader_over(&ctx, &bytes);
+    super::super::rules::sketch::charformat(&mut reader).expect("counted outline");
+    assert_eq!(reader.p, bytes.len());
+    assert_eq!(
+        reader.char_formats[0].outline.as_ref(),
+        &crate::carchive::reader::GlyphOutline {
+            loop_segment_counts: vec![2],
+            segment_kinds: vec![1, 2],
+            segment_point_counts: vec![2, 4],
+            points: points.to_vec(),
+        }
+    );
+    let mut truncated = reader_over(&ctx, &bytes[..bytes.len() - 8]);
+    assert!(super::super::rules::sketch::charformat(&mut truncated).is_err());
+}
+
+#[test]
+fn a_text_reuses_the_outline_of_a_shared_character_format() {
+    use crate::carchive::reader::GlyphOutline;
+    let ctx = cadmpeg_core::decode::test_support::service_decode_context();
+    let outline = std::sync::Arc::new(GlyphOutline {
+        loop_segment_counts: vec![2],
+        segment_kinds: vec![1, 2],
+        segment_point_counts: vec![2, 3],
+        points: vec![
+            [0.0, 0.0, 0.0],
+            [1.0, 0.0, 0.0],
+            [1.0, 0.0, 0.0],
+            [0.5, 1.0, 0.0],
+            [0.0, 0.0, 0.0],
+        ],
+    });
+    let mut bytes = Vec::new();
+    for _ in 0..2 {
+        bytes.extend_from_slice(&TEXT_AB);
+        put_f64s(&mut bytes, &[0.0; 3]);
+        put_u32(&mut bytes, 1);
+        bytes.extend_from_slice(&7_u16.to_le_bytes());
+        for _ in 0..3 {
+            put_u32(&mut bytes, 0);
+        }
+        bytes.extend(text_after_characters());
+        bytes.extend_from_slice(&TEXT_AB);
+        bytes.extend_from_slice(&[1, 0, 0, 0, 1, 0, 0, 0]);
+    }
+    let mut reader = reader_over(&ctx, &bytes);
+    reader.positions.insert(7, 123);
+    reader.char_formats.push(WalkedCharFormat {
+        at: 123,
+        font: "Font A".to_owned(),
+        size: TextSize::CapHeight(1.0),
+        outline: outline.clone(),
+    });
+    for _ in 0..2 {
+        super::super::rules::sketch::dimtext(&mut reader).expect("shared format reference");
+    }
+    assert_eq!(reader.p, bytes.len());
+    assert_eq!(reader.texts.len(), 2);
+    for text in &reader.texts {
+        assert!(std::sync::Arc::ptr_eq(&text.outline, &outline));
+        assert_eq!(text.outline.closed_loop_count(), Some(1));
+    }
 }

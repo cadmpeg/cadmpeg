@@ -8,6 +8,7 @@ use cadmpeg_ir::design::options::{BodyForm, Boolean, BooleanOp};
 use cadmpeg_ir::design::selection::Picks;
 
 use super::super::dressup::{dressed, unread};
+use super::super::{objects, part_with_history, timeline_feature, typed_timeline_with};
 
 #[test]
 fn a_modeled_thread_states_its_helical_form_and_leaves_its_operands_unread() {
@@ -188,4 +189,236 @@ fn a_feature_of_the_sources_own_form_states_its_family_and_kind() {
     ));
     assert!(matches!(stated("moMoldShutOffSrf_c"), Operation::Patch(_)));
     assert!(matches!(stated("moSketchPattern_c"), Operation::Pattern(_)));
+}
+
+/// A combine and a deletion of bodies take the bodies that their objects name.
+/// The identifiers and paths of bodies beside them stay as the native text of
+/// each selection, and a loss names the feature.
+#[test]
+fn the_named_bodies_of_a_feature_keep_the_stored_ones_as_native_text() {
+    use crate::carchive::reader::WalkedEntity;
+    use crate::records::FeatureInputBodySelection;
+    use crate::resolved_features::profiles::ExactProfiles;
+    use crate::resolved_features::terminations::CombineSelection;
+
+    let ir = part_with_history(
+        br#"<Keywords Name="Part"><Feature Name="Target" id="42"/><Feature Name="Tool" id="43"/><Feature Name="Combine1" id="44"/><Feature Name="Delete1" id="45"/></Keywords>"#,
+        &[
+            ("moICE_c", "Target", 42),
+            ("moICE_c", "Tool", 43),
+            ("moCombineBodies_c", "Combine1", 44),
+            ("moDeleteBody_c", "Delete1", 45),
+        ],
+    );
+    let mut native = crate::test_support::native::load_under(
+        ir.native.namespace_any("sldprt").unwrap(),
+        cadmpeg_core::decode::ResourceLimits::default(),
+        ir.tolerances.linear,
+    )
+    .unwrap();
+    let record = |name: &str| {
+        let mut records = native.feature_histories[0].features.iter();
+        records
+            .find(|record| record.name == name)
+            .unwrap()
+            .id
+            .clone()
+    };
+    let (combine, delete) = (record("Combine1"), record("Delete1"));
+    let lane = &mut native.feature_input_lanes[0];
+    let after = |name: &str| {
+        let at = lane.names.iter().find(|held| held.value == name).unwrap();
+        usize::try_from(at.offset).unwrap() + 1
+    };
+    let body = |producer| Some(WalkedEntity::Body(Some(vec![74, producer, 7, 0, 1])));
+    let (first, second) = (after("Combine1"), after("Delete1"));
+    let mut exact = ExactProfiles::default();
+    exact.insert_entities(
+        &lane.id,
+        vec![(first, body(42)), (first + 1, body(43)), (second, body(43))],
+    );
+    lane.body_selections.push(FeatureInputBodySelection {
+        id: "bodies".into(),
+        parent: lane.id.clone(),
+        ordinal: 0,
+        offset: 0,
+        object_name_ref: "name".into(),
+        feature_ref: delete,
+        local_body_ids: vec![3, 4],
+        body_state_ids: Vec::new(),
+        mode: None,
+    });
+    let mut objects = objects(&native.feature_histories, &native.feature_input_lanes);
+    objects.witnessed.exact_profiles = &exact;
+    objects.combines.insert(
+        combine,
+        CombineSelection {
+            target: "body:1".into(),
+            tools: "body:2".into(),
+        },
+    );
+    let (timeline, _, typed) = typed_timeline_with(&ir, &native, None, objects);
+    let text = |native: &Option<cadmpeg_ir::design::selection::NativeSelections>| {
+        native.as_ref().map(|native| native.to_vec())
+    };
+    let combine = timeline_feature(&timeline, "Combine1");
+    let Operation::Combine(bodies) = &combine.definition.operation else {
+        panic!("expected combine")
+    };
+    let target = bodies.target.as_ref().unwrap();
+    assert!(matches!(&target.picks, Picks::Named(picks) if picks.as_slice().len() == 1));
+    assert_eq!(text(&target.native), Some(vec!["body:1".to_owned()]));
+    assert_eq!(text(&bodies.tools.native), Some(vec!["body:2".to_owned()]));
+    let delete = timeline_feature(&timeline, "Delete1");
+    let Operation::DeleteBodies(bodies) = &delete.definition.operation else {
+        panic!("expected body deletion")
+    };
+    assert_eq!(
+        text(&bodies.bodies.native),
+        Some(vec!["sldprt:feature-input:local-body-ids:3,4".to_owned()])
+    );
+    for feature in [combine, delete] {
+        let notes = typed.operations.iter().filter(|note| {
+            note.code == crate::loss::SldprtLossCode::DesignBodySelectionAssumed.kind()
+                && note.message.contains(feature.id.as_str())
+        });
+        assert_eq!(notes.count(), 1);
+    }
+}
+
+/// A combine whose object names its target only leaves its tools unread, and
+/// takes the stored path of its tools where the record has one.
+#[test]
+fn a_combine_that_names_no_tool_does_not_state_an_empty_tool_list() {
+    use crate::carchive::reader::WalkedEntity;
+    use crate::resolved_features::profiles::ExactProfiles;
+    use crate::resolved_features::terminations::CombineSelection;
+
+    let ir = part_with_history(
+        br#"<Keywords Name="Part"><Feature Name="Target" id="42"/><Feature Name="Combine1" id="44"/></Keywords>"#,
+        &[
+            ("moICE_c", "Target", 42),
+            ("moCombineBodies_c", "Combine1", 44),
+        ],
+    );
+    let native = crate::test_support::native::load_under(
+        ir.native.namespace_any("sldprt").unwrap(),
+        cadmpeg_core::decode::ResourceLimits::default(),
+        ir.tolerances.linear,
+    )
+    .unwrap();
+    let lane = &native.feature_input_lanes[0];
+    let name = lane.names.iter().find(|name| name.value == "Combine1");
+    let at = usize::try_from(name.unwrap().offset).unwrap() + 1;
+    let mut exact = ExactProfiles::default();
+    let target = WalkedEntity::Body(Some(vec![74, 42, 7, 0, 1]));
+    exact.insert_entities(&lane.id, vec![(at, Some(target))]);
+    let records = &native.feature_histories[0].features;
+    let record = records.iter().find(|record| record.name == "Combine1");
+    let record = &record.unwrap().id;
+    for stored in [true, false] {
+        let mut objects = objects(&native.feature_histories, &native.feature_input_lanes);
+        objects.witnessed.exact_profiles = &exact;
+        if stored {
+            let selection = CombineSelection {
+                target: "body:1".into(),
+                tools: "body:2".into(),
+            };
+            objects.combines.insert(record.clone(), selection);
+        }
+        let (timeline, _, typed) = typed_timeline_with(&ir, &native, None, objects);
+        let feature = timeline_feature(&timeline, "Combine1");
+        let Operation::Combine(combine) = &feature.definition.operation else {
+            panic!("expected combine")
+        };
+        let target = combine.target.as_ref().unwrap();
+        assert!(matches!(&target.picks, Picks::Named(picks) if matches!(
+            &picks.as_slice()[0].target,
+            cadmpeg_ir::design::selection::PickTarget::Entity(_)
+        )));
+        if stored {
+            assert!(
+                matches!(&combine.tools.picks, Picks::Named(picks) if picks.as_slice().len() == 1)
+            );
+        } else {
+            assert!(matches!(&combine.tools.picks, Picks::Unread));
+            assert!(unread(feature, &typed).contains("the tool bodies of a combine"));
+        }
+    }
+}
+
+/// The wall type and the thickness of a thin revolve state its wall. The
+/// second wall length stays a native option, which the loss names with or
+/// without a wall.
+#[test]
+fn a_thin_revolve_states_its_wall_and_keeps_its_second_length() {
+    use crate::design_v11::native_values;
+    use crate::loss::SldprtLossCode;
+    use crate::resolved_features::profiles::ExactProfiles;
+    use cadmpeg_ir::design::options::{Thickness, WallSide};
+
+    let ir = part_with_history(
+        br#"<Keywords Name="Part"><Feature Name="Thin1" id="9"><Dimension Name="D1">360deg</Dimension><Dimension Name="D3">2mm</Dimension><Dimension Name="D4">3mm</Dimension></Feature></Keywords>"#,
+        &[("moRevolutionThin_c", "Thin1", 9)],
+    );
+    let native = crate::test_support::native::load_under(
+        ir.native.namespace_any("sldprt").unwrap(),
+        cadmpeg_core::decode::ResourceLimits::default(),
+        ir.tolerances.linear,
+    )
+    .unwrap();
+    let lane = &native.feature_input_lanes[0];
+    let name = lane.names.iter().find(|name| name.value == "Thin1");
+    let at = usize::try_from(name.unwrap().offset).unwrap();
+    for wall in [Some(0), Some(1), Some(2), Some(3), None] {
+        let mut exact = ExactProfiles::default();
+        exact.insert_thin_walls(&lane.id, wall.map(|wall| (at, wall)).into_iter().collect());
+        let mut objects = objects(&native.feature_histories, &native.feature_input_lanes);
+        objects.witnessed.exact_profiles = &exact;
+        let (mut timeline, entries, _) = typed_timeline_with(&ir, &native, None, objects);
+        let mut losses = Vec::new();
+        native_values::project(
+            &mut timeline.features,
+            &ir.design.parameters,
+            &native.feature_histories,
+            &native.feature_histories,
+            &entries,
+            &native_values::Stated {
+                instances: std::collections::HashSet::new(),
+                complete_instances: std::collections::HashSet::new(),
+                rules: &[],
+            },
+            &mut losses,
+        );
+        let feature = timeline_feature(&timeline, "Thin1");
+        let Operation::Revolve(revolve) = &feature.definition.operation else {
+            panic!("expected revolve")
+        };
+        let form = match &revolve.output.body {
+            Some(BodyForm::Thin(wall)) => Some(&wall.thickness),
+            _ => None,
+        };
+        // The profile is unread, so an open profile gives the side.
+        match (wall, form) {
+            (
+                Some(0 | 1),
+                Some(Thickness::OneSide {
+                    value: Some(_),
+                    side,
+                }),
+            ) => {
+                assert!(matches!(side, Some(WallSide::Native(_))));
+            }
+            (Some(2), Some(Thickness::Symmetric(_))) | (Some(3) | None, None) => {}
+            (wall, form) => panic!("{wall:?}: {form:?}"),
+        }
+        let retained = SldprtLossCode::FeatureThinRevolveRetained.kind();
+        let mut notes = losses.iter().filter(|note| note.code == retained);
+        let note = notes.next().expect("the retained values");
+        assert_eq!(
+            note.message.contains("second wall length D4"),
+            form.is_some()
+        );
+        assert!(notes.next().is_none());
+    }
 }

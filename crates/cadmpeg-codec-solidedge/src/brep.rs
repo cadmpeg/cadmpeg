@@ -164,6 +164,8 @@ const ROLE_DEFINITION: &[u8] = b"MONIKER/BODY_ID_ATTRIB";
 const ROLE_DESIGN: u32 = 86;
 /// The role number of a construction body.
 const ROLE_CONSTRUCTION: u32 = 96;
+/// The role number of a copy of an occurrence body.
+const ROLE_OCCURRENCE_COPY: u32 = 94;
 
 /// The number of a role string, `SE <build> Type<number>`.
 fn role_number(text: &[u8]) -> Option<u32> {
@@ -214,18 +216,46 @@ fn role_values<'a>(nodes: &Nodes<'a>) -> BTreeMap<u32, Vec<Node<'a>>> {
 pub(crate) struct StoredBodies {
     /// Body role identifiers mapped to their partition-scoped IR identities.
     pub(crate) keys: BTreeMap<u32, BodyId>,
-    /// The document stores one body, in one region, and it is not a
+    /// The primary partitions store one body, in one region, and it is not a
     /// construction body.
     pub(crate) sole: bool,
+    /// The number of stored bodies without the construction role.
+    pub(crate) design: usize,
 }
 
-/// Whether a body of the partition has the construction role.
-pub(crate) fn has_construction_body(records: &PrimaryRecords<'_>) -> bool {
+/// The role number of a body, and whether the kind of its older
+/// `PartsLiteData` entry states it because no role string does.
+fn stated_role(
+    roles: &BTreeMap<u32, Vec<Node<'_>>>,
+    body: u32,
+    displays: &BTreeMap<u32, crate::parts_lite::Entry>,
+) -> Option<(u32, bool)> {
+    if let Some(number) = body_role(roles, body) {
+        return Some((number, false));
+    }
+    let number = match displays.get(&body_identifier(roles, body)?)?.older_role? {
+        crate::parts_lite::OlderRole::Design => ROLE_DESIGN,
+        crate::parts_lite::OlderRole::Construction => ROLE_CONSTRUCTION,
+    };
+    Some((number, true))
+}
+
+/// The numbers of bodies of the partition without and with the construction role.
+pub(crate) fn body_roles(
+    records: &PrimaryRecords<'_>,
+    displays: &BTreeMap<u32, crate::parts_lite::Entry>,
+) -> (usize, usize) {
     let nodes: Nodes<'_> = records.nodes().map(|node| (node.index(), node)).collect();
     let roles = role_values(&nodes);
-    nodes.values().any(|node| {
-        node.kind() == kind::BODY && body_role(&roles, node.index()) == Some(ROLE_CONSTRUCTION)
-    })
+    let (construction, design): (Vec<u32>, Vec<u32>) = nodes
+        .values()
+        .filter(|node| node.kind() == kind::BODY)
+        .map(Node::index)
+        .partition(|&body| {
+            stated_role(&roles, body, displays)
+                .is_some_and(|(number, _)| number == ROLE_CONSTRUCTION)
+        });
+    (design.len(), construction.len())
 }
 
 /// Body role identifiers mapped to their partition-scoped IR identities.
@@ -245,13 +275,19 @@ pub(crate) fn body_keys(records: &PrimaryRecords<'_>, stream: u32) -> BTreeMap<u
 }
 
 /// The bodies of the partition that have the design role.
-pub(crate) fn design_bodies(records: &PrimaryRecords<'_>, stream: u32) -> Vec<BodyId> {
+pub(crate) fn design_bodies(
+    records: &PrimaryRecords<'_>,
+    stream: u32,
+    displays: &BTreeMap<u32, crate::parts_lite::Entry>,
+) -> Vec<BodyId> {
     let nodes: Nodes<'_> = records.nodes().map(|node| (node.index(), node)).collect();
     let roles = role_values(&nodes);
     nodes
         .values()
         .filter(|node| {
-            node.kind() == kind::BODY && body_role(&roles, node.index()) == Some(ROLE_DESIGN)
+            node.kind() == kind::BODY
+                && stated_role(&roles, node.index(), displays)
+                    .is_some_and(|(number, _)| number == ROLE_DESIGN)
         })
         .map(|node| body_id(stream, node.index()))
         .collect()
@@ -652,13 +688,15 @@ struct FaceRead {
 /// The document of one partition, and the `res_linear` (metres) that each of
 /// its bodies stores. `displays` maps a body identifier to its body entry
 /// (§12.2); a body whose identifier it does not name has no stated display
-/// state or name.
+/// state or name. `embedded` says whether an assembly embeds the document that
+/// holds the partition (§9.17).
 pub(crate) fn project(
     ctx: &DecodeContext<'_>,
     records: &PrimaryRecords<'_>,
     stream: u32,
     origin: &Origin,
     displays: &BTreeMap<u32, crate::parts_lite::Entry>,
+    embedded: bool,
     losses: &mut Vec<LossNote>,
 ) -> Result<(CadIr, BTreeMap<BodyId, Option<f64>>), CodecError> {
     let mut nodes = BTreeMap::new();
@@ -712,14 +750,26 @@ pub(crate) fn project(
         }
         // CADIR states no construction role for a body. The role stays in the
         // loss so that a consumer does not read the body as design geometry.
-        let role = body_role(&roles, body.index());
-        if let Some(number) =
-            role.filter(|number| *number != ROLE_DESIGN && *number != ROLE_CONSTRUCTION)
-        {
-            losses.push(
-                SolidEdgeLossCode::BodyRoleAssumed
-                    .note(format!("body role {number} is read as design geometry")),
-            );
+        let stated = stated_role(&roles, body.index(), displays);
+        if stated.is_some_and(|(_, older)| older) {
+            losses.push(SolidEdgeLossCode::BodyRoleAssumed.note(format!(
+                "the role of the body of node {} is read from the kind of its older PartsLiteData entry",
+                body.index()
+            )));
+        }
+        let role = stated.map(|(number, _)| number);
+        let stated_use = |number: &u32| {
+            matches!(*number, ROLE_DESIGN | ROLE_CONSTRUCTION)
+                || (embedded && *number == ROLE_OCCURRENCE_COPY)
+        };
+        if let Some(number) = role.filter(|number| !stated_use(number)) {
+            losses.push(SolidEdgeLossCode::BodyRoleAssumed.note(
+                if number == ROLE_OCCURRENCE_COPY {
+                    format!("body role {number} is read as a copy of an occurrence body")
+                } else {
+                    format!("body role {number} is read as design geometry")
+                },
+            ));
         }
         if role == Some(ROLE_CONSTRUCTION) {
             losses.push(SolidEdgeLossCode::BodyConstruction.note(format!(
@@ -735,6 +785,12 @@ pub(crate) fn project(
         if name.is_some() {
             losses.push(SolidEdgeLossCode::BodyNameAssumed.note(format!(
                 "the PartsLiteData body name of the body of node {} is read as the body name, not the display name",
+                body.index()
+            )));
+        }
+        if entry.is_some_and(|entry| entry.older_role.is_some()) {
+            losses.push(SolidEdgeLossCode::BodyDisplayAssumed.note(format!(
+                "the display bit of the older PartsLiteData entry of the body of node {} is read as the bit of the current entry",
                 body.index()
             )));
         }

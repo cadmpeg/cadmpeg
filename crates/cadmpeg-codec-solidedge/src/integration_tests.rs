@@ -1,11 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 
+mod construction_curves;
 mod construction_offsets;
 mod part_copies;
 mod reference_planes;
 mod standalone_profiles;
 
 mod edges;
+mod embedded_documents;
 
 mod body_targets;
 mod family_assemblies;
@@ -559,6 +561,37 @@ fn display_state_of_a_body_comes_from_the_entry_of_its_identifier() {
     assert_eq!(visible(Some(7.5), &entries), None);
     assert_eq!(visible(None, &entries), None);
     assert_eq!(visible(Some(7.0), &[]), None);
+}
+
+#[test]
+fn an_older_entry_states_the_role_that_the_role_string_omits() {
+    use crate::loss::SolidEdgeLossCode::{BodyConstruction, BodyDisplayAssumed, BodyRoleAssumed};
+    let read = |kind: u32, identifier: u32| {
+        let partition = test_support::role_partition_with_identifier(
+            "MONIKER/BODY_ID_ATTRIB",
+            "SE 7.0.0.1",
+            Some(7.0),
+        );
+        decode(test_support::document(&[
+            ("PARASOLID/STREAM0.P_B", partition),
+            (
+                "PartsLiteData",
+                test_support::older_body_entry(0x0800, kind, identifier),
+            ),
+        ]))
+    };
+    let construction = read(2, 7);
+    assert!(charged(&construction, BodyConstruction));
+    assert!(charged(&construction, BodyRoleAssumed));
+    assert!(charged(&construction, BodyDisplayAssumed));
+    assert_eq!(construction.ir().geometry.bodies[0].visible, Some(true));
+    let design = read(1, 7);
+    assert!(!charged(&design, BodyConstruction));
+    assert!(charged(&design, BodyRoleAssumed));
+    let unrelated = read(2, 8);
+    assert!(!charged(&unrelated, BodyConstruction));
+    assert!(!charged(&unrelated, BodyRoleAssumed));
+    assert!(unrelated.ir().geometry.bodies[0].visible.is_none());
 }
 
 #[test]
@@ -1286,7 +1319,7 @@ fn decode(bytes: Vec<u8>) -> cadmpeg_ir::codec::DecodeResult {
 
 #[test]
 fn unknown_body_roles_keep_design_geometry_and_name_the_assumption() {
-    for number in [5, 87, 106] {
+    for number in [5, 87, 94, 106] {
         let result = decode_partition(test_support::role_partition(
             "MONIKER/BODY_ID_ATTRIB",
             &format!("SE 7.0.0.1 Type{number}"),
@@ -1320,6 +1353,8 @@ fn empty_display_stream_reports_unread_state() {
 mod drawings;
 
 mod torus_sheet;
+
+mod unlisted_features;
 
 #[test]
 fn geometry_depth_decode_states_no_design_records() {
@@ -1419,4 +1454,75 @@ fn a_part_without_body_storage_decodes_with_an_explicit_absence_message() {
             && loss
                 .message
                 .contains("stores no primary body partition stream")));
+}
+
+#[test]
+fn a_construction_partition_supplies_construction_bodies() {
+    use crate::loss::SolidEdgeLossCode::{BodiesPending, BodyConstruction, PrimaryStateAssumed};
+    let key = "MONIKER/BODY_ID_ATTRIB";
+    let streams = [
+        test_support::sphere_partition(),
+        test_support::role_partition(key, "SE 7.0.0.1 Type86"),
+        test_support::role_partition(key, "SE 7.0.0.1 Type96"),
+    ];
+    for partition in streams {
+        let result = decode(test_support::document(&[(
+            "PARASOLID/CNSTRCT0.P_B",
+            partition,
+        )]));
+        assert_eq!(result.ir().geometry.bodies.len(), 1);
+        assert_eq!(result.ir().geometry.faces.len(), 1);
+        assert!(!charged(&result, BodiesPending));
+        assert!(!charged(&result, PrimaryStateAssumed));
+        let notes = result
+            .report()
+            .losses
+            .iter()
+            .filter(|loss| loss.code == BodyConstruction.note("").code)
+            .count();
+        assert_eq!(notes, 1);
+        assert_geometry_valid(result.ir());
+    }
+}
+
+#[test]
+fn an_older_entry_states_the_construction_role_in_a_construction_partition() {
+    use crate::loss::SolidEdgeLossCode::BodyConstruction;
+    let notes = |kind: u32| {
+        let partition = test_support::role_partition_with_identifier(
+            "MONIKER/BODY_ID_ATTRIB",
+            "SE 7.0.0.1",
+            Some(7.0),
+        );
+        let result = decode(test_support::document(&[
+            ("PARASOLID/CNSTRCT0.P_B", partition),
+            (
+                "PartsLiteData",
+                test_support::older_body_entry(0x0800, kind, 7),
+            ),
+        ]));
+        result
+            .report()
+            .losses
+            .iter()
+            .filter(|loss| loss.code == BodyConstruction.note("").code)
+            .map(|loss| loss.message.contains("without the construction role"))
+            .collect::<Vec<_>>()
+    };
+    // The entry states the role of the only body, so the partition needs no note.
+    assert_eq!(notes(2), [false]);
+    assert_eq!(notes(1), [true]);
+}
+
+#[test]
+fn a_construction_partition_does_not_change_the_design_partition() {
+    use crate::loss::SolidEdgeLossCode::{BodyConstruction, PrimaryStateAssumed};
+    let result = decode(test_support::document(&[
+        ("PARASOLID/STREAM0.P_B", test_support::sphere_partition()),
+        ("PARASOLID/CNSTRCT0.P_B", test_support::sphere_partition()),
+    ]));
+    assert_eq!(result.ir().geometry.bodies.len(), 2);
+    assert!(charged(&result, PrimaryStateAssumed));
+    assert!(charged(&result, BodyConstruction));
+    assert_geometry_valid(result.ir());
 }

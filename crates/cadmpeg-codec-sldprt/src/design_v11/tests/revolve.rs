@@ -633,6 +633,7 @@ fn a_text_in_the_sketch_leaves_the_named_line_read() {
                 content: "A".to_owned(),
                 format: None,
                 anchor,
+                outline: None,
             });
         let revolve = read(&part, "Revolve1");
         assert_eq!(

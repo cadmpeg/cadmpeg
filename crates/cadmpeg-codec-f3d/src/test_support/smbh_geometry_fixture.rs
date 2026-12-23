@@ -448,6 +448,34 @@ pub(crate) fn synthetic_geometry_with_body_decimal_color_chain_smbh(decimal: &st
 }
 
 pub(crate) fn synthetic_geometry_with_face_color_smbh() -> Vec<u8> {
+    let mut attribute = Vec::new();
+    t_subident(&mut attribute, "rgb_color");
+    t_subident(&mut attribute, "st");
+    t_ident(&mut attribute, "attrib");
+    t_attribute_base(&mut attribute, -1, -1, 4);
+    t_dbl(&mut attribute, 0.15);
+    t_dbl(&mut attribute, 0.25);
+    t_dbl(&mut attribute, 0.35);
+    t_dbl(&mut attribute, 1.0);
+    t_end(&mut attribute);
+    synthetic_geometry_with_first_face_attribute(attribute)
+}
+
+/// The generated geometry whose face carries the material GUID `guid`.
+pub(crate) fn synthetic_geometry_with_face_material_smbh(guid: &str) -> Vec<u8> {
+    let mut attribute = Vec::new();
+    t_subident(&mut attribute, "ATTRIB_CUSTOM");
+    t_ident(&mut attribute, "attrib");
+    t_attribute_base(&mut attribute, -1, -1, 4);
+    push_u8_string(&mut attribute, "NEUTRON_Material_attrib_def");
+    t_long(&mut attribute, 1);
+    push_u8_string(&mut attribute, guid);
+    t_end(&mut attribute);
+    synthetic_geometry_with_first_face_attribute(attribute)
+}
+
+/// The generated geometry with `attribute` as the first attribute of its face.
+fn synthetic_geometry_with_first_face_attribute(attribute: Vec<u8>) -> Vec<u8> {
     let mut bytes = synthetic_geometry_smbh();
     let limit = cadmpeg_asm::asm_header::solved_record_limit(&bytes).expect("history boundary");
     let start = cadmpeg_asm::asm_header::record_stream_start(&bytes).expect("record stream");
@@ -468,16 +496,6 @@ pub(crate) fn synthetic_geometry_with_face_color_smbh() -> Vec<u8> {
     .expect("face reference tokens")[0];
     bytes[attribute_ref + 1..attribute_ref + 9].copy_from_slice(&19i64.to_le_bytes());
 
-    let mut attribute = Vec::new();
-    t_subident(&mut attribute, "rgb_color");
-    t_subident(&mut attribute, "st");
-    t_ident(&mut attribute, "attrib");
-    t_attribute_base(&mut attribute, -1, -1, 4);
-    t_dbl(&mut attribute, 0.15);
-    t_dbl(&mut attribute, 0.25);
-    t_dbl(&mut attribute, 0.35);
-    t_dbl(&mut attribute, 1.0);
-    t_end(&mut attribute);
     bytes.splice(limit..limit, attribute);
     bytes
 }

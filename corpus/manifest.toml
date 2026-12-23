@@ -974,6 +974,30 @@ sha256 = "07690dbbec0bb8bd77b31937795eaa5cacc89b7f1feab7ca6a8980a1ad573576"
 notes = "CC0 Fusion API save. Extrude of two separate selected regions in one profile-region selection."
 
 [[file]]
+filename = "f3d/region_loop_added_later.f3d"
+format = "f3d"
+dialect = "f3d:manifest-3-2-0-0"
+author = "ZorbaTHut"
+authoring_app = "Autodesk Fusion"
+authoring_app_version = "2706.1.17"
+acquisition_date = "2026-12-22"
+license = "CC0-1.0"
+sha256 = "ca103fdf986a644ebc27b57b32d949cf880cf766c4f8ba7699077ebaa22adbaf"
+notes = "CC0 Fusion API save. Extrude of a rectangle without a circle by 5 mm; then a larger circle around the first one is added to the Sketch. Fusion lists both regions between the rectangle and the first circle as the profiles of the Extrude."
+
+[[file]]
+filename = "f3d/region_three_of_four_cells.f3d"
+format = "f3d"
+dialect = "f3d:manifest-3-2-0-0"
+author = "ZorbaTHut"
+authoring_app = "Autodesk Fusion"
+authoring_app_version = "2706.1.17"
+acquisition_date = "2026-12-21"
+license = "CC0-1.0"
+sha256 = "09a0b04ff6cac3f022f3fa5e3227fa9f78fc2656f373d13824e007866d1edd93"
+notes = "CC0 Fusion API save. Extrude of three cells of a two-by-two grid by 5 mm. The region group lists its outline and then each picked cell."
+
+[[file]]
 filename = "f3d/strip_cut.f3d"
 format = "f3d"
 dialect = "f3d:manifest-3-2-0-0"
@@ -984,6 +1008,18 @@ acquisition_date = "2026-11-14"
 license = "CC0-1.0"
 sha256 = "0c2e2eb25234b714bcb827e5da161d602a9dffb538e18356f7b3d5f43e2c4c1d"
 notes = "CC0 Fusion API save. Cut whose one Sketch-profile operand selects three of five profiles; then a rectangular pattern of the cut, quantity 6 at 3 mm; API-added zero-distance second direction, quantity 3."
+
+[[file]]
+filename = "f3d/mirror_component_with_removed_child.f3d"
+format = "f3d"
+dialect = "f3d:manifest-3-2-0-0"
+author = "ZorbaTHut"
+authoring_app = "Autodesk Fusion"
+authoring_app_version = "2706.1.17"
+acquisition_date = "2026-12-22"
+license = "CC0-1.0"
+sha256 = "f1127e46ec51a52631677380f3a70a381406764c3e857aa80088fd4e4f8dee70"
+notes = "CC0 Fusion API save. Component Outer holds Inner and Inner2. Inner is copied to the root and removed from Outer, then a component mirror of Outer creates Outer(Mirror) with Inner2(Mirror) and without a copy of Inner."
 
 [[file]]
 filename = "f3d/mirror_remove.f3d"
@@ -1946,6 +1982,18 @@ acquisition_date = "2026-11-25"
 license = "CC0-1.0"
 sha256 = "dcbef79e41e9772921c8b42e32c73af1c04f670667c127984ba2cfb29d3830c2"
 notes = "CC0 Fusion API save. A 40 x 20 x 3 mm plate Extrude from z 0 to z 3, then a 2 mm one-sided New Body Extrude along +Z of a 10 x 10 mm profile on the root XY plane beside the plate, started From Object on the plate top face (outward normal +Z) with offset -5 mm. The tool spans z -2 to z 0."
+
+[[file]]
+filename = "f3d/extrude_to_cylinder_face.f3d"
+format = "f3d"
+dialect = "f3d:manifest-3-2-0-0"
+author = "ZorbaTHut"
+authoring_app = "Autodesk Fusion"
+authoring_app_version = "2706.1.17"
+acquisition_date = "2026-12-21"
+license = "CC0-1.0"
+sha256 = "6c1ffb777b21c9a55266105ac33706334fad73a2211273e56745a566d01c4eed"
+notes = "CC0 Fusion API save. A 6 x 10 mm rectangle at z = 20 mm extruded down as a new body to the side face of a cylinder of radius 10 mm about the line x = 20, z = 0. The cylinder-face end of the new body carries two generic-tag attributes with equal groups."
 
 [[file]]
 filename = "sldprt/Pair1/plane_front_blind.SLDPRT"
@@ -4282,6 +4330,18 @@ sha256 = "4a09c082cad06bbd4cb886989bdcccd1af835d57e9ce9953d8b99c3f0f12c141"
 notes = "CC0 Fusion save, created by me with AI assistance. A linked sub-assembly of three 20 mm cube components a, b and c is inserted twice into the root: at the origin with b hidden from the root's browser inside it, and at x 100 mm with nothing hidden. A linked single-part design is inserted twice, at y -60 mm and at (50, -60) mm, and the second insertion is hidden whole."
 
 [[file]]
+filename = "f3d/hole_participants_edited.f3d"
+format = "f3d"
+dialect = "f3d:manifest-3-2-0-0"
+author = "ZorbaTHut"
+authoring_app = "Autodesk Fusion"
+authoring_app_version = "2706.1.17"
+acquisition_date = "2026-12-22"
+license = "CC0-1.0"
+sha256 = "fb5674daa29f9c229f8b5aef90bac68bc6a154c84feee1b390df6b055db1cd64"
+notes = "CC0 Fusion API save. Three box bodies and a simple Hole made with participant bodies P1 and P2, then edited to P1, P2 and P3; the hole does not reach P3, and Fusion lists 3 bodies."
+
+[[file]]
 filename = "f3d/occurrence_carriers_gating_attributes.f3z"
 format = "f3d"
 dialect = "f3d:f3z-multi-document"
@@ -4376,6 +4436,18 @@ acquisition_date = "2026-12-13"
 license = "CC0-1.0"
 sha256 = "a5aea78c4ed763f32082793b155940405c89d6787061ce9f4b61727c3d0e184a"
 notes = "Variable fillet on a revolution. Made by us with Alibre Design 28.1 automation; CC0-1.0. Repository GUID, key and local times scrubbed for the native part; STEP export time normalized to UTC for its twin."
+
+[[file]]
+filename = "f3d/fillet_three_edges_at_corner.f3d"
+format = "f3d"
+dialect = "f3d:manifest-3-2-0-0"
+author = "ZorbaTHut"
+authoring_app = "Autodesk Fusion"
+authoring_app_version = "2706.1.17"
+acquisition_date = "2026-12-21"
+license = "CC0-1.0"
+sha256 = "5d47119cadbaf5e0869166631799eeed78c4665e7ad8d45678c825452312dd0b"
+notes = "CC0 Fusion API save. 2 mm constant-radius Fillet, rolling-ball corner, on the three edges of a 40 x 30 x 10 mm box that meet at (40, 0, 10)."
 
 [[file]]
 filename = "f3d/shell_closed.f3d"

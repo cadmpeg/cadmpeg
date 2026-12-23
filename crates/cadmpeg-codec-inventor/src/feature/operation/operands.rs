@@ -86,6 +86,24 @@ pub(crate) enum FaceRead {
 pub(crate) struct FilletSet {
     pub(crate) edges: EdgeRead,
     pub(crate) radius: PositiveLength,
+    /// The position, radius, and radius parameter record of each station of a
+    /// variable radius.
+    pub(crate) stations: Vec<(FinitePoint3, NonNegativeLength, String)>,
+}
+
+impl FilletSet {
+    /// Whether each station is at an end of the one joined input edge.
+    pub(crate) fn stations_on_edge_ends(&self) -> bool {
+        const EPS_STATION_ENDPOINT_MM: f64 = 1.0e-5;
+        let [edge] = self.edges.input_edges() else {
+            return false;
+        };
+        self.stations.iter().all(|(point, _, _)| {
+            [edge.sample.start, edge.sample.end]
+                .iter()
+                .any(|end| point.as_raw().distance(*end.as_raw()) <= EPS_STATION_ENDPOINT_MM)
+        })
+    }
 }
 
 /// The stored values of a chamfer whose support side does not read. The first

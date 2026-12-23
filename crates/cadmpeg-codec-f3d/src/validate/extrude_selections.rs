@@ -2,9 +2,9 @@
 //! Validation of extrude selection groups and entity selection operands.
 
 use super::{design_stream, push_constant_finding, Ctx};
-use crate::{design, history, records};
+use crate::{design, history, ids, records};
 use cadmpeg_ir::report::check::{Check, Finding};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 /// Validate compact selection groups and their counted member frames.
 pub(super) fn validate_extrude_selection_groups(ctx: &Ctx<'_, '_>, findings: &mut Vec<Finding>) {
@@ -64,17 +64,23 @@ pub(super) fn validate_extrude_selection_members(ctx: &Ctx, findings: &mut Vec<F
     let groups_by_index = &ctx.groups_by_index;
     let mut member_slots = HashSet::new();
     let mut member_records = HashSet::new();
-    let finalized_history = history::projection_was_finalized(&native.asm_histories);
-    let expected_histories = (!finalized_history).then(|| {
-        history::selection::extrude_selection_identity_kinds(
-            &native.design_extrude_selection_members,
+    let mut expected_histories = HashMap::new();
+    for members in native
+        .design_extrude_selection_members
+        .chunk_by(|left, right| ids::document_prefix(&left.id) == ids::document_prefix(&right.id))
+        .filter(|members| !ctx.documents.is_finalized(&members[0].id))
+    {
+        let kinds = history::selection::extrude_selection_identity_kinds(
+            members,
             &native.design_component_naming_spaces,
             &native.design_body_bindings,
-            &native.asm_histories,
-        )
-    });
-    for (member_ordinal, member) in native.design_extrude_selection_members.iter().enumerate() {
+            &ctx.documents.of(&members[0].id),
+        );
+        expected_histories.extend(members.iter().map(|member| member.id.as_str()).zip(kinds));
+    }
+    for member in &native.design_extrude_selection_members {
         let native_stream = design_stream(&member.id);
+        let histories = ctx.documents.of(&member.id);
         let group = groups_by_index.get(&(native_stream, member.group_record_index));
         let header = records_by_index.get(&(native_stream, member.record_index()));
         let selected_profile = group
@@ -131,7 +137,7 @@ pub(super) fn validate_extrude_selection_members(ctx: &Ctx, findings: &mut Vec<F
                 .map(|wrapper| wrapper.byte_offset)
                 .cmp(&right.wrappers().first().map(|wrapper| wrapper.byte_offset))
         });
-        let history_matches = if finalized_history {
+        let history_matches = if ctx.documents.is_finalized(&member.id) {
             if let Some(binding) = member.historical.as_ref() {
                 binding
                     .state_ids
@@ -141,8 +147,7 @@ pub(super) fn validate_extrude_selection_members(ctx: &Ctx, findings: &mut Vec<F
                     .len()
                     == binding.state_ids.len()
                     && binding.state_ids.iter().all(|state_id| {
-                        native
-                            .asm_histories
+                        histories
                             .iter()
                             .flat_map(crate::history_records::AsmHistory::states)
                             .any(|state| state.state_id == *state_id)
@@ -152,8 +157,7 @@ pub(super) fn validate_extrude_selection_members(ctx: &Ctx, findings: &mut Vec<F
             }
         } else {
             expected_histories
-                .as_ref()
-                .and_then(|expected| expected.get(member_ordinal))
+                .get(member.id.as_str())
                 .and_then(Option::as_ref)
                 .map(|(kind, entity_ref, states)| (*kind, *entity_ref, states.as_slice()))
                 == member.historical.as_ref().map(|binding| {

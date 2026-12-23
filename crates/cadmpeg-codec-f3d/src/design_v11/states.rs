@@ -55,10 +55,12 @@
 //! preceding state id is its state id changes no state of its history.
 //! Another item whose state the walk does not place has no evaluation, and
 //! a loss names it and the assumption that it commits no state. The walk
-//! stops where the stored states of the items of one history do not meet,
-//! and a loss names each feature whose state it leaves unstated. The state
-//! of a history before its first item has no evaluation, and a loss names
-//! one that holds a body.
+//! stops a history where the stored states of its items do not meet, with
+//! each history that shares a body with it, and goes on in the others. A
+//! loss names each feature whose state it leaves unstated, and another the
+//! bodies of a stopped history, which the states of the earlier items omit.
+//! The state of a history before its first item has no evaluation, and a
+//! loss names one that holds a body.
 //!
 //! The walk is a task of the decode: where its charges reach a limit of the
 //! decode, the scope states no evaluation and a loss names it.
@@ -879,9 +881,11 @@ fn contested_binding(histories: &[History<'_>], contested: usize, state: i64) ->
 /// compatible history. A later cursor at the item's state takes precedence
 /// over a forward gap, also for an item whose contested binding keeps its
 /// history. The walk
-/// goes on past a gap that no single such item takes, and ends where the
-/// state before a later item of a history is below the state of an earlier
-/// one, or is none. Returns each item so bound, by index, with why.
+/// goes on past a gap that no single such item takes, and stops a history
+/// where the state before a later item of it is below the state of an earlier
+/// one, or is none. Where a stopped history stores the state id of an item,
+/// the item takes another history only where the walk stands at that state
+/// there. Returns each item so bound, by index, with why.
 fn resolve(
     entries: &mut [Entry<'_>],
     heads: &[Option<i64>],
@@ -890,6 +894,7 @@ fn resolve(
     let mut at = heads.to_vec();
     let mut tailless = vec![Vec::<usize>::new(); heads.len()];
     let mut later = vec![None::<usize>; heads.len()];
+    let mut stopped = BTreeSet::new();
     let mut placed = BTreeSet::new();
     let mut out = Vec::new();
     for index in (0..entries.len()).rev() {
@@ -915,18 +920,23 @@ fn resolve(
             } if !entry.stateless => {
                 let mut exact = Vec::new();
                 let mut forward = Vec::new();
+                // The state can be that of a stopped history, so a forward
+                // gap in another one proves nothing.
+                let unproven = stored.iter().any(|history| stopped.contains(history));
                 for &history in stored {
+                    if stopped.contains(&history) {
+                        continue;
+                    }
                     let Some(upper) = at[history].filter(|upper| upper >= state) else {
                         continue;
                     };
                     let previous = before(&histories[history].states, *state, *previous);
                     if meets(&entries[..index], history, previous) {
-                        let candidates = if upper == *state {
-                            &mut exact
-                        } else {
-                            &mut forward
-                        };
-                        candidates.push((history, upper, previous));
+                        if upper == *state {
+                            exact.push((history, upper, previous));
+                        } else if !unproven {
+                            forward.push((history, upper, previous));
+                        }
                     }
                 }
                 match (exact.as_slice(), forward.as_slice()) {
@@ -983,6 +993,9 @@ fn resolve(
         else {
             continue;
         };
+        if stopped.contains(&history) {
+            continue;
+        }
         if at[history] != Some(state) {
             let open = tailless[history]
                 .iter()
@@ -1022,7 +1035,10 @@ fn resolve(
                 }
                 (_, _, None) => {}
                 (Some(gap), _, Some(_)) if gap > state => {}
-                (_, _, Some(_)) => break,
+                (_, _, Some(_)) => {
+                    stopped.insert(history);
+                    continue;
+                }
             }
         }
         at[history] = previous;
@@ -1038,9 +1054,22 @@ fn resolve(
 /// item of a history is below the state before the next item of that
 /// history, the items between the two take the state before the later item
 /// in that history, and the walk goes on from the earlier item's state. It
-/// stops where the state before the later item is below the earlier item's
-/// state, or is none.
+/// stops a history where the state before the later item is below the earlier
+/// item's state, or is none, and goes on in the others.
+#[cfg(test)]
 fn plan(entries: &[Entry<'_>], heads: &[Option<i64>], names: &[&str]) -> Plan {
+    plan_histories(entries, heads, names, &vec![BTreeSet::new(); heads.len()]).0
+}
+
+/// The plan of the walk, where a history stops with each history that `links`
+/// joins to it, directly or through others, and why the walk stops each
+/// history that it stops, by index.
+fn plan_histories(
+    entries: &[Entry<'_>],
+    heads: &[Option<i64>],
+    names: &[&str],
+    links: &[BTreeSet<usize>],
+) -> (Plan, BTreeMap<usize, String>) {
     let assumed = assumed_tails(entries, heads);
     let mut at = last_items(entries, heads)
         .into_iter()
@@ -1055,6 +1084,9 @@ fn plan(entries: &[Entry<'_>], heads: &[Option<i64>], names: &[&str]) -> Plan {
     let mut later = vec![None::<&FeatureId>; heads.len()];
     let mut planned = Vec::<Planned>::new();
     let mut gaps = Vec::new();
+    let mut stopped = BTreeMap::<usize, String>::new();
+    let mut reasons = Vec::new();
+    let mut unread = Vec::new();
     for (index, entry) in entries.iter().enumerate().rev() {
         let Kind::Bound {
             history,
@@ -1062,16 +1094,26 @@ fn plan(entries: &[Entry<'_>], heads: &[Option<i64>], names: &[&str]) -> Plan {
             previous,
         } = entry.kind
         else {
-            if entry.evaluated() && at.iter().all(Option::is_some) {
-                planned.push(Planned {
-                    entry: index,
-                    targets: at.clone(),
-                });
+            if entry.evaluated() {
+                if stopped.is_empty() && at.iter().all(Option::is_some) {
+                    planned.push(Planned {
+                        entry: index,
+                        targets: at.clone(),
+                    });
+                } else if !stopped.is_empty() {
+                    unread.push(entry.feature.clone());
+                }
             }
             continue;
         };
+        if stopped.contains_key(&history) {
+            if entry.evaluated() {
+                unread.push(entry.feature.clone());
+            }
+            continue;
+        }
         if let (Some(gap), Some(next)) = (at[history].filter(|gap| *gap > state), later[history]) {
-            gaps.push(Stop {
+            gaps.push((history, Stop {
                 reason: format!(
                     "no timeline item joins the states of {} after state {state} of feature {} up to state {gap}, which feature {next} stores as the state before it; the first item after feature {} is taken to hold the change of those states",
                     names[history], entry.feature, entry.feature
@@ -1080,7 +1122,7 @@ fn plan(entries: &[Entry<'_>], heads: &[Option<i64>], names: &[&str]) -> Plan {
                     .iter()
                     .map(|planned| entries[planned.entry].feature.clone())
                     .collect(),
-            });
+            }));
             at[history] = Some(state);
         }
         if at[history] != Some(state) && assumed[history] != Some(index) {
@@ -1090,22 +1132,55 @@ fn plan(entries: &[Entry<'_>], heads: &[Option<i64>], names: &[&str]) -> Plan {
                 names[history],
                 at[history].map_or_else(|| "no state".to_owned(), |state| format!("state {state}"))
             );
-            let features = planned
-                .drain(set[history]..)
-                .map(|planned| entries[planned.entry].feature.clone())
-                .chain(
-                    entries[..=index]
-                        .iter()
-                        .rev()
-                        .filter(|entry| entry.evaluated())
-                        .map(|entry| entry.feature.clone()),
-                )
-                .collect();
-            return Plan {
-                planned,
-                gaps,
-                stop: Some(Stop { reason, features }),
-            };
+            let mut affected = BTreeSet::from([history]);
+            let mut open = vec![history];
+            while let Some(found) = open.pop() {
+                for &linked in &links[found] {
+                    if affected.insert(linked) {
+                        open.push(linked);
+                    }
+                }
+            }
+            // The items since this history last advanced have no state of it.
+            // One of an affected history, or that holds the state of every
+            // history, has no evaluation.
+            let from = set[history];
+            let mut removed = Vec::new();
+            for (offset, mut item) in (from..).zip(planned.split_off(from)) {
+                let entry = &entries[item.entry];
+                if entry.moves == Moves::Holds
+                    || matches!(entry.kind, Kind::Bound { history, .. } if affected.contains(&history))
+                {
+                    unread.push(entry.feature.clone());
+                    removed.push(offset);
+                } else {
+                    for &found in &affected {
+                        item.targets[found] = None;
+                    }
+                    planned.push(item);
+                }
+            }
+            for boundary in &mut set {
+                let end = *boundary;
+                *boundary -= removed.partition_point(|offset| *offset < end);
+            }
+            for &found in &affected {
+                at[found] = None;
+                let why = if found == history {
+                    reason.clone()
+                } else {
+                    format!(
+                        "{reason}, and {} shares a body with that history",
+                        names[found]
+                    )
+                };
+                stopped.insert(found, why);
+            }
+            reasons.push(reason);
+            if entry.evaluated() {
+                unread.push(entry.feature.clone());
+            }
+            continue;
         }
         if entry.evaluated() {
             planned.push(Planned {
@@ -1117,11 +1192,35 @@ fn plan(entries: &[Entry<'_>], heads: &[Option<i64>], names: &[&str]) -> Plan {
         set[history] = planned.len();
         later[history] = Some(entry.feature);
     }
-    Plan {
-        planned,
-        gaps,
-        stop: None,
-    }
+    // A gap names only the features that still state its history.
+    let gaps = {
+        let stated = planned
+            .iter()
+            .map(|item| (entries[item.entry].feature, &item.targets))
+            .collect::<HashMap<_, _>>();
+        gaps.into_iter()
+            .map(|(history, mut gap)| {
+                gap.features.retain(|feature| {
+                    stated
+                        .get(feature)
+                        .is_some_and(|targets| targets[history].is_some())
+                });
+                gap
+            })
+            .collect()
+    };
+    let stop = (!reasons.is_empty()).then(|| Stop {
+        reason: reasons.join("; "),
+        features: unread,
+    });
+    (
+        Plan {
+            planned,
+            gaps,
+            stop,
+        },
+        stopped,
+    )
 }
 
 /// Marks the items of `entries` whose state is the current state: the item
@@ -1214,6 +1313,9 @@ struct Consumed {
     /// The timeline index of the first consumer of each body, by body-map
     /// key, or `None` where no timeline item consumes it.
     placed: BTreeMap<u64, Option<usize>>,
+    /// The Design stream and record index of the consuming scopes that select
+    /// each body, by key.
+    scopes: BTreeMap<u64, BTreeSet<(String, u64)>>,
     /// The owner of each placed body, and how it takes it, by key.
     owners: BTreeMap<u64, (ProductDefinitionId, Rule)>,
     /// The keys of the consumed bodies whose owner is not known.
@@ -1224,6 +1326,61 @@ struct Consumed {
     ordinal_keys: bool,
     /// A scope that is no timeline item selects one of the bodies.
     unlisted_scope: bool,
+}
+
+/// For each of the histories whose blobs have the basenames `names`, by
+/// index, the histories that share a body with it: an item of `entries` whose
+/// state lies in one consumes a body of the other, or one entity suffix
+/// occurs in the body maps of both. `prefix` is that of the document of the
+/// scope.
+///
+/// The cluster peers of a body-map pair give its body an owner from the
+/// current state and join no states, so they link no histories.
+fn history_links(
+    bindings: &[DesignBodyBinding],
+    prefix: &str,
+    names: &[&str],
+    entries: &[Entry<'_>],
+) -> Vec<BTreeSet<usize>> {
+    let items = entries
+        .iter()
+        .filter_map(|entry| {
+            let history = match entry.kind {
+                Kind::Bound { history, .. } => Some(history),
+                _ => entry.deleted_in,
+            }?;
+            Some(((entry.stream, entry.record), history))
+        })
+        .collect::<HashMap<_, _>>();
+    let mut links = vec![BTreeSet::new(); names.len()];
+    let mut link = |left: usize, right: usize| {
+        if left != right {
+            links[left].insert(right);
+            links[right].insert(left);
+        }
+    };
+    let mut entities = BTreeMap::new();
+    for binding in bindings {
+        let Some(stream) = crate::ids::native_stream(binding.id()) else {
+            continue;
+        };
+        if document_prefix(stream) != prefix {
+            continue;
+        }
+        let Some(history) = names.iter().position(|name| *name == binding.blob_name()) else {
+            continue;
+        };
+        let first = *entities
+            .entry((stream, binding.entity_suffix))
+            .or_insert(history);
+        link(first, history);
+        for &consumer in &binding.consumers {
+            if let Some(&found) = items.get(&(stream, consumer)) {
+                link(found, history);
+            }
+        }
+    }
+    links
 }
 
 /// The one owner of the current bodies of each history in `held`, if any.
@@ -1660,6 +1817,28 @@ fn stopped(definition: &ProductDefinitionId, stop: &Stop) -> Option<LossNote> {
     })
 }
 
+/// The loss of what the states of the earlier items omit of the history
+/// `stream`, which the walk stops for `reason`: the `bodies` of its head, or,
+/// where the head names none, its states.
+fn omitted_stop(
+    definition: &ProductDefinitionId,
+    stream: &str,
+    bodies: &BTreeSet<BodyId>,
+    reason: &str,
+) -> LossNote {
+    let omitted = if bodies.is_empty() {
+        format!("the states of {stream}, whose head names no body")
+    } else {
+        format!(
+            "the bodies {} of the head of {stream}",
+            join(bodies.iter().map(BodyId::as_str))
+        )
+    };
+    F3dLossCode::HistoryStateBodyOmitted.note(format!(
+        "scope {definition}: the states after its timeline items omit {omitted}: {reason}."
+    ))
+}
+
 /// The losses of the bodies of the head of the history `stream` that the
 /// states omit: the consumed bodies whose owner is not known, and, where
 /// `owner` is `None`, the bodies that no body-map pair names; and of the
@@ -1726,12 +1905,7 @@ fn unheld(
     owner: Option<&ProductDefinitionId>,
     evaluations: &[Evaluation],
 ) -> Option<LossNote> {
-    let held = evaluations
-        .iter()
-        .filter_map(|evaluation| evaluation.content.as_ref())
-        .flat_map(|content| &content.delta.records.bodies)
-        .map(|body| &body.id)
-        .collect::<HashSet<_>>();
+    let held = stated_bodies(evaluations);
     let unnamed = read
         .head_unnamed
         .iter()
@@ -1750,6 +1924,55 @@ fn unheld(
             join(bodies.into_iter().map(BodyId::as_str))
         ))
     })
+}
+
+/// The losses of the bodies of the head of the history `stream` that the
+/// states of `evaluations` hold although consuming scopes select them, one
+/// for each set of scopes: no timeline item is known to own these scopes.
+fn unresolved_consumers(
+    definition: &ProductDefinitionId,
+    stream: &str,
+    consumed: &Consumed,
+    read: &Read,
+    evaluations: &[Evaluation],
+) -> Vec<LossNote> {
+    let held = stated_bodies(evaluations);
+    let mut kept = BTreeMap::<_, BTreeSet<&BodyId>>::new();
+    for (key, scopes) in &consumed.scopes {
+        if consumed.placed.get(key) != Some(&None) {
+            continue;
+        }
+        if let Some(body) = read
+            .head_consumed
+            .get(key)
+            .filter(|body| held.contains(body))
+        {
+            kept.entry(scopes).or_default().insert(body);
+        }
+    }
+    kept.into_iter()
+        .map(|(scopes, bodies)| {
+            let scopes = scopes
+                .iter()
+                .map(|(design, record)| format!("record {record} of {design}"))
+                .collect::<Vec<_>>();
+            F3dLossCode::HistoryStateBodyConsumerUnresolved.note(format!(
+                "scope {definition}: the states after its timeline items keep the bodies {} whose removal has no one known timeline item: the head of {stream} holds them, and the consuming scopes {} select them.",
+                join(bodies.into_iter().map(BodyId::as_str)),
+                join(scopes.iter().map(String::as_str))
+            ))
+        })
+        .collect()
+}
+
+/// The bodies that the states of `evaluations` insert.
+fn stated_bodies(evaluations: &[Evaluation]) -> HashSet<&BodyId> {
+    evaluations
+        .iter()
+        .filter_map(|evaluation| evaluation.content.as_ref())
+        .flat_map(|content| &content.delta.records.bodies)
+        .map(|body| &body.id)
+        .collect()
 }
 
 /// The bodies that the states give an owner the file does not state for
@@ -2037,11 +2260,21 @@ impl<'r> Reader<'r, '_> {
         contest(&mut entries, &histories);
         let inferred = resolve(&mut entries, &heads, &histories);
         mark_current(&mut entries, &heads, &others, end);
-        let Plan {
-            planned,
-            gaps,
-            stop,
-        } = plan(&entries, &heads, &names);
+        let owners = history_owners(&held, &current);
+        let consumed = self.consumed(&histories, &owners, &current);
+        let blobs = histories
+            .iter()
+            .map(|history| history.name)
+            .collect::<Vec<_>>();
+        let links = history_links(self.bindings, &prefix, &blobs, &entries);
+        let (
+            Plan {
+                planned,
+                gaps,
+                stop,
+            },
+            contradicted,
+        ) = plan_histories(&entries, &heads, &names, &links);
         self.losses
             .extend(unstated(&scope.definition, &entries, &planned));
         self.losses
@@ -2067,8 +2300,6 @@ impl<'r> Reader<'r, '_> {
             .extend(placed(&scope.definition, &entries, &histories, &inferred));
         self.losses
             .extend(inherited_bodies(&scope.definition, &inherited));
-        let owners = history_owners(&held, &current);
-        let consumed = self.consumed(&histories, &owners, &current);
         let wants = wants(&entries, &planned, &consumed);
         let mut reads = self.reads(&histories, &held, &heads, &consumed, &wants, &current)?;
         let mut seen_head_keys = BTreeSet::new();
@@ -2130,11 +2361,37 @@ impl<'r> Reader<'r, '_> {
                     owner.as_ref(),
                     out,
                 ));
+                self.losses.extend(unresolved_consumers(
+                    &scope.definition,
+                    history.blob.stream,
+                    consumed,
+                    &walk.read,
+                    out,
+                ));
             }
         }
         self.losses
             .extend(marked(&scope.definition, &histories, &marks));
         let emitted = emitted_planned(&planned, &entries, out);
+        for (&index, reason) in &contradicted {
+            if planned[..emitted]
+                .iter()
+                .all(|item| item.targets[index].is_some())
+            {
+                continue;
+            }
+            let mut bodies = held[index].clone();
+            if let Ok(walk) = &reads[index] {
+                bodies.extend(walk.read.head_consumed.values().cloned());
+                bodies.extend(walk.read.head_unnamed.iter().cloned());
+            }
+            self.losses.push(omitted_stop(
+                &scope.definition,
+                histories[index].blob.stream,
+                &bodies,
+                reason,
+            ));
+        }
         self.losses.extend(poses_assumed(
             &scope.definition,
             &entries,
@@ -2265,6 +2522,14 @@ impl<'r> Reader<'r, '_> {
                 entry.0.extend(pair.peers.iter().cloned());
                 entry.1.extend(&pair.definition);
                 entry.2.extend(&pair.container_owner);
+            }
+            if !binding.consumers.is_empty() {
+                let scopes = binding.consumers.iter();
+                out[at]
+                    .scopes
+                    .entry(key)
+                    .or_default()
+                    .extend(scopes.map(|scope| (stream.to_owned(), *scope)));
             }
             let consumer = binding
                 .consumers

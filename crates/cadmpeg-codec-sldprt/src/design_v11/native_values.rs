@@ -10,7 +10,7 @@ use cadmpeg_ir::design::ids::ParameterId;
 use cadmpeg_ir::design::names::CodecName;
 use cadmpeg_ir::design::ops::shared::{Limit, Span};
 use cadmpeg_ir::design::ops::sheet_metal::{BendAllowance, SheetMetalKind, SheetMetalRule};
-use cadmpeg_ir::design::options::{BlankText, NativeOption};
+use cadmpeg_ir::design::options::{BlankText, BodyForm, NativeOption, Thickness, ThinWall};
 use cadmpeg_ir::design::parameter::DesignParameter;
 use cadmpeg_ir::design::units::{Quantity, ValueKind};
 use cadmpeg_ir::report::loss::LossNote;
@@ -113,8 +113,16 @@ pub(super) fn project(
         );
         let lofted = matches!(feature.definition.operation, FeatureOperation::Loft(_));
         let swept = matches!(feature.definition.operation, FeatureOperation::Revolve(_));
+        let mut walled = false;
         let span_parameters = match &feature.definition.operation {
-            FeatureOperation::Revolve(revolve) => span_parameters(revolve.span.as_ref()),
+            FeatureOperation::Revolve(revolve) => {
+                let mut stated = span_parameters(revolve.span.as_ref());
+                if let Some(BodyForm::Thin(wall)) = &revolve.output.body {
+                    walled = true;
+                    stated.extend(wall_parameter(wall));
+                }
+                stated
+            }
             _ => Vec::new(),
         };
         let open_form = matches!(
@@ -194,11 +202,16 @@ pub(super) fn project(
             )));
         }
         if thin_revolve {
+            let kept = if walled {
+                "the wall type and D3 state the wall; a second wall length D4 stays a native \
+                 value, and the end controls are unread"
+            } else {
+                "unitless D3 and D4 displays use millimetres and their length scalars use metres; \
+                 the thin revolve keeps its wall lengths as native values because wall placement \
+                 and end controls are unread"
+            };
             losses.push(SldprtLossCode::FeatureThinRevolveRetained.note(format!(
-                "feature {}: unitless D3 and D4 displays use millimetres and their length \
-                 scalars use metres; the thin revolve keeps its wall lengths as native values \
-                 because wall placement and end controls are unread \
-                 (sldprt-open-items.md EV-70).",
+                "feature {}: {kept} (sldprt-open-items.md EV-70).",
                 feature.id
             )));
         }
@@ -309,6 +322,21 @@ pub(super) fn project(
 }
 
 /// The parameters that the limits of `span` bind.
+/// The parameter that states the thickness of `wall`.
+fn wall_parameter(wall: &ThinWall) -> Option<ParameterId> {
+    let (Thickness::OneSide {
+        value: Some(value), ..
+    }
+    | Thickness::Symmetric(value)) = &wall.thickness
+    else {
+        return None;
+    };
+    match value {
+        Dimension::Parameter(parameter) => Some(parameter.clone()),
+        _ => None,
+    }
+}
+
 fn span_parameters(span: Option<&Span<Angle>>) -> Vec<ParameterId> {
     let Some(Span::Between { start, end }) = span else {
         return Vec::new();

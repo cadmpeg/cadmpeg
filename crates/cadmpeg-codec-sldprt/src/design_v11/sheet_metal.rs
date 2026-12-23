@@ -10,7 +10,7 @@ use cadmpeg_ir::design::feature::{Feature, FeatureOperation, OperationFamily};
 use cadmpeg_ir::design::ids::SheetMetalRuleId;
 use cadmpeg_ir::design::ids::{FeatureId, ParameterId};
 use cadmpeg_ir::design::ops::sheet_metal::{
-    BendAllowance, BendSpec, SheetMetal, SheetMetalKind, SheetMetalRule,
+    BendAllowance, BendSpec, RadiusSide, SheetMetal, SheetMetalKind, SheetMetalRule,
 };
 use cadmpeg_ir::design::ops::sketch::{Sketch, SpatialSketch};
 use cadmpeg_ir::design::options::{NativeOption, NativeOptions};
@@ -120,7 +120,7 @@ fn project_templates(features: &mut [Feature], rules: &[SheetMetalRule]) -> Vec<
             source_settings,
         }));
         notes.push(SldprtLossCode::DesignSheetTemplateFieldsUnread.note(
-            "the sheet-metal template retains body selection, bend radius side, relief and remaining settings in its native record",
+            "the sheet-metal template retains body selection, relief and remaining settings in its native record",
         ));
     }
     notes
@@ -368,8 +368,9 @@ pub(super) fn rules(
                 name: None,
                 thickness: thickness.map(Dimension::Parameter),
                 bend: BendSpec {
+                    // `D1` is the inner radius (sldprt.md §2, sheet metal).
+                    radius_side: radius.is_some().then_some(RadiusSide::Inside),
                     radius: radius.map(Dimension::Parameter),
-                    radius_side: None,
                     relief: None,
                 },
                 allowance,

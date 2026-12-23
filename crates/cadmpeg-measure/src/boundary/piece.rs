@@ -490,10 +490,15 @@ impl<'ir> Piece<'ir> {
         let (raw, maybe_partials) = self.inversion(eval, chart, reference, point)?;
         Ok(if let Some(u) = self.held_u(t) {
             let partials = maybe_partials.filter(|_| u == raw[0]);
-            ([u, raw[1]], true, partials)
+            (
+                [u, nearest(self.periods, raw, reference)[1]],
+                true,
+                partials,
+            )
         } else if chart.singular_at(point, self.alpha) {
             let partials = maybe_partials.filter(|_| reference[0] == raw[0]);
-            ([reference[0], raw[1]], true, partials)
+            let v = nearest(self.periods, raw, reference)[1];
+            ([reference[0], v], true, partials)
         } else {
             (nearest(self.periods, raw, reference), false, maybe_partials)
         })
@@ -559,6 +564,23 @@ impl<'ir> Piece<'ir> {
         .map(f64::abs);
         let held = self.held_u(t).is_some() || chart.singular_at(point, self.alpha);
         Ok([if held { 0.0 } else { du }, dv])
+    }
+
+    /// The rate of `v` along the piece's direction at its start, or at its end
+    /// for `at_end`.
+    pub(crate) fn end_rate(
+        &self,
+        eval: &Eval<'_, '_>,
+        chart: &Chart<'_>,
+        at_end: bool,
+    ) -> Measure<f64> {
+        let t = if at_end { self.t1 } else { self.t0 };
+        let sample = self.sample(eval, chart, t)?;
+        Ok(if self.t1 >= self.t0 {
+            sample.duv[1]
+        } else {
+            -sample.duv[1]
+        })
     }
 
     /// The lifted parameters of a curve point at `t`, and whether the point
@@ -1015,7 +1037,7 @@ type Bracket = [(f64, [f64; 2]); 2];
 
 /// Unwrap raw samples `(t, uv, singular)` into a continuous lift. A
 /// singular sample takes `u` from its nearest regular neighbour, preferring
-/// the previous one. The second value is whether consecutive lifted samples
+/// the previous one, and the lift of `v` nearest to it. The second value is whether consecutive lifted samples
 /// differ by less than a quarter period in every periodic direction.
 fn unwrap(
     periods: [Option<f64>; 2],
@@ -1062,13 +1084,13 @@ fn unwrap(
     let tail = lifted.last().map_or([0.0; 2], |(_, uv)| *uv);
     let mut reference: Vec<(f64, [f64; 2])> = samples[..first]
         .iter()
-        .map(|&(t, raw, _)| (t, [head[0], raw[1]]))
+        .map(|&(t, raw, _)| (t, [head[0], nearest(periods, raw, head)[1]]))
         .collect();
     reference.extend(lifted);
     reference.extend(
         samples[last + 1..]
             .iter()
-            .map(|&(t, raw, _)| (t, [tail[0], raw[1]])),
+            .map(|&(t, raw, _)| (t, [tail[0], nearest(periods, raw, tail)[1]])),
     );
     Ok((reference, smooth))
 }

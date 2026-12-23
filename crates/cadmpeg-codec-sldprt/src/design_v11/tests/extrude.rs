@@ -39,7 +39,7 @@ use crate::resolved_features::datums::Datums;
 use crate::resolved_features::extrusion_start::StartCondition;
 use crate::resolved_features::terminations::StartOffset;
 use crate::resolved_features::terminations::{
-    EndSpec, FaceCondition, FaceReference, SecondDirection, Termination, WalkedFace,
+    EndSpec, FaceCondition, FaceReference, SecondDirection, SecondEnd, Termination, WalkedFace,
 };
 
 const EPS_VALUE: f64 = 1.0e-12;
@@ -272,6 +272,8 @@ fn ended(dimensions: &[(&'static str, &str)], termination: Option<Termination>) 
                 travel: None,
                 start_offset: None,
                 start_face: None,
+                start_entity: None,
+                second: None,
             },
         );
     })
@@ -363,6 +365,8 @@ fn an_extrude_that_starts_off_its_profile_plane_states_no_origin() {
                     travel: None,
                     start_offset: None,
                     start_face: None,
+                    start_entity: None,
+                    second: None,
                 },
             );
         });
@@ -390,6 +394,8 @@ fn an_offset_start_takes_the_side_of_its_dimension_span() {
                         span: Some(span),
                     }),
                     start_face: None,
+                    start_entity: None,
+                    second: None,
                 },
             );
         });
@@ -422,6 +428,8 @@ fn an_offset_start_without_a_span_states_no_origin() {
                     span: None,
                 }),
                 start_face: None,
+                start_entity: None,
+                second: None,
             },
         );
     });
@@ -459,6 +467,8 @@ fn a_face_start_takes_its_face_as_the_origin() {
                     travel: Some([0.0, 0.0, 1.0]),
                     start_offset: None,
                     start_face: face,
+                    start_entity: None,
+                    second: None,
                 },
             );
         })
@@ -491,6 +501,46 @@ fn a_face_start_takes_its_face_as_the_origin() {
     assert!(unread.unread("where an extrude starts"));
 }
 
+/// A blind second direction with no dimension ends on the start plane, also
+/// where the first direction takes the one dimension of the feature.
+#[test]
+fn a_blind_second_direction_without_a_dimension_ends_on_the_start_plane() {
+    let two = |first: Termination, dimensions: &[(&'static str, &str)]| {
+        boss(dimensions, None, |objects, record| {
+            objects.end_specs.insert(
+                record.to_owned(),
+                EndSpec {
+                    outside: false,
+                    start: Some(StartCondition::ProfilePlane),
+                    termination: Some(first),
+                    reversed: Some(false),
+                    travel: None,
+                    start_offset: None,
+                    start_face: None,
+                    start_entity: None,
+                    second: Some(SecondEnd::Read(Termination::Blind { depth_m: None })),
+                },
+            );
+        })
+    };
+    let next = two(Termination::ThroughNext, &[]);
+    assert_eq!(ends(&next), (&Limit::AtOrigin, &Limit::Next));
+    assert!(next.noted(SldprtLossCode::DesignExtrudeSecondDepthAssumed));
+
+    let sized = two(Termination::Blind { depth_m: None }, &[("D1", "10")]);
+    assert!(matches!(ends(&sized), (Limit::AtOrigin, end) if sized.holds(end, "D1")));
+    assert!(sized.noted(SldprtLossCode::DesignExtrudeSecondDepthAssumed));
+
+    let both = two(
+        Termination::Blind { depth_m: None },
+        &[("D1", "10"), ("D2", "4")],
+    );
+    assert!(
+        matches!(ends(&both), (start, end) if both.holds(start, "D2") && both.holds(end, "D1"))
+    );
+    assert!(!both.noted(SldprtLossCode::DesignExtrudeSecondDepthAssumed));
+}
+
 #[test]
 fn each_termination_states_its_limit() {
     let boss = ended(&[("D1", "10")], Some(Termination::Blind { depth_m: None }));
@@ -521,6 +571,8 @@ fn each_termination_states_its_limit() {
         &[],
         Some(Termination::ToVertex {
             reference: "vertex".into(),
+            entity: None,
+            foreign: None,
             point: None,
         }),
     );
@@ -533,6 +585,8 @@ fn each_termination_states_its_limit() {
         &[],
         Some(Termination::ToVertex {
             reference: "vertex".into(),
+            entity: None,
+            foreign: None,
             point: Some([0.0625, 0.125, 0.5]),
         }),
     );
@@ -551,6 +605,8 @@ fn each_termination_states_its_limit() {
         &[],
         Some(Termination::ToVertex {
             reference: "vertex".into(),
+            entity: None,
+            foreign: None,
             point: Some([0.5, -0.25, 0.125]),
         }),
     );
@@ -863,6 +919,8 @@ fn an_extrude_travels_as_its_record_and_its_solid_state() {
                     travel: None,
                     start_offset: None,
                     start_face: None,
+                    start_entity: None,
+                    second: None,
                 },
             );
         });
@@ -909,6 +967,8 @@ fn the_flag_sets_the_first_side_of_a_two_direction_cut() {
                     travel: None,
                     start_offset: None,
                     start_face: None,
+                    start_entity: None,
+                    second: None,
                 },
             );
         });
@@ -949,6 +1009,8 @@ fn a_cut_with_no_side_reads_no_side() {
                         travel: None,
                         start_offset: None,
                         start_face: None,
+                        start_entity: None,
+                        second: None,
                     },
                 );
             });
@@ -984,6 +1046,8 @@ fn the_stored_travel_sets_the_side_of_a_cut() {
                         travel: Some(travel),
                         start_offset: None,
                         start_face: None,
+                        start_entity: None,
+                        second: None,
                     },
                 );
             },
@@ -1130,6 +1194,8 @@ fn a_cut_travels_by_its_face_its_caps_its_travel_and_its_flag() {
                         travel,
                         start_offset: None,
                         start_face: None,
+                        start_entity: None,
+                        second: None,
                     },
                 );
             },
@@ -1179,6 +1245,8 @@ fn the_flag_of_a_cut_on_an_inward_sketch_states_the_other_side() {
                         travel: None,
                         start_offset: None,
                         start_face: None,
+                        start_entity: None,
+                        second: None,
                     },
                 );
                 assert!(!stated.sketches.is_empty());
@@ -1223,6 +1291,8 @@ fn the_end_spec_states_a_cut_of_the_outside() {
                         travel: None,
                         start_offset: None,
                         start_face: None,
+                        start_entity: None,
+                        second: None,
                     },
                 );
             },
@@ -1263,6 +1333,8 @@ fn the_stored_travel_sets_the_first_side_of_a_two_direction_extrude() {
                         travel: Some(travel),
                         start_offset: None,
                         start_face: None,
+                        start_entity: None,
+                        second: None,
                     },
                 );
             },
@@ -1333,6 +1405,8 @@ fn the_solid_still_contradicts_the_stored_travel_of_a_one_direction_join() {
                         travel: Some(travel),
                         start_offset: None,
                         start_face: None,
+                        start_entity: None,
+                        second: None,
                     },
                 );
             },
@@ -1388,6 +1462,8 @@ fn the_caps_still_confirm_the_first_side_over_a_stored_travel() {
                     travel: Some([0.0, 0.0, 1.0]),
                     start_offset: None,
                     start_face: None,
+                    start_entity: None,
+                    second: None,
                 },
             );
         },
@@ -1432,6 +1508,8 @@ fn the_solid_settles_no_direction_of_a_configuration() {
                 travel: None,
                 start_offset: None,
                 start_face: None,
+                start_entity: None,
+                second: None,
             },
         );
         Read::new(

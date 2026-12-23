@@ -10,6 +10,7 @@ mod authored_history;
 mod authored_operations;
 mod body_ownership;
 mod brep_counts;
+mod component_copies;
 mod design_v11;
 mod distance_joints;
 mod free_vertex_incidence;
@@ -21,6 +22,7 @@ mod mesh_placement;
 mod metadata_recovery;
 mod missing_shapes;
 mod named_bindings;
+mod native_demand;
 mod non_boundary_edges;
 mod placed_pcurve_trims;
 mod primitive_placement;
@@ -33,6 +35,7 @@ mod unknown_key_sweep;
 mod unreadable_shapes;
 mod visibility;
 mod visibility_paths;
+mod zero_area_void;
 
 use super::FcstdCodec;
 use crate::test_support::test_archive::{

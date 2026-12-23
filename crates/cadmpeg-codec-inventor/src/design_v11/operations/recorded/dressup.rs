@@ -49,7 +49,29 @@ pub(super) fn fillet(sets: &[FilletSet]) -> Projected<FeatureOperation> {
                 Ok(new::FilletSet::Edges {
                     edges: selections::edges(&set.edges)?,
                     section: new::FilletSection {
-                        size: Some(new::FilletSize::Radius(Dimension::Literal(set.radius))),
+                        size: Some(if set.stations.is_empty() {
+                            new::FilletSize::Radius(Dimension::Literal(set.radius))
+                        } else {
+                            let mut points = Vec::new();
+                            for (point, radius, _) in &set.stations {
+                                points.push(new::ValueStation {
+                                    at: new::StationAt::Point(Construction::<kinds::Point> {
+                                        resolved: Some(*point),
+                                        inputs: Vec::new(),
+                                        after: Vec::new(),
+                                        solution: None,
+                                        mode: None,
+                                        resolved_in: BTreeMap::default(),
+                                    }),
+                                    value: Some(Dimension::Literal(*radius)),
+                                });
+                            }
+                            new::FilletSize::Variable(new::Stations {
+                                points,
+                                law: None,
+                                chain_start: None,
+                            })
+                        }),
                         profile: None,
                         weight: None,
                     },

@@ -8,7 +8,14 @@ use cadmpeg_protein::{
     CONTINUATION_MARKER, PAGE_SIZE, RECORD_MARKER, STREAM_HEADER_LEN, TERMINAL_MARKER,
 };
 
+/// The colour of the appearances of [`generated_instance_properties_for`].
+pub(crate) const GENERATED_COLOR: [f64; 4] = [0.1, 0.2, 0.3, 1.0];
+
 pub(crate) fn generated_instance_properties_for(guid: &str) -> Vec<u8> {
+    generated_colored_instance_properties(guid, GENERATED_COLOR)
+}
+
+pub(crate) fn generated_colored_instance_properties(guid: &str, color: [f64; 4]) -> Vec<u8> {
     let mut logical = RECORD_MARKER.to_vec();
     lp_ascii(&mut logical, "GenericSchema");
     lp_ascii(&mut logical, guid);
@@ -16,7 +23,7 @@ pub(crate) fn generated_instance_properties_for(guid: &str) -> Vec<u8> {
     lp_ascii(&mut logical, "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee");
     let value_block = logical.len();
     logical.resize(value_block + 209, 0);
-    for (ordinal, value) in [0.1f64, 0.2, 0.3, 1.0].into_iter().enumerate() {
+    for (ordinal, value) in color.into_iter().enumerate() {
         let offset = value_block + 112 + ordinal * 8;
         logical[offset..offset + 8].copy_from_slice(&value.to_le_bytes());
     }

@@ -567,16 +567,18 @@ fn source_pose_disagreement_and_omission_have_separate_losses() {
     source[0][3] = 2.5;
     let mut context = IDENTITY;
     context[1][3] = 7.0;
-    for (placements, expected, code) in [
+    for (placements, expected, suppressed, code) in [
         (
             vec![(700, Some(source))],
             25.0,
+            None,
             crate::loss::F3dLossCode::FeatureDerivedInstanceScopePlacementAssumed,
         ),
         (
             vec![],
             0.0,
-            crate::loss::F3dLossCode::FeatureDerivedInstanceCarrierPlacementAssumed,
+            Some(true),
+            crate::loss::F3dLossCode::FeatureDerivedInstanceUnplacedSuppressed,
         ),
     ] {
         let (bytes, mut scope, occurrences) = fixture(&placements, Some(context), false);
@@ -588,6 +590,7 @@ fn source_pose_disagreement_and_omission_have_separate_losses() {
         }
         let projection = project(&scope, &occurrences, &[], &BTreeSet::new());
         assert_eq!(projection.occurrences.len(), 1);
+        assert_eq!(projection.occurrences[0].suppressed, suppressed);
         assert_eq!(
             projection.occurrences[0].transform.unwrap().rows()[0][3],
             expected

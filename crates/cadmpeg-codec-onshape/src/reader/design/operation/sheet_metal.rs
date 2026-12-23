@@ -52,6 +52,12 @@ fn required_flag(source: &Source<'_>, key: &'static str) -> Reading<bool> {
 }
 
 pub(super) fn assumption(source: &Source<'_>) -> Option<super::Assumption> {
+    if source.kind() == Some("sheetMetalHem") && source.peek_tag("hemAlignment") == Some("OUTER") {
+        return Some((
+            crate::loss::OnshapeLossCode::HemPlacementAssumed,
+            "the file does not state how hemAlignment OUTER places the fold; it is read as starting at the selected edge",
+        ));
+    }
     let keys: &[&str] = match source.kind() {
         Some("sheetMetalFlange") => &["isPartialFlange"],
         Some("sheetMetalCornerBreak") if source.peek_tag("blendType") == Some("FILLET") => {
@@ -178,7 +184,7 @@ pub(super) fn project<'a>(
             }
             let position = flange_position(source.tag("flangeAlignment"))?;
             let input = context.state(source);
-            let ids = picks::ids(source, "edges")?;
+            let ids = picks::references(source, "edges")?;
             let edges =
                 picks::selection(picks::edge_picks(source, "edges", &ids, input.as_deref())?)?;
             let reverse = required_flag(source, "oppositeDirection")?;
@@ -228,7 +234,7 @@ pub(super) fn project<'a>(
         }
         Some("sheetMetalHem") => {
             let input = context.state(source);
-            let ids = picks::ids(source, "edges")?;
+            let ids = picks::references(source, "edges")?;
             let edges =
                 picks::selection(picks::edge_picks(source, "edges", &ids, input.as_deref())?)?;
             let form = hem_form(source, shared)?;
