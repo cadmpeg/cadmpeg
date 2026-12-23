@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
+use crate::records::sheet_metal_settings::{BEND_RADIUS_GUID, CONVERT_GUID};
 use cadmpeg_core::serde_erase::json;
 
 fn native() -> crate::native::F3dNative {
@@ -8,6 +9,8 @@ fn native() -> crate::native::F3dNative {
         (super::SETTINGS_GUID, 2, vec![50]),
         (super::RULE_GUID, 0, vec![51]),
         (super::PRESENTATION_GUID, 0, vec![52]),
+        (BEND_RADIUS_GUID, 0, vec![53]),
+        (CONVERT_GUID, 0, vec![54]),
     ];
     crate::native::F3dNative {
         design_types: types.into_iter().enumerate().map(|(offset, (guid, version, entities))| {
@@ -23,7 +26,7 @@ fn native() -> crate::native::F3dNative {
         }).collect(),
         design_sheet_metal_settings: vec![json::from_value(cadmpeg_core::json!({
             "id": "f3d:Design1/BulkStream.dat:design-sheet-metal-settings#20", "record_index": 50,
-            "byte_offset": 20, "paired_byte_offset": 100, "mask": 4, "inputs": {"version": "v2", "slots": [null, 51, null, null, null, null, null]},
+            "byte_offset": 20, "paired_byte_offset": 100, "mask": 4, "inputs": {"version": "v2", "slots": [null, 53, null, null, null, null, null]},
             "rule_record_index": 51, "presentation_record_index": 52, "owner_record_index": 53, "context_record_index": 54,
         })).unwrap()],
         ..Default::default()
@@ -42,6 +45,7 @@ fn settings_native_links_require_the_retained_v3_tail_width() {
         for offset_delta in [0, 1] {
             let mut native = native();
             native.design_types[0].set_version(3);
+            native.design_sheet_metal_settings[0].mask = 0;
             native.design_sheet_metal_settings[0].inputs = DesignSheetMetalSettingsInputs::V3 {
                 slots: [None; 9],
                 rule_reference_tail: tail,
@@ -64,7 +68,7 @@ fn settings_native_links_require_the_retained_v3_tail_width() {
 }
 
 #[test]
-fn settings_native_links_size_the_leading_reference_form() {
+fn settings_native_links_size_each_present_reference() {
     use crate::records::sheet_metal_settings::{
         DesignSheetMetalSettingsInputs, V3RuleReferenceTail,
     };
@@ -75,12 +79,13 @@ fn settings_native_links_size_the_leading_reference_form() {
         for offset_delta in [0, 1] {
             let mut native = native();
             native.design_types[0].set_version(3);
-            native.design_sheet_metal_settings[0].mask = None;
-            native.design_sheet_metal_settings[0].inputs =
-                DesignSheetMetalSettingsInputs::V3LeadingReference {
-                    first: 54,
-                    rule_reference_tail: tail,
-                };
+            native.design_sheet_metal_settings[0].mask = 0;
+            let mut slots = [None; 9];
+            slots[0] = Some(54);
+            native.design_sheet_metal_settings[0].inputs = DesignSheetMetalSettingsInputs::V3 {
+                slots,
+                rule_reference_tail: tail,
+            };
             native.design_sheet_metal_settings[0].paired_byte_offset = paired_offset + offset_delta;
             crate::test_support::with_decode_context(|decode| {
                 let ir = cadmpeg_ir::CadIr::empty();
@@ -140,5 +145,52 @@ fn settings_native_links_reject_missing_references_wrong_types_and_duplicate_car
                 "case {case}"
             );
         });
+    }
+}
+
+#[test]
+fn settings_native_links_couple_the_slot_roles_to_their_assumption() {
+    use crate::records::sheet_metal_settings::DesignSheetMetalSettingsInputs;
+    let slot = |at: usize, record: u64| {
+        let mut slots = [None; 7];
+        slots[at] = Some(record);
+        slots
+    };
+    for (mask, slots, holds) in [
+        (4, slot(1, 53), true),
+        (0, slot(0, 54), true),
+        (0, [None; 7], true),
+        (4, slot(1, 54), false),
+        (0, slot(1, 53), false),
+        (4, [None; 7], false),
+        (4, slot(0, 54), false),
+        (0, slot(0, 53), false),
+        (0, slot(3, 53), false),
+        (0x700, [None; 7], false),
+    ] {
+        for assumed in [false, true] {
+            let mut native = native();
+            let settings = &mut native.design_sheet_metal_settings[0];
+            settings.mask = mask;
+            settings.inputs = DesignSheetMetalSettingsInputs::V2 { slots };
+            settings.slot_roles_assumed = assumed;
+            settings.paired_byte_offset = if slots == [None; 7] { 90 } else { 100 };
+            crate::test_support::with_decode_context(|decode| {
+                let ir = cadmpeg_ir::CadIr::empty();
+                let ctx = crate::validate::Ctx::new(
+                    &ir,
+                    &native,
+                    decode,
+                    cadmpeg_ir::codec::Codec::native_token(&crate::F3dCodec),
+                );
+                let mut findings = Vec::new();
+                super::validate(&ctx, &mut findings);
+                assert_eq!(
+                    findings.len(),
+                    usize::from(assumed == holds),
+                    "{mask} {slots:?} {assumed}"
+                );
+            });
+        }
     }
 }

@@ -1365,3 +1365,21 @@ fn a_value_that_a_needed_member_cannot_state_marks_its_record() {
         assert_eq!(read.operation(name, "/unstated"), "members");
     }
 }
+
+#[test]
+fn a_toolpath_names_a_stored_property() {
+    for (version, bytes) in CAM {
+        let decoded = crate::test_support::decode_without_native(bytes);
+        let ir = decoded.ir();
+        assert_valid_document(ir);
+        let stored = crate::test_support::stored_properties(ir);
+        assert!(!ir.process.toolpaths.is_empty(), "{version}");
+        for toolpath in &ir.process.toolpaths {
+            let cadmpeg_ir::process::toolpath::ToolpathContent::Native(record) = &toolpath.content
+            else {
+                panic!("{version} {}", toolpath.id);
+            };
+            assert!(stored.contains(record.as_str()), "{version} {record}");
+        }
+    }
+}
