@@ -672,6 +672,25 @@ fn unequal_radii_and_an_index_past_the_points_conflict() {
 }
 
 #[test]
+fn a_line_sense_with_unresolved_indices_keeps_a_typed_conflict() {
+    for selector in [1u16, 5, 13] {
+        let mut sample = sample();
+        sample.payload[sample.line + SELECTOR..sample.line + SELECTOR + 2]
+            .copy_from_slice(&selector.to_le_bytes());
+        assert_eq!(curve_form(&sample.payload, sample.line), None);
+        assert_eq!(
+            read(&sample.payload, sample.line, &millimetres),
+            Some(Err(ChordConflict::OpenSelector))
+        );
+        let lists = SketchRecordLists::new(&sample.payload);
+        assert_eq!(
+            unresolved_handle_reason(&sample.payload, &lists, sample.line, None),
+            "curve-index-selector-bit-0-unresolved"
+        );
+    }
+}
+
+#[test]
 fn an_arc_sense_with_selector_bit_zero_set_conflicts() {
     let mut sample = sample();
     sample.payload[sample.arc + SELECTOR] = 5;
