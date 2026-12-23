@@ -7,6 +7,8 @@ use cadmpeg_ir::design::feature::FeatureOperation;
 use cadmpeg_ir::design::ops::datum::DatumElement;
 
 use super::decode;
+use crate::loss::F3dLossCode;
+use crate::test_support::design_facts::{operation, rows, wire};
 use crate::test_support::placement_frame_fixture::{f3d_with_placement, Owner, Placement};
 use crate::test_support::smbh_geometry_fixture::synthetic_geometry_smbh;
 
@@ -169,5 +171,77 @@ fn a_carrier_of_another_form_states_no_frame() {
             matrix: AXES,
         };
         assert!(frame(placement).is_none(), "{inputs} inputs, byte {flip}");
+    }
+}
+
+#[test]
+fn a_joint_origin_carrier_with_the_identity_marker_states_the_identity_frame() {
+    for archive in [
+        &include_bytes!("../../../../corpus/f3d/component_insert_moved_by_joint.f3z")[..],
+        &include_bytes!("../../../../corpus/f3d/occurrence_carriers_gating_attributes.f3z")[..],
+    ] {
+        let result = decode(archive.to_vec());
+        let validation = cadmpeg_ir::validate_neutral(result.ir()).unwrap();
+        assert!(validation.is_ok(), "{validation:#?}");
+        let findings = crate::test_support::with_decode_context(|ctx| {
+            crate::validate::validate_native(ctx, result.ir()).unwrap()
+        });
+        assert!(findings.is_empty(), "{findings:#?}");
+        let charges = |code: F3dLossCode| {
+            let mut losses = result.report().losses.iter();
+            losses.any(|loss| loss.code == code.kind())
+        };
+        assert!(charges(F3dLossCode::CoordinateSystemConstructionNative));
+        assert!(!charges(F3dLossCode::CoordinateSystemFrameUnresolved));
+        let frames = result
+            .ir()
+            .design
+            .features
+            .iter()
+            .filter_map(|feature| match &feature.definition.operation {
+                FeatureOperation::Datum(datum) => match &datum.element {
+                    DatumElement::Frame(frame) => frame.resolved.clone(),
+                    _ => None,
+                },
+                _ => None,
+            })
+            .collect::<Vec<_>>();
+        let [frame] = frames.as_slice() else {
+            panic!("one solved frame datum, found {}", frames.len());
+        };
+        assert_frame(
+            Some(frame.clone()),
+            [0.0; 3],
+            [1.0, 0.0, 0.0],
+            [0.0, 0.0, 1.0],
+        );
+        // The offsets and the angle stay parameters of the feature.
+        let ir = wire(result.ir());
+        let origin = rows(&ir["design"]["features"])
+            .iter()
+            .find(|feature| {
+                feature["definition"]["operation"]["value"]["element"]["kind"] == "frame"
+            })
+            .expect("the origin");
+        let owned = rows(&ir["design"]["parameters"])
+            .iter()
+            .filter(|parameter| parameter["owner"]["value"] == origin["id"])
+            .map(|parameter| {
+                (
+                    parameter["name"].as_str(),
+                    parameter["value"]["value"].as_f64(),
+                )
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(
+            owned,
+            ["d87", "d88", "d89", "d90"].map(|name| (Some(name), Some(0.0)))
+        );
+        let options = operation(origin, "datum")["native_options"]
+            .as_object()
+            .expect("the options");
+        assert!(options
+            .values()
+            .all(|option| option["value"]["kind"] != "parameter"));
     }
 }

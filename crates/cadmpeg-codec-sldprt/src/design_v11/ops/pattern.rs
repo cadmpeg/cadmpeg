@@ -767,7 +767,9 @@ pub(super) fn read(mut reader: Reader<'_>) -> FeatureOperation {
         }
     } else if record.input_class.as_deref() == Some("moMirrorSolid_c") {
         PatternSeeds::Bodies {
-            bodies: reader.unread_picks("the bodies of a mirror"),
+            bodies: reader
+                .walked_bodies()
+                .unwrap_or_else(|| reader.unread_picks("the bodies of a mirror")),
             join: None,
         }
     } else {

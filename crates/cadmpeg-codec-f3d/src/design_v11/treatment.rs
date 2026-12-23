@@ -300,20 +300,39 @@ fn edge_set(
     native_options: &mut NativeOptions,
     source: &mut Source<'_>,
 ) -> FilletSet {
-    // The form with the continuity byte is the form whose chain byte is read.
+    // The form with the continuity byte is the form whose chain byte and
+    // reversal byte are read.
     let curvature = round.stored.and_then(|set| set.curvature_continuity);
     let chain = curvature.and(round.stored.and_then(|set| set.tangent_chain));
+    let two_offsets = matches!(round.law, Law::Offsets { .. });
+    if let Some(stored) = curvature.filter(|_| two_offsets) {
+        source.assume(
+            F3dLossCode::FeatureFilletSetFlagAssumed,
+            format_args!(
+                "the section of a two-offset set is not stated: its curvature-continuity byte is {}, and both values give the same solid (DR-4212A)",
+                u8::from(stored)
+            ),
+        );
+    }
     let edges = edges(round.group, chain, source);
     let size = match &round.law {
         Law::Radius(radius) => radius.length(source).map(FilletSize::Radius),
         Law::Chord(chord) => chord.length(source).map(FilletSize::Chord),
-        Law::Offsets { stored, reversed } => Some(offset_size(
-            *stored,
-            *reversed,
-            prefix,
-            native_options,
-            source,
-        )),
+        Law::Offsets { stored, reversed } => {
+            if curvature.is_none() {
+                source.assume(
+                    F3dLossCode::FeatureFilletOffsetSideAssumed,
+                    "a set without a reversal byte is read as unreversed: EdgeOffset1 is the offset on the face whose loop traverses the edge in its own direction (DR-1279)",
+                );
+            }
+            Some(offset_size(
+                *stored,
+                *reversed,
+                prefix,
+                native_options,
+                source,
+            ))
+        }
         Law::Variable { ends, middle } => stations(*ends, middle, source),
         Law::Unread => None,
     };
@@ -331,7 +350,7 @@ fn edge_set(
         edges,
         section: FilletSection {
             size,
-            profile: curvature.map(|curvature| {
+            profile: curvature.filter(|_| !two_offsets).map(|curvature| {
                 if curvature {
                     FilletProfile::CurvatureContinuous { shape: None }
                 } else {
@@ -345,7 +364,8 @@ fn edge_set(
     }
 }
 
-/// The offsets of a set by support face. An offset that is not a positive
+/// The offsets of a set by support face: the first on the face whose loop
+/// traverses the edge in its own direction. An offset that is not a positive
 /// length stays a native option of its stored role.
 fn offset_size(
     stored: [Scalar<'_>; 2],
@@ -354,10 +374,6 @@ fn offset_size(
     native_options: &mut NativeOptions,
     source: &mut Source<'_>,
 ) -> FilletSize {
-    source.assume(
-        F3dLossCode::FeatureFilletOffsetSideAssumed,
-        "EdgeOffset1, or EdgeOffset2 where the set reverses them, is read as the offset on the face whose loop traverses the edge in its own direction (DR-1279)",
-    );
     let mut lengths =
         [("EdgeOffset1", stored[0]), ("EdgeOffset2", stored[1])].map(|(role, offset)| {
             let length = offset.length(source);

@@ -479,6 +479,61 @@ fn fillet_set_flags_belong_to_their_forms() {
 }
 
 #[test]
+fn a_fillet_set_has_the_frame_length_of_its_form_and_law() {
+    use crate::records::feature::fillet_set::{
+        DesignFilletMidpointOwners, DesignFilletSet, DesignFilletSetLaw,
+    };
+    let constant = DesignFilletSetLaw::Constant {
+        radius_owner_record_index: 1,
+    };
+    let chordal = DesignFilletSetLaw::Chordal {
+        chord_length_owner_record_index: 1,
+    };
+    let offsets = DesignFilletSetLaw::Asymmetric {
+        offset_one_owner_record_index: 1,
+        offset_two_owner_record_index: 2,
+        reversed: false,
+    };
+    let variable = |midpoints: u32| DesignFilletSetLaw::Variable {
+        start_radius_owner_record_index: 1,
+        end_radius_owner_record_index: 2,
+        middle: (0..midpoints)
+            .map(|ordinal| DesignFilletMidpointOwners {
+                radius_owner_record_index: 10 + ordinal,
+                position_owner_record_index: 20 + ordinal,
+            })
+            .collect(),
+    };
+    // The law, whether the set stores a weight, a tangent-chain flag and a
+    // curvature-continuity flag, and its frame length.
+    for (law, [weight, chain, curvature], length) in [
+        (constant.clone(), [true, true, true], 97),
+        (constant.clone(), [true, true, false], 93),
+        (constant, [false, false, false], 80),
+        (chordal, [true, true, true], 97),
+        (offsets.clone(), [true, true, true], 107),
+        (offsets, [false, false, false], 97),
+        (variable(0), [true, true, true], 109),
+        (variable(1), [true, true, true], 131),
+        (variable(2), [true, true, true], 153),
+    ] {
+        let mut set = DesignFilletSet {
+            record_index: 11,
+            byte_offset: 500,
+            frame_length: length,
+            group_record_index: 100,
+            law,
+            tangency_weight_owner_record_index: weight.then_some(30),
+            tangent_chain: chain.then_some(true),
+            curvature_continuity: curvature.then_some(false),
+        };
+        assert!(set.frame_length_matches_law(), "{set:?}");
+        set.frame_length += 1;
+        assert!(!set.frame_length_matches_law(), "{set:?}");
+    }
+}
+
+#[test]
 fn validated_explicit_chordal_sets_cover_their_operand_groups() {
     use crate::records::feature::fillet_set::{
         DesignFilletSet, DesignFilletSetLaw, DesignFilletSetList, DesignFilletSetListForm,
@@ -509,7 +564,7 @@ fn validated_explicit_chordal_sets_cover_their_operand_groups() {
             },
             tangency_weight_owner_record_index: Some(weight_owner),
             tangent_chain: Some(true),
-            curvature_continuity: None,
+            curvature_continuity: Some(false),
         }
     };
     slot.sets = Some(DesignFilletSetList {

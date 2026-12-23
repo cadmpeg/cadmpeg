@@ -511,6 +511,18 @@ impl ProfileGeometryWork {
         work
     }
 
+    /// Note for the open selection each search that `other`, a tracker with a
+    /// budget of its own, skipped at a work cap.
+    pub(super) fn note_skips_of(&self, other: &Self) {
+        for (flag, skipped) in [
+            (&self.arrangement_skipped, &other.arrangement_skipped),
+            (&self.crossing_run_skipped, &other.crossing_run_skipped),
+            (&self.densification_skipped, &other.densification_skipped),
+        ] {
+            flag.set(flag.get() || skipped.get());
+        }
+    }
+
     pub(crate) fn with_arrangement_work(limit: usize) -> Self {
         Self {
             join_envelope_limit: Cell::new(None),
@@ -2280,6 +2292,7 @@ pub(super) fn arrangement_regions_matching_member_rings(
         MemberRings {
             uses: rings,
             counted: None,
+            every_ring_counted: false,
             later: &HashSet::new(),
         },
         unnamed,
@@ -2321,9 +2334,42 @@ pub(super) fn arrangement_regions_matching_counted_rings(
         MemberRings {
             uses: &uses,
             counted: Some(rings),
+            every_ring_counted: false,
             later,
         },
         unnamed,
+        tolerance,
+        work,
+        ctx,
+    )
+}
+
+/// The regions that counted member rings select in the arrangement of `own`,
+/// the curves of the rings themselves. Every member names its piece of the
+/// partition of its ring.
+pub(super) fn arrangement_regions_of_own_rings(
+    sketch: &crate::design::sketches::Sketch,
+    own: &[crate::design::sketches::SketchEntity],
+    rings: &CountedMemberRings,
+    tolerance: f64,
+    work: &ProfileGeometryWork,
+    ctx: &DecodeContext<'_>,
+) -> Result<Option<MemberRingRegions>, CodecError> {
+    let uses = rings
+        .iter()
+        .map(|ring| ring.iter().map(|(use_, _)| use_.clone()).collect())
+        .collect::<Vec<Vec<_>>>();
+    let none = HashSet::new();
+    member_ring_regions(
+        sketch,
+        own,
+        MemberRings {
+            uses: &uses,
+            counted: Some(rings),
+            every_ring_counted: true,
+            later: &none,
+        },
+        &none,
         tolerance,
         work,
         ctx,
@@ -2673,6 +2719,7 @@ pub(super) fn arrangement_regions_matching_counted_named_rings(
         MemberRings {
             uses: &uses,
             counted: Some(rings),
+            every_ring_counted: false,
             later: &HashSet::new(),
         },
         &HashSet::new(),
@@ -2697,6 +2744,7 @@ fn member_ring_regions(
     MemberRings {
         uses: rings,
         counted,
+        every_ring_counted,
         later,
     }: MemberRings<'_>,
     unnamed: &HashSet<cadmpeg_ir::design::ids::SketchEntityId>,
@@ -2738,6 +2786,7 @@ fn member_ring_regions(
     let rings = MemberRings {
         uses: rings,
         counted,
+        every_ring_counted,
         later,
     };
     if let Some(selected) = match_member_rings(
@@ -2845,6 +2894,7 @@ fn match_member_rings(
     MemberRings {
         uses: rings,
         counted,
+        every_ring_counted,
         later,
     }: MemberRings<'_>,
     unnamed: &HashSet<cadmpeg_ir::design::ids::SketchEntityId>,
@@ -2947,7 +2997,10 @@ fn match_member_rings(
                 if !ring_matched {
                     continue;
                 }
-                if *joined || (counted.is_some() && ring.shared_fragments() != 0) {
+                if *joined
+                    || every_ring_counted
+                    || (counted.is_some() && ring.shared_fragments() != 0)
+                {
                     let program = geometric!(counted.and_then(|counted| counted.get(ring_index)));
                     let mut holds = counted_incidence::ring_holds(
                         ring, program, entities, tolerance, work, ctx,
@@ -3055,6 +3108,9 @@ type CountedMemberRings = [Vec<(crate::design::sketches::SketchEntityUse, [u32; 
 struct MemberRings<'a> {
     uses: &'a [Vec<crate::design::sketches::SketchEntityUse>],
     counted: Option<&'a CountedMemberRings>,
+    /// Whether each ring must hold the counted pieces of its members, also a
+    /// ring that matches a face ring by its curves alone.
+    every_ring_counted: bool,
     later: &'a HashSet<cadmpeg_ir::design::ids::SketchEntityId>,
 }
 
