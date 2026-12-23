@@ -3,6 +3,7 @@
 
 use super::fold::{scope_prefix, SELECTION_GUID};
 use super::rip::{closes, slot, word, REFERENCE_LEN};
+use super::shared_frames::zeros;
 use super::sheet_metal_rule::{local, typed, Types, SETTINGS_GUID};
 use crate::metastream::IndexedRecordOffsets;
 use crate::records::feature::geometric_relationship::OWNER_TYPE;
@@ -41,9 +42,7 @@ fn relief(
     let (start, end) = records.frames(record).next()?;
     let mut view = View::over_retained(bytes).child(start, end)?;
     view.skip(INDEXED_HEADER)?;
-    if view.take(RELIEF_ZEROS)? != [0; RELIEF_ZEROS] {
-        return None;
-    }
+    zeros(&mut view, RELIEF_ZEROS)?;
     Some(DesignCornerRelief {
         record_index: record,
         size_owner: slot(&mut view, scope, types, OWNER_TYPE)?.0,
