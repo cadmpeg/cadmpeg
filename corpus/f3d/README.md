@@ -104,6 +104,15 @@ Built through the Fusion API in Fusion `2706.1.17` and exported without a cloud 
 | `extrude_cut_taper_one_sided.f3d` | Top face, `z = 10` | One-sided, `−Z`, `5°` | `4.875 mm` | `4 mm` | `11379.388` |
 | `extrude_cut_taper_two_sided.f3d` | `XY` offset by `5 mm` | Two-sided: side one `+Z` `5°`, side two `−Z` `−5°` | `3.563 mm` | `4.437 mm` | `11495.341` |
 
+### Extrude of a face where two bodies touch
+
+Built through the Fusion API in Fusion `2706.1.17`. A `20 × 20 × 10 mm` box is split by a plane at `z = 5 mm` into a lower and an upper body of `2000 mm³` each. The face of each body at `z = 5` has the same outline. One New Body Extrude takes one of these faces as its profile, with a one-sided distance of `3 mm` in the negative direction. The API states the body and the outward normal of the profile face just before the Extrude. The new body has `1200 mm³`.
+
+| File | Profile face | Outward normal | Expression | New body |
+| --- | --- | --- | --- | --- |
+| `extrude_face_low_neg.f3d` | Lower, `z = 5` | `+Z` | `-( 3 mm )` | `z = 2..5 mm` |
+| `extrude_face_up_neg.f3d` | Upper, `z = 5` | `−Z` | `-( 3 mm )` | `z = 5..8 mm` |
+
 ### Thin Extrudes
 
 Built through the Fusion API in Fusion `2706.1.17`, with bodies read at the end of the timeline.
@@ -200,6 +209,14 @@ Built through the Fusion API in Fusion `2706.1.17` and exported without a cloud 
 | `chamfer_distance_angle_reversed.f3d` | box, `y = 0, z = 10` | `3 mm` and `30°`, reversed | `3 mm` on `y = 0`, `1.7321 mm` on `z = 10` |
 | `chamfer_distance_angle_oblique.f3d` | prism, `x = 30, z = 30`, faces at `45°` | `2 mm` and `30°`, reversed | `2 mm` on `x = 30`, `1.0353 mm` on the inclined face |
 
+### Fillet edges
+
+Built through the Fusion API in Fusion `2706.1.17` for the endpoint clauses of an edge recipe (`f3d.md` §3.1). The box is `40 × 30 × 10 mm` with one corner at the origin.
+
+| File | Edges of the `2 mm` set, by midpoint | Volume (mm³) | Faces |
+| --- | --- | ---: | ---: |
+| `fillet_three_edges_at_corner.f3d` | `(20, 0, 10)`, `(40, 15, 10)`, `(40, 0, 5)` | `11932.6666` | 10 |
+
 ### Coils
 
 Placed through the Fusion UI in Fusion `2706.1.17`, type `Revolution and Height`, angle `0°`, circular `2 mm` section on center.
@@ -248,6 +265,15 @@ Built through the Fusion API in Fusion `2706.1.17` with one `Combine` as the fin
 | `combine_cut_split.f3d` | Cut | Target `T`, tool bar `x = −30..30`, `y = −4..4`, `z = −1..11` (splits `T`), `Keep Tools` off | `T` and `T (1)`; bar is consumed |
 | `combine_new_component.f3d` | Join | Target `T`, tool `B`, `New Component` on, `Keep Tools` off | `T` remains in root; result `T` is in `Component1`; a hidden `RemoveBody` removes `B` |
 | `combine_cross_component.f3d` | Join in `Comp1` | Target `T`, tools `B1` (`x = −18..−2`, `y = −8..8`, `z = 0..20`) in `Comp2` and `B2` (`x = 2..18`, `y = −8..8`, `z = 0..20`) in `Comp1`, `Keep Tools` off | `T`; a hidden `RemoveBody` removes `B1`, and the Combine consumes `B2` |
+
+### Contour flange travel
+
+Built through the Fusion API in Fusion `2706.1.17` and exported without a cloud save. A `10 mm` box has the corner `(50, 0, 0)`. The sketch lies on its bottom face, with the normal `(0, 0, -1)`, and holds the lines from `(0, 0)` to `(30, 0)` and from there to `(30, -20)` in model `x` and `y`. A Contour Flange of `2.5 mm` takes both lines. The API read back the boxes of the bodies.
+
+| File | Distances | Flange in `z` |
+| --- | --- | --- |
+| `contour_flange_negative.f3d` | `-25 mm` | `0..25 mm` |
+| `contour_flange_two_sides.f3d` | `25 mm` and `10 mm` | `-25..10 mm` |
 
 ### Copy/Paste Bodies
 

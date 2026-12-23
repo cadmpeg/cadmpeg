@@ -97,7 +97,7 @@ pub(super) fn extend(source: &Source<'_>, context: &Context<'_, '_>) -> Reading<
         return Err("extendDistance must be positive".into());
     }
     let tangent = flag(source, "tangentPropagation")?;
-    let ids = picks::ids(source, "entities")?;
+    let ids = picks::references(source, "entities")?;
     let seeds = picks::edge_picks(source, "entities", &ids, None)?;
     Ok(FeatureOperation::Extend(Box::new(Extend {
         edges: picks::blend(seeds, tangent, Vec::new())?,

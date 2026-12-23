@@ -72,11 +72,15 @@ pub(crate) struct Walk {
     pub(crate) sweeps: Vec<reader::WalkedSweep>,
     /// Walked `moFaceRef_c` face references, in stream order.
     pub(crate) face_refs: Vec<reader::WalkedFaceReference>,
+    /// The edge references whose every entry has a list, by the place of their marker.
+    pub(crate) edge_refs: Vec<(usize, Vec<Vec<u32>>)>,
     /// Every `moEndSpec_c` object read, in stream order.
     pub(crate) end_specs: Vec<reader::WalkedEndSpec>,
+    /// Where each component in an assembly context stands.
+    pub(crate) contexts: Vec<usize>,
     /// The modeled threads read.
     pub(crate) threads: Vec<reader::WalkedThread>,
-    /// Every `moFromEndSpec_c` object read that starts at a face, in stream order.
+    /// Every `moFromEndSpec_c` object read that starts at a named entity, in stream order.
     pub(crate) starts: Vec<reader::WalkedStart>,
     /// Indices into `face_refs` by enclosing `moCompRefPlane_c` tag position.
     pub(crate) plane_face_refs: std::collections::HashMap<usize, Vec<usize>>,
@@ -212,6 +216,8 @@ pub(crate) struct PatternSeeds {
     pub(crate) body_sources: Option<(usize, usize)>,
     /// The position of the serialized axis pointer.
     pub(crate) axis_reference: Option<usize>,
+    /// What the axis reference names.
+    pub(crate) axis_entity: Option<reader::WalkedEntity>,
     /// The native values of a body pattern.
     pub(crate) body_carrier: Option<reader::PatternBodyCarrier>,
     /// The feature source id of the mirror pattern's `moCompRefPlane_c`.
@@ -246,6 +252,7 @@ fn pattern_seeds(
             body_sources: list.body_sources,
             axis_line: list.axis_line,
             axis_reference: list.axis_reference,
+            axis_entity: list.axis_entity.clone(),
             body_carrier: list.body_carrier.clone(),
             mirror_plane: list.mirror_plane.and_then(|plane| plane.feature),
             reverse: list.reverse,
@@ -436,6 +443,8 @@ fn read<'b>(
         sweeps: r.sweeps,
         face_refs: r.face_refs,
         end_specs: r.end_specs,
+        edge_refs: r.edge_refs,
+        contexts: r.contexts.iter().map(|context| context.at).collect(),
         threads: r.threads,
         starts: r.starts,
         plane_face_refs: r.plane_face_refs.into_map(),

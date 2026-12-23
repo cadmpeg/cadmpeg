@@ -132,11 +132,11 @@ of that slot requires an independent check before the decoder can read it.
 
 ### DR-1281. Side value 6
 
-**Question.** How does the side value `6` differ from the side value `3`?
+**Question.** How does the side value `6` differ from the side value `3`? How does the finite depth of a hole with side `3` divide between the two sides?
 
-**Known.** Both values extend a feature to both sides of the profile plane (§6.2). Cutouts of kind `14` and `16` store value `6`.
+**Known.** Both values extend a feature to both sides of the profile plane (§6.2). Cutouts of kind `14` and `16` store value `6`. Holes can store value `3`, which the decoder reads as both sides with `feature.hole-side-assumed` (§7.2). A hole of finite depth with side `3` keeps its stored depth on the side against the profile normal.
 
-**Need.** One cutout through all material to both sides, saved with each of the side options that the Solid Edge user interface gives.
+**Need.** One cutout through all material to both sides, saved with each of the side options that the Solid Edge user interface gives. One hole of finite depth to both sides, with its profile plane inside the material, and a copy with only the depth changed.
 
 ### DR-1027. Tapped hole with counterbore
 
@@ -150,11 +150,11 @@ of that slot requires an independent check before the decoder can read it.
 
 ### DR-1028. Lofted feature operands
 
-**Question.** Where does a lofted feature store its centreline and its ruled option?
+**Question.** Where does a lofted feature store its centreline and its ruled option, and which operand list of the older form (§5.3) holds the guide curves?
 
-**Known.** A lofted feature stores its sections, guide curves and closed option at the §5.3 positions. The slot 112 + 20·`n` bytes after the end of the function name names a `Double Value Object` of value `1`, and the slots 168 + 20·`n` and 196 + 20·`n` name no object, in an open loft, a closed loft and a guided loft.
+**Known.** A lofted feature stores its sections, guide curves and closed option at the §5.3 positions. The slot 112 + 20·`n` bytes after the end of the function name names a `Double Value Object` of value `1`, and the slots 168 + 20·`n` and 196 + 20·`n` name no object, in an open loft, a closed loft and a guided loft. In the older form without a guide list, the operands hold two empty lists. The decoder reads each operand list whose entries are all profiles as guide curves with `feature.loft-guides-assumed`.
 
-**Need.** A loft with a centreline, and a ruled loft, each with a copy that changes the option.
+**Need.** An older loft without a guide curve and a copy with one guide curve. A loft with a centreline, and a ruled loft, each with a copy that changes the option.
 
 **Note.** The Solid Edge automation interface has no argument or member for a ruled loft or a centreline, so a copy cannot be saved from it.
 
@@ -375,7 +375,7 @@ fields. Use separate views with repeated geometry to compare ownership routes.
 
 **Question.** Which absent profile member identifiers state an empty entry, and what do the spline fields outside the poles and knots state?
 
-**Known.** Section 5.2 states the poles and knots of `CLSID_JBspCurve2d`. A `u32` at offset 10, the `u32` at offset 14 and the bytes after the last knot are not read. No field that states weights is known, so each spline is read as polynomial with `sketch.polynomial-assumed`. A direction byte of `CLSID_JArc2d` other than `0` or `1` is read as `1` with `sketch.arc-direction-assumed`. The identifier `0xFFFFFFFD` is read as an empty entry with `sketch.empty-member-assumed`. An identifier that the cluster does not hold and whose serial is in the free list of the space map is read as a deleted member with `sketch.deleted-member-assumed`. Another identifier that the cluster does not hold is an unread curve with `sketch.unread`.
+**Known.** Section 5.2 states the poles and knots of `CLSID_JBspCurve2d`. A `u32` at offset 10, the `u32` at offset 14 and the bytes after the last knot are not read. No field that states weights is known, so each spline is read as polynomial with `sketch.polynomial-assumed`. A direction byte of `CLSID_JArc2d` other than `0` or `1` is read as `1` with `sketch.arc-direction-assumed`. The identifier `0xFFFFFFFD` is read as an empty entry with `sketch.empty-member-assumed`. An identifier that the cluster does not hold and whose serial is in the free list of the space map is read as a deleted member with `sketch.deleted-member-assumed`. Another identifier that the cluster does not hold is an unread curve with `sketch.unread`. The second member table (§5.1) names a curve at some of these entries. The curve replaces an entry that names no profile item, with `sketch.current-member-assumed`; at an entry `0xFFFFFFFF` it does so only when it closes the profile. At an entry `0xFFFFFFFD` it is not a boundary curve and is not stated. The state that the two identifiers record, and the role that they give to the curve of the second table, are not proven.
 
 **Need.** Save a sketch with one spline and a closing line. Save one variant per change: the pole count, the closure, one fit point, and a curve projected from a model edge. Save the same sketch with one curve deleted, with that curve restored, and with that curve changed to construction geometry. Reopen each save and compare the member list, the spline bytes and the STEP region.
 
@@ -399,7 +399,7 @@ fields. Use separate views with repeated geometry to compare ownership routes.
 
 **Question.** Which relation identifies a listed feature or body for a mirror seed outside the feature list?
 
-**Known.** Mirror seed slots can name `CLSID_JMPart`, `JDocStore` or `NameServer` objects. An unlisted part can reference more than one part. These links do not establish a unique feature result. The decoder keeps such a mirror unresolved and names the seed class in its loss. It does not search arbitrary links for a substitute seed.
+**Known.** Mirror seed slots can name `CLSID_JMPart`, `JDocStore` or `NameServer` objects. An unlisted part that the copy list of an earlier mirror names is a copy that this mirror made (§8.2). The decoder states the earlier mirror as the seed when all of its copies are seeds. CADIR has no pick for one copy of an implicit mirror with several seeds, so a seed list with only some of the copies stays unresolved. Another unlisted part can reference more than one part. These links do not establish a unique feature result. The decoder keeps such a mirror unresolved and names the seed class in its loss. It does not search arbitrary links for a substitute seed.
 
 **Need.** Save a base document with two listed protrusions. Save a mirror of only the first feature, then a copy with only its seed changed to the second feature. Save a separate copy with only the seed selection changed to the body. Repeat with fast mirror. Compare the seed class, direct links and feature-list membership after each edit.
 
@@ -419,15 +419,15 @@ fields. Use separate views with repeated geometry to compare ownership routes.
 
 **Need.** Save a part with a blend that overlaps a prior fillet on two planar/cylindrical faces, then a copy with a variable-radius blend and a copy with `blend_type` `'E'`. Compare the `BLEND_SURF` `blend_type`, `range`, `thumb_weight`, `surface`, and `spine` fields and the referencing `BLEND_BOUND` nodes.
 
-### DR-4065A. Unsupported feature navigator entry form
+### DR-4065A. Synchronous navigator section and further entry forms
 
-**Question.** Which navigator entry layout fails the fixed `features.rs` parser and drops the entire feature order?
+**Question.** Does a body entry count of `0` in the owner of the synchronous section prove that the section has no body? Which navigator entry layouts are not one of the forms of §4.1?
 
-**Known.** `solidedge.md` §4.1 states the navigator entry-pair layout and the optional 0-, 4-, or 32-byte tail. Saved parts carry a navigator object whose entry region fails `entries()` at the counted entry boundary, leaving the entire feature timeline undecoded with `feature.storage-unread` ("unsupported entry form").
+**Known.** `solidedge.md` §4.1 states the solver record, the counted sections and their kinds, the link word, and the optional 0-, 4-, or 32-byte tail. The decoder reads a synchronous section whose owner has the body entry count `0` as empty and charges `feature.synchronous-empty-assumed`. Another entry form leaves the feature timeline undecoded with `feature.storage-unread` ("unsupported entry form"). The operands of `SEDirectEditFeatureAssocFunc` and the content of the flat-pattern section are unread.
 
 **Note.** Section 4.2 defines a predecessor chain for documents without a readable navigator. The decoder rejects branches, cycles, missing targets and multiple roots. Older operand classes use the corresponding layouts under `feature.legacy-operands-assumed`. The same code covers the suppressed-state bit of older objects.
 
-**Need.** Save a part with a minimal feature tree, then add one feature of each non-basic kind (folder, assembly copy, sheet-metal rule, or body-level command) per copy. Compare the bytes at the navigator entry boundary to locate the alternate entry record size or tag.
+**Need.** Save an empty synchronous part. Save a copy with one synchronous protrusion, and a copy with one ordered protrusion after it. Compare the owner entry count, the section entries and the link words. Then save a part with one feature of each non-basic kind (folder, assembly copy, sheet-metal rule, or body-level command) per copy, and compare the bytes at the navigator entry boundary.
 
 ### DR-4065B. Intersection-curve chart reduction and tolerant-edge carrier widening
 
@@ -441,9 +441,9 @@ fields. Use separate views with repeated geometry to compare ownership routes.
 
 **Question.** Which field in `PartsLiteData` separates a body's internal name from its display name, how is a construction body distinguished in neutral output, and where are body colours stored?
 
-**Known.** `parts_lite.rs` reads body names from `PartsLiteData` entries (`body.name-assumed`), classifies kind-2 entries as construction bodies (`body.construction`), and leaves body colours undecoded (`attributes.decode-pending`). `solidedge.md` §12.2 documents the entry flags `0x0800` (displayed) and `0x00100000` (full entry).
+**Known.** `parts_lite.rs` reads body names from `PartsLiteData` entries (`body.name-assumed`), classifies kind-2 entries as construction bodies (`body.construction`), and leaves body colours undecoded (`attributes.decode-pending`). `solidedge.md` §12.2 documents the entry flags `0x0800` (displayed) and `0x00100000` (full entry). The older body entry states its kind and body identifier. Its display bit is read by analogy (`body.display-assumed`), and its body name and its other flag bits are not read.
 
-**Need.** Save a part with one design body and one construction body, then save copies changing only the body's display name and only its assigned colour (with unchanged face colours). Compare `PartsLiteData` and attribute streams to isolate the display-name field and colour encoding.
+**Need.** Save a part with one design body and one construction body, then save copies changing only the body's display name and only its assigned colour (with unchanged face colours). Compare `PartsLiteData` and attribute streams to isolate the display-name field and colour encoding. In a document that writes the older body entry, save one copy with a design body hidden and one copy with a body renamed.
 
 ### DR-4065D. Unread sheet-metal rule, bend, flange, hem, contour-flange, and corner fields
 
@@ -464,7 +464,7 @@ fields. Use separate views with repeated geometry to compare ownership routes.
 ### DR-4247. Material side of an open profile
 
 **Question.** Which direction do left and right refer to for an open profile?
-Does the member with the lowest object key set the walk, and does a member that
+Does the first member of the member list set the walk, and does a member that
 joins its stored start reverse the walk? Does the same walk apply to arcs and
 splines? Is the selected side the removed material of a cutout and the added
 material of a protrusion? With separate chains in one profile, which material
@@ -472,16 +472,20 @@ region does the side select? What does an empty profile-side reference select
 for an open protrusion?
 
 **Known.** The slot, its class and its values are in section 6.2. A closed
-profile needs no material side. The decoder assumes the walk rules of section
-6.2, expresses the side along the first written member and charges
-`feature.open-profile-side-assumed`. For several chains that agree it charges
-the code a second time. It states no side for chains that disagree.
+profile needs no material side. The first member of the member list and the
+member with the lowest object identifier can give opposite walks. The trimmed
+walls of cutouts then agree with the first member of the list. The decoder
+assumes the walk rules of section 6.2, expresses the side along the first curve
+of the sketch and charges `feature.open-profile-side-assumed`. For several
+chains that agree it charges the code a second time. It states no side for
+chains that disagree.
 
 **Need.** Save a body with an open line cutout and a copy with only the
 material side changed. Repeat with an arc, a connected line and arc, a spline,
 reversed member direction, reversed member order, reversed profile normal and
-an open protrusion. Compare the trimmed walls with the walk. Repeat with two
-separate open chains in matching and in opposing directions, and compare the
-selected material regions. Save an open protrusion with an empty side reference
-and a copy with an explicit side. Compare the side reference, dependent records
-and trimmed walls.
+an open protrusion. Include a member list whose first member does not have the
+lowest object identifier. Compare the trimmed walls with the walk. Repeat with
+two separate open chains in matching and in opposing directions, and compare
+the selected material regions. Save an open protrusion with an empty side
+reference and a copy with an explicit side. Compare the side reference,
+dependent records and trimmed walls.

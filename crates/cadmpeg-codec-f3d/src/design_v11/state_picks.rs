@@ -519,15 +519,15 @@ fn resolve_inner(
     } else {
         HashMap::new()
     };
-    losses.extend(resolve_sketch_derivation_picks(
+    resolve_sketch_derivation_picks(
         &mut ir.design,
         &occurrence_breps,
         &states,
         &slots,
         &prefix,
         &scopes_by_id,
-        marks,
-    ));
+        (marks, losses),
+    );
     Ok(cleared)
 }
 
@@ -622,14 +622,14 @@ fn resolve_sketch_derivation_picks(
     slots: &OperandSlots<'_>,
     prefix: &str,
     scopes_by_id: &FastMap<&str, (&str, u32)>,
-    marks: &mut Vec<Mark>,
-) -> Vec<LossNote> {
+    (marks, losses): (&mut Vec<Mark>, &mut Vec<LossNote>),
+) {
     if slots.sketch_derivations.is_empty()
         && slots.sketch_derivation_assumed.is_empty()
         && slots.sketch_derivation_candidates.is_empty()
         && slots.sketch_derivation_entities.is_empty()
     {
-        return Vec::new();
+        return;
     }
     let mut planar_owners: HashMap<String, (FeatureId, &str, u32)> = HashMap::new();
     let mut spatial_owners: HashMap<String, (FeatureId, &str, u32)> = HashMap::new();
@@ -708,13 +708,15 @@ fn resolve_sketch_derivation_picks(
                               scope_record_index: u32,
                               owner: &MarkOwner,
                               source: &mut cadmpeg_ir::design::selection::OrderedSelection,
-                              marks: &mut Vec<Mark>| {
+                              marks: &mut Vec<Mark>|
+     -> bool {
         let Picks::Named(members) = &mut source.picks else {
-            return;
+            return false;
         };
         let stored = states.anchored_states(feature_id, &source.at);
         let mut picks = members.as_slice().to_vec();
         let mut changed = false;
+        let mut assumed = false;
         for (index, pick) in picks.iter_mut().enumerate() {
             if pick.resolved.is_some()
                 || pick.context.is_some()
@@ -733,10 +735,14 @@ fn resolve_sketch_derivation_picks(
             let Ok(record) = u32::try_from(value) else {
                 continue;
             };
-            if let Some(&(brep_source, entity_kind, slot)) =
-                slots
-                    .sketch_derivations
-                    .get(&(stream, scope_record_index, record))
+            if let Some(&DerivationSlot {
+                brep_source,
+                entity_kind,
+                slot,
+                history_assumed,
+            }) = slots
+                .sketch_derivations
+                .get(&(stream, scope_record_index, record))
             {
                 if stored.is_empty() {
                     continue;
@@ -751,10 +757,11 @@ fn resolve_sketch_derivation_picks(
                 };
                 pick.resolved = Some(vec![entity]);
                 changed = true;
+                assumed |= history_assumed;
                 marks.push(Mark {
                     owner: owner.clone(),
                     field: format!("{DERIVATION_PICKS}.{index}.resolved"),
-                    exactness: Exactness::Derived,
+                    exactness: derivation_exactness(history_assumed),
                 });
                 continue;
             }
@@ -763,7 +770,12 @@ fn resolve_sketch_derivation_picks(
                     .sketch_derivation_assumed
                     .get(&(stream, scope_record_index, record))
             {
-                let (brep_source, entity_kind, slot) = assumed.slot;
+                let DerivationSlot {
+                    brep_source,
+                    entity_kind,
+                    slot,
+                    ..
+                } = assumed.slot;
                 let in_place = assumed.occurrences.iter().all(|occurrence| {
                     occurrence_breps
                         .get(&(stream, *occurrence))
@@ -820,7 +832,13 @@ fn resolve_sketch_derivation_picks(
                 };
                 let mut live = None;
                 let mut ambiguous = false;
-                for &(brep_source, entity_kind, slot) in candidates {
+                for &DerivationSlot {
+                    brep_source,
+                    entity_kind,
+                    slot,
+                    history_assumed,
+                } in candidates
+                {
                     if let Some(allowed) = &allowed_breps {
                         if !brep_source.is_some_and(|src| allowed.contains(src)) {
                             continue;
@@ -841,16 +859,17 @@ fn resolve_sketch_derivation_picks(
                         ambiguous = true;
                         break;
                     };
-                    live = Some(entity);
+                    live = Some((entity, history_assumed));
                 }
                 if !ambiguous {
-                    if let Some(entity) = live {
+                    if let Some((entity, history_assumed)) = live {
                         pick.resolved = Some(vec![entity]);
                         changed = true;
+                        assumed |= history_assumed;
                         marks.push(Mark {
                             owner: owner.clone(),
                             field: format!("{DERIVATION_PICKS}.{index}.resolved"),
-                            exactness: Exactness::Derived,
+                            exactness: derivation_exactness(history_assumed),
                         });
                         continue;
                     }
@@ -900,6 +919,16 @@ fn resolve_sketch_derivation_picks(
                 *members = rebuilt;
             }
         }
+        assumed
+    };
+    // The number of entities with an assumed source and the first of them, for
+    // each sketch.
+    let mut assumed = BTreeMap::<String, (usize, String)>::new();
+    let mut note_assumed = |sketch: &str, entity: &str| {
+        assumed
+            .entry(sketch.to_owned())
+            .or_insert_with(|| (0, entity.to_owned()))
+            .0 += 1;
     };
     for entity in &mut design.sketch_entities {
         let Some((feature_id, stream, scope_record_index)) =
@@ -912,14 +941,16 @@ fn resolve_sketch_derivation_picks(
         {
             if let cadmpeg_ir::design::ops::sketch::EntityForm::Derived(derivation) = form.as_mut()
             {
-                resolve_source(
+                if resolve_source(
                     feature_id,
                     stream,
                     *scope_record_index,
                     &MarkOwner::SketchEntity((&entity.id).into()),
                     &mut derivation.source,
                     marks,
-                );
+                ) {
+                    note_assumed(entity.sketch.as_str(), entity.id.as_str());
+                }
             }
         }
     }
@@ -934,18 +965,25 @@ fn resolve_sketch_derivation_picks(
         {
             if let cadmpeg_ir::design::ops::sketch::EntityForm::Derived(derivation) = form.as_mut()
             {
-                resolve_source(
+                if resolve_source(
                     feature_id,
                     stream,
                     *scope_record_index,
                     &MarkOwner::SketchEntity((&entity.id).into()),
                     &mut derivation.source,
                     marks,
-                );
+                ) {
+                    note_assumed(entity.sketch.as_str(), entity.id.as_str());
+                }
             }
         }
     }
-    assumed_source_losses(&assumed_sources)
+    for (sketch, (count, first)) in assumed {
+        losses.push(F3dLossCode::DesignSketchDerivationHistoryAssumed.note(format!(
+            "sketch {sketch}: the source of {count} derived entities, first {first}, is the match of a recipe in a B-rep history that the selection record does not settle; the match is assumed to be the picked entity"
+        )));
+    }
+    losses.extend(assumed_source_losses(&assumed_sources));
 }
 
 /// The most notes that name a derivation whose source is assumed; one further
@@ -972,6 +1010,15 @@ fn assumed_source_losses(derivations: &BTreeSet<&str>) -> Vec<LossNote> {
         )));
     }
     losses
+}
+
+/// The exactness of a derivation source whose history is assumed or confirmed.
+const fn derivation_exactness(history_assumed: bool) -> Exactness {
+    if history_assumed {
+        Exactness::Inferred
+    } else {
+        Exactness::Derived
+    }
 }
 
 fn groups_by_scope(
@@ -1110,8 +1157,6 @@ struct BodyRecipeSlots {
     face: Option<i64>,
 }
 
-type DerivationSlot<'a> = (Option<&'a str>, EntityKind, i64);
-
 /// A derivation source that only the solved results select.
 struct AssumedDerivationSlot<'a> {
     derivation: &'a str,
@@ -1119,17 +1164,30 @@ struct AssumedDerivationSlot<'a> {
     occurrences: &'a [u32],
 }
 
-fn derivation_slot(
-    source: &crate::records::sketch_geometry::SketchDerivationResolvedSource,
-) -> DerivationSlot<'_> {
-    use crate::records::sketch_geometry::SketchDerivationEntityKind as Kind;
-    let kind = match source.entity_kind {
-        Kind::Body => EntityKind::Body,
-        Kind::Face => EntityKind::Face,
-        Kind::Edge => EntityKind::Edge,
-        Kind::Vertex => EntityKind::Vertex,
-    };
-    (source.brep_source.as_deref(), kind, source.slot)
+/// The B-rep entity that a derivation source names.
+#[derive(Clone, Copy)]
+struct DerivationSlot<'a> {
+    brep_source: Option<&'a str>,
+    entity_kind: EntityKind,
+    slot: i64,
+    history_assumed: bool,
+}
+
+impl<'a> DerivationSlot<'a> {
+    fn new(source: &'a crate::records::sketch_geometry::SketchDerivationResolvedSource) -> Self {
+        use crate::records::sketch_geometry::SketchDerivationEntityKind;
+        Self {
+            brep_source: source.brep_source.as_deref(),
+            entity_kind: match source.entity_kind {
+                SketchDerivationEntityKind::Body => EntityKind::Body,
+                SketchDerivationEntityKind::Face => EntityKind::Face,
+                SketchDerivationEntityKind::Edge => EntityKind::Edge,
+                SketchDerivationEntityKind::Vertex => EntityKind::Vertex,
+            },
+            slot: source.slot,
+            history_assumed: source.history_assumed,
+        }
+    }
 }
 
 type SiblingDerivationCandidates<'a> = (Vec<DerivationSlot<'a>>, &'a [u32]);
@@ -1656,7 +1714,7 @@ impl<'a> OperandSlots<'a> {
                             derivation.sketch_reference,
                             resolved.member_record_index,
                         ),
-                        derivation_slot(resolved),
+                        DerivationSlot::new(resolved),
                     ))
                 })
                 .collect(),
@@ -1671,7 +1729,7 @@ impl<'a> OperandSlots<'a> {
                         ),
                         AssumedDerivationSlot {
                             derivation: &derivation.id,
-                            slot: derivation_slot(&assumed.source),
+                            slot: DerivationSlot::new(&assumed.source),
                             occurrences: &assumed.occurrence_records,
                         },
                     ))
@@ -1686,7 +1744,7 @@ impl<'a> OperandSlots<'a> {
                     let entries = derivation
                         .sibling_candidates
                         .iter()
-                        .map(derivation_slot)
+                        .map(DerivationSlot::new)
                         .collect();
                     Some((
                         (
