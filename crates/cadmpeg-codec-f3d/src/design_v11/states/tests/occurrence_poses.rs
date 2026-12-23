@@ -127,17 +127,28 @@ fn evaluated(items: Items<'_>) -> (Design, Outcome) {
 struct Posed {
     evaluations: Vec<Evaluation>,
     loss: Option<String>,
+    /// The loss of the states that hold a placement which no entry has.
+    unproven: Option<String>,
 }
 
 /// Reads one operation table, whose entries give the occurrence the X
 /// translations `entries` in millimetres at the named items, into the states
 /// of `items`. The last entry is the current placement.
-fn posed((mut design, outcome): (Design, Outcome), entries: &[(&str, f64)]) -> Posed {
+fn posed(evaluated: (Design, Outcome), entries: &[(&str, f64)]) -> Posed {
+    let (_, current) = entries.last().expect("an entry");
+    posed_at(evaluated, entries, *current)
+}
+
+/// [`posed`] with the current placement `current`, in millimetres.
+fn posed_at(
+    (mut design, outcome): (Design, Outcome),
+    entries: &[(&str, f64)],
+    current: f64,
+) -> Posed {
     let part = ProductDefinitionId::mint("test:design:definition#part").expect("identity grammar");
     let mut root = ProductDefinition::new(design.scope.definition.clone(), Storage::Embedded);
     root.occurrences = vec![occurrence()];
-    let (_, current) = entries.last().expect("an entry");
-    let mut placed = Occurrence::new(occurrence(), part.clone(), Some(millimetres(*current)));
+    let mut placed = Occurrence::new(occurrence(), part.clone(), Some(millimetres(current)));
     placed.native_ref = Some(Identity::new(NATIVE).expect("identity grammar"));
     design.ir.model.product_definitions =
         vec![root, ProductDefinition::new(part, Storage::Embedded)];
@@ -198,13 +209,21 @@ fn posed((mut design, outcome): (Design, Outcome), entries: &[(&str, f64)]) -> P
         content.delta.poses.clear();
     }
     assert_eq!(unposed, before, "the tables change the poses alone");
-    let (mut found, kept) = losses
+    let (found, kept) = losses
         .into_iter()
         .partition::<Vec<_>, _>(|loss| loss.code == assumed);
     assert_eq!(kept, others);
-    let loss = found.pop().map(|loss| loss.message);
-    assert!(found.is_empty(), "{found:#?}");
-    Posed { evaluations, loss }
+    let (mut unproven, mut found) = found
+        .into_iter()
+        .map(|loss| loss.message)
+        .partition::<Vec<_>, _>(|message| message.contains("at the saved timeline position"));
+    let (loss, unproven_loss) = (found.pop(), unproven.pop());
+    assert!(found.is_empty() && unproven.is_empty());
+    Posed {
+        evaluations,
+        loss,
+        unproven: unproven_loss,
+    }
 }
 
 impl Posed {
@@ -436,4 +455,26 @@ fn a_cut_and_paste_that_is_the_first_item_of_its_occurrence_keeps_the_loss() {
         &[("cut", 60.0), ("joint", 4.0)],
     );
     posed.assert_unread("cut");
+}
+
+#[test]
+fn a_position_that_no_item_captures_keeps_the_current_pose_and_the_loss() {
+    // The occurrence stands at 9 mm; its last entry states 4 mm.
+    let items = [
+        ("part", place("NewComponent")),
+        ("a", extrude()),
+        ("joint", operation("joint")),
+        ("b", extrude()),
+        ("c", extrude()),
+    ];
+    let entries = [("part", 50.0), ("joint", 4.0)];
+    let pending = posed_at(evaluated(&items), &entries, 9.0);
+    pending.assert_poses(&[("a", None), ("joint", None), ("b", None), ("c", None)]);
+    pending.assert_unread("joint");
+    let unproven = pending.unproven.expect("the loss of the later states");
+    let names = |name: &str| unproven.contains(feature_id(name).as_str());
+    assert!(names("joint") && names("b"), "{unproven}");
+    assert!(!names("a") && !names("c"), "{unproven}");
+
+    assert_eq!(posed(evaluated(&items), &entries).unproven, None);
 }

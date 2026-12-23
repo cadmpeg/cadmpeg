@@ -803,7 +803,9 @@ pub(crate) enum F3dLossCode {
     /// record it changes.
     HistoryStateNameInherited,
     /// An evaluation before an unread timeline item that moves, creates, or
-    /// re-owns occurrences takes the current poses and occurrence membership.
+    /// re-owns occurrences takes the current poses and occurrence membership,
+    /// or an evaluation takes the current pose of an occurrence whose operation
+    /// table states another pose at the saved timeline position.
     HistoryStatePosesAssumed,
     /// The state after a timeline item that creates, moves, or re-owns
     /// occurrences and stores no history state is taken to be the state of

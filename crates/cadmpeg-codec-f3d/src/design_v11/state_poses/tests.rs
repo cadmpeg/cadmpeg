@@ -91,6 +91,7 @@ fn a_placement_that_differs_from_the_cursor_entry_drops_the_instance_and_those_i
     ]);
     poses.drop_unproven();
     assert_eq!(poses.tracks.keys().collect::<Vec<_>>(), [&instance(&["c"])]);
+    assert_eq!(poses.unproven_from, Some(0));
     assert_at(&poses, 5, &[(&["c"], 1.0)]);
 }
 

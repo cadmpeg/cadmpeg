@@ -1542,6 +1542,38 @@ impl PoseGap {
             join(after)
         )))
     }
+
+    /// The loss of the evaluations that [`Self::loss`] with `reads` does not
+    /// name and that take the current pose of an occurrence whose operation
+    /// table states another pose at the saved timeline position. The occurrence
+    /// exists from the position `from` on. The states after the items `current`
+    /// are the current state, which holds that pose.
+    pub(super) fn unproven(
+        &self,
+        from: usize,
+        current: &BTreeSet<&FeatureId>,
+        reads: impl Fn(&FeatureId) -> bool,
+    ) -> Option<LossNote> {
+        let from = self
+            .movers
+            .iter()
+            .filter(|(_, feature)| !reads(feature))
+            .map(|(position, _)| *position)
+            .fold(from, usize::max);
+        let features = self
+            .evaluated
+            .iter()
+            .filter(|(position, feature)| *position >= from && !current.contains(feature))
+            .map(|(_, feature)| feature.as_str())
+            .collect::<BTreeSet<_>>();
+        (!features.is_empty()).then(|| {
+            F3dLossCode::HistoryStatePosesAssumed.note(format!(
+                "scope {}: the states after features {} take the current pose of each occurrence whose operation table states another pose at the saved timeline position.",
+                self.definition,
+                join(features)
+            ))
+        })
+    }
 }
 
 /// Whether an item after `entries[last]` that changes a state lies unplaced.

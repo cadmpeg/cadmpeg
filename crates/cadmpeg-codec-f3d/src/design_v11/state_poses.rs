@@ -79,6 +79,9 @@ pub(super) struct StatePoses {
     /// The features that change poses or create an occurrence, and nothing
     /// else of the membership, where the tables state the poses before them.
     read: BTreeSet<FeatureId>,
+    /// The first position with an occurrence whose entry at the cursor is not
+    /// the current placement.
+    unproven_from: Option<usize>,
 }
 
 /// States in the evaluations of `scope` the poses that the operation tables
@@ -116,7 +119,28 @@ pub(crate) fn state(
             }
         }
     }
+    if let Some(from) = poses.unproven_from {
+        let current = ir
+            .design
+            .evaluations
+            .iter()
+            .filter_map(current_feature)
+            .collect::<BTreeSet<_>>();
+        losses.extend(gap.unproven(from, &current, |feature| poses.reads(feature)));
+    }
     poses.state(&mut ir.design.evaluations);
+}
+
+/// The feature after which `evaluation` holds the current state.
+fn current_feature(evaluation: &Evaluation) -> Option<&FeatureId> {
+    let Evaluated::State(at) = &evaluation.of else {
+        return None;
+    };
+    let Position::After(Member::Feature(feature)) = at else {
+        return None;
+    };
+    matches!(&evaluation.content.as_ref()?.base, StateBase::Current(current) if current == at)
+        .then_some(feature)
 }
 
 /// The indices of `evaluations` with each base before the evaluations that
@@ -284,7 +308,10 @@ impl StatePoses {
                 return;
             }
             for instance in dropped {
-                self.tracks.remove(&instance);
+                if let Some(track) = self.tracks.remove(&instance) {
+                    let from = self.unproven_from.unwrap_or(track.exists_from);
+                    self.unproven_from = Some(from.min(track.exists_from));
+                }
             }
         }
     }
