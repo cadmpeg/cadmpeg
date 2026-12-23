@@ -8318,6 +8318,39 @@ Class members follow this 21-byte prefix. Version 4 admits marked and unmarked m
 | 0 | 11 | `indexed_header` | `bytes[11]` | little | spec | An indexed Design record header is |
 | 11 | 10 | `zero_prefix` | `bytes[10]` | little | spec | The bytes from indexed-header offset 11 through 20 are zero |
 
+## `surface_ruled_scope_header`
+
+Spec §Assembly operands · layout: byte offsets · size: 21 B
+
+Offsets are relative to the primary indexed header.
+
+Parsed by:
+- `crates/cadmpeg-codec-f3d/src/design/decode/scopes/surface_ruled.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 11 | `indexed_header` | `bytes[11]` | little | spec | nine zero bytes at offsets 11 through 19 after its indexed header |
+| 11 | 9 | `zero_run` | `bytes[9]` | little | spec | nine zero bytes at offsets 11 through 19 after its indexed header |
+| 20 | 1 | `property_flag` | `u8` | little | spec | a property-block presence byte at offset 20 |
+
+## `surface_ruled_controls`
+
+Spec §Assembly operands · layout: byte offsets · size: 29 B
+
+Offsets are relative to the end of the SurfaceRuled scope header.
+
+Parsed by:
+- `crates/cadmpeg-codec-f3d/src/design/decode/scopes/surface_ruled.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 1 | `alternate_face` | `u8` | little | spec | The alternate-face byte at control offset 0 |
+| 1 | 1 | `mitered_corner` | `u8` | little | spec | The mitered-corner byte at control offset 1 |
+| 2 | 1 | `zero_byte` | `u8` | little | spec | Control offset 2 stores a zero byte |
+| 3 | 11 | `angle_owner_reference` | `bytes[11]` | little | spec | Marked references at control offsets 3 and 14 name the ruled-angle and ruled-distance parameter owners |
+| 14 | 11 | `distance_owner_reference` | `bytes[11]` | little | spec | Marked references at control offsets 3 and 14 name the ruled-angle and ruled-distance parameter owners |
+| 25 | 4 | `ruled_type` | `u32` | little | spec | The ruled-type u32 at control offset 25 |
+
 ## `surface_extend_scope_prologue`
 
 Spec §3.1 · layout: byte offsets · size: 44 B

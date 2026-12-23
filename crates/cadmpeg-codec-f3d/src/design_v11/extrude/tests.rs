@@ -222,6 +222,7 @@ fn over_face(form: Form, normal: Vector3, reversed: bool) -> Document {
             ..Witness::default()
         },
         reversed,
+        plain_edge: false,
     };
     document.records.design_parameter_scopes[0].input_states = vec![state(4, vec![face])];
     document
