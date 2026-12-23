@@ -267,7 +267,6 @@ pub(crate) enum StepRevisions<'a> {
         changed: &'a Slots,
         after: &'a SlotVersions,
         active_count: i64,
-        revision_charge: usize,
     },
 }
 
@@ -548,7 +547,8 @@ impl StateReader {
             let Some(index) = walker.next_step() else {
                 break;
             };
-            if failure.is_some() || (head.is_some() && sink.done()) {
+            if failure.is_some() || matches!(head, Some(Err(_))) || (head.is_some() && sink.done())
+            {
                 break;
             }
             let versions = walker.versions();
@@ -559,6 +559,7 @@ impl StateReader {
             let state_id = states[index].state_id;
             let state_wants: Vec<&Want> = wants_at(wanted, state_id).collect();
             let single_delta_want = if head.is_some()
+                && stopped.is_none()
                 && have_revs_anchor
                 && !revisions.contains(&state_id)
                 && state_want_counts.get(&state_id).copied().unwrap_or(0) == 1
@@ -576,14 +577,6 @@ impl StateReader {
             };
             let mut delta_changed: Option<Slots> = None;
             if let Some(only) = single_delta_want {
-                if !self.work.charge_by(versions.len()) {
-                    let reason = "the state revision work bound is reached".to_owned();
-                    stopped = Some(reason.clone());
-                    sink.state(only, Err(reason));
-                    before_revs.clear();
-                    have_revs_anchor = false;
-                    continue;
-                }
                 if sink.must_save_revisions(only) {
                     revisions.insert(state_id);
                     sink.revisions(state_id, Revisions::from_slot_versions(versions));
@@ -597,23 +590,10 @@ impl StateReader {
                     }
                 }
                 delta_changed = Some(changed);
-            } else if (head.is_none() || wanted_states.contains(&state_id))
+            } else if stopped.is_none()
+                && (head.is_none() || wanted_states.contains(&state_id))
                 && !revisions.contains(&state_id)
             {
-                if !self.work.charge_by(versions.len()) {
-                    let reason = "the state revision work bound is reached".to_owned();
-                    if head.is_none() {
-                        head = Some(Err(reason));
-                    } else {
-                        stopped = Some(reason.clone());
-                        for want in &state_wants {
-                            sink.state(want, Err(reason.clone()));
-                        }
-                    }
-                    before_revs.clear();
-                    have_revs_anchor = false;
-                    continue;
-                }
                 revisions.insert(state_id);
                 sink.revisions(state_id, Revisions::from_slot_versions(versions));
                 before_revs.clear();
@@ -741,7 +721,6 @@ impl StateReader {
             projection: bool,
             charge: usize,
             needs_revs: bool,
-            rev_len: usize,
         }
         struct PlannedWarmup {
             versions: SlotVersions,
@@ -755,18 +734,11 @@ impl StateReader {
             items: Vec<PlannedItem>,
             warmup: Option<PlannedWarmup>,
         }
-        enum PostStop {
-            RevExhausted {
-                want: Want,
-                reason: String,
-            },
-            State {
-                want: Want,
-                revs: Option<(i64, Revisions)>,
-                reason: String,
-                projection: bool,
-                exhaust_work: bool,
-            },
+        struct PostStop {
+            want: Want,
+            reason: String,
+            projection: bool,
+            exhaust_work: bool,
         }
         enum SegmentItemOutcome {
             Full(Result<Box<StateRecords>, String>, Option<(i64, Revisions)>),
@@ -862,109 +834,84 @@ impl StateReader {
             let versions = walker.versions();
             undone = Some(index);
             let state_id = states[index].state_id;
-            if self.work.charge_by(versions.len()) {
-                revisions.insert(state_id);
-                let revs = Revisions::from_slot_versions(versions);
-                sink.revisions(state_id, revs);
-                match task(ctx, "its head", |ctx| {
-                    head_decoder.head(ctx, versions, held)
-                }) {
-                    Ok(found) => {
-                        head = Some(found.map(|(found, records)| {
-                            sink.head(records.records, records.sequence);
-                            next_seq = head_decoder.sequence.get();
-                            (state_id, found)
-                        }));
-                    }
-                    Err(error) => {
-                        return Err(error);
-                    }
-                }
-                planned_work = self.work.remaining();
-                if let Some(Ok((head_id, found))) = &head {
-                    let at_head = held.projected() && state_id == *head_id;
-                    let keeps_unnamed = held.unnamed && !found.unnamed.is_empty();
-                    let keeps_unconsumed = held
-                        .unconsumed
-                        .iter()
-                        .any(|key| found.consumed.contains_key(key));
-                    let plain = at_head && !(keeps_unnamed || keeps_unconsumed);
-                    for want in wants_at(wanted, state_id)
-                        .filter(|want| !(plain && want.consumed.is_empty()))
-                    {
-                        if let Some(reason) = &stopped {
-                            sink.state(want, Err(reason.clone()));
-                            continue;
-                        }
-                        if let Some((slot, by)) = ambiguous.first() {
-                            let reason = format!("slot {slot} is updated twice by state {by}");
-                            stopped = Some(format!("a later state is not read ({reason})"));
-                            sink.state(want, Err(reason));
-                            continue;
-                        }
-                        let projection = at_head && want.consumed.is_empty();
-                        *head_decoder.prior.borrow_mut() = sink.release(want);
-                        let mut records = task(ctx, "its record table", |attempt| {
-                            head_decoder.state(
-                                attempt,
-                                versions,
-                                held,
-                                found,
-                                &want.consumed,
-                                !projection,
-                            )
-                        });
-                        if let Some(prior) = head_decoder.prior.take() {
-                            sink.restore(prior);
-                        }
-                        planned_work = self.work.remaining();
+            revisions.insert(state_id);
+            let revs = Revisions::from_slot_versions(versions);
+            sink.revisions(state_id, revs);
+            match task(ctx, "its head", |ctx| {
+                head_decoder.head(ctx, versions, held)
+            }) {
+                Ok(found) => {
+                    head = Some(found.map(|(found, records)| {
+                        sink.head(records.records, records.sequence);
                         next_seq = head_decoder.sequence.get();
-                        match records {
-                            Ok(ref mut rec) => {
-                                if matches!((&*rec, projection), (Err(_), false)) {
-                                    if let Err(reason) = rec {
-                                        stopped =
-                                            Some(format!("a later state is not read ({reason})"));
-                                    }
-                                } else if matches!((&*rec, projection), (Err(_), true)) {
-                                    if let Err(reason) = rec {
-                                        unread = Some(reason.clone());
-                                    }
+                        (state_id, found)
+                    }));
+                }
+                Err(error) => {
+                    return Err(error);
+                }
+            }
+            planned_work = self.work.remaining();
+            if let Some(Ok((head_id, found))) = &head {
+                let at_head = held.projected() && state_id == *head_id;
+                let keeps_unnamed = held.unnamed && !found.unnamed.is_empty();
+                let keeps_unconsumed = held
+                    .unconsumed
+                    .iter()
+                    .any(|key| found.consumed.contains_key(key));
+                let plain = at_head && !(keeps_unnamed || keeps_unconsumed);
+                for want in
+                    wants_at(wanted, state_id).filter(|want| !(plain && want.consumed.is_empty()))
+                {
+                    if let Some(reason) = &stopped {
+                        sink.state(want, Err(reason.clone()));
+                        continue;
+                    }
+                    if let Some((slot, by)) = ambiguous.first() {
+                        let reason = format!("slot {slot} is updated twice by state {by}");
+                        stopped = Some(format!("a later state is not read ({reason})"));
+                        sink.state(want, Err(reason));
+                        continue;
+                    }
+                    let projection = at_head && want.consumed.is_empty();
+                    *head_decoder.prior.borrow_mut() = sink.release(want);
+                    let mut records = task(ctx, "its record table", |attempt| {
+                        head_decoder.state(
+                            attempt,
+                            versions,
+                            held,
+                            found,
+                            &want.consumed,
+                            !projection,
+                        )
+                    });
+                    if let Some(prior) = head_decoder.prior.take() {
+                        sink.restore(prior);
+                    }
+                    planned_work = self.work.remaining();
+                    next_seq = head_decoder.sequence.get();
+                    match records {
+                        Ok(ref mut rec) => {
+                            if matches!((&*rec, projection), (Err(_), false)) {
+                                if let Err(reason) = rec {
+                                    stopped = Some(format!("a later state is not read ({reason})"));
                                 }
-                                sink.state(want, std::mem::replace(rec, Err(String::new())));
+                            } else if matches!((&*rec, projection), (Err(_), true)) {
+                                if let Err(reason) = rec {
+                                    unread = Some(reason.clone());
+                                }
                             }
-                            Err(error) => {
-                                return Err(error);
-                            }
+                            sink.state(want, std::mem::replace(rec, Err(String::new())));
+                        }
+                        Err(error) => {
+                            return Err(error);
                         }
                     }
                 }
-            } else {
-                head = Some(Err("the state revision work bound is reached".to_owned()));
             }
         }
         let Some(Ok((head_id, found))) = head else {
             drop(head_decoder);
-            if head.is_some() {
-                while !sink.done() {
-                    let Some(index) = walker.next_step() else {
-                        break;
-                    };
-                    let versions = walker.versions();
-                    let state_id = states[index].state_id;
-                    if wanted_states.contains(&state_id) && !revisions.contains(&state_id) {
-                        if self.work.charge_by(versions.len()) {
-                            revisions.insert(state_id);
-                            sink.revisions(state_id, Revisions::from_slot_versions(versions));
-                        } else {
-                            let reason = "the state revision work bound is reached".to_owned();
-                            for want in wants_at(wanted, state_id) {
-                                sink.state(want, Err(reason.clone()));
-                            }
-                        }
-                    }
-                }
-            }
             let complete = walker.finish();
             if !complete {
                 return Ok(Err("the walk of its states is incomplete".to_owned()));
@@ -994,7 +941,6 @@ impl StateReader {
         let mut current_warmup: Option<PlannedWarmup> = None;
         let mut last_item_end: Option<(SlotVersions, Want, u64)> = None;
         let mut post_stop: Vec<PostStop> = Vec::new();
-        let mut stop_emitting = false;
         let mut walker_exhausted = false;
         let mut fell_back_to_serial = false;
         let mut commit_stopped = None::<String>;
@@ -1015,18 +961,12 @@ impl StateReader {
                     versions.apply_undo(&states[later]);
                     serial_decoder.table.borrow_mut().undo(&states[later]);
                 }
-                if item.needs_revs {
-                    if !self.work.charge_by(item.rev_len) {
-                        let reason = "the state revision work bound is reached".to_owned();
-                        *commit_stopped = Some(reason.clone());
-                        sink.state(&item.want, Err(reason));
-                        break;
-                    }
-                    sink.revisions(item.want.state, Revisions::from_slot_versions(&versions));
-                }
                 if let Some(reason) = commit_stopped {
                     sink.state(&item.want, Err(reason.clone()));
                     continue;
+                }
+                if item.needs_revs {
+                    sink.revisions(item.want.state, Revisions::from_slot_versions(&versions));
                 }
                 let mut released = sink.release(&item.want);
                 if released.is_none() && item_idx == 0 {
@@ -1265,7 +1205,6 @@ impl StateReader {
                                     changed: &changed,
                                     after: &versions,
                                     active_count,
-                                    revision_charge: item.rev_len,
                                 };
                                 let mut step = compactor.compact_step(
                                     restored_prev.as_ref(),
@@ -1323,10 +1262,10 @@ impl StateReader {
 
         while !sink.done()
             && !fell_back_to_serial
-            && ((!stop_emitting && !walker_exhausted) || !current_items.is_empty())
+            && (!walker_exhausted || !current_items.is_empty())
         {
             let mut wave_segments: Vec<PlannedSegment> = Vec::with_capacity(wave_width);
-            while wave_segments.len() < wave_width && !stop_emitting {
+            while wave_segments.len() < wave_width {
                 let Some(index) = walker.next_step() else {
                     walker_exhausted = true;
                     break;
@@ -1337,27 +1276,9 @@ impl StateReader {
                     pending_undos.push(later);
                 }
                 let state_id = states[index].state_id;
-                let mut item_needs_revs = false;
-                let mut stop_revs = None::<(i64, Revisions)>;
-                let needs_revs =
-                    wanted_states.contains(&state_id) && !revisions.contains(&state_id);
-                if needs_revs {
-                    if planned_work < versions.len() {
-                        let reason = "the state revision work bound is reached".to_owned();
-                        stopped = Some(reason.clone());
-                        for want in wants_at(wanted, state_id) {
-                            post_stop.push(PostStop::RevExhausted {
-                                want: want.clone(),
-                                reason: reason.clone(),
-                            });
-                        }
-                        stop_emitting = true;
-                        break;
-                    }
-                    planned_work -= versions.len();
-                    revisions.insert(state_id);
-                    item_needs_revs = true;
-                }
+                let mut item_needs_revs = stopped.is_none()
+                    && wanted_states.contains(&state_id)
+                    && revisions.insert(state_id);
                 let at_head = held.projected() && state_id == head_id;
                 let keeps_unnamed = held.unnamed && !found.unnamed.is_empty();
                 let keeps_unconsumed = held
@@ -1368,20 +1289,9 @@ impl StateReader {
                 for want in
                     wants_at(wanted, state_id).filter(|want| !(plain && want.consumed.is_empty()))
                 {
-                    let mut take_stop_revs =
-                        || {
-                            if !item_needs_revs {
-                                return None;
-                            }
-                            item_needs_revs = false;
-                            Some(stop_revs.take().unwrap_or_else(|| {
-                                (state_id, Revisions::from_slot_versions(versions))
-                            }))
-                        };
                     if let Some(reason) = &stopped {
-                        post_stop.push(PostStop::State {
+                        post_stop.push(PostStop {
                             want: want.clone(),
-                            revs: take_stop_revs(),
                             reason: reason.clone(),
                             projection: at_head && want.consumed.is_empty(),
                             exhaust_work: false,
@@ -1391,9 +1301,8 @@ impl StateReader {
                     if let Some((slot, by)) = ambiguous.first() {
                         let reason = format!("slot {slot} is updated twice by state {by}");
                         stopped = Some(format!("a later state is not read ({reason})"));
-                        post_stop.push(PostStop::State {
+                        post_stop.push(PostStop {
                             want: want.clone(),
-                            revs: take_stop_revs(),
                             reason,
                             projection: at_head && want.consumed.is_empty(),
                             exhaust_work: false,
@@ -1409,9 +1318,8 @@ impl StateReader {
                         } else {
                             stopped = Some(format!("a later state is not read ({reason})"));
                         }
-                        post_stop.push(PostStop::State {
+                        post_stop.push(PostStop {
                             want: want.clone(),
-                            revs: take_stop_revs(),
                             reason,
                             projection,
                             exhaust_work: true,
@@ -1443,7 +1351,6 @@ impl StateReader {
                         projection,
                         charge,
                         needs_revs: item_needs_revs,
-                        rev_len: versions.len(),
                     });
                     item_needs_revs = false;
                     if current_items.len() >= seg_size {
@@ -1460,7 +1367,7 @@ impl StateReader {
                     }
                 }
             }
-            if wave_segments.len() < wave_width && (stop_emitting || walker_exhausted) {
+            if wave_segments.len() < wave_width && walker_exhausted {
                 if let Some(start_versions) = current_start_versions.take() {
                     wave_segments.push(PlannedSegment {
                         start_versions,
@@ -1517,19 +1424,8 @@ impl StateReader {
                         SegmentItemOutcome::Full(_, revs)
                         | SegmentItemOutcome::Compact(_, revs) => revs,
                     };
-                    if item.needs_revs {
-                        if !self.work.charge_by(item.rev_len) {
-                            sink.state(
-                                &item.want,
-                                Err("the state revision work bound is reached".to_owned()),
-                            );
-                            commit_stopped =
-                                Some("the state revision work bound is reached".to_owned());
-                            break;
-                        }
-                        if let Some((sid, revs)) = item_revs {
-                            sink.revisions(*sid, revs.clone());
-                        }
+                    if let Some((sid, revs)) = item_revs {
+                        sink.revisions(*sid, revs.clone());
                     }
                     if let Some(reason) = &commit_stopped {
                         sink.state(&item.want, Err(reason.clone()));
@@ -1587,7 +1483,7 @@ impl StateReader {
             }
         }
 
-        if fell_back_to_serial && !sink.done() && !stop_emitting && !walker_exhausted {
+        if fell_back_to_serial && !sink.done() && !walker_exhausted {
             let tail_decoder = factory.make(&self.work, next_seq, head_unit_workers);
             while !sink.done() {
                 let Some(index) = walker.next_step() else {
@@ -1599,15 +1495,10 @@ impl StateReader {
                     tail_decoder.table.borrow_mut().undo(&states[later]);
                 }
                 let state_id = states[index].state_id;
-                if wanted_states.contains(&state_id) && !revisions.contains(&state_id) {
-                    if !self.work.charge_by(versions.len()) {
-                        let reason = "the state revision work bound is reached".to_owned();
-                        commit_stopped = Some(reason.clone());
-                        for want in wants_at(wanted, state_id) {
-                            sink.state(want, Err(reason.clone()));
-                        }
-                        continue;
-                    }
+                if commit_stopped.is_none()
+                    && wanted_states.contains(&state_id)
+                    && !revisions.contains(&state_id)
+                {
                     revisions.insert(state_id);
                     sink.revisions(state_id, Revisions::from_slot_versions(versions));
                 }
@@ -1668,44 +1559,25 @@ impl StateReader {
                 if sink.done() {
                     break;
                 }
-                match stopped_item {
-                    PostStop::RevExhausted { want, reason } => {
-                        self.work.exhaust();
-                        sink.state(&want, Err(reason));
-                        break;
-                    }
-                    PostStop::State {
-                        want,
-                        revs,
-                        reason,
-                        projection,
-                        exhaust_work,
-                    } => {
-                        if let Some((sid, revs)) = revs {
-                            if !self.work.charge_by(revs.len()) {
-                                sink.state(
-                                    &want,
-                                    Err("the state revision work bound is reached".to_owned()),
-                                );
-                                break;
-                            }
-                            sink.revisions(sid, revs);
-                        }
-                        if let Some(reason) = &commit_stopped {
-                            sink.state(&want, Err(reason.clone()));
-                            continue;
-                        }
-                        if exhaust_work {
-                            self.work.exhaust();
-                        }
-                        if projection {
-                            unread = Some(reason.clone());
-                        } else {
-                            commit_stopped = Some(format!("a later state is not read ({reason})"));
-                        }
-                        sink.state(&want, Err(reason));
-                    }
+                let PostStop {
+                    want,
+                    reason,
+                    projection,
+                    exhaust_work,
+                } = stopped_item;
+                if let Some(reason) = &commit_stopped {
+                    sink.state(&want, Err(reason.clone()));
+                    continue;
                 }
+                if exhaust_work {
+                    self.work.exhaust();
+                }
+                if projection {
+                    unread = Some(reason.clone());
+                } else {
+                    commit_stopped = Some(format!("a later state is not read ({reason})"));
+                }
+                sink.state(&want, Err(reason));
             }
         }
 
