@@ -670,8 +670,8 @@ fn the_marked_prefix_keeps_its_auxiliary_references() {
         assert_eq!(operation.outward_offset, 26);
     }
 
-    // The count at 37, its reference at 41 and the zero run at 52.
-    for (offset, value) in [(37, 2), (41, 2), (52, 1), (55, 1)] {
+    // The count at 38, its reference at 42 and the zero run at 53.
+    for (offset, value) in [(38, 2), (42, 2), (53, 1), (56, 1)] {
         let mut fixture = prefixed(Prefix::Marked, Some(INSIDE), None);
         fixture.auxiliary = vec![95];
         fixture.corrupt = Some((offset, value));
@@ -705,6 +705,11 @@ fn typed_compact_and_marked_scopes_admit_one_zero_byte_before_the_table() {
                 let operation = fixture.decode();
                 assert_eq!(operation.is_some(), admitted, "{zeros} zero bytes");
                 assert!(operation.is_none_or(|shell| shell.thickness_record_index == INSIDE));
+                let table_at = fixture.encode().1;
+                for offset in table_at - zeros..table_at {
+                    fixture.corrupt = Some((offset, 1));
+                    assert_eq!(fixture.decode(), None, "offset {offset}");
+                }
             }
         }
     }
