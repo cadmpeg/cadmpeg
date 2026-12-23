@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Split feature property grammars and projection.
 
+use std::collections::HashSet;
+
 use cadmpeg_core::decode::{DecodeContext, View};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::ids::{FeatureId, SketchEntityId};
@@ -14,11 +16,13 @@ use super::result::FeatureResult;
 use super::{
     parse_enumeration, parse_property, ClassId, PmDcFeature, PmDcFeatureEnumFamily,
     PmDcFeatureLabel, PmDcFeatureProperty, PmDcFeaturePropertyKind, PmDcFeaturePropertyPayload,
-    PmDcFeatureReferenceFamily, ProjectionIndex, PropertyParser, SURFACE_BODY_TYPE,
+    PmDcFeatureReferenceFamily, ProjectionIndex, PropertyParser, BOUNDARY_PATCH_TYPE,
+    PROFILE_SELECTION_TYPE, SURFACE_BODY_TYPE,
 };
 
 pub(crate) mod face;
 pub(crate) mod plane_trim;
+mod sketch_trim;
 pub(crate) mod trim;
 
 pub(crate) const CLASS_ID: ClassId = ClassId(NativeBytes::new([
@@ -33,7 +37,7 @@ const TOOL_SKETCH: u16 = 1;
 const TOOL_WORK_PLANE: u16 = 2;
 /// Slot-3 tool value that selects the slot-8 surface-body wrapper.
 const TOOL_SURFACE: u16 = 3;
-/// Slot of the two-body result collection.
+/// Slot of the solid-split result collection.
 const RESULT_SLOT: usize = 9;
 
 pub(crate) const SPLIT_ENUM_TYPE: [u8; 16] = [
@@ -191,6 +195,7 @@ pub(crate) fn noted<'a>(
     if mode == 1 {
         return trim::definition(source, &resolve)
             .or_else(|| plane_trim::definition(source, &resolve, &plane))
+            .or_else(|| sketch_trim::definition(source, &resolve, &sketch))
             .ok_or(NativeReason::Mode(1));
     }
     if mode == 2 {
@@ -214,16 +219,17 @@ pub(crate) fn noted<'a>(
     ) {
         return Err(NativeReason::Control(6));
     }
+    let tool_value = enumeration(tool_kind, 4);
     let PmDcFeaturePropertyKind::References {
         family: PmDcFeatureReferenceFamily::BoundaryPatch,
-        items: patches,
+        items: patch_items,
     } = &resolve(patches.index())
         .ok_or(NativeReason::Selection(4))?
         .kind
     else {
         return Err(NativeReason::Selection(4));
     };
-    if !patches.references().is_empty() {
+    if !patch_items.references().is_empty() && tool_value != Some(TOOL_SKETCH) {
         return Err(NativeReason::Selection(4));
     }
     let body = |reference: PmDcReference| {
@@ -252,15 +258,26 @@ pub(crate) fn noted<'a>(
     else {
         return Err(NativeReason::Selection(9));
     };
-    let [first, second] = outputs.references() else {
-        return Err(NativeReason::Selection(9));
-    };
-    if body(*first).ok_or(NativeReason::Selection(9))?
-        == body(*second).ok_or(NativeReason::Selection(9))?
-    {
+    if outputs.references().len() < 2 {
         return Err(NativeReason::Selection(9));
     }
-    let tool = match enumeration(tool_kind, 4).ok_or(NativeReason::Control(3))? {
+    let mut distinct = HashSet::new();
+    for output in outputs.references() {
+        if !distinct.insert(body(*output).ok_or(NativeReason::Selection(9))?) {
+            return Err(NativeReason::Selection(9));
+        }
+    }
+    let tool = match tool_value.ok_or(NativeReason::Control(3))? {
+        TOOL_SKETCH
+            if !work_plane.qualified()
+                && work_plane.index() == 0
+                && !surface.qualified()
+                && surface.index() == 0 =>
+        {
+            let (native, curves) =
+                sketch_selection(*patches, &resolve, &sketch).ok_or(NativeReason::Selection(4))?;
+            super::operation::SplitTool::Sketch { native, curves }
+        }
         TOOL_WORK_PLANE if surface.index() == 0 => super::operation::SplitTool::Plane {
             plane: plane(work_plane.record_ordinal().ok_or(NativeReason::Tool)?)
                 .ok_or(NativeReason::Tool)?,
@@ -281,10 +298,51 @@ pub(crate) fn noted<'a>(
     })
 }
 
+/// The sketch tool that the slot-4 boundary patch selects: its record id and
+/// the sketch curves of its distinct profile selections.
+fn sketch_selection<'a>(
+    patches: PmDcReference,
+    resolve: impl Fn(u32) -> Option<&'a PmDcFeatureProperty>,
+    sketch: impl Fn(&[PmDcReference]) -> Option<Vec<SketchEntityId>>,
+) -> Option<(String, Vec<SketchEntityId>)> {
+    let records = Operands(resolve);
+    let items = records.references(
+        patches,
+        BOUNDARY_PATCH_TYPE,
+        PmDcFeatureReferenceFamily::BoundaryPatch,
+    )?;
+    if items.is_empty() {
+        return None;
+    }
+    let mut distinct = HashSet::new();
+    let mut links = Vec::with_capacity(items.len());
+    for reference in items {
+        if !distinct.insert(reference.index()) {
+            return None;
+        }
+        let PmDcFeaturePropertyKind::ProfileSelection {
+            entity_link,
+            value: 0,
+        } = records.record(*reference, PROFILE_SELECTION_TYPE)?.kind
+        else {
+            return None;
+        };
+        if !entity_link.qualified() || entity_link.index() == 0 {
+            return None;
+        }
+        links.push(entity_link);
+    }
+    let native = records.record(patches, BOUNDARY_PATCH_TYPE)?.id();
+    Some((native, sketch(&links)?))
+}
+
 pub(crate) fn output_slot(operation: &Operation) -> usize {
     if matches!(
         operation,
-        Operation::SplitFace { .. } | Operation::Trim { .. } | Operation::TrimAtPlane { .. }
+        Operation::SplitFace { .. }
+            | Operation::Trim { .. }
+            | Operation::TrimAtPlane { .. }
+            | Operation::TrimAtSketch { .. }
     ) {
         7
     } else {
@@ -413,24 +471,81 @@ pub(super) fn project(
     if let Err(error) = ctx.charge_entities(1, "project Inventor feature") {
         return Some(Err(error));
     }
-    if matches!(operation, Operation::SplitFace { .. }) {
-        if face::controls_assumed(source) {
-            losses.push(crate::loss::InventorLossCode::FeatureSplitFaceControlsAssumed.note(
-                "Applied the segment-major-19 Split face-control reading: retain every resulting face region.",
-            ));
-        }
-        losses.push(crate::loss::InventorLossCode::FeatureSplitFaceSelectionNative.note(
-            "Retained Split target faces as a native collection with historical face selectors.",
-        ));
-    }
-    if matches!(operation, Operation::Trim { .. }) {
-        losses.push(
-            crate::loss::InventorLossCode::FeatureSplitTrimSideNative
-                .note("Retained the Split surface-trim kept side natively."),
-        );
-    }
+    charge_assumptions(source, &operation, index, losses);
     index.note_operation(&source.id(), operation);
     Some(Ok(result))
+}
+
+/// The losses of an admitted split: each assumed reading and each operand that
+/// stays native.
+fn charge_assumptions(
+    source: &PmDcFeature,
+    operation: &Operation,
+    index: &ProjectionIndex<'_>,
+    losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
+) {
+    use crate::loss::InventorLossCode as Code;
+    const SKETCH_TOOL: &str =
+        "Read the Split sketch tool as the selected curves projected along the sketch normal.";
+    let mut charge = |code: Code, message: &str| losses.push(code.note(message));
+    match operation {
+        Operation::SplitFace { .. } => {
+            if face::controls_assumed(source) {
+                charge(
+                    Code::FeatureSplitFaceControlsAssumed,
+                    "Applied the segment-major-19 Split face-control reading: retain every resulting face region.",
+                );
+            }
+            if face::count_assumed(source, index) {
+                charge(
+                    Code::FeatureSplitFaceCountAssumed,
+                    "Read every face item of the Split face collection as a selected face.",
+                );
+            }
+            charge(
+                Code::FeatureSplitFaceSelectionNative,
+                "Retained Split target faces as a native collection with historical face selectors.",
+            );
+        }
+        Operation::Trim { .. } => {
+            if trim::version_assumed(source) {
+                charge(
+                    Code::FeatureSplitTrimVersionAssumed,
+                    "Applied the segment-major-19 Split surface-trim form to another segment major version.",
+                );
+            }
+            charge(
+                Code::FeatureSplitTrimSideAssumed,
+                "Read the Split surface-trim side Boolean against the oriented normal of the surface tool.",
+            );
+        }
+        Operation::TrimAtSketch { .. } => {
+            charge(Code::FeatureSplitSketchToolAssumed, SKETCH_TOOL);
+            charge(
+                Code::FeatureSplitTrimSideNative,
+                "Retained the Split sketch-trim kept side natively.",
+            );
+        }
+        Operation::SplitBody { tool, .. } => {
+            if matches!(tool, super::operation::SplitTool::Sketch { .. }) {
+                charge(Code::FeatureSplitSketchToolAssumed, SKETCH_TOOL);
+            }
+            if super::references(
+                source,
+                RESULT_SLOT,
+                PmDcFeatureReferenceFamily::ObjectCollection,
+                index,
+            )
+            .is_some_and(|results| results.references().len() > 2)
+            {
+                charge(
+                    Code::FeatureSplitResultCountAssumed,
+                    "Read more than two Split result bodies as the pieces of one solid split.",
+                );
+            }
+        }
+        _ => {}
+    }
 }
 
 fn parse_split_boolean(

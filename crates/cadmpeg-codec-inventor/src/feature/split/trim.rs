@@ -13,8 +13,7 @@ pub(super) fn definition<'a>(
     source: &PmDcFeature,
     resolve: impl Fn(u32) -> Option<&'a PmDcFeatureProperty>,
 ) -> Option<super::super::operation::Operation> {
-    if source.save_version_major != 19
-        || source.properties.marker() != 2
+    if source.properties.marker() != 2
         || source.identity.type_id != RecordTypeId::from_bytes(FEATURE_TYPE)
     {
         return None;
@@ -40,10 +39,14 @@ pub(super) fn definition<'a>(
     if records.enumeration(*mode, super::SPLIT_ENUM_TYPE, 3) != Some(1)
         || records.enumeration(*tool_kind, super::TOOL_ENUM_TYPE, 4) != Some(3)
         || records.unnamed_boolean(*control, BOOLEAN_TYPE) != Some(false)
-        || records.unnamed_boolean(*side_control, super::SPLIT_BOOLEAN_TYPE) != Some(false)
     {
         return None;
     }
+    let keep = if records.unnamed_boolean(*side_control, super::SPLIT_BOOLEAN_TYPE)? {
+        super::super::operation::TrimSide::Forward
+    } else {
+        super::super::operation::TrimSide::Reverse
+    };
     if !records
         .references(
             *patches,
@@ -70,9 +73,13 @@ pub(super) fn definition<'a>(
     let operation = super::super::operation::Operation::Trim {
         targets: super::super::maps::BodyOperand::one(target),
         tools: super::super::maps::BodyOperand::one(surface),
-        keep: super::super::operation::TrimSide::Unread,
+        keep,
     };
     Some(operation)
+}
+
+pub(super) fn version_assumed(source: &PmDcFeature) -> bool {
+    source.save_version_major != 19
 }
 
 #[cfg(test)]

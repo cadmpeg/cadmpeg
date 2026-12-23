@@ -159,6 +159,8 @@ mod region_members;
 mod spatial_regions;
 mod stored_loop_cap;
 mod text_picks;
+mod transition_check;
+use transition_check::Checked;
 
 /// Bind each Extrude's counted sketch selection to exact neutral profile loops
 /// when every member identifies one unambiguous loop. Otherwise retain the
@@ -625,6 +627,11 @@ fn bind_one_extrude_profile_selection_indexed(
         // unresolved unless its regions compose below.
         let mut unresolved_profile_group = false;
         let mut planar_source = None;
+        // Whether the stored rings contradict the regions of the transition.
+        let mut transition_refused = false;
+        // The loss of a profile that has the regions of the transition. The cap
+        // of the state after the Extrude can still replace these regions.
+        let mut transition_loss = None;
         let edit_result = (|| -> Result<(), CodecError> {
             'feature_edit: {
                 unresolved_profile_group = scope
@@ -1260,13 +1267,62 @@ fn bind_one_extrude_profile_selection_indexed(
                                 }
                                 _ => false,
                             };
-                        if use_merged {
+                        let checked = match &merged {
+                            ProfileRef::Planar(shown) if explicit_profiles.is_none() => {
+                                if use_merged {
+                                    transition_check::of_extrude(
+                                        shown,
+                                        unresolved_region_operand,
+                                        scope,
+                                        sketch,
+                                        curve_resolution,
+                                        scoped_resolution,
+                                    )?
+                                } else {
+                                    Checked::Refused
+                                }
+                            }
+                            _ if use_merged => Checked::Agrees,
+                            _ => Checked::Refused,
+                        };
+                        let shown = match checked {
+                            Checked::Agrees => Some(merged),
+                            Checked::Assumed(assumed) => {
+                                *inferred = true;
+                                transition_loss = Some(crate::loss::F3dLossCode::FeatureProfileTransitionRegionAssumed.note(format!(
+                                    "Feature {feature_id} takes its profile from the regions that its stored transition shows; no stored ring contradicts them, and not every stored ring closes with its stored pieces."
+                                )));
+                                Some(ProfileRef::Planar(assumed))
+                            }
+                            Checked::Unread => {
+                                *inferred = true;
+                                transition_loss = Some(crate::loss::F3dLossCode::FeatureProfileTransitionRegionAssumed.note(format!(
+                                    "Feature {feature_id} takes its profile from the regions that its stored transition shows; the reading of its stored rings reached a work cap, so they are not compared."
+                                )));
+                                Some(merged)
+                            }
+                            Checked::Stored(stored) => {
+                                scoped_resolution
+                                    .profile_work
+                                    .set_inferred_counts(inferred_before);
+                                scoped_resolution
+                                    .profile_work
+                                    .set_assumed_flags(assumed_before);
+                                *profile = ProfileRef::Planar(stored);
+                                break 'feature_edit;
+                            }
+                            Checked::Refused => {
+                                transition_refused = use_merged;
+                                None
+                            }
+                        };
+                        if let Some(shown) = shown {
                             let after = scoped_resolution.profile_work.inferred_counts();
                             scoped_resolution.profile_work.set_inferred_counts((
                                 inferred_before.0 + usize::from(after.0 > inferred_before.0),
                                 inferred_before.1 + usize::from(after.1 > inferred_before.1),
                             ));
-                            *profile = merged;
+                            *profile = shown;
                             break 'feature_edit;
                         }
                     }
@@ -1478,7 +1534,7 @@ fn bind_one_extrude_profile_selection_indexed(
                     PlanarProfileRef::Native(_) | PlanarProfileRef::SketchSelection { .. },
                 ),
                 _,
-            ) => true,
+            ) => !transition_refused,
             _ => false,
         };
         if needs_cap {
@@ -1532,6 +1588,7 @@ fn bind_one_extrude_profile_selection_indexed(
                     {
                         *profile = ProfileRef::Planar(selected);
                         *inferred = true;
+                        transition_loss = None;
                         losses.push(crate::loss::F3dLossCode::FeatureProfileArrangementRegionAssumed.note(
                             format!("Feature {feature_id} interprets its unresolved profile as bounded faces of the non-construction curve arrangement.")
                         ));
@@ -1543,6 +1600,7 @@ fn bind_one_extrude_profile_selection_indexed(
             }
         }
 
+        losses.extend(transition_loss);
         if let Some(whole) = divide_loop_regions(profile, sketches, &resolution, fast)? {
             let own = own_ring_profile(scope, curve_resolution, &resolution)?;
             if !own.is_some_and(|own| own_rings::states_loops(&own, &whole, sketches)) {
@@ -1561,7 +1619,15 @@ fn bind_one_extrude_profile_selection_indexed(
                 curve_resolution.curve_identities,
                 curve_resolution.sketch_entities,
             ),
-        ) {
+        )
+        .or_else(|| {
+            (transition_refused
+                && matches!(&*profile, ProfileRef::Planar(PlanarProfileRef::Native(_))))
+            .then(|| {
+                "its stored rings do not close, and the regions of its stored transition contradict them or cannot be compared with them"
+                    .to_owned()
+            })
+        }) {
             losses.push(
                 crate::loss::F3dLossCode::FeatureProfileRegionUnresolved.note(format!(
                     "Feature {feature_id} keeps its profile as a native pick within its Sketch: {reason}."
