@@ -179,7 +179,10 @@ pub(super) fn fill_identity_joint_origins(
                 .map(|(joint_origin, _)| joint_origin),
         );
     }
-    for scope in scopes {
+    for scope in scopes
+        .iter_mut()
+        .filter(|scope| scope.kind() == scope::DesignFeatureKind::JointOrigin)
+    {
         let Some(identity) = identity_origins.remove(&scope.byte_offset()) else {
             continue;
         };
@@ -190,8 +193,8 @@ pub(super) fn fill_identity_joint_origins(
         }
         if scope.joint_origin_transform() != Some(SketchPlacementMatrix::IDENTITY) {
             losses.push(F3dLossCode::AssemblyJointOriginIdentityMarkerDiscarded.note(format!(
-                "The placement carrier of JointOrigin record {} stores the identity marker, and another record stores a different matrix for the origin. The identity frame of the carrier is omitted.",
-                scope.record_index,
+                "The placement carrier of {} stores the identity marker, and another record stores a different matrix for the origin. The identity frame of the carrier is omitted.",
+                scope.id,
             )));
         }
     }

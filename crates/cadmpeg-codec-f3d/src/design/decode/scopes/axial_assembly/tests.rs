@@ -9,6 +9,7 @@ use crate::layout::{
     joint_origin_direct_carrier_369 as carrier, joint_origin_direct_carrier_v16 as counted,
     joint_origin_identity_carrier_v16 as identity, joint_origin_scope_carrier_separation,
 };
+use crate::loss::F3dLossCode;
 use crate::records::entity_header::SegmentType;
 use crate::records::feature::assembly::{
     DesignAssemblyAlignment, DesignAssemblyAlignmentForm, DesignAssemblyOperandFrame,
@@ -289,6 +290,14 @@ fn an_identity_carrier_fills_an_origin_that_no_joint_places_elsewhere() {
     let identity = SketchPlacementMatrix::IDENTITY;
     for (kind, named, transform, member, present, filled) in [
         (
+            DesignFeatureKind::AsBuilt,
+            ORIGIN,
+            moved,
+            None,
+            Some(identity),
+            true,
+        ),
+        (
             DesignFeatureKind::Assemble,
             ORIGIN,
             identity,
@@ -392,8 +401,9 @@ fn an_identity_carrier_fills_an_origin_that_no_joint_places_elsewhere() {
         fill_identity_joint_origins(&[], &mut scopes, identity_origins, &mut losses);
         let expected = if filled { Some(identity) } else { present };
         assert_eq!(scopes[1].joint_origin_transform(), expected);
-        let codes: Vec<_> = losses.iter().map(|note| note.code.local_code()).collect();
-        let discarded = [MARKER_LOSS_CODE];
-        assert_eq!(codes, discarded[usize::from(filled)..]);
+        let discarded = F3dLossCode::AssemblyJointOriginIdentityMarkerDiscarded.kind();
+        let expected_losses = usize::from(!filled);
+        assert_eq!(losses.len(), expected_losses);
+        assert!(losses.iter().all(|note| note.code == discarded));
     }
 }
