@@ -2146,6 +2146,8 @@ fn collect_body_appearances(
     }
     let stream_nodes = crate::design::decode::presentation::browser_node_guids(bytes, metadata)?;
     let nodes = &stream_nodes.named;
+    let scanned = crate::design::decode::body::scanned_browser_node_entities(bytes);
+    let is_node = |guid: &str| scanned.contains_key(guid) || stream_nodes.every.contains_key(guid);
     let mut unnamed_set = Vec::new();
     let mut owned = BTreeSet::new();
     for frame in crate::metastream::primary_record_frames(metadata, bytes.len())? {
@@ -2163,12 +2165,20 @@ fn collect_body_appearances(
                     out.owner_assumed.push(given.clone());
                 }
             }
+            // A record that is no browser node can have the members of one, and
+            // the body that it names then takes no appearance from this record.
+            out.stored.extend(
+                body_record_appearances(&record, &scanned)
+                    .into_iter()
+                    .filter(|given| !set.contains(given))
+                    .map(|(entity, _)| entity),
+            );
             let names_body = set.iter().any(|(entity, _)| *entity == frame.entity_id);
             out.set.extend(set);
             out.own
-                .extend(own_appearances(&record, nodes, frame.entity_id));
+                .extend(own_appearances(&record, nodes, is_node, frame.entity_id));
             let Some((visual, library)) = stored_appearance(&record) else {
-                if stores_unread_token(&record, nodes) {
+                if stores_unread_token(&record, is_node) {
                     out.stored.push(frame.entity_id);
                 }
                 continue;
@@ -2234,6 +2244,7 @@ fn preset_names_another_material(strings: &[(usize, String)], visual: usize) -> 
 fn own_appearances(
     strings: &[(usize, String)],
     nodes: &std::collections::HashMap<String, u64>,
+    is_node: impl Fn(&str) -> bool,
     entity: u64,
 ) -> Vec<(u64, occurrences::OwnAppearance)> {
     use occurrences::OwnAppearance;
@@ -2253,7 +2264,7 @@ fn own_appearances(
             Some(OwnAppearance::Set)
         }
         Some(_) => Some(OwnAppearance::Assumed),
-        None => stores_unread_token(strings, nodes).then_some(OwnAppearance::Assumed),
+        None => stores_unread_token(strings, is_node).then_some(OwnAppearance::Assumed),
     };
     let named = body_record_appearances(strings, nodes)
         .into_iter()
@@ -2364,12 +2375,8 @@ fn names_no_other_body(
 
 /// Whether a record in which [`stored_appearance`] finds no visual token
 /// stores one in a form that the decoder does not read.
-fn stores_unread_token(
-    strings: &[(usize, String)],
-    nodes: &std::collections::HashMap<String, u64>,
-) -> bool {
-    let is_token =
-        |value: &str| names_guid(value) && !nodes.contains_key(&value.to_ascii_lowercase());
+fn stores_unread_token(strings: &[(usize, String)], is_node: impl Fn(&str) -> bool) -> bool {
+    let is_token = |value: &str| names_guid(value) && !is_node(&value.to_ascii_lowercase());
     match named_physical_library(strings) {
         Some(library) => strings[library + 2..]
             .iter()

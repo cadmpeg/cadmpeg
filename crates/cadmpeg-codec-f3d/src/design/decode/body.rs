@@ -1873,6 +1873,70 @@ fn typed_browser_node_hidden_flags_from_parts(
     out
 }
 
+/// Map each browser-node GUID to its Design entity suffix.
+///
+/// The GUID is the stable join between browser presentation records; the
+/// adjacent entity suffix joins the node back to the Design body map.
+pub(crate) fn scanned_browser_node_entities(bytes: &[u8]) -> HashMap<String, u64> {
+    let mut entities = HashMap::new();
+    let mut ambiguous = std::collections::HashSet::new();
+    for record in scan_browser_node_identities(bytes) {
+        let key = record.guid.to_ascii_lowercase();
+        if let Some(previous) = entities.get(&key) {
+            if *previous != record.entity_suffix && !ambiguous.contains(&key) {
+                ambiguous.insert(key);
+            }
+        } else {
+            entities.insert(key, record.entity_suffix);
+        }
+    }
+    entities.retain(|guid, _| !ambiguous.contains(guid));
+    entities
+}
+
+#[derive(Debug)]
+struct ScannedBrowserNodeIdentity {
+    guid: String,
+    entity_suffix: u64,
+}
+
+fn scan_browser_node_identities(bytes: &[u8]) -> Vec<ScannedBrowserNodeIdentity> {
+    const GUID_CHARS: usize = 36;
+    const GUID_CHARS_U32: u32 = 36;
+    const GUID_BYTES: usize = GUID_CHARS * 2;
+    let mut out = Vec::new();
+    let mut at = 0usize;
+    while at + 4 + GUID_BYTES + 3 + 8 <= bytes.len() {
+        if View::u32_le_at(bytes, at) != Some(GUID_CHARS_U32)
+            || !is_utf16_guid(&bytes[at + 4..at + 4 + GUID_BYTES])
+        {
+            at += 1;
+            continue;
+        }
+        let flag_at = at + 4 + GUID_BYTES;
+        if bytes.get(flag_at + 1..flag_at + 3) == Some(&[0x01, 0x01]) {
+            if let (0 | 1, Some(member)) = (bytes[flag_at], View::u64_le_at(bytes, flag_at + 3)) {
+                let mut guid = String::new();
+                for pair in bytes[at + 4..at + 4 + GUID_BYTES].chunks_exact(2) {
+                    guid.push(char::from(pair[0]));
+                }
+                out.push(ScannedBrowserNodeIdentity {
+                    guid,
+                    entity_suffix: member,
+                });
+            }
+        }
+        at += 1;
+    }
+    out
+}
+
+fn is_utf16_guid(bytes: &[u8]) -> bool {
+    bytes
+        .chunks_exact(2)
+        .all(|pair| pair[1] == 0 && (pair[0].is_ascii_hexdigit() || pair[0] == b'-'))
+}
+
 #[cfg(test)]
 mod tests {
     use cadmpeg_core::decode::u64_from_index;
@@ -3160,6 +3224,16 @@ mod tests {
         };
         let selected = typed_browser_node_hidden_flags(&bytes, &metadata).unwrap();
         assert!(selected.get(&42).unwrap().hidden);
+    }
+
+    #[test]
+    fn scanned_browser_guids_drop_ambiguous_entities() {
+        const GUID: &str = "AAAAAAAA-BBBB-8CCC-9DDD-EEEEEEEEEEEE";
+        let mut bytes = Vec::new();
+        push_browser_node(&mut bytes, 100, GUID, false, 42);
+        push_browser_node(&mut bytes, 101, GUID, true, 43);
+        let entities = super::scanned_browser_node_entities(&bytes);
+        assert!(entities.is_empty());
     }
 
     #[test]

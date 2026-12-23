@@ -8,10 +8,11 @@ use cadmpeg_test_support::EditableDecodeResult;
 use super::decode;
 use crate::records::presentation::{APPEARANCE_LIBRARY_ID, PHYSICAL_MATERIAL_LIBRARY_ID};
 use crate::test_support::appearance_fixture::{
-    f3d_with_appearance_record, f3d_with_appearance_record_and_assets, f3d_with_body_libraries,
-    f3d_with_body_visual, f3d_with_body_visual_and_assets, f3d_with_material_appearance,
-    f3d_with_painted_face, f3d_with_unnamed_body, FaceEntry, MaterialAppearance, UnnamedBody,
-    BODY_VISUAL, BROWSER_NODE, EARLIER_BODY_PRESENTATION, FEATURE_APPEARANCE,
+    f3d_with_a_node_guid_after_the_material, f3d_with_appearance_record,
+    f3d_with_appearance_record_and_assets, f3d_with_body_libraries, f3d_with_body_visual,
+    f3d_with_body_visual_and_assets, f3d_with_material_appearance, f3d_with_painted_face,
+    f3d_with_unnamed_body, FaceEntry, MaterialAppearance, UnnamedBody, BODY_VISUAL, BROWSER_NODE,
+    EARLIER_BODY_PRESENTATION, FEATURE_APPEARANCE,
 };
 use crate::test_support::smbh_geometry_fixture::synthetic_geometry_smbh;
 
@@ -518,4 +519,35 @@ fn an_appearance_from_the_record_of_another_body_charges_the_assumption() {
         assert_eq!(owners, assumed, "{visual}");
         assert_eq!(body_appearance(bytes).0, [visual]);
     }
+}
+
+/// A GUID that a browser node, or a record with the members of one, stores is
+/// no visual token.
+#[test]
+fn a_node_guid_after_the_material_is_no_unread_token() {
+    for (node_type, nodes, unread) in [
+        (BROWSER_NODE, &[][..], 1),
+        (BROWSER_NODE, &[(1, 0)], 0),
+        (BROWSER_NODE, &[(0, 985)], 0),
+        (FEATURE_APPEARANCE, &[(1, 985)], 0),
+    ] {
+        let smbh = synthetic_geometry_smbh();
+        let bytes = f3d_with_a_node_guid_after_the_material(&smbh, node_type, nodes, None);
+        let (bound, charged, _) = body_appearance(bytes);
+        assert_eq!((bound, charged), (Vec::new(), unread), "{nodes:?}");
+    }
+}
+
+/// The GUID of the second record is that of a record that is no browser node,
+/// so the body that this record names takes no appearance.
+#[test]
+fn a_body_that_only_a_record_of_another_type_names_charges_an_unread_appearance() {
+    let bytes = f3d_with_a_node_guid_after_the_material(
+        &synthetic_geometry_smbh(),
+        FEATURE_APPEARANCE,
+        &[(1, 985)],
+        Some(OTHER_VISUAL),
+    );
+    let (bound, unread, _) = body_appearance(bytes);
+    assert_eq!((bound, unread), (Vec::new(), 1));
 }

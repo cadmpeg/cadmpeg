@@ -1412,6 +1412,33 @@ mod tests {
     }
 
     #[test]
+    fn a_browser_node_without_a_guid_of_the_usual_length_names_nothing() {
+        let mut bytes = Vec::new();
+        push_browser_node(
+            &mut bytes,
+            "256",
+            43,
+            "{AAAAAAAA-BBBB-8CCC-9DDD-EEEEEEEEEEEE}",
+            [0, 1, 1],
+        );
+        let base = Some(BROWSER_NODE_BASE_TYPE_GUID);
+        let version = BROWSER_NODE_TYPE_VERSION;
+        let meta = crate::metastream::MetaStream {
+            types: vec![design_type(
+                BROWSER_NODE_TYPE_GUID,
+                base,
+                version,
+                DESIGN_MODULE_FUSION,
+                vec![43],
+            )],
+            records: vec![primary_record(43, 0)],
+            secondary_records: Vec::new(),
+        };
+        let nodes = super::browser_node_guids(&bytes, &meta).unwrap();
+        assert!(nodes.named.is_empty() && nodes.every.is_empty());
+    }
+
+    #[test]
     fn typed_presentation_joins_its_exact_browser_node() {
         let guid = "AAAAAAAA-BBBB-CCCC-DDDD-EEEEEEEEEEEE";
         for suffixes in [1, 30] {
