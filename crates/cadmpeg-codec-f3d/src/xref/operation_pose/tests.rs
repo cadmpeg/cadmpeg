@@ -602,6 +602,7 @@ fn model() -> (cadmpeg_ir::CadIr, BTreeMap<String, OperationPose>) {
                 table_version: Some(1),
                 record: None,
                 overruled: false,
+                container_unconfirmed: false,
             },
         )]),
     )

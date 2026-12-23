@@ -139,6 +139,7 @@ fn projected_at(record: Rows, chain: &[Link], overruled: bool) -> (Vec<Transform
                     table_version: Some(1),
                     record: link.record_pose,
                     overruled: at == 0 && overruled,
+                    container_unconfirmed: false,
                 },
             );
         }
