@@ -105,13 +105,13 @@ pub(crate) fn project_occurrences(
             if !table.derived_references.is_empty() {
                 projection.losses.push(F3dLossCode::XrefOccurrenceUnplaced.note(format!(
                     "xref {}: member {} stays native because its occurrence placement did not decode; its occurrence and member subtree are omitted",
-                    reference.id, reference.relative_path.as_str()
+                    reference.id, table.message_name(reference.relative_path.as_str())
                 )));
                 continue;
             }
             projection.losses.push(F3dLossCode::XrefPlacementIdentityAssumed.note(format!(
                 "xref {}: member {} occurrence placement did not decode; it was placed at the identity without proof",
-                reference.id, reference.relative_path.as_str()
+                reference.id, table.message_name(reference.relative_path.as_str())
             )));
         }
         let owner = reference

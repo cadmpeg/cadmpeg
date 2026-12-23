@@ -25,7 +25,7 @@ fn edge_flange_wire_for_borrowed(mode: &str) -> serde_json::Value {
         "angle_owner_record_index":41, "width_mode":mode,
         "width_distance_owner_record_indices":owners,
         "width_distance_owner_record_indices_by_edge":owners_by_edge,
-        "settings_record_index":42, "bend_radius":0.25, "bend_radius_offset":50,
+        "settings_record_index":42, "thickness_copy":0.25, "thickness_copy_offset":50,
         "reference_side_code":4, "height_datum":"inner_faces", "bend_position":"adjacent"
     })
 }
@@ -76,7 +76,7 @@ fn hem_operand_indices_derive_from_groups_and_reject_wire_disagreement() {
         "edge_wrapper_record_index":1, "edge_group_record_index":2, "edge_operand_record_index":5,
         "aggregate_group_record_index":6, "aggregate_operand_record_index":9,
         "parameter_owners":{"kind":"gap_length", "gap_owner_record_index":10, "length_owner_record_index":11},
-        "settings_record_index":12, "bend_radius":0.25, "bend_radius_offset":100,
+        "settings_record_index":12, "thickness_copy":0.25, "thickness_copy_offset":100,
         "bend_position": "adjacent", "flipped": false
     });
     let mut flipped = wire.clone();
@@ -181,8 +181,8 @@ fn flange_selection_couples_single_edge_aggregate_and_preserves_multiple_operand
         "edge_wrapper_record_indices":[10], "edge_group_record_indices":[20], "edge_operand_record_indices":[23],
         "aggregate_group_record_index":30, "aggregate_operand_record_indices":[33],
         "height_owner_record_index":40, "angle_owner_record_index":41, "width_mode":"full_edge",
-        "width_distance_owner_record_indices":[], "settings_record_index":42, "bend_radius":0.25,
-        "bend_radius_offset":50, "reference_side_code":4, "height_datum":"inner_faces", "bend_position":"adjacent"
+        "width_distance_owner_record_indices":[], "settings_record_index":42, "thickness_copy":0.25,
+        "thickness_copy_offset":50, "reference_side_code":4, "height_datum":"inner_faces", "bend_position":"adjacent"
     });
     assert!(json::from_value::<DesignEdgeFlangeOperation>(wire.clone()).is_ok());
     for field in [
