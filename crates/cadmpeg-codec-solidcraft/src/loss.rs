@@ -103,6 +103,12 @@ pub(crate) enum SolidcraftLossCode {
     WriterProductMarkerOmitted,
     /// Occurrence transforms retain only the final captured position.
     WriterPositionHistoryBaked,
+    /// A suppressed occurrence, or an occurrence inside an omitted component, is left out.
+    WriterSuppressedOccurrenceOmitted,
+    /// A component that only suppressed occurrences reach is left out with its bodies and features.
+    WriterSuppressedComponentOmitted,
+    /// A `Joint` or `Place` feature that uses an omitted occurrence is left out.
+    WriterSuppressedOccurrenceFeatureOmitted,
 }
 
 impl SolidcraftLossCode {
@@ -149,6 +155,9 @@ impl SolidcraftLossCode {
         Self::WriterAssemblyMarkerOmitted,
         Self::WriterProductMarkerOmitted,
         Self::WriterPositionHistoryBaked,
+        Self::WriterSuppressedOccurrenceOmitted,
+        Self::WriterSuppressedComponentOmitted,
+        Self::WriterSuppressedOccurrenceFeatureOmitted,
     ];
 
     #[must_use]
@@ -195,6 +204,11 @@ impl SolidcraftLossCode {
             Self::WriterAssemblyMarkerOmitted => "writer.assembly-marker-omitted",
             Self::WriterProductMarkerOmitted => "writer.product-marker-omitted",
             Self::WriterPositionHistoryBaked => "writer.position-history-baked",
+            Self::WriterSuppressedOccurrenceOmitted => "writer.suppressed-occurrence-omitted",
+            Self::WriterSuppressedComponentOmitted => "writer.suppressed-component-omitted",
+            Self::WriterSuppressedOccurrenceFeatureOmitted => {
+                "writer.suppressed-occurrence-feature-omitted"
+            }
         }
     }
 
@@ -240,6 +254,9 @@ impl SolidcraftLossCode {
             | Self::WriterHistoryStepFallback
             | Self::WriterSketchTextOmitted
             | Self::WriterPositionHistoryBaked
+            | Self::WriterSuppressedOccurrenceOmitted
+            | Self::WriterSuppressedComponentOmitted
+            | Self::WriterSuppressedOccurrenceFeatureOmitted
             | Self::WriterTextParameterOmitted => Severity::Warning,
             Self::DocumentUnreadable => Severity::Error,
         }
@@ -266,7 +283,11 @@ impl SolidcraftLossCode {
             | Self::WriterAssemblyMarkerOmitted
             | Self::WriterProductMarkerOmitted
             | Self::WriterPositionHistoryBaked => LossTaxonomy::FeatureHistoryRetained,
-            Self::AssemblyJointUnresolved | Self::AssemblyOccurrenceUnplaced => {
+            Self::AssemblyJointUnresolved
+            | Self::AssemblyOccurrenceUnplaced
+            | Self::WriterSuppressedOccurrenceOmitted
+            | Self::WriterSuppressedComponentOmitted
+            | Self::WriterSuppressedOccurrenceFeatureOmitted => {
                 LossTaxonomy::AssemblyPlacementsNotTransferred
             }
             Self::AssemblyLinksUndecoded
@@ -383,6 +404,9 @@ mod tests {
                 "writer.assembly-marker-omitted",
                 "writer.product-marker-omitted",
                 "writer.position-history-baked",
+                "writer.suppressed-occurrence-omitted",
+                "writer.suppressed-component-omitted",
+                "writer.suppressed-occurrence-feature-omitted",
             ]
         );
     }
