@@ -4264,7 +4264,7 @@ A compact Sketch-point termination of an Extrude is tracked in DR-480.
 
 **Conflict.** None.
 
-**Note.** The offset from a construction plane moves the plane along its normal, and charges `feature.extrude-target-offset-assumed` where that normal is not the profile normal. The offset from a target that is not a construction plane or a planar face that crosses the profile normal is the native option `f3d:Side1Offset` or `f3d:Side2Offset`. The neutral direction takes the stored direction reversal, and the sign of a neutral target offset is relative to that direction. The same loss is charged for a nonzero offset that the neutral limit states where the target plane is not parallel to the profile plane, where the place of the start plane or the direction is unknown, and where the target plane, with or without its offset, does not lie ahead of the start.
+**Note.** The offset from a construction plane moves the plane along its normal, and charges `feature.extrude-target-offset-assumed` where that normal is not the profile normal. The offset from a target that is not a construction plane or a planar face that crosses the profile normal is the native option `f3d:Side1Offset` or `f3d:Side2Offset`. The neutral direction takes the stored direction reversal, and the sign of a neutral target offset is relative to that direction. The same loss is charged for a nonzero offset that the neutral limit states where the target plane is not parallel to the profile plane, where the start plane is not parallel to the profile plane, where its place or the direction is unknown, and where the target plane, with or without its offset, does not lie ahead of the start.
 
 ### DR-465. Matrix Scale prologue word
 
