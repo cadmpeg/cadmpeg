@@ -2,7 +2,7 @@
 //! Unique paired entity and object selection.
 
 use super::entity_record::CatiaEntityRecord;
-use super::{CatiaEntityReference, CatiaObjectRecord};
+use super::CatiaObjectRecord;
 use crate::unique_index::UniqueIndex;
 
 pub(crate) struct PairedRecords<'e, 'o> {
@@ -46,16 +46,5 @@ impl<'e, 'o> PairedRecords<'e, 'o> {
             && object.entity_id() == Some(identity)
             && object.entity_record() == Some(entity.id.as_str()))
         .then_some((entity, object))
-    }
-
-    pub(super) fn target(
-        &self,
-        graph: &str,
-        reference: &CatiaEntityReference,
-    ) -> Option<(&'e CatiaEntityRecord, &'o CatiaObjectRecord)> {
-        let pair = self.pair(graph, reference.entity_id())?;
-        (reference.entity() == Some(pair.0.id.as_str())
-            && reference.class_name() == pair.1.class_name())
-        .then_some(pair)
     }
 }
