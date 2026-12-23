@@ -1048,6 +1048,7 @@ mod tests {
     use crate::test_support::test_dump::{
         object_record_with_payload, scan_with_objects, set_identity,
     };
+    use crate::test_support::v2_annotation_payload;
     use crate::wire::Uuid;
     use cadmpeg_core::serde_erase::json;
     use cadmpeg_ir::document::CadIr;
@@ -1182,27 +1183,6 @@ mod tests {
         ));
     }
 
-    fn v2_annotation_payload(
-        kind: i32,
-        points: &[[f64; 2]],
-        user_text: &str,
-        default_text: &str,
-        user_positioned: bool,
-    ) -> Vec<u8> {
-        let mut bytes = vec![0x10];
-        bytes.extend(kind.to_le_bytes());
-        bytes.extend(plane());
-        bytes.extend((i32::try_from(points.len()).expect("fixture value fits i32")).to_le_bytes());
-        for point in points {
-            bytes.extend(point[0].to_le_bytes());
-            bytes.extend(point[1].to_le_bytes());
-        }
-        bytes.extend(utf16_bytes(user_text));
-        bytes.extend(utf16_bytes(default_text));
-        bytes.extend(i32::from(user_positioned).to_le_bytes());
-        bytes
-    }
-
     fn legacy_text_payload() -> Vec<u8> {
         legacy_text("legacy text", "legacy text")
     }
@@ -1234,7 +1214,7 @@ mod tests {
         use crate::test_support::test_dump as support;
         use cadmpeg_ir::codec::{Codec, DecodeOptions};
 
-        let mut v2_text = v2_annotation_payload(7, &[], "text", "default", false);
+        let mut v2_text = v2_annotation_payload(7, &plane(), &[], "text", "default", false);
         v2_text.extend(utf16_bytes("Witness Sans"));
         v2_text.extend(700_i32.to_le_bytes());
         v2_text.extend(12.5_f64.to_le_bytes());
@@ -1283,7 +1263,7 @@ mod tests {
             ),
             (
                 crate::dimensions::V2_ANNOTATION,
-                v2_annotation_payload(123, &[], "base", "default", false),
+                v2_annotation_payload(123, &plane(), &[], "base", "default", false),
                 "annotations",
                 "plane_origin",
             ),
@@ -1295,7 +1275,14 @@ mod tests {
             ),
             (
                 crate::dimensions::V2_LEADER,
-                v2_annotation_payload(6, &[[1.0, 2.0], [3.0, 4.0]], "leader", "default", false),
+                v2_annotation_payload(
+                    6,
+                    &plane(),
+                    &[[1.0, 2.0], [3.0, 4.0]],
+                    "leader",
+                    "default",
+                    false,
+                ),
                 "annotations",
                 "plane_origin",
             ),
@@ -1402,7 +1389,7 @@ mod tests {
 
     #[test]
     fn v2_text_and_leader_readers_preserve_subclass_fields_and_suffixes() {
-        let mut text = v2_annotation_payload(7, &[], "  text  ", "default", false);
+        let mut text = v2_annotation_payload(7, &plane(), &[], "  text  ", "default", false);
         text.extend(utf16_bytes("Witness Sans"));
         text.extend(700_i32.to_le_bytes());
         text.extend(12.5_f64.to_le_bytes());
@@ -1430,6 +1417,7 @@ mod tests {
 
         let mut leader = v2_annotation_payload(
             6,
+            &plane(),
             &[[1.0, 2.0], [3.0, 4.0], [5.0, 6.0]],
             "",
             " leader ",
@@ -1453,15 +1441,16 @@ mod tests {
 
     #[test]
     fn install_transfers_v2_text_leader_and_base_annotations() {
-        let mut text = v2_annotation_payload(7, &[], "  text  ", "default", false);
+        let mut text = v2_annotation_payload(7, &plane(), &[], "  text  ", "default", false);
         text.extend(utf16_bytes("Witness Sans"));
         text.extend(700_i32.to_le_bytes());
         text.extend(12.5_f64.to_le_bytes());
         text.extend([0xd1, 0xce]);
 
-        let leader = v2_annotation_payload(6, &[[1.0, 2.0], [3.0, 4.0]], "", " leader ", true);
-        let base = v2_annotation_payload(7, &[], "base", "unused", false);
-        let unknown_base = v2_annotation_payload(123, &[], "unknown", "unused", false);
+        let leader =
+            v2_annotation_payload(6, &plane(), &[[1.0, 2.0], [3.0, 4.0]], "", " leader ", true);
+        let base = v2_annotation_payload(7, &plane(), &[], "base", "unused", false);
+        let unknown_base = v2_annotation_payload(123, &plane(), &[], "unknown", "unused", false);
         let scan = scan_with_objects(&[
             object_record_with_payload(
                 ArchiveVersion::V5,
@@ -1681,7 +1670,7 @@ mod tests {
 
     #[test]
     fn duplicate_annotation_uuids_use_the_resolved_source_keys() {
-        let payload = v2_annotation_payload(7, &[], "first", "unused", false);
+        let payload = v2_annotation_payload(7, &plane(), &[], "first", "unused", false);
         let mut scan = scan_with_objects(&[
             object_record_with_payload(
                 ArchiveVersion::V5,
@@ -1960,6 +1949,25 @@ mod tests {
         ));
     }
 
+    /// Decodes a legacy annotation whose file unit is ten millimeters.
+    #[track_caller]
+    fn decode_legacy(
+        bytes: &[u8],
+        archive: ArchiveVersion,
+        expectation: &str,
+    ) -> crate::dimensions::LegacyAnnotation {
+        with_decode_context(bytes, |ctx| {
+            decode_legacy_annotation(
+                ctx,
+                bytes,
+                0..bytes.len(),
+                archive,
+                crate::test_support::millimeter_scale(10.0),
+            )
+        })
+        .expect(expectation)
+    }
+
     #[test]
     fn legacy_leader_reuses_dimension_annotation_grammar() {
         let mut common = 7_i32.to_le_bytes().to_vec();
@@ -1980,16 +1988,7 @@ mod tests {
         common.extend(12_i32.to_le_bytes());
         let inner = anonymous(3, &common);
         let bytes = anonymous(0, &inner);
-        let value = with_decode_context(&bytes, |ctx| {
-            decode_legacy_annotation(
-                ctx,
-                &bytes,
-                0..bytes.len(),
-                ArchiveVersion::V8,
-                crate::test_support::millimeter_scale(10.0),
-            )
-        })
-        .expect("valid legacy leader");
+        let value = decode_legacy(&bytes, ArchiveVersion::V8, "valid legacy leader");
         assert_eq!(value.rich_text, "leader");
         assert_eq!(value.user_text, "formula");
         assert_eq!(value.plane.origin.get(), [10.0, 35.0, 30.0]);
@@ -2013,16 +2012,7 @@ mod tests {
         bytes.extend(0_i32.to_le_bytes());
         bytes.extend((-1_i32).to_le_bytes());
         bytes.extend(1.5_f64.to_le_bytes());
-        let value = with_decode_context(&bytes, |ctx| {
-            decode_legacy_annotation(
-                ctx,
-                &bytes,
-                0..bytes.len(),
-                ArchiveVersion::V4,
-                crate::test_support::millimeter_scale(10.0),
-            )
-        })
-        .expect("valid direct legacy text");
+        let value = decode_legacy(&bytes, ArchiveVersion::V4, "valid direct legacy text");
         assert_eq!(value.rich_text, "legacy");
         assert_eq!(value.user_text, "legacy");
         assert_eq!(value.plane.origin.get(), [10.0, 35.0, 30.0]);

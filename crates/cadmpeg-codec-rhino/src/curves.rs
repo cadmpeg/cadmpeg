@@ -3157,6 +3157,23 @@ mod tests {
         assert_eq!(curve.control_points()[0], Point3::new(2.0, 0.0, 0.0));
     }
 
+    /// Scales a solved leaf curve by two in plane space.
+    #[track_caller]
+    fn doubled(geometry: SolvedCurveGeometry, expectation: &str) -> CurveGeometry {
+        let mut decoded = DecodedCurve::leaf(CurveGeometry::Solved(geometry), Diagnostics::new());
+        scale_decoded_curve(
+            &cadmpeg_core::decode::test_support::service_decode_context(),
+            &mut decoded,
+            crate::test_support::millimeter_scale(2.0),
+            17,
+        )
+        .expect(expectation);
+        let DecodedCurve::Leaf { geometry, .. } = decoded else {
+            panic!("a leaf stays a leaf");
+        };
+        geometry
+    }
+
     #[test]
     fn plane_space_circle_scaling_keeps_admitted_center_and_frame() {
         let center = FinitePoint3::new(Point3::new(1.0, 2.0, 3.0)).expect("finite center");
@@ -3165,21 +3182,8 @@ mod tests {
             OrthonormalFrame3::IDENTITY,
             PositiveLength::new(2.0).expect("positive radius"),
         );
-        let mut decoded = DecodedCurve::leaf(
-            CurveGeometry::Solved(SolvedCurveGeometry::Circle(circle)),
-            Diagnostics::new(),
-        );
-        scale_decoded_curve(
-            &cadmpeg_core::decode::test_support::service_decode_context(),
-            &mut decoded,
-            crate::test_support::millimeter_scale(2.0),
-            17,
-        )
-        .expect("scaled circle");
-        let DecodedCurve::Leaf {
-            geometry: CurveGeometry::Solved(SolvedCurveGeometry::Circle(circle)),
-            ..
-        } = decoded
+        let CurveGeometry::Solved(SolvedCurveGeometry::Circle(circle)) =
+            doubled(SolvedCurveGeometry::Circle(circle), "scaled circle")
         else {
             panic!("circle remains solved");
         };
@@ -3192,21 +3196,8 @@ mod tests {
     fn plane_space_line_scaling_keeps_admitted_origin_and_direction() {
         let origin = FinitePoint3::new(Point3::new(1.0, 2.0, 3.0)).expect("finite origin");
         let line = LineCurve::new(origin, UnitVector3::Z_AXIS);
-        let mut decoded = DecodedCurve::leaf(
-            CurveGeometry::Solved(SolvedCurveGeometry::Line(line)),
-            Diagnostics::new(),
-        );
-        scale_decoded_curve(
-            &cadmpeg_core::decode::test_support::service_decode_context(),
-            &mut decoded,
-            crate::test_support::millimeter_scale(2.0),
-            17,
-        )
-        .expect("scaled line");
-        let DecodedCurve::Leaf {
-            geometry: CurveGeometry::Solved(SolvedCurveGeometry::Line(line)),
-            ..
-        } = decoded
+        let CurveGeometry::Solved(SolvedCurveGeometry::Line(line)) =
+            doubled(SolvedCurveGeometry::Line(line), "scaled line")
         else {
             panic!("line remains solved");
         };
@@ -3218,22 +3209,10 @@ mod tests {
     fn plane_space_degenerate_scaling_keeps_admitted_point() {
         let point = FinitePoint3::new(Point3::new(1.0, 2.0, 3.0)).expect("finite point");
         let curve = DegenerateCurve::new(point);
-        let mut decoded = DecodedCurve::leaf(
-            CurveGeometry::Solved(SolvedCurveGeometry::Degenerate(curve)),
-            Diagnostics::new(),
-        );
-        scale_decoded_curve(
-            &cadmpeg_core::decode::test_support::service_decode_context(),
-            &mut decoded,
-            crate::test_support::millimeter_scale(2.0),
-            17,
-        )
-        .expect("scaled degenerate curve");
-        let DecodedCurve::Leaf {
-            geometry: CurveGeometry::Solved(SolvedCurveGeometry::Degenerate(curve)),
-            ..
-        } = decoded
-        else {
+        let CurveGeometry::Solved(SolvedCurveGeometry::Degenerate(curve)) = doubled(
+            SolvedCurveGeometry::Degenerate(curve),
+            "scaled degenerate curve",
+        ) else {
             panic!("degenerate curve remains solved");
         };
         assert_eq!(curve.point().get(), Point3::new(2.0, 4.0, 6.0));

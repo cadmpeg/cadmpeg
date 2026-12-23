@@ -4,11 +4,6 @@
 //! archive holds no `ON_SubD` object (§7.2.6); or, for a T-spline cage at
 //! archive version 50, as a mesh of the control net only.
 
-use std::io::Cursor;
-
-use cadmpeg_ir::codec::write::target::TargetRequest;
-use cadmpeg_ir::codec::write::{EncodeInput, Encoder};
-use cadmpeg_ir::codec::{Codec, DecodeOptions};
 use cadmpeg_ir::report::export::ExportReport;
 use cadmpeg_ir::topology::Color;
 use cadmpeg_ir::units::FinitePoint3;
@@ -16,8 +11,9 @@ use cadmpeg_ir::CadIr;
 use cadmpeg_test_support::cages::{push_cage, push_cage_body, CageBody};
 
 use super::planar_tetrahedron;
+use super::write_and_decode;
 use crate::test_support::{start_sharpness_cage, two_quad_cage};
-use crate::{RhinoArchiveVersion, RhinoCodec};
+use crate::RhinoArchiveVersion;
 
 fn write(ir: &CadIr, version: RhinoArchiveVersion) -> (ExportReport, CadIr) {
     let (report, decoded, _) = write_and_read(ir, version);
@@ -27,17 +23,7 @@ fn write(ir: &CadIr, version: RhinoArchiveVersion) -> (ExportReport, CadIr) {
 /// The export report, the decoded document, and the messages of the decode
 /// losses and notes.
 fn write_and_read(ir: &CadIr, version: RhinoArchiveVersion) -> (ExportReport, CadIr, Vec<String>) {
-    let mut bytes = Vec::new();
-    let report = RhinoCodec
-        .plan(
-            EncodeInput::new(ir, None)
-                .with_target(TargetRequest::Explicit(version.descriptor().id.as_str())),
-        )
-        .and_then(|plan| plan.write_to(&mut bytes))
-        .expect("the write succeeds");
-    let decoded = RhinoCodec
-        .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
-        .expect("the written archive decodes");
+    let (report, decoded) = write_and_decode(ir, version);
     let messages = decoded
         .report()
         .losses

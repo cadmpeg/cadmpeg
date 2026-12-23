@@ -1005,6 +1005,21 @@ mod tests {
         .expect("parse attribute userdata")
     }
 
+    /// Parses the one plugin userdata record that `descriptor` frames over
+    /// `payload` in a version 6 archive.
+    fn parse_v6(
+        payload: &[u8],
+        descriptor: fn(&[u8], Option<Uuid>) -> AttributeUserdataDescriptor,
+        warnings: &mut Diagnostics,
+    ) -> Option<super::MeshModifiers> {
+        parse_attribute_userdata(
+            payload,
+            &[descriptor(payload, Some(MESH_MODIFIER_PLUGIN))],
+            ArchiveVersion::V6,
+            warnings,
+        )
+    }
+
     fn descriptor(payload: &[u8], application_uuid: Option<Uuid>) -> AttributeUserdataDescriptor {
         descriptor_with_ids(
             0..payload.len(),
@@ -1133,12 +1148,7 @@ mod tests {
 
         let payload = v2_payload(&xml);
         let mut warnings = Diagnostics::new();
-        let modifiers = parse_attribute_userdata(
-            &payload,
-            &[descriptor(&payload, Some(MESH_MODIFIER_PLUGIN))],
-            ArchiveVersion::V6,
-            &mut warnings,
-        );
+        let modifiers = parse_v6(&payload, descriptor, &mut warnings);
         assert!(modifiers.is_none());
         assert!(warnings.messages().any(|warning| warning.contains(field)));
     }
@@ -1212,13 +1222,8 @@ mod tests {
     fn parses_v2_displacement_fields_and_sub_item() {
         let payload = v2_payload(XML);
         let mut warnings = Diagnostics::new();
-        let modifiers = parse_attribute_userdata(
-            &payload,
-            &[descriptor(&payload, Some(MESH_MODIFIER_PLUGIN))],
-            ArchiveVersion::V6,
-            &mut warnings,
-        )
-        .expect("displacement userdata");
+        let modifiers =
+            parse_v6(&payload, descriptor, &mut warnings).expect("displacement userdata");
         let displacement = modifiers.displacement.expect("displacement");
         assert_eq!(displacement.xml_version, 2);
         assert!(displacement.on);
@@ -1270,13 +1275,8 @@ mod tests {
     fn parses_v2_edge_softening_fields() {
         let payload = v2_payload(EDGE_SOFTENING_XML);
         let mut warnings = Diagnostics::new();
-        let modifiers = parse_attribute_userdata(
-            &payload,
-            &[edge_descriptor(&payload, Some(MESH_MODIFIER_PLUGIN))],
-            ArchiveVersion::V6,
-            &mut warnings,
-        )
-        .expect("edge-softening userdata");
+        let modifiers =
+            parse_v6(&payload, edge_descriptor, &mut warnings).expect("edge-softening userdata");
         let edge_softening = modifiers.edge_softening.expect("edge softening");
         assert_eq!(edge_softening.xml_version, 2);
         assert!(edge_softening.on);
@@ -1299,13 +1299,8 @@ mod tests {
 </EDGE-SOFTENING-OBJECT-DATA></XML>";
         let payload = v2_payload(xml);
         let mut warnings = Diagnostics::new();
-        let modifiers = parse_attribute_userdata(
-            &payload,
-            &[edge_descriptor(&payload, Some(MESH_MODIFIER_PLUGIN))],
-            ArchiveVersion::V6,
-            &mut warnings,
-        )
-        .expect("edge-softening userdata");
+        let modifiers =
+            parse_v6(&payload, edge_descriptor, &mut warnings).expect("edge-softening userdata");
         let edge_softening = modifiers.edge_softening.expect("edge softening");
         assert!(edge_softening.on);
         assert_eq!(edge_softening.softening.get(), 0.1);
@@ -1320,13 +1315,8 @@ mod tests {
     fn parses_v2_thickening_fields() {
         let payload = v2_payload(THICKENING_XML);
         let mut warnings = Diagnostics::new();
-        let modifiers = parse_attribute_userdata(
-            &payload,
-            &[thickening_descriptor(&payload, Some(MESH_MODIFIER_PLUGIN))],
-            ArchiveVersion::V6,
-            &mut warnings,
-        )
-        .expect("thickening userdata");
+        let modifiers =
+            parse_v6(&payload, thickening_descriptor, &mut warnings).expect("thickening userdata");
         let thickening = modifiers.thickening.expect("thickening");
         assert_eq!(thickening.xml_version, 2);
         assert!(thickening.on);
@@ -1351,13 +1341,8 @@ mod tests {
 </THICKENING-OBJECT-DATA></XML>";
         let payload = v2_payload(xml);
         let mut warnings = Diagnostics::new();
-        let modifiers = parse_attribute_userdata(
-            &payload,
-            &[thickening_descriptor(&payload, Some(MESH_MODIFIER_PLUGIN))],
-            ArchiveVersion::V6,
-            &mut warnings,
-        )
-        .expect("thickening userdata");
+        let modifiers =
+            parse_v6(&payload, thickening_descriptor, &mut warnings).expect("thickening userdata");
         let thickening = modifiers.thickening.expect("thickening");
         assert!(thickening.on);
         assert!(!thickening.options.solid);
@@ -1371,16 +1356,8 @@ mod tests {
     fn parses_v2_curve_piping_fields() {
         let payload = v2_payload(CURVE_PIPING_XML);
         let mut warnings = Diagnostics::new();
-        let modifiers = parse_attribute_userdata(
-            &payload,
-            &[curve_piping_descriptor(
-                &payload,
-                Some(MESH_MODIFIER_PLUGIN),
-            )],
-            ArchiveVersion::V6,
-            &mut warnings,
-        )
-        .expect("curve-piping userdata");
+        let modifiers = parse_v6(&payload, curve_piping_descriptor, &mut warnings)
+            .expect("curve-piping userdata");
         let curve_piping = modifiers.curve_piping.expect("curve piping");
         assert_eq!(curve_piping.xml_version, 2);
         assert!(curve_piping.on);
@@ -1404,16 +1381,8 @@ mod tests {
 </CURVE-PIPING-OBJECT-DATA></XML>";
         let payload = v2_payload(xml);
         let mut warnings = Diagnostics::new();
-        let modifiers = parse_attribute_userdata(
-            &payload,
-            &[curve_piping_descriptor(
-                &payload,
-                Some(MESH_MODIFIER_PLUGIN),
-            )],
-            ArchiveVersion::V6,
-            &mut warnings,
-        )
-        .expect("curve-piping userdata");
+        let modifiers = parse_v6(&payload, curve_piping_descriptor, &mut warnings)
+            .expect("curve-piping userdata");
         let curve_piping = modifiers.curve_piping.expect("curve piping");
         assert!(curve_piping.on);
         assert_eq!(curve_piping.radius.get(), 1.0);
@@ -1428,13 +1397,8 @@ mod tests {
     fn parses_v2_shut_lining_fields_and_ordered_curves() {
         let payload = v2_payload(SHUT_LINING_XML);
         let mut warnings = Diagnostics::new();
-        let modifiers = parse_attribute_userdata(
-            &payload,
-            &[shut_lining_descriptor(&payload, Some(MESH_MODIFIER_PLUGIN))],
-            ArchiveVersion::V6,
-            &mut warnings,
-        )
-        .expect("shut-lining userdata");
+        let modifiers = parse_v6(&payload, shut_lining_descriptor, &mut warnings)
+            .expect("shut-lining userdata");
         let shut_lining = modifiers.shut_lining.expect("shut lining");
         assert_eq!(shut_lining.xml_version, 2);
         assert!(shut_lining.on);
@@ -1475,13 +1439,8 @@ mod tests {
 </SHUT-LINING-OBJECT-DATA></XML>";
         let payload = v2_payload(xml);
         let mut warnings = Diagnostics::new();
-        let modifiers = parse_attribute_userdata(
-            &payload,
-            &[shut_lining_descriptor(&payload, Some(MESH_MODIFIER_PLUGIN))],
-            ArchiveVersion::V6,
-            &mut warnings,
-        )
-        .expect("shut-lining userdata");
+        let modifiers = parse_v6(&payload, shut_lining_descriptor, &mut warnings)
+            .expect("shut-lining userdata");
         let shut_lining = modifiers.shut_lining.expect("shut lining");
         assert!(!shut_lining.on);
         assert!(!shut_lining.options.faceted);

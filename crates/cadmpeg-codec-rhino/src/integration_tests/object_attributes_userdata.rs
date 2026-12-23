@@ -1,10 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Object-attributes class-userdata admission and retention contracts.
 
-use cadmpeg_test_support::EditableDecodeResult;
-
-use super::{assert_valid, decode};
-use crate::chunks::{ArchiveVersion, TCODE_CRC};
+use super::{assert_point_and_retention, assert_valid, decode_object, object_presentation};
+use crate::chunks::ArchiveVersion;
 use crate::test_support::test_archive as support;
 use crate::wire::Uuid;
 
@@ -13,43 +11,13 @@ const PER_OBJECT_APPLICATION: [u8; 16] = [
 ];
 
 fn object_record(archive: ArchiveVersion, userdata: &[u8], attributes: &[u8]) -> Vec<u8> {
-    let object_type = crate::test_support::test_dump::short_chunk(archive, 0x8200_0071, 1);
-    let mut uuid_body = crate::test_support::test_dump::POINT_CLASS.to_vec();
-    uuid_body.extend(crc32fast::hash(&crate::test_support::test_dump::POINT_CLASS).to_le_bytes());
-    let class_uuid = crate::test_support::test_dump::long_chunk(archive, 0x0002_fffb, &uuid_body);
-    let class_data = crate::test_support::test_dump::crc_chunk(
+    crate::test_support::test_dump::object_record_with_attribute_userdata(
         archive,
-        0x0002_fffc,
+        1,
+        crate::test_support::test_dump::POINT_CLASS,
         &support::point_payload([1.25, -2.5, 3.75]),
-    );
-    let class_end = crate::test_support::test_dump::short_chunk(archive, 0x8002_7fff, 0);
-    let class = crate::test_support::test_dump::long_chunk(
-        archive,
-        0x0002_7ffa,
-        &[class_uuid, class_data, class_end].concat(),
-    );
-    let attributes = crate::test_support::test_dump::crc_chunk(archive, 0x0200_8072, attributes);
-    let attribute_userdata = crate::test_support::test_dump::long_chunk(
-        archive,
-        0x0200_0073,
-        &[
-            userdata,
-            &crate::test_support::test_dump::short_chunk(archive, 0x8002_7fff, 0),
-        ]
-        .concat(),
-    );
-    let object_end = crate::test_support::test_dump::short_chunk(archive, 0x8200_007f, 0);
-    crate::test_support::test_dump::nested_crc_chunk(
-        archive,
-        0x2000_8070 | TCODE_CRC,
-        &[
-            object_type,
-            class,
-            attributes,
-            attribute_userdata,
-            object_end,
-        ]
-        .concat(),
+        attributes,
+        userdata,
     )
 }
 
@@ -128,38 +96,13 @@ fn malformed_payload(archive: ArchiveVersion) -> Vec<u8> {
     )
 }
 
-fn object_presentation(result: &EditableDecodeResult) -> &cadmpeg_ir::native::NativeRecord {
-    let arena = &result.ir().native.namespace_any("rhino").unwrap().arenas()["object_presentation"];
-    assert_eq!(arena.len(), 1);
-    &arena[0]
-}
-
-fn assert_point_and_retention(result: &EditableDecodeResult, record: &[u8]) {
-    assert_eq!(result.ir().geometry.points.len(), 1);
-    assert_eq!(
-        result.ir().geometry.points[0].position().get(),
-        cadmpeg_ir::math::Point3::new(1.25, -2.5, 3.75)
-    );
-    let presentation = object_presentation(result);
-    assert!(presentation.field("layer_index").is_some());
-    let retained = result
-        .source_fidelity()
-        .retained_record("rhino:object:record#000000")
-        .expect("object record is retained");
-    assert_eq!(retained.data(), Some(record));
-}
-
 #[test]
 fn current_per_object_mesh_userdata_reaches_object_presentation() {
     let archive = ArchiveVersion::V5;
     let attributes = crate::test_support::test_dump::tagged_attributes(&[], 0);
     let userdata = userdata(archive, &current_payload(archive));
     let record = object_record(archive, &userdata, &attributes);
-    let result = decode(support::archive_writer(
-        "50",
-        202_608_010,
-        std::slice::from_ref(&record),
-    ));
+    let result = decode_object(202_608_010, &record);
 
     assert_point_and_retention(&result, &record);
     let mesh = object_presentation(&result)
@@ -177,11 +120,7 @@ fn future_per_object_mesh_userdata_keeps_point_and_attributes() {
     let attributes = crate::test_support::test_dump::tagged_attributes(&[], 0);
     let userdata = userdata(archive, &future_payload(archive));
     let record = object_record(archive, &userdata, &attributes);
-    let result = decode(support::archive_writer(
-        "50",
-        202_608_010,
-        std::slice::from_ref(&record),
-    ));
+    let result = decode_object(202_608_010, &record);
 
     assert_point_and_retention(&result, &record);
     assert!(object_presentation(&result)
@@ -199,11 +138,7 @@ fn malformed_per_object_mesh_userdata_keeps_point_and_attributes() {
     let attributes = crate::test_support::test_dump::tagged_attributes(&[], 0);
     let userdata = userdata(archive, &malformed_payload(archive));
     let record = object_record(archive, &userdata, &attributes);
-    let result = decode(support::archive_writer(
-        "50",
-        202_608_010,
-        std::slice::from_ref(&record),
-    ));
+    let result = decode_object(202_608_010, &record);
 
     assert_point_and_retention(&result, &record);
     assert!(object_presentation(&result)
@@ -221,11 +156,7 @@ fn obsolete_custom_mesh_userdata_reaches_object_presentation() {
     let attributes = crate::test_support::test_dump::tagged_attributes(&[], 0);
     let userdata = obsolete_custom_mesh_userdata(archive, &obsolete_custom_mesh_payload(archive));
     let record = object_record(archive, &userdata, &attributes);
-    let result = decode(support::archive_writer(
-        "50",
-        2_348_836_140,
-        std::slice::from_ref(&record),
-    ));
+    let result = decode_object(2_348_836_140, &record);
 
     assert_point_and_retention(&result, &record);
     let mesh = object_presentation(&result)
@@ -244,11 +175,7 @@ fn malformed_obsolete_custom_mesh_userdata_keeps_point_and_attributes() {
     let attributes = crate::test_support::test_dump::tagged_attributes(&[], 0);
     let userdata = obsolete_custom_mesh_userdata(archive, &[7, 2]);
     let record = object_record(archive, &userdata, &attributes);
-    let result = decode(support::archive_writer(
-        "50",
-        2_348_836_140,
-        std::slice::from_ref(&record),
-    ));
+    let result = decode_object(2_348_836_140, &record);
 
     assert_point_and_retention(&result, &record);
     assert!(object_presentation(&result)

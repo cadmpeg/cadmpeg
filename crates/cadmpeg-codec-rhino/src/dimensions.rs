@@ -1508,6 +1508,7 @@ pub(crate) mod tests {
     use crate::objects::UserdataDescriptor;
     use crate::settings::MillimeterScale;
     use crate::test_support::test_dump::{crc_chunk, utf16_bytes};
+    use crate::test_support::{push_counted_points, v2_annotation_payload};
     use crate::wire::Uuid;
     use cadmpeg_ir::scalar::{FiniteReal, PositiveReal};
 
@@ -1611,17 +1612,14 @@ pub(crate) mod tests {
         user_positioned: bool,
         angular: Option<(f64, f64)>,
     ) -> Vec<u8> {
-        let mut bytes = vec![0x10];
-        bytes.extend(kind.to_le_bytes());
-        bytes.extend(plane());
-        bytes.extend((i32::try_from(points.len()).expect("fixture value fits i32")).to_le_bytes());
-        for point in points {
-            bytes.extend(point[0].to_le_bytes());
-            bytes.extend(point[1].to_le_bytes());
-        }
-        bytes.extend(utf16_bytes(user_text));
-        bytes.extend(utf16_bytes(default_text));
-        bytes.extend(i32::from(user_positioned).to_le_bytes());
+        let mut bytes = v2_annotation_payload(
+            kind,
+            &plane(),
+            points,
+            user_text,
+            default_text,
+            user_positioned,
+        );
         if let Some((angle, radius)) = angular {
             bytes.extend(angle.to_le_bytes());
             bytes.extend(radius.to_le_bytes());
@@ -1734,15 +1732,16 @@ pub(crate) mod tests {
         assert_eq!(angular.user_text_point.get(), [4.0, 6.0]);
     }
 
-    #[test]
-    fn v2_angular_reader_rejects_nonpositive_stored_values() {
+    /// The version 2 angular reader refuses the stored angle and radius.
+    #[track_caller]
+    fn assert_v2_angular_refused(angle: f64, radius: f64) {
         let bytes = v2_payload(
             3,
             &[[1.0, 0.0], [0.0, 1.0]],
             "angle",
             "default",
             false,
-            Some((0.0, 9.5)),
+            Some((angle, radius)),
         );
         assert!(test_decode(
             &bytes,
@@ -1755,23 +1754,13 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn v2_angular_reader_rejects_nonpositive_stored_values() {
+        assert_v2_angular_refused(0.0, 9.5);
+    }
+
+    #[test]
     fn v2_angular_reader_enforces_source_upper_bound() {
-        let bytes = v2_payload(
-            3,
-            &[[1.0, 0.0], [0.0, 1.0]],
-            "angle",
-            "default",
-            false,
-            Some((V2_REALLY_BIG_NUMBER.next_up(), 9.5)),
-        );
-        assert!(test_decode(
-            &bytes,
-            V2_ANGULAR,
-            0..bytes.len(),
-            MillimeterScale::IDENTITY,
-            ArchiveVersion::V4,
-        )
-        .is_err());
+        assert_v2_angular_refused(V2_REALLY_BIG_NUMBER.next_up(), 9.5);
     }
 
     #[test]
@@ -1904,12 +1893,7 @@ pub(crate) mod tests {
         let mut annotation = kind.to_le_bytes().to_vec();
         annotation.extend(0_i32.to_le_bytes());
         annotation.extend(plane());
-        annotation
-            .extend((i32::try_from(points.len()).expect("fixture value fits i32")).to_le_bytes());
-        for point in points {
-            annotation.extend(point[0].to_le_bytes());
-            annotation.extend(point[1].to_le_bytes());
-        }
+        push_counted_points(&mut annotation, points);
         annotation.extend(utf16_bytes("<>"));
         annotation.extend(1_i32.to_le_bytes());
         annotation.extend(4_i32.to_le_bytes());
@@ -1935,11 +1919,7 @@ pub(crate) mod tests {
         bytes.extend(kind.to_le_bytes());
         bytes.extend(0_i32.to_le_bytes());
         bytes.extend(plane());
-        bytes.extend((i32::try_from(points.len()).expect("fixture value fits i32")).to_le_bytes());
-        for point in points {
-            bytes.extend(point[0].to_le_bytes());
-            bytes.extend(point[1].to_le_bytes());
-        }
+        push_counted_points(&mut bytes, points);
         bytes.extend(utf16_bytes("<>"));
         bytes.extend(0_i32.to_le_bytes());
         bytes.extend(4_i32.to_le_bytes());

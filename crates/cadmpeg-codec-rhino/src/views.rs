@@ -1825,6 +1825,7 @@ mod tests {
         anonymous_chunk, class_userdata_v2_with_direct_payload, crc_chunk, crc_chunk_excluding,
         file_reference, long_chunk, point, short_chunk, utf16_bytes,
     };
+    use crate::test_support::viewport_prefix;
     use cadmpeg_core::serde_erase::json;
     use cadmpeg_ir::scalar::Fraction;
 
@@ -1960,24 +1961,15 @@ mod tests {
         charge
     }
 
-    #[test]
-    fn an_unbound_view_list_is_given_up_and_retained() {
-        let scan = view_scan(super::NAMED_VIEWS, false);
-        let installed = install_views(&scan);
-        assert_eq!(installed.opaque_records.len(), 1);
-        let charge = assert_given_up(
-            &installed.losses,
-            &installed.given_up,
-            "table-record",
-            installed.opaque_records[0].record.range.start,
-            cadmpeg_ir::unknown::part::Cause::Undecoded,
-        );
-        assert!(charge.message.contains("no physical millimetre binding"));
-    }
-
-    #[test]
-    fn malformed_named_view_list_install_reports_and_retains_the_list() {
-        let scan = view_scan(super::NAMED_VIEWS, true);
+    /// Installs one view list of `typecode`, which the install gives up as a
+    /// table record and retains. Returns the charge of the given-up part.
+    #[track_caller]
+    fn assert_list_given_up(
+        typecode: u32,
+        bound: bool,
+        cause: cadmpeg_ir::unknown::part::Cause,
+    ) -> cadmpeg_ir::report::loss::LossNote {
+        let scan = view_scan(typecode, bound);
         let installed = install_views(&scan);
         assert_eq!(installed.opaque_records.len(), 1);
         assert_given_up(
@@ -1985,6 +1977,41 @@ mod tests {
             &installed.given_up,
             "table-record",
             installed.opaque_records[0].record.range.start,
+            cause,
+        )
+    }
+
+    /// Parses `body` as a named-view list record with an identity scale.
+    fn parse_named_list(
+        body: &[u8],
+        archive: ArchiveVersion,
+    ) -> Result<super::ParsedList, cadmpeg_core::CodecError> {
+        let record = Record::long(super::NAMED_VIEWS, 0..body.len(), 0..body.len());
+        super::parse_list(
+            &cadmpeg_core::decode::test_support::service_decode_context(),
+            body,
+            &record,
+            archive,
+            crate::settings::MillimeterScale::IDENTITY,
+            super::ViewListKind::Named,
+        )
+    }
+
+    #[test]
+    fn an_unbound_view_list_is_given_up_and_retained() {
+        let charge = assert_list_given_up(
+            super::NAMED_VIEWS,
+            false,
+            cadmpeg_ir::unknown::part::Cause::Undecoded,
+        );
+        assert!(charge.message.contains("no physical millimetre binding"));
+    }
+
+    #[test]
+    fn malformed_named_view_list_install_reports_and_retains_the_list() {
+        assert_list_given_up(
+            super::NAMED_VIEWS,
+            true,
             cadmpeg_ir::unknown::part::Cause::Unreadable,
         );
     }
@@ -1992,16 +2019,8 @@ mod tests {
     #[test]
     fn malformed_view_list_is_given_up() {
         let bytes = [0_u8];
-        let record = Record::long(super::NAMED_VIEWS, 0..bytes.len(), 0..bytes.len());
-        let (views, losses, given_up) = super::parse_list(
-            &cadmpeg_core::decode::test_support::service_decode_context(),
-            &bytes,
-            &record,
-            ArchiveVersion::V5,
-            crate::settings::MillimeterScale::IDENTITY,
-            super::ViewListKind::Named,
-        )
-        .expect("parse list");
+        let (views, losses, given_up) =
+            parse_named_list(&bytes, ArchiveVersion::V5).expect("parse list");
         assert!(views.is_empty());
         assert_given_up(
             &losses,
@@ -2014,14 +2033,9 @@ mod tests {
 
     #[test]
     fn malformed_named_cplane_install_reports_and_retains_the_list() {
-        let scan = view_scan(super::NAMED_CPLANES, true);
-        let installed = install_views(&scan);
-        assert_eq!(installed.opaque_records.len(), 1);
-        assert_given_up(
-            &installed.losses,
-            &installed.given_up,
-            "table-record",
-            installed.opaque_records[0].record.range.start,
+        assert_list_given_up(
+            super::NAMED_CPLANES,
+            true,
             cadmpeg_ir::unknown::part::Cause::Unreadable,
         );
     }
@@ -2206,33 +2220,7 @@ mod tests {
     }
 
     fn viewport() -> Vec<u8> {
-        let mut bytes = vec![0x15];
-        for value in [1_i32, 1, 1, 2] {
-            bytes.extend(value.to_le_bytes());
-        }
-        point(&mut bytes, [1.0, 2.0, 3.0]);
-        for vector in [
-            [0.0, 0.0, -1.0],
-            [0.0, 1.0, 0.0],
-            [1.0, 0.0, 0.0],
-            [0.0, 1.0, 0.0],
-            [0.0, 0.0, 1.0],
-        ] {
-            point(&mut bytes, vector);
-        }
-        for value in [-2.0_f64, 2.0, -1.0, 1.0, 0.1, 100.0] {
-            bytes.extend(value.to_le_bytes());
-        }
-        for value in [0_i32, 1920, 1080, 0, 0, 1] {
-            bytes.extend(value.to_le_bytes());
-        }
-        bytes.extend([0x11; 16]);
-        bytes.extend([1, 0, 1, 0, 1]);
-        point(&mut bytes, [4.0, 5.0, 6.0]);
-        bytes.push(1);
-        for value in [1.0_f64, 2.0, 3.0] {
-            bytes.extend(value.to_le_bytes());
-        }
+        let mut bytes = viewport_prefix([0, 1920, 1080, 0, 0, 1]);
         bytes.extend([0xfa, 0xfb, 0xfc]);
         bytes
     }
@@ -2299,11 +2287,13 @@ mod tests {
         assert_eq!(json["right"], 0.9);
     }
 
-    #[test]
-    fn window_position_defaults_pairs_with_nan_coordinates() {
+    /// A version 1.0 window position that stores `coordinates` reads as the
+    /// whole window.
+    #[track_caller]
+    fn assert_window_position_is_whole(coordinates: [f64; 4]) {
         let mut body = vec![0x10];
         body.extend(0_i32.to_le_bytes());
-        for value in [f64::NAN, 0.8, 0.2, f64::NAN] {
+        for value in coordinates {
             body.extend(value.to_le_bytes());
         }
         let value = parse_window_position(&body, 0..body.len()).expect("window position");
@@ -2314,22 +2304,18 @@ mod tests {
     }
 
     #[test]
+    fn window_position_defaults_pairs_with_nan_coordinates() {
+        assert_window_position_is_whole([f64::NAN, 0.8, 0.2, f64::NAN]);
+    }
+
+    #[test]
     fn window_position_repairs_infinite_coordinates_before_storage() {
-        let mut body = vec![0x10];
-        body.extend(0_i32.to_le_bytes());
-        for value in [
+        assert_window_position_is_whole([
             f64::NEG_INFINITY,
             f64::INFINITY,
             f64::INFINITY,
             f64::NEG_INFINITY,
-        ] {
-            body.extend(value.to_le_bytes());
-        }
-        let value = parse_window_position(&body, 0..body.len()).expect("window position");
-        assert_eq!(
-            [value.left, value.right, value.top, value.bottom].map(Fraction::get),
-            [0.0, 1.0, 0.0, 1.0]
-        );
+        ]);
     }
 
     #[test]
@@ -2404,17 +2390,7 @@ mod tests {
         let view = long_chunk(archive, super::VIEW_RECORD, &[0]);
         let mut body = 1_i32.to_le_bytes().to_vec();
         body.extend(view);
-        let record = Record::long(super::NAMED_VIEWS, 0..body.len(), 0..body.len());
-
-        let (views, losses, given_up) = parse_list(
-            &cadmpeg_core::decode::test_support::service_decode_context(),
-            &body,
-            &record,
-            archive,
-            crate::settings::MillimeterScale::IDENTITY,
-            ViewListKind::Named,
-        )
-        .expect("view list");
+        let (views, losses, given_up) = parse_named_list(&body, archive).expect("view list");
         assert!(views.is_empty());
         assert!(given_up.is_empty());
         assert_eq!(losses.len(), 1, "{losses:?}");
@@ -2437,16 +2413,7 @@ mod tests {
         let child = crc_chunk(archive, NAMED_CPLANES, &[0]);
         let mut body = 1_i32.to_le_bytes().to_vec();
         body.extend(child);
-        let record = Record::long(super::NAMED_VIEWS, 0..body.len(), 0..body.len());
-        let (views, losses, given_up) = parse_list(
-            &cadmpeg_core::decode::test_support::service_decode_context(),
-            &body,
-            &record,
-            archive,
-            crate::settings::MillimeterScale::IDENTITY,
-            ViewListKind::Named,
-        )
-        .expect("view list");
+        let (views, losses, given_up) = parse_named_list(&body, archive).expect("view list");
         assert!(views.is_empty());
         let charge = assert_given_up(
             &losses,
@@ -2464,16 +2431,7 @@ mod tests {
         let view = crc_chunk(archive, super::VIEW_RECORD, &[0]);
         let mut body = 1_i32.to_le_bytes().to_vec();
         body.extend(view);
-        let record = Record::long(super::NAMED_VIEWS, 0..body.len(), 0..body.len());
-        let (views, losses, given_up) = parse_list(
-            &cadmpeg_core::decode::test_support::service_decode_context(),
-            &body,
-            &record,
-            archive,
-            crate::settings::MillimeterScale::IDENTITY,
-            ViewListKind::Named,
-        )
-        .expect("view list");
+        let (views, losses, given_up) = parse_named_list(&body, archive).expect("view list");
         assert!(views.is_empty());
         let charge = assert_given_up(
             &losses,
@@ -2500,17 +2458,7 @@ mod tests {
         view[crc_offset] ^= 1;
         let mut body = 1_i32.to_le_bytes().to_vec();
         body.extend(view);
-        let record = Record::long(super::NAMED_VIEWS, 0..body.len(), 0..body.len());
-
-        let (views, losses, _) = parse_list(
-            &cadmpeg_core::decode::test_support::service_decode_context(),
-            &body,
-            &record,
-            archive,
-            crate::settings::MillimeterScale::IDENTITY,
-            ViewListKind::Named,
-        )
-        .expect("view list");
+        let (views, losses, _) = parse_named_list(&body, archive).expect("view list");
         assert_eq!(views.len(), 1);
         assert_eq!(losses.len(), 1);
         assert_eq!(
@@ -2545,17 +2493,7 @@ mod tests {
         );
         let mut body = 1_i32.to_le_bytes().to_vec();
         body.extend(view);
-        let record = Record::long(super::NAMED_VIEWS, 0..body.len(), 0..body.len());
-
-        let (views, losses, _) = parse_list(
-            &cadmpeg_core::decode::test_support::service_decode_context(),
-            &body,
-            &record,
-            archive,
-            crate::settings::MillimeterScale::IDENTITY,
-            ViewListKind::Named,
-        )
-        .expect("view list");
+        let (views, losses, _) = parse_named_list(&body, archive).expect("view list");
         assert_eq!(views.len(), 1);
         assert_eq!(losses.len(), 1);
         assert_eq!(
@@ -2587,17 +2525,7 @@ mod tests {
         );
         let mut body = 1_i32.to_le_bytes().to_vec();
         body.extend(view);
-        let record = Record::long(super::NAMED_VIEWS, 0..body.len(), 0..body.len());
-
-        let (views, losses, _) = parse_list(
-            &cadmpeg_core::decode::test_support::service_decode_context(),
-            &body,
-            &record,
-            archive,
-            crate::settings::MillimeterScale::IDENTITY,
-            ViewListKind::Named,
-        )
-        .expect("view list");
+        let (views, losses, _) = parse_named_list(&body, archive).expect("view list");
         assert_eq!(views.len(), 1);
         assert!(losses.is_empty());
         assert_eq!(views[0].children.len(), 1);
@@ -2789,16 +2717,7 @@ mod tests {
 
         let mut body = 1_i32.to_le_bytes().to_vec();
         body.extend(make_view(&attributes));
-        let record = Record::long(super::NAMED_VIEWS, 0..body.len(), 0..body.len());
-        let (views, losses, _) = parse_list(
-            &cadmpeg_core::decode::test_support::service_decode_context(),
-            &body,
-            &record,
-            archive,
-            crate::settings::MillimeterScale::IDENTITY,
-            ViewListKind::Named,
-        )
-        .expect("view list");
+        let (views, losses, _) = parse_named_list(&body, archive).expect("view list");
         assert_eq!(views.len(), 1);
         assert!(losses.is_empty());
 
@@ -3014,16 +2933,7 @@ mod tests {
 
         let mut body = 1_i32.to_le_bytes().to_vec();
         body.extend(make_view(&viewport_userdata));
-        let record = Record::long(super::NAMED_VIEWS, 0..body.len(), 0..body.len());
-        let (views, losses, _) = parse_list(
-            &cadmpeg_core::decode::test_support::service_decode_context(),
-            &body,
-            &record,
-            archive,
-            crate::settings::MillimeterScale::IDENTITY,
-            ViewListKind::Named,
-        )
-        .expect("view list");
+        let (views, losses, _) = parse_named_list(&body, archive).expect("view list");
         assert_eq!(views.len(), 1);
         assert_eq!(losses.len(), 1);
         assert_eq!(

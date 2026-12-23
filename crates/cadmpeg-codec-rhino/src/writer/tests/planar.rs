@@ -5,18 +5,13 @@ use super::adjacent_quad_sheet;
 use super::assert_planar_sheet_round_trip;
 use super::planar_tetrahedron;
 use super::polygon_sheet;
-use cadmpeg_ir::codec::write::target::TargetRequest;
-use cadmpeg_ir::codec::write::EncodeInput;
-use std::io::Cursor;
-
-use cadmpeg_ir::codec::write::Encoder;
-use cadmpeg_ir::codec::{Codec, DecodeOptions};
 
 use cadmpeg_ir::ids::PointId;
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::topology::Point;
 
-use crate::{RhinoArchiveVersion, RhinoCodec};
+use super::write_and_decode;
+use crate::RhinoArchiveVersion;
 
 #[test]
 fn planar_triangle_sheet_round_trips_connected_topology() {
@@ -58,17 +53,7 @@ fn planar_sheet_round_trips_object_attributes() {
         RhinoArchiveVersion::V7,
         RhinoArchiveVersion::V8,
     ] {
-        let mut bytes = Vec::new();
-        RhinoCodec
-            .plan(
-                EncodeInput::new(&ir, None)
-                    .with_target(TargetRequest::Explicit(version.descriptor().id.as_str())),
-            )
-            .and_then(|plan| plan.write_to(&mut bytes))
-            .expect("required invariant");
-        let decoded = RhinoCodec
-            .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
-            .expect("required invariant");
+        let (_, decoded) = write_and_decode(&ir, version);
         let body = &decoded.ir().geometry.bodies[0];
         assert_eq!(body.name.as_deref(), Some("named sheet"), "{version:?}");
         assert_eq!(body.color, ir.geometry.bodies[0].color, "{version:?}");
@@ -105,17 +90,7 @@ fn adjacent_planar_faces_round_trip_shared_edge_and_domains() {
         RhinoArchiveVersion::V7,
         RhinoArchiveVersion::V8,
     ] {
-        let mut bytes = Vec::new();
-        RhinoCodec
-            .plan(
-                EncodeInput::new(&ir, None)
-                    .with_target(TargetRequest::Explicit(version.descriptor().id.as_str())),
-            )
-            .and_then(|plan| plan.write_to(&mut bytes))
-            .expect("required invariant");
-        let decoded = RhinoCodec
-            .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
-            .expect("required invariant");
+        let (_, decoded) = write_and_decode(&ir, version);
         assert_eq!(decoded.ir().geometry.bodies.len(), 1, "{version:?}");
         assert_eq!(
             decoded.ir().geometry.bodies[0].kind,
@@ -248,17 +223,7 @@ fn planar_tetrahedron_round_trips_as_closed_solid() {
         RhinoArchiveVersion::V7,
         RhinoArchiveVersion::V8,
     ] {
-        let mut bytes = Vec::new();
-        RhinoCodec
-            .plan(
-                EncodeInput::new(&ir, None)
-                    .with_target(TargetRequest::Explicit(version.descriptor().id.as_str())),
-            )
-            .and_then(|plan| plan.write_to(&mut bytes))
-            .expect("required invariant");
-        let decoded = RhinoCodec
-            .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
-            .expect("required invariant");
+        let (_, decoded) = write_and_decode(&ir, version);
         assert_eq!(decoded.ir().geometry.bodies.len(), 1, "{version:?}");
         assert_eq!(
             decoded.ir().geometry.bodies[0].kind,
@@ -324,17 +289,7 @@ fn multiple_brep_objects_round_trip_in_one_archive() {
         RhinoArchiveVersion::V7,
         RhinoArchiveVersion::V8,
     ] {
-        let mut bytes = Vec::new();
-        RhinoCodec
-            .plan(
-                EncodeInput::new(&ir, None)
-                    .with_target(TargetRequest::Explicit(version.descriptor().id.as_str())),
-            )
-            .and_then(|plan| plan.write_to(&mut bytes))
-            .expect("required invariant");
-        let decoded = RhinoCodec
-            .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
-            .expect("required invariant");
+        let (_, decoded) = write_and_decode(&ir, version);
         assert!(
             decoded
                 .report()
@@ -405,17 +360,7 @@ fn brep_and_free_geometry_round_trip_in_one_archive() {
         RhinoArchiveVersion::V7,
         RhinoArchiveVersion::V8,
     ] {
-        let mut bytes = Vec::new();
-        RhinoCodec
-            .plan(
-                EncodeInput::new(&ir, None)
-                    .with_target(TargetRequest::Explicit(version.descriptor().id.as_str())),
-            )
-            .and_then(|plan| plan.write_to(&mut bytes))
-            .expect("required invariant");
-        let decoded = RhinoCodec
-            .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
-            .expect("required invariant");
+        let (_, decoded) = write_and_decode(&ir, version);
         assert_eq!(decoded.ir().geometry.bodies.len(), 2, "{version:?}");
         assert!(decoded
             .ir()

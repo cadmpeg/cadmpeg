@@ -9,7 +9,7 @@ use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::transform::Transform;
 use std::io::Cursor;
 
-fn object(kind: i64, class: [u8; 16], id: [u8; 16], payload: &[u8]) -> Vec<u8> {
+pub(super) fn object(kind: i64, class: [u8; 16], id: [u8; 16], payload: &[u8]) -> Vec<u8> {
     let archive = ArchiveVersion::V8;
     let mut attributes = bytes::tagged_attributes(&[], 0);
     attributes[1..17].copy_from_slice(&id);

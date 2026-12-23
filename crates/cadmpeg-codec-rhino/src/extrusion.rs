@@ -1004,9 +1004,9 @@ pub(crate) mod tests {
     use crate::layout::long_chunk_header_wide as long_wide;
     use crate::layout::uuid_wire_form as uuid_wire;
     use crate::loss::Diagnostics;
-    use crate::objects::ClassUserdata;
     use crate::objects::UserdataDescriptor;
     use crate::settings::MillimeterScale;
+    use crate::test_support::class_userdata;
     use crate::test_support::test_dump::{
         crc_chunk, crc_chunk_excluding, long_chunk, push_f64, push_i32,
     };
@@ -1039,6 +1039,45 @@ pub(crate) mod tests {
                 },
                 &[],
                 mesh_budget,
+            )
+        })
+    }
+
+    /// Decodes all of `bytes` as a version 5 extrusion at file units.
+    fn decode_v5_whole(
+        bytes: &[u8],
+        mesh_budget: &mut crate::mesh::MeshBudget,
+    ) -> Result<super::DecodedExtrusion, GeometryError> {
+        decode(
+            bytes,
+            0..bytes.len(),
+            ArchiveVersion::V5,
+            None,
+            MillimeterScale::IDENTITY,
+            mesh_budget,
+        )
+    }
+
+    /// Reads `bytes` as the payload of one version 5 mesh cache userdata record.
+    fn read_cache_userdata(bytes: &[u8]) -> Result<Vec<crate::mesh::DecodedMesh>, GeometryError> {
+        let descriptor = UserdataDescriptor::Known(class_userdata(
+            0..bytes.len(),
+            ON_V5_EXTRUSION_DISPLAY_MESH_CACHE,
+            ON_V5_EXTRUSION_DISPLAY_MESH_CACHE,
+            None,
+        ));
+        crate::decode::with_expand_bytes(bytes, |expand| {
+            read_v5_mesh_cache(
+                expand,
+                bytes,
+                ExtrusionFormat {
+                    archive: ArchiveVersion::V5,
+                    writer_version: None,
+                    scale: MillimeterScale::IDENTITY,
+                },
+                std::slice::from_ref(&descriptor),
+                &mut crate::mesh::MeshBudget::new(),
+                &mut Diagnostics::new(),
             )
         })
     }
@@ -1380,15 +1419,8 @@ pub(crate) mod tests {
     fn anonymous_versions_1_0_through_1_3_apply_exact_gates_and_defaults() {
         for minor in 0..=3 {
             let bytes = payload(minor, [true, false], None);
-            let decoded = decode(
-                &bytes,
-                0..bytes.len(),
-                ArchiveVersion::V5,
-                None,
-                MillimeterScale::IDENTITY,
-                &mut crate::mesh::MeshBudget::new(),
-            )
-            .expect("required invariant");
+            let decoded = decode_v5_whole(&bytes, &mut crate::mesh::MeshBudget::new())
+                .expect("required invariant");
             assert_eq!(decoded.boundaries.len(), 1);
             assert_eq!(
                 decoded.boundaries[0].lateral.v_knots().as_slice(),
@@ -1410,15 +1442,7 @@ pub(crate) mod tests {
     #[test]
     fn nil_profile_is_rejected_before_extrusion_transfer() {
         let bytes = payload_with_profile(2, [false, false], None, null_object_wrapper());
-        assert!(decode(
-            &bytes,
-            0..bytes.len(),
-            ArchiveVersion::V5,
-            None,
-            MillimeterScale::IDENTITY,
-            &mut crate::mesh::MeshBudget::new(),
-        )
-        .is_err());
+        assert!(decode_v5_whole(&bytes, &mut crate::mesh::MeshBudget::new()).is_err());
     }
 
     #[test]
@@ -1444,27 +1468,12 @@ pub(crate) mod tests {
     fn single_open_profile_is_exact_when_uncapped_and_rejected_when_capped() {
         let open = polyline_wrapper(false, false);
         let legacy = payload_with_profile(0, [false, false], None, open.clone());
-        let decoded = decode(
-            &legacy,
-            0..legacy.len(),
-            ArchiveVersion::V5,
-            None,
-            MillimeterScale::IDENTITY,
-            &mut crate::mesh::MeshBudget::new(),
-        )
-        .expect("required invariant");
+        let decoded = decode_v5_whole(&legacy, &mut crate::mesh::MeshBudget::new())
+            .expect("required invariant");
         assert_eq!(decoded.caps, [false, false]);
         assert_eq!(decoded.boundaries.len(), 1);
         let capped = payload_with_profile(2, [true, false], None, open);
-        assert!(decode(
-            &capped,
-            0..capped.len(),
-            ArchiveVersion::V5,
-            None,
-            MillimeterScale::IDENTITY,
-            &mut crate::mesh::MeshBudget::new(),
-        )
-        .is_err());
+        assert!(decode_v5_whole(&capped, &mut crate::mesh::MeshBudget::new()).is_err());
     }
 
     #[test]
@@ -1587,15 +1596,7 @@ pub(crate) mod tests {
         let mut cases = Vec::new();
         let mut noncanonical_bool = valid.clone();
         noncanonical_bool[miter_flags] = 2;
-        assert!(decode(
-            &noncanonical_bool,
-            0..noncanonical_bool.len(),
-            ArchiveVersion::V5,
-            None,
-            MillimeterScale::IDENTITY,
-            &mut crate::mesh::MeshBudget::new(),
-        )
-        .is_ok());
+        assert!(decode_v5_whole(&noncanonical_bool, &mut crate::mesh::MeshBudget::new()).is_ok());
         let mut bad_trim = valid.clone();
         bad_trim[trim_start..trim_start + 8].copy_from_slice(&(-0.1_f64).to_le_bytes());
         cases.push(bad_trim);
@@ -1603,42 +1604,19 @@ pub(crate) mod tests {
         bad_domain[path_domain + 8..path_domain + 16].copy_from_slice(&4.0_f64.to_le_bytes());
         cases.push(bad_domain);
         for bytes in cases {
-            assert!(decode(
-                &bytes,
-                0..bytes.len(),
-                ArchiveVersion::V5,
-                None,
-                MillimeterScale::IDENTITY,
-                &mut crate::mesh::MeshBudget::new(),
-            )
-            .is_err());
+            assert!(decode_v5_whole(&bytes, &mut crate::mesh::MeshBudget::new()).is_err());
         }
         let mut future = payload(3, [false, false], Some(one_mesh_cache()));
         future[body_start + anon_ver::MINOR..body_start + anon_ver::LEN]
             .copy_from_slice(&4_i32.to_le_bytes());
-        assert!(decode(
-            &future,
-            0..future.len(),
-            ArchiveVersion::V5,
-            None,
-            MillimeterScale::IDENTITY,
-            &mut crate::mesh::MeshBudget::new(),
-        )
-        .is_ok());
+        assert!(decode_v5_whole(&future, &mut crate::mesh::MeshBudget::new()).is_ok());
     }
 
     #[test]
     fn optional_mesh_cache_over_document_budget_is_dropped() {
         let bytes = payload(3, [false, false], Some(one_mesh_cache()));
-        let decoded = decode(
-            &bytes,
-            0..bytes.len(),
-            ArchiveVersion::V5,
-            None,
-            MillimeterScale::IDENTITY,
-            &mut crate::mesh::MeshBudget::with_limit(0),
-        )
-        .expect("the extrusion survives without its optional cache");
+        let decoded = decode_v5_whole(&bytes, &mut crate::mesh::MeshBudget::with_limit(0))
+            .expect("the extrusion survives without its optional cache");
         assert!(decoded.meshes.is_empty());
         assert!(decoded.warnings.messages().any(|message| message
             .contains("extrusion mesh cache dropped")
@@ -1686,15 +1664,8 @@ pub(crate) mod tests {
     fn malformed_mesh_cache_is_dropped_without_losing_analytic_geometry() {
         let malformed = crc_chunk(CHUNKS, ANONYMOUS, &[1, 0, 0, 0, 0, 0, 0, 0, 2]);
         let bytes = payload(3, [false, false], Some(malformed));
-        let decoded = decode(
-            &bytes,
-            0..bytes.len(),
-            ArchiveVersion::V5,
-            None,
-            MillimeterScale::IDENTITY,
-            &mut crate::mesh::MeshBudget::new(),
-        )
-        .expect("required invariant");
+        let decoded = decode_v5_whole(&bytes, &mut crate::mesh::MeshBudget::new())
+            .expect("required invariant");
         assert_eq!(decoded.boundaries.len(), 1);
         assert!(decoded.meshes.is_empty());
         assert_eq!(decoded.warnings.len(), 1);
@@ -1726,15 +1697,8 @@ pub(crate) mod tests {
     #[test]
     fn valid_mesh_cache_item_reuses_bounded_mesh_decoder() {
         let bytes = payload(3, [false, false], Some(one_mesh_cache()));
-        let decoded = decode(
-            &bytes,
-            0..bytes.len(),
-            ArchiveVersion::V5,
-            None,
-            MillimeterScale::IDENTITY,
-            &mut crate::mesh::MeshBudget::new(),
-        )
-        .expect("required invariant");
+        let decoded = decode_v5_whole(&bytes, &mut crate::mesh::MeshBudget::new())
+            .expect("required invariant");
         assert_eq!(decoded.boundaries.len(), 1);
         assert_eq!(decoded.meshes.len(), 1);
         assert!(decoded.warnings.is_empty());
@@ -1745,32 +1709,7 @@ pub(crate) mod tests {
         let mut bytes = one_mesh_wrapper();
         bytes.extend(null_object_wrapper());
         bytes.extend(null_object_wrapper());
-        let descriptor = UserdataDescriptor::Known(ClassUserdata {
-            range: 0..bytes.len(),
-            version: (2, 2),
-            class_uuid: ON_V5_EXTRUSION_DISPLAY_MESH_CACHE,
-            item_uuid: ON_V5_EXTRUSION_DISPLAY_MESH_CACHE,
-            copy_count: 1,
-            transform_range: 0..0,
-            application_uuid: None,
-            save_context: None,
-            payload_range: 0..bytes.len(),
-        });
-        let result = crate::decode::with_expand_bytes(&bytes, |expand| {
-            read_v5_mesh_cache(
-                expand,
-                &bytes,
-                ExtrusionFormat {
-                    archive: ArchiveVersion::V5,
-                    writer_version: None,
-                    scale: MillimeterScale::IDENTITY,
-                },
-                std::slice::from_ref(&descriptor),
-                &mut crate::mesh::MeshBudget::new(),
-                &mut Diagnostics::new(),
-            )
-        })
-        .expect("V5 mesh cache");
+        let result = read_cache_userdata(&bytes).expect("V5 mesh cache");
         assert_eq!(result.len(), 1);
     }
 
@@ -1780,32 +1719,7 @@ pub(crate) mod tests {
         bytes.extend(null_object_wrapper());
         bytes.extend(null_object_wrapper());
         bytes.extend([0xa5, 0x5a]);
-        let descriptor = UserdataDescriptor::Known(ClassUserdata {
-            range: 0..bytes.len(),
-            version: (2, 2),
-            class_uuid: ON_V5_EXTRUSION_DISPLAY_MESH_CACHE,
-            item_uuid: ON_V5_EXTRUSION_DISPLAY_MESH_CACHE,
-            copy_count: 1,
-            transform_range: 0..0,
-            application_uuid: None,
-            save_context: None,
-            payload_range: 0..bytes.len(),
-        });
-        let result = crate::decode::with_expand_bytes(&bytes, |expand| {
-            read_v5_mesh_cache(
-                expand,
-                &bytes,
-                ExtrusionFormat {
-                    archive: ArchiveVersion::V5,
-                    writer_version: None,
-                    scale: MillimeterScale::IDENTITY,
-                },
-                std::slice::from_ref(&descriptor),
-                &mut crate::mesh::MeshBudget::new(),
-                &mut Diagnostics::new(),
-            )
-        })
-        .expect("V5 mesh cache suffix");
+        let result = read_cache_userdata(&bytes).expect("V5 mesh cache suffix");
         assert_eq!(result.len(), 1);
     }
 
@@ -1820,15 +1734,7 @@ pub(crate) mod tests {
         let crc = crc32fast::hash(body);
         let end = bytes.len();
         bytes[end - 4..].copy_from_slice(&crc.to_le_bytes());
-        assert!(decode(
-            &bytes,
-            0..bytes.len(),
-            ArchiveVersion::V5,
-            None,
-            MillimeterScale::IDENTITY,
-            &mut crate::mesh::MeshBudget::new(),
-        )
-        .is_ok());
+        assert!(decode_v5_whole(&bytes, &mut crate::mesh::MeshBudget::new()).is_ok());
     }
 
     const SMALL_MITER_TILT: f64 = 1.0e-8;

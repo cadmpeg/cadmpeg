@@ -3013,11 +3013,12 @@ mod tests {
         read_region_topology_userdata, read_regions, read_trims, read_vertices,
         serialized_body_kind, supported_class, validate_rings, BrepBodyKind, RawBrep,
         RawBrepBaseType, RawBrepChild, RawBrepChildren, RawBrepEdge, RawBrepFace, RawBrepFaceSide,
-        RawBrepLoop, RawBrepRegion, RawBrepTrim, RawBrepVertex, RawLoopKind, RawSolidFlag,
-        RawTrimIso, RawTrimKind, ResolvedBrep, ResolvedFace, ResolvedLoop, ResolvedTrim,
-        ResolvedVertex, SolidState, ValidatedRawBrep, LEGACY_BREP, LEGACY_TRIMMED_SURFACE, ON_BREP,
-        ON_BREP_FACE_SIDE, ON_BREP_REGION, ON_UNSET_POSITIVE_VALUE, ON_UNSET_VALUE, OPENNURBS4,
-        TL_BREP, V5_BREP_REGION_TOPOLOGY_USERDATA,
+        RawBrepLoop, RawBrepMesh, RawBrepRegion, RawBrepTrim, RawBrepVertex, RawLoopKind,
+        RawSolidFlag, RawTrimIso, RawTrimKind, ResolvedBrep, ResolvedFace, ResolvedLoop,
+        ResolvedTrim, ResolvedVertex, SolidState, ValidatedRawBrep, LEGACY_BREP,
+        LEGACY_TRIMMED_SURFACE, ON_BREP, ON_BREP_FACE_SIDE, ON_BREP_REGION,
+        ON_UNSET_POSITIVE_VALUE, ON_UNSET_VALUE, OPENNURBS4, TL_BREP,
+        V5_BREP_REGION_TOPOLOGY_USERDATA,
     };
 
     fn parse(
@@ -3050,6 +3051,7 @@ mod tests {
     use crate::loss::Diagnostics;
     use crate::objects::ClassUserdata;
     use crate::settings::{BoundingBox, Interval};
+    use crate::test_support::class_userdata;
     use crate::wire::Uuid;
     use cadmpeg_ir::geometry::{CurveGeometry, SolvedCurveGeometry};
     use cadmpeg_ir::units::FiniteVector;
@@ -3160,17 +3162,12 @@ mod tests {
     }
 
     fn region_topology_userdata_descriptor(range: Range<usize>) -> ClassUserdata {
-        ClassUserdata {
-            range: range.clone(),
-            version: (2, 2),
-            class_uuid: V5_BREP_REGION_TOPOLOGY_USERDATA,
-            item_uuid: V5_BREP_REGION_TOPOLOGY_USERDATA,
-            copy_count: 1,
-            transform_range: 0..0,
-            application_uuid: Some(OPENNURBS4),
-            save_context: None,
-            payload_range: range,
-        }
+        class_userdata(
+            range,
+            V5_BREP_REGION_TOPOLOGY_USERDATA,
+            V5_BREP_REGION_TOPOLOGY_USERDATA,
+            Some(OPENNURBS4),
+        )
     }
 
     #[test]
@@ -3877,22 +3874,36 @@ mod tests {
         assert!(validate_rings(&mismatched, &degenerate_trim_resolved(None)).is_err());
     }
 
+    /// Reads the version 5 mesh cache of a one-face body with `read`.
+    type MeshSides = Result<(Vec<Option<RawBrepMesh>>, Range<usize>), GeometryError>;
+
+    type MeshSideReader = fn(
+        &cadmpeg_core::decode::DecodeContext<'_>,
+        &[u8],
+        &mut BoundedReader<'_>,
+        ArchiveVersion,
+        usize,
+        &mut Diagnostics,
+    ) -> MeshSides;
+
+    fn read_one_face_sides(
+        read: MeshSideReader,
+        bytes: &[u8],
+        reader: &mut BoundedReader<'_>,
+        warnings: &mut Diagnostics,
+    ) -> MeshSides {
+        with_test_context(bytes, |ctx| {
+            read(ctx, bytes, reader, ArchiveVersion::V5, 1, warnings)
+        })
+    }
+
     #[test]
     fn mesh_side_wrapper_degrades_truncated_present_slot_without_losing_parent() {
         let bytes = anonymous(&[1]);
         let mut reader = BoundedReader::new(&bytes, 0, bytes.len()).expect("reader");
         let mut warnings = Diagnostics::new();
-        let (slots, _) = with_test_context(&bytes, |ctx| {
-            read_mesh_sides(
-                ctx,
-                &bytes,
-                &mut reader,
-                ArchiveVersion::V5,
-                1,
-                &mut warnings,
-            )
-        })
-        .expect("degraded cache");
+        let (slots, _) = read_one_face_sides(read_mesh_sides, &bytes, &mut reader, &mut warnings)
+            .expect("degraded cache");
         assert!(slots[0].is_none());
         assert!(!warnings.is_empty());
         assert_eq!(reader.remaining(), 0);
@@ -3903,17 +3914,9 @@ mod tests {
         let bytes = [1_u8];
         let mut reader = BoundedReader::new(&bytes, 0, bytes.len()).expect("reader");
         let mut warnings = Diagnostics::new();
-        let (slots, range) = with_test_context(&bytes, |ctx| {
-            read_legacy_mesh_sides(
-                ctx,
-                &bytes,
-                &mut reader,
-                ArchiveVersion::V5,
-                1,
-                &mut warnings,
-            )
-        })
-        .expect("legacy cache degradation");
+        let (slots, range) =
+            read_one_face_sides(read_legacy_mesh_sides, &bytes, &mut reader, &mut warnings)
+                .expect("legacy cache degradation");
         assert_eq!(range, 0..bytes.len());
         assert_eq!(slots.len(), 1);
         assert!(slots[0].is_none());
@@ -3926,17 +3929,8 @@ mod tests {
         let bytes = anonymous(&[0]);
         let mut reader = BoundedReader::new(&bytes, 0, bytes.len()).expect("reader");
         let mut warnings = Diagnostics::new();
-        let (slots, _) = with_test_context(&bytes, |ctx| {
-            read_mesh_sides(
-                ctx,
-                &bytes,
-                &mut reader,
-                ArchiveVersion::V5,
-                1,
-                &mut warnings,
-            )
-        })
-        .expect("empty cache slot");
+        let (slots, _) = read_one_face_sides(read_mesh_sides, &bytes, &mut reader, &mut warnings)
+            .expect("empty cache slot");
         assert_eq!(slots.len(), 1);
         assert!(slots[0].is_none());
         assert!(warnings.is_empty());
@@ -3950,17 +3944,8 @@ mod tests {
         let bytes = anonymous_mixed(&[(&presence, false), (&wrapper, true)]);
         let mut reader = BoundedReader::new(&bytes, 0, bytes.len()).expect("reader");
         let mut warnings = Diagnostics::new();
-        let (slots, _) = with_test_context(&bytes, |ctx| {
-            read_mesh_sides(
-                ctx,
-                &bytes,
-                &mut reader,
-                ArchiveVersion::V5,
-                1,
-                &mut warnings,
-            )
-        })
-        .expect("mesh cache with userdata");
+        let (slots, _) = read_one_face_sides(read_mesh_sides, &bytes, &mut reader, &mut warnings)
+            .expect("mesh cache with userdata");
         assert_eq!(slots.len(), 1);
         assert!(slots[0].is_some(), "warnings: {warnings:?}");
         assert_eq!(slots[0].as_ref().unwrap().userdata.len(), 1);
@@ -4108,8 +4093,9 @@ mod tests {
         .is_err());
     }
 
-    #[test]
-    fn valid_region_topology_survives_semantic_validation() {
+    /// The one-face body with a side on each face of its face, where region
+    /// zero bounds `first_side` and region one bounds `second_side`.
+    fn two_region_raw(first_side: i32, second_side: i32) -> RawBrep {
         let mut raw = one_face_raw();
         raw.minor = 3;
         raw.face_sides = vec![
@@ -4131,17 +4117,23 @@ mod tests {
         raw.regions = vec![
             RawBrepRegion {
                 region_type: 0,
-                sides: vec![1],
+                sides: vec![first_side],
                 bounds: raw.bounds,
                 source_range: 0..0,
             },
             RawBrepRegion {
                 region_type: 1,
-                sides: vec![0],
+                sides: vec![second_side],
                 bounds: raw.bounds,
                 source_range: 0..0,
             },
         ];
+        raw
+    }
+
+    #[test]
+    fn valid_region_topology_survives_semantic_validation() {
+        let raw = two_region_raw(1, 0);
         let validated = ValidatedRawBrep::try_new(raw).expect("valid regions");
         assert_eq!(validated.raw().regions.len(), 2);
         assert!(validated.warnings().is_empty());
@@ -4149,38 +4141,7 @@ mod tests {
 
     #[test]
     fn invalid_region_reciprocity_degrades_to_incidence_without_topology_failure() {
-        let mut raw = one_face_raw();
-        raw.minor = 3;
-        raw.face_sides = vec![
-            RawBrepFaceSide {
-                index: 0,
-                region: 1,
-                face: 0,
-                direction: 1,
-                source_range: 0..0,
-            },
-            RawBrepFaceSide {
-                index: 1,
-                region: 0,
-                face: 0,
-                direction: -1,
-                source_range: 0..0,
-            },
-        ];
-        raw.regions = vec![
-            RawBrepRegion {
-                region_type: 0,
-                sides: vec![0],
-                bounds: raw.bounds,
-                source_range: 0..0,
-            },
-            RawBrepRegion {
-                region_type: 1,
-                sides: vec![1],
-                bounds: raw.bounds,
-                source_range: 0..0,
-            },
-        ];
+        let raw = two_region_raw(0, 1);
         let validated = ValidatedRawBrep::try_new(raw).expect("optional regions degrade");
         assert!(validated.raw().regions.is_empty());
         assert_eq!(validated.warnings().len(), 1);

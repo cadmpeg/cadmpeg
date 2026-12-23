@@ -322,21 +322,28 @@ fn full_history_document_retains_geometry_without_a_physical_binding() {
     }
 }
 
-#[test]
-fn future_history_major_is_retained_as_a_complete_record() {
+/// Scans a version 50 archive whose history table holds `records`.
+fn scan_history_table(
+    records: &[Vec<u8>],
+) -> Result<crate::container::Scan<'static>, cadmpeg_core::CodecError> {
     let archive = ArchiveVersion::V5;
-    let future_record = source_band_history_record_with_major(archive, 2, 1, 1, &[]);
-    let bytes = minimal_document(
+    crate::container::scan_owned(minimal_document(
         "50",
         &[
             crc_table(archive, 0x1000_0014, &[]),
             crc_table(archive, 0x1000_0015, &[]),
             crc_table(archive, 0x1000_0013, &[]),
-            crc_table(archive, 0x1000_0026, std::slice::from_ref(&future_record)),
+            crc_table(archive, 0x1000_0026, records),
         ],
-    );
+    ))
+}
 
-    let scan = crate::container::scan_owned(bytes).expect("future history record");
+#[test]
+fn future_history_major_is_retained_as_a_complete_record() {
+    let archive = ArchiveVersion::V5;
+    let future_record = source_band_history_record_with_major(archive, 2, 1, 1, &[]);
+    let scan =
+        scan_history_table(std::slice::from_ref(&future_record)).expect("future history record");
     assert!(scan.history.is_empty());
     let retained = scan
         .opaque_records
@@ -354,16 +361,7 @@ fn future_history_major_is_retained_as_a_complete_record() {
 fn unknown_history_record_type_is_retained_opaque() {
     let archive = ArchiveVersion::V5;
     let record = source_band_history_record_with_major(archive, 1, 1, 2, &[]);
-    let bytes = minimal_document(
-        "50",
-        &[
-            crc_table(archive, 0x1000_0014, &[]),
-            crc_table(archive, 0x1000_0015, &[]),
-            crc_table(archive, 0x1000_0013, &[]),
-            crc_table(archive, 0x1000_0026, std::slice::from_ref(&record)),
-        ],
-    );
-    let scan = crate::container::scan_owned(bytes).expect("history table");
+    let scan = scan_history_table(std::slice::from_ref(&record)).expect("history table");
     assert!(scan.history.is_empty());
     assert!(scan
         .warnings
@@ -591,17 +589,7 @@ fn subd_edge_chain_count_mismatch_drops_dependent_arrays_with_a_diagnostic() {
 fn scan_retains_history_record_source_boundaries() {
     let archive = ArchiveVersion::V5;
     let history_record = crc_chunk(archive, 0x2000_807b, &[1, 2, 3, 4]);
-    let bytes = minimal_document(
-        "50",
-        &[
-            crc_table(archive, 0x1000_0014, &[]),
-            crc_table(archive, 0x1000_0015, &[]),
-            crc_table(archive, 0x1000_0013, &[]),
-            crc_table(archive, 0x1000_0026, &[history_record]),
-        ],
-    );
-
-    let scan = crate::container::scan_owned(bytes).expect("history table");
+    let scan = scan_history_table(&[history_record]).expect("history table");
     let history = scan
         .tables
         .iter()
@@ -683,17 +671,7 @@ pub(crate) fn scan_decodes_history_identity_dependencies_and_typed_values() {
         0x2000_807b,
         &class_wrapper(archive, history_class, &payload),
     );
-    let bytes = minimal_document(
-        "50",
-        &[
-            crc_table(archive, 0x1000_0014, &[]),
-            crc_table(archive, 0x1000_0015, &[]),
-            crc_table(archive, 0x1000_0013, &[]),
-            crc_table(archive, 0x1000_0026, &[record]),
-        ],
-    );
-
-    let scan = crate::container::scan_owned(bytes).expect("typed history record");
+    let scan = scan_history_table(&[record]).expect("typed history record");
     let history = &scan.history[0];
     assert_eq!(
         history.id.to_string(),

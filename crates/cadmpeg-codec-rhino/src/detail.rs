@@ -148,12 +148,12 @@ mod tests {
         anonymous(4, &content)
     }
 
-    #[test]
-    fn negative_detail_ratio_is_refused_at_its_source_offset() {
-        let bytes = detail_with_ratio(-0.5);
+    #[track_caller]
+    fn assert_ratio_refused(ratio: f64, expectation: &str) {
+        let bytes = detail_with_ratio(ratio);
         let offset = bytes
             .windows(8)
-            .position(|window| window == (-0.5_f64).to_le_bytes())
+            .position(|window| window == ratio.to_le_bytes())
             .expect("ratio in fixture");
         let error = decode(
             &bytes,
@@ -161,29 +161,20 @@ mod tests {
             ArchiveVersion::V8,
             MillimeterScale::IDENTITY,
         )
-        .expect_err("negative ratio");
+        .expect_err(expectation);
         assert!(
             matches!(error, crate::curves::GeometryError::Malformed(crate::chunks::FramingError::Structural { offset: actual, message }) if actual == offset && message == "detail page-to-model ratio is invalid")
         );
     }
 
     #[test]
+    fn negative_detail_ratio_is_refused_at_its_source_offset() {
+        assert_ratio_refused(-0.5, "negative ratio");
+    }
+
+    #[test]
     fn nonfinite_detail_ratio_is_refused_at_its_source_offset() {
-        let bytes = detail_with_ratio(f64::NAN);
-        let offset = bytes
-            .windows(8)
-            .position(|window| window == f64::NAN.to_le_bytes())
-            .expect("ratio in fixture");
-        let error = decode(
-            &bytes,
-            0..bytes.len(),
-            ArchiveVersion::V8,
-            MillimeterScale::IDENTITY,
-        )
-        .expect_err("nonfinite ratio");
-        assert!(
-            matches!(error, crate::curves::GeometryError::Malformed(crate::chunks::FramingError::Structural { offset: actual, message }) if actual == offset && message == "detail page-to-model ratio is invalid")
-        );
+        assert_ratio_refused(f64::NAN, "nonfinite ratio");
     }
 
     #[test]

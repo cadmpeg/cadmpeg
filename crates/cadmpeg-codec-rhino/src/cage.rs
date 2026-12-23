@@ -387,19 +387,25 @@ mod tests {
         );
     }
 
-    #[test]
-    fn nonfinite_cage_knot_is_refused_at_source() {
-        let mut body = rational_cage_body();
-        body[40..48].copy_from_slice(&f64::INFINITY.to_le_bytes());
-        let bytes = crc_chunk(ArchiveVersion::V5, ANONYMOUS, &body);
-        let result = crate::decode::with_expand_bytes(&bytes, |expand| {
+    /// Decodes `body` as the anonymous record of a version 5 cage, at ten
+    /// millimeters per unit and as a version 8 archive.
+    fn decode_cage_body(body: &[u8]) -> Result<super::Cage, GeometryError> {
+        let bytes = crc_chunk(ArchiveVersion::V5, ANONYMOUS, body);
+        crate::decode::with_expand_bytes(&bytes, |expand| {
             decode(
                 expand,
                 0..bytes.len(),
                 crate::test_support::millimeter_scale(10.0),
                 ArchiveVersion::V8,
             )
-        });
+        })
+    }
+
+    #[test]
+    fn nonfinite_cage_knot_is_refused_at_source() {
+        let mut body = rational_cage_body();
+        body[40..48].copy_from_slice(&f64::INFINITY.to_le_bytes());
+        let result = decode_cage_body(&body);
         assert!(matches!(
             result,
             Err(GeometryError::Malformed(FramingError::Structural { message, .. }))
@@ -411,15 +417,7 @@ mod tests {
     fn zero_cage_weight_is_refused_at_source() {
         let mut body = rational_cage_body();
         body[112..120].copy_from_slice(&0.0_f64.to_le_bytes());
-        let bytes = crc_chunk(ArchiveVersion::V5, ANONYMOUS, &body);
-        let result = crate::decode::with_expand_bytes(&bytes, |expand| {
-            decode(
-                expand,
-                0..bytes.len(),
-                crate::test_support::millimeter_scale(10.0),
-                ArchiveVersion::V8,
-            )
-        });
+        let result = decode_cage_body(&body);
         assert!(matches!(
             result,
             Err(GeometryError::Malformed(FramingError::Structural { message, .. }))
@@ -432,16 +430,7 @@ mod tests {
         let mut body = rational_cage_body();
         body[4..8].copy_from_slice(&2_i32.to_le_bytes());
         body.extend(0x1357_9bdf_i32.to_le_bytes());
-        let bytes = crc_chunk(ArchiveVersion::V5, ANONYMOUS, &body);
-        let cage = crate::decode::with_expand_bytes(&bytes, |expand| {
-            decode(
-                expand,
-                0..bytes.len(),
-                crate::test_support::millimeter_scale(10.0),
-                ArchiveVersion::V8,
-            )
-        })
-        .expect("major-one future minor is bounded-compatible");
+        let cage = decode_cage_body(&body).expect("major-one future minor is bounded-compatible");
         assert_eq!(cage.control_points[7][0].get(), 70.0);
     }
 
@@ -449,15 +438,7 @@ mod tests {
     fn rejects_a_non_one_major() {
         let mut body = rational_cage_body();
         body[..4].copy_from_slice(&2_i32.to_le_bytes());
-        let bytes = crc_chunk(ArchiveVersion::V5, ANONYMOUS, &body);
-        let result = crate::decode::with_expand_bytes(&bytes, |expand| {
-            decode(
-                expand,
-                0..bytes.len(),
-                crate::test_support::millimeter_scale(10.0),
-                ArchiveVersion::V8,
-            )
-        });
+        let result = decode_cage_body(&body);
         assert!(matches!(
             result,
             Err(GeometryError::UnsupportedVersion { .. })
