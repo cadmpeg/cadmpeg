@@ -1592,6 +1592,12 @@ pub(crate) fn decode_dimension_annotation_frames(
                 intervals.push((interval.0, interval.1, None));
             }
         }
+        intervals.extend(
+            bounds
+                .before_unscoped_owners(owners)
+                .filter(|(owner_stream, _)| *owner_stream == stream)
+                .map(|(_, (start, end))| (start, end, None)),
+        );
         for (start, end, containing_companion_record_index) in intervals {
             let scan_end = end
                 .checked_add(11)
@@ -2299,6 +2305,27 @@ impl<'a> CompanionBounds<'a> {
         let next = offsets.partition_point(|&offset| u64_from_index(offset) <= byte_offset);
         let start = usize::try_from(byte_offset).ok()?.checked_add(1)?;
         Some((start, *offsets.get(next)?))
+    }
+
+    /// The bytes before each parameter owner without a scope, from the owner,
+    /// parameter, or scope record before it, with the stream of the owner.
+    pub(crate) fn before_unscoped_owners(
+        &self,
+        owners: &'a [DesignParameterOwner],
+    ) -> impl Iterator<Item = (&'a str, (usize, usize))> + '_ {
+        owners
+            .iter()
+            .filter(|owner| owner.is_unscoped())
+            .filter_map(|owner| {
+                let stream = native_stream(owner.id())?;
+                let end = usize::try_from(owner.byte_offset()).ok()?;
+                let offsets = self.record_offsets.get(stream)?;
+                let before = offsets
+                    .partition_point(|&offset| offset < end)
+                    .checked_sub(1);
+                let start = before.map_or(0, |last| offsets[last] + 1);
+                Some((stream, (start, end)))
+            })
     }
 
     /// The byte interval `companion` owns: from its payload to the next owner,

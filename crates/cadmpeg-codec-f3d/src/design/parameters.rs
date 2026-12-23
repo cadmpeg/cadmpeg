@@ -117,6 +117,41 @@ pub(crate) fn item_owners(timelines: &[DesignFeatureTimeline]) -> HashSet<(&str,
         .collect()
 }
 
+/// The entity suffix of the sketch that the dimension frames of each parameter
+/// owner without a scope name, by the stream and the record of the owner. An
+/// owner whose frames name different sketches has none.
+pub(crate) fn sketch_owners<'a>(
+    owners: &'a [DesignParameterOwner],
+    frames: &'a [DesignDimensionAnnotationFrame],
+) -> HashMap<(&'a str, u32), u32> {
+    let unscoped = owners
+        .iter()
+        .filter(|owner| owner.is_unscoped())
+        .filter_map(|owner| Some((native_stream(owner.id())?, owner.record_index())))
+        .collect::<HashSet<_>>();
+    let mut named = HashMap::new();
+    for frame in frames {
+        let Some(stream) = native_stream(&frame.id) else {
+            continue;
+        };
+        let key = (stream, frame.governing_owner_record_index);
+        if unscoped.contains(&key) {
+            named
+                .entry(key)
+                .and_modify(|sketch| {
+                    if *sketch != Some(frame.owner_reference) {
+                        *sketch = None;
+                    }
+                })
+                .or_insert(Some(frame.owner_reference));
+        }
+    }
+    named
+        .into_iter()
+        .filter_map(|(owner, sketch)| Some((owner, sketch?)))
+        .collect()
+}
+
 /// What owns a parameter.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) enum Owner {

@@ -44,6 +44,32 @@ fn parameter_of_kind(
 }
 
 #[test]
+fn a_dimension_frame_names_the_sketch_of_an_owner_without_a_scope() {
+    use crate::design::test_support::typed_dimension_frame::{
+        annotation_of, owner, unscoped_owner, STREAM,
+    };
+    const SKETCH: u32 = 201;
+    const OTHER_SKETCH: u32 = 203;
+    let stream = crate::ids::native_scope(STREAM);
+    let owners = [
+        unscoped_owner(70, 500, 71, 72),
+        unscoped_owner(80, 700, 81, 82),
+        unscoped_owner(90, 900, 91, 92),
+        owner(100, 1100, 101, 102),
+    ];
+    let frames = [
+        annotation_of(400, 70, SKETCH),
+        annotation_of(600, 80, SKETCH),
+        annotation_of(660, 80, OTHER_SKETCH),
+        annotation_of(1000, 100, SKETCH),
+    ];
+    assert_eq!(
+        super::sketch_owners(&owners, &frames),
+        HashMap::from([((stream.as_str(), 70), SKETCH)])
+    );
+}
+
+#[test]
 fn fusion_arithmetic_binds_only_unambiguous_same_stream_names_before_ordering() {
     let records = [
         parameter(1, "d1", "2 mm", None),

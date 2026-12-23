@@ -883,6 +883,12 @@ impl DesignParameterOwner {
             }
     }
     /// The scope record index value.
+    /// Whether the owner stores no parameter scope. Its scope record index and
+    /// its local ordinal are zero sentinels.
+    pub(crate) fn is_unscoped(&self) -> bool {
+        self.scope_record_index == 0
+    }
+
     pub(crate) fn scope_record_index(&self) -> u32 {
         self.scope_record_index
     }
