@@ -149,7 +149,7 @@ fn feature_operation(
                 flip: None,
                 measure: None,
             }],
-            controls: blend_controls(),
+            controls: BlendControls::default(),
             native_options: NativeOptions::new(),
             source_settings: NativeOptions::new(),
         })),
@@ -414,23 +414,10 @@ fn curve(kind: Curve, place: Place<'_>) -> FeatureOperation {
 fn fillet(set: FilletSet) -> FeatureOperation {
     FeatureOperation::Fillet(Box::new(Fillet {
         sets: vec![set],
-        controls: blend_controls(),
+        controls: BlendControls::default(),
         native_options: NativeOptions::new(),
         source_settings: NativeOptions::new(),
     }))
-}
-
-const fn blend_controls() -> BlendControls {
-    BlendControls {
-        corner_style: None,
-        corners: Vec::new(),
-        limits: Vec::new(),
-        keep: None,
-        transitions: Vec::new(),
-        overflow: None,
-        keep_features: None,
-        round_corners: None,
-    }
 }
 
 fn offset(result: OffsetResult, place: Place<'_>) -> FeatureOperation {

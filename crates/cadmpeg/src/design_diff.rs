@@ -17,6 +17,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::io::{self, Write};
 use std::path::Path;
 
+use cadmpeg_ir::design::expr::format_unit;
 use cadmpeg_ir::design::parameter::{ParameterDefinition, ParameterValue};
 use cadmpeg_ir::design::units::{Unit, ValueKind};
 use cadmpeg_ir::CadIr;
@@ -27,7 +28,7 @@ use serde_json::Value;
 
 use crate::application::refusal::ApplicationError;
 use crate::design_projection::{
-    expression_text, family_label, project, unit_quantity, unit_text, value_json, value_text,
+    expression_text, family_label, project, unit_quantity, value_json, value_text,
 };
 
 /// Relative tolerance for two finite parameter caches.
@@ -868,7 +869,7 @@ fn match_parameter(
         parameter.value.as_ref().map(|value| {
             let text = value_text(value, parameter.unit.as_ref());
             match (&parameter.unit, value) {
-                (Some(unit), ParameterValue::Number(_)) => format!("{text} {}", unit_text(unit)),
+                (Some(unit), ParameterValue::Number(_)) => format!("{text} {}", format_unit(unit)),
                 _ => text,
             }
         })
@@ -883,8 +884,8 @@ fn match_parameter(
             .value
             .as_ref()
             .map_or(Value::Null, |value| value_json(value, right.unit.as_ref())),
-        a_unit: left.unit.as_ref().map(unit_text),
-        b_unit: right.unit.as_ref().map(unit_text),
+        a_unit: left.unit.as_ref().map(format_unit),
+        b_unit: right.unit.as_ref().map(format_unit),
         a_text: shown(left),
         b_text: shown(right),
         a_expr: left.expression.clone(),

@@ -3,7 +3,7 @@
 
 use cadmpeg_core::text::write_separated;
 use cadmpeg_ir::native::bytes::NativeBytes;
-use cadmpeg_ir::native::{NativeConvertError, NativeToken};
+use cadmpeg_ir::native::NativeToken;
 
 use crate::card::{CardScan, ScannedLine, Section};
 
@@ -2154,50 +2154,8 @@ impl std::fmt::Display for ColonsAsUnderscores<'_> {
     }
 }
 
-/// Most records one fork of [`set_arena_forked`] serializes.
+/// Most records one fork of the decode context serializes.
 const SERIALIZE_CHUNK: usize = 1024;
-
-/// [`NativeNamespace::set_arena_from`] of `records`, with chunks of records
-/// serialized on forks of `ctx` ([`DecodeContext::map_ordered`]), so charges
-/// and refusals are those of serializing them in order. Each chunk is sorted
-/// stably by identity; a stable sort of the chunks joined in order gives the
-/// order a stable sort of all records gives. A refused record is reported
-/// at its ordinal among all `records`; a resource refusal reaches the caller
-/// as a [`CodecError::ResourceLimit`] through the arena wrapper.
-///
-/// [`NativeNamespace::set_arena_from`]: cadmpeg_ir::native::NativeNamespace::set_arena_from
-fn set_arena_forked<T: Serialize + Sync>(
-    namespace: &mut cadmpeg_ir::native::NativeNamespace,
-    ctx: &DecodeContext<'_>,
-    name: &str,
-    records: &[T],
-) -> Result<(), NativeConvertError> {
-    let chunks = records.chunks(SERIALIZE_CHUNK).collect::<Vec<_>>();
-    let converted = ctx.map_ordered(&chunks, |ctx, chunk| {
-        cadmpeg_ir::native::arena_from(ctx, chunk.iter().map(Ok::<_, NativeConvertError>))
-    });
-    let mut arena = Vec::with_capacity(records.len());
-    for (index, chunk) in converted.into_iter().enumerate() {
-        let source = match chunk {
-            Ok(chunk) => {
-                arena.extend(chunk);
-                continue;
-            }
-            Err(NativeConvertError::WriteRecord { ordinal, source }) => {
-                NativeConvertError::WriteRecord {
-                    ordinal: index * SERIALIZE_CHUNK + ordinal,
-                    source,
-                }
-            }
-            Err(source) => source,
-        };
-        return Err(NativeConvertError::Arena {
-            arena: name.to_owned(),
-            source: Box::new(source),
-        });
-    }
-    namespace.set_arena_records(name, arena)
-}
 
 fn collect_native_items<I, T>(
     entries: I,
@@ -5883,14 +5841,19 @@ pub(crate) fn store(
     }
     let namespace = ir.native.own_mut(token);
     namespace.set_arena_from(ctx, "cards", cards)?;
-    set_arena_forked(namespace, ctx, "entities", &entities)?;
+    namespace.set_arena_forked(ctx, "entities", &entities, SERIALIZE_CHUNK)?;
     drop(entities);
     namespace.set_arena_from(ctx, "directions", directions)?;
     namespace.set_arena_from(ctx, "flashes", flashes)?;
     namespace.set_arena_from(ctx, "transformations", transforms)?;
     namespace.set_arena_from(ctx, "copious_data", copious_data)?;
     namespace.set_arena_from(ctx, "colors", colors)?;
-    set_arena_forked(namespace, ctx, "display_attributes", &display_attributes)?;
+    namespace.set_arena_forked(
+        ctx,
+        "display_attributes",
+        &display_attributes,
+        SERIALIZE_CHUNK,
+    )?;
     drop(display_attributes);
     namespace.set_arena_from(ctx, "line_fonts", line_fonts)?;
     namespace.set_arena_from(ctx, "text_templates", text_templates)?;

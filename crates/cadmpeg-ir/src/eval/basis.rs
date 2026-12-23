@@ -58,9 +58,10 @@ pub(super) fn bspline_span<'ctx, 'arena: 'ctx>(
     Ok(Some(lo))
 }
 
-/// [`bspline_span`] without charges, counting in `steps` the steps of its
-/// search.
-pub(super) fn bspline_span_counting(
+/// The knot span that holds `t`, without charges, counting in `steps` the
+/// steps of its search.
+#[must_use]
+pub fn bspline_span_counting(
     knots: &[f64],
     degree: usize,
     count: usize,

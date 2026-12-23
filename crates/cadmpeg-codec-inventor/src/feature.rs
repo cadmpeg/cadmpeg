@@ -6414,7 +6414,7 @@ pub(crate) mod tests {
     }
 
     fn test_sketch(raw: &crate::sketch::PmDcSketch) -> crate::sketch::read::ReadSketch {
-        use crate::sketch::read::{frame_value, ReadSketch, SketchAxes};
+        use crate::sketch::read::{ReadSketch, SketchAxes};
         let axes = SketchAxes::new(
             Point3::new(0.0, 0.0, 0.0),
             Vector3::new(0.0, 0.0, 1.0),
@@ -6426,7 +6426,11 @@ pub(crate) mod tests {
             owner: cadmpeg_ir::design::ids::FeatureId::mint("inventor:design:feature#sketch-owner")
                 .expect("owner"),
             name: None,
-            frame: frame_value(axes.origin, axes.normal, axes.u_axis),
+            frame: cadmpeg_ir::design::construction::FrameValue::from_normal_and_u_axis(
+                axes.origin,
+                axes.normal,
+                axes.u_axis,
+            ),
             axes,
             profiles: Vec::new(),
             native_ref: Some(raw.id()),

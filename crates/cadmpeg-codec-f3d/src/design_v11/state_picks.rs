@@ -2065,12 +2065,16 @@ impl OverlayTopoLayer {
                 .insert(vertex.id.as_str().to_owned(), vertex.point.clone());
         }
         for curve in &topology.curves {
-            if let Some(inline) = curve.geometry.solved().and_then(solved_curve_to_inline) {
+            if let Some(inline) = curve.geometry.solved().and_then(InlineCurve::from_solved) {
                 self.curves.insert(curve.id.as_str().to_owned(), inline);
             }
         }
         for surface in &topology.surfaces {
-            if let Some(inline) = surface.geometry.solved().and_then(solved_surface_to_inline) {
+            if let Some(inline) = surface
+                .geometry
+                .solved()
+                .and_then(InlineSurface::from_solved)
+            {
                 self.surfaces.insert(surface.id.as_str().to_owned(), inline);
             }
         }
@@ -2411,11 +2415,13 @@ impl<'a> TopoIndex<'a> {
         match &self.base {
             BaseTopoLayer::Borrowed(b) => {
                 let (solved, cell) = b.curves.get(curve_id)?;
-                cell.get_or_init(|| solved_curve_to_inline(solved)).clone()
+                cell.get_or_init(|| InlineCurve::from_solved(solved))
+                    .clone()
             }
             BaseTopoLayer::Shared(s) => {
                 let (solved, cell) = s.curves.get(curve_id)?;
-                cell.get_or_init(|| solved_curve_to_inline(solved)).clone()
+                cell.get_or_init(|| InlineCurve::from_solved(solved))
+                    .clone()
             }
         }
     }
@@ -2427,12 +2433,12 @@ impl<'a> TopoIndex<'a> {
         match &self.base {
             BaseTopoLayer::Borrowed(b) => {
                 let (solved, cell) = b.surfaces.get(surface_id)?;
-                cell.get_or_init(|| solved_surface_to_inline(solved))
+                cell.get_or_init(|| InlineSurface::from_solved(solved))
                     .clone()
             }
             BaseTopoLayer::Shared(s) => {
                 let (solved, cell) = s.surfaces.get(surface_id)?;
-                cell.get_or_init(|| solved_surface_to_inline(solved))
+                cell.get_or_init(|| InlineSurface::from_solved(solved))
                     .clone()
             }
         }
@@ -6193,42 +6199,6 @@ fn populate_edge_witness(pick: &mut Picked, edge: &EdgeId, forward: bool, topo: 
         if let Some(curve) = inline_curve {
             witness.curves.push(curve);
         }
-    }
-}
-
-fn solved_curve_to_inline(curve: &SolvedCurveGeometry) -> Option<InlineCurve> {
-    match curve {
-        SolvedCurveGeometry::Line(c) => Some(InlineCurve::Line(*c)),
-        SolvedCurveGeometry::Circle(c) => Some(InlineCurve::Circle(*c)),
-        SolvedCurveGeometry::Ellipse(c) => Some(InlineCurve::Ellipse(*c)),
-        SolvedCurveGeometry::Parabola(c) => Some(InlineCurve::Parabola(*c)),
-        SolvedCurveGeometry::Hyperbola(c) => Some(InlineCurve::Hyperbola(*c)),
-        SolvedCurveGeometry::Nurbs(c) => Some(InlineCurve::Nurbs(c.clone())),
-        SolvedCurveGeometry::Polyline(c) => Some(InlineCurve::Polyline(c.clone())),
-        SolvedCurveGeometry::Transformed(placed) => Some(InlineCurve::Transformed {
-            basis: Box::new(solved_curve_to_inline(placed.basis())?),
-            transform: *placed.transform(),
-        }),
-        SolvedCurveGeometry::Degenerate(_)
-        | SolvedCurveGeometry::Composite { .. }
-        | SolvedCurveGeometry::Unknown { .. } => None,
-    }
-}
-
-fn solved_surface_to_inline(surface: &SolvedSurfaceGeometry) -> Option<InlineSurface> {
-    match surface {
-        SolvedSurfaceGeometry::Plane(s) => Some(InlineSurface::Plane(*s)),
-        SolvedSurfaceGeometry::Cylinder(s) => Some(InlineSurface::Cylinder(*s)),
-        SolvedSurfaceGeometry::Cone(s) => Some(InlineSurface::Cone(*s)),
-        SolvedSurfaceGeometry::Sphere(s) => Some(InlineSurface::Sphere(*s)),
-        SolvedSurfaceGeometry::Torus(s) => Some(InlineSurface::Torus(*s)),
-        SolvedSurfaceGeometry::Nurbs(s) => Some(InlineSurface::Nurbs(s.clone())),
-        SolvedSurfaceGeometry::Polygonal(s) => Some(InlineSurface::Polygonal(s.clone())),
-        SolvedSurfaceGeometry::Transformed(placed) => Some(InlineSurface::Transformed {
-            basis: Box::new(solved_surface_to_inline(placed.basis())?),
-            transform: *placed.transform(),
-        }),
-        SolvedSurfaceGeometry::Unknown { .. } => None,
     }
 }
 

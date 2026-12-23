@@ -2,6 +2,7 @@
 
 use super::*;
 use cadmpeg_ir::design::feature::FeatureDefinition;
+use cadmpeg_ir::math::Vector3;
 use cadmpeg_ir::products::{ExternalDocument, Storage};
 
 use crate::records::feature::assembly_features::{
@@ -976,7 +977,10 @@ fn an_operand_below_the_held_occurrences_picks_its_component_through_native_step
         ))
     );
     assert_eq!(fixed_rows(construction), STORED);
-    assert_eq!(construction.resolved, frame_value(&frame(STORED)));
+    assert_eq!(
+        construction.resolved,
+        FrameValue::from_transform(&frame(STORED))
+    );
     assert!(cleared.is_empty());
 
     let group = joint(
@@ -1553,7 +1557,10 @@ fn an_operand_key_that_names_a_child_occurrence_reaches_it() {
         pick.context,
         Some(PickContext::Occurrence(path(&["a", "c"])))
     );
-    assert_eq!(construction.resolved, frame_value(&frame(STORED)));
+    assert_eq!(
+        construction.resolved,
+        FrameValue::from_transform(&frame(STORED))
+    );
 }
 
 /// A joint feature binds the first joint of its scope record. A feature of a

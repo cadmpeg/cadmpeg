@@ -333,9 +333,8 @@ mod tests {
     #[test]
     fn assembly_sketch_history_keeps_curves_constraints_and_grounding() {
         use crate::feature::node::{NodeKind, Nodes};
-        use crate::sketch::read::{
-            frame_value, ReadCurve, ReadEntity, ReadSketch, SketchAxes, SketchReads,
-        };
+        use crate::sketch::read::{ReadCurve, ReadEntity, ReadSketch, SketchAxes, SketchReads};
+        use cadmpeg_ir::design::construction::FrameValue;
         use cadmpeg_ir::design::feature::FeatureOperation;
         use cadmpeg_ir::design::ids::FeatureId;
         use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
@@ -384,7 +383,7 @@ mod tests {
                 id: sketch.clone(),
                 owner: owner.clone(),
                 name: Some("profile".into()),
-                frame: frame_value(axes.origin, axes.normal, axes.u_axis),
+                frame: FrameValue::from_normal_and_u_axis(axes.origin, axes.normal, axes.u_axis),
                 axes,
                 profiles: Vec::new(),
                 native_ref: Some("inventor:pmdc:sketch#profile".into()),

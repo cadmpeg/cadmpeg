@@ -4,6 +4,7 @@
 //! Every lookup keeps the first record of an identity; a repeated identity is
 //! reported by the scope-and-linkage rules and does not stop the others.
 
+use crate::validate::by_id;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fmt;
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
@@ -163,16 +164,6 @@ pub(in crate::validate) struct DesignRecords<'a> {
     entities_by_sketch: OnceLock<HashMap<&'a str, Vec<&'a SketchEntity<Planar>>>>,
 }
 
-/// A container's members: in order for an ordered container.
-pub(in crate::validate) fn members(container: &Container) -> Vec<&Member> {
-    match container {
-        Container::Ordered { members, .. } => members.iter().collect(),
-        Container::Unordered { members, .. } | Container::Unstated { members, .. } => {
-            members.iter().collect()
-        }
-    }
-}
-
 /// The one spelling of the state entering the member of ordered container
 /// `container` that `before` precedes (§5.3): `After` the nearest feature of
 /// `before`, else `Start(container)`. A container member has no result in
@@ -187,17 +178,6 @@ pub(super) fn entering_at<'a>(container: &'a str, before: &'a [Member]) -> Posit
         })
 }
 
-pub(super) fn by_id<'a, T>(
-    records: &'a [T],
-    id: impl Fn(&'a T) -> &'a str,
-) -> BTreeMap<&'a str, &'a T> {
-    let mut index = BTreeMap::new();
-    for record in records {
-        index.entry(id(record)).or_insert(record);
-    }
-    index
-}
-
 impl<'a> DesignRecords<'a> {
     pub(in crate::validate) fn new(ir: &'a CadIr) -> Self {
         let design = &ir.design;
@@ -206,7 +186,7 @@ impl<'a> DesignRecords<'a> {
         let mut container_parents = HashMap::new();
         for container in &design.containers {
             let parent_id = container.id().as_str();
-            for member in members(container) {
+            for member in container.members() {
                 let key = MemberKey::of(member);
                 parents.entry(key).or_insert(parent_id);
                 match key {

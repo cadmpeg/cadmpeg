@@ -420,7 +420,9 @@ fn hermite_knots(breaks: &[f64]) -> Result<Vec<f64>, HelixNurbsError> {
     Ok(knots)
 }
 
-fn bezier_point(poles: &[Point3], fraction: f64) -> Point3 {
+/// The point of the cubic Bezier with control points `poles` at `fraction`.
+#[must_use]
+pub fn bezier_point(poles: &[Point3], fraction: f64) -> Point3 {
     let rest = 1.0 - fraction;
     let weights = [
         rest * rest * rest,

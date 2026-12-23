@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Revolutions in the v11 design layer (§6.3).
 
+use cadmpeg_ir::design::construction::Construction;
 use cadmpeg_ir::design::construction::{Relation, Subject};
 use cadmpeg_ir::design::feature::FeatureOperation;
 use cadmpeg_ir::design::ops::shared::{Limit, Span};
@@ -10,7 +11,7 @@ use cadmpeg_ir::design::units::Quantity;
 use cadmpeg_ir::scalar::{Angle, PositiveAngle};
 use cadmpeg_ir::Exactness;
 
-use super::body::{construction, input, output, Source};
+use super::body::{input, output, Source};
 use super::extrude::{body_form, plane, profile, targets};
 use crate::loss::F3dLossCode;
 use crate::records::feature::path_features::{DesignRevolveConstruction, DesignRevolveTravel};
@@ -47,7 +48,7 @@ pub(super) fn revolve(
     FeatureOperation::Revolve(Box::new(Revolve {
         profile,
         loops: None,
-        axis: Some(construction(inputs, axis)),
+        axis: Some(Construction::new(inputs, axis)),
         span: Some(span),
         fit: None,
         output: output(stored.operation, body, targets),

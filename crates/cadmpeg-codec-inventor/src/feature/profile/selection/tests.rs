@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::*;
-use crate::sketch::read::{frame_value, CurveUse, ReadCurve, ReadEntity, ReadSketch, SketchAxes};
+use crate::sketch::read::{CurveUse, ReadCurve, ReadEntity, ReadSketch, SketchAxes};
 use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
 use cadmpeg_ir::math::{Point2, Vector3};
 use cadmpeg_ir::units::FinitePoint2;
@@ -18,7 +18,11 @@ fn plane_sketch(id: &SketchId) -> ReadSketch {
         owner: cadmpeg_ir::design::ids::FeatureId::mint("test:design:feature#sketch")
             .expect("owner"),
         name: None,
-        frame: frame_value(axes.origin, axes.normal, axes.u_axis),
+        frame: cadmpeg_ir::design::construction::FrameValue::from_normal_and_u_axis(
+            axes.origin,
+            axes.normal,
+            axes.u_axis,
+        ),
         axes,
         profiles: Vec::new(),
         native_ref: None,

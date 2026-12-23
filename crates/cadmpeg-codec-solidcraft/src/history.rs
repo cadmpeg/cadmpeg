@@ -404,7 +404,7 @@ impl Walk<'_, '_> {
         if frame.is_none() {
             self.tally.planes += 1;
         }
-        let mut placed: Construction<kinds::Frame> = make::empty();
+        let mut placed: Construction<kinds::Frame> = Construction::default();
         match frame.as_ref().and_then(make::frame_value) {
             Some(value) => placed.resolved = Some(value),
             None => {

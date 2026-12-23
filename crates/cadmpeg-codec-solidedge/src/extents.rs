@@ -34,7 +34,6 @@ use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::{Angle, Length};
 use cadmpeg_ir::units::{FinitePoint3, UnitVector3};
 
-use crate::construction;
 use crate::features::{feature_id, function_span, Kind, Listed};
 use crate::layout::{
     between_planes_slots, double_value, extent_slots, hole_slots, key_point_extent,
@@ -362,7 +361,7 @@ fn key_point_limit(
             reversed: None,
         }],
         resolved: Some(point),
-        ..construction::empty()
+        ..Construction::default()
     }))
 }
 
@@ -825,7 +824,7 @@ fn revolve(
         loops: None,
         axis: Some(Construction::<kinds::Axis> {
             resolved: Some(axis),
-            ..construction::empty()
+            ..Construction::default()
         }),
         span: Some(span),
         fit: None,

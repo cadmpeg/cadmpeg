@@ -150,12 +150,7 @@ struct UuidList<'a>(&'a [Uuid]);
 
 impl serde::Serialize for UuidList<'_> {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        use serde::ser::SerializeSeq;
-        let mut sequence = serializer.serialize_seq(Some(self.0.len()))?;
-        for id in self.0 {
-            sequence.serialize_element(&UuidText(id))?;
-        }
-        sequence.end()
+        serializer.collect_seq(self.0.iter().map(UuidText))
     }
 }
 

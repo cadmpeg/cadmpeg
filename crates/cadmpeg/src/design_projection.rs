@@ -420,26 +420,6 @@ pub(crate) fn unit_quantity(unit: &Unit) -> Option<Quantity> {
     Some(Quantity::of(length, mass, angle, time))
 }
 
-/// A unit in expression notation, such as `mm` or `kg*m^2`.
-pub(crate) fn unit_text(unit: &Unit) -> String {
-    let mut out = String::new();
-    for (index, factor) in unit.0.iter().enumerate() {
-        let power = i32::from(factor.power.get());
-        let magnitude = if index == 0 {
-            power
-        } else {
-            out.push(if power > 0 { '*' } else { '/' });
-            power.abs()
-        };
-        out.push_str(factor.symbol.name());
-        if magnitude != 1 {
-            out.push('^');
-            out.push_str(&magnitude.to_string());
-        }
-    }
-    out
-}
-
 /// The driver of a parameter's value.
 pub(crate) fn driver_text(
     definition: &ParameterDefinition,

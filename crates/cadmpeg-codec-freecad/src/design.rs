@@ -24,7 +24,7 @@ use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::native::native_record_id;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::{FiniteReal, Length, NonZeroReal, PositiveLength, PositiveReal};
-use cadmpeg_ir::units::{FinitePoint2, UnitVector3};
+use cadmpeg_ir::units::FinitePoint2;
 
 use sketch_curve::{ReadEntity, ReadGeometry, SketchCurve};
 
@@ -2245,18 +2245,11 @@ struct ReadFrame {
 /// The frame the placement stores, where its axes normalize: its `x` axis
 /// the stored `u` axis and its `z` axis the stored normal.
 fn stated_frame(frame: &ReadFrame) -> Option<FrameValue> {
-    let origin = cadmpeg_ir::units::FinitePoint3::new(frame.origin)?;
-    let normal = cadmpeg_ir::units::FiniteVector3::new(frame.normal)?;
-    let u_axis = cadmpeg_ir::units::FiniteVector3::new(frame.u_axis)?;
-    let z_axis = UnitVector3::normalized_nonzero(normal)?;
-    let x_axis = UnitVector3::normalized_nonzero(u_axis)?;
-    let y_axis = UnitVector3::normalized(z_axis.as_raw().cross(*x_axis.as_raw()))?;
-    Some(FrameValue {
-        origin,
-        x_axis,
-        y_axis,
-        z_axis,
-    })
+    FrameValue::from_normal_and_u_axis(
+        cadmpeg_ir::units::FinitePoint3::new(frame.origin)?,
+        cadmpeg_ir::units::FiniteVector3::new(frame.normal)?,
+        cadmpeg_ir::units::FiniteVector3::new(frame.u_axis)?,
+    )
 }
 
 /// The alignment a type-15 constraint stores, read from

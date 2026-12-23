@@ -1095,12 +1095,11 @@ pub struct NativeNamespace {
 
 impl Serialize for NativeNamespace {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        use serde::ser::SerializeMap;
-        let mut map = serializer.serialize_map(Some(self.arenas.len()))?;
-        for (name, records) in &self.arenas {
-            map.serialize_entry(name, &ParallelNativeArena(records))?;
-        }
-        map.end()
+        serializer.collect_map(
+            self.arenas
+                .iter()
+                .map(|(name, records)| (name, ParallelNativeArena(records))),
+        )
     }
 }
 
@@ -1192,6 +1191,47 @@ impl NativeNamespace {
         );
         let remaining = &records[converted.len()..];
         self.finish_typed_arena(ctx, name, converted, remaining.iter())
+    }
+
+    /// [`Self::set_arena`] of `records`, with chunks of `chunk` records
+    /// serialized on forks of `ctx` ([`DecodeContext::map_ordered`]), so
+    /// charges and refusals are those of serializing them in order. Each chunk
+    /// is sorted stably by identity; a stable sort of the chunks joined in
+    /// order gives the order a stable sort of all records gives. A refused
+    /// record is reported at its ordinal among all `records`.
+    pub fn set_arena_forked<T: Serialize + Sync>(
+        &mut self,
+        ctx: &DecodeContext<'_>,
+        name: &str,
+        records: &[T],
+        chunk: usize,
+    ) -> Result<(), NativeConvertError> {
+        let chunks = records.chunks(chunk).collect::<Vec<_>>();
+        let converted = ctx.map_ordered(&chunks, |ctx, chunk| {
+            arena_from(ctx, chunk.iter().map(Ok::<_, NativeConvertError>))
+        });
+        let mut arena = Vec::with_capacity(records.len());
+        for (index, converted) in converted.into_iter().enumerate() {
+            let source = match converted {
+                Ok(converted) => {
+                    arena.extend(converted);
+                    continue;
+                }
+                Err(source) if source.resource_limit().is_some() => return Err(source),
+                Err(NativeConvertError::WriteRecord { ordinal, source }) => {
+                    NativeConvertError::WriteRecord {
+                        ordinal: index * chunk + ordinal,
+                        source,
+                    }
+                }
+                Err(source) => source,
+            };
+            return Err(NativeConvertError::Arena {
+                arena: name.to_owned(),
+                source: Box::new(source),
+            });
+        }
+        self.set_arena_records(name, arena)
     }
 
     /// Replace an arena by serializing codec-owned typed records one at a time.

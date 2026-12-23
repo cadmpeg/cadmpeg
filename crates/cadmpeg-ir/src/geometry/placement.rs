@@ -200,8 +200,10 @@ fn is_proper_rigid_2d(transform: Transform2) -> bool {
         && (a * d - b * c - 1.0).abs() <= EPS_PROPER_RIGID_2D
 }
 
-/// `outer * inner` for column-vector application.
-fn compose_2d(outer: Transform2, inner: Transform2) -> Option<Transform2> {
+/// `outer * inner` for column-vector application, or `None` where the
+/// product is not an affine transform.
+#[must_use]
+pub fn compose_2d(outer: Transform2, inner: Transform2) -> Option<Transform2> {
     let left = outer.rows();
     let right = inner.rows();
     let entry = |row: usize, column: usize| {

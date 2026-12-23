@@ -12,7 +12,7 @@ use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::wire::{record_reads, Reads, StateRead};
-use super::{container_members, EditError};
+use super::EditError;
 use crate::design::container::Container;
 use crate::design::feature::FeatureOperation;
 use crate::design::ids::{ContainerId, FeatureId, ParameterId};
@@ -78,7 +78,7 @@ impl History {
             ) {
                 history.unstated.insert(id.clone());
             }
-            let members: Vec<Member> = container_members(container).into_iter().cloned().collect();
+            let members: Vec<Member> = container.members().into_iter().cloned().collect();
             for (index, member) in members.iter().enumerate() {
                 let step = Step {
                     container: container.id().clone(),

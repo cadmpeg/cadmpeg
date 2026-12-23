@@ -127,19 +127,6 @@ fn count(scope: &Scope, value: Option<&Value>) -> Option<u32> {
     format!("{count:.0}").parse().ok()
 }
 
-fn no_controls() -> BlendControls {
-    BlendControls {
-        corner_style: None,
-        corners: Vec::new(),
-        limits: Vec::new(),
-        keep: None,
-        transitions: Vec::new(),
-        overflow: None,
-        keep_features: None,
-        round_corners: None,
-    }
-}
-
 impl Inputs<'_> {
     /// The operation of a feature record of `kind`; `None` for a kind
     /// without neutral semantics or inputs that do not resolve.
@@ -482,7 +469,7 @@ impl Inputs<'_> {
                 spine: None,
                 hold: [None, None],
             }],
-            controls: no_controls(),
+            controls: BlendControls::default(),
             native_options: NativeOptions::new(),
             source_settings: NativeOptions::new(),
         })))
@@ -515,7 +502,7 @@ impl Inputs<'_> {
                 )),
                 measure: None,
             }],
-            controls: no_controls(),
+            controls: BlendControls::default(),
             native_options: NativeOptions::new(),
             source_settings: NativeOptions::new(),
         })))

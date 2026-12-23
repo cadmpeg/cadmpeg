@@ -104,6 +104,17 @@ impl Container {
             Self::Ordered { id, .. } | Self::Unordered { id, .. } | Self::Unstated { id, .. } => id,
         }
     }
+
+    /// The container's members: in order for an ordered container.
+    #[must_use]
+    pub fn members(&self) -> Vec<&Member> {
+        match self {
+            Self::Ordered { members, .. } => members.iter().collect(),
+            Self::Unordered { members, .. } | Self::Unstated { members, .. } => {
+                members.iter().collect()
+            }
+        }
+    }
 }
 
 /// What an ordered container is.

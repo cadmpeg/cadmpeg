@@ -1429,7 +1429,7 @@ impl CodecBackend for FcstdCodec {
                         entry.add_reference(owner)?;
                     }
                 }
-                native::set_arena_forked(&mut native, ctx, "entries", &archived, 1)?;
+                native.set_arena_forked(ctx, "entries", &archived, 1)?;
                 native.set_arena(ctx, "gui_documents", &gui_graph.documents)?;
                 native.set_arena(ctx, "gui_view_providers", &gui_graph.providers)?;
                 native.set_arena(ctx, "gui_properties", &gui_graph.properties)?;

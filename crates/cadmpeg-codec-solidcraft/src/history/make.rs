@@ -4,8 +4,8 @@
 
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_ir::design::construction::{
-    kinds, AxisValue, Construction, ConstructionInput, ConstructionKind, FrameValue,
-    InputReference, InputRole, PlaneValue, Relation, Subject,
+    kinds, AxisValue, Construction, ConstructionInput, FrameValue, InputReference, InputRole,
+    PlaneValue, Relation, Subject,
 };
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::ids::{
@@ -93,18 +93,6 @@ pub(super) fn angle(value: f64) -> Option<Dimension<Angle>> {
     Angle::new(value).map(Dimension::Literal)
 }
 
-/// A construction that states nothing; a builder fills what it knows.
-pub(super) fn empty<K: ConstructionKind>() -> Construction<K> {
-    Construction {
-        inputs: Vec::new(),
-        after: Vec::new(),
-        solution: None,
-        mode: None,
-        resolved: None,
-        resolved_in: std::collections::BTreeMap::new(),
-    }
-}
-
 /// The right-handed frame of a sketch plane.
 pub(super) fn frame_value(frame: &Frame) -> Option<FrameValue> {
     Some(FrameValue {
@@ -138,21 +126,21 @@ pub(super) fn is_identity(frame: &FrameValue) -> bool {
 pub(super) fn frame(value: FrameValue) -> Construction<kinds::Frame> {
     Construction {
         resolved: Some(value),
-        ..empty()
+        ..Construction::default()
     }
 }
 
 pub(super) fn point(position: V3) -> Option<Construction<kinds::Point>> {
     Some(Construction {
         resolved: Some(point3(position)?),
-        ..empty()
+        ..Construction::default()
     })
 }
 
 pub(super) fn direction(value: V3) -> Option<Construction<kinds::Direction>> {
     Some(Construction {
         resolved: Some(unit3(value)?),
-        ..empty()
+        ..Construction::default()
     })
 }
 
@@ -162,7 +150,7 @@ pub(super) fn axis(origin: V3, direction: V3) -> Option<Construction<kinds::Axis
             origin: point3(origin)?,
             direction: unit3(direction)?,
         }),
-        ..empty()
+        ..Construction::default()
     })
 }
 
@@ -177,7 +165,7 @@ pub(super) fn plane_value(plane: &Frame) -> Option<PlaneValue> {
 pub(super) fn plane(value: &Frame) -> Option<Construction<kinds::Plane>> {
     Some(Construction {
         resolved: Some(plane_value(value)?),
-        ..empty()
+        ..Construction::default()
     })
 }
 

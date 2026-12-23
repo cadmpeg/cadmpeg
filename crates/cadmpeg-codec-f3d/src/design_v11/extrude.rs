@@ -24,7 +24,7 @@ use cadmpeg_ir::math::Vector3;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::{Angle, Length};
 
-use super::body::{construction, input, output, Source, MM_PER_CM};
+use super::body::{input, output, Source, MM_PER_CM};
 use super::pattern::has_role;
 use super::read::Read;
 use crate::design::extrude_travel::LimitGroups;
@@ -615,7 +615,7 @@ pub(super) fn plane(
         return None;
     };
     let plane = source.read.plane(source.scope, member.value)?;
-    Some(construction(
+    Some(Construction::new(
         vec![input(
             source.members(Some(group), operand),
             Some((Subject::Whole, Relation::Coincident)),

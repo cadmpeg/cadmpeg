@@ -12,7 +12,10 @@ use serde::{Deserialize, Serialize};
 use super::construction::{kinds, Construction, FrameValue};
 use super::dimension::Dimension;
 use super::names::CodecName;
+use super::parameter::DesignParameter;
 use super::selection::{Anchor, OrderedSelection, Picks, Selection, SetSelection};
+use super::units::{Quantity, ValueKind};
+use crate::pmi::{PmiQuantity, PmiValue};
 use crate::scalar::{Angle, FiniteReal, Length, PositiveLength, PositiveReal};
 use crate::units::{FinitePoint3, FiniteVector3};
 
@@ -69,6 +72,38 @@ pub enum NativeOption {
     Frame(FrameValue),
     /// Values in source order.
     List(Vec<NativeOption>),
+}
+
+impl NativeOption {
+    /// The option that `parameter` drives, or `None` where its kind has no
+    /// option form.
+    #[must_use]
+    pub fn of_parameter(parameter: &DesignParameter) -> Option<Self> {
+        let id = parameter.id.clone();
+        Some(match parameter.kind.as_ref()? {
+            ValueKind::Quantity(Quantity::LENGTH) => Self::Length(Dimension::Parameter(id)),
+            ValueKind::Quantity(Quantity::ANGLE) => Self::Angle(Dimension::Parameter(id)),
+            ValueKind::Quantity(Quantity::REAL) => Self::Real(Dimension::Parameter(id)),
+            ValueKind::Integer => Self::Integer(Dimension::Parameter(id)),
+            ValueKind::Boolean => Self::Bool(Dimension::Parameter(id)),
+            ValueKind::Text => Self::Text(Dimension::Parameter(id)),
+            ValueKind::Quantity(_) | ValueKind::Native(_) => return None,
+        })
+    }
+
+    /// The literal option of a measured value. A ratio and an area are reals.
+    #[must_use]
+    pub fn measured(value: PmiValue) -> Self {
+        match value.quantity {
+            PmiQuantity::Length => {
+                Self::Length(Dimension::Literal(Length::from_assigned_real(value.value)))
+            }
+            PmiQuantity::Angle => {
+                Self::Angle(Dimension::Literal(Angle::from_assigned_real(value.value)))
+            }
+            PmiQuantity::Ratio | PmiQuantity::Area => Self::Real(Dimension::Literal(value.value)),
+        }
+    }
 }
 
 /// A text of white space only, the empty text included.

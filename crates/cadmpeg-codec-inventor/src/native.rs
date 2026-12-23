@@ -9,11 +9,7 @@ use cadmpeg_ir::native::bytes::NativeBytes;
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::native::{NativeConvertError, NativeNamespace};
-use serde::{
-    de::Error as _,
-    ser::{SerializeSeq, SerializeStruct},
-    Deserialize, Serialize,
-};
+use serde::{de::Error as _, ser::SerializeStruct, Deserialize, Serialize};
 use std::fmt::{Display, Formatter};
 
 use crate::pmdc::{PmDcPairedReferenceList, PmDcReference};
@@ -1148,11 +1144,7 @@ struct ReferenceIndexes<'a>(&'a [PmDcReference]);
 
 impl Serialize for ReferenceIndexes<'_> {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        let mut items = serializer.serialize_seq(Some(self.0.len()))?;
-        for reference in self.0 {
-            items.serialize_element(&reference.index())?;
-        }
-        items.end()
+        serializer.collect_seq(self.0.iter().map(|reference| reference.index()))
     }
 }
 
@@ -1160,11 +1152,7 @@ struct ReferenceQualifiers<'a>(&'a [PmDcReference]);
 
 impl Serialize for ReferenceQualifiers<'_> {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        let mut items = serializer.serialize_seq(Some(self.0.len()))?;
-        for reference in self.0 {
-            items.serialize_element(&reference.qualified())?;
-        }
-        items.end()
+        serializer.collect_seq(self.0.iter().map(|reference| reference.qualified()))
     }
 }
 

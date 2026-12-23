@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use crate::sketch::read::{frame_value, CurveUse, ReadCurve, ReadEntity, ReadSketch, SketchAxes};
+use crate::sketch::read::{CurveUse, ReadCurve, ReadEntity, ReadSketch, SketchAxes};
 use cadmpeg_core::serde_erase::json;
 use cadmpeg_ir::design::ids::SketchEntityId;
 use cadmpeg_ir::design::ops::sketch::PlanarCurve;
@@ -83,7 +83,11 @@ fn sketch(profiles: Vec<Vec<CurveUse>>) -> ReadSketch {
         owner: cadmpeg_ir::design::ids::FeatureId::mint("test:design:feature#sketch")
             .expect("owner"),
         name: None,
-        frame: frame_value(axes.origin, axes.normal, axes.u_axis),
+        frame: cadmpeg_ir::design::construction::FrameValue::from_normal_and_u_axis(
+            axes.origin,
+            axes.normal,
+            axes.u_axis,
+        ),
         axes,
         profiles,
         native_ref: None,

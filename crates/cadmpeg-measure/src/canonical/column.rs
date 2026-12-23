@@ -2,6 +2,7 @@
 //! A chart reduced to its `v`-isoline at one `u`, or to its `u`-isoline at
 //! one `v`, for inner integrals along the isoline.
 
+use cadmpeg_ir::eval::bspline_span_counting;
 use std::cell::{Cell, RefCell};
 
 use cadmpeg_core::convert::f64_from_index;
@@ -3132,41 +3133,6 @@ const POWER_WEIGHT_RATIO_LIMIT: f64 = 64.0;
 /// guarantee `LaneProductSums` does not trigger a coordinate-lane replay.
 const PCURVE_REPLAY_AVOID_RATIO: f64 = 1.0e-9;
 
-/// Knot span index and binary search step count matching
-/// `cadmpeg_ir::eval::basis::bspline_span_counting`.
-pub(crate) fn find_nurbs_span_counting(
-    knots: &[f64],
-    degree: usize,
-    count: usize,
-    t: f64,
-) -> Option<(usize, usize)> {
-    let required = count.checked_add(degree)?.checked_add(1)?;
-    if count <= degree || knots.len() < required {
-        return None;
-    }
-    if t >= knots[count] {
-        return Some((count - 1, 0));
-    }
-    if t <= knots[degree] || count - degree == 1 {
-        return Some((degree, 0));
-    }
-    let mut lo = degree;
-    let mut hi = count;
-    let mut steps = 0_usize;
-    while lo < hi {
-        steps += 1;
-        let mid = usize::midpoint(lo, hi);
-        if t < knots[mid] {
-            hi = mid;
-        } else if t >= knots[mid + 1] {
-            lo = mid + 1;
-        } else {
-            return Some((mid, steps));
-        }
-    }
-    Some((lo, steps))
-}
-
 /// Exact binary-search step count that `bspline_span_counting` takes for any
 /// interior parameter strictly inside `span_idx` (`knots[degree] < t < knots[count]`).
 const fn span_interior_steps(degree: usize, count: usize, span_idx: usize) -> usize {
@@ -3559,7 +3525,7 @@ pub(crate) fn pcurve_fast_eval(
     }
     let need_rebuild = cache.as_ref().is_none_or(|p| !p.contains(t));
     if need_rebuild {
-        let Some((span_idx, _)) = find_nurbs_span_counting(knots, degree, count, t) else {
+        let Some(span_idx) = bspline_span_counting(knots, degree, count, t, &mut 0) else {
             return Ok(None);
         };
         if cache.as_ref().is_none_or(|p| p.span != span_idx) {

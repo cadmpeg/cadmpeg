@@ -1650,7 +1650,11 @@ fn contour_fixture(reversed: bool) -> (operation::Operation, crate::sketch::read
                 cadmpeg_ir::math::Vector3::new(1.0, 0.0, 0.0),
             )
             .expect("placement");
-            crate::sketch::read::frame_value(axes.origin, axes.normal, axes.u_axis)
+            cadmpeg_ir::design::construction::FrameValue::from_normal_and_u_axis(
+                axes.origin,
+                axes.normal,
+                axes.u_axis,
+            )
         },
         ..sketch_read()
     };

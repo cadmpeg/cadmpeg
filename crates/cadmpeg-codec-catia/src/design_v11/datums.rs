@@ -2,6 +2,7 @@
 //! The part's points, planes, and axis systems as datums (§6.2).
 
 use cadmpeg_core::CodecError;
+use cadmpeg_ir::design::construction::Construction;
 use cadmpeg_ir::design::construction::{
     ConstructionInput, InputReference, InputRole, Relation, Subject,
 };
@@ -33,8 +34,8 @@ pub(super) fn origin(plane: PrincipalPlane, at: Anchor) -> Result<DatumElement, 
         },
         container: None,
     });
-    Ok(DatumElement::Plane(selections::construction(
-        ConstructionInput {
+    Ok(DatumElement::Plane(Construction::new(
+        vec![ConstructionInput {
             role: Some(InputRole {
                 subject: Subject::Whole,
                 relation: Relation::Coincident,
@@ -42,6 +43,7 @@ pub(super) fn origin(plane: PrincipalPlane, at: Anchor) -> Result<DatumElement, 
             reference: Some(InputReference::Picks(selections::named(at, vec![pick])?)),
             value: None,
             reversed: None,
-        },
+        }],
+        None,
     )))
 }

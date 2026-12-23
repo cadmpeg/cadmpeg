@@ -36,7 +36,6 @@ use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::{Fraction, InteriorAngle, Length, NonNegativeLength, PositiveLength};
 use cadmpeg_ir::units::UnitVector3;
 
-use crate::construction;
 use crate::extents::{
     dimension_value, double_slot, is, measure_slot, named, profile_selection, real_at, slot,
     DIMENSION_CLASS, KIND_AFTER_NAME_HOLE, KIND_FINITE, KIND_THROUGH_ALL, KIND_THROUGH_NEXT,
@@ -137,19 +136,6 @@ fn unread<O: MemberOrder>() -> Selection<O> {
         at: Anchor::Input,
         picks: Picks::Unread,
         native: None,
-    }
-}
-
-fn controls() -> BlendControls {
-    BlendControls {
-        corner_style: None,
-        corners: Vec::new(),
-        limits: Vec::new(),
-        keep: None,
-        transitions: Vec::new(),
-        overflow: None,
-        keep_features: None,
-        round_corners: None,
     }
 }
 
@@ -450,7 +436,7 @@ fn direction(frame: &FrameValue, side: f64) -> Result<Construction<kinds::Direct
     .ok_or_else(|| "the profile normal is not a unit vector".to_owned())?;
     Ok(Construction::<kinds::Direction> {
         resolved: Some(resolved),
-        ..construction::empty()
+        ..Construction::default()
     })
 }
 
@@ -673,7 +659,7 @@ fn round(
     Ok(Read {
         operation: FeatureOperation::Fillet(Box::new(Fillet {
             sets,
-            controls: controls(),
+            controls: BlendControls::default(),
             native_options: BTreeMap::new(),
             source_settings: BTreeMap::new(),
         })),
@@ -739,7 +725,7 @@ fn chamfer(
                 flip: None,
                 measure: None,
             }],
-            controls: controls(),
+            controls: BlendControls::default(),
             native_options: BTreeMap::new(),
             source_settings: BTreeMap::new(),
         })),

@@ -1966,9 +1966,10 @@ fn project_dimension(
             (cadmpeg_ir::codec_name!("sldprt:lower_deviation"), lower),
             (cadmpeg_ir::codec_name!("sldprt:upper_deviation"), upper),
         ] {
-            annotation
-                .native_options
-                .insert(key, measure_option(PmiValue::from_parts(value, quantity)));
+            annotation.native_options.insert(
+                key,
+                NativeOption::measured(PmiValue::from_parts(value, quantity)),
+            );
         }
     }
     Ok(Some((annotation, inferred_spherical_target)))
@@ -2075,20 +2076,6 @@ fn implicit_dimension_nominal(
             .and_then(|decimal_places| rendered_nominal(geometry, decimal_places, kind, rendered))
             .or(Some(FiniteReal::from(exact))),
     })
-}
-
-fn measure_option(value: PmiValue) -> NativeOption {
-    match value.quantity {
-        PmiQuantity::Length => NativeOption::Length(Dimension::Literal(
-            cadmpeg_ir::scalar::Length::from_assigned_real(value.value),
-        )),
-        PmiQuantity::Angle => NativeOption::Angle(Dimension::Literal(
-            cadmpeg_ir::scalar::Angle::from_assigned_real(value.value),
-        )),
-        PmiQuantity::Ratio | PmiQuantity::Area => {
-            NativeOption::Real(Dimension::Literal(value.value))
-        }
-    }
 }
 
 fn dimension_quantity(dimension: &DimensionKind) -> PmiQuantity {

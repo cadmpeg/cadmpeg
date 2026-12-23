@@ -27,7 +27,6 @@ use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::{Angle, PositiveLength};
 use cadmpeg_ir::units::{FinitePoint2, FinitePoint3, UnitVector3};
 
-use crate::construction;
 use crate::extents::profile_selection;
 use crate::features::{feature_id, function_span, Kind, Listed};
 use crate::layout::{
@@ -895,7 +894,7 @@ pub(crate) fn project(
                 name: None,
                 plane: SketchPlane::Placed(Box::new(Construction::<kinds::Frame> {
                     resolved: Some(profile.frame),
-                    ..construction::empty()
+                    ..Construction::default()
                 })),
                 origin: None,
                 solve: SketchSolve {

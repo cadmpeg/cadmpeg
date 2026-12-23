@@ -2,7 +2,7 @@ use cadmpeg_core::serde_erase::json;
 use std::collections::HashMap;
 
 use crate::feature::maps::{BoundaryPiece, ProfileRead, RegionRead};
-use crate::sketch::read::{frame_value, CurveUse, ReadCurve, ReadEntity, ReadSketch, SketchAxes};
+use crate::sketch::read::{CurveUse, ReadCurve, ReadEntity, ReadSketch, SketchAxes};
 use cadmpeg_ir::attributes::AttributeValue;
 use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
 use cadmpeg_ir::design::ops::sketch::PlanarCurve;
@@ -169,7 +169,11 @@ fn square_with_hole() -> (ReadSketch, Vec<ReadEntity>) {
         owner: cadmpeg_ir::design::ids::FeatureId::mint("inventor:design:feature#sketch-owner")
             .expect("owner"),
         name: None,
-        frame: frame_value(axes.origin, axes.normal, axes.u_axis),
+        frame: cadmpeg_ir::design::construction::FrameValue::from_normal_and_u_axis(
+            axes.origin,
+            axes.normal,
+            axes.u_axis,
+        ),
         axes,
         profiles: vec![uses(0..4), uses(4..5)],
         native_ref: Some("inventor:pmdc:sketch#segment-2".into()),

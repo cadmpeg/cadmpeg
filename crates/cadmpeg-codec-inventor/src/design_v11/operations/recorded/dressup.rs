@@ -20,19 +20,6 @@ use crate::feature::operation::operands::{
 
 use super::super::{selections, swept, Projected};
 
-fn controls() -> new::BlendControls {
-    new::BlendControls {
-        corner_style: None,
-        corners: Vec::new(),
-        limits: Vec::new(),
-        keep: None,
-        transitions: Vec::new(),
-        overflow: None,
-        keep_features: None,
-        round_corners: None,
-    }
-}
-
 /// A wall whose side the record does not state.
 fn wall(thickness: PositiveLength) -> Thickness {
     Thickness::OneSide {
@@ -58,7 +45,7 @@ pub(super) fn fillet(sets: &[FilletSet]) -> Projected<FeatureOperation> {
                 })
             })
             .collect::<Projected<_>>()?,
-        controls: controls(),
+        controls: new::BlendControls::default(),
         native_options: BTreeMap::default(),
         source_settings: BTreeMap::default(),
     })))
@@ -127,7 +114,7 @@ pub(super) fn chamfer(
             flip,
             measure: None,
         }],
-        controls: controls(),
+        controls: new::BlendControls::default(),
         native_options: BTreeMap::default(),
         source_settings: BTreeMap::default(),
     })))

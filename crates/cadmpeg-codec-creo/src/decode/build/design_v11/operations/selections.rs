@@ -1,8 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Operand selections, anchored at the state entering their feature.
 
-use std::collections::BTreeMap;
-
 use cadmpeg_ir::design::construction::{
     Construction, ConstructionInput, ConstructionKind, InputReference,
 };
@@ -71,21 +69,7 @@ pub(super) fn unread_input() -> ConstructionInput {
 pub(super) fn unread_construction<K: ConstructionKind>(
     resolved: Option<K::Value>,
 ) -> Construction<K> {
-    built(vec![unread_input()], resolved)
-}
-
-pub(super) fn built<K: ConstructionKind>(
-    inputs: Vec<ConstructionInput>,
-    resolved: Option<K::Value>,
-) -> Construction<K> {
-    Construction {
-        inputs,
-        resolved,
-        after: Vec::new(),
-        solution: None,
-        mode: None,
-        resolved_in: BTreeMap::new(),
-    }
+    Construction::new(vec![unread_input()], resolved)
 }
 
 /// The section the operation of `holder` names: the whole sketch, or the

@@ -26,7 +26,7 @@ use cadmpeg_ir::math::Vector3;
 use cadmpeg_ir::scalar::{Angle, FiniteReal, Length, NonNegativeLength};
 use cadmpeg_ir::units::UnitVector3;
 
-use super::body::{self, construction, input, Source, MM_PER_CM};
+use super::body::{self, input, Source, MM_PER_CM};
 use super::{read, selections};
 use crate::design::feature_project::reverse_normal::unverified_bodies;
 use crate::design::feature_project::unstitch::known_unstitch_frame;
@@ -398,7 +398,7 @@ fn direction(
             ..selections::picked(PickTarget::Native { within: None })
         });
     let selection = source.selection(pick.into_iter().collect(), "the direction");
-    construction(
+    Construction::new(
         vec![input(selection, Some((Subject::Whole, Relation::Parallel)))],
         None,
     )
@@ -527,7 +527,7 @@ pub(super) fn silhouette(
     FeatureOperation::Split(Box::new(Split {
         mode: SplitMode::ByTools {
             targets: Some(targets),
-            tools: SplitTool::Silhouette(Box::new(construction(
+            tools: SplitTool::Silhouette(Box::new(Construction::new(
                 vec![input(selector, Some((Subject::Whole, Relation::Parallel)))],
                 resolved,
             ))),

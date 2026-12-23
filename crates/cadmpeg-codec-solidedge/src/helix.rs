@@ -28,7 +28,6 @@ use cadmpeg_ir::units::{FinitePoint3, UnitVector3};
 
 use cadmpeg_ir::design::names::CodecName;
 
-use crate::construction;
 use crate::extents::{
     axis_at, double_slot, is, measure_slot, named, optional_double_slot, output, profile_of,
     profile_selection, real_at, slot, Profile, KIND_FINITE, MM_PER_M, PART_CLASS,
@@ -328,7 +327,7 @@ fn helix(
         helix: Helix {
             placement: Construction::<kinds::Frame> {
                 resolved: Some(placement),
-                ..construction::empty()
+                ..Construction::default()
             },
             start: None,
             shape: HelixShape::Helix {

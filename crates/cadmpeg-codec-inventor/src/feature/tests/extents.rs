@@ -298,7 +298,7 @@ fn build_extent_extrusion(
         Vector3::new(matrix[0][0], matrix[1][0], matrix[2][0]),
     )
     .expect("valid test fixture");
-    neutral_sketch.frame = crate::sketch::read::frame_value(
+    neutral_sketch.frame = cadmpeg_ir::design::construction::FrameValue::from_normal_and_u_axis(
         neutral_sketch.axes.origin,
         neutral_sketch.axes.normal,
         neutral_sketch.axes.u_axis,

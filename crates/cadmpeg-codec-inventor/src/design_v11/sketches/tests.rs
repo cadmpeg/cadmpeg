@@ -56,7 +56,7 @@ fn entity_id(name: &str) -> SketchEntityId {
     SketchEntityId::mint(format!("inventor:design:entity#{name}")).expect("id")
 }
 fn fixture() -> Fixture {
-    use crate::sketch::read::{frame_value, ReadSketch, SketchAxes};
+    use crate::sketch::read::{ReadSketch, SketchAxes};
     let mut document = crate::test_support::root_part_ir();
     crate::test_support::hold_native_record(&mut document, "inventor:pmdc:sketch#test");
     let owner = FeatureId::mint("inventor:design:feature#sketch").expect("id");
@@ -86,7 +86,11 @@ fn fixture() -> Fixture {
             id: sketch_id(),
             owner,
             name: Some("Profile".into()),
-            frame: frame_value(axes.origin, axes.normal, axes.u_axis),
+            frame: cadmpeg_ir::design::construction::FrameValue::from_normal_and_u_axis(
+                axes.origin,
+                axes.normal,
+                axes.u_axis,
+            ),
             axes,
             profiles: Vec::new(),
             native_ref: Some("inventor:pmdc:sketch#test".into()),

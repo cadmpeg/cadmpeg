@@ -108,7 +108,7 @@ fn dimension_annotation_data_precedes_the_parameter_tail() {
 
 mod axis_side {
     use super::*;
-    use crate::sketch::read::{frame_value, CurveUse, ReadCurve, SketchAxes};
+    use crate::sketch::read::{CurveUse, ReadCurve, SketchAxes};
     use cadmpeg_core::json;
     use cadmpeg_core::serde_erase::json;
     use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
@@ -127,7 +127,11 @@ mod axis_side {
             owner: cadmpeg_ir::design::ids::FeatureId::mint("inventor:test:feature#sketch")
                 .expect("feature"),
             name: None,
-            frame: frame_value(axes.origin, axes.normal, axes.u_axis),
+            frame: cadmpeg_ir::design::construction::FrameValue::from_normal_and_u_axis(
+                axes.origin,
+                axes.normal,
+                axes.u_axis,
+            ),
             axes,
             profiles,
             native_ref: None,

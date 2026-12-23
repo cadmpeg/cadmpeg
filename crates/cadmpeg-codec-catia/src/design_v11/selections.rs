@@ -1,8 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The selections of the part's features (§5.8).
 
-use std::collections::BTreeMap;
-
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::construction::{
@@ -99,25 +97,17 @@ pub(super) fn own_body<O: MemberOrder>(place: Place<'_>) -> Result<Selection<O>,
     }
 }
 
-pub(super) fn construction<K: ConstructionKind>(input: ConstructionInput) -> Construction<K> {
-    Construction {
-        inputs: vec![input],
-        after: Vec::new(),
-        solution: None,
-        mode: None,
-        resolved: None,
-        resolved_in: BTreeMap::new(),
-    }
-}
-
 /// A construction whose inputs are stored and not read.
 pub(super) fn unread_construction<K: ConstructionKind>(at: Anchor) -> Construction<K> {
-    construction(ConstructionInput {
-        role: None,
-        reference: Some(InputReference::Picks(unread(at))),
-        value: None,
-        reversed: None,
-    })
+    Construction::new(
+        vec![ConstructionInput {
+            role: None,
+            reference: Some(InputReference::Picks(unread(at))),
+            value: None,
+            reversed: None,
+        }],
+        None,
+    )
 }
 
 /// The features that `record`'s payload relations select, as an option. A

@@ -201,7 +201,7 @@ fn connector(snap: &Snap, path: OccurrencePath) -> Option<JointConnector> {
         inputs: vec![input],
         after: vec![PostStep::Fixed(placed)],
         resolved: Some(resolved),
-        ..make::empty()
+        ..Construction::default()
     }))
 }
 

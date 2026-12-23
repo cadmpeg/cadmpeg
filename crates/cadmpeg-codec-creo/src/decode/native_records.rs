@@ -821,12 +821,7 @@ struct CapEdgeValues<'a, T> {
 
 impl<T: serde::Serialize> serde::Serialize for CapEdgeValues<'_, T> {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        use serde::ser::SerializeSeq;
-        let mut values = serializer.serialize_seq(Some(self.edges.len()))?;
-        for edge in self.edges {
-            values.serialize_element(&(self.value)(edge))?;
-        }
-        values.end()
+        serializer.collect_seq(self.edges.iter().map(|edge| (self.value)(edge)))
     }
 }
 

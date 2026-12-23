@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Lofts in the v11 design layer (§6.3).
 
+use cadmpeg_ir::design::construction::Construction;
 use cadmpeg_ir::design::construction::{Relation, Subject};
 use cadmpeg_ir::design::feature::FeatureOperation;
 use cadmpeg_ir::design::ops::swept::{
@@ -9,7 +10,7 @@ use cadmpeg_ir::design::ops::swept::{
 use cadmpeg_ir::design::options::{NativeOptions, Targets};
 use cadmpeg_ir::design::selection::Anchor;
 
-use super::body::{construction, input, output, Source};
+use super::body::{input, output, Source};
 use crate::design::feature_project::sweep_loft::{loft_groups, LoftGroups};
 use crate::loss::F3dLossCode;
 use crate::records::feature::extrude::DesignExtrudeOperation;
@@ -135,7 +136,7 @@ fn point(group: &DesignConstructionOperandGroup, source: &mut Source<'_>) -> Poi
     let selection = source.members(Some(group), "a point section");
     let resolved = source.read.point_position(&selection);
     PointSection {
-        point: construction(
+        point: Construction::new(
             vec![input(
                 selection,
                 Some((Subject::Whole, Relation::Coincident)),
