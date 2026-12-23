@@ -4212,18 +4212,11 @@ fn emit_spring_curve(
             let (context, form) = (*context)
                 .into_intersection(solved_domain.ok_or("missing procedural curve cache domain")?);
             let [first_surface, second_surface] = context.surfaces;
-            let first_surface = emit_support_slot(
-                out,
-                format,
-                brep_key!(i, ":support", 0_usize),
-                first_surface,
-            );
-            let second_surface = emit_support_slot(
-                out,
-                format,
-                brep_key!(i, ":support", 1_usize),
-                second_surface,
-            );
+            let mut emit_support = |side: usize, slot| {
+                emit_support_slot(out, format, brep_key!(i, ":support", side), slot)
+            };
+            let first_surface = emit_support(0, first_surface);
+            let second_surface = emit_support(1, second_surface);
             let [first_pcurve, second_pcurve] = context.pcurves;
             cadmpeg_ir::geometry::surface_curves::SpringLayout::CacheFirst {
                 context:
