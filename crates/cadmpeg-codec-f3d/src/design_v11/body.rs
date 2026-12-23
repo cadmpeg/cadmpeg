@@ -1086,11 +1086,12 @@ fn split(
 
 /// The tool that `group` selects: the plane of its one datum or principal
 /// entity, else its members. The stored choice to extend the tool does not
-/// change a split by a plane, so there it is a source setting.
+/// change a split by a plane, so there it is a source setting. `projected`
+/// states that the members are Sketch curves whose projection the split states.
 fn split_tool(
     group: &DesignConstructionOperandGroup,
     extend: Option<bool>,
-    sketch_normal: bool,
+    projected: bool,
     source_settings: &mut NativeOptions,
     source: &mut Source<'_>,
 ) -> SplitTool {
@@ -1105,7 +1106,7 @@ fn split_tool(
         }
         return plane;
     }
-    if let Some(reason) = unresolved_split_tool(&picks).filter(|_| !sketch_normal) {
+    if let Some(reason) = unresolved_split_tool(&picks).filter(|_| !projected) {
         source.assume(
             F3dLossCode::FeatureSplitToolFaceUnresolved,
             format_args!("tool group {}: {reason}", group.record_index),
@@ -1196,6 +1197,7 @@ pub(crate) fn restate_split_tool_faces(
                 return None;
             };
             let SplitMode::ByTools {
+                targets,
                 tools: SplitTool::Geometry { tools, .. },
                 method,
                 ..
@@ -1213,8 +1215,11 @@ pub(crate) fn restate_split_tool_faces(
             let Picks::Named(picks) = &tools.picks else {
                 return None;
             };
-            unresolved_split_tool(picks.as_slice())
-                .is_none()
+            let on_targets = *method == Some(SplitMethod::Intersect)
+                && targets
+                    .as_ref()
+                    .is_some_and(|targets| curves_lie_on(design, picks.as_slice(), targets));
+            (on_targets || unresolved_split_tool(picks.as_slice()).is_none())
                 .then(|| format!("feature {}: tool group ", feature.id))
         })
         .collect();
@@ -1229,14 +1234,78 @@ pub(crate) fn restate_split_tool_faces(
     });
 }
 
-/// The projection of a tool group whose members all select Sketch curves (DR-1075).
-fn sketch_split_method(picks: &[Picked]) -> Option<SplitMethod> {
+/// Largest distance, in millimetres, between the plane of a Sketch and that of
+/// a face that its curves divide.
+const EPS_CURVE_ON_FACE_MM: f64 = 1.0e-6;
+
+/// Largest sine of the angle between the normals of these planes.
+const EPS_CURVE_ON_FACE_SINE: f64 = 1.0e-9;
+
+/// Whether `tools` are curves of planar Sketches and every pick of `targets` is
+/// a planar face in the plane of each of these Sketches.
+fn curves_lie_on(
+    design: &cadmpeg_ir::document::Design,
+    tools: &[Picked],
+    targets: &SetSelection,
+) -> bool {
+    use cadmpeg_ir::design::ops::sketch::SketchPlane;
     use cadmpeg_ir::design::selection::PickTarget;
-    (!picks.is_empty()
+    use cadmpeg_ir::geometry::InlineSurface;
+    use cadmpeg_ir::math::Vector3;
+    let Picks::Named(targets) = &targets.picks else {
+        return false;
+    };
+    let faces = targets
+        .as_slice()
+        .iter()
+        .map(|pick| match &pick.witness.as_ref()?.surface {
+            Some(InlineSurface::Plane(plane)) => {
+                Some((plane.origin().get(), Vector3::from(*plane.frame().axis())))
+            }
+            _ => None,
+        })
+        .collect::<Option<Vec<_>>>();
+    let Some(faces) = faces.filter(|faces| !faces.is_empty()) else {
+        return false;
+    };
+    let lies = |tool: &Picked| {
+        let PickTarget::SketchEntity(id) = &tool.target else {
+            return None;
+        };
+        let entity = design
+            .sketch_entities
+            .iter()
+            .find(|entity| entity.id == *id)?;
+        let sketch = design
+            .sketches
+            .iter()
+            .find(|sketch| sketch.id == entity.sketch)?;
+        let SketchPlane::Placed(placement) = &sketch.plane else {
+            return None;
+        };
+        let frame = placement.resolved.as_ref()?;
+        let (origin, normal) = (frame.origin.get(), Vector3::from(frame.z_axis));
+        Some(faces.iter().all(|(point, axis)| {
+            normal.cross(*axis).norm() <= EPS_CURVE_ON_FACE_SINE
+                && point.vector_from(origin).dot(normal).abs() <= EPS_CURVE_ON_FACE_MM
+        }))
+    };
+    !tools.is_empty() && tools.iter().all(|tool| lies(tool) == Some(true))
+}
+
+/// Whether `picks` are Sketch curves alone.
+fn are_sketch_curves(picks: &[Picked]) -> bool {
+    use cadmpeg_ir::design::selection::PickTarget;
+    !picks.is_empty()
         && picks
             .iter()
-            .all(|pick| matches!(pick.target, PickTarget::SketchEntity(_))))
-    .then(|| SplitMethod::Project(Box::new(ProjectionDirection::SketchNormal)))
+            .all(|pick| matches!(pick.target, PickTarget::SketchEntity(_)))
+}
+
+/// The projection of a tool group whose members all select Sketch curves (DR-1075).
+fn sketch_split_method(picks: &[Picked]) -> Option<SplitMethod> {
+    are_sketch_curves(picks)
+        .then(|| SplitMethod::Project(Box::new(ProjectionDirection::SketchNormal)))
 }
 
 /// A split of bodies stores its tool group before its target group.
@@ -1375,7 +1444,11 @@ fn split_face(source: &mut Source<'_>) -> Option<FeatureOperation> {
     }
     let mut source_settings = NativeOptions::new();
     let tools = match tool {
-        Some(tool) => split_tool(tool, extend, false, &mut source_settings, source),
+        Some(tool) => {
+            let projected = matches!(method, Some(SplitMethod::Project(_)))
+                && are_sketch_curves(&source.read.members(source.scope, tool));
+            split_tool(tool, extend, projected, &mut source_settings, source)
+        }
         None => SplitTool::Geometry {
             tools: source.unread("the splitting tool"),
             extend: None,

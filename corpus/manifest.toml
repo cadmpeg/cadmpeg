@@ -1010,6 +1010,30 @@ sha256 = "0c2e2eb25234b714bcb827e5da161d602a9dffb538e18356f7b3d5f43e2c4c1d"
 notes = "CC0 Fusion API save. Cut whose one Sketch-profile operand selects three of five profiles; then a rectangular pattern of the cut, quantity 6 at 3 mm; API-added zero-distance second direction, quantity 3."
 
 [[file]]
+filename = "f3d/split_face_closest_point.f3d"
+format = "f3d"
+dialect = "f3d:manifest-3-2-0-0"
+author = "ZorbaTHut"
+authoring_app = "Autodesk Fusion"
+authoring_app_version = "2706.1.17"
+acquisition_date = "2026-12-21"
+license = "CC0-1.0"
+sha256 = "2b8d696a8dcbc6505c931688651e9de2ee0ec89c22fdb17fe926484866c0e8d9"
+notes = "CC0 Fusion API save. A 40 x 30 x 10 mm block; a Split Face of its top face with a Sketch circle of r5 mm on a plane 20 mm above XY, method Closest Point."
+
+[[file]]
+filename = "f3d/split_face_line_on_face.f3d"
+format = "f3d"
+dialect = "f3d:manifest-3-2-0-0"
+author = "ZorbaTHut"
+authoring_app = "Autodesk Fusion"
+authoring_app_version = "2706.1.17"
+acquisition_date = "2026-12-21"
+license = "CC0-1.0"
+sha256 = "7b060414f47f28a3cc9b33a4c5d8ab2a7d0a1142e1b89ecdc7a5ca70535742cd"
+notes = "CC0 Fusion API save. A 40 x 30 x 10 mm block; a Split Face of its top face with a Sketch line on that face at x = 15 mm, method Surface Intersection."
+
+[[file]]
 filename = "f3d/mirror_component_with_removed_child.f3d"
 format = "f3d"
 dialect = "f3d:manifest-3-2-0-0"

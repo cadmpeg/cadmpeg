@@ -66,6 +66,7 @@ mod fusion_reverse_normal;
 mod fusion_rigid_as_built;
 mod fusion_shell_removed_faces;
 mod fusion_sketch_origins;
+mod fusion_split_face_curves;
 mod fusion_surface_loft;
 mod fusion_surface_revolve;
 mod fusion_tessellate;

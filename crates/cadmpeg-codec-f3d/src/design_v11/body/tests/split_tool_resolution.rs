@@ -213,3 +213,117 @@ fn restate_split_tool_faces_withdraws_only_fully_resolved_non_sketch_tools() {
     assert!(remaining.iter().any(|msg| msg.contains(f3)));
     assert!(remaining.iter().any(|msg| msg.contains(f4)));
 }
+
+/// A split of a planar face at `z = 10` mm by a line of a Sketch on the plane
+/// `z = sketch_z` whose normal is `normal`, with the split `method`.
+fn face_split_by_a_line(
+    method: SplitMethod,
+    sketch_z: f64,
+    normal: UnitVector3,
+) -> cadmpeg_ir::document::Design {
+    use cadmpeg_ir::design::construction::FrameValue;
+    use cadmpeg_ir::design::evaluation::EvaluationStatus;
+    use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
+    use cadmpeg_ir::design::ops::sketch::{
+        EntityDefinition, PlanarCurve, Sketch, SketchEntity, SketchPlane, SketchSolve,
+    };
+    use cadmpeg_ir::design::selection::Witness;
+    use cadmpeg_ir::geometry::{analytic::PlaneSurface, InlineSurface};
+    use cadmpeg_ir::math::{Point2, Point3, Vector3};
+    use cadmpeg_ir::units::{FinitePoint2, FinitePoint3};
+
+    let curve = SketchEntityId::mint("synthetic:test:sketch-entity#1").unwrap();
+    let sketch = SketchId::mint("synthetic:test:sketch#1").unwrap();
+    let plane = PlaneSurface::try_new(
+        Point3::new(20.0, 15.0, 10.0),
+        Vector3::new(0.0, 0.0, 1.0),
+        Vector3::new(1.0, 0.0, 0.0),
+    )
+    .unwrap();
+    let face = Picked {
+        witness: Some(Witness {
+            surface: Some(InlineSurface::Plane(plane)),
+            ..Witness::default()
+        }),
+        ..super::super::read::named(PickTarget::Native { within: None }, 103)
+    };
+    let tool = super::super::read::named(PickTarget::SketchEntity(curve.clone()), 101);
+    let mut feature = geometry_split_feature("synthetic:test:feature#1", vec![tool]);
+    let FeatureOperation::Split(split) = &mut feature.definition.operation else {
+        panic!("split")
+    };
+    let SplitMode::ByTools {
+        targets,
+        method: stated,
+        ..
+    } = &mut split.mode
+    else {
+        panic!("split by tools")
+    };
+    *targets = Some(selections::selection(vec![face]).unwrap());
+    *stated = Some(method);
+    let [x_axis, y_axis] = if normal == UnitVector3::Z_AXIS {
+        [UnitVector3::X_AXIS, UnitVector3::Y_AXIS]
+    } else {
+        [UnitVector3::Y_AXIS, UnitVector3::Z_AXIS]
+    };
+    cadmpeg_ir::document::Design {
+        sketches: vec![Sketch {
+            id: sketch.clone(),
+            owner: feature.id.clone(),
+            name: None,
+            plane: SketchPlane::Placed(Box::new(Construction::new(
+                Vec::new(),
+                Some(FrameValue {
+                    origin: FinitePoint3::new(Point3::new(0.0, 0.0, sketch_z)).unwrap(),
+                    x_axis,
+                    y_axis,
+                    z_axis: normal,
+                }),
+            ))),
+            origin: None,
+            solve: SketchSolve {
+                state: None,
+                status: EvaluationStatus::Current,
+            },
+            loops: Vec::new(),
+            native_options: NativeOptions::new(),
+            source_settings: NativeOptions::new(),
+            native_ref: None,
+        }],
+        sketch_entities: vec![SketchEntity {
+            id: curve,
+            sketch,
+            definition: EntityDefinition::Free(PlanarCurve::Line {
+                start: FinitePoint2::new(Point2::new(15.0, 0.0)).unwrap(),
+                end: FinitePoint2::new(Point2::new(15.0, 30.0)).unwrap(),
+            }),
+            roles: Vec::new(),
+            construction: None,
+            centerline: None,
+            native: None,
+            native_options: NativeOptions::new(),
+            source_settings: NativeOptions::new(),
+            native_ref: None,
+        }],
+        features: vec![feature],
+        ..Default::default()
+    }
+}
+
+#[test]
+fn a_sketch_curve_on_the_split_face_states_its_cut() {
+    let kept = |method, sketch_z, normal| {
+        let design = face_split_by_a_line(method, sketch_z, normal);
+        let mut losses = vec![F3dLossCode::FeatureSplitToolFaceUnresolved.note(
+            "feature synthetic:test:feature#1: tool group 100: 1 member(s) unresolved.".to_owned(),
+        )];
+        super::restate_split_tool_faces(&design, &mut losses);
+        !losses.is_empty()
+    };
+    assert!(!kept(SplitMethod::Intersect, 10.0, UnitVector3::Z_AXIS));
+    assert!(kept(SplitMethod::Intersect, 20.0, UnitVector3::Z_AXIS));
+    assert!(kept(SplitMethod::Intersect, 10.0, UnitVector3::X_AXIS));
+    let normal = SplitMethod::Project(Box::new(ProjectionDirection::SketchNormal));
+    assert!(kept(normal, 10.0, UnitVector3::Z_AXIS));
+}
