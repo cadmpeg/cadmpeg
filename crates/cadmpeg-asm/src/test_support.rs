@@ -16,3 +16,45 @@ pub(crate) fn with_service_context<T>(
     let (ctx, _) = DecodeContext::from_root_bytes(bytes, &arena, &DecodePolicy::service())?;
     Ok(use_context(&ctx))
 }
+
+/// The native token of a codec of format `test`.
+#[cfg(test)]
+pub(crate) fn native_token() -> cadmpeg_ir::native::NativeToken {
+    use cadmpeg_core::decode::View;
+    use cadmpeg_core::CodecError;
+    use cadmpeg_ir::codec::{Codec, CodecBackend, Confidence, Decoded, FormatId};
+    use cadmpeg_ir::native::NativeToken;
+
+    struct TestCodec;
+
+    impl CodecBackend for TestCodec {
+        const FORMAT: FormatId = cadmpeg_ir::format_id!("test");
+
+        fn detect_impl(
+            &self,
+            _ctx: &DecodeContext<'_>,
+            _prefix: View<'_>,
+        ) -> Result<Confidence, CodecError> {
+            Ok(Confidence::No)
+        }
+
+        fn inspect_impl(
+            &self,
+            _ctx: &DecodeContext<'_>,
+            _root: View<'_>,
+        ) -> Result<cadmpeg_ir::ContainerSummary, CodecError> {
+            panic!("the token codec does not inspect")
+        }
+
+        fn decode_impl(
+            &self,
+            _ctx: &DecodeContext<'_>,
+            _token: NativeToken,
+            _root: View<'_>,
+        ) -> Result<Decoded, CodecError> {
+            panic!("the token codec does not decode")
+        }
+    }
+
+    TestCodec.native_token()
+}

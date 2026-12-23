@@ -252,6 +252,7 @@ fn project_with_evidence(
     let mut retained = Vec::new();
     super::project(
         &ctx,
+        cadmpeg_ir::codec::Codec::native_token(&crate::InventorCodec),
         &mut ir.ir,
         history,
         &fidelity,
@@ -321,7 +322,7 @@ fn the_state_before_a_split_is_an_evaluation() {
     );
     let records = &ir
         .native
-        .namespace("inventor")
+        .namespace_any("inventor")
         .expect("inventor namespace")
         .arenas()
         .iter()
@@ -389,7 +390,7 @@ fn current_state_record(ir: &CadIr) -> Option<&str> {
 /// The ordinals of the native history-state records of `ir`.
 fn history_states(ir: &CadIr) -> Vec<String> {
     ir.native
-        .namespace("inventor")
+        .namespace_any("inventor")
         .into_iter()
         .flat_map(cadmpeg_ir::NativeNamespace::arenas)
         .filter(|(name, _)| name.as_str() == HISTORY_STATES)
@@ -963,7 +964,7 @@ fn the_active_state_is_named_without_a_history_body() {
         current_state_record(&read),
         Some(ids(u32::try_from(cap + 1).expect("ordinal")).1.as_str())
     );
-    let native = read.native.namespace("inventor").expect("namespace");
+    let native = read.native.namespace_any("inventor").expect("namespace");
     let records = native
         .arenas()
         .iter()

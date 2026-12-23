@@ -30,6 +30,7 @@ use super::{read, selections};
 use crate::design::feature_project::hole::{
     hole_start_faces_only, HOLE_TAP_CLEARANCE, HOLE_TAP_SIMPLE,
 };
+use crate::design::feature_project::reverse_normal::{foreign_bodies, unverified_bodies};
 use crate::history::body_closures::stable_ref;
 use crate::loss::F3dLossCode;
 use crate::records::feature::hole::{DesignHoleConstruction, DesignHoleScope};
@@ -119,7 +120,7 @@ pub(super) fn hole(stored: &DesignHoleScope, source: &mut Source<'_>) -> Option<
         extent,
         standard,
         thread: None,
-        targets: Some(Targets::unread(Anchor::Input)),
+        targets: Some(targets(source)),
         series: Vec::new(),
         native_options,
         source_settings: NativeOptions::new(),
@@ -140,6 +141,45 @@ pub(super) fn hole(stored: &DesignHoleScope, source: &mut Source<'_>) -> Option<
         tapped_bore(&hole, source);
     }
     Some(FeatureOperation::Hole(Box::new(hole)))
+}
+
+/// The participant bodies of the hole: the whole bodies of its one group of
+/// role `0x4` or, as an assumption, `0x8`.
+fn targets(source: &mut Source<'_>) -> Targets {
+    const BODIES: &str = "the target bodies";
+    let (read, scope) = (source.read, source.scope);
+    let types = read.index.design_types;
+    let mut groups = read.groups(scope).iter().copied().filter(|group| {
+        matches!(
+            group.role(),
+            DesignOperandRole::BODIES_A | DesignOperandRole::BODIES_B
+        )
+    });
+    let group = groups.next().filter(|group| {
+        groups.next().is_none()
+            && !group.members().is_empty()
+            && foreign_bodies(scope, group, types).is_empty()
+    });
+    let Some(group) = group else {
+        source.unread.push(BODIES);
+        return Targets::unread(Anchor::Input);
+    };
+    let unverified = unverified_bodies(scope, group, types);
+    if !unverified.is_empty() {
+        source.assume(
+            F3dLossCode::HoleParticipantBodyUnverified,
+            format_args!(
+                "the participant group members {unverified:?} are read as whole bodies, and the type table registers no record for them"
+            ),
+        );
+    }
+    if group.role() == DesignOperandRole::BODIES_B {
+        source.assume(
+            F3dLossCode::HoleParticipantBodiesAssumed,
+            "the members of its role-0x8 body group are read as its participant bodies (DR-4207)",
+        );
+    }
+    Targets::Selected(source.members(Some(group), BODIES))
 }
 
 /// The tap type of a tapped hole.
@@ -449,7 +489,8 @@ fn bore(stored: &DesignHoleScope, diameter: Option<ParameterId>, source: &mut So
 /// keeps its depth in the saved-depth property or as a `HoleDepth` that does
 /// not bound it. A saved-depth Hole with a sole end-face member keeps that
 /// face. A whole-body extent with further operands is Through All with a
-/// loss. Any other extent stays unread with a loss.
+/// loss, whichever one of the two keeps the depth. Any other extent stays
+/// unread with a loss.
 fn extent(stored: &DesignHoleScope, source: &mut Source<'_>) -> Option<Limit<Length>> {
     let Some(extent) = &stored.extent else {
         source.unstated("the extent");
@@ -478,10 +519,13 @@ fn extent(stored: &DesignHoleScope, source: &mut Source<'_>) -> Option<Limit<Len
             far: None,
         },
         (Some(1), depth) if saved != depth.is_some() && through_all(source) => Limit::ThroughAll,
-        (Some(1), None) if saved && sole_body(source, DesignOperandRole::ROLE_0X5).is_some() => {
+        (Some(1), depth)
+            if saved != depth.is_some()
+                && sole_body(source, DesignOperandRole::ROLE_0X5).is_some() =>
+        {
             source.assume(
                 F3dLossCode::HoleThroughAllAssumed,
-                "its face operands are not only start faces, and it is read as Through All because extent control 1 is a non-distance extent and Extents To stores control 0 (DR-470)",
+                "its face operands are not only start faces, and it is read as Through All because extent control 1 is a non-distance extent, its role-0x5 group holds one whole body, and Extents To stores control 0 and an end face (DR-470)",
             );
             Limit::ThroughAll
         }

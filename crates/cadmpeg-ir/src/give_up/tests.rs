@@ -611,7 +611,7 @@ fn an_id_another_arena_holds_keeps_the_records_that_name_it() {
     )
     .unwrap();
     ir.native
-        .namespace_mut(crate::design::names::CodecId::new("other").unwrap())
+        .namespace_any_mut(crate::design::names::CodecId::new("other").unwrap())
         .set_arena_records("restated", vec![record])
         .unwrap();
     let vertices = ir.geometry.vertices.clone();
@@ -628,7 +628,7 @@ fn a_record_that_projects_a_given_up_native_record_keeps_its_values() {
     let record =
         crate::NativeRecord::new(Identity::new(native).unwrap(), serde_json::Map::new()).unwrap();
     ir.native
-        .namespace_mut(crate::design::names::CodecId::new("test").unwrap())
+        .namespace_any_mut(crate::design::names::CodecId::new("test").unwrap())
         .set_arena_records("faces", vec![record])
         .unwrap();
     let mut projecting = unresolved("kept");
@@ -879,7 +879,7 @@ fn a_native_record_that_states_a_lost_id_is_kept() {
     )
     .unwrap();
     ir.native
-        .namespace_mut(crate::design::names::CodecId::new("test").unwrap())
+        .namespace_any_mut(crate::design::names::CodecId::new("test").unwrap())
         .set_arena_records("marks", vec![record])
         .unwrap();
     let (outcome, _) = run(&mut ir, seed("geometry", "points", &point));
@@ -1011,7 +1011,7 @@ fn a_cache_that_names_a_lost_record_is_cleared_and_the_construction_stays() {
     let record =
         crate::NativeRecord::new(Identity::new(native).unwrap(), serde_json::Map::new()).unwrap();
     ir.native
-        .namespace_mut(crate::design::names::CodecId::new("test").unwrap())
+        .namespace_any_mut(crate::design::names::CodecId::new("test").unwrap())
         .set_arena_records("curves", vec![record])
         .unwrap();
     let spine: crate::geometry::ProceduralCurve = json::from_value(json!({
@@ -1645,7 +1645,7 @@ fn projected_cube() -> CadIr {
         })
         .to_vec();
     ir.native
-        .namespace_mut(crate::design::names::CodecId::new("test").unwrap())
+        .namespace_any_mut(crate::design::names::CodecId::new("test").unwrap())
         .set_arena_records("records", records)
         .unwrap();
     let face = projecting(&ir, "face", Some("test:native:face#1"));

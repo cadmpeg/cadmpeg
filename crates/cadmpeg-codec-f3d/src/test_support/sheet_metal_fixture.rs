@@ -1,0 +1,88 @@
+// SPDX-License-Identifier: Apache-2.0
+//! A generated design whose one timeline item is a sheet-metal scope under a
+//! sheet-metal rule.
+
+use super::push_reference_u64;
+use super::record_archive::RecordArchive;
+use super::sheet_metal_rule::{Rule, ALLOWANCE_GUID, RULE_GUID};
+use crate::records::sheet_metal_settings::{PRESENTATION_GUID, SETTINGS_GUID};
+
+const OPERATION_GUID: &str = "7AFA0A65-B53C-472C-ACA4-5C7C0A65001C";
+const UNFOLD_GUID: &str = "EC187027-FF97-48A3-8031-F923807E630B";
+const GROUP_GUID: &str = "2CA5A1CD-C99B-4C9B-91AF-57989148E841";
+const WRAPPER_GUID: &str = "2E3AC990-483D-4A55-8662-C064B976A957";
+
+const SCOPE: u32 = 1500;
+const SETTINGS: u32 = 1510;
+const PRESENTATION: u32 = 1511;
+const BEND_GROUP: u32 = 1520;
+const STATIONARY_GROUP: u32 = 1521;
+const WRAPPER: u32 = 1522;
+
+/// Append the settings record of the scope, its presentation record, the rule
+/// and the allowance record of the rule.
+fn append_settings(records: &mut RecordArchive, rule: Rule) {
+    let mut settings = vec![0; 10 + 4 + 9];
+    push_reference_u64(&mut settings, u64::from(rule.index));
+    settings.extend_from_slice(&[0; 2]);
+    push_reference_u64(&mut settings, u64::from(PRESENTATION));
+    settings.push(0);
+    push_reference_u64(&mut settings, u64::from(SCOPE));
+    let mut tail = vec![0; 8];
+    push_reference_u64(&mut tail, u64::from(SCOPE));
+    records.append((SETTINGS_GUID, 3), SETTINGS, &settings, &tail);
+    records.append((PRESENTATION_GUID, 1), PRESENTATION, &[0; 10], &[]);
+    records.append((RULE_GUID, rule.version), rule.index, &rule.body(), &[]);
+    let allowance = rule.allowance_body();
+    records.append_unpaired((ALLOWANCE_GUID, 0), rule.allowance_index, &allowance);
+}
+
+/// An archive whose one timeline item is a version-7 `EdgeFlange` of one edge
+/// under `rule`. It owns no `BendRadius` parameter.
+pub(crate) fn f3d_with_edge_flange(smbh: &[u8], rule: Rule) -> Vec<u8> {
+    let mut records = RecordArchive::new();
+    let mut body = vec![0; 9];
+    body.push(1);
+    body.extend_from_slice(&[0; 64]);
+    // Bend position 3, one edge without a wrapper, the settings, height datum
+    // 2, null angle and height owners, and side code 4 with 11 zero bytes.
+    body.extend_from_slice(&3_u32.to_le_bytes());
+    body.extend_from_slice(&1_u32.to_le_bytes());
+    body.push(0);
+    push_reference_u64(&mut body, u64::from(SETTINGS));
+    body.extend_from_slice(&2_u32.to_le_bytes());
+    body.extend_from_slice(&[0; 2]);
+    body.extend_from_slice(&4_u32.to_le_bytes());
+    body.extend_from_slice(&[0; 11]);
+    body.extend_from_slice(&rule.thickness.to_le_bytes());
+    body.extend_from_slice(&2_u32.to_le_bytes());
+    body.extend_from_slice(&[0; 6]);
+    // One null result, the separator, a null aggregate group, and one null
+    // edge group.
+    body.extend_from_slice(&1_u32.to_le_bytes());
+    body.push(0);
+    body.extend_from_slice(&0_u32.to_le_bytes());
+    body.extend_from_slice(&1_u32.to_le_bytes());
+    body.push(0);
+    body.extend_from_slice(&[0; 12]);
+    body.extend_from_slice(&1_u32.to_le_bytes());
+    body.push(0);
+    records.append_scope((OPERATION_GUID, 7), SCOPE, &body, &[SETTINGS], "EdgeFlange");
+    append_settings(&mut records, rule);
+    records.finish(smbh, SCOPE)
+}
+
+/// An archive whose one timeline item is an `Unfold` under `rule`.
+pub(crate) fn f3d_with_unfold(smbh: &[u8], rule: Rule) -> Vec<u8> {
+    let mut records = RecordArchive::new();
+    records.class(GROUP_GUID, 1, &[BEND_GROUP, STATIONARY_GROUP]);
+    records.class(WRAPPER_GUID, 0, &[WRAPPER]);
+    let mut body = vec![0; 11];
+    for reference in [BEND_GROUP, SETTINGS, WRAPPER, STATIONARY_GROUP] {
+        push_reference_u64(&mut body, u64::from(reference));
+    }
+    let references = [BEND_GROUP, STATIONARY_GROUP, SETTINGS];
+    records.append_scope((UNFOLD_GUID, 0), SCOPE, &body, &references, "Unfold");
+    append_settings(&mut records, rule);
+    records.finish(smbh, SCOPE)
+}

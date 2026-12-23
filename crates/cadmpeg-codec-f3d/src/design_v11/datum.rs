@@ -396,7 +396,7 @@ fn offset_known_parent(
                     (
                         Point3::new(0.0, 0.0, 0.0),
                         Vector3::new(normal[0], normal[1], normal[2]),
-                        source.read.origin_pick(source.scope, record, entity),
+                        read::origin_pick(record, entity),
                     )
                 } else {
                     let parent_scope = source
@@ -1229,7 +1229,7 @@ fn angle_rule(source: &mut Source<'_>) -> Option<Result<RuleReading, &'static st
         .map(|(position, (record, entity))| {
             let reference = match entity {
                 Some(entity) => {
-                    let pick = source.read.origin_pick(source.scope, record, entity);
+                    let pick = read::origin_pick(record, entity);
                     source.selection(vec![pick], "an input of the plane")
                 }
                 None => source.records([record], "an input of the plane"),
@@ -1624,7 +1624,7 @@ fn point_reference(
                     let point = position.get();
                     let coords = [point.x, point.y, point.z];
                     (coords[normal_axis].abs() <= source.read.tolerances.linear.get())
-                        .then(|| source.read.origin_pick(source.scope, record, entity))
+                        .then(|| read::origin_pick(record, entity))
                 }
                 _ => None,
             }),

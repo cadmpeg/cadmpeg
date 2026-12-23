@@ -58,6 +58,7 @@ use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
 use crate::records::feature::surface_ops::DesignSurfaceTrimOperation;
 use crate::records::feature::swept_selection::{DesignSelectedProfile, DesignSelectedRegions};
 use crate::records::feature::thread::DesignThreadConstruction;
+use crate::records::inline_mesh::DesignInlineMesh;
 use crate::records::mesh::DesignMeshBody;
 use crate::records::parameters::DesignParameterOwner;
 use crate::records::placement_construction::DesignPlacementConstruction;
@@ -69,6 +70,7 @@ use crate::records::topology::construction::{
     DesignConstructionOperandGroup, DesignGroupEntity, DesignGroupSelection, DesignMemberEvidence,
     DesignUnresolvedMemberReason,
 };
+use crate::records::topology::edge_identity::DesignEdgeOperand;
 use crate::records::topology::entity_selection::{
     DesignEntitySelectionOperand, DesignProfileCurveSelection,
 };
@@ -102,7 +104,7 @@ pub(super) struct Index<'a> {
     profile_curves: HashMap<OperandKey<'a>, Option<&'a DesignProfileCurveSelection>>,
     edges: HashMap<OperandKey<'a>, Option<EdgeSlot>>,
     group_faces: HashMap<OperandKey<'a>, Option<(i64, i64)>>,
-    edge_records: BTreeSet<OperandKey<'a>>,
+    edge_operands: HashMap<OperandKey<'a>, Option<&'a DesignEdgeOperand>>,
     fillet_radius_groups: HashMap<(&'a str, u32), Vec<&'a DesignFilletRadiusGroup>>,
     scalar_owners: HashMap<OperandKey<'a>, Option<&'a DesignParameterOwner>>,
     pub(super) placements: &'a [DesignPlacementConstruction],
@@ -123,6 +125,7 @@ pub(super) struct Index<'a> {
     procedural_surfaces: &'a [ProceduralSurface],
     bindings: HashMap<(&'a str, u64), Option<&'a BodyId>>,
     meshes: HashMap<(&'a str, u32), Vec<&'a DesignMeshBody>>,
+    inline_meshes: HashMap<(&'a str, u32), Option<&'a DesignInlineMesh>>,
     canvases: HashMap<(&'a str, u32), Option<&'a DesignCanvasImage>>,
     decals: HashMap<(&'a str, u32), Option<&'a DesignDecalImage>>,
     derived_bases: HashMap<(&'a str, u32), Vec<&'a DesignParameterScope>>,
@@ -542,14 +545,13 @@ impl<'a> Index<'a> {
             )),
             edges,
             group_faces,
-            edge_records: records
-                .design_edge_operands
-                .iter()
-                .filter_map(|operand| {
-                    let stream = native_stream(&operand.id)?;
-                    Some((stream, operand.scope_record_index, operand.record_index()))
-                })
-                .collect(),
+            edge_operands: unique(records.design_edge_operands.iter().filter_map(|operand| {
+                let stream = native_stream(&operand.id)?;
+                Some((
+                    (stream, operand.scope_record_index, operand.record_index()),
+                    operand,
+                ))
+            })),
             direct_faces,
             fillet_radius_groups,
             scalar_owners: unique(records.design_parameter_owners.iter().filter_map(|owner| {
@@ -670,6 +672,9 @@ impl<'a> Index<'a> {
             scope_histories: scope_histories.clone(),
             bindings,
             meshes,
+            inline_meshes: unique(records.design_inline_meshes.iter().filter_map(|mesh| {
+                Some(((native_stream(&mesh.id)?, mesh.scope_record_index), mesh))
+            })),
             canvases: unique(records.design_canvas_images.iter().filter_map(|image| {
                 Some(((native_stream(&image.id)?, image.scope_record_index), image))
             })),
@@ -812,6 +817,17 @@ impl<'a> Read<'a> {
         native_stream(&scope.id)
             .and_then(|stream| self.index.meshes.get(&(stream, scope.record_index)))
             .map_or(&[], Vec::as_slice)
+    }
+
+    /// The one mesh that the `Mesh` scope `scope` stores in its stream.
+    pub(super) fn inline_mesh(
+        &self,
+        scope: &'a DesignParameterScope,
+    ) -> Option<&'a DesignInlineMesh> {
+        *self
+            .index
+            .inline_meshes
+            .get(&(native_stream(&scope.id)?, scope.record_index))?
     }
 
     /// The image record of the canvas `scope`.
@@ -1084,13 +1100,50 @@ impl<'a> Read<'a> {
 
     /// The pick of the operand of `scope` at `record`.
     pub(super) fn pick(&self, scope: &'a DesignParameterScope, record: u32) -> Picked {
-        let target = self
-            .target(scope, record)
-            .unwrap_or(PickTarget::Native { within: None });
+        let target = self.target(scope, record);
+        // The numbers of a selection that names a design object belong to the
+        // Design stream. The history numbers its entities on its own, so an
+        // edge with one of these numbers has no relation to the object. One
+        // number that names a sketch curve can be meant as that of an edge.
+        let witness = match &target {
+            None => self.witness(scope, record),
+            Some(PickTarget::SketchEntity(_) | PickTarget::SpatialSketchEntity(_))
+                if self.is_one_number(scope, record) =>
+            {
+                self.witness(scope, record)
+            }
+            Some(PickTarget::Native { .. }) => self.face_witness(scope, record),
+            Some(_) => None,
+        };
         Picked {
-            witness: self.witness(scope, record),
-            ..named(target, record)
+            witness,
+            ..named(
+                target.unwrap_or(PickTarget::Native { within: None }),
+                record,
+            )
         }
+    }
+
+    /// Whether the operand of `scope` at `record` stores one number alone.
+    fn is_one_number(&self, scope: &'a DesignParameterScope, record: u32) -> bool {
+        self.entity(scope, record).is_some_and(|selection| {
+            selection.secondary().is_none() && selection.sketch_point().is_none()
+        })
+    }
+
+    /// The operands of `scope` whose one number names a design object and an
+    /// entity of the state before the feature.
+    pub(super) fn design_or_body_operands(&self, scope: &'a DesignParameterScope) -> BTreeSet<u32> {
+        let members = self.groups(scope).iter().flat_map(|group| group.members());
+        let members = members.map(|member| member.value);
+        members
+            .chain(scope.reference_members().values().copied())
+            .filter(|record| {
+                self.is_one_number(scope, *record)
+                    && self.target(scope, *record).is_some()
+                    && self.witness(scope, *record).is_some()
+            })
+            .collect()
     }
 
     /// The anchor of the state whose identity is `state` in the history that
@@ -1421,9 +1474,19 @@ impl<'a> Read<'a> {
     pub(super) fn is_edge(&self, scope: &'a DesignParameterScope, record: u32) -> bool {
         native_stream(&scope.id).is_some_and(|stream| {
             self.index
-                .edge_records
-                .contains(&(stream, scope.record_index, record))
+                .edge_operands
+                .contains_key(&(stream, scope.record_index, record))
         })
+    }
+
+    /// The edge-recipe operand of `scope` at `record`.
+    pub(super) fn edge_operand(
+        &self,
+        scope: &'a DesignParameterScope,
+        record: u32,
+    ) -> Option<&'a DesignEdgeOperand> {
+        let key = (native_stream(&scope.id)?, scope.record_index, record);
+        *self.index.edge_operands.get(&key)?
     }
 
     /// The groups of the fillet `scope` whose law its owners give, in order.
@@ -1806,20 +1869,6 @@ impl<'a> Read<'a> {
         }
     }
 
-    /// The pick of the operand at `record` of `scope`, which names the origin
-    /// `entity`.
-    pub(super) fn origin_pick(
-        &self,
-        scope: &'a DesignParameterScope,
-        record: u32,
-        entity: OriginEntity,
-    ) -> Picked {
-        Picked {
-            witness: self.witness(scope, record),
-            ..named(principal(entity), record)
-        }
-    }
-
     /// The origin entity whose entity identity is `identity` in the stream of
     /// `scope`, either from the sole origin of a single-component stream or
     /// from the origin uniquely paired with `scope`'s own component in a
@@ -1892,7 +1941,7 @@ impl<'a> Read<'a> {
             return None;
         }
         if let Some(entity @ OriginEntity::Plane(_)) = self.origin_entity(scope, identity) {
-            return Some(self.origin_pick(scope, selection.record_index, entity));
+            return Some(origin_pick(selection.record_index, entity));
         }
         if classify_origin_entity(self.index.design_types, stream, identity)
             != OriginClassification::NotOrigin
@@ -1981,7 +2030,7 @@ impl<'a> Read<'a> {
         let entity @ OriginEntity::Plane(_) = *origins.get(primary_identity)? else {
             return None;
         };
-        Some(self.origin_pick(scope, placement.selection_record_index, entity))
+        Some(origin_pick(placement.selection_record_index, entity))
     }
 
     /// The work plane that the operand at `record` names.
@@ -2054,6 +2103,34 @@ impl<'a> Read<'a> {
     /// The geometry of the entity that the operand at `record` resolves to in
     /// the state before the feature.
     fn witness(&self, scope: &'a DesignParameterScope, record: u32) -> Option<Witness> {
+        if self.names_face(scope, record) {
+            return self.face_witness(scope, record);
+        }
+        let key = (native_stream(&scope.id)?, scope.record_index, record);
+        let (recipe, slot) = (*self.index.edges.get(&key)?)?;
+        let state = recipe.or(scope.previous_history_state_id())?;
+        Self::input(scope, state, DesignGroupEntity::Edge, slot).map(|edge| edge.witness.clone())
+    }
+
+    /// Whether the operand at `record` resolves to one face.
+    fn names_face(&self, scope: &'a DesignParameterScope, record: u32) -> bool {
+        self.face(scope, record)
+            .is_some_and(|operand| operand.resolved_face_slots.len() == 1)
+            || self.hole_start_face(scope, record).is_some()
+            || native_stream(&scope.id).is_some_and(|stream| {
+                let key = (stream, scope.record_index, record);
+                matches!(self.index.group_faces.get(&key), Some(Some(_)))
+            })
+    }
+
+    /// The geometry of the face that the operand at `record` resolves to in
+    /// the state before the feature.
+    fn face_witness(&self, scope: &'a DesignParameterScope, record: u32) -> Option<Witness> {
+        let input = |state: i64, slot: i64| {
+            Self::input(scope, state, DesignGroupEntity::Face, slot)
+                .map(|face| face.witness.clone())
+        };
+        let previous = scope.previous_history_state_id();
         if let Some([slot]) = self
             .face(scope, record)
             .map(|operand| operand.resolved_face_slots.as_slice())
@@ -2063,31 +2140,16 @@ impl<'a> Read<'a> {
                 .iter()
                 .filter(|group| group.members().iter().any(|member| member.value == record))
                 .find_map(|group| group.selected.as_ref().map(|selected| selected.state_id));
-            if let Some(face) = selected
-                .and_then(|state| Self::input(scope, state, DesignGroupEntity::Face, *slot))
-                .or_else(|| {
-                    scope
-                        .previous_history_state_id()
-                        .and_then(|state| Self::input(scope, state, DesignGroupEntity::Face, *slot))
-                })
-            {
-                return Some(face.witness.clone());
-            }
-            return None;
+            return selected
+                .and_then(|state| input(state, *slot))
+                .or_else(|| input(previous?, *slot));
         }
         if let Some((slot, _)) = self.hole_start_face(scope, record) {
-            let state = scope.previous_history_state_id()?;
-            return Self::input(scope, state, DesignGroupEntity::Face, slot)
-                .map(|face| face.witness.clone());
+            return input(previous?, slot);
         }
         let key = (native_stream(&scope.id)?, scope.record_index, record);
-        if let Some(Some((state, slot))) = self.index.group_faces.get(&key) {
-            return Self::input(scope, *state, DesignGroupEntity::Face, *slot)
-                .map(|face| face.witness.clone());
-        }
-        let (recipe, slot) = (*self.index.edges.get(&key)?)?;
-        let state = recipe.or(scope.previous_history_state_id())?;
-        Self::input(scope, state, DesignGroupEntity::Edge, slot).map(|edge| edge.witness.clone())
+        let (state, slot) = (*self.index.group_faces.get(&key)?)?;
+        input(state, slot)
     }
 
     /// The face slot that the face selection of the Hole `scope` at `record`
@@ -2439,6 +2501,11 @@ fn principal(entity: OriginEntity) -> PickTarget {
         },
         container: None,
     }
+}
+
+/// The pick of the operand at `record`, which names the origin `entity`.
+pub(super) fn origin_pick(record: u32, entity: OriginEntity) -> Picked {
+    named(principal(entity), record)
 }
 
 pub(super) fn named(target: PickTarget, record: impl Into<i64>) -> Picked {

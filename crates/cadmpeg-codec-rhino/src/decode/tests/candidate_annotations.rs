@@ -72,7 +72,12 @@ fn candidate_session_reuses_source_identity_and_borrows_retained_image() {
         super::POINT_CLASS,
     )]);
     super::with_expand(&scan, |expand| {
-        let mut context = DecodeContext::new(&scan, expand).unwrap();
+        let mut context = DecodeContext::new(
+            cadmpeg_ir::codec::Codec::native_token(&crate::RhinoCodec),
+            &scan,
+            expand,
+        )
+        .unwrap();
         let id = context.session.unknowns()[0].id().as_str().to_owned();
         let image = context.session.unknowns()[0].data().unwrap().as_ptr();
         assert!(context.session.contains(&id).unwrap());
@@ -104,7 +109,12 @@ fn candidate_source_link_grammar_failure_preserves_admission_classification() {
         super::POINT_CLASS,
     )]);
     super::with_expand(&scan, |expand| {
-        let mut context = DecodeContext::new(&scan, expand).unwrap();
+        let mut context = DecodeContext::new(
+            cadmpeg_ir::codec::Codec::native_token(&crate::RhinoCodec),
+            &scan,
+            expand,
+        )
+        .unwrap();
         context
             .session
             .unknown_links_mut(0)
@@ -127,7 +137,12 @@ fn candidate_source_link_grammar_failure_preserves_admission_classification() {
 fn rejected_candidate_leaves_annotations_unchanged() {
     let scan = scan_with_objects(&[]);
     with_expand(&scan, |expand| {
-        let mut context = DecodeContext::new(&scan, expand).unwrap();
+        let mut context = DecodeContext::new(
+            cadmpeg_ir::codec::Codec::native_token(&crate::RhinoCodec),
+            &scan,
+            expand,
+        )
+        .unwrap();
         let mut annotations = AnnotationBuilder::new();
         annotations.exactness(
             cadmpeg_ir::ids::Identity::new("rhino:test:point#candidate").expect("identity grammar"),

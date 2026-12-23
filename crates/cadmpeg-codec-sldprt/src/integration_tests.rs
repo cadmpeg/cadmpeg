@@ -84,6 +84,7 @@ fn assert_valid(result: &EditableDecodeResult) {
     assert!(validation.is_ok(), "{validation:#?}");
     let native = crate::resolved_features::validate::validate_native(
         &cadmpeg_core::decode::test_support::service_decode_context(),
+        cadmpeg_ir::codec::Codec::native_token(&crate::SldprtCodec),
         result.ir(),
     )
     .unwrap();

@@ -355,7 +355,7 @@ fn parse(
                     "Inventor pattern suppression metadata is invalid",
                 ));
             }
-            let count = cadmpeg_core::decode::bounded_len(
+            let count = cadmpeg_core::decode::bounded_count(
                 u64::from(count),
                 suppression_pair::LEN,
                 cursor.remaining(),
@@ -364,7 +364,7 @@ fn parse(
                 CodecError::malformed("Inventor pattern suppression count exceeds payload")
             })?;
             let mut pairs =
-                ctx.alloc_filled(count, [0; 2], "read Inventor pattern suppressions")?;
+                ctx.alloc_filled_bounded(count, [0; 2], "read Inventor pattern suppressions")?;
             for pair in &mut pairs {
                 *pair = cursor.u32_array("suppressed instance coordinates")?;
             }

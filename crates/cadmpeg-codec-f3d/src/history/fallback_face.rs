@@ -18,7 +18,9 @@ use super::topology_cache::{endpoint_index, TopologyQueryCache, VertexBoundaryIn
 use super::vertex_recipes::boundary_vertices_for_faces;
 use crate::history_records::AsmHistoricalTopology;
 use crate::loss::F3dLossCode;
-use crate::records::topology::face::{prefix_operand_ordinals, DesignFaceOperand};
+use crate::records::topology::face::{
+    prefix_operand_count, prefix_operand_ordinals, DesignFaceOperand,
+};
 
 /// How a face set meets the prefix-operand lanes of a recipe.
 #[derive(Debug, PartialEq)]
@@ -51,7 +53,7 @@ impl OperandLanes {
         topology_queries: &mut TopologyQueryCache<'a>,
     ) -> Option<Self> {
         let ordinals = prefix_operand_ordinals(&operand.recipe_references)?;
-        let named = node_ordinals(operand);
+        let named = node_ordinals(operand, prefix_operand_count(&ordinals));
         let index = topology_queries
             .vertices
             .get(topology, VertexBoundaryIndex::new);
@@ -139,7 +141,7 @@ impl OperandLanes {
 /// structure, or one that names an ordinal outside the operands, names none.
 /// `None` when no node has a parsed structure; an empty set when nodes have
 /// one and none names an ordinal.
-fn node_ordinals(operand: &DesignFaceOperand) -> Option<HashSet<usize>> {
+fn node_ordinals(operand: &DesignFaceOperand, operand_count: usize) -> Option<HashSet<usize>> {
     let parsed: Vec<_> = operand
         .recipe_nodes
         .iter()
@@ -150,7 +152,7 @@ fn node_ordinals(operand: &DesignFaceOperand) -> Option<HashSet<usize>> {
     }
     let nodes: Vec<_> = parsed
         .into_iter()
-        .filter(|node| node.has_valid_boundary_edge_ordinals(&operand.recipe_references))
+        .filter(|node| node.has_boundary_edge_ordinals_below(operand_count))
         .collect();
     Some(
         nodes

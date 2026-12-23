@@ -511,7 +511,7 @@ fn decode_transfers_closed_plane_intersection_brep() {
         .expect("decode");
 
     let geometry = &result.ir().geometry;
-    let namespace = result.ir().native.namespace("creo").unwrap();
+    let namespace = result.ir().native.namespace_any("creo").unwrap();
     assert_eq!(namespace.arenas()["half_edges"].len(), 12);
     assert_eq!(namespace.arenas()["loops"].len(), 4);
     assert_eq!(namespace.arenas()["topological_vertices"].len(), 4);

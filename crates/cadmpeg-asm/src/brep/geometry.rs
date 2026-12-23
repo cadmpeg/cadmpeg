@@ -511,6 +511,28 @@ pub(super) fn pcurve_ranges_on_domain(
     Some(ranges)
 }
 
+/// Index of the start of a tolerant coedge's parameter interval: chunk 11
+/// after the reserved integer in the modern layout, chunk 10 without it.
+pub(super) fn tolerant_coedge_parameter_start(record: &Record) -> usize {
+    match record.chunk(9) {
+        Some(Token::Long(_)) => 11,
+        _ => 10,
+    }
+}
+
+/// The finite parameter interval a tolerant coedge record states.
+pub(super) fn tolerant_coedge_interval(record: &Record) -> Option<[f64; 2]> {
+    let start = tolerant_coedge_parameter_start(record);
+    match (record.chunk(start), record.chunk(start + 1)) {
+        (Some(Token::Double(first)), Some(Token::Double(last)))
+            if first.is_finite() && last.is_finite() =>
+        {
+            Some([*first, *last])
+        }
+        _ => None,
+    }
+}
+
 /// Decode an analytic curve carrier.
 pub fn decode_curve(rec: &Record) -> Option<CurveGeometry> {
     decode_curve_carrier(rec, &collect_carrier(rec))

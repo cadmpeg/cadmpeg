@@ -6,6 +6,7 @@ cadmpeg_ir::loss_codes! {
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub(super) enum OnshapeLossCode {
     SheetMetalNative,
+    SheetMetalControlsAssumed,
     ExtrudeBodyFaceUnsupported,
     ExtrudeFaceOrientationAssumed,
     HistoryNotSupported,
@@ -60,6 +61,7 @@ pub(super) enum OnshapeLossCode {
     FilletEndRadiusAssumed,
     FilletCrossSectionAssumed,
     SplitSideAssumed,
+    SplitToolStateAssumed,
     HelixFaceFrameAssumed,
     ParameterExpressionText,
     EmptyMember,
@@ -72,6 +74,7 @@ pub(super) enum OnshapeLossCode {
     EvaluationVertexUnowned,
     EvaluationBoundaryPartial,
     EvaluationFaceSenseAssumed,
+    EvaluationCoedgeSenseAssumed,
     EvaluationReferenceDirectionAssumed,
     EvaluationCylinderAxisAssumed,
     MemberUnreadable,
@@ -102,6 +105,7 @@ impl OnshapeLossCode {
             Self::ExtrudeFaceOrientationAssumed => "extrude.face-orientation-assumed",
             Self::ExtrudeBodyFaceUnsupported => "extrude.body-face-unsupported",
             Self::SheetMetalNative => "sheet-metal.form-native",
+            Self::SheetMetalControlsAssumed => "sheet-metal.controls-assumed",
             Self::DraftFormUnsupported => "draft.form-unsupported",
             Self::RibFormUnsupported => "rib.form-unsupported",
             Self::EncloseCellsUnresolved => "enclose.cells-unresolved",
@@ -154,6 +158,7 @@ impl OnshapeLossCode {
             Self::FilletEndRadiusAssumed => "history.fillet-end-radius-assumed",
             Self::FilletCrossSectionAssumed => "history.fillet-cross-section-assumed",
             Self::SplitSideAssumed => "history.split-side-assumed",
+            Self::SplitToolStateAssumed => "history.split-tool-state-assumed",
             Self::HelixFaceFrameAssumed => "history.helix-face-frame-assumed",
             Self::ParameterExpressionText => "parameter.expression-text",
             Self::EmptyMember => "container.empty-member",
@@ -164,6 +169,7 @@ impl OnshapeLossCode {
             Self::EvaluationVertexUnowned => "history.evaluation-vertex-unowned",
             Self::EvaluationUnresolved => "history.evaluation-unresolved",
             Self::EvaluationBoundaryPartial => "history.evaluation-boundary-partial",
+            Self::EvaluationCoedgeSenseAssumed => "history.evaluation-coedge-sense-assumed",
             Self::EvaluationFaceSenseAssumed => "history.evaluation-face-sense-assumed",
             Self::EvaluationReferenceDirectionAssumed => {
                 "history.evaluation-reference-direction-assumed"

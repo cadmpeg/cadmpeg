@@ -41,11 +41,11 @@ mod tests {
     fn census_preserves_registered_and_nonempty_native_populations() {
         let mut ir = CadIr::empty();
         ir.native
-            .namespace_mut(crate::codec_id!("future"))
+            .namespace_any_mut(crate::codec_id!("future"))
             .arenas_mut()
             .insert(cadmpeg_core::nonblank_literal!("empty"), Vec::new());
         ir.native
-            .namespace_mut(crate::codec_id!("future"))
+            .namespace_any_mut(crate::codec_id!("future"))
             .arenas_mut()
             .insert(
                 cadmpeg_core::nonblank_literal!("records"),

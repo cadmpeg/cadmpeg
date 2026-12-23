@@ -147,7 +147,7 @@ fn owned_source_session_replaces_native_unknown_identity_floor() {
     let other = "test:source:unknown#other";
     for (format, id) in [("rhino", old), ("other", other)] {
         ir.native
-            .namespace_mut(crate::design::names::CodecId::new(format).expect("a codec id"))
+            .namespace_any_mut(crate::design::names::CodecId::new(format).expect("a codec id"))
             .arenas_mut()
             .insert(
                 cadmpeg_core::nonblank_literal!("unknowns"),
@@ -183,7 +183,7 @@ fn owned_source_session_replaces_native_unknown_identity_floor() {
         session
             .document()
             .native
-            .namespace("rhino")
+            .namespace_any("rhino")
             .unwrap()
             .arenas()["unknowns"][0]
             .id(),
@@ -282,7 +282,7 @@ fn speculative_session_append_extends_native_cache_and_preserves_rejected_positi
     ] {
         let mut native = crate::native::Native::default();
         native
-            .namespace_mut(crate::design::names::CodecId::new(format).expect("a codec id"))
+            .namespace_any_mut(crate::design::names::CodecId::new(format).expect("a codec id"))
             .arenas_mut()
             .insert(
                 cadmpeg_core::text::NonBlankString::new(arena).expect("an arena name"),
