@@ -384,7 +384,13 @@ fn position_with_an_empty_reference_table_reads_joints_and_rows_in_each_version(
                 let types = std::collections::HashMap::from([(500, (TYPE_GUID, version))]);
                 let positions =
                     read(&bytes, &scope, &types).unwrap_or_else(|| panic!("no rows: {context}"));
-                assert_eq!(positions.prefix_flag, flag, "{context}");
+                let prefix = positions.prefix.as_ref().unwrap();
+                assert_eq!(prefix.flag, flag, "{context}");
+                assert_eq!(
+                    assumed_prefix(&scope, &types, &positions).is_some(),
+                    version == 6 && joint_count != 0,
+                    "{context}"
+                );
                 assert_eq!(
                     positions
                         .rows
@@ -403,8 +409,8 @@ fn position_with_an_empty_reference_table_reads_joints_and_rows_in_each_version(
                         "{context}"
                     );
                 }
-                assert_eq!(positions.joints.len(), joint_count, "{context}");
-                if let [first, second] = positions.joints.as_slice() {
+                assert_eq!(prefix.joints.len(), joint_count, "{context}");
+                if let [first, second] = prefix.joints.as_slice() {
                     let target =
                         |reference: &ReferenceFields<_, _>| reference.target.value().copied();
                     assert_eq!(
@@ -525,17 +531,156 @@ fn position_kind_of_nine_letters_is_not_ambiguous_with_the_null_guid() {
 }
 
 #[test]
-fn each_position_record_without_a_scope_has_one_loss() {
+fn position_records_without_a_scope_have_one_loss_for_their_stream() {
     let (_, scope, _) = fixture(&[]);
-    let losses = records_without_scope([501, 500, 502, 501].into_iter(), &[scope], "stream");
-    assert_eq!(losses.len(), 2);
-    for (loss, record) in losses.iter().zip([501, 502]) {
+    let scopes = [scope];
+    let loss = records_without_scope([502, 500, 501, 502].into_iter(), &scopes, "stream").unwrap();
+    assert_eq!(
+        loss.code,
+        crate::loss::F3dLossCode::PositionEnvelopeUnparsed.kind()
+    );
+    assert!(loss.message.contains("2 Position records of stream"));
+    assert!(loss.message.contains("record 501"));
+    assert!(records_without_scope([500].into_iter(), &scopes, "stream").is_none());
+}
+
+#[test]
+fn version_four_row_keeps_its_fixed_place_after_a_prefix_that_is_not_a_joint_list() {
+    let local = reference(801, false);
+    let joints = [(local.as_slice(), 802, 2, &[(Some(810), 2, 6, 0.5)][..])];
+    let record = Record {
+        version: 4,
+        flag: false,
+        typed: false,
+        joints: &joints,
+        rows: &[(0, 700, Some(MOVED))],
+    };
+    let (bytes, joint_count_at) = record.bytes();
+    let types = std::collections::HashMap::from([(500, (TYPE_GUID, 4))]);
+    let scope = admit(&bytes).unwrap();
+    assert_eq!(scope.reference_count_offset(), 319);
+    let stored = read(&bytes, &scope, &types).unwrap();
+    assert_eq!(stored.prefix.as_ref().unwrap().joints.len(), 1);
+    assert!(assumed_prefix(&scope, &types, &stored).is_none());
+
+    let mut nonfinite = bytes.clone();
+    nonfinite[86..94].copy_from_slice(&f64::NAN.to_le_bytes());
+    // A joint count of zero and a row count of one, before bytes that are no row.
+    let mut no_row = bytes.clone();
+    no_row[joint_count_at..95].fill(0);
+    no_row[joint_count_at + 4] = 1;
+    for changed in [nonfinite, no_row] {
+        let positions = read(&changed, &scope, &types).unwrap();
+        assert!(positions.prefix.is_none());
+        assert_eq!(positions.rows, stored.rows);
+        let loss = assumed_prefix(&scope, &types, &positions).unwrap();
         assert_eq!(
             loss.code,
-            crate::loss::F3dLossCode::PositionEnvelopeUnparsed.kind()
+            crate::loss::F3dLossCode::PositionPrefixAssumed.kind()
         );
-        assert!(loss.message.contains(&format!("record {record} of stream")));
+        let mut scope = scope.clone();
+        scope.captured_positions = Some(positions);
+        let decoded: DesignParameterScope =
+            json::from_value(json::to_value(&scope).unwrap()).unwrap();
+        assert_eq!(decoded, scope);
     }
+}
+
+#[test]
+fn position_keeps_a_row_whose_reference_stores_record_zero() {
+    let (mut bytes, scope, types) = fixture(&[Some(MOVED), None]);
+    bytes[35..43].fill(0);
+    let positions = read(&bytes, &scope, &types).unwrap();
+    assert_eq!(positions.rows[0].target.value, 0);
+    assert!(positions.rows[0].matrix.is_some());
+    assert_eq!(positions.rows.len(), 2);
+}
+
+#[test]
+fn captured_position_record_refuses_a_prefix_or_rows_of_another_length() {
+    let local = reference(801, false);
+    let freedoms = [(Some(810), 2, 6, 0.5), (None, 1, 7, -1.5)];
+    let joints = [(local.as_slice(), 802, 2, &freedoms[..])];
+    let record = Record {
+        version: 5,
+        flag: false,
+        typed: false,
+        joints: &joints,
+        rows: &[(0, 700, Some(MOVED)), (0, 703, None)],
+    };
+    let (bytes, _) = record.bytes();
+    let types = std::collections::HashMap::from([(500, (TYPE_GUID, 5))]);
+    let scope = admit(&bytes).unwrap();
+    let stored = read(&bytes, &scope, &types).unwrap();
+    assert!(stored.valid_for_scope(&scope));
+    let changes: [fn(&mut DesignCapturedPositions); 6] = [
+        |positions| positions.prefix = None,
+        |positions| positions.prefix.as_mut().unwrap().flag = true,
+        |positions| positions.prefix.as_mut().unwrap().joints.clear(),
+        |positions| {
+            let joint = &mut positions.prefix.as_mut().unwrap().joints[0];
+            joint.freedoms.truncate(1);
+        },
+        |positions| positions.rows.clear(),
+        |positions| {
+            positions.rows.remove(0);
+        },
+    ];
+    for (ordinal, change) in changes.into_iter().enumerate() {
+        let mut changed = stored.clone();
+        change(&mut changed);
+        assert!(!changed.valid_for_scope(&scope), "change {ordinal}");
+    }
+}
+
+#[test]
+fn position_charges_the_freedoms_of_a_joint() {
+    let local = reference(801, false);
+    let freedoms = vec![(None, 1, 6, 0.5); 4096];
+    let joints = [(local.as_slice(), 802, 2, freedoms.as_slice())];
+    let record = Record {
+        version: 5,
+        flag: false,
+        typed: false,
+        joints: &joints,
+        rows: &[],
+    };
+    let (bytes, _) = record.bytes();
+    let types = std::collections::HashMap::from([(500, (TYPE_GUID, 5))]);
+    let scope = admit(&bytes).unwrap();
+    let records = crate::design::test_support::indexed_record_offsets_for_test(&bytes);
+    let mut policy = cadmpeg_core::decode::DecodePolicy::service();
+    policy.limits.max_retained_bytes = 256 * 1024;
+    crate::test_support::with_decode_policy(&policy, |ctx| {
+        assert!(matches!(
+            decode(ctx, &bytes, &records, &scope, &types),
+            Err(CodecError::ResourceLimit(_))
+        ));
+    });
+}
+
+#[test]
+fn position_with_typed_references_and_no_reference_table_keeps_its_label() {
+    use crate::layout::typed_reference_parameter_scope_tail as tail;
+    let record = Record {
+        version: 4,
+        flag: false,
+        typed: true,
+        joints: &[],
+        rows: &[(0, 700, Some(MOVED))],
+    };
+    let (mut bytes, _) = record.bytes();
+    let at = bytes.len() - indexed_design_record_header::LEN - tail::LEN;
+    let label = "Captured".encode_utf16().flat_map(u16::to_le_bytes);
+    bytes[at + tail::ZERO_COUNT - 4..at + tail::ZERO_COUNT].copy_from_slice(&8_u32.to_le_bytes());
+    bytes.splice(at + tail::ZERO_COUNT..at + tail::ZERO_COUNT, label);
+    let scope = admit(&bytes).unwrap();
+    let wire = json::to_value(&scope).unwrap();
+    assert_eq!(wire["label"]["value"], "Captured");
+    assert_eq!(
+        json::from_value::<DesignParameterScope>(wire).unwrap(),
+        scope
+    );
 }
 
 #[test]

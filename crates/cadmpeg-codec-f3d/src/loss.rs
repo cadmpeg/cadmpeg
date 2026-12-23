@@ -1258,6 +1258,7 @@ pub(crate) enum F3dLossCode {
     FeatureMoveTransformPrefixAssumed,
     FeatureMoveTransformIdentityAssumed,
     PositionEnvelopeUnparsed,
+    PositionPrefixAssumed,
     FeatureAlignMotionAssumed,
     FeatureAlignIdentityAssumed,
     /// A projected `Modify` assumes that its unlisted body groups select the bodies of its listed groups.
@@ -2470,6 +2471,7 @@ impl F3dLossCode {
             }
             Self::FeatureMoveTransformIdentityAssumed => "feature.move-transform-identity-assumed",
             Self::PositionEnvelopeUnparsed => "feature.position-envelope-unparsed",
+            Self::PositionPrefixAssumed => "feature.position-prefix-assumed",
             Self::FeatureAlignMotionAssumed => "feature.align-motion-assumed",
             Self::FeatureAlignIdentityAssumed => "feature.align-identity-assumed",
             Self::FeatureMoveTransformPrefixAssumed => "feature.move-transform-prefix-assumed",
@@ -3332,6 +3334,7 @@ impl F3dLossCode {
             | Self::FeatureMoveTransformPrefixAssumed
             | Self::FeatureMoveTransformIdentityAssumed
             | Self::PositionEnvelopeUnparsed
+            | Self::PositionPrefixAssumed
             | Self::FeatureAlignMotionAssumed
             | Self::FeatureAlignIdentityAssumed
             | Self::FeatureModifyUnlistedGroupsAssumed
@@ -4019,6 +4022,7 @@ impl F3dLossCode {
             | Self::FeatureMoveTransformPrefixAssumed
             | Self::FeatureMoveTransformIdentityAssumed
             | Self::PositionEnvelopeUnparsed
+            | Self::PositionPrefixAssumed
             | Self::FeatureAlignMotionAssumed
             | Self::FeatureAlignIdentityAssumed
             | Self::FeatureModifyUnlistedGroupsAssumed
@@ -4912,6 +4916,7 @@ mod tests {
                 "feature.move-transform-prefix-assumed",
                 "feature.move-transform-identity-assumed",
                 "feature.position-envelope-unparsed",
+                "feature.position-prefix-assumed",
                 "feature.align-motion-assumed",
                 "feature.align-identity-assumed",
                 "feature.modify-unlisted-groups-assumed",

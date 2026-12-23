@@ -154,6 +154,15 @@ fn localized_position_decodes_dispatches_projects_and_binds_after_products() {
         rows(&stated["native_options"]["f3d:row:1"]["value"]).len(),
         1
     );
+    let omitted = crate::loss::F3dLossCode::FeatureNativeValueOmitted.kind();
+    assert!(decoded.report().losses.iter().any(|loss| {
+        loss.code == omitted
+            && loss
+                .message
+                .contains("2 captured rows only as record numbers")
+            && loss.message.contains("the 0 joints that the scope lists")
+            && loss.message.contains("its 1 referenced records")
+    }));
     let scope_rows = &rows(&wire["native"]["f3d"]["design_parameter_scopes"])
         .iter()
         .find(|row| row["id"] == scope.id.as_str())

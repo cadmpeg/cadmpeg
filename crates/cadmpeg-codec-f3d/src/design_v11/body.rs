@@ -653,21 +653,38 @@ pub(super) fn project(
                     )));
                 }
             } else if let Some(positions) = &scope.captured_positions {
+                let rows = positions.rows.len();
+                let (options, stated) = match super::captured_positions::options(ctx, positions) {
+                    Ok(options) => (
+                        Some(options),
+                        format!("states the occurrences of its {rows} captured rows only as record numbers"),
+                    ),
+                    Err(limit) => (
+                        None,
+                        format!(
+                            "does not state its {rows} captured rows, because the {} budget cannot hold them",
+                            limit.dimension.as_str()
+                        ),
+                    ),
+                };
+                if options.is_none() || losses.len() == charged {
+                    let prefix = positions.prefix.as_ref().map_or_else(
+                        || "the unread bytes before the row".to_owned(),
+                        |prefix| format!("the {} joints that the scope lists", prefix.joints.len()),
+                    );
+                    losses.push(F3dLossCode::FeatureNativeValueOmitted.note(format!(
+                        "feature {}: the design operation {stated}, and states neither the flags of the scope, {prefix}, nor its {} referenced records.",
+                        feature.id,
+                        scope.reference_members().len()
+                    )));
+                }
                 if let FeatureOperation::Native { native_options, .. }
                 | FeatureOperation::Unresolved { native_options, .. } =
                     &mut feature.definition.operation
                 {
-                    for (key, option) in super::captured_positions::options(ctx, positions)? {
+                    for (key, option) in options.into_iter().flatten() {
                         native_options.entry(key).or_insert(option);
                     }
-                }
-                if losses.len() == charged {
-                    losses.push(F3dLossCode::FeatureNativeValueOmitted.note(format!(
-                        "feature {}: the design operation states the occurrences of its {} captured rows only as record numbers, and does not state the {} joints that the scope lists.",
-                        feature.id,
-                        positions.rows.len(),
-                        positions.joints.len()
-                    )));
                 }
             } else if losses.len() == charged && !joint {
                 losses.push(F3dLossCode::FeatureNativeValueOmitted.note(format!(

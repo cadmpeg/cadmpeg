@@ -7,6 +7,7 @@ use crate::layout::{
 use crate::metastream::IndexedRecordOffsets;
 use crate::records::feature::position::{
     DesignCapturedFreedom, DesignCapturedJoint, DesignCapturedPosition, DesignCapturedPositions,
+    DesignCapturedPrefix, FREEDOM_FIXED_LEN,
 };
 use crate::records::feature::scope::DesignParameterScope;
 use crate::records::identity::Located;
@@ -53,25 +54,44 @@ pub(super) fn registered(
     }
 }
 
-/// A loss for each of `records`, the Position records of one stream, that no
+/// The loss for the assumption that reads the prefix of `positions`.
+pub(super) fn assumed_prefix(
+    scope: &DesignParameterScope,
+    types: &StreamTypes<'_>,
+    positions: &DesignCapturedPositions,
+) -> Option<LossNote> {
+    let assumption = match &positions.prefix {
+        None => "the bytes before the row count are not a joint list, and the row is read at the fixed place of a one-joint prefix",
+        Some(prefix)
+            if !prefix.joints.is_empty()
+                && matches!(registered(scope, types), Some(PositionLayout::V6)) =>
+        {
+            "the joints of version 6 are read in the field order of version 5"
+        }
+        Some(_) => return None,
+    };
+    Some(
+        crate::loss::F3dLossCode::PositionPrefixAssumed
+            .note(format!("Position scope {}: {assumption}.", scope.id)),
+    )
+}
+
+/// The loss for those of `records`, the Position records of one stream, that no
 /// scope of the stream reads.
 pub(super) fn records_without_scope(
     records: impl Iterator<Item = u32>,
     scopes: &[DesignParameterScope],
     stream: &str,
-) -> Vec<LossNote> {
+) -> Option<LossNote> {
     let mut unread = records.collect::<BTreeSet<_>>();
     for scope in scopes {
         unread.remove(&scope.record_index);
     }
-    unread
-        .into_iter()
-        .map(|record| {
-            crate::loss::F3dLossCode::PositionEnvelopeUnparsed.note(format!(
-                "Position record {record} of {stream} has no admitted scope frame; its captured rows are not read."
-            ))
-        })
-        .collect()
+    let first = unread.first()?;
+    Some(crate::loss::F3dLossCode::PositionEnvelopeUnparsed.note(format!(
+        "{} Position records of {stream}, the first of them record {first}, have no admitted scope frame; their captured rows are not read.",
+        unread.len()
+    )))
 }
 
 pub(in crate::design) fn decode(
@@ -90,43 +110,25 @@ pub(in crate::design) fn decode(
     let Some(bounded) = bytes.get(..end) else {
         return Ok(None);
     };
-    let prefix = match read_prefix(ctx, bounded, scope, layout)? {
-        Some(prefix) => prefix,
-        None => match single_row_prefix(bounded, scope, layout) {
-            Some(prefix) => prefix,
+    let general = match read_prefix(ctx, bounded, scope, layout)? {
+        Some((prefix, view, count)) => {
+            read_rows(ctx, bounded, view, count)?.map(|rows| (Some(prefix), rows))
+        }
+        None => None,
+    };
+    let (prefix, mut rows) = match general {
+        Some(read) => read,
+        None => match single_row(bounded, scope, layout) {
+            Some((view, count)) => match read_rows(ctx, bounded, view, count)? {
+                Some(rows) => (None, rows),
+                None => return Ok(None),
+            },
             None => return Ok(None),
         },
     };
-    let Prefix {
-        flag,
-        joints,
-        rows: mut view,
-        count,
-    } = prefix;
-    let empty = DesignCapturedPosition {
-        flag: false,
-        target: Located {
-            value: 0,
-            offset: 0,
-        },
-        matrix: None,
-        path_index: None,
-        occurrence: None,
-    };
-    let retained_per_row = std::mem::size_of::<DesignCapturedPosition>()
-        + 4 * std::mem::size_of::<(u32, Option<usize>)>();
-    let retained = u64_from_index(count)
-        .checked_mul(u64_from_index(retained_per_row))
-        .ok_or_else(|| CodecError::malformed("F3D captured-position storage size overflows"))?;
-    ctx.retain_bytes(retained, "retain F3D captured positions")?;
-    let mut rows = ctx.alloc_filled(count, empty, "decode F3D captured positions")?;
     let mut paths = Vec::new();
     let mut by_target = std::collections::BTreeMap::new();
     for position in &mut rows {
-        let Some(parsed) = read_row(bounded, &mut view) else {
-            return Ok(None);
-        };
-        *position = parsed;
         position.path_index = match by_target.entry(position.target.value) {
             std::collections::btree_map::Entry::Occupied(entry) => *entry.get(),
             std::collections::btree_map::Entry::Vacant(entry) => {
@@ -149,19 +151,44 @@ pub(in crate::design) fn decode(
         };
     }
     let positions = DesignCapturedPositions {
-        prefix_flag: flag,
-        joints,
+        prefix,
         rows,
         paths,
     };
-    Ok((view.is_empty() && positions.valid_for_scope(scope)).then_some(positions))
+    Ok(positions.valid_for_scope(scope).then_some(positions))
 }
 
-struct Prefix<'a> {
-    flag: bool,
-    joints: Vec<DesignCapturedJoint>,
-    rows: View<'a>,
+/// The `count` rows that fill `view`.
+fn read_rows(
+    ctx: &DecodeContext<'_>,
+    bytes: &[u8],
+    mut view: View<'_>,
     count: usize,
+) -> Result<Option<Vec<DesignCapturedPosition>>, CodecError> {
+    let empty = DesignCapturedPosition {
+        flag: false,
+        target: Located {
+            value: 0,
+            offset: 0,
+        },
+        matrix: None,
+        path_index: None,
+        occurrence: None,
+    };
+    let retained_per_row = std::mem::size_of::<DesignCapturedPosition>()
+        + 4 * std::mem::size_of::<(u32, Option<usize>)>();
+    let retained = u64_from_index(count)
+        .checked_mul(u64_from_index(retained_per_row))
+        .ok_or_else(|| CodecError::malformed("F3D captured-position storage size overflows"))?;
+    ctx.retain_bytes(retained, "retain F3D captured positions")?;
+    let mut rows = ctx.alloc_filled(count, empty, "decode F3D captured positions")?;
+    for position in &mut rows {
+        let Some(parsed) = read_row(bytes, &mut view) else {
+            return Ok(None);
+        };
+        *position = parsed;
+    }
+    Ok(view.is_empty().then_some(rows))
 }
 
 /// The offset of the null GUID text whose Position suffix ends at `end`.
@@ -199,12 +226,13 @@ fn rows_end(bytes: &[u8], layout: PositionLayout) -> Option<usize> {
     }
 }
 
+/// The prefix, the view that starts at the first row, and the row count.
 fn read_prefix<'a>(
     ctx: &DecodeContext<'_>,
     bytes: &'a [u8],
     scope: &DesignParameterScope,
     layout: PositionLayout,
-) -> Result<Option<Prefix<'a>>, CodecError> {
+) -> Result<Option<(DesignCapturedPrefix, View<'a>, usize)>, CodecError> {
     let Some((mut view, flag, joint_count)) = joint_list(bytes, scope, layout) else {
         return Ok(None);
     };
@@ -217,16 +245,8 @@ fn read_prefix<'a>(
     }
     let count = view
         .u32_le()
-        .and_then(|count| view.counted(u64::from(count), row::LEN))
-        .map(cadmpeg_core::decode::BoundedCount::get)
-        // Without a row, the suffix follows the row count.
-        .filter(|count| *count != 0 || view.is_empty());
-    Ok(count.map(|count| Prefix {
-        flag,
-        joints,
-        rows: view,
-        count,
-    }))
+        .and_then(|count| view.counted(u64::from(count), row::LEN));
+    Ok(count.map(|count| (DesignCapturedPrefix { flag, joints }, view, count.get())))
 }
 
 fn joint_list<'a>(
@@ -253,13 +273,13 @@ fn joint_list<'a>(
     Some((view, flag, count))
 }
 
-/// The fixed version-4 prefix with one row, whose bytes before the row count
+/// The one row of the fixed version-4 form, whose bytes before the row count
 /// are not a joint list.
-fn single_row_prefix<'a>(
+fn single_row<'a>(
     bytes: &'a [u8],
     scope: &DesignParameterScope,
     layout: PositionLayout,
-) -> Option<Prefix<'a>> {
+) -> Option<(View<'a>, usize)> {
     let start = usize::try_from(scope.byte_offset()).ok()?;
     let row_count = View::u32_le_at(bytes, start.checked_add(v4::ROW_COUNT)?)?;
     if !matches!(layout, PositionLayout::V4)
@@ -270,19 +290,14 @@ fn single_row_prefix<'a>(
     }
     let rows =
         View::over_retained(bytes).child(start.checked_add(v4::ROW)?, rows_end(bytes, layout)?)?;
-    Some(Prefix {
-        flag: false,
-        joints: Vec::new(),
-        count: rows.counted(u64::from(row_count), row::LEN)?.get(),
-        rows,
-    })
+    let count = rows.counted(u64::from(row_count), row::LEN)?.get();
+    Some((rows, count))
 }
 
 /// Two null references, the selector, and the freedom count.
 const JOINT_MIN_LEN: usize = 2 + 4 + 4;
-/// The leading word and value, a null reference, two words, the value, and the
-/// trailing byte.
-const FREEDOM_MIN_LEN: usize = 4 + 8 + 1 + 4 + 4 + 8 + 1;
+/// A freedom with a null reference.
+const FREEDOM_MIN_LEN: usize = FREEDOM_FIXED_LEN + 1;
 
 fn read_joint(
     ctx: &DecodeContext<'_>,
@@ -291,28 +306,29 @@ fn read_joint(
     layout: PositionLayout,
 ) -> Result<Option<DesignCapturedJoint>, CodecError> {
     let start = view.position();
-    let parsed = (|| {
-        if matches!(layout, PositionLayout::V4) {
-            let references = [read_reference(bytes, view)?, read_reference(bytes, view)?];
-            let selector = view.u32_le()?;
-            let freedoms = read_freedoms(bytes, view)?;
-            Some((references, selector, freedoms))
-        } else {
-            let freedoms = read_freedoms(bytes, view)?;
-            let references = [read_reference(bytes, view)?, read_reference(bytes, view)?];
-            Some((references, view.u32_le()?, freedoms))
+    let leading = if matches!(layout, PositionLayout::V4) {
+        None
+    } else {
+        match read_freedoms(ctx, bytes, view)? {
+            Some(freedoms) => Some(freedoms),
+            None => return Ok(None),
         }
+    };
+    let references = (|| {
+        let references = [read_reference(bytes, view)?, read_reference(bytes, view)?];
+        Some((references, view.u32_le()?))
     })();
-    let Some((references, selector, freedoms)) = parsed else {
+    let Some((references, selector)) = references else {
         return Ok(None);
     };
-    let retained = std::mem::size_of::<DesignCapturedJoint>()
-        + freedoms.len() * std::mem::size_of::<DesignCapturedFreedom>()
-        + (view.position() - start) * 2;
-    ctx.retain_bytes(
-        u64_from_index(retained),
-        "retain an F3D captured-position joint",
-    )?;
+    let freedoms = match leading {
+        Some(freedoms) => freedoms,
+        None => match read_freedoms(ctx, bytes, view)? {
+            Some(freedoms) => freedoms,
+            None => return Ok(None),
+        },
+    };
+    retain::<DesignCapturedJoint>(ctx, view.position() - start)?;
     Ok(Some(DesignCapturedJoint {
         references,
         selector,
@@ -320,22 +336,47 @@ fn read_joint(
     }))
 }
 
-fn read_freedoms(bytes: &[u8], view: &mut View<'_>) -> Option<Vec<DesignCapturedFreedom>> {
-    let count = view.u32_le()?;
-    let count = view.counted(u64::from(count), FREEDOM_MIN_LEN)?.get();
-    (0..count)
-        .map(|_| {
-            Some(DesignCapturedFreedom {
-                leading_word: view.u32_le()?,
-                leading_value: FiniteReal::new(view.f64_le()?)?,
-                reference: read_reference(bytes, view)?,
-                reference_word: view.u32_le()?,
-                code: view.u32_le()?,
-                value: FiniteReal::new(view.f64_le()?)?,
-                trailing_byte: view.u8()?,
-            })
-        })
-        .collect()
+/// Charge one record of a joint list and the text of its `encoded` bytes.
+fn retain<T>(ctx: &DecodeContext<'_>, encoded: usize) -> Result<(), CodecError> {
+    ctx.retain_bytes(
+        u64_from_index(std::mem::size_of::<T>() + encoded),
+        "retain an F3D captured-position joint",
+    )
+}
+
+fn read_freedoms(
+    ctx: &DecodeContext<'_>,
+    bytes: &[u8],
+    view: &mut View<'_>,
+) -> Result<Option<Vec<DesignCapturedFreedom>>, CodecError> {
+    let count = view
+        .u32_le()
+        .and_then(|count| view.counted(u64::from(count), FREEDOM_MIN_LEN));
+    let Some(count) = count else {
+        return Ok(None);
+    };
+    let mut freedoms = Vec::new();
+    for _ in 0..count.get() {
+        let start = view.position();
+        let Some(freedom) = read_freedom(bytes, view) else {
+            return Ok(None);
+        };
+        retain::<DesignCapturedFreedom>(ctx, view.position() - start)?;
+        freedoms.push(freedom);
+    }
+    Ok(Some(freedoms))
+}
+
+fn read_freedom(bytes: &[u8], view: &mut View<'_>) -> Option<DesignCapturedFreedom> {
+    Some(DesignCapturedFreedom {
+        leading_word: view.u32_le()?,
+        leading_value: FiniteReal::new(view.f64_le()?)?,
+        reference: read_reference(bytes, view)?,
+        reference_word: view.u32_le()?,
+        code: view.u32_le()?,
+        value: FiniteReal::new(view.f64_le()?)?,
+        trailing_byte: view.u8()?,
+    })
 }
 
 fn read_reference(bytes: &[u8], view: &mut View<'_>) -> Option<ReferenceFields<String, String>> {

@@ -1,6 +1,6 @@
 use super::assembly::DesignAssemblyOperandPath;
 use super::scope::DesignParameterScope;
-use crate::bytes::reference_fields::ReferenceFields;
+use crate::bytes::reference_fields::{ReadField, ReferenceFields};
 use crate::layout::{
     captured_position_matrix as matrix, captured_position_prefix as prefix,
     captured_position_row as row, captured_position_suffix as suffix, captured_position_v4 as v4,
@@ -10,6 +10,7 @@ use cadmpeg_core::decode::u64_from_index;
 use cadmpeg_ir::scalar::FiniteReal;
 use serde::{Deserialize, Serialize};
 
+cadmpeg_core::named_optional_field!(deserialize_position_prefix, DesignCapturedPrefix, "prefix");
 cadmpeg_core::named_optional_field!(
     deserialize_position_matrix,
     Located<[FiniteReal; 16]>,
@@ -44,6 +45,41 @@ pub(crate) struct DesignCapturedFreedom {
     pub(crate) trailing_byte: u8,
 }
 
+impl DesignCapturedJoint {
+    fn encoded_len(&self) -> Option<usize> {
+        // The selector and the freedom count.
+        let mut length = 4 + 4;
+        for reference in &self.references {
+            length += reference_len(reference)?;
+        }
+        for freedom in &self.freedoms {
+            length += reference_len(&freedom.reference)? + FREEDOM_FIXED_LEN;
+        }
+        Some(length)
+    }
+}
+
+/// The bytes of a freedom beside its reference: the leading word and value, two
+/// words, the value, and the trailing byte.
+pub(crate) const FREEDOM_FIXED_LEN: usize = 4 + 8 + 4 + 4 + 8 + 1;
+
+fn reference_len(reference: &ReferenceFields<String, String>) -> Option<usize> {
+    if reference.complete && reference.present == ReadField::Value(0) {
+        return Some(1);
+    }
+    reference.encoded().map(|bytes| bytes.len())
+}
+
+/// The prefix of a captured Position before its row count.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct DesignCapturedPrefix {
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub(crate) flag: bool,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(crate) joints: Vec<DesignCapturedJoint>,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct DesignCapturedPosition {
@@ -73,10 +109,13 @@ pub(crate) struct DesignCapturedPosition {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct DesignCapturedPositions {
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub(crate) prefix_flag: bool,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub(crate) joints: Vec<DesignCapturedJoint>,
+    /// `None` when the bytes before the row count are not a joint list.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_position_prefix"
+    )]
+    pub(crate) prefix: Option<DesignCapturedPrefix>,
     pub(crate) rows: Vec<DesignCapturedPosition>,
     pub(crate) paths: Vec<DesignAssemblyOperandPath>,
 }
@@ -129,17 +168,23 @@ impl DesignCapturedPositions {
         let Some(relative) = start.checked_sub(scope.byte_offset()) else {
             return false;
         };
-        let word = u64_from_index(prefix::JOINT_COUNT - prefix::ZERO_WORD);
-        let long = u64_from_index(prefix::LEN);
-        if !self.joints.is_empty() {
-            return relative > long - word;
-        }
-        relative == long
-            || relative == long - word
-            || (relative == u64_from_index(v4::ROW)
+        let Some(stored) = &self.prefix else {
+            return relative == u64_from_index(v4::ROW)
                 && scope.byte_offset().checked_add(u64_from_index(v4::LEN))
                     == Some(scope.reference_count_offset())
-                && matches!(self.rows.as_slice(), [position] if position.matrix.is_some()))
+                && matches!(self.rows.as_slice(), [position]
+                    if position.matrix.is_some() && position.target.value != 0);
+        };
+        let Some(joints) = stored
+            .joints
+            .iter()
+            .try_fold(0, |length, joint| Some(length + joint.encoded_len()?))
+        else {
+            return false;
+        };
+        let long = u64_from_index(prefix::LEN + joints);
+        let word = u64_from_index(prefix::JOINT_COUNT - prefix::ZERO_WORD);
+        relative == long || (!stored.flag && relative == long - word)
     }
 
     /// The end of the rows when each row reference spans `reference` bytes.
@@ -147,8 +192,7 @@ impl DesignCapturedPositions {
         let fixed = row::LEN - 11 + reference;
         self.rows.iter().try_fold(start, |at, position| {
             let matrix_at = at.checked_add(u64_from_index(fixed))?;
-            (position.target.value != 0
-                && at.checked_add(u64_from_index(row::TARGET)) == Some(position.target.offset)
+            (at.checked_add(u64_from_index(row::TARGET)) == Some(position.target.offset)
                 && position
                     .matrix
                     .as_ref()
@@ -195,6 +239,6 @@ impl DesignCapturedPositions {
     }
 }
 
-rewrite_native_scalar!(DesignCapturedJoint);
+rewrite_native_scalar!(DesignCapturedPrefix);
 rewrite_native_record!(DesignCapturedPosition, []; {flag, target, matrix, path_index, occurrence});
-rewrite_native_record!(DesignCapturedPositions, []; {prefix_flag, joints, rows, paths});
+rewrite_native_record!(DesignCapturedPositions, []; {prefix, rows, paths});

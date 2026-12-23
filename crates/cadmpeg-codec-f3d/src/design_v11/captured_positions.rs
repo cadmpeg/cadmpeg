@@ -1,8 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The stored rows of a captured Position in the v11 design layer.
 
-use cadmpeg_core::decode::{u64_from_index, DecodeContext};
-use cadmpeg_core::CodecError;
+use cadmpeg_core::decode::{u64_from_index, DecodeContext, ResourceLimit};
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::names::CodecName;
 use cadmpeg_ir::design::options::{NativeOption, NativeOptions};
@@ -14,19 +13,25 @@ use crate::records::feature::position::DesignCapturedPositions;
 ///
 /// A `row:N` option is a list of the record number that row `N` selects, then
 /// the list of its sixteen row-major matrix coefficients. The list holds only
-/// the record number where the row omits its matrix.
+/// the record number where the row omits its matrix. A refused budget leaves
+/// every row out.
 pub(super) fn options(
     ctx: &DecodeContext<'_>,
     positions: &DesignCapturedPositions,
-) -> Result<NativeOptions, CodecError> {
+) -> Result<NativeOptions, ResourceLimit> {
+    let values = positions
+        .rows
+        .iter()
+        .map(|row| 3 + row.matrix.as_ref().map_or(0, |matrix| matrix.value.len()))
+        .sum::<usize>();
+    ctx.admit_optional(
+        u64_from_index(values).saturating_mul(u64_from_index(std::mem::size_of::<NativeOption>())),
+        0,
+        "state F3D captured-position options",
+    )?;
     let codec = cadmpeg_ir::codec_id!("f3d");
     let mut options = NativeOptions::new();
     for (ordinal, row) in positions.rows.iter().enumerate() {
-        let values = 2 + row.matrix.as_ref().map_or(0, |matrix| matrix.value.len());
-        ctx.retain_bytes(
-            u64_from_index(values * std::mem::size_of::<NativeOption>()),
-            "retain F3D captured-position options",
-        )?;
         let mut members = vec![NativeOption::Integer(Dimension::Literal(i64::from(
             row.target.value,
         )))];
@@ -70,8 +75,7 @@ mod tests {
         ]
         .map(|value| FiniteReal::new(value).unwrap());
         let positions = DesignCapturedPositions {
-            prefix_flag: false,
-            joints: Vec::new(),
+            prefix: None,
             rows: vec![
                 row(Some(Located {
                     value: coefficients,
@@ -94,5 +98,11 @@ mod tests {
             NativeOption::List(vec![target.clone(), NativeOption::List(matrix)])
         );
         assert_eq!(options[&key("row:1")], NativeOption::List(vec![target]));
+        let mut policy = cadmpeg_core::decode::DecodePolicy::service();
+        policy.limits.max_retained_bytes = 64;
+        crate::test_support::with_decode_policy(&policy, |ctx| {
+            assert!(super::options(ctx, &positions).is_err());
+            assert!(ctx.resource_refusal().is_none());
+        });
     }
 }

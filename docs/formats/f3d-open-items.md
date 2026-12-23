@@ -4485,11 +4485,11 @@ A compact Sketch-point termination of an Extrude is tracked in DR-480.
 
 ### DR-4471. Joint list and flags of a captured Position
 
-**Question.** What do the flag byte of a Position prefix, the flag byte of a row, and the values of a listed joint state?
+**Question.** What do the flag byte of a Position prefix, the flag byte of a row, and the values of a listed joint state? Which field order does a version-6 joint have?
 
-**Known.** `f3d.md` §3.1 "A Position scope has type GUID" defines the frame of the prefix, the joints, and the rows. The native records keep each value. The design operation states the rows and not the joints, and reports `feature.native-value-omitted`.
+**Known.** `f3d.md` §3.1 "A Position scope has type GUID" defines the frame of the prefix, the joints, and the rows. The native records keep each value. The design operation states the rows and not the joints, and reports `feature.native-value-omitted`. A version-6 joint is read in the version-5 order and reports `feature.position-prefix-assumed`.
 
-**Need.** Controlled captures after one driven joint of each motion type, with the joint value set to a known number. Compare the freedom code and the last f64 with the motion type and the driven value. Capture once with a joint limit set and once with a locked joint. Compare the flag bytes of a capture that the user makes with one that a joint edit makes.
+**Need.** Controlled captures after one driven joint of each motion type, with the joint value set to a known number. Make one of the captures in a version-6 scope. Compare the freedom code and the last f64 with the motion type and the driven value. Capture once with a joint limit set and once with a locked joint. Compare the flag bytes of a capture that the user makes with one that a joint edit makes.
 
 **Conflict.** None.
 

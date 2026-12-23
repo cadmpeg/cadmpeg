@@ -718,11 +718,12 @@ fn decode_header_chunk(
         {
             scope.captured_positions =
                 super::position::decode(ctx, bytes, records, &scope, stream_types)?;
-            if scope.captured_positions.is_none() {
-                losses.push(crate::loss::F3dLossCode::PositionEnvelopeUnparsed.note(format!(
-                        "Position scope {} has no admitted captured-position envelope; the decoder retains its native scope.", scope.id
-                    )));
-            }
+            losses.extend(match &scope.captured_positions {
+                Some(positions) => super::position::assumed_prefix(&scope, stream_types, positions),
+                None => Some(crate::loss::F3dLossCode::PositionEnvelopeUnparsed.note(format!(
+                    "Position scope {} has no admitted captured-position envelope; the decoder retains its native scope.", scope.id
+                ))),
+            });
         }
         let normal = super::super::patch::surface_patch_normal(bytes, &scope, type_info);
         let selection =

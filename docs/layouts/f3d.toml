@@ -49703,6 +49703,7 @@ offset = 25
 type = "u32"
 source = "spec"
 anchor = "The 33-byte prefix form without joints"
+value = 0
 
 [[record.field]]
 name = "row_count"

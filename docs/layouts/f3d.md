@@ -14406,7 +14406,7 @@ Parsed by:
 | 11 | 9 | `zero_run` | `bytes[9]` | little | spec | The 33-byte prefix form without joints · value `[0, 0, 0, 0, 0, 0, 0, 0, 0]` |
 | 20 | 1 | `flag` | `u8` | little | spec | The 33-byte prefix form without joints |
 | 21 | 4 | `zero_word` | `u32` | little | spec | The 33-byte prefix form without joints · value `0` |
-| 25 | 4 | `joint_count` | `u32` | little | spec | The 33-byte prefix form without joints |
+| 25 | 4 | `joint_count` | `u32` | little | spec | The 33-byte prefix form without joints · value `0` |
 | 29 | 4 | `row_count` | `u32` | little | spec | The 33-byte prefix form without joints |
 
 ## `captured_position_row`
