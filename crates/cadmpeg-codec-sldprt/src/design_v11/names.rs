@@ -447,6 +447,16 @@ impl<'a> Names<'a> {
         if let Some(words) = wrapper_words(code) {
             let (words, inner) = fields.split_at_checked(words)?;
             let of = Box::new(self.hop(inner, depends)?);
+            if let (code::DERIVED | code::SPLIT_LINE, &[index]) = (code, words) {
+                return Some(TopoName::Generated {
+                    kind: NameKind::Face,
+                    feature: feature.clone(),
+                    role: CodecName::new(&cadmpeg_ir::codec_id!("sldprt"), &code.to_string())
+                        .map(GenerationRole::Other),
+                    generator: Some(Generator::Entity(of)),
+                    index: Some(index),
+                });
+            }
             let copies = *self.copies.get(&producer)?;
             if copies == Copies::Offsets {
                 return (code == code::SHELL).then(|| TopoName::Generated {

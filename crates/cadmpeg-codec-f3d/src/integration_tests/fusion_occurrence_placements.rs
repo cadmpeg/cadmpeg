@@ -7,7 +7,7 @@ use std::io::Cursor;
 use cadmpeg_ir::{Codec, DecodeOptions};
 
 use crate::loss::F3dLossCode;
-use crate::test_support::zip_fixture::with_edited_member;
+use crate::test_support::zip_fixture::with_member;
 use crate::F3dCodec;
 
 const TOLERANCE_MM: f64 = 1e-9;
@@ -186,10 +186,11 @@ fn renumbered(archive: &[u8], target: u64, (from, to): (u32, u32)) -> Vec<u8> {
         run
     };
     let (from, to) = (run(from), run(to));
-    with_edited_member(
+    with_member(
         archive,
         "FusionAssetName[Active]/FusionACTSegmentType1/BulkStream.dat",
-        |mut payload| {
+        |payload| {
+            let mut payload = payload.to_vec();
             let found = payload
                 .windows(from.len())
                 .enumerate()

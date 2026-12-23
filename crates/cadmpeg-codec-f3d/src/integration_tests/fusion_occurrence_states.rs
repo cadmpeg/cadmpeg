@@ -16,7 +16,7 @@ use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::{CadIr, Codec, DecodeOptions};
 
 use crate::loss::F3dLossCode;
-use crate::test_support::zip_fixture::with_edited_member;
+use crate::test_support::zip_fixture::with_member;
 use crate::F3dCodec;
 
 const TOLERANCE_MM: f64 = 1e-6;
@@ -323,7 +323,8 @@ fn a_capture_position_has_an_evaluation_that_a_following_sketch_reads() {
 /// increase.
 fn with_unordered_act_index(bytes: &[u8]) -> Vec<u8> {
     const ACT_META: &str = "FusionAssetName[Active]/FusionACTSegmentType1/MetaStream.dat";
-    with_edited_member(bytes, ACT_META, |mut payload| {
+    with_member(bytes, ACT_META, |payload| {
+        let mut payload = payload.to_vec();
         let meta = crate::metastream::parse(&payload, ACT_META).unwrap();
         assert!(meta.secondary_records.is_empty());
         let [first, second, ..] = meta.records.as_slice() else {
