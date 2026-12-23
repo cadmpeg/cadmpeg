@@ -48,8 +48,8 @@ fn payload_bytes(words: [u32; 2]) -> Vec<u8> {
     bytes
 }
 
-fn read(first: Option<u32>, second: Option<u32>) -> Option<DesignExtrudeTargetWords> {
-    Some(DesignExtrudeTargetWords { first, second })
+fn read(first: Option<u32>, second: Option<u32>) -> DesignExtrudeTargetWords {
+    DesignExtrudeTargetWords { first, second }
 }
 
 #[test]
@@ -69,7 +69,7 @@ fn each_target_side_has_the_word_behind_its_offset_reference() {
             (second_only, read(None, second)),
         ] {
             let stated = exact_extrude_target_words(&bytes, prologue, false, &OWNERS);
-            assert_eq!(stated, expected, "{words:?} {prologue:?}");
+            assert_eq!(stated, Some(expected), "{words:?} {prologue:?}");
             assert!(extrude_target_words_admitted(stated.unwrap(), prologue));
         }
     }
@@ -85,7 +85,7 @@ fn a_typed_offset_reference_moves_the_word() {
     let one = stated(1, [2, 0], [FIRST_AT, 250]);
     assert_eq!(
         exact_extrude_target_words(&bytes, one, true, &OWNERS),
-        read(Some(2), None)
+        Some(read(Some(2), None))
     );
     assert!(settles_target_words(one, false));
     assert!(!settles_target_words(one, true));
