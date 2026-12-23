@@ -151,6 +151,8 @@ pub(crate) struct ExactProfiles {
     /// The sweeps that the walk of each lane read.
     sweeps: HashMap<String, Vec<crate::carchive::reader::WalkedSweep>>,
     hole_scopes: HashMap<String, Vec<(u32, Vec<u32>)>>,
+    /// The modeled threads that the walk of each lane read.
+    threads: HashMap<String, Vec<crate::carchive::reader::WalkedThread>>,
     pub(crate) inputs: HashMap<String, Vec<(String, String)>>,
     /// The suppression flag fields the walk of each lane read.
     pub(crate) flag_fields: HashMap<String, super::suppression::WalkedFields>,
@@ -278,6 +280,26 @@ impl ExactProfiles {
             .iter()
             .filter(|sweep| sweep.name == name);
         sweeps.next().filter(|_| sweeps.next().is_none())
+    }
+
+    /// Keep the modeled threads the walk of the lane `lane` read.
+    pub(crate) fn insert_threads(
+        &mut self,
+        lane: &str,
+        threads: Vec<crate::carchive::reader::WalkedThread>,
+    ) {
+        self.threads.insert(lane.to_owned(), threads);
+    }
+
+    /// The one modeled thread named `name` that the walk of the lane `lane` read.
+    pub(crate) fn thread(
+        &self,
+        lane: &str,
+        name: &str,
+    ) -> Option<&crate::carchive::reader::WalkedThread> {
+        let threads = self.threads.get(lane)?;
+        let mut threads = threads.iter().filter(|thread| thread.name == name);
+        threads.next().filter(|_| threads.next().is_none())
     }
 
     /// Keep the hole wizard body scopes the walk of the lane `lane` read.

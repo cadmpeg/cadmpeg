@@ -416,6 +416,7 @@ fn a_three_point_plane_that_its_frame_does_not_name_needs_a_checked_resolution()
                     .unwrap(),
                 ),
                 input_selections: None,
+                work_plane_entity: None,
             });
         }
         scope

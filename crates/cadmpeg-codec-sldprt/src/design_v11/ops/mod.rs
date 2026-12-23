@@ -12,7 +12,9 @@ pub(super) mod revolve;
 mod sizes;
 pub(super) mod source;
 mod surface;
+mod sweep_witness;
 mod swept;
+mod thread;
 
 use std::collections::BTreeMap;
 
@@ -583,7 +585,7 @@ fn read(family: OperationFamily, reader: Reader<'_>) -> Option<FeatureOperation>
         OperationFamily::Thread
             if reader.record.input_class.as_deref() == Some("moSweepThread_c") =>
         {
-            Some(hole::modeled_thread(reader))
+            Some(thread::modeled_thread(reader))
         }
         OperationFamily::Thread => Some(hole::thread(reader)),
         OperationFamily::Pattern => Some(pattern::read(reader)),
