@@ -378,10 +378,11 @@ pub(crate) fn read(
             note_null(scope, run, losses);
             axis.inputs = known_inputs;
             parameters_zero = values(point_parameters) == Some([0.0, 0.0]);
-            tangent_zero = tangent
-                .iter()
-                .filter_map(ReadField::value)
-                .all(|value| value.get() == 0.0);
+            tangent_zero = tangent_prefix.value().is_none_or(|prefix| *prefix == 0)
+                && tangent
+                    .iter()
+                    .filter_map(ReadField::value)
+                    .all(|value| value.get() == 0.0);
             if point_parameters
                 .iter()
                 .filter_map(ReadField::value)
@@ -740,13 +741,15 @@ mod tests {
         let absent = [ReadField::Absent; 3];
         let zero = [real(0.0); 3];
         let nonzero = [real(0.0), real(0.0), real(1.0)];
-        for (bounding_box_index, reference_type, parameter, tangent, stated) in [
-            (8, 6, 0.0, absent, true),
-            (8, 6, 0.0, zero, true),
-            (8, 6, 0.0, nonzero, false),
-            (7, 6, 0.0, absent, false),
-            (8, 19, 1.0, absent, false),
-            (8, 7, 0.0, absent, false),
+        let none = ReadField::Absent;
+        for (bounding_box_index, reference_type, parameter, prefix, tangent, stated) in [
+            (8, 6, 0.0, none, absent, true),
+            (8, 6, 0.0, ReadField::Value(0), zero, true),
+            (8, 6, 0.0, ReadField::Value(1), zero, false),
+            (8, 6, 0.0, ReadField::Value(0), nonzero, false),
+            (7, 6, 0.0, none, absent, false),
+            (8, 19, 1.0, none, absent, false),
+            (8, 7, 0.0, none, absent, false),
         ] {
             let candidate = DesignWorkAxisCandidate {
                 origin: [real(0.0); 3],
@@ -755,7 +758,7 @@ mod tests {
                     bounding_box_index: ReadField::Value(bounding_box_index),
                     point_parameters: [real(parameter); 2],
                     reference_type: ReadField::Value(reference_type),
-                    tangent_prefix: ReadField::Absent,
+                    tangent_prefix: prefix,
                     tangent,
                     inputs: AxisReferenceRun {
                         declared: ReadField::Value(1),
