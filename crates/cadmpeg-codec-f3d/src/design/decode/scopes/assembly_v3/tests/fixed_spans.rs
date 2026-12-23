@@ -171,7 +171,7 @@ const NO_RUN: Option<&[u32]> = Some(&[]);
 
 #[test]
 fn a_version_three_scope_of_a_fixed_span_states_its_facing() {
-    for (span, mut fixture) in vec![
+    for (span, mut fixture) in [
         (627, fixed_span(true, false, true)),
         (633, fixed_span(false, true, true)),
         (637, fixed_span(true, true, true)),
