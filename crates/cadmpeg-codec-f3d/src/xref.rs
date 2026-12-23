@@ -3146,6 +3146,7 @@ fn legacy_contained_component_path_pose(
     let ClosedPlacement {
         transform,
         tail_offset,
+        ..
     } = component_path_closing_with(body, at + 1, serializer_magic, decode_rigid_matrix, true)?;
     let closing_locals = legacy_closing_local_prefix(body, tail_offset)?;
     let (placement_record_index, owner_record_indices) =
@@ -3432,6 +3433,7 @@ fn legacy_owned_component_path_pose(
     let ClosedPlacement {
         transform,
         tail_offset,
+        ..
     } = component_path_closing_with(body, at + 1, serializer_magic, decode_rigid_matrix, true)?;
     let closing_locals = legacy_closing_local_prefix(body, tail_offset)?;
     let (placement_record_index, owner_record_indices) =
