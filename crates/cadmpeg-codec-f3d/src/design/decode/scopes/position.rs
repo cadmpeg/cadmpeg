@@ -66,23 +66,29 @@ pub(super) fn assumptions(
     scope: &DesignParameterScope,
     positions: &DesignCapturedPositions,
 ) -> Option<LossNote> {
-    let version = u32::from(positions.class_version);
     let mut assumed = Vec::new();
-    match &positions.prefix {
-        None => assumed.push(
-            "the one row is read at its fixed place, after bytes that do not read as a joint list with its rows".to_owned(),
+    match (&positions.prefix, positions.class_version) {
+        (None, _) => assumed.push(
+            "the one row is read at its fixed place, and the bytes before it are not read"
+                .to_owned(),
         ),
-        Some(prefix) => {
+        (Some(_), DesignPositionVersion::V4 | DesignPositionVersion::V5) => assumed.push(format!(
+            "the prefix, the rows and the suffix have the layout of class version {}",
+            u32::from(positions.class_version)
+        )),
+        (Some(prefix), DesignPositionVersion::V6) => {
             if prefix.flag {
-                assumed.push("the set flag byte adds a zero word before the joint count".to_owned());
+                assumed
+                    .push("the set flag byte adds a zero word before the joint count".to_owned());
             }
             if !prefix.joints.is_empty() {
-                assumed.push(match positions.class_version {
-                    DesignPositionVersion::V6 => "the last word before the joints counts them, and they have the field order of version 5".to_owned(),
-                    DesignPositionVersion::V4 | DesignPositionVersion::V5 => format!(
-                        "the joints before the rows have the field order of class version {version}"
-                    ),
-                });
+                assumed.push(
+                    "the last word before the joints counts them, and they have the field order of version 5"
+                        .to_owned(),
+                );
+            }
+            if positions.rows.iter().any(|row| row.flag) {
+                assumed.push("the set flag byte of a row does not change the row".to_owned());
             }
         }
     }

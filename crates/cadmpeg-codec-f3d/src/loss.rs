@@ -1266,7 +1266,7 @@ pub(crate) enum F3dLossCode {
     FeatureMoveTransformPrefixAssumed,
     FeatureMoveTransformIdentityAssumed,
     PositionEnvelopeUnparsed,
-    /// A captured Position is read with an assumption on its frame: a set flag byte, a joint list, a short suffix, or a fixed row place.
+    /// A captured Position is read with an assumption on its frame: a version-4 or version-5 layout, a set flag byte, a joint list, a short suffix, or a fixed row place.
     PositionFrameAssumed,
     FeatureAlignMotionAssumed,
     FeatureAlignIdentityAssumed,

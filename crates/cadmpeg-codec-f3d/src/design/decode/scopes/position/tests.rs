@@ -386,11 +386,17 @@ fn position_with_an_empty_reference_table_reads_joints_and_rows_in_each_version(
                 let prefix = positions.prefix.as_ref().unwrap();
                 assert_eq!(prefix.flag, flag, "{context}");
                 let assumed = assumptions(&bytes, &scope, &positions);
-                assert_eq!(assumed.is_some(), flag || joint_count != 0, "{context}");
-                if let Some(assumed) = assumed {
-                    assert_eq!(assumed.message.contains("the set flag byte"), flag);
-                    assert_eq!(assumed.message.contains("the joints"), joint_count != 0);
-                    assert!(!assumed.message.contains("suffix"));
+                let assumed = assumed.map_or(String::new(), |note| note.message);
+                let row_flag = rows.iter().any(|(flag, ..)| *flag != 0);
+                for (text, named) in [
+                    ("layout of class version 4", version == 4),
+                    ("layout of class version 5", version == 5),
+                    ("adds a zero word", version == 6 && flag),
+                    ("field order of version 5", version == 6 && joint_count != 0),
+                    ("flag byte of a row", version == 6 && row_flag),
+                    ("one zero byte", false),
+                ] {
+                    assert_eq!(assumed.contains(text), named, "{context}: {text}");
                 }
                 assert_eq!(
                     positions
@@ -551,7 +557,7 @@ fn position_suffix_can_end_with_one_zero_byte_for_operation_base_version_one() {
         assert_eq!(positions.operation_base_version, base);
         assert_eq!(
             assumptions(bytes, &scope, &positions)
-                .is_some_and(|note| note.message.contains("suffix")),
+                .is_some_and(|note| note.message.contains("one zero byte")),
             bytes == &short
         );
         assert_eq!(positions.rows[0].target.value, 700);
