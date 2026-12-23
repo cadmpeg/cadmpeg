@@ -4003,7 +4003,7 @@ authoring_app_version = "unknown"
 acquisition_date = "2026-11-28"
 license = "CC0-1.0"
 sha256 = "db694f0f4489d8494e91ffd38701c775031868b964e7114596d744ef7c615f27"
-notes = "CC0 Hybrid Design. Ten box components (Component2..Component11 under Component1); Component4 is the 50 mm base. Nine joints in timeline order: Rigid, Revolute (about z), Slider (along z), Cylindrical (z), Pin-Slot (rotate z, slide x), Planar (normal z, slide x), Ball, Revolute with limits -30..60 degrees and rest 15 degrees, Slider with limits -5..20 mm and rest 8 mm. No joint has a motion record with freedom entries; each joint record stores one freedom lane per degree of freedom."
+notes = "CC0 Hybrid Design. Ten box components (Component2..Component11 under Component1); Component4 is the 50 mm base. Nine joints in timeline order: Rigid, Revolute (about z), Slider (along z), Cylindrical (z), Pin-Slot (rotate z, slide x), Planar (normal z, slide x), Ball, Revolute with limits -30..60 degrees and rest 15 degrees, Slider with limits -5..20 mm and rest 8 mm. No joint has a motion record with freedom entries; each joint record stores one freedom lane per degree of freedom. Fusion reads Component1:1 and Component2:1 as grounded to their parent and the other occurrences as not grounded."
 
 [[file]]
 filename = "f3d/thin_extrude_open_far_end_side1.f3d"

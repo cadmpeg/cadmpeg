@@ -248,3 +248,42 @@ fn a_leading_flag_occurrence_of_a_save_states_its_grounding() {
         );
     }
 }
+
+/// `isGroundToParent` is also the first prefix byte of an attributed frame.
+/// Fusion grounds the first component and the first component inside it.
+#[test]
+fn an_attributed_frame_states_the_grounding_of_its_occurrence() {
+    let result = super::decode(
+        include_bytes!("../../../../corpus/f3d/joint_record_freedom_lanes.f3d").to_vec(),
+    );
+    super::assert_valid(&result);
+    let ir = result.ir();
+    let carriers = f3d_native(ir).design_component_occurrences;
+    assert!(!carriers
+        .iter()
+        .any(DesignComponentOccurrence::is_leading_flag));
+    let [scope] = ir.design.scopes.as_slice() else {
+        panic!("one design scope: {:#?}", ir.design.scopes)
+    };
+    let stated = ir
+        .model
+        .occurrences
+        .iter()
+        .map(|occurrence| {
+            let name = ir
+                .model
+                .product_definitions
+                .iter()
+                .find(|definition| definition.id == occurrence.prototype)
+                .and_then(|definition| definition.source_name.clone())
+                .expect("the name of the component");
+            let design = scope.occurrences.get(&occurrence.id);
+            (name, design.and_then(|design| design.grounded))
+        })
+        .collect::<BTreeMap<_, _>>();
+    let expected = (1..=11)
+        .map(|ordinal| (format!("Component{ordinal}"), Some(ordinal <= 2)))
+        .collect::<BTreeMap<_, _>>();
+    assert_eq!(stated, expected);
+    assert_eq!(ir.model.occurrences.len(), expected.len());
+}
