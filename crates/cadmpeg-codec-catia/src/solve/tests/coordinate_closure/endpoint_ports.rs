@@ -419,6 +419,58 @@ fn distinct_coordinate_bijections_remain_ambiguous() {
 }
 
 #[test]
+fn coordinate_bijection_is_unique_exactly_when_one_class_assignment_exists() {
+    fn assignments(
+        domains: &[HashSet<usize>],
+        classes: &[usize],
+        used: &mut Vec<usize>,
+        found: &mut HashSet<Vec<usize>>,
+    ) {
+        let Some(domain) = domains.get(used.len()) else {
+            found.insert(used.iter().map(|&point| classes[point]).collect());
+            return;
+        };
+        for &point in domain {
+            if !used.contains(&point) {
+                used.push(point);
+                assignments(domains, classes, used, found);
+                used.pop();
+            }
+        }
+    }
+    let classes = [0, 0, 1, 2];
+    let points = [[0.0; 3], [-0.0; 3], [1.0; 3], [2.0; 3]];
+    crate::test_support::with_service_context(|ctx| {
+        for masks in 0..1usize << 16 {
+            let domains = (0..4)
+                .map(|vertex| {
+                    (0..4)
+                        .filter(|point| masks >> (4 * vertex + point) & 1 == 1)
+                        .collect::<HashSet<_>>()
+                })
+                .collect::<Vec<_>>();
+            let mut found = HashSet::new();
+            assignments(&domains, &classes, &mut Vec::new(), &mut found);
+            // Rows at one coordinate are interchangeable, so a domain that
+            // names either row admits both.
+            let widened = domains
+                .iter()
+                .all(|domain| domain.contains(&0) == domain.contains(&1));
+            if !widened {
+                continue;
+            }
+            let solved = unique_coordinate_bijection(ctx, &domains, &points)
+                .expect("compute the unique coordinate bijection")
+                .map(|solved| solved.into_iter().map(|point| classes[point]).collect());
+            let expected = (found.len() == 1)
+                .then(|| found.into_iter().next())
+                .flatten();
+            assert_eq!(solved, expected, "domains {domains:?}");
+        }
+    });
+}
+
+#[test]
 fn duplicate_face_visitor_completes_when_the_callback_accepts() {
     let serialized = [[0usize, 0]];
     let allowed = [vec![0usize, 1]];

@@ -175,6 +175,7 @@ fn body_visibility(
         entity_suffix: 985,
         browser_node_entity: 986,
         visible,
+        display: None,
     })
     .expect("a body visibility")
 }

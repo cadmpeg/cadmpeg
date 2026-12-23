@@ -315,6 +315,7 @@ fn bind_datum_vertex(
                     DesignWorkPlaneConstruction::try_new(100, Box::new([r0, r1, r2])).unwrap(),
                 ),
                 input_selections: None,
+                work_plane_entity: None,
             });
         }
         json::from_value(cadmpeg_core::json!({

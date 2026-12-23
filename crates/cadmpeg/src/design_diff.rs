@@ -28,6 +28,7 @@ use serde_json::Value;
 use crate::application::refusal::ApplicationError;
 use crate::design_projection::{
     expression_text, family_label, project, unit_quantity, unit_text, value_json, value_text,
+    DesignIndex,
 };
 
 /// Relative tolerance for two finite parameter caches.
@@ -492,10 +493,11 @@ impl Keyed for ResolvedFeature {
 
 fn resolve_document(ir: &CadIr) -> Result<Vec<ResolvedScope>, anyhow::Error> {
     let dependencies = ir.design_dependencies()?;
+    let index = DesignIndex::new(ir);
     let mut scopes = Vec::new();
     for scope in &ir.design.scopes {
         let projection = project(
-            ir,
+            &index,
             &dependencies,
             &scope.definition,
             scope.active_configuration.as_ref(),
