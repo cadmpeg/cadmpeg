@@ -98,6 +98,15 @@ Built through the Fusion API in Fusion `2706.1.17`. `Extrude1` creates a `20 × 
 | `extrude_sign_bottom_pos_reversed.f3d` | Root `XY`, `z = 0` | `-( 6 mm )` | `−6 mm` | Nothing |
 | `extrude_sign_user_parameter.f3d` | Top face, `z = 10` | `neg`, user parameter `neg = -6 mm` | `−6 mm` | `z = 4..10 mm` |
 
+### Tapered Cuts
+
+Built through the Fusion API in Fusion `2706.1.17` and exported without a cloud save. `Extrude1` creates a `40 × 30 × 10 mm` block from `z = 0..10 mm`. Sketch `T` contains a radius-`4 mm` circle at `(20, 15) mm`. `Extrude2` cuts that circle through all of the block with a taper angle. The API read the edges and the volume at the end of the timeline.
+
+| File | Sketch plane | Extent and taper angles | Hole radius at `z = 0` | Hole radius at `z = 10` | Volume (mm³) |
+| --- | --- | --- | ---: | ---: | ---: |
+| `extrude_cut_taper_one_sided.f3d` | Top face, `z = 10` | One-sided, `−Z`, `5°` | `4.875 mm` | `4 mm` | `11379.388` |
+| `extrude_cut_taper_two_sided.f3d` | `XY` offset by `5 mm` | Two-sided: side one `+Z` `5°`, side two `−Z` `−5°` | `3.563 mm` | `4.437 mm` | `11495.341` |
+
 ### Thin Extrudes
 
 Built through the Fusion API in Fusion `2706.1.17`, with bodies read at the end of the timeline.
@@ -171,6 +180,28 @@ Built through the Fusion API in Fusion `2706.1.17` for the removed faces of a `S
 | `shell_one_face.f3d` | top | `7152` | 11 | 1 |
 | `shell_two_faces.f3d` | top and bottom | `5280` | 10 | 1 |
 | `shell_two_faces_tangent_chain_off.f3d` | top and bottom, `isTangentChaining = False` | `5280` | 10 | 1 |
+
+### Folds
+
+Built through the Fusion API in Fusion `2706.1.17`. Each design converts a 60 x 40 x 2 mm plate to sheet metal and folds it along two sketch lines in one `Fold`: 30° at x = 20 mm and 60° at x = 40 mm. Every fixture yields `1 body` of `4815.08 mm³` with 22 faces.
+
+| File | Line added first |
+| --- | --- |
+| `fold_two_angles.f3d` | x = 20 mm |
+| `fold_two_angles_rev.f3d` | x = 40 mm |
+
+### Chamfer reference side
+
+Built through the Fusion API in Fusion `2706.1.17` and exported without a cloud save. Each file has one Chamfer on edges between two plane faces. The box is `40 × 30 × 10 mm` with one corner at the origin. The prism has the triangle `(0, 0)`, `(30, 0)`, `(30, 30)` in `x` and `z` and spans `y = 0..30 mm`. The API read back the setbacks.
+
+| File | Edge | Set | Setbacks |
+| --- | --- | --- | --- |
+| `chamfer_two_distances.f3d` | box, `x = 0, y = 0` | `2 mm` and `4 mm` | `2 mm` on `x = 0`, `4 mm` on `y = 0` |
+| `chamfer_mixed_sets.f3d` | box, `x = 0, y = 0` | `1 mm` equal | `1 mm` on both faces |
+| | box, `x = 40, y = 0` | `1 mm` and `2 mm` | `1 mm` on `y = 0`, `2 mm` on `x = 40` |
+| | box, `x = 40, y = 30` | `2 mm` and `30°` | `2 mm` on `x = 40`, `1.1547 mm` on `y = 30` |
+| `chamfer_distance_angle_reversed.f3d` | box, `y = 0, z = 10` | `3 mm` and `30°`, reversed | `3 mm` on `y = 0`, `1.7321 mm` on `z = 10` |
+| `chamfer_distance_angle_oblique.f3d` | prism, `x = 30, z = 30`, faces at `45°` | `2 mm` and `30°`, reversed | `2 mm` on `x = 30`, `1.0353 mm` on the inclined face |
 
 ### Coils
 

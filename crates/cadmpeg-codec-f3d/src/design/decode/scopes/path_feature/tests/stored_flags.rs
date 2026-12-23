@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
+use super::super::loft_merge_flag_loss;
 use super::{
     exact_path_feature_construction, listed_loft, loft_prefix, loft_scope_with_members,
     push_loft_body, six_lane_sweep_bytes, six_lane_sweep_scope, DesignPathFeatureConstruction,
@@ -169,4 +170,54 @@ fn a_six_lane_sweep_of_another_prologue_or_scope_body_start_stores_no_solid_flag
         };
         assert_eq!(sweep.solid_flag, None, "{prologue:?}");
     }
+}
+
+/// The standard and the compact four-flag Loft whose merge flag is `merge`,
+/// with a body that omits the condition word.
+fn four_flag_lofts(merge: u8) -> [Vec<u8>; 2] {
+    let mut standard = loft_prefix(29, true, false);
+    standard[28] = merge;
+    standard.truncate(33);
+    standard.push(0);
+    let mut compact = loft_prefix(25, false, false);
+    compact[24] = merge;
+    compact.truncate(30);
+    [standard, compact].map(|mut bytes| {
+        push_loft_body(&mut bytes, false, &[40], &[29, 44], false);
+        bytes
+    })
+}
+
+#[test]
+fn the_merge_flag_of_a_loft_scope_type_version_other_than_nine_is_charged() {
+    let scope = loft_scope_with_members(LISTED_LOFT_MEMBERS.to_vec());
+    for merge in [0, 1] {
+        for bytes in four_flag_lofts(merge) {
+            let construction = listed_loft(&bytes, LISTED_LOFT_MEMBERS.to_vec());
+            assert_eq!(construction.merge_flag.map(|flag| flag.value), Some(merge));
+            assert_eq!(loft_merge_flag_loss(&scope, &construction, Some(9)), None);
+            for version in [Some(8), Some(10), None] {
+                assert_eq!(
+                    loft_merge_flag_loss(&scope, &construction, version).map(|loss| loss.code),
+                    Some(crate::loss::F3dLossCode::FeatureLoftMergeFlagAssumed.kind())
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn a_loft_that_states_no_merge_flag_has_no_merge_flag_loss() {
+    let scope = loft_scope_with_members(LISTED_LOFT_MEMBERS.to_vec());
+    let mut three_flags = loft_prefix(24, false, true);
+    three_flags.truncate(29);
+    push_loft_body(&mut three_flags, false, &[40], &[29, 44], false);
+    let construction = listed_loft(&three_flags, LISTED_LOFT_MEMBERS.to_vec());
+    assert_eq!(construction.section_records, [29, 44]);
+    assert_eq!(loft_merge_flag_loss(&scope, &construction, Some(7)), None);
+
+    let [mut standard, _] = four_flag_lofts(1);
+    standard[28] = 7;
+    let construction = listed_loft(&standard, LISTED_LOFT_MEMBERS.to_vec());
+    assert_eq!(loft_merge_flag_loss(&scope, &construction, Some(8)), None);
 }

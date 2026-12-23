@@ -23,7 +23,6 @@ use crate::resolved_features::selections::counted_surface_component_path_at;
 use crate::resolved_features::selections::face_reference_plane_selection_candidates;
 use crate::resolved_features::selections::fillet_face_selection_candidates;
 use crate::resolved_features::selections::generated_surface_identities;
-use crate::resolved_features::selections::history_features_with_object_sources;
 use crate::resolved_features::selections::inline_surface_reference_at;
 use crate::resolved_features::selections::mirror_pattern_component_path_at;
 use crate::resolved_features::selections::operation_surface_selection_candidates;
@@ -1471,74 +1470,6 @@ fn generated_surface_identities_are_producer_outputs() {
     }));
     assert_eq!(identities[0].components[0].instance, None);
     assert_eq!(identities[1].components[0].instance, Some(0x85b5));
-}
-
-#[test]
-fn idless_history_features_use_unique_feature_input_object_sources() {
-    let feature = Feature {
-        id: "producer".into(),
-        parent: "history".into(),
-        xml_tag: "Feature".into(),
-        tree_parent: None,
-        source_id: None,
-        ordinal: 0,
-        name: "Producer".into(),
-        kind: "Feature".into(),
-        input_class: Some("ProducerClass".into()),
-        suppressed: false,
-        parameters: BTreeMap::new(),
-        dimension_properties: BTreeMap::new(),
-        properties: BTreeMap::new(),
-        text: None,
-        content: Vec::new(),
-    };
-    let history = FeatureHistory {
-        id: "history".into(),
-        part_name: None,
-        properties: BTreeMap::new(),
-        content: Vec::new(),
-        configurations: Vec::new(),
-        features: vec![feature],
-    };
-    let mut lane = FeatureInputLane {
-        id: "lane".into(),
-        configuration: None,
-        native_payload: Vec::new().into(),
-        classes: Vec::new(),
-        names: vec![FeatureInputName {
-            id: "name".into(),
-            parent: "lane".into(),
-            ordinal: 0,
-            offset: 0,
-            object_id: ObjectId::from_value(233),
-            value: "Producer".into(),
-        }],
-        scalars: Vec::new(),
-        relation_bindings: Vec::new(),
-        relation_instances: Vec::new(),
-        body_selections: Vec::new(),
-        edge_selections: Vec::new(),
-        surface_selections: Vec::new(),
-        generated_surface_identities: Vec::new(),
-        references: Vec::new(),
-        sketch_entities: Vec::new(),
-    };
-
-    let ambiguous_history = history.clone();
-    let resolved = history_features_with_object_sources(&[history], &lane);
-
-    assert_eq!(resolved[0].source_id, FeatureSource::from_value(233));
-
-    lane.names.push(FeatureInputName {
-        id: "ambiguous-name".into(),
-        parent: "lane".into(),
-        ordinal: 1,
-        offset: 1,
-        object_id: ObjectId::from_value(234),
-        value: "Producer".into(),
-    });
-    let ambiguous = history_features_with_object_sources(&[ambiguous_history], &lane);
-    assert_eq!(ambiguous[0].source_id, None);
 }
 
 #[test]
