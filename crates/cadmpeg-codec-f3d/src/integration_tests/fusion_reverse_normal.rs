@@ -207,7 +207,9 @@ fn each_linked_scope_of_a_two_component_reverse_normal_reverses_its_own_body() {
     let (ir, inferred) = decoded_with_inferred_history(include_bytes!(
         "../../../../corpus/f3d/reverse_normal_two_components.f3d"
     ));
-    assert!(inferred);
+    // Both histories store the state pair of the two scopes. The body link of
+    // each recipe names a body of the history of its candidate faces.
+    assert!(!inferred);
     let linked = ir["native"]["f3d"]["design_parameter_scopes"]
         .as_array()
         .expect("scopes")
@@ -305,11 +307,11 @@ fn each_component_of_a_linked_reverse_normal_reverses_its_own_bodies() {
 }
 
 #[test]
-fn the_linked_scopes_of_a_two_plus_one_reverse_normal_charge_the_inferred_history() {
+fn the_body_links_of_a_two_plus_one_reverse_normal_prove_the_history_of_each_scope() {
     let (_, inferred) = decoded_with_inferred_history(include_bytes!(
         "../../../../corpus/f3d/reverse_normal_two_plus_one.f3d"
     ));
-    assert!(inferred);
+    assert!(!inferred);
 }
 
 #[test]
