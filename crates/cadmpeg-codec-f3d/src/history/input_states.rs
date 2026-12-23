@@ -249,11 +249,7 @@ fn makes_solid(kind: &DesignFeatureKind) -> bool {
             | DesignFeatureKind::Loft
             | DesignFeatureKind::SpirePrimitive
             | DesignFeatureKind::CoilPrimitive
-            | DesignFeatureKind::BoxPrimitive
-            | DesignFeatureKind::CylinderPrimitive
-            | DesignFeatureKind::SpherePrimitive
-            | DesignFeatureKind::TorusPrimitive
-    )
+    ) || crate::design::is_solid_primitive(kind)
 }
 
 /// The face of its input state that the stored placement of a Hole selects,
