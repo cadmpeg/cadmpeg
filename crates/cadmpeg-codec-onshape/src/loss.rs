@@ -10,6 +10,7 @@ pub(super) enum OnshapeLossCode {
     SheetMetalFlangePlacementAssumed,
     ExtrudeBodyFaceUnsupported,
     ExtrudeFaceOrientationAssumed,
+    SymmetricDepthAssumed,
     HistoryNotSupported,
     SketchFaceProducerUnresolved,
     HoleVersionUnsupported,
@@ -104,6 +105,7 @@ pub(super) enum OnshapeLossCode {
 impl OnshapeLossCode {
     const fn code(self) -> &'static str {
         match self {
+            Self::SymmetricDepthAssumed => "history.symmetric-depth-assumed",
             Self::ExtrudeFaceOrientationAssumed => "extrude.face-orientation-assumed",
             Self::ExtrudeBodyFaceUnsupported => "extrude.body-face-unsupported",
             Self::SheetMetalNative => "sheet-metal.form-native",
