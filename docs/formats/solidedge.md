@@ -2081,20 +2081,34 @@ or chamfer thus keeps the number of design bodies. The effect of a later
 protrusion or pattern on that number is not proved: the step after it has one
 input body only when each following feature keeps the number, up to the final
 state. A feature with an unread effect on bodies has the same result. A suppressed feature does not
-change the count, and its target is the design body at its position. In all other cases the
-target stays unread.
+change the count, and its target is the design body at its position.
+
+One design body record (§12.3) also states a target. An active Boolean feature
+or hole that the record lists takes that body when all of these conditions hold:
+
+- The first listed feature that can change a body is a protrusion, base tab or
+  base contour flange, and it is the feature object of the record.
+- No listed feature has an unread effect on bodies.
+
+This reading assumes that no earlier pattern or protrusion made a second body at
+the position of the feature. It charges `feature.boolean-target-assumed`. In all
+other cases the target stays unread.
 
 ### 12.3 Body records of CLSID_JMPartOwner
 
 A `CLSID_JMPartOwner` object that owns bodies holds a `u32` count `N` at
-offset 33 and, from offset 60, `N` entries of 16 bytes. Each entry holds a
-feature object identifier, the bytes `2c 04 02 01`, the owner object
-identifier, and the feature object identifier again. The `u32` body record
-count `c` is at offset `60 + 16N + 399`, and the first body record starts at
-offset `60 + 16N + 403`. The records follow one another; the `u32` value 15
-follows the last record.
+offset 33. For `N` greater than 0, `E` is `60 + floor((N - 1) / 8)`.
 
-A record whose byte 3 is `0x84` has this layout. All integers are
+From offset `E`, `N` blocks of 16 bytes follow. Each of the first `N - 1`
+blocks is an entry: a feature object identifier, four bytes, the owner object
+identifier, and the feature object identifier again. The four bytes
+are `2c 04 04 01` for a `CLSID_JMGroup` object and `2c 04 02 01` for another
+object. The last block is the GUID `{92DD9660-37B4-11CE-AB4F-08003601C6EB}`. The
+`u32` body record count `c` is at offset `E + 16N + 399`, and the first body
+record starts at offset `E + 16N + 403`. The records follow one another; the
+`u32` value 15 follows the last record.
+
+A record whose byte 3 is `0x84` starts with this header. All integers are
 little-endian.
 
 | Offset | Field |
@@ -2103,15 +2117,25 @@ little-endian.
 | 1 | `u8` `0` |
 | 2 | `u8` kind: `1` design body, `2` construction body |
 | 3 | `u8` `0x84` |
-| 4 | `u32` record form, with bit 31 set |
-| 8 | 8 zero bytes |
-| 16 | `u32` body identifier |
-| 20 | `u32` style: `0`, or bit 31 set and the style index in the low bits |
-| 24 | `u8` `1` |
-| 25 | `u32` identifier of the feature object |
-| 29 | `u32` feature count `m` |
-| 33 | `m` `u32` feature object identifiers |
-| 33 + 4m | `u32` tail value `x` |
+| 4 | `u32` record form |
+
+When bit 31 of the record form is set, 8 zero bytes follow the header. When it
+is clear, they are absent. The record tail follows. Offsets count from the
+start of the tail.
+
+| Offset | Field |
+| ---: | --- |
+| 0 | `u32` body identifier |
+| 4 | `u32` style: `0`, or bit 31 set and the style index in the low bits |
+| 8 | `u8` `1` |
+| 9 | `u32` identifier of the feature object |
+| 13 | `u32` feature count `m` |
+| 17 | `m` `u32` feature object identifiers |
+| 17 + 4m | `u32` tail value `x` |
+
+The feature object identifiers name the features of the body. In a document
+with one design body, the list of that body holds its protrusions, cutouts,
+holes, rounds and chamfers. It does not hold a `CLSID_JMGroup` object.
 
 The low byte of the record form is `0x0c` for the first design body and for a
 closed construction body, `0x0d` for a design body added after the first,
