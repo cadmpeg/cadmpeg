@@ -456,6 +456,112 @@ fn an_operand_refused_the_only_body_takes_no_slot_from_its_recipe_identity() {
     assert_eq!(slots("303"), [None, Some(7)]);
 }
 
+/// The slots of three operands with one recipe identity. The first enters a
+/// state whose body 7 has the design link that the recipe stores. The second
+/// enters a state whose body 7 has another link, in the same history or in
+/// another one. The scope of the third has no history state.
+fn identity_slots(same_history: bool) -> [Option<i64>; 3] {
+    use crate::records::feature::scope::DesignFeatureKind;
+
+    let recipe = crate::records::recipes::ConstructionRecipe {
+        id: "recipe".into(),
+        byte_offset: 0,
+        kind: crate::records::recipes::ConstructionRecipeKind::Body,
+        design: Some(crate::records::recipes::ConstructionRecipeDesign {
+            id: crate::records::identity::RecordedValue {
+                value: "2036".into(),
+                offset: 0,
+            },
+            selector: Some(crate::records::recipes::ConstructionRecipeSelector {
+                value: 8,
+                byte_offset: 0,
+            }),
+        }),
+        recipe_index: 0,
+        record_index: None,
+    };
+    let bodies = |design_id: &str| AsmHistoricalTopology {
+        bodies: vec![7, 9],
+        body_design_links: vec![crate::history_records::AsmHistoricalBodyDesignLink {
+            body: 7,
+            design_id: design_id.into(),
+            design_reference: 8,
+            length_assumed: false,
+        }]
+        .into(),
+        ..AsmHistoricalTopology::default()
+    };
+    let operand = |scope_record_index, id: &str| {
+        let (_, _, mut operands, _) = body_recipe_history_fixture();
+        let mut draft = operands.remove(0).into_draft();
+        draft.id = id.into();
+        draft.scope_record_index = scope_record_index;
+        draft.references[0].candidate_faces =
+            vec![cadmpeg_ir::ids::FaceId::mint("f3d:brep:entity#99").unwrap()];
+        crate::records::topology::body_recipe::DesignBodyRecipeOperand::try_new(draft).unwrap()
+    };
+    let mut operands = [
+        operand(
+            10,
+            "f3d:Design/BulkStream.dat:design-body-recipe-operand#21",
+        ),
+        operand(
+            11,
+            "f3d:Design/BulkStream.dat:design-body-recipe-operand#22",
+        ),
+        operand(
+            12,
+            "f3d:Design/BulkStream.dat:design-body-recipe-operand#23",
+        ),
+    ];
+    let scopes = [
+        scope_of_state(DesignFeatureKind::Scale, 10, 2),
+        scope_of_state(DesignFeatureKind::Combine, 11, 4),
+        crate::records::feature::scope::DesignParameterScope::empty(
+            "f3d:Design/BulkStream.dat:design-parameter-scope#12",
+            DesignFeatureKind::RemoveBody,
+            12,
+        ),
+    ];
+    let first = vec![
+        recipe_state(2, bodies("2036"), Some(1)),
+        recipe_state(1, bodies("2036"), None),
+    ];
+    let mut second = vec![
+        recipe_state(4, bodies("2023"), Some(3)),
+        recipe_state(3, bodies("2023"), same_history.then_some(2)),
+    ];
+    let history =
+        |id: &str, states| crate::test_support::history::history(id.into(), 0, None, false, states);
+    let histories = if same_history {
+        second.extend(first);
+        vec![history("history", second)]
+    } else {
+        for (delta, _, _) in &mut second {
+            delta.id = format!(
+                "f3d:Breps.BlobParts/BREP.other:asm-delta-state#{}",
+                delta.state_id
+            );
+            delta.parent = "other".into();
+        }
+        vec![history("history", first), history("other", second)]
+    };
+    bind_body_recipe_operand_history_candidates(
+        &mut operands,
+        std::slice::from_ref(&recipe),
+        &scopes,
+        BindingHistories::Shared(&histories),
+    )
+    .unwrap();
+    operands.map(|operand| operand.resolved_body_slot)
+}
+
+#[test]
+fn an_operand_takes_the_slot_of_its_recipe_identity_only_in_the_same_history() {
+    assert_eq!(identity_slots(true), [Some(7), Some(7), Some(7)]);
+    assert_eq!(identity_slots(false), [Some(7), None, Some(7)]);
+}
+
 /// The fixture operand bound against a preceding state of bodies 7 and 8,
 /// whose last persistent design links are `links`. Each face clause names
 /// face 70 of body 7 and face 80 of body 8, or face 99 outside the state
