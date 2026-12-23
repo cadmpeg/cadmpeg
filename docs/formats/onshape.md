@@ -218,9 +218,15 @@ traversal sense. The sense is positive when, from the stored start point, the
 parameter angle reaches the midpoint before the end point, and negative
 otherwise. The tangent therefore follows the stored edge traversal for either
 sign of `normal`. A closed ellipse edge, whose start and end points coincide,
-states no traversal and stays unsampled. An edge whose
+uses its stored `geometry.startVector` to select traversal when that vector
+is tangent to the ellipse at the start point. Without that vector it stays
+unsampled. A contradictory vector also leaves it unsampled. An edge whose
 geometry the decoder cannot sample charges `topology.edge-geometry-unsampled`,
-and the decoder omits that sample. The note names the missing field, or for a
+and the decoder omits that sample. An `ICURVE` edge can instead take its
+tangent from the cross product of the normals of its two adjacent faces.
+Both faces must state plane or cylinder carriers. The stored start tangent
+must agree with that intersection and selects its traversal sense.
+The note names the missing field, or for a
 curve type without a tangent rule lists the stored curve fields. When a
 Part Studio has more than one final body and at least one active `NEW` creator
 of type `extrude`, `revolve` or `sweep`, incomplete body bindings charge
@@ -1062,8 +1068,13 @@ An `assignVariable` feature with `mode` `ASSIGNED` stores its identifier in
 `ANGLE`, `numberValue` for `NUMBER`, and `anyValue` for `ANY`. Each selected
 quantity stores an `expression`; a numeric cache uses `value` and `units`.
 `ANY` can state a scalar, a length, an angle, or a value of another type.
-A `#name` term reads the preceding assignment of that name. Arithmetic
+Each assignment keeps a separate design parameter. A `#name` term reads the
+last preceding assignment of that name, including in a reassignment expression. Arithmetic
 operators `+`, `-`, `*`, and `/` and parentheses compose quantity expressions.
+When `mode` is explicitly `ASSIGNED`, measurement selectors, operands, and
+results have no effect. They do not charge a parameter loss. A `value` row
+with the same expression, stored value, and units as the selected quantity
+is an alias of that quantity.
 
 ### Face edit controls
 
@@ -1121,7 +1132,7 @@ angle. `oppositeDirection` reverses the offset distance.
 `FEATURE`, and `FACE`. `entities` selects part seeds. Face seeds use
 `faces` or `entities`. `instanceFunction.featureIds` lists feature seeds in order.
 `reapplyFeatures` selects regeneration of feature instances.
-For circular feature patterns, `fullFeaturePattern: true` selects the whole
+For linear and circular feature patterns, `fullFeaturePattern: true` selects the whole
 feature. `fullFeaturePattern: false` selects only its new geometry; the reader
 decodes whole-feature copies and charges `history.parameter-not-projected` for
 the parameter. Feature seeds select results of preceding timeline features.
@@ -1135,6 +1146,9 @@ When both parameters are present, `directionOne` selects the first direction.
 `hasSecondDir` enables `directionTwo`, `distanceTwo`, and `instanceCountTwo`.
 `oppositeDirection` and `isCentered` control the first run.
 `oppositeDirectionTwo` and `isCenteredTwo` control the second run.
+A first or second direction that selects a default plane uses its normal.
+The normals of `Top`, `Front`, and `Right` are +Z, -Y, and +X.
+The direction retains its selection and reversal flag.
 A circular pattern stores `axis`, `angle`, and `instanceCount`.
 `equalSpace: true` makes `angle` the total angular extent;
 a full turn distributes the instances around the axis without a repeated
@@ -1143,7 +1157,7 @@ endpoint. With `equalSpace` false, `angle` is the increment between instances.
 A pattern or revolve `axis` query that selects one cylindrical face takes the
 axis of that face's cylinder: the stored surface `origin` and `axis` in the
 rollback state before the feature. A revolve that takes its axis from a face
-depends on the rollback producer of that face. A circular `PART` pattern with
+depends on the rollback producer of that face. A linear or circular `PART` pattern with
 `operationType` `ADD`, a stored `defaultScope` row with the value false and an
 empty `booleanScope` merges into no body, so its instances stay new bodies, as
 with `NEW`. Without a stored `defaultScope` row, the default scope applies and
@@ -1160,18 +1174,31 @@ by `targets` with the `tool` query. `keepTools` retains the tool, and
 `keepTools` means false. With false retention, sheet and wire body tools are
 consumed. Plane and sketch tools remain because they are construction entities.
 Face and edge tools select subentities; their owning bodies remain.
-Without a tool-class hint, the decoder accepts face tools only when every
-`tool` ID resolves to a face and every `targets` ID resolves to a body at the
-feature input. Other selections remain unresolved and name `tool` or `targets`.
-A solid tool, or an unclassified tool that is not a face, requires `keepTools`
-true. An absent `keepBothSides` keeps
+Without a tool-class hint, the decoder accepts two tool forms: every `tool` ID
+resolves to a face, or every `tool` query selects the `SWEPT_BODY` `BODY` of
+an earlier `NEW` surface extrude. Face IDs and every `targets` ID must resolve
+at the feature input. A sheet ID that no rollback state lists, also not the
+state directly after its surface extrude, does not show that the sheet was
+consumed: the decoder reads the sheet as present and charges
+`history.split-tool-state-assumed`. It does so only when that extrude is typed
+and not suppressed. A sheet that the state after its extrude lists and the
+feature input omits stays refused. Other selections remain unresolved and name
+`tool` or `targets`. A solid tool, or any other unclassified tool, requires
+`keepTools` true. An absent `keepBothSides` keeps
 both sides. `keepBothSides` false keeps the front side when `keepFront` is true
 and the opposite side when it is false; an absent `keepFront` is then read as
 false. The decoder reads the front side as the side the tool's oriented
 normal points to and charges `history.split-side-assumed` for each one-side
 split (ONSHAPE-042).
+A single construction-plane creation query names the plane feature as the tool.
+The plane must precede the split, be unsuppressed, and have a resolved frame.
+Default planes use the same rule. A plane tool for `PART` still requires every
+target body to resolve at the feature input.
 `FACE` cuts `faceTargets` with
-`faceTools`. `projectionType` selects `NORMAL_TO_TARGET` or `DIRECTION`.
+`faceTools`. A plane tool uses intersection. A stored `projectionType`,
+`directionQuery` or `useSketchPlaneDirection` has no effect on a plane tool.
+The front side of the default plane `Front` is the side of its normal `-Y`.
+Other tools with no `projectionType` remain unresolved. `projectionType` selects `NORMAL_TO_TARGET` or `DIRECTION`.
 `DIRECTION` uses the sketch normal when `useSketchPlaneDirection` is true;
 otherwise `directionQuery` supplies the direction. Active `useTrimmed` and
 `keepToolSurfaces` controls require an unresolved operation. Unread parameters
@@ -1215,6 +1242,15 @@ and vertex overrides have no admitted line-section form.
 Surface extrusion and revolution use `bodyType: SURFACE` and
 `surfaceEntities`. `surfaceOperationType` selects `NEW` or `ADD`;
 `defaultSurfaceScope` and `booleanSurfaceScope` state the merge scope.
+
+A surface extrusion takes `SKETCH_ENTITY` `EDGE` queries in `surfaceEntities`
+as its profile curves. The curves belong to one sketch and form an open chain or
+a closed curve. With `surfaceOperationType` `NEW`, the operation creates a sheet
+body from the selected sketch entities. With `ADD`, the sheet joins the bodies
+of the stored merge scope. A `BLIND` bound with `symmetric` true takes `depth`
+as the total distance, centered on the sketch plane; with `symmetric` false, the
+sheet starts at the sketch plane. A selected sketch point and a deterministic ID
+without a sketch query stay unresolved.
 
 ### Solid feature parameter forms
 
@@ -1632,8 +1668,8 @@ A loss with the same subject and text in several states is reported once.
 Coedges take `orientation` false as reversed and true as forward relative to
 the edge carrier. Uses of each edge form a radial ring in stored occurrence
 order. These readings charge `onshape/history.evaluation-coedge-sense-assumed`.
-Plane and
-cylinder surfaces and line and circle curves retain their analytic carriers in
+Plane and cylinder surfaces and line, circle and ellipse curves retain their
+analytic carriers in
 millimetres. Three readings are assumed. Each one charges its loss once per
 decode, with the subject `Part Studio rollback states`, when a state uses it:
 

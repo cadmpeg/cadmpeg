@@ -183,108 +183,99 @@ class CodecDependencyTests(TempSourceCase):
 
 
 class ForeignNativeNamespaceTests(TempSourceCase):
-    def codec(self, name: str = "step", format_id: str = "step") -> str:
-        root = f"crates/cadmpeg-codec-{name}/src"
-        self.write(f"{root}/dialect/registry_ids.rs",
-                   f'pub(crate) const FORMAT: &str = "{format_id}";\n')
-        return root
+    src = "crates/cadmpeg-codec-step/src"
 
-    def test_own_literal_passes(self) -> None:
-        root = self.codec()
-        self.write(f"{root}/writer.rs", '''
+    def lines(self, source: str, name: str = "lib.rs", src: str = src) -> list[int]:
+        self.write(f"{src}/{name}", source)
+        return [item.line for item in self.findings("foreign_native_namespace")]
+
+    def test_token_access_passes(self) -> None:
+        self.assertEqual(self.lines('''
 fn f() {
-    ir.native.namespace("step");
-    ir.native.namespace_mut("step");
-    ir.native.namespace(/* key */ r#"step"# /* own */);
-    ir.native.namespace_mut(cadmpeg_ir::codec_id!("step"));
-    ir.native.namespace_mut(codec_id!( "step" ));
+    ir.native.own(token);
+    ir.native.own_mut(token);
+    dispositions.namespace("step", NativeDisposition::Written);
 }
-''')
-        self.assertEqual(self.findings("foreign_native_namespace"), [])
+'''), [])
 
-    def test_foreign_literal_and_nonliteral_arguments_fail(self) -> None:
-        root = self.codec()
-        for argument in ('"iges"', 'r#"iges"#', 'format', 'FORMAT',
-                         'crate::dialect::FORMAT', '"step".to_owned()', 'choose("step")',
-                         'cadmpeg_ir::codec_id!("iges")', 'cadmpeg_ir::codec_id!(FORMAT)'):
-            for method in ("namespace", "namespace_mut"):
-                with self.subTest(argument=argument, method=method):
-                    self.write(f"{root}/writer.rs",
-                               f'fn f() {{\n    ir.native.{method}({argument});\n}}\n')
-                    findings = self.findings("foreign_native_namespace")
-                    self.assertEqual(len(findings), 1)
-                    self.assertEqual(findings[0].line, 2)
-                    self.assertEqual(findings[0].path, f"{root}/writer.rs")
-                    self.assertEqual(findings[0].message,
-                                     "Codec crates read only their own native namespace; "
-                                     "the convert gate assumes it (ExportPlan::carried_errors).")
+    def test_any_namespace_accessors_fail_in_every_spelling(self) -> None:
+        for use in ('ir.native.namespace_any("iges")', 'ir . native\n. namespace_any_mut (id)',
+                    'ir.native.iter_any()', 'Native::iter_any(&ir.native)',
+                    '<cadmpeg_ir::Native>::namespace_any(&ir.native, "iges")',
+                    'natives.map(Native::iter_any)', 'ir.native.r#iter_any()'):
+            with self.subTest(use=use):
+                self.assertEqual(len(self.lines(f"fn f() {{ {use}; }}\n", "writer.rs")), 1)
 
-    def test_native_map_own_literal_methods_pass(self) -> None:
-        root = self.codec()
-        for method in ("get", "get_mut", "remove", "insert", "entry", "contains_key"):
-            with self.subTest(method=method):
-                extra = ", value" if method == "insert" else ""
-                self.write(f"{root}/writer.rs",
-                           f'fn f() {{ ir.native.0.{method}("step"{extra}); }}\n')
-                self.assertEqual(self.findings("foreign_native_namespace"), [])
-
-    def test_native_map_other_access_fails(self) -> None:
-        root = self.codec()
-        for access in ('ir.native.0.iter()', 'ir.native.0.values()', 'ir.native.0.keys()',
-                       '&ir.native.0', 'ir.native.0', 'ir.native.0.get("iges")',
-                       'ir.native.0.get_mut(format)', 'ir.native.0["step"]',
-                       'ir.native.0.clear()', 'ir.native.0.get("step".to_owned())'):
-            with self.subTest(access=access):
-                self.write(f"{root}/writer.rs", f'fn f() {{ consume({access}); }}\n')
-                self.assertEqual(len(self.findings("foreign_native_namespace")), 1)
-
-    def test_masks_tests_comments_and_literals(self) -> None:
-        root = self.codec()
-        self.write(f"{root}/writer.rs", '''
-// ir.native.namespace("iges");
-const EXAMPLE: &str = r#"ir.native.namespace("iges")"#;
+    def test_any_namespace_accessors_pass_outside_production_codec_code(self) -> None:
+        use = 'fn f() { ir.native.namespace_any("iges"); Native::iter_any(&ir.native); }\n'
+        for name in ("writer/tests.rs", "integration_tests/round_trip.rs", "../examples/demo.rs",
+                     "../../cadmpeg/src/query.rs", "../../cadmpeg-ir/src/native.rs"):
+            self.write(f"{self.src}/{name}", use)
+        self.assertEqual(self.lines(f'''
+// ir.native.iter_any()
+const EXAMPLE: &str = "ir.native.iter_any()";
 #[cfg(test)]
-mod tests {
-    fn f() { ir.native.namespace("iges"); consume(&ir.native.0); }
-}
-''')
-        self.write(f"{root}/writer/tests.rs", 'fn f() { ir.native.namespace("iges"); }\n')
-        self.assertEqual(self.findings("foreign_native_namespace"), [])
+mod tests {{ {use} }}
+''', "writer.rs"), [])
 
-    def test_freecad_uses_fcstd_from_registry(self) -> None:
-        root = self.codec("freecad", "fcstd")
-        self.write(f"{root}/writer.rs", 'fn f() { ir.native.namespace("fcstd"); }\n')
-        self.assertEqual(self.findings("foreign_native_namespace"), [])
-        self.write(f"{root}/writer.rs", 'fn f() { ir.native.namespace("freecad"); }\n')
-        self.assertEqual(len(self.findings("foreign_native_namespace")), 1)
+    def backend(self, value: str, trait: str = "CodecBackend") -> str:
+        return f"impl {trait} for Codec {{\n    const FORMAT: FormatId = {value};\n}}\n"
 
-    def test_whitespace_and_multiline_calls(self) -> None:
-        root = self.codec()
-        self.write(f"{root}/writer.rs", '''
-fn f() {
-    ir . native . 0
-        . get_mut ( /* key */ "step" );
-    ir.native
-        . namespace_mut (
-            "iges",
-        );
-}
-''')
-        self.assertEqual([item.line for item in self.findings("foreign_native_namespace")], [6])
+    def test_own_backend_format_passes(self) -> None:
+        for value in ("cadmpeg_ir::format_id!(FORMAT)",
+                      "cadmpeg_ir::format_id!(dialect::FORMAT)",
+                      "cadmpeg_ir::format_id!(dialect::registry_ids::FORMAT)",
+                      "::cadmpeg_ir::format_id!(crate::dialect::registry_ids::FORMAT)",
+                      "cadmpeg_ir::format_id!{FORMAT}", "cadmpeg_ir::format_id![FORMAT]",
+                      "cadmpeg_ir::format_id!(\n        dialect::registry_ids::FORMAT\n    )",
+                      "<Self as CodecBackend>::FORMAT",
+                      "<Self as ::cadmpeg_ir::codec::CodecBackend>::FORMAT"):
+            for trait in ("CodecBackend", "EncoderBackend"):
+                with self.subTest(value=value, trait=trait):
+                    self.assertEqual(self.lines(self.backend(value, trait)), [])
 
-    def test_unrelated_namespace_access_is_outside_the_rule(self) -> None:
-        root = self.codec()
-        self.write(f"{root}/writer.rs", 'fn f() { resolution.namespace(); }\n')
-        self.write("crates/cadmpeg-ir/src/native.rs",
-                   'fn f() { ir.native.namespace("iges"); consume(&ir.native.0); }\n')
-        self.write("crates/cadmpeg-codec-step/examples/demo.rs",
-                   'fn f() { ir.native.namespace("iges"); }\n')
-        self.assertEqual(self.findings("foreign_native_namespace"), [])
+    def test_foreign_backend_format_fails(self) -> None:
+        for value in ('cadmpeg_ir::format_id!("iges")', 'cadmpeg_ir::format_id!("step")',
+                      "cadmpeg_ir::format_id!(cadmpeg_asm::dialect::registry_ids::FORMAT)",
+                      "cadmpeg_ir::format_id!(FORMAT]", "format_id!(FORMAT)", "FOREIGN",
+                      "<IgesCodec as CodecBackend>::FORMAT", "<Self as Other>::FORMAT"):
+            for trait in ("CodecBackend", "EncoderBackend"):
+                with self.subTest(value=value, trait=trait):
+                    self.assertEqual(self.lines(self.backend(value, trait)), [2])
 
-    def test_missing_format_declaration_does_not_admit_access(self) -> None:
-        self.write("crates/cadmpeg-codec-step/src/writer.rs",
-                   'fn f() { ir.native.namespace("step"); }\n')
-        self.assertEqual(len(self.findings("foreign_native_namespace")), 1)
+    def test_each_backend_format_is_checked(self) -> None:
+        own = self.backend("cadmpeg_ir::format_id!(FORMAT)")
+        self.assertEqual(self.lines(own + self.backend("FOREIGN", "EncoderBackend")), [5])
+
+    def test_registry_format_text_passes(self) -> None:
+        self.assertEqual(self.lines('pub(crate) const FORMAT: &str = "step";\n',
+                                    "dialect/registry_ids.rs"), [])
+
+    def test_solidcraft_codec_format_is_scoped_to_its_crate(self) -> None:
+        source = self.backend("<SolidcraftCodec as CodecBackend>::FORMAT", "EncoderBackend")
+        self.assertEqual(self.lines(source, src="crates/cadmpeg-codec-solidcraft/src"), [])
+        self.assertEqual(self.lines(source), [2])
+
+    def test_backend_format_in_tests_passes(self) -> None:
+        source = self.backend('cadmpeg_ir::format_id!("cadir")')
+        self.assertEqual(self.lines(f"#[cfg(test)]\nmod tests {{\n{source}}}\n"), [])
+
+    def test_format_modules_keep_their_files(self) -> None:
+        self.assertEqual(self.lines('''
+mod dialect;
+#[path = "other.rs"]
+mod other;
+#[path = "dialect/registry_ids.rs"]
+pub(crate) mod registry_ids;
+'''), [])
+        for source in ('#[path = "dialect_test.rs"] mod dialect;',
+                       '#[path = "dialect/registry_ids.rs"] mod dialect;',
+                       '#[allow(dead_code)] #[path = r"dialect_test.rs"] pub mod r#dialect;',
+                       '#[cfg_attr(all(), path = "dialect_test.rs")] mod dialect;',
+                       '#[path = "registry_ids_test.rs"] pub(crate) mod registry_ids;',
+                       '#[path = "dialect_test.rs"] #[doc = "text"] mod dialect;'):
+            with self.subTest(source=source):
+                self.assertEqual(self.lines(source + "\n"), [1])
 
 
 class ForeignCodecSemanticsTests(TempSourceCase):

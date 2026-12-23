@@ -298,7 +298,7 @@ fn decode_does_not_promote_field_class_names_to_features() {
             decoded
                 .ir()
                 .native
-                .namespace("catia")
+                .namespace_any("catia")
                 .expect("CATIA native namespace"),
         )
         .expect("load retained field-class vocabulary");

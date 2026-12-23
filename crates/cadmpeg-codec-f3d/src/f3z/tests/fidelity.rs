@@ -183,7 +183,7 @@ fn part_member_with_states() -> EditableDecodeResult {
     let namespace = decoded
         .ir
         .native
-        .namespace_mut(cadmpeg_ir::codec_id!("f3d"));
+        .namespace_any_mut(cadmpeg_ir::codec_id!("f3d"));
     namespace
         .set_arena(&ctx, "design_parameter_scopes", &scopes)
         .unwrap();

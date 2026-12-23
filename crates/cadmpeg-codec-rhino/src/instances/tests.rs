@@ -402,7 +402,7 @@ fn obsolete_alternative_path_userdata_applies_v5_slot_precedence() {
     let external = &result
         .ir()
         .native
-        .namespace("rhino")
+        .namespace_any("rhino")
         .expect("Rhino native namespace")
         .arenas()["external_references"][0];
     assert_eq!(external.fields().unwrap()["full_path"], "/full/source.3dm");
@@ -596,7 +596,7 @@ fn obsolete_alternative_path_userdata_applies_v5_slot_precedence() {
     let future_external = &future_result
         .ir()
         .native
-        .namespace("rhino")
+        .namespace_any("rhino")
         .expect("Rhino native namespace")
         .arenas()["external_references"][0];
     assert_eq!(future_external.fields().unwrap()["relative_path"], "");
@@ -907,7 +907,7 @@ pub(crate) fn static_instance_suppresses_member_and_two_references_expand_with_d
     let native = result
         .ir()
         .native
-        .namespace("rhino")
+        .namespace_any("rhino")
         .expect("required invariant");
     assert_eq!(native.arenas()["product_definitions"].len(), 1);
     assert_eq!(native.arenas()["product_occurrences"].len(), 2);
@@ -1238,8 +1238,12 @@ fn failed_instance_expansion_retains_inflated_member_mesh_budget() {
     );
 
     crate::decode::with_expand(&scan, |expand| {
-        let mut context =
-            crate::decode::DecodeContext::new(&scan, expand).expect("test transaction");
+        let mut context = crate::decode::DecodeContext::new(
+            cadmpeg_ir::codec::Codec::native_token(&crate::RhinoCodec),
+            &scan,
+            expand,
+        )
+        .expect("test transaction");
         context.decode_geometry().expect("geometry decode");
         assert!(context.mesh_budget_used() > 0);
         let result =
@@ -1376,8 +1380,12 @@ fn branching_instance_member_limit_retains_the_wide_reference() {
         ],
     );
     crate::decode::with_expand(&scan, |expand| {
-        let mut context =
-            crate::decode::DecodeContext::new(&scan, expand).expect("test transaction");
+        let mut context = crate::decode::DecodeContext::new(
+            cadmpeg_ir::codec::Codec::native_token(&crate::RhinoCodec),
+            &scan,
+            expand,
+        )
+        .expect("test transaction");
         context.set_expansion_limits([16, 1, 128]);
         context
             .decode_geometry()
@@ -1619,7 +1627,12 @@ fn instance_reference_limit_retains_the_reference() {
     );
     let scan = scan_with_objects(&[reference]);
     crate::decode::with_expand(&scan, |expand| {
-        let mut context = crate::decode::DecodeContext::new(&scan, expand).expect("transaction");
+        let mut context = crate::decode::DecodeContext::new(
+            cadmpeg_ir::codec::Codec::native_token(&crate::RhinoCodec),
+            &scan,
+            expand,
+        )
+        .expect("transaction");
         context.set_expansion_limits([0, 16, 128]);
         context
             .decode_geometry()
@@ -1684,7 +1697,12 @@ fn instance_copy_element_limit_retains_references_and_stays_exhausted() {
         ],
     );
     crate::decode::with_expand(&scan, |expand| {
-        let mut context = crate::decode::DecodeContext::new(&scan, expand).expect("transaction");
+        let mut context = crate::decode::DecodeContext::new(
+            cadmpeg_ir::codec::Codec::native_token(&crate::RhinoCodec),
+            &scan,
+            expand,
+        )
+        .expect("transaction");
         // Two small copies fit; the large definition does not. A restored
         // count would let the second small reference expand.
         context.set_copy_element_limit(100);
@@ -1742,7 +1760,12 @@ fn nested_instance_copy_limit_stops_exponential_expansion() {
     }
     install_definitions(&mut scan, definitions);
     crate::decode::with_expand(&scan, |expand| {
-        let mut context = crate::decode::DecodeContext::new(&scan, expand).expect("transaction");
+        let mut context = crate::decode::DecodeContext::new(
+            cadmpeg_ir::codec::Codec::native_token(&crate::RhinoCodec),
+            &scan,
+            expand,
+        )
+        .expect("transaction");
         context.set_copy_element_limit(1 << 12);
         context
             .decode_geometry()
@@ -1796,7 +1819,12 @@ fn instance_local_depth_limit_retains_the_reference() {
     }
     install_definitions(&mut scan, definitions);
     crate::decode::with_expand(&scan, |expand| {
-        let mut context = crate::decode::DecodeContext::new(&scan, expand).expect("transaction");
+        let mut context = crate::decode::DecodeContext::new(
+            cadmpeg_ir::codec::Codec::native_token(&crate::RhinoCodec),
+            &scan,
+            expand,
+        )
+        .expect("transaction");
         context
             .decode_geometry()
             .expect("65 reference levels exceeding the local cap are retained");

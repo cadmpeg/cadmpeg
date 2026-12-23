@@ -161,7 +161,7 @@ fn unlisted_and_inconsistent_arcs_retain_their_records_with_a_pinned_graph_loss(
         );
         let native = ir
             .native
-            .namespace("inventor")
+            .namespace_any("inventor")
             .expect("native records")
             .arena_as::<PmDcSketchEntity>("pm_dc_sketch_entities")
             .expect("typed entity records");

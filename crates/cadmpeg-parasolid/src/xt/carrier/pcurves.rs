@@ -250,7 +250,7 @@ impl IntersectionIncidenceIndex {
         }
         self.index_new_pcurves(ir, starts.pcurves);
 
-        let mut affected_seen = vec![false; self.curves.len()];
+        let mut affected_seen: Vec<_> = self.curves.iter().map(|_| false).collect();
         let mut affected_curves = Vec::new();
         let owners = ir.geometry.procedural_curve_owners();
         for (index, procedural) in ir
@@ -5515,7 +5515,10 @@ pub(crate) fn attach_tolerant_edge_intersections_with_budget(
                 tolerance,
             ));
         }
-        let mut results = (vec![true; candidates.len()], BTreeMap::new());
+        let mut results = (
+            candidates.iter().map(|_| true).collect::<Vec<_>>(),
+            BTreeMap::new(),
+        );
         boundary_attempts(
             (&probes, cadmpeg_core::parallelism()),
             (geometry_budget, &WorkBudget::new(0)),
@@ -6073,7 +6076,8 @@ pub(crate) fn attach_deferred_fin_pcurves_with_budget_and_workers_and_solves(
                 Option<CompactInputKey>,
                 FastBuildHasher,
             > = HashMap::with_hasher(FastBuildHasher::default());
-            let mut results: Vec<Option<PcurveEndpointCheck>> = vec![None; candidates.len()];
+            let mut results: Vec<Option<PcurveEndpointCheck>> =
+                candidates.iter().map(|_| None).collect();
             let mut misses: Vec<EndpointCheckMiss<'_>> = Vec::new();
             for (slot, &(candidate, carrier)) in candidates.iter().enumerate() {
                 let prefix = *support_prefixes

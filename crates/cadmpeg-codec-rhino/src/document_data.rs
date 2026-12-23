@@ -2,6 +2,7 @@
 //! Rhino document properties, selectors, previews, and setting identities.
 
 use cadmpeg_ir::native::bytes::NativeBytes;
+use cadmpeg_ir::native::NativeToken;
 
 use crate::loss::Diagnostics;
 use cadmpeg_core::CodecError;
@@ -563,6 +564,7 @@ fn sha256_text(bytes: &[u8]) -> String {
 /// admitted by a registered owner.
 pub(crate) fn install(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
+    token: NativeToken,
     scan: &Scan<'_>,
     ir: &mut CadIr,
 ) -> Result<NativeInstall, CodecError> {
@@ -773,7 +775,7 @@ pub(crate) fn install(
             }
         }
     }
-    let namespace = ir.native.namespace_mut(cadmpeg_ir::codec_id!("rhino"));
+    let namespace = ir.native.own_mut(token);
     namespace.set_arena(ctx, "revisions", &revisions)?;
     namespace.set_arena(ctx, "document_notes", &notes)?;
     namespace.set_arena(ctx, "applications", &applications)?;

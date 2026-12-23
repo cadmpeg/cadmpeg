@@ -47,9 +47,14 @@ fn dispositions(ir: &CadIr, version: IgesVersion) -> NativeDispositions {
         |ctx| {
             let recovered =
                 cadmpeg_ir::codec::write::edge_recovery::recover_edge_curves(ir, ctx).unwrap();
-            crate::writer::target::synthesis_and_dispositions(ctx, &recovered.document, version)
-                .unwrap()
-                .1
+            crate::writer::target::synthesis_and_dispositions(
+                ctx,
+                cadmpeg_ir::codec::Codec::native_token(&crate::IgesCodec),
+                &recovered.document,
+                version,
+            )
+            .unwrap()
+            .1
         },
     )
 }
@@ -76,7 +81,7 @@ fn write(ir: &CadIr, version: IgesVersion) -> (Vec<u8>, Vec<String>) {
 fn entity(ir: &CadIr, sequence: u32) -> String {
     let id = format!("iges:entity:directory#{sequence}");
     assert!(
-        ir.native.namespace("iges").unwrap().arenas()["entities"]
+        ir.native.namespace_any("iges").unwrap().arenas()["entities"]
             .iter()
             .any(|record| record.id() == id),
         "the source holds {id}"
@@ -234,7 +239,11 @@ fn global_fields(ir: &CadIr) -> Vec<SourceField> {
 }
 
 fn global_bytes(ir: &CadIr) -> Vec<u8> {
-    crate::writer::source_global::source_global_bytes(ir).unwrap()
+    crate::writer::source_global::source_global_bytes(
+        cadmpeg_ir::codec::Codec::native_token(&crate::IgesCodec),
+        ir,
+    )
+    .unwrap()
 }
 
 /// The millimetre width of each line weight number the Global section of a
@@ -274,7 +283,7 @@ fn assert_close(read_back: &[f64], source: &[f64]) {
 
 /// The Global cards of a decoded file.
 fn global_cards(ir: &CadIr) -> Vec<String> {
-    let cards = ir.native.namespace("iges").unwrap().arenas()["cards"]
+    let cards = ir.native.namespace_any("iges").unwrap().arenas()["cards"]
         .iter()
         .filter(|card| card.field("section").unwrap().as_str() == Some("global"))
         .map(|card| card.id().to_owned())

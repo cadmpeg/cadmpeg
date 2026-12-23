@@ -5,8 +5,10 @@
 use cadmpeg_ir::design::construction::FrameValue;
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::FeatureOperation;
+use cadmpeg_ir::design::names::CodecName;
 use cadmpeg_ir::design::ops::dressup::{Offset, OffsetResult, OffsetSet, Thicken};
 use cadmpeg_ir::design::ops::shared::RadialDimension;
+use cadmpeg_ir::design::ops::sketch::{EntityDefinition, PlanarCurve};
 use cadmpeg_ir::design::ops::surface::{
     BoundaryFill, CurveDefinition, CurveFeature, Extend, ExtendLimit, ImplicitSection,
     ImplicitSweep, Knit, Patch, PatchBounds, PatchEdge,
@@ -15,13 +17,16 @@ use cadmpeg_ir::design::ops::swept::{
     Helix, HelixLaw, HelixShape, HelixStart, HelixTaper, SpineLimits,
 };
 use cadmpeg_ir::design::options::{
-    BodyForm, Boolean, Hand, NativeOptions, PathRef, SheetOutput, SolidOutput, Solidify, Thickness,
+    BodyForm, Boolean, Hand, NativeOption, NativeOptions, PathRef, SheetOutput, SolidOutput,
+    Solidify, Thickness,
 };
+use cadmpeg_ir::design::selection::{OrderedSelection, PickTarget};
 use cadmpeg_ir::math::{portable::Portable, Vector3};
 use cadmpeg_ir::scalar::{Angle, Length, PositiveLength, PositiveReal};
 use cadmpeg_ir::units::FinitePoint3;
 use cadmpeg_ir::units::UnitVector3;
 
+use super::picks;
 use super::sizes::{ANGLE, LENGTH, REAL};
 use super::Reader;
 use crate::classification::{classify, FeatureClass};
@@ -206,8 +211,13 @@ fn planar_boundary(reader: &mut Reader<'_>) -> Option<PathRef> {
 }
 
 pub(super) fn curve(mut reader: Reader<'_>) -> FeatureOperation {
+    let mut native_options = NativeOptions::new();
     let definition = match classify(reader.record) {
-        Some(FeatureClass::Helix) => helix(&mut reader),
+        Some(FeatureClass::Helix) => {
+            let definition = helix(&mut reader);
+            native_options.extend(helix_height(&mut reader, &definition));
+            definition
+        }
         Some(FeatureClass::ProjectedCurve) => CurveDefinition::Projection {
             source: reader.unread_picks("the source of a projected curve"),
             onto: reader.unread_picks("the faces of a projected curve"),
@@ -224,13 +234,47 @@ pub(super) fn curve(mut reader: Reader<'_>) -> FeatureOperation {
     };
     FeatureOperation::Curve(Box::new(CurveFeature {
         definition,
-        native_options: NativeOptions::new(),
+        native_options,
         source_settings: NativeOptions::new(),
     }))
 }
 
-/// A helix: its pitch `D4` and its turns `D5`, or the height `D3` and the
-/// turns of a record without `D4`, and its start angle `D7`.
+/// The dimension that holds the pitch of the helix record: `D4`, else the one
+/// renamed dimension whose length is the height `D3` over the turns `D5`.
+fn helix_pitch_name(reader: &Reader<'_>) -> Option<String> {
+    let record = reader.record;
+    if record.parameters.contains_key("D4") {
+        return Some("D4".to_owned());
+    }
+    let mut renamed = record
+        .parameters
+        .keys()
+        .map(cadmpeg_core::text::NonBlankString::as_str)
+        .filter(|name| !crate::history::parameters::numbered_dimension(name));
+    let name = renamed.next()?;
+    (renamed.next().is_none() && helix_sizes_agree(reader, name)).then(|| name.to_owned())
+}
+
+/// How far the height of a helix can lie from its pitch times its turns,
+/// relative to it.
+const EPS_HELIX_HEIGHT: f64 = 1.0e-9;
+
+/// Whether the height `D3` of the helix record is the length that `pitch`
+/// holds times the turns `D5`.
+fn helix_sizes_agree(reader: &Reader<'_>, pitch: &str) -> bool {
+    let length = |name: &str| Some(reader.value(name, &LENGTH, Length::new)?.0?.get().abs());
+    let turns = || Some(reader.value("D5", &REAL, PositiveReal::new)?.0?.get());
+    length("D3")
+        .zip(length(pitch))
+        .zip(turns())
+        .is_some_and(|((height, pitch), turns)| {
+            (height - pitch * turns).abs() <= EPS_HELIX_HEIGHT * height
+        })
+}
+
+/// A helix: its pitch ([`helix_pitch_name`]) and its turns `D5`, or the height
+/// `D3` and the turns of a record that names no pitch, and its start angle
+/// `D7`.
 fn helix(reader: &mut Reader<'_>) -> CurveDefinition {
     let fit = reader
         .context
@@ -239,7 +283,8 @@ fn helix(reader: &mut Reader<'_>) -> CurveDefinition {
         .helix_fits
         .get(&reader.record.id)
         .and_then(|fit| fitted_frame(fit).map(|frame| (fit.clone(), frame)));
-    let stated_pitch = reader.record.parameters.contains_key("D4");
+    let pitch_name = helix_pitch_name(reader);
+    let stated_pitch = pitch_name.is_some();
     let renamed = reader
         .record
         .parameters
@@ -248,8 +293,8 @@ fn helix(reader: &mut Reader<'_>) -> CurveDefinition {
     if !stated_pitch && renamed {
         reader.unread("a renamed dimension of a helix");
     }
-    let pitch = reader
-        .named_size("D4", &LENGTH, PositiveLength::new)
+    let pitch = pitch_name
+        .and_then(|name| reader.named_size(&name, &LENGTH, PositiveLength::new))
         .or_else(|| {
             let (fit, _) = fit.as_ref().filter(|_| stated_pitch)?;
             reader.inferred(
@@ -269,7 +314,12 @@ fn helix(reader: &mut Reader<'_>) -> CurveDefinition {
         .as_ref()
         .and_then(|(fit, _)| fit.taper)
         .map(|angle| helix_taper(reader, angle));
-    let mut placement = reader.unread_construction("the frame of a helix");
+    let circle = defining_circle(reader);
+    let named_circle = circle.is_some();
+    let mut placement = match circle {
+        Some(circle) => picks::construction(circle),
+        None => reader.unread_construction("the frame of a helix"),
+    };
     let hand = fit.as_ref().map(|(fit, _)| {
         reader.inferred("definition.operation.value.definition.value.hand");
         Dimension::Literal(if fit.clockwise {
@@ -285,6 +335,9 @@ fn helix(reader: &mut Reader<'_>) -> CurveDefinition {
         RadialDimension::Radius(Dimension::Literal(fit.radius))
     });
     if radius.is_none() {
+        if named_circle {
+            reader.unread("the frame of a helix");
+        }
         reader.unread("the radius and the hand of a helix");
     }
     CurveDefinition::Helix(Helix {
@@ -299,6 +352,52 @@ fn helix(reader: &mut Reader<'_>) -> CurveDefinition {
         },
         hand,
     })
+}
+
+/// The height `D3` of a helix whose pitch and turns state it, kept as a native
+/// option where the three agree: the record states all three, and the law
+/// holds two.
+fn helix_height(
+    reader: &mut Reader<'_>,
+    definition: &CurveDefinition,
+) -> Option<(CodecName, NativeOption)> {
+    let CurveDefinition::Helix(Helix {
+        shape:
+            HelixShape::Helix {
+                law: Some(HelixLaw::PitchTurns { .. }),
+                ..
+            },
+        ..
+    }) = definition
+    else {
+        return None;
+    };
+    let pitch = helix_pitch_name(reader)?;
+    helix_sizes_agree(reader, &pitch)
+        .then(|| reader.kept("D3", &LENGTH, Length::new, NativeOption::Length))
+        .flatten()
+}
+
+/// The circle of the sketch that the helix record names as its profile: the
+/// one circle of that sketch, else the sketch.
+fn defining_circle(reader: &mut Reader<'_>) -> Option<OrderedSelection> {
+    let record = reader.profile_record()?.to_owned();
+    let Some(sketch) = reader.sketch_of(&record) else {
+        return reader.profile_feature();
+    };
+    let mut circles = reader.context.entities.iter().filter(|entity| {
+        entity.sketch == sketch
+            && entity.construction != Some(true)
+            && matches!(
+                entity.definition,
+                EntityDefinition::Free(PlanarCurve::Circle { .. })
+            )
+    });
+    let target = match (circles.next(), circles.next()) {
+        (Some(circle), None) => PickTarget::SketchEntity(circle.id.clone()),
+        _ => PickTarget::Sketch(sketch),
+    };
+    Some(Reader::picked(target))
 }
 
 /// The cone angle of a fitted conical helix, positive where the radius grows
