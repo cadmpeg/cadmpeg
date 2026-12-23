@@ -143,10 +143,9 @@ impl<'ir> Prepared<'ir> {
         let mut meshes = FaceMeshes::new();
         if exact_brep && !job.faces.is_empty() {
             batch.set_options(super::brep::pcurve_options(index, job.display));
-            if let Some(mut exported) = records::export(index.ir(), index, body, batch) {
+            if let Some(mut exported) = records::export(index, body, batch) {
                 if exported.placed_skipped && Self::joined_trims(units, &exported).is_none() {
-                    let placed =
-                        records::export_placed(index.ir(), index, body, exported.meshes.clone());
+                    let placed = records::export_placed(index, body, exported.meshes.clone());
                     if let Some(placed) =
                         placed.filter(|placed| Self::joined_trims(units, placed) == Some(true))
                     {

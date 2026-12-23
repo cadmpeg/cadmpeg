@@ -1993,14 +1993,29 @@ fn curve_expressions(
     )
 }
 
+/// The framed curve rows of each section with the section's file offset.
+fn curve_sections<'a>(
+    sections: &'a [ScannedSection<'_>],
+    face_ids: &BTreeSet<u32>,
+) -> Vec<(usize, curve::CurveSection<'a>)> {
+    sections
+        .iter()
+        .map(|section| {
+            (
+                section.section.offset(),
+                curve::CurveSection::new(section.region, section.scalars(), Some(face_ids)),
+            )
+        })
+        .collect()
+}
+
 fn curve_parameters(
     ctx: &DecodeContext<'_>,
-    sections: &[ScannedSection<'_>],
-    face_ids: &BTreeSet<u32>,
+    sections: &[(usize, curve::CurveSection<'_>)],
 ) -> Result<Vec<CurveParameterRecord>, CodecError> {
-    collect_section_records_result(
-        sections.iter(),
-        |bytes| curve::parameter_records_with_face_ids(ctx, bytes, Some(face_ids)),
+    collect_relocated_records(
+        sections.iter().map(|(offset, section)| (*offset, section)),
+        |section| curve::parameter_records_from_section(ctx, section),
         |record, base| {
             record.offset += base;
             record.body_offset += base;
@@ -2017,7 +2032,8 @@ fn two_chart_pcurves(
     face_ids: &BTreeSet<u32>,
     losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
 ) -> Result<Vec<TwoChartPcurveSamples>, CodecError> {
-    two_chart_pcurves_with_modes(ctx, sections, face_ids, losses).map(|scan| scan.samples)
+    two_chart_pcurves_with_modes(ctx, &curve_sections(sections, face_ids), losses)
+        .map(|scan| scan.samples)
 }
 
 struct TwoChartPcurveScan {
@@ -2029,22 +2045,16 @@ struct TwoChartPcurveScan {
 
 fn two_chart_pcurves_with_modes(
     ctx: &DecodeContext<'_>,
-    sections: &[ScannedSection<'_>],
-    face_ids: &BTreeSet<u32>,
+    sections: &[(usize, curve::CurveSection<'_>)],
     losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
 ) -> Result<TwoChartPcurveScan, CodecError> {
     let mut angular_ids = BTreeSet::new();
     let mut legacy_compatible_ids = BTreeSet::new();
-    let mut records = collect_section_records_result(
-        sections.iter(),
-        |bytes| {
+    let mut records = collect_relocated_records(
+        sections.iter().map(|(offset, section)| (*offset, section)),
+        |section| {
             let (records, angular, legacy_compatible) =
-                curve::two_chart_pcurve_samples_with_modes_and_legacy(
-                    ctx,
-                    bytes,
-                    Some(face_ids),
-                    losses,
-                )?;
+                curve::two_chart_pcurve_samples_from_section(ctx, section, losses)?;
             angular_ids.extend(angular);
             legacy_compatible_ids.extend(legacy_compatible);
             Ok(records)
@@ -2099,12 +2109,11 @@ fn curve_prototype_topology(
 }
 
 fn curve_topology_rows(
-    sections: &[ScannedSection<'_>],
-    face_ids: &BTreeSet<u32>,
+    sections: &[(usize, curve::CurveSection<'_>)],
 ) -> Result<Vec<CurveTopologyRow>, CodecError> {
-    collect_section_records_result(
-        sections.iter(),
-        |bytes| Ok(curve::topology_rows_with_face_ids(bytes, Some(face_ids))),
+    collect_relocated_records(
+        sections.iter().map(|(offset, section)| (*offset, section)),
+        |section| Ok(curve::topology_rows_from_section(section)),
         |row, base| row.offset += base,
         |row| row.offset,
     )
@@ -3170,13 +3179,13 @@ pub(crate) fn scan_bytes<'a>(
                     ),
             ),
     );
-    let nonvisible_curve_parameters =
-        curve_parameters(ctx, &nonvisible_geometry_sections, &topology_face_ids)?;
-    let curve_parameters = curve_parameters(ctx, &model_geometry_sections, &topology_face_ids)?;
-    let nonvisible_curve_topology_rows =
-        curve_topology_rows(&nonvisible_geometry_sections, &topology_face_ids)?;
-    let mut curve_topology_rows =
-        curve_topology_rows(&model_geometry_sections, &topology_face_ids)?;
+    let nonvisible_curve_sections =
+        curve_sections(&nonvisible_geometry_sections, &topology_face_ids);
+    let model_curve_sections = curve_sections(&model_geometry_sections, &topology_face_ids);
+    let nonvisible_curve_parameters = curve_parameters(ctx, &nonvisible_curve_sections)?;
+    let curve_parameters = curve_parameters(ctx, &model_curve_sections)?;
+    let nonvisible_curve_topology_rows = curve_topology_rows(&nonvisible_curve_sections)?;
+    let mut curve_topology_rows = curve_topology_rows(&model_curve_sections)?;
     let curve_prototype_topology = curve_prototype_topology(&model_geometry_sections)?;
     let prototype_topology_rows = curve::prototype_topology_rows(
         &curve_prototypes,
@@ -3194,12 +3203,8 @@ pub(crate) fn scan_bytes<'a>(
         &curve_topology_rows,
         &mut local_work_cap_losses,
     );
-    let two_chart_scan = two_chart_pcurves_with_modes(
-        ctx,
-        &model_geometry_sections,
-        &topology_face_ids,
-        &mut local_work_cap_losses,
-    )?;
+    let two_chart_scan =
+        two_chart_pcurves_with_modes(ctx, &model_curve_sections, &mut local_work_cap_losses)?;
     if matches!(layout, Layout::LegacyAscii(_)) {
         append_legacy_curve_witnesses(
             &mut curve_topology_rows,
@@ -3558,15 +3563,30 @@ fn cross_sections<'a, 'data>(
 
 fn collect_section_records_result<'a, 'data: 'a, T>(
     sections: impl Iterator<Item = &'a ScannedSection<'data>>,
-    mut decode: impl FnMut(&[u8]) -> Result<Vec<T>, CodecError>,
+    decode: impl FnMut(&'a [u8]) -> Result<Vec<T>, CodecError>,
+    relocate: impl Fn(&mut T, usize),
+    offset: impl Fn(&T) -> usize,
+) -> Result<Vec<T>, CodecError> {
+    collect_relocated_records(
+        sections.map(|section| (section.section.offset(), section.region)),
+        decode,
+        relocate,
+        offset,
+    )
+}
+
+/// Decode each section and move its records from section to file offsets.
+fn collect_relocated_records<S, T>(
+    sections: impl Iterator<Item = (usize, S)>,
+    mut decode: impl FnMut(S) -> Result<Vec<T>, CodecError>,
     relocate: impl Fn(&mut T, usize),
     offset: impl Fn(&T) -> usize,
 ) -> Result<Vec<T>, CodecError> {
     let mut records = Vec::new();
-    for section in sections {
-        let decoded = decode(section.region)?;
+    for (base, section) in sections {
+        let decoded = decode(section)?;
         records.extend(decoded.into_iter().map(|mut record| {
-            relocate(&mut record, section.section.offset());
+            relocate(&mut record, base);
             record
         }));
     }

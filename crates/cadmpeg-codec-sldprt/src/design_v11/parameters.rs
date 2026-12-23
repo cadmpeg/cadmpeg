@@ -132,6 +132,9 @@ pub(super) struct Decoded<'a> {
     pub(super) classes: HashMap<&'a str, Option<ArchiveParameterClass>>,
     pub(super) stated: HashMap<&'a str, Statement>,
     pub(super) named: HashMap<(&'a str, &'a str), Vec<NamedScalar>>,
+    /// The keys of `named` whose feature follows from the order of the object
+    /// numbers ([`holders`]).
+    pub(super) numbered: HashSet<(&'a str, &'a str)>,
 }
 
 /// A scalar a history feature holds under a dimension's name: what its
@@ -198,6 +201,7 @@ impl<'a> Decoded<'a> {
             classes,
             stated,
             named,
+            numbered: HashSet::new(),
         }
     }
 
@@ -1157,6 +1161,7 @@ impl<'a> Entries<'a> {
         let mut rounded = NamedCount::default();
         let mut class_unread = NamedCount::default();
         let mut assumed = NamedCount::default();
+        let mut numbered = NamedCount::default();
         let mut decided = NamedCount::default();
         let mut configuration_only = NamedCount::default();
         let mut unread_added = Vec::new();
@@ -1172,6 +1177,10 @@ impl<'a> Entries<'a> {
                     Origin::Rounded if active => rounded.push(entry.id.as_str()),
                     Origin::ClassUnread if active => class_unread.push(entry.id.as_str()),
                     _ => {}
+                }
+                let key = (entry.feature.id.as_str(), entry.name.as_str());
+                if reading.value.is_some() && readings.decoded.numbered.contains(&key) {
+                    numbered.push(entry.id.as_str());
                 }
                 if reading.assumed {
                     assumed.push(entry.id.as_str());
@@ -1241,6 +1250,14 @@ impl<'a> Entries<'a> {
                  record states a parameter class of that scalar that the decoder reads, and \
                  that real shows the display in more than one class reading: {class_unread}",
                 class_unread.count()
+            )));
+        }
+        if !numbered.is_empty() {
+            losses.push(SldprtLossCode::DesignParameterOwnerAssumed.note(format!(
+                "{} dimensions take the value of a dimension object of the Config-N stream that \
+                 no record binds to a sketch. Its object number follows that of their sketch with \
+                 no other history record between, and its value shows their display: {numbered}",
+                numbered.count()
             )));
         }
         if !assumed.is_empty() {
@@ -2532,5 +2549,7 @@ impl Aliases {
     }
 }
 
+mod holders;
+mod repeats;
 #[cfg(test)]
 mod tests;

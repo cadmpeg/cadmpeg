@@ -6,6 +6,8 @@ use cadmpeg_core::CodecError;
 use cadmpeg_ir::geometry::nurbs::NurbsCurve;
 use cadmpeg_ir::geometry::pcurve::{PcurveGeometry, PcurveNurbs};
 use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
+use cadmpeg_ir::ids::SurfaceId;
+use cadmpeg_ir::index::ModelIndex;
 use cadmpeg_ir::math::{Point2, Point3};
 use cadmpeg_ir::units::FinitePoint2;
 use cadmpeg_ir::units::FinitePoint3;
@@ -90,7 +92,7 @@ pub(crate) fn edge_sample(
     nodes: &Nodes<'_>,
     source: Node<'_>,
     target: f64,
-    model: Option<(&cadmpeg_ir::CadIr, &cadmpeg_ir::ids::SurfaceId)>,
+    model: Option<(&ModelIndex<'_>, &SurfaceId)>,
 ) -> Result<Option<Sampled>, CodecError> {
     let basis = geometry::trim_basis(nodes, source);
     if basis.kind() != kind::SP_CURVE {
@@ -139,7 +141,7 @@ pub(crate) fn sample(
     sp: Node<'_>,
     range: Option<[f64; 2]>,
     target: f64,
-    model: Option<(&cadmpeg_ir::CadIr, &cadmpeg_ir::ids::SurfaceId)>,
+    model: Option<(&ModelIndex<'_>, &SurfaceId)>,
 ) -> Result<Option<Sampled>, CodecError> {
     let support = sp
         .pointer("surface")
@@ -162,10 +164,9 @@ pub(crate) fn sample(
         }
         return polyline(ctx, &support, &pcurve, range, target);
     }
-    let Some((ir, surface)) = model else {
+    let Some((index, surface)) = model else {
         return Ok(None);
     };
-    let index = &cadmpeg_ir::index::ModelIndex::new_model_only(ir);
     if pcurve
         .try_map_control_points_in_place(|point| {
             let uv = point.get();
@@ -218,7 +219,7 @@ pub(crate) fn sample_on_chart_blend(
     sp: Node<'_>,
     range: Option<[f64; 2]>,
     target: f64,
-    (ir, surface): (&cadmpeg_ir::CadIr, &cadmpeg_ir::ids::SurfaceId),
+    (index, surface): (&ModelIndex<'_>, &SurfaceId),
     ends: [Point3; 2],
 ) -> Result<Option<Sampled>, CodecError> {
     let base = sp
@@ -260,7 +261,6 @@ pub(crate) fn sample_on_chart_blend(
         };
         *end = uv.get();
     }
-    let index = &cadmpeg_ir::index::ModelIndex::new_model_only(ir);
     let surface_point = |uv: Point2| -> Result<Option<Point3>, CodecError> {
         let point =
             cadmpeg_ir::eval::finite_or_refusal(cadmpeg_ir::eval::model_surface_point_by_id(

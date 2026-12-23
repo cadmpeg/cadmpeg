@@ -684,6 +684,11 @@ pub(super) fn project<'a>(
             {
                 matches!(revolve.output.body, Some(BodyForm::Sheet))
             }
+            (Ok((FeatureOperation::Extrude(extrude), _)), Some(legacy))
+                if OnshapeLossCode::HistoryNotSupported.matches(&legacy.note) =>
+            {
+                matches!(extrude.output.body, Some(BodyForm::Sheet))
+            }
             (Ok((FeatureOperation::Loft(_), _)), Some(legacy)) if legacy.cause == Cause::Form => {
                 true
             }

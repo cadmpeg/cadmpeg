@@ -18,6 +18,8 @@
 mod act_roles;
 mod cam;
 
+use std::borrow::Cow;
+
 use cadmpeg_core::decode::u64_from_index;
 
 use cadmpeg_ir::annotations::StreamHandle;
@@ -2514,6 +2516,12 @@ impl<'a> F3dDecodeSession<'a> {
                 .map(|components| components.roots.len())
                 .sum::<usize>()
                 > 1;
+        self.report
+            .losses
+            .extend(crate::design::components::state_component_properties(
+                &mut self.ir.model,
+                &local_components,
+            ));
         let unresolved_links = self
             .native
             .act_component_links
@@ -2620,6 +2628,11 @@ impl<'a> F3dDecodeSession<'a> {
                 &prereqs.design_joint_motions,
                 &prereqs.design_unbound_motions,
                 &self.joints,
+            ));
+        self.report
+            .losses
+            .extend(crate::design::decode::joint_motion::motion_record_loss(
+                &prereqs.design_ungrammatical_motions,
             ));
         let joint_placed = crate::design::assembly::joint_placed_identity_occurrences(
             &self.ir.model.occurrences,
@@ -3740,6 +3753,7 @@ fn project_mesh_bodies(
     };
     crate::report::record_body_inventory(report, decoded.body_count, None);
     native.design_mesh_features = decoded.features;
+    report.losses.extend(decoded.losses);
     report
         .losses
         .extend(crate::design::decode::mesh::mesh_guid_byte_losses(
@@ -3842,9 +3856,11 @@ fn project_mesh_bodies(
         given_up.extend(scan.give_up_entry(ctx, &entry_name, cause, error)?);
     }
     let mut unresolved = std::collections::BTreeMap::new();
+    // A container that no body names can hold the mesh of a listed body whose
+    // records do not join, so it then counts as untransferred.
     let projection = MeshProjection {
         count: bodies.len() + inline,
-        unjoined,
+        unjoined: if decoded.joined { unjoined } else { 0 },
     };
     for mut body in bodies {
         let texture_table = texture_tables.remove(&body.id).ok_or_else(|| {
@@ -4195,8 +4211,8 @@ fn report_xref_placement_failures(report: &mut DecodeBody, table: &crate::xref::
                     .iter()
                     .any(|role| role == reference.neutron_role.as_str())
             })
-            .map_or("an unresolved target", |reference| {
-                reference.relative_path.as_str()
+            .map_or(Cow::Borrowed("an unresolved target"), |reference| {
+                table.message_name(reference.relative_path.as_str())
             });
         if failure.pose_unstated {
             push_loss_vec(
@@ -4238,7 +4254,8 @@ fn report_xref_placement_overrides(report: &mut DecodeBody, table: &crate::xref:
             F3dLossCode::XrefPlacementSuperseded,
             format_args!(
                 "{count} structured placement record(s) for external occurrence {} and role {} were superseded by scope-bound Component Insert carrier(s)",
-                reference.relative_path, reference.neutron_role
+                table.message_name(reference.relative_path.as_str()),
+                reference.neutron_role
             ),
         );
     }
@@ -4462,14 +4479,16 @@ fn apply_assembly_classification(
                 "xref {}: {} -> {} (lineage {}, version {}, {})",
                 reference.ordinal,
                 design.display_name,
-                design.target_file_name,
+                table.message_name(design.target_file_name.as_str()),
                 design.lineage_urn,
                 design.version_urn,
                 property_note
             )),
             None => report.notes.push(format!(
                 "xref {}: -> {} ({})",
-                reference.ordinal, reference.relative_path, property_note
+                reference.ordinal,
+                table.message_name(reference.relative_path.as_str()),
+                property_note
             )),
         }
     }

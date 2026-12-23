@@ -13,6 +13,7 @@ mod sizes;
 pub(super) mod source;
 mod surface;
 mod swept;
+mod thread;
 
 use std::collections::BTreeMap;
 
@@ -29,6 +30,7 @@ use super::swept::{changes_body, Context};
 use super::typed::listed;
 use crate::loss::SldprtLossCode;
 use crate::records;
+pub(super) use swept::{BOOLEAN_FIELD, UNREAD_BOOLEAN};
 
 /// What the operations pick in other documents.
 #[derive(Default)]
@@ -369,21 +371,46 @@ impl Out {
                 listed(features.iter().map(|feature| feature.as_str().to_owned()))
             )));
         }
-        if !operands.is_empty() {
-            let operands = operands
-                .iter()
-                .map(|(operand, features)| {
-                    let features = features.iter().map(|feature| feature.as_str().to_owned());
-                    format!("{operand}: {}", listed(features))
-                })
-                .collect::<Vec<_>>();
-            notes.push(SldprtLossCode::DesignOperandUnread.note(format!(
-                "operands of features that the decoder does not read: {}",
-                operands.join("; ")
-            )));
-        }
+        notes.extend(operand_note(&self.unread));
         notes
     }
+
+    /// The operands that no record states, by feature.
+    pub(super) fn unread_operands(&self) -> Vec<(FeatureId, &'static str)> {
+        self.unread.clone()
+    }
+}
+
+/// Whether the class of `record` adds the material that its solid sweeps.
+pub(super) fn adds_material(record: &records::Feature) -> bool {
+    matches!(
+        record.input_class.as_deref(),
+        Some("moRevolution_c" | "moRevolutionThin_c" | "moSweep_c" | "moBlend_c" | "moNetBlend_c")
+    )
+}
+
+/// The note of the operands `unread` that the operations do not state, by operand.
+pub(super) fn operand_note(unread: &[(FeatureId, &'static str)]) -> Option<LossNote> {
+    let mut operands = Vec::<(&str, Vec<&FeatureId>)>::new();
+    for (feature, operand) in unread {
+        match operands.iter_mut().find(|(known, _)| known == operand) {
+            Some((_, features)) => features.push(feature),
+            None => operands.push((operand, vec![feature])),
+        }
+    }
+    let operands = operands
+        .iter()
+        .map(|(operand, features)| {
+            let features = features.iter().map(|feature| feature.as_str().to_owned());
+            format!("{operand}: {}", listed(features))
+        })
+        .collect::<Vec<_>>();
+    (!operands.is_empty()).then(|| {
+        SldprtLossCode::DesignOperandUnread.note(format!(
+            "operands of features that the decoder does not read: {}",
+            operands.join("; ")
+        ))
+    })
 }
 
 /// A feature, its record, and what its operands are read from.
@@ -557,7 +584,7 @@ fn read(family: OperationFamily, reader: Reader<'_>) -> Option<FeatureOperation>
         OperationFamily::Thread
             if reader.record.input_class.as_deref() == Some("moSweepThread_c") =>
         {
-            Some(hole::modeled_thread(reader))
+            Some(thread::modeled_thread(reader))
         }
         OperationFamily::Thread => Some(hole::thread(reader)),
         OperationFamily::Pattern => Some(pattern::read(reader)),

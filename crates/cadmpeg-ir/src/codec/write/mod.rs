@@ -2013,9 +2013,13 @@ fn plan_cadir_core<'a>(
         .filter(|fidelity| !fidelity.cadir_stubs.is_empty())
         .map(|fidelity| {
             let mut ir = input.ir.clone();
-            for id in &fidelity.cadir_stubs {
-                ir.native.remove_records("cadir", "unknowns", id);
-            }
+            ir.native.remove_ids(
+                &crate::give_up::Arena::Native {
+                    codec: "cadir".into(),
+                    arena: "unknowns".into(),
+                },
+                &fidelity.cadir_stubs,
+            );
             ir
         });
     let mut modified_after_clean = false;
