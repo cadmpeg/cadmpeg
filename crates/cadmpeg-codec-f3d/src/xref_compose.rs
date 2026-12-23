@@ -731,53 +731,6 @@ pub(crate) mod operation_pose {
             Ok(true)
         }
 
-        fn depth(&self, i: usize) -> Result<usize, CodecError> {
-            let mut depth = 0;
-            let mut at = self.parent(i)?;
-            while let Some(j) = at {
-                depth += 1;
-                if depth > self.occurrences.len() {
-                    return Err(CodecError::malformed("F3D operation pose owner cycle"));
-                }
-                at = self.parent(j)?;
-            }
-            Ok(depth)
-        }
-
-        /// Give an occurrence that a later move of its container carries its pose in
-        /// `table_poses` where the placement in `stored` confirms that pose alone.
-        fn keep_confirmed(
-            &mut self,
-            table_poses: BTreeMap<usize, (Option<usize>, Transform)>,
-            stored: &BTreeMap<String, Transform>,
-        ) -> Result<(), CodecError> {
-            let mut outermost_first = Vec::new();
-            for (i, pose) in table_poses {
-                outermost_first.push((self.depth(i)?, i, pose));
-            }
-            outermost_first.sort_by_key(|(depth, i, _)| (*depth, *i));
-            for (_, i, pose) in outermost_first {
-                let Some(carried) = self.candidates.get(&i).copied() else {
-                    continue;
-                };
-                let placement = self
-                    .occurrence(i)?
-                    .native_ref
-                    .as_ref()
-                    .and_then(|key| stored.get(key.as_str()))
-                    .copied()
-                    .unwrap_or_default();
-                if agree(self.local(i)?, placement) {
-                    continue;
-                }
-                self.candidates.insert(i, pose);
-                if !agree(self.local(i)?, placement) {
-                    self.candidates.insert(i, carried);
-                }
-            }
-            Ok(())
-        }
-
         fn placed_world(&self, mut i: usize) -> Result<Transform, CodecError> {
             let mut chain = Vec::new();
             loop {
@@ -989,7 +942,6 @@ pub(crate) mod operation_pose {
         // component-path record that no usable direct table of the container states.
         let mut frames = BTreeMap::new();
         let mut unconfirmed = BTreeSet::new();
-        let mut table_poses = BTreeMap::new();
         for (i, o) in placement.occurrences.iter().enumerate() {
             let Some(key) = o
                 .native_ref
@@ -1065,7 +1017,6 @@ pub(crate) mod operation_pose {
                             .try_inverse_affine()
                             .and_then(|inverse| inverse.compose(matrix))
                             .map_err(|_| CodecError::malformed("F3D operation pose inverse"))?;
-                        table_poses.insert(i, candidate);
                         candidate = (Some(container), inner);
                         unconfirmed.insert(i);
                     }
@@ -1083,7 +1034,6 @@ pub(crate) mod operation_pose {
                 }
             }
         }
-        placement.keep_confirmed(table_poses, &stored)?;
         let mut refused = BTreeSet::new();
         loop {
             let mut newly_refused = Vec::new();

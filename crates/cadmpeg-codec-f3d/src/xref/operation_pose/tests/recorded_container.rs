@@ -300,46 +300,6 @@ fn a_container_that_returns_to_the_origin_carries_the_contained_occurrence() {
 }
 
 #[test]
-fn the_stored_placement_decides_where_it_confirms_the_table_pose_alone() {
-    // The tables of the contained occurrences state the pose of the record. Each
-    // occurrence takes the reading that its own stored placement confirms.
-    for (stored, local, assumed) in [
-        (STORED, product(&[STORED]), 0),
-        (
-            MOVED,
-            affine(TURNED)
-                .try_inverse_affine()
-                .unwrap()
-                .compose(product(&[RECORD, STORED]))
-                .unwrap(),
-            1,
-        ),
-    ] {
-        let (placed, frames) = projected(
-            &[
-                container(Some(TURNED)),
-                link(10, stored, Some(product(&[RECORD, STORED]))),
-            ],
-            true,
-        );
-        assert_rows(placed[0], RECORD);
-        assert!(crate::xref::operation_pose::agree(placed[1], local));
-        assert_eq!(frames, assumed);
-    }
-    let (placed, frames) = projected(
-        &[
-            container(Some(TURNED)),
-            link(11, STORED, Some(product(&[RECORD, STORED]))),
-            link(10, MOVED, Some(product(&[RECORD, STORED, MOVED]))),
-        ],
-        true,
-    );
-    assert_rows(placed[1], STORED);
-    assert_rows(placed[2], MOVED);
-    assert_eq!(frames, 0);
-}
-
-#[test]
 fn a_container_with_a_superseded_record_at_its_placement_charges_no_captured_position() {
     // The superseded record equals the placement of the carrier; the table places it.
     let mut outer = container(Some(TURNED));
@@ -351,4 +311,18 @@ fn a_container_with_a_superseded_record_at_its_placement_charges_no_captured_pos
     assert_rows(placed[0], TURNED);
     assert_rows(placed[1], MOVED);
     assert_eq!(frames, 0);
+}
+
+#[test]
+fn a_container_that_moves_to_the_captured_pose_of_a_contained_occurrence_carries_it() {
+    // The stored placement equals the local placement that the table pose alone gives.
+    let record = shifted(100.0, 30.0, 0.0);
+    let mut outer = container(Some(shifted(50.0, 0.0, 0.0)));
+    outer.placed = record;
+    let inner = link(10, ORIGIN, Some(affine(record)));
+    let (placed, frames) = projected_at(record, &[outer, inner], true);
+    assert_rows(placed[0], record);
+    let world = placed[0].compose(placed[1]).unwrap();
+    assert_rows(world, shifted(150.0, 60.0, 0.0));
+    assert_eq!(frames, 1);
 }
