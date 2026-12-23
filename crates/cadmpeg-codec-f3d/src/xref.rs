@@ -906,7 +906,7 @@ fn bind_occurrences(
         streams.push((
             placements,
             failures,
-            native_stream,
+            crate::ids::native_scope(&entry.name),
             (poses, contained, owned),
         ));
     }
